@@ -349,6 +349,32 @@ async fn a_payment_unresolved_past_its_routes_alerts_the_operator_once() {
 }
 
 #[tokio::test]
+async fn an_invoice_of_the_providers_own_node_is_paid_like_any_other() {
+    let eco = Eco::new().await;
+    let tip = eco.height();
+    let hash = lock_hash(&[8; 32]);
+    // Another user of the same node asks for it: a held invoice of the node.
+    let own = eco.node.hold(hash, 100_000, 40, 3600, None).await.unwrap();
+    let address = eco.provider().wallet().address();
+    let pays = terms(&eco.node).pays(100_000);
+    let lock = eco
+        .client
+        .lock(A, &address, pays, hash, Some(tip + 100))
+        .await
+        .unwrap();
+    let answer = eco
+        .provider()
+        .take_invoice(&eco.request(&lock, &own))
+        .await
+        .unwrap();
+    assert_eq!((answer.state, answer.amount), (State::Accepted, 100));
+    // The node was asked to pay it, itself included as the payee.
+    let sent = eco.node.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].request, own);
+}
+
+#[tokio::test]
 async fn invoices_the_provider_does_not_pay_for_a_lock_are_declined() {
     let eco = Eco::new().await;
     let declined = |problem: licash_api::Problem, why: &str| {
@@ -394,7 +420,7 @@ async fn invoices_the_provider_does_not_pay_for_a_lock_are_declined() {
         .unwrap_err();
     declined(problem, "too soon");
 
-    // An invoice above the most it pays, or of its own node.
+    // An invoice above the most it pays.
     let (request, big) = eco.lock(2_001, [4; 32], Outcome::Hang, tip + 100).await;
     let problem = eco
         .provider()
@@ -403,19 +429,12 @@ async fn invoices_the_provider_does_not_pay_for_a_lock_are_declined() {
         .unwrap_err();
     declined(problem, "most");
     let hash = lock_hash(&[8; 32]);
-    let own = eco.node.hold(hash, 100_000, 40, 3600, None).await.unwrap();
     let pays = terms(&eco.node).pays(100_000);
     let lock = eco
         .client
         .lock(A, &address, pays, hash, Some(tip + 100))
         .await
         .unwrap();
-    let problem = eco
-        .provider()
-        .take_invoice(&eco.request(&lock, &own))
-        .await
-        .unwrap_err();
-    declined(problem, "own node");
 
     // Nothing was recorded, nor paid.
     assert!(eco.provider().records(10).unwrap().is_empty());

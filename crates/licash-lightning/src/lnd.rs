@@ -248,7 +248,9 @@ impl Node for Lnd {
                 "cltv_limit": cltv_limit,
                 "timeout_seconds": timeout,
                 "no_inflight_updates": false,
-                "allow_self_payment": false,
+                // Invoices of this node itself (another user of the same
+                // provider) are paid over a circular route through a peer.
+                "allow_self_payment": true,
             });
             let send = self
                 .client

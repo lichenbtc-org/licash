@@ -127,9 +127,9 @@ fn payable(
     if invoice.currency() != info.currency {
         return Err("an invoice of another network");
     }
-    if hex::encode(invoice.get_payee_pub_key().serialize()) == info.pubkey {
-        return Err("an invoice of the provider's own node");
-    }
+    // An invoice of the provider's own node is paid like any other: the
+    // node routes it in a circle through a channel peer (allow_self_payment),
+    // as a user paying another user of the same node needs.
     Ok(msat)
 }
 
