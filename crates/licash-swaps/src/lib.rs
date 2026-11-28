@@ -823,6 +823,14 @@ impl<T: Transport> Provider<T> {
         Ok(stock)
     }
 
+    /// The most the provider can lock at the hub its wallet names `url`
+    /// now, as it says in its info ([`Provider::info`] before its limits):
+    /// none if that hub locks nothing, or the wallet knows no such hub.
+    pub fn free(&self, url: &str) -> Result<Option<u64>, Error> {
+        let stock = self.stock()?.into_iter().find(|s| s.url == url);
+        Ok(stock.map(|s| s.free))
+    }
+
     /// The hubs of an issuing provider, its own first.
     fn issuing(&self, issuer: &Issuer) -> Result<Vec<Hub>, Error> {
         let own = issuer.info().map_err(Error::Hub)?;

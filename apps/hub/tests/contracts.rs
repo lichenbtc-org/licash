@@ -7454,6 +7454,87 @@ async fn a_providers_keeper_opens_the_first_contract_at_a_hub_where_told_to() ->
     Ok(())
 }
 
+/// A provider's keeper told to restock, where the provider can lock less
+/// than told at a hub its contracts protect notes at: one more contract
+/// opened there at a time, of its smallest coin that pays for one and
+/// leaves what it keeps on Bitcoin in the others, and none of a coin that
+/// would not, the operator told.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bitcoind and a release build"]
+async fn a_providers_keeper_restocks_a_hub_of_a_coin_leaving_enough_on_chain() -> Result<()> {
+    use licash_swaps::{Config as SwapsConfig, Provider};
+    use licash_swaps_service::keeper::{Keeper, Settings};
+
+    let rt = Regtest::start_standard()?;
+    let dir = tempfile::tempdir()?;
+    let at = dir.path().join("hub");
+    let (url, source, _hub) = hub_serving(&rt, &at, None).await?;
+    let mine = dir.path().join("provider");
+    std::fs::create_dir(&mine)?;
+    let file = mine.join("wallet.sqlite");
+    let regtest = ChainProfile::Core30DefaultRegtest;
+    let wallet = Wallet::create(&file, &[14; 32], regtest, Http::new(None)?)?;
+    wallet.add_hub(&url).await?;
+    wallet.watch_silent(None, rt.height()?)?;
+    let to = wallet.fallback_address()?.script_pubkey();
+    for sat in [60_000, 90_000, 150_000] {
+        rt.fund(&to, Amount::from_sat(sat))?;
+    }
+    rt.mine(1)?;
+    let provider = Arc::new(Provider::create(wallet, SwapsConfig::default())?);
+    let settings = Settings {
+        max_price: Some(30_000),
+        open_cap: Some(131_071),
+        restock_below: Some(1_000_000),
+        keep_on_chain: 100_000,
+        scan: true,
+        ..Settings::new(0, 0, "open-contract {hub}".into())
+    };
+    let mut keeper = Keeper::new(provider.clone(), Node(source), file.clone(), settings);
+
+    // The first, of the smallest coin; none more while it is opened.
+    keeper.round().await?;
+    keeper.round().await?;
+    let opened = holder::list(&file)?;
+    ensure!(opened.len() == 1 && opened[0].value == 60_000, "{opened:?}");
+    ensure!(provider.free(&url)?.is_some(), "the hub locks nothing");
+
+    // Live, the provider locking little there: restocked of the coin
+    // leaving 100 000 sat in the others, not the larger one.
+    rt.mine(1)?;
+    for _ in 0..4 {
+        keeper.round().await?;
+    }
+    let opened = holder::list(&file)?;
+    ensure!(opened.len() == 2, "{opened:?}");
+    let restock = opened
+        .iter()
+        .find(|c| c.id != opened[0].id || c.value != 60_000);
+    let restock = restock.context("no restock")?;
+    ensure!(
+        restock.value == 90_000 && restock.price <= 30_000,
+        "{opened:?}"
+    );
+    let events = provider.events(0, 1_000)?;
+    let said = |words: &str| {
+        (events.iter()).any(|e| e.kind == "alert" && e.data.to_string().contains(words))
+    };
+    ensure!(said("its notes there running low"), "{events:?}");
+
+    // Live too: the last coin would leave nothing on Bitcoin, so none.
+    rt.mine(1)?;
+    for _ in 0..4 {
+        keeper.round().await?;
+    }
+    ensure!(holder::list(&file)?.len() == 2);
+    let events = provider.events(0, 1_000)?;
+    let said = |words: &str| {
+        (events.iter()).any(|e| e.kind == "alert" && e.data.to_string().contains(words))
+    };
+    ensure!(said("leaving 100000 sat on Bitcoin"), "{events:?}");
+    Ok(())
+}
+
 /// A provider found by her app that pays nothing out.
 struct NoProvider;
 

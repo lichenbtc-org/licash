@@ -8,6 +8,12 @@
 //! ([`Settings::open_cap`]): until then, the provider takes none of that
 //! hub's notes in.
 //!
+//! Where its operator said so, the keeper opens contracts besides: where
+//! the provider holds nearly all its contracts protect, one the hub lends
+//! the room of, and where it has few notes left to lock, one it funds of
+//! a coin of its own, its part coming back as notes
+//! ([`Settings::restock_below`]).
+//!
 //! What it decides is [`plan`], of what it reads ([`Hub`], [`Kept`]);
 //! [`Keeper`] reads, applies the plan and alerts the operator.
 
@@ -23,10 +29,10 @@ use bitcoin::FeeRate;
 use licash_contracts::holder::{
     self,
     recovery::{self, Stage},
-    safety, Ask, Contract, Fate, Node,
+    safety, Ask, Contract, Fate, Fit, Node,
 };
 use licash_swaps::Provider;
-use licash_wallet::{Blocks as _, PayoutState, Transport};
+use licash_wallet::{Blocks as _, PayoutState, SilentCoin, Transport};
 
 /// When the keeper acts on a live contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,9 +70,15 @@ pub struct Hub {
     pub exposure: u64,
     /// The notes it holds there now: what a recovery claims of.
     pub notes: u64,
+    /// What it can lock there now, of those notes ([`Provider::free`]):
+    /// none if the hub locks nothing.
+    pub free: Option<u64>,
     /// The caps the provider may open a contract of there now: none if
     /// the hub offers its fixed terms only.
     pub sizes: Option<Sizes>,
+    /// The most of a contract's cap the hub lends now, as it last said:
+    /// none if it did not say.
+    pub lends: Option<u32>,
 }
 
 /// The caps a contract the provider opens at a hub may be now, in sat:
@@ -178,6 +190,9 @@ pub enum Alert {
         exposure: u64,
         limit: u64,
     },
+    /// The provider holds nearly all its contracts at the hub protect,
+    /// and the hub lends too little for one more to protect more.
+    Unlent { hub: String, limit: u64 },
 }
 
 impl Alert {
@@ -186,6 +201,7 @@ impl Alert {
         match self {
             Alert::NoContract { hub } => format!("no contract {hub}"),
             Alert::Unprotected { hub, .. } => format!("unprotected {hub}"),
+            Alert::Unlent { hub, .. } => format!("unlent {hub}"),
         }
     }
 }
@@ -202,8 +218,12 @@ pub struct Plan {
     /// Successors to open, in turn.
     pub successors: Vec<Successor>,
     /// Contracts to open besides, at hubs whose contracts protect too
-    /// little of what is offered to the provider there: of what cap.
+    /// little of what is offered to the provider there: of what the hub
+    /// lends of each, in sat, the room it makes ([`Opening::Inbound`]).
     pub grows: Vec<(String, u32)>,
+    /// Contracts to open besides, at hubs where the provider has few notes
+    /// left to lock: funded by a coin of its own ([`Opening::Restock`]).
+    pub restocks: Vec<String>,
     /// What to pay out to Bitcoin of each hub's notes, by its URL: what
     /// the provider holds there beyond its limit, a contract there having
     /// failed to be replaced.
@@ -214,7 +234,8 @@ pub struct Plan {
 /// What to do at block `tip` of the contracts `kept` at `hubs`, the
 /// replacements of those `failed` having failed, those `waiting` not to
 /// be tried again yet, a successor costing `max_price` at most if given,
-/// else its predecessor's price and a quarter.
+/// else its predecessor's price and a quarter, restocking where the
+/// provider can lock less than `restock_below` sat if given.
 ///
 /// At each hub, the provider may hold what its live contracts there
 /// protect, up to their caps: those not yet to be replaced
@@ -224,9 +245,15 @@ pub struct Plan {
 /// each replaces one. A contract with none gets one, unless waiting:
 /// of its cap, resized to what the provider holds there ([`resize`]).
 /// Where the provider holds nine tenths of what its contracts protect,
-/// none being opened, one more is opened, of as much as they protect. Its hub is drained once its replacement failed, or it is
-/// past its `claim_at`. Past it, it is forced closed if the others there
-/// claiming later would recover less than the notes held there.
+/// none being opened, one more is opened, the hub lending as much as they
+/// protect, or as much as it lends: if that is a quarter of it at least,
+/// else the operator is told. Only what the hub lends makes room: a
+/// contract the provider funds adds as many notes as it protects. Where
+/// it can lock less than `restock_below`, none being opened nor grown,
+/// one more is opened that it funds, its part coming back as notes. Its
+/// hub is drained once its replacement failed, or it is past its
+/// `claim_at`. Past it, it is forced closed if the others there claiming
+/// later would recover less than the notes held there.
 pub fn plan(
     tip: u32,
     hubs: &[Hub],
@@ -234,6 +261,7 @@ pub fn plan(
     failed: &HashSet<[u8; 32]>,
     waiting: &HashSet<[u8; 32]>,
     max_price: Option<u64>,
+    restock_below: Option<u64>,
 ) -> Plan {
     let mut plan = Plan::default();
     for hub in hubs {
@@ -292,12 +320,27 @@ pub fn plan(
         let replacing = plan.successors.iter().any(|s| s.hub == hub.url);
         let full = limit > 0 && hub.exposure.saturating_mul(10) >= limit.saturating_mul(9);
         let grow = protecting && !opening && !replacing && full && !drain;
+        let mut grown = false;
         if let Some(sizes) = hub.sizes.filter(|_| grow) {
-            let cap = u32::try_from(limit).unwrap_or(u32::MAX);
-            plan.grows.push((
-                hub.url.clone(),
-                cap.clamp(sizes.least, sizes.most.max(sizes.least)),
-            ));
+            // What it lends rounding her part up to a cap is no room.
+            let lent =
+                (hub.lends).map_or(limit, |l| u64::from(l.saturating_sub(licash_api::MIN_REST)));
+            let inbound = limit.min(lent).min(u64::from(sizes.most));
+            if inbound > 0 && inbound.saturating_mul(4) >= limit {
+                let inbound = u32::try_from(inbound).unwrap_or(u32::MAX);
+                plan.grows.push((hub.url.clone(), inbound));
+                grown = true;
+            } else {
+                plan.alerts.push(Alert::Unlent {
+                    hub: hub.url.clone(),
+                    limit,
+                });
+            }
+        }
+        let low = (restock_below.zip(hub.free)).is_some_and(|(below, free)| free < below);
+        let restock = protecting && !opening && !replacing && !drain && !grown && low;
+        if restock && hub.sizes.is_some() {
+            plan.restocks.push(hub.url.clone());
         }
         if !protecting {
             plan.alerts.push(Alert::NoContract {
@@ -341,6 +384,16 @@ pub struct Settings {
     /// opened: the first, or one after all ended. None leaves those to
     /// the operator.
     pub open_cap: Option<u32>,
+    /// With [`Settings::max_price`], where the provider can lock less
+    /// than so many sat at a hub its contracts protect notes at, the
+    /// keeper opens one more there that it funds itself, of a coin of its
+    /// own ([`Opening::Restock`]). None restocks nowhere.
+    pub restock_below: Option<u64>,
+    /// The sat a coin the keeper opens a contract of to restock or grow
+    /// leaves on Bitcoin, in the wallet's other free coins: what pays its
+    /// payouts out. Successors and first contracts are opened all the
+    /// same.
+    pub keep_on_chain: u64,
     /// The provider to pay out to Bitcoin through what a contract that
     /// failed to be replaced leaves unprotected: none drains passively
     /// only, taking nothing more in.
@@ -358,7 +411,8 @@ impl Settings {
     /// before its predecessor's safe deadline, each [`holder::exit::DAY`]
     /// blocks; told to open a first contract at a hub with `open_hint`. Its
     /// successors cost a quarter more than their predecessors at most, it
-    /// drains nothing, and looks for no coins.
+    /// drains nothing, restocks nowhere ([`KEEP_ON_CHAIN`] kept if told
+    /// to), and looks for no coins.
     pub fn new(exit_days: u32, successor_days: u32, open_hint: String) -> Self {
         let day = holder::exit::DAY;
         Self {
@@ -369,11 +423,52 @@ impl Settings {
             successor_lead: successor_days.saturating_mul(day),
             max_price: None,
             open_cap: None,
+            restock_below: None,
+            keep_on_chain: KEEP_ON_CHAIN,
             drain_via: None,
             scan: false,
             open_hint,
         }
     }
+}
+
+/// The sat a restock or a growth leaves on Bitcoin by default
+/// ([`Settings::keep_on_chain`]): a few payouts' worth.
+pub const KEEP_ON_CHAIN: u64 = 100_000;
+
+/// What a contract the keeper opens is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opening {
+    /// Of a cap, or as near as the hub and the wallet's largest free
+    /// coin let it be: a first contract, or a successor.
+    Cap(u32),
+    /// Room for notes taken in: so many sat the hub lends, of the
+    /// smallest coin that pays for it ([`coin_for`]), adding no more
+    /// notes than that.
+    Inbound(u32),
+    /// Notes to lock: a contract the provider funds of the smallest coin
+    /// that pays for one ([`coin_for`]), its part coming back as notes.
+    Restock,
+}
+
+/// Of `coins`, the coin a contract takes whole that leaves `keep` sat in
+/// the others, the smallest: its contract's terms of each coin's value
+/// `fits` ([`holder::fit`]). That contract funded by `most` sat at most if
+/// given: one opened for the room the hub lends adds no more notes than
+/// that room, or it would fill what it opens. None if no coin does.
+pub fn coin_for(
+    coins: &[SilentCoin],
+    keep: u64,
+    most: Option<u32>,
+    fits: impl Fn(u64) -> Option<Fit>,
+) -> Option<bitcoin::OutPoint> {
+    let total: u64 = coins.iter().map(|c| c.value).sum();
+    let mut spare: Vec<&SilentCoin> = (coins.iter()).filter(|c| total - c.value >= keep).collect();
+    spare.sort_by_key(|c| c.value);
+    let takes = |fit: Fit| most.is_none_or(|most| fit.funded <= most);
+    (spare.into_iter())
+        .find(|c| fits(c.value).is_some_and(takes))
+        .map(|c| c.outpoint)
 }
 
 /// Blocks kept for a recovery's timeout to confirm in, as the wallet apps
@@ -452,8 +547,8 @@ pub struct Keeper<T: Transport> {
     told_late: HashSet<String>,
     /// When each hub last answered, or the keeper started.
     answered: HashMap<String, Instant>,
-    /// The caps and durations each hub last said it offers.
-    ranges: HashMap<String, licash_api::ContractRange>,
+    /// The contracts each hub last said it offers.
+    offers: HashMap<String, licash_api::Contracts>,
     /// The chain's last estimate, for a round it gives none in.
     last_rate: Option<FeeRate>,
 }
@@ -480,7 +575,7 @@ impl<T: Transport + 'static> Keeper<T> {
             told: HashSet::new(),
             told_late: HashSet::new(),
             answered: HashMap::new(),
-            ranges: HashMap::new(),
+            offers: HashMap::new(),
             last_rate: None,
         }
     }
@@ -575,6 +670,7 @@ impl<T: Transport + 'static> Keeper<T> {
             &failed,
             &waiting,
             self.settings.max_price,
+            self.settings.restock_below,
         );
 
         self.provider.limit_intake(Some(plan.limits.clone()));
@@ -727,11 +823,13 @@ impl<T: Transport + 'static> Keeper<T> {
                 .map(|b| b.available)
                 .sum();
             // As it last said, else as the wallet keeps it.
-            let range = (self.ranges.get(&url).copied())
-                .or_else(|| stored.get(&url).and_then(|i| i.contracts).map(|c| c.range));
+            let offer = (self.offers.get(&url).copied())
+                .or_else(|| stored.get(&url).and_then(|i| i.contracts));
             hubs.push(Hub {
                 exposure: self.provider.exposure(&url)?,
-                sizes: range.and_then(|r| Sizes::of(r, largest)),
+                free: self.provider.free(&url)?,
+                sizes: offer.and_then(|c| Sizes::of(c.range, largest)),
+                lends: offer.and_then(|c| c.funds),
                 url,
                 urls,
                 notes,
@@ -781,6 +879,11 @@ impl<T: Transport + 'static> Keeper<T> {
                 "{exposure} sat held at or owed by hub {hub}, where contracts protect {limit} \
                  sat: none more are taken in there"
             ),
+            Alert::Unlent { hub, limit } => format!(
+                "the provider holds nearly all the {limit} sat its contracts at hub {hub} protect, \
+                 and the hub lends too little for one more to protect more: no more than that is \
+                 taken in there"
+            ),
         }
     }
 
@@ -792,9 +895,9 @@ impl<T: Transport + 'static> Keeper<T> {
         match wallet.hub_info(&hub.url).await {
             Ok(info) => {
                 self.answered.insert(hub.url.clone(), now);
-                match info.contracts.map(|c| c.range) {
-                    Some(range) => self.ranges.insert(hub.url.clone(), range),
-                    None => self.ranges.remove(&hub.url),
+                match info.contracts {
+                    Some(offer) => self.offers.insert(hub.url.clone(), offer),
+                    None => self.offers.remove(&hub.url),
                 };
                 let ceilings = wallet.fee_ceilings(&hub.url).ok().flatten();
                 if ceilings.is_some_and(|c| info.fees.above(&c)) {
@@ -893,9 +996,9 @@ impl<T: Transport + 'static> Keeper<T> {
 
     /// Open a contract at each hub the plan says none protects notes at,
     /// where the operator said of what cap ([`Settings::open_cap`]), and
-    /// one more where the plan grows what is protected ([`Plan::grows`]),
-    /// each costing [`Settings::max_price`] at most: a failure kept to
-    /// try again later.
+    /// one more where the plan grows what is protected ([`Plan::grows`])
+    /// or restocks ([`Plan::restocks`]), each costing
+    /// [`Settings::max_price`] at most: a failure kept to try again later.
     async fn open_firsts(&mut self, plan: &Plan, alerts: &mut Vec<(String, String)>) {
         let Some(max_price) = self.settings.max_price else {
             return;
@@ -903,26 +1006,30 @@ impl<T: Transport + 'static> Keeper<T> {
         let firsts = (plan.alerts.iter())
             .filter_map(|a| match a {
                 Alert::NoContract { hub } => Some(hub),
-                Alert::Unprotected { .. } => None,
+                Alert::Unprotected { .. } | Alert::Unlent { .. } => None,
             })
             .filter_map(|hub| {
                 Some((
                     hub.clone(),
-                    self.settings.open_cap?,
+                    Opening::Cap(self.settings.open_cap?),
                     "none protecting notes there",
                 ))
             });
-        let grows =
-            (plan.grows.iter()).map(|(hub, cap)| (hub.clone(), *cap, "those there nearly full"));
-        let opens: Vec<(String, u32, &str)> = firsts.chain(grows).collect();
+        let grows = (plan.grows.iter()).map(|(hub, inbound)| {
+            let why = "those there nearly full";
+            (hub.clone(), Opening::Inbound(*inbound), why)
+        });
+        let restocks = (plan.restocks.iter())
+            .map(|hub| (hub.clone(), Opening::Restock, "its notes there running low"));
+        let opens: Vec<(String, Opening, &str)> = firsts.chain(grows).chain(restocks).collect();
         self.first_failures
             .retain(|hub, _| opens.iter().any(|(h, _, _)| h == hub));
         let now = Instant::now();
-        for (hub, cap, why) in opens {
+        for (hub, opening, why) in opens {
             if (self.first_failures.get(&hub)).is_some_and(|f| f.retry_at > now) {
                 continue;
             }
-            match self.open(&hub, cap, max_price).await {
+            match self.open(&hub, opening, max_price).await {
                 Ok(new) => {
                     self.first_failures.remove(&hub);
                     alerts.push((
@@ -944,11 +1051,10 @@ impl<T: Transport + 'static> Keeper<T> {
         }
     }
 
-    /// Open a contract at `hub` of `cap`, or as near as it and the
-    /// wallet's largest free coin let it be now ([`Sizes`]), of the
-    /// longest term it offers, costing `max_price` at most, from a coin
-    /// of the wallet's own.
-    async fn open(&self, hub: &str, cap: u32, max_price: u64) -> Result<Contract> {
+    /// Open a contract at `hub` of the longest term it offers, as
+    /// `opening` says ([`Opening`]), costing `max_price` at most, from a
+    /// coin of the wallet's own.
+    async fn open(&self, hub: &str, opening: Opening, max_price: u64) -> Result<Contract> {
         let wallet = self.provider.wallet();
         if !wallet.hubs()?.iter().any(|(url, _)| url == hub) {
             return Err(anyhow!("the wallet no longer trusts {hub}"));
@@ -961,26 +1067,76 @@ impl<T: Transport + 'static> Keeper<T> {
             .map_or(0, |c| c.value);
         let sizes = Sizes::of(range, largest)
             .ok_or_else(|| anyhow!("no free coin pays for a contract at {hub}"))?;
-        let (blocks, cap) = (
-            range.max_blocks,
-            Some(cap.clamp(sizes.least, sizes.most.max(sizes.least))),
-        );
+        let blocks = range.max_blocks;
         let ask = Ask {
             blocks,
             max_price,
-            cap,
-            // the cap is the liquidity it asks of the hub
+            cap: None,
             inbound: 0,
             deposit: None,
         };
+        let ask = match opening {
+            Opening::Cap(cap) => Ask {
+                // the cap is the liquidity it asks of the hub
+                cap: Some(cap.clamp(sizes.least, sizes.most.max(sizes.least))),
+                ..ask
+            },
+            Opening::Inbound(inbound) => Ask {
+                inbound,
+                deposit: Some(self.coin(hub, &offered, blocks, inbound).await?),
+                ..ask
+            },
+            Opening::Restock => Ask {
+                deposit: Some(self.coin(hub, &offered, blocks, 0).await?),
+                ..ask
+            },
+        };
         holder::open_with(wallet, &self.chain, &self.wallet_file, hub, ask).await
+    }
+
+    /// The coin to open a contract at `hub` of, as it `offered` its
+    /// contracts, over `blocks`, `inbound` sat of it the hub lends
+    /// ([`coin_for`]): leaving [`Settings::keep_on_chain`] in the others,
+    /// and funding no more than `inbound` if any.
+    async fn coin(
+        &self,
+        hub: &str,
+        offered: &licash_api::Contracts,
+        blocks: u32,
+        inbound: u32,
+    ) -> Result<bitcoin::OutPoint> {
+        let wallet = self.provider.wallet();
+        let least = holder::least_offer(wallet, hub, &offered.range, blocks).await?;
+        let (denominations, notes) = holder::funding_notes(&least.quote);
+        let pricing = holder::Pricing::of(offered);
+        let dust = least.quote.graph.dust;
+        let fits = |coin| {
+            let notes = (&denominations[..], notes);
+            holder::fit(&pricing, blocks, coin, dust, notes, 0, inbound)
+        };
+        let coins = holder::coins(wallet, &self.wallet_file)?;
+        let keep = self.settings.keep_on_chain;
+        let most = (inbound > 0).then_some(inbound);
+        coin_for(&coins, keep, most, fits).ok_or_else(|| {
+            anyhow!(
+                "no free coin pays for a contract at {hub} leaving {keep} sat on Bitcoin{}",
+                match most {
+                    Some(most) => format!(" and funding {most} sat of it at most"),
+                    None => String::new(),
+                }
+            )
+        })
     }
 
     /// Open `successor`, of the longest term its hub offers: a failure
     /// kept to try again later.
     async fn replace(&mut self, successor: &Successor, alerts: &mut Vec<(String, String)>) {
         let hex = licash_contracts::hex_id(&successor.replaces);
-        let opened = self.open(&successor.hub, successor.cap, successor.max_price);
+        let opened = self.open(
+            &successor.hub,
+            Opening::Cap(successor.cap),
+            successor.max_price,
+        );
         match opened.await {
             Ok(new) => {
                 self.failures.remove(&successor.replaces);
@@ -1143,7 +1299,9 @@ mod tests {
             urls: vec![HUB.into(), "http://hub.example".into()],
             exposure,
             notes,
+            free: Some(notes),
             sizes: None,
+            lends: None,
         }
     }
 
@@ -1152,7 +1310,7 @@ mod tests {
     }
 
     fn planned(tip: u32, hubs: &[Hub], kept: &[Kept]) -> Plan {
-        plan(tip, hubs, kept, &none(), &none(), None)
+        plan(tip, hubs, kept, &none(), &none(), None, None)
     }
 
     fn sized(exposure: u64, notes: u64, least: u32, most: u32) -> Hub {
@@ -1253,6 +1411,116 @@ mod tests {
         let both = [live, opening(2, 100_000, 90)];
         let plan = planned(100, &[sized(100_000, 100_000, 4_096, 1_000_000)], &both);
         assert!(plan.grows.is_empty());
+    }
+
+    /// Only what the hub lends makes room: a contract the provider funds
+    /// adds as many notes as it protects, so one more of those would leave
+    /// its hub as full, and the next one again.
+    #[test]
+    fn a_hub_nearly_full_grows_by_what_it_lends_or_is_told_of() {
+        let live = kept(1, 400_000, 0, 50_000);
+        let lending = |lends| Hub {
+            lends: Some(lends),
+            ..sized(360_000, 360_000, 131_071, 4_194_303)
+        };
+        let plan = planned(100, &[lending(1_000_000)], std::slice::from_ref(&live));
+        assert_eq!(plan.grows, [(HUB.to_owned(), 400_000)]);
+        // As much as it lends, what rounds a part up to a cap aside, if a
+        // quarter of what is protected at least.
+        let plan = planned(100, &[lending(100_512)], std::slice::from_ref(&live));
+        assert_eq!(plan.grows, [(HUB.to_owned(), 100_000)]);
+        assert!(plan.alerts.is_empty(), "{:?}", plan.alerts);
+        for lends in [100_511, 0] {
+            let plan = planned(100, &[lending(lends)], std::slice::from_ref(&live));
+            assert!(plan.grows.is_empty(), "{lends}");
+            let unlent = Alert::Unlent {
+                hub: HUB.into(),
+                limit: 400_000,
+            };
+            assert_eq!(plan.alerts, [unlent], "{lends}");
+        }
+    }
+
+    #[test]
+    fn a_hub_whose_notes_run_low_is_restocked_one_contract_at_a_time() {
+        let live = kept(1, 400_000, 0, 50_000);
+        let restocked = |hub: Hub, kept: &[Kept], below| {
+            plan(100, &[hub], kept, &none(), &none(), None, below).restocks
+        };
+        let low = Hub {
+            free: Some(49_999),
+            ..sized(100_000, 100_000, 131_071, 4_194_303)
+        };
+        let restock = [HUB.to_owned()];
+        assert_eq!(
+            restocked(low.clone(), std::slice::from_ref(&live), Some(50_000)),
+            restock
+        );
+        // Not low, not told to, or locking nothing there: none.
+        let enough = Hub {
+            free: Some(50_000),
+            ..low.clone()
+        };
+        assert!(restocked(enough, std::slice::from_ref(&live), Some(50_000)).is_empty());
+        assert!(restocked(low.clone(), std::slice::from_ref(&live), None).is_empty());
+        let locking_nothing = Hub {
+            free: None,
+            ..low.clone()
+        };
+        assert!(restocked(locking_nothing, std::slice::from_ref(&live), Some(50_000)).is_empty());
+        // No coin pays for one, or of fixed terms only: none.
+        let fixed = Hub {
+            sizes: None,
+            ..low.clone()
+        };
+        assert!(restocked(fixed, std::slice::from_ref(&live), Some(50_000)).is_empty());
+        // One being opened there already, or none protecting notes there
+        // (the operator's, or --contract-open-cap's): none.
+        let both = [live.clone(), opening(2, 131_071, 90)];
+        assert!(restocked(low.clone(), &both, Some(50_000)).is_empty());
+        assert!(restocked(low.clone(), &[], Some(50_000)).is_empty());
+        // Grown there instead: one opening at a hub in a round.
+        let full = Hub {
+            exposure: 390_000,
+            ..low
+        };
+        let plan = plan(100, &[full], &[live], &none(), &none(), None, Some(50_000));
+        assert_eq!(plan.grows.len(), 1);
+        assert!(plan.restocks.is_empty());
+    }
+
+    #[test]
+    fn a_contract_opened_besides_takes_the_smallest_coin_leaving_enough_on_chain() {
+        let coin = |vout, value| SilentCoin {
+            outpoint: OutPoint {
+                txid: bitcoin::hashes::Hash::from_byte_array([1; 32]),
+                vout,
+            },
+            value,
+            height: 1,
+            change: false,
+            spending: None,
+        };
+        // Largest first, as the wallet lists them.
+        let coins = [coin(0, 500_000), coin(1, 200_000), coin(2, 60_000)];
+        // A coin pays for a contract of 100 000 sat or more, its part all
+        // of it but 40 000 sat.
+        let fits = |value: u64| {
+            let funded = u32::try_from(value.checked_sub(40_000)?).ok()?;
+            (value >= 100_000).then_some(Fit {
+                cap: funded.max(131_071),
+                funded,
+            })
+        };
+        let vout = |o: Option<OutPoint>| o.map(|o| o.vout);
+        assert_eq!(vout(coin_for(&coins, 0, None, fits)), Some(1));
+        // Kept on Bitcoin: what the others leave.
+        assert_eq!(vout(coin_for(&coins, 560_000, None, fits)), Some(1));
+        assert_eq!(vout(coin_for(&coins, 560_001, None, fits)), None);
+        // Funding no more than the room it opens for.
+        assert_eq!(vout(coin_for(&coins, 0, Some(160_000), fits)), Some(1));
+        assert_eq!(vout(coin_for(&coins, 0, Some(159_999), fits)), None);
+        assert_eq!(vout(coin_for(&[], 0, None, fits)), None);
     }
 
     #[test]
@@ -1363,6 +1631,7 @@ mod tests {
             &none(),
             &none(),
             Some(900),
+            None,
         );
         assert_eq!(most.successors[0].max_price, 900);
         // Its successor being opened: counted in its stead.
@@ -1412,6 +1681,7 @@ mod tests {
             &failed,
             &failed,
             None,
+            None,
         );
         assert_eq!(plan.drains, [(HUB.to_owned(), 3_000)]);
         assert!(plan.successors.is_empty());
@@ -1423,12 +1693,21 @@ mod tests {
             &failed,
             &none(),
             None,
+            None,
         );
         assert_eq!(plan.drains, [(HUB.to_owned(), 3_000)]);
         assert_eq!(plan.successors.len(), 1);
         // Within what the others there protect: nothing to drain.
         let beside = kept(2, 4_096, 0, 90_000);
-        let plan = super::plan(renew_at + 1, &hubs, &[old, beside], &failed, &failed, None);
+        let plan = super::plan(
+            renew_at + 1,
+            &hubs,
+            &[old, beside],
+            &failed,
+            &failed,
+            None,
+            None,
+        );
         assert!(plan.drains.is_empty());
     }
 

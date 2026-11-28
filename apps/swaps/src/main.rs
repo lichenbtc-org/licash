@@ -228,6 +228,28 @@ struct ContractArgs {
         requires = "contract_max_price"
     )]
     contract_open_cap: Option<u32>,
+    /// Where the provider can lock less than SAT at a hub its contracts
+    /// protect notes at, open one more there that it funds itself, of its
+    /// smallest coin that pays for one, costing --contract-max-price at
+    /// most: its part comes back as notes to lock [default: its operator
+    /// restocks].
+    #[arg(
+        long,
+        value_name = "SAT",
+        env = "LICASH_SWAPS_RESTOCK_BELOW",
+        requires = "contract_max_price"
+    )]
+    restock_below: Option<u64>,
+    /// The sat a coin the keeper restocks or grows a hub's contracts of
+    /// leaves on Bitcoin, in the provider's other coins: what its payouts
+    /// are paid of.
+    #[arg(
+        long,
+        value_name = "SAT",
+        env = "LICASH_SWAPS_KEEP_ON_CHAIN",
+        default_value_t = keeper::KEEP_ON_CHAIN
+    )]
+    keep_on_chain: u64,
     /// Pay out to the provider's own address on Bitcoin, through the swap
     /// provider at URL, what a contract that could not be replaced leaves
     /// unprotected [default: only take no more in there].
@@ -272,6 +294,8 @@ impl ContractArgs {
         let settings = keeper::Settings {
             max_price: self.contract_max_price,
             open_cap: self.contract_open_cap,
+            restock_below: self.restock_below,
+            keep_on_chain: self.keep_on_chain,
             drain_via: self.drain_via.clone(),
             ..settings
         };
@@ -1684,6 +1708,15 @@ mod tests {
             (defaults.contract_max_price, defaults.drain_via),
             (None, None)
         );
+        // Restocked by the operator unless told; a payout's coins kept.
+        assert_eq!(
+            (defaults.restock_below, defaults.keep_on_chain),
+            (None, 100_000)
+        );
+        let restock = &["--contract-max-price", "40000", "--restock-below", "500000"];
+        assert_eq!(contracts(restock).restock_below, Some(500_000));
+        let unbounded = ["licash-swaps", "run", "--restock-below", "500000"];
+        assert!(Cli::try_parse_from(unbounded).is_err());
         let unprotected = contracts(&["--no-contracts"]);
         let none = unprotected.keeper(&provider, chain, dir.path()).unwrap();
         assert!(none.is_none());
