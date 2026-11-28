@@ -588,6 +588,27 @@ async fn via() -> (
 }
 
 #[tokio::test]
+async fn an_invoice_of_the_providers_own_node_is_locked_for_a_circular_route() {
+    let (net, _dir, node, provider, client) = via().await;
+    let hash = lock_hash(&[9; 32]);
+    let own = node
+        .hold(hash, 1_000_000, DELTA as u32, 3600, None)
+        .await
+        .unwrap();
+    let tip = net.view(A).height();
+    let lock = client
+        .pay_invoice_via(PROVIDER, A, &own, 100)
+        .await
+        .unwrap();
+    // Later than any other route's, up to the latest the hub admits.
+    assert_eq!(lock.state, LockState::Locked);
+    assert!(lock.expiry > tip + 24 + DELTA as u32 + 3 + ROUTE_BLOCKS);
+    assert_eq!(node.sent().len(), 1);
+    assert_eq!(node.sent()[0].request, own);
+    drop(provider);
+}
+
+#[tokio::test]
 async fn a_wallet_pays_an_invoice_through_a_provider_once() {
     let (net, _dir, node, provider, client) = via().await;
     let preimage = [7; 32];

@@ -258,8 +258,8 @@ impl<T: Transport> Wallet<T> {
 
 /// The expiry of a lock at the hub at `url` saying `info`, paying `invoice`
 /// through a provider of `terms`: the soonest its routes take, those of
-/// [`ROUTE_BLOCKS`] beyond its final delta, and the provider's slack, at
-/// most the latest the hub admits. Refused unless the hub admits the
+/// [`ROUTE_BLOCKS`] beyond its final delta (twice that for an invoice of
+/// the provider's own node), and the provider's slack, at most the latest the hub admits. Refused unless the hub admits the
 /// soonest a provider takes.
 fn via_expiry(
     url: &str,
@@ -289,7 +289,11 @@ fn via_expiry(
             terms.slack
         )));
     }
-    Ok(soonest.saturating_add(ROUTE_BLOCKS).min(latest))
+    // An invoice of the provider's own node is paid over a circular route
+    // through a peer, which ends the route a hop later than any other.
+    let own = hex::encode(invoice.get_payee_pub_key().serialize()) == terms.node;
+    let route = if own { 2 * ROUTE_BLOCKS } else { ROUTE_BLOCKS };
+    Ok(soonest.saturating_add(route).min(latest))
 }
 
 /// What a lock paying `invoice`, of `msat`, through the provider at

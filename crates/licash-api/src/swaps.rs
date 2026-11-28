@@ -425,7 +425,9 @@ impl DepositRequest {
 /// for clients' locks at any of its hubs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lightning {
-    /// Its node's public key, in hex: it pays no invoice of its own.
+    /// Its node's public key, in hex. It pays an invoice of its own node
+    /// too, over a circular route through a channel peer, which takes a
+    /// hop more of timelock.
     pub node: String,
     /// Its fee on an invoice's amount, in whole satoshis rounded up,
     /// routing fees included, which the client's lock pays on top.
