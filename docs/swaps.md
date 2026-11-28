@@ -255,7 +255,8 @@ and a provider with deposits under way refuses to start without
 `--deposits`. Deposits are kept in tables of their own, made in the
 provider's file when first taken. A provider restocks at a hub by opening a
 contract there funded by its own coins (`licash-wallet open-contract`),
-whose part comes back to it as notes.
+whose part comes back to it as notes: by hand, or by the keeper below with
+`--restock-below`.
 
 A hub could withhold the notes it holds of the provider's: a recovery
 contract at the hub (`licash-wallet open-contract`) recovers them, up to
@@ -273,8 +274,21 @@ the chain of `--chain`, a round a minute:
   half while under a quarter, within the hub's range (which a hub narrows
   to what its wallet funds) and what the largest free coin pays for.
 - Where the provider holds nine tenths of what its contracts at a hub
-  protect, none being opened or replaced, one more is opened there, of as
-  much as they protect, for at most `--contract-max-price` sat.
+  protect, none being opened or replaced, one more is opened there for at
+  most `--contract-max-price` sat, the hub lending as much as they protect,
+  or as much as it lends if that is a quarter of it at least. Only what the
+  hub lends makes room: a contract the provider funds adds as many notes as
+  it protects. It is paid with the provider's smallest coin that pays for
+  it, funding no more than the hub lends; a hub lending less is alerted,
+  and nothing more is taken in there.
+- With `--restock-below SAT` (and `--contract-max-price`), where the
+  provider can lock less than SAT at a hub its contracts protect notes at,
+  none being opened, grown or replaced there, one more is opened that it
+  funds of its smallest coin that pays for one: its part comes back as
+  notes to lock. A coin is never taken for either if the provider's other
+  free coins would hold less than `--keep-on-chain` sat (100,000), what its
+  payouts pay out of; a coin of a deposit too small for a contract waits
+  for a larger one. Neither restocks nor grows by default.
 - Its safe deadline comes a day before its claim would have to confirm,
   keeping `--contract-exit-days` (14), the exit margin, for a forced close
   to play out in. There it is
