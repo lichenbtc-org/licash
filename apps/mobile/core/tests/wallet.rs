@@ -1874,6 +1874,23 @@ fn a_phone_paying_a_code_naming_no_mailbox_hands_it_over_though_its_hub_keeps_it
 }
 
 #[test]
+fn a_phone_paying_a_code_with_a_mailbox_can_hand_the_payment_over_too_at_once() {
+    let net = Net::keeping();
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let bob = net.wallet("bob", net.height());
+    let asked = bob.payment_code(Some(500)).unwrap();
+    let paid = alice.clone().pay_now(asked.qr, None, None, None).unwrap();
+    // Handed over another way as well (phones tapped), as soon as paid: taken once.
+    let payment = alice.handover(paid.id.clone()).unwrap();
+    let taken = bob.receive(payment.clone(), false).unwrap();
+    assert_eq!((taken.id.as_str(), taken.amount), (paid.id.as_str(), 500));
+    bob.collect().unwrap();
+    assert!(invalid(bob.receive(payment, false)).contains("received already"));
+    assert_eq!(notes(&bob), 500);
+}
+
+#[test]
 fn a_phone_takes_a_payment_handed_over_to_one_of_its_extra_codes() {
     let net = Net::keeping();
     let light = Light::new(&net);
