@@ -63,6 +63,7 @@ import org.licash.core.PayQuote
 import org.licash.core.PayoutQuote
 import org.licash.core.Scanned
 import org.licash.core.State
+import org.licash.core.usualFee
 import org.licash.wallet.Engine
 import org.licash.wallet.behind
 import org.licash.wallet.Ui
@@ -876,6 +877,16 @@ private fun Invoice(quote: InvoiceQuote, pay: () -> Unit, more: @Composable () -
                     textAlign = TextAlign.Center,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // Above what a swap usually costs: said, hers to pay or not.
+            highFee(provider.fee, quote.amount, usualFee(quote.amount))?.let {
+                Text(
+                    it,
+                    modifier = Modifier.padding(top = 8.dp).testTag("high-fee"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
                 )
             }
         },

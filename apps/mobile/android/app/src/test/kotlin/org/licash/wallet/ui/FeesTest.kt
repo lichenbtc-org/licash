@@ -80,6 +80,15 @@ class FeesTest {
     }
 
     @Test
+    fun a_fee_above_the_usual_is_said_not_refused() {
+        assertNull(highFee(110uL, 1_000uL, 110uL))
+        assertEquals(
+            "High fee: 50% of the amount, more than the usual 110 sat. Pay only if that's fine with you.",
+            highFee(500uL, 1_000uL, 110uL),
+        )
+    }
+
+    @Test
     fun the_opening_fee_is_said_flat_and_relatively_cheaper_when_larger() {
         assertEquals(
             "The opening fee is flat: 10,000 sat for any size, 20% of this cover and 5% of one of 200,000 sat, " +

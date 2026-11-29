@@ -13,7 +13,7 @@ use licash_nostr::wallet::{
     deposit_providers_with, hub_relays, invoice_providers_with, receive_providers_with,
     DepositProvider, ReceiveProvider,
 };
-use licash_wallet::{Payable, SwapLimits};
+use licash_wallet::Payable;
 
 use super::Wallet;
 use crate::{Activity, InvoiceQuote, LicashError, LnurlPay, ViaProvider};
@@ -118,13 +118,15 @@ impl Wallet {
 impl Wallet {
     /// What paying `invoice` costs through each swap provider announced
     /// that pays it, from each hub trusted holding at least what it asks:
-    /// none if no hub names relays, or none answers.
+    /// none if no hub names relays, or none answers. Whatever their fees:
+    /// the owner sees each before paying, one above the usual
+    /// ([`crate::usual_fee`]) said so, and pays no more than she agreed.
     fn provider_offers(&self, invoice: &Payable) -> Result<Vec<InvoiceQuote>, LicashError> {
         let relays = hub_relays(&self.wallet)?;
         if relays.is_empty() {
             return Ok(Vec::new());
         }
-        let max_fee = SwapLimits::usual(invoice.amount).fee;
+        let max_fee = u64::MAX;
         let mut offers = Vec::new();
         for balance in self.wallet.balance()? {
             if balance.available <= invoice.amount {

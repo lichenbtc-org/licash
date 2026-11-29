@@ -432,7 +432,8 @@ impl<T: Transport> Wallet<T> {
     /// [`Wallet::pay_invoice_via`], refused as [`Error::FeeRose`], nothing
     /// locked, if the provider's fee and the hub's on the lock, as it signs
     /// it, come to more than `costs`: what was quoted in all
-    /// ([`ViaQuote::costs`]).
+    /// ([`ViaQuote::costs`]). Within it, the provider's fee alone may be
+    /// above `max_fee`, the hub's being less than quoted.
     pub async fn pay_invoice_via_within(
         &self,
         provider: &str,
@@ -474,8 +475,10 @@ impl<T: Transport> Wallet<T> {
                     )));
                 }
                 let at = (url.as_str(), &info);
-                let (amount, fee, expiry) =
-                    via_terms(&provider, &offer, at, &invoice, msat, max_fee)?;
+                // Of a total agreed, the provider's part alone may be more
+                // than quoted if the hub's is less: the total is checked.
+                let most = costs.map_or(max_fee, |costs| costs.max(max_fee));
+                let (amount, fee, expiry) = via_terms(&provider, &offer, at, &invoice, msat, most)?;
                 tracing::info!(%url, %provider, msat, amount, expiry, "paying an invoice through a provider");
                 let at = (url.as_str(), hub, &info);
                 let pays = Pays::Via {

@@ -309,6 +309,15 @@ impl ContractRange {
     }
 }
 
+/// The fee a swap of `amount` sat usually costs at most, in sat: 1% and
+/// 100 sat ([`licash_wallet::SwapLimits::usual`]). Payments asked by the
+/// owner may cost more, once she sees it said so; those the wallet makes by
+/// itself never do.
+#[uniffi::export]
+pub fn usual_fee(amount: u64) -> u64 {
+    licash_wallet::SwapLimits::usual(amount).fee
+}
+
 /// What opening a contract within `range` protecting up to `cap` sat over
 /// `blocks` costs, in sat, `funded` of it hers: as its hub prices it (her
 /// part, paid beside it, is not in it).

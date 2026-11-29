@@ -931,6 +931,41 @@ fn a_phone_pays_an_invoice_through_a_provider_when_no_hub_pays_it() {
 }
 
 #[test]
+fn a_provider_asking_more_than_usual_is_offered_and_paid_if_agreed() {
+    let hubs = Hubs::start();
+    let node = Arc::new(Fake::new());
+    node.tip(3, [0; 32]);
+    // A fee of 500 on 100 sat: far above the usual 1% and 100 sat.
+    let lightning = swaps::Lightning {
+        node: node.pubkey(),
+        fee: Fee { base: 500, ppm: 0 },
+        max: 2_000,
+        slack: licash_swaps::MIN_SLACK,
+    };
+    let swaps = Swaps::start_paying(&hubs, 0x52, TERMS, (node.clone(), lightning));
+    let phone = hubs.phone(1_000);
+    let preimage = [7; 32];
+    let request = node.invoice(100_000, lock_hash(&preimage), 6, Outcome::Pay(preimage));
+
+    // Offered all the same, its fee said: the owner's to pay or not.
+    let quote = via_quote(&phone, &request);
+    let provider = quote.provider.clone();
+    assert_eq!(provider.url, swaps.url());
+    assert_eq!(provider.fee, 500);
+    assert!(provider.fee > licash_mobile::usual_fee(quote.amount));
+    let paying = phone
+        .pay_invoice_via(
+            request,
+            quote.hub,
+            provider.url,
+            provider.fee,
+            provider.lock_fee,
+        )
+        .unwrap();
+    assert_eq!((paying.kind, paying.amount), (Kind::Lightning, 100));
+}
+
+#[test]
 fn an_invoice_is_paid_through_the_next_provider_if_one_fails_before_locking() {
     let hubs = Hubs::start();
     let lightning = |node: &Fake| swaps::Lightning {

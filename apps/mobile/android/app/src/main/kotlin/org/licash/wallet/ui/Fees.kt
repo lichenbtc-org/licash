@@ -127,6 +127,15 @@ internal fun invoiceFee(quote: InvoiceQuote): FeeBreakdown {
     else FeeBreakdown(quote.amount, quote.fee, parts, explanation = "The swap provider's fee includes Lightning routing.")
 }
 
+/**
+ * Said before paying a provider's `fee` on `amount` above the `usual` one
+ * ([org.licash.core.usualFee]): paid if she agrees, never refused for it.
+ * None at or below it.
+ */
+internal fun highFee(fee: ULong, amount: ULong, usual: ULong): String? =
+    if (fee <= usual) null else "High fee: ${share(fee, amount)} of the amount, more than the usual " +
+        "${sat(usual)}. Pay only if that's fine with you."
+
 /** A move's fee as recorded: the hub's on the lock and the swap provider's. */
 internal fun swapFee(amount: ULong, fee: ULong, hub: ULong, provider: ULong): FeeBreakdown {
     val parts = feeParts(fee, listOf("Hub" to hub, "Swap provider" to provider))

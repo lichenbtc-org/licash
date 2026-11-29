@@ -460,8 +460,12 @@ the background, and while the app is open their terms are asked every few
 minutes and kept for 10 minutes, so a quote (moving notes, paying an
 invoice or on Bitcoin, receiving) asks no provider: it is made from the
 kept terms, the cheapest first. Paying asks the chosen provider again,
-alongside the hub, and is refused if its fee rose; should it fail before
-any notes are locked, the next provider costing no more is tried.
+alongside the hub, and is refused if its fee and the hub's together rose
+above what was agreed (one of them alone may be more, the other less);
+should it fail before any notes are locked, the next provider costing no
+more is tried. An invoice is offered through providers whatever they ask:
+one above what a swap usually costs (1% and 100 sat) is marked "High fee",
+the owner's to pay or not. Moves the wallet makes by itself keep that cap.
 
 ### Testing against the command line
 
