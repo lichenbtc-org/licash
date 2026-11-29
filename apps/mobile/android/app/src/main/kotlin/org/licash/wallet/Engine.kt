@@ -100,6 +100,7 @@ import org.licash.core.setLogger
 import org.licash.core.stateBundleMost
 import org.licash.core.walletExists
 import org.licash.wallet.ui.Progress
+import org.licash.wallet.ui.fitting
 import org.licash.wallet.ui.shownName
 import org.licash.wallet.ui.stages
 
@@ -1877,6 +1878,18 @@ class Engine(context: Context) {
             cached.first
         } else {
             local { it.contractQuote(hub) }.also { quotes[hub] = Triple(it, onchain, System.currentTimeMillis()) }
+        }
+    }
+
+    /**
+     * A vault a coin held pays for whole at a hub opening them, asked now
+     * as [offer] asks now and then: the first hub's whose quote one fits
+     * ([fitting]). None if none does, or none could be asked.
+     */
+    suspend fun protectable(): ContractQuote? {
+        val hubs = io { local { it.hubs() } }.getOrNull() ?: return null
+        return hubs.filter { it.contracts?.full == false }.firstNotNullOfOrNull { hub ->
+            contractQuote(hub.url).getOrNull()?.takeIf { fitting(it).isNotEmpty() }
         }
     }
 

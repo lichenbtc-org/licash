@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.licash.core.ContractQuote
 import org.licash.core.ExtraCode
 import org.licash.core.FeesRaised
 import org.licash.core.InvoiceQuote
@@ -154,7 +155,11 @@ fun Send(
     var empty by remember { mutableStateOf(false) }
     // Protection offered, the balance being too little to pay.
     var protecting by remember { mutableStateOf(false) }
-    val offer = ui.offer?.takeIf { ui.opening == null }
+    // None offered unasked yet (looked for now and then, or declined): a
+    // hub's quote asked once too little is held, so a vault comes first
+    // whenever one takes a coin held.
+    var quoted by remember { mutableStateOf<ContractQuote?>(null) }
+    val offer = (ui.offer ?: quoted)?.takeIf { ui.opening == null }
     if (protecting && offer != null) {
         OfferSheet(engine, offer, !behind(ui)) {
             protecting = false
@@ -532,38 +537,44 @@ fun Send(
                             )
                             is Step.FeeRose -> Ask("The fee went up", feeRose(s.agreed, s.asked), "See new price", s.requote, back)
                             is Step.Failed -> Ask(s.title, s.why, "Try again", { step = Step.Looking }, back, failed = true)
-                            is Step.AddFirst -> Outcome(
-                                Tone.ASK,
-                                if (ui.balance.notes > 0uL) "Not enough in your balance" else "Your bitcoin isn't in your balance yet",
-                                "${s.why}\n\n" + addFirst(s.addable, s.offered && offer != null),
-                                detailTag = "ask",
-                            ) {
-                                // On its way only: nothing to do but wait.
-                                // Protected first where offered, as on the page for what is on Bitcoin.
-                                val protectable = s.offered && offer != null
-                                if (protectable) {
-                                    BigButton("Add to balance, protected", Modifier.fillMaxWidth().testTag("protect-it")) {
-                                        protecting = true
-                                    }
-                                    Spacer(Modifier.height(12.dp))
-                                }
-                                if (s.addable) {
-                                    BigButton(
-                                        if (protectable) "Add without protection" else "Add to balance",
-                                        Modifier.fillMaxWidth().testTag("add-to-balance"),
-                                        quiet = protectable,
-                                    ) {
-                                        step = Step.Busy
-                                        scope.launch {
-                                            step = engine.moveLargest().fold(
-                                                { Step.Adding(it.amount) },
-                                                { Step.Failed(explain(it), "Couldn't add it") },
-                                            )
+                            is Step.AddFirst -> {
+                                LaunchedEffect(s) { if (ui.offer == null && s.addable) quoted = engine.protectable() }
+                                // Protected first where a hub takes a coin, as on the page for what is onchain.
+                                val protectable = offer != null && fitting(offer).isNotEmpty()
+                                Outcome(
+                                    Tone.ASK,
+                                    if (ui.balance.notes > 0uL) "Not enough in your balance" else "Your bitcoin isn't in your balance yet",
+                                    "${s.why}\n\n" + addFirst(s.addable, protectable),
+                                    detailTag = "ask",
+                                ) {
+                                    // On its way only: nothing to do but wait.
+                                    if (protectable) {
+                                        BigButton("Add to balance, protected", Modifier.fillMaxWidth().testTag("protect-it")) {
+                                            protecting = true
                                         }
+                                        Spacer(Modifier.height(12.dp))
                                     }
-                                    Spacer(Modifier.height(12.dp))
+                                    val add = @Composable {
+                                        BigButton(
+                                            if (protectable) "Add without protection" else "Add to balance",
+                                            Modifier.fillMaxWidth().testTag("add-to-balance"),
+                                            quiet = protectable,
+                                        ) {
+                                            step = Step.Busy
+                                            scope.launch {
+                                                step = engine.moveLargest().fold(
+                                                    { Step.Adding(it.amount) },
+                                                    { Step.Failed(explain(it), "Couldn't add it") },
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(12.dp))
+                                    }
+                                    // A vault first: adding without one is there, folded.
+                                    if (s.addable && protectable) More(modifier = Modifier.testTag("add-more")) { add() }
+                                    if (s.addable && !protectable) add()
+                                    BigButton("Cancel", Modifier.fillMaxWidth().testTag("cancel"), quiet = true, onClick = back)
                                 }
-                                BigButton("Cancel", Modifier.fillMaxWidth().testTag("cancel"), quiet = true, onClick = back)
                             }
                             is Step.Adding -> Told("Adding ${sat(s.amount)}", ADDING, back)
                             is Step.TooMuch -> Outcome(
@@ -599,8 +610,8 @@ fun Send(
  */
 internal fun addFirst(addable: Boolean, offered: Boolean): String = when {
     !addable -> "You pay from your balance, and your bitcoin is still on its way to it. Try again once it has arrived."
-    offered -> "You pay from your balance. Add your bitcoin to it: protect it first, covered by a contract " +
-        "at your hub, for a fee, or add your largest coin now without protection."
+    offered -> "You pay from your balance. Open a vault with your bitcoin: protect it first, and it joins your " +
+        "balance covered by a contract at your hub, for a fee. Adding it without protection is under More."
     else -> "You pay from your balance. Add your largest coin to it now, held at your hub without protection."
 }
 

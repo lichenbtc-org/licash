@@ -44,6 +44,9 @@ class WordsTest {
         assertTrue(addFirst(addable = false, offered = true).contains("on its way"))
         assertTrue(addFirst(addable = true, offered = true).contains("protect it first"))
         assertFalse(addFirst(addable = true, offered = false).contains("protect it first"))
+        // A vault first, adding without one folded under More.
+        assertTrue(addFirst(addable = true, offered = true).contains("Open a vault"))
+        assertTrue(addFirst(addable = true, offered = true).contains("without protection is under More"))
     }
 
     @Test

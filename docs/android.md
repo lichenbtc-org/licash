@@ -139,9 +139,10 @@ open. That page is always one tap from the balance: its row says "Add it
 to your balance, protected or not" while bitcoin is held and nothing is
 being added, and the Bitcoin address in Receive points there. A payment that finds too little to pay with, in notes or none, while
 bitcoin is held or coming, says so in plain words and offers to fix it:
-"Add to balance, protected" opens the protection offered for it, if any,
-and "Add without protection" (or "Add to balance" with none offered) moves
-the largest coin in; a coin still on its way gets no button, and with
+"Add to balance, protected" opens a vault for it first, whenever a hub
+opening them takes a coin held (offered unasked, or asked there and then),
+and "Add without protection", folded under More (or "Add to balance" with
+no vault to open), moves the largest coin in; a coin still on its way gets no button, and with
 nothing held, Receive. While protection is being set up, Home says
 so instead of how much is protected.
 
