@@ -453,7 +453,7 @@ private fun ColumnScope.Fund(
                             here && offer == null -> NO_VAULT_YET
                             else -> null
                         }
-                        FundingStage.OPENING -> openingSays(vault?.step).takeIf { here }
+                        FundingStage.OPENING -> (if (ui.openWaits) CATCHING_UP_FIRST else openingSays(vault?.step)).takeIf { here }
                         else -> null
                     },
                     last = step == FundingStage.READY,
@@ -493,7 +493,7 @@ private fun ColumnScope.Fund(
                             }
                         }
                         step == FundingStage.OPENING && here -> {
-                            { Opening(engine, vault, money) }
+                            { Opening(engine, vault, money, waits = ui.openWaits) }
                         }
                         else -> null
                     },
@@ -521,10 +521,14 @@ internal fun leaveWords(at: FundingStage, hides: Boolean): String = when {
 
 /** The vault being set up: how far, how fast, and what it is, kept in sight until it protects. */
 @Composable
-private fun Opening(engine: Engine, vault: Contract?, money: (String?) -> Unit) {
+private fun Opening(engine: Engine, vault: Contract?, money: (String?) -> Unit, waits: Boolean) {
     val colors = MaterialTheme.colorScheme
     val step = vault?.step
     Column(Modifier.fillMaxWidth()) {
+        // Nothing asked of the hub yet: to cancel, back to opening it.
+        if (waits) {
+            TextButton(onClick = engine::cancelOpening, modifier = Modifier.testTag("cancel-opening")) { Text("Cancel") }
+        }
         if (step != null) {
             LinearProgressIndicator(
                 progress = { setup(step).first / SETUP_STEPS },

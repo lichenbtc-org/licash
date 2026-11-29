@@ -99,10 +99,8 @@ import org.licash.core.findBackup
 import org.licash.core.setLogger
 import org.licash.core.stateBundleMost
 import org.licash.core.walletExists
-import org.licash.wallet.ui.Progress
 import org.licash.wallet.ui.fitting
 import org.licash.wallet.ui.shownName
-import org.licash.wallet.ui.stages
 
 /** What the screens show. */
 data class Ui(
@@ -155,6 +153,11 @@ data class Ui(
     val exits: List<ContractExit> = emptyList(),
     /** The hub a contract is being opened at, while one is. */
     val opening: String? = null,
+    /**
+     * Whether that opening waits to catch up with Bitcoin first: nothing
+     * asked or signed yet, so it may be canceled ([Engine.cancelOpening]).
+     */
+    val openWaits: Boolean = false,
     /**
      * The contract offered for what was paid on Bitcoin, if any: opened only
      * once its owner accepts it, and not offered unasked once `offerDeclined`.
@@ -562,16 +565,27 @@ class Engine(context: Context) {
     }
 
     /**
-     * What to tell of a step that needs the wallet's coins on Bitcoin known
-     * while the app is behind it, with how far it is: none once caught up.
+     * The light client, once the app is caught up with Bitcoin, as a step
+     * needing the wallet's coins on Bitcoin known asks: waited for, in
+     * memory only, for as long as `still` holds; null if it no longer does.
      */
-    private fun stillCatchingUp(): String? {
-        val ui = state.value
-        if (!behind(ui)) return null
-        val step = stages(ui).firstOrNull { it.state != Progress.DONE } ?: return null
-        return "Still catching up with Bitcoin (${step.name.lowercase()}: ${step.detail}): " +
-            "try again once caught up."
+    private suspend fun caughtUp(waits: () -> Unit = {}, still: () -> Boolean = { true }): LightClient? {
+        var said = false
+        while (still()) {
+            val light = light
+            if (light != null && !behind(state.value)) return light
+            if (!said) {
+                AppLog.info("waiting to catch up with Bitcoin first")
+                waits()
+            }
+            said = true
+            delay(CATCH_UP_POLL_MS)
+        }
+        return null
     }
+
+    /** Which opening of a contract is the live one: another, or one canceled, gives up. */
+    private val openings = java.util.concurrent.atomic.AtomicLong()
 
     /** Since when, in sight, the app is behind Bitcoin ([SystemClock.elapsedRealtime]). */
     private var behindSince: Long? = null
@@ -1828,8 +1842,8 @@ class Engine(context: Context) {
 
     /** Move the largest coin on Bitcoin, whole and alone, into Licash now, one cashed out here too. */
     suspend fun moveLargest(): Result<Activity> = io {
-        val light = light ?: throw LicashException.Unavailable("not connected to Bitcoin yet")
-        stillCatchingUp()?.let { throw LicashException.Unavailable(it) }
+        // Caught up first, however long: whoever asked waits, or leaves.
+        val light = caughtUp() ?: throw LicashException.Unavailable("not connected to Bitcoin yet")
         val moving = locked { it.moveLargestToLicash(GoChain(light)) }
         refresh()
         poke()
@@ -1941,23 +1955,29 @@ class Engine(context: Context) {
      * Told once signed, or why not. One at a time.
      */
     fun openContract(hub: String, maxPrice: ULong, chosen: Chosen? = null) {
-        val light = light
-        if (light == null) {
-            notices.tryEmit(Event("Not connected to Bitcoin yet: try again in a moment."))
-            return
-        }
-        stillCatchingUp()?.let {
-            notices.tryEmit(Event(it))
-            return
-        }
+        // Behind Bitcoin, or not connected yet: opened once caught up, its
+        // first step, cancelable until then as nothing is asked or signed.
         var started = false
         state.update {
             started = it.opening == null
             if (started) it.copy(opening = hub, offer = null, openFailed = null) else it
         }
         if (!started) return
+        val mine = openings.incrementAndGet()
         AppLog.info("opening a contract at $hub${chosen?.let { " of ${it.cap} sat over ${it.blocks} blocks" } ?: ""}")
         scope.launch {
+            val waited = { state.update { it.copy(openWaits = true) } }
+            val light = caughtUp(waited) { openings.get() == mine } ?: run {
+                AppLog.info("opening a contract at $hub canceled while catching up")
+                return@launch
+            }
+            // Asked of the hub from here on: no longer to cancel.
+            var asking = false
+            state.update {
+                asking = openings.get() == mine
+                if (asking) it.copy(openWaits = false) else it
+            }
+            if (!asking) return@launch
             try {
                 val chain = GoChain(light)
                 val opened = local {
@@ -1979,10 +1999,22 @@ class Engine(context: Context) {
             } finally {
                 // What is left on Bitcoin is offered for afresh.
                 offeredFor = null
-                state.update { it.copy(opening = null) }
+                state.update { it.copy(opening = null, openWaits = false) }
                 refresh()
                 poke()
             }
+        }
+    }
+
+    /**
+     * Cancel the contract being opened while it waits to catch up with
+     * Bitcoin ([Ui.openWaits]): nothing asked or signed yet. None once it is.
+     */
+    fun cancelOpening() {
+        state.update {
+            if (!it.openWaits) return@update it
+            openings.incrementAndGet()
+            it.copy(opening = null, openWaits = false)
         }
     }
 
@@ -2268,6 +2300,9 @@ class Engine(context: Context) {
         private const val PUSH_WAIT_S = 20u
         private const val AWAY_MS = 60_000L
         private const val CATCH_UP_AFTER_MS = 15_000L
+
+        /** How often a step waiting to catch up with Bitcoin looks again ([caughtUp]). */
+        private const val CATCH_UP_POLL_MS = 1_000L
         private const val BACKUP_REST_MS = 30_000L
         private const val BACKUP_MOST_MS = 5 * 60_000L
         private const val BACKUP_LOOK_MS = 3600_000L

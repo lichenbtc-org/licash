@@ -521,8 +521,10 @@ cover and of one four times larger) apart from her reserve, "refundable", each w
 (i) saying what it is. Its button says "Protect for" the cost, or "Add for"
 it when offered for a coin on Bitcoin (titled "Add to balance, protected":
 the coin is safe already on Bitcoin, what it gains is being spendable in
-Licash), and "Waiting for Bitcoin" until the app is caught up, as opening
-needs. A hub's "Fees and limits" lists its opening fee ("Flat, the same for any size"), interest, reserve,
+Licash). Behind Bitcoin, it is asked all the same, a line under the
+button saying so: opening waits to catch up first ("Catching up with
+Bitcoin first", with a Cancel while nothing is asked of the hub), then
+goes on by itself. Adding a coin without protection waits the same way. A hub's "Fees and limits" lists its opening fee ("Flat, the same for any size"), interest, reserve,
 covers and length a short row each. Opening uploads about 250 MB (the garbled instances the hub keeps, 25 MB each) and takes a few minutes, then a confirmation on Bitcoin,
 in the background, one at a time, the step it is at shown; several
 contracts at a hub, and at several hubs, add up. Each says what it covers

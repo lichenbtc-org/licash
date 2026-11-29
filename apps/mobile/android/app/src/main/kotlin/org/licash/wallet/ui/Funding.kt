@@ -172,6 +172,9 @@ internal fun turnedOn(before: Map<String, ContractState>, now: List<Contract>): 
         (before[it.id] == ContractState.Opening || before[it.id] == ContractState.Confirming)
 }
 
+/** What a vault being opened says while it waits to catch up with Bitcoin, its first step. */
+internal const val CATCHING_UP_FIRST = "Catching up with Bitcoin first. It opens by itself once done."
+
 /** Said in a line where a vault turning on does not take her away from: paying or being paid. */
 internal const val VAULT_ON = "Your vault is ready"
 

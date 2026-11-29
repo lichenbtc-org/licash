@@ -283,7 +283,7 @@ internal fun ChooseSheet(
  * refundable, and what of the coin joins her balance once its funding
  * confirms: the coin is spent whole. How long, and the cost itemized, under
  * More. Offered unasked, it can be declined. Not paid for until the app is
- * caught up with Bitcoin (`ready`), as opening it needs.
+ * caught up with Bitcoin (`ready`), as opening it needs: else it waits for it.
  *
  * With no coin to pay it, she is told to cash out to herself first.
  */
@@ -535,11 +535,20 @@ internal fun Choosing(
     Spacer(Modifier.height(8.dp))
     if (coin != null) {
         BigButton(
-            if (ready) "$verb for ${sat(cost)}" else "Waiting for Bitcoin",
+            "$verb for ${sat(cost)}",
             Modifier.fillMaxWidth().testTag("protect"),
-            enabled = fit != null && ready,
+            enabled = fit != null,
         ) {
             open(Chosen(capped, blocks, coin.outpoint), price)
+        }
+        // Behind Bitcoin: asked now all the same, set up once caught up.
+        if (!ready) {
+            Text(
+                OPENS_ONCE_CAUGHT_UP,
+                modifier = Modifier.padding(top = 6.dp).testTag("protect-waits"),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
         }
     }
     decline?.let {
@@ -547,6 +556,10 @@ internal fun Choosing(
         BigButton("Not now", Modifier.fillMaxWidth().testTag("decline-offer"), quiet = true, onClick = it)
     }
 }
+
+/** Said under the button opening a vault while the app is behind Bitcoin. */
+internal const val OPENS_ONCE_CAUGHT_UP = "The app is still catching up with Bitcoin. Your vault starts opening " +
+    "as soon as it has, and you can cancel until then."
 
 /** What a protection's size is called where it is chosen: the most it protects. */
 internal const val PROTECTED_AMOUNT = "Protected amount"

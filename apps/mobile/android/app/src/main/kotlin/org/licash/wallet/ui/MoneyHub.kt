@@ -192,8 +192,12 @@ internal fun HubPage(
             }
             if (opening && !stepping) {
                 if (covers.isNotEmpty()) Divider()
-                Entry("Setting up", sub = SETUP_TAKES, tag = "opening")
+                Entry("Setting up", sub = if (ui.openWaits) CATCHING_UP_FIRST else SETUP_TAKES, tag = "opening")
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 12.dp))
+                // Nothing asked of the hub yet: to cancel.
+                if (ui.openWaits) {
+                    TextButton(onClick = engine::cancelOpening, modifier = Modifier.testTag("cancel-opening")) { Text("Cancel") }
+                }
             }
             paidHere.forEachIndexed { i, p ->
                 if (i > 0 || covers.isNotEmpty() || (opening && !stepping)) Divider()
