@@ -89,6 +89,14 @@ class FormatTest {
     }
 
     @Test
+    fun an_onion_service_is_told_by_its_host() {
+        assertTrue(onion("http://abc.onion"))
+        assertTrue(onion("http://ABC.ONION:8080/v1"))
+        assertFalse(onion("https://onion.example/x.onion"))
+        assertFalse(onion("https://hub.example"))
+    }
+
+    @Test
     fun no_provider_is_said_without_naming_providers() {
         assertEquals(
             "No one can send 20,000 sat onchain right now. Try less, or later.",

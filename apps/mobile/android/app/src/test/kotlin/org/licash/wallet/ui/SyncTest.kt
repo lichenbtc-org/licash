@@ -174,6 +174,10 @@ class SyncTest {
         val down = hubLink(mapOf("https://hub.example" to false))
         assertEquals(Reach.DOWN, down.reach)
         assertEquals("hub.example", down.name)
+        // An onion service with Tor off: never asked, said to need Tor; asked with it on.
+        val onion = ui.copy(hubs = listOf(hub().copy(url = "http://abc.onion")), hubsReached = mapOf("http://abc.onion" to false))
+        assertEquals(Link("abc.onion", Reach.DOWN, NEEDS_TOR), links(onion).last())
+        assertEquals("Not answering", links(onion.copy(tor = true, torStatus = null)).last().detail)
         // No mailbox: no relays looked in, none said.
         assertTrue(links(ui).none { it.name == RELAYS })
         val mail = ui.copy(hubs = listOf(hub().copy(mailbox = true)), hubsReached = mapOf("https://hub.example" to true))

@@ -263,6 +263,11 @@ class Engine(context: Context) {
 
     private val files = context.filesDir
     private val walletDir = File(files, "wallet").path
+
+    init {
+        // Before Tor is read: a wallet of an earlier version keeps its default.
+        prefs.keepEarlierTor(walletExists(walletDir))
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val lightLock = Mutex()
@@ -1005,6 +1010,11 @@ class Engine(context: Context) {
         val reached = state.value.hubsReached.filterKeys { url -> hubs.any { it.url == url } }.toMutableMap()
         val took = state.value.hubsMs.filterKeys { url -> hubs.any { it.url == url } }.toMutableMap()
         for (hub in hubs) {
+            // An onion service with Tor off: never reached, not tried.
+            if (!prefs.tor && onion(hub.url)) {
+                reached.remove(hub.url)
+                continue
+            }
             // One not answering lately passed over at once, not waited on
             // again with the wallet held.
             reached[hub.url] = try {
@@ -1483,7 +1493,7 @@ class Engine(context: Context) {
 
     /**
      * The wallet `open` makes, there being none: its network the app's from
-     * now on, and Tor as that network has it unless chosen.
+     * now on, and Tor as the app has it ([Prefs.tor]: off unless chosen).
      */
     private suspend fun restored(open: () -> Wallet): Result<Unit> = io {
         mutex.withLock {
@@ -2231,8 +2241,7 @@ class Engine(context: Context) {
     /** The network of the wallet to make, its light client started now. */
     suspend fun setNetwork(network: Network): Result<Unit> = io {
         mutex.withLock {
-            // A wallet there but failing to open keeps its network, and so
-            // the Tor default that follows it.
+            // A wallet there but failing to open keeps its network.
             check(!walletExists(walletDir)) { "the wallet's network is chosen once" }
             prefs.network = network
         }

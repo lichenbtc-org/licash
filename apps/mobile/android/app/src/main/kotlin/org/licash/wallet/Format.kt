@@ -140,6 +140,9 @@ private val NO_SWAP = Regex(
 )
 private val AMOUNT = Regex("\\b(\\d{4,}) sat\\b")
 
+/** Whether `url` is that of an onion service: reached only through Tor. */
+fun onion(url: String): Boolean = host(url).substringBefore(':').lowercase().endsWith(".onion")
+
 /**
  * The host of a hub's `url`, to name it short: with its port if it names
  * one, as hubs sharing a host do.

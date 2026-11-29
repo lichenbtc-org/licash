@@ -43,6 +43,7 @@ import org.licash.wallet.Engine
 import org.licash.wallet.Ui
 import org.licash.wallet.digits
 import org.licash.wallet.explain
+import org.licash.wallet.onion
 
 /** Where a step of catching up with Bitcoin stands. */
 enum class Progress { DONE, DOING, WAITING }
@@ -208,6 +209,9 @@ enum class Reach { UP, GOING, DOWN }
 /** A connection the app needs, how it stands in a few words, and how long it last took to answer, if known. */
 data class Link(val name: String, val reach: Reach, val detail: String, val ms: Long? = null)
 
+/** What a hub that is an onion service says with Tor off: never asked. */
+internal const val NEEDS_TOR = "Needs Tor: turn it on in Settings"
+
 /**
  * The app's connections: Tor if on, then Bitcoin, up once caught up (a
  * wallet with no hub yet does not look for payments, and is not behind).
@@ -234,6 +238,11 @@ fun links(ui: Ui, stale: Boolean = true): List<Link> {
         else -> Link(BITCOIN, Reach.GOING, said(step, ui.developer), ping)
     }
     for (hub in ui.hubs) {
+        // An onion service with Tor off: never asked.
+        if (!ui.tor && onion(hub.url)) {
+            out += Link(name(hub.url), Reach.DOWN, NEEDS_TOR)
+            continue
+        }
         out += when (ui.hubsReached[hub.url]) {
             true -> Link(name(hub.url), Reach.UP, "Reached", ui.hubsMs[hub.url])
             false -> Link(name(hub.url), Reach.DOWN, "Not answering")

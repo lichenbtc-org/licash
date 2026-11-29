@@ -225,7 +225,14 @@ directory cache), About (the
 version, the storage used and the logs to export) and advanced mode, whose
 own page holds the notes, the log, the limit for renewing notes, the light
 client's settings, resetting its chain state and deleting the wallet.
-The app runs one Tor client and starts the light client
+Tor is off by default, to be quick: a wallet made by an earlier version,
+which had it on by default (but on regtest), keeps it as it had it, written
+down once at the first launch of this one as if chosen. With Tor off, hubs
+and swap providers announced only as onion services are never asked (a
+service announcing a clear URL too is asked there), relays that are onion
+services are left out, and a hub added at an onion address shows "Needs
+Tor" under Network, never asked until Tor is on. With Tor on, the app runs
+one Tor client and starts the light client
 through it at launch, wallet or not: catching up starts before a wallet is
 made. A wallet made before it caught up is born at the block the release
 pins for its network (regtest: the first), never scanned from the start.

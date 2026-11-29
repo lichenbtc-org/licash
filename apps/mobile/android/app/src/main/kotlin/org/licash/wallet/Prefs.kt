@@ -3,6 +3,18 @@ package org.licash.wallet
 import android.content.Context
 import org.licash.core.Network
 
+/** Marks Tor's earlier default kept for a wallet made before ([Prefs.keepEarlierTor]). */
+private const val TOR_OFF_BY_DEFAULT = "tor_off_by_default"
+
+/**
+ * What [Prefs.tor] is written as for a wallet of an earlier version, Tor on
+ * by default then but on regtest: none once `done` (a wallet made since
+ * starts with Tor off), with no wallet here, or Tor `chosen` already. A
+ * wallet here that may not open keeps Tor as it had it all the same.
+ */
+internal fun earlierTor(done: Boolean, walletHere: Boolean, chosen: Boolean, network: Network): Boolean? =
+    if (done || !walletHere || chosen) null else network != Network.REGTEST
+
 /** What the app keeps besides the wallet: settings, mostly for developers. */
 class Prefs(context: Context) {
     private val prefs = context.getSharedPreferences("licash", Context.MODE_PRIVATE)
@@ -34,12 +46,29 @@ class Prefs(context: Context) {
         set(url) = prefs.edit().putString("explorer", url.trim()).apply()
 
     /**
-     * Hubs and relays reached through Tor: by default but on regtest, whose
-     * services are local. [network] is that of the wallet, chosen once.
+     * Hubs and relays reached through Tor: off unless chosen, to be quick.
+     * A wallet of an earlier version, which had it on by default but on
+     * regtest, keeps it as it was ([keepEarlierTor]).
      */
     var tor: Boolean
-        get() = prefs.getBoolean("tor", network != Network.REGTEST)
+        get() = prefs.getBoolean("tor", false)
         set(on) = prefs.edit().putBoolean("tor", on).apply()
+
+    /**
+     * Run once at start, before [tor] is read: a wallet here from before Tor
+     * was off by default, Tor never chosen, has its earlier default written
+     * down as chosen. Then marked done whatever, so that a wallet made later
+     * starts with Tor off.
+     */
+    fun keepEarlierTor(walletHere: Boolean) {
+        val done = prefs.getBoolean(TOR_OFF_BY_DEFAULT, false)
+        if (done) return
+        val earlier = earlierTor(done, walletHere, chosen = prefs.contains("tor"), network = network)
+        prefs.edit().apply {
+            earlier?.let { putBoolean("tor", it) }
+            putBoolean(TOR_OFF_BY_DEFAULT, true)
+        }.commit()
+    }
 
     /**
      * What the owner said protection is mostly for, by name, if ever said:
