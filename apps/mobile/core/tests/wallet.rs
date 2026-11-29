@@ -1864,10 +1864,44 @@ fn a_phone_paying_a_code_naming_no_mailbox_hands_it_over_though_its_hub_keeps_it
     let paid = alice.pay(code.to_string(), None, None, None).unwrap();
     assert!(paid.kept && !paid.delivered, "{paid:?}");
     let handover = paid.handover.unwrap();
+    let handed = handover.clone();
     // Collected at the hub, or handed over: taken once.
     assert_eq!(bob.collect().unwrap().len(), 1);
     assert!(invalid(bob.receive(handover, false)).contains("received already"));
     assert_eq!(notes(&bob), 500);
+    // Handed again, the same payment.
+    assert_eq!(alice.handover(paid.id.clone()).unwrap(), handed);
+}
+
+#[test]
+fn a_phone_takes_a_payment_handed_over_to_one_of_its_extra_codes() {
+    let net = Net::keeping();
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let bob = net.wallet("bob", net.height());
+    bob.add_code("Bob online".into()).unwrap();
+    let asked = bob.extra_code(1, Some(500)).unwrap();
+    let paid = alice.pay(asked.qr, None, None, None).unwrap();
+    let handover = paid.handover.expect("no mailbox at an extra code");
+
+    // Handed over before collected: taken at the code, its line the code's.
+    let taken = bob.receive(handover.clone(), false).unwrap();
+    assert_eq!(
+        (taken.id.as_str(), taken.amount, taken.kind),
+        (paid.id.as_str(), 500, Kind::Received)
+    );
+    assert_eq!(taken.code.as_deref(), Some("Bob online"));
+    assert!(invalid(bob.receive(handover, false)).contains("received already"));
+    // Paid on to Bob's own as collected, the inbox's copy not taken twice.
+    bob.collect().unwrap();
+    let line = bob
+        .history()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.id == paid.id)
+        .unwrap();
+    assert!(line.state == State::Done && line.fee > 0, "{line:?}");
+    assert_eq!(notes(&bob), 500 - line.fee);
 }
 
 /// HTTP to a hub, losing every request that posts.

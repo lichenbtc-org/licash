@@ -178,6 +178,35 @@ impl<T: Transport> Wallet<T> {
         Ok(collected)
     }
 
+    /// Take `payment`, handed over rather than collected at its hub's inbox,
+    /// at the extra code it pays, if it pays one: kept by that code's
+    /// wallet, which pays it on to this one as it does what it collects
+    /// ([`Wallet::collect_codes`]). Its hub must be one this wallet trusts:
+    /// added to that code's wallet if it has not yet. Else as
+    /// [`Wallet::receive`] fails: [`Error::PaysNothing`] if it pays none.
+    pub async fn receive_at_code(
+        &self,
+        payment: &licash_api::Payment,
+    ) -> Result<(u32, Received), Error> {
+        // Under a keyset of a hub trusted here: its URL as this wallet has it.
+        let url = self.open_payment(payment)?.url;
+        for code in self.codes()? {
+            let wallet = self.code_wallet(code.index)?;
+            let received = match wallet.receive(payment) {
+                Err(Error::UnknownHub(_)) => {
+                    wallet.add_hub(&url).await?;
+                    wallet.receive(payment)
+                }
+                received => received,
+            };
+            match received {
+                Err(Error::PaysNothing) => continue,
+                received => return received.map(|r| (code.index, r)),
+            }
+        }
+        Err(Error::PaysNothing)
+    }
+
     async fn collect_code(
         &self,
         index: u32,

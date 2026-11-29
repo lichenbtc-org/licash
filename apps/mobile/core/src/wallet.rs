@@ -1177,13 +1177,31 @@ impl Wallet {
         let received = match self.wallet.receive(&payment) {
             Err(licash_wallet::Error::UnknownHub(url)) if trust => {
                 self.operation(self.wallet.add_hub(&url))?;
-                self.wallet.receive(&payment)?
+                self.wallet.receive(&payment)
+            }
+            received => received,
+        };
+        let received = match received {
+            // Paid to one of its extra codes: taken there, paid on as it is
+            // when collected, its line that of the code's.
+            Err(licash_wallet::Error::PaysNothing) => {
+                let (_, received) = self.operation(self.wallet.receive_at_code(&payment))?;
+                let (lines, _) = self.code_lines()?;
+                let line = lines.into_iter().find(|a| a.id == received.id);
+                return line.ok_or_else(|| LicashError::failed("taken at a code, then gone"));
             }
             received => received?,
         };
         self.unlink();
         let note = self.wallet.payment_note(&received.id)?;
         Ok(received_activity(&received, note.as_ref()))
+    }
+
+    /// The payment `id` the wallet made, once done, as [`Paid::handover`]
+    /// has it: to hand its payee again, should they not have it.
+    pub fn handover(&self, id: String) -> Result<String, LicashError> {
+        let payment = self.wallet.payment(&id)?;
+        serde_json::to_string(&payment).map_err(LicashError::failed)
     }
 
     /// Take the payments in the wallet's mailbox, on the relays its hubs
