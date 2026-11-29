@@ -981,6 +981,45 @@ fn a_phone_pays_an_invoice_through_a_provider_when_no_hub_pays_it() {
 }
 
 #[test]
+fn an_invoice_under_way_is_out_of_the_balance_from_the_start() {
+    let hubs = Hubs::start();
+    let node = Arc::new(Fake::new());
+    node.tip(3, [0; 32]);
+    let lightning = swaps::Lightning {
+        node: node.pubkey(),
+        fee: Fee {
+            base: 2,
+            ppm: 10_000,
+        },
+        max: 2_000,
+        slack: licash_swaps::MIN_SLACK,
+    };
+    let _swaps = Swaps::start_paying(&hubs, 0x52, TERMS, (node.clone(), lightning));
+    let phone = hubs.phone(1_000);
+    let total = |phone: &Wallet| {
+        let b = phone.balance().unwrap();
+        b.notes + b.notes_pending
+    };
+    assert_eq!(total(&phone), 1_000);
+    // In flight at the provider's node until resolved.
+    let request = node.invoice(100_000, lock_hash(&[7; 32]), 6, Outcome::Hang);
+    let quote = via_quote(&phone, &request);
+    let provider = quote.provider.clone();
+    let paying = phone
+        .pay_invoice_via(
+            request,
+            quote.hub.clone(),
+            provider.url,
+            provider.fee,
+            provider.lock_fee,
+        )
+        .unwrap();
+    assert_eq!(paying.state, State::Pending);
+    // The 100 and its fees of 4 gone at once, the change alone pending.
+    assert_eq!(total(&phone), 1_000 - 104);
+}
+
+#[test]
 fn a_provider_asking_more_than_usual_is_offered_and_paid_if_agreed() {
     let hubs = Hubs::start();
     let node = Arc::new(Fake::new());

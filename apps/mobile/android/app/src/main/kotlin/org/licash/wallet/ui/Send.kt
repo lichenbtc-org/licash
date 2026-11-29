@@ -53,10 +53,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.licash.core.Activity
 import org.licash.core.ContractQuote
 import org.licash.core.ExtraCode
 import org.licash.core.FeesRaised
 import org.licash.core.InvoiceQuote
+import org.licash.core.Kind
 import org.licash.core.LicashException
 import org.licash.core.LnurlPay
 import org.licash.core.PayQuote
@@ -101,11 +103,12 @@ private sealed interface Step {
     data class Payout(val quote: PayoutQuote, val asked: ULong? = null) : Step
     data object Busy : Step
     data object Quoting : Step
-    data class PayingOut(val amount: ULong, val depth: UInt) : Step
+    data class PayingOut(val amount: ULong, val depth: UInt, val activity: Activity? = null) : Step
     /** To the code `code`, if one; `kept` at its hub for the payee to collect. */
     data class Sent(val amount: ULong, val handover: String?, val code: String? = null, val kept: Boolean = false) : Step
     data class Paid(val amount: ULong, val fee: ULong) : Step
-    data object Later : Step
+    /** Under way: its `activity` if known, else the swap it waits for, found in the history. */
+    data class Later(val activity: Activity? = null) : Step
     data class Received(val amount: ULong) : Step
     data class Trust(val payment: String, val hub: String) : Step
     /** A provider's or gateway's fee risen since its quote: `requote` to see the new price. */
@@ -147,6 +150,8 @@ fun Send(
     ownAddress: String? = null,
     cashOutAmount: ULong? = null,
     toReceive: (() -> Unit)? = null,
+    // A payment under way, opened to follow it.
+    progress: ((Activity) -> Unit)? = null,
     back: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -290,7 +295,7 @@ fun Send(
             { Step.Sent(it.amount, it.handover, code, it.kept) },
             { e ->
                 when (e) {
-                    is LicashException.Pending -> Step.Later
+                    is LicashException.Pending -> Step.Later()
                     is LicashException.NoteUnkept -> Step.NoNote(code, amount, e.hub)
                     else -> unpaid(e, { step = Step.Paying(code, amount) }) {
                         step = Step.Busy
@@ -336,7 +341,7 @@ fun Send(
         step = Step.Busy
         scope.launch {
             step = engine.payInvoice(text, quote).fold(
-                { if (it.state == State.DONE) Step.Paid(it.amount, it.fee) else Step.Later },
+                { if (it.state == State.DONE) Step.Paid(it.amount, it.fee) else Step.Later(it) },
                 { e -> unpaid(e, { requoteInvoice(text) }) { payInvoice(text, quote) } },
             )
         }
@@ -346,7 +351,7 @@ fun Send(
         step = Step.Busy
         scope.launch {
             step = engine.payOut(quote, asked).fold(
-                { Step.PayingOut(it.amount, quote.depth) },
+                { Step.PayingOut(it.amount, quote.depth, it) },
                 { e -> unpaid(e, { quote(quote.address, asked) }) { payOut(quote, asked) } },
             )
         }
@@ -495,14 +500,24 @@ fun Send(
                                     }
                                 }
                             }
-                            is Step.PayingOut -> Told("Sending ${sat(s.amount)}", "Arrives in ${arrives(s.depth, LocalBlockSeconds.current)}", back)
+                            is Step.PayingOut -> Told(
+                                "Sending ${sat(s.amount)}",
+                                "Arrives in ${arrives(s.depth, LocalBlockSeconds.current)}",
+                                back,
+                                progress = s.activity?.let { a -> progress?.let { { it(a) } } },
+                            )
                             is Step.Paid -> Done("Paid ${sat(s.amount)}", back, if (s.fee > 0uL) "Fee ${feeOf(s.fee, s.amount)}" else null)
                             is Step.Sent -> {
                                 Sent(s, back)
                                 s.code?.let { SaveContact(engine, it) }
                             }
                             // Not to pay again: it finishes by itself.
-                            Step.Later -> Told("Under way", FINISHES_BY_ITSELF, back)
+                            is Step.Later -> Told(
+                                "Under way",
+                                FINISHES_BY_ITSELF,
+                                back,
+                                progress = underWay(s.activity, ui.history)?.let { a -> progress?.let { { it(a) } } },
+                            )
                             is Step.Received -> Done("Received ${sat(s.amount)}", back)
                             is Step.NoNote -> Ask(
                                 "Send without the note?",
@@ -1140,9 +1155,27 @@ private fun Done(text: String, back: () -> Unit, sub: String? = null) = Outcome(
  * itself.
  */
 @Composable
-private fun Told(text: String, sub: String, back: () -> Unit) = Outcome(Tone.HANDED, text, sub, titleTag = "result") {
-    BigButton("Done", Modifier.fillMaxWidth().testTag("done"), onClick = back)
-}
+private fun Told(text: String, sub: String, back: () -> Unit, progress: (() -> Unit)? = null) =
+    Outcome(Tone.HANDED, text, sub, titleTag = "result") {
+        BigButton("Done", Modifier.fillMaxWidth().testTag("done"), onClick = back)
+        // Followed where it shows in the history, as later from there.
+        progress?.let {
+            Spacer(Modifier.height(12.dp))
+            BigButton("See progress", Modifier.fillMaxWidth().testTag("see-progress"), quiet = true, onClick = it)
+        }
+    }
+
+/**
+ * What a payment said under way is followed as: its `activity`, as the
+ * `history` has it now, else (a swap bringing notes first) the newest
+ * swap pending. None if neither shows yet.
+ */
+internal fun underWay(activity: Activity?, history: List<Activity>): Activity? =
+    if (activity != null) {
+        history.find { it.id == activity.id && it.kind == activity.kind } ?: activity
+    } else {
+        history.firstOrNull { it.kind == Kind.SWAP && it.state == State.PENDING }
+    }
 
 /**
  * A question, or what went wrong `failed`: its `title`, why under it

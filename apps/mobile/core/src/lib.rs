@@ -509,7 +509,9 @@ pub fn default_relays(network: Network, tor: bool) -> Vec<String> {
 pub struct Balance {
     /// In notes, to pay with.
     pub notes: u64,
-    /// In notes under way: change of a payment not finished.
+    /// In notes under way: change of a payment not finished, what it pays
+    /// others out of the balance from the start; and what moves between
+    /// hubs or pays out on Bitcoin, until done.
     pub notes_pending: u64,
     /// Paid on Bitcoin, confirmed, to move to notes but `kept`.
     pub onchain: u64,

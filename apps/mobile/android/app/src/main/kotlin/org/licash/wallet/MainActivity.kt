@@ -337,6 +337,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit) {
                                 s.own,
                                 s.amount,
                                 toReceive = { screen = Screen.Receive },
+                                progress = { screen = Screen.Details(it, s.from) },
                             ) { screen = s.from }
                             Screen.Settings -> Settings(
                                 engine,

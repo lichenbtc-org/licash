@@ -3,10 +3,30 @@ package org.licash.wallet.ui
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
+import org.licash.core.Activity
+import org.licash.core.Kind
 import org.licash.core.LnurlPay
+import org.licash.core.State
 
 class SendTest {
+    private fun line(id: String, kind: Kind, state: State = State.PENDING) =
+        Activity(id = id, kind = kind, state = state, amount = 100uL, fee = 0uL, detail = "", at = null)
+
+    @Test
+    fun a_payment_under_way_is_followed_as_the_history_has_it_else_the_swap_it_waits_for() {
+        val paying = line("ln", Kind.LIGHTNING)
+        val now = paying.copy(state = State.DONE)
+        assertEquals(now, underWay(paying, listOf(line("s", Kind.SWAP), now)))
+        // Not in the history yet: as it was answered.
+        assertEquals(paying, underWay(paying, emptyList()))
+        // A code paid once a swap brings notes: the newest swap pending.
+        val swap = line("s2", Kind.SWAP)
+        assertEquals(swap, underWay(null, listOf(line("x", Kind.SENT), swap, line("s1", Kind.SWAP))))
+        assertNull(underWay(null, listOf(line("s0", Kind.SWAP, State.DONE))))
+    }
+
     @Test
     fun a_payment_on_bitcoin_arrives_a_block_after_those_awaited() {
         assertEquals("about 10 min", arrives(0u))

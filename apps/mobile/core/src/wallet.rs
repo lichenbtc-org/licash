@@ -579,6 +579,10 @@ impl Wallet {
             balance.notes += at.available;
             balance.notes_pending += at.pending;
         }
+        // Of the notes payments under way hold, what they pay out is gone
+        // from the start: their change alone is pending.
+        let out = self.paying_out()?;
+        balance.notes_pending = balance.notes_pending.saturating_sub(out);
         let mut reserved = Vec::new();
         let aside = self.set_aside()?;
         let mut kept_aside = 0;
@@ -1789,6 +1793,33 @@ impl Wallet {
             .iter()
             .map(|c| licash_contracts::holder::recovery::challenge_marker(&c.id))
             .collect())
+    }
+
+    /// What payments to others under way pay out, fees included: those to
+    /// a payment code and Lightning invoices not settled. A Lightning
+    /// payment that failed, its notes coming back once refunded, pays
+    /// nothing; nor do moves between the wallet's hubs, nor payouts, which
+    /// may be to the wallet itself.
+    fn paying_out(&self) -> Result<u64, LicashError> {
+        let me = self.wallet.address();
+        let sends = self.wallet.sends()?.into_iter().filter(|s| {
+            let under_way = matches!(
+                s.state,
+                licash_wallet::State::Offered | licash_wallet::State::Signed
+            );
+            under_way && s.payee != me
+        });
+        let sent: u64 = sends.map(|s| s.amount.saturating_add(s.fee)).sum();
+        let locks = self.wallet.locks()?.into_iter().filter(|l| {
+            let under_way = matches!(
+                l.state,
+                licash_wallet::LockState::Requested | licash_wallet::LockState::Locked
+            );
+            let invoice = l.invoice.is_some() || l.via.is_some();
+            under_way && invoice && l.failure.is_none()
+        });
+        let locked: u64 = locks.map(|l| l.amount.saturating_add(l.fee)).sum();
+        Ok(sent.saturating_add(locked))
     }
 
     /// The coins not spent that the claims of the wallet's payouts paid,

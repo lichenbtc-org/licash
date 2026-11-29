@@ -90,6 +90,12 @@ haptic.
 
 Home is the balance, a gauge of how much of it is protected, one line while
 something is going on, at most one suggested next step, Receive and Send.
+A payment to someone else under way (to a payment code, or a Lightning
+invoice not failed) is out of the balance from the start, its change alone
+counted as pending; moves between hubs and payouts on Bitcoin, which may be
+to the wallet itself, count until done. Send's "Under way" or "Sending"
+result has "See progress", opening the payment's details (a code waiting
+for a swap opens that swap), as the history does later.
 The step is, the most pressing first: setting up the first vault, above; the offer
 for bitcoin that arrived; bitcoin too little for a vault, to add; saving
 the recovery words of a wallet made here, once it holds something (a
