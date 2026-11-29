@@ -24,6 +24,11 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean("developer", false)
         set(on) = prefs.edit().putBoolean("developer", on).apply()
 
+    /** Tapping phones to pay (Tap.kt): experimental, off unless turned on. */
+    var tapToPay: Boolean
+        get() = prefs.getBoolean("tap_to_pay", false)
+        set(on) = prefs.edit().putBoolean("tap_to_pay", on).apply()
+
     /** The network a new wallet is made for. */
     var network: Network
         get() = runCatching { Network.valueOf(prefs.getString("network", null)!!) }

@@ -570,7 +570,16 @@ fun Receive(engine: Engine, back: () -> Unit) {
                 }
                 else -> when (val made = code) {
                     null -> if (error == null) Waiting()
-                    else -> QrCode(made.qr)
+                    else -> {
+                        QrCode(made.qr)
+                        // Tapped as well, if turned on.
+                        if (engine.prefs.tapToPay && !editing) {
+                            Presented(engine, made.text) {
+                                received = it
+                                amount = null
+                            }
+                        }
+                    }
                 }
             }
             if (!editing) Waited(wait, Modifier.fillMaxWidth().padding(top = 8.dp), center = true)

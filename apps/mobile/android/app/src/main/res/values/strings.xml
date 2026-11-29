@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Licash</string>
+    <string name="tap_service">Licash: tap phones to pay</string>
 </resources>

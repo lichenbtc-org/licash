@@ -1,5 +1,6 @@
 package org.licash.wallet.ui
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -65,6 +66,7 @@ import org.licash.core.PayoutQuote
 import org.licash.core.Scanned
 import org.licash.core.State
 import org.licash.core.usualFee
+import org.licash.wallet.AppLog
 import org.licash.wallet.Engine
 import org.licash.wallet.behind
 import org.licash.wallet.Ui
@@ -76,6 +78,11 @@ import org.licash.wallet.noPayout
 import org.licash.wallet.offeredInstead
 import org.licash.wallet.sat
 import org.licash.wallet.share
+import org.licash.wallet.TapSession
+import org.licash.wallet.TapStatus
+import org.licash.wallet.bleReady
+import org.licash.wallet.tapDeliver
+import org.licash.wallet.tapSeal
 import org.licash.wallet.sharePayment
 import org.licash.wallet.sharePaymentText
 
@@ -157,6 +164,11 @@ fun Send(
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
+    val context = LocalContext.current
+    // The payee's phone tapped, offering to be handed the payment by
+    // Bluetooth: in memory only, for the payment to the code it presented
+    // ([read]).
+    var tap by remember { mutableStateOf<TapSession?>(null) }
     // Opened with a link: no camera to start.
     var step by remember { mutableStateOf<Step>(if (link == null) Step.Looking else Step.Busy) }
     var empty by remember { mutableStateOf(false) }
@@ -244,7 +256,10 @@ fun Send(
         return if (pay.min == pay.max) invoicing(pay, pay.min) else Step.Lnurl(pay)
     }
 
-    fun read(text: String) {
+    // Read from a payee's phone tapped, `tapped` is its session: else none,
+    // so that what is read otherwise is never handed to a phone tapped before.
+    fun read(text: String, tapped: TapSession? = null) {
+        tap = tapped
         step = Step.Busy
         scope.launch {
             step = engine.scanned(text).fold(
@@ -291,9 +306,23 @@ fun Send(
         return if (raised == null) Step.Failed(explain(e)) else Step.Approve(raised, again)
     }
 
+    // The payee's phone tapped: the payment handed over by Bluetooth at
+    // once as well, said delivered only as it proves it took it; else, or
+    // in no answer, as ever, the mailbox or the hub delivering.
+    suspend fun handedOver(sent: Step.Sent, id: String): Step.Sent {
+        val session = tap ?: return sent
+        tap = null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !bleReady(context)) return sent
+        step = Step.Busy
+        val payment = engine.handover(id).getOrElse { return sent }
+        val status = tapDeliver(context, session, tapSeal(session, payment))
+        AppLog.info("tap: handed over by Bluetooth: ${status ?: "no answer"}")
+        return if (TapStatus.delivered(status)) sent.copy(handover = null) else sent
+    }
+
     suspend fun paying(code: String, amount: ULong?): Step =
         engine.pay(code, amount, noteOf(note), shareAs.takeIf { shareCode }).fold(
-            { Step.Sent(it.amount, it.handover, code, it.kept) },
+            { handedOver(Step.Sent(it.amount, it.handover, code, it.kept), it.id) },
             { e ->
                 when (e) {
                     is LicashException.Pending -> Step.Later()
@@ -360,6 +389,10 @@ fun Send(
 
 
     LaunchedEffect(link) { link?.let { read(it) } }
+    // A payee's phone held against this one, if turned on: its code read as scanned.
+    TapReader(engine.prefs.tapToPay && cashOut == null && step == Step.Looking) {
+        read(it.code, it.session)
+    }
     // Each step after a wait tells how long it took.
     val wait = rememberWait(step == Step.Busy || step == Step.Planning || step == Step.Quoting)
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {

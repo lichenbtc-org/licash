@@ -443,6 +443,29 @@ and each payment on runs on a circuit and connection of its own (see
 below), but a hub can still link a code to the wallet by the amount paid
 on and its timing, more easily when payments are few.
 
+### Tap to pay (experimental)
+
+Off unless turned on in Settings, Advanced, "Tap phones to pay", which
+asks for the Bluetooth permissions (Android 12 or later, no location).
+The payee's phone, showing its Licash code on Receive and in sight,
+presents it over NFC (host card emulation, proprietary AID
+`F04C494341534801`, the phone unlocked) for 5 minutes at most or until
+paid, nothing otherwise. With Bluetooth ready, it adds a session: a
+random 8-byte id, naming a GATT service it advertises (`6c696361-7368-3031`
+then the id), and a 32-byte secret, kept in memory only. The payer's
+phone, on Send's scanner, reads the offer (`<code>`, then
+`ble1:<id><secret>`; unknown lines are passed over) and pays it as a code
+scanned, reviewed first. Right after, it writes the payment (the JSON a
+handover is) sealed with AES-256-GCM under a key derived from the secret
+to the payee's phone in frames, unbonded, no pairing asked; the payee's
+phone takes it and answers taken or received already, proved with the
+secret (an HMAC over the session, status and sealed payment). Only a proved
+answer, within 15 seconds, makes the payer say it delivered, hiding the
+handover; otherwise it is as any payment, the mailbox or the hub
+delivering, so a failed tap loses nothing. A payment not sealed for the
+session, or more than 64 KiB, drops that connection only. Phones before
+Android 12 present and read the code over NFC, with no Bluetooth.
+
 ### Connected apps
 
 Settings, "Connected apps", keeps accounts at NWC bridges

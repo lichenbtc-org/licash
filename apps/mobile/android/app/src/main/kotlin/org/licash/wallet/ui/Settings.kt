@@ -3,6 +3,8 @@ package org.licash.wallet.ui
 import android.content.Context
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,6 +63,7 @@ import org.licash.wallet.explain
 import org.licash.wallet.exportLogs
 import org.licash.wallet.percent
 import org.licash.wallet.storage
+import org.licash.wallet.tapPermissions
 
 /** A page of Settings, behind a row of its first. */
 private enum class Page(val title: String) {
@@ -450,6 +453,7 @@ private fun Advanced(engine: Engine, ui: Ui, balance: () -> Unit) {
             )
         }
     }
+    if (ui.wallet) Group("Tap to pay") { TapToPay(engine) }
     if (ui.wallet) Group("Renewing notes") { RenewLimit(engine) }
     if (ui.wallet) {
         Group("Recovery safety") {
@@ -493,6 +497,27 @@ private fun Advanced(engine: Engine, ui: Ui, balance: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             BigButton("Cancel", Modifier.fillMaxWidth(), enabled = !erasing, quiet = true) { deleting = false; eraseError = null }
         }
+    }
+}
+
+/**
+ * Tapping phones to pay, experimental: the Bluetooth permissions asked for
+ * as it is turned on, it working without them, the mailbox or the hub
+ * delivering.
+ */
+@Composable
+private fun TapToPay(engine: Engine) {
+    var on by remember { mutableStateOf(engine.prefs.tapToPay) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    Toggle(
+        "Tap phones to pay (experimental)",
+        on,
+        sub = "Show your code, then hold the phones together. Android 12 or later hands the payment over by Bluetooth at once.",
+    ) {
+        on = it
+        engine.prefs.tapToPay = it
+        val needed = tapPermissions()
+        if (it && needed.isNotEmpty()) ask.launch(needed)
     }
 }
 
