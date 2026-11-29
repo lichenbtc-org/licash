@@ -100,6 +100,22 @@ pub fn default_relays(network: &str, over_tor: bool) -> Vec<String> {
         .collect()
 }
 
+/// Of `found`, those to ask through `route`, at their URLs it reaches:
+/// directly, no onion service, so that one reached only through Tor is
+/// never asked, nor waited on, and its other URLs are; none of those
+/// reached only so.
+pub fn reachable(found: Vec<Found>, route: &Route) -> Vec<Found> {
+    if !matches!(route, Route::Direct) {
+        return found;
+    }
+    (found.into_iter())
+        .filter_map(|mut service| {
+            service.announcement.urls.retain(|url| !onion(url));
+            (!service.announcement.urls.is_empty()).then_some(service)
+        })
+        .collect()
+}
+
 /// Whether `url` is that of an onion service.
 pub fn onion(url: &str) -> bool {
     let host = url.split("://").nth(1).unwrap_or(url);
@@ -243,9 +259,16 @@ impl Route {
 }
 
 /// A client of `relays`, through `route`, authenticating as `auth` to
-/// relays that ask (NIP-42), not connected yet.
+/// relays that ask (NIP-42), not connected yet: those that are onion
+/// services left out if reached directly.
 async fn client(relays: &[String], route: &Route, auth: Option<Keys>) -> anyhow::Result<Client> {
     ensure!(!relays.is_empty(), "no Nostr relay");
+    // Directly, an onion service's relay is never reached: not tried.
+    let direct = matches!(route, Route::Direct);
+    let relays: Vec<_> = (relays.iter())
+        .filter(|relay| !direct || !onion(relay))
+        .collect();
+    ensure!(!relays.is_empty(), "no Nostr relay reachable without Tor");
     let mut builder = route.builder();
     if let Some(keys) = auth {
         builder = builder.authenticator(SignerAuthenticator::new(keys));
@@ -601,5 +624,27 @@ mod tests {
         assert!(!onion("wss://relay.example"));
         assert!(!onion("wss://onion.example/x.onion"));
         assert!(!onion("https://relay.example?h=a.onion"));
+    }
+
+    #[test]
+    fn services_reached_only_through_tor_are_not_asked_directly() {
+        let found = |urls: &[&str]| Found {
+            key: "a".repeat(64),
+            announcement: Announcement {
+                urls: urls.iter().map(|u| u.to_string()).collect(),
+                network: "regtest".into(),
+                name: None,
+            },
+            at: 0,
+        };
+        let both = found(&["http://a.onion", "https://a.example"]);
+        let only = found(&["http://b.onion"]);
+        let all = vec![both.clone(), only.clone()];
+        // Directly: the onion service left out, its clear URL asked.
+        let direct = reachable(all.clone(), &Route::Direct);
+        assert_eq!(direct, vec![found(&["https://a.example"])]);
+        // Through a proxy, such as Tor's: each as announced.
+        let socks = Route::Socks("127.0.0.1:9050".parse().unwrap());
+        assert_eq!(reachable(all.clone(), &socks), all);
     }
 }

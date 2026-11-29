@@ -149,7 +149,7 @@ impl Announcements {
                 watch
             }
         };
-        let found = watch.found().await?;
+        let found = crate::reachable(watch.found().await?, route);
         let count = found.len();
         let kept = Kept {
             found,
@@ -214,7 +214,7 @@ impl Announcements {
             tracing::info!("no swap provider kept answered: looking for them again");
         }
         let found = crate::discover(relays, route, Role::Swaps, network).await?;
-        let found = self.chosen(found, used);
+        let found = self.chosen(crate::reachable(found, route), used);
         Ok(self
             .asked(found, &ask, nostr, Some(QUOTE_GRACE_LEAST))
             .await?)
@@ -1177,7 +1177,8 @@ pub async fn hubs_found<T: Transport>(
     let hubs_used = wallet.hubs()?;
     let trusted: HashSet<_> = hubs_used.iter().map(|(_, info)| info.address).collect();
     let ask = |url: String| async move { wallet.hub_info(&url).await };
-    let asked = few(found.clone(), HUBS_ASKED);
+    // Those reached only through Tor, with Tor off: not asked, told of.
+    let asked = few(crate::reachable(found.clone(), route), HUBS_ASKED);
     // Each hub waited for: all those answering are shown.
     let answering = answering(asked, ask, |i: &Info| i.nostr.as_deref(), None).await?;
     let mut hubs: Vec<AnnouncedHub> = answering
