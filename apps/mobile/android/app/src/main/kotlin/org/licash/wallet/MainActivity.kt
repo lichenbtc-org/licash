@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.licash.core.Activity
+import org.licash.core.ContractState
 import org.licash.core.blockSeconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -64,12 +65,16 @@ import org.licash.wallet.ui.Settings
 import org.licash.wallet.ui.Setup
 import org.licash.wallet.ui.SetupNav
 import org.licash.wallet.ui.StatsScreen
+import org.licash.wallet.ui.VAULT_ON
+import org.licash.wallet.ui.VaultReady
 import org.licash.wallet.ui.Wordmark
+import org.licash.wallet.ui.guidedVault
 import org.licash.wallet.ui.rememberFeel
 import org.licash.wallet.ui.setupDue
 import org.licash.wallet.ui.settingUp
 import org.licash.wallet.ui.stage
 import org.licash.wallet.ui.startsAtHome
+import org.licash.wallet.ui.turnedOn
 
 /** How long money in is said from the top, in ms. */
 private const val RECEIVED_MS = 3200L
@@ -106,7 +111,13 @@ private sealed interface Screen {
 
     /** One line of the history, opened from `from`. */
     data class Details(val activity: Activity, val from: Screen = History) : Screen
+
+    /** A vault opened without the guide, `id`, just turned on: said once. */
+    data class VaultOn(val id: String) : Screen
 }
+
+/** Whether `screen` is paying or being paid: not left unasked for a vault turned on, said there in a line. */
+private fun busy(screen: Screen): Boolean = screen is Screen.Send || screen == Screen.Receive
 
 /** The screen back goes to from `screen`. */
 private fun parent(screen: Screen): Screen = when (screen) {
@@ -200,9 +211,30 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit) {
         delay(RECEIVED_MS)
         arriving = false
     }
-    // The vault guided to protects: said, in Home's place, though left for it.
+    // A vault turned on is said at once, from wherever she is but paying
+    // or being paid, where a line says it instead: the one guided to in
+    // Home's place, though left for it; another on a page of its own.
+    val said = { go: () -> Unit ->
+        if (busy(screen)) {
+            arrived = VAULT_ON
+            arrivedIn = false
+            arrivals++
+        } else {
+            go()
+        }
+    }
     val ready = ui.guideSince != null && stage(ui) == FundingStage.READY
-    LaunchedEffect(ready, nav) { if (ready) nav.left = false }
+    LaunchedEffect(ready, nav) {
+        if (!ready) return@LaunchedEffect
+        nav.left = false
+        said { screen = Screen.Home }
+    }
+    var states by remember { mutableStateOf<Map<String, ContractState>>(emptyMap()) }
+    LaunchedEffect(ui.contracts) {
+        val on = turnedOn(states, ui.contracts)
+        states = ui.contracts.associate { it.id to it.state }
+        if (on != null && guidedVault(ui, ui.guideSince)?.id != on.id) said { screen = Screen.VaultOn(on.id) }
+    }
     // Back to setting up, `why` if sent: guided from now, if it was not.
     val setup = { why: String? ->
         val since = !setupDue(ui)
@@ -323,6 +355,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit) {
                                 open = { screen = Screen.Details(it, s) },
                             ) { screen = s.from }
                             is Screen.Details -> ActivityDetails(engine, ui, s.activity) { screen = s.from }
+                            is Screen.VaultOn -> VaultReady(engine, ui, s.id) { screen = Screen.Home }
                         }
                     }
                 }

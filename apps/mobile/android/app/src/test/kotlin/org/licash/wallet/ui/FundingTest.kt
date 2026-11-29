@@ -123,6 +123,18 @@ class FundingTest {
     }
 
     @Test
+    fun a_vault_is_said_on_once_seen_turning_on() {
+        val on = contract(10, ContractState.Protecting)
+        // Not at the first look: on before the app was opened.
+        assertNull(turnedOn(emptyMap(), listOf(on)))
+        assertEquals(on, turnedOn(mapOf("c10" to ContractState.Confirming), listOf(on)))
+        assertEquals(on, turnedOn(mapOf("c10" to ContractState.Opening), listOf(on)))
+        // Seen on already: not again.
+        assertNull(turnedOn(mapOf("c10" to ContractState.Protecting), listOf(on)))
+        assertNull(turnedOn(mapOf("c10" to ContractState.Confirming), listOf(contract(10, ContractState.Confirming))))
+    }
+
+    @Test
     fun the_hint_to_send_more_says_why() {
         // The vault sized by the deposit: the extra is room to swap out, for more room to receive.
         assertTrue(DEPOSIT_MORE.startsWith("Send a bit more than you expect to spend."))

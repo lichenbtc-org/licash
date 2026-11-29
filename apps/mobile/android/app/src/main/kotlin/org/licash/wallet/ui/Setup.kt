@@ -550,6 +550,18 @@ private fun Opening(engine: Engine, vault: Contract?, money: (String?) -> Unit) 
     }
 }
 
+/**
+ * A vault opened without the guide, `id`, seen turning on: said once as
+ * the guided one is ([Ready]), on a page of its own, then `done`.
+ */
+@Composable
+internal fun VaultReady(engine: Engine, ui: Ui, id: String, done: () -> Unit) {
+    val vault = ui.contracts.find { it.id == id }
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).testTag("vault-ready")) {
+        Ready(engine, vault, reserveAt(ui, vault?.hub), done)
+    }
+}
+
 /** The vault protects: said once, with a cheer, then Home. */
 @Composable
 private fun ColumnScope.Ready(engine: Engine, vault: Contract?, reserve: ULong?, done: () -> Unit) {

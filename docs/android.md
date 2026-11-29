@@ -61,7 +61,10 @@ screen (`ui/Setup.kt`), in Home's place:
    protected amount, what goes into the balance and its hub, kept in
    sight until it protects.
 6. **Ready.** Said once, with a check drawn and a haptic, and what joined
-   the balance beside the reserve kept until the vault ends.
+   the balance beside the reserve kept until the vault ends. Shown at once
+   from wherever she is, but Send or Receive, where a line at the top says
+   "Your vault is ready" instead. A vault opened without the guide, seen
+   turning on while the app is open, is said the same on a page of its own.
 
 "Not now" (and the back gesture) leaves for Home, whose step card ("Set up
 your vault", where it stands) leads back. A wallet in use is never set up

@@ -1497,13 +1497,19 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
             .find(|v| v.id == "opening" || v.id == "contract-step"))
     })
     .await?;
-    let protecting = until("the contract protecting", 900, || async {
+    // Its first vault since the guide was asked for: once it protects,
+    // said ready at once in Home's place, with a cheer, from wherever she
+    // was; then Home, and back to it.
+    until("the vault said ready", 900, || async {
         mine(eco).await?;
-        let views = phone.views().await?;
-        let state = views.into_iter().find(|v| v.id == "contract-state");
-        Ok(state.filter(|v| v.text == "Protecting"))
+        Ok(phone.has("setup-ready").await?.then_some(()))
     })
     .await?;
+    phone.by_id("setup-ready-money", 10).await?;
+    phone.tap_id("setup-done").await?;
+    phone.home(30).await?;
+    at_hub(phone, eco.hub(1)).await?;
+    let protecting = phone.tagged("contract-state", "Protecting", 30).await?;
     eprintln!("contract {:?}", protecting.text);
     // What it is worth, in sight without a tap.
     phone.tagged("worth", MOCK, 10).await?;
@@ -1546,11 +1552,9 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     })
     .await?;
     let now = amount(&phone.by_id("credit", 10).await?.text);
-    // Its first vault since the guide was asked for: said ready once, in
-    // Home's place, with a cheer; then Home.
-    phone.back_to("setup-ready").await?;
-    phone.tap_id("setup-done").await?;
-    phone.home(30).await?;
+    // Said ready once: Home, not again.
+    phone.back_to("receive").await?;
+    ensure!(!phone.has("setup-ready").await?, "said ready again");
     let after = phone.balance().await?;
     // Less its coin, but her part back in notes: its price and what less
     // than dust it left, and what keeping its notes few may have cost

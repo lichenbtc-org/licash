@@ -162,6 +162,19 @@ internal fun hasVault(contracts: List<Contract>): Boolean = contracts.any {
     it.state == ContractState.Opening || it.state == ContractState.Confirming || it.state == ContractState.Protecting
 }
 
+/**
+ * The vault of `now` seen turning on: protecting, and being set up as
+ * `before` (states by id) last saw it. None at the first look, whose
+ * `before` is empty, so a vault on before the app was opened is not said.
+ */
+internal fun turnedOn(before: Map<String, ContractState>, now: List<Contract>): Contract? = now.firstOrNull {
+    it.state == ContractState.Protecting &&
+        (before[it.id] == ContractState.Opening || before[it.id] == ContractState.Confirming)
+}
+
+/** Said in a line where a vault turning on does not take her away from: paying or being paid. */
+internal const val VAULT_ON = "Your vault is ready"
+
 /** Said under what is paid into a hub with no vault there ([hasVault]): each time, as it is true each time. */
 internal const val RECEIVED_UNPROTECTED = "No vault yet: what you receive is held by your hub, not protected."
 
