@@ -101,7 +101,7 @@ private sealed interface Screen {
      * Where the money is, opened from `from`: all of it, or `at` one
      * place, a hub's URL or what is on Bitcoin.
      */
-    data class Money(val from: Screen = Home, val at: String? = null) : Screen
+    data class Money(val from: Screen = Home, val at: String? = null, val protect: Boolean = false) : Screen
 
     /** The history: what came in and went out. */
     data object History : Screen
@@ -122,7 +122,7 @@ private fun busy(screen: Screen): Boolean = screen is Screen.Send || screen == S
 /** The screen back goes to from `screen`. */
 private fun parent(screen: Screen): Screen = when (screen) {
     is Screen.Send -> screen.from
-    is Screen.Money -> if (screen.at != null) screen.copy(at = null) else screen.from
+    is Screen.Money -> if (screen.at != null) screen.copy(at = null, protect = false) else screen.from
     is Screen.Details -> screen.from
     Screen.Stats -> Screen.History
     else -> Screen.Home
@@ -303,6 +303,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit) {
                                         nav,
                                         settings = { screen = Screen.Settings },
                                         money = { screen = Screen.Money(at = it) },
+                                        protect = { screen = Screen.Money(at = it, protect = true) },
                                         open = { screen = Screen.Details(it, Screen.Home) },
                                     )
                                 } else {
@@ -313,6 +314,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit) {
                                         send = { screen = Screen.Send(null) },
                                         settings = { screen = Screen.Settings },
                                         money = { screen = Screen.Money(at = it) },
+                                        protect = { screen = Screen.Money(at = it, protect = true) },
                                         history = { screen = Screen.History },
                                         open = { screen = Screen.Details(it, Screen.Home) },
                                         setup = setup,
@@ -349,7 +351,8 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit) {
                                 engine,
                                 ui,
                                 at = s.at,
-                                go = { screen = s.copy(at = it) },
+                                protect = s.protect,
+                                go = { screen = s.copy(at = it, protect = false) },
                                 cashOut = { hub, amount -> screen = Screen.Send(null, hub, s, amount = amount) },
                                 payOwn = { link, own -> screen = Screen.Send(link, from = s, own = own) },
                                 open = { screen = Screen.Details(it, s) },

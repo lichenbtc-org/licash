@@ -55,6 +55,7 @@ internal fun HubPage(
     fail: (String) -> Unit,
     changed: () -> Unit,
     open: (Activity) -> Unit,
+    protectNow: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val hub = ui.hubs.find { sameHub(it.url, holding.hub) }
@@ -113,6 +114,10 @@ internal fun HubPage(
         }
     }
 
+    // Asked for from a step: its protection at once, as if Protect were tapped.
+    LaunchedEffect(holding.hub, protectNow) {
+        if (protectNow && hub?.contracts != null && ui.opening == null && paidHere.isEmpty()) protect()
+    }
     Text(sat(holding.available), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
     if (holding.pending > 0uL) Line("Settling", sat(holding.pending), Modifier.padding(horizontal = 4.dp))
     // How much of it its contracts cover, what they leave out, the room they have left.

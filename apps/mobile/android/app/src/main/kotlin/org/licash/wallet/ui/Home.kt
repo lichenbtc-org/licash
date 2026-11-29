@@ -72,6 +72,8 @@ fun Home(
     send: () -> Unit,
     settings: () -> Unit,
     money: (at: String?) -> Unit,
+    // A hub's page, its protection asked for at once.
+    protect: (hub: String) -> Unit,
     history: () -> Unit,
     open: (Activity) -> Unit,
     setup: (why: String?) -> Unit,
@@ -124,7 +126,7 @@ fun Home(
                 Total(ui) { money(null) }
                 Going(ui, money, history, open)
                 // One thing to do next, if any: a first vault guided.
-                Suggested(engine, ui, money) { setup(null) }
+                Suggested(engine, ui, money, protect) { setup(null) }
                 FirstCatchUp(engine, ui)
             }
         }
@@ -241,14 +243,14 @@ private fun Going(ui: Ui, money: (String?) -> Unit, history: () -> Unit, open: (
  * beyond its vaults.
  */
 @Composable
-private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, setup: () -> Unit) {
+private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect: (String) -> Unit, setup: () -> Unit) {
     var holdings by remember { mutableStateOf<List<Holding>>(emptyList()) }
     LaunchedEffect(ui.balance, ui.contracts, ui.hubs) { engine.holdings().onSuccess { holdings = it } }
     var sheet by remember { mutableStateOf<Next?>(null) }
     val unprotected = holdings.firstNotNullOfOrNull { h ->
         val cover = hubCover(h.hub, h, ui.contracts, emptyList())
         val terms = ui.hubs.find { sameHub(it.url, h.hub) }
-        Next.Protect(h.hub, cover.missing).takeIf { suggestProtecting(cover, terms, engine.prefs.unprotectedDismissed(h.hub)) }
+        Next.Protect(h.hub, cover.missing, first = !hasVault(ui.contracts)).takeIf { suggestProtecting(cover, terms, engine.prefs.unprotectedDismissed(h.hub)) }
     }
     // The guide asked for, over once its vault ended before it was said ready: then forgotten.
     val due = setupDue(ui)
@@ -282,7 +284,7 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, setup: (
         when (next) {
             is Next.OnBitcoin -> money(ON_BITCOIN)
             is Next.Renew -> money(next.hub)
-            is Next.Protect -> money(next.hub)
+            is Next.Protect -> protect(next.hub)
             else -> sheet = next
         }
     }

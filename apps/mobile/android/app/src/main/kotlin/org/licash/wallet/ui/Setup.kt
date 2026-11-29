@@ -185,6 +185,8 @@ fun Setup(
     nav: SetupNav,
     settings: () -> Unit,
     money: (at: String?) -> Unit,
+    // A hub's page, its protection asked for at once.
+    protect: (hub: String) -> Unit,
     open: (Activity) -> Unit,
 ) {
     var wordsDue by remember { mutableStateOf(engine.prefs.wordsDue) }
@@ -267,6 +269,7 @@ fun Setup(
                         },
                         another = { nav.another = true },
                         money = money,
+                        protect = protect,
                         open = open,
                         leave = leaving,
                     )
@@ -358,6 +361,7 @@ private fun ColumnScope.Fund(
     choose: () -> Unit,
     another: () -> Unit,
     money: (String?) -> Unit,
+    protect: (String) -> Unit,
     open: (Activity) -> Unit,
     leave: (hide: Boolean) -> Unit,
 ) {
@@ -404,39 +408,62 @@ private fun ColumnScope.Fund(
             )
         }
         if (at == FundingStage.WAITING) {
-            Text(
-                HOW_MUCH,
-                modifier = Modifier.padding(bottom = 12.dp).testTag("funding-how-much"),
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-            )
-            firstRange(ui)?.let { depositSplit(FIRST_DEPOSIT, it) }?.let {
+            // Where to send bitcoin, and how much.
+            val deposit = @Composable {
                 Text(
-                    it,
-                    modifier = Modifier.padding(bottom = 12.dp).testTag("funding-split"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
+                    HOW_MUCH,
+                    modifier = Modifier.padding(bottom = 12.dp).testTag("funding-how-much"),
+                    style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                 )
-            }
-            More("How much to send", Modifier.testTag("funding-more")) {
-                Say(DEPOSIT_MORE)
-            }
-            address?.let { shown ->
-                QrCode("bitcoin:$shown".uppercase(), size = 220.dp, description = "Onchain address as a QR code")
-                SelectionContainer {
+                firstRange(ui)?.let { depositSplit(FIRST_DEPOSIT, it) }?.let {
                     Text(
-                        shown,
-                        modifier = Modifier.padding(vertical = 12.dp).testTag("funding-address"),
+                        it,
+                        modifier = Modifier.padding(bottom = 12.dp).testTag("funding-split"),
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
+                        color = colors.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
                 }
-                BigButton(if (copied) "Copied" else "Copy address", Modifier.fillMaxWidth().testTag("copy-address"), quiet = true) {
-                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Onchain address", shown))) }
-                    copied = true
+                More("How much to send", Modifier.testTag("funding-more")) {
+                    Say(DEPOSIT_MORE)
                 }
+                address?.let { shown ->
+                    QrCode("bitcoin:$shown".uppercase(), size = 220.dp, description = "Onchain address as a QR code")
+                    SelectionContainer {
+                        Text(
+                            shown,
+                            modifier = Modifier.padding(vertical = 12.dp).testTag("funding-address"),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    BigButton(if (copied) "Copied" else "Copy address", Modifier.fillMaxWidth().testTag("copy-address"), quiet = true) {
+                        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Onchain address", shown))) }
+                        copied = true
+                    }
+                }
+            }
+            // Notes held already: the vault paid from them, sending bitcoin folded.
+            val usable = balanceHub(ui)
+            if (usable != null) {
+                Text(
+                    USE_BALANCE_SAYS,
+                    modifier = Modifier.padding(bottom = 12.dp).testTag("funding-use-balance"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                )
+                BigButton("Use your balance", Modifier.fillMaxWidth().testTag("use-balance")) {
+                    if (ui.guideSince == null) engine.guide(System.currentTimeMillis() / 1000)
+                    protect(usable)
+                }
+                Spacer(Modifier.height(8.dp))
+                More("Send bitcoin instead", Modifier.testTag("funding-send")) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { deposit() }
+                }
+            } else {
+                deposit()
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -453,7 +480,11 @@ private fun ColumnScope.Fund(
                             here && offer == null -> NO_VAULT_YET
                             else -> null
                         }
-                        FundingStage.OPENING -> (if (ui.openWaits) CATCHING_UP_FIRST else openingSays(vault?.step)).takeIf { here }
+                        FundingStage.OPENING -> when {
+                            ui.openWaits -> CATCHING_UP_FIRST
+                            vault == null && ui.paid.isNotEmpty() -> paidWaits(ui.paid.first().value)
+                            else -> openingSays(vault?.step)
+                        }.takeIf { here }
                         else -> null
                     },
                     last = step == FundingStage.READY,

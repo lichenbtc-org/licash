@@ -60,6 +60,8 @@ fun Money(
     engine: Engine,
     ui: Ui,
     at: String?,
+    // On a hub's page: its protection asked for at once, as a step suggested it.
+    protect: Boolean = false,
     go: (String?) -> Unit,
     cashOut: (hub: String, amount: ULong?) -> Unit,
     payOwn: (link: String, address: String) -> Unit,
@@ -111,6 +113,7 @@ fun Money(
                 fail = fail,
                 changed = { changed++ },
                 open = open,
+                protectNow = protect,
             )
         }
         Spacer(Modifier.height(48.dp))

@@ -53,7 +53,13 @@ screen (`ui/Setup.kt`), in Home's place:
    Opening vault, Ready), the marks joined by a line. One block is all a
    deposit is said to need, and "In a block" is done once reached; how
    deep it is is under "Details". Nothing opens without a tap: "Open your
-   vault" is under "In a block", disabled until then.
+   vault" is under "In a block", disabled until then. With notes held
+   already, more than a hub's reserve and opening fee, the page leads with
+   "Use your balance" instead, the address folded under "Send bitcoin
+   instead": the hub's page opens on its protection, paid from the notes
+   (a swap provider pays the vault's coin out to the wallet, and the vault
+   opens on it by itself once it confirms, as "Opening vault"). Home's
+   card for notes not protected says the same while no vault is open.
 4. **Open your vault.** The offer on a page of its own, its protected
    amount under More. A hub refusing for want of room says "This hub
    can't open new vaults right now" and offers another hub.

@@ -77,5 +77,10 @@ class NextStepTest {
         )
         assertEquals("Back up", stepWords(Next.Backup)?.action)
         assertEquals("5,000 sat at One not protected", stepWords(Next.Protect(one, 5_000uL), "One")?.title)
+        // The first vault: paid from the balance, no deposit needed.
+        assertEquals(
+            "Open a vault paid from your balance: no deposit needed.",
+            stepWords(Next.Protect(one, 5_000uL, first = true), "One")?.line,
+        )
     }
 }

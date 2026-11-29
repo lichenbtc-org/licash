@@ -10,8 +10,10 @@ import org.licash.core.Balance
 import org.licash.core.Contract
 import org.licash.core.ContractRange
 import org.licash.core.ContractState
+import org.licash.core.ContractTerms
 import org.licash.core.Hub
 import org.licash.core.Kind
+import org.licash.core.PaidContract
 import org.licash.core.Rate
 import org.licash.core.State
 import org.licash.wallet.Ui
@@ -120,6 +122,22 @@ class FundingTest {
         assertNull(depositSplit(35_000uL, range))
         // The first hub opening vaults, as its terms last said; none without.
         assertNull(firstRange(Ui(hubs = listOf(hub()))))
+    }
+
+    @Test
+    fun a_first_vault_is_paid_from_the_balance_where_it_covers_the_reserve_and_fee() {
+        val range = ContractRange(131_071uL, 16_777_215uL, 432u, 52_560u, 2u, 25_000uL, 10_000uL, 200_000u, 0u, 52_560u)
+        val terms = ContractTerms(cap = 131_071uL, price = 35_000uL, blocks = 432u, mock = false, range = range, funds = null, full = false)
+        val opens = fresh.copy(hubs = listOf(hub().copy(contracts = terms)))
+        assertEquals("https://hub.example", balanceHub(opens.copy(balance = balance(notes = 40_000uL))))
+        // Too little for the reserve and fee, a hub opening none, or one full: a deposit instead.
+        assertNull(balanceHub(opens.copy(balance = balance(notes = 35_000uL))))
+        assertNull(balanceHub(fresh.copy(balance = balance(notes = 40_000uL))))
+        val full = fresh.copy(hubs = listOf(hub().copy(contracts = terms.copy(full = true))), balance = balance(notes = 40_000uL))
+        assertNull(balanceHub(full))
+        // Paid for, its coin on its way: being opened.
+        val paid = opens.copy(paid = listOf(PaidContract(ticket = "t", hub = "https://hub.example", value = 36_000uL)))
+        assertEquals(FundingStage.OPENING, stage(paid, since = 1L))
     }
 
     @Test

@@ -57,7 +57,7 @@ internal fun stage(ui: Ui, since: Long? = ui.guideSince): FundingStage {
     val vault = guidedVault(ui, since)
     return when {
         vault?.state == ContractState.Protecting -> FundingStage.READY
-        ui.opening != null || vault != null -> FundingStage.OPENING
+        ui.opening != null || vault != null || ui.paid.isNotEmpty() -> FundingStage.OPENING
         ui.balance.onchain > ui.balance.kept -> FundingStage.IN_BLOCK
         ui.incoming.isNotEmpty() -> FundingStage.SEEN
         else -> FundingStage.WAITING
@@ -112,6 +112,21 @@ internal fun depositSplit(deposit: ULong, range: ContractRange): String? {
         "reserve, which comes back when the vault ends, and ${sat(range.fee)} is the hub's opening fee, the same " +
         "for any size, so sending more puts more of it into your balance.$interest"
 }
+
+/**
+ * The hub a first vault can be paid for from the balance at, with no
+ * deposit: the first opening vaults, not full, while the notes held are
+ * more than its reserve and opening fee. None otherwise.
+ */
+internal fun balanceHub(ui: Ui): String? = ui.hubs.firstOrNull { hub ->
+    val terms = hub.contracts ?: return@firstOrNull false
+    val range = terms.range ?: return@firstOrNull false
+    !terms.full && ui.balance.notes > range.reserve + range.fee
+}?.url
+
+/** What paying for a first vault from the balance is, said over its button. */
+internal const val USE_BALANCE_SAYS = "Pay for your vault from your balance: no deposit needed. A swap provider " +
+    "turns part of it into the vault's coin, and the vault opens on it by itself."
 
 /** The range of the hub a first vault is opened at: the first that opens them, as its terms last said. */
 internal fun firstRange(ui: Ui): ContractRange? = ui.hubs.firstNotNullOfOrNull { it.contracts?.range }

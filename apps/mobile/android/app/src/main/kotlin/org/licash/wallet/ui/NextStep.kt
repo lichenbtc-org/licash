@@ -51,8 +51,11 @@ internal sealed interface Next {
     /** The vault at `hub` stops protecting in `blocks` blocks. */
     data class Renew(val hub: String, val blocks: UInt) : Next
 
-    /** `missing` sat at `hub` not protected, as [suggestProtecting] says. */
-    data class Protect(val hub: String, val missing: ULong) : Next
+    /**
+     * `missing` sat at `hub` not protected, as [suggestProtecting] says:
+     * the `first` vault, if none is open or being opened.
+     */
+    data class Protect(val hub: String, val missing: ULong, val first: Boolean = false) : Next
 }
 
 /** Blocks before a vault stops protecting that Home suggests renewing it: two weeks of Bitcoin's. */
@@ -123,7 +126,7 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
     )
     is Next.Protect -> StepWords(
         "${sat(next.missing)} at $hub not protected",
-        "Beyond your vault, you trust the hub.",
+        if (next.first) "Open a vault paid from your balance: no deposit needed." else "Beyond your vault, you trust the hub.",
         "Protect",
     )
 }
