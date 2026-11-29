@@ -78,6 +78,17 @@ class FormatTest {
     }
 
     @Test
+    fun money_at_another_hub_no_swap_brings_is_said_apart_from_too_little() {
+        val reason = "no hub it names is one trusted holding 500 and the fee: pay tb1qexample on Bitcoin, " +
+            "and no swap provider found brings 501 sat to http://hub.example now"
+        assertEquals(
+            "Your money is at another hub than the payee's, and no one can move it there right now. Try later.",
+            plain(reason),
+        )
+        assertFalse(noHub(LicashException.Invalid(reason)))
+    }
+
+    @Test
     fun no_provider_is_said_without_naming_providers() {
         assertEquals(
             "No one can send 20,000 sat onchain right now. Try less, or later.",

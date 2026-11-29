@@ -574,6 +574,56 @@ fn a_phone_moves_its_notes_to_another_of_its_hubs_through_a_provider() {
 }
 
 #[test]
+fn a_code_at_a_hub_holding_nothing_is_paid_through_a_swap_whatever_its_fee() {
+    let hubs = Hubs::start();
+    let phone = hubs.phone(1_000);
+    // A fee of 200 and 1%: far above the usual 1% and 100 sat on 50.
+    let dear = Config {
+        fee: Fee {
+            base: 200,
+            ppm: 10_000,
+        },
+        ..TERMS
+    };
+    let _swaps = Swaps::start(&hubs, 0x51, dear);
+    // Bob at the second hub only, where the phone holds nothing.
+    let dir = hubs.dir.path().join("bob").display().to_string();
+    let bob = Wallet::create(dir, Network::Regtest, 0, None).unwrap();
+    bob.add_hub(hubs.url(1)).unwrap();
+    let asked = bob.payment_code(Some(50)).unwrap().qr;
+
+    // Quoted with the swap bringing it there first, its fee said.
+    // Its announcement may take a moment to come.
+    let mut quote = phone.pay_quote(asked.clone(), None);
+    for _ in 0..50 {
+        if quote.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        quote = phone.pay_quote(asked.clone(), None);
+    }
+    let quote = quote.unwrap();
+    assert_eq!(quote.swap_from.as_deref(), Some(hubs.url(0).as_str()));
+    assert_eq!(quote.hub, hubs.url(1));
+    assert!(
+        quote.swap_fee > licash_mobile::usual_fee(quote.swapped),
+        "{quote:?}"
+    );
+    // Paid once the swap is done, the owner agreeing.
+    let mut paid = phone.pay(asked.clone(), None, None, None);
+    for _ in 0..100 {
+        if paid.is_ok() {
+            break;
+        }
+        phone.resume().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        paid = phone.pay(asked.clone(), None, None, None);
+    }
+    let paid = paid.unwrap();
+    assert_eq!((paid.amount, &paid.hub), (50, &hubs.url(1)));
+}
+
+#[test]
 fn a_move_tries_the_next_provider_costing_no_more_if_one_fails_before_locking() {
     let hubs = Hubs::start();
     let phone = hubs.phone(1_000);

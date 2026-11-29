@@ -358,7 +358,12 @@ is paid there in notes once the owner agrees: the hub proves it is the one the
 code names, a swap brings notes there from a hub of the app's, and the payment
 shows its fees for review first. What the swap brought past the payment stays
 at that hub, shown apart behind the balance, as not in it, where adding the
-hub counts it.
+hub counts it. A swap is tried from each hub of the app's holding enough,
+the most first, through providers announced on its hubs' relays or the
+payee hub's. Its fee may be above what a swap usually costs (1% and 100
+sat), then marked "High fee" on the review. Should none be found, it says
+so ("no one can move it there right now") rather than that the balance is
+too small.
 
 Payout deadlines are checked for every pending payout, independently of
 the ordinary progress display limit. A payment to a payment code is done

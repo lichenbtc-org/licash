@@ -128,8 +128,9 @@ payment in its inbox for 14 days, after which its payer must hand it over.
 A wallet restored from its seed has no extra codes until made again, in
 the same order.
 Where the wallet holds
-too little, it swaps what it lacks there first through a provider
-announced on its hubs' relays, only if given `--max-fee` (all fees,
+too little, it swaps what it lacks there first, from each other hub
+holding enough (the most first), through a provider announced on its hubs'
+or the payee hub's relays, only if given `--max-fee` (all fees,
 swap included): without it, it says what the payment would cost. A code
 naming no hub the wallet trusts is paid so at a hub it says where to reach,
 visited only if it proves it is the hub the code names: what the swap brings

@@ -859,6 +859,9 @@ pub struct PayQuote {
     pub fee: u64,
     pub swap_from: Option<String>,
     pub swapped: u64,
+    /// The swap provider's fee in `fee`, if a swap brings `swapped` first:
+    /// one above the usual ([`usual_fee`]) is said so.
+    pub swap_fee: u64,
     /// Whether the wallet trusts `hub`, else only visited it, the payee's
     /// hub proving it is the one their code names: what the swap brings
     /// past the payment stays there, apart ([`Wallet::visited`]).

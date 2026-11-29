@@ -110,6 +110,9 @@ internal fun plain(reason: String): String {
     fun amount(m: MatchResult) = m.groupValues[1].toULongOrNull()?.let(::sat) ?: "${m.groupValues[1]} sat"
     NO_PAYOUT.matchEntire(reason)?.let { return "No one can send ${amount(it)} onchain right now. Try less, or later." }
     NO_MOVE.matchEntire(reason)?.let { return "No one can move ${amount(it)} between your hubs right now. Try less, or later." }
+    NO_SWAP.matchEntire(reason)?.let {
+        return "Your money is at another hub than the payee's, and no one can move it there right now. Try later."
+    }
     NO_HUB.matchEntire(reason)?.let { return "Your balance can't pay ${amount(it)} and its fee here." }
     return onchain(AMOUNT.replace(reason, ::amount)).replaceFirstChar { it.uppercase() }
 }
@@ -130,6 +133,11 @@ private val NO_MOVE = Regex("no swap provider found moves (\\d+) sat from \\S+ t
 
 /** The core's reason when no hub a code names holds the amount and its fee, with where to pay on Bitcoin instead, if the code says. */
 private val NO_HUB = Regex("no hub it names is one trusted holding (\\d+) and the fee(?:: pay \\S+ on Bitcoin)?")
+/** [NO_HUB], held at another hub but no swap provider found to bring it to the payee's. */
+private val NO_SWAP = Regex(
+    "no hub it names is one trusted holding \\d+ and the fee(?:: pay \\S+ on Bitcoin)?, " +
+        "and no swap provider found brings \\d+ sat to \\S+ now",
+)
 private val AMOUNT = Regex("\\b(\\d{4,}) sat\\b")
 
 /**

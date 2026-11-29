@@ -1304,6 +1304,7 @@ fn a_phone_pays_a_code_as_quoted() {
         fee: 1,
         swap_from: None,
         swapped: 0,
+        swap_fee: 0,
         trusted: true,
     };
     assert_eq!(quote, wanted);
@@ -1627,6 +1628,7 @@ fn a_phone_offers_the_ways_it_could_pay_to_choose_from() {
         fee: 1,
         swap_from: None,
         swapped: 0,
+        swap_fee: 0,
         trusted: true,
     };
     let direct = PayOffer {

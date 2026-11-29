@@ -775,6 +775,16 @@ private fun Review(quote: PayQuote, to: String, through: String?, pay: () -> Uni
                     textAlign = TextAlign.Center,
                 )
             }
+            // A swap first above what one usually costs: said, hers to pay or not.
+            swap?.let { highFee(quote.swapFee, quote.swapped, usualFee(quote.swapped)) }?.let {
+                Text(
+                    it,
+                    modifier = Modifier.padding(top = 8.dp).testTag("high-fee"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                )
+            }
         },
         more = more,
     )

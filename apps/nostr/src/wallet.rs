@@ -409,14 +409,16 @@ impl Plan {
 /// How to pay `amount`, or the amount the code asks, to the wallet of
 /// `code` in notes: at a hub it names that `wallet` trusts and holds
 /// enough at, else at one it names and `wallet` trusts once a swap brings
-/// what the wallet lacks there, from its other hub holding the most,
-/// through a provider announced on the relays its hubs name, reached
-/// through `route` ([`swap_providers`]), within [`SwapLimits::usual`];
+/// what the wallet lacks there, from its other hubs holding that much,
+/// the most first, through a provider announced on the relays its hubs or
+/// that hub name, reached through `route` ([`swap_providers`]), within
+/// [`SwapLimits::usual`];
 /// else so at a hub the code says where to reach, visited
 /// ([`Wallet::visit`]) as the hub it names, by a swap bringing at most
 /// twice what the wallet lacks there.
-/// Refused as [`pay`] refuses when neither is possible, or while a swap
-/// to that hub is under way.
+/// Refused as [`pay`] refuses when neither is possible, saying so if a
+/// swap was looked for and none found, or while a swap to that hub is
+/// under way.
 pub async fn plan<T: Transport>(
     wallet: &Wallet<T>,
     code: &PaymentCode,
@@ -436,16 +438,21 @@ pub async fn plans<T: Transport>(
     amount: Option<u64>,
     route: &Route,
 ) -> anyhow::Result<Vec<Plan>> {
-    plans_with(wallet, code, amount, route, &Announcements::default()).await
+    let announced = Announcements::default();
+    plans_with(wallet, code, amount, route, &announced, SwapLimits::usual).await
 }
 
-/// [`plans`], the swap providers announced as `announced` keeps them.
+/// [`plans`], the swap providers announced as `announced` keeps them, a
+/// swap of what the wallet lacks within `limits` of it: [`plans`] holds
+/// to [`SwapLimits::usual`], an owner seeing each fee before paying may
+/// agree to more.
 pub async fn plans_with<T: Transport>(
     wallet: &Wallet<T>,
     code: &PaymentCode,
     amount: Option<u64>,
     route: &Route,
     announced: &Announcements,
+    limits: fn(u64) -> SwapLimits,
 ) -> anyhow::Result<Vec<Plan>> {
     let amount = asked(wallet, code, amount)?;
     let Some(licash) = &code.licash else {
@@ -462,10 +469,6 @@ pub async fn plans_with<T: Transport>(
         }]);
     }
     let relays = hub_relays(wallet)?;
-    if relays.is_empty() {
-        tracing::info!("no swap: no hub trusted names relays to find a provider on");
-        return Err(unpayable(code, amount));
-    }
     // Swaps lock at both hubs: of those following a chain.
     let hubs: Vec<_> = wallet
         .hubs()?
@@ -478,6 +481,8 @@ pub async fn plans_with<T: Transport>(
         let held = held.iter().find(|b| b.hub == hub);
         held.map_or(0, |b| b.available)
     };
+    // A swap tried, none found: said so, the wallet holding enough elsewhere.
+    let mut unswapped = None;
     // Pass 1, the hubs it names that the wallet trusts; pass 2, those it
     // says where to reach, visited, proving they are the ones it names.
     let named = licash.hubs.iter().map(|id| (*id, None));
@@ -507,62 +512,118 @@ pub async fn plans_with<T: Transport>(
                 trusted,
             }]);
         }
-        let others = hubs.iter().map(|(url, _)| url).filter(|url| *url != to);
-        let Some(from) = others.max_by_key(|url| available(url)) else {
+        // Providers are looked for where the wallet's hubs and the payee's
+        // announce them: one serving the payee's hub may be known there only.
+        let mut on = relays.clone();
+        on.extend(
+            to_info
+                .relays
+                .iter()
+                .filter(|r| !relays.contains(r))
+                .cloned(),
+        );
+        if on.is_empty() {
+            tracing::info!(%to, "no swap: no hub names relays to find a provider on");
             continue;
-        };
-        let limits = SwapLimits::usual(lacks);
-        let pair = (from.as_str(), to.as_str());
-        let found =
-            swap_providers_with(wallet, announced, &relays, route, pair, lacks, limits).await;
-        let found = match found {
-            Ok(found) => found,
-            Err(e) => {
-                tracing::info!(%from, %to, "no swap: {e:#}");
-                continue;
-            }
-        };
-        let mut plans = Vec::new();
-        for provider in found {
-            let quote = &provider.quote;
-            // Left at a hub not trusted: not much more than needed.
-            if !trusted && quote.amount > lacks.saturating_mul(2) {
-                tracing::info!(url = %provider.url, swaps = quote.amount, lacks, "skipped: brings too much to a hub not trusted");
-                continue;
-            }
-            let lock_fee = match wallet.lock_fee(from, quote.amount.saturating_add(quote.fee)) {
-                Ok(fee) => fee,
-                Err(Error::Insufficient { .. }) => continue,
-                // None found yet: refused, as when it was the first.
-                Err(e) if plans.is_empty() => return Err(e.into()),
-                Err(e) => {
-                    tracing::info!(url = %provider.url, "skipped: {e}");
-                    continue;
-                }
-            };
-            // At most all it holds there then, in as many notes as it takes.
-            let fee = to_info
-                .fees
-                .spending()
-                .at_most(available(to).saturating_add(quote.amount));
-            plans.push(Plan {
+        }
+        // From each other hub holding what it lacks, the most first: a
+        // provider may swap from one and not another.
+        let mut others: Vec<_> = (hubs.iter().map(|(url, _)| url))
+            .filter(|url| *url != to && available(url) >= lacks)
+            .collect();
+        others.sort_by_key(|url| std::cmp::Reverse(available(url)));
+        for from in others {
+            let plans = swap_plans(
+                wallet,
+                announced,
+                (&on, route),
+                (from, to),
+                lacks,
+                limits(lacks),
+            )
+            .await;
+            let plans = plans?.into_iter().map(|(swap, swapped)| Plan {
                 hub: to.clone(),
                 amount,
-                fee,
-                swap: Some(PlannedSwap {
-                    from: from.clone(),
-                    provider,
-                    lock_fee,
-                }),
+                // At most all it holds there then, in as many notes as it takes.
+                fee: to_info
+                    .fees
+                    .spending()
+                    .at_most(available(to).saturating_add(swapped)),
+                swap: Some(swap),
                 trusted,
             });
+            // Left at a hub not trusted: not much more than needed.
+            let plans: Vec<_> = plans
+                .filter(|p| {
+                    let swaps = p.swap.as_ref().map_or(0, |s| s.provider.quote.amount);
+                    let near = trusted || swaps <= lacks.saturating_mul(2);
+                    if !near {
+                        tracing::info!(
+                            swaps,
+                            lacks,
+                            "skipped: brings too much to a hub not trusted"
+                        );
+                    }
+                    near
+                })
+                .collect();
+            if !plans.is_empty() {
+                return Ok(plans);
+            }
+            tracing::info!(%from, %to, lacks, "no swap: no provider found that it can pay");
+            unswapped = Some((to.clone(), lacks));
         }
-        if !plans.is_empty() {
-            return Ok(plans);
-        }
-        tracing::info!(%from, %to, lacks, "no swap: no provider found that it can pay");
     }
-    Err(unpayable(code, amount))
+    match unswapped {
+        Some((to, lacks)) => Err(unswapped_to(code, amount, &to, lacks)),
+        None => Err(unpayable(code, amount)),
+    }
+}
+
+/// The swaps a provider announced on `relays`, reached through `route`,
+/// makes of `lacks` from hub `from` to hub `to` within `limits`, each with
+/// what it brings, the wallet able to pay for: those it finds, in the
+/// order [`swap_providers_with`] prefers them; none if it finds none.
+async fn swap_plans<T: Transport>(
+    wallet: &Wallet<T>,
+    announced: &Announcements,
+    (relays, route): (&[String], &Route),
+    (from, to): (&String, &String),
+    lacks: u64,
+    limits: SwapLimits,
+) -> anyhow::Result<Vec<(PlannedSwap, u64)>> {
+    let pair = (from.as_str(), to.as_str());
+    let found = swap_providers_with(wallet, announced, relays, route, pair, lacks, limits).await;
+    let found = match found {
+        Ok(found) => found,
+        Err(e) => {
+            tracing::info!(%from, %to, "no swap: {e:#}");
+            return Ok(Vec::new());
+        }
+    };
+    let mut plans = Vec::new();
+    for provider in found {
+        let quote = &provider.quote;
+        let lock_fee = match wallet.lock_fee(from, quote.amount.saturating_add(quote.fee)) {
+            Ok(fee) => fee,
+            Err(Error::Insufficient { .. }) => continue,
+            // None found yet: refused, as when it was the first.
+            Err(e) if plans.is_empty() => return Err(e.into()),
+            Err(e) => {
+                tracing::info!(url = %provider.url, "skipped: {e}");
+                continue;
+            }
+        };
+        let swapped = quote.amount;
+        let swap = PlannedSwap {
+            from: from.clone(),
+            provider,
+            lock_fee,
+        };
+        plans.push((swap, swapped));
+    }
+    Ok(plans)
 }
 
 /// The hub of `id`, one the wallet does not trust, visited where it was
@@ -728,6 +789,13 @@ fn unpayable(code: &PaymentCode, amount: u64) -> anyhow::Error {
         Some(to) => anyhow::anyhow!("{none}: pay {to} on Bitcoin"),
         None => anyhow::anyhow!("{none}"),
     }
+}
+
+/// Nothing paid: the wallet holds what `code` asks, `amount`, at another
+/// hub, and no swap provider found brings the `lacks` sat to `to`.
+fn unswapped_to(code: &PaymentCode, amount: u64, to: &str, lacks: u64) -> anyhow::Error {
+    let none = unpayable(code, amount);
+    anyhow::anyhow!("{none}, and no swap provider found brings {lacks} sat to {to} now")
 }
 
 /// Pay `amount` to the wallet of `code` at `hub`, kept there for the

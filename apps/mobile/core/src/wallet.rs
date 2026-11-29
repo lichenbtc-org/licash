@@ -1756,7 +1756,14 @@ impl Wallet {
         let text = code.trim().to_owned();
         let code: PaymentCode = text.parse().map_err(LicashError::invalid)?;
         code.check(self.wallet.network())?;
-        let plans = plans_with(&self.wallet, &code, amount, &self.route, &self.announced);
+        // The owner sees what a swap costs before paying: of any fee, one
+        // above the usual said so. How long notes may stay locked, as usual.
+        let agreed = |lacks| licash_wallet::SwapLimits {
+            fee: u64::MAX,
+            ..licash_wallet::SwapLimits::usual(lacks)
+        };
+        let (route, announced) = (&self.route, &self.announced);
+        let plans = plans_with(&self.wallet, &code, amount, route, announced, agreed);
         match self.operation(plans) {
             Ok(plans) => Ok((text, plans)),
             Err(e) => {
@@ -2325,6 +2332,7 @@ fn quoted(plan: &licash_nostr::wallet::Plan) -> PayQuote {
         fee: plan.fees(),
         swap_from: plan.swap.as_ref().map(|s| s.from.clone()),
         swapped: plan.swap.as_ref().map_or(0, |s| s.provider.quote.amount),
+        swap_fee: plan.swap.as_ref().map_or(0, |s| s.provider.quote.fee),
         trusted: plan.trusted,
     }
 }
