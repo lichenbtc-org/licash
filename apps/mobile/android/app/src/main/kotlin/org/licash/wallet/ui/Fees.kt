@@ -67,8 +67,8 @@ internal fun contractCost(range: ContractRange, cap: ULong, fee: ContractFee, fu
 }
 
 /** What the hub's interest is for, said behind the (i) of the cost. */
-internal const val INTEREST_MEANS = "To protect your balance at a hub, the hub locks its own bitcoin on " +
-    "Bitcoin beside yours, for as long as the protection lasts: if the hub ever stops, the app claims " +
+internal const val INTEREST_MEANS = "To protect your balance at a hub, the hub locks its own bitcoin " +
+    "onchain beside yours, for as long as the protection lasts: if the hub ever stops, the app claims " +
     "what you hold there from it. Interest pays the hub for locking it. Part of the cover can be your own " +
     "coin instead, which costs less and joins your balance once confirmed."
 

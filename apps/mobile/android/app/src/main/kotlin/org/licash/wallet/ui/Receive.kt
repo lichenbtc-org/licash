@@ -72,10 +72,10 @@ internal enum class Way(val label: String, val says: String, val tag: String) {
     CODE("Licash address", "Licash wallets, cheaper and more private", "way-code"),
 
     /** The code on Bitcoin: an address any wallet pays, handed out once asked for, and the silent payment address. */
-    BITCOIN("Bitcoin address", "Any Bitcoin wallet, on Bitcoin", "way-bitcoin"),
+    BITCOIN("Onchain address", "Any Bitcoin wallet, onchain", "way-bitcoin"),
 
     /** The silent payment address alone, for wallets paying those only. */
-    SILENT("Silent payment address", "Wallets paying silent payments, on Bitcoin", "way-silent"),
+    SILENT("Silent payment address", "Wallets paying silent payments, onchain", "way-silent"),
 
     /** A static LNURL of a swap provider's: any wallet pays it, again, while the phone is off. */
     DONATIONS("Donation address", "Any Lightning wallet, again and again, even while you're offline", "way-donations"),
@@ -94,7 +94,7 @@ internal fun unprotectedWay(way: Way, contracts: List<Contract>): Boolean =
     (way == Way.CODE || way == Way.LIGHTNING || way == Way.DONATIONS) && !hasVault(contracts)
 
 /** The ways Receive shows a tab of, in its order: the rest are under More. */
-internal val TABS = listOf(Way.CODE to "Licash", Way.LIGHTNING to "Lightning", Way.BITCOIN to "Bitcoin")
+internal val TABS = listOf(Way.CODE to "Licash", Way.LIGHTNING to "Lightning", Way.BITCOIN to "Onchain")
 
 /** The bare address Receive shows on Bitcoin, for `amount` if any, as a QR code holds it best. */
 internal fun bareQr(address: String, amount: Long?): String =
@@ -589,7 +589,7 @@ fun Receive(engine: Engine, back: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     when {
-                        way == Way.SILENT -> "Any amount, on Bitcoin"
+                        way == Way.SILENT -> "Any amount, onchain"
                         way == Way.ADDRESS -> "Any amount"
                         way == Way.DONATIONS -> donations?.let { "${sat(it.min)} to ${sat(it.max)}" } ?: "Any amount"
                         else -> amount?.let { sat(it.toULong()) } ?: if (lightning) "Choose an amount" else "Any amount"

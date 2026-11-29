@@ -48,7 +48,7 @@ internal data class Slide(val title: String, val line: String)
  */
 internal val SLIDES = listOf(
     Slide("Bitcoin is gold in a vault", "Real and safe, but heavy to move."),
-    Slide("A gold bar for a loaf of bread?", "Paying on Bitcoin is slow, costs a fee, and shows the baker your change."),
+    Slide("A gold bar for a loaf of bread?", "Paying onchain is slow, costs a fee, and shows the baker your change."),
     Slide(
         "So people pay with ecash tokens",
         "Instant and private. A hub, like a vault company, issues them. Alone, a token is only its promise.",

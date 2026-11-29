@@ -122,10 +122,10 @@ class DetailsTest {
     fun the_history_names_a_line_in_a_word_or_two() {
         assertEquals("Arriving", title(line(Kind.ONCHAIN), coming = true))
         assertEquals("Protection", title(line(Kind.CONTRACT), coming = false))
-        assertEquals("Sent on Bitcoin", title(line(Kind.PAYOUT), coming = false))
-        assertEquals("From Bitcoin", title(line(Kind.MOVED), coming = false))
+        assertEquals("Sent onchain", title(line(Kind.PAYOUT), coming = false))
+        assertEquals("From onchain", title(line(Kind.MOVED), coming = false))
         // Her part of the coin a contract took, back as notes: not a payment from anyone.
-        assertEquals("From Bitcoin, protected", title(line(Kind.FUNDED), coming = false))
+        assertEquals("From onchain, protected", title(line(Kind.FUNDED), coming = false))
         assertFalse(paid(line(Kind.FUNDED)))
     }
 

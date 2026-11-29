@@ -1154,9 +1154,9 @@ class Engine(context: Context) {
         val coins = ui.history.filter { it.kind == Kind.ONCHAIN }
         val told = told ?: (coins + ui.incoming).map { it.id }.toMutableSet().also { told = it }
         val arrived = coins.filter { told.add(it.id) }.sumOf { it.amount }
-        if (arrived > 0uL) notices.tryEmit(Event("${sat(arrived)} arrived on Bitcoin", arrived))
+        if (arrived > 0uL) notices.tryEmit(Event("${sat(arrived)} arrived onchain", arrived))
         val coming = ui.incoming.filter { told.add(it.id) }.sumOf { it.amount }
-        if (coming > 0uL) notices.tryEmit(Event("${sat(coming)} on its way on Bitcoin"))
+        if (coming > 0uL) notices.tryEmit(Event("${sat(coming)} on its way onchain"))
     }
 
     private fun refresh() {
@@ -1267,7 +1267,7 @@ class Engine(context: Context) {
                 if (key in warned) continue
                 notifier.deadline(
                     key,
-                    "A payment on Bitcoin must be claimed by block ${digits(by.toULong())}, or it fails. " +
+                    "An onchain payment must be claimed by block ${digits(by.toULong())}, or it fails. " +
                         "Licash claims it once open with a connection.",
                 )
                 warned = warned + key
@@ -1898,7 +1898,7 @@ class Engine(context: Context) {
     suspend fun openPaidContract(quote: PaidContractQuote): Result<PaidContract> = io {
         val paid = local { it.openPaidContract(quote) }
         AppLog.info("paying ${paid.value} sat for a contract's coin at ${paid.hub}, payout ${paid.ticket}")
-        notices.tryEmit(Event("Paying for protection at ${host(paid.hub)}: set up once its coin is on Bitcoin"))
+        notices.tryEmit(Event("Paying for protection at ${host(paid.hub)}: set up once its coin is onchain"))
         refresh()
         poke()
         paid
@@ -1990,7 +1990,7 @@ class Engine(context: Context) {
             try {
                 val forced = local { it.forceCloseContract(GoChain(light), id) }
                 AppLog.info("contract $id forced closed: ${forced.stage}, ${forced.claimed} sat claimed")
-                notices.tryEmit(Event("Forcing closed: ${sat(forced.claimed)} claimed on Bitcoin"))
+                notices.tryEmit(Event("Forcing closed: ${sat(forced.claimed)} claimed onchain"))
                 Result.success(Unit)
             } catch (e: Exception) {
                 AppLog.warn("forcing contract $id closed", e)
@@ -2020,7 +2020,7 @@ class Engine(context: Context) {
             try {
                 val fold = local { it.closeContract(GoChain(light), id) }
                 AppLog.info("contract $id closed early by $fold")
-                notices.tryEmit(Event("Closed with the hub: your notes and reserve come back on Bitcoin once its transaction confirms"))
+                notices.tryEmit(Event("Closed with the hub: your notes and reserve come back onchain once its transaction confirms"))
                 Result.success(Unit)
             } catch (e: Exception) {
                 AppLog.warn("closing contract $id early", e)

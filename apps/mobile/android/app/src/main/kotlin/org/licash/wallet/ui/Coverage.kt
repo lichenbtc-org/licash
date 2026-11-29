@@ -100,7 +100,7 @@ fun suggestProtecting(cover: HubCover, hub: Hub?, dismissed: ULong?): Boolean {
 
 /** What [suggestProtecting] says. */
 fun unprotectedWords(missing: ULong, hub: String): String =
-    "${sat(missing)} at ${name(hub)} is not protected. Protect it, or cash part of it out to Bitcoin."
+    "${sat(missing)} at ${name(hub)} is not protected. Protect it, or cash part of it out onchain."
 
 /**
  * [HubCover] as a bar: covered, then missing, then the room left, each to

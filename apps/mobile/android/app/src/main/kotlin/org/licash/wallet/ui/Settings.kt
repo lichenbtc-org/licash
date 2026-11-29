@@ -587,7 +587,7 @@ private fun ExitConsentEntry(engine: Engine, contracts: Boolean) {
         } else if (!contracts) {
             Say("Asked once a contract protects your notes.")
         } else {
-            Field(address, { address = it; error = null }, "Bitcoin address", error ?: "Where your notes are paid out to", failed = error != null)
+            Field(address, { address = it; error = null }, "Onchain address", error ?: "Where your notes are paid out to", failed = error != null)
             FilledTonalButton(enabled = address.isNotBlank(), onClick = {
                 scope.launch {
                     engine.consentToExit(address.trim()).onSuccess { consent = it }.onFailure { error = explain(it) }

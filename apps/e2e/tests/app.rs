@@ -129,11 +129,11 @@ async fn settle(eco: &Eco, phone: &Phone, moves: usize) -> anyhow::Result<()> {
             return Ok(None);
         }
         let lines = history(phone).await?;
-        let moved = lines.iter().filter(|v| v.text == "From Bitcoin").count();
+        let moved = lines.iter().filter(|v| v.text == "From onchain").count();
         // On its way, or found on Bitcoin and not moved in yet.
         let busy = lines
             .iter()
-            .any(|v| v.id == "pending" || v.text == "Arriving" || v.text == "On Bitcoin");
+            .any(|v| v.id == "pending" || v.text == "Arriving" || v.text == "Onchain");
         phone.back_to("receive").await?;
         Ok((moved == moves && !busy).then_some(()))
     })
@@ -202,7 +202,7 @@ async fn silently(phone: &Phone, silent: &str) -> anyhow::Result<()> {
     phone.tap_id("other-ways").await?;
     phone.tap_id("way-silent").await?;
     phone.tagged("silent", silent, 30).await?;
-    phone.tagged("asking", "Any amount, on Bitcoin", 10).await?;
+    phone.tagged("asking", "Any amount, onchain", 10).await?;
     phone.tap("Back").await?;
     phone.home(30).await
 }
@@ -558,7 +558,7 @@ async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     );
     // Opened, the move shows what it cost and through whom: the
     // provider's 5000 ppm and 500 for its claim's miners, and the miners'.
-    opened(phone, "From Bitcoin").await?;
+    opened(phone, "From onchain").await?;
     phone.tagged("state", "In your balance", 10).await?;
     let fee = phone.by_id("fee-provider", 10).await?;
     let sat: u64 = fee.text.trim_end_matches(" sat").replace(',', "").parse()?;
@@ -1039,7 +1039,7 @@ async fn at_hub(phone: &Phone, url: &str) -> anyhow::Result<()> {
 async fn on_bitcoin(phone: &Phone) -> anyhow::Result<()> {
     phone.tap_id("balance").await?;
     phone.tap_id("onchain").await?;
-    phone.wait("On Bitcoin", 30).await?;
+    phone.wait("Onchain", 30).await?;
     Ok(())
 }
 
@@ -1204,7 +1204,7 @@ async fn cashed_out(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         "{back} held once {held} cashed out and moved back in"
     );
     // In the history, arrived, each of its steps there once asked for.
-    opened(phone, "Sent on Bitcoin").await?;
+    opened(phone, "Sent onchain").await?;
     phone.tagged("state", "Arrived", 60).await?;
     phone.tap_id("more").await?;
     for step in [
@@ -1586,12 +1586,12 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     );
     phone.tagged("state", "Set up", 30).await?;
     phone.by_id("at", 10).await?;
-    phone.tagged("paid-from", "Your Bitcoin", 10).await?;
+    phone.tagged("paid-from", "Onchain", 10).await?;
     phone.back().await?;
     phone.back_to("receive").await?;
     // Her part in the history as what it is, the rest of her own coin back
     // as notes: not a payment received from anyone.
-    opened(phone, "From Bitcoin, protected").await?;
+    opened(phone, "From onchain, protected").await?;
     let back = amount(&phone.by_id("amount", 10).await?.text);
     ensure!(
         back == funded,

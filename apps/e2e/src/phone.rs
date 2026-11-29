@@ -675,12 +675,12 @@ impl Phone {
         Ok(code)
     }
 
-    /// The address on Bitcoin any wallet pays, bare, as Receive's Bitcoin
+    /// The address on Bitcoin any wallet pays, bare, as Receive's Onchain
     /// tab shows it, back on Home after.
     pub async fn bitcoin_code(&self) -> anyhow::Result<String> {
         self.tap_id("receive").await?;
-        self.tap_id("segment Bitcoin").await?;
-        self.tagged("way", "Bitcoin address", 30).await?;
+        self.tap_id("segment Onchain").await?;
+        self.tagged("way", "Onchain address", 30).await?;
         // The code shown before it gives way once the address is made.
         let code = until("a code with an address on Bitcoin", 30, || async {
             let shown = self.qr(30).await?;

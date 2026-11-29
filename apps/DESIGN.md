@@ -75,8 +75,9 @@ a person sees. The apps differ in medium, not in manners.
 | Hub, named by its host | URL, keyset, mint |
 | Arrives in about 20 min | 2 blocks deep, confirmations |
 | Fee, Total | Base + ppm, margin |
-| On Bitcoin, over Lightning, in Licash | On-chain, L1, LN |
-| Couldn't pay, Can't send on Bitcoin | Error, failed (alone) |
+| Onchain, over Lightning, in Licash, for where money is or goes | On Bitcoin, On-chain, L1, LN |
+| Bitcoin, for the network the app catches up with, its fees and the money itself | Onchain for those |
+| Couldn't pay, Can't send onchain | Error, failed (alone) |
 | Vault, only as the picture: the tour, setting a wallet up, a step card | Vault for a protection's rows and states |
 | Protected amount, for how much a protection covers | Size, cap |
 | One block is enough | Confirmations (how deep is under Details) |

@@ -16,7 +16,7 @@ class ReceiveTest {
         assertEquals(listOf(Way.LIGHTNING, Way.CODE, Way.BITCOIN), ways(lightning = true, silent = false))
         assertEquals(listOf(Way.CODE, Way.BITCOIN, Way.SILENT), ways(lightning = false, silent = true))
         assertEquals(
-            listOf("Lightning invoice", "Licash address", "Bitcoin address", "Silent payment address"),
+            listOf("Lightning invoice", "Licash address", "Onchain address", "Silent payment address"),
             ways(lightning = true, silent = true).map { it.label },
         )
     }
@@ -156,7 +156,7 @@ class ReceiveTest {
 
     @Test
     fun receive_has_a_tab_for_licash_lightning_and_bitcoin_and_the_rest_under_more() {
-        assertEquals(listOf("Licash", "Lightning", "Bitcoin"), TABS.map { it.second })
+        assertEquals(listOf("Licash", "Lightning", "Onchain"), TABS.map { it.second })
         assertEquals(listOf(Way.CODE, Way.LIGHTNING, Way.BITCOIN), TABS.map { it.first })
     }
 

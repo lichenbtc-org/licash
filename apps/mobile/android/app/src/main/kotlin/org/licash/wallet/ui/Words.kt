@@ -105,7 +105,7 @@ const val PROTECTED_MEANS =
     "Notes claimable from a live recovery contract, should their hub fail you. Coverage counts whole eligible notes within each contract's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the contract's deadline."
 const val NOT_PROTECTED_MEANS =
     "Held on credit: a hub owes it to you, on its word alone. Protect it with a contract, paid with a coin " +
-        "you hold on Bitcoin, or cash it out to Bitcoin."
+        "you hold onchain, or cash it out onchain."
 
 /** What bitcoin held is, beside what is protected: safe already, needing no contract. */
 const val SAFE_ONCHAIN_MEANS =
@@ -341,19 +341,19 @@ fun forcing(recovery: Recovery, height: Int, blockSecs: UInt = BITCOIN_BLOCK_SEC
     val wait = recovery.nextAt?.takeIf { height > 0 }?.let { span(it.toLong() - height, blockSecs) }
     val revocable = recovery.stage == RecoveryStage.CLAIMED && !recovery.irrevocable
     val (stands, says) = when (recovery.stage) {
-        RecoveryStage.FOLDING -> "Closing" to "Waiting for the hub's transaction: your notes and reserve come back on Bitcoin together"
+        RecoveryStage.FOLDING -> "Closing" to "Waiting for the hub's transaction: your notes and reserve come back onchain together"
         RecoveryStage.CLAIMED -> "Forcing closed" to wait?.let { "Final in $it: it can be given up until then" }
-        RecoveryStage.REQUESTING -> "Requesting" to "Asking on Bitcoin for what the hub holds"
+        RecoveryStage.REQUESTING -> "Requesting" to "Asking onchain for what the hub holds"
         RecoveryStage.REQUESTED -> "Requested" to (wait?.let { "The hub has $it to answer" } ?: "The hub may answer")
-        RecoveryStage.TIMING_OUT -> "Paying back" to (wait?.let { "Back on Bitcoin in $it" } ?: "The hub did not answer")
-        RecoveryStage.SWEEPING -> "Sweeping" to "To your Bitcoin, once in a block"
-        RecoveryStage.DONE -> "Recovered" to "${sat(recovery.received ?: recovery.claimed)} back on Bitcoin"
+        RecoveryStage.TIMING_OUT -> "Paying back" to (wait?.let { "Back onchain in $it" } ?: "The hub did not answer")
+        RecoveryStage.SWEEPING -> "Sweeping" to "To your onchain address, once in a block"
+        RecoveryStage.DONE -> "Recovered" to "${sat(recovery.received ?: recovery.claimed)} back onchain"
         RecoveryStage.ANSWERED -> "Answered" to answered(recovery, height, blockSecs)
         RecoveryStage.LOST -> "Lost" to "Its bitcoin went elsewhere"
         RecoveryStage.ASSERTED -> "Hub proved" to (wait?.let { "${owed(recovery)}: paid in $it" } ?: "Being paid")
-        RecoveryStage.CHALLENGING -> "Challenging" to "The hub's proof does not check: challenging it on Bitcoin"
+        RecoveryStage.CHALLENGING -> "Challenging" to "The hub's proof does not check: challenging it onchain"
         RecoveryStage.CHALLENGED -> "Challenged" to (wait?.let { "The hub has $it to answer the challenge" } ?: "Being paid")
-        RecoveryStage.PAID -> "Paying back" to (wait?.let { "Back on Bitcoin in $it" } ?: "Paid on Bitcoin")
+        RecoveryStage.PAID -> "Paying back" to (wait?.let { "Back onchain in $it" } ?: "Paid onchain")
     }
     val failed = recovery.stage == RecoveryStage.LOST
     return Forcing(stands, says, revocable, failed)

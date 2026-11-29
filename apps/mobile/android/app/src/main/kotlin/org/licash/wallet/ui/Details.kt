@@ -165,12 +165,12 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
     else -> when (activity.kind) {
         Kind.SENT -> "Sent"
         Kind.RECEIVED -> "Received"
-        Kind.MOVED -> "From Bitcoin"
-        Kind.FUNDED -> "From Bitcoin, protected"
-        Kind.ONCHAIN -> "On Bitcoin"
+        Kind.MOVED -> "From onchain"
+        Kind.FUNDED -> "From onchain, protected"
+        Kind.ONCHAIN -> "Onchain"
         Kind.LIGHTNING -> "Paid over Lightning"
         Kind.INVOICE -> "Received over Lightning"
-        Kind.PAYOUT -> "Sent on Bitcoin"
+        Kind.PAYOUT -> "Sent onchain"
         Kind.CONTRACT -> "Protection"
         Kind.SWAP -> "Moved"
         Kind.OPTIMIZED -> "Optimized notes"
@@ -179,7 +179,7 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
 }
 
 /** What her part of a coin a contract took is, said on its line. */
-internal const val FUNDED_MEANS = "The rest of your coin on Bitcoin, after the cost and reserve of its " +
+internal const val FUNDED_MEANS = "The rest of your onchain coin, after the cost and reserve of its " +
     "protection: added to your balance once it confirmed. The reserve comes back when it ends."
 
 /** Of a contract's `price`, what it cost: the rest, its `reserve`, comes back. */
@@ -227,7 +227,7 @@ internal fun status(
         }
         is Details.Swap -> if (activity.state == State.DONE) "Done" else "Moving"
         is Details.Moved -> moving(activity, details, blockSecs)
-        is Details.Coin -> if (details.moving != null) "Being added to your balance" else "Yours, on Bitcoin"
+        is Details.Coin -> if (details.moving != null) "Being added to your balance" else "Yours, onchain"
         is Details.Invoice -> if (activity.state == State.DONE) "In your balance" else "Paid, arriving"
         is Details.Contract -> when {
             activity.state == State.DONE -> "Set up"
@@ -323,7 +323,7 @@ private fun PayoutTimeline(
                 !failed && p.lock == LockStep.LOCKED -> Mark.NOW
                 else -> Mark.NEXT
             },
-            title = "Bitcoin ready",
+            title = "Coin ready onchain",
             detail = said(
                 coin?.let { id ->
                     "Transaction ${short(id)}" + (p.timeout?.let { ", yours to claim before block $it" } ?: "")
@@ -410,7 +410,7 @@ private fun Summary(
         // A contract's money back, a coin on Bitcoin: from where, not from whom.
         if (activity.kind == Kind.CLOSED) {
             Line("From", "Protection at ${name(activity.detail)}", tag = "closed-from")
-            Line("To", "Your Bitcoin", tag = "closed-to")
+            Line("To", "Onchain", tag = "closed-to")
         } else when (details) {
             is Details.Moved -> {
                 // Taken by a swap provider, or by the hub itself before hubs left that to providers.
@@ -422,7 +422,7 @@ private fun Summary(
                 Line("At", name(details.hub))
                 details.provider?.let { Line("Through", host(it), tag = "through") }
             }
-            is Details.Coin -> Line("From", if (details.change) "Your own change" else "Bitcoin")
+            is Details.Coin -> Line("From", if (details.change) "Your own change" else "Onchain")
             is Details.Lightning -> {
                 if (failed) {
                     FeeLine("Refund fee", activity.fee, activity.amount, value = sat(activity.fee), breakdown = recordedFee(activity.amount, activity.fee))
@@ -449,7 +449,7 @@ private fun Summary(
                     Line("Cost", sat(opened(activity.amount, it)), tag = "contract-cost")
                     Line("Reserve, refundable", sat(it), tag = "contract-reserve")
                 }
-                Line("Paid from", "Your Bitcoin", tag = "paid-from")
+                Line("Paid from", "Onchain", tag = "paid-from")
                 Line("At", name(details.hub), tag = "at")
             }
             is Details.Swap -> {
@@ -479,7 +479,7 @@ private fun Summary(
         activity.at?.let { Line("Date", at(it), tag = "date") }
         view?.let {
             Divider()
-            Entry("View on Bitcoin", modifier = Modifier.testTag("explorer"), onClick = it)
+            Entry("View onchain", modifier = Modifier.testTag("explorer"), onClick = it)
         }
     }
 }

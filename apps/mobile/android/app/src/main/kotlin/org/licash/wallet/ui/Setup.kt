@@ -81,7 +81,7 @@ internal fun setupPage(ui: Ui, backup: Boolean, another: Boolean, choosing: Bool
 }
 
 /** What the words bring back, said where a new wallet is backed up. */
-internal const val BACKUP_WORDS = "Your 24 recovery words bring back your keys and bitcoin you hold on Bitcoin. " +
+internal const val BACKUP_WORDS = "Your 24 recovery words bring back your keys and bitcoin you hold onchain. " +
     "Write them on paper and never share them."
 
 /** What they do not, and what does. */
@@ -412,7 +412,7 @@ private fun ColumnScope.Fund(
                 Say(DEPOSIT_MORE)
             }
             address?.let { shown ->
-                QrCode("bitcoin:$shown".uppercase(), size = 220.dp, description = "Bitcoin address as a QR code")
+                QrCode("bitcoin:$shown".uppercase(), size = 220.dp, description = "Onchain address as a QR code")
                 SelectionContainer {
                     Text(
                         shown,
@@ -423,7 +423,7 @@ private fun ColumnScope.Fund(
                     )
                 }
                 BigButton(if (copied) "Copied" else "Copy address", Modifier.fillMaxWidth().testTag("copy-address"), quiet = true) {
-                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Bitcoin address", shown))) }
+                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Onchain address", shown))) }
                     copied = true
                 }
             }

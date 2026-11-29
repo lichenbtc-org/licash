@@ -210,7 +210,7 @@ fun Send(
             { e ->
                 // Too much for any provider: the most they pay out, if less, to send instead.
                 val most = if (noPayout(e)) offeredInstead(amount, engine.payoutMost(address, cashOut).getOrNull()) else null
-                most?.let { Step.TooMuch(explain(e), address, it) } ?: tooLittle(e, "Can't send on Bitcoin")
+                most?.let { Step.TooMuch(explain(e), address, it) } ?: tooLittle(e, "Can't send onchain")
             },
         )
     }
@@ -244,11 +244,11 @@ fun Send(
                                 null -> Step.Address(scanned.address)
                                 else -> quoting(scanned.address, asked)
                             }
-                            else -> Step.Failed("To cash out, scan or paste a Bitcoin address.", "Not a Bitcoin address")
+                            else -> Step.Failed("To cash out, scan or paste an onchain address.", "Not an onchain address")
                         }
                         scanned is Scanned.Code -> when {
                             scanned.notes -> Step.Paying(text, scanned.amount)
-                            else -> Step.Failed("This address names no hub you use, and no Bitcoin address to pay.", "Can't pay this")
+                            else -> Step.Failed("This address names no hub you use, and no onchain address to pay.", "Can't pay this")
                         }
                         scanned is Scanned.Visit -> Step.Visit(text, scanned.amount)
                         scanned is Scanned.Bitcoin -> when (val asked = scanned.amount) {
@@ -568,7 +568,7 @@ fun Send(
                             is Step.Adding -> Told("Adding ${sat(s.amount)}", ADDING, back)
                             is Step.TooMuch -> Outcome(
                                 Tone.ASK,
-                                "Can't send that much on Bitcoin",
+                                "Can't send that much onchain",
                                 "${s.why}\n\nThe providers pay out about ${sat(s.most)} now.",
                                 detailTag = "too-much",
                             ) {
@@ -608,7 +608,7 @@ internal fun addFirst(addable: Boolean, offered: Boolean): String = when {
 /** What a payment handed over to finish by itself asks of the owner: nothing. */
 internal const val FINISHES_BY_ITSELF = "It finishes by itself, even with the app closed. You're told once it's done."
 
-internal const val ADDING = "It joins your balance once confirmed on Bitcoin, in about an hour. Pay then."
+internal const val ADDING = "It joins your balance once confirmed onchain, in about an hour. Pay then."
 
 /** What to do when nothing is held at all. */
 internal const val RECEIVE_FIRST = "You pay from your balance, and it is empty. Receive some first."

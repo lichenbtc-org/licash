@@ -16,7 +16,7 @@ class CoverTest {
     @Test
     fun a_corrected_recovery_shows_the_actual_sweep_not_the_original_claim() {
         val done = recovery(RecoveryStage.DONE, true, null).copy(corrected = 0uL, received = 2_500uL)
-        assertEquals("2,500 sat back on Bitcoin", forcing(done, 1_000).says)
+        assertEquals("2,500 sat back onchain", forcing(done, 1_000).says)
     }
 
     @Test
@@ -141,7 +141,7 @@ class CoverTest {
         assertFalse(requested.revocable)
         // The chain's height unknown: no wait said.
         assertNull(forcing(recovery(RecoveryStage.CLAIMED), height = 0).says)
-        assertEquals("3,000 sat back on Bitcoin", forcing(recovery(RecoveryStage.DONE, true, null), 1_000).says)
+        assertEquals("3,000 sat back onchain", forcing(recovery(RecoveryStage.DONE, true, null), 1_000).says)
         assertTrue(forcing(recovery(RecoveryStage.LOST, true), 1_000).failed)
         // Closed with the hub, its fold awaited: signed, so not to be given up.
         val closing = forcing(recovery(RecoveryStage.FOLDING, irrevocable = true), 1_000)
@@ -171,7 +171,7 @@ class CoverTest {
         val asserted = forcing(recovery(RecoveryStage.ASSERTED, true).copy(corrected = 1_000uL), 1_000)
         assertEquals("The hub says 1,000 sat is owed: paid in 24 hours", asserted.says)
         assertEquals("Challenging", forcing(recovery(RecoveryStage.CHALLENGING, true), 1_000).stands)
-        assertEquals("Back on Bitcoin in 24 hours", forcing(recovery(RecoveryStage.PAID, true), 1_000).says)
+        assertEquals("Back onchain in 24 hours", forcing(recovery(RecoveryStage.PAID, true), 1_000).says)
     }
 
     @Test

@@ -397,7 +397,7 @@ internal fun Choosing(
             cashOut(first.coin)
         }
     } else if (coin == null && coins.isEmpty()) {
-        Say("Paid from Bitcoin you hold, and you hold none yet. Receive some on Bitcoin, or cash out to yourself, then protect.")
+        Say("Paid from Bitcoin you hold, and you hold none yet. Receive some onchain, or cash out to yourself, then protect.")
     } else if (fit == null) {
         Text(
             NO_FIT,
@@ -474,7 +474,7 @@ internal fun Choosing(
                     }
                 }
             } else {
-                Line("Paid with", "${sat(coin.value)} on Bitcoin", tag = "contract-paid-with")
+                Line("Paid with", "${sat(coin.value)} onchain", tag = "contract-paid-with")
             }
         }
         // Cashed out first: less of hers, the hub funding nearly all of it at its interest.
@@ -540,7 +540,7 @@ internal const val MOSTLY_THE_HUBS = "Or move out only the cost, the reserve and
 
 /** Paying for a coin with notes, then protecting with it, in one step. */
 internal const val PAY_WITH_NOTES = "Or pay for it with your notes here: a swap provider sends this much to " +
-    "this wallet on Bitcoin, and protection is set up on it once it confirms. Should it not be, the coin stays yours."
+    "this wallet onchain, and protection is set up on it once it confirms. Should it not be, the coin stays yours."
 
 /** Why no coin pays for a contract: each is spent whole, so short of the price or beyond what the largest takes. */
 internal const val NO_FIT = "No contract of this hub takes a coin of yours whole: each is short of the price, " +

@@ -83,8 +83,8 @@ fun Money(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         when (at) {
             null -> TopBar("Balance", back)
-            ON_BITCOIN -> TopBar("On Bitcoin", back = { go(null) }) {
-                Info("On Bitcoin", ON_BITCOIN_MEANS)
+            ON_BITCOIN -> TopBar("Onchain", back = { go(null) }) {
+                Info("Onchain", ON_BITCOIN_MEANS)
             }
             else -> TopBar(engine.called(at), back = { go(null) })
         }
@@ -155,7 +155,7 @@ private fun Summary(
         // protects notes once it pays for a contract.
         val split = safeSplit(share, b.onchain + b.moving + b.opening)
         if (split.bitcoin > 0uL) {
-            Share(Glyphs.bitcoin, colors.primary, "On Bitcoin", split.bitcoin, "safe-onchain", SAFE_ONCHAIN_MEANS)
+            Share(Glyphs.bitcoin, colors.primary, "Onchain", split.bitcoin, "safe-onchain", SAFE_ONCHAIN_MEANS)
         }
         Share(Glyphs.shield, colors.primary, PROTECTED_BY_CONTRACTS, split.contracts, "protected", PROTECTED_MEANS)
         Share(Glyphs.shieldOff, colors.onSurfaceVariant, NOT_PROTECTED, share.open, "credit", NOT_PROTECTED_MEANS)
@@ -163,7 +163,7 @@ private fun Summary(
         if (share.open > 0uL && b.onchain > 0uL && ui.opening == null) {
             Entry(
                 "Protect it with your bitcoin",
-                sub = "A contract paid with a coin on Bitcoin covers notes here",
+                sub = "A contract paid with an onchain coin covers notes here",
                 tag = "protect-with-bitcoin",
                 onClick = { go(ON_BITCOIN) },
             )
@@ -189,7 +189,7 @@ private fun Summary(
         }
         // Where bitcoin held is added to the balance: said, since nothing else leads here.
         Entry(
-            "On Bitcoin",
+            "Onchain",
             value = sat(b.onchain + b.moving + b.opening),
             sub = ADD_ONCHAIN.takeIf { b.onchain > 0uL && b.moving == 0uL && ui.opening == null },
             tag = "onchain",
@@ -241,7 +241,7 @@ private fun Summary(
 }
 
 /** How bitcoin comes to be held, said while none is. */
-internal const val NOTHING_ONCHAIN = "Receive at a Bitcoin address, then add it here"
+internal const val NOTHING_ONCHAIN = "Receive at an onchain address, then add it here"
 
 /** What the On Bitcoin page does with bitcoin held, said under its row. */
 internal const val ADD_ONCHAIN = "Add it to your balance, protected or not"
@@ -351,11 +351,11 @@ private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
 
 /** What adding Bitcoin to the balance with no protection risks. */
 internal const val UNPROTECTED_MOVE = "In your balance, it is held at your hub: if the hub fails or " +
-    "refuses to pay, it is lost. Protection recovers it on Bitcoin instead. Keep it here, or protect it first. " +
+    "refuses to pay, it is lost. Protection recovers it onchain instead. Keep it here, or protect it first. " +
     "Your largest coin moves in whole, never joined with another."
 
 /** What money on Bitcoin is, said on its page: safe already, but not spendable in Licash until added. */
-internal const val ON_BITCOIN_MEANS = "Bitcoin you hold yourself: already safe, but paid only on Bitcoin, " +
+internal const val ON_BITCOIN_MEANS = "Bitcoin you hold yourself: already safe, but paid only onchain, " +
     "slowly. Add it to your balance to pay in Licash: protected, through a contract at a hub that " +
     "covers it, or without protection, on the hub's word."
 

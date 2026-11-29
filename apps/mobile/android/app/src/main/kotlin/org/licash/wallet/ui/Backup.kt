@@ -133,7 +133,7 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
         val shown = words
         if (shown == null) {
             Say("Anyone with these words can take your money. Write them on paper and never share them.")
-            Say("They bring back your keys and coins on Bitcoin. Money in hubs needs the backup file.")
+            Say("They bring back your keys and onchain coins. Money in hubs needs the backup file.")
             error?.let { Problem(it) }
             BigButton("Show words", Modifier.fillMaxWidth().testTag("show-words")) {
                 error = null
@@ -305,7 +305,7 @@ internal fun Restore(engine: Engine, dismiss: () -> Unit) {
             if (chosen != null) {
                 "Your 24 words open the backups in the folder."
             } else {
-                "Brings back your keys and coins on Bitcoin, not money in hubs. Finding coins can take hours."
+                "Brings back your keys and onchain coins, not money in hubs. Finding coins can take hours."
             },
         )
         OutlinedTextField(

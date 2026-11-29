@@ -125,7 +125,7 @@ Protection is offered for a coin at a trusted hub that takes it whole in
 the smallest vault it fills, its fee and interest (not its reserve, which
 comes back) no more than half the coin: the largest vault first, then the
 cheapest. Home says when bitcoin paid to the wallet waits outside the
-balance and no protection is offered for it ("N sat on Bitcoin", its card's
+balance and no protection is offered for it ("N sat onchain", its card's
 button "See it"); it
 opens the page for what is on Bitcoin, which lists each hub's protection to
 open. That page is always one tap from the balance: its row says "Add it
@@ -222,8 +222,10 @@ most, through the provider preferred within the fee limit, to an address
 of the key never used before, one withdrawal at a time; the page shows
 what the key's addresses hold from the birthday (found with block filters),
 the next address, and how to bring funds back: send them to a Bitcoin
-address shown in Receive. How the app looks and speaks, and the shared parts to build a screen of, are in
-[apps/DESIGN.md](../apps/DESIGN.md).
+address shown in Receive. The app calls the rail "onchain" ("N sat onchain", "Sent onchain", the
+Onchain tab), and keeps "Bitcoin" for the network it catches up with,
+its fees and the money itself. How the app looks and speaks, and the shared
+parts to build a screen of, are in [apps/DESIGN.md](../apps/DESIGN.md).
 
 ## Networks and advanced mode
 
@@ -285,7 +287,7 @@ provider, but it sees the amount, the memo and which payments go to one
 wallet. Receive says the provider's fee taken.
 Receive has a tab each for the Licash address (the wallet's payment code,
 as the app calls it everywhere: its hubs, and its silent
-payment address), Lightning (asking an amount first) and Bitcoin (the bare
+payment address), Lightning (asking an amount first) and Onchain (the bare
 address any wallet pays, handed out only once asked for); the code alone,
 the silent payment address alone and which identity the code is of are
 under More.
@@ -367,7 +369,7 @@ Bitcoin, its details splitting it into the cost and the reserve that comes
 back, listed from the start of its opening ("Being set up" while it is
 opened, Home showing its steps instead, then confirming until its funding
 is in a block; failed with why if given up before its funding was signed,
-nothing taken, or if its funding can never confirm); "From Bitcoin, protected", the rest of the coin it took, issued back
+nothing taken, or if its funding can never confirm); "From onchain, protected", the rest of the coin it took, issued back
 as notes once its funding confirmed (the earliest receipt at its hub of
 exactly that amount after it began, as nothing kept says which), rather
 than a payment received; and "Protection closed", what it paid back to the
@@ -518,7 +520,7 @@ now, the notes at a hub shared out among its contracts so that together
 they recover the most, those ending first served first. Notes still
 arriving count as not protected until they settle. The hub's page says how
 much of what it holds they protect; what they cover counts as protected,
-on Home and behind the balance, where bitcoin held ("On Bitcoin", safe
+on Home and behind the balance, where bitcoin held ("Onchain", safe
 already) is said apart from what contracts protect, and notes not
 protected, with bitcoin held, link to protecting them with it;
 what a contract is worth for now (nothing, under the mock authority) is said

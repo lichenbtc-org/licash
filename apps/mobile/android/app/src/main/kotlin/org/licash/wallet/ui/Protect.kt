@@ -167,7 +167,7 @@ private fun ContractLayout(info: ContractInspection, explorer: (String) -> Strin
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     var technical by remember(info.address) { mutableStateOf(false) }
-    Line("Locked on Bitcoin", sat(info.locked), tag = "contract-locked")
+    Line("Locked onchain", sat(info.locked), tag = "contract-locked")
     Row(Modifier.fillMaxWidth().height(12.dp).testTag("contract-split")) {
         listOf(info.payoutPool to colors.primary, info.holderReserve to colors.tertiary, info.hubReserve to colors.secondary).forEach { (amount, color) ->
             if (amount > 0uL) Box(Modifier.weight(amount.toFloat()).fillMaxHeight().background(color))
@@ -186,7 +186,7 @@ private fun ContractLayout(info: ContractInspection, explorer: (String) -> Strin
         )
     }
     explorer(info.address)?.let { link ->
-        Entry("View contract on Bitcoin", tag = "contract-explorer", onClick = {
+        Entry("View contract onchain", tag = "contract-explorer", onClick = {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
         })
     }
@@ -285,7 +285,7 @@ private fun Forced(r: Recovery, developer: Boolean, giveUp: () -> Unit, allowFee
         Line("Owed, the hub says", sat(it), tag = "recovery-corrected")
         Say("Before reserves and Bitcoin fees.")
     }
-    r.received?.let { Line("Back on Bitcoin", sat(it), tag = "recovery-received") }
+    r.received?.let { Line("Back onchain", sat(it), tag = "recovery-received") }
     if (r.stage == RecoveryStage.ANSWERED && height > 0) r.deadline?.let {
         Line("Hub's time left to prove", "${it.toLong().minus(height).coerceAtLeast(0)} blocks")
     }
@@ -329,7 +329,7 @@ internal fun AllowFeeSheet(recovery: Recovery?, busy: Boolean, allow: (ULong) ->
         if (recovery?.feeCapped == true) {
             Say(
                 "Fees on Bitcoin are higher than this contract's reserve pays for publishing its claim. " +
-                    "Allow a total fee for it: what the reserve does not cover comes from your coins on Bitcoin.",
+                    "Allow a total fee for it: what the reserve does not cover comes from your onchain coins.",
             )
             Say("It must be in a block soon, within about an hour, or the close fails and the notes it claimed are lost.")
             AmountField(amount, { amount = it })
@@ -356,7 +356,7 @@ internal fun GiveUpSheet(recovery: Recovery?, busy: Boolean, confirm: () -> Unit
         if (allowed && recovery != null) {
             Line("Back to wallet", sat(recovery.claimed))
             Line("Notes", digits(recovery.notes.toULong()))
-            Say("Stops this attempt and releases its reserved notes. It does not close the contract or recover Bitcoin.")
+            Say("Stops this attempt and releases its reserved notes. It does not close the contract or recover anything onchain.")
             Say("You can force close again while the contract allows it. An offline hub still cannot pay you.")
             if (busy) Say("Waiting for the contract sync under way to finish first: over Tor, this can take a few minutes.")
             BigButton(
@@ -394,18 +394,18 @@ internal fun ForceSheet(
     Sheet("Force close", dismiss) {
         Say(
             "Only if ${name(c.hub)} stopped answering: while it answers, close with it instead, which pays the same. " +
-                "Your ${sat(claimed)} there leave your balance and are claimed on Bitcoin, " +
-                "back on Bitcoin in a few days if the hub stays silent. Its fees come from your reserve in the contract.",
+                "Your ${sat(claimed)} there leave your balance and are claimed onchain, " +
+                "back onchain in a few days if the hub stays silent. Its fees come from your reserve in the contract.",
         )
         if (shortfall != null) {
             Say(
-                "Keep a coin of at least ${sat(shortfall)} on Bitcoin besides your others first: should the hub " +
+                "Keep a coin of at least ${sat(shortfall)} onchain besides your others first: should the hub " +
                     "prove falsely, your challenge's fee comes from it, set aside until the close is over. " +
                     "Without it, notes of yours are cashed out for it while you are online, " +
                     "else a challenge pays what your coins hold, and may come too late.",
             )
         }
-        Say("Once its request is signed, it cannot be canceled, even before it is on Bitcoin.")
+        Say("Once its request is signed, it cannot be canceled, even before it is onchain.")
         BigButton(
             if (busy) "Forcing closed…" else "Force close",
             Modifier.fillMaxWidth().testTag("force-close-confirm"),
@@ -441,7 +441,7 @@ internal fun Worth(mock: Boolean) {
 internal const val FIXED_PART = 1_000uL
 
 /** How long opening a contract takes: a tester's took under four minutes, then its funding confirms. */
-internal const val SETUP_TAKES = "A few minutes, then a confirmation on Bitcoin"
+internal const val SETUP_TAKES = "A few minutes, then a confirmation onchain"
 
 /**
  * What protecting at a hub covers, lasts and costs, before it is paid:
@@ -469,14 +469,14 @@ internal fun ProtectSheet(
         if (coin != null) {
             // The coin is spent whole: the price, and the rest is hers, issued back as notes.
             val part = if (coin > q.price) coin - q.price else 0uL
-            Line("Paid with", "${sat(coin)} on Bitcoin", tag = "contract-paid-with")
+            Line("Paid with", "${sat(coin)} onchain", tag = "contract-paid-with")
             Line("Into your balance", sat(part), tag = "contract-funded")
             BigButton(
                 "Protect for ${sat(q.price)}",
                 Modifier.fillMaxWidth().testTag("protect"),
             ) { open() }
         } else {
-            Say("Paid from one coin on Bitcoin you hold, spent whole, and none you hold pays for it.")
+            Say("Paid from one onchain coin you hold, spent whole, and none you hold pays for it.")
             Say(PAY_WITH_NOTES)
             BigButton("Pay ${sat(q.price + FIXED_PART)} from notes", Modifier.fillMaxWidth().testTag("pay-with-notes")) {
                 payWithNotes()
@@ -491,7 +491,7 @@ internal fun ProtectSheet(
 }
 
 /** What a protection paid for with notes waits for: its coin of `value` sat on Bitcoin. */
-internal fun paidWaits(value: ULong): String = "Paid with notes: set up once its coin of ${sat(value)} is on Bitcoin"
+internal fun paidWaits(value: ULong): String = "Paid with notes: set up once its coin of ${sat(value)} is onchain"
 
 /**
  * A protection paid for with notes, before it is paid: a swap provider sends
@@ -547,11 +547,11 @@ internal fun EndSheet(
         if (claimed > 0uL) {
             Say(
                 "${name(c.hub)} pays you what you hold there, up to ${sat(c.cap)}, and your part of the protection's cost " +
-                    "comes back with it: about ${sat(claimed)} on Bitcoin, in one transaction. It protects nothing from then on.",
+                    "comes back with it: about ${sat(claimed)} onchain, in one transaction. It protects nothing from then on.",
             )
         } else {
             Say(
-                "You hold nothing at ${name(c.hub)}: closing brings your part of the protection's cost back on Bitcoin, " +
+                "You hold nothing at ${name(c.hub)}: closing brings your part of the protection's cost back onchain, " +
                     "and it protects nothing from then on.",
             )
         }

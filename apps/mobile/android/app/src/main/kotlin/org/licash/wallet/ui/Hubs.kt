@@ -60,7 +60,7 @@ import org.licash.wallet.sat
 
 /** What a hub is, said where one is chosen. */
 const val HUB_MEANS = "A hub holds your balance and moves it for you. Up to what you protect, you can take it back " +
-    "on Bitcoin without the hub. You can add more hubs later."
+    "onchain without the hub. You can add more hubs later."
 
 /** A hub in a line under its name: its fee on a payment, and what else it does. */
 /**
@@ -138,7 +138,7 @@ internal fun HubFees(
         hub.deposits?.let { range ->
             Group("Receiving") {
                 Entry(
-                    "On Bitcoin",
+                    "Onchain",
                     value = hub.depositFee?.let { charge(it) } ?: "Yes",
                     sub = between(range.min, range.max),
                 )
@@ -347,7 +347,7 @@ internal fun FoundHubs(engine: Engine, ui: Ui, auto: Boolean) {
             )
             Line("Paying", paying(f.hub))
             noRoom(f.hub)?.let { Problem(it) }
-            Say("Up to what you protect, your balance here can be taken back on Bitcoin without the hub. Above it, it rests on the hub's word.")
+            Say("Up to what you protect, your balance here can be taken back onchain without the hub. Above it, it rests on the hub's word.")
             // Stays here while it is added, which asks the hub a few times:
             // closed once it is, or why not said under the button.
             BigButton(

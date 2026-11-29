@@ -55,7 +55,7 @@ private const val COLD_MEANS =
         "Licash only sees its public key: it can count what is there, never spend it."
 
 private const val BRING_BACK =
-    "To bring funds back, send them from your cold wallet to a Bitcoin address shown in Receive. " +
+    "To bring funds back, send them from your cold wallet to an onchain address shown in Receive. " +
         "Licash finds the coin and offers to protect it or move it into notes."
 
 /**

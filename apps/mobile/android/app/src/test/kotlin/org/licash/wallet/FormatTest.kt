@@ -80,13 +80,23 @@ class FormatTest {
     @Test
     fun no_provider_is_said_without_naming_providers() {
         assertEquals(
-            "No one can send 20,000 sat on Bitcoin right now. Try less, or later.",
+            "No one can send 20,000 sat onchain right now. Try less, or later.",
             plain("no swap provider found pays 20000 sat out on Bitcoin now"),
         )
         assertEquals(
             "No one can move 1,500 sat between your hubs right now. Try less, or later.",
             plain("no swap provider found moves 1500 sat from http://a:1 to http://b:2 now"),
         )
+    }
+
+    @Test
+    fun the_core_saying_on_bitcoin_is_said_onchain() {
+        assertEquals("Not an onchain address: no address it names", plain("not an address on Bitcoin: no address it names"))
+        assertEquals("15,000 sat is too little to pay onchain", plain("15000 sat is too little to pay on Bitcoin"))
+        assertEquals("Provider p takes no deposits onchain", plain("provider p takes no deposits on Bitcoin"))
+        // Bitcoin elsewhere, as the network or the money, stays.
+        assertEquals("Not connected to Bitcoin yet", plain("not connected to Bitcoin yet"))
+        assertEquals("Bitcoin is not reached yet", onchain("Bitcoin is not reached yet"))
     }
 
     @Test

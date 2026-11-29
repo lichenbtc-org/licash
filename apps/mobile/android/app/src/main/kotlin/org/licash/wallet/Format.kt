@@ -108,11 +108,22 @@ private val NO_ROOM = listOf(
  */
 internal fun plain(reason: String): String {
     fun amount(m: MatchResult) = m.groupValues[1].toULongOrNull()?.let(::sat) ?: "${m.groupValues[1]} sat"
-    NO_PAYOUT.matchEntire(reason)?.let { return "No one can send ${amount(it)} on Bitcoin right now. Try less, or later." }
+    NO_PAYOUT.matchEntire(reason)?.let { return "No one can send ${amount(it)} onchain right now. Try less, or later." }
     NO_MOVE.matchEntire(reason)?.let { return "No one can move ${amount(it)} between your hubs right now. Try less, or later." }
     NO_HUB.matchEntire(reason)?.let { return "Your balance can't pay ${amount(it)} and its fee here." }
-    return AMOUNT.replace(reason, ::amount).replaceFirstChar { it.uppercase() }
+    return onchain(AMOUNT.replace(reason, ::amount)).replaceFirstChar { it.uppercase() }
 }
+
+/**
+ * The core's "on Bitcoin", said as the app says the rail: "an address on
+ * Bitcoin" as "an onchain address", else "onchain". The core keeps its
+ * words, which the command line says.
+ */
+internal fun onchain(reason: String): String =
+    reason.replace(ADDRESS_ON_BITCOIN, "$1onchain address").replace(ON_BITCOIN, "onchain")
+
+private val ADDRESS_ON_BITCOIN = Regex("\\b(an? )?address on Bitcoin\\b")
+private val ON_BITCOIN = Regex("\\bon Bitcoin\\b")
 
 private val NO_PAYOUT = Regex("no swap provider found pays (\\d+) sat out on Bitcoin now")
 private val NO_MOVE = Regex("no swap provider found moves (\\d+) sat from \\S+ to \\S+ now")

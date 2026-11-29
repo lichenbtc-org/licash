@@ -107,7 +107,7 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
     Next.Fund -> null
     Next.Confirm -> StepWords("Your bitcoin arrived", "Open a vault for it to pay with it, protected.", "Review")
     is Next.OnBitcoin -> StepWords(
-        "${sat(next.coin)} on Bitcoin",
+        "${sat(next.coin)} onchain",
         "Too little for a vault. Move it into your balance to pay with it.",
         "See it",
     )

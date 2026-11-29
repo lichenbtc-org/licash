@@ -134,7 +134,7 @@ fun StatsScreen(engine: Engine, ui: Ui, back: () -> Unit) {
 private fun Way.said() = when (this) {
     Way.LICASH -> "In Licash"
     Way.LIGHTNING -> "Over Lightning"
-    Way.BITCOIN -> "On Bitcoin"
+    Way.BITCOIN -> "Onchain"
 }
 
 @Composable
@@ -207,7 +207,7 @@ private fun Balance(points: List<BalancePoint>, developer: Boolean) {
         val last = points.last()
         More("Where it was") {
             Line("In Licash", sat(last.licash))
-            if (last.bitcoin > 0uL) Line("On Bitcoin", sat(last.bitcoin))
+            if (last.bitcoin > 0uL) Line("Onchain", sat(last.bitcoin))
             // A hub is named by its host, as everywhere: in basic mode too, as that is its name.
             last.hubs.forEach { Line(org.licash.wallet.ui.name(it.hub), sat(it.amount)) }
             Line("Most", sat(points.maxOf { it.total }))
@@ -269,7 +269,7 @@ private fun Flows(s: Summary) {
 private fun Costing(s: Summary) {
     val ranked = s.sending.entries.sortedBy { it.value.usualPpm ?: Long.MAX_VALUE }
     val others = listOfNotNull(
-        s.moving?.let { Triple("From Bitcoin to notes", it, s.moved) },
+        s.moving?.let { Triple("From onchain to notes", it, s.moved) },
         s.swapping?.let { Triple("Between your hubs", it, s.moved) },
         s.protecting?.let { Triple("Protection", it, s.covered) },
     )

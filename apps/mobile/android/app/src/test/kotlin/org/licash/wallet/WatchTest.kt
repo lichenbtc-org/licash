@@ -272,7 +272,7 @@ class WatchTest {
 
     @Test
     fun finished_lines_are_told_in_words_failures_with_why() {
-        assertEquals("Sent 21,852 sat on Bitcoin", news(line(Kind.PAYOUT, State.DONE, amount = 21_852uL)))
+        assertEquals("Sent 21,852 sat onchain", news(line(Kind.PAYOUT, State.DONE, amount = 21_852uL)))
         assertEquals(
             "Moving 1,000 sat between hubs failed: open Licash for why",
             news(line(Kind.SWAP, State.FAILED)),
