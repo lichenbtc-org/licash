@@ -8,6 +8,7 @@ import org.junit.Test
 import org.licash.core.Activity
 import org.licash.core.Balance
 import org.licash.core.Contract
+import org.licash.core.ContractRange
 import org.licash.core.ContractState
 import org.licash.core.Hub
 import org.licash.core.Kind
@@ -102,6 +103,23 @@ class FundingTest {
     fun a_first_deposit_is_asked_as_one_figure() {
         assertEquals(50_000uL, FIRST_DEPOSIT)
         assertEquals("Send at least 50,000 sat. It opens your vault and covers its reserve and fees.", HOW_MUCH)
+    }
+
+    @Test
+    fun a_first_deposit_says_where_it_goes_as_the_hub_prices_it() {
+        val range = ContractRange(131_071uL, 16_777_215uL, 432u, 52_560u, 2u, 25_000uL, 10_000uL, 200_000u, 0u, 52_560u)
+        assertEquals(
+            "Of 50,000 sat, about 15,000 sat joins your balance. 25,000 sat is your reserve, which comes back when " +
+                "the vault ends, and 10,000 sat is the hub's opening fee, the same for any size, so sending more " +
+                "puts more of it into your balance.",
+            depositSplit(50_000uL, range),
+        )
+        // A hub charging interest on her part says it comes off too.
+        assertTrue(depositSplit(50_000uL, range.copy(ppmYearFunded = 5_000u))!!.endsWith("Interest on it comes off too."))
+        // A deposit paying for no more than the reserve and fee says nothing.
+        assertNull(depositSplit(35_000uL, range))
+        // The first hub opening vaults, as its terms last said; none without.
+        assertNull(firstRange(Ui(hubs = listOf(hub()))))
     }
 
     @Test

@@ -43,7 +43,10 @@ screen (`ui/Setup.kt`), in Home's place:
    too, and takes one by its address; the back gesture returns to those
    recommended. None found says "No hubs available".
 3. **Fund.** "Send at least 50,000 sat. It opens your vault and covers its
-   reserve and fees.": one figure at every hub; folded under "How much to
+   reserve and fees.": one figure at every hub; under it, from the first
+   hub's live terms, where it goes ("Of 50,000 sat, about 15,000 sat joins
+   your balance", the reserve that comes back and the flat opening fee, so
+   sending more puts more of it into the balance); folded under "How much to
    send", a bit more than she expects to spend, the vault sized by the
    deposit, room to swap some out later to receive more; the address as a
    QR code with a copy button, and where it stands (Waiting, Seen, In a block,
@@ -57,7 +60,8 @@ screen (`ui/Setup.kt`), in Home's place:
 5. **Opening.** What it waits on, how much of its download is done, its
    protected amount, what goes into the balance and its hub, kept in
    sight until it protects.
-6. **Ready.** Said once, with a check drawn and a haptic.
+6. **Ready.** Said once, with a check drawn and a haptic, and what joined
+   the balance beside the reserve kept until the vault ends.
 
 "Not now" (and the back gesture) leaves for Home, whose step card ("Set up
 your vault", where it stands) leads back. A wallet in use is never set up
@@ -488,7 +492,9 @@ interest; a choice kept by an older app as Yours or Pay is Pay),
 the choice kept once tapped, and a slider asks any cover from her part's to
 the largest the hub allows for the coin, in steps of 1,000 sat. Chips choose
 the coin paying it when several do, the smallest at first. Then its cost, the
-reserve, and "Into your balance", her part; why no coin pays any, each short
+reserve, and "Into your balance", her part, then the coin summed up (cost,
+reserve that comes back, her part and what is left over to the network fee)
+with the opening fee said the same at any size; why no coin pays any, each short
 of the price or beyond what the hub's largest contract takes; and one line
 of what it asks of her, opening the app now and then and before the day it
 ends. Under More, a slider chooses how long it lasts (at first half a
@@ -506,12 +512,13 @@ coin allows), the part larger if a provider pays out no coin that small
 coin quoted must still open the contract quoted, else it is quoted again.
 Once the coin arrives, Protect opens on it. Priced live as the
 hub prices it: its cost (the hub's opening fee and its yearly interest on each
-part, itemized on a tap) apart from her reserve, "refundable", each with an
+part, itemized on a tap, the opening fee said flat with its share of this
+cover and of one four times larger) apart from her reserve, "refundable", each with an
 (i) saying what it is. Its button says "Protect for" the cost, or "Add for"
 it when offered for a coin on Bitcoin (titled "Add to balance, protected":
 the coin is safe already on Bitcoin, what it gains is being spendable in
 Licash), and "Waiting for Bitcoin" until the app is caught up, as opening
-needs. A hub's "Fees and limits" lists its opening fee, interest, reserve,
+needs. A hub's "Fees and limits" lists its opening fee ("Flat, the same for any size"), interest, reserve,
 covers and length a short row each. Opening uploads about 250 MB (the garbled instances the hub keeps, 25 MB each) and takes a few minutes, then a confirmation on Bitcoin,
 in the background, one at a time, the step it is at shown; several
 contracts at a hub, and at several hubs, add up. Each says what it covers

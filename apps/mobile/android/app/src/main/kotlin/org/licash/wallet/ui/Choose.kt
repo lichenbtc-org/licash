@@ -110,6 +110,21 @@ internal fun fitAt(q: ContractQuote, range: ContractRange, blocks: UInt, coin: D
     contractFit(range, blocks, coin.value, least, 0uL, q.dust, q.denominations, q.fundedNotes)
 
 /**
+ * Where a coin of `coin` sat paying for protection goes, said under its
+ * terms so her balance is not a surprise: the `cost`, the `reserve` that
+ * comes back, her `funded` part into the balance, and what is left over
+ * (less than dust, as no change comes back) to the network's fee.
+ */
+internal fun coinSplit(coin: ULong, cost: ULong, reserve: ULong, funded: ULong): String {
+    val spent = cost + reserve + funded
+    val rest = if (coin > spent) coin - spent else 0uL
+    val miners = if (rest > 0uL) ", and ${sat(rest)} left over pays the network fee" else ""
+    return "Your ${sat(coin)}: ${sat(cost)} cost, ${sat(reserve)} reserve that comes back to you, " +
+        "${sat(funded)} into your balance$miners. The opening fee is the same at any size, " +
+        "so a larger deposit puts more of it into your balance."
+}
+
+/**
  * What protection is for, which sizes it at first: to pay, her part only,
  * the hub adding as little as it can (`halves` none); to pay and receive,
  * room for half as much again as what she puts in and holds at the hub
@@ -372,6 +387,12 @@ internal fun Choosing(
             Info("Reserve", RESERVE_MEANS)
         }
         Line("Into your balance", sat(funded), tag = "contract-funded")
+        Text(
+            coinSplit(coin.value, cost, range.reserve, funded),
+            modifier = Modifier.padding(vertical = 4.dp).testTag("contract-split"),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
     }
     Line("For", span(protectsFor.toLong(), blockSecs), tag = "quote-for")
     if (first != null && cashOut != null) {

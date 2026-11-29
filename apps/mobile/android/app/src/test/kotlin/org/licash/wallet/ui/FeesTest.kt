@@ -75,6 +75,20 @@ class FeesTest {
         assertEquals(3_655uL, alone.fee)
         assertEquals(listOf("Hub's opening fee", "Interest on the hub's part"), alone.components.map { it.first })
         assertTrue(!alone.explanation.contains("you fund"))
+        // The opening fee said flat, cheaper of a larger cover.
+        assertTrue(alone.explanation, alone.explanation.startsWith("The opening fee is flat: 3,000 sat for any size"))
+    }
+
+    @Test
+    fun the_opening_fee_is_said_flat_and_relatively_cheaper_when_larger() {
+        assertEquals(
+            "The opening fee is flat: 10,000 sat for any size, 20% of this cover and 5% of one of 200,000 sat, " +
+                "so larger covers cost relatively less. ",
+            flatFee(10_000uL, 50_000uL, 16_777_215uL),
+        )
+        // At the largest already, no larger one.
+        assertEquals("The opening fee is flat: 10,000 sat for any size, 20% of this cover. ", flatFee(10_000uL, 50_000uL, 50_000uL))
+        assertEquals("", flatFee(0uL, 50_000uL, 16_777_215uL))
     }
 
     @Test

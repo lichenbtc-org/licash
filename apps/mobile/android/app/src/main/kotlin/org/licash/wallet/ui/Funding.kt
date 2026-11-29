@@ -1,6 +1,7 @@
 package org.licash.wallet.ui
 
 import org.licash.core.Contract
+import org.licash.core.ContractRange
 import org.licash.core.ContractState
 import org.licash.core.Kind
 import org.licash.wallet.Ui
@@ -94,6 +95,26 @@ internal const val FIRST_DEPOSIT = 50_000uL
 
 /** How much to send, said over the address. */
 internal val HOW_MUCH = "Send at least ${sat(FIRST_DEPOSIT)}. It opens your vault and covers its reserve and fees."
+
+/**
+ * Where a first deposit of `deposit` sat goes at a hub of `range`, as its
+ * terms say now, said under how much to send: the reserve, the opening fee
+ * (flat, so a larger deposit loses less of itself to it) and about what
+ * joins the balance. None if the deposit pays for no more than those.
+ * About: interest on her part, if the hub takes any, and the network's fee
+ * come off too.
+ */
+internal fun depositSplit(deposit: ULong, range: ContractRange): String? {
+    val kept = range.reserve + range.fee
+    if (deposit <= kept) return null
+    val interest = if (range.ppmYearFunded > 0u) " Interest on it comes off too." else ""
+    return "Of ${sat(deposit)}, about ${sat(deposit - kept)} joins your balance. ${sat(range.reserve)} is your " +
+        "reserve, which comes back when the vault ends, and ${sat(range.fee)} is the hub's opening fee, the same " +
+        "for any size, so sending more puts more of it into your balance.$interest"
+}
+
+/** The range of the hub a first vault is opened at: the first that opens them, as its terms last said. */
+internal fun firstRange(ui: Ui): ContractRange? = ui.hubs.firstNotNullOfOrNull { it.contracts?.range }
 
 /**
  * How much more to send, folded under the address: her deposit sizes her

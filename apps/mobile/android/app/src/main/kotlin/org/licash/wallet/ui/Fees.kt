@@ -60,10 +60,25 @@ internal fun contractCost(range: ContractRange, cap: ULong, fee: ContractFee, fu
             "paid from your coin and joining your balance once its funding confirms"
     return FeeBreakdown(
         cap, fee.cost(), feeParts(fee.cost(), parts),
-        explanation = "Interest: ${percent(range.ppmYear.toULong())} a year on the ${digits(hubs)} sat the hub " +
+        explanation = flatFee(fee.opening, cap, range.maxCap) +
+            "Interest: ${percent(range.ppmYear.toULong())} a year on the ${digits(hubs)} sat the hub " +
             "funds$yours. Not in this cost: your reserve, which comes back to you.",
         title = "Cost", totalLabel = "Total cost", amountLabel = "Covers up to",
     )
+}
+
+/**
+ * The opening fee of `opening` sat said flat: the same at any cover, its
+ * share of this `cap` and of one four times larger (at most `most`, the
+ * hub's largest), relatively cheaper. Nothing of no fee; no larger one at
+ * the largest already.
+ */
+internal fun flatFee(opening: ULong, cap: ULong, most: ULong): String {
+    if (opening == 0uL || cap == 0uL) return ""
+    val here = "The opening fee is flat: ${sat(opening)} for any size, ${share(opening, cap)} of this cover"
+    val larger = minOf(cap * 4uL, most)
+    if (larger <= cap) return "$here. "
+    return "$here and ${share(opening, larger)} of one of ${sat(larger)}, so larger covers cost relatively less. "
 }
 
 /** What the hub's interest is for, said behind the (i) of the cost. */

@@ -2,6 +2,7 @@ package org.licash.wallet.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.Balance
@@ -133,6 +134,12 @@ class SetupTest {
             readySays(131_071uL, "hub.example"),
         )
         assertEquals("Protected. Pay and receive in a tap.", readySays(null, null))
+        assertEquals(
+            "15,000 sat is in your balance. Your reserve of 25,000 sat comes back when the vault ends.",
+            readyMoney(15_000uL, 25_000uL),
+        )
+        assertEquals("15,000 sat is in your balance.", readyMoney(15_000uL, null))
+        assertNull(readyMoney(0uL, 25_000uL))
         assertEquals("Asking the hub", openingSays(null))
         assertEquals(setup(OpeningStep.Signing).second, openingSays(OpeningStep.Signing))
         assertEquals("One block is enough.", ONE_BLOCK)

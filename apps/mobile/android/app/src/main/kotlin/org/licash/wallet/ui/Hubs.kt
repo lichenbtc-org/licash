@@ -152,7 +152,7 @@ internal fun HubFees(
                 if (range != null) {
                     // A row each, short enough not to be cut: the (i) on the
                     // protect sheet says what interest and the reserve are.
-                    Entry("Opening fee", value = sat(range.fee), tag = "protection-price")
+                    Entry("Opening fee", sub = "Flat, the same for any size", value = sat(range.fee), tag = "protection-price")
                     Divider()
                     Entry("Interest", value = interestOf(range), tag = "protection-interest")
                     Divider()

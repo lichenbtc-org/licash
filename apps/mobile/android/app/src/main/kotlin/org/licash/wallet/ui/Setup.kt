@@ -277,7 +277,9 @@ fun Setup(
                         }
                         Spacer(Modifier.height(24.dp))
                     }
-                    SetupPage.READY -> Ready(engine, guidedVault(ui, ui.guideSince)) { engine.guide(null) }
+                    SetupPage.READY -> guidedVault(ui, ui.guideSince).let { vault ->
+                        Ready(engine, vault, reserveAt(ui, vault?.hub)) { engine.guide(null) }
+                    }
                 }
             }
         }
@@ -408,6 +410,15 @@ private fun ColumnScope.Fund(
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
             )
+            firstRange(ui)?.let { depositSplit(FIRST_DEPOSIT, it) }?.let {
+                Text(
+                    it,
+                    modifier = Modifier.padding(bottom = 12.dp).testTag("funding-split"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
             More("How much to send", Modifier.testTag("funding-more")) {
                 Say(DEPOSIT_MORE)
             }
@@ -541,7 +552,7 @@ private fun Opening(engine: Engine, vault: Contract?, money: (String?) -> Unit) 
 
 /** The vault protects: said once, with a cheer, then Home. */
 @Composable
-private fun ColumnScope.Ready(engine: Engine, vault: Contract?, done: () -> Unit) {
+private fun ColumnScope.Ready(engine: Engine, vault: Contract?, reserve: ULong?, done: () -> Unit) {
     val feel = rememberFeel()
     LaunchedEffect(Unit) { feel.confirm() }
     Column(
@@ -564,6 +575,15 @@ private fun ColumnScope.Ready(engine: Engine, vault: Contract?, done: () -> Unit
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+        vault?.let { readyMoney(it.funded, reserve) }?.let {
+            Text(
+                it,
+                modifier = Modifier.padding(top = 8.dp).testTag("setup-ready-money"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
     BigButton("Done", Modifier.fillMaxWidth().testTag("setup-done"), onClick = done)
     Spacer(Modifier.height(24.dp))
@@ -576,3 +596,18 @@ internal fun readySays(cap: ULong?, hub: String?): String =
     } else {
         "Protected. Pay and receive in a tap."
     }
+
+/**
+ * Where her deposit is once a vault is ready: `funded` sat in her balance,
+ * and her `reserve`, if known, kept in the vault until it ends. None if
+ * nothing joined the balance.
+ */
+internal fun readyMoney(funded: ULong, reserve: ULong?): String? {
+    if (funded == 0uL) return null
+    val kept = reserve?.takeIf { it > 0uL }?.let { " Your reserve of ${sat(it)} comes back when the vault ends." } ?: ""
+    return "${sat(funded)} is in your balance.$kept"
+}
+
+/** The reserve a contract at `hub` keeps, as its terms last said: none if not known. */
+internal fun reserveAt(ui: Ui, hub: String?): ULong? =
+    hub?.let { h -> ui.hubs.find { sameHub(it.url, h) }?.contracts?.range?.reserve }
