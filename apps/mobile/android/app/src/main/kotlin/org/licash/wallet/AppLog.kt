@@ -86,7 +86,7 @@ fun exportLogs(context: Context, ui: Ui): Intent {
             }
         }
     }
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.logs", out)
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", out)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_STREAM, uri)

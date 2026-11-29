@@ -387,6 +387,18 @@ in the background: the periodic job runs while any is on its way. The
 wallet file records where each stands; a `deliveries.json` left by an
 earlier version is no longer read.
 
+A payment to a code naming no mailbox (a separate code, say) is also
+handed over by the payer: "Share file" shares it as a `.licash` file (the
+payment's JSON, plain text, of type `application/vnd.licash.payment+json`),
+"Share as text" as text, and a QR code shows it if short enough. A sent
+payment's details offer "Hand over again" once done. The payee's app opens
+the file, from a file manager or a chat (it offers to open any JSON or
+unknown file, and takes one shared to it), and takes the payment as one
+pasted, at the wallet's own code or at the separate code it pays, whose
+line it then is. It tells what a file holds, not its name: a backup (also
+`.licash`, a tar archive) is never restored by opening it, and anything
+else is "Not a Licash file".
+
 Paying a code, a note may be typed for the payee, and "Share my address"
 (off by default) tells them who paid, proved to them alone: both sealed
 for the payee, the hub and relays reading neither. A hub that would not

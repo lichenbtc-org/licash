@@ -1,6 +1,7 @@
 package org.licash.wallet
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -36,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,11 +47,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import org.licash.core.Activity
 import org.licash.core.ContractState
 import org.licash.core.blockSeconds
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.licash.wallet.ui.ActivityDetails
 import org.licash.wallet.ui.FundingStage
 import org.licash.wallet.ui.History
@@ -151,30 +156,61 @@ private fun AnimatedContentTransitionScope<Screen>.moving(): ContentTransform {
 internal fun cheered(event: Event): Boolean = event.received != null || event.settled == true
 
 class MainActivity : ComponentActivity() {
-    /** A `bitcoin:` link the app was opened with, not yet shown. */
+    /**
+     * A `bitcoin:` link the app was opened with, or a payment handed over
+     * in a file, not yet shown.
+     */
     private var link by mutableStateOf<String?>(null)
+
+    /** What a file opened with the app holds, if no payment: to say. */
+    private var notice by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        link = linkOf(intent)
+        take(intent)
         val engine = (application as LicashApp).engine
         setContent {
-            LicashTheme { App(engine, link) { link = null } }
+            LicashTheme { App(engine, link, { link = null }, notice) { notice = null } }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        linkOf(intent)?.let { link = it }
+        take(intent)
     }
 
-    private fun linkOf(intent: Intent?): String? =
-        intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString
+    /** What `intent` opens the app with: a link, or a file read first. */
+    private fun take(intent: Intent?) {
+        intent ?: return
+        val file = fileOf(intent)
+        if (file == null) {
+            linkOf(intent)?.let { link = it }
+            return
+        }
+        lifecycleScope.launch {
+            val held = withContext(Dispatchers.IO) {
+                runCatching { handed(contentResolver, file) }
+                    .onFailure { AppLog.warn("reading a file opened", it) }
+                    .getOrDefault(Handed.Other)
+            }
+            when (held) {
+                is Handed.Payment -> link = held.json
+                Handed.Backup -> notice = BACKUP_OPENED
+                Handed.Other -> notice = NOT_LICASH
+            }
+        }
+    }
+
+    private fun linkOf(intent: Intent): String? = when (intent.action) {
+        Intent.ACTION_VIEW -> intent.data?.takeIf { it.scheme != ContentResolver.SCHEME_CONTENT }?.toString()
+        Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+        else -> null
+    }
 }
 
 @Composable
-private fun App(engine: Engine, link: String?, linkShown: () -> Unit) {
+private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: String?, noticeShown: () -> Unit) {
     val ui by engine.ui.collectAsStateWithLifecycle()
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     val snackbar = remember { SnackbarHostState() }
@@ -259,6 +295,14 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit) {
         if (!ui.wallet) {
             screen = Screen.Home
             nav.reset()
+        }
+    }
+    // Said while it shows, not ended as it is marked shown.
+    val saying = rememberCoroutineScope()
+    LaunchedEffect(notice) {
+        notice?.let {
+            saying.launch { snackbar.showSnackbar(it) }
+            noticeShown()
         }
     }
     LaunchedEffect(link, ui.wallet) {

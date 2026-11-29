@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What the log export shares: the file it writes, no other. -->
+<!-- What the app shares as files: the log export, and payments handed over. -->
 <paths>
     <cache-path name="logs" path="logs/" />
+    <cache-path name="payments" path="payments/" />
 </paths>

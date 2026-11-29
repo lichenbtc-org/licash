@@ -2126,6 +2126,9 @@ class Engine(context: Context) {
     /** How many notes of each denomination it holds, at each hub. */
     suspend fun notes(): Result<List<Notes>> = io { local { it.notes() } }
 
+    /** The payment `id` made, as handed over: to hand its payee again. */
+    suspend fun handover(id: String): Result<String> = io { local { it.handover(id) } }
+
     /** Take a payment handed over, trusting its hub if `trust`. */
     suspend fun receive(payment: String, trust: Boolean): Result<Activity> = io {
         val got = locked { it.receive(payment, trust) }

@@ -54,6 +54,7 @@ import org.licash.wallet.host
 import org.licash.wallet.key
 import org.licash.wallet.sat
 import org.licash.wallet.share
+import org.licash.wallet.sharePayment
 
 /** A line of the history on its own: what it cost and where it stands. */
 @Composable
@@ -133,6 +134,17 @@ fun ActivityDetails(engine: Engine, ui: Ui, shown: Activity, back: () -> Unit) {
         Summary(activity, details, tx, ui.developer, txid?.let { engine.explorerLink(it) }?.let { { view(it) } }, ui.contacts[activity.key], reserve)
         // Who paid, as they proved to this wallet alone: a contact, or one to keep.
         activity.from?.takeIf { activity.kind == Kind.RECEIVED }?.let { SaveContact(engine, it, payer = true) }
+        // A payment made, done: its file to hand again, should its payee not have it.
+        if (activity.kind == Kind.SENT && activity.state == State.DONE) {
+            Spacer(Modifier.height(16.dp))
+            BigButton("Hand over again", Modifier.fillMaxWidth().testTag("hand-over"), quiet = true) {
+                scope.launch {
+                    engine.handover(activity.id)
+                        .onSuccess { context.startActivity(sharePayment(context, it)) }
+                        .onFailure { error = explain(it) }
+                }
+            }
+        }
         if (unopened) {
             Text(
                 "No app here opens web links.",

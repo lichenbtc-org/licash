@@ -1,6 +1,5 @@
 package org.licash.wallet.ui
 
-import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -77,6 +76,8 @@ import org.licash.wallet.noPayout
 import org.licash.wallet.offeredInstead
 import org.licash.wallet.sat
 import org.licash.wallet.share
+import org.licash.wallet.sharePayment
+import org.licash.wallet.sharePaymentText
 
 private sealed interface Step {
     data object Looking : Step
@@ -1056,9 +1057,13 @@ private fun Sent(s: Step.Sent, back: () -> Unit) {
         Spacer(Modifier.height(16.dp))
         if (s.handover.length <= 1500) QrCode(s.handover)
         Spacer(Modifier.height(16.dp))
-        BigButton("Share", Modifier.fillMaxWidth()) {
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, s.handover)
-            context.startActivity(Intent.createChooser(send, null))
+        // A file they open with Licash; as text where no file goes.
+        BigButton("Share file", Modifier.fillMaxWidth().testTag("share-file")) {
+            context.startActivity(sharePayment(context, s.handover))
+        }
+        Spacer(Modifier.height(12.dp))
+        BigButton("Share as text", Modifier.fillMaxWidth().testTag("share-text"), quiet = true) {
+            context.startActivity(sharePaymentText(s.handover))
         }
         Spacer(Modifier.height(12.dp))
         BigButton("Done", Modifier.fillMaxWidth().testTag("done"), quiet = true, onClick = back)
