@@ -1206,7 +1206,8 @@ pub fn router(openings: Arc<Openings>) -> Router {
 }
 
 /// A request admitted if `limit` has a place free, held until its answer
-/// is sent, and answered within `time`, its body read within `body_time`.
+/// is sent or `time` passed, and answered within `time`, its body read
+/// within `body_time`.
 async fn admit(
     State((limit, time, body_time)): State<(Arc<tokio::sync::Semaphore>, Duration, Duration)>,
     request: Request,
@@ -1219,22 +1220,19 @@ async fn admit(
         )
             .into_response();
     };
+    let until = tokio::time::Instant::now() + time;
     let request = within(request, body_time);
-    let response = match tokio::time::timeout(time, next.run(request)).await {
+    let response = match tokio::time::timeout_at(until, next.run(request)).await {
         Ok(response) => response,
         Err(_) => return StatusCode::REQUEST_TIMEOUT.into_response(),
     };
-    response.map(|body| {
-        Body::from_stream(body.into_data_stream().map(move |chunk| {
-            let _held = &permit;
-            chunk
-        }))
-    })
+    held_until_sent(response, permit, until)
 }
 
 /// A small request: its body read whole (at most [`SMALL_BODY`], within
 /// [`SMALL_BODY_TIME`]) if `reading` has a place free, then answered once
-/// `limit` has one ([`SMALL_WAIT`]), held until its answer is sent.
+/// `limit` has one ([`SMALL_WAIT`]), held until its answer is sent or
+/// [`REQUEST_TIME`] passed.
 async fn admit_small(
     State((reading, limit)): State<(Arc<tokio::sync::Semaphore>, Arc<tokio::sync::Semaphore>)>,
     request: Request,
@@ -1260,14 +1258,52 @@ async fn admit_small(
     let Ok(Ok(permit)) = tokio::time::timeout(SMALL_WAIT, limit.acquire_owned()).await else {
         return busy();
     };
+    let until = tokio::time::Instant::now() + REQUEST_TIME;
     let request = Request::from_parts(parts, Body::from(body));
-    let response = match tokio::time::timeout(REQUEST_TIME, next.run(request)).await {
+    let response = match tokio::time::timeout_at(until, next.run(request)).await {
         Ok(response) => response,
         Err(_) => return StatusCode::REQUEST_TIMEOUT.into_response(),
     };
+    held_until_sent(response, permit, until)
+}
+
+/// `response`, `permit` held until it is sent (its body dropped) or until
+/// `until`, whichever is first: a client that never reads it holds its
+/// place no longer than a request's time.
+fn held_until_sent(
+    response: Response,
+    permit: tokio::sync::OwnedSemaphorePermit,
+    until: tokio::time::Instant,
+) -> Response {
+    /// The permit, given back as soon as either its answer is dropped or
+    /// its time is up.
+    struct Held {
+        permit: Arc<std::sync::Mutex<Option<tokio::sync::OwnedSemaphorePermit>>>,
+        _sent: tokio::sync::oneshot::Sender<()>,
+    }
+    impl Drop for Held {
+        fn drop(&mut self) {
+            self.permit
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+        }
+    }
+    let permit = Arc::new(std::sync::Mutex::new(Some(permit)));
+    let (sent, dropped) = tokio::sync::oneshot::channel::<()>();
+    let timed = permit.clone();
+    tokio::spawn(async move {
+        // Done once the answer is dropped (its sender with it), or late.
+        let _ = tokio::time::timeout_at(until, dropped).await;
+        timed.lock().unwrap_or_else(PoisonError::into_inner).take();
+    });
+    let held = Held {
+        permit,
+        _sent: sent,
+    };
     response.map(|body| {
         Body::from_stream(body.into_data_stream().map(move |chunk| {
-            let _held = &permit;
+            let _held = &held;
             chunk
         }))
     })
@@ -1474,6 +1510,37 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    /// An answer never read holds its place only so long as a request's
+    /// time, and one read gives it back at once.
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_never_read_holds_its_place_only_for_its_time() {
+        use axum::http::Request as HttpRequest;
+
+        let limit = Arc::new(tokio::sync::Semaphore::new(1));
+        let endless = || async {
+            Body::from_stream(futures_util::stream::pending::<Result<Bytes, std::io::Error>>())
+        };
+        let app = Router::new()
+            .route("/", post(endless))
+            .layer(middleware::from_fn_with_state(
+                (limit.clone(), REQUEST_TIME, REQUEST_TIME),
+                admit,
+            ));
+        let request = || HttpRequest::post("/").body(Body::empty()).unwrap();
+        let unread = app.clone().oneshot(request()).await.unwrap();
+        assert_eq!(unread.status(), StatusCode::OK);
+        tokio::time::sleep(REQUEST_TIME - Duration::from_secs(1)).await;
+        assert_eq!(limit.available_permits(), 0);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(limit.available_permits(), 1);
+        // Its place taken again, the late answer's drop gives back none.
+        let next = app.clone().oneshot(request()).await.unwrap();
+        drop(unread);
+        assert_eq!(limit.available_permits(), 0);
+        drop(next);
+        assert_eq!(limit.available_permits(), 1);
     }
 
     fn funded() -> &'static [u8] {
