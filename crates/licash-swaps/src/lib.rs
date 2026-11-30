@@ -620,6 +620,18 @@ pub fn holds_hash(path: &Path, hash: &[u8; 32]) -> Result<bool, Error> {
     )
 }
 
+/// Whether a donation, receipt or deposit holds `hash`: never reused by a
+/// swap, a Lightning payment or a payout, all recorded in
+/// `provider_swaps`, which holds each hash once itself.
+pub(crate) fn held_beyond_swaps(c: &rusqlite::Connection, hash: &[u8; 32]) -> Result<bool, Error> {
+    Ok(
+        c.prepare("SELECT 1 FROM provider_donations WHERE hash = ?1")?
+            .exists([hash])?
+            || receives::holds_hash(c, hash)?
+            || deposits::holds_hash(c, hash)?,
+    )
+}
+
 /// A recorded lock id proves swap ownership. A reserved hash alone does
 /// not: a gateway may need to recover its own lock after a crash.
 pub fn owns_hash_lock(
@@ -1231,6 +1243,9 @@ impl<T: Transport> Provider<T> {
             to: terms.to.to_owned(),
         };
         let recorded = self.store.write(|tx| {
+            if held_beyond_swaps(tx, &terms.hash)? {
+                return Ok(false);
+            }
             let at = now();
             let inserted = tx.execute(
                 "INSERT INTO provider_swaps (id, hash, from_url, to_url, address, amount, fee, paid,

@@ -353,6 +353,9 @@ impl<T: Transport> Provider<T> {
         let node = hex::decode(taken.node)
             .map_err(|e| unavailable(format!("the node's key is no hex: {e}")))?;
         let recorded = self.store.write(|tx| {
+            if crate::held_beyond_swaps(tx, &taken.hash)? {
+                return Ok(false);
+            }
             let at = now();
             let inserted = tx.execute(
                 "INSERT INTO provider_swaps (id, hash, from_url, to_url, address, amount, fee, paid,

@@ -882,6 +882,34 @@ async fn a_swap_asked_again_answers_where_it_stands_and_a_hash_serves_once() {
 }
 
 #[tokio::test]
+async fn a_hash_a_donation_holds_backs_no_swap() {
+    let eco = Eco::new(200).await;
+    let provider = eco.provider();
+    let (a, b, me) = (eco.address(A), eco.address(B), eco.client.address());
+    // A donation's invoice, public, under the hash a client then locks to
+    // the provider.
+    let hash = licash::spend::lock_hash(&[7; 32]);
+    rusqlite::Connection::open(eco.dir.path().join("provider.sqlite"))
+        .unwrap()
+        .execute(
+            "INSERT INTO provider_donations (hash, preimage, code, sat, amount, state,
+                created_at, updated_at)
+             VALUES (?1, ?2, 'code', 100, 99, 'open', 0, 0)",
+            rusqlite::params![hash, [7u8; 32]],
+        )
+        .unwrap();
+    let to = provider.wallet().address();
+    let lock = eco.client.lock(A, &to, 30, hash, None);
+    let lock = lock_id(&lock.await.unwrap().id);
+    let declined = provider
+        .take(&Request::new(&a, &lock, &b, &me, 20))
+        .await
+        .unwrap_err();
+    assert!(declined.message.contains("hash"), "{declined:?}");
+    assert!(provider.records(10).unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_client_whose_provider_never_locks_is_refunded_once_its_lock_expired() {
     let eco = Eco::new(200).await;
     let swap = eco.pending(20).await;
