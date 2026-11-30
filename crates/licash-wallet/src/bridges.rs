@@ -114,6 +114,26 @@ fn bridge_url(url: &str) -> Result<String, Error> {
     Ok(url.to_owned())
 }
 
+/// Whether the bridge URL `url` is of plain HTTP across a network: not of
+/// an onion service, which Tor authenticates, nor of this machine.
+fn plain_http(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    if rest.starts_with("[::1]") {
+        return false;
+    }
+    let host = rest
+        .split(['/', ':', '?', '#'])
+        .next()
+        .unwrap_or(rest)
+        .to_ascii_lowercase();
+    let loopback = host
+        .parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|ip| ip.is_loopback());
+    !(host.ends_with(".onion") || host == "localhost" || loopback)
+}
+
 fn nostr_key(info: &Info) -> Result<[u8; 32], Error> {
     let mut key = [0; 32];
     hex::decode_to_slice(&info.nostr, &mut key)
@@ -287,13 +307,33 @@ impl<T: Transport> Wallet<T> {
     /// Add the bridge at `url`, or learn again what it says of itself: its
     /// account registered, with the pairing code its operator gave if it
     /// keeps only its owner's. Refused if it is of another network, or
-    /// answers as another bridge than the one added at `url`.
+    /// answers as another bridge than the one added at `url`; and, unless
+    /// `allow_http` or added already, if reached over plain HTTP across a
+    /// network ([`plain_http`]), where whoever is on the way could answer
+    /// in its stead, as with the invoices its top-ups pay.
     pub async fn add_bridge(
         &self,
         url: &str,
         pairing: Option<&str>,
+        allow_http: bool,
     ) -> Result<(AddedBridge, Account), Error> {
         let url = bridge_url(url)?;
+        if plain_http(&url) && !allow_http {
+            let added = self.store.read(|c| {
+                if component_version(c)? != Some(VERSION) {
+                    return Ok(false);
+                }
+                Ok(c.prepare("SELECT 1 FROM bridges WHERE url = ?1")?
+                    .exists([&url])?)
+            })?;
+            if !added {
+                return Err(Error::Invalid(format!(
+                    "bridge {url} is reached over plain HTTP, which anyone on the way \
+                     can answer in its stead: use its HTTPS or onion address, or \
+                     allow plain HTTP"
+                )));
+            }
+        }
         let info = self.bridge_info(&url).await?;
         let network = self.network().to_string();
         if info.network != network {
@@ -746,5 +786,32 @@ impl<T: Transport> Wallet<T> {
             done.push((added.url.clone(), topped));
         }
         Ok(done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_http;
+
+    #[test]
+    fn plain_http_is_that_across_a_network() {
+        for plain in [
+            "http://bridge.test",
+            "http://10.0.2.2:8090",
+            "http://127.evil.example/x",
+            "http://example.onion.evil.test",
+        ] {
+            assert!(plain_http(plain), "{plain}");
+        }
+        for not in [
+            "https://bridge.test",
+            "http://abc.onion",
+            "http://ABC.ONION:80/path",
+            "http://127.0.0.1:8090",
+            "http://localhost:8090",
+            "http://[::1]:8090",
+        ] {
+            assert!(!plain_http(not), "{not}");
+        }
     }
 }

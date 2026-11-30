@@ -814,10 +814,21 @@ async fn the_management_api_answers_signed_requests_once() {
 async fn a_wallet_pairs_tops_up_by_its_rules_and_withdraws() {
     let net = Net::new(false).await;
     let wallet = net.user(9, 200).await;
-    let refused = wallet.add_bridge(BRIDGE, None).await;
+    // Over plain HTTP across a network: not unless allowed.
+    let plain = wallet.add_bridge(BRIDGE, Some(&net.pairing), false).await;
+    assert!(
+        matches!(&plain, Err(licash_wallet::Error::Invalid(m)) if m.contains("plain HTTP")),
+        "{plain:?}"
+    );
+    let refused = wallet.add_bridge(BRIDGE, None, true).await;
     assert!(refused.is_err(), "{refused:?}");
     assert!(wallet.bridges().unwrap().is_empty());
-    let (added, account) = wallet.add_bridge(BRIDGE, Some(&net.pairing)).await.unwrap();
+    let (added, account) = wallet
+        .add_bridge(BRIDGE, Some(&net.pairing), true)
+        .await
+        .unwrap();
+    // Added, learned again without asking.
+    wallet.add_bridge(BRIDGE, None, false).await.unwrap();
     assert_eq!((added.url.as_str(), account.balance), (BRIDGE, 0));
     assert_eq!(added.rules, None);
 
@@ -861,7 +872,7 @@ async fn a_wallet_pairs_tops_up_by_its_rules_and_withdraws() {
 
     // The same seed, restored: the same account, no pairing needed.
     let restored = net.user(9, 0).await;
-    let (_, again) = restored.add_bridge(BRIDGE, None).await.unwrap();
+    let (_, again) = restored.add_bridge(BRIDGE, None, true).await.unwrap();
     assert_eq!(again.balance, 50_000);
 
     // Back to the wallet in notes, the bridge's hub's fee out of the
@@ -933,8 +944,8 @@ async fn a_wallet_pairs_tops_up_by_its_rules_and_withdraws() {
 async fn a_deposit_credits_the_account_its_note_names_once_whoever_hands_it_in() {
     let net = Net::new(true).await;
     let (alice, mallory) = (net.user(9, 200).await, net.user(10, 0).await);
-    alice.add_bridge(BRIDGE, None).await.unwrap();
-    mallory.add_bridge(BRIDGE, None).await.unwrap();
+    alice.add_bridge(BRIDGE, None, true).await.unwrap();
+    mallory.add_bridge(BRIDGE, None, true).await.unwrap();
     let topped = alice.top_up_bridge(BRIDGE, 30, None).await.unwrap();
     let payment = alice.payment(&topped.id).unwrap();
     let info = net.bridge.info().unwrap();
@@ -972,7 +983,10 @@ async fn a_deposit_credits_the_account_its_note_names_once_whoever_hands_it_in()
 async fn top_ups_count_against_the_daily_limit_whatever_the_bridge_answers() {
     let net = Net::new(false).await;
     let wallet = net.user(9, 60).await;
-    wallet.add_bridge(BRIDGE, Some(&net.pairing)).await.unwrap();
+    wallet
+        .add_bridge(BRIDGE, Some(&net.pairing), true)
+        .await
+        .unwrap();
     // Refused before anything was paid: never counted.
     let short = wallet.top_up_bridge(BRIDGE, 90, None).await;
     assert!(short.is_err(), "{short:?}");
@@ -1277,7 +1291,10 @@ async fn an_account_makes_at_most_so_many_connections() {
 async fn an_owner_freezes_the_bridge_and_imports_its_notes_to_claim() {
     let net = Net::new(false).await;
     let wallet = net.user(9, 200).await;
-    wallet.add_bridge(BRIDGE, Some(&net.pairing)).await.unwrap();
+    wallet
+        .add_bridge(BRIDGE, Some(&net.pairing), true)
+        .await
+        .unwrap();
     wallet.top_up_bridge(BRIDGE, 30, None).await.unwrap();
     let held = net.bridge.status().unwrap().held;
     assert!(held >= 30, "{held}");
@@ -1330,7 +1347,10 @@ async fn an_owner_freezes_the_bridge_and_imports_its_notes_to_claim() {
 async fn a_bridge_stuck_on_a_payment_exports_its_lock_with_its_notes() {
     let net = Net::new(false).await;
     let wallet = net.user(9, 200).await;
-    wallet.add_bridge(BRIDGE, Some(&net.pairing)).await.unwrap();
+    wallet
+        .add_bridge(BRIDGE, Some(&net.pairing), true)
+        .await
+        .unwrap();
     wallet.top_up_bridge(BRIDGE, 30, None).await.unwrap();
     let mut key = [0u8; 32];
     let info = net.bridge.info().unwrap();
@@ -1375,7 +1395,7 @@ async fn a_bridge_stuck_on_a_payment_exports_its_lock_with_its_notes() {
 async fn an_open_bridge_exports_to_its_operator_only() {
     let net = Net::new(true).await;
     let wallet = net.user(9, 50).await;
-    wallet.add_bridge(BRIDGE, None).await.unwrap();
+    wallet.add_bridge(BRIDGE, None, true).await.unwrap();
     let refused = wallet.export_bridge(BRIDGE).await;
     assert!(
         matches!(&refused, Err(licash_wallet::Error::Invalid(m)) if m.contains("operator")),
@@ -1401,8 +1421,8 @@ async fn an_open_bridge_exports_to_its_operator_only() {
 async fn a_bridge_once_open_exports_to_its_operator_only_run_closed() {
     let net = Net::new(true).await;
     let (one, two) = (net.user(9, 50).await, net.user(10, 50).await);
-    one.add_bridge(BRIDGE, None).await.unwrap();
-    two.add_bridge(BRIDGE, None).await.unwrap();
+    one.add_bridge(BRIDGE, None, true).await.unwrap();
+    two.add_bridge(BRIDGE, None, true).await.unwrap();
     // Run again over the same file, without --open.
     let path = net.dir.path().join("bridge.sqlite");
     let wallet = Wallet::open(&path, reaching(&net.app, &net.provider)).unwrap();

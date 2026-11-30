@@ -44,7 +44,7 @@ async fn a_wallet_finds_an_open_bridge_tops_it_up_and_is_paid_at_its_address() -
     let hub = eco.hub(2);
     wallet.add_hub(hub).await?;
     eco.pay_in(&wallet, hub, 5_000).await?;
-    let (_, account) = wallet.add_bridge(bridge, None).await?;
+    let (_, account) = wallet.add_bridge(bridge, None, true).await?;
     assert_eq!(account.balance, 0);
     let topped = wallet.top_up_bridge(bridge, 1_000, Some(50)).await?;
     assert_eq!(topped.credited, Some(1_000_000));

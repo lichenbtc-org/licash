@@ -1279,8 +1279,8 @@ fn a_phone_tops_up_a_bridge_connects_apps_and_takes_its_notes_back_to_claim() {
     let swaps = Swaps::start_receiving(&hubs, 0x55, TERMS, (node, terms));
     let (url, pairing) = bridged(&hubs, 1, swaps.url());
     // Its owner's alone: not without the pairing code.
-    assert!(alice.add_bridge(url.clone(), None).is_err());
-    let added = alice.add_bridge(url.clone(), Some(pairing)).unwrap();
+    assert!(alice.add_bridge(url.clone(), None, true).is_err());
+    let added = alice.add_bridge(url.clone(), Some(pairing), true).unwrap();
     assert_eq!(
         (added.open, added.addresses, added.rules),
         (false, true, None)

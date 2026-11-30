@@ -164,17 +164,26 @@ private fun AddBridge(engine: Engine, added: (Bridge) -> Unit) {
     val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf("") }
     var pairing by remember { mutableStateOf("") }
+    var allowHttp by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val feel = rememberFeel()
     Field(url, "Bridge address", "bridge-url", KeyboardType.Uri) { url = it }
     Field(pairing, "Pairing code, if it asks one", "bridge-pairing") { pairing = it }
+    // Plain HTTP: anyone on the way could answer in the bridge's stead.
+    if (url.trim().startsWith("http://", ignoreCase = true)) {
+        Toggle(
+            "Allow plain HTTP",
+            allowHttp,
+            sub = "Anyone on the way could answer for it: for tests, never real money",
+        ) { allowHttp = it }
+    }
     FilledTonalButton(
         enabled = url.isNotBlank() && !adding,
         onClick = {
             adding = true
             scope.launch {
-                engine.addBridge(url.trim(), pairing.trim().ifEmpty { null })
+                engine.addBridge(url.trim(), pairing.trim().ifEmpty { null }, allowHttp)
                     .onSuccess { url = ""; pairing = ""; error = null; feel.confirm(); added(it) }
                     .onFailure { error = explain(it); feel.reject() }
                 adding = false

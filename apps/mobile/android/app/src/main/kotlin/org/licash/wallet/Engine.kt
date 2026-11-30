@@ -1605,7 +1605,8 @@ class Engine(context: Context) {
     suspend fun bridges(): Result<List<Bridge>> = io { local { it.bridges() } }
 
     /** Add the bridge at `url`, with the pairing code its operator gave if it keeps only its owner's. */
-    suspend fun addBridge(url: String, pairing: String?): Result<Bridge> = io { local { it.addBridge(url, pairing) } }
+    suspend fun addBridge(url: String, pairing: String?, allowHttp: Boolean): Result<Bridge> =
+        io { local { it.addBridge(url, pairing, allowHttp) } }
 
     /** Forget the bridge at `url`: its account stays there. */
     suspend fun removeBridge(url: String): Result<Unit> = io { local { it.removeBridge(url) } }

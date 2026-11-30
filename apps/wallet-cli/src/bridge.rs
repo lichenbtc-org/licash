@@ -22,6 +22,10 @@ pub enum BridgeCommand {
         url: String,
         #[arg(long)]
         pairing: Option<String>,
+        /// Reach it over plain HTTP across a network all the same, where
+        /// anyone on the way can answer in its stead: never for real money.
+        #[arg(long)]
+        allow_http: bool,
     },
     /// The bridges added.
     List,
@@ -177,8 +181,14 @@ fn msat_of(msat: u64) -> anyhow::Result<u64> {
 
 pub async fn run(wallet: &Wallet<Http>, command: BridgeCommand, json: bool) -> anyhow::Result<()> {
     match command {
-        BridgeCommand::Add { url, pairing } => {
-            let (added, account) = wallet.add_bridge(&url, pairing.as_deref()).await?;
+        BridgeCommand::Add {
+            url,
+            pairing,
+            allow_http,
+        } => {
+            let (added, account) = wallet
+                .add_bridge(&url, pairing.as_deref(), allow_http)
+                .await?;
             let mut text = vec![format!("added {}", added.url), bridge_text(&added)];
             text.push(account_text(&account));
             let mut shown = bridge_json(&added);

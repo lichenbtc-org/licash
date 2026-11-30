@@ -730,6 +730,8 @@ async fn bridged(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.tap_id("bridges").await?;
     phone.fill_id("bridge-url", bridge).await?;
     phone.fill_id("bridge-pairing", &pairing).await?;
+    // The stack's bridge is reached over plain HTTP.
+    phone.tap_id("toggle Allow plain HTTP").await?;
     phone.tap_id("add-bridge").await?;
     // Added, its page open: nothing in the account yet.
     phone.tagged("bridge-balance", "0 sat", 60).await?;

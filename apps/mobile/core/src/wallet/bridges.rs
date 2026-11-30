@@ -179,13 +179,19 @@ impl Wallet {
     }
 
     /// Add the bridge at `url`, its account registered with the pairing
-    /// code its operator gave if it keeps only its owner's.
-    pub fn add_bridge(&self, url: String, pairing: Option<String>) -> Result<Bridge, LicashError> {
+    /// code its operator gave if it keeps only its owner's: over plain HTTP
+    /// across a network only if `allow_http`.
+    pub fn add_bridge(
+        &self,
+        url: String,
+        pairing: Option<String>,
+        allow_http: bool,
+    ) -> Result<Bridge, LicashError> {
         let _timed = crate::log::timed("add_bridge");
         let pairing = pairing
             .map(|p| p.trim().to_owned())
             .filter(|p| !p.is_empty());
-        let added = self.operation(self.wallet.add_bridge(&url, pairing.as_deref()));
+        let added = self.operation(self.wallet.add_bridge(&url, pairing.as_deref(), allow_http));
         Ok(shown(&added?.0))
     }
 
