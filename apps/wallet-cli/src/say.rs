@@ -2,18 +2,33 @@
 //! grouped and in sat, fees as a percentage, times in local time. JSON
 //! keeps the raw numbers.
 
-/// Human output must not execute control sequences supplied by a peer.
-/// Preserve the layout's newlines and tabs, and ordinary Unicode text.
+/// Human output must not execute control sequences supplied by a peer,
+/// nor reorder or hide what it shows: bidirectional overrides and
+/// isolates, and characters of no width, are shown escaped as controls
+/// are. Preserve the layout's newlines and tabs, and ordinary Unicode text.
 pub fn terminal(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if c.is_control() && c != '\n' && c != '\t' {
+        if (c.is_control() && c != '\n' && c != '\t') || unseen(c) {
             out.extend(c.escape_default());
         } else {
             out.push(c);
         }
     }
     out
+}
+
+/// Whether `c` changes the order text shows in, or shows as nothing.
+fn unseen(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}'
+    )
 }
 
 /// The text tracing formatter writes UTF-8 chunks. Keep warnings visible
@@ -41,6 +56,18 @@ mod terminal_tests {
         assert_eq!(
             super::terminal("\u{1b}[2J\r\u{7}\u{9b}"),
             "\\u{1b}[2J\\r\\u{7}\\u{9b}"
+        );
+    }
+
+    #[test]
+    fn text_reordered_or_unseen_is_shown_escaped() {
+        assert_eq!(
+            super::terminal("pay \u{202e}tas 0001\u{202c} to a\u{200b}b\u{2067}c\u{feff}"),
+            "pay \\u{202e}tas 0001\\u{202c} to a\\u{200b}b\\u{2067}c\\u{feff}"
+        );
+        assert_eq!(
+            super::terminal("שלום مرحبا 1 000 sat"),
+            "שלום مرحبا 1 000 sat"
         );
     }
 

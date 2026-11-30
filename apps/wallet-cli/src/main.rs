@@ -1663,7 +1663,10 @@ pub(crate) fn accept_raise(e: licash_wallet::Error, json: bool) -> anyhow::Resul
     };
     let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     if !json && terminal {
-        eprint!("{reason}. Pay {asked} sat in fees? [y/N] ");
+        eprint!(
+            "{}. Pay {asked} sat in fees? [y/N] ",
+            say::terminal(&reason)
+        );
         std::io::stderr().flush()?;
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer)?;
@@ -1930,8 +1933,9 @@ async fn init(
             Ok(tip) => Some(tip),
             Err(e) => {
                 eprintln!(
-                    "warning: no chain tip ({e:#}): the first `onchain scan` looks from the \
-                     first block its hubs serve tweaks of"
+                    "warning: no chain tip ({}): the first `onchain scan` looks from the \
+                     first block its hubs serve tweaks of",
+                    say::terminal(&format!("{e:#}"))
                 );
                 None
             }

@@ -840,9 +840,10 @@ async fn fund(
                 ));
             }
             Err(e) => eprintln!(
-                "warning: {}: no payout of {} for its fees ({e:#}): its coins pay as they can",
+                "warning: {}: no payout of {} for its fees ({}): its coins pay as they can",
                 &id[..16],
-                crate::say::sat(amount)
+                crate::say::sat(amount),
+                crate::say::terminal(&format!("{e:#}"))
             ),
         }
     }
