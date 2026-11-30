@@ -462,6 +462,15 @@ async fn throttled_tip(State(chain): State<Arc<Chain>>) -> Response {
     }
 }
 
+/// Times the Esplora asking to be asked again at once, ever, was asked.
+static AT_ONCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One asking to be asked again at once, whenever asked.
+async fn at_once_tip() -> Response {
+    AT_ONCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "0")]).into_response()
+}
+
 /// One asking to be asked again only in an hour.
 async fn refusing_tip() -> Response {
     (
@@ -632,6 +641,7 @@ async fn serve(
         .route("/throttled/api/blocks/tip/height", get(throttled_tip))
         .route("/throttled/api/block-height/{height}", get(esplora_hash))
         .route("/refusing/api/blocks/tip/height", get(refusing_tip))
+        .route("/at-once/api/blocks/tip/height", get(at_once_tip))
         .route("/api/txs/package", post(esplora_package))
         .route("/api/fee-estimates", get(esplora_fees))
         .route("/api/address/{address}/utxo", get(esplora_utxo))
@@ -1141,6 +1151,14 @@ async fn an_esplora_limiting_its_rate_is_asked_again_as_it_tells() {
     let error = format!("{:#}", refusing.tip().await.unwrap_err());
     assert!(error.contains("429"), "{error}");
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    // Asked again at once, ever: so many times only, then refused.
+    let at_once: Source = format!("esplora+http://{address}/at-once/api")
+        .parse()
+        .unwrap();
+    let error = format!("{:#}", at_once.tip().await.unwrap_err());
+    assert!(error.contains("429"), "{error}");
+    let asked = AT_ONCE.load(std::sync::atomic::Ordering::SeqCst);
+    assert!((100..=125).contains(&asked), "{asked}");
 }
 
 #[tokio::test]

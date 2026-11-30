@@ -868,9 +868,11 @@ impl Source {
 
     /// GET `url` of an Esplora: asked again, as it tells (`Retry-After`)
     /// or after a wait twice as long each time, while it limits the rate
-    /// it answers at or is overloaded, for [`MOST_THROTTLED`] at most. A
-    /// scan of thousands of blocks goes at the rate it allows, rather than
-    /// failing partway to start over.
+    /// it answers at or is overloaded, for [`MOST_THROTTLED`] at most,
+    /// each time counted a second at least: one that asks to be asked
+    /// again at once, ever, is asked so many times only. A scan of
+    /// thousands of blocks goes at the rate it allows, rather than failing
+    /// partway to start over.
     async fn get(&self, url: &str) -> anyhow::Result<reqwest::Response> {
         let mut waited = Duration::ZERO;
         let mut backoff = Duration::from_secs(1);
@@ -885,7 +887,7 @@ impl Source {
             if let Some(wait) = throttled(&response, backoff) {
                 if waited + wait <= MOST_THROTTLED {
                     tokio::time::sleep(wait).await;
-                    waited += wait;
+                    waited += wait.max(Duration::from_secs(1));
                     backoff = (backoff * 2).min(MOST_BACKOFF);
                     continue;
                 }
