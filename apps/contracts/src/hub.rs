@@ -1512,6 +1512,36 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
     }
 
+    /// A fold, evidence or proof asked of a contract, not with its
+    /// holder's signature or of no fold she was offered, is refused
+    /// before the contract is loaded or the node asked: either takes
+    /// seconds, for anyone to ask.
+    #[tokio::test]
+    async fn requests_not_her_own_are_refused_before_her_contract_is_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let openings = test_openings(dir.path());
+        let id = [7; 32];
+        openings
+            .store()
+            .insert(&id, 0, true, &deposit(0), &[0; 32], funded())
+            .unwrap();
+        let refused = [
+            openings.offer_fold(&id, &[1; 130]).await.err(),
+            openings.sign_fold(&id, &[1; 32]).await.err(),
+            openings.show_evidence(&id, &[1; 64]).await.err(),
+            openings.show_proof(&id, &[1; 64]).await.err(),
+        ];
+        for refused in refused {
+            let refused = refused.expect("refused");
+            assert_eq!(
+                refused.status,
+                StatusCode::BAD_REQUEST,
+                "{}",
+                refused.reason
+            );
+        }
+    }
+
     /// An answer never read holds its place only so long as a request's
     /// time, and one read gives it back at once.
     #[tokio::test(start_paused = true)]

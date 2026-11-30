@@ -32,6 +32,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use bitcoin::block::Header;
 use bitcoin::{Amount, Block, BlockHash, FeeRate, OutPoint, ScriptBuf, Transaction, TxOut};
+use licash::base::Base;
 use licash::claim::UnsignedClaim;
 use licash::disclosure::Disclosures;
 use licash::recovery::{self, Evidence, Named};
@@ -39,7 +40,7 @@ use licash::request::Request;
 use licash_contract::dispute::{self, presign, CoinTree, Payout};
 use licash_contract::graph;
 use licash_contract::graph::{link_args, HubProves};
-use licash_contract::opening::{Hub, HubOpening};
+use licash_contract::opening::{Hub, HubOpening, HubPhase};
 use licash_onchain::deadline;
 use licash_statement::Carrier;
 use licash_wallet::first_spend;
@@ -379,12 +380,9 @@ impl Openings {
         let (asked, signature) = body
             .split_last_chunk::<64>()
             .ok_or_else(|| Refused::bad("no signature of the fold asked"))?;
-        // Her key from its terms: the contract compiled only once she
-        // proves she asked.
-        let hub = self.stored(id).await?;
-        let base = hub
-            .base()
-            .ok_or_else(|| Refused::bad("not a signed contract"))?;
+        // Her key from its terms, read as stored: the contract loaded and
+        // compiled only once she proves she asked.
+        let base = self.signed_terms(id)?;
         let hers = graph::party_pub(&base.parts().parties[0]).map_err(Refused::unavailable)?;
         let signature = bitcoin::secp256k1::schnorr::Signature::from_slice(signature)
             .map_err(|_| Refused::bad("not her signature of the fold asked"))?;
@@ -419,21 +417,22 @@ impl Openings {
         hers: lichen_btc::musig::PubNonce,
         asked: Option<(u32, Vec<licash::crypto::Point>)>,
     ) -> Result<FoldOffer, Refused> {
-        let (hub, o) = self.standing(id).await?;
+        let standing = self.standing(id).await?;
+        let (hub, o) = (&standing.0, &standing.1);
         let claim = match asked {
             None => None,
             Some((amount, notes)) => {
                 let ledger = self.fold_ledger.get().ok_or_else(|| {
                     Refused::unavailable("this hub's ledger holds no claims for folds")
                 })?;
-                let claim = super::fold::Claim::asked(&o, amount, notes).map_err(Refused::bad)?;
+                let claim = super::fold::Claim::asked(o, amount, notes).map_err(Refused::bad)?;
                 (ledger.claimable)(id, &claim.notes)
                     .map_err(|e| Refused::bad(format!("{}: {e:#}", crate::NOTES_REFUSED)))?;
                 Some(claim)
             }
         };
-        let paid = claim.as_ref().map_or(Amount::ZERO, |claim| claim.sats(&o));
-        let fee = fold_fee(&o, self.fee_rate().await).map_err(Refused::unavailable)?;
+        let paid = claim.as_ref().map_or(Amount::ZERO, |claim| claim.sats(o));
+        let fee = fold_fee(o, self.fee_rate().await).map_err(Refused::unavailable)?;
         let fold = crate::fold(&o.babe, &o.funding, paid, fee).map_err(Refused::bad)?;
         // Its share above dust, or the fee would take it whole.
         if fold.tx.output.len() != 2 {
@@ -473,7 +472,12 @@ impl Openings {
         let partial: lichen_btc::musig::Partial = partial
             .try_into()
             .map_err(|_| Refused::bad("a partial signature is 32 bytes"))?;
-        let (hub, o) = self.standing(id).await?;
+        // Offered only to her: none, and nothing is loaded for it.
+        if !self.folds().contains_key(id) {
+            return Err(Refused::bad("no fold offered: POST a nonce first"));
+        }
+        let standing = self.standing(id).await?;
+        let (hub, o) = (&standing.0, &standing.1);
         let (pending, fold) = {
             let mut folds = self.folds();
             let Some(pending) = folds.get(id) else {
@@ -482,7 +486,7 @@ impl Openings {
             let paid = pending
                 .claim
                 .as_ref()
-                .map_or(Amount::ZERO, |claim| claim.sats(&o));
+                .map_or(Amount::ZERO, |claim| claim.sats(o));
             let fold = crate::fold(&o.babe, &o.funding, paid, pending.fee).map_err(Refused::bad)?;
             let holder = &o.babe.core().pubs[0].payment;
             let nonces = &pending.nonces;
@@ -501,7 +505,7 @@ impl Openings {
                     Refused::unavailable("this hub's ledger holds no claims for folds")
                 })?;
                 let publication = claim
-                    .filed(&o, filed)
+                    .filed(o, filed)
                     .map_err(|e| Refused::bad(format!("her claim: {e:#}")))?;
                 (ledger.retire)(id, &publication)
                     .map_err(|e| Refused::bad(format!("{}: {e:#}", crate::NOTES_REFUSED)))?;
@@ -518,24 +522,34 @@ impl Openings {
         Ok(signed)
     }
 
-    /// Opening `id`, as the hub stores it: not given up.
-    async fn stored(&self, id: &[u8; 32]) -> Result<Hub, Refused> {
-        let ctx = self.context().await?;
+    /// The state of opening `id` as the hub stores it, signed and not
+    /// given up.
+    fn signed_state(&self, id: &[u8; 32]) -> Result<(Vec<u8>, Base), Refused> {
         let row = self.store().row(id).map_err(Refused::unavailable)?;
         let row = row.ok_or_else(|| Refused::bad("no such contract"))?;
         if row.abandoned {
             return Err(Refused::bad("an opening given up"));
         }
-        Hub::load(&row.state, &ctx).map_err(Refused::unavailable)
+        let peek = Hub::peek(&row.state).map_err(Refused::unavailable)?;
+        if peek.phase < HubPhase::Signed {
+            return Err(Refused::bad("not a signed contract"));
+        }
+        Ok((row.state, peek.base))
     }
 
-    /// Opening `id`, signed, as the hub holds it.
-    async fn signed_opening(&self, id: &[u8; 32]) -> Result<(Hub, HubOpening), Refused> {
-        let hub = self.stored(id).await?;
-        let o = hub
-            .signed()
-            .map_err(|_| Refused::bad("not a signed contract"))?;
-        Ok((hub, o))
+    /// The terms of opening `id`, signed and not given up, read as stored
+    /// without loading it, which takes seconds: to check a request is its
+    /// holder's before any work for it.
+    fn signed_terms(&self, id: &[u8; 32]) -> Result<Base, Refused> {
+        Ok(self.signed_state(id)?.1)
+    }
+
+    /// Opening `id`, signed, as the hub holds it: loaded once for each
+    /// state it is in ([`Self::loaded`]).
+    async fn signed_opening(&self, id: &[u8; 32]) -> Result<Arc<(Hub, HubOpening)>, Refused> {
+        let ctx = self.context().await?;
+        let (state, _) = self.signed_state(id)?;
+        self.loaded(id, &state, &ctx).map_err(Refused::unavailable)
     }
 
     /// What the hub's response to contract `id`'s claim was decided on,
@@ -557,7 +571,7 @@ impl Openings {
         {
             return Err(Refused::unavailable("no evidence to show"));
         }
-        let (_, o) = self.signed_opening(id).await?;
+        let terms = self.signed_terms(id)?;
         let pins = Responses::open(&self.data).map_err(Refused::unavailable)?;
         let response = pins
             .response(id)
@@ -568,7 +582,7 @@ impl Openings {
                 .map_err(|_| Refused::bad("a signature is 64 bytes"))?,
         );
         licash::crypto::schnorr_verify(
-            &o.base.parts().claim_key,
+            &terms.parts().claim_key,
             &crate::evidence_digest(id, &response.compute_txid()),
             &signature,
         )
@@ -616,7 +630,7 @@ impl Openings {
             body.try_into()
                 .map_err(|_| Refused::bad("a signature is 64 bytes"))?,
         );
-        let (_, o) = self.signed_opening(id).await?;
+        let terms = self.signed_terms(id)?;
         let pins = Responses::open(&self.data).map_err(Refused::unavailable)?;
         let tag = tagged(id, b"assert");
         let assertion = pins
@@ -624,12 +638,14 @@ impl Openings {
             .map_err(Refused::unavailable)?
             .ok_or_else(|| Refused::bad("no assertion to show the proof of"))?;
         licash::crypto::schnorr_verify(
-            &o.base.parts().claim_key,
+            &terms.parts().claim_key,
             &crate::proof_digest(id, &assertion.compute_txid()),
             &signature,
         )
         .map_err(|_| Refused::bad("not signed with the contract's claim key"))?;
-        let own = self.own_proof(id, &o).map_err(Refused::unavailable)?;
+        let loaded = self.signed_opening(id).await?;
+        let o = &loaded.1;
+        let own = self.own_proof(id, o).map_err(Refused::unavailable)?;
         let a = o.babe.assertion(&assertion).map_err(Refused::unavailable)?;
         let proof = a
             .answered_on(own)
@@ -640,10 +656,10 @@ impl Openings {
 
     /// Opening `id`, signed, its contract output unspent, even by the
     /// mempool: one to fold.
-    async fn standing(&self, id: &[u8; 32]) -> Result<(Hub, HubOpening), Refused> {
-        let (hub, o) = self.signed_opening(id).await?;
+    async fn standing(&self, id: &[u8; 32]) -> Result<Arc<(Hub, HubOpening)>, Refused> {
+        let loaded = self.signed_opening(id).await?;
         let contract = OutPoint {
-            txid: o.funding.compute_txid(),
+            txid: loaded.1.funding.compute_txid(),
             vout: 0,
         };
         if !self
@@ -655,7 +671,7 @@ impl Openings {
                 "its contract output is spent, or not yet funded",
             ));
         }
-        Ok((hub, o))
+        Ok(loaded)
     }
 
     fn folds(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], PendingFold>> {
