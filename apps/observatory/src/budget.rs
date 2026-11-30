@@ -273,7 +273,7 @@ mod tests {
             detail: Some("interrupted".into()),
             ..action(Kind::Swap, 0)
         };
-        assert_eq!(spent(&[interrupted.clone()], None), 290);
+        assert_eq!(spent(std::slice::from_ref(&interrupted), None), 290);
         assert!(!affordable(Kind::Swap, 11, 1_000, &[interrupted]));
         // A cost measured counts as measured, its quote aside.
         let measured = Action {
