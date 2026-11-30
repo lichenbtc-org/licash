@@ -167,6 +167,23 @@ fn bip21_uris_and_bare_addresses_are_read() {
         .unwrap();
     assert_eq!((code.licash, code.amount), (Some(licash.clone()), Some(21)));
     refused(&format!("licash:{licash}?amount=0.1"), "");
+    // Up to all the bitcoin there is, and no more.
+    let all: PaymentCode = format!("licash:{licash}?amount=2100000000000000")
+        .parse()
+        .unwrap();
+    assert_eq!(all.amount, Some(2_100_000_000_000_000));
+    refused(
+        &format!("licash:{licash}?amount=2100000000000001"),
+        "all the bitcoin",
+    );
+    refused(
+        &format!("licash:{licash}?amount=18446744073709551615"),
+        "all the bitcoin",
+    );
+    refused(
+        &format!("bitcoin:?amount=21000001&sp={sp}"),
+        "all the bitcoin",
+    );
     refused(
         &format!("licash:{licash}?amount=1&amount=2"),
         "amount twice",

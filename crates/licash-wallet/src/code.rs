@@ -134,6 +134,15 @@ fn network_kind(network: ChainProfile) -> NetworkKind {
     }
 }
 
+/// `sat`, an amount a code asks: refused past all the bitcoin there is,
+/// as no payment's and no figure the apps can show.
+fn bitcoins(sat: u64) -> Result<u64, Error> {
+    if sat > Amount::MAX_MONEY.to_sat() {
+        return Err(invalid("an amount past all the bitcoin there is"));
+    }
+    Ok(sat)
+}
+
 fn invalid(why: impl fmt::Display) -> Error {
     Error::Invalid(format!("not a payment code: {why}"))
 }
@@ -453,7 +462,7 @@ impl FromStr for PaymentCode {
                     "amount" if code.amount.is_some() => {
                         return Err(invalid(format!("{key} twice")))
                     }
-                    "amount" => code.amount = Some(value.parse().map_err(invalid)?),
+                    "amount" => code.amount = Some(bitcoins(value.parse().map_err(invalid)?)?),
                     _ if key.starts_with("req-") => {
                         return Err(invalid(format!("it requires {key}")));
                     }
@@ -485,7 +494,7 @@ impl FromStr for PaymentCode {
                 "amount" if code.amount.is_some() => return Err(twice()),
                 "amount" => {
                     let amount = Amount::from_str_in(value, Denomination::Bitcoin);
-                    code.amount = Some(amount.map_err(invalid)?.to_sat());
+                    code.amount = Some(bitcoins(amount.map_err(invalid)?.to_sat())?);
                 }
                 "sp" if code.silent.is_some() => return Err(twice()),
                 "sp" => code.silent = Some(value.parse().map_err(invalid)?),
