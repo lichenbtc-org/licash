@@ -45,13 +45,14 @@ copy() {
 
 # The finished files of the hub's data, to standby $1 unless it acted.
 files() {
-    local code=0
-    rsync --list-only -e "$rsh" "$1/data/standby-acted" >/dev/null 2>&1 || code=$?
-    case $code in
-    0) return 0 ;;   # It acted: none.
-    23) ;;           # No such file: it did not.
-    *) return 1 ;;   # Unreachable.
-    esac
+    # Its data/ listed whole, not the marker alone: rsync tells a file
+    # missing and one it could not read by the same exit code, and a
+    # standby that acted must never be taken for one that did not.
+    local listed
+    listed=$(rsync --list-only -e "$rsh" "$1/data/" 2>/dev/null) || return 1
+    if awk '$NF == "standby-acted" { found = 1 } END { exit !found }' <<<"$listed"; then
+        return 0 # It acted: none.
+    fi
     local d
     for d in opening-instances header-chain hp-proofs; do
         [[ -d "$data/$d" ]] || continue

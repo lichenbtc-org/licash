@@ -136,6 +136,19 @@ echo "after the reorganization" >"$hub/data/header-chain/p1/receipt-10"
 "$root/deploy/hub/sync/standby-sync.sh"
 [[ "$(cat "$sd/header-chain/p1/receipt-10")" == "after the reorganization" ]] ||
     fail "a replaced receipt was not replaced at the standby"
+# Its data unreadable, whether it acted unknown: no file sent, the round
+# failed. Root reads it all the same.
+if ((EUID != 0)); then
+    echo unknown >"$hub/data/opening-instances/unknown.bin"
+    chmod 300 "$sd"
+    if "$root/deploy/hub/sync/standby-sync.sh" 2>/dev/null; then
+        chmod 700 "$sd"
+        fail "a standby whose data could not be listed was fed"
+    fi
+    chmod 700 "$sd"
+    [[ ! -e "$sd/opening-instances/unknown.bin" ]] || fail "a standby not known not to have acted was sent files"
+    rm "$hub/data/opening-instances/unknown.bin"
+fi
 # Acted: its files are its own, the replica still sent.
 echo "300 ab" >"$sd/standby-acted"
 echo "made there, acting" >"$sd/hp-proofs/d1/proof.json"
