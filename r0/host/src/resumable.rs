@@ -157,9 +157,12 @@ pub(crate) fn ranges(dir: &Path) -> Result<BTreeMap<usize, usize>> {
             .to_str()
             .and_then(|n| n.strip_prefix("range-"))
             .and_then(|n| n.split_once('-'));
-        // A range half written (`.part`) is none.
+        // A range half written (`.part`) is none, nor one ending before it
+        // starts: joined, it would be walked forever.
         if let Some((Ok(from), Ok(to))) = bounds.map(|(f, t)| (f.parse(), t.parse())) {
-            kept.insert(from, to);
+            if from < to {
+                kept.insert(from, to);
+            }
         }
     }
     Ok(kept)
@@ -672,6 +675,15 @@ mod tests {
             let e = claim_dir(&work, image, input, &[], po2).unwrap_err();
             assert!(format!("{e}").contains("another proof's work"), "{e}");
         }
+    }
+
+    #[test]
+    fn a_range_ending_before_it_starts_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        for (from, to) in [(1, 3), (5, 3), (7, 7)] {
+            keep(&range_path(dir.path(), from, to), b"range").unwrap();
+        }
+        assert_eq!(ranges(dir.path()).unwrap(), BTreeMap::from([(1, 3)]));
     }
 
     #[test]
