@@ -89,8 +89,8 @@ The difference is also one of privacy. Routing nodes see the hops they forward, 
 
 \paragraph{Owner keys.} A user has independent spend, scan and hold keys $b_s,b_v,b_h$, and $(B_s,B_v,B_h)$ is their address. A payer picks an ephemeral key $A=aG$ and derives output $j$ as in silent payments~\cite{bip352}:
 \begin{gather*}
-\varsigma = \Ht{ecdh}(\mathsf{xcoord}(aB_v)),\qquad s_j = \Ht{seed}(\varsigma, j),\\
-P_j = B_s + \Ht{tweak}(B_s, s_j)\,G,\qquad Q_j = B_h + \Ht{hold}(B_h,B_s,s_j)\,G,\\
+\varsigma = \Ht{ecdh}(\mathsf{xcoord}(aB_v)),\qquad \varsigma_j = \Ht{seed}(\varsigma, j),\\
+P_j = B_s + \Ht{tweak}(B_s, \varsigma_j)\,G,\qquad Q_j = B_h + \Ht{hold}(B_h,B_s,\varsigma_j)\,G,\\
 x_j = (d_j, P_j, Q_j),\qquad B_j = \htc(x_j) + r_jG,
 \end{gather*}
 with the blinding $r_j$ also derived from $\varsigma$. Unlike in Cashu, the message has no nonce, since $P_j$ is used once. The payer draws $A$ anew for each spend, since the same $A$ to the same recipient would give the same outputs, which the hub issues once. The recipient recomputes both keys from $A$ before accepting an output. Only she can sign for the \emph{owner key} $P_j$, which authorizes spending the note, and for the \emph{hold key} $Q_j$, which authorizes claiming it on Bitcoin. Change is derived the same way and is not marked as change. Neither key reveals the address or any other note of its owner.
@@ -125,14 +125,14 @@ A \emph{spend} $S$ lists input notes, blinded outputs $(B_j,d_j)$ of the same to
 If the hub issued the outputs only after recording the spend, it could record Alice's signed payment and withhold Bob's notes. Alice's inputs would be spent, on evidence that she signed herself, and Bob would be unpaid. A \emph{grant} removes the gap. The hub issues every output before the payer signs, sealed under a key that it can use against the payer only by publishing it (Figure~\ref{fig:grant}).
 \begin{enumerate}[leftmargin=1.8em, itemsep=0pt]
 \item Alice sends the unsigned spend $S$ to the hub.
-\item The hub draws a secret scalar, the \emph{unlock} $t$, with \emph{unlock key} $T=tG$. For every output $j$ it hashes $\id(S)$ and $j$ to a curve point $U_j$, and computes the \emph{sealed note} $\tilde C_j$ with a proof $\sigma_j$:
+\item The hub draws a secret scalar, the \emph{unlock} $t$, with \emph{unlock key} $T=tG$. For every output $j$ it hashes $\id(S)$ and $j$ to a curve point $U_j$, and computes the \emph{sealed note} $\tilde C_j$ with a proof $\pi_j$:
 \[
-\tilde C_j = k_{d_j}B_j + tU_j,\qquad \sigma_j = \mathsf{PoK}\{(k_{d_j},t) : K_{d_j}=k_{d_j}G,\ T=tG,\ \tilde C_j=k_{d_j}B_j+tU_j\}.
+\tilde C_j = k_{d_j}B_j + tU_j,\qquad \pi_j = \mathsf{PoK}\{(k_{d_j},t) : K_{d_j}=k_{d_j}G,\ T=tG,\ \tilde C_j=k_{d_j}B_j+tU_j\}.
 \]
-The proof is a Schnorr proof of knowledge of both secrets, and its challenge also hashes the output's unlinking commitment $(R_1,R_2)$ (Section~\ref{sec:model}). The hub returns the grant $\G = \big(\id(S),\ T,\ (d_j,B_j,\tilde C_j,\sigma_j)_j\big)$, which also carries those commitments.
-\item Alice verifies every $\sigma_j$ and that $\G$ lists her outputs, then signs $\Ht{auth}(\id(S), \mathsf{com}(T, \G))$ with each input's owner key, where $\mathsf{com}$ hashes $T$ and the whole grant. Her authorization is valid for this grant only.
+The proof is a Schnorr proof of knowledge of both secrets, and its challenge also hashes the output's unlinking commitment $(R_1,R_2)$ (Section~\ref{sec:model}). The hub returns the grant $\G = \big(\id(S),\ T,\ (d_j,B_j,\tilde C_j,\pi_j)_j\big)$, which also carries those commitments.
+\item Alice verifies every $\pi_j$ and that $\G$ lists her outputs, then signs $\Ht{auth}(\id(S), \mathsf{com}(T, \G))$ with each input's owner key, where $\mathsf{com}$ hashes $T$ and the whole grant. Her authorization is valid for this grant only.
 \item The hub records the authorized spend and releases $t$.
-\item Alice sends $S$, $\G$ and $t$ to Bob. He checks $tG=T$ and every $\sigma_j$, and with the blinding $r_j$, which he derives as she did (Section~\ref{sec:model}), he computes $C_j=\tilde C_j-tU_j-r_jK_{d_j}$, which $\sigma_j$ shows to be $k_{d_j}Y_j$.
+\item Alice sends $S$, $\G$ and $t$ to Bob. He checks $tG=T$ and every $\pi_j$, and with the blinding $r_j$, which he derives as she did (Section~\ref{sec:model}), he computes $C_j=\tilde C_j-tU_j-r_jK_{d_j}$, which $\pi_j$ shows to be $k_{d_j}Y_j$.
 \end{enumerate}
 
 \begin{figure}[H]
@@ -152,9 +152,9 @@ The proof is a Schnorr proof of knowledge of both secrets, and its challenge als
 \label{fig:grant}
 \end{figure}
 
-An opened note has $\sigma_j$ as its issuance proof: given $t$, $r_j$ and $U_j$, anyone recomputes $B_j$, $\tilde C_j$ and $T$ from $(Y_j,C_j)$ and verifies $\sigma_j$ under the ordinary key $K_{d_j}$. Its holder unlinks it like any other note. Bob treats a payment as settled when he holds $t$ and his outputs open. Before that the grant is of no use to him: to remove the term $tU_j$ without $t$, he would have to compute it from $T$ and $U_j$, which is the Diffie-Hellman problem.
+An opened note has $\pi_j$ as its issuance proof: given $t$, $r_j$ and $U_j$, anyone recomputes $B_j$, $\tilde C_j$ and $T$ from $(Y_j,C_j)$ and verifies $\pi_j$ under the ordinary key $K_{d_j}$. Its holder unlinks it like any other note. Bob treats a payment as settled when he holds $t$ and his outputs open. Before that the grant is of no use to him: to remove the term $tU_j$ without $t$, he would have to compute it from $T$ and $U_j$, which is the Diffie-Hellman problem.
 
-Alice verifies the sealed notes before she signs: each $\sigma_j$ shows that the discrete logarithm of $T$ opens $\tilde C_j$ to her output, without her knowing $t$. The hub can use her signature against her only by citing her spend in a recovery, and it can cite a granted spend only by publishing a $t$ with $tG=T$ (Section~\ref{sec:rec}), which opens every sealed note. Whoever checks such a citation therefore checks one equation for the grant, $tG=T$, however many outputs the spend has.
+Alice verifies the sealed notes before she signs: each $\pi_j$ shows that the discrete logarithm of $T$ opens $\tilde C_j$ to her output, without her knowing $t$. The hub can use her signature against her only by citing her spend in a recovery, and it can cite a granted spend only by publishing a $t$ with $tG=T$ (Section~\ref{sec:rec}), which opens every sealed note. Whoever checks such a citation therefore checks one equation for the grant, $tG=T$, however many outputs the spend has.
 
 Bob need not be online when Alice pays: she keeps the payment until he acknowledges it, and a mailbox or the hub can relay it. Once paid, Bob unlinks the notes. Alice, who derived them, still recognizes them until he respends them to outputs that only he can derive (Section~\ref{sec:privacy}).
 
@@ -474,7 +474,7 @@ Lichen's design for an amount chosen after the setup~\cite{delving} binds it oth
 \section{The PoK for a sealed note}
 \label{app:seal}
 
-A grant (Section~\ref{sec:pay}) carries, for each output $j$, a proof $\sigma_j$ that the sealed note $\tilde C_j$ is the hub's evaluation of $B_j$ under $k_{d_j}$, offset by $t$ times $U_j$, where $k_{d_j}$ and $t$ are the discrete logarithms of $K_{d_j}$ and $T$. This appendix gives the protocol and proves the two properties that the paper relies on: a proof that verifies shows a true statement, and a proof reveals nothing about $k_{d_j}$ or $t$, even once $t$ is published.
+A grant (Section~\ref{sec:pay}) carries, for each output $j$, a proof $\pi_j$ that the sealed note $\tilde C_j$ is the hub's evaluation of $B_j$ under $k_{d_j}$, offset by $t$ times $U_j$, where $k_{d_j}$ and $t$ are the discrete logarithms of $K_{d_j}$ and $T$. This appendix gives the protocol and proves the two properties that the paper relies on: a proof that verifies shows a true statement, and a proof reveals nothing about $k_{d_j}$ or $t$, even once $t$ is published.
 
 We fix one output of a grant and write $K,k,B,U,\tilde C$ for $K_{d_j},k_{d_j},B_j,U_j,\tilde C_j$. The relation is
 \[
@@ -494,9 +494,9 @@ s_kG = R_K + cK,\qquad s_tG = R_T + cT,\qquad s_kB + s_tU = R_C + c\tilde C. \ta
 \end{equation}
 This is the standard protocol for a conjunction of linear relations among discrete logarithms~\cite{camenischstadler}. 
 
-\paragraph{The proof $\sigma_j$.} The hub makes the protocol non-interactive by the Fiat-Shamir transform~\cite{fiatshamir}, with a challenge that hashes the whole statement:
+\paragraph{The proof $\pi_j$.} The hub makes the protocol non-interactive by the Fiat-Shamir transform~\cite{fiatshamir}, with a challenge that hashes the whole statement:
 \[
-c = \Ht{seal}(\phi,\, R_K,\, R_T,\, R_C,\, \mathsf{ctx}),\qquad \sigma_j = (c,\, s_k,\, s_t)
+c = \Ht{seal}(\phi,\, R_K,\, R_T,\, R_C,\, \mathsf{ctx}),\qquad \pi_j = (c,\, s_k,\, s_t)
 \]
 where $\mathsf{ctx}$ is the output's unlinking commitment $(R_1,R_2)$ (Section~\ref{sec:model}). A proof is three scalars. To verify it, one recomputes $R_K=s_kG-cK$, $R_T=s_tG-cT$ and $R_C=s_kB+s_tU-c\tilde C$, and accepts if and only if $c$ equals $\Ht{seal}(\phi,R_K,R_T,R_C,\mathsf{ctx})$.
 
@@ -514,11 +514,11 @@ $s_kB+s_tU=\rho_kB+\rho_tU+c(kB+tU)=R_C+c\tilde C$. \hfill$\square$
 \]
 Since the group order is prime and $c\ne c'$, $c-c'$ is invertible mod $n$. Then $k^*=(s_k-s_k')/(c-c')$ and $t^*=(s_t-s_t')/(c-c')$ satisfy $K=k^*G$, $T=t^*G$ and $\tilde C=k^*B+t^*U$, so $(k^*,t^*)$ is a witness. \hfill$\square$
 
-\lem{lem:ks}{Knowledge soundness} This is the standard rewinding argument. Let $\mathcal{A}$ be a prover that makes at most $Q_H$ queries to $\Ht{seal}$ and outputs a statement $\phi$ with a proof that verifies for it with probability $\varepsilon$. An extractor that runs $\mathcal{A}$ twice, rewinding it once, outputs $\phi$ with a witness with probability at least $\varepsilon\big(\varepsilon/(Q_H+1)-1/n\big)$.
+\lem{lem:ks}{Knowledge soundness} This is the standard rewinding argument. Let $\mathcal{A}$ be a prover that makes at most $q_H$ queries to $\Ht{seal}$ and outputs a statement $\phi$ with a proof that verifies for it with probability $\varepsilon$. An extractor that runs $\mathcal{A}$ twice, rewinding it once, outputs $\phi$ with a witness with probability at least $\varepsilon\big(\varepsilon/(q_H+1)-1/n\big)$.
 
-\emph{Proof.} We modify $\mathcal{A}$ so that, before it outputs, it queries $\Ht{seal}$ on the input that verifying its proof evaluates, if it has not already done so. It then makes at most $Q:=Q_H+1$ queries, and whenever it succeeds, its challenge is the answer to one of them, the $i$-th say. The extractor runs $\mathcal{A}$ with a random tape $\omega$ and oracle answers $h_1,\dots,h_Q$. It then runs $\mathcal{A}$ again with the same $\omega$ and $h_1,\dots,h_{i-1}$ but fresh answers $h_i',\dots,h_Q'$. By the general forking lemma~\cite{bellareneven,pointchevalstern}, with probability at least $\varepsilon(\varepsilon/Q-1/n)$ both runs succeed with the same index $i$ and $h_i\ne h_i'$. The two runs are identical up to the $i$-th query, so they make that query on the same input $(\phi,R_K,R_T,R_C,\mathsf{ctx})$. The two proofs are therefore accepting transcripts for the same statement, with the same commitments and the different challenges $h_i$ and $h_i'$. Lemma~\ref{lem:ss} extracts a witness. \hfill$\square$
+\emph{Proof.} We modify $\mathcal{A}$ so that, before it outputs, it queries $\Ht{seal}$ on the input that verifying its proof evaluates, if it has not already done so. It then makes at most $q_H+1$ queries, and whenever it succeeds, its challenge is the answer to one of them, the $i$-th say. The extractor runs $\mathcal{A}$ with a random tape $\omega$ and oracle answers $c_1,\dots,c_{q_H+1}$. It then runs $\mathcal{A}$ again with the same $\omega$ and $c_1,\dots,c_{i-1}$ but fresh answers $c_i',\dots,c_{q_H+1}'$. By the general forking lemma~\cite{bellareneven,pointchevalstern}, with probability at least $\varepsilon(\varepsilon/(q_H+1)-1/n)$ both runs succeed with the same index $i$ and $c_i\ne c_i'$. The two runs are identical up to the $i$-th query, so they make that query on the same input $(\phi,R_K,R_T,R_C,\mathsf{ctx})$. The two proofs are therefore accepting transcripts for the same statement, with the same commitments and the different challenges $c_i$ and $c_i'$. Lemma~\ref{lem:ss} extracts a witness. \hfill$\square$
 
-\paragraph{Special honest-verifier zero-knowledge.} We define a simulator $\mathcal{S}(\phi,c)$ as an algorithm that ``cheats'': given a challenge value $c$ for a specific statement $\phi$, it samples $s_k, s_t$ at random, and calculates the commitments to match:
+\paragraph{Special honest-verifier zero-knowledge.} We define a simulator $\mathsf{Sim}(\phi,c)$ as an algorithm that ``cheats'': given a challenge value $c$ for a specific statement $\phi$, it samples $s_k, s_t$ at random, and calculates the commitments to match:
 \[
 R_K=s_kG-cK,\qquad R_T=s_tG-cT,\qquad R_C=s_kB+s_tU-c\tilde C.
 \]
@@ -557,9 +557,9 @@ Fix a denomination $d$ and write $k$ and $K$ for $k_d$ and $K_d$. The hub has \e
 \begin{enumerate}[label=(\roman*), leftmargin=2em, itemsep=0pt]
 \item The proof received at issuance is $\DLEQ(G,K;B,C')$, verified with $B=Y+rG$ and $C'=C+rK$, which the verifier recomputes from $(Y,C)$ and $r$.
 \item The unlinked proof is $\DLEQ(G,K;Y,C)$.
-\item The proof of an opened note is $\sigma$, verified with $B=Y+rG$, $T=tG$ and $\tilde C=C+rK+tU$.
+\item The proof of an opened note is $\pi$, verified with $B=Y+rG$, $T=tG$ and $\tilde C=C+rK+tU$.
 \end{enumerate}
-\emph{Proof.} Each is the Fiat-Shamir transform of a special-sound protocol, and its challenge hashes the whole statement, the varying base point included, so a prover cannot choose the statement after the challenge. A false statement then verifies with probability at most $q/n$ for $q$ queries to the random oracle, without any computational assumption. In (i), $C'=kB$ gives $C+rK=kY+rkG$, so $C=kY$. In (iii), $\sigma$ shows that some $k'$ and $t'$ have $K=k'G$, $T=t'G$ and $\tilde C=k'B+t'U$. Since $K$ and $T$ fix $k'=k$ and $t'=t$, $C+rK+tU=kY+rkG+tU$, so $C=kY$ whatever point $U$ is. \hfill$\square$
+\emph{Proof.} Each is the Fiat-Shamir transform of a special-sound protocol, and its challenge hashes the whole statement, the varying base point included, so a prover cannot choose the statement after the challenge. A false statement then verifies with probability at most $(q_H+1)/n$ for $q_H$ queries to the random oracle, without any computational assumption. In (i), $C'=kB$ gives $C+rK=kY+rkG$, so $C=kY$. In (iii), $\pi$ shows that some $k'$ and $t'$ have $K=k'G$, $T=t'G$ and $\tilde C=k'B+t'U$. Since $K$ and $T$ fix $k'=k$ and $t'=t$, $C+rK+tU=kY+rkG+tU$, so $C=kY$ whatever point $U$ is. \hfill$\square$
 
 \lem{lem:funded}{funded notes} Each entry $B$ of a funded list opens to at most one identifier. Openings $B=\htc(x)+rG=\htc(x')+r'G$ with $\htc(x)\neq\htc(x')$ give the discrete logarithm between two outputs of $\htc$, which is hard (A1). \hfill$\square$
 
