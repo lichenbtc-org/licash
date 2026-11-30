@@ -341,7 +341,7 @@ fn payout_line(payout: &Payout) -> String {
         "{}  payout {}  {}  {} → {}  {}",
         crate::say::when(payout.created_at),
         state(&payout.state),
-        crate::say::plus(payout.amount, payout.budget + payout.fee),
+        crate::say::plus(payout.amount, payout.budget.saturating_add(payout.fee)),
         payout.from,
         payout.address,
         payout.hash

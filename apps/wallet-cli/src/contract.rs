@@ -449,15 +449,21 @@ impl Terms {
         })
     }
 
+    /// The price and her part: the most a u64 holds at most, whatever
+    /// the hub's range says.
+    fn pays(&self) -> u64 {
+        self.price.saturating_add(u64::from(self.funded))
+    }
+
     fn json(&self) -> serde_json::Value {
         let mut value = json!({
             "cap": self.cap,
             "blocks": self.blocks,
             "funded": self.funded,
             "reserve": self.reserve,
-            "fee": self.price - self.reserve,
+            "fee": self.price.saturating_sub(self.reserve),
             "price": self.price,
-            "pays": self.price + u64::from(self.funded),
+            "pays": self.pays(),
         });
         let (range, fee) = self.fee;
         value["opening_fee"] = json!(fee.opening);
@@ -492,7 +498,7 @@ impl Terms {
                 grouped(u64::from(self.blocks).div_ceil(blocks_a_day.max(1).into()))
             ),
         ];
-        let fee = self.price - self.reserve;
+        let fee = self.price.saturating_sub(self.reserve);
         let (range, f) = self.fee;
         lines.push(format!("opening fee  {}", sat(f.opening)));
         lines.push(format!(
@@ -528,7 +534,7 @@ impl Terms {
             ));
             lines.push(format!(
                 "paid         {} from your coin, and the transaction's fee",
-                sat(self.price + u64::from(self.funded))
+                sat(self.pays())
             ));
         }
         lines.join("\n")
@@ -951,6 +957,17 @@ mod tests {
             ppm_year_funded: 5_000,
             year_blocks: licash_api::YEAR_BLOCKS,
         }
+    }
+
+    /// A hub's range priced past what a u64 holds: shown at the most,
+    /// never overflowed.
+    #[test]
+    fn terms_priced_past_a_u64_are_shown_at_the_most() {
+        let mut offered = offered();
+        offered.range.reserve = u64::MAX;
+        let t = Terms::of("hub", &offered, Some(262_143), Some(52_560), 62_143).unwrap();
+        assert_eq!(t.json()["pays"], u64::MAX);
+        assert!(t.lines(144).contains("paid"));
     }
 
     #[test]
