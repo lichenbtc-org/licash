@@ -599,9 +599,15 @@ func (d *download) work(ctx context.Context, fail context.CancelCauseFunc, proxy
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(min(250*time.Millisecond<<failed, 15*time.Second)):
+		case <-time.After(backoff(failed)):
 		}
 	}
+}
+
+// backoff is the wait after failed downloads in a row: doubling from a
+// quarter second, 15 seconds at most however many failed.
+func backoff(failed int) time.Duration {
+	return min(250*time.Millisecond<<min(failed, 6), 15*time.Second)
 }
 
 // next is the unit to download, within what context, and what stops its

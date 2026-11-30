@@ -250,6 +250,17 @@ func TestAStartResumesWhereTheLastLeftOff(t *testing.T) {
 
 // Failures for a while, as a network changing or a CDN refusing a Tor exit
 // cause, are waited out: the same start imports.
+func TestTheWaitAfterFailuresGrowsTo15SecondsAndStays(t *testing.T) {
+	for failed, want := range map[int]time.Duration{
+		1: 500 * time.Millisecond, 5: 8 * time.Second, 6: 15 * time.Second,
+		54: 15 * time.Second, 200: 15 * time.Second,
+	} {
+		if got := backoff(failed); got != want {
+			t.Errorf("after %d failed: %s, not %s", failed, got, want)
+		}
+	}
+}
+
 func TestFailuresForAWhileAreWaitedOut(t *testing.T) {
 	smallFiles(t)
 	p, server := newPinnedServer(t, 40)
