@@ -3423,10 +3423,10 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         let sweep = state.sweep.as_ref().context("no pinned sweep")?;
         let payout = state.payout.as_ref().context("no payout")?;
         let coin = sweep.input.first().context("empty sweep")?.previous_output;
-        // A payout's output, or her request's left to her (its purse), or
-        // P's fee coin.
+        // A payout's output, or her request's left to her (its purse, or
+        // her commitment's change once she made one), or P's fee coin.
         let r = state.r.as_ref().context("no R")?;
-        let from_tx = [Some(payout), Some(r), state.p.as_ref()]
+        let from_tx = [Some(payout), Some(r), state.c.as_ref(), state.p.as_ref()]
             .into_iter()
             .flatten()
             .find(|tx| tx.compute_txid() == coin.txid)

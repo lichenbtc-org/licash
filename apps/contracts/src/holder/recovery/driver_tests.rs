@@ -691,6 +691,64 @@ async fn her_fee_coin_alone_is_swept_when_the_hubs_terminal_pays_her_nothing() {
     assert_eq!(done.received, Some(received));
 }
 
+/// Her claim's slot reclaimed after her commitment was made: a sweep of
+/// what is left her that spends the commitment's change (her purse) first
+/// is followed to its end as any, not stuck on an input it cannot place.
+#[tokio::test]
+async fn a_sweep_of_her_commitments_change_first_is_followed_to_its_end() {
+    let w = World::new();
+    let coin = |value: u64| TxOut {
+        value: Amount::from_sat(value),
+        script_pubkey: ScriptBuf::from_bytes(vec![0x51]),
+    };
+    let tx = |input: OutPoint, output: Vec<TxOut>| Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: input,
+            ..TxIn::default()
+        }],
+        output,
+    };
+    let r = w.r();
+    let c = tx(
+        OutPoint {
+            txid: r.compute_txid(),
+            vout: PURSE_VOUT,
+        },
+        vec![coin(330), coin(9_000)],
+    );
+    let payout = tx(OutPoint::null(), vec![coin(1_000)]);
+    let purse = OutPoint {
+        txid: c.compute_txid(),
+        vout: dispute::COMMITTED + 1,
+    };
+    let sweep = tx(purse, vec![coin(8_000)]);
+    w.chain.mine(Some(c.clone()));
+    let paid_at = w.chain.mine(Some(payout.clone()));
+    w.start(
+        Stage::Sweeping,
+        &State {
+            amount: 4096,
+            r: Some(r),
+            r_height: Some(0),
+            c: Some(c),
+            reclaimed: true,
+            payout: Some(payout),
+            payout_name: Some("request_timeout".into()),
+            payout_height: Some(paid_at),
+            sweep: Some(sweep.clone()),
+            from: Some(paid_at),
+            ..State::default()
+        },
+    );
+    let swept_at = w.chain.mine(Some(sweep));
+    w.chain.to(swept_at + 10);
+    let done = w.advance().await.remove(0);
+    assert_eq!(done.stage, Stage::Done, "{done:?}");
+    assert_eq!(w.state().swept_height, Some(swept_at));
+}
+
 /// A fee coin worth more than its input's fee but too little to sweep
 /// alone: nothing posted, done as before, not stuck trying.
 #[tokio::test]
