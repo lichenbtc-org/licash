@@ -105,6 +105,8 @@ class ChooseContractTest {
         // Nothing missing, or none taking it: none.
         assertNull(cashOutOwn(least, largest, 0uL, ::price, absorbing))
         assertNull(cashOutOwn(least, largest, 200_000uL, ::price) { _, _ -> null })
+        // A hub pricing its least cap past its largest: none, not a crash.
+        assertNull(cashOutOwn(least, largest, 200_000uL, { cap, _ -> if (cap == least) 10_000_000uL else 0uL }, absorbing))
         assertNull(cashOutOwn(least, least - 1uL, 200_000uL, ::price, absorbing))
     }
 

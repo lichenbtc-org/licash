@@ -215,7 +215,11 @@ internal fun cashOutOwn(
 ): CashOutFirst? {
     if (missing == 0uL || largest < least) return null
     val own = missing - cashOutRoom(missing)
-    val coin = own.coerceIn(price(least, FIXED_PART) + FIXED_PART, price(largest, largest) + largest)
+    // A hub's prices of the least cap past those of the largest: none.
+    val low = price(least, FIXED_PART) + FIXED_PART
+    val high = price(largest, largest) + largest
+    if (low > high) return null
+    val coin = own.coerceIn(low, high)
     return fit(coin, least)?.let { CashOutFirst(it.cap, coin, it.funded) }
 }
 
