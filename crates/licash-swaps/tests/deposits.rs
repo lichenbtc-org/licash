@@ -453,6 +453,126 @@ async fn a_coin_of_another_amount_late_or_elsewhere_is_refused() {
     assert_eq!(none.unwrap_err().code, Code::Declined);
 }
 
+/// [`Pool`], each block fetched counted, and fetched only once let.
+struct Gated {
+    pool: Pool,
+    fetched: Arc<std::sync::atomic::AtomicUsize>,
+    gate: Arc<tokio::sync::Semaphore>,
+}
+
+impl Blocks for Gated {
+    fn height(&self) -> impl std::future::Future<Output = Result<u32, String>> + Send {
+        Blocks::height(&self.pool)
+    }
+
+    fn hash(
+        &self,
+        height: u32,
+    ) -> impl std::future::Future<Output = Result<BlockHash, String>> + Send {
+        self.pool.hash(height)
+    }
+
+    fn filter(
+        &self,
+        hash: &BlockHash,
+    ) -> impl std::future::Future<Output = Result<Option<Vec<u8>>, String>> + Send {
+        self.pool.filter(hash)
+    }
+
+    fn block(
+        &self,
+        hash: &BlockHash,
+    ) -> impl std::future::Future<Output = Result<bitcoin::Block, String>> + Send {
+        self.fetched
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (gate, block) = (self.gate.clone(), self.pool.block(hash));
+        async move {
+            drop(gate.acquire().await.unwrap());
+            block.await
+        }
+    }
+}
+
+impl Chain for Gated {
+    fn broadcast(
+        &self,
+        tx: &Transaction,
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send {
+        self.pool.broadcast(tx)
+    }
+
+    fn fee_rate(
+        &self,
+        blocks: u16,
+    ) -> impl std::future::Future<Output = Result<Option<FeeRate>, String>> + Send {
+        self.pool.fee_rate(blocks)
+    }
+}
+
+#[tokio::test]
+async fn a_coin_told_of_twice_at_once_is_fetched_once() {
+    let eco = Eco::new(TERMS).await;
+    let terms = eco
+        .provider
+        .deposit(&eco.request(1_000, 5), None, &eco.pool)
+        .await
+        .unwrap();
+    let hash = lock_hash(&[5; 32]);
+    let funding = eco.pay(&hash, terms.amount);
+    eco.mine(TERMS.depth - 1).await;
+    let gated = Gated {
+        pool: eco.pool.clone(),
+        fetched: Arc::default(),
+        gate: Arc::new(tokio::sync::Semaphore::new(0)),
+    };
+    let (first, second, ()) = tokio::join!(
+        eco.provider.deposit_funded(&hash, &funding, &gated),
+        eco.provider.deposit_funded(&hash, &funding, &gated),
+        async {
+            for _ in 0..20 {
+                tokio::task::yield_now().await;
+            }
+            gated.gate.add_permits(10);
+        }
+    );
+    assert_eq!(gated.fetched.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let (done, refused) = if first.is_ok() {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(done.unwrap().state, ReceiveState::Locked);
+    assert_eq!(refused.unwrap_err().code, Code::Unavailable);
+}
+
+#[tokio::test]
+async fn a_coin_told_of_while_its_hubs_locks_are_unknown_waits_for_them() {
+    let eco = Eco::new(TERMS).await;
+    let terms = eco
+        .provider
+        .deposit(&eco.request(1_000, 5), None, &eco.pool)
+        .await
+        .unwrap();
+    let hash = lock_hash(&[5; 32]);
+    let funding = eco.pay(&hash, terms.amount);
+    eco.mine(TERMS.depth - 1).await;
+    // The hub's locks not known now, as a hub answering none.
+    rusqlite::Connection::open(eco._dir.path().join("wallet.sqlite"))
+        .unwrap()
+        .execute("UPDATE hubs SET info = json_remove(info, '$.locks')", [])
+        .unwrap();
+    eco.provider
+        .deposit_funded(&hash, &funding, &eco.pool)
+        .await
+        .unwrap();
+    assert_eq!(eco.state(&hash), DepositState::Open, "not given up");
+    assert!(eco.provider.wallet().locks().unwrap().is_empty());
+    // Known again: locked.
+    eco.mine(0).await;
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Locked);
+}
+
 #[tokio::test]
 async fn a_lock_never_claimed_is_refunded_and_the_coin_left_to_its_payer() {
     let eco = Eco::new(TERMS).await;

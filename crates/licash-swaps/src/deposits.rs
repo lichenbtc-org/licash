@@ -639,6 +639,11 @@ impl<T: Transport> Provider<T> {
             .deposits
             .as_ref()
             .ok_or_else(|| declined("the provider takes no deposits on Bitcoin"))?;
+        // Held from before its block is fetched: one fetch at a time per
+        // deposit, and no cancel between its read and its payment noted.
+        let Some(_hold) = Hold::take(&self.busy, *hash) else {
+            return Err(unavailable("the deposit is in hand: ask again"));
+        };
         let Some(deposit) = self.deposit_record(hash).map_err(unavailable)? else {
             return Err(declined("no such deposit"));
         };
@@ -685,27 +690,25 @@ impl<T: Transport> Provider<T> {
                 deposit.pays
             )));
         }
-        {
-            let Some(_hold) = Hold::take(&self.busy, *hash) else {
-                return Err(unavailable("the deposit is in hand: ask again"));
-            };
-            self.store
-                .write(|tx| {
-                    tx.execute(
-                        "UPDATE provider_deposits SET funding_txid = ?2, funding_vout = ?3,
-                            funding_height = ?4, updated_at = ?5
-                         WHERE hash = ?1 AND funding_txid IS NULL",
-                        params![
-                            hash,
-                            txid.to_byte_array(),
-                            funding.vout,
-                            funding.height,
-                            now()
-                        ],
-                    )?;
-                    Ok(())
-                })
-                .map_err(unavailable)?;
+        // Still open: one canceled meanwhile is never taken as paid.
+        let noted = self
+            .store
+            .write(|tx| {
+                Ok(tx.execute(
+                    "UPDATE provider_deposits SET funding_txid = ?2, funding_vout = ?3,
+                        funding_height = ?4, updated_at = ?5
+                     WHERE hash = ?1 AND funding_txid IS NULL AND state = 'open'",
+                    params![
+                        hash,
+                        txid.to_byte_array(),
+                        funding.vout,
+                        funding.height,
+                        now()
+                    ],
+                )?)
+            })
+            .map_err(unavailable)?;
+        if noted > 0 {
             tracing::info!(hash = %hex::encode(hash), %outpoint, height = funding.height, "deposit paid");
             if let Err(e) = self.follow_deposit(taker, hash, chain, tip).await {
                 tracing::warn!(hash = %hex::encode(hash), "deposit pending: {e}");
@@ -788,7 +791,16 @@ impl<T: Transport> Provider<T> {
                 return Ok(());
             }
             (None, None, Some(_)) => {
-                let Some(expiry) = self.deposit_expiry(&deposit, taker, tip)? else {
+                let expiry = match self.deposit_expiry(&deposit, taker, tip) {
+                    Ok(expiry) => expiry,
+                    // Asked again while its coin can still be claimed in
+                    // time; past that, no lock could ever come.
+                    Err(e) if tip < deposit.timeout.saturating_sub(taker.terms.sweep) => {
+                        return Err(e)
+                    }
+                    Err(_) => None,
+                };
+                let Some(expiry) = expiry else {
                     return self.finish_deposit(
                         hash,
                         DepositState::Canceled,
@@ -893,8 +905,9 @@ impl<T: Transport> Provider<T> {
 
     /// The expiry of the deposit's lock at `tip`: the preimage forced out
     /// on Bitcoin in time should the hub keep it, and the coin claimed
-    /// before it times out, within the hub's window. None if too soon to
-    /// lock.
+    /// before it times out, within the hub's window. None if too late to
+    /// lock; an error, to ask again, while the hub's locks are not known or
+    /// leave the provider no safe lead.
     fn deposit_expiry(
         &self,
         deposit: &Deposit,
@@ -902,10 +915,16 @@ impl<T: Transport> Provider<T> {
         tip: u32,
     ) -> Result<Option<u32>, Error> {
         let Some(locks) = self.locks_at(&deposit.hub)? else {
-            return Ok(None);
+            return Err(Error::Setup(format!(
+                "the locks of {} are not known",
+                deposit.hub
+            )));
         };
         let Some(lead) = self.config.lead(&locks) else {
-            return Ok(None);
+            return Err(Error::Setup(format!(
+                "the locks of {} leave no safe lead",
+                deposit.hub
+            )));
         };
         let latest = locks
             .latest_expiry(locks.min_depth.max(1))
