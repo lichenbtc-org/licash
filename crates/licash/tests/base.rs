@@ -396,6 +396,20 @@ fn a_work_depth_at_the_most_is_refused_without_overflow() {
     assert!(Base::new(p).is_err());
 }
 
+/// The response window outlasts the publication window, even one at the
+/// most a field holds: refused, never overflowed into passing.
+#[test]
+fn a_publication_window_at_the_most_is_refused_without_overflow() {
+    let mut p = parts();
+    p.graph.publication_window = u16::MAX;
+    assert!(Base::new(p.clone()).is_err());
+    p.graph.publication_window = 10;
+    p.graph.response_window = 11;
+    assert!(Base::new(p.clone()).is_err());
+    p.graph.response_window = 12;
+    Base::new(p).unwrap();
+}
+
 #[test]
 fn a_party_checks_the_program_it_trusts_and_the_time_left_to_request() {
     let base = Base::new(parts()).unwrap();

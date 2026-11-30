@@ -319,7 +319,7 @@ impl Base {
             || g.delta_prime == 0
             || g.deadline_margin == 0
             || g.publication_window <= 1
-            || g.response_window <= g.publication_window + 1
+            || u32::from(g.response_window) <= u32::from(g.publication_window) + 1
             || c.work_depth
                 .checked_add(1)
                 .is_none_or(|least| u32::from(g.assert_window) <= least)
