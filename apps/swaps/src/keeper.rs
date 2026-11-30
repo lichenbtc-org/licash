@@ -607,11 +607,27 @@ impl<T: Transport + 'static> Keeper<T> {
         Ok(Running { _stop: stop, ended })
     }
 
-    /// Keep the contracts every `every`, for good.
+    /// Keep the contracts every `every`, for good. A round failing is told
+    /// of; [`FAILED_ROUNDS`] in a row close intake until one does not, as
+    /// what the contracts protect is no longer known.
     pub async fn run(mut self, every: Duration) {
+        let mut failed = 0;
+        let mut told = HashSet::new();
         loop {
-            if let Err(e) = self.round().await {
-                tracing::warn!("keeping the contracts: {e:#}");
+            match self.round().await {
+                Ok(_) => {
+                    failed = 0;
+                    tell(&self.provider, &mut told, Vec::new());
+                }
+                Err(e) => {
+                    tracing::warn!("keeping the contracts: {e:#}");
+                    failed += 1;
+                    let (alerts, close) = round_failed(failed, &format!("{e:#}"));
+                    if close {
+                        self.provider.limit_intake(Some(HashMap::new()));
+                    }
+                    tell(&self.provider, &mut told, alerts);
+                }
             }
             tokio::time::sleep(every).await;
         }
@@ -1197,6 +1213,27 @@ fn round_rate(estimate: Option<FeeRate>, last: Option<FeeRate>) -> FeeRate {
         .max(FeeRate::BROADCAST_MIN)
 }
 
+/// Rounds failing in a row that close intake.
+const FAILED_ROUNDS: u32 = 3;
+
+/// What the `failed`th round in a row failing with `error` tells the
+/// operator, by key, and whether it closes intake: a round that fails
+/// refreshes no limit and forces no close, until a round succeeds.
+fn round_failed(failed: u32, error: &str) -> (Vec<(String, String)>, bool) {
+    let mut alerts = vec![(
+        "rounds failing".to_owned(),
+        format!("the contracts could not be kept, no close forced while so: {error}"),
+    )];
+    let close = failed >= FAILED_ROUNDS;
+    if close {
+        alerts.push((
+            "intake closed".to_owned(),
+            format!("intake closed after {failed} rounds failing, until one does not"),
+        ));
+    }
+    (alerts, close)
+}
+
 /// Tell the operator through `provider` of the `alerts` not in `told`,
 /// by key, and forget those that no longer hold: told again if they hold
 /// again.
@@ -1233,6 +1270,25 @@ mod tests {
             round_rate(Some(FeeRate::ZERO), None),
             FeeRate::BROADCAST_MIN
         );
+    }
+
+    #[test]
+    fn rounds_failing_are_told_and_close_intake_once_failing_in_a_row() {
+        let keys = |failed| {
+            let (alerts, close) = round_failed(failed, "no node");
+            let keys: Vec<String> = alerts.into_iter().map(|(key, _)| key).collect();
+            (keys, close)
+        };
+        assert_eq!(keys(1), (vec!["rounds failing".to_owned()], false));
+        assert!(!keys(FAILED_ROUNDS - 1).1);
+        assert_eq!(
+            keys(FAILED_ROUNDS),
+            (
+                vec!["rounds failing".to_owned(), "intake closed".to_owned()],
+                true
+            )
+        );
+        assert!(round_failed(1, "no node").0[0].1.contains("no node"));
     }
 
     #[tokio::test]

@@ -309,7 +309,10 @@ growing waits, and alerted. Alerts name
 the hubs without contracts, notes beyond what is protected, recoveries
 whose collateral was lost, hubs silent for
 an hour, and fees raised beyond what the contracts agreed to
-(`approve-fees`). Contracts open on regtest, under the mock authority, and
+(`approve-fees`), and rounds of the keeper failing (its node or the
+contracts' files unreadable), which force no close while they fail: after
+three in a row, the provider takes nothing more in at any hub until one
+succeeds. Contracts open on regtest, under the mock authority, and
 on signet and Mutinynet only for now: on other networks, or without `--chain`, `run` refuses
 to start unless `--no-contracts` runs it unprotected, which is reckless. A
 provider upgraded to this version takes nothing more in at a hub until a
