@@ -698,12 +698,19 @@ impl<T: Transport> Provider<T> {
         Ok(())
     }
 
+    /// Move the donation `hash` on to `state`, from open or owed only: one
+    /// settled, canceled or lost by another pass, since this one read it,
+    /// stays so.
     fn finish(&self, hash: &[u8; 32], state: DonationState, why: &str) -> Result<(), Error> {
         self.store.write(|tx| {
-            tx.execute(
-                "UPDATE provider_donations SET state = ?2, reason = ?3, updated_at = ?4 WHERE hash = ?1",
+            let moved = tx.execute(
+                "UPDATE provider_donations SET state = ?2, reason = ?3, updated_at = ?4
+                 WHERE hash = ?1 AND state IN ('open', 'owed')",
                 params![hash, state.name(), why, now()],
             )?;
+            if moved == 0 {
+                tracing::debug!(hash = %hex::encode(hash), to = state.name(), "donation moved on already");
+            }
             Ok(())
         })
     }
