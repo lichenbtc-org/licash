@@ -742,8 +742,12 @@ fallback address. The app has no screen for it yet.
   file cut short, renamed or of another wallet is refused whole. A
   snapshot of a wallet without contracts is tens to hundreds of KB. The
   phone records what it wrote in `autobackup.json` beside the wallet,
-  before writing, and deletes only its own files no kept snapshot names.
-  Contract work under way delays a backup until it is done.
+  before writing, and deletes only its own files no snapshot it has seen
+  names, of this phone or another: it reads each other phone's snapshot in
+  the folder once, and while one cannot be read (cut short, still syncing,
+  of a newer app) it deletes no contract state, the folder growing by each
+  state written meanwhile; deleting that snapshot ends it. Contract work
+  under way delays a backup until it is done.
 - **Restore**, from the first screen: from a backup folder (with the
   recovery words, the newest snapshot that restores whole, its date shown,
   and told when newer ones there do not, as when still syncing, or when

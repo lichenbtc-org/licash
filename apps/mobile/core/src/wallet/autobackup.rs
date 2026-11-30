@@ -23,6 +23,13 @@
 //! wrote in `autobackup.json` beside the wallet's files before any file is
 //! written. No record (a wallet backed up for the first time, or restored)
 //! is a new writer, which deletes nothing it did not write.
+//!
+//! Blobs are named by the seed and the state alone: two installs of one
+//! wallet write the same blob once, and either may name it. A blob is
+//! deleted only once no snapshot in the folder names it, of this install
+//! or another: the app copies the snapshots of other installs it has not
+//! read yet ([`Wallet::backup_unread`]) for it to read the blobs they name,
+//! and while one of them cannot be read, none is deleted.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -210,17 +217,33 @@ impl Wallet {
     /// An automatic backup made in `outbox` (emptied first) if the wallet
     /// changed since the last published one, or that one is a day old, or
     /// if `force`; `present` is what the folder holds now.
+    /// `present` is what the folder holds now, and `others` a directory of
+    /// copies of the snapshots [`Wallet::backup_unread`] named, as many as
+    /// the app could copy.
     pub fn prepare_backup(
         &self,
         outbox: String,
         present: Vec<FolderFile>,
         force: bool,
+        others: String,
     ) -> Result<BackupStep, LicashError> {
         let Ok(_contracts) = self.contracting.try_lock() else {
             return Ok(BackupStep::Busy);
         };
-        self.prepare(Path::new(&outbox), &present, force, now())
-            .map_err(failed)
+        let dirs = (Path::new(&outbox), Path::new(&others));
+        self.prepare(dirs, &present, force, now()).map_err(failed)
+    }
+
+    /// The snapshots of other installs in the folder, of `present`, whose
+    /// blobs this one has not read yet: copied for
+    /// [`Wallet::prepare_backup`], which deletes no blob they name.
+    pub fn backup_unread(&self, present: Vec<FolderFile>) -> Result<Vec<String>, LicashError> {
+        let record = Record::load(&self.dir).map_err(failed)?;
+        Ok(present
+            .into_iter()
+            .map(|f| f.name)
+            .filter(|n| record.another_install(n) && !record.others.contains_key(n))
+            .collect())
     }
 
     /// The backup of `generation` is in the folder whole: the next is made
@@ -293,7 +316,7 @@ impl Wallet {
 impl Wallet {
     fn prepare(
         &self,
-        outbox: &Path,
+        (outbox, others): (&Path, &Path),
         present: &[FolderFile],
         force: bool,
         now_ms: u64,
@@ -305,6 +328,32 @@ impl Wallet {
         let writer = record.writer()?;
         let present: BTreeMap<&str, Option<u64>> =
             present.iter().map(|f| (f.name.as_str(), f.bytes)).collect();
+        // The blobs other installs' snapshots name, each read once whether
+        // or not a backup is due: a blob perhaps named by one unread is
+        // deleted by none.
+        let cached = record.others.clone();
+        let mut unread = Vec::new();
+        for file in present.keys() {
+            if !record.another_install(file) || record.others.contains_key(*file) {
+                continue;
+            }
+            match named_blobs(&keys, &others.join(file)) {
+                Ok(blobs) => {
+                    record.others.insert((*file).to_owned(), blobs);
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        file,
+                        "another install's snapshot not read, no old state deleted: {e:#}"
+                    );
+                    unread.push(*file);
+                }
+            }
+        }
+        record
+            .others
+            .retain(|n, _| present.contains_key(n.as_str()));
+        let others_changed = record.others != cached;
 
         let snap = tempfile::Builder::new()
             .prefix(".wallet-autobackup-")
@@ -324,6 +373,9 @@ impl Wallet {
                     && s.blobs.iter().all(|b| present.contains_key(b.as_str()))
             });
         if !force && record.digest.as_deref() == Some(digest.as_str()) && fresh && held {
+            if others_changed {
+                record.save(&self.dir)?;
+            }
             return Ok(BackupStep::Unchanged);
         }
 
@@ -396,17 +448,23 @@ impl Wallet {
 
         // Kept: the newest published snapshots of this install, and this.
         let kept: Vec<&Written> = record.snapshots.iter().rev().take(KEEP).collect();
-        let named: BTreeSet<&str> = kept
-            .iter()
-            .flat_map(|s| s.blobs.iter().map(String::as_str))
+        let named: BTreeSet<String> = kept.iter().flat_map(|s| s.blobs.clone()).collect();
+        let kept_names: BTreeSet<String> = kept.iter().map(|s| s.name.clone()).collect();
+        let elsewhere: BTreeSet<&str> = record
+            .others
+            .values()
+            .flatten()
+            .map(String::as_str)
             .collect();
-        let kept_names: BTreeSet<&str> = kept.iter().map(|s| s.name.as_str()).collect();
         let mine = hex::encode(writer);
         let mut delete = Vec::new();
         for file in present.keys() {
             let stale_snapshot =
-                parse_snapshot(file).is_some_and(|(_, w)| w == mine && !kept_names.contains(file));
-            let stale_blob = record.wrote.contains(*file) && !named.contains(file);
+                parse_snapshot(file).is_some_and(|(_, w)| w == mine && !kept_names.contains(*file));
+            let stale_blob = record.wrote.contains(*file)
+                && !named.contains(*file)
+                && !elsewhere.contains(file)
+                && unread.is_empty();
             if stale_snapshot || stale_blob {
                 delete.push((*file).to_owned());
             }
@@ -636,6 +694,38 @@ fn unpacked(
     }
     drop(db);
     Ok(manifest)
+}
+
+/// The blobs the snapshot at `path` names, from its manifest alone.
+fn named_blobs(keys: &Keys, path: &Path) -> Result<Vec<String>> {
+    let opened = keys.open(&read_most(path)?)?;
+    ensure!(opened.kind == SNAPSHOT, "not a snapshot");
+    let tar = flate2::read::GzDecoder::new(opened.plain.as_slice());
+    let mut archive = tar::Archive::new(tar.take(backup::MAX_BYTES));
+    for entry in archive.entries()? {
+        let entry = entry?;
+        if entry.path()? != Path::new("manifest.json") {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        entry.take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
+        let manifest: Manifest = serde_json::from_slice(&bytes)?;
+        ensure!(
+            manifest.kind == KIND && manifest.format == FORMAT,
+            "a backup of a newer version of the app"
+        );
+        return manifest
+            .detached
+            .iter()
+            .map(|d| {
+                let sha: [u8; 32] = hex::decode(&d.sha256)?
+                    .try_into()
+                    .map_err(|_| anyhow!("a digest"))?;
+                Ok(keys.blob_name(&sha))
+            })
+            .collect();
+    }
+    Err(anyhow!("a snapshot without its manifest"))
 }
 
 fn read_most(path: &Path) -> Result<Vec<u8>> {
@@ -893,6 +983,10 @@ struct Record {
     wrote: BTreeSet<String>,
     #[serde(default)]
     pending: Option<Pending>,
+    /// The blobs each snapshot of another install in the folder names, by
+    /// its name: read once, as its file never changes.
+    #[serde(default)]
+    others: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -923,6 +1017,11 @@ impl Record {
             Err(e) => return Err(e.into()),
         };
         Ok(record)
+    }
+
+    /// Whether `name` is a snapshot of another install than this one.
+    fn another_install(&self, name: &str) -> bool {
+        parse_snapshot(name).is_some_and(|(_, w)| w != self.writer)
     }
 
     fn writer(&mut self) -> Result<[u8; 4]> {
@@ -961,7 +1060,14 @@ mod tests {
     /// it deletes deleted.
     fn publish(w: &Wallet, outbox: &Path, folder: &Path, at: u64) -> Option<BackupRun> {
         let present = listing(folder);
-        let BackupStep::Write { run } = w.prepare(outbox, &present, false, at).unwrap() else {
+        let others = outbox.with_extension("others");
+        let _ = fs::remove_dir_all(&others);
+        fs::create_dir_all(&others).unwrap();
+        for name in w.backup_unread(present.clone()).unwrap() {
+            fs::copy(folder.join(&name), others.join(&name)).unwrap();
+        }
+        let BackupStep::Write { run } = w.prepare((outbox, &others), &present, false, at).unwrap()
+        else {
             return None;
         };
         for name in &run.write {
@@ -1182,7 +1288,8 @@ mod tests {
         let (outbox, folder) = (dir.path().join("outbox"), dir.path().join("folder"));
         fs::create_dir_all(&folder).unwrap();
         let w = wallet(&dir.path().join("w"));
-        let BackupStep::Write { run } = w.prepare(&outbox, &[], false, 5_000).unwrap() else {
+        let BackupStep::Write { run } = w.prepare((&outbox, &outbox), &[], false, 5_000).unwrap()
+        else {
             panic!("a first backup");
         };
         // Copied in part, never published: written again, under a new generation.
@@ -1245,11 +1352,80 @@ mod tests {
             .into_iter()
             .map(|f| FolderFile { bytes: None, ..f })
             .collect();
-        let BackupStep::Write { run } = w.prepare(&outbox, &unknown, true, 3_000).unwrap() else {
+        let BackupStep::Write { run } = w
+            .prepare((&outbox, &outbox), &unknown, true, 3_000)
+            .unwrap()
+        else {
             panic!("forced");
         };
         assert_eq!(run.write.len(), 1, "the snapshot alone");
         assert!(run.write[0].starts_with("s-"));
+    }
+
+    /// Two installs of one wallet back up to one folder: a blob one wrote
+    /// is not deleted while a snapshot of the other names it, nor while
+    /// one of the other's cannot be read; once none names it, it is.
+    #[test]
+    fn a_blob_another_install_names_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (outbox, folder) = (dir.path().join("outbox"), dir.path().join("folder"));
+        fs::create_dir_all(&folder).unwrap();
+        let a = wallet(&dir.path().join("a"));
+        licash_contracts::holder::seed_contract(
+            &wallet_file(&a.dir),
+            "http://hub.example",
+            &licash_api::Fees::default(),
+        )
+        .unwrap();
+        let state = |w: &Wallet, byte: u8| {
+            Connection::open(wallet_file(&w.dir))
+                .unwrap()
+                .execute("UPDATE contracts SET state = ?1", [vec![byte; 100_000]])
+                .unwrap();
+        };
+        state(&a, 5);
+        let first = publish(&a, &outbox, &folder, 1_000).unwrap();
+        let blob = first.write[0].clone();
+        assert!(blob.starts_with("b-"));
+        // Another install, restored from it: naming the same blob.
+        let b = Wallet::from_backup(
+            dir.path().join("b").display().to_string(),
+            a.backup_phrase().unwrap(),
+            Network::Regtest,
+            folder.display().to_string(),
+            first.generation,
+            None,
+        )
+        .unwrap();
+        let theirs = publish(&b, &outbox, &folder, 2_000).unwrap();
+        assert_eq!(theirs.write.len(), 1, "the snapshot alone");
+        // Read once, though no backup is due: not asked for again.
+        assert!(publish(&a, &outbox, &folder, 2_500).is_none());
+        assert!(a.backup_unread(listing(&folder)).unwrap().is_empty());
+        // The first install moves on past it, as far as it keeps.
+        state(&a, 6);
+        for at in [3_000, 4_000, 5_000] {
+            fs::write(a.dir.join("contacts.json"), format!("[{at}]")).unwrap();
+            let run = publish(&a, &outbox, &folder, at).unwrap();
+            assert!(!run.delete.contains(&blob), "{at}: {:?}", run.delete);
+        }
+        assert!(folder.join(&blob).exists());
+        // The other's snapshot unreadable, as cut short: nothing deleted.
+        let snapshot = folder.join(theirs.write.last().unwrap());
+        let whole = fs::read(&snapshot).unwrap();
+        let (cut, _) = whole.split_at(whole.len() - 1);
+        let mut record = Record::load(&a.dir).unwrap();
+        record.others.clear();
+        record.save(&a.dir).unwrap();
+        fs::write(&snapshot, cut).unwrap();
+        fs::write(a.dir.join("contacts.json"), b"[6000]").unwrap();
+        let run = publish(&a, &outbox, &folder, 6_000).unwrap();
+        assert!(!run.delete.contains(&blob));
+        // Gone: the blob none names now is deleted.
+        fs::remove_file(&snapshot).unwrap();
+        fs::write(a.dir.join("contacts.json"), b"[7000]").unwrap();
+        let run = publish(&a, &outbox, &folder, 7_000).unwrap();
+        assert!(run.delete.contains(&blob), "{:?}", run.delete);
     }
 
     #[test]
@@ -1259,7 +1435,8 @@ mod tests {
         let _held = w.contracting.lock().unwrap();
         let outbox = dir.path().join("outbox").display().to_string();
         assert_eq!(
-            w.prepare_backup(outbox, vec![], false).unwrap(),
+            w.prepare_backup(outbox.clone(), vec![], false, outbox)
+                .unwrap(),
             BackupStep::Busy
         );
     }

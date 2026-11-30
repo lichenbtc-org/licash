@@ -679,11 +679,27 @@ class Engine(context: Context) {
         // What this backup holds at least: changes after it are due still.
         val stamp = w.backupStamp()
         val outbox = File(app.noBackupFilesDir, "backup-outbox")
+        // Copies of other phones' snapshots not read yet: the blobs they name are kept.
+        val others = File(app.noBackupFilesDir, "backup-others")
         try {
             val folder = backupDir(Uri.parse(tree), w.backupFolder())
-            val present = folder.children().filter { !it.dir }
-                .map { FolderFile(it.name, it.bytes.takeIf { b -> b >= 0 }?.toULong()) }
-            when (val step = w.prepareBackup(outbox.path, present, force)) {
+            val files = folder.children().filter { !it.dir }
+            val present = files.map { FolderFile(it.name, it.bytes.takeIf { b -> b >= 0 }?.toULong()) }
+            others.deleteRecursively()
+            others.mkdirs()
+            val unread = w.backupUnread(present).toSet()
+            val most = backupFileMost().toLong()
+            // At most a file's worth a run, of a few files: one not copied is
+            // one not read, and no blob is deleted then.
+            var budget = most
+            for (c in files.filter { it.name in unread }.take(BACKUP_OTHERS_MOST)) {
+                val bytes = if (c.bytes >= 0) c.bytes else most
+                if (bytes > budget) continue
+                budget -= bytes
+                runCatching { folder.read(c, File(others, c.name), most) }
+                    .onFailure { AppLog.warn("another phone's backup", it) }
+            }
+            when (val step = w.prepareBackup(outbox.path, present, force, others.path)) {
                 // Contract work under way: the change still due.
                 is BackupStep.Busy -> return@io
                 is BackupStep.Unchanged -> {}
@@ -700,6 +716,7 @@ class Engine(context: Context) {
             }
         } finally {
             outbox.listFiles()?.forEach { it.delete() }
+            others.deleteRecursively()
         }
         backedStamp = stamp
         backupRetry = 0L
@@ -2320,6 +2337,9 @@ class Engine(context: Context) {
         private const val BACKUP_MOST_MS = 5 * 60_000L
         private const val BACKUP_LOOK_MS = 3600_000L
         private const val BACKUP_RETRY_MS = 5 * 60_000L
+
+        /** Other phones' backups copied in one run at most, to read what they name. */
+        private const val BACKUP_OTHERS_MOST = 16
         private const val PROVIDERS_MS = 15 * 60_000L
         private const val PROVIDERS_RETRY_MS = 2 * 60_000L
 
