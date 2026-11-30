@@ -209,11 +209,35 @@ pub async fn for_fees(
     // change.
     let announced = Provider::Announced(Vec::new(), route.clone());
     let least = least(wallet, &announced, (&from, &to), rate).await?;
-    let amount = amount.max(least.unwrap_or(0));
+    let amount = raised(amount, least)?;
     fees_from(balance, amount)?;
     let max_fee = amount / 100 + USUAL_MAX_FEE;
     let limits = (max_fee, rate);
     recorded(wallet, route, (&from, &to), amount, limits, record).await
+}
+
+/// The most a payout to herself for fees is raised to the least any
+/// provider announces it pays out: four times what she needs, or
+/// [`RAISED_FLOOR`] if more. Its fee grows with it, paid to a provider
+/// that says what its least is: past it, she pays none.
+const RAISED_TIMES: u64 = 4;
+
+/// Ten times a provider's least by default (`--payout-min`).
+const RAISED_FLOOR: u64 = 100_000;
+
+/// `amount`, a payout to herself for fees, raised to `least`, the least
+/// any provider announced it pays out, if within [`RAISED_TIMES`].
+fn raised(amount: u64, least: Option<u64>) -> anyhow::Result<u64> {
+    let most = amount.saturating_mul(RAISED_TIMES).max(RAISED_FLOOR);
+    match least {
+        Some(least) if least > most => bail!(
+            "no provider announced pays out less than {}, past {} for {} needed",
+            crate::say::sat(least),
+            crate::say::sat(most),
+            crate::say::sat(amount)
+        ),
+        least => Ok(amount.max(least.unwrap_or(0))),
+    }
 }
 
 /// The hub to pay `amount` out of for a forced close's fees: the one
@@ -328,6 +352,21 @@ fn payout_line(payout: &Payout) -> String {
 mod tests {
     use super::*;
     use licash_wallet::Balance;
+
+    /// A payout to herself for fees is raised to the least a provider
+    /// pays out, but not to many times what she needs.
+    #[test]
+    fn a_payout_for_fees_is_raised_to_a_providers_least_within_bounds() {
+        assert_eq!(raised(5_000, None).unwrap(), 5_000);
+        assert_eq!(raised(5_000, Some(3_000)).unwrap(), 5_000);
+        // A provider's default least, twice what she needs.
+        assert_eq!(raised(5_000, Some(10_500)).unwrap(), 10_500);
+        assert_eq!(raised(5_000, Some(RAISED_FLOOR)).unwrap(), RAISED_FLOOR);
+        assert!(raised(5_000, Some(RAISED_FLOOR + 1)).is_err());
+        assert_eq!(raised(50_000, Some(200_000)).unwrap(), 200_000);
+        assert!(raised(50_000, Some(200_001)).is_err());
+        assert!(raised(5_000, Some(u64::MAX)).is_err());
+    }
 
     fn at(hub: &str, available: u64) -> Balance {
         Balance {

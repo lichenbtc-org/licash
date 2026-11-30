@@ -444,7 +444,8 @@ holds it. Should all of it fall short, `recoveries` says so, and
 from one coin of the wallet's, never two together; if none holds enough,
 `recoveries --chain` pays a coin out of notes (at the richest hub, if it
 holds that much, raised to the least coin an announced provider pays out,
-the rest coming back as change) to the
+up to four times what it needs or 100,000 sat, the rest coming back as
+change) to the
 wallet's own silent payment address through a swap provider announced on
 its hubs' relays, the request waiting for it until six blocks before its
 deadline. Only as an exception, no payout made in time, are the wallet's
