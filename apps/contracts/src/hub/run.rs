@@ -104,6 +104,8 @@ impl Openings {
             quote: Box::new(opening.quote),
             deposit: open.deposit,
         };
+        // Its deposit unbound by its task if refused there, answered or
+        // not; here too if that task did not end.
         let answer = self.take(envelope.id, opening.open, start, false).await;
         if answer.is_err() {
             self.unbind(&envelope.id);
@@ -211,7 +213,9 @@ impl Openings {
     /// Step opening `id` with `message` in a task of its own, answering
     /// its frames, or 202 if it takes longer than [`WAIT`] or another task
     /// steps the opening; if `patient`, its frames once the other task
-    /// and its own are done, however long they take.
+    /// and its own are done, however long they take. A new opening
+    /// refused gives up its deposit ([`Self::unbind`]) once its task is
+    /// done, whether its answer was waited for or not.
     async fn take(
         self: &Arc<Self>,
         id: [u8; 32],
@@ -227,9 +231,16 @@ impl Openings {
         }
         let busy = Busy(self.clone(), id);
         let this = self.clone();
+        let new = matches!(start, Start::New { .. });
         let task = tokio::spawn(async move {
-            let _busy = busy;
-            this.run(id, message, start).await
+            let answer = {
+                let _busy = busy;
+                this.run(id, message, start).await
+            };
+            if new && answer.is_err() {
+                this.unbind(&id);
+            }
+            answer
         });
         let waited = match patient {
             true => Ok(task.await),
@@ -650,5 +661,43 @@ mod tests {
         }
         assert_eq!(most.load(Ordering::SeqCst), 1);
         assert_eq!(running.load(Ordering::SeqCst), 0);
+    }
+
+    /// A new opening answered 202 and refused only later still gives up
+    /// the deposit bound to it.
+    #[tokio::test(start_paused = true)]
+    async fn an_opening_refused_after_its_answer_gives_up_its_deposit() {
+        // A node that takes connections and never answers.
+        let node = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = node.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = node.accept().await {
+                held.push(socket);
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut openings = crate::hub::tests::test_openings(dir.path());
+        openings.source = format!("http://{at}").parse().unwrap();
+        let openings = Arc::new(openings);
+        let released = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let told = released.clone();
+        openings.close_with(
+            Arc::new(|_: &[u8], _, _, _, _| Ok(())),
+            Arc::new(move |id: &[u8; 32]| told.lock().unwrap().push(*id)),
+        );
+        let quote = Quote::from_base(&licash_contract::opening::testing::base(&[3; 32]));
+        let start = Start::New {
+            quote: Box::new(quote),
+            deposit: OutPoint::null(),
+        };
+        let id = [5; 32];
+        let answer = openings.take(id, Vec::new(), start, false).await;
+        assert!(matches!(answer, Ok(Answer::Working)));
+        assert!(released.lock().unwrap().is_empty());
+        while openings.busy().contains(&id) {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        assert_eq!(*released.lock().unwrap(), vec![id]);
     }
 }

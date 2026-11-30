@@ -1672,7 +1672,7 @@ mod tests {
         }
     }
 
-    fn test_openings(dir: &Path) -> Openings {
+    pub(super) fn test_openings(dir: &Path) -> Openings {
         let profile = ChainProfile::Core30DefaultRegtest;
         let keyset = Hub::peek(funded()).unwrap().base.parts().keyset.clone();
         let source: Source = "http://127.0.0.1:1".parse().unwrap();
