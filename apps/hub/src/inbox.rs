@@ -8,7 +8,10 @@
 
 use std::{
     path::Path,
-    sync::{Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicI64, Ordering},
+        Mutex, MutexGuard,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -47,8 +50,10 @@ CREATE INDEX inbox_kept_by_time ON inbox_kept (kept_at);
 /// The inbox, in its file.
 pub struct Inbox {
     conn: Mutex<Connection>,
-    /// The least sequence number given from this opening on.
-    floor: i64,
+    /// The least sequence number to give next: from the opening's time of
+    /// day on, above each given, though its row is forgotten since. Changed
+    /// only under `conn`'s lock.
+    next: AtomicI64,
 }
 
 impl Inbox {
@@ -63,7 +68,7 @@ impl Inbox {
             .as_micros();
         Ok(Self {
             conn: Mutex::new(conn),
-            floor: i64::try_from(micros).context("the clock")?,
+            next: AtomicI64::new(i64::try_from(micros).context("the clock")?),
         })
     }
 
@@ -92,8 +97,9 @@ impl Inbox {
         )?;
         let last: Option<i64> =
             tx.query_row("SELECT max(seq) FROM inbox_kept", [], |r| r.get(0))?;
-        let seq = last.map_or(self.floor, |last| (last + 1).max(self.floor));
-        tx.execute(
+        let next = self.next.load(Ordering::Relaxed);
+        let seq = last.map_or(next, |last| (last + 1).max(next));
+        let kept = tx.execute(
             "INSERT INTO inbox_kept (seq, proposal, ephemeral, tag, key, commitment, payment, kept_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (proposal) DO NOTHING",
             params![
@@ -108,6 +114,11 @@ impl Inbox {
             ],
         )?;
         tx.commit()?;
+        if kept > 0 {
+            // Its row forgotten, the next is still above it: a payee that
+            // saw it would miss one given its number again.
+            self.next.store(seq + 1, Ordering::Relaxed);
+        }
         Ok(())
     }
 
@@ -268,6 +279,23 @@ mod tests {
         let after = inbox.feed(last).unwrap().entries;
         assert_eq!(after.len(), 1);
         assert!(after[0].seq > last);
+    }
+
+    #[test]
+    fn its_numbers_grow_past_rows_forgotten_while_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = Inbox::open(&crate::testing::hub_file(dir.path())).unwrap();
+        let id = ProposalId::from_bytes([1; 32]);
+        inbox.keep(&id, &[2; 33], &keep(1).0, &receipt(1)).unwrap();
+        let first = inbox.feed(0).unwrap().entries[0].seq;
+        // Forgotten, as once kept for longer than KEPT_FOR.
+        inbox.conn().execute("DELETE FROM inbox_kept", []).unwrap();
+
+        let id = ProposalId::from_bytes([2; 32]);
+        inbox.keep(&id, &[2; 33], &keep(2).0, &receipt(2)).unwrap();
+        let after = inbox.feed(first).unwrap().entries;
+        assert_eq!(after.len(), 1, "a payee that saw the first sees the next");
+        assert!(after[0].seq > first);
     }
 
     #[test]
