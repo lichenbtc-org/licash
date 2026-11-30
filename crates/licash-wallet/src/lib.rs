@@ -2267,7 +2267,11 @@ impl<T: Transport> Wallet<T> {
             let mut amount = 0u64;
             for (r, note) in ours {
                 if insert_note(tx, keyset, note, &pid, &ephemeral, r.branch, r.position)? {
-                    amount += note.message().denomination();
+                    // A hub's keyset may say any denominations: their sum
+                    // past what a u64 holds is no payment's.
+                    amount = amount
+                        .checked_add(note.message().denomination())
+                        .ok_or_else(|| Error::Invalid("a payment's amount overflows".into()))?;
                 }
             }
             if amount == 0 {
