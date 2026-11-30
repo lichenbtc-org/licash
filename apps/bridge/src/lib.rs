@@ -170,26 +170,50 @@ pub struct Bridge<T> {
     /// What its provider last said it takes to have it paid at its hub,
     /// once asked ([`Bridge::ask_provider`]).
     offer: Mutex<Option<ReceiveOffer>>,
-    /// What the invoices being made now, not recorded yet, would credit
-    /// each account, by its id: counted toward its cap meanwhile.
-    invoicing: Mutex<HashMap<i64, u64>>,
+    /// The invoices being made now, not recorded yet, by the id of the
+    /// account they credit: counted toward its caps meanwhile.
+    invoicing: Mutex<HashMap<i64, Making>>,
     /// The NWC requests answered since it was opened ([`nwc::run`]).
     answering: nwc::Answering,
 }
 
-/// An invoice of `amount` to account `id` being made, counted toward its
-/// cap ([`Bridge::admit_credit`]) until recorded or given up.
+/// The most invoices of one account pending and unexpired at once, made
+/// or being made: past them, it is refused more until some are paid or
+/// expire.
+pub const MAX_PENDING: u32 = 256;
+
+/// The most connections one account makes, revoked or expired included:
+/// each is kept, and listed with the account, for good.
+pub const MAX_CONNECTIONS: u32 = 256;
+
+/// The invoices of an account being made, not recorded yet: what they
+/// would credit it, how many, and of those how many of its address.
+#[derive(Default)]
+struct Making {
+    amount: u64,
+    count: u32,
+    addressed: u32,
+}
+
+/// What being made counts toward account `id`'s caps
+/// ([`Bridge::admit_invoice`], [`Bridge::admit_credit`]) until recorded or
+/// given up: `amount`, and an invoice, of its address or not, if it is one.
 struct Invoicing<'a> {
-    of: &'a Mutex<HashMap<i64, u64>>,
+    of: &'a Mutex<HashMap<i64, Making>>,
     id: i64,
     amount: u64,
+    invoice: Option<bool>,
 }
 
 impl Invoicing<'_> {
-    fn uncount(&self, invoicing: &mut HashMap<i64, u64>) {
+    fn uncount(&self, invoicing: &mut HashMap<i64, Making>) {
         if let Some(making) = invoicing.get_mut(&self.id) {
-            *making = making.saturating_sub(self.amount);
-            if *making == 0 {
+            making.amount = making.amount.saturating_sub(self.amount);
+            if let Some(addressed) = self.invoice {
+                making.count = making.count.saturating_sub(1);
+                making.addressed = making.addressed.saturating_sub(u32::from(addressed));
+            }
+            if making.amount == 0 && making.count == 0 {
                 invoicing.remove(&self.id);
             }
         }
@@ -667,6 +691,11 @@ impl<T: Transport> Bridge<T> {
             created_at: now(),
         };
         let lud16 = self.store.write(|tx| {
+            if store::links_made(tx, account)? >= MAX_CONNECTIONS {
+                return Err(Error::Quota(format!(
+                    "an account makes {MAX_CONNECTIONS} connections at most"
+                )));
+            }
             store::insert_link(tx, &link)?;
             Ok(store::account(tx, account)?.username)
         })?;
@@ -1097,7 +1126,7 @@ impl<T: Transport> Bridge<T> {
     pub async fn top_up(&self, key: &[u8; 32], amount: u64) -> Result<bridge::Invoice, Error> {
         let account = self.account_id(key)?;
         let receipt = self
-            .receive(account, None, amount, Some("Top-up"), None, None)
+            .receive(account, None, false, amount, Some("Top-up"), None, None)
             .await?;
         Ok(bridge::Invoice {
             invoice: receipt.invoice,
@@ -1109,13 +1138,16 @@ impl<T: Transport> Bridge<T> {
     }
 
     /// An invoice asking exactly `amount` msat that credits account `id`,
-    /// over `link` if any, once paid. It says `description`, or commits to
-    /// its hash if it cannot be a memo, or to `description_hash` if given;
-    /// `zap` is the Nostr zap request it pays, if any.
+    /// over `link` if any, or paying its address if `addressed`, once paid.
+    /// It says `description`, or commits to its hash if it cannot be a
+    /// memo, or to `description_hash` if given; `zap` is the Nostr zap
+    /// request it pays, if any.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn receive(
         &self,
         id: i64,
         link: Option<&Link>,
+        addressed: bool,
         amount: u64,
         description: Option<&str>,
         description_hash: Option<[u8; 32]>,
@@ -1127,7 +1159,7 @@ impl<T: Transport> Bridge<T> {
                 return Err(Error::Restricted("this connection only pays".into()));
             }
         }
-        let invoicing = self.admit_credit(id, amount)?;
+        let invoicing = self.admit_invoice(id, amount, addressed)?;
         let memo = description
             .filter(|_| description_hash.is_none())
             .filter(|d| licash_api::memo(d).is_ok_and(|memo| memo == *d));
@@ -1163,11 +1195,7 @@ impl<T: Transport> Bridge<T> {
             expires_at: created + invoice.expiry_time().as_secs() as i64,
             settled_at: None,
         };
-        let record = || self.store.write(|tx| store::insert_receipt(tx, &receipt));
-        match invoicing {
-            Some(invoicing) => invoicing.record(record)?,
-            None => record()?,
-        }
+        invoicing.record(|| self.store.write(|tx| store::insert_receipt(tx, &receipt)))?;
         tracing::info!(hash = %hex::encode(receipt.hash), amount, "invoice made");
         Ok(receipt)
     }
@@ -1178,30 +1206,93 @@ impl<T: Transport> Bridge<T> {
     /// under way may return to it, `amount` with them, at most
     /// `max_balance`. Counted as being made until recorded or given up.
     fn admit_credit(&self, id: i64, amount: u64) -> Result<Option<Invoicing<'_>>, Error> {
-        let Some(max) = self.config.max_balance else {
+        if self.config.max_balance.is_none() {
             return Ok(None);
-        };
+        }
         let mut invoicing = self
             .invoicing
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        self.within_balance(&invoicing, id, amount)?;
+        invoicing.entry(id).or_default().amount += amount;
+        Ok(Some(Invoicing {
+            of: &self.invoicing,
+            id,
+            amount,
+            invoice: None,
+        }))
+    }
+
+    /// Admit an invoice of `amount` msat more to account `id`, of its
+    /// address if `addressed`: within the bridge's cap on what it holds
+    /// ([`Bridge::admit_credit`]), [`MAX_PENDING`] of its invoices pending
+    /// at once, and [`lnurl::MAX_UNPAID`] of its address unpaid, those
+    /// being made with them. Counted as being made until recorded or given
+    /// up, so that invoices asked at once never pass them together.
+    fn admit_invoice(&self, id: i64, amount: u64, addressed: bool) -> Result<Invoicing<'_>, Error> {
+        let mut invoicing = self
+            .invoicing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let at = now();
+        let (pending, unpaid) = self.store.read(|c| {
+            let unpaid = if addressed {
+                store::unpaid_addressed(c, id, at)?
+            } else {
+                0
+            };
+            Ok((store::pending_of(c, id, at)?, unpaid))
+        })?;
+        let making = invoicing.get(&id);
+        let (count, making_addressed) = making.map_or((0, 0), |m| (m.count, m.addressed));
+        if pending.saturating_add(count) >= MAX_PENDING {
+            return Err(Error::Quota(format!(
+                "{MAX_PENDING} invoices of this account are pending: later"
+            )));
+        }
+        if addressed && unpaid.saturating_add(making_addressed) >= lnurl::MAX_UNPAID {
+            return Err(Error::Quota(format!(
+                "{} invoices of this address are unpaid: later",
+                lnurl::MAX_UNPAID
+            )));
+        }
+        if self.config.max_balance.is_some() {
+            self.within_balance(&invoicing, id, amount)?;
+        }
+        let counted = invoicing.entry(id).or_default();
+        counted.amount += amount;
+        counted.count += 1;
+        counted.addressed += u32::from(addressed);
+        Ok(Invoicing {
+            of: &self.invoicing,
+            id,
+            amount,
+            invoice: Some(addressed),
+        })
+    }
+
+    /// Whether account `id` may be credited `amount` msat more within the
+    /// bridge's cap, if any, given what is being made (`invoicing`).
+    fn within_balance(
+        &self,
+        invoicing: &HashMap<i64, Making>,
+        id: i64,
+        amount: u64,
+    ) -> Result<(), Error> {
+        let Some(max) = self.config.max_balance else {
+            return Ok(());
+        };
         let held = self.store.read(|c| {
             let balance = store::account(c, id)?.balance;
             let incoming = store::incoming(c, id)?;
             let outgoing = store::outgoing(c, id)?;
             Ok(balance.saturating_add(incoming).saturating_add(outgoing))
         })?;
-        let making = invoicing.get(&id).copied().unwrap_or(0);
+        let making = invoicing.get(&id).map_or(0, |m| m.amount);
         if held.saturating_add(making).saturating_add(amount) > max {
             return Err(Error::Quota(format!("an account holds {max} msat at most")));
         }
-        let counted = invoicing.entry(id).or_default();
-        *counted = counted.saturating_add(amount);
-        Ok(Some(Invoicing {
-            of: &self.invoicing,
-            id,
-            amount,
-        }))
+        Ok(())
     }
 
     /// Take the invoice of `hash` on: claim its payment, crediting its

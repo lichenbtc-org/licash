@@ -19,6 +19,7 @@ use nostr::nips::nip47::{
 };
 use nostr::prelude::{Event, EventBuilder, EventId, Filter, FinalizeEvent, Kind, Tag, Timestamp};
 use nostr_sdk::prelude::{Client, ClientNotification, StreamExt};
+use tokio::sync::Semaphore;
 
 use crate::{store::Link, Bridge, Error};
 
@@ -42,6 +43,13 @@ const REMEMBERED: usize = 65_536;
 /// answered until older ones are past their age, so that one account's
 /// flood does not fill [`REMEMBERED`] for every other's.
 const SHARE: usize = 1_024;
+
+/// The most requests answered at once: those of live connections, and,
+/// apart, those of keys no connection is of, which are answered only that
+/// they are not, so that strangers never hold up a connection's answers.
+/// Past them, a request is not answered.
+const ANSWERING: usize = 64;
+const ANSWERING_STRANGERS: usize = 8;
 
 /// How much a request's time may be ahead of the bridge's, in seconds.
 const AHEAD: u64 = 300;
@@ -250,6 +258,7 @@ async fn serve<T: Transport>(
                 .receive(
                     link.account,
                     Some(link),
+                    false,
                     amount,
                     description.as_deref(),
                     description_hash,
@@ -479,6 +488,8 @@ pub async fn run<T: Transport + 'static>(
     client.subscribe(filter).await?;
     tracing::info!(nostr = %me.to_hex(), relays = relays.len(), "serving NWC");
     let publishing = Arc::new(Mutex::new(HashSet::new()));
+    let answering = Arc::new(Semaphore::new(ANSWERING));
+    let strangers = Arc::new(Semaphore::new(ANSWERING_STRANGERS));
     let mut published = tokio::time::Instant::now();
     let mut tick = tokio::time::interval(Duration::from_secs(5));
     loop {
@@ -511,6 +522,15 @@ pub async fn run<T: Transport + 'static>(
             .link(&event.pubkey.to_bytes())
             .ok()
             .map(|l| l.account);
+        let slots = if account.is_some() {
+            &answering
+        } else {
+            &strangers
+        };
+        let Ok(slot) = slots.clone().try_acquire_owned() else {
+            tracing::debug!(?account, "NWC requests answered at once: one not answered");
+            continue;
+        };
         match (bridge.answering()).admit(event.id, event.created_at, now, account) {
             Admission::First => {}
             Admission::Again => continue,
@@ -532,6 +552,7 @@ pub async fn run<T: Transport + 'static>(
         }
         let (bridge, client) = (bridge.clone(), client.clone());
         tokio::spawn(async move {
+            let _slot = slot;
             if let Some(response) = reply(&bridge, &event).await {
                 if let Err(e) = client.send_event(&response).await {
                     tracing::warn!("answering an NWC request: {e}");

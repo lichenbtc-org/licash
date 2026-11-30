@@ -680,6 +680,27 @@ pub(crate) fn unpaid_addressed(c: &Connection, id: i64, now: i64) -> Result<u32,
     Ok(count as u32)
 }
 
+/// How many invoices of account `id` are pending and unexpired at `now`.
+pub(crate) fn pending_of(c: &Connection, id: i64, now: i64) -> Result<u32, Error> {
+    let count: i64 = c.query_row(
+        "SELECT COUNT(*) FROM bridge_invoices
+         WHERE account = ?1 AND state = 'pending' AND expires_at > ?2",
+        params![id, now],
+        |r| r.get(0),
+    )?;
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
+}
+
+/// How many connections account `id` ever made, revoked or expired too.
+pub(crate) fn links_made(c: &Connection, account: i64) -> Result<u32, Error> {
+    let count: i64 = c.query_row(
+        "SELECT COUNT(*) FROM bridge_connections WHERE account = ?1",
+        [account],
+        |r| r.get(0),
+    )?;
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
+}
+
 pub(crate) fn insert_receipt(tx: &Transaction<'_>, receipt: &Receipt) -> Result<(), Error> {
     tx.execute(
         "INSERT INTO bridge_invoices (hash, account, connection, invoice, amount, credits,

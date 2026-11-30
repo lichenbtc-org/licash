@@ -1175,6 +1175,104 @@ async fn an_address_refuses_more_invoices_than_so_many_unpaid() {
     );
 }
 
+/// Invoices of an address asked at once are admitted within the most
+/// unpaid, as one after the other.
+#[tokio::test]
+async fn invoices_of_an_address_asked_at_once_are_admitted_within_the_most_unpaid() {
+    let net = Net::with(Config {
+        public_url: Some("https://pay.test/".into()),
+        ..Config::default()
+    })
+    .await;
+    let owner = net.owner(0).await;
+    net.bridge.set_username(&owner, Some("alice")).unwrap();
+    let path = net.dir.path().join("bridge.sqlite");
+    // One short of the most unpaid, 64.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let at = licash_store::now();
+    for n in 0..63u8 {
+        db.execute(
+            "INSERT INTO bridge_invoices (hash, account, invoice, amount, credits, state,
+                created_at, expires_at)
+             VALUES (?1, 1, 'lnbc', 1000, 1000, 'pending', ?2, ?3)",
+            rusqlite::params![[n; 32], at, at + 3600],
+        )
+        .unwrap();
+    }
+    let gate = Arc::new((std::sync::Mutex::new(0), tokio::sync::Notify::new()));
+    let reaches = reaching(&net.app, &net.provider);
+    let wallet = Wallet::open(&path, Gated(reaches, gate.clone())).unwrap();
+    let gated = Bridge::open(wallet, net.bridge.config().clone()).unwrap();
+    gated.round().await.unwrap();
+    *gate.0.lock().unwrap() = 0;
+    let (one, two) = tokio::join!(
+        gated.pay_address("alice", 2_000, None, None),
+        gated.pay_address("alice", 3_000, None, None)
+    );
+    let refused = [&one, &two]
+        .into_iter()
+        .filter(|r| matches!(r, Err(Error::Quota(_))))
+        .count();
+    assert_eq!(
+        (refused, one.is_ok() || two.is_ok()),
+        (1, true),
+        "{one:?} {two:?}"
+    );
+}
+
+/// An account has at most so many invoices pending: more once some are
+/// paid or expire.
+#[tokio::test]
+async fn an_account_refuses_more_invoices_than_so_many_pending() {
+    let net = Net::new(false).await;
+    let owner = net.owner(0).await;
+    let db = rusqlite::Connection::open(net.dir.path().join("bridge.sqlite")).unwrap();
+    let at = licash_store::now();
+    let pending = |n: u32, expires_at: i64| {
+        let mut hash = [0xee; 32];
+        hash[..4].copy_from_slice(&n.to_be_bytes());
+        db.execute(
+            "INSERT INTO bridge_invoices (hash, account, invoice, amount, credits, state,
+                created_at, expires_at)
+             VALUES (?1, 1, 'lnbc', 1000, 1000, 'pending', ?2, ?3)",
+            rusqlite::params![hash, at, expires_at],
+        )
+        .unwrap();
+    };
+    for n in 0..licash_bridge::MAX_PENDING - 1 {
+        pending(n, at + 3600);
+    }
+    // Expired: not counted.
+    pending(u32::MAX, at - 1);
+    net.bridge.top_up(&owner, 2_000).await.unwrap();
+    let refused = net.bridge.top_up(&owner, 2_000).await;
+    assert!(matches!(refused, Err(Error::Quota(_))), "{refused:?}");
+}
+
+/// An account makes at most so many connections, revoked ones counted, as
+/// each is kept.
+#[tokio::test]
+async fn an_account_makes_at_most_so_many_connections() {
+    let net = Net::new(false).await;
+    let owner = net.owner(0).await;
+    let db = rusqlite::Connection::open(net.dir.path().join("bridge.sqlite")).unwrap();
+    for n in 0..licash_bridge::MAX_CONNECTIONS - 1 {
+        let mut key = [0xcc; 32];
+        key[..4].copy_from_slice(&n.to_be_bytes());
+        db.execute(
+            "INSERT INTO bridge_connections (key, account, name, pay, receive, revoked_at,
+                created_at)
+             VALUES (?1, 1, 'old', 1, 0, 1, 1)",
+            [key],
+        )
+        .unwrap();
+    }
+    let receive = connect(&[Permission::Receive], None);
+    net.bridge.connect(&owner, &receive).unwrap();
+    let refused = net.bridge.connect(&owner, &receive);
+    assert!(matches!(refused, Err(Error::Quota(_))), "{refused:?}");
+}
+
 #[tokio::test]
 async fn an_owner_freezes_the_bridge_and_imports_its_notes_to_claim() {
     let net = Net::new(false).await;

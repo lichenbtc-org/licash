@@ -320,7 +320,7 @@ impl<T: Transport> Bridge<T> {
             None => (sha256(metadata(&address).as_bytes()), None),
         };
         let receipt = self
-            .receive(id, None, amount, comment.as_deref(), Some(hash), zap)
+            .receive(id, None, true, amount, comment.as_deref(), Some(hash), zap)
             .await?;
         let base = self.config.public_url.as_deref().unwrap_or_default();
         let name = username(name)?;

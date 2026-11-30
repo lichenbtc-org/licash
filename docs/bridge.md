@@ -124,7 +124,10 @@ bridge answers `pay_invoice`, `make_invoice`, `lookup_invoice`,
 `list_transactions`, `get_balance` and `get_info`, encrypted with NIP-44
 or NIP-04 as the request was, and publishes its info event hourly. A
 payment reserves its amount and the most fee first; what it did not spend
-returns once settled. Revoking a connection ends it for good.
+returns once settled. Revoking a connection ends it for good. An account
+makes at most 256 connections, revoked ones counted, as each is kept,
+and has at most 256 invoices pending at once, 64 of its Lightning
+address's (or top-ups) unpaid, counting those being made.
 
 The bridge answers a request at most 5 minutes behind or ahead of its own
 clock, and each request of a live connection once: it remembers what it
@@ -134,7 +137,8 @@ none at all, past that until older ones age out, rather than forgetting
 one that could be replayed. One account flooding the bridge thus stops
 only its own; on an open bridge, 64 accounts flooding together still fill
 it, which `--max-accounts` and `--registrations-per-hour` bound. Requests of no live connection are answered with an error and
-not remembered. It remembers them only while it runs, so it answers no
+not remembered. It answers 64 requests of live connections at once, and
+apart 8 of no live connection's: past them, a request is not answered. It remembers them only while it runs, so it answers no
 request made before it started, which a run before may have answered: a
 client whose clock is behind may see its first requests after a restart
 go unanswered, and asks again.
