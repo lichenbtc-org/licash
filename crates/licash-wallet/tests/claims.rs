@@ -287,6 +287,10 @@ async fn claimed_notes_keep_their_keys_and_read_back_from_their_bytes() {
         assert_eq!(back.to_bytes(), note.to_bytes());
     }
     assert!(ClaimNote::from_bytes(&keyset, &claimed[0].to_bytes()[1..]).is_err());
+    // A length that wraps past 38 more on a 32-bit target: refused.
+    for len in [u32::MAX, u32::MAX - 37] {
+        assert!(ClaimNote::from_bytes(&keyset, &len.to_be_bytes()).is_err());
+    }
 
     // Another wallet's keys do not derive them.
     let other = party(&net, 2, &[]).await;

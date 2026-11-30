@@ -280,7 +280,8 @@ impl ClaimNote {
         let bad = || Error::Invalid("a claimed note's bytes".into());
         let (len, rest) = bytes.split_first_chunk::<4>().ok_or_else(bad)?;
         let len = u32::from_be_bytes(*len) as usize;
-        if rest.len() != len + 33 + 1 + 4 {
+        // Never added to: a length near a u32's is no wrap on any target.
+        if rest.len().checked_sub(33 + 1 + 4) != Some(len) {
             return Err(bad());
         }
         let (note, rest) = rest.split_at(len);
