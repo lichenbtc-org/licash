@@ -1694,6 +1694,61 @@ mod tests {
         validate_backup(&wallet, &dir.path().join("wallet.sqlite")).unwrap();
     }
 
+    /// Her Open, its answer lost, is sent again with her quote, as the
+    /// opening's start: not as a step of an opening the hub never began.
+    #[tokio::test(start_paused = true)]
+    async fn an_open_unanswered_is_sent_again_with_its_quote() {
+        let dir = tempfile::tempdir().unwrap();
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        let asked = Asked::default();
+        let wallet = Wallet::create(
+            &dir.path().join("wallet.sqlite"),
+            &[7; 32],
+            regtest,
+            asked.clone(),
+        )
+        .unwrap();
+        let store = Store::open(&crate::testing::wallet_file(dir.path())).unwrap();
+        let quote = licash_contract::opening::Quote::from_base(
+            &licash_contract::opening::testing::base(&[3; 32]),
+        );
+        let mut driver = Driver {
+            wallet: &wallet,
+            chain: &Tip,
+            store: &store,
+            trust: crate::trust(regtest).unwrap(),
+            hub: "http://hub.example".into(),
+            id: [1; 32],
+            holder: None,
+            quote: Some(quote),
+            took_f: Default::default(),
+        };
+        let mut open = licash_contract::wire::MAGIC.to_vec();
+        open.extend(licash_contract::wire::VERSION.to_be_bytes());
+        open.push(licash_contract::wire::Kind::Open as u8);
+        for _ in 0..2 {
+            let sent = driver
+                .drive(vec![licash_contract::opening::Out::Send(open.clone())])
+                .await;
+            assert!(sent.is_err());
+        }
+        let urls = asked.0.lock().unwrap().clone();
+        assert!(urls.len() > 2, "{urls:?}");
+        let to_open = format!("http://hub.example{}", crate::OPEN);
+        assert!(urls.iter().all(|url| *url == to_open), "{urls:?}");
+    }
+
+    /// No hub reached, the URLs asked kept.
+    #[derive(Clone, Default)]
+    struct Asked(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl Transport for Asked {
+        async fn request(&self, url: &str, _: Option<Vec<u8>>) -> Result<Response, String> {
+            self.0.lock().unwrap().push(url.to_owned());
+            Err("no hub here".into())
+        }
+    }
+
     /// No hub to reach.
     struct Nowhere;
 

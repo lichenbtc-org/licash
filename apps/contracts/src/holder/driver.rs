@@ -516,15 +516,21 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
     }
 
     /// POST `message` to the hub: its answer, asked again while it works.
+    /// Her Open goes with her quote until the hub answers it: sent again
+    /// once not, as by [`Self::carry_on`], it is still the opening's start.
     async fn post(&mut self, message: Vec<u8>) -> Result<Vec<Frame>> {
-        if let Some(quote) = self.quote.take() {
-            if matches!(Kind::peek(&message), Some(Kind::Open)) {
+        if matches!(Kind::peek(&message), Some(Kind::Open)) {
+            if let Some(quote) = self.quote.clone() {
                 let opening = Opening {
                     quote,
                     open: message,
                 };
                 let url = format!("{}{OPEN}", self.hub);
-                return self.ask(url, opening.encode(), true).await;
+                let answer = self.ask(url, opening.encode(), true).await;
+                if answer.is_ok() {
+                    self.quote = None;
+                }
+                return answer;
             }
         }
         self.send(message).await
