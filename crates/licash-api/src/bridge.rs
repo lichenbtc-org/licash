@@ -113,7 +113,7 @@ impl Signed {
 
     /// The key that signed it for `path`, within [`MAX_SKEW`] of `now`.
     pub fn verify(&self, path: &str, now: i64) -> Result<[u8; 32], Problem> {
-        if (self.at - now).abs() > MAX_SKEW {
+        if self.at.abs_diff(now) > MAX_SKEW.unsigned_abs() {
             return Err(Problem::invalid(
                 "a request signed too long ago, or ahead: check the clock",
             ));

@@ -1717,6 +1717,12 @@ fn a_signed_bridge_request_verifies_for_its_path_and_time_only() {
     let mut moved = signed;
     moved.at += 1;
     assert!(moved.verify(REGISTER, 1_000).is_err());
+    // Of a time at the ends of what it holds: refused, never overflowed.
+    for at in [i64::MIN, i64::MAX] {
+        moved.at = at;
+        assert!(moved.verify(REGISTER, 1_000).is_err());
+        assert!(moved.verify(REGISTER, -1_000).is_err());
+    }
     assert!(Signed::sign(&[0; 32], REGISTER, 0, String::new()).is_err());
 }
 

@@ -64,7 +64,7 @@ impl Seen {
         at: i64,
         now: i64,
     ) -> Result<(), Problem> {
-        let live = |then: &i64| (now - *then).abs() <= 2 * MAX_SKEW;
+        let live = |then: &i64| now.abs_diff(*then) <= 2 * MAX_SKEW.unsigned_abs();
         // Those past their skew let go only once full: a request of theirs
         // is refused by its time anyway.
         if self.total >= MAX_SEEN {
