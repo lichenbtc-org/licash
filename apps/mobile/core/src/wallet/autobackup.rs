@@ -333,7 +333,9 @@ impl Wallet {
             .map(|(g, _)| g)
             .max()
             .unwrap_or(0);
-        let generation = now_ms.max(record.generation + 1).max(highest + 1);
+        let generation = now_ms
+            .max(record.generation.saturating_add(1))
+            .max(highest + 1);
         let name = snapshot_name(generation, &writer);
         let mut blobs = Vec::new();
         let mut write = Vec::new();
@@ -547,11 +549,17 @@ fn snapshot_name(generation: u64, writer: &[u8; 4]) -> String {
     format!("s-{generation:020}-{}.lcb", hex::encode(writer))
 }
 
+/// The most a snapshot's name says its generation is, for it to be read
+/// as one: generations are a clock's milliseconds, far below it. Names are
+/// anyone's who writes to the folder; one past it is no snapshot's.
+const MOST_GENERATION: u64 = 1 << 53;
+
 fn parse_snapshot(name: &str) -> Option<(u64, &str)> {
     let rest = name.strip_prefix("s-")?.strip_suffix(".lcb")?;
     let (generation, writer) = rest.split_once('-')?;
     (writer.len() == 8).then_some(())?;
-    Some((generation.parse().ok()?, writer))
+    let generation = generation.parse().ok()?;
+    (generation <= MOST_GENERATION).then_some((generation, writer))
 }
 
 /// The snapshots of `keys` in `files`, newest first, by their headers
@@ -1196,6 +1204,19 @@ mod tests {
         assert!(back.delete.is_empty());
     }
 
+    /// A name planted in the folder, of the most generation a name holds:
+    /// read as no snapshot, never overflowing the next generation.
+    #[test]
+    fn a_planted_name_of_the_most_generation_is_no_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let (outbox, folder) = (dir.path().join("outbox"), dir.path().join("folder"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(snapshot_name(u64::MAX, &[9; 4])), b"LCAB").unwrap();
+        let w = wallet(&dir.path().join("w"));
+        let run = publish(&w, &outbox, &folder, 5_000).unwrap();
+        assert_eq!(run.generation, 5_000);
+    }
+
     #[test]
     fn a_folder_that_lost_the_backup_is_written_to_again_one_of_unknown_lengths_is_not() {
         let dir = tempfile::tempdir().unwrap();
@@ -1251,6 +1272,11 @@ mod tests {
             Some((42, "01020304"))
         );
         assert_eq!(parse_snapshot("s-42-0102.lcb"), None);
+        assert_eq!(
+            parse_snapshot(&snapshot_name(MOST_GENERATION, &w)),
+            Some((MOST_GENERATION, "01020304"))
+        );
+        assert_eq!(parse_snapshot(&snapshot_name(u64::MAX, &w)), None);
         assert_eq!(parse_snapshot("b-00.lcb"), None);
         let keys = Keys::of(&[7; 32], "regtest");
         let sealed = keys.seal(SNAPSHOT, 9, w, b"hello").unwrap();
