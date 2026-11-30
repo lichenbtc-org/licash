@@ -691,6 +691,77 @@ async fn her_fee_coin_alone_is_swept_when_the_hubs_terminal_pays_her_nothing() {
     assert_eq!(done.received, Some(received));
 }
 
+/// Her request's claim slot spent by `leaf` of its tree, paying `output`:
+/// its witness a signature (unchecked here), the leaf and its control
+/// block, as the chain shows any.
+fn slot_spend(w: &World, r: &Transaction, leaf: &str, output: Vec<TxOut>) -> Transaction {
+    let tree = w.holder.signed().unwrap().babe.slot().unwrap();
+    let script = tree.leaf(leaf).unwrap().script.clone();
+    let control = tree.control_block(leaf).unwrap().serialize();
+    Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: OutPoint {
+                txid: r.compute_txid(),
+                vout: 2,
+            },
+            witness: Witness::from_slice(&[vec![1; 64], script.to_bytes(), control]),
+            ..TxIn::default()
+        }],
+        output,
+    }
+}
+
+/// Her claim's slot spent while P waits, under a leaf carrier (her fee
+/// coin P's first output): by the hub's reclaim, even one paying a copy
+/// of her fee coin beside its own, her claim reads as never published;
+/// by another version of P under her claim key, as published.
+#[tokio::test]
+async fn her_claims_slot_is_told_spent_by_her_or_the_hub_by_its_leaf() {
+    for (leaf, hers) in [("reclaim", false), ("publish", true)] {
+        let w = World::new();
+        let r = w.r();
+        let mut p = w.p();
+        p.output.swap(0, 1);
+        let c = Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![TxIn::default()],
+            output: vec![TxOut {
+                value: Amount::from_sat(330),
+                script_pubkey: ScriptBuf::from_bytes(vec![0x51]),
+            }],
+        };
+        w.start(
+            Stage::Published,
+            &State {
+                amount: 4096,
+                r: Some(r.clone()),
+                r_height: Some(0),
+                c: Some(c),
+                p: Some(p.clone()),
+                from: Some(0),
+                ..State::default()
+            },
+        );
+        let mut paid = vec![p.output[0].clone()];
+        paid.push(TxOut {
+            value: Amount::from_sat(5_000),
+            script_pubkey: ScriptBuf::from_bytes(vec![0x52]),
+        });
+        let spent_at = w.chain.mine(Some(slot_spend(&w, &r, leaf, paid)));
+        let progressed = w.advance().await.remove(0);
+        assert_eq!(progressed.stage, Stage::Requested, "{leaf}: {progressed:?}");
+        let state = w.state();
+        assert_eq!(
+            (state.reclaimed, state.p_height),
+            (!hers, hers.then_some(spent_at)),
+            "{leaf}"
+        );
+    }
+}
+
 /// Her claim's slot reclaimed after her commitment was made: a sweep of
 /// what is left her that spends the commitment's change (her purse) first
 /// is followed to its end as any, not stuck on an input it cannot place.

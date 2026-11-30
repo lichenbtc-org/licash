@@ -2161,13 +2161,14 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         };
         let spent =
             first_spend(self.chain, slot, &r.output[2].script_pubkey, r_height..=tip).await?;
-        // A version of hers, the last or one it took the place of: what she
-        // publishes, whichever spends the slot, carries her claim and pays
-        // her fee coin alike.
+        // A version of hers, the last or one it took the place of: signed
+        // by her claim key, as only hers is, and, whichever spends the
+        // slot, carrying her claim and paying her fee coin alike.
         let hers = match &spent {
             Some((_, tx)) => {
                 let kept = p_fee_vout(state) as usize + 1;
-                !self.reclaimed(tx)? && tx.output.get(..kept) == p.output.get(..kept)
+                self.slot_leaf(tx, slot)? == Some("publish")
+                    && tx.output.get(..kept) == p.output.get(..kept)
             }
             None => false,
         };
@@ -2188,7 +2189,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
             // The hub's reclaim, P too late: her claim reads as empty, owed
             // nothing, and the hub's answer to it pays her reserve back
             // (less her purse), or its silence her request. Followed so.
-            Some((_, tx)) if self.reclaimed(&tx)? => {
+            Some((_, tx)) if self.slot_leaf(&tx, slot)? == Some("reclaim") => {
                 let _ = self.wallet.abandon_silent(&p.compute_txid());
                 self.trouble(format!(
                     "her claim was not published in time: the hub took its slot ({}), so it reads as empty",
@@ -2453,11 +2454,26 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
     fn is_link(&self, name: &str, tx: &Transaction) -> Result<bool> {
         Ok(tx.compute_txid() == presign(&self.o.set, name)?.tx.compute_txid())
     }
-    /// Whether `tx`, spending her request's claim slot, is the hub's
-    /// reclaim of it: its one output paying the hub's payout script.
-    fn reclaimed(&self, tx: &Transaction) -> Result<bool> {
-        let hub = licash_contract::graph::party_pub(&self.o.base.parts().parties[1])?;
-        Ok(matches!(&tx.output[..], [out] if out.script_pubkey == hub.payout_spk))
+    /// The leaf of her request's claim slot `slot` by which `tx` spends
+    /// it: her `publish`, under her claim key, or the hub's `reclaim`;
+    /// none if by neither. Told by the script it reveals, not by what it
+    /// pays, which the hub, signing its reclaim, chooses.
+    fn slot_leaf(&self, tx: &Transaction, slot: OutPoint) -> Result<Option<&'static str>> {
+        let Some(script) = (tx.input.iter())
+            .find(|i| i.previous_output == slot)
+            .and_then(|i| i.witness.taproot_leaf_script())
+            .filter(|leaf| leaf.version == bitcoin::taproot::LeafVersion::TapScript)
+            .map(|leaf| leaf.script)
+        else {
+            return Ok(None);
+        };
+        let tree = self.o.babe.slot()?;
+        for name in ["publish", "reclaim"] {
+            if tree.leaf(name)?.script.as_script() == script {
+                return Ok(Some(name));
+            }
+        }
+        Ok(None)
     }
     fn is_terminal(&self, name: &str, tx: &Transaction) -> Result<bool> {
         let p = presign(&self.o.set, name)?;
