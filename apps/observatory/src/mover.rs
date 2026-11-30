@@ -245,6 +245,8 @@ pub enum Skipped {
     NoRoute(String),
     /// It would spend beyond the budget.
     Unaffordable(u64),
+    /// What was spent could not be read: never taken as nothing spent.
+    BudgetUnknown(String),
 }
 
 impl Skipped {
@@ -255,6 +257,7 @@ impl Skipped {
             Self::Unaffordable(cost) => {
                 format!("A move quoted at {cost} sat would pass its share of the budget")
             }
+            Self::BudgetUnknown(why) => format!("What was spent is unknown: {why}"),
         }
     }
 
@@ -262,7 +265,7 @@ impl Skipped {
     pub fn retry(&self) -> Duration {
         match self {
             Self::NoRoute(_) => RETRY_ROUTE,
-            Self::Unaffordable(_) => RETRY,
+            Self::Unaffordable(_) | Self::BudgetUnknown(_) => RETRY,
         }
     }
 }
@@ -500,7 +503,7 @@ impl<T: Transport + 'static> Mover<T> {
             .moving
             .store
             .actions_since(store::now() - millis(budget::MONTH))
-            .unwrap_or_default();
+            .map_err(|e| Skipped::BudgetUnknown(format!("{e:#}")))?;
         if !budget::affordable(kind, plan.quoted, self.moving.monthly, &month) {
             return Err(Skipped::Unaffordable(plan.quoted));
         }

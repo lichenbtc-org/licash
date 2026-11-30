@@ -120,13 +120,14 @@ pub fn took(action: &Action) -> Option<u64> {
     u64::try_from(ended - action.started).ok()
 }
 
-/// What `actions` cost, those of `kind` if given.
+/// What `actions` cost, those of `kind` if given: each its quote where
+/// its cost is not known (interrupted, or never measured), never nothing.
 pub fn spent(actions: &[Action], kind: Option<Kind>) -> u64 {
     actions
         .iter()
         .filter(|a| kind.is_none_or(|k| a.kind == k.key()))
-        .filter_map(|a| a.cost)
-        .sum()
+        .filter_map(|a| a.cost.or(a.quoted))
+        .fold(0, u64::saturating_add)
 }
 
 /// Whether an action of `kind` quoted at `cost` fits the budget, given the
@@ -260,5 +261,25 @@ mod tests {
         ];
         assert!(affordable(Kind::Hub, 5, monthly, &month));
         assert!(!affordable(Kind::Hub, 6, monthly, &month));
+    }
+
+    #[test]
+    fn an_action_of_unknown_cost_counts_at_its_quote() {
+        // Interrupted: failed, its cost never measured.
+        let interrupted = Action {
+            quoted: Some(290),
+            cost: None,
+            outcome: Outcome::Failed,
+            detail: Some("interrupted".into()),
+            ..action(Kind::Swap, 0)
+        };
+        assert_eq!(spent(&[interrupted.clone()], None), 290);
+        assert!(!affordable(Kind::Swap, 11, 1_000, &[interrupted]));
+        // A cost measured counts as measured, its quote aside.
+        let measured = Action {
+            quoted: Some(290),
+            ..action(Kind::Swap, 3)
+        };
+        assert_eq!(spent(&[measured], None), 3);
     }
 }
