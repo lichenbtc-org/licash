@@ -155,7 +155,7 @@ impl Wallet {
     }
 
     /// Open a contract at `hub`, a hub trusted, closing `blocks` from now
-    /// (by default, as late as it allows), for at most `max_price` (by
+    /// (by default, as soon as it allows: its range's least), for at most `max_price` (by
     /// default, what its info says), broadcasting its funding through
     /// `chain`: the contract, confirming once its funding is signed.
     /// Paid from the smallest coin on Bitcoin that pays it, its change
@@ -233,7 +233,7 @@ impl Wallet {
     /// trusted holding the most) through the swap provider announced on the
     /// relays the hubs name that asks least: the smallest contract of `cap`
     /// at least (by default, the smallest), closing `blocks` from now (by
-    /// default, as late as it allows). Notes on Lightning are received at a
+    /// default, as soon as it allows: its range's least). Notes on Lightning are received at a
     /// hub first. [`Wallet::open_paid_contract`] pays it, at no higher
     /// price.
     pub fn paid_contract_quote(
