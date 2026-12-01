@@ -167,6 +167,12 @@ notes at another with no notes of the provider at the other. A payment that
 fails leaves the client's lock to be refunded once expired. These locks
 count like swaps against what the contracts at the source hub protect. A
 provider with Lightning payments under way refuses to start without `--lnd`.
+A wallet asks first, locking nothing, whether the provider would pay the
+invoice for its lock at a hub (`POST /v1/swaps/lightning-quote` with
+`{"from": HUB, "request": INVOICE}`, answered the lock's `amount`, the
+`fee` in it and whether it pays `notes`, or declined as the payment itself
+would be), when the provider's info names the feature `lightning-quote`:
+a provider that would decline the payment is never paid a lock to.
 
 With `--lnd` and `--lnurl-url URL`, the provider's public URL, it also
 takes donations to the wallets of Licash codes over LNURL-pay (LUD-06), for
@@ -270,6 +276,17 @@ its Lightning fee, as for any invoice. An HTLC that paid the invoice first
 keeps it: the payment in notes fails, the client's lock is refunded once
 expired. A receipt not locked or not claimed this way is canceled, the
 client's lock refunded; nothing is lost, as the invoice is never settled.
+Its info names its receipts' node under `lightning.notes`, with the fee and
+the blocks above the tip a lock paying it in notes outlives at least (the
+longest lead at a hub it trusts and the wallet's 15 blocks to claim: 65 by
+default) and the hubs it trusts: a wallet locks for those blocks and 3,
+about half a day, instead of a route's, and pays such an invoice of any
+amount, whatever the provider's channels pay. A wallet asking for an invoice
+takes the cheapest provider paying its own invoices at the wallet's hub in
+notes, if it costs at most 1% of the amount and 100 sat more than the
+cheapest of all, and the cheapest of all otherwise. A wallet paying an
+invoice orders a provider that failed to pay one, locking nothing, after
+the others for an hour.
 The receipts of a hub not trusted are declined: their lock to the wallet
 would have to expire the hub's window and more before the client's, which
 no hub admits; a client pays them through another provider. A hub error

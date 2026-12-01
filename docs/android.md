@@ -375,7 +375,13 @@ the lock expires, about a day or more, where a hub's gateway refunds at once.
 The app records the provider with the lock and asks it again on each round
 until the payment settles, so one interrupted before the provider heard of
 it is still made. In advanced mode, "All providers" lists every way to pay
-it, to choose another.
+it, to choose another. Before locking, the app asks the chosen provider
+whether it would pay the invoice; one declining is skipped for the next
+cheapest, and listed last for an hour. An invoice of a provider's own node
+that it pays in notes waits about half a day at most, not a day or more.
+Receiving, the app prefers a provider that pays its own invoices to the
+wallet's hub in notes, if it costs at most 1% of the amount and 100 sat more
+than the cheapest.
 
 A code naming no hub the app trusts, but saying where to reach the payee's,
 is paid there in notes once the owner agrees: the hub proves it is the one the
