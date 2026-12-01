@@ -437,8 +437,16 @@ fn explicit_note_optimization_previews_its_fee_and_records_the_actual_operation(
     assert_eq!(history.as_array().unwrap().len(), 1);
     assert_eq!(history[0]["optimization"], true);
     assert_eq!(history[0]["amount"], 0);
+    // Its notes counted: one in, those quoted kept.
+    assert_eq!(history[0]["notes_in"], 1);
+    assert_eq!(history[0]["notes_kept"], preview["notes_after"]);
     let text = ok(wallet(&alice, &["history"], None));
     assert!(text.contains("optimized notes"));
+    let counted = format!(
+        "optimized notes, 1 in, {} kept, fee",
+        preview["notes_after"]
+    );
+    assert!(text.contains(&counted), "{text}");
     assert!(text.contains("received  64 sat"), "{text}");
     assert_eq!(json(&alice, &["resume"])["paid"], Value::Array(vec![]));
 }
@@ -452,14 +460,29 @@ fn resume_automatically_shapes_rested_notes_without_handing_over_a_payment() {
     ok(wallet(&alice, &["receive"], Some(&funds)));
     assert_eq!(json(&alice, &["history"]), Value::Array(vec![]));
     let db = rusqlite::Connection::open(&alice).unwrap();
-    db.execute("UPDATE notes SET unlinked_at = 1 WHERE unlinked = 1", [])
-        .unwrap();
+    let rest = || {
+        db.execute("UPDATE notes SET unlinked_at = 1 WHERE unlinked = 1", [])
+            .unwrap()
+    };
+    rest();
+    // A large note alone removes no surplus split: not paid for unasked.
+    assert_eq!(json(&alice, &["resume"])["paid"], Value::Array(vec![]));
+    assert_eq!(available(&alice), (64, 0));
+    assert_eq!(json(&alice, &["history"]), Value::Array(vec![]));
+    // Dust past the healthy 24 notes is merged, for less than it is worth.
+    for _ in 0..30 {
+        let dust = serde_json::to_string(&hub.pay(&address(&alice_at), 1)).unwrap();
+        ok(wallet(&alice, &["receive"], Some(&dust)));
+    }
+    rest();
     let resumed = json(&alice, &["resume"]);
     assert_eq!(resumed["paid"], Value::Array(vec![]));
-    assert_eq!(available(&alice), (63, 0));
+    assert_eq!(available(&alice), (93, 0));
     let history = json(&alice, &["history"]);
     assert_eq!(history.as_array().unwrap().len(), 1);
     assert_eq!(history[0]["optimization"], true);
+    assert!(history[0]["notes_in"].as_u64().unwrap() > 7);
+    assert!(history[0]["notes_kept"].as_u64().unwrap() <= 24);
     json(&alice, &["resume"]);
     assert_eq!(json(&alice, &["history"]).as_array().unwrap().len(), 1);
 }

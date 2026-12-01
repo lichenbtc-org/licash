@@ -1,6 +1,7 @@
 //! `licash-wallet`: pay and get paid through Licash hubs.
 
 use std::{
+    collections::HashMap,
     io::{IsTerminal, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -17,8 +18,8 @@ use licash_api::Payment;
 use licash_nostr::{wallet::swap_providers, Role, Route};
 use licash_transport::Http;
 use licash_wallet::{
-    Deposit, DepositState, Error, Invoice, InvoiceState, Lock, LockState, Payable, PaymentCode,
-    PaymentNote, State, Swap, SwapLimits, SwapState, Wallet,
+    Deposit, DepositState, Error, Invoice, InvoiceState, Lock, LockState, PartTo, Payable,
+    PaymentCode, PaymentNote, State, Swap, SwapLimits, SwapState, Wallet,
 };
 use rand_core::{OsRng, RngCore};
 use serde_json::json;
@@ -273,7 +274,9 @@ enum Command {
     Unlink,
     /// Preview a smaller-denomination note layout at a trusted hub.
     /// --max-fee executes it within that satoshi limit, bypassing automatic
-    /// rest periods and the daily shaping budget, but not contract ceilings.
+    /// rest periods, the daily shaping budget and the rule that an automatic
+    /// remint costs less than the surplus notes it merges, but not contract
+    /// ceilings.
     Optimize {
         hub: String,
         #[arg(long)]
@@ -1141,22 +1144,38 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         Command::History => {
             let sends = wallet.sends()?;
             let notes = wallet.payment_notes()?;
+            // An optimization's notes in and kept, not to count them.
+            let mut optimized = HashMap::new();
+            for s in sends
+                .iter()
+                .filter(|s| s.is_optimization(&wallet.address()))
+            {
+                optimized.insert(s.id.clone(), optimized_notes(&wallet, &s.id)?);
+            }
             if json {
                 let rows = sends.iter().map(|s| {
                     let (note, from) = note_json(notes.get(&s.id));
-                    json!({
+                    let mut row = json!({
                         "id": s.id, "hub": s.hub, "payee": encode(&s.payee), "amount": s.amount,
                         "fee": s.fee, "state": state(&s.state), "created_at": s.created_at,
                         "optimization": s.is_optimization(&wallet.address()),
                         "note": note, "shared_code": from.is_some(),
-                    })
+                    });
+                    if let Some(counts) = optimized.get(&s.id) {
+                        row["notes_in"] = json!(counts.map(|c| c.0));
+                        row["notes_kept"] = json!(counts.map(|c| c.1));
+                    }
+                    row
                 });
                 show(true, rows.collect(), String::new());
             } else {
                 let receipts = wallet.receipts()?;
                 let sent = sends.iter().map(|s| {
-                    let amount = if s.is_optimization(&wallet.address()) {
-                        format!("optimized notes, fee {}", say::sat(s.fee))
+                    let amount = if let Some(counts) = optimized.get(&s.id) {
+                        let counts = counts.map_or_else(String::new, |(spent, kept)| {
+                            format!(", {spent} in, {kept} kept")
+                        });
+                        format!("optimized notes{counts}, fee {}", say::sat(s.fee))
                     } else {
                         say::plus(s.amount, s.fee)
                     };
@@ -2518,6 +2537,19 @@ async fn maintain(wallet: &Wallet<Http>) -> Option<usize> {
             None
         }
     }
+}
+
+/// How many notes the optimization `id` spent, and how many of the
+/// wallet's it keeps instead, known before its hub releases them. None
+/// once given up: it spent none.
+fn optimized_notes(wallet: &Wallet<Http>, id: &str) -> anyhow::Result<Option<(usize, usize)>> {
+    let spent = wallet.operation_notes(id)?.spent.len();
+    let kept = wallet
+        .operation_parts(id)?
+        .into_iter()
+        .find(|part| matches!(part.to, PartTo::Kept))
+        .map_or(0, |part| part.notes.len());
+    Ok((spent > 0).then_some((spent, kept)))
 }
 
 /// The hub holding the most.
