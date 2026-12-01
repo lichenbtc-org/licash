@@ -2140,12 +2140,15 @@ mod tests {
 
     #[test]
     fn what_the_hub_charged_is_kept_with_the_openings_started_once_told() {
-        let fee = |base, ppm| licash_api::Fee { base, ppm };
+        let fee = |base, ppm| licash_api::Fee {
+            base: licash::amount::Msat::sats(base),
+            ppm,
+        };
         let fees = |base, ppm, output_msat| licash_api::Fees {
             spend: fee(base, ppm),
             lock: fee(base, ppm),
             refund: fee(base, ppm),
-            output_msat,
+            output_msat: licash::amount::Msat::from_msat(output_msat),
         };
         let dir = tempfile::tempdir().unwrap();
         let now = fees(1, 100, 100);

@@ -542,7 +542,9 @@ pub fn code_hubs<T: Transport>(
                 .any(|u| u.trim_end_matches('/') == hub.trim_end_matches('/'))
         };
         let held = |b: &licash_wallet::Balance| at(&b.hub).then_some(b.available + b.pending);
-        let held: u64 = balance.iter().filter_map(held).sum();
+        let held = (balance.iter().filter_map(held))
+            .fold(licash::amount::Msat::ZERO, licash::amount::Msat::saturating_add)
+            .sat_floor();
         let live = contracts.iter().filter(|c| c.live(tip) && c.at(&urls));
         let caps: u64 = live.map(|c| u64::from(c.cap)).sum();
         hubs.push((url, held, caps));
@@ -628,6 +630,8 @@ pub struct Inspection {
     pub forced_close_rate: f64,
     pub claim_limit: u32,
     pub note_limit: u32,
+    /// Its keyset's denominations of whole satoshis, in sat: those a
+    /// claim is owed for alone.
     pub denominations: Vec<u64>,
     pub keyset: String,
     pub graph_version: u32,
@@ -689,7 +693,7 @@ fn inspection(
             .limits
             .max_authorizations
             .min(licash::claim::MAX_ITEMS as u32),
-        denominations: parts.keyset.denominations().collect(),
+        denominations: sat_denominations(&parts.keyset),
         keyset: crate::hex_id(parts.keyset.id()),
         graph_version: parts.recipe.graph_version,
         program: crate::hex_id(&parts.recipe.program),
@@ -806,7 +810,16 @@ pub fn fundable(denominations: &[u64], notes: usize, wanted: u64) -> u64 {
 /// ([`fundable`]).
 pub fn funding_notes(quote: &Quote) -> (Vec<u64>, usize) {
     let terms = claims::ClaimTerms::new(*quote.keyset.id(), quote.limits.max_authorizations);
-    (quote.keyset.denominations().collect(), terms.max)
+    (sat_denominations(&quote.keyset), terms.max)
+}
+
+/// `keyset`'s denominations of whole satoshis, in sat: what a holder funds
+/// her part with, and a claim is owed for alone.
+fn sat_denominations(keyset: &licash::note::Keyset) -> Vec<u64> {
+    (keyset.denominations())
+        .filter(|d| d.is_whole_sat())
+        .map(|d| d.sat_floor())
+        .collect()
 }
 
 /// What a hub charges for a contract and lends of it, as her coin is
@@ -1062,7 +1075,7 @@ fn funded_notes<T: Transport>(
          sat, say",
         outputs.len(),
         fundable(
-            &quote.keyset.denominations().collect::<Vec<_>>(),
+            &sat_denominations(&quote.keyset),
             most,
             funded
         )
@@ -1252,6 +1265,7 @@ mod tests {
     use licash_wallet::{Blocks, Response};
 
     use super::*;
+    use licash::amount::Msat;
 
     #[test]
     fn codes_name_the_hubs_with_room_to_protect_more_then_the_least_held() {
@@ -1574,15 +1588,10 @@ mod tests {
             info.note_limit,
             32.min(opening.base.parts().limits.max_authorizations)
         );
-        assert_eq!(
-            info.denominations,
-            opening
-                .base
-                .parts()
-                .keyset
-                .denominations()
-                .collect::<Vec<_>>()
-        );
+        let keyset = &opening.base.parts().keyset;
+        assert_eq!(info.denominations, sat_denominations(keyset));
+        assert_eq!(info.denominations[..3], [1, 2, 4]);
+        assert!(keyset.denominations().any(|d| !d.is_whole_sat()));
         let address = info
             .address
             .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
@@ -1632,8 +1641,8 @@ mod tests {
         ];
         let held = [licash_wallet::Balance {
             hub: "http://hub.example/".into(),
-            available: 104,
-            pending: 1_000,
+            available: Msat::sats(104),
+            pending: Msat::sats(1_000),
         }];
         let ids = |tip| {
             coverage_order(&all, tip, &held, &HashSet::new())

@@ -26,9 +26,11 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 /// `licash_contract`'s format 3.
 const FORMAT: i64 = 3;
 
-/// The component the holder's tables are, and its version.
+/// The component the holder's tables are, and its version: 2 keeps her
+/// fee ceilings in millisatoshis, as notes count. Version 1, of whole
+/// satoshis, is refused and left as it is.
 const COMPONENT: &str = "contracts";
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 /// A stage a contract reaches is a table of its own, one row of it a fact:
 /// its recovery, its claim terms, its fold, the block its F was buried in,
@@ -1086,6 +1088,7 @@ fn text_fate(text: &str) -> Result<Fate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use licash::amount::Msat;
 
     fn new(id: u8, deposit: OutPoint) -> New<'static> {
         New {
@@ -1329,13 +1332,17 @@ mod tests {
         assert!(store.start_recovery(&[2; 32], 1, "claiming", b"s").is_err());
     }
 
+    /// Fees of a `base` in whole satoshis.
     fn fees(base: u64, ppm: u64, output_msat: u64) -> Fees {
-        let fee = licash_api::Fee { base, ppm };
+        let fee = licash_api::Fee {
+            base: Msat::sats(base),
+            ppm,
+        };
         Fees {
             spend: fee,
             lock: fee,
             refund: fee,
-            output_msat,
+            output_msat: Msat::from_msat(output_msat),
         }
     }
 
@@ -1446,6 +1453,38 @@ mod tests {
         let both = [[1; 32], [2; 32]];
         assert_eq!(store.raise_ceilings(&both, &fees(2, 100, 100)).unwrap(), 1);
         assert_eq!(store.ceilings().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn contracts_of_whole_satoshis_are_refused_and_left_as_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::testing::wallet_file(dir.path());
+        let store = Store::open(&file).unwrap();
+        store.insert(&new(1, coin(0))).unwrap();
+        drop(store);
+        let c = Connection::open(&file).unwrap();
+        c.execute(
+            "UPDATE schema_versions SET version = 1 WHERE component = 'contracts'",
+            [],
+        )
+        .unwrap();
+        drop(c);
+        let refused = Store::open(&file).err().unwrap();
+        assert!(format!("{refused:#}").contains("version 1"), "{refused:#}");
+        assert!(Store::existing(&file).is_err());
+        // Nothing of it was touched.
+        let c = Connection::open(&file).unwrap();
+        let kept: i64 = c
+            .query_row("SELECT COUNT(*) FROM contracts", [], |r| r.get(0))
+            .unwrap();
+        let version: i64 = c
+            .query_row(
+                "SELECT version FROM schema_versions WHERE component = 'contracts'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!((kept, version), (1, 1));
     }
 
     #[test]

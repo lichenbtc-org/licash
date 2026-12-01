@@ -199,7 +199,7 @@ pub async fn pay<T: Transport>(
     )?;
     tracing::info!(
         ticket = %quote.ticket, hub = %coin.hub, provider = %quote.provider, from = %quote.from,
-        value = coin.value, price = coin.price, funded = coin.fit.funded, costs = quote.costs(),
+        value = coin.value, price = coin.price, funded = coin.fit.funded, costs = %quote.costs(),
         "paying for a contract's coin with notes"
     );
     wallet

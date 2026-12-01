@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{ensure, Result};
+use licash::amount::Msat;
 use licash_api::{Fee, Fees};
 use licash_contract::opening::Fate;
 use licash_wallet::{Transport, Wallet};
@@ -16,7 +17,7 @@ use licash_wallet::{Transport, Wallet};
 use super::store::{Contract, Store};
 
 const SANE_FEE: Fee = Fee {
-    base: 10,
+    base: Msat::sats(10),
     ppm: 10_000,
 };
 
@@ -27,7 +28,7 @@ pub const SANE: Fees = Fees {
     spend: SANE_FEE,
     lock: SANE_FEE,
     refund: SANE_FEE,
-    output_msat: 1_000,
+    output_msat: Msat::sats(1),
 };
 
 /// Why no contract opens unasked at a hub charging `fees`: the first of
@@ -36,25 +37,29 @@ pub const SANE: Fees = Fees {
 pub fn abusive(fees: &Fees) -> Option<String> {
     let parts = [
         (
-            "a payment's base fee, in sat",
-            fees.spend.base,
-            SANE.spend.base,
+            "a payment's base fee, in msat",
+            fees.spend.base.msat(),
+            SANE.spend.base.msat(),
         ),
         (
             "a payment's fee, in parts per million",
             fees.spend.ppm,
             SANE.spend.ppm,
         ),
-        ("a lock's base fee, in sat", fees.lock.base, SANE.lock.base),
+        (
+            "a lock's base fee, in msat",
+            fees.lock.base.msat(),
+            SANE.lock.base.msat(),
+        ),
         (
             "a lock's fee, in parts per million",
             fees.lock.ppm,
             SANE.lock.ppm,
         ),
         (
-            "a refund's base fee, in sat",
-            fees.refund.base,
-            SANE.refund.base,
+            "a refund's base fee, in msat",
+            fees.refund.base.msat(),
+            SANE.refund.base.msat(),
         ),
         (
             "a refund's fee, in parts per million",
@@ -62,9 +67,9 @@ pub fn abusive(fees: &Fees) -> Option<String> {
             SANE.refund.ppm,
         ),
         (
-            "its fee for each note made, in thousandths of a sat",
-            fees.output_msat,
-            SANE.output_msat,
+            "its fee for each note made, in msat",
+            fees.output_msat.msat(),
+            SANE.output_msat.msat(),
         ),
     ];
     let (what, is, most) = parts.iter().find(|(_, is, most)| is > most)?;
@@ -228,13 +233,17 @@ mod tests {
         }
     }
 
+    /// Fees of a `base` in whole satoshis.
     fn fees(base: u64, ppm: u64, output_msat: u64) -> Fees {
-        let fee = Fee { base, ppm };
+        let fee = Fee {
+            base: Msat::sats(base),
+            ppm,
+        };
         Fees {
             spend: fee,
             lock: fee,
             refund: fee,
-            output_msat,
+            output_msat: Msat::from_msat(output_msat),
         }
     }
 
@@ -274,7 +283,7 @@ mod tests {
         for (raised, what) in [
             (
                 Fees {
-                    spend: Fee { base: 11, ppm: 0 },
+                    spend: Fee { base: Msat::sats(11), ppm: 0 },
                     ..SANE
                 },
                 "payment's base",
@@ -282,7 +291,7 @@ mod tests {
             (
                 Fees {
                     spend: Fee {
-                        base: 0,
+                        base: Msat::ZERO,
                         ppm: 10_001,
                     },
                     ..SANE
@@ -291,7 +300,7 @@ mod tests {
             ),
             (
                 Fees {
-                    lock: Fee { base: 11, ppm: 0 },
+                    lock: Fee { base: Msat::sats(11), ppm: 0 },
                     ..SANE
                 },
                 "lock's base",
@@ -299,7 +308,7 @@ mod tests {
             (
                 Fees {
                     lock: Fee {
-                        base: 0,
+                        base: Msat::ZERO,
                         ppm: 10_001,
                     },
                     ..SANE
@@ -308,7 +317,7 @@ mod tests {
             ),
             (
                 Fees {
-                    refund: Fee { base: 11, ppm: 0 },
+                    refund: Fee { base: Msat::sats(11), ppm: 0 },
                     ..SANE
                 },
                 "refund's base",
@@ -316,7 +325,7 @@ mod tests {
             (
                 Fees {
                     refund: Fee {
-                        base: 0,
+                        base: Msat::ZERO,
                         ppm: 10_001,
                     },
                     ..SANE
@@ -325,7 +334,7 @@ mod tests {
             ),
             (
                 Fees {
-                    output_msat: 1_001,
+                    output_msat: Msat::from_msat(1_001),
                     ..SANE
                 },
                 "each note",

@@ -92,11 +92,13 @@ impl Claim {
             "a fold takes settled notes alone: locks go to a forced close"
         );
         let mut named = BTreeSet::new();
-        let mut worth = 0u64;
+        let mut worth = licash::amount::Msat::ZERO;
         for item in items {
             named.insert(item.message().identifier()?.0);
-            worth += item.message().denomination();
+            worth = worth.saturating_add(item.message().denomination());
         }
+        // Its whole satoshis, as a claim of them is owed.
+        let worth = worth.sat_floor();
         let asked: BTreeSet<_> = self.notes.iter().map(|y| y.0).collect();
         ensure!(named == asked, "her claim names other notes than asked");
         // As a forced close claims: a note beyond what is left of the cap is

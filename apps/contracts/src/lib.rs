@@ -385,7 +385,8 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 /// `r0/programs/<image id>.bin`: the contracts opened under one are
 /// proven with it alone, so none named here or in [`SIGNET_BEFORE`] is
 /// to go while this build reads their Bases. A contract keeps its program
-/// when this one changes. Its notes are of the note format v5, and its
+/// when this one changes. Its notes are of the note format v6, of
+/// millisatoshis and denominations below a sat, and its
 /// hub cites spends by their owners' signatures (graph id
 /// [`licash::recovery::SIGNED_FROM`]). Its Base's cap is any its payout
 /// pays exactly, a rest output past the graph's bits, and it reads `b` and
@@ -396,7 +397,7 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 /// sign by Lichen's `lichen-payout`, the hub's `b′` strictly: a word beyond
 /// the payout's outputs is no response it proves.
 pub const SIGNET: [u8; 32] =
-    hex!("3862a008eae46c67991eb3a678e8314014a3f439d3cfe96424e1755699f5adca");
+    hex!("9bdbd731dd60d2e879755eaec4ddb1db14d07f0ed9fba587082308188aa18e70");
 
 /// Whether [`SIGNET`] decides the compact filing: true only for a program
 /// built from a tree whose `licash::recovery` reads it, and set in the
@@ -445,23 +446,15 @@ pub const SIGNET_TWO_CLAIMS: bool = true;
 pub const CHAIN: [u8; 32] =
     hex!("67ace32269c9edb8882aefa75f81b974b506d74a1b11bcff1879197a4c61e77e");
 
-/// The programs signet's (and Mutinynet's) contracts opened under before [`SIGNET`], newest
-/// first: no contract opens under them, and those that did are played still
-/// if of a Base this build reads. `c6bedce4b0dc…`, which counted the hub's
-/// `b′` word beyond the payout's outputs as a number (every response of
-/// a word the payout makes decided as now). `c04dadde4b7f…`, of graph id 14 at most
-/// (no leaf envelopes, no rule on two claims). `1808247519df…`, of caps of `2^n - 1` sat
-/// alone, whose Bases this build reads as it did (no rest, every word its
-/// amount). None before it since the note format v3: every earlier Base
-/// embeds a keyset of the format before, which this build does not read, so
-/// the programs of those contracts (`493d2f79…` and the nine before it, kept
-/// in `r0/programs/` up to commit 5904ef57) are played by the release before
-/// alone, whose hubs and wallets serve them to their end.
-pub const SIGNET_BEFORE: [[u8; 32]; 3] = [
-    hex!("c6bedce4b0dc40a09d0206dca36c729cdb2bfb324bf7f9474a738045deccd12b"),
-    hex!("c04dadde4b7fa9295d385832d9fb5caf4bd5373e8ba33e744793ffa2ce9d8d9a"),
-    hex!("1808247519df8436457abfb21a7a5173e0b9948db0b75ee3dce0e93bc9443658"),
-];
+/// The programs signet's (and Mutinynet's) contracts opened under before
+/// [`SIGNET`], newest first, played still if of a Base this build reads:
+/// none since the note format v6, of millisatoshis. Every earlier Base
+/// embeds a keyset of whole satoshis, which this build does not read, so
+/// the programs of those contracts (`3862a008…`, `c6bedce4…`, `c04dadde…`
+/// and `1808247519df…`, of the note format v5, and those before them) are
+/// played by the release before alone, whose hubs and wallets serve them
+/// to their end.
+pub const SIGNET_BEFORE: [[u8; 32]; 0] = [];
 
 /// The programs contracts on `profile` opened under before the one they
 /// open under now ([`trust`]): played still, of a Base this build reads.
@@ -568,19 +561,12 @@ mod tests {
     fn the_hub_statement_image_is_pinned() {
         assert_eq!(
             SIGNET,
-            hex!("3862a008eae46c67991eb3a678e8314014a3f439d3cfe96424e1755699f5adca"),
+            hex!("9bdbd731dd60d2e879755eaec4ddb1db14d07f0ed9fba587082308188aa18e70"),
             "keep every funded contract's pinned guest available when changing opening trust"
         );
-        // Emptied at the note format v3, v4 and v5, whose builds read no earlier Base:
-        // otherwise a program contracts opened under is never to go.
-        assert_eq!(
-            SIGNET_BEFORE,
-            [
-                hex!("c6bedce4b0dc40a09d0206dca36c729cdb2bfb324bf7f9474a738045deccd12b"),
-                hex!("c04dadde4b7fa9295d385832d9fb5caf4bd5373e8ba33e744793ffa2ce9d8d9a"),
-                hex!("1808247519df8436457abfb21a7a5173e0b9948db0b75ee3dce0e93bc9443658"),
-            ]
-        );
+        // Emptied at the note format v3, v4, v5 and v6, whose builds read no earlier
+        // Base: otherwise a program contracts opened under is never to go.
+        assert!(SIGNET_BEFORE.is_empty());
     }
 
     #[test]

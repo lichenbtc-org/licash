@@ -7,6 +7,7 @@ use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use bitcoin::{
     Amount, FeeRate, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Txid, Witness,
 };
+use licash::amount::Msat;
 use licash::claim::{self, Branch, Item, Source, UnsignedClaim};
 use licash::recovery::{Filing, Format, Publication, Witness as FilingWitness};
 use licash::request::Request;
@@ -1433,19 +1434,20 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
         Ok(owed.map(|()| filing))
     }
 
-    /// What a claim of `notes`, `funded` and `locks` is for: their face
-    /// value, its cap at most, as a note beyond what is left of the cap
-    /// is claimed for that much.
+    /// What a claim of `notes`, `funded` and `locks` is for: the whole
+    /// satoshis of their face value, its cap at most, as a note beyond
+    /// what is left of the cap is claimed for that much. Below a satoshi,
+    /// their sum is claimed for nothing more.
     fn amount(&self, notes: &[ClaimNote], funded: &[FundedNote], locks: &[LockClaim]) -> u32 {
-        let held: u64 = (notes.iter().map(|n| n.note.message().denomination()))
+        let held: Msat = (notes.iter().map(|n| n.note.message().denomination()))
             .chain(funded.iter().map(|f| f.derivation.message().denomination()))
             .chain(locks.iter().map(|r| r.value))
-            .sum();
+            .fold(Msat::ZERO, Msat::saturating_add);
         self.o
             .base
             .parts()
             .cap
-            .min(u32::try_from(held).unwrap_or(u32::MAX))
+            .min(u32::try_from(held.sat_floor()).unwrap_or(u32::MAX))
     }
 
     /// The slots her notes at its hub are shared out to: its own, less
@@ -1462,9 +1464,10 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
         terms.insert(self.id, ClaimTerms::of(&self.o));
         let mine = others.into_iter().chain([this]);
         let mut slots = claims::claim_slots(mine, &terms);
-        let owed: u64 = (funded.iter())
+        let owed = (funded.iter())
             .map(|f| f.derivation.message().denomination())
-            .sum();
+            .fold(Msat::ZERO, Msat::saturating_add)
+            .sat_ceil();
         for slot in slots.iter_mut().filter(|s| s.id == self.id) {
             // Not lowered twice: the store's record of her funded part is
             // replaced by what her wallet holds of it.
@@ -3482,9 +3485,11 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
 
 /// What `notes` and `locks` leave of `slot`'s cap and count.
 fn left_of(slot: &ClaimSlot, notes: &[ClaimNote], locks: &[LockClaim]) -> (u64, usize) {
+    // In whole satoshis, rounded up, as the wallet counts them against it.
     let held = (notes.iter().map(|n| n.note.message().denomination()))
         .chain(locks.iter().map(|l| l.value))
-        .fold(0u64, u64::saturating_add);
+        .fold(Msat::ZERO, Msat::saturating_add)
+        .sat_ceil();
     let keys = notes.len() + locks.iter().map(|l| l.keys.len()).sum::<usize>();
     (slot.cap.saturating_sub(held), slot.max.saturating_sub(keys))
 }
@@ -3504,9 +3509,10 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         if notes.is_empty() {
             return Ok(None);
         }
-        let held: u64 = (notes.iter())
+        let held = (notes.iter())
             .map(|n| n.note.message().denomination())
-            .sum();
+            .fold(Msat::ZERO, Msat::saturating_add)
+            .sat_floor();
         let mut state = State {
             amount: parts.cap.min(u32::try_from(held).unwrap_or(u32::MAX)),
             ..State::default()

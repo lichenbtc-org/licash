@@ -70,12 +70,12 @@ pub async fn close<T: Transport, C: Chain>(
         // could not be made again, the hub holding her authorizations.
         let found = wallet.check_notes(&refused.notes).await?;
         ensure!(
-            found.dropped + found.recovered > 0,
+            !(found.dropped + found.recovered).is_zero(),
             "{}: it shows no proof that her notes are spent. Her claim of them all is a forced close's: force the contract closed",
             refused.reason
         );
         tracing::info!(
-            id = %crate::hex_id(id), dropped = found.dropped, recovered = found.recovered,
+            id = %crate::hex_id(id), dropped = %found.dropped, recovered = %found.recovered,
             "notes the hub proved spent dropped: her close asked again"
         );
     }

@@ -305,11 +305,11 @@ pub async fn drive<T: Transport, C: Chain>(
     for c in &live {
         let (cash_at, force_at) = due[&c.id];
         let urls = wallet.hub_urls(&c.hub)?;
-        let held = |pick: fn(&licash_wallet::Balance) -> u64| -> u64 {
+        let held = |pick: fn(&licash_wallet::Balance) -> licash::amount::Msat| {
             (balance.iter())
                 .filter(|b| urls.contains(&b.hub))
                 .map(pick)
-                .sum()
+                .fold(licash::amount::Msat::ZERO, licash::amount::Msat::saturating_add)
         };
         let others: Vec<Contract> = (live.iter())
             .filter(|o| o.id != c.id && o.at(&urls) && due[&o.id].1 > tip)
@@ -330,10 +330,11 @@ pub async fn drive<T: Transport, C: Chain>(
                 force_at,
                 since: c.since,
                 consented: consent.is_some(),
-                uncovered: held(|b| b.available).saturating_sub(covered),
+                // The whole satoshis a claim recovers; any pending at all.
+                uncovered: held(|b| b.available).sat_floor().saturating_sub(covered),
                 owed: (stake.get(&c.id).copied().unwrap_or(0))
                     .saturating_add(if c.funded_received { 0 } else { c.funded }),
-                pending: held(|b| b.pending),
+                pending: held(|b| b.pending).sat_ceil(),
                 paying,
                 cashed,
             };
@@ -408,8 +409,8 @@ async fn pay_out<T: Transport>(
     );
     let cap = quote.amount / 100 + FLOOR;
     ensure!(
-        quote.max_fee <= cap,
-        "quoted at up to {} sat in fees, more than {cap}",
+        licash::amount::Msat::from_sat(cap).is_some_and(|cap| quote.max_fee <= cap),
+        "quoted at up to {} in fees, more than {cap} sat",
         quote.max_fee
     );
     ensure!(

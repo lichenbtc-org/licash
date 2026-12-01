@@ -200,7 +200,7 @@ mod tests {
         std::fs::write(&path, b"packed").unwrap();
         assert_eq!(program(Some(path.to_str().unwrap())).unwrap(), b"packed");
         // A program contracts opened under on signet, kept in the checkout.
-        let signet = "1808247519df8436457abfb21a7a5173e0b9948db0b75ee3dce0e93bc9443658";
+        let signet = "9bdbd731dd60d2e879755eaec4ddb1db14d07f0ed9fba587082308188aa18e70";
         assert!(!program(Some(signet)).unwrap().is_empty());
         let unknown = "00".repeat(32);
         assert!(program(Some(&unknown)).is_err());

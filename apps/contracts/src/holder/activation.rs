@@ -17,6 +17,7 @@ use std::path::Path;
 use anyhow::{anyhow, ensure, Context as _, Result};
 use bitcoin::hashes::Hash as _;
 use bitcoin::{FeeRate, ScriptBuf};
+use licash::amount::Msat;
 use licash::base::Base;
 use licash::chain::{activation_script, Activation, ActivationRef, Chain as Headers, Inclusion};
 use licash::recovery::SourceWitness;
@@ -173,7 +174,7 @@ async fn step<T: Transport, C: Chain>(
         let Some(live) = spends.iter().find(|s| s.tx.compute_txid() == txid) else {
             return Ok(None);
         };
-        let value = (wallet.owed_claim(&o.id, &o.keyset)?).map_or(0, |c| c.value);
+        let value = (wallet.owed_claim(&o.id, &o.keyset)?).map_or(0, |c| c.value.sat_floor());
         let bump = live
             .fee
             .and_then(|paid| bump_to(rate, tip, o.expiry, lead, value, paid, live.tx.vsize()));
@@ -208,7 +209,7 @@ async fn step<T: Transport, C: Chain>(
         return Ok(Some("paid"));
     }
     let fee = (rate.fee_vb(ACTIVATION_VB)).context("an activation's fee overflows")?;
-    let value = (wallet.owed_claim(&o.id, &o.keyset)?).map_or(0, |c| c.value);
+    let value = (wallet.owed_claim(&o.id, &o.keyset)?).map_or(0, |c| c.value.sat_floor());
     if fee.to_sat() >= value {
         return Ok(Some("unworthy"));
     }
@@ -351,15 +352,16 @@ pub(super) fn claimant<T: Transport>(
 }
 
 /// What the locks owed to her that only a forced close may claim are
-/// worth, by the contract claiming each ([`claimant`]), at `tip`: those
-/// unclaimed, activated or still to be before their expiry.
+/// worth, in whole satoshis, by the contract claiming each ([`claimant`]),
+/// at `tip`: those unclaimed, activated or still to be before their
+/// expiry. Less than a satoshi, they are worth no forced close.
 pub(super) fn at_stake<T: Transport>(
     wallet: &Wallet<T>,
     store: &Store,
     wallet_file: &Path,
     tip: u32,
 ) -> Result<HashMap<[u8; 32], u64>> {
-    let mut stake = HashMap::new();
+    let mut stake: HashMap<[u8; 32], Msat> = HashMap::new();
     for o in wallet.owed_locks()? {
         if o.claimed || (o.activated_at.is_none() && tip >= o.expiry) {
             continue;
@@ -370,9 +372,11 @@ pub(super) fn at_stake<T: Transport>(
         let Some(claim) = wallet.owed_claim(&o.id, &o.keyset)? else {
             continue;
         };
-        *stake.entry(id).or_insert(0u64) += claim.value;
+        let at = stake.entry(id).or_insert(Msat::ZERO);
+        *at = at.saturating_add(claim.value);
     }
-    Ok(stake)
+    // In the whole satoshis a claim of them is owed.
+    Ok(stake.into_iter().map(|(id, v)| (id, v.sat_floor())).collect())
 }
 
 /// The owed locks of `base`'s keyset, activated at depth by `tip`, whose
