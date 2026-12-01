@@ -472,7 +472,71 @@ impl<T: Transport> Wallet<T> {
         costs: Option<u64>,
     ) -> Result<Lock, Error> {
         // Boxed: a lock's future is deep, and nested in its callers'.
-        Box::pin(self.paying_via(provider, url, request, max_fee, costs)).await
+        Box::pin(self.paying_via(provider, url, request, max_fee, (costs, None))).await
+    }
+
+    /// [`Wallet::pay_invoice_via`], for the provider's fee and the hub's on
+    /// the lock `costs` at most in all, refused, nothing locked, unless the
+    /// lock would expire by `latest`: a lock made before for the same
+    /// invoice is asked for again whatever its expiry. As a swap provider
+    /// paying another to pay an invoice in notes would
+    /// ([`swaps::Lightning::notes`]), its own client's lock expiring later.
+    pub async fn pay_invoice_via_by(
+        &self,
+        provider: &str,
+        url: &str,
+        request: &str,
+        costs: u64,
+        latest: u32,
+    ) -> Result<Lock, Error> {
+        Box::pin(self.paying_via(provider, url, request, costs, (Some(costs), Some(latest)))).await
+    }
+
+    /// What [`Wallet::pay_invoice_via_by`] would lock, nothing locked:
+    /// refused as it would be, the provider asked as it would ask it
+    /// ([`swaps::LIGHTNING_QUOTE`]).
+    pub async fn invoice_quote_via_by(
+        &self,
+        provider: &str,
+        url: &str,
+        request: &str,
+        costs: u64,
+        latest: u32,
+    ) -> Result<ViaQuote, Error> {
+        let quote = self
+            .invoice_quote_via(provider, url, request, costs)
+            .await?;
+        let (provider, url) = (hub_url(provider)?, hub_url(url)?);
+        if quote.costs() > costs {
+            return Err(Error::FeeRose {
+                who: provider.clone(),
+                agreed: costs,
+                asked: quote.costs(),
+                reason: format!(
+                    "provider {provider} and hub {url} ask {} sat to pay the invoice, more than \
+                     {costs}",
+                    quote.costs()
+                ),
+            });
+        }
+        if quote.expiry > latest {
+            return Err(Error::Invalid(format!(
+                "provider {provider} pays the invoice for a lock at {url} expiring at {}, after {latest}",
+                quote.expiry
+            )));
+        }
+        let invoice = decode(request)?;
+        let (_, info) = self.hub(&url)?;
+        let amount = quote.amount.saturating_add(quote.fee);
+        self.quote_provider(
+            &provider,
+            &quote.info,
+            (&info, amount),
+            &invoice,
+            &invoice.to_string(),
+        )
+        .await?;
+        Ok(quote)
     }
 
     async fn paying_via(
@@ -481,7 +545,7 @@ impl<T: Transport> Wallet<T> {
         url: &str,
         request: &str,
         max_fee: u64,
-        costs: Option<u64>,
+        (costs, latest): (Option<u64>, Option<u32>),
     ) -> Result<Lock, Error> {
         let provider = hub_url(provider)?;
         let url = hub_url(url)?;
@@ -508,6 +572,12 @@ impl<T: Transport> Wallet<T> {
                 // than quoted if the hub's is less: the total is checked.
                 let most = costs.map_or(max_fee, |costs| costs.max(max_fee));
                 let (amount, fee, expiry) = via_terms(&provider, &offer, at, &invoice, msat, most)?;
+                if let Some(latest) = latest.filter(|latest| expiry > *latest) {
+                    return Err(Error::Invalid(format!(
+                        "provider {provider} pays the invoice for a lock at {url} expiring at \
+                         {expiry}, after {latest}"
+                    )));
+                }
                 self.quote_provider(&provider, &offer, (&info, amount), &invoice, &request)
                     .await?;
                 tracing::info!(%url, %provider, msat, amount, expiry, "paying an invoice through a provider");
