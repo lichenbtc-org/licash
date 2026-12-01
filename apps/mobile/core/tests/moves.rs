@@ -1222,12 +1222,26 @@ fn failed() -> ChainError {
 /// the provider at `via`, serving Lightning Addresses, its rounds every
 /// 100 ms: its URL and pairing code, once it knows its provider's terms.
 fn bridged(hubs: &Hubs, i: usize, via: String) -> (String, String) {
-    let path = hubs.dir.path().join("bridge.sqlite");
+    let (url, pairing, _) = bridge_at(hubs, i, Some(via), false, 0x60);
+    (url, pairing)
+}
+
+/// A bridge at hub `i` of the wallet of `seed`, open to anyone or for its
+/// owner alone, paid over Lightning through the provider at `via` if any:
+/// its URL, pairing code and Nostr secret, once it answers.
+fn bridge_at(
+    hubs: &Hubs,
+    i: usize,
+    via: Option<String>,
+    open: bool,
+    seed: u8,
+) -> (String, String, [u8; 32]) {
+    let path = hubs.dir.path().join(format!("bridge-{seed}.sqlite"));
     let hub = hubs.url(i);
     let (url, pairing, bridge) = hubs.runtime.block_on(async move {
         let wallet = licash_wallet::Wallet::create(
             &path,
-            &[0x60; 32],
+            &[seed; 32],
             ChainProfile::Core30DefaultRegtest,
             Http::new(None).unwrap(),
         )
@@ -1238,7 +1252,8 @@ fn bridged(hubs: &Hubs, i: usize, via: String) -> (String, String) {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let config = licash_bridge::Config {
             hub,
-            via: Some(via),
+            via,
+            open,
             relays: vec!["ws://127.0.0.1:1".into()],
             public_url: Some(url.clone()),
             ..licash_bridge::Config::default()
@@ -1260,7 +1275,84 @@ fn bridged(hubs: &Hubs, i: usize, via: String) -> (String, String) {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    (url, pairing)
+    let secret = bridge.keys().secret_key().to_secret_bytes();
+    (url, pairing, secret)
+}
+
+#[test]
+fn a_phone_finds_the_open_bridges_announced_those_at_its_hubs_first() {
+    use licash_nostr::{Announcement, Announcer, Role};
+    let hubs = Hubs::start();
+    let relays = hubs.relays();
+    let announce = |secret: [u8; 32], url: &str, name: &str| {
+        let announcement = Announcement {
+            urls: vec![url.into()],
+            network: "regtest".into(),
+            name: Some(name.into()),
+        };
+        hubs.runtime.block_on(async {
+            let announcer = Announcer::new(&secret, Role::Bridge, &relays, &Route::Direct);
+            let sent = announcer.await.unwrap().announce(&announcement).await;
+            assert_eq!(sent.unwrap(), 1);
+        })
+    };
+    // A phone at the first hub alone, which names the relay.
+    let dir = hubs.dir.path().join("finder").display().to_string();
+    let phone = Wallet::create(dir, Network::Regtest, 0, None).unwrap();
+    phone.add_hub(hubs.url(0)).unwrap();
+    assert_eq!(phone.find_bridges(Vec::new()).unwrap(), []);
+
+    // Bridges answer only once paid over Lightning through a provider.
+    let node = Arc::new(Fake::new());
+    node.tip(3, [0; 32]);
+    let terms = licash_swaps::ReceiveTerms::default();
+    let swaps = Swaps::start_receiving(&hubs, 0x55, TERMS, (node, terms));
+    let via = || Some(swaps.url());
+    // Open at her hub, then, a second later, open at the other hub: the
+    // newest announced comes first, but for those at her hubs.
+    let (at_hers, _, secret) = bridge_at(&hubs, 0, via(), true, 0x62);
+    announce(secret, &at_hers, "at hers");
+    std::thread::sleep(Duration::from_millis(1100));
+    let (elsewhere, _, secret) = bridge_at(&hubs, 1, via(), true, 0x61);
+    announce(secret, &elsewhere, "elsewhere");
+    // For its owner alone, another key announcing one's URL, and one of
+    // plain HTTP across a network, never asked: none found.
+    let (owned, _, secret) = bridge_at(&hubs, 0, via(), false, 0x63);
+    announce(secret, &owned, "owned");
+    announce([3; 32], &elsewhere, "not it");
+    announce([4; 32], "http://192.0.2.1:9", "plain");
+
+    let started = std::time::Instant::now();
+    let found = phone.find_bridges(Vec::new()).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "a plain HTTP one asked"
+    );
+    let shown: Vec<_> = (found.iter())
+        .map(|f| (f.url.as_str(), f.name.as_deref(), f.trusted_hub))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (at_hers.as_str(), Some("at hers"), true),
+            (elsewhere.as_str(), Some("elsewhere"), false),
+        ],
+        "{found:?}"
+    );
+    assert_eq!(found[0].hub, hubs.url(0));
+    assert!(found[0].addresses);
+    // Not added by finding it; once added, found no more.
+    assert_eq!(phone.bridges().unwrap(), []);
+    let added = phone.add_bridge(found[0].url.clone(), None, false).unwrap();
+    assert!(added.open);
+    let found = phone.find_bridges(Vec::new()).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].url, elsewhere);
+
+    // A phone at no hub, given no relay: nowhere to look.
+    let dir = hubs.dir.path().join("lost").display().to_string();
+    let lost = Wallet::create(dir, Network::Regtest, 0, None).unwrap();
+    assert!(invalid(lost.find_bridges(Vec::new())).contains("no relays to find bridges on"));
 }
 
 #[test]

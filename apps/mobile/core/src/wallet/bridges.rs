@@ -33,6 +33,27 @@ pub struct Bridge {
     pub created_at: i64,
 }
 
+/// A bridge announced on Nostr that keeps an account for anyone, not added
+/// yet ([`Wallet::find_bridges`]).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FoundBridge {
+    /// The URL it answered at, as the key that announced it: what
+    /// [`Wallet::add_bridge`] takes.
+    pub url: String,
+    /// The name it announced itself under, else the one its info says.
+    pub name: Option<String>,
+    /// The hub it pays and is paid through, and whether the wallet trusts
+    /// it: a top-up to one it does not is a payment through another hub.
+    pub hub: String,
+    pub trusted_hub: bool,
+    /// The most an account may hold, and one payment be, in sat, if
+    /// bounded.
+    pub max_balance: Option<u64>,
+    pub max_payment: Option<u64>,
+    /// Whether it serves Lightning Addresses.
+    pub addresses: bool,
+}
+
 /// When to top up a bridge account, each round: once it holds less than
 /// `below`, up to `up_to`, at most `daily` in any day, each top-up's
 /// hub fee at most `max_fee` if given.
@@ -193,6 +214,43 @@ impl Wallet {
             .filter(|p| !p.is_empty());
         let added = self.operation(self.wallet.add_bridge(&url, pairing.as_deref(), allow_http));
         Ok(shown(&added?.0))
+    }
+
+    /// The bridges announced on Nostr, on `relays` as well as on those the
+    /// hubs trusted name, such as [`crate::default_relays`], that keep an
+    /// account for anyone and are not added yet: each at a URL that
+    /// answered as the key announcing it, those at hubs trusted first.
+    /// Those reached only over plain HTTP across a network are left out.
+    /// Adding one is [`Wallet::add_bridge`], the owner's call.
+    pub fn find_bridges(&self, relays: Vec<String>) -> Result<Vec<FoundBridge>, LicashError> {
+        let _timed = crate::log::timed("find_bridges");
+        let mut asked = licash_nostr::wallet::hub_relays(&self.wallet)?;
+        for relay in relays {
+            let relay = relay.trim().to_owned();
+            if !relay.is_empty() && !asked.contains(&relay) {
+                asked.push(relay);
+            }
+        }
+        if asked.is_empty() {
+            return Err(LicashError::invalid("no relays to find bridges on"));
+        }
+        let found = licash_nostr::wallet::bridges_found(&self.wallet, &asked, &self.route);
+        let found = self
+            .runtime
+            .block_on(found)
+            .map_err(|e| LicashError::from_any(e, |reason| LicashError::Unavailable { reason }))?;
+        Ok(found
+            .into_iter()
+            .map(|b| FoundBridge {
+                name: b.name.or(b.info.name),
+                hub: b.info.hub,
+                trusted_hub: b.at_trusted_hub,
+                max_balance: b.info.max_balance.map(|m| m / 1000),
+                max_payment: b.info.max_payment.map(|m| m / 1000),
+                addresses: b.info.lightning_address.is_some(),
+                url: b.url,
+            })
+            .collect())
     }
 
     /// Forget the bridge at `url`: its account stays there.

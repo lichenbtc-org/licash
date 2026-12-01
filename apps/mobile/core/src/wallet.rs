@@ -55,7 +55,7 @@ mod vias;
 
 pub use bridges::{
     AppTerms, Bridge, BridgeAccount, BridgeApp, BridgeLine, BridgeTopUp, BudgetPeriod,
-    ConnectedApp, ExportedNotes, ImportSource, ImportedNotes, TopUpRules,
+    ConnectedApp, ExportedNotes, FoundBridge, ImportSource, ImportedNotes, TopUpRules,
 };
 pub use contacts::Contact;
 pub use samples::BalanceSample;
