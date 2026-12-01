@@ -46,7 +46,9 @@ import org.licash.core.State
 import org.licash.core.TopUpRules
 import org.licash.wallet.Engine
 import org.licash.wallet.explain
-import org.licash.wallet.sat
+import org.licash.wallet.msat
+import org.licash.wallet.msatDigits
+import org.licash.wallet.msatOf
 
 internal const val BRIDGES_MEANS =
     "A bridge keeps an account apps pay and are paid through over Nostr Wallet Connect, " +
@@ -68,18 +70,16 @@ internal val PERIODS = listOf(
 /** A bridge's name: as it says, else its host. */
 internal fun bridgeName(bridge: Bridge): String = bridge.name?.takeIf { it.isNotBlank() } ?: name(bridge.url)
 
-/** An amount of whole sat typed, if one: blank or anything else, none. */
-internal fun satOf(typed: String): ULong? = typed.trim().replace(",", "").toULongOrNull()
-
 /**
- * The top-up rules typed: below `below`, up to `upTo`, `daily` at most a
- * day, each fee at most `maxFee` if typed. None if they make no sense.
+ * The top-up rules typed, in sat with up to three decimals: below `below`,
+ * up to `upTo`, `daily` at most a day, each fee at most `maxFee` if typed.
+ * None if they make no sense.
  */
 internal fun rulesOf(below: String, upTo: String, daily: String, maxFee: String): TopUpRules? {
-    val b = satOf(below) ?: return null
-    val u = satOf(upTo) ?: return null
-    val d = satOf(daily) ?: return null
-    val fee = if (maxFee.isBlank()) null else satOf(maxFee) ?: return null
+    val b = msatOf(below) ?: return null
+    val u = msatOf(upTo) ?: return null
+    val d = msatOf(daily) ?: return null
+    val fee = if (maxFee.isBlank()) null else msatOf(maxFee) ?: return null
     if (u == 0uL || b > u || d == 0uL) return null
     return TopUpRules(b, u, d, fee)
 }
@@ -87,7 +87,7 @@ internal fun rulesOf(below: String, upTo: String, daily: String, maxFee: String)
 /** What top-up rules do, in words. */
 internal fun rulesWords(rules: TopUpRules?): String = when (rules) {
     null -> "Topped up by hand"
-    else -> "Below ${sat(rules.below)}, up to ${sat(rules.upTo)}, ${sat(rules.daily)} a day at most"
+    else -> "Below ${msat(rules.belowMsat)}, up to ${msat(rules.upToMsat)}, ${msat(rules.dailyMsat)} a day at most"
 }
 
 /** What an app may do and has spent, in words. */
@@ -98,7 +98,7 @@ internal fun appWords(app: BridgeApp): String {
         app.pay -> "Pays"
         else -> "Is paid"
     }
-    val budget = app.budget?.let { b ->
+    val budget = app.budgetMsat?.let { b ->
         val per = when (app.period) {
             BudgetPeriod.DAILY -> " a day"
             BudgetPeriod.WEEKLY -> " a week"
@@ -106,16 +106,16 @@ internal fun appWords(app: BridgeApp): String {
             BudgetPeriod.YEARLY -> " a year"
             else -> ""
         }
-        "${sat(app.spent)} of ${sat(b)}$per"
+        "${msat(app.spentMsat)} of ${msat(b)}$per"
     }
     return listOfNotNull(may, budget).joinToString(", ")
 }
 
 /** Notes imported, in words. */
 internal fun importedWords(imported: ImportedNotes): String {
-    val said = "${imported.added} notes worth ${sat(imported.amount)} imported"
+    val said = "${imported.added} notes worth ${msat(imported.amountMsat)} imported"
     val locks = if (imported.locks > 0u) {
-        ", and ${imported.locks} stuck payments worth ${sat(imported.locked)}, claimable once expired"
+        ", and ${imported.locks} stuck payments worth ${msat(imported.lockedMsat)}, claimable once expired"
     } else {
         ""
     }
@@ -306,8 +306,8 @@ private fun BridgePage(engine: Engine, start: Bridge, gone: () -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Group("Account") {
-        Line("Balance", account?.let { sat(it.balance) } ?: "…", tag = "bridge-balance")
-        account?.takeIf { it.reserved > 0uL }?.let { Line("Held for payments", sat(it.reserved)) }
+        Line("Balance", account?.let { msat(it.balanceMsat) } ?: "…", tag = "bridge-balance")
+        account?.takeIf { it.reservedMsat > 0uL }?.let { Line("Held for payments", msat(it.reservedMsat)) }
         if (bridge.addresses) {
             Line(
                 "Lightning Address",
@@ -320,7 +320,7 @@ private fun BridgePage(engine: Engine, start: Bridge, gone: () -> Unit) {
     error?.let { Problem(it) }
     Group("Move") {
         AmountAction("Top up", "bridge-top-up") { amount ->
-            engine.topUpBridge(url, amount, null).map { "Topped up: ${sat(it.credits)}" }
+            engine.topUpBridge(url, amount, null).map { "Topped up: ${msat(it.creditsMsat)}" }
                 .also { reload() }
         }
         AmountAction("Withdraw", "bridge-withdraw") { amount ->
@@ -383,7 +383,7 @@ private fun BridgePage(engine: Engine, start: Bridge, gone: () -> Unit) {
     }
 }
 
-/** An amount typed, and `action` done with it: what it came to said under it. */
+/** An amount typed, in sat with up to three decimals, and `action` done with it in msat: what it came to said under it. */
 @Composable
 private fun AmountAction(action: String, tag: String, run: suspend (ULong) -> Result<String>) {
     val scope = rememberCoroutineScope()
@@ -403,13 +403,13 @@ private fun AmountAction(action: String, tag: String, run: suspend (ULong) -> Re
             modifier = Modifier.weight(1f).testTag("$tag-amount"),
             singleLine = true,
             label = { Text("Amount, sat") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             shape = RoundedCornerShape(14.dp),
         )
         FilledTonalButton(
-            enabled = satOf(typed)?.let { it > 0uL } == true && !busy,
+            enabled = msatOf(typed)?.let { it > 0uL } == true && !busy,
             onClick = {
-                val amount = satOf(typed) ?: return@FilledTonalButton
+                val amount = msatOf(typed) ?: return@FilledTonalButton
                 busy = true
                 scope.launch {
                     run(amount)
@@ -430,17 +430,17 @@ private fun AmountAction(action: String, tag: String, run: suspend (ULong) -> Re
 @Composable
 private fun RulesEditor(rules: TopUpRules?, save: suspend (TopUpRules?) -> Result<Unit>) {
     val scope = rememberCoroutineScope()
-    var below by remember(rules) { mutableStateOf(rules?.below?.toString().orEmpty()) }
-    var upTo by remember(rules) { mutableStateOf(rules?.upTo?.toString().orEmpty()) }
-    var daily by remember(rules) { mutableStateOf(rules?.daily?.toString().orEmpty()) }
-    var maxFee by remember(rules) { mutableStateOf(rules?.maxFee?.toString().orEmpty()) }
+    var below by remember(rules) { mutableStateOf(rules?.belowMsat?.let(::msatDigits).orEmpty()) }
+    var upTo by remember(rules) { mutableStateOf(rules?.upToMsat?.let(::msatDigits).orEmpty()) }
+    var daily by remember(rules) { mutableStateOf(rules?.dailyMsat?.let(::msatDigits).orEmpty()) }
+    var maxFee by remember(rules) { mutableStateOf(rules?.maxFeeMsat?.let(::msatDigits).orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
     val typed = rulesOf(below, upTo, daily, maxFee)
     Text(rulesWords(rules), Modifier.padding(vertical = 8.dp).testTag("bridge-rules"), style = MaterialTheme.typography.bodyMedium)
-    Field(below, "Below, sat", "rules-below", KeyboardType.Number) { below = it }
-    Field(upTo, "Up to, sat", "rules-up-to", KeyboardType.Number) { upTo = it }
-    Field(daily, "A day at most, sat", "rules-daily", KeyboardType.Number) { daily = it }
-    Field(maxFee, "Fee at most, sat (optional)", "rules-max-fee", KeyboardType.Number) { maxFee = it }
+    Field(below, "Below, sat", "rules-below", KeyboardType.Decimal) { below = it }
+    Field(upTo, "Up to, sat", "rules-up-to", KeyboardType.Decimal) { upTo = it }
+    Field(daily, "A day at most, sat", "rules-daily", KeyboardType.Decimal) { daily = it }
+    Field(maxFee, "Fee at most, sat (optional)", "rules-max-fee", KeyboardType.Decimal) { maxFee = it }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         FilledTonalButton(
             enabled = typed != null && typed != rules,
@@ -508,11 +508,11 @@ private fun ConnectApp(engine: Engine, url: String, done: () -> Unit) {
                 Field(name, "App name", "app-name") { name = it }
                 Toggle("Pays", pay) { pay = it }
                 Toggle("Is paid", receive) { receive = it }
-                Field(budget, "Budget, sat (optional)", "app-budget", KeyboardType.Number) { budget = it }
+                Field(budget, "Budget, sat (optional)", "app-budget", KeyboardType.Decimal) { budget = it }
                 if (budget.isNotBlank()) {
                     Segmented(PERIODS.map { it.second }, period, Modifier.fillMaxWidth().padding(vertical = 8.dp)) { period = it }
                 }
-                val typedBudget = if (budget.isBlank()) null else satOf(budget)
+                val typedBudget = if (budget.isBlank()) null else msatOf(budget)
                 val ready = name.isNotBlank() && (pay || receive) && (budget.isBlank() || typedBudget != null)
                 BigButton("Connect", Modifier.fillMaxWidth().padding(top = 8.dp).testTag("connect"), enabled = ready && !busy, busy = busy) {
                     busy = true
@@ -555,8 +555,8 @@ private fun ImportedPage(engine: Engine) {
     }
     LaunchedEffect(Unit) { load() }
     sources.forEach { s ->
-        val stuck = if (s.locks > 0u) ", ${s.locks} stuck payments, ${sat(s.locked)}" else ""
-        val sub = "${s.notes} notes, ${sat(s.amount)}" + stuck + if (s.claimed > 0u) ", ${s.claimed} claimed" else ""
+        val stuck = if (s.locks > 0u) ", ${s.locks} stuck payments, ${msat(s.lockedMsat)}" else ""
+        val sub = "${s.notes} notes, ${msat(s.amountMsat)}" + stuck + if (s.claimed > 0u) ", ${s.claimed} claimed" else ""
         Entry(s.source.take(16) + "…", Modifier.testTag("imported"), sub = sub, onClick = { discarding = s })
         Divider()
     }

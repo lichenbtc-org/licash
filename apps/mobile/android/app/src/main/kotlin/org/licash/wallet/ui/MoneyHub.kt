@@ -33,9 +33,10 @@ import org.licash.wallet.Engine
 import org.licash.wallet.behind
 import org.licash.wallet.Ui
 import org.licash.wallet.carriedOn
-import org.licash.wallet.digits
 import org.licash.wallet.explain
-import org.licash.wallet.sat
+import org.licash.wallet.MSAT_PER_SAT
+import org.licash.wallet.msat
+import org.licash.wallet.msatDigits
 
 /**
  * What is held at one hub, and what to do with it: cash it out, protect
@@ -70,7 +71,8 @@ internal fun HubPage(
     val paidHere = ui.paid.filter { sameHub(it.hub, holding.hub) }
     // One being set up shows the step it is at in its own row, once it has one.
     val stepping = covers.any { it.state == ContractState.Opening && it.step != null }
-    val held = holding.available + holding.pending
+    // In msat, as notes count.
+    val held = holding.availableMsat + holding.pendingMsat
     // Protecting: the hub asked what it costs, then what it quotes.
     var quoting by remember { mutableStateOf(false) }
     val quoteWait = rememberWait(quoting)
@@ -118,8 +120,8 @@ internal fun HubPage(
     LaunchedEffect(holding.hub, protectNow) {
         if (protectNow && hub?.contracts != null && ui.opening == null && paidHere.isEmpty()) protect()
     }
-    Text(sat(holding.available), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
-    if (holding.pending > 0uL) Line("Settling", sat(holding.pending), Modifier.padding(horizontal = 4.dp))
+    Text(msat(holding.availableMsat), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
+    if (holding.pendingMsat > 0uL) Line("Settling", msat(holding.pendingMsat), Modifier.padding(horizontal = 4.dp))
     // How much of it its contracts cover, what they leave out, the room they have left.
     cover.says?.let {
         CoverBar(cover, Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
@@ -136,7 +138,7 @@ internal fun HubPage(
         BigButton(
             "Cash out",
             Modifier.weight(1f).testTag("cash-out"),
-            enabled = holding.available > 0uL,
+            enabled = holding.availableMsat > 0uL,
             quiet = true,
         ) { cashOut(holding.hub, null) }
         if (hub?.contracts != null && ui.opening == null && paidHere.isEmpty()) {
@@ -175,7 +177,7 @@ internal fun HubPage(
         Group("Protection") {
             // Of what is held here, how much those running protect.
             if (covers.any { it.state == ContractState.Protecting }) {
-                Line("Protected now", "${digits(covers.sumOf { it.covers })} of ${sat(held)}", tag = "hub-covered")
+                Line("Protected now", "${msatDigits(covers.sumOf { it.coversMsat })} of ${msat(held)}", tag = "hub-covered")
                 Divider()
             }
             covers.forEachIndexed { i, c ->
@@ -212,7 +214,7 @@ internal fun HubPage(
     }
     Group("") {
         Entry("Fees and limits", onClick = { fees = true })
-        if (ui.developer && others.size >= 2 && holding.available > 0uL) {
+        if (ui.developer && others.size >= 2 && holding.availableMsat > 0uL) {
             Divider()
             Entry("Move to another hub", modifier = Modifier.testTag("move"), onClick = { moving = true })
         }
@@ -222,7 +224,7 @@ internal fun HubPage(
             if (notes.isEmpty()) Entry("None")
             notes.forEachIndexed { i, n ->
                 if (i > 0) Divider()
-                Line("${digits(n.denomination)} sat × ${n.count}", sat(n.denomination * n.count), tag = "denomination")
+                Line("${msatDigits(n.denominationMsat)} sat × ${n.count}", msat(n.denominationMsat * n.count), tag = "denomination")
             }
         }
     }
@@ -301,7 +303,8 @@ internal fun HubPage(
         EndSheet(
             c,
             ui.chain.height,
-            holding.available,
+            // Claimed on Bitcoin in whole sat.
+            holding.availableMsat / MSAT_PER_SAT,
             busy = closing,
             error = closeError,
             wait = closeWait,
@@ -335,7 +338,7 @@ internal fun HubPage(
         LaunchedEffect(c.id) { shortfall = engine.challengeShortfall().getOrNull() }
         ForceSheet(
             c,
-            held,
+            held / MSAT_PER_SAT,
             shortfall,
             busy = closing,
             error = closeError,

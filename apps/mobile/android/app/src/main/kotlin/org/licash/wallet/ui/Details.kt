@@ -48,11 +48,13 @@ import org.licash.wallet.AppLog
 import org.licash.wallet.Engine
 import org.licash.wallet.Ui
 import org.licash.wallet.at
-import org.licash.wallet.digits
 import org.licash.wallet.explain
 import org.licash.wallet.host
 import org.licash.wallet.key
+import org.licash.wallet.msat
+import org.licash.wallet.msatDigits
 import org.licash.wallet.sat
+import org.licash.wallet.satToMsat
 import org.licash.wallet.share
 import org.licash.wallet.sharePayment
 
@@ -106,8 +108,8 @@ fun ActivityDetails(engine: Engine, ui: Ui, shown: Activity, back: () -> Unit) {
             else -> "+"
         }
         Text(
-            if (activity.kind == Kind.OPTIMIZED) optimizationCost(activity.fee, activity.state)
-            else "$sign${digits(activity.amount)} sat",
+            if (activity.kind == Kind.OPTIMIZED) optimizationCost(activity.feeMsat, activity.state)
+            else "$sign${msat(activity.amountMsat)}",
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("amount"),
             style = Heading,
         )
@@ -416,8 +418,8 @@ private fun Summary(
         // What it cost on top, and what it came to: nothing of one that failed.
         val costs = @Composable { breakdown: FeeBreakdown ->
             if (!failed) {
-                FeeLine("Fee", activity.fee, activity.amount, breakdown = breakdown)
-                if (activity.fee > 0uL) Line("Total", sat(activity.amount + activity.fee), tag = "total")
+                FeeLine("Fee", activity.feeMsat, activity.amountMsat, breakdown = breakdown)
+                if (activity.feeMsat > 0uL) Line("Total", msat(activity.amountMsat + activity.feeMsat), tag = "total")
             }
         }
         // A contract's money back, a coin on Bitcoin: from where, not from whom.
@@ -428,9 +430,9 @@ private fun Summary(
             is Details.Moved -> {
                 // Taken by a swap provider, or by the hub itself before hubs left that to providers.
                 val (who, tag) = if (details.provider != null) "Provider" to "fee-provider" else "Hub" to "fee-hub"
-                FeeLine("$who fee", activity.fee, activity.amount, tag = tag, value = sat(activity.fee), breakdown = recordedFee(activity.amount, activity.fee, listOf(who to activity.fee)))
-                details.payment?.fee?.let {
-                    FeeLine("Network fee", it, activity.amount, tag = "fee-network", value = sat(it), breakdown = FeeBreakdown(activity.amount, it, listOf("Bitcoin network" to it), explanation = "Fee of the full funding transaction. It is not a per-deposit allocation or a hub fee."))
+                FeeLine("$who fee", activity.feeMsat, activity.amountMsat, tag = tag, value = msat(activity.feeMsat), breakdown = recordedFee(activity.amountMsat, activity.feeMsat, listOf(who to activity.feeMsat)))
+                details.payment?.fee?.let(::satToMsat)?.let {
+                    FeeLine("Network fee", it, activity.amountMsat, tag = "fee-network", value = msat(it), breakdown = FeeBreakdown(activity.amountMsat, it, listOf("Bitcoin network" to it), explanation = "Fee of the full funding transaction. It is not a per-deposit allocation or a hub fee."))
                 }
                 Line("At", name(details.hub))
                 details.provider?.let { Line("Through", host(it), tag = "through") }
@@ -438,41 +440,41 @@ private fun Summary(
             is Details.Coin -> Line("From", if (details.change) "Your own change" else "Onchain")
             is Details.Lightning -> {
                 if (failed) {
-                    FeeLine("Refund fee", activity.fee, activity.amount, value = sat(activity.fee), breakdown = recordedFee(activity.amount, activity.fee))
+                    FeeLine("Refund fee", activity.feeMsat, activity.amountMsat, value = msat(activity.feeMsat), breakdown = recordedFee(activity.amountMsat, activity.feeMsat))
                 } else {
-                    costs(recordedFee(activity.amount, activity.fee))
+                    costs(recordedFee(activity.amountMsat, activity.feeMsat))
                 }
                 Line("From", name(details.hub))
                 details.provider?.let { Line("Through", host(it), tag = "through") }
             }
             is Details.Payout -> {
-                costs(payoutFee(activity.amount, activity.fee, details.lockFee, details.providerFee, details.claimFee, quoted = false))
+                costs(payoutFee(activity.amountMsat, activity.feeMsat, details.lockFeeMsat, details.providerFeeMsat, satToMsat(details.claimFee), quoted = false))
                 Line("To", short(details.address), tag = "to")
                 Line("From", name(details.hub))
                 if (developer) Line("Through", host(details.provider))
             }
             is Details.Invoice -> {
-                details.asks?.takeIf { it > activity.amount }?.let {
-                    FeeLine("Payer's fee", it - activity.amount, activity.amount, value = sat(it - activity.amount), breakdown = recordedFee(activity.amount, it - activity.amount))
+                details.asksMsat?.takeIf { it > activity.amountMsat }?.let {
+                    FeeLine("Payer's fee", it - activity.amountMsat, activity.amountMsat, value = msat(it - activity.amountMsat), breakdown = recordedFee(activity.amountMsat, it - activity.amountMsat))
                 }
                 Line("At", name(details.hub))
             }
             is Details.Contract -> {
                 reserve?.let {
-                    Line("Cost", sat(opened(activity.amount, it)), tag = "contract-cost")
+                    Line("Cost", msat(opened(activity.amountMsat, satToMsat(it))), tag = "contract-cost")
                     Line("Reserve, refundable", sat(it), tag = "contract-reserve")
                 }
                 Line("Paid from", "Onchain", tag = "paid-from")
                 Line("At", name(details.hub), tag = "at")
             }
             is Details.Swap -> {
-                costs(swapFee(activity.amount, activity.fee, details.lockFee, details.providerFee))
+                costs(swapFee(activity.amountMsat, activity.feeMsat, details.lockFeeMsat, details.providerFeeMsat))
                 Line("From", name(details.from))
                 Line("To", name(details.to))
                 if (developer) Line("Through", host(details.provider))
             }
             else -> if (activity.kind == Kind.SENT) {
-                costs(recordedFee(activity.amount, activity.fee))
+                costs(recordedFee(activity.amountMsat, activity.feeMsat))
                 (details as? Details.Notes)?.let { Line("From", name(it.hub)) }
             } else {
                 (details as? Details.Notes)?.let { Line("At", name(it.hub)) }
@@ -492,7 +494,7 @@ private fun Summary(
         activity.memo?.let { Line(if (noted) "Note" else "Memo", it, tag = "memo") }
         activity.code?.let {
             Line("To", it, tag = "code")
-            if (activity.fee > 0uL) FeeLine("Fee to move it to your balance", activity.fee, activity.amount)
+            if (activity.feeMsat > 0uL) FeeLine("Fee to move it to your balance", activity.feeMsat, activity.amountMsat)
         }
         if (developer) tx?.let { Line("Confirmations", confirmations(it, details)) }
         activity.at?.let { Line("Date", at(it), tag = "date") }
@@ -660,8 +662,8 @@ private fun PaidRow(kind: Kind, part: NotesPaid) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(to, style = MaterialTheme.typography.bodyLarge)
-            val each = part.notes.joinToString(" + ") { digits(it) }
-            val what = if (part.notes.size == 1) "1 note" else "${part.notes.size} notes"
+            val each = part.notesMsat.joinToString(" + ") { msatDigits(it) }
+            val what = if (part.notesMsat.size == 1) "1 note" else "${part.notesMsat.size} notes"
             Text(
                 listOfNotNull(host(part.hub), each.takeIf { it.isNotEmpty() }?.let { "$what: $it" })
                     .joinToString(" · "),
@@ -670,15 +672,15 @@ private fun PaidRow(kind: Kind, part: NotesPaid) {
             )
         }
         Spacer(Modifier.width(12.dp))
-        Text(sat(part.amount), style = MaterialTheme.typography.bodyLarge)
+        Text(msat(part.amountMsat), style = MaterialTheme.typography.bodyLarge)
     }
 }
 
-/** `3 notes, 4,096 sat`. */
+/** `3 notes, 4,096.5 sat`. */
 private fun count(notes: List<NoteLine>): String {
-    val total = notes.fold(0uL) { sum, n -> sum + n.amount }
+    val total = notes.fold(0uL) { sum, n -> sum + n.amountMsat }
     val what = if (notes.size == 1) "1 note" else "${notes.size} notes"
-    return "$what, ${sat(total)}"
+    return "$what, ${msat(total)}"
 }
 
 /** A note: its amount, hub and linking, and where it went or came from. */
@@ -710,7 +712,7 @@ private fun NoteRow(note: NoteLine, spentHere: Boolean, copy: (String, String) -
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(sat(note.amount), style = MaterialTheme.typography.bodyLarge)
+            Text(msat(note.amountMsat), style = MaterialTheme.typography.bodyLarge)
             Text(
                 listOfNotNull(host(note.hub), linking, where).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,

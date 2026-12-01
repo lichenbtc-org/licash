@@ -18,11 +18,11 @@ class NextStepTest {
     private fun contract(hub: String, until: UInt, state: ContractState = ContractState.Protecting) = Contract(
         id = "c$until", hub = hub, state = state, mock = false, cap = 131_071uL, price = 1_000uL, funded = 0uL,
         fundedReceived = false, paidFrom = 50_000uL, protectsUntil = until, closesAt = until + 100u, funding = null,
-        createdAt = 0L, covers = 0uL, step = null, transfer = null,
+        createdAt = 0L, coversMsat = 0uL, step = null, transfer = null,
     )
 
     private fun hub() = Hub(
-        url = one, feeBase = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false, mailbox = false,
+        url = one, feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false, mailbox = false,
         lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
         contracts = null,
     )

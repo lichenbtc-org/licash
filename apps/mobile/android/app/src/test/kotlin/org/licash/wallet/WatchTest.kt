@@ -22,8 +22,9 @@ import org.licash.core.State
 class WatchTest {
     private val now = 1_800_000_000L
 
-    private fun line(kind: Kind, state: State, id: String = "a", amount: ULong = 1_000uL, at: Long? = null) =
-        Activity(id = id, kind = kind, state = state, amount = amount, fee = 0uL, detail = "the hub refused", at = at)
+    /** A line of `amount` msat. */
+    private fun line(kind: Kind, state: State, id: String = "a", amount: ULong = 1_000_000uL, at: Long? = null) =
+        Activity(id = id, kind = kind, state = state, amountMsat = amount, feeMsat = 0uL, detail = "the hub refused", at = at)
 
     private fun steps(coin: String? = "c0", claim: String? = null, claimBy: UInt? = 1_000u, tip: UInt = 900u) =
         PayoutSteps(
@@ -33,7 +34,7 @@ class WatchTest {
 
     private fun payout(steps: PayoutSteps) = Details.Payout(
         hub = "https://hub.example", provider = "https://swaps.example", address = "bc1q", coin = steps.coin,
-        claim = steps.claim, failure = null, progress = steps, providerFee = 0u, claimFee = 0u, lockFee = 0u,
+        claim = steps.claim, failure = null, progress = steps, providerFeeMsat = 0u, claimFee = 0u, lockFeeMsat = 0u,
     )
 
     private fun deposit(paid: Boolean) = Details.Moved(
@@ -126,7 +127,7 @@ class WatchTest {
     @Test
     fun a_contract_protecting_is_looked_at_later_for_its_exit() {
         fun contract(state: ContractState) = Contract(
-            id = "c0", hub = "https://hub.example", state = state, mock = false, cap = 4_096uL, covers = 3_000uL,
+            id = "c0", hub = "https://hub.example", state = state, mock = false, cap = 4_096uL, coversMsat = 3_000_000uL,
             price = 1_000uL, funded = 0uL, fundedReceived = false, paidFrom = 0uL, protectsUntil = 5_000u, closesAt = 5_500u, funding = null,
             createdAt = 0L, step = null, transfer = null,
         )
@@ -139,7 +140,7 @@ class WatchTest {
     @Test
     fun a_contract_is_carried_on_until_open_and_her_funded_notes_received() {
         fun contract(state: ContractState, funded: ULong = 0uL, received: Boolean = false) = Contract(
-            id = "c0", hub = "https://hub.example", state = state, mock = false, cap = 131_071uL, covers = 0uL,
+            id = "c0", hub = "https://hub.example", state = state, mock = false, cap = 131_071uL, coversMsat = 0uL,
             price = 23_024uL, funded = funded, fundedReceived = received, paidFrom = 23_300uL, protectsUntil = 5_000u,
             closesAt = 5_500u, funding = null, createdAt = 0L, step = null, transfer = null,
         )
@@ -272,7 +273,7 @@ class WatchTest {
 
     @Test
     fun finished_lines_are_told_in_words_failures_with_why() {
-        assertEquals("Sent 21,852 sat onchain", news(line(Kind.PAYOUT, State.DONE, amount = 21_852uL)))
+        assertEquals("Sent 21,852 sat onchain", news(line(Kind.PAYOUT, State.DONE, amount = 21_852_000uL)))
         assertEquals(
             "Moving 1,000 sat between hubs failed: open Licash for why",
             news(line(Kind.SWAP, State.FAILED)),
@@ -288,19 +289,24 @@ class WatchTest {
             Event("Paid 1,000 sat over Lightning", settled = true),
             settled(line(Kind.LIGHTNING, State.DONE)),
         )
+        // Under a sat, in its decimals.
+        assertEquals(
+            Event("Paid 0.5 sat over Lightning", settled = true),
+            settled(line(Kind.LIGHTNING, State.DONE, amount = 500uL)),
+        )
         assertEquals(
             Event("Moving 1,000 sat between hubs failed: see History for why", settled = false),
             settled(line(Kind.SWAP, State.FAILED)),
         )
         // Money in, said as money in is.
-        assertEquals(1_000uL, settled(line(Kind.INVOICE, State.DONE))?.received)
-        assertEquals(1_000uL, settled(line(Kind.MOVED, State.DONE))?.received)
+        assertEquals(1_000_000uL, settled(line(Kind.INVOICE, State.DONE))?.received)
+        assertEquals(1_000_000uL, settled(line(Kind.MOVED, State.DONE))?.received)
         assertNull(settled(line(Kind.SENT, State.DONE))?.received)
         assertNull(settled(line(Kind.PAYOUT, State.PENDING)))
         assertNull(settled(line(Kind.ONCHAIN, State.DONE)))
         // Done, or money in, from the top with a check; failed, or anything else, in a line.
         assertTrue(cheered(settled(line(Kind.LIGHTNING, State.DONE))!!))
-        assertTrue(cheered(Event("Received 1,000 sat", received = 1_000uL)))
+        assertTrue(cheered(Event("Received 1,000 sat", received = 1_000_000uL)))
         assertFalse(cheered(settled(line(Kind.SWAP, State.FAILED))!!))
         assertFalse(cheered(Event("Protection set up")))
     }

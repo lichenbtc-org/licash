@@ -51,6 +51,8 @@ import org.licash.wallet.digits
 import org.licash.wallet.feeOf
 import org.licash.wallet.percent
 import org.licash.wallet.sat
+import org.licash.wallet.msat
+import org.licash.wallet.msatFeeOf
 
 /*
  * Hubs, wherever one is chosen or looked at: those announced to pick
@@ -208,12 +210,12 @@ internal fun OptimizeNotes(engine: Engine, hub: Hub, dismiss: () -> Unit) {
             quote == null && error == null -> Say("No optimization is available, or one is still pending.")
             else -> quote?.let { q ->
                 Line("Notes", "${q.notesBefore} to ${q.notesAfter}")
-                Line("Reminting", sat(q.value))
-                Line("Fee", feeOf(q.fee, q.value))
+                Line("Reminting", msat(q.valueMsat))
+                Line("Fee", msatFeeOf(q.feeMsat, q.valueMsat))
                 if (q.id != null) {
                     Say("Optimized. Its fee is recorded in History.")
                 } else {
-                    BigButton("Optimize for ${sat(q.fee)}", Modifier.fillMaxWidth().testTag("confirm-optimize"), enabled = !busy) {
+                    BigButton("Optimize for ${msat(q.feeMsat)}", Modifier.fillMaxWidth().testTag("confirm-optimize"), enabled = !busy) {
                         busy = true
                         error = null
                         scope.launch {

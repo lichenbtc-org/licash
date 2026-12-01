@@ -964,8 +964,8 @@ class Engine(context: Context) {
             it.collectNow().also { got -> if (got.isEmpty()) collectedMs = SystemClock.elapsedRealtime() - asked }
         }
         for (one in got) {
-            AppLog.info("received ${one.amount} sat in the mailbox")
-            notices.tryEmit(Event("Received ${sat(one.amount)}", one.amount))
+            AppLog.info("received ${one.amountMsat} msat in the mailbox")
+            notices.tryEmit(Event("Received ${msat(one.amountMsat)}", one.amountMsat))
         }
         return got.isNotEmpty()
     }
@@ -1196,10 +1196,10 @@ class Engine(context: Context) {
         val ui = state.value
         val coins = ui.history.filter { it.kind == Kind.ONCHAIN }
         val told = told ?: (coins + ui.incoming).map { it.id }.toMutableSet().also { told = it }
-        val arrived = coins.filter { told.add(it.id) }.sumOf { it.amount }
-        if (arrived > 0uL) notices.tryEmit(Event("${sat(arrived)} arrived onchain", arrived))
-        val coming = ui.incoming.filter { told.add(it.id) }.sumOf { it.amount }
-        if (coming > 0uL) notices.tryEmit(Event("${sat(coming)} on its way onchain"))
+        val arrived = coins.filter { told.add(it.id) }.sumOf { it.amountMsat }
+        if (arrived > 0uL) notices.tryEmit(Event("${msat(arrived)} arrived onchain", arrived))
+        val coming = ui.incoming.filter { told.add(it.id) }.sumOf { it.amountMsat }
+        if (coming > 0uL) notices.tryEmit(Event("${msat(coming)} on its way onchain"))
     }
 
     private fun refresh() {
@@ -1602,13 +1602,13 @@ class Engine(context: Context) {
     /** The shown fee is a hard cap, including if inventory changed since. */
     suspend fun optimizeNotes(quote: NoteOptimization): Result<NoteOptimization?> = io {
         try {
-            locked { it.optimizeNotes(quote.hub, quote.fee) }
+            locked { it.optimizeNotes(quote.hub, quote.feeMsat) }
         } finally {
             refresh()
         }
     }
 
-    suspend fun code(amount: ULong?): Result<Code> = io { local { it.paymentCode(amount) } }
+    suspend fun code(amountMsat: ULong?): Result<Code> = io { local { it.paymentCode(amountMsat) } }
 
     /** The wallet's extra codes: codes no one can tell are its, or each other's. */
     suspend fun codes(): Result<List<ExtraCode>> = io { local { it.codes() } }
@@ -1617,7 +1617,7 @@ class Engine(context: Context) {
     suspend fun addCode(label: String): Result<ExtraCode> = io { local { it.addCode(label) } }
 
     /** Extra code `index`, asking `amount` if given. */
-    suspend fun extraCode(index: UInt, amount: ULong?): Result<Code> = io { local { it.extraCode(index, amount) } }
+    suspend fun extraCode(index: UInt, amountMsat: ULong?): Result<Code> = io { local { it.extraCode(index, amountMsat) } }
 
     /** The NWC bridges added, each an account apps pay and are paid through. */
     suspend fun bridges(): Result<List<Bridge>> = io { local { it.bridges() } }
@@ -1665,18 +1665,18 @@ class Engine(context: Context) {
     }
 
     /** Top the bridge at `url` up by `amount` out of the notes, its fee at most `maxFee` if given. */
-    suspend fun topUpBridge(url: String, amount: ULong, maxFee: ULong?): Result<BridgeTopUp> = io {
+    suspend fun topUpBridge(url: String, amountMsat: ULong, maxFeeMsat: ULong?): Result<BridgeTopUp> = io {
         try {
-            locked { it.topUpBridge(url, amount, maxFee) }
+            locked { it.topUpBridge(url, amountMsat, maxFeeMsat) }
         } finally {
             refresh()
         }
     }
 
     /** Have the bridge at `url` pay `amount` of the account back to the wallet. */
-    suspend fun withdrawBridge(url: String, amount: ULong): Result<State> = io {
+    suspend fun withdrawBridge(url: String, amountMsat: ULong): Result<State> = io {
         try {
-            locked { it.withdrawBridge(url, amount) }
+            locked { it.withdrawBridge(url, amountMsat) }
         } finally {
             refresh()
         }
@@ -1757,19 +1757,19 @@ class Engine(context: Context) {
      * visited and proving it is the one named, if no hub trusted is.
      */
     /** What paying `code` costs now at a hub trusted holding enough, asking nothing of the network: none if no such hub. */
-    suspend fun payFee(code: String, amount: ULong?): Result<ULong?> =
-        io { local { it.payFee(code, amount) } }
+    suspend fun payFee(code: String, amountMsat: ULong?): Result<ULong?> =
+        io { local { it.payFee(code, amountMsat) } }
 
-    suspend fun payQuote(code: String, amount: ULong?): Result<PayQuote> =
-        io { local { it.payQuote(code, amount) } }
+    suspend fun payQuote(code: String, amountMsat: ULong?): Result<PayQuote> =
+        io { local { it.payQuote(code, amountMsat) } }
 
     /** Every way of paying `code`: through each swap provider that could. */
-    suspend fun payOffers(code: String, amount: ULong?): Result<List<PayOffer>> =
-        io { local { it.payOffers(code, amount) } }
+    suspend fun payOffers(code: String, amountMsat: ULong?): Result<List<PayOffer>> =
+        io { local { it.payOffers(code, amountMsat) } }
 
     /** Quote paying `code` through the provider at `provider`: paid so next. */
-    suspend fun choosePayOffer(code: String, amount: ULong?, provider: String): Result<PayQuote> =
-        io { local { it.choosePayOffer(code, amount, provider) } }
+    suspend fun choosePayOffer(code: String, amountMsat: ULong?, provider: String): Result<PayQuote> =
+        io { local { it.choosePayOffer(code, amountMsat, provider) } }
 
     /**
      * Pay `code` `amount`, or what it asks: answered once its hub made the
@@ -1778,13 +1778,13 @@ class Engine(context: Context) {
      * which (0 its own, else that extra code's number): refused at a hub
      * that would not keep them ([LicashException.NoteUnkept]).
      */
-    suspend fun pay(code: String, amount: ULong?, note: String? = null, share: UInt? = null): Result<Paid> = io {
+    suspend fun pay(code: String, amountMsat: ULong?, note: String? = null, share: UInt? = null): Result<Paid> = io {
         val asked = System.nanoTime()
         val paid = mutex.withLock {
             val waited = (System.nanoTime() - asked) / 1_000_000
             // What a payment waits for before it starts: a round under way.
             if (waited >= 500) AppLog.info("paying waited $waited ms for the wallet")
-            local { it.payNow(code, amount, note, share) }
+            local { it.payNow(code, amountMsat, note, share) }
         }
         AppLog.info("paid in ${(System.nanoTime() - asked) / 1_000_000} ms")
         refresh()
@@ -1801,7 +1801,7 @@ class Engine(context: Context) {
     suspend fun lnurlPay(text: String): Result<LnurlPay> = io { local { it.lnurlPay(text) } }
 
     /** An invoice of `amount` from the service of `pay`, checked, to pay as any. */
-    suspend fun lnurlInvoice(pay: LnurlPay, amount: ULong): Result<String> = io { local { it.lnurlInvoice(pay, amount) } }
+    suspend fun lnurlInvoice(pay: LnurlPay, amountMsat: ULong): Result<String> = io { local { it.lnurlInvoice(pay, amountMsat) } }
 
     /** Every way to pay the Lightning invoice `text`, the cheapest first. */
     suspend fun invoiceOffers(text: String): Result<List<InvoiceQuote>> = io { local { it.invoiceOffers(text) } }
@@ -1813,7 +1813,7 @@ class Engine(context: Context) {
      */
     suspend fun payInvoice(text: String, quote: InvoiceQuote): Result<Activity> = io {
         val provider = quote.provider
-        val paid = locked { it.payInvoiceVia(text, quote.hub, provider.url, provider.fee, provider.lockFee) }
+        val paid = locked { it.payInvoiceVia(text, quote.hub, provider.url, provider.feeMsat, provider.lockFeeMsat) }
         refresh()
         poke()
         paid
@@ -1825,10 +1825,10 @@ class Engine(context: Context) {
      * Where no hub takes Lightning, a swap provider that does. Saying
      * `memo` to the payer, if given, which the hub or provider reads too.
      */
-    suspend fun askInvoiceFor(amount: ULong, memo: String? = null): Result<LightningInvoice> = io {
+    suspend fun askInvoiceFor(amountMsat: ULong, memo: String? = null): Result<LightningInvoice> = io {
         // Not behind a round: each invoice is advanced by one caller at a
         // time in the core, and asking makes one of its own.
-        val asked = local { it.askInvoiceFor(amount, memo) }
+        val asked = local { it.askInvoiceFor(amountMsat, memo) }
         // Perhaps paid out of sight: looked for now and then for a while.
         prefs.askedAt = System.currentTimeMillis() / 1000
         refresh()
@@ -1924,8 +1924,8 @@ class Engine(context: Context) {
      * What moving `amount` of the notes at hub `from` to hub `to` costs
      * through each swap provider found, as preferred: all of them if null.
      */
-    suspend fun moveOffers(from: String, to: String, amount: ULong?): Result<List<MoveQuote>> =
-        io { local { it.moveOffers(from, to, amount) } }
+    suspend fun moveOffers(from: String, to: String, amountMsat: ULong?): Result<List<MoveQuote>> =
+        io { local { it.moveOffers(from, to, amountMsat) } }
 
     /**
      * Move as the first of `offers` says; through the next costing no more

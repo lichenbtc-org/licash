@@ -58,6 +58,7 @@ import org.licash.wallet.HUB_NO_ROOM
 import org.licash.wallet.Ui
 import org.licash.wallet.behind
 import org.licash.wallet.sat
+import org.licash.wallet.MSAT_PER_SAT
 
 /** A page of setting a wallet up, in the order they come. */
 internal enum class SetupPage { BACKUP, HUB, FUND, VAULT, READY }
@@ -378,7 +379,8 @@ private fun ColumnScope.Fund(
         }
     }
     val vault = guidedVault(ui, ui.guideSince)
-    val coming = ui.incoming.sumOf { it.amount }
+    // Coins on their way: whole sat, as on Bitcoin.
+    val coming = ui.incoming.sumOf { it.amountMsat } / MSAT_PER_SAT
     // The one a vault takes whole: else there is none to open yet.
     val offer = ui.offer?.takeIf { fitting(it).isNotEmpty() }
     Column(

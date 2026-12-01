@@ -12,12 +12,12 @@ import org.licash.core.PaidTo
 
 class FlowTest {
     private fun note(amount: ULong) = NoteLine(
-        id = "n$amount", hub = "https://hub.example", amount = amount, madeBy = "p", madeByItself = false,
+        id = "n$amount", hub = "https://hub.example", amountMsat = amount, madeBy = "p", madeByItself = false,
         spentBy = null, linking = Linking.UNLINKED, gone = false, addedAt = 0L,
     )
 
     private fun part(to: PaidTo, amount: ULong, notes: List<ULong>) =
-        NotesPaid(to = to, hub = "https://hub.example", amount = amount, notes = notes)
+        NotesPaid(to = to, hub = "https://hub.example", amountMsat = amount, notesMsat = notes)
 
     @Test
     fun a_note_twice_as_large_is_a_bit_longer() {
@@ -26,6 +26,8 @@ class FlowTest {
         assertEquals(13, bits(4_096uL))
         assertEquals(13, bits(8_191uL))
         assertEquals(14, bits(8_192uL))
+        // A sat is 1,000 msat: 10 bits, and a 1 msat note 1.
+        assertEquals(10, bits(1_000uL))
         assertEquals(64, bits(ULong.MAX_VALUE))
     }
 

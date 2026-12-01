@@ -34,7 +34,7 @@ import org.licash.core.Kind
 import org.licash.core.State
 import org.licash.wallet.Ui
 import org.licash.wallet.key
-import org.licash.wallet.sat
+import org.licash.wallet.msat
 
 /**
  * Activity: what came in and went out, the newest first, what is on its
@@ -160,8 +160,8 @@ private fun ActivityRow(activity: Activity, now: Long, coming: Boolean = false, 
         }
         Spacer(Modifier.width(12.dp))
         Text(
-            if (activity.kind == Kind.OPTIMIZED) optimizationCost(activity.fee, activity.state)
-            else "$sign${sat(activity.amount)}",
+            if (activity.kind == Kind.OPTIMIZED) optimizationCost(activity.feeMsat, activity.state)
+            else "$sign${msat(activity.amountMsat)}",
             style = Amounts,
             color = when {
                 failed -> colors.error

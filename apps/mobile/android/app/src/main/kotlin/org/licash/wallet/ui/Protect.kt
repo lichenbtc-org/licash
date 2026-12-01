@@ -52,6 +52,8 @@ import org.licash.wallet.sat
 import org.licash.wallet.share
 import org.licash.wallet.safetyStatus
 import org.licash.wallet.checkInHours
+import org.licash.wallet.msat
+import org.licash.wallet.satToMsat
 
 /**
  * A protection at a hub, in a row: how much it covers, how long it has
@@ -221,7 +223,7 @@ private fun Unfolded(
     val state = c.state
     if (state is ContractState.Failed) Line("Why", state.reason)
     // Of what its hub holds, those ending first covering first.
-    if (cover.on) Line("Covers now", sat(c.covers), tag = "covers")
+    if (cover.on) Line("Covers now", msat(c.coversMsat), tag = "covers")
     if (cover.ends != null) Line("Ends by itself in", cover.ends)
     if (!cover.failed) {
         // Until its layout is read, which takes a while, what was paid, the reserve in it.
@@ -332,7 +334,7 @@ internal fun AllowFeeSheet(recovery: Recovery?, busy: Boolean, allow: (ULong) ->
                     "Allow a total fee for it: what the reserve does not cover comes from your onchain coins.",
             )
             Say("It must be in a block soon, within about an hour, or the close fails and the notes it claimed are lost.")
-            AmountField(amount, { amount = it })
+            AmountField(amount, { amount = it }, wholeSat = true)
             if (busy) Say("Waiting for the contract sync under way to finish first.")
             BigButton(
                 if (busy) "Allowing…" else "Allow",
@@ -502,19 +504,20 @@ internal fun paidWaits(value: ULong): String = "Paid with notes: set up once its
  */
 @Composable
 internal fun PaidSheet(q: PaidContractQuote, hub: String, busy: Boolean, pay: () -> Unit, dismiss: () -> Unit) {
-    val total = q.value + q.payout.fee
+    // The coin in whole sat, as on Bitcoin, and its fees in msat of notes.
+    val total = satToMsat(q.value) + q.payout.feeMsat
     Sheet("Protect at $hub", dismiss) {
         Line("Covers up to", sat(q.cap), tag = "paid-cap")
         Line("Coin to this wallet", sat(q.value), tag = "paid-coin")
         Line("Of it into your balance", sat(q.funded), tag = "paid-funded")
-        Line("Its fees", sat(q.payout.fee), tag = "paid-fees")
+        Line("Its fees", msat(q.payout.feeMsat), tag = "paid-fees")
         Line("Through", q.payout.providerName ?: q.payout.provider, tag = "paid-provider")
         Say(
             "Paid from your notes here. Protection is set up on the coin once it confirms, " +
                 "${SETUP_TAKES.replaceFirstChar { it.lowercase() }}. Should it not be, the coin stays yours.",
         )
         BigButton(
-            if (busy) "Paying…" else "Pay ${sat(total)}",
+            if (busy) "Paying…" else "Pay ${msat(total)}",
             Modifier.fillMaxWidth().testTag("pay-paid"),
             busy = busy,
         ) { pay() }

@@ -37,10 +37,10 @@ import org.licash.wallet.TapSession
 import org.licash.wallet.TapStatus
 import org.licash.wallet.Tapped
 import org.licash.wallet.bleReady
-import org.licash.wallet.sat
 import org.licash.wallet.tapOffer
 import org.licash.wallet.tapRead
 import org.licash.wallet.tapped
+import org.licash.wallet.msat
 
 /** How long a code is presented to be tapped, at most: then shown only. */
 private const val PRESENTED_MS = 5 * 60 * 1000L
@@ -79,7 +79,7 @@ fun Presented(engine: Engine, code: String, taken: (String) -> Unit) {
                 take = { json ->
                     engine.receive(json, false).fold(
                         {
-                            said("Received ${sat(it.amount)}")
+                            said("Received ${msat(it.amountMsat)}")
                             TapStatus.TAKEN
                         },
                         { e ->

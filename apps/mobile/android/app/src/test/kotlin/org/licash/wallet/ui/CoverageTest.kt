@@ -21,12 +21,12 @@ class CoverageTest {
     private fun contract(hub: String, cap: ULong, covers: ULong, state: ContractState = ContractState.Protecting) =
         Contract(
             id = "c$cap", hub = hub, state = state, mock = false, cap = cap, price = 1_000uL, funded = 0uL, fundedReceived = false, paidFrom = 50_000uL,
-            protectsUntil = 2_000u, closesAt = 2_100u, funding = null, createdAt = 0L, covers = covers, step = null,
+            protectsUntil = 2_000u, closesAt = 2_100u, funding = null, createdAt = 0L, coversMsat = covers, step = null,
             transfer = null,
         )
 
     private fun hub(terms: ContractTerms?) = Hub(
-        url = one, feeBase = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false, mailbox = false,
+        url = one, feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false, mailbox = false,
         lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
         contracts = terms,
     )
@@ -34,12 +34,12 @@ class CoverageTest {
     @Test
     fun a_hub_counts_only_its_own_contracts_protecting_and_its_own_notes() {
         val contracts = listOf(
-            contract("$one/", 4_096uL, 3_000uL),
+            contract("$one/", 4_096uL, 3_000_000uL),
             contract(one, 8_192uL, 0uL, ContractState.Confirming),
-            contract(two, 4_096uL, 4_096uL),
+            contract(two, 4_096uL, 4_096_000uL),
         )
-        val notes = listOf(Notes(one, 1_024uL, 2uL), Notes(one, 512uL, 3uL), Notes(two, 64uL, 9uL))
-        val cover = hubCover(one, Holding(one, 4_000uL, 1_000uL), contracts, notes)
+        val notes = listOf(Notes(one, 1_024_000uL, 2uL), Notes(one, 512_000uL, 3uL), Notes(two, 64_000uL, 9uL))
+        val cover = hubCover(one, Holding(one, 4_000_000uL, 1_000_000uL), contracts, notes)
         assertEquals(HubCover(held = 5_000uL, covered = 3_000uL, caps = 4_096uL, notes = 5uL), cover)
         assertEquals(2_000uL, cover.missing)
         assertEquals(1_096uL, cover.room)
@@ -56,7 +56,17 @@ class CoverageTest {
         assertEquals("All protected, no room for more", HubCover(4_096uL, 4_096uL, 4_096uL, 2uL).says)
         assertEquals("1 note", HubCover(900uL, 0uL, 0uL, 1uL).noteWords)
         // Never more covered than held, whatever the contracts report.
-        assertEquals(100uL, hubCover(one, Holding(one, 100uL, 0uL), listOf(contract(one, 4_096uL, 500uL)), emptyList()).covered)
+        assertEquals(100uL, hubCover(one, Holding(one, 100_000uL, 0uL), listOf(contract(one, 4_096uL, 500_000uL)), emptyList()).covered)
+    }
+
+    @Test
+    fun a_part_of_a_sat_held_is_never_said_missing() {
+        // 1,000.5 sat held, 1,000.5 covered: a claim pays whole sat, so all of it is protected.
+        val cover = hubCover(one, Holding(one, 1_000_500uL, 0uL), listOf(contract(one, 4_096uL, 1_000_500uL)), emptyList())
+        assertEquals(HubCover(held = 1_000uL, covered = 1_000uL, caps = 4_096uL, notes = 0uL), cover)
+        assertEquals(0uL, cover.missing)
+        // Under a sat held: nothing to protect.
+        assertNull(hubCover(one, Holding(one, 999uL, 0uL), emptyList(), emptyList()).says)
     }
 
     @Test

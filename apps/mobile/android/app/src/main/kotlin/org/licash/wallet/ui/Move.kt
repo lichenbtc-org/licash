@@ -34,9 +34,10 @@ import org.licash.core.LicashException
 import org.licash.core.MoveQuote
 import org.licash.wallet.Engine
 import org.licash.wallet.explain
-import org.licash.wallet.feeOf
 import org.licash.wallet.host
-import org.licash.wallet.sat
+import org.licash.wallet.msat
+import org.licash.wallet.msatFeeOf
+import org.licash.wallet.msatOf
 
 /**
  * Move notes from `from` to another of the wallet's hubs, through a swap
@@ -62,19 +63,19 @@ fun MoveSheet(engine: Engine, from: Holding, hubs: List<Holding>, moved: (Activi
             Group("To") {
                 others.forEachIndexed { i, other ->
                     if (i > 0) Divider()
-                    Choice(to == other.hub, name(other.hub), sat(other.available)) { to = other.hub }
+                    Choice(to == other.hub, name(other.hub), msat(other.availableMsat)) { to = other.hub }
                 }
             }
             Spacer(Modifier.height(16.dp))
             OutlinedTextField(
                 value = text,
-                onValueChange = { text = it.filter(Char::isDigit).take(15) },
+                onValueChange = { text = amountText(it, text) },
                 modifier = Modifier.fillMaxWidth().testTag("move-amount"),
                 label = { Text("Amount") },
                 suffix = { Text("sat") },
-                supportingText = { Text("All ${sat(from.available)} if empty") },
+                supportingText = { Text("All ${msat(from.availableMsat)} if empty") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 shape = RoundedCornerShape(14.dp),
             )
         } else {
@@ -83,19 +84,19 @@ fun MoveSheet(engine: Engine, from: Holding, hubs: List<Holding>, moved: (Activi
                     if (i > 0) Divider()
                     Choice(
                         chosen == i,
-                        "${sat(o.amount)} arrive",
-                        "Fee ${feeOf(o.fee, o.amount)}",
+                        "${msat(o.amountMsat)} arrive",
+                        "Fee ${msatFeeOf(o.feeMsat, o.amountMsat)}",
                         "Through ${o.providerName ?: host(o.provider)}",
                     ) { chosen = i }
                 }
             }
             shown.getOrNull(chosen)?.let { quote ->
-                val split = if (quote.lockFee <= quote.fee) listOf(
-                    "Hub lock fee" to quote.lockFee,
-                    "Swap provider" to quote.fee - quote.lockFee,
+                val split = if (quote.lockFeeMsat <= quote.feeMsat) listOf(
+                    "Hub lock fee" to quote.lockFeeMsat,
+                    "Swap provider" to quote.feeMsat - quote.lockFeeMsat,
                 ) else emptyList()
-                FeeLine("Fee", quote.fee, quote.amount, breakdown = FeeBreakdown(
-                    quote.amount, quote.fee, split,
+                FeeLine("Fee", quote.feeMsat, quote.amountMsat, breakdown = FeeBreakdown(
+                    quote.amountMsat, quote.feeMsat, split,
                     explanation = "The hub lock fee is separate from the provider's quoted cost. No separate miner fee or base/rate terms were supplied.",
                 ))
             }
@@ -115,7 +116,7 @@ fun MoveSheet(engine: Engine, from: Holding, hubs: List<Holding>, moved: (Activi
             error = null
             scope.launch {
                 if (shown == null && target != null) {
-                    val amount = text.toULongOrNull()?.takeIf { it > 0uL }
+                    val amount = msatOf(text)?.takeIf { it > 0uL }
                     engine.moveOffers(from.hub, target, amount)
                         .onSuccess { offers = it; chosen = 0 }
                         .onFailure { error = explain(it) }
@@ -127,11 +128,11 @@ fun MoveSheet(engine: Engine, from: Holding, hubs: List<Holding>, moved: (Activi
                         error = explain(e)
                         // Its fee rose: offered again at the new price, to accept or not.
                         if (e is LicashException.FeeRose) {
-                            val amount = text.toULongOrNull()?.takeIf { it > 0uL }
+                            val amount = msatOf(text)?.takeIf { it > 0uL }
                             engine.moveOffers(from.hub, shown[chosen].to, amount).onSuccess {
                                 offers = it
                                 chosen = 0
-                                error = feeRose(e.agreed, e.asked)
+                                error = feeRose(e.agreedMsat, e.askedMsat)
                             }
                         }
                     }

@@ -30,8 +30,8 @@ import org.licash.core.Kind
 import org.licash.core.NotesOf
 import org.licash.core.PaidTo
 import org.licash.core.State
-import org.licash.wallet.digits
-import org.licash.wallet.sat
+import org.licash.wallet.msat
+import org.licash.wallet.msatDigits
 
 /*
  * The notes a line of the history spent and made, drawn: each a bar as long
@@ -39,13 +39,13 @@ import org.licash.wallet.sat
  * the left, those made on the right by whom they went to.
  */
 
-/** Notes made for one part of a payment: `to` whom, or the wallet's (`null`, as received). */
+/** Notes made for one part of a payment, in msat: `to` whom, or the wallet's (`null`, as received). */
 internal data class Bucket(val to: PaidTo?, val amount: ULong, val notes: List<ULong>)
 
-/** The notes spent, and those made, by whom they went to. */
+/** The notes spent, and those made, by whom they went to: in msat. */
 internal data class Flow(val spent: List<ULong>, val out: List<Bucket>)
 
-/** The bits of `amount`: 1 for 1 sat, 13 for 4,096. */
+/** The bits of `amount`: 1 for 1 msat, 10 for 1 sat (1,000 msat), 13 for 4,096 msat. */
 internal fun bits(amount: ULong): Int = 64 - amount.countLeadingZeroBits()
 
 /**
@@ -54,11 +54,11 @@ internal fun bits(amount: ULong): Int = 64 - amount.countLeadingZeroBits()
  * `null`.
  */
 internal fun flowOf(notes: NotesOf): Flow? {
-    val spent = notes.spent.map { it.amount }
-    val paid = notes.paid.filter { it.amount > 0uL }.sortedBy { it.to.ordinal }.map { Bucket(it.to, it.amount, it.notes) }
+    val spent = notes.spent.map { it.amountMsat }
+    val paid = notes.paid.filter { it.amountMsat > 0uL }.sortedBy { it.to.ordinal }.map { Bucket(it.to, it.amountMsat, it.notesMsat) }
     val out = paid.ifEmpty {
         notes.made.takeIf { it.isNotEmpty() }
-            ?.let { made -> listOf(Bucket(null, made.sumOf { it.amount }, made.map { it.amount })) }
+            ?.let { made -> listOf(Bucket(null, made.sumOf { it.amountMsat }, made.map { it.amountMsat })) }
             .orEmpty()
     }
     return if (spent.isEmpty() && out.isEmpty()) null else Flow(spent, out)
@@ -160,9 +160,9 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
     val rightRows = shown.sumOf { it.second.size }
     val height = maxOf(HEAD + ROW * leftRows, HEAD * shown.size + ROW * rightRows)
     val described = buildString {
-        append("Spent ").append(flow.spent.joinToString { digits(it) }.ifEmpty { "none" }).append(". ")
+        append("Spent ").append(flow.spent.joinToString { msatDigits(it) }.ifEmpty { "none" }).append(". ")
         shown.forEach { (b, notes) ->
-            append(shortTo(activity.kind, b.to)).append(": ").append(notes.joinToString { digits(it) }).append(". ")
+            append(shortTo(activity.kind, b.to)).append(": ").append(notes.joinToString { msatDigits(it) }).append(". ")
         }
     }
     Text(
@@ -183,7 +183,7 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
 
         // Spent: bars ending at the column's edge, amounts outside.
         var y = (size.height - (HEAD + ROW * leftRows).toPx()) / 2
-        val heading = if (flow.spent.isEmpty()) from(activity.kind) else "Spent · ${sat(flow.spent.sumOf { it })}"
+        val heading = if (flow.spent.isEmpty()) from(activity.kind) else "Spent · ${msat(flow.spent.sumOf { it })}"
         label(measurer, heading, small.copy(color = spentColor), 0f, y + text, leftEdge)
         y += HEAD.toPx()
         val ends = mutableListOf<Offset>()
@@ -191,7 +191,7 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
         for (amount in flow.spent) {
             val len = length(amount)
             bar(Offset(leftEdge - len, y + (row - BAR.toPx()) / 2), len, spentColor, 0.8f)
-            label(measurer, digits(amount), small.copy(color = spentColor), 0f, y + text, leftEdge - len - 4.dp.toPx(), end = true)
+            label(measurer, msatDigits(amount), small.copy(color = spentColor), 0f, y + text, leftEdge - len - 4.dp.toPx(), end = true)
             ends += Offset(leftEdge, y + row / 2)
             y += row
         }
@@ -202,7 +202,7 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
         y = (size.height - (HEAD * shown.size + ROW * rightRows).toPx()) / 2
         for ((bucket, notes) in shown) {
             val color = colorOf(bucket.to)
-            val title = "${shortTo(activity.kind, bucket.to)} · ${sat(bucket.amount)}"
+            val title = "${shortTo(activity.kind, bucket.to)} · ${msat(bucket.amount)}"
             label(measurer, title, small.copy(color = color), rightEdge, y + text, w - rightEdge)
             y += HEAD.toPx()
             val faint = pending && bucket.notes.isEmpty()
@@ -210,7 +210,7 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
                 val len = length(amount)
                 curve(middle, Offset(rightEdge, y + row / 2), color.copy(alpha = if (faint) 0.25f else 0.55f))
                 bar(Offset(rightEdge, y + (row - BAR.toPx()) / 2), len, color, if (faint) 0.35f else 1f)
-                label(measurer, digits(amount), small.copy(color = color), rightEdge + len + 4.dp.toPx(), y + text, w - rightEdge - len - 4.dp.toPx())
+                label(measurer, msatDigits(amount), small.copy(color = color), rightEdge + len + 4.dp.toPx(), y + text, w - rightEdge - len - 4.dp.toPx())
                 y += row
             }
         }

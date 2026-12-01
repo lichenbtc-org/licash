@@ -11,12 +11,17 @@ import org.licash.core.ContractRange
 import org.licash.core.InvoiceQuote
 import org.licash.core.Rate
 import org.licash.wallet.digits
+import org.licash.wallet.msat
 import org.licash.wallet.percent
 import org.licash.wallet.sat
+import org.licash.wallet.satToMsat
 import org.licash.wallet.share
 import java.math.BigInteger
 
-/** Only supplied or recorded components, never inferred from current terms. */
+/**
+ * A fee and what it is of, in msat, as notes count: only supplied or
+ * recorded components, never inferred from current terms.
+ */
 internal data class FeeBreakdown(
     val amount: ULong,
     val fee: ULong,
@@ -33,8 +38,9 @@ internal fun recordedFee(amount: ULong, fee: ULong, components: List<Pair<String
     explanation = "Recorded cost only. Base/rate terms and any further recipient split were not saved. A pending or refunded cost may not be final.",
 )
 
+/** A contract's setup `cost` for covering up to `amount`, both in sat on Bitcoin. */
 internal fun setupCost(amount: ULong, cost: ULong) = FeeBreakdown(
-    amount, cost,
+    satToMsat(amount), satToMsat(cost),
     explanation = "Setup cost relative to the maximum payout, not a payment fee. A separate hub-fee and reserve split is not supplied here; reserves may return during recovery.",
     title = "Setup cost", totalLabel = "Total cost", amountLabel = "Maximum payout",
 )
@@ -59,7 +65,7 @@ internal fun contractCost(range: ContractRange, cap: ULong, fee: ContractFee, fu
         " and ${percent(range.ppmYearFunded.toULong())} a year on the ${digits(funded)} sat you fund yourself, " +
             "paid from your coin and joining your balance once its funding confirms"
     return FeeBreakdown(
-        cap, fee.cost(), feeParts(fee.cost(), parts),
+        satToMsat(cap), satToMsat(fee.cost()), feeParts(satToMsat(fee.cost()), parts.map { (who, sat) -> who to satToMsat(sat) }),
         explanation = flatFee(fee.opening, cap, range.maxCap) +
             "Interest: ${percent(range.ppmYear.toULong())} a year on the ${digits(hubs)} sat the hub " +
             "funds$yours. Not in this cost: your reserve, which comes back to you.",
@@ -103,8 +109,8 @@ internal fun feeParts(fee: ULong, parts: List<Pair<String, ULong>>): List<Pair<S
 }
 
 /**
- * A payout's fee: the hub's on the lock, the payout provider's (its coin's
- * miners in it) and the claim's miners; `quoted`, before it is made.
+ * A payout's fee, in msat: the hub's on the lock, the payout provider's (its
+ * coin's miners in it) and the claim's miners; `quoted`, before it is made.
  */
 internal fun payoutFee(amount: ULong, fee: ULong, hub: ULong, provider: ULong, network: ULong, quoted: Boolean): FeeBreakdown {
     val parts = feeParts(fee, listOf("Hub" to hub, "Payout provider" to provider, "Bitcoin network" to network))
@@ -122,19 +128,19 @@ internal fun payoutFee(amount: ULong, fee: ULong, hub: ULong, provider: ULong, n
  */
 internal fun invoiceFee(quote: InvoiceQuote): FeeBreakdown {
     val provider = quote.provider
-    val parts = feeParts(quote.fee, listOf("Hub" to provider.lockFee, "Swap provider" to provider.fee))
-    return if (parts.isEmpty()) FeeBreakdown(quote.amount, quote.fee)
-    else FeeBreakdown(quote.amount, quote.fee, parts, explanation = "The swap provider's fee includes Lightning routing.")
+    val parts = feeParts(quote.feeMsat, listOf("Hub" to provider.lockFeeMsat, "Swap provider" to provider.feeMsat))
+    return if (parts.isEmpty()) FeeBreakdown(quote.amountMsat, quote.feeMsat)
+    else FeeBreakdown(quote.amountMsat, quote.feeMsat, parts, explanation = "The swap provider's fee includes Lightning routing.")
 }
 
 /**
  * Said before paying a provider's `fee` on `amount` above the `usual` one
- * ([org.licash.core.usualFee]): paid if she agrees, never refused for it.
- * None at or below it.
+ * ([org.licash.core.usualFeeMsat]), all in msat: paid if she agrees, never
+ * refused for it. None at or below it.
  */
 internal fun highFee(fee: ULong, amount: ULong, usual: ULong): String? =
     if (fee <= usual) null else "High fee: ${share(fee, amount)} of the amount, more than the usual " +
-        "${sat(usual)}. Pay only if that's fine with you."
+        "${msat(usual)}. Pay only if that's fine with you."
 
 /** A move's fee as recorded: the hub's on the lock and the swap provider's. */
 internal fun swapFee(amount: ULong, fee: ULong, hub: ULong, provider: ULong): FeeBreakdown {
@@ -143,7 +149,7 @@ internal fun swapFee(amount: ULong, fee: ULong, hub: ULong, provider: ULong): Fe
     else FeeBreakdown(amount, fee, parts, explanation = "As recorded. Base and rate terms were not saved.")
 }
 
-/** Match the SDK's base plus relative fee, rounded up and saturating. */
+/** Match the SDK's base plus relative fee, in msat, rounded up to a msat and saturating. */
 internal fun relativeFee(amount: ULong, ppm: ULong): ULong {
     val numerator = amount.toString().toBigInteger() * ppm.toString().toBigInteger()
     return ((numerator + BigInteger.valueOf(999_999)) / BigInteger.valueOf(1_000_000))
@@ -152,7 +158,7 @@ internal fun relativeFee(amount: ULong, ppm: ULong): ULong {
 
 internal fun feeDue(amount: ULong, rate: Rate): ULong {
     val relative = relativeFee(amount, rate.ppm)
-    return if (ULong.MAX_VALUE - relative < rate.base) ULong.MAX_VALUE else relative + rate.base
+    return if (ULong.MAX_VALUE - relative < rate.baseMsat) ULong.MAX_VALUE else relative + rate.baseMsat
 }
 
 @Composable
@@ -161,7 +167,7 @@ internal fun FeeLine(
     fee: ULong,
     amount: ULong,
     tag: String = "fee",
-    value: String = if (fee == 0uL) "None" else sat(fee),
+    value: String = if (fee == 0uL) "None" else msat(fee),
     breakdown: FeeBreakdown = FeeBreakdown(amount, fee),
     modifier: Modifier = Modifier,
 ) {
@@ -173,18 +179,18 @@ internal fun FeeLine(
 @Composable
 internal fun FeeSheet(fee: FeeBreakdown, dismiss: () -> Unit) {
     Sheet(fee.title, dismiss) {
-        Line(fee.amountLabel, sat(fee.amount))
+        Line(fee.amountLabel, msat(fee.amount))
         fee.components.forEach { (recipient, amount) ->
-            Line(recipient, sat(amount), share = share(amount, fee.amount))
+            Line(recipient, msat(amount), share = share(amount, fee.amount))
         }
         fee.rate?.let { rate ->
-            Line("Base fee", sat(rate.base))
+            Line("Base fee", msat(rate.baseMsat))
             Line("Rate", percent(rate.ppm))
             val relative = relativeFee(fee.amount, rate.ppm)
-            Line("${percent(rate.ppm)} × ${sat(fee.amount)}", sat(relative))
-            Say("The relative fee is rounded up to a whole satoshi.")
+            Line("${percent(rate.ppm)} × ${msat(fee.amount)}", msat(relative))
+            Say("The relative fee is rounded up to a whole millisatoshi.")
         }
-        Line(fee.totalLabel, sat(fee.fee), share = share(fee.fee, fee.amount))
+        Line(fee.totalLabel, msat(fee.fee), share = share(fee.fee, fee.amount))
         Say(fee.explanation)
     }
 }

@@ -16,7 +16,7 @@ import org.licash.core.State
 import org.licash.core.Unlink
 import org.licash.core.Way
 import org.licash.wallet.digits
-import org.licash.wallet.sat
+import org.licash.wallet.msat
 
 /*
  * What the Stats screen says, worked out from the core's events: the
@@ -109,9 +109,9 @@ internal fun label(
     }
 }
 
-/** How many of a thing, and what they came to. */
+/** How many of a thing, and what they came to, in msat. */
 internal data class Tally(val count: Int = 0, val amount: ULong = 0uL) {
-    operator fun plus(event: StatEvent) = Tally(count + 1, amount + event.amount)
+    operator fun plus(event: StatEvent) = Tally(count + 1, amount + event.amountMsat)
 }
 
 /** What a kind of thing cost, as its usual (median) and its average, over `count` done. */
@@ -210,20 +210,20 @@ internal fun summarize(events: List<StatEvent>, unlinks: List<Unlink>, span: Spa
 internal fun fees(events: List<StatEvent>): Fees {
     var f = Fees()
     for (e in events) {
-        if (e.fee == 0uL) continue
-        val told = (e.hubFee ?: 0uL) + (e.providerFee ?: 0uL) + (e.networkFee ?: 0uL)
+        if (e.feeMsat == 0uL) continue
+        val told = (e.hubFeeMsat ?: 0uL) + (e.providerFeeMsat ?: 0uL) + (e.networkFeeMsat ?: 0uL)
         f = f.copy(
-            total = f.total + e.fee,
-            hub = f.hub + (e.hubFee ?: 0uL),
-            provider = f.provider + (e.providerFee ?: 0uL),
-            network = f.network + (e.networkFee ?: 0uL),
-            unsplit = f.unsplit + (if (e.fee > told) e.fee - told else 0uL),
+            total = f.total + e.feeMsat,
+            hub = f.hub + (e.hubFeeMsat ?: 0uL),
+            provider = f.provider + (e.providerFeeMsat ?: 0uL),
+            network = f.network + (e.networkFeeMsat ?: 0uL),
+            unsplit = f.unsplit + (if (e.feeMsat > told) e.feeMsat - told else 0uL),
         )
         f = when (e.flow) {
-            Purpose.SENT -> f.copy(sending = f.sending + (e.way to ((f.sending[e.way] ?: 0uL) + e.fee)))
-            Purpose.MOVED -> f.copy(moving = f.moving + e.fee)
-            in UPKEEP -> f.copy(upkeep = f.upkeep + e.fee)
-            Purpose.PROTECTION -> f.copy(protection = f.protection + e.fee)
+            Purpose.SENT -> f.copy(sending = f.sending + (e.way to ((f.sending[e.way] ?: 0uL) + e.feeMsat)))
+            Purpose.MOVED -> f.copy(moving = f.moving + e.feeMsat)
+            in UPKEEP -> f.copy(upkeep = f.upkeep + e.feeMsat)
+            Purpose.PROTECTION -> f.copy(protection = f.protection + e.feeMsat)
             else -> f
         }
     }
@@ -233,8 +233,8 @@ internal fun fees(events: List<StatEvent>): Fees {
 /** What `events`, all done, cost: none if there are none. */
 internal fun costs(events: List<StatEvent>): Costs? {
     if (events.isEmpty()) return null
-    val fees = events.map { it.fee }
-    val ratios = events.filter { it.amount > 0uL }.map { it.fee.toDouble() / it.amount.toDouble() * 1_000_000 }
+    val fees = events.map { it.feeMsat }
+    val ratios = events.filter { it.amountMsat > 0uL }.map { it.feeMsat.toDouble() / it.amountMsat.toDouble() * 1_000_000 }
     val times = events.mapNotNull { it.took?.toLong() }
     return Costs(
         count = events.size,
@@ -266,7 +266,7 @@ internal fun ppmShare(ppm: Long?): String? =
 
 /** A fee and its share: `12 sat · 0.24%`, `None` for nothing. */
 internal fun cost(fee: ULong, ppm: Long?): String =
-    if (fee == 0uL) "None" else sat(fee) + (ppmShare(ppm)?.let { " · $it" } ?: "")
+    if (fee == 0uL) "None" else msat(fee) + (ppmShare(ppm)?.let { " · $it" } ?: "")
 
 /** A span of seconds as short as it can be said: `4 s`, `2 min`, `3 h`, `2 days`. */
 internal fun took(seconds: Long): String = when {
@@ -278,7 +278,7 @@ internal fun took(seconds: Long): String = when {
 }
 
 /** `3 · 12,345 sat`: how many, and what they came to. */
-internal fun tallied(t: Tally): String = "${digits(t.count.toULong())} · ${sat(t.amount)}"
+internal fun tallied(t: Tally): String = "${digits(t.count.toULong())} · ${msat(t.amount)}"
 
 /**
  * The instants to read the balance at across `span`, up to `now`: the
@@ -303,7 +303,7 @@ internal data class Change(val start: ULong, val end: ULong) {
     val by get() = if (end >= start) end - start else start - end
 }
 
-internal val BalancePoint.total: ULong get() = licash + bitcoin
+internal val BalancePoint.total: ULong get() = licashMsat + bitcoinMsat
 
 /** The change over `points`, none if there is no point. */
 internal fun change(points: List<BalancePoint>): Change? =

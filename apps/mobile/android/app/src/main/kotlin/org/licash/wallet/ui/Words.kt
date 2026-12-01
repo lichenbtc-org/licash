@@ -21,6 +21,7 @@ import org.licash.core.Transfer
 import org.licash.wallet.credit
 import org.licash.wallet.digits
 import org.licash.wallet.host
+import org.licash.wallet.msat
 import org.licash.wallet.percent
 import org.licash.wallet.sat
 import org.licash.wallet.total
@@ -37,7 +38,7 @@ import kotlin.math.roundToLong
 /** How much of what the wallet holds is protected: all, some or none of it. */
 enum class Shield { ALL, SOME, NONE }
 
-/** Of what is protected, what is `bitcoin` held and what `contracts` cover: in sat. */
+/** Of what is protected, what is `bitcoin` held and what `contracts` cover: in msat. */
 data class SafeSplit(val bitcoin: ULong, val contracts: ULong)
 
 /** `share`'s protected part split into what is on Bitcoin, `onBitcoin` at most, and what contracts cover. */
@@ -46,7 +47,7 @@ fun safeSplit(share: Protection, onBitcoin: ULong): SafeSplit {
     return SafeSplit(bitcoin, share.protected - bitcoin)
 }
 
-/** What the wallet holds, as `protected` and `open`, the rest: in sat. */
+/** What the wallet holds, as `protected` and `open`, the rest: in msat. */
 data class Protection(val protected: ULong, val open: ULong) {
     val total: ULong get() = protected + open
 
@@ -220,26 +221,25 @@ fun name(url: String): String {
     }
 }
 
-/** A fee, as short as it can be said: `None`, `10 sat`, `0.5%`, `10 sat + 0.5%`. */
+/** A fee, as short as it can be said: `None`, `10 sat`, `0.5%`, `0.1 sat + 0.5%`. */
 fun charge(rate: Rate): String = when {
-    rate.base == 0uL && rate.ppm == 0uL -> "None"
-    rate.ppm == 0uL -> sat(rate.base)
-    rate.base == 0uL -> percent(rate.ppm)
-    else -> "${sat(rate.base)} + ${percent(rate.ppm)}"
+    rate.baseMsat == 0uL && rate.ppm == 0uL -> "None"
+    rate.ppm == 0uL -> msat(rate.baseMsat)
+    rate.baseMsat == 0uL -> percent(rate.ppm)
+    else -> "${msat(rate.baseMsat)} + ${percent(rate.ppm)}"
 }
 
 /**
  * What a hub charges a payment in Licash: its rate and, if it charges for
  * the notes a payment makes, that for each: `1 sat + 0.01% + 0.1 sat a note`.
  */
-fun paying(hub: Hub): String = paying(Rate(hub.feeBase, hub.feePpm), hub.feeOutputMsat)
+fun paying(hub: Hub): String = paying(Rate(hub.feeBaseMsat, hub.feePpm), hub.feeOutputMsat)
 
 /** [paying], of a `rate` and a fee of `outputMsat` thousandths of a sat for each note made. */
 fun paying(rate: Rate, outputMsat: ULong): String {
     if (outputMsat == 0uL) return charge(rate)
-    val (whole, rest) = outputMsat / 1_000uL to outputMsat % 1_000uL
-    val each = if (rest == 0uL) sat(whole) else "$whole.${rest.toString().padStart(3, '0').trimEnd('0')} sat"
-    return if (rate.base == 0uL && rate.ppm == 0uL) "$each a note" else "${charge(rate)} + $each a note"
+    val each = msat(outputMsat)
+    return if (rate.baseMsat == 0uL && rate.ppm == 0uL) "$each a note" else "${charge(rate)} + $each a note"
 }
 
 /** A fee a hub changed since it was agreed to: what it is on, what it is `now`, and what was `agreed`. */
@@ -267,18 +267,34 @@ const val RAISED_MEANS = "This hub raised its fees since your protection there s
 internal fun optimizationCost(fee: ULong, state: State): String = when {
     state == State.FAILED -> "Not charged"
     fee == 0uL -> "Free"
-    else -> "Fee ${sat(fee)}"
+    else -> "Fee ${msat(fee)}"
+}
+
+/** The notes of under a sat, in msat, largest first, as hubs issue them. */
+private val SUB_SAT = listOf(500uL, 100uL, 50uL, 10uL, 5uL, 1uL)
+
+/** The fewest notes `amount` msat is made in: a sat's powers of two, and [SUB_SAT] for the rest. */
+internal fun notesIn(amount: ULong): ULong {
+    val sat = amount / 1_000uL
+    var rest = amount % 1_000uL
+    var notes = sat.countOneBits().toULong()
+    for (d in SUB_SAT) {
+        notes += rest / d
+        rest %= d
+    }
+    return notes
 }
 
 /**
- * The most a hub charges on paying `amount`, said before the notes it
- * takes are known: its rate on the amount, and its fee on as many notes
- * as the amount and what is left of it can be made in.
+ * The most a hub charges on paying `amount`, in msat, said before the
+ * notes it takes are known: its rate on the amount, and its fee on as many
+ * notes as the amount and what is left of it can be made in.
  */
 fun payingUpTo(hub: Hub, amount: ULong): ULong {
-    val notes = 2uL * (ULong.SIZE_BITS - amount.countLeadingZeroBits()).toULong()
-    val made = (hub.feeOutputMsat * notes + 500uL) / 1_000uL
-    val due = feeDue(amount, org.licash.core.Rate(hub.feeBase, hub.feePpm))
+    val sat = amount / 1_000uL
+    val notes = 2uL * ((ULong.SIZE_BITS - sat.countLeadingZeroBits()).toULong() + notesIn(amount % 1_000uL))
+    val made = if (notes != 0uL && hub.feeOutputMsat > ULong.MAX_VALUE / notes) ULong.MAX_VALUE else hub.feeOutputMsat * notes
+    val due = feeDue(amount, org.licash.core.Rate(hub.feeBaseMsat, hub.feePpm))
     return if (ULong.MAX_VALUE - due < made) ULong.MAX_VALUE else due + made
 }
 
@@ -441,7 +457,7 @@ fun shown(contract: Contract, now: Long): Boolean = when (contract.state) {
  * nothing was paid, and it is the owner's to accept at the new price.
  */
 fun feeRose(agreed: ULong, asked: ULong): String =
-    "The fee went up from ${sat(agreed)} to ${sat(asked)} since it was quoted. Nothing was paid: " +
+    "The fee went up from ${msat(agreed)} to ${msat(asked)} since it was quoted. Nothing was paid: " +
         "see the new price to accept it."
 
 /** `amount` sat in bitcoin, as a payment link says it: `0.00033000`. */

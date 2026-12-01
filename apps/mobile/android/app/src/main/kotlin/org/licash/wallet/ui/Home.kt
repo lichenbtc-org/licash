@@ -52,9 +52,8 @@ import org.licash.core.Holding
 import org.licash.wallet.Engine
 import org.licash.wallet.behind
 import org.licash.wallet.Ui
-import org.licash.wallet.digits
-import org.licash.wallet.sat
 import org.licash.wallet.total
+import org.licash.wallet.msatDigits
 
 /**
  * Home, at a glance: what the wallet holds, how much of it is protected,
@@ -187,7 +186,7 @@ private const val GRAYED = 0.38f
 @Composable
 private fun Total(ui: Ui, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val figure = digits(ui.balance.total)
+    val figure = msatDigits(ui.balance.total)
     Row(
         Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = open).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.Bottom,

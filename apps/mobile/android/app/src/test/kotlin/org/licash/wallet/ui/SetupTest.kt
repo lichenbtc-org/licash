@@ -17,7 +17,7 @@ import org.licash.wallet.Ui
 
 class SetupTest {
     private fun hub() = Hub(
-        url = "https://hub.example", feeBase = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false,
+        url = "https://hub.example", feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false,
         mailbox = false,
         lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
         contracts = null,
@@ -26,7 +26,7 @@ class SetupTest {
     private fun contract(createdAt: Long, state: ContractState) = Contract(
         id = "c$createdAt", hub = "https://hub.example", state = state, mock = false, cap = 131_071uL, price = 1_000uL,
         funded = 0uL, fundedReceived = false, paidFrom = 50_000uL, protectsUntil = 2_000u, closesAt = 2_100u,
-        funding = null, createdAt = createdAt, covers = 0uL, step = null, transfer = null,
+        funding = null, createdAt = createdAt, coversMsat = 0uL, step = null, transfer = null,
     )
 
     private val offer = ContractQuote(

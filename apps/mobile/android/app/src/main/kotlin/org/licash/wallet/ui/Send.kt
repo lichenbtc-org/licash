@@ -65,18 +65,20 @@ import org.licash.core.PayQuote
 import org.licash.core.PayoutQuote
 import org.licash.core.Scanned
 import org.licash.core.State
-import org.licash.core.usualFee
+import org.licash.core.usualFeeMsat
 import org.licash.wallet.AppLog
 import org.licash.wallet.Engine
 import org.licash.wallet.behind
 import org.licash.wallet.Ui
 import org.licash.wallet.explain
-import org.licash.wallet.feeOf
+import org.licash.wallet.msat
+import org.licash.wallet.msatFeeOf
 import org.licash.wallet.host
 import org.licash.wallet.noHub
 import org.licash.wallet.noPayout
 import org.licash.wallet.offeredInstead
 import org.licash.wallet.sat
+import org.licash.wallet.satToMsat
 import org.licash.wallet.share
 import org.licash.wallet.TapSession
 import org.licash.wallet.TapStatus
@@ -86,6 +88,7 @@ import org.licash.wallet.tapSeal
 import org.licash.wallet.sharePayment
 import org.licash.wallet.sharePaymentText
 
+/** Amounts in msat, as notes count, but those of payouts on Bitcoin, in sat. */
 private sealed interface Step {
     data object Looking : Step
     /** A code to pay in notes. */
@@ -201,9 +204,9 @@ fun Send(
     fun tooLittle(e: Throwable, title: String = "Couldn't pay"): Step {
         val why = explain(e)
         val b = ui.balance
-        val bitcoin = b.onchain + b.moving + b.opening + ui.incoming.sumOf { it.amount }
+        val bitcoin = satToMsat(b.onchain + b.moving + b.opening) + ui.incoming.sumOf { it.amountMsat }
         val addable = addable(b, ui.opening != null)
-        return when (lack(e is LicashException.Insufficient, noHub(e), b.notes, bitcoin, ui.offer != null)) {
+        return when (lack(e is LicashException.Insufficient, noHub(e), b.notesMsat, bitcoin, ui.offer != null)) {
             Lack.OFFER -> Step.AddFirst(why, addable, offered = true)
             Lack.BITCOIN -> Step.AddFirst(why, addable, offered = false)
             Lack.NOTHING -> Step.NothingYet(why)
@@ -213,7 +216,7 @@ fun Send(
 
     suspend fun taking(payment: String, trust: Boolean): Step =
         engine.receive(payment, trust).fold(
-            { Step.Received(it.amount) },
+            { Step.Received(it.amountMsat) },
             { e ->
                 when (e) {
                     is LicashException.UnknownHub -> Step.Trust(payment, e.url)
@@ -253,7 +256,7 @@ fun Send(
     // What it takes asked first: an amount to choose, unless it takes one only.
     suspend fun asking(text: String): Step {
         val pay = engine.lnurlPay(text).getOrElse { return Step.Failed(explain(it), "Can't pay this") }
-        return if (pay.min == pay.max) invoicing(pay, pay.min) else Step.Lnurl(pay)
+        return if (pay.minMsat == pay.maxMsat) invoicing(pay, pay.minMsat) else Step.Lnurl(pay)
     }
 
     // Read from a payee's phone tapped, `tapped` is its session: else none,
@@ -274,10 +277,10 @@ fun Send(
                             else -> Step.Failed("To cash out, scan or paste an onchain address.", "Not an onchain address")
                         }
                         scanned is Scanned.Code -> when {
-                            scanned.notes -> Step.Paying(text, scanned.amount)
+                            scanned.notes -> Step.Paying(text, scanned.amountMsat)
                             else -> Step.Failed("This address names no hub you use, and no onchain address to pay.", "Can't pay this")
                         }
-                        scanned is Scanned.Visit -> Step.Visit(text, scanned.amount)
+                        scanned is Scanned.Visit -> Step.Visit(text, scanned.amountMsat)
                         scanned is Scanned.Bitcoin -> when (val asked = scanned.amount) {
                             null -> Step.Address(scanned.address)
                             else -> quoting(scanned.address, asked)
@@ -300,7 +303,7 @@ fun Send(
     // more than agreed, and the payment made `again` then; a fee risen since
     // quoted, to `requote` and confirm at the new price.
     suspend fun unpaid(e: Throwable, requote: (() -> Unit)? = null, again: () -> Unit): Step {
-        if (e is LicashException.FeeRose && requote != null) return Step.FeeRose(e.agreed, e.asked, requote)
+        if (e is LicashException.FeeRose && requote != null) return Step.FeeRose(e.agreedMsat, e.askedMsat, requote)
         val hub = (e as? LicashException.FeesRaised)?.hub
         val raised = hub?.let { engine.feesRaised(it).getOrNull() }
         return if (raised == null) Step.Failed(explain(e)) else Step.Approve(raised, again)
@@ -322,7 +325,7 @@ fun Send(
 
     suspend fun paying(code: String, amount: ULong?): Step =
         engine.pay(code, amount, noteOf(note), shareAs.takeIf { shareCode }).fold(
-            { handedOver(Step.Sent(it.amount, it.handover, code, it.kept), it.id) },
+            { handedOver(Step.Sent(it.amountMsat, it.handover, code, it.kept), it.id) },
             { e ->
                 when (e) {
                     is LicashException.Pending -> Step.Later()
@@ -348,7 +351,7 @@ fun Send(
         scope.launch {
             step = engine.payQuote(s.code, amount).fold(
                 { quote ->
-                    if (quote.trusted && quote.swapFrom == null && shown != null && quote.fee <= shown) {
+                    if (quote.trusted && quote.swapFrom == null && shown != null && quote.feeMsat <= shown) {
                         step = Step.Busy
                         paying(s.code, amount)
                     } else {
@@ -371,7 +374,7 @@ fun Send(
         step = Step.Busy
         scope.launch {
             step = engine.payInvoice(text, quote).fold(
-                { if (it.state == State.DONE) Step.Paid(it.amount, it.fee) else Step.Later(it) },
+                { if (it.state == State.DONE) Step.Paid(it.amountMsat, it.feeMsat) else Step.Later(it) },
                 { e -> unpaid(e, { requoteInvoice(text) }) { payInvoice(text, quote) } },
             )
         }
@@ -381,7 +384,7 @@ fun Send(
         step = Step.Busy
         scope.launch {
             step = engine.payOut(quote, asked).fold(
-                { Step.PayingOut(it.amount, quote.depth, it) },
+                { Step.PayingOut(it.amountMsat, quote.depth, it) },
                 { e -> unpaid(e, { quote(quote.address, asked) }) { payOut(quote, asked) } },
             )
         }
@@ -469,7 +472,7 @@ fun Send(
                                                 val name = o.providerName ?: host(provider)
                                                 Offer(
                                                     name,
-                                                    "Fees ${feeOf(o.quote.fee, o.quote.amount)}" + if (o.known) ", used before" else "",
+                                                    "Fees ${msatFeeOf(o.quote.feeMsat, o.quote.amountMsat)}" + if (o.known) ", used before" else "",
                                                     provider == current,
                                                 ) {
                                                     step = Step.Planning
@@ -504,7 +507,7 @@ fun Send(
                                                 val through = o.provider.name ?: host(o.provider.url)
                                                 Offer(
                                                     through,
-                                                    "Fees ${feeOf(o.fee, o.amount)}, from ${name(o.hub)}",
+                                                    "Fees ${msatFeeOf(o.feeMsat, o.amountMsat)}, from ${name(o.hub)}",
                                                     o == s.quote,
                                                 ) { step = Step.Invoice(s.text, o) }
                                             }
@@ -526,7 +529,7 @@ fun Send(
                                             offers.map { o ->
                                                 Offer(
                                                     o.providerName ?: host(o.provider),
-                                                    "Fees ${feeOf(o.fee, o.amount)}, pays ${sat(o.amount)}",
+                                                    "Fees ${msatFeeOf(o.feeMsat, satToMsat(o.amount))}, pays ${sat(o.amount)}",
                                                     o.provider == s.quote.provider,
                                                 ) { step = Step.Payout(o, s.asked) }
                                             }
@@ -535,12 +538,12 @@ fun Send(
                                 }
                             }
                             is Step.PayingOut -> Told(
-                                "Sending ${sat(s.amount)}",
+                                "Sending ${msat(s.amount)}",
                                 "Arrives in ${arrives(s.depth, LocalBlockSeconds.current)}",
                                 back,
                                 progress = s.activity?.let { a -> progress?.let { { it(a) } } },
                             )
-                            is Step.Paid -> Done("Paid ${sat(s.amount)}", back, if (s.fee > 0uL) "Fee ${feeOf(s.fee, s.amount)}" else null)
+                            is Step.Paid -> Done("Paid ${msat(s.amount)}", back, if (s.fee > 0uL) "Fee ${msatFeeOf(s.fee, s.amount)}" else null)
                             is Step.Sent -> {
                                 Sent(s, back)
                                 s.code?.let { SaveContact(engine, it) }
@@ -552,7 +555,7 @@ fun Send(
                                 back,
                                 progress = underWay(s.activity, ui.history)?.let { a -> progress?.let { { it(a) } } },
                             )
-                            is Step.Received -> Done("Received ${sat(s.amount)}", back)
+                            is Step.Received -> Done("Received ${msat(s.amount)}", back)
                             is Step.NoNote -> Ask(
                                 "Send without the note?",
                                 "${name(s.hub)} can't carry a note with a payment. They would get the payment, but not your note" +
@@ -593,7 +596,7 @@ fun Send(
                                 val protectable = offer != null && fitting(offer).isNotEmpty()
                                 Outcome(
                                     Tone.ASK,
-                                    if (ui.balance.notes > 0uL) "Not enough in your balance" else "Your bitcoin isn't in your balance yet",
+                                    if (ui.balance.notesMsat > 0uL) "Not enough in your balance" else "Your bitcoin isn't in your balance yet",
                                     "${s.why}\n\n" + addFirst(s.addable, protectable),
                                     detailTag = "ask",
                                 ) {
@@ -613,7 +616,7 @@ fun Send(
                                             step = Step.Busy
                                             scope.launch {
                                                 step = engine.moveLargest().fold(
-                                                    { Step.Adding(it.amount) },
+                                                    { Step.Adding(it.amountMsat) },
                                                     { Step.Failed(explain(it), "Couldn't add it") },
                                                 )
                                             }
@@ -626,7 +629,7 @@ fun Send(
                                     BigButton("Cancel", Modifier.fillMaxWidth().testTag("cancel"), quiet = true, onClick = back)
                                 }
                             }
-                            is Step.Adding -> Told("Adding ${sat(s.amount)}", ADDING, back)
+                            is Step.Adding -> Told("Adding ${msat(s.amount)}", ADDING, back)
                             is Step.TooMuch -> Outcome(
                                 Tone.ASK,
                                 "Can't send that much onchain",
@@ -677,15 +680,15 @@ internal const val RECEIVE_FIRST = "You pay from your balance, and it is empty. 
 /** One fact of a payment to confirm: `tag` names its value, for the tests; a fee's `share` of the amount. */
 private class Fact(val label: String, val value: String, val tag: String, val share: String? = null, val fee: FeeBreakdown? = null)
 
-/** What a payment costs and when it arrives, to confirm it by: with what it comes to, if it costs. */
+/** What a payment costs and when it arrives, to confirm it by, in msat: with what it comes to, if it costs. */
 private fun costs(
     amount: ULong,
     fee: ULong,
     arrives: String,
     breakdown: FeeBreakdown = FeeBreakdown(amount, fee),
 ): List<Fact> = listOfNotNull(
-    Fact("Fee", if (fee == 0uL) "None" else sat(fee), "fee", share(fee, amount), breakdown),
-    if (fee > 0uL) Fact("Total", sat(amount + fee), "total") else null,
+    Fact("Fee", if (fee == 0uL) "None" else msat(fee), "fee", share(fee, amount), breakdown),
+    if (fee > 0uL) Fact("Total", msat(amount + fee), "total") else null,
     Fact("Arrives", arrives, "arrives"),
 )
 
@@ -709,7 +712,7 @@ private fun Confirm(
 ) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(32.dp))
-        Text(sat(amount), modifier = Modifier.testTag("paying"), style = Heading)
+        Text(msat(amount), modifier = Modifier.testTag("paying"), style = Heading)
         head()
         Facts(facts)
         Waited(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
@@ -763,7 +766,7 @@ private fun Paying(
         if (s.asked == null) {
             AmountField(amount, { amount = it })
         } else {
-            Text(sat(s.asked), modifier = Modifier.testTag("paying"), style = Heading)
+            Text(msat(s.asked), modifier = Modifier.testTag("paying"), style = Heading)
         }
         if (!s.visit) {
             Facts(
@@ -771,13 +774,13 @@ private fun Paying(
                     Fact("To", payee(engine, s.code), "to"),
                     Fact(
                         "Fee",
-                        fee?.let { if (it == 0uL) "None" else if (exact != null) sat(it) else "Up to ${sat(it)}" } ?: "",
+                        fee?.let { if (it == 0uL) "None" else if (exact != null) msat(it) else "Up to ${msat(it)}" } ?: "",
                         "fee",
                         fee?.let { f -> amount?.let { share(f, it.toULong()) } },
                         fee?.let { f -> amount?.let { a -> estimatedHub?.let { hub -> FeeBreakdown(
                             a.toULong(), f,
                             components = listOf((if (exact != null) "Hub" else "Hub (estimate)") to f),
-                            rate = org.licash.core.Rate(hub.feeBase, hub.feePpm),
+                            rate = org.licash.core.Rate(hub.feeBaseMsat, hub.feePpm),
                             explanation = if (exact != null) {
                                 "What paying costs now, the notes it spends and makes counted."
                             } else {
@@ -806,10 +809,10 @@ private fun Paying(
 private fun Review(quote: PayQuote, to: String, through: String?, pay: () -> Unit, more: @Composable () -> Unit) {
     val swap = quote.swapFrom
     Confirm(
-        quote.amount,
+        quote.amountMsat,
         listOf(Fact("To", to, "to")) +
-            costs(quote.amount, quote.fee, if (swap == null) "Instantly" else "Shortly") + listOfNotNull(
-            swap?.let { Fact("Moved first", "${sat(quote.swapped)} from ${name(it)}", "moves") },
+            costs(quote.amountMsat, quote.feeMsat, if (swap == null) "Instantly" else "Shortly") + listOfNotNull(
+            swap?.let { Fact("Moved first", "${msat(quote.swappedMsat)} from ${name(it)}", "moves") },
             through?.let { Fact("Through", it, "through") },
         ),
         "Pay",
@@ -825,7 +828,7 @@ private fun Review(quote: PayQuote, to: String, through: String?, pay: () -> Uni
                 )
             }
             // A swap first above what one usually costs: said, hers to pay or not.
-            swap?.let { highFee(quote.swapFee, quote.swapped, usualFee(quote.swapped)) }?.let {
+            swap?.let { highFee(quote.swapFeeMsat, quote.swappedMsat, usualFeeMsat(quote.swappedMsat)) }?.let {
                 Text(
                     it,
                     modifier = Modifier.padding(top = 8.dp).testTag("high-fee"),
@@ -908,8 +911,8 @@ private fun Providers(load: suspend () -> Result<List<Offer>>) {
 private fun Invoice(quote: InvoiceQuote, pay: () -> Unit, more: @Composable () -> Unit) {
     val provider = quote.provider
     Confirm(
-        quote.amount,
-        costs(quote.amount, quote.fee, "In seconds", invoiceFee(quote)) + listOfNotNull(
+        quote.amountMsat,
+        costs(quote.amountMsat, quote.feeMsat, "In seconds", invoiceFee(quote)) + listOfNotNull(
             Fact("From", name(quote.hub), "from"),
             Fact("Through", provider.name ?: host(provider.url), "through"),
         ),
@@ -939,7 +942,7 @@ private fun Invoice(quote: InvoiceQuote, pay: () -> Unit, more: @Composable () -
                 )
             }
             // Above what a swap usually costs: said, hers to pay or not.
-            highFee(provider.fee, quote.amount, usualFee(quote.amount))?.let {
+            highFee(provider.feeMsat, quote.amountMsat, usualFeeMsat(quote.amountMsat))?.let {
                 Text(
                     it,
                     modifier = Modifier.padding(top = 8.dp).testTag("high-fee"),
@@ -953,15 +956,15 @@ private fun Invoice(quote: InvoiceQuote, pay: () -> Unit, more: @Composable () -
 }
 
 /**
- * A Bitcoin address to pay: how much, typed straight in, or all. The
- * keyboard's action continues to what it costs, to confirm.
+ * A Bitcoin address to pay: how much, in whole sat, typed straight in, or
+ * all. The keyboard's action continues to what it costs, to confirm.
  */
 @Composable
 private fun ToAddress(address: String, own: Boolean, prefill: ULong?, all: String, quote: (ULong?) -> Unit) {
     var amount by remember { mutableStateOf(prefill?.toLong()) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(32.dp))
-        AmountField(amount, { amount = it }, action = ImeAction.Go) { amount?.let { quote(it.toULong()) } }
+        AmountField(amount, { amount = it }, action = ImeAction.Go, wholeSat = true) { amount?.let { quote(it.toULong()) } }
         Text(
             if (own) "To this wallet" else "To ${shortAddress(address)}",
             modifier = Modifier.testTag("to"),
@@ -1017,12 +1020,12 @@ private fun ToLnurl(pay: LnurlPay, invoice: (ULong) -> Unit) {
     }
 }
 
-/** Whether the service of `pay` takes `amount`. */
+/** Whether the service of `pay` takes `amount` msat. */
 internal fun takes(pay: LnurlPay, amount: Long?): Boolean =
-    amount != null && amount > 0 && amount.toULong() in pay.min..pay.max
+    amount != null && amount > 0 && amount.toULong() in pay.minMsat..pay.maxMsat
 
 /** What the service of `pay` takes, in words. */
-internal fun takesWords(pay: LnurlPay): String = "From ${sat(pay.min)} to ${sat(pay.max)}"
+internal fun takesWords(pay: LnurlPay): String = "From ${msat(pay.minMsat)} to ${msat(pay.maxMsat)}"
 
 /**
  * A payout on Bitcoin to confirm: what the address gets, all it costs on
@@ -1030,14 +1033,16 @@ internal fun takesWords(pay: LnurlPay): String = "From ${sat(pay.min)} to ${sat(
  */
 @Composable
 private fun Payout(quote: PayoutQuote, own: Boolean, several: Boolean, pay: () -> Unit, more: @Composable () -> Unit) {
+    // Paid out in whole sat on Bitcoin, its fees in msat of notes.
+    val amount = satToMsat(quote.amount)
     Confirm(
-        quote.amount,
+        amount,
         listOf(Fact("To", if (own) "This wallet" else shortAddress(quote.address), "to")) +
             costs(
-                quote.amount,
-                quote.fee,
+                amount,
+                quote.feeMsat,
                 arrives(quote.depth, LocalBlockSeconds.current).replaceFirstChar { it.uppercase() },
-                payoutFee(quote.amount, quote.fee, quote.lockFee, quote.providerFee, quote.claimFee, quoted = true),
+                payoutFee(amount, quote.feeMsat, quote.lockFeeMsat, quote.providerFeeMsat, satToMsat(quote.claimFee), quoted = true),
             ) +
             listOfNotNull(if (several) Fact("From", name(quote.hub), "from") else null),
         "Send",
@@ -1071,7 +1076,7 @@ internal fun shortCode(code: String): String =
 private fun Sent(s: Step.Sent, back: () -> Unit) {
     val context = LocalContext.current
     if (s.handover == null) {
-        Done("Sent ${sat(s.amount)}", back)
+        Done("Sent ${msat(s.amount)}", back)
         return
     }
     // Its own layout, not an outcome's: felt the same, once.
@@ -1079,7 +1084,7 @@ private fun Sent(s: Step.Sent, back: () -> Unit) {
     LaunchedEffect(Unit) { feel.confirm() }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(32.dp))
-        Text("Sent ${sat(s.amount)}", style = MaterialTheme.typography.headlineSmall)
+        Text("Sent ${msat(s.amount)}", style = MaterialTheme.typography.headlineSmall)
         Text(
             if (s.kept) "They collect it from the hub. If they can't, hand them this" else "Hand them this to finish",
             style = MaterialTheme.typography.bodyMedium,

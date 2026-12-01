@@ -58,28 +58,48 @@ class FormatTest {
         assertEquals("3,000%", share(30uL, 1uL))
         assertEquals("12 sat · 0.24%", feeOf(12uL, 5_000uL))
         assertEquals("0 sat", feeOf(0uL, 5_000uL))
+        assertEquals("12.5 sat · 0.25%", msatFeeOf(12_500uL, 5_000_000uL))
+    }
+
+    @Test
+    fun an_amount_in_msat_is_said_in_sat_with_its_decimals() {
+        assertEquals("0 sat", msat(0uL))
+        assertEquals("0.001 sat", msat(1uL))
+        assertEquals("0.5 sat", msat(500uL))
+        assertEquals("0.05 sat", msat(50uL))
+        assertEquals("1 sat", msat(1_000uL))
+        assertEquals("12,345.5 sat", msat(12_345_500uL))
+        assertEquals("12,345.678", msatDigits(12_345_678uL))
+        assertEquals("18,446,744,073,709,551.615 sat", msat(ULong.MAX_VALUE))
+        assertEquals(5_000uL, satToMsat(5uL))
+        assertEquals(ULong.MAX_VALUE, satToMsat(ULong.MAX_VALUE / 999uL))
     }
 
     @Test
     fun a_balance_too_small_for_a_code_is_said_in_plain_words() {
         assertEquals(
             "Your balance can't pay 5,000 sat and its fee here.",
-            plain("no hub it names is one trusted holding 5000 and the fee"),
+            plain("no hub it names is one trusted holding 5000 sat and the fee"),
         )
         assertEquals(
             "Your balance can't pay 20 sat and its fee here.",
-            plain("no hub it names is one trusted holding 20 and the fee"),
+            plain("no hub it names is one trusted holding 20 sat and the fee"),
+        )
+        // Part of a sat, as the core writes it.
+        assertEquals(
+            "Your balance can't pay 0.5 sat and its fee here.",
+            plain("no hub it names is one trusted holding 0.5 sat and the fee"),
         )
         // A code that once said where to pay on Bitcoin instead says no more of it.
         assertEquals(
             "Your balance can't pay 1,500 sat and its fee here.",
-            plain("no hub it names is one trusted holding 1500 and the fee: pay tb1qexample on Bitcoin"),
+            plain("no hub it names is one trusted holding 1500 sat and the fee: pay tb1qexample on Bitcoin"),
         )
     }
 
     @Test
     fun money_at_another_hub_no_swap_brings_is_said_apart_from_too_little() {
-        val reason = "no hub it names is one trusted holding 500 and the fee: pay tb1qexample on Bitcoin, " +
+        val reason = "no hub it names is one trusted holding 500 sat and the fee: pay tb1qexample on Bitcoin, " +
             "and no swap provider found brings 501 sat to http://hub.example now"
         assertEquals(
             "Your money is at another hub than the payee's, and no one can move it there right now. Try later.",

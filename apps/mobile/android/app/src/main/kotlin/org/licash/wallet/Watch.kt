@@ -203,7 +203,7 @@ internal fun settled(activity: Activity): Event? {
         State.PENDING -> null
         State.DONE -> Event(
             words,
-            received = activity.amount.takeIf { activity.kind == Kind.INVOICE || activity.kind == Kind.MOVED },
+            received = activity.amountMsat.takeIf { activity.kind == Kind.INVOICE || activity.kind == Kind.MOVED },
             settled = true,
         )
         State.FAILED -> Event("$words: see History for why", settled = false)
@@ -212,7 +212,7 @@ internal fun settled(activity: Activity): Event? {
 
 /** A line finished, in words, `failed` said of one that did: none for those not told of. */
 private fun finishedWords(activity: Activity): String? {
-    val amount = sat(activity.amount)
+    val amount = msat(activity.amountMsat)
     return when (activity.state) {
         State.PENDING -> null
         State.DONE -> when (activity.kind) {

@@ -18,6 +18,7 @@ import org.licash.core.ContractState
 import org.licash.core.Holding
 import org.licash.core.Hub
 import org.licash.core.Notes
+import org.licash.wallet.MSAT_PER_SAT
 import org.licash.wallet.digits
 import org.licash.wallet.sat
 
@@ -28,9 +29,9 @@ import org.licash.wallet.sat
  */
 
 /**
- * One hub's notes and their protection, in sat: `held` there, `covered` by
- * its contracts protecting now, and `caps`, the most those could cover;
- * `notes`, how many there are.
+ * One hub's notes and their protection, in whole sat, as contracts cover
+ * them: `held` there, `covered` by its contracts protecting now, and
+ * `caps`, the most those could cover; `notes`, how many there are.
  */
 data class HubCover(val held: ULong, val covered: ULong, val caps: ULong, val notes: ULong) {
     /** Held there and not covered: on the hub's word alone. */
@@ -59,12 +60,13 @@ data class HubCover(val held: ULong, val covered: ULong, val caps: ULong, val no
 
 /**
  * What `contracts` protect at `hub` of what `holding` holds there, and how
- * many of `notes` are there.
+ * many of `notes` are there. In whole sat: a claim on Bitcoin pays no part
+ * of one, so what is held under a sat more is left out, never said missing.
  */
 fun hubCover(hub: String, holding: Holding?, contracts: List<Contract>, notes: List<Notes>): HubCover {
-    val held = holding?.let { it.available + it.pending } ?: 0uL
+    val held = holding?.let { (it.availableMsat + it.pendingMsat) / MSAT_PER_SAT } ?: 0uL
     val protecting = contracts.filter { sameHub(it.hub, hub) && it.state == ContractState.Protecting }
-    val covered = protecting.sumOf { it.covers }.coerceAtMost(held)
+    val covered = (protecting.sumOf { it.coversMsat } / MSAT_PER_SAT).coerceAtMost(held)
     return HubCover(
         held = held,
         covered = covered,

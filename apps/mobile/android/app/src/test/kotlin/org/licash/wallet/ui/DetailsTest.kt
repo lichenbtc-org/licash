@@ -15,7 +15,7 @@ import org.licash.core.State
 
 class DetailsTest {
     private fun line(kind: Kind, state: State = State.PENDING) =
-        Activity(id = "a", kind = kind, state = state, amount = 1_000uL, fee = 0uL, detail = "The hub refused", at = null)
+        Activity(id = "a", kind = kind, state = state, amountMsat = 1_000_000uL, feeMsat = 0uL, detail = "The hub refused", at = null)
 
     private fun steps(
         lock: LockStep? = LockStep.LOCKED,
@@ -30,7 +30,7 @@ class DetailsTest {
 
     private fun payout(steps: PayoutSteps) = Details.Payout(
         hub = "https://hub.example", provider = "https://swaps.example", address = "bc1q", coin = steps.coin,
-        claim = steps.claim, failure = null, progress = steps, providerFee = 0u, claimFee = 0u, lockFee = 0u,
+        claim = steps.claim, failure = null, progress = steps, providerFeeMsat = 0u, claimFee = 0u, lockFeeMsat = 0u,
     )
 
     private fun deposit(confirmations: UInt?, depth: UInt? = 2u) = Details.Moved(
@@ -41,7 +41,7 @@ class DetailsTest {
 
     private fun swap(lock: String?) = Details.Swap(
         from = "https://a.example", to = "https://b.example", provider = "https://swaps.example", lock = lock,
-        theirs = null, failure = null, providerFee = 0u, lockFee = 0u, expiry = null,
+        theirs = null, failure = null, providerFeeMsat = 0u, lockFeeMsat = 0u, expiry = null,
     )
 
     @Test

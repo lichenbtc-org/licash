@@ -51,6 +51,7 @@ import org.licash.core.LightningInvoice
 import org.licash.core.State
 import org.licash.wallet.Engine
 import org.licash.wallet.explain
+import org.licash.wallet.msat
 import org.licash.wallet.percent
 import org.licash.wallet.sat
 
@@ -99,7 +100,13 @@ internal fun picksIdentity(way: Way) = way == Way.CODE || way == Way.LIGHTNING
 
 internal val TABS = listOf(Way.CODE to "Licash", Way.LIGHTNING to "Lightning", Way.BITCOIN to "Onchain")
 
-/** The bare address Receive shows on Bitcoin, for `amount` if any, as a QR code holds it best. */
+/**
+ * What an amount of `amount` msat asks on Bitcoin, in sat: whole sat, rounded
+ * up so the payer pays at least what was typed.
+ */
+internal fun satAsked(amount: Long): Long = amount / 1_000 + if (amount % 1_000 == 0L) 0 else 1
+
+/** The bare address Receive shows on Bitcoin, for `amount` sat if any, as a QR code holds it best. */
 internal fun bareQr(address: String, amount: Long?): String =
     "BITCOIN:${address.uppercase()}" + (amount?.let { "?amount=${btc(it.toULong())}" } ?: "")
 
@@ -160,7 +167,7 @@ internal fun closedWays(
 internal fun donationWords(address: DonationAddress): String {
     val by = address.name ?: address.provider.substringAfter("://").trimEnd('/')
     val fee = listOfNotNull(
-        sat(address.feeBase).takeIf { address.feeBase > 0u },
+        msat(address.feeBaseMsat).takeIf { address.feeBaseMsat > 0u },
         percent(address.feePpm).takeIf { address.feePpm > 0u },
     ).joinToString(" + ")
     val paid = when {
@@ -191,12 +198,12 @@ internal fun memoOf(typed: String): String? =
 
 /**
  * What the payer of an invoice asked for an amount pays, and what the
- * wallet gets of it: in words, those differing from the amount only. A
- * swap provider made it, hubs making none.
+ * wallet gets of it, all in msat: in words, those differing from the amount
+ * only. A swap provider made it, hubs making none.
  */
 internal fun invoiceWords(amount: ULong, asks: ULong, gets: ULong): String? = listOfNotNull(
-    "The payer pays ${sat(asks)}".takeIf { asks != amount },
-    "You get ${sat(gets)}, the provider's fee taken".takeIf { gets != asks },
+    "The payer pays ${msat(asks)}".takeIf { asks != amount },
+    "You get ${msat(gets)}, the provider's fee taken".takeIf { gets != asks },
 ).joinToString("\n").ifEmpty { null }
 
 /**
@@ -313,7 +320,7 @@ fun Receive(engine: Engine, back: () -> Unit) {
         bitcoin = null
         if (way != Way.BITCOIN) return@LaunchedEffect
         error = null
-        engine.bitcoinCode(amount?.toULong())
+        engine.bitcoinCode(amount?.let(::satAsked)?.toULong())
             .onSuccess { bitcoin = it }
             .onFailure { error = explain(it) }
     }
@@ -357,7 +364,7 @@ fun Receive(engine: Engine, back: () -> Unit) {
             invoice = followed
             when (followed.state) {
                 State.DONE -> {
-                    received = "Received ${sat(followed.amount)}"
+                    received = "Received ${msat(followed.amountMsat)}"
                     amount = null
                     memo = null
                     return@LaunchedEffect
@@ -572,7 +579,7 @@ fun Receive(engine: Engine, back: () -> Unit) {
                 way == Way.BITCOIN -> when (val address = bitcoin?.address) {
                     null -> if (error == null) Waiting()
                     else -> {
-                        QrCode(bareQr(address, amount))
+                        QrCode(bareQr(address, amount?.let(::satAsked)))
                         Spacer(Modifier.height(8.dp))
                         Text(
                             address,
@@ -614,8 +621,9 @@ fun Receive(engine: Engine, back: () -> Unit) {
                     when {
                         way == Way.SILENT -> "Any amount, onchain"
                         way == Way.ADDRESS -> "Any amount"
-                        way == Way.DONATIONS -> donations?.let { "${sat(it.min)} to ${sat(it.max)}" } ?: "Any amount"
-                        else -> amount?.let { sat(it.toULong()) } ?: if (lightning) "Choose an amount" else "Any amount"
+                        way == Way.DONATIONS -> donations?.let { "${msat(it.minMsat)} to ${msat(it.maxMsat)}" } ?: "Any amount"
+                        way == Way.BITCOIN -> amount?.let { sat(satAsked(it).toULong()) } ?: "Any amount"
+                        else -> amount?.let { msat(it.toULong()) } ?: if (lightning) "Choose an amount" else "Any amount"
                     },
                     modifier = Modifier.testTag("asking"),
                     style = MaterialTheme.typography.titleMedium,
@@ -632,7 +640,7 @@ fun Receive(engine: Engine, back: () -> Unit) {
             }
             // What the payer pays and the wallet gets, and what the hub is waiting for: nothing else.
             val made = invoice?.takeIf { request != null }
-            val paying = made?.asks?.let { asks -> amount?.let { invoiceWords(it.toULong(), asks, made.amount) } }
+            val paying = made?.asksMsat?.let { asks -> amount?.let { invoiceWords(it.toULong(), asks, made.amountMsat) } }
             val waits = invoice?.reason?.takeIf { lightning && amount != null && request == null }
             val says = when (way) {
                 Way.SILENT -> "Found once in a block. Each payment lands at an address of its own."

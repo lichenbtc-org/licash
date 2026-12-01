@@ -7,6 +7,7 @@ import org.licash.core.Kind
 import org.licash.wallet.Ui
 import org.licash.wallet.sat
 import org.licash.wallet.total
+import org.licash.wallet.satToMsat
 
 /** Where a first funding stands, in the order it goes. */
 internal enum class FundingStage(val title: String) {
@@ -24,7 +25,7 @@ internal enum class FundingStage(val title: String) {
  */
 internal fun guiding(ui: Ui): Boolean =
     ui.hubs.isNotEmpty() && ui.contracts.isEmpty() && ui.paid.isEmpty() &&
-        ui.balance.notes == 0uL && ui.balance.notesPending == 0uL && ui.balance.moving == 0uL &&
+        ui.balance.notesMsat == 0uL && ui.balance.notesPendingMsat == 0uL && ui.balance.moving == 0uL &&
         ui.history.all { it.kind == Kind.ONCHAIN || it.kind == Kind.CONTRACT }
 
 /**
@@ -121,7 +122,7 @@ internal fun depositSplit(deposit: ULong, range: ContractRange): String? {
 internal fun balanceHub(ui: Ui): String? = ui.hubs.firstOrNull { hub ->
     val terms = hub.contracts ?: return@firstOrNull false
     val range = terms.range ?: return@firstOrNull false
-    !terms.full && ui.balance.notes > range.reserve + range.fee
+    !terms.full && ui.balance.notesMsat > satToMsat(range.reserve + range.fee)
 }?.url
 
 /** What paying for a first vault from the balance is, said over its button. */

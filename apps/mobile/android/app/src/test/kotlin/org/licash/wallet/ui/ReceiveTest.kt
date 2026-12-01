@@ -32,13 +32,14 @@ class ReceiveTest {
     @Test
     fun an_invoice_asks_the_amount_entered_and_says_what_the_wallet_gets() {
         // No fee: nothing to say.
-        assertNull(invoiceWords(4_000u, 4_000u, 4_000u))
-        // The provider's fee in it.
-        assertEquals("You get 3,997 sat, the provider's fee taken", invoiceWords(4_000u, 4_000u, 3_997u))
-        // A sat short, where no amount and its fee come to it exactly.
+        assertNull(invoiceWords(4_000_000u, 4_000_000u, 4_000_000u))
+        // The provider's fee in it, to the msat.
+        assertEquals("You get 3,997 sat, the provider's fee taken", invoiceWords(4_000_000u, 4_000_000u, 3_997_000u))
+        assertEquals("You get 3,979.9 sat, the provider's fee taken", invoiceWords(4_000_000u, 4_000_000u, 3_979_900u))
+        // Short, where no amount and its fee come to it exactly.
         assertEquals(
             "The payer pays 100,001 sat\nYou get 100,000 sat, the provider's fee taken",
-            invoiceWords(100_002u, 100_001u, 100_000u),
+            invoiceWords(100_002_000u, 100_001_000u, 100_000_000u),
         )
     }
 
@@ -110,10 +111,10 @@ class ReceiveTest {
             lnurl = "LNURL1DP68GURN8GHJ7",
             provider = "https://swaps.example/",
             name = null,
-            feeBase = 2u,
+            feeBaseMsat = 2_000u,
             feePpm = 5_000u,
-            min = 100u,
-            max = 1_000_000u,
+            minMsat = 100_000u,
+            maxMsat = 1_000_000_000u,
             stocked = true,
             reachable = true,
         )
@@ -121,13 +122,18 @@ class ReceiveTest {
         assertEquals(
             "Paid to you in notes by Swaps, with no fee. " +
                 "It can't take donations right now: payers are refused until it can.",
-            donationWords(address.copy(name = "Swaps", feeBase = 0u, feePpm = 0u, stocked = false)),
+            donationWords(address.copy(name = "Swaps", feeBaseMsat = 0u, feePpm = 0u, stocked = false)),
         )
         // Unheard: shown as kept, the phone perhaps offline.
         assertEquals(
             "Paid to you in notes by swaps.example, less its fee of 2 sat + 0.5%. " +
                 "It isn't answering right now: payers may be refused until it does.",
             donationWords(address.copy(stocked = false, reachable = false)),
+        )
+        // A fee in parts of a sat, in its decimals.
+        assertEquals(
+            "Paid to you in notes by swaps.example, less its fee of 0.5 sat + 0.5%.",
+            donationWords(address.copy(feeBaseMsat = 500u)),
         )
     }
 
@@ -137,10 +143,10 @@ class ReceiveTest {
             lnurl = "LNURL1DP68GURN8GHJ7",
             provider = "https://swaps.example/",
             name = null,
-            feeBase = 2u,
+            feeBaseMsat = 2_000u,
             feePpm = 5_000u,
-            min = 100u,
-            max = 1_000_000u,
+            minMsat = 100_000u,
+            maxMsat = 1_000_000_000u,
             stocked = true,
             reachable = true,
         )
@@ -166,10 +172,19 @@ class ReceiveTest {
         assertEquals("BITCOIN:BCRT1QABC?amount=0.00050000", bareQr("bcrt1qabc", 50_000L))
     }
 
+    @Test
+    fun an_amount_asked_on_bitcoin_is_rounded_up_to_a_whole_sat() {
+        assertEquals(0L, satAsked(0L))
+        assertEquals(1L, satAsked(1L))
+        assertEquals(1L, satAsked(1_000L))
+        assertEquals(2L, satAsked(1_001L))
+        assertEquals(50_000L, satAsked(50_000_000L))
+    }
+
     private fun contract(state: ContractState) = Contract(
         id = "c", hub = "https://hub.example", state = state, mock = false, cap = 131_071uL, price = 1_000uL,
         funded = 0uL, fundedReceived = false, paidFrom = 50_000uL, protectsUntil = 2_000u, closesAt = 2_100u,
-        funding = null, createdAt = 1L, covers = 0uL, step = null, transfer = null,
+        funding = null, createdAt = 1L, coversMsat = 0uL, step = null, transfer = null,
     )
 
     @Test

@@ -22,10 +22,10 @@ class GlanceTest {
     private val synced = ChainStatus(height = 900, peers = 1, synced = true)
 
     private fun line(kind: Kind, state: State = State.PENDING, id: String = "a", at: Long? = null) =
-        Activity(id = id, kind = kind, state = state, amount = 10_000uL, fee = 0uL, detail = "", at = at)
+        Activity(id = id, kind = kind, state = state, amountMsat = 10_000_000uL, feeMsat = 0uL, detail = "", at = at)
 
     private fun hub() = Hub(
-        url = "https://hub.example", feeBase = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false,
+        url = "https://hub.example", feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false,
         mailbox = false,
         lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
         contracts = null,
@@ -104,7 +104,7 @@ class GlanceTest {
     fun a_protection_being_opened_shows_its_steps_not_its_line() {
         val c = Contract(
             id = "c1", hub = "https://hub.example", state = ContractState.Opening, mock = false, cap = 4_096uL,
-            covers = 0uL, price = 1_000uL, funded = 0uL, fundedReceived = false, paidFrom = 50_000uL,
+            coversMsat = 0uL, price = 1_000uL, funded = 0uL, fundedReceived = false, paidFrom = 50_000uL,
             protectsUntil = 2_000u, closesAt = 2_100u, funding = null, createdAt = 0L, step = null, transfer = null,
         )
         val line = line(Kind.CONTRACT, id = "c1")

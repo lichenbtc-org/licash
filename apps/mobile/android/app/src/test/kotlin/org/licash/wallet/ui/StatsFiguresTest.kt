@@ -37,7 +37,7 @@ class StatsFiguresTest {
         network: ULong? = null,
     ) = StatEvent(
         id = "e", flow = flow, way = way, state = state, at = time, took = took,
-        amount = amount, fee = fee, hubFee = hub, providerFee = provider, networkFee = network,
+        amountMsat = amount, feeMsat = fee, hubFeeMsat = hub, providerFeeMsat = provider, networkFeeMsat = network,
     )
 
     @Test
@@ -113,13 +113,15 @@ class StatsFiguresTest {
 
     @Test
     fun what_has_no_amount_has_no_share_and_what_was_not_timed_has_no_time() {
-        val c = costs(listOf(event(Flow.OPTIMIZED, amount = 0uL, fee = 1uL)))!!
-        assertEquals(1uL, c.usualFee)
+        val c = costs(listOf(event(Flow.OPTIMIZED, amount = 0uL, fee = 1_000uL)))!!
+        assertEquals(1_000uL, c.usualFee)
         assertNull(c.usualPpm)
         assertNull(c.usualSecs)
         assertEquals("1 sat", cost(c.usualFee, c.usualPpm))
         assertEquals("None", cost(0uL, null))
-        assertEquals("12 sat · 0.24%", cost(12uL, 2_400L))
+        assertEquals("12 sat · 0.24%", cost(12_000uL, 2_400L))
+        // A fee under a sat, in its decimals.
+        assertEquals("0.1 sat", cost(100uL, null))
     }
 
     @Test
@@ -206,10 +208,10 @@ class StatsFiguresTest {
     @Test
     fun notes_unlinked_in_a_period_are_timed_by_their_wait() {
         val unlinks = listOf(
-            Unlink(at = 100L, waited = 60uL, amount = 1uL),
-            Unlink(at = 200L, waited = 3_600uL, amount = 1uL),
-            Unlink(at = 300L, waited = 120uL, amount = 1uL),
-            Unlink(at = 9_000L, waited = 99uL, amount = 1uL),
+            Unlink(at = 100L, waited = 60uL, amountMsat = 1uL),
+            Unlink(at = 200L, waited = 3_600uL, amountMsat = 1uL),
+            Unlink(at = 300L, waited = 120uL, amountMsat = 1uL),
+            Unlink(at = 9_000L, waited = 99uL, amountMsat = 1uL),
         )
         val s = summarize(emptyList(), unlinks, Span(0, 1_000))
         assertEquals(3, s.unlinking!!.first)
@@ -258,7 +260,7 @@ class StatsFiguresTest {
 
 class AveragedTest {
     private fun held(notes: ULong, covered: ULong, onchain: ULong = 0uL) =
-        Balance(notes = notes, notesPending = 0uL, onchain = onchain, moving = 0uL, kept = 0uL, opening = 0uL, covered = covered)
+        Balance(notesMsat = notes, notesPendingMsat = 0uL, onchain = onchain, moving = 0uL, kept = 0uL, opening = 0uL, coveredMsat = covered)
 
     private fun sample(at: Long, notes: ULong, covered: ULong, onchain: ULong = 0uL) =
         BalanceSample(at = at, balance = held(notes, covered, onchain))
@@ -320,10 +322,10 @@ class AveragedTest {
 
     @Test
     fun what_is_on_bitcoin_is_protected_as_home_says_and_nothing_held_has_no_share() {
-        // Bitcoin held is the wallet's own: all protected, as Home counts it.
-        val a = averaged(listOf(sample(0, 100uL, 0uL, onchain = 100uL)), EVER, now = hour)!!
-        assertEquals(100uL, a.protected)
-        assertEquals(100uL, a.unprotected)
+        // Bitcoin held is the wallet's own: all protected, as Home counts it, in msat beside notes.
+        val a = averaged(listOf(sample(0, 100_000uL, 0uL, onchain = 100uL)), EVER, now = hour)!!
+        assertEquals(100_000uL, a.protected)
+        assertEquals(100_000uL, a.unprotected)
         val none = averaged(listOf(sample(0, 0uL, 0uL)), EVER, now = hour)!!
         assertEquals(0L, none.ppm)
         assertEquals(hour, none.recorded)

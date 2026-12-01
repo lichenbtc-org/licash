@@ -20,15 +20,16 @@ import org.licash.wallet.Ui
 
 class FundingTest {
     private fun hub() = Hub(
-        url = "https://hub.example", feeBase = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false,
+        url = "https://hub.example", feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null, silent = false,
         mailbox = false,
         lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
         contracts = null,
     )
 
     private fun line(kind: Kind) =
-        Activity(id = "a", kind = kind, state = State.DONE, amount = 50_000uL, fee = 0uL, detail = "", at = null)
+        Activity(id = "a", kind = kind, state = State.DONE, amountMsat = 50_000_000uL, feeMsat = 0uL, detail = "", at = null)
 
+    /** Notes in msat, coins on Bitcoin in sat. */
     private fun balance(notes: ULong = 0uL, onchain: ULong = 0uL, kept: ULong = 0uL) =
         Balance(notes, 0uL, onchain, 0uL, kept, 0uL, 0uL)
 
@@ -51,7 +52,7 @@ class FundingTest {
     private fun contract(createdAt: Long, state: ContractState) = Contract(
         id = "c$createdAt", hub = "https://hub.example", state = state, mock = false, cap = 131_071uL, price = 1_000uL,
         funded = 0uL, fundedReceived = false, paidFrom = 50_000uL, protectsUntil = 2_000u, closesAt = 2_100u,
-        funding = null, createdAt = createdAt, covers = 0uL, step = null, transfer = null,
+        funding = null, createdAt = createdAt, coversMsat = 0uL, step = null, transfer = null,
     )
 
     @Test
@@ -129,11 +130,11 @@ class FundingTest {
         val range = ContractRange(131_071uL, 16_777_215uL, 432u, 52_560u, 2u, 25_000uL, 10_000uL, 200_000u, 0u, 52_560u)
         val terms = ContractTerms(cap = 131_071uL, price = 35_000uL, blocks = 432u, mock = false, range = range, funds = null, full = false)
         val opens = fresh.copy(hubs = listOf(hub().copy(contracts = terms)))
-        assertEquals("https://hub.example", balanceHub(opens.copy(balance = balance(notes = 40_000uL))))
+        assertEquals("https://hub.example", balanceHub(opens.copy(balance = balance(notes = 40_000_000uL))))
         // Too little for the reserve and fee, a hub opening none, or one full: a deposit instead.
-        assertNull(balanceHub(opens.copy(balance = balance(notes = 35_000uL))))
-        assertNull(balanceHub(fresh.copy(balance = balance(notes = 40_000uL))))
-        val full = fresh.copy(hubs = listOf(hub().copy(contracts = terms.copy(full = true))), balance = balance(notes = 40_000uL))
+        assertNull(balanceHub(opens.copy(balance = balance(notes = 35_000_000uL))))
+        assertNull(balanceHub(fresh.copy(balance = balance(notes = 40_000_000uL))))
+        val full = fresh.copy(hubs = listOf(hub().copy(contracts = terms.copy(full = true))), balance = balance(notes = 40_000_000uL))
         assertNull(balanceHub(full))
         // Paid for, its coin on its way: being opened.
         val paid = opens.copy(paid = listOf(PaidContract(ticket = "t", hub = "https://hub.example", value = 36_000uL)))
@@ -165,7 +166,7 @@ class FundingTest {
         assertTrue(setupDue(fresh.copy(hubs = emptyList())))
         assertTrue(setupDue(fresh))
         // In use, never asked: as before this, no screen of it, with a vault or without.
-        val held = fresh.copy(balance = balance(notes = 10_000uL))
+        val held = fresh.copy(balance = balance(notes = 10_000_000uL))
         assertFalse(setupDue(held))
         assertFalse(setupDue(held.copy(contracts = listOf(contract(100L, ContractState.Protecting)))))
         // Asked: until its vault protects, then once more, to say so.
@@ -196,7 +197,7 @@ class FundingTest {
 
     @Test
     fun the_guide_asked_for_again_lasts_until_a_new_vault_protects() {
-        val held = fresh.copy(balance = balance(notes = 10_000uL), contracts = listOf(contract(100L, ContractState.Protecting)))
+        val held = fresh.copy(balance = balance(notes = 10_000_000uL), contracts = listOf(contract(100L, ContractState.Protecting)))
         // Never asked: a wallet holding notes is not guided.
         assertFalse(guiding(held))
         assertFalse(guideAsked(held, null))

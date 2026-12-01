@@ -42,7 +42,10 @@ import org.licash.wallet.behind
 import org.licash.wallet.Ui
 import org.licash.wallet.explain
 import org.licash.wallet.digits
+import org.licash.wallet.MSAT_PER_SAT
+import org.licash.wallet.msat
 import org.licash.wallet.sat
+import org.licash.wallet.satToMsat
 
 /** Where [Money] is `at`, for what is on Bitcoin: a hub's page is at its URL. */
 const val ON_BITCOIN = "bitcoin"
@@ -144,7 +147,7 @@ private fun Summary(
     var joinError by remember { mutableStateOf<String?>(null) }
     val feel = rememberFeel()
     val joinWait = rememberWait(joining)
-    Text(sat(share.total), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
+    Text(msat(share.total), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
     if (share.total > 0uL) {
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).height(10.dp).clip(RoundedCornerShape(5.dp))
@@ -156,7 +159,7 @@ private fun Summary(
         }
         // Safe on Bitcoin apart from protected by contracts: bitcoin held
         // protects notes once it pays for a contract.
-        val split = safeSplit(share, b.onchain + b.moving + b.opening)
+        val split = safeSplit(share, satToMsat(b.onchain + b.moving + b.opening))
         if (split.bitcoin > 0uL) {
             Share(Glyphs.bitcoin, colors.primary, "Onchain", split.bitcoin, "safe-onchain", SAFE_ONCHAIN_MEANS)
         }
@@ -181,7 +184,7 @@ private fun Summary(
             val cover = hubCover(holding.hub, holding, ui.contracts, notes)
             Entry(
                 engine.called(holding.hub),
-                value = sat(holding.available + holding.pending),
+                value = msat(holding.availableMsat + holding.pendingMsat),
                 sub = listOfNotNull(cover.says, cover.noteWords.takeIf { ui.developer && cover.notes > 0uL })
                     .joinToString(" · ").ifEmpty { null },
                 tag = "holding",
@@ -205,7 +208,7 @@ private fun Summary(
                 if (i > 0) Divider()
                 Entry(
                     name(holding.hub),
-                    value = sat(holding.available + holding.pending),
+                    value = msat(holding.availableMsat + holding.pendingMsat),
                     tag = "visited",
                     onClick = { adding = holding.hub },
                 )
@@ -251,7 +254,7 @@ internal const val ADD_ONCHAIN = "Add it to your balance, protected or not"
 
 internal fun noteCount(notes: List<Notes>): ULong = notes.sumOf { it.count.toULong() }
 
-/** A share of the balance: its glyph and name, how much, and what it means on a tap. */
+/** A share of the balance: its glyph and name, how much in msat, and what it means on a tap. */
 @Composable
 private fun Share(icon: ImageVector, tint: Color, label: String, amount: ULong, tag: String, means: String) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -260,7 +263,7 @@ private fun Share(icon: ImageVector, tint: Color, label: String, amount: ULong, 
         Text(label, style = MaterialTheme.typography.bodyLarge)
         Info(label, means)
         Spacer(Modifier.weight(1f))
-        Text(sat(amount), modifier = Modifier.testTag(tag), style = Amounts)
+        Text(msat(amount), modifier = Modifier.testTag(tag), style = Amounts)
     }
 }
 
@@ -273,7 +276,8 @@ private fun Share(icon: ImageVector, tint: Color, label: String, amount: ULong, 
 private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
     val b = ui.balance
     val scope = rememberCoroutineScope()
-    val coming = ui.incoming.sumOf { it.amount }
+    // Coins on their way: whole sat, as on Bitcoin.
+    val coming = ui.incoming.sumOf { it.amountMsat } / MSAT_PER_SAT
     var choosing by remember { mutableStateOf(false) }
     var warned by remember { mutableStateOf(false) }
     // Adding without protection, once confirmed: the sheet stays while it is done.

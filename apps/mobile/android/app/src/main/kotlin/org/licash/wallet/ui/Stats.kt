@@ -53,8 +53,8 @@ import org.licash.wallet.Ui
 import org.licash.wallet.digits
 import org.licash.wallet.at
 import org.licash.wallet.explain
-import org.licash.wallet.sat
 import org.licash.wallet.share
+import org.licash.wallet.msat
 
 /**
  * Stats: what came in and went out in a day, week, month, year or all of
@@ -174,7 +174,7 @@ private fun Overview(s: Summary) {
     Text("Fees paid", Modifier.padding(horizontal = 4.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
     Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.Bottom) {
         Text(
-            if (s.fees.total == 0uL) "None" else sat(s.fees.total),
+            if (s.fees.total == 0uL) "None" else msat(s.fees.total),
             Modifier.testTag("stats-fees"),
             style = Heading,
         )
@@ -195,23 +195,23 @@ private fun Balance(points: List<BalancePoint>, developer: Boolean) {
     val change = change(points) ?: return
     Group("Balance") {
         Chart(points)
-        Line("At the start", sat(change.start), tag = "stats-start")
-        Line("At the end", sat(change.end), tag = "stats-end")
+        Line("At the start", msat(change.start), tag = "stats-start")
+        Line("At the end", msat(change.end), tag = "stats-end")
         val sign = if (change.up) "+" else "−"
         Line(
             "Change",
-            if (change.by == 0uL) "None" else "$sign${sat(change.by)}",
+            if (change.by == 0uL) "None" else "$sign${msat(change.by)}",
             tag = "stats-change",
             share = share(change.by, change.start),
         )
         val last = points.last()
         More("Where it was") {
-            Line("In Licash", sat(last.licash))
-            if (last.bitcoin > 0uL) Line("Onchain", sat(last.bitcoin))
+            Line("In Licash", msat(last.licashMsat))
+            if (last.bitcoinMsat > 0uL) Line("Onchain", msat(last.bitcoinMsat))
             // A hub is named by its host, as everywhere: in basic mode too, as that is its name.
-            last.hubs.forEach { Line(org.licash.wallet.ui.name(it.hub), sat(it.amount)) }
-            Line("Most", sat(points.maxOf { it.total }))
-            Line("Least", sat(points.minOf { it.total }))
+            last.hubs.forEach { Line(org.licash.wallet.ui.name(it.hub), msat(it.amountMsat)) }
+            Line("Most", msat(points.maxOf { it.total }))
+            Line("Least", msat(points.minOf { it.total }))
             if (developer) Line("Read at", digits(points.size.toULong()) + " moments")
         }
     }
@@ -231,8 +231,8 @@ private fun Protected(samples: List<BalanceSample>?, unread: Boolean, shown: Spa
             samples.isNullOrEmpty() -> Say("Written down from the day this version first ran: nothing yet.")
             a == null -> Say("Nothing was written down ${if (period == Period.ALL) "yet" else "in this " + period.word.lowercase()}.")
             else -> {
-                Line("Protected, on average", sat(a.protected), tag = "stats-protected", share = ppmShare(a.ppm))
-                Line("Not protected, on average", sat(a.unprotected), tag = "stats-unprotected", share = ppmShare(1_000_000L - a.ppm))
+                Line("Protected, on average", msat(a.protected), tag = "stats-protected", share = ppmShare(a.ppm))
+                Line("Not protected, on average", msat(a.unprotected), tag = "stats-unprotected", share = ppmShare(1_000_000L - a.ppm))
                 if (a.recorded < a.spanSecs) {
                     val pct = a.recorded * 100 / a.spanSecs
                     Line("Written down for", if (pct == 0L) "under 1% of it" else "$pct% of it", tag = "stats-recorded")
@@ -320,16 +320,16 @@ private fun Spending(s: Summary, developer: Boolean) {
     if (f.total == 0uL) return
     Group("Fees by purpose") {
         f.sending.forEach { (way, fee) ->
-            Line("Sending ${way.said().replaceFirstChar { it.lowercase() }}", sat(fee), share = share(fee, s.sent[way]?.amount ?: 0uL))
+            Line("Sending ${way.said().replaceFirstChar { it.lowercase() }}", msat(fee), share = share(fee, s.sent[way]?.amount ?: 0uL))
         }
-        if (f.moving > 0uL) Line("Moving", sat(f.moving), share = share(f.moving, s.moved.amount))
-        if (f.upkeep > 0uL) Line("Keeping notes in shape", sat(f.upkeep), share = share(f.upkeep, s.reshaped.amount))
-        if (f.protection > 0uL) Line("Protection", sat(f.protection), share = share(f.protection, s.covered.amount))
+        if (f.moving > 0uL) Line("Moving", msat(f.moving), share = share(f.moving, s.moved.amount))
+        if (f.upkeep > 0uL) Line("Keeping notes in shape", msat(f.upkeep), share = share(f.upkeep, s.reshaped.amount))
+        if (f.protection > 0uL) Line("Protection", msat(f.protection), share = share(f.protection, s.covered.amount))
         More("Who was paid") {
-            Line("Hubs", sat(f.hub), tag = "paid-hubs")
-            if (f.provider > 0uL) Line("Swap providers", sat(f.provider))
-            if (f.network > 0uL) Line("Bitcoin's miners", sat(f.network))
-            if (f.unsplit > 0uL) Line("Not itemized", sat(f.unsplit))
+            Line("Hubs", msat(f.hub), tag = "paid-hubs")
+            if (f.provider > 0uL) Line("Swap providers", msat(f.provider))
+            if (f.network > 0uL) Line("Bitcoin's miners", msat(f.network))
+            if (f.unsplit > 0uL) Line("Not itemized", msat(f.unsplit))
         }
         if (developer) {
             val parts = listOfNotNull(
@@ -340,7 +340,7 @@ private fun Spending(s: Summary, developer: Boolean) {
             if (parts.isNotEmpty()) {
                 More("Note upkeep") {
                     parts.forEach { (title, c) ->
-                        Line(title, "${digits(c.count.toULong())} · usually ${sat(c.usualFee)}", tag = "upkeep $title", share = ppmShare(c.usualPpm))
+                        Line(title, "${digits(c.count.toULong())} · usually ${msat(c.usualFee)}", tag = "upkeep $title", share = ppmShare(c.usualPpm))
                     }
                 }
             }
@@ -376,7 +376,7 @@ private fun Timing(s: Summary, developer: Boolean) {
 private fun Chart(points: List<BalancePoint>) {
     val line = MaterialTheme.colorScheme.primary
     val said = points.firstOrNull()?.let { first ->
-        "Balance from ${sat(first.total)} to ${sat(points.last().total)}"
+        "Balance from ${msat(first.total)} to ${msat(points.last().total)}"
     } ?: "No balance"
     Canvas(Modifier.fillMaxWidth().height(120.dp).padding(vertical = 12.dp).semantics { contentDescription = said }.testTag("stats-chart")) {
         if (points.size < 2) return@Canvas

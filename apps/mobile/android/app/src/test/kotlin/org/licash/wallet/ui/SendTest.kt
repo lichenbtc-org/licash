@@ -12,7 +12,7 @@ import org.licash.core.State
 
 class SendTest {
     private fun line(id: String, kind: Kind, state: State = State.PENDING) =
-        Activity(id = id, kind = kind, state = state, amount = 100uL, fee = 0uL, detail = "", at = null)
+        Activity(id = id, kind = kind, state = state, amountMsat = 100_000uL, feeMsat = 0uL, detail = "", at = null)
 
     @Test
     fun a_payment_under_way_is_followed_as_the_history_has_it_else_the_swap_it_waits_for() {
@@ -54,14 +54,18 @@ class SendTest {
     @Test
     fun a_lightning_address_takes_what_its_service_says() {
         val pay = LnurlPay(
-            payee = "alice@pay.example", min = 10uL, max = 1_000_000uL, description = null,
+            payee = "alice@pay.example", minMsat = 10_000uL, maxMsat = 1_000_000_000uL, description = null,
             callback = "https://pay.example/cb", metadata = "[]",
         )
         assertEquals("From 10 sat to 1,000,000 sat", takesWords(pay))
-        assertTrue(takes(pay, 10))
-        assertTrue(takes(pay, 1_000_000))
-        assertFalse(takes(pay, 9))
-        assertFalse(takes(pay, 1_000_001))
+        // In msat, as the service says them.
+        assertTrue(takes(pay, 10_000))
+        assertTrue(takes(pay, 1_000_000_000))
+        assertFalse(takes(pay, 9_999))
+        assertFalse(takes(pay, 1_000_000_001))
+        val tiny = pay.copy(minMsat = 1uL)
+        assertEquals("From 0.001 sat to 1,000,000 sat", takesWords(tiny))
+        assertTrue(takes(tiny, 1))
         assertFalse(takes(pay, 0))
         assertFalse(takes(pay, null))
     }

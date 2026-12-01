@@ -57,12 +57,14 @@ class FeesTest {
         val range = ContractRange(131_071uL, 16_777_215uL, 432u, 52_560u, 2u, 20_000uL, 3_000uL, 10_000u, 5_000u, 52_560u)
         val fee = ContractFee(opening = 3_000uL, interest = 41_943uL, interestFunded = 20_971uL)
         val cost = contractCost(range, 16_777_215uL, fee, 8_388_607uL)
-        assertEquals(65_914uL, cost.fee)
+        // Priced in sat, shown in msat as every fee is.
+        assertEquals(65_914_000uL, cost.fee)
+        assertEquals(16_777_215_000uL, cost.amount)
         assertEquals(
             listOf(
-                "Hub's opening fee" to 3_000uL,
-                "Interest on the hub's part" to 41_943uL,
-                "Interest on your part" to 20_971uL,
+                "Hub's opening fee" to 3_000_000uL,
+                "Interest on the hub's part" to 41_943_000uL,
+                "Interest on your part" to 20_971_000uL,
             ),
             cost.components,
         )
@@ -72,7 +74,7 @@ class FeesTest {
         assertEquals("Total cost", cost.totalLabel)
         // None of hers: no interest on her part, and her rate unsaid.
         val alone = contractCost(range, 131_071uL, ContractFee(3_000uL, 655uL, 0uL), 0uL)
-        assertEquals(3_655uL, alone.fee)
+        assertEquals(3_655_000uL, alone.fee)
         assertEquals(listOf("Hub's opening fee", "Interest on the hub's part"), alone.components.map { it.first })
         assertTrue(!alone.explanation.contains("you fund"))
         // The opening fee said flat, cheaper of a larger cover.
@@ -81,10 +83,15 @@ class FeesTest {
 
     @Test
     fun a_fee_above_the_usual_is_said_not_refused() {
-        assertNull(highFee(110uL, 1_000uL, 110uL))
+        assertNull(highFee(110_000uL, 1_000_000uL, 110_000uL))
         assertEquals(
             "High fee: 50% of the amount, more than the usual 110 sat. Pay only if that's fine with you.",
-            highFee(500uL, 1_000uL, 110uL),
+            highFee(500_000uL, 1_000_000uL, 110_000uL),
+        )
+        // A usual fee under a sat, in its decimals.
+        assertEquals(
+            "High fee: 50% of the amount, more than the usual 0.1 sat. Pay only if that's fine with you.",
+            highFee(500uL, 1_000uL, 100uL),
         )
     }
 
@@ -103,6 +110,8 @@ class FeesTest {
     @Test
     fun setup_cost_is_not_labeled_a_transaction_fee() {
         val cost = setupCost(4_096uL, 23_000uL)
+        assertEquals(4_096_000uL, cost.amount)
+        assertEquals(23_000_000uL, cost.fee)
         assertEquals("Total cost", cost.totalLabel)
         assertEquals("Setup cost", cost.title)
         assertNull(cost.rate)
@@ -110,10 +119,10 @@ class FeesTest {
 
     @Test
     fun an_invoice_through_a_provider_splits_its_fee() {
-        val provider = ViaProvider(url = "https://swaps.example", name = null, fee = 12uL, lockFee = 1uL, refundBlocks = 200u)
-        val quote = InvoiceQuote(hub = "https://hub.example", amount = 1_000uL, fee = 13uL, description = null, provider = provider)
+        val provider = ViaProvider(url = "https://swaps.example", name = null, feeMsat = 12_500uL, lockFeeMsat = 100uL, refundBlocks = 200u)
+        val quote = InvoiceQuote(hub = "https://hub.example", amountMsat = 1_000_000uL, feeMsat = 12_600uL, description = null, provider = provider)
         val via = invoiceFee(quote)
-        assertEquals(listOf("Hub" to 1uL, "Swap provider" to 12uL), via.components)
+        assertEquals(listOf("Hub" to 100uL, "Swap provider" to 12_500uL), via.components)
         assertTrue(via.explanation.contains("routing"))
     }
 }
