@@ -300,6 +300,39 @@ before running one, drop `--trust-hub`, which takes no more, and wait for
 those under way to be settled or canceled (each logged as `receipt paid
 in notes` or `receipt canceled`).
 
+A provider may also pay in notes the receipts of another provider, its
+peer, at a hub the client holds nothing at: the client locks at its own
+hub to the provider, which pays the invoice as the peer's client, locking
+from its notes at a hub both swap at and it trusts (`--trust-hub`). The
+peer pays its receipt in notes, and the payee's claim shows the preimage,
+which claims the provider's lock, then the client's. No Lightning payment
+is made, by either node. Its info names the peer's receipts' node under
+`lightning.notes`, with no hubs, the fee covering the peer's, its own
+Lightning fee and the hub's lock fee, and the blocks the peer's entry
+names, the wallet's 3, the provider's lead at that hub and 3 more (about
+124 by default). Asked to quote or pay such an invoice, it asks the peer
+first; a peer that declines locks nothing at the provider, and the client
+locks nothing either. Only invoices the peer pays to its own payees are
+paid this way, never through a third provider. The provider records the
+payment, then locks to the peer; a payment with nothing locked to the peer
+is failed at once, never paid over Lightning, and the client's lock is
+refunded once expired. A payment whose lock the peer did not claim fails
+once that lock is refunded. Peers are those of `--chain-via URL` (repeated,
+or comma separated in `LICASH_SWAPS_CHAIN_VIA`) and, unless
+`--chain-named-only`, the providers announced on the relays of
+`--nostr-relay` that answer as the key that announced them; each is asked
+what it pays every 5 minutes, and at most 2 nodes of each are paid through.
+A peer's node is taken on its word, unproved: a peer naming a node not its
+own has the provider pay that node's invoices through it, which it cannot
+pay, so the client's lock and the provider's to the peer are refunded once
+expired (about a day for the client's), nothing lost but the hubs' fees and
+the time. An operator wary of that keeps to `--chain-named-only`. The payments through peers are kept in a
+table of their own, recorded under the payee's node: an older provider
+alerts of them as started by another node and pays none over Lightning, but
+does not follow them either. Before running one, drop `--chain-via` and set
+`--chain-named-only`, which pays through no peer any more, and wait for those under way to be settled (each logged as
+`invoice paid through a peer`) or failed.
+
 With `--deposits` (and `--chain`), it also takes deposits on Bitcoin for
 wallets, paid on in notes: hubs take new deposits only to return a
 contract's reserve, so coins become notes through providers. Its info names
