@@ -1,11 +1,11 @@
 //! Curve points as the verifier handles them, and multi-scalar
 //! multiplication: the statement's only expensive operations.
 //!
-//! In the RISC Zero guest every curve addition and doubling is one call to
-//! the bigint2 accelerator, while `k256`'s own field arithmetic (the modular
+//! In the SP1 guest every curve addition and doubling is one call to a
+//! secp256k1 precompile, while `k256`'s own field arithmetic (the modular
 //! inversion in every projective-to-affine conversion, the square root in
-//! every decompression) runs through the slower `sys_bigint`. So the guest
-//! keeps points affine in the accelerator's representation (`Pt`),
+//! every decompression) runs as plain instructions. So the guest keeps
+//! points affine in the precompile's representation (`Pt`),
 //! compresses them without an inversion, and multiplies with a Strauss MSM
 //! (4-bit windows: 252 shared doublings, 14 table additions plus at most 64
 //! additions per term). Natively `Pt` wraps a `k256` projective point and
@@ -13,49 +13,62 @@
 
 use k256::{AffinePoint, ProjectivePoint, Scalar};
 
-#[cfg(all(target_os = "zkvm", target_arch = "riscv32"))]
+/// SP1 (riscv64): every addition and doubling one precompile call, with
+/// a Strauss MSM.
+#[cfg(all(target_os = "zkvm", target_arch = "riscv64"))]
 mod imp {
     use k256::elliptic_curve::sec1::ToEncodedPoint;
     use k256::{AffinePoint, ProjectivePoint, Scalar};
-    use risc0_bigint2::ec::{AffinePoint as R0Point, Secp256k1Curve};
+    use sp1_lib::secp256k1::Secp256k1Point as Raw;
+    use sp1_lib::utils::{AffinePoint as _, WeierstrassAffinePoint as _};
 
     use crate::crypto::Point;
     use crate::Error;
 
-    type Raw = R0Point<8, Secp256k1Curve>;
-
     #[derive(Clone, Copy)]
     pub struct Pt(Raw);
 
-    fn words(bytes_be: &[u8]) -> [u32; 8] {
-        let mut w = [0u32; 8];
-        for (i, chunk) in bytes_be.chunks(4).enumerate() {
-            w[7 - i] = u32::from_be_bytes(chunk.try_into().unwrap());
+    /// A coordinate, SEC1's 32 big-endian bytes, as four little-endian limbs.
+    fn limbs(bytes_be: &[u8]) -> [u64; 4] {
+        let mut l = [0u64; 4];
+        for (i, chunk) in bytes_be.chunks(8).enumerate() {
+            l[3 - i] = u64::from_be_bytes(chunk.try_into().unwrap());
         }
-        w
+        l
     }
 
-    fn bytes_be(w: &[u32; 8]) -> [u8; 32] {
+    fn bytes_be(l: &[u64]) -> [u8; 32] {
         let mut b = [0u8; 32];
-        for (i, word) in w.iter().rev().enumerate() {
-            b[4 * i..4 * i + 4].copy_from_slice(&word.to_be_bytes());
+        for (i, limb) in l.iter().rev().enumerate() {
+            b[8 * i..8 * i + 8].copy_from_slice(&limb.to_be_bytes());
         }
         b
     }
 
+    fn sum(a: &Raw, b: &Raw) -> Raw {
+        let mut out = *a;
+        out.weierstrass_add_assign(b);
+        out
+    }
+
     impl Pt {
         pub fn identity() -> Pt {
-            Pt(Raw::IDENTITY)
+            Pt(Raw::infinity())
         }
 
         pub fn is_identity(&self) -> bool {
-            self.0.is_identity()
+            self.0.is_infinity()
         }
 
         pub fn from_affine(a: &AffinePoint) -> Pt {
             let enc = a.to_encoded_point(false);
             match (enc.x(), enc.y()) {
-                (Some(x), Some(y)) => Pt(Raw::new_unchecked(words(x), words(y))),
+                (Some(x), Some(y)) => {
+                    let mut xy = [0u64; 8];
+                    xy[..4].copy_from_slice(&limbs(x));
+                    xy[4..].copy_from_slice(&limbs(y));
+                    Pt(Raw::new(xy))
+                }
                 _ => Pt::identity(),
             }
         }
@@ -68,12 +81,13 @@ mod imp {
         /// Compress: the parity of `y` and `x`, no inversion. The identity
         /// has no SEC1 compressed form; it is 33 zero bytes here.
         pub fn to_point(&self) -> Point {
-            let Some(xy) = self.0.as_u32s() else {
+            if self.is_identity() {
                 return Point([0u8; 33]);
-            };
+            }
+            let xy = self.0.limbs_ref();
             let mut out = [0u8; 33];
-            out[0] = 0x02 | (xy[1][0] & 1) as u8;
-            out[1..].copy_from_slice(&bytes_be(&xy[0]));
+            out[0] = 0x02 | (xy[4] & 1) as u8;
+            out[1..].copy_from_slice(&bytes_be(&xy[..4]));
             Point(out)
         }
 
@@ -83,54 +97,47 @@ mod imp {
             }
             self.to_point()
                 .to_projective()
-                .expect("the accelerator returns points on the curve")
+                .expect("the precompile returns points on the curve")
         }
 
         pub fn add(&self, other: &Pt) -> Pt {
-            let mut out = Raw::IDENTITY;
-            self.0.add(&other.0, &mut out);
-            Pt(out)
+            Pt(sum(&self.0, &other.0))
         }
     }
 
-    /// `sum k_i P_i`, Strauss with 4-bit windows, in place.
+    /// `sum k_i P_i`, Strauss with 4-bit windows.
     pub fn msm(terms: &[(Pt, Scalar)]) -> Pt {
         let mut tables: Vec<[Raw; 16]> = Vec::with_capacity(terms.len());
         let mut scalars: Vec<[u8; 32]> = Vec::with_capacity(terms.len());
         for (p, k) in terms {
-            let mut t = [Raw::IDENTITY; 16];
+            let mut t = [Raw::infinity(); 16];
             t[1] = p.0;
             for i in 2..16 {
-                let (lo, hi) = t.split_at_mut(i);
-                lo[i - 1].add(&p.0, &mut hi[0]);
+                t[i] = sum(&t[i - 1], &p.0);
             }
             tables.push(t);
             scalars.push(k.to_bytes().into());
         }
-        let mut a = Raw::IDENTITY;
-        let mut b = Raw::IDENTITY;
-        let (mut acc, mut tmp) = (&mut a, &mut b);
+        let mut acc = Raw::infinity();
         for w in 0..64 {
-            if w > 0 && !acc.is_identity() {
+            if w > 0 && !acc.is_infinity() {
                 for _ in 0..4 {
-                    acc.double(tmp);
-                    core::mem::swap(&mut acc, &mut tmp);
+                    acc.double();
                 }
             }
             for (t, k) in tables.iter().zip(&scalars) {
                 let byte = k[w / 2];
                 let nib = if w % 2 == 0 { byte >> 4 } else { byte & 0xf } as usize;
                 if nib != 0 {
-                    acc.add(&t[nib], tmp);
-                    core::mem::swap(&mut acc, &mut tmp);
+                    acc.weierstrass_add_assign(&t[nib]);
                 }
             }
         }
-        Pt(*acc)
+        Pt(acc)
     }
 }
 
-#[cfg(not(all(target_os = "zkvm", target_arch = "riscv32")))]
+#[cfg(not(all(target_os = "zkvm", target_arch = "riscv64")))]
 mod imp {
     use k256::{AffinePoint, ProjectivePoint, Scalar};
 

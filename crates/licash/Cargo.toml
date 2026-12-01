@@ -17,10 +17,10 @@ rand_core.workspace = true
 bincode.workspace = true
 serde_bytes.workspace = true
 
-# The guest's accelerated curve operations (see src/ec.rs); the same
-# version the risc0 fork of k256 depends on.
-[target.'cfg(all(target_os = "zkvm", target_arch = "riscv32"))'.dependencies]
-risc0-bigint2 = { version = "1.2", features = ["unstable"] }
+# The guest's accelerated curve operations: SP1's secp256k1 precompiles
+# (src/ec.rs), riscv64.
+[target.'cfg(all(target_os = "zkvm", target_arch = "riscv64"))'.dependencies]
+sp1-lib = "=6.10.0"
 
 [dev-dependencies]
 anyhow.workspace = true
