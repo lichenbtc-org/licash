@@ -296,8 +296,8 @@ async fn serve(data: PathBuf, run: Run) -> anyhow::Result<()> {
             let wallet = wallet(&dir.join("wallet.sqlite"), network, transport)?;
             let moving = Moving {
                 store,
-                monthly: run.budget,
-                amount: run.amount,
+                monthly: licash_wallet::Msat::sats(run.budget),
+                amount: licash_wallet::Msat::sats(run.amount),
                 fresh: (fresh * 1000) as i64,
                 shown: budget,
                 chain: run.chain.clone(),

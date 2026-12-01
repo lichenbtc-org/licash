@@ -4,6 +4,9 @@
 //! rest, or the service's health.
 
 use licash_api::{swaps, Deposits, Fee, Fees, Lightning};
+use licash_wallet::Msat;
+
+use crate::format::{json_sat, json_sat_pairs};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 
@@ -43,11 +46,14 @@ pub struct Protection {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct ProviderTerms {
     pub fee: Option<Fee>,
-    pub min: Option<u64>,
-    pub max: Option<u64>,
+    #[serde(serialize_with = "json_sat")]
+    pub min: Option<Msat>,
+    #[serde(serialize_with = "json_sat")]
+    pub max: Option<Msat>,
     /// Each hub it swaps at, by its address, and what it can lock to a
     /// client there now.
-    pub hubs: Vec<(Value, u64)>,
+    #[serde(serialize_with = "json_sat_pairs")]
+    pub hubs: Vec<(Value, Msat)>,
     pub chain: Option<swaps::Chain>,
     pub lightning: Option<swaps::Lightning>,
     /// Its deposits on Bitcoin for notes at its hubs, if it takes them.
@@ -60,6 +66,12 @@ fn part<T: DeserializeOwned>(info: &Value, key: &str) -> Option<T> {
 
 fn number(value: &Value, key: &str) -> Option<u64> {
     value.get(key)?.as_u64()
+}
+
+/// An amount of notes, as `{key}_msat`: a provider counting them in whole
+/// sat, before millisatoshis, says none.
+fn msat(value: &Value, key: &str) -> Option<Msat> {
+    number(value, &format!("{key}_msat")).map(Msat::from_msat)
 }
 
 pub fn hub(json: &str) -> Option<HubTerms> {
@@ -107,12 +119,12 @@ pub fn provider(json: &str) -> Option<ProviderTerms> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|h| Some((h.get("address")?.clone(), number(h, "max")?)))
+        .filter_map(|h| Some((h.get("address")?.clone(), msat(h, "max")?)))
         .collect();
     Some(ProviderTerms {
         fee: part(&info, "fee"),
-        min: number(&info, "min"),
-        max: number(&info, "max"),
+        min: msat(&info, "min"),
+        max: msat(&info, "max"),
         hubs,
         chain: part(&info, "chain"),
         lightning: part(&info, "lightning"),
@@ -152,21 +164,22 @@ mod tests {
         assert_eq!(protection.opening, Some(23_000));
         assert_eq!(protection.ppm_year, Some(10_000));
         assert_eq!(protection.reserve, None);
-        assert_eq!(terms.fees.unwrap().spend, Fee { base: 0, ppm: 10 });
+        // Its fees in whole sat, before millisatoshis: not read.
+        assert!(terms.fees.is_none());
         assert_eq!(terms.height, Some(331_826));
         assert!(terms.lightning.is_none(), "a part not read is unknown");
     }
 
     #[test]
     fn a_providers_deposits_are_read_if_it_takes_them() {
-        let deposits = r#""deposits":{"fee":{"base":0,"ppm":5000},"miner":500,
+        let deposits = r#""deposits":{"fee":{"base_msat":0,"ppm":5000},"miner":500,
             "min":10000,"max":1000000,"depth":3,"window":12,"timeout":1008}"#;
-        let json = format!(r#"{{"hubs":[{{"address":"ab","max":5000}}],{deposits}}}"#);
+        let json = format!(r#"{{"hubs":[{{"address":"ab","max_msat":5000000}}],{deposits}}}"#);
         let terms = provider(&json).unwrap();
         let taken = terms.deposits.unwrap();
         assert_eq!((taken.min, taken.miner, taken.depth), (10_000, 500, 3));
         assert_eq!(taken.pays(10_000), 10_550);
-        assert_eq!(terms.hubs, [(Value::from("ab"), 5_000)]);
+        assert_eq!(terms.hubs, [(Value::from("ab"), Msat::sats(5_000))]);
         assert!(provider(r#"{"hubs":[]}"#).unwrap().deposits.is_none());
     }
 

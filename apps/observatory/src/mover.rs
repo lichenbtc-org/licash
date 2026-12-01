@@ -19,7 +19,7 @@ use std::{
 
 use bitcoin::{BlockHash, FeeRate};
 use licash_chain_client::Source;
-use licash_wallet::{DepositState, PayoutState, SwapLimits, SwapState, Transport, Wallet};
+use licash_wallet::{DepositState, Msat, PayoutState, SwapLimits, SwapState, Transport, Wallet};
 use rand_core::{OsRng, RngCore};
 
 use crate::{
@@ -118,10 +118,10 @@ const RETRY_ROUTE: Duration = Duration::from_secs(5 * 60);
 /// How the mover moves.
 pub struct Moving {
     pub store: Arc<Store>,
-    /// Sat a month.
-    pub monthly: u64,
+    /// What it spends a month.
+    pub monthly: Msat,
     /// What a move moves, at least.
-    pub amount: u64,
+    pub amount: Msat,
     /// A service is used only if it answered a probe this recently, in ms.
     pub fresh: i64,
     /// Where the budget is shown.
@@ -234,8 +234,8 @@ struct Plan {
     via: Option<String>,
     /// The provider taking the deposit of a move out on Bitcoin and back.
     deposit_via: Option<String>,
-    amount: u64,
-    quoted: u64,
+    amount: Msat,
+    quoted: Msat,
 }
 
 /// Why no move of a kind was made now.
@@ -244,7 +244,7 @@ pub enum Skipped {
     /// No route: too few services, or too little held where they are.
     NoRoute(String),
     /// It would spend beyond the budget.
-    Unaffordable(u64),
+    Unaffordable(Msat),
     /// What was spent could not be read: never taken as nothing spent.
     BudgetUnknown(String),
 }
@@ -255,7 +255,8 @@ impl Skipped {
         match self {
             Self::NoRoute(why) => format!("No route: {why}"),
             Self::Unaffordable(cost) => {
-                format!("A move quoted at {cost} sat would pass its share of the budget")
+                let cost = crate::format::msat(*cost);
+                format!("A move quoted at {cost} would pass its share of the budget")
             }
             Self::BudgetUnknown(why) => format!("What was spent is unknown: {why}"),
         }
@@ -380,13 +381,13 @@ impl<T: Transport + 'static> Mover<T> {
     /// limits, and as long a margin as [`LOCKED`] is in blocks if more, so
     /// that on a network of quick blocks a provider asking for many of them
     /// is not refused for what is a few hours.
-    fn limits(&self, amount: u64) -> SwapLimits {
+    fn limits(&self, amount: Msat) -> SwapLimits {
         limits_for(amount, self.moving.block_secs)
     }
 
     /// Make a move of `kind` now, as the budget allows: what it was
     /// quoted, once made, its outcome recorded.
-    pub async fn move_now(&mut self, kind: Kind) -> Result<u64, Skipped> {
+    pub async fn move_now(&mut self, kind: Kind) -> Result<Msat, Skipped> {
         let network = network(&self.moving.store, self.moving.fresh)
             .map_err(|e| Skipped::NoRoute(format!("{e:#}")))?;
         self.add_hubs(&network).await;
@@ -401,9 +402,9 @@ impl<T: Transport + 'static> Mover<T> {
 
     /// The mean wait before the next move of `kind`, after one quoted at
     /// `cost`: by the median of what its last ones cost, if known.
-    fn mean(&self, kind: Kind, cost: u64) -> anyhow::Result<Duration> {
+    fn mean(&self, kind: Kind, cost: Msat) -> anyhow::Result<Duration> {
         let since = store::now() - millis(budget::MONTH);
-        let mut costs: Vec<u64> = self
+        let mut costs: Vec<Msat> = self
             .moving
             .store
             .actions_since(since)?
@@ -445,7 +446,7 @@ impl<T: Transport + 'static> Mover<T> {
     }
 
     /// What the wallet holds at each hub it added, available, by id.
-    fn available(&self) -> HashMap<String, u64> {
+    fn available(&self) -> HashMap<String, Msat> {
         let balance = self.wallet.balance().unwrap_or_default();
         self.added
             .iter()
@@ -456,12 +457,12 @@ impl<T: Transport + 'static> Mover<T> {
             .collect()
     }
 
-    fn total(&self) -> Option<u64> {
+    fn total(&self) -> Option<Msat> {
         self.held().map(|(available, pending)| available + pending)
     }
 
     /// What the wallet holds, available and pending, at all its hubs.
-    fn held(&self) -> Option<(u64, u64)> {
+    fn held(&self) -> Option<(Msat, Msat)> {
         let balance = self.wallet.balance().ok()?;
         let available = balance.iter().map(|b| b.available).sum();
         let pending = balance.iter().map(|b| b.pending).sum();
@@ -471,7 +472,7 @@ impl<T: Transport + 'static> Mover<T> {
     /// Wait, up to [`SETTLE`], until no more is pending than `before`: a
     /// lock the wallet made stays pending until it learns that its payee
     /// claimed it, though its value is gone. Whether it settled.
-    async fn settle(&self, before: u64) -> bool {
+    async fn settle(&self, before: Msat) -> bool {
         let until = tokio::time::Instant::now() + SETTLE;
         loop {
             if self.held().is_some_and(|(_, pending)| pending <= before) {
@@ -492,7 +493,7 @@ impl<T: Transport + 'static> Mover<T> {
     }
 
     /// Plan a move of `kind` and make it: what it was quoted, once made.
-    async fn attempt(&mut self, kind: Kind, network: &Network) -> Result<u64, Skipped> {
+    async fn attempt(&mut self, kind: Kind, network: &Network) -> Result<Msat, Skipped> {
         let plan = match kind {
             Kind::Hub => self.plan_hub(network),
             Kind::Swap => self.plan_swap(network).await,
@@ -515,18 +516,18 @@ impl<T: Transport + 'static> Mover<T> {
     fn plan_hub(&self, network: &Network) -> Result<Plan, Skipped> {
         let available = self.available();
         let amount = self.moving.amount;
-        let hubs: Vec<(&Live<HubTerms>, u64)> = network
+        let hubs: Vec<(&Live<HubTerms>, Msat)> = network
             .hubs
             .iter()
             .filter(|h| self.added.contains_key(&h.id))
             .filter_map(|h| {
                 let fee = self.wallet.send_fee(self.url(&h.id), amount).ok()?;
-                let held = available.get(&h.id).copied().unwrap_or(0);
-                (held >= amount + fee).then_some((h, fee))
+                let held = available.get(&h.id).copied().unwrap_or_default();
+                (held >= amount.saturating_add(fee)).then_some((h, fee))
             })
             .collect();
         let (hub, fee) = pick(&hubs)
-            .ok_or_else(|| Skipped::NoRoute(format!("no hub holds {amount} sat and its fee")))?;
+            .ok_or_else(|| Skipped::NoRoute(format!("no hub holds {amount} and its fee")))?;
         Ok(Plan {
             kind: Kind::Hub,
             source: hub.id.clone(),
@@ -557,7 +558,7 @@ impl<T: Transport + 'static> Mover<T> {
                 .iter()
                 .filter(|h| self.added.contains_key(&h.id))
             {
-                let held = available.get(&from.id).copied().unwrap_or(0);
+                let held = available.get(&from.id).copied().unwrap_or_default();
                 if at(from).is_none() || held < amount {
                     continue;
                 }
@@ -574,7 +575,7 @@ impl<T: Transport + 'static> Mover<T> {
         }
         if routes.is_empty() {
             return Err(Skipped::NoRoute(format!(
-                "no provider moves {amount} sat between two hubs, from one holding it"
+                "no provider moves {amount} between two hubs, from one holding it"
             )));
         }
         // At random, until a provider quotes: one asking more than the
@@ -608,7 +609,7 @@ impl<T: Transport + 'static> Mover<T> {
             .wallet
             .lock_fee(self.url(&from.id), locked)
             .map_err(|e| Skipped::NoRoute(e.to_string()))?;
-        if available.get(&from.id).copied().unwrap_or(0) < locked.saturating_add(lock_fee) {
+        if available.get(&from.id).copied().unwrap_or_default() < locked.saturating_add(lock_fee) {
             return Err(Skipped::NoRoute("too little held to swap".into()));
         }
         Ok(Plan {
@@ -668,7 +669,7 @@ impl<T: Transport + 'static> Mover<T> {
             // wallet's sight: the quote, for want of better.
             (_, Err(_)) if progress.paid() => Some(plan.quoted),
             (true, _) => measured,
-            (false, _) => Some(measured.unwrap_or(0).max(plan.quoted)),
+            (false, _) => Some(measured.unwrap_or_default().max(plan.quoted)),
         };
         let (outcome, detail) = match &made {
             Ok(()) => (Outcome::Done, None),
@@ -677,9 +678,9 @@ impl<T: Transport + 'static> Mover<T> {
         tracing::info!(
             kind = plan.kind.key(),
             ms = ended - started,
-            cost,
-            quoted = plan.quoted,
-            "moved: {}",
+            cost = cost.map(Msat::msat),
+            quoted = plan.quoted.msat(),
+            "moved (in msat): {}",
             detail.unwrap_or("done")
         );
         if let Err(e) =
@@ -751,7 +752,7 @@ impl<T: Transport + 'static> Mover<T> {
             };
             for to in network.hubs.iter().filter(added) {
                 let at = taker.terms.hubs.iter().find_map(|(address, max)| {
-                    (Some(address) == to.terms.address.as_ref()).then_some(*max)
+                    (Some(address) == to.terms.address.as_ref()).then_some(max.sat_floor())
                 });
                 if let Some(max) = at {
                     intakes.push((taker, deposits, to, max.min(deposits.max)));
@@ -763,7 +764,8 @@ impl<T: Transport + 'static> Mover<T> {
                 continue;
             };
             for (taker, deposits, to, max) in &intakes {
-                let amount = self.moving.amount.max(deposits.min);
+                // On Bitcoin, in whole sat.
+                let amount = self.moving.amount.sat_ceil().max(deposits.min);
                 let pays = deposits.pays(amount);
                 // The wallet's claim, budgeted as the wallet does, at the
                 // provider's rate.
@@ -780,18 +782,19 @@ impl<T: Transport + 'static> Mover<T> {
                         .address
                         .as_ref()
                         .is_some_and(|a| provider.terms.hubs.iter().any(|(at, _)| at == a));
-                    let held = available.get(&from.id).copied().unwrap_or(0);
+                    let held = available.get(&from.id).copied().unwrap_or_default();
                     let locked = chain.pays(value);
                     let lock = self
                         .wallet
                         .lock_fee(self.url(&from.id), locked)
-                        .unwrap_or(0);
+                        .unwrap_or_default();
                     // The provider's fee and its miners', the claim's and
                     // the lock's; then the deposit's.
-                    let costs = locked.saturating_sub(pays).saturating_add(lock);
-                    if swaps_at && held >= pays.saturating_add(costs) {
-                        let quoted = costs.saturating_add(pays.saturating_sub(amount));
-                        routes.push((provider, taker, from, to, amount, quoted));
+                    let pays_msat = Msat::from_sat(pays).unwrap_or(Msat::MAX);
+                    let costs = locked.saturating_sub(pays_msat).saturating_add(lock);
+                    if swaps_at && held >= Msat::sats(pays).saturating_add(costs) {
+                        let quoted = costs.saturating_add(Msat::sats(pays.saturating_sub(amount)));
+                        routes.push((provider, taker, from, to, Msat::sats(amount), quoted));
                     }
                 }
             }
@@ -827,7 +830,9 @@ impl<T: Transport + 'static> Mover<T> {
         let chain = self.moving.chain.as_ref().ok_or("no chain")?;
         let provider = self.provider_url(plan)?;
         let taker = self.url_of(plan.deposit_via.as_deref())?;
-        let mut deposit = (wallet.deposit_through(&taker, to, plan.amount))
+        // A whole number of sat, as planned.
+        let amount = plan.amount.sat_floor();
+        let mut deposit = (wallet.deposit_through(&taker, to, amount))
             .await
             .map_err(said)?;
         let terms = match (&deposit.terms, &deposit.state) {
@@ -841,11 +846,11 @@ impl<T: Transport + 'static> Mover<T> {
         };
         // Within what was planned, but for the deposit's fee, as it asks it
         // now: refused, nothing paid, if that alone is more.
-        let max_fee = payout_allowance(plan.quoted, plan.amount, terms.pays).ok_or_else(|| {
+        let max_fee = payout_allowance(plan.quoted, amount, terms.pays).ok_or_else(|| {
             format!(
-                "the deposit's fee, {} sat, passes what the move was quoted, {} sat",
-                terms.pays.saturating_sub(plan.amount),
-                plan.quoted
+                "the deposit's fee, {} sat, passes what the move was quoted, {}",
+                terms.pays.saturating_sub(amount),
+                crate::format::msat(plan.quoted)
             )
         })?;
         let swap_began = tokio::time::Instant::now();
@@ -933,10 +938,10 @@ impl<T: Transport + 'static> Mover<T> {
             kind.waiting = self.waiting.get(&kind.kind).cloned();
         }
         self.notes.clear();
-        if balance.unwrap_or(0) < self.moving.amount {
+        if balance.unwrap_or_default() < self.moving.amount {
             self.notes.push(format!(
                 "The wallet holds less than a move, {}: fund it at a hub.",
-                crate::format::sat(self.moving.amount)
+                crate::format::msat(self.moving.amount)
             ));
         }
         if network.hubs.is_empty() {
@@ -992,7 +997,7 @@ fn same_url(a: &str, b: &str) -> bool {
 
 /// The limits of a swap of `amount` on a network whose blocks take
 /// `block_secs`.
-fn limits_for(amount: u64, block_secs: u64) -> SwapLimits {
+fn limits_for(amount: Msat, block_secs: u64) -> SwapLimits {
     let mut limits = SwapLimits::usual(amount);
     let blocks = LOCKED.as_secs() / block_secs.max(1);
     limits.margin = limits.margin.max(u32::try_from(blocks).unwrap_or(u32::MAX));
@@ -1008,10 +1013,10 @@ fn shuffle<T>(items: &mut [T]) {
 }
 
 /// What a payout may cost on top of what it pays, `pays`, for a deposit of
-/// `amount` whose move was quoted `quoted` in all: none if the deposit's
-/// own fee, which its provider names when asked, leaves nothing.
-fn payout_allowance(quoted: u64, amount: u64, pays: u64) -> Option<u64> {
-    quoted.checked_sub(pays.checked_sub(amount)?)
+/// `amount` sat whose move was quoted `quoted` in all: none if the
+/// deposit's own fee, which its provider names when asked, leaves nothing.
+fn payout_allowance(quoted: Msat, amount: u64, pays: u64) -> Option<Msat> {
+    quoted.checked_sub(Msat::from_sat(pays.checked_sub(amount)?)?)
 }
 
 /// One of `items`, at random.
@@ -1032,18 +1037,22 @@ mod tests {
     #[test]
     fn a_payout_may_cost_what_the_deposit_leaves_of_the_quote() {
         // 300 sat quoted, a deposit of 2,000 asking 2,100: 200 left.
-        assert_eq!(payout_allowance(300, 2_000, 2_100), Some(200));
-        assert_eq!(payout_allowance(300, 2_000, 2_300), Some(0));
-        assert_eq!(payout_allowance(300, 2_000, 2_301), None);
-        assert_eq!(payout_allowance(300, 2_000, u64::MAX), None);
+        let quoted = Msat::sats(300);
+        assert_eq!(payout_allowance(quoted, 2_000, 2_100), Some(Msat::sats(200)));
+        assert_eq!(payout_allowance(quoted, 2_000, 2_300), Some(Msat::ZERO));
+        assert_eq!(payout_allowance(quoted, 2_000, 2_301), None);
+        assert_eq!(payout_allowance(quoted, 2_000, u64::MAX), None);
         // Asking less than it locks is no deposit's.
-        assert_eq!(payout_allowance(300, 2_000, 1_999), None);
+        assert_eq!(payout_allowance(quoted, 2_000, 1_999), None);
+        // What is quoted to the msat counts to the msat.
+        let quoted = Msat::from_msat(300_500);
+        assert_eq!(payout_allowance(quoted, 2_000, 2_100), Some(Msat::from_msat(200_500)));
     }
 
     #[test]
     fn no_route_is_tried_again_sooner_than_no_budget() {
         let route = Skipped::NoRoute("none".into()).retry();
-        let budget = Skipped::Unaffordable(100).retry();
+        let budget = Skipped::Unaffordable(Msat::sats(100)).retry();
         assert!(route < budget);
         assert!(route >= Duration::from_secs(60), "not a busy loop");
     }
@@ -1056,14 +1065,15 @@ mod progress_tests {
     #[test]
     fn a_margin_is_as_many_blocks_as_twelve_hours_where_blocks_are_quick() {
         // Bitcoin's 10 minutes: 72 blocks, below the wallet's usual 200.
+        let amount = Msat::sats(2_000);
         assert_eq!(
-            limits_for(2_000, 600).margin,
-            SwapLimits::usual(2_000).margin
+            limits_for(amount, 600).margin,
+            SwapLimits::usual(amount).margin
         );
         // Mutinynet's 30 seconds: 1,440, so a provider asking for 482 is not
         // refused for what is a few hours.
-        assert_eq!(limits_for(2_000, 30).margin, 1_440);
-        assert_eq!(limits_for(2_000, 0).margin, 43_200, "no division by zero");
+        assert_eq!(limits_for(amount, 30).margin, 1_440);
+        assert_eq!(limits_for(amount, 0).margin, 43_200, "no division by zero");
     }
 
     #[test]

@@ -19,6 +19,7 @@ use licash_observatory::{
     view::{self, Range, Records},
     web::{self, App},
 };
+use licash_wallet::Msat;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -36,18 +37,19 @@ fn hub_info() -> Value {
         "keysets": [],
         "address": address(),
         "fees": {
-            "spend": {"base": 1, "ppm": 100},
-            "lock": {"base": 1, "ppm": 100},
-            "refund": {"base": 1, "ppm": 0},
+            "spend": {"base_msat": 1000, "ppm": 100},
+            "lock": {"base_msat": 1000, "ppm": 100},
+            "refund": {"base_msat": 1000, "ppm": 0},
             "output_msat": 100
         },
         "locks": null,
         "lightning": {
-            "node": "02aa", "pay": {"base": 2, "ppm": 1000}, "receive": {"base": 1, "ppm": 100},
-            "pay_slack": 40, "max_pay": 1000000, "min_receive": 100, "max_receive": 500000
+            "node": "02aa", "pay": {"base_msat": 2000, "ppm": 1000},
+            "receive": {"base_msat": 1000, "ppm": 100}, "pay_slack": 40,
+            "max_pay_msat": 1000000000, "min_receive_msat": 100000, "max_receive_msat": 500000000
         },
         "deposits": {
-            "fee": {"base": 300, "ppm": 0}, "min": 10000, "max": 1000000,
+            "fee": {"base_msat": 300000, "ppm": 0}, "min": 10000, "max": 1000000,
             "depth": 1, "window": 144, "timeout": 1008
         },
         "nostr": HUB_KEY
@@ -57,13 +59,13 @@ fn hub_info() -> Value {
 fn provider_info() -> Value {
     json!({
         "address": address(),
-        "fee": {"base": 10, "ppm": 1000},
-        "min": 1000,
-        "max": 1000000,
+        "fee": {"base_msat": 10000, "ppm": 1000},
+        "min_msat": 1000000,
+        "max_msat": 1000000000,
         "margin": 200,
-        "hubs": [{"address": address(), "max": 250000}],
+        "hubs": [{"address": address(), "max_msat": 250000000}],
         "nostr": PROVIDER_KEY,
-        "chain": {"fee": {"base": 100, "ppm": 1000}, "miner": 400, "rate": 2000,
+        "chain": {"fee": {"base_msat": 100000, "ppm": 1000}, "miner": 400, "rate": 2000,
                   "min": 10000, "max": 500000, "margin": 72}
     })
 }
@@ -188,10 +190,10 @@ async fn a_round_probes_every_url_and_keeps_the_terms() {
     assert_eq!(hub.health.uptime, Some(0.5));
     assert_eq!(hub.health.probes, 6);
     assert_eq!(hub.health.urls.len(), 2);
-    assert_eq!(hub.inbound, 250_000, "the provider moves into it");
+    assert_eq!(hub.inbound, Msat::sats(250_000), "the provider moves into it");
     let provider = &view.providers[0];
     assert_eq!(provider.health.uptime, Some(1.0));
-    assert_eq!(provider.hubs, vec![(HUB_KEY.to_owned(), 250_000)]);
+    assert_eq!(provider.hubs, vec![(HUB_KEY.to_owned(), Msat::sats(250_000))]);
 
     // Ranked: the provider first by uptime.
     assert_eq!(view.boards.uptime[0].id, PROVIDER_KEY);
@@ -200,9 +202,9 @@ async fn a_round_probes_every_url_and_keeps_the_terms() {
 
     let fee = |what: &str| view.fees.iter().find(|f| f.what == what).unwrap().clone();
     // 1 sat + 100 ppm of 10,000 sat.
-    assert_eq!(fee("Pay in Licash").median, Some(2));
+    assert_eq!(fee("Pay in Licash").median, Some(Msat::sats(2)));
     // 100 sat + 1,000 ppm of 10,000, and 400 for miners.
-    assert_eq!(fee("Pay on Bitcoin").median, Some(510));
+    assert_eq!(fee("Pay on Bitcoin").median, Some(Msat::sats(510)));
     assert_eq!(fee("Protection, opening").offered, 0);
     let _ = (&w.hub, &w.provider);
 }
@@ -280,8 +282,8 @@ fn action(kind: Kind, source: &str, outcome: Outcome, cost: u64) -> Action {
         source: Some(source.into()),
         target: Some(source.into()),
         via: None,
-        amount: 1_000,
-        quoted: Some(cost),
+        amount: Msat::sats(1_000),
+        quoted: Some(Msat::sats(cost)),
         cost: None,
         outcome,
         detail: None,
@@ -296,7 +298,7 @@ async fn the_pages_show_what_was_seen() {
     let started = action(Kind::Hub, HUB_KEY, Outcome::Running, 2);
     let id = w.store.action_started(&started).unwrap();
     w.store
-        .action_ended(id, store::now(), Outcome::Done, Some(2), None, None)
+        .action_ended(id, store::now(), Outcome::Done, Some(Msat::sats(2)), None, None)
         .unwrap();
     let id = w.store.action_started(&started).unwrap();
     w.store
@@ -304,20 +306,20 @@ async fn the_pages_show_what_was_seen() {
             id,
             store::now(),
             Outcome::Failed,
-            Some(1),
+            Some(Msat::sats(1)),
             Some("the hub refused"),
             None,
         )
         .unwrap();
     let month = w.store.actions_since(0).unwrap();
     let budget = Budget::new(
-        10_000,
+        Msat::sats(10_000),
         &month,
-        Some(5_000),
+        Some(Msat::sats(5_000)),
         &[(Kind::Hub, true, Some(store::now() + 600_000))],
     );
-    assert_eq!(budget.spent, 3);
-    assert_eq!(budget::spent(&month, Some(Kind::Hub)), 3);
+    assert_eq!(budget.spent, Msat::sats(3));
+    assert_eq!(budget::spent(&month, Some(Kind::Hub)), Msat::sats(3));
     let app = Arc::new(App::new(
         w.store.clone(),
         "signet".into(),
@@ -377,7 +379,7 @@ fn a_later_schema_is_refused() {
     drop(Store::open(&path).unwrap());
     assert!(Store::open(&path).is_ok(), "its own version opens again");
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.pragma_update(None, "user_version", 2).unwrap();
+    db.pragma_update(None, "user_version", 3).unwrap();
     drop(db);
     let refused = Store::open(&path).err().unwrap().to_string();
     assert!(refused.contains("later version"), "{refused}");
@@ -399,8 +401,8 @@ async fn an_unfunded_mover_moves_nothing_and_says_so() {
     let shown = Arc::new(Mutex::new(None));
     let moving = Moving {
         store: w.store.clone(),
-        monthly: 10_000,
-        amount: 1_000,
+        monthly: Msat::sats(10_000),
+        amount: Msat::sats(1_000),
         fresh: 60_000,
         shown: shown.clone(),
         chain: None,
@@ -419,7 +421,7 @@ async fn an_unfunded_mover_moves_nothing_and_says_so() {
         "nothing recorded"
     );
     let budget = shown.lock().unwrap().clone().unwrap();
-    assert_eq!(budget.balance, Some(0));
+    assert_eq!(budget.balance, Some(Msat::ZERO));
     assert!(
         budget.notes.iter().any(|n| n.contains("fund it")),
         "{:?}",
@@ -559,7 +561,10 @@ fn a_file_of_the_first_layout_gains_its_column_and_keeps_its_moves() {
         let store = Store::open(&path).unwrap();
         let moves = store.actions_since(0).unwrap();
         assert_eq!(moves.len(), 1, "its move is kept");
-        assert_eq!(moves[0].cost, Some(1328));
+        // In sat then, in msat now, converted once.
+        assert_eq!(moves[0].cost, Some(Msat::sats(1328)));
+        assert_eq!(moves[0].quoted, Some(Msat::sats(1338)));
+        assert_eq!(moves[0].amount, Msat::sats(10_000));
         assert_eq!(moves[0].swapped, None, "never timed: unknown");
         assert_eq!(
             budget::took(&moves[0]),
@@ -571,7 +576,8 @@ fn a_file_of_the_first_layout_gains_its_column_and_keeps_its_moves() {
     let version: i64 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 1, "the version is the one an older image reads");
+    // Counted in msat: an older image refuses it rather than read msat as sat.
+    assert_eq!(version, 2);
 }
 
 #[test]
@@ -586,7 +592,7 @@ fn a_move_on_bitcoin_is_timed_by_its_swap_and_others_by_all_of_them() {
             id,
             store::now(),
             Outcome::Done,
-            Some(1_328),
+            Some(Msat::sats(1_328)),
             None,
             Some(38_000),
         )
@@ -594,7 +600,7 @@ fn a_move_on_bitcoin_is_timed_by_its_swap_and_others_by_all_of_them() {
     let hub = action(Kind::Hub, HUB_KEY, Outcome::Running, 3);
     let id = store.action_started(&hub).unwrap();
     store
-        .action_ended(id, store::now(), Outcome::Done, Some(3), None, None)
+        .action_ended(id, store::now(), Outcome::Done, Some(Msat::sats(3)), None, None)
         .unwrap();
     let moves = store.actions_since(0).unwrap();
     let by = |kind: Kind| moves.iter().find(|a| a.kind == kind.key()).unwrap();

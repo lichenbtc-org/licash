@@ -2,10 +2,28 @@
 //! grouped with their unit, fees as sat and a share, times as spans.
 
 use licash_api::Fee;
+use licash_wallet::Msat;
 
 /// `12,345 sat`.
 pub fn sat(amount: u64) -> String {
     format!("{} sat", grouped(amount))
+}
+
+/// An amount of notes: `12,345 sat`, its millisatoshis as up to three
+/// decimals, `0.5 sat`.
+pub fn msat(amount: Msat) -> String {
+    format!("{} sat", msat_grouped(amount))
+}
+
+/// [`msat`] without its unit: `12,345.5`.
+pub fn msat_grouped(amount: Msat) -> String {
+    let fraction = amount.sub_sat().msat();
+    if fraction == 0 {
+        return grouped(amount.sat_floor());
+    }
+    let decimals = format!("{fraction:03}");
+    let decimals = decimals.trim_end_matches('0');
+    format!("{}.{decimals}", grouped(amount.sat_floor()))
 }
 
 /// `12,345`.
@@ -38,25 +56,57 @@ pub fn percent(share: f64) -> String {
     }
 }
 
+/// An amount in the page's JSON, in sat as amounts always were there: an
+/// integer if whole, else with its millisatoshis as decimals (`0.5`).
+#[derive(Clone, Copy, Debug)]
+pub struct JsonSat(pub Msat);
+
+impl serde::Serialize for JsonSat {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            amount if amount.is_whole_sat() => to.serialize_u64(amount.sat_floor()),
+            // Exact to the msat below 2^53 msat.
+            amount => to.serialize_f64(amount.msat() as f64 / 1_000.0),
+        }
+    }
+}
+
+/// [`JsonSat`] for `serialize_with`, of an amount or of none.
+pub fn json_sat<S: serde::Serializer>(
+    amount: &(impl Copy + Into<Option<Msat>>),
+    to: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&(*amount).into().map(JsonSat), to)
+}
+
+/// [`JsonSat`] for `serialize_with`, of pairs of a key and an amount.
+pub fn json_sat_pairs<K: serde::Serialize, S: serde::Serializer>(
+    pairs: &[(K, Msat)],
+    to: S,
+) -> Result<S::Ok, S::Error> {
+    to.collect_seq(pairs.iter().map(|(key, amount)| (key, JsonSat(*amount))))
+}
+
 /// A fee on `of`: `12 sat · 0.24%`, or `None`.
-pub fn fee_of(fee: u64, of: u64) -> String {
-    if fee == 0 {
+pub fn fee_of(fee: Msat, of: Msat) -> String {
+    if fee.is_zero() {
         return "None".into();
     }
-    if of == 0 {
-        return sat(fee);
+    if of.is_zero() {
+        return msat(fee);
     }
-    format!("{} · {}", sat(fee), percent(fee as f64 / of as f64))
+    let share = fee.msat() as f64 / of.msat() as f64;
+    format!("{} · {}", msat(fee), percent(share))
 }
 
 /// A fee's terms: `1 sat + 0.01%`, `0.5%`, `1 sat`, or `None`.
 pub fn terms(fee: &Fee) -> String {
     let rate = (fee.ppm > 0).then(|| percent(fee.ppm as f64 / 1_000_000.0));
     match (fee.base, rate) {
-        (0, None) => "None".into(),
-        (0, Some(rate)) => rate,
-        (base, None) => sat(base),
-        (base, Some(rate)) => format!("{} + {rate}", sat(base)),
+        (base, None) if base.is_zero() => "None".into(),
+        (base, Some(rate)) if base.is_zero() => rate,
+        (base, None) => msat(base),
+        (base, Some(rate)) => format!("{} + {rate}", msat(base)),
     }
 }
 
@@ -162,17 +212,32 @@ mod tests {
 
     #[test]
     fn a_fee_says_what_it_is_of() {
-        assert_eq!(fee_of(12, 5_000), "12 sat · 0.24%");
-        assert_eq!(fee_of(0, 5_000), "None");
-        assert_eq!(fee_of(1, 1_000_000), "1 sat · <0.01%");
-        assert_eq!(fee_of(500, 10_000), "500 sat · 5.0%");
+        let sats = Msat::sats;
+        assert_eq!(fee_of(sats(12), sats(5_000)), "12 sat · 0.24%");
+        assert_eq!(fee_of(Msat::ZERO, sats(5_000)), "None");
+        assert_eq!(fee_of(sats(1), sats(1_000_000)), "1 sat · <0.01%");
+        assert_eq!(fee_of(sats(500), sats(10_000)), "500 sat · 5.0%");
+        assert_eq!(fee_of(Msat::from_msat(1_200), sats(20)), "1.2 sat · 6.0%");
+    }
+
+    #[test]
+    fn notes_say_their_millisatoshis_as_decimals() {
+        assert_eq!(msat(Msat::sats(12_345)), "12,345 sat");
+        assert_eq!(msat(Msat::from_msat(12_345_500)), "12,345.5 sat");
+        assert_eq!(msat(Msat::from_msat(1)), "0.001 sat");
+        assert_eq!(msat(Msat::from_msat(1_050)), "1.05 sat");
     }
 
     #[test]
     fn terms_stay_terms() {
-        assert_eq!(terms(&Fee { base: 1, ppm: 100 }), "1 sat + 0.01%");
-        assert_eq!(terms(&Fee { base: 0, ppm: 5000 }), "0.50%");
-        assert_eq!(terms(&Fee { base: 0, ppm: 0 }), "None");
+        let fee = |base, ppm| Fee {
+            base: Msat::from_msat(base),
+            ppm,
+        };
+        assert_eq!(terms(&fee(1_000, 100)), "1 sat + 0.01%");
+        assert_eq!(terms(&fee(0, 5000)), "0.50%");
+        assert_eq!(terms(&fee(0, 0)), "None");
+        assert_eq!(terms(&fee(100, 100)), "0.1 sat + 0.01%");
     }
 
     #[test]

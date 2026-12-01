@@ -13,6 +13,7 @@ use std::{
 
 use anyhow::{bail, Context};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use licash_wallet::Msat;
 use serde::Serialize;
 
 /// The schema this version writes. A file of a later one is refused. It is
@@ -20,7 +21,10 @@ use serde::Serialize;
 /// nullable column added at the end is invisible to one that names its
 /// columns, so it is ensured at open instead (see `ensure_columns`), and an
 /// older image still opens the file after a rollback.
-const VERSION: i64 = 1;
+///
+/// 2 counts the actions' amounts and costs in msat, where 1 counted them in
+/// sat: a file of 1 is converted as it opens ([`in_msat`]).
+const VERSION: i64 = 2;
 
 /// The most versions of a service's terms kept ([`Store::prune`]).
 pub const TERMS_KEPT: i64 = 16;
@@ -62,6 +66,7 @@ CREATE TABLE actions (
     source TEXT,
     target TEXT,
     via TEXT,
+    -- In msat.
     amount INTEGER NOT NULL,
     quoted INTEGER,
     cost INTEGER,
@@ -168,11 +173,11 @@ pub struct Action {
     pub source: Option<String>,
     pub target: Option<String>,
     pub via: Option<String>,
-    pub amount: u64,
+    pub amount: Msat,
     /// What it was quoted to cost, before.
-    pub quoted: Option<u64>,
+    pub quoted: Option<Msat>,
     /// What it cost: what the wallet held less after it.
-    pub cost: Option<u64>,
+    pub cost: Option<Msat>,
     pub outcome: Outcome,
     /// Why it failed, in a line.
     pub detail: Option<String>,
@@ -203,6 +208,7 @@ impl Store {
                 tx.pragma_update(None, "user_version", VERSION)?;
                 tx.commit()?;
             }
+            1 => in_msat(&db)?,
             VERSION => {}
             later => bail!(
                 "{}: written by a later version of the observatory ({later})",
@@ -364,8 +370,8 @@ impl Store {
                 action.source,
                 action.target,
                 action.via,
-                sql(action.amount),
-                action.quoted.map(sql)
+                sql(action.amount.msat()),
+                action.quoted.map(|q| sql(q.msat()))
             ],
         )?;
         Ok(db.last_insert_rowid())
@@ -377,7 +383,7 @@ impl Store {
         id: i64,
         ended: i64,
         outcome: Outcome,
-        cost: Option<u64>,
+        cost: Option<Msat>,
         detail: Option<&str>,
         swapped: Option<u64>,
     ) -> anyhow::Result<()> {
@@ -388,7 +394,7 @@ impl Store {
                 id,
                 ended,
                 outcome.name(),
-                cost.map(sql),
+                cost.map(|c| sql(c.msat())),
                 detail,
                 swapped.map(sql)
             ],
@@ -423,9 +429,9 @@ impl Store {
                 source: r.get(4)?,
                 target: r.get(5)?,
                 via: r.get(6)?,
-                amount: nat(r.get(7)?),
-                quoted: r.get::<_, Option<i64>>(8)?.map(nat),
-                cost: r.get::<_, Option<i64>>(9)?.map(nat),
+                amount: Msat::from_msat(nat(r.get(7)?)),
+                quoted: r.get::<_, Option<i64>>(8)?.map(|q| Msat::from_msat(nat(q))),
+                cost: r.get::<_, Option<i64>>(9)?.map(|c| Msat::from_msat(nat(c))),
                 outcome: Outcome::parse(&r.get::<_, String>(10)?),
                 detail: r.get(11)?,
                 swapped: r.get::<_, Option<i64>>(12)?.map(nat),
@@ -483,6 +489,24 @@ fn forget_unanswered(db: &Connection, before: i64) -> anyhow::Result<usize> {
     let forgotten = tx.execute(&services, [before])?;
     tx.commit()?;
     Ok(forgotten)
+}
+
+/// A file of version 1, its actions' amounts and costs in sat, in msat as
+/// version 2 counts them: at once, and only by the first of two processes
+/// opening it, the version read again under the write lock.
+fn in_msat(db: &Connection) -> anyhow::Result<()> {
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version == 1 {
+        tx.execute(
+            "UPDATE actions SET amount = amount * 1000, quoted = quoted * 1000,
+                 cost = cost * 1000",
+            [],
+        )?;
+        tx.pragma_update(None, "user_version", VERSION)?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 /// Columns added since the first version, each nullable and at the end of

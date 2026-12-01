@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use licash_wallet::Msat;
 use serde::Serialize;
 
 use crate::{
@@ -13,8 +14,8 @@ use crate::{
     terms::{self, HubTerms, ProviderTerms},
 };
 
-/// The amount fees are compared on, in sat.
-pub const REFERENCE: u64 = 10_000;
+/// The amount fees are compared on.
+pub const REFERENCE: Msat = Msat::sats(10_000);
 
 /// Points in a service's chart.
 const BUCKETS: i64 = 48;
@@ -162,7 +163,8 @@ pub struct HubView {
     pub health: Health,
     pub terms: Option<HubTerms>,
     /// What providers can swap into it now, in all.
-    pub inbound: u64,
+    #[serde(serialize_with = "crate::format::json_sat")]
+    pub inbound: Msat,
     /// Blocks its chain is behind the furthest of the hubs', if known.
     pub behind: Option<u32>,
 }
@@ -180,7 +182,8 @@ pub struct ProviderView {
     pub terms: Option<ProviderTerms>,
     /// The hubs it swaps between, by id where known, and what it can
     /// lock to a client at each now.
-    pub hubs: Vec<(String, u64)>,
+    #[serde(serialize_with = "crate::format::json_sat_pairs")]
+    pub hubs: Vec<(String, Msat)>,
 }
 
 /// A leaderboard's line.
@@ -209,7 +212,8 @@ pub struct FeeRow {
     /// The services offering it.
     pub offered: usize,
     pub cheapest: Option<Entry>,
-    pub median: Option<u64>,
+    #[serde(serialize_with = "crate::format::json_sat")]
+    pub median: Option<Msat>,
 }
 
 /// The wallet's actions of one kind, in the range.
@@ -220,8 +224,9 @@ pub struct KindStats {
     /// Median of those that succeeded, in ms: of a move on Bitcoin, its
     /// swap, not the waits for blocks.
     pub duration: Option<u64>,
-    /// Median cost of those that succeeded, in sat.
-    pub cost: Option<u64>,
+    /// Median cost of those that succeeded.
+    #[serde(serialize_with = "crate::format::json_sat")]
+    pub cost: Option<Msat>,
     pub last: Option<i64>,
 }
 
@@ -298,7 +303,7 @@ pub fn compute(records: Records, cx: Context) -> View {
             last_seen: s.last_seen,
             health: health(s),
             terms: terms.get(s.id.as_str()).and_then(|t| terms::hub(t)),
-            inbound: 0,
+            inbound: Msat::ZERO,
             behind: None,
         })
         .collect();
@@ -338,7 +343,7 @@ pub fn compute(records: Records, cx: Context) -> View {
             .filter(|p| p.health.up == Some(true))
             .flat_map(|p| &p.hubs)
             .filter(|(id, _)| *id == hub.id)
-            .map(|(_, max)| max)
+            .map(|(_, max)| *max)
             .sum();
     }
     // Up first, then by name.
@@ -531,7 +536,9 @@ fn boards(hubs: &[HubView], providers: &[ProviderView]) -> Boards {
 }
 
 fn fees(hubs: &[HubView], providers: &[ProviderView]) -> Vec<FeeRow> {
-    let hub_fee = |what, fee: &dyn Fn(&HubTerms) -> Option<u64>| {
+    // Each fee in sat, to the msat.
+    let sat = |fee: Msat| fee.msat() as f64 / 1_000.0;
+    let hub_fee = |what, fee: &dyn Fn(&HubTerms) -> Option<Msat>| {
         row(
             what,
             hubs.iter().filter_map(|h| {
@@ -540,12 +547,12 @@ fn fees(hubs: &[HubView], providers: &[ProviderView]) -> Vec<FeeRow> {
                     id: h.id.clone(),
                     role: Role::Hub,
                     label: label(&h.name, &h.host),
-                    value: fee as f64,
+                    value: sat(fee),
                 })
             }),
         )
     };
-    let provider_fee = |what, fee: &dyn Fn(&ProviderTerms) -> Option<u64>| {
+    let provider_fee = |what, fee: &dyn Fn(&ProviderTerms) -> Option<Msat>| {
         row(
             what,
             providers.iter().filter_map(|p| {
@@ -554,7 +561,7 @@ fn fees(hubs: &[HubView], providers: &[ProviderView]) -> Vec<FeeRow> {
                     id: p.id.clone(),
                     role: Role::Provider,
                     label: label(&p.name, &p.host),
-                    value: fee as f64,
+                    value: sat(fee),
                 })
             }),
         )
@@ -576,19 +583,25 @@ fn fees(hubs: &[HubView], providers: &[ProviderView]) -> Vec<FeeRow> {
         }),
         provider_fee("Pay on Bitcoin", &|i| {
             let chain = i.chain.as_ref()?;
-            Some(chain.fee.due(REFERENCE).saturating_add(chain.miner))
+            let miner = Msat::from_sat(chain.miner)?;
+            Some(chain.fee.due(REFERENCE).saturating_add(miner))
         }),
         hub_fee("Protection, opening", &|i| {
             let protection = i.protection.as_ref().filter(|p| !p.mock)?;
-            protection.opening.or(protection.price)
+            Msat::from_sat(protection.opening.or(protection.price)?)
         }),
     ]
+}
+
+/// A fee [`Entry::value`] says in sat, to the msat.
+pub fn fee_of(value: f64) -> Msat {
+    Msat::from_msat((value * 1_000.0).round() as u64)
 }
 
 fn row(what: &'static str, entries: impl Iterator<Item = Entry>) -> FeeRow {
     let mut entries: Vec<Entry> = entries.collect();
     entries.sort_by(|a, b| a.value.total_cmp(&b.value).then(a.label.cmp(&b.label)));
-    let mut values: Vec<u64> = entries.iter().map(|e| e.value as u64).collect();
+    let mut values: Vec<Msat> = entries.iter().map(|e| fee_of(e.value)).collect();
     FeeRow {
         what,
         offered: entries.len(),
@@ -616,7 +629,7 @@ fn moves(actions: &[&Action]) -> Vec<KindStats> {
                 .collect();
             // The swap's time, not the waits for blocks of a move on Bitcoin.
             let mut durations: Vec<u64> = done.iter().filter_map(|a| budget::took(a)).collect();
-            let mut costs: Vec<u64> = done.iter().filter_map(|a| a.cost).collect();
+            let mut costs: Vec<Msat> = done.iter().filter_map(|a| a.cost).collect();
             KindStats {
                 kind: kind.to_owned(),
                 rate: Rate {

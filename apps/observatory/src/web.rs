@@ -22,6 +22,7 @@ use axum::{
     routing::get,
     Json, Router,
 };
+use licash_wallet::Msat;
 use serde::Deserialize;
 
 use crate::{
@@ -481,12 +482,12 @@ fn overview_body(view: &View) -> String {
     if let Some(budget) = &view.budget {
         out.push_str(&card(
             "Spent",
-            &format::sat(budget.spent),
-            &format!("of {} in 30 days", format::sat(budget.monthly)),
+            &format::msat(budget.spent),
+            &format!("of {} in 30 days", format::msat(budget.monthly)),
         ));
         out.push_str(&card(
             "Balance",
-            &opt(budget.balance.map(format::sat)),
+            &opt(budget.balance.map(format::msat)),
             "the observatory's, in Licash",
         ));
     }
@@ -554,13 +555,13 @@ fn overview_body(view: &View) -> String {
         "<section><h2>Fees on {}</h2><table><thead><tr><th>What</th><th>Cheapest</th>\
          <th class=\"num\">Its fee</th><th class=\"num\">Median</th><th class=\"num\">Offered by</th>\
          </tr></thead><tbody>",
-        format::sat(view::REFERENCE)
+        format::msat(view::REFERENCE)
     );
     for row in &view.fees {
         let (cheapest, fee) = match &row.cheapest {
             Some(e) => (
                 link(view, &e.id, &e.label),
-                format::fee_of(e.value as u64, fee_base(row.what)),
+                format::fee_of(view::fee_of(e.value), fee_base(row.what)),
             ),
             None => ("<span class=\"dim\">Nobody</span>".into(), String::new()),
         };
@@ -585,9 +586,9 @@ fn overview_body(view: &View) -> String {
 }
 
 /// What a fee row's share is of: an opening fee is not of the reference.
-fn fee_base(what: &str) -> u64 {
+fn fee_base(what: &str) -> Msat {
     if what.starts_with("Protection") {
-        0
+        Msat::ZERO
     } else {
         view::REFERENCE
     }
@@ -752,7 +753,7 @@ fn hubs_body(view: &View) -> String {
     let deepest = view
         .hubs
         .iter()
-        .map(|h| h.inbound)
+        .map(|h| h.inbound.msat())
         .max()
         .unwrap_or(0)
         .max(1);
@@ -779,13 +780,13 @@ fn hubs_body(view: &View) -> String {
                 .and_then(|t| t.deposits.as_ref())
                 .map(|d| format::terms(&d.fee))),
             opt(protection),
-            if hub.inbound > 0 {
+            if !hub.inbound.is_zero() {
                 format!(
                     "up to {}{}",
-                    format::sat(hub.inbound),
+                    format::msat(hub.inbound),
                     viz::bar(
                         "ok",
-                        hub.inbound as f64 / deepest as f64,
+                        hub.inbound.msat() as f64 / deepest as f64,
                         "What providers can move into it, against the deepest hub",
                     )
                 )
@@ -825,7 +826,7 @@ fn providers_body(view: &View) -> String {
             opt(provider.health.uptime.map(format::uptime)),
             ms(provider.health.latency.rtt),
             opt(terms.and_then(|t| t.fee).map(|f| format::terms(&f))),
-            opt(terms.and_then(|t| Some(span(t.min?, t.max?)))),
+            opt(terms.and_then(|t| Some(span_msat(t.min?, t.max?)))),
             provider.hubs.len(),
             opt(terms.and_then(|t| t.chain.as_ref()).map(|c| {
                 format!(
@@ -1009,10 +1010,10 @@ fn hub_body(view: &View, hub: &HubView) -> String {
             terms.push(("Pay in Licash", format::terms(&fees.spend)));
             terms.push((
                 "On each note made",
-                if fees.output_msat == 0 {
+                if fees.output_msat.is_zero() {
                     "None".into()
                 } else {
-                    format!("{} sat", fees.output_msat as f64 / 1000.0)
+                    format::msat(fees.output_msat)
                 },
             ));
             terms.push(("Locking", format::terms(&fees.lock)));
@@ -1023,9 +1024,9 @@ fn hub_body(view: &View, hub: &HubView) -> String {
     match &t.lightning {
         Some(l) => {
             terms.push(("Pay over Lightning", format::terms(&l.pay)));
-            terms.push(("Largest Lightning payment", format::sat(l.max_pay)));
+            terms.push(("Largest Lightning payment", format::msat(l.max_pay)));
             terms.push(("Receive over Lightning", format::terms(&l.receive)));
-            terms.push(("Lightning received", span(l.min_receive, l.max_receive)));
+            terms.push(("Lightning received", span_msat(l.min_receive, l.max_receive)));
         }
         None => terms.push(("Lightning", "Not offered".into())),
     }
@@ -1065,10 +1066,10 @@ fn hub_body(view: &View, hub: &HubView) -> String {
     if let Some(behind) = hub.behind {
         terms.push(("Chain", behind_line(&view.network, behind)));
     }
-    if hub.inbound > 0 {
+    if !hub.inbound.is_zero() {
         terms.push((
             "Into it, through providers",
-            format!("up to {}", format::sat(hub.inbound)),
+            format!("up to {}", format::msat(hub.inbound)),
         ));
     }
     out.push_str("<div class=\"split\"><section><h2>Terms</h2>");
@@ -1107,7 +1108,7 @@ fn provider_body(view: &View, provider: &ProviderView) -> String {
             "Moves",
             t.min
                 .zip(t.max)
-                .map_or_else(unknown, |(min, max)| span(min, max)),
+                .map_or_else(unknown, |(min, max)| span_msat(min, max)),
         ),
     ];
     match &t.chain {
@@ -1127,7 +1128,7 @@ fn provider_body(view: &View, provider: &ProviderView) -> String {
     match &t.lightning {
         Some(l) => {
             terms.push(("Pay over Lightning", format::terms(&l.fee)));
-            terms.push(("Largest Lightning payment", format::sat(l.max)));
+            terms.push(("Largest Lightning payment", format::msat(l.max)));
         }
         None => terms.push(("Pay over Lightning", "Not offered".into())),
     }
@@ -1142,7 +1143,7 @@ fn provider_body(view: &View, provider: &ProviderView) -> String {
         let _ = write!(
             out,
             "<tr><td>{name}</td><td class=\"num\">up to {}</td></tr>",
-            format::sat(*max)
+            format::msat(*max)
         );
     }
     out.push_str("</tbody></table></section><section><h2>Where it answers</h2>");
@@ -1159,6 +1160,10 @@ fn unknown() -> String {
 /// `1,000 to 50,000 sat`.
 fn span(min: u64, max: u64) -> String {
     format!("{} to {}", format::grouped(min), format::sat(max))
+}
+
+fn span_msat(min: Msat, max: Msat) -> String {
+    format!("{} to {}", format::msat_grouped(min), format::msat(max))
 }
 
 fn yearly(ppm: u64) -> String {
@@ -1223,7 +1228,7 @@ fn kinds_table(view: &View) -> String {
                     false => format::millis(d),
                 }
             })),
-            opt(kind.cost.map(format::sat)),
+            opt(kind.cost.map(format::msat)),
             opt(kind.last.map(|at| format::ago(at, view.at))),
         );
     }
@@ -1293,7 +1298,7 @@ fn recent(view: &View, of: Option<&str>) -> String {
             name_of(view, &a.source),
             name_of(view, &a.target),
             name_of(view, &a.via),
-            format::sat(a.amount),
+            format::msat(a.amount),
             opt(took),
             opt(a.cost.map(|c| format::fee_of(c, a.amount))),
         );
@@ -1320,20 +1325,20 @@ fn moves_body(view: &View) -> String {
             out.push_str("<section class=\"cards\">");
             out.push_str(&card(
                 "Spent",
-                &format::sat(budget.spent),
+                &format::msat(budget.spent),
                 &format!(
                     "of {} in 30 days{}",
-                    format::sat(budget.monthly),
+                    format::msat(budget.monthly),
                     viz::bar(
                         "ok",
-                        budget.spent as f64 / budget.monthly.max(1) as f64,
+                        budget.spent.msat() as f64 / budget.monthly.msat().max(1) as f64,
                         "Spent of the monthly budget",
                     )
                 ),
             ));
             out.push_str(&card(
                 "Balance",
-                &opt(budget.balance.map(format::sat)),
+                &opt(budget.balance.map(format::msat)),
                 "the observatory's, in Licash",
             ));
             out.push_str(
@@ -1358,8 +1363,8 @@ fn moves_body(view: &View) -> String {
                 let why = k.waiting.as_deref().map_or_else(String::new, |why| {
                     format!("<div class=\"why\">{}</div>", esc(why))
                 });
-                let used = if k.allowance > 0 {
-                    k.spent as f64 / k.allowance as f64
+                let used = if !k.allowance.is_zero() {
+                    k.spent.msat() as f64 / k.allowance.msat() as f64
                 } else {
                     0.0
                 };
@@ -1375,8 +1380,8 @@ fn moves_body(view: &View) -> String {
                     "<tr><td>{}{why}</td><td class=\"num\">{}</td><td class=\"num\">{}{}</td>\
                      <td class=\"num\">{next}</td></tr>",
                     esc(k.kind.label()),
-                    format::sat(k.allowance),
-                    format::sat(k.spent),
+                    format::msat(k.allowance),
+                    format::msat(k.spent),
                     viz::bar(
                         class,
                         used,

@@ -9,9 +9,10 @@
 
 use std::time::Duration;
 
+use licash_wallet::Msat;
 use serde::Serialize;
 
-use crate::store::Action;
+use crate::{format::json_sat, store::Action};
 
 /// The window a budget is spent over.
 pub const MONTH: Duration = Duration::from_secs(30 * 24 * 3600);
@@ -80,21 +81,21 @@ impl Kind {
     }
 }
 
-/// A kind's share of `monthly`, in sat.
-pub fn allowance(kind: Kind, monthly: u64) -> u64 {
-    monthly.saturating_mul(kind.share()) / 100
+/// A kind's share of `monthly`.
+pub fn allowance(kind: Kind, monthly: Msat) -> Msat {
+    Msat::from_msat(monthly.saturating_mul(kind.share()).msat() / 100)
 }
 
 /// The mean interval between actions of `kind` costing `cost`, to spend
 /// its share of `monthly` evenly; none if one action costs more than its
 /// share of a whole month.
-pub fn interval(kind: Kind, cost: u64, monthly: u64) -> Option<Duration> {
+pub fn interval(kind: Kind, cost: Msat, monthly: Msat) -> Option<Duration> {
     let allowance = allowance(kind, monthly);
-    let cost = cost.max(1);
+    let cost = cost.max(Msat::from_msat(1));
     if cost > allowance {
         return None;
     }
-    let mean = MONTH.as_secs_f64() * cost as f64 / allowance as f64;
+    let mean = MONTH.as_secs_f64() * cost.msat() as f64 / allowance.msat() as f64;
     Some(Duration::from_secs_f64(mean).max(kind.floor()))
 }
 
@@ -122,17 +123,17 @@ pub fn took(action: &Action) -> Option<u64> {
 
 /// What `actions` cost, those of `kind` if given: each its quote where
 /// its cost is not known (interrupted, or never measured), never nothing.
-pub fn spent(actions: &[Action], kind: Option<Kind>) -> u64 {
+pub fn spent(actions: &[Action], kind: Option<Kind>) -> Msat {
     actions
         .iter()
         .filter(|a| kind.is_none_or(|k| a.kind == k.key()))
         .filter_map(|a| a.cost.or(a.quoted))
-        .fold(0, u64::saturating_add)
+        .fold(Msat::ZERO, Msat::saturating_add)
 }
 
 /// Whether an action of `kind` quoted at `cost` fits the budget, given the
 /// actions of the last 30 days.
-pub fn affordable(kind: Kind, cost: u64, monthly: u64, last_month: &[Action]) -> bool {
+pub fn affordable(kind: Kind, cost: Msat, monthly: Msat, last_month: &[Action]) -> bool {
     let of_kind = spent(last_month, Some(kind));
     let all = spent(last_month, None);
     of_kind.saturating_add(cost) <= allowance(kind, monthly) && all.saturating_add(cost) <= monthly
@@ -141,12 +142,15 @@ pub fn affordable(kind: Kind, cost: u64, monthly: u64, last_month: &[Action]) ->
 /// The budget as shown.
 #[derive(Clone, Debug, Serialize)]
 pub struct Budget {
-    /// In sat a month.
-    pub monthly: u64,
+    /// A month's, said in sat as the page's JSON says amounts.
+    #[serde(serialize_with = "json_sat")]
+    pub monthly: Msat,
     /// In the last 30 days.
-    pub spent: u64,
+    #[serde(serialize_with = "json_sat")]
+    pub spent: Msat,
     /// What the wallet holds, if known.
-    pub balance: Option<u64>,
+    #[serde(serialize_with = "json_sat")]
+    pub balance: Option<Msat>,
     pub kinds: Vec<KindBudget>,
     /// What the operator should know: the wallet empty, a hub it can't use.
     pub notes: Vec<String>,
@@ -155,8 +159,10 @@ pub struct Budget {
 #[derive(Clone, Debug, Serialize)]
 pub struct KindBudget {
     pub kind: Kind,
-    pub allowance: u64,
-    pub spent: u64,
+    #[serde(serialize_with = "json_sat")]
+    pub allowance: Msat,
+    #[serde(serialize_with = "json_sat")]
+    pub spent: Msat,
     /// Whether the wallet does it at all: some need a chain, or two hubs.
     pub enabled: bool,
     /// When it comes next, if planned.
@@ -168,9 +174,9 @@ pub struct KindBudget {
 
 impl Budget {
     pub fn new(
-        monthly: u64,
+        monthly: Msat,
         last_month: &[Action],
-        balance: Option<u64>,
+        balance: Option<Msat>,
         plans: &[(Kind, bool, Option<i64>)],
     ) -> Self {
         let kinds = plans
@@ -199,6 +205,11 @@ mod tests {
     use super::*;
     use crate::store::Outcome;
 
+    const fn sat(sat: u64) -> Msat {
+        Msat::sats(sat)
+    }
+
+    /// An action of `kind` that cost `cost` sat.
     fn action(kind: Kind, cost: u64) -> Action {
         Action {
             id: 0,
@@ -208,9 +219,9 @@ mod tests {
             source: None,
             target: None,
             via: None,
-            amount: 1000,
+            amount: sat(1000),
             quoted: None,
-            cost: Some(cost),
+            cost: Some(sat(cost)),
             outcome: Outcome::Done,
             detail: None,
             swapped: None,
@@ -219,9 +230,9 @@ mod tests {
 
     #[test]
     fn cheap_actions_come_more_often_than_dear_ones() {
-        let monthly = 30_000;
-        let cheap = interval(Kind::Lightning, 3, monthly).unwrap();
-        let dear = interval(Kind::Lightning, 300, monthly).unwrap();
+        let monthly = sat(30_000);
+        let cheap = interval(Kind::Lightning, sat(3), monthly).unwrap();
+        let dear = interval(Kind::Lightning, sat(300), monthly).unwrap();
         assert!(cheap < dear);
         // 9,000 sat a month at 300 sat: 30 a month, one a day.
         assert_eq!(dear, Duration::from_secs(24 * 3600));
@@ -229,15 +240,18 @@ mod tests {
 
     #[test]
     fn an_interval_never_falls_below_its_floor() {
-        let floor = interval(Kind::Hub, 1, 1_000_000_000).unwrap();
+        let floor = interval(Kind::Hub, sat(1), sat(1_000_000_000)).unwrap();
         assert_eq!(floor, Kind::Hub.floor());
     }
 
     #[test]
     fn an_action_dearer_than_a_month_of_its_share_never_comes() {
         // 30% of 1,000 sat is 300 sat.
-        assert_eq!(interval(Kind::Chain, 301, 1_000), None);
-        assert!(interval(Kind::Chain, 300, 1_000).is_some());
+        assert_eq!(interval(Kind::Chain, sat(301), sat(1_000)), None);
+        assert!(interval(Kind::Chain, sat(300), sat(1_000)).is_some());
+        // A fraction of a sat more is more.
+        let over = Msat::from_msat(300_001);
+        assert_eq!(interval(Kind::Chain, over, sat(1_000)), None);
     }
 
     #[test]
@@ -249,37 +263,37 @@ mod tests {
 
     #[test]
     fn spending_stops_at_a_kinds_share_and_at_the_budget() {
-        let monthly = 1_000;
+        let monthly = sat(1_000);
         let month = vec![action(Kind::Swap, 290)];
-        assert!(affordable(Kind::Swap, 10, monthly, &month));
-        assert!(!affordable(Kind::Swap, 11, monthly, &month));
+        assert!(affordable(Kind::Swap, sat(10), monthly, &month));
+        assert!(!affordable(Kind::Swap, sat(11), monthly, &month));
         let month = vec![
             action(Kind::Swap, 300),
             action(Kind::Lightning, 300),
             action(Kind::Chain, 300),
             action(Kind::Hub, 95),
         ];
-        assert!(affordable(Kind::Hub, 5, monthly, &month));
-        assert!(!affordable(Kind::Hub, 6, monthly, &month));
+        assert!(affordable(Kind::Hub, sat(5), monthly, &month));
+        assert!(!affordable(Kind::Hub, sat(6), monthly, &month));
     }
 
     #[test]
     fn an_action_of_unknown_cost_counts_at_its_quote() {
         // Interrupted: failed, its cost never measured.
         let interrupted = Action {
-            quoted: Some(290),
+            quoted: Some(sat(290)),
             cost: None,
             outcome: Outcome::Failed,
             detail: Some("interrupted".into()),
             ..action(Kind::Swap, 0)
         };
-        assert_eq!(spent(std::slice::from_ref(&interrupted), None), 290);
-        assert!(!affordable(Kind::Swap, 11, 1_000, &[interrupted]));
+        assert_eq!(spent(std::slice::from_ref(&interrupted), None), sat(290));
+        assert!(!affordable(Kind::Swap, sat(11), sat(1_000), &[interrupted]));
         // A cost measured counts as measured, its quote aside.
         let measured = Action {
-            quoted: Some(290),
+            quoted: Some(sat(290)),
             ..action(Kind::Swap, 3)
         };
-        assert_eq!(spent(&[measured], None), 3);
+        assert_eq!(spent(&[measured], None), sat(3));
     }
 }
