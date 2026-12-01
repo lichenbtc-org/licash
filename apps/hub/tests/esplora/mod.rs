@@ -110,6 +110,12 @@ async fn send(State(backend): State<Shared>, raw: String) -> Response {
     };
     let txid = tx.compute_txid();
     let mut backend = backend.lock().unwrap();
+    // As a node: one confirmed already is not taken again.
+    let mut mined = backend.chain.blocks.iter().flat_map(|b| &b.txdata);
+    if mined.any(|t| t.compute_txid() == txid) {
+        let refused = "sendrawtransaction RPC error: Transaction outputs already in utxo set";
+        return (StatusCode::BAD_REQUEST, refused).into_response();
+    }
     if !backend.mempool.iter().any(|t| t.compute_txid() == txid) {
         backend.mempool.push(tx);
     }

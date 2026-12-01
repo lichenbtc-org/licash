@@ -273,6 +273,8 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
                 .route(licash_api::DEPOSIT, post(deposit))
                 .route(licash_api::DEPOSIT_STATE, get(deposit_state))
                 .route(licash_api::DEPOSIT_LOCK, post(deposit_lock))
+                .route(licash_api::DEPOSIT_COSIGN, post(deposit_cosign))
+                .route(licash_api::DEPOSIT_SWEEP, post(deposit_sweep))
                 .with_state(deposits),
         );
     }
@@ -389,6 +391,9 @@ async fn info(State((hub, services)): State<(Arc<Hub>, Services)>) -> Answer<Inf
     .await?;
     if services.inbox.is_some() {
         info.features.push(licash_api::inbox::FEATURE_NOTE.into());
+    }
+    if services.deposits.is_some() {
+        info.features.push(licash_api::FEATURE_COSIGN.into());
     }
     info.deposits = services.deposits.map(|deposits| deposits.advertise());
     info.contracts = services.contracts.map(|openings| openings.advertise());
@@ -549,6 +554,27 @@ async fn deposit_lock(
 ) -> Answer<DepositStatus> {
     let hash = deposits.deposit_of(&licash_api::hash_of(&refund)?)?;
     Ok(Json(deposits.ask_lock(&hash)?))
+}
+
+async fn deposit_cosign(
+    State(deposits): State<Arc<deposit::Gateway>>,
+    Path(refund): Path<String>,
+    body: Result<Json<licash_api::CosignStart>, JsonRejection>,
+) -> Answer<licash_api::CosignOffer> {
+    let hash = deposits.deposit_of(&licash_api::hash_of(&refund)?)?;
+    let Json(ask) = body?;
+    Ok(Json(deposits.cosign_deposit(&hash, &ask).await?))
+}
+
+async fn deposit_sweep(
+    State(deposits): State<Arc<deposit::Gateway>>,
+    Path(refund): Path<String>,
+    body: Result<Json<licash_api::Cosigned>, JsonRejection>,
+) -> Answer<serde_json::Value> {
+    let hash = deposits.deposit_of(&licash_api::hash_of(&refund)?)?;
+    let Json(ask) = body?;
+    deposits.deposit_swept(&hash, &ask).await?;
+    Ok(Json(serde_json::json!({})))
 }
 
 /// The tweaks of the blocks asked for, answered as never changing once

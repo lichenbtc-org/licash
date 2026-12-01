@@ -680,6 +680,11 @@ struct DepositArgs {
     deposit_max_open: u32,
 }
 
+/// How long a deposit settled waits for its wallet to sign the claim of its
+/// coin by the key path, which it asks for once it received its notes,
+/// over Tor maybe, before the hub claims it by the script.
+const COSIGN_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// The defaults of deposits.
 fn deposits() -> deposit::Config {
     deposit::Config::new(bitcoin::ScriptBuf::new())
@@ -1141,7 +1146,8 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 Some((source, profile, config)) => {
                     let deposits =
                         deposit::Gateway::open(hub.clone(), source, profile, config, &db)
-                            .context("open the deposits")?;
+                            .context("open the deposits")?
+                            .wait_for_cosigned_sweeps(COSIGN_GRACE);
                     Some(Arc::new(deposits))
                 }
                 None => None,

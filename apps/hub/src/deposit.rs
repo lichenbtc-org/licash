@@ -29,13 +29,13 @@ use bitcoin::{
 };
 use licash::spend::{ChainProfile, ProposalId, TimedTerms};
 use licash_api::{
-    Code, Deposit, DepositStatus, Depositing, Deposits, Fee, Funding, Hex, Problem, Receive,
-    ReceiveState, ReceiveStatus, XOnly,
+    Code, CosignOffer, CosignPart, CosignStart, Cosigned, Deposit, DepositStatus, Depositing,
+    Deposits, Fee, Funding, Hex, Problem, Receive, ReceiveState, ReceiveStatus, XOnly,
 };
 use licash_chain_client::{Follow, Source};
 use licash_hub::{Error, Hub, Refusal, Settled, Timing};
 use licash_onchain::{
-    deadline,
+    cosign, deadline,
     deposit::{self, close_claim_key, close_claim_secret, Htlc, CLOSE_WAIT},
 };
 use licash_store::Kind;
@@ -715,9 +715,11 @@ impl Store {
                     continue;
                 };
                 let hash = htlc.hash;
-                // Claimed by the hub, by whichever of its claims, done;
+                // Claimed by the hub, by whichever of its claims (by the
+                // key path, signed with the wallet, only its claim), done;
                 // else the payer took it back.
-                let ours = htlc.claimed_by(t, input.previous_output);
+                let outpoint = input.previous_output;
+                let ours = htlc.claimed_by(t, outpoint) || htlc.spent_by_key(t, outpoint);
                 tx.execute(
                     "INSERT INTO deposit_spends (hash, txid, height) VALUES (?1, ?2, ?3)
                      ON CONFLICT (hash) DO UPDATE SET txid = excluded.txid,
@@ -877,6 +879,15 @@ pub struct Gateway {
     alerted: Mutex<HashSet<String>>,
     /// The Lightning gateway, if the hub runs one.
     pub(crate) peer: Peer,
+    /// How long a deposit settled waits for its wallet to sign the claim
+    /// of its coin by the key path before the hub claims it by the script
+    /// ([`Gateway::wait_for_cosigned_sweeps`]).
+    cosign_grace: Duration,
+    /// When each deposit settled was first found unclaimed, in this run.
+    unclaimed_since: Mutex<HashMap<[u8; 32], std::time::Instant>>,
+    /// Held while a claim is made and recorded: by a round, or as a
+    /// wallet hands one back.
+    sweeping: tokio::sync::Mutex<()>,
 }
 
 impl Gateway {
@@ -900,7 +911,20 @@ impl Gateway {
             config,
             alerted: Mutex::default(),
             peer: Peer::default(),
+            cosign_grace: Duration::ZERO,
+            unclaimed_since: Mutex::default(),
+            sweeping: tokio::sync::Mutex::new(()),
         })
+    }
+
+    /// Each deposit settled waiting `grace` for its wallet to sign the
+    /// claim of its coin by the key path ([`Gateway::cosign_deposit`]),
+    /// before the hub claims it by the script: once that claim is out, the
+    /// lighter one would not take its place at the same rate. None by
+    /// default; not while its timeout nears.
+    pub fn wait_for_cosigned_sweeps(mut self, grace: Duration) -> Self {
+        self.cosign_grace = grace;
+        self
     }
 
     fn lock_depth(&self) -> u32 {
@@ -1553,11 +1577,26 @@ impl Gateway {
             .refund_height()
             .ok_or_else(store_gone)?
             .saturating_sub(scanned);
+        if old.is_none() && left > self.config.sweep_blocks && self.waits_for_cosign(&record.hash) {
+            return Ok(());
+        }
+        let sweeping = self.sweeping.lock().await;
+        // A claim by the key path handed back meanwhile.
+        let old = match self.store.get(&record.hash).map_err(store_down)? {
+            Some(Record {
+                sweep: Some(raw), ..
+            }) => Some(deserialize::<Transaction>(&raw).map_err(|_| store_gone())?),
+            _ => old,
+        };
         let tx = match self.make_claim(record, old.as_ref(), left).await? {
             Some(tx) => {
                 self.store
                     .set_sweep(&record.hash, &tx)
                     .map_err(store_down)?;
+                self.unclaimed_since
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&record.hash);
                 let txid = tx.compute_txid();
                 tracing::info!(hash = %name, %txid, left, "deposit claim made");
                 tx
@@ -1567,6 +1606,7 @@ impl Gateway {
                 None => return Ok(()),
             },
         };
+        drop(sweeping);
         if let Err(e) = self.source.broadcast(&tx).await {
             tracing::warn!(hash = %name, "cannot broadcast a deposit's claim: {e:#}");
         }
@@ -1596,14 +1636,7 @@ impl Gateway {
         let c = &self.config;
         let (outpoint, _) = record.funding.ok_or_else(store_gone)?;
         let preimage = record.preimage.ok_or_else(store_gone)?;
-        // Well within the sweep blocks, sooner as the timeout nears.
-        let sweep = u16::try_from(c.sweep_blocks / 3).unwrap_or(u16::MAX).max(1);
-        let target = deadline::target(left).min(sweep);
-        let estimated = self.source.fee_rate(target).await.unwrap_or_else(|e| {
-            tracing::warn!(chain = %self.source, "cannot estimate a fee rate: {e:#}");
-            None
-        });
-        let rate = deadline::rate(estimated, c.min_fee_rate, left);
+        let rate = self.claim_rate(left).await;
         let secret = self.claim_secret(record)?;
         let value = Amount::from_sat(record.pays);
         let build = |rate| {
@@ -1629,6 +1662,35 @@ impl Gateway {
                 Err(store_gone())
             }
         }
+    }
+
+    /// The rate of a claim `left` blocks before its timeout: as the chain
+    /// estimates confirms well within the sweep blocks or half of those
+    /// left, whichever is sooner, rising as they run out.
+    async fn claim_rate(&self, left: u32) -> FeeRate {
+        let c = &self.config;
+        let sweep = u16::try_from(c.sweep_blocks / 3).unwrap_or(u16::MAX).max(1);
+        let target = deadline::target(left).min(sweep);
+        let estimated = self.source.fee_rate(target).await.unwrap_or_else(|e| {
+            tracing::warn!(chain = %self.source, "cannot estimate a fee rate: {e:#}");
+            None
+        });
+        deadline::rate(estimated, c.min_fee_rate, left)
+    }
+
+    /// Whether the claim of the deposit under `hash`, settled and
+    /// unclaimed, waits a while yet for its wallet's signature by the key
+    /// path: the grace counted from when this run first found it so.
+    fn waits_for_cosign(&self, hash: &[u8; 32]) -> bool {
+        if self.cosign_grace.is_zero() {
+            return false;
+        }
+        let mut since = self
+            .unclaimed_since
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let first = *since.entry(*hash).or_insert_with(std::time::Instant::now);
+        first.elapsed() < self.cosign_grace
     }
 
     fn finish(&self, record: &Record, state: &str) -> Result<(), Failure> {
@@ -1660,4 +1722,148 @@ impl Gateway {
             }
         }
     }
+}
+
+fn declined(detail: &str) -> Failure {
+    Failure(Problem::new(Code::Declined, detail))
+}
+
+/// Deposits' coins claimed by their key path, signed with their wallets.
+impl Gateway {
+    /// The hub's claim of the coin of the deposit under `hash` by the key
+    /// path, unsigned, and its part of the claim's signature, last, of the
+    /// wallet's nonce `ask` ([`cosign`]): for the wallet to finish, once it
+    /// received its notes, and hand back ([`Gateway::deposit_swept`]). At
+    /// the rate the blocks left call for, or the least rate that takes the
+    /// place of a claim made before. Of a deposit settled, as the hub's
+    /// lock of its notes says, its coin unspent; nothing else recorded.
+    /// The claim pays the hub alone, so it is signed for anyone asking.
+    pub async fn cosign_deposit(
+        &self,
+        hash: &[u8; 32],
+        ask: &CosignStart,
+    ) -> Result<CosignOffer, Failure> {
+        let nonce = ask.nonce()?;
+        let record = self.cosigned(hash).await?;
+        let (outpoint, left) = self.unspent(&record)?;
+        let rate = self.claim_rate(left).await;
+        let value = Amount::from_sat(record.pays);
+        let to = self.config.sweep_to.clone();
+        let build = |rate| {
+            record
+                .htlc
+                .key_claim_capped(outpoint, value, to.clone(), rate)
+        };
+        let old = sweep_of(&record)?;
+        let tx = deadline::remake(old.as_ref(), value, rate, build)
+            .map_err(|e| Failure(Problem::invalid(e.to_string())))?
+            .ok_or_else(|| declined("its claim is out already"))?;
+        let secret = self.claim_secret(&record)?;
+        let (nonce, partial) =
+            cosign::sign_last(&record.htlc, &tx, outpoint, value, &secret, &nonce)
+                .map_err(|e| Failure(Problem::invalid(e.to_string())))?;
+        Ok(CosignOffer {
+            tx: Hex(serialize(&tx)),
+            part: CosignPart::new(nonce, partial),
+        })
+    }
+
+    /// Keep `ask`, the claim of the coin of the deposit under `hash` by the
+    /// key path, signed whole ([`Gateway::cosign_deposit`]), as the hub's,
+    /// and broadcast it: if its signature is of the coin's output key over
+    /// the claim, the claim pays the hub's sweep address alone, and it
+    /// takes the place of any claim made before (a higher fee and a higher
+    /// rate). Of a deposit settled, its coin unspent.
+    pub async fn deposit_swept(&self, hash: &[u8; 32], ask: &Cosigned) -> Result<(), Failure> {
+        let signed: Transaction = deserialize(&ask.tx.0)
+            .map_err(|e| Failure(Problem::invalid(format!("not a transaction: {e}"))))?;
+        let record = self.cosigned(hash).await?;
+        let (outpoint, _) = self.unspent(&record)?;
+        let value = Amount::from_sat(record.pays);
+        let signature: [u8; 64] = match signed.input.first().map(|i| i.witness.to_vec()) {
+            Some(items) if items.len() == 1 => items[0].as_slice().try_into().map_err(|_| {
+                Failure(Problem::invalid("not a signature of the default hash type"))
+            })?,
+            _ => return Err(Failure(Problem::invalid("not a claim by the key path"))),
+        };
+        let mut unsigned = signed;
+        unsigned.input[0].witness = bitcoin::Witness::new();
+        let tx = record
+            .htlc
+            .with_key_signature(unsigned, outpoint, value, &signature)
+            .map_err(|e| Failure(Problem::invalid(e.to_string())))?;
+        if tx.output.len() != 1 || tx.output[0].script_pubkey != self.config.sweep_to {
+            return Err(Failure(Problem::invalid("not a claim paying the hub")));
+        }
+        let name = hex::encode(hash);
+        {
+            let _sweeping = self.sweeping.lock().await;
+            // The claim made last, perhaps by a round meanwhile.
+            let now = self
+                .store
+                .get(hash)
+                .map_err(store_down)?
+                .ok_or_else(store_gone)?;
+            if let Some(old) = sweep_of(&now)? {
+                if !deadline::takes_place(&old, &tx, value) {
+                    return Err(declined("its claim is out already"));
+                }
+            }
+            self.store.set_sweep(hash, &tx).map_err(store_down)?;
+        }
+        tracing::info!(hash = %name, txid = %tx.compute_txid(), "claiming a deposit's coin by its key path");
+        if let Err(e) = self.source.broadcast(&tx).await {
+            tracing::debug!(hash = %name, "claim not broadcast yet: {e:#}");
+        }
+        Ok(())
+    }
+
+    /// The deposit under `hash`, settled: as the hub's lock of its notes
+    /// says, which its wallet claimed just before asking, a round of the
+    /// gateway perhaps not yet.
+    async fn cosigned(&self, hash: &[u8; 32]) -> Result<Record, Failure> {
+        let get = || {
+            self.store.get(hash).map_err(store_down)?.ok_or_else(|| {
+                Failure(Problem::new(
+                    Code::UnknownLock,
+                    "no deposit under this hash",
+                ))
+            })
+        };
+        let mut record = get()?;
+        if record.state == ReceiveState::Locked {
+            self.decide(&record).await?;
+            record = get()?;
+        }
+        if record.state != ReceiveState::Settled {
+            return Err(declined("the deposit's notes are not claimed"));
+        }
+        Ok(record)
+    }
+
+    /// The coin of `record`, unspent as far as the hub knows, and the blocks
+    /// left before its payer may take it back.
+    fn unspent(&self, record: &Record) -> Result<(OutPoint, u32), Failure> {
+        let (Some((outpoint, _)), None) = (record.funding, record.spent_by) else {
+            return Err(declined("its coin is not to claim"));
+        };
+        let scanned = self.store.top().map_err(store_down)?.map_or(0, |(h, _)| h);
+        let left = record
+            .refund_height()
+            .ok_or_else(store_gone)?
+            .saturating_sub(scanned);
+        if left == 0 {
+            return Err(declined("its coin timed out"));
+        }
+        Ok((outpoint, left))
+    }
+}
+
+/// The claim of `record` made last, if any.
+fn sweep_of(record: &Record) -> Result<Option<Transaction>, Failure> {
+    record
+        .sweep
+        .as_deref()
+        .map(|raw| deserialize(raw).map_err(|_| store_gone()))
+        .transpose()
 }

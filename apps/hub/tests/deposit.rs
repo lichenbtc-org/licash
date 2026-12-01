@@ -82,10 +82,20 @@ struct Net {
     app: Router,
     backend: esplora::Shared,
     dir: tempfile::TempDir,
+    /// Whether the hub's info names [`licash_api::FEATURE_COSIGN`] to its
+    /// wallets: not unless a test turns it on, the claims of the others by
+    /// the script, as before the feature.
+    cosign: Arc<AtomicBool>,
 }
 
 impl Net {
     async fn new() -> Self {
+        Self::waiting_for_cosigns(std::time::Duration::ZERO).await
+    }
+
+    /// As [`Net::new`], each deposit settled waiting `grace` for its claim
+    /// by the key path.
+    async fn waiting_for_cosigns(grace: std::time::Duration) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
         Hub::init(&seed, &db, 12).unwrap();
@@ -98,13 +108,21 @@ impl Net {
         hub.add_checkpoint(&chain.checkpoint(0)).unwrap();
         let backend = esplora::backend(chain);
         let source: Source = esplora::serve(backend.clone()).parse().unwrap();
-        let deposits = Arc::new(gateway(&hub, &source, &dir.path().join("hub.sqlite")));
+        let deposits = gateway(&hub, &source, &dir.path().join("hub.sqlite"));
+        let deposits = Arc::new(deposits.wait_for_cosigned_sweeps(grace));
         let services = Services {
             deposits: Some(deposits.clone()),
             ..Default::default()
         };
+        let cosign = Arc::new(AtomicBool::new(false));
+        let shown = cosign.clone();
+        let app =
+            licash_hub_service::router(hub.clone(), services).layer(axum::middleware::from_fn(
+                move |request, next| hide_cosign(shown.clone(), request, next),
+            ));
         let net = Self {
-            app: licash_hub_service::router(hub.clone(), services),
+            app,
+            cosign,
             hub,
             deposits,
             source,
@@ -183,6 +201,27 @@ impl Net {
             .unwrap();
         serde_json::from_slice(&response.body).unwrap()
     }
+}
+
+/// The hub's answer to `request`, its info naming no
+/// [`licash_api::FEATURE_COSIGN`] unless `cosign`.
+async fn hide_cosign(
+    cosign: Arc<AtomicBool>,
+    request: Request<Body>,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let info = request.uri().path() == licash_api::INFO;
+    let response = next.run(request).await;
+    if !info || !response.status().is_success() || cosign.load(Ordering::SeqCst) {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let body = body.collect().await.unwrap().to_bytes();
+    let mut info: Info = serde_json::from_slice(&body).unwrap();
+    info.features.retain(|f| f != licash_api::FEATURE_COSIGN);
+    parts.headers.remove(header::CONTENT_LENGTH);
+    let body = Body::from(serde_json::to_vec(&info).unwrap());
+    axum::response::Response::from_parts(parts, body)
 }
 
 /// A gateway of `hub`'s deposits over `source`, kept at `path`.
@@ -2479,4 +2518,332 @@ async fn a_wallet_restored_from_its_seed_alone_takes_back_a_close_deposit_the_hu
         .await
         .unwrap();
     assert_eq!(after[0].spent_by, Some(refund.compute_txid()));
+}
+
+/// A claim by the key path: a signature alone in its witness.
+fn by_key(tx: &Transaction) -> bool {
+    let witness: Vec<&[u8]> = tx.input[0].witness.iter().collect();
+    matches!(witness.as_slice(), [signature] if signature.len() == 64)
+}
+
+impl Net {
+    /// Have the hub's info name [`licash_api::FEATURE_COSIGN`].
+    fn cosigning(&self) {
+        self.cosign.store(true, Ordering::SeqCst);
+    }
+
+    /// The claim of the coin of `name`'s deposit `hash`, paid by `funding`,
+    /// by the key path the hub offers, signed by the wallet as it is
+    /// offered and as `tamper` changes it after: its refund key and the
+    /// claim, or the hub's refusal.
+    async fn cosigned(
+        &self,
+        name: &str,
+        hash: &str,
+        funding: OutPoint,
+        tamper: impl Fn(&mut Transaction),
+    ) -> Result<([u8; 32], Transaction), Problem> {
+        let path = self.dir.path().join(format!("{name}.sqlite"));
+        let db = rusqlite::Connection::open(path).unwrap();
+        let secret: [u8; 32] = db
+            .query_row(
+                "SELECT refund_key FROM deposits WHERE hash = ?1",
+                [bytes(hash)],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let secret = SecretKey::from_slice(&secret).unwrap();
+        let refund = secret.x_only_public_key(&Secp256k1::new()).0;
+        let status = self.deposits.deposit_status(&bytes(hash)).unwrap();
+        let terms = status.terms.unwrap();
+        let htlc = licash_onchain::deposit::Htlc {
+            hash: bytes(hash),
+            claim: bitcoin::XOnlyPublicKey::from_slice(&terms.claim.0).unwrap(),
+            refund,
+            timeout: terms.timeout,
+            wait: None,
+            sized: false,
+        };
+        let (started, nonce) = licash_onchain::cosign::start(&htlc, &secret).unwrap();
+        let refund = refund.serialize();
+        let offer: licash_api::CosignOffer = self
+            .post(
+                &licash_api::deposit_cosign(&refund),
+                &licash_api::CosignStart::new(nonce),
+            )
+            .await?;
+        let tx: Transaction = bitcoin::consensus::deserialize(&offer.tx.0).unwrap();
+        let (nonce, partial) = (offer.part.nonce().unwrap(), offer.part.partial().unwrap());
+        let value = Amount::from_sat(terms.amount);
+        let mut signed = started
+            .finish(&tx, funding, value, &nonce, &partial)
+            .unwrap();
+        tamper(&mut signed);
+        Ok((refund, signed))
+    }
+
+    /// Hand the hub `tx`, the claim of the coin of the deposit of `refund`
+    /// by the key path, signed whole.
+    async fn hand_back(&self, refund: &[u8; 32], tx: &Transaction) -> Result<(), Problem> {
+        let signed = licash_api::Cosigned {
+            tx: Hex(bitcoin::consensus::serialize(tx)),
+        };
+        self.post::<serde_json::Value>(&licash_api::deposit_sweep(refund), &signed)
+            .await
+            .map(drop)
+    }
+
+    async fn post<R: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl serde::Serialize,
+    ) -> Result<R, Problem> {
+        let body = serde_json::to_vec(body).unwrap();
+        let response = Local(self.app.clone())
+            .request(&format!("{HUB}{path}"), Some(body))
+            .await
+            .unwrap();
+        match response.status {
+            200 => Ok(serde_json::from_slice(&response.body).unwrap()),
+            _ => Err(serde_json::from_slice(&response.body).unwrap()),
+        }
+    }
+}
+
+/// A wallet whose hub cosigns signs the hub's claim of its deposit's coin
+/// by the key path as soon as it received its notes: on Bitcoin a
+/// signature alone, paying the hub's sweep address, none of the deposit's
+/// script, hash or preimage. The hub, its lock paid, settles the deposit
+/// as it signs, and its claim confirms as any.
+#[tokio::test]
+async fn a_deposits_coin_claimed_by_its_key_path_shows_nothing_of_its_terms() {
+    let net = Net::new().await;
+    net.cosigning();
+    assert!(net
+        .info()
+        .await
+        .features
+        .iter()
+        .any(|f| f == licash_api::FEATURE_COSIGN));
+    let alice = net.wallet("alice");
+    alice.add_hub(HUB).await.unwrap();
+    let deposit = alice.deposit(HUB, 3_000).await.unwrap();
+    let terms = deposit.terms.clone().unwrap();
+    let hash = bytes(&deposit.hash);
+    net.mine(1, vec![payment(&terms.address, 3_100, 1)]);
+    net.mine(1, Vec::new());
+    net.deposits.round().await;
+    assert_eq!(
+        net.deposits.deposit_status(&hash).unwrap().status.state,
+        ReceiveState::Locked
+    );
+    let received = alice.follow_deposit(&deposit.hash).await.unwrap();
+    assert_eq!(received.state, DepositState::Received);
+    let (funding, _) = received.funding.unwrap();
+    // Settled as the hub signed, its claim by the key path out.
+    assert_eq!(
+        net.deposits.deposit_status(&hash).unwrap().status.state,
+        ReceiveState::Settled
+    );
+    let sent = net.sent();
+    assert_eq!(sent.len(), 1);
+    let claim = &sent[0];
+    assert!(by_key(claim), "{claim:?}");
+    assert_eq!(claim.input[0].previous_output, funding);
+    assert_eq!(claim.output.len(), 1);
+    assert_eq!(claim.output[0].script_pubkey, sweep_to());
+    let (preimage, _) = net.asked("alice", &deposit.hash);
+    let shown = bitcoin::consensus::serialize(claim);
+    for secret in [hash, preimage] {
+        assert!(!shown.windows(32).any(|w| w == secret.as_slice()));
+    }
+    // Its rounds keep it, sent again until it confirms; then done.
+    net.deposits.round().await;
+    net.deposits.round().await;
+    assert_eq!(net.sent(), sent);
+    net.confirm_sent();
+    net.deposits.round().await;
+    assert!(net.sent().is_empty());
+    net.deposits.round().await;
+    assert!(net.sent().is_empty());
+    assert!(alerts(&net.hub).is_empty(), "{:?}", alerts(&net.hub));
+    let resumed = alice.resume().await.unwrap();
+    assert!(resumed.deposits.is_empty() && resumed.pending.is_empty());
+}
+
+/// The hub signs the claim by the key path only once the deposit's notes
+/// are claimed, and keeps one handed back only signed whole over the
+/// claim it offered and paying its sweep address: one changed after is
+/// refused, nothing recorded or sent. One of no higher rate than the
+/// claim out already is declined.
+#[tokio::test]
+async fn a_hub_keeps_a_claim_by_the_key_path_only_signed_whole_and_paying_it() {
+    let net = Net::waiting_for_cosigns(std::time::Duration::from_secs(3_600)).await;
+    let alice = net.wallet("alice");
+    let deposit = alice.deposit(HUB, 3_000).await.unwrap();
+    let terms = deposit.terms.clone().unwrap();
+    net.mine(1, vec![payment(&terms.address, 3_100, 1)]);
+    net.mine(1, Vec::new());
+    net.deposits.round().await;
+    // Locked, its notes not claimed yet: nothing signed.
+    assert_eq!(funding_state(&net, &deposit.hash), ReceiveState::Locked);
+    let status = net.deposits.deposit_status(&bytes(&deposit.hash)).unwrap();
+    let paid = status.funding.unwrap();
+    let funding = OutPoint::new(paid.txid.parse().unwrap(), paid.vout);
+    let early = net.cosigned("alice", &deposit.hash, funding, |_| {}).await;
+    assert_eq!(early.unwrap_err().code, Code::Declined);
+    assert_eq!(funding_state(&net, &deposit.hash), ReceiveState::Locked);
+    let received = alice.follow_deposit(&deposit.hash).await.unwrap();
+    assert_eq!(received.state, DepositState::Received);
+    // Waiting for the claim by the key path, which the wallet, of a hub
+    // not naming the feature, never signs: no claim by the script yet.
+    net.deposits.round().await;
+    net.deposits.round().await;
+    assert_eq!(funding_state(&net, &deposit.hash), ReceiveState::Settled);
+    assert!(net.sent().is_empty());
+    let elsewhere = ScriptBuf::new_op_return([1; 8]);
+    let (refund, redirected) = net
+        .cosigned("alice", &deposit.hash, funding, |tx| {
+            tx.output[0].script_pubkey = elsewhere.clone();
+        })
+        .await
+        .unwrap();
+    let refused = net.hand_back(&refund, &redirected).await.unwrap_err();
+    assert_eq!(refused.code, Code::Invalid);
+    let (_, unsigned) = net
+        .cosigned("alice", &deposit.hash, funding, |tx| {
+            tx.input[0].witness = Witness::new();
+        })
+        .await
+        .unwrap();
+    let refused = net.hand_back(&refund, &unsigned).await.unwrap_err();
+    assert_eq!(refused.code, Code::Invalid);
+    let (_, other) = net
+        .cosigned("alice", &deposit.hash, funding, |tx| {
+            tx.output[0].value -= Amount::from_sat(1);
+        })
+        .await
+        .unwrap();
+    let refused = net.hand_back(&refund, &other).await.unwrap_err();
+    assert_eq!(refused.code, Code::Invalid);
+    assert!(net.sent().is_empty());
+    let unknown = net.hand_back(&[3; 32], &redirected).await.unwrap_err();
+    assert_eq!(unknown.code, Code::UnknownLock);
+    // Signed whole: kept and sent.
+    let (_, signed) = net
+        .cosigned("alice", &deposit.hash, funding, |_| {})
+        .await
+        .unwrap();
+    net.hand_back(&refund, &signed).await.unwrap();
+    assert_eq!(net.sent(), vec![signed.clone()]);
+    // The same again, or offered again at the same rate: declined.
+    let again = net.hand_back(&refund, &signed).await.unwrap_err();
+    assert_eq!(again.code, Code::Declined);
+    let offered = net.cosigned("alice", &deposit.hash, funding, |_| {}).await;
+    assert_eq!(offered.unwrap_err().code, Code::Declined);
+    net.deposits.round().await;
+    assert_eq!(net.sent(), vec![signed]);
+}
+
+fn funding_state(net: &Net, hash: &str) -> ReceiveState {
+    net.deposits
+        .deposit_status(&bytes(hash))
+        .unwrap()
+        .status
+        .state
+}
+
+/// Once its claim by the script is out, the hub offers no claim by the
+/// key path at the same rate, which would not take its place.
+#[tokio::test]
+async fn a_claim_by_the_script_out_first_is_left_to_confirm() {
+    let net = Net::new().await;
+    let alice = net.wallet("alice");
+    let deposit = alice.deposit(HUB, 3_000).await.unwrap();
+    let terms = deposit.terms.clone().unwrap();
+    net.mine(1, vec![payment(&terms.address, 3_100, 1)]);
+    net.mine(1, Vec::new());
+    net.deposits.round().await;
+    let received = alice.follow_deposit(&deposit.hash).await.unwrap();
+    assert_eq!(received.state, DepositState::Received);
+    net.deposits.round().await;
+    net.deposits.round().await;
+    let sent = net.sent();
+    assert_eq!(sent.len(), 1);
+    assert!(!by_key(&sent[0]));
+    let (funding, _) = received.funding.unwrap();
+    let declined = net.cosigned("alice", &deposit.hash, funding, |_| {}).await;
+    assert_eq!(declined.unwrap_err().code, Code::Declined);
+    net.deposits.round().await;
+    assert_eq!(net.sent(), sent);
+}
+
+/// A hub waiting for its deposits' claims by the key path claims none by
+/// the script while it waits, unless the timeout nears: then by the
+/// script as before, its claim waiting for none.
+#[tokio::test]
+async fn a_deposit_settled_waits_for_its_claim_by_the_key_path_till_its_timeout_nears() {
+    let net = Net::waiting_for_cosigns(std::time::Duration::from_secs(3_600)).await;
+    let alice = net.wallet("alice");
+    let deposit = alice.deposit(HUB, 3_000).await.unwrap();
+    let terms = deposit.terms.clone().unwrap();
+    net.mine(1, vec![payment(&terms.address, 3_100, 1)]);
+    net.mine(1, Vec::new());
+    net.deposits.round().await;
+    let received = alice.follow_deposit(&deposit.hash).await.unwrap();
+    assert_eq!(received.state, DepositState::Received);
+    net.deposits.round().await;
+    net.deposits.round().await;
+    assert_eq!(funding_state(&net, &deposit.hash), ReceiveState::Settled);
+    // Its sweep blocks and one left: waiting still.
+    net.mine(
+        terms.timeout - net.height() - config().sweep_blocks - 1,
+        Vec::new(),
+    );
+    net.deposits.round().await;
+    assert!(net.sent().is_empty());
+    // Its sweep blocks left: claimed by the script.
+    net.mine(1, Vec::new());
+    net.deposits.round().await;
+    let sent = net.sent();
+    assert_eq!(sent.len(), 1);
+    let (preimage, _) = net.asked("alice", &deposit.hash);
+    assert_eq!(sent[0].input[0].witness.nth(1).unwrap(), preimage);
+}
+
+/// A contract's close deposit is claimed by the key path as an ordinary
+/// one: signed with its wallet once her notes are received.
+#[tokio::test]
+async fn a_close_deposits_coin_is_claimed_by_its_key_path() {
+    let net = Net::new().await;
+    net.cosigning();
+    let alice = net.wallet("alice");
+    let (close, timeout) = close_deposit(&net, &alice).await;
+    net.deposits
+        .bind_close(close.script.as_bytes(), [1; 32], 3_000, 100, timeout)
+        .unwrap();
+    let address = alice
+        .deposit_of(&close.hash)
+        .unwrap()
+        .terms
+        .unwrap()
+        .address;
+    net.mine(1, vec![payment(&address, 3_000, 1)]);
+    net.mine(3, Vec::new());
+    net.deposits.round().await;
+    let followed = alice.follow_deposit(&close.hash).await.unwrap();
+    assert!(followed.funding.is_some());
+    net.deposits.round().await;
+    let received = alice.follow_deposit(&close.hash).await.unwrap();
+    assert_eq!(received.state, DepositState::Received, "{received:?}");
+    let sent = net.sent();
+    assert_eq!(sent.len(), 1);
+    assert!(by_key(&sent[0]), "{:?}", sent[0]);
+    assert_eq!(sent[0].output[0].script_pubkey, sweep_to());
+    net.deposits.round().await;
+    assert_eq!(net.sent(), sent);
+    net.confirm_sent();
+    net.deposits.round().await;
+    assert!(net.sent().is_empty());
+    assert!(alerts(&net.hub).is_empty(), "{:?}", alerts(&net.hub));
 }
