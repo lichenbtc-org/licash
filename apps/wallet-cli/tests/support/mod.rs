@@ -522,6 +522,7 @@ pub fn wallet_command(wallet: &Path, args: &[&str], input: Option<&str>, collect
         .env_remove("LICASH_WALLET_CHAIN")
         .env_remove("LICASH_WALLET_RENEW_PPM")
         .env_remove("LICASH_WALLET_LOG")
+        .env_remove("LICASH_WALLET_RELAYS")
         .env_remove("RUST_LOG")
         // Its hubs follow regtest.
         .env("LICASH_WALLET_NETWORK", "regtest")

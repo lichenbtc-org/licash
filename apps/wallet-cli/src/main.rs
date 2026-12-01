@@ -700,13 +700,14 @@ enum Command {
     /// that announced them. Needs no wallet.
     Discover {
         /// A relay to ask, such as `wss://relay.example`. Repeat it, or
-        /// separate relays with commas, for more.
+        /// separate relays with commas, for more [default: those the
+        /// wallet's hubs name, else well-known public relays, their onion
+        /// services only through --tor or --proxy; none on regtest].
         #[arg(
             long = "relay",
             value_name = "URL",
             env = "LICASH_WALLET_RELAYS",
-            value_delimiter = ',',
-            required = true
+            value_delimiter = ','
         )]
         relays: Vec<String>,
         /// The network of the hubs: bitcoin, regtest, signet or mutinynet
@@ -837,6 +838,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 None => Vec::new(),
             };
             let route = route(tor, cli.proxy.as_deref())?;
+            let relays = discovery_relays(relays, known.as_ref(), network, &route)?;
             let at = (&relays[..], network.name(), role, &trusted[..]);
             return discover(transport, route, at, json).await;
         }
@@ -1749,6 +1751,41 @@ async fn pay_invoice(
             failure.map(|f| format!(" ({f})")).unwrap_or_default()
         ),
     }
+}
+
+/// The relays `discover` asks: those `given`, else those the hubs of the
+/// wallet `known` name if it is of `network`, else the well-known public
+/// ones for `network` ([`licash_nostr::default_relays`]), their onion
+/// services only if `route` goes through Tor or a proxy. Fails if none.
+fn discovery_relays(
+    given: Vec<String>,
+    known: Option<&Wallet<Http>>,
+    network: ChainProfile,
+    route: &Route,
+) -> anyhow::Result<Vec<String>> {
+    let given: Vec<String> = (given.into_iter())
+        .map(|relay| relay.trim().to_owned())
+        .filter(|relay| !relay.is_empty())
+        .collect();
+    if !given.is_empty() {
+        return Ok(given);
+    }
+    if let Some(wallet) = known.filter(|wallet| wallet.network() == network) {
+        let named = licash_nostr::wallet::hub_relays(wallet)?;
+        if !named.is_empty() {
+            return Ok(named);
+        }
+    }
+    let over_tor = !matches!(route, Route::Direct);
+    let public = licash_nostr::default_relays(network.name(), over_tor);
+    if public.is_empty() {
+        bail!(
+            "no relay to look on: none of the wallet's hubs names one, and {} has no \
+             public ones: name one with --relay",
+            network.name()
+        );
+    }
+    Ok(public)
 }
 
 /// Print the services of `role` announced on `relays` for `network`, each

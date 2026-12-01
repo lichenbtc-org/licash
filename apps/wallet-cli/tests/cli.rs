@@ -877,6 +877,53 @@ fn open_bridges_announced_on_nostr_are_found_those_at_trusted_hubs_first() {
     );
 }
 
+#[test]
+fn bridges_are_discovered_on_the_relays_the_wallets_hubs_name_without_one_given() {
+    use licash_nostr::{Announcement, Announcer, Role, Route};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_relay, relay) = support::relay(&runtime);
+    let hub = Server::with_relays(FEE, vec![relay.clone()]);
+    let node = std::sync::Arc::new(licash_lightning::fake::Fake::new());
+    node.tip(hub.height(), [0; 32]);
+    let via = Swaps::receiving(&[&hub], 1_000, node);
+    let bridge = Bridged::start(&hub, true, via.url());
+    let announcement = Announcement {
+        urls: vec![bridge.url()],
+        network: "regtest".into(),
+        name: Some("bridge".into()),
+    };
+    let secret = bridge.bridge.keys().secret_key().to_secret_bytes();
+    runtime.block_on(async {
+        let relays = [relay];
+        let announcer = Announcer::new(&secret, Role::Bridge, &relays, &Route::Direct);
+        announcer
+            .await
+            .unwrap()
+            .announce(&announcement)
+            .await
+            .unwrap();
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = party(dir.path(), "alice", Some(&hub));
+    let found = json(&alice, &["discover", "--bridges"]);
+    assert_eq!(found.as_array().map(Vec::len), Some(1), "{found}");
+    assert_eq!(found[0]["urls"][0], bridge.url());
+    assert_eq!(found[0]["trusted"], true);
+
+    // No wallet, on regtest, which has no public relays: told to name one.
+    let nowhere = dir.path().join("none.sqlite");
+    failed(
+        wallet(
+            &nowhere,
+            &["discover", "--bridges", "--network", "regtest"],
+            None,
+        ),
+        1,
+        "--relay",
+    );
+}
+
 /// Announce the swap provider at `url` on `relays` as the key of `secret`.
 fn announce_provider(
     runtime: &tokio::runtime::Runtime,
