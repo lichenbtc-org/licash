@@ -2,13 +2,13 @@
 //! keeping an account for the wallet, custodial: topped up by hand or by
 //! rules, and connecting apps that pay or receive out of it.
 
-use anyhow::{bail, Context};
+use anyhow::bail;
 use clap::{Subcommand, ValueEnum};
 use licash_api::bridge::{
     Account, Activity, Budget, Connect, Connection, Direction, Period, Permission, State,
 };
 use licash_transport::Http;
-use licash_wallet::{AddedBridge, BridgeRules, BridgeTopUp, Wallet};
+use licash_wallet::{AddedBridge, BridgeRules, BridgeTopUp, Msat, Wallet};
 use serde_json::json;
 
 use crate::{say, show, show_qr};
@@ -50,10 +50,10 @@ pub enum BridgeCommand {
         receive: bool,
         /// The most one payment may be, in sat, fees included.
         #[arg(long)]
-        max_payment: Option<u64>,
+        max_payment: Option<Msat>,
         /// The most it pays in each --period, in sat, fees included.
         #[arg(long)]
-        budget: Option<u64>,
+        budget: Option<Msat>,
         #[arg(long, value_enum, default_value_t = Every::Day, requires = "budget")]
         period: Every,
         /// Draw the URI as a QR code, on a terminal.
@@ -83,17 +83,17 @@ pub enum BridgeCommand {
     /// Pay AMOUNT sat into the account in notes at the bridge's hub, the
     /// hub's fee on top, credited whole.
     TopUp {
-        amount: u64,
+        amount: Msat,
         #[arg(long)]
         bridge: Option<String>,
         /// The hub's fee at most, in sat.
         #[arg(long)]
-        max_fee: Option<u64>,
+        max_fee: Option<Msat>,
     },
     /// Have the bridge pay AMOUNT sat of the account back to the wallet in
     /// notes at its hub, the hub's fee on top out of the account.
     Withdraw {
-        amount: u64,
+        amount: Msat,
         #[arg(long)]
         bridge: Option<String>,
     },
@@ -103,14 +103,14 @@ pub enum BridgeCommand {
         #[arg(long)]
         bridge: Option<String>,
         #[arg(long, required_unless_present = "clear")]
-        below: Option<u64>,
+        below: Option<Msat>,
         #[arg(long, required_unless_present = "clear")]
-        up_to: Option<u64>,
+        up_to: Option<Msat>,
         #[arg(long, required_unless_present = "clear")]
-        daily: Option<u64>,
+        daily: Option<Msat>,
         /// Each top-up's hub fee at most, in sat.
         #[arg(long)]
-        max_fee: Option<u64>,
+        max_fee: Option<Msat>,
         /// Top up by hand only.
         #[arg(long, conflicts_with_all = ["below", "up_to", "daily", "max_fee"])]
         clear: bool,
@@ -175,10 +175,6 @@ fn which(wallet: &Wallet<Http>, url: Option<String>) -> anyhow::Result<String> {
     }
 }
 
-fn msat_of(msat: u64) -> anyhow::Result<u64> {
-    msat.checked_mul(1000).context("an amount out of range")
-}
-
 pub async fn run(wallet: &Wallet<Http>, command: BridgeCommand, json: bool) -> anyhow::Result<()> {
     match command {
         BridgeCommand::Add {
@@ -237,14 +233,11 @@ pub async fn run(wallet: &Wallet<Http>, command: BridgeCommand, json: bool) -> a
             let connect = Connect {
                 name,
                 permissions,
-                max_payment: max_payment.map(msat_of).transpose()?,
-                budget: match budget {
-                    Some(sat) => Some(Budget {
-                        amount: msat_of(sat)?,
-                        period: period.into(),
-                    }),
-                    None => None,
-                },
+                max_payment: max_payment.map(Msat::msat),
+                budget: budget.map(|amount| Budget {
+                    amount: amount.msat(),
+                    period: period.into(),
+                }),
                 expires_at: None,
             };
             let connected = wallet.bridge_connect(&url, &connect).await?;
@@ -295,7 +288,7 @@ pub async fn run(wallet: &Wallet<Http>, command: BridgeCommand, json: bool) -> a
                 State::Settled => format!(
                     "withdrawn {}, {} of the account paid to its hub on top",
                     say::sat(amount),
-                    msat(paid.fee)
+                    say::sat(paid.fee)
                 ),
                 State::Pending => format!(
                     "withdrawing {}: under way, asked again it is taken once paid (payout {})",
@@ -309,6 +302,7 @@ pub async fn run(wallet: &Wallet<Http>, command: BridgeCommand, json: bool) -> a
                         .unwrap_or("the bridge's payment failed")
                 ),
             };
+            // In msat, as the bridge counts its accounts.
             show(json, json!(paid), text);
         }
         BridgeCommand::Rules {
@@ -375,9 +369,9 @@ pub async fn run(wallet: &Wallet<Http>, command: BridgeCommand, json: bool) -> a
                     json!({
                         "source": s.source,
                         "notes": s.notes,
-                        "amount": s.amount,
+                        "amount": say::json_sat(s.amount),
                         "locks": s.locks,
-                        "locked": s.locked,
+                        "locked": say::json_sat(s.locked),
                         "claimed": s.claimed,
                         "void": s.void,
                     })
@@ -443,12 +437,10 @@ pub async fn top_up_due(wallet: &Wallet<Http>, json: bool) {
     }
 }
 
-/// An amount in msat, as sat: `1,234 sat`, or `1,234.567 sat`.
+/// An amount of the bridge's, in msat, as sat: `1,234 sat`, or
+/// `1,234.567 sat`.
 fn msat(msat: u64) -> String {
-    match msat % 1000 {
-        0 => say::sat(msat / 1000),
-        rest => format!("{}.{rest:03} sat", say::grouped(msat / 1000)),
-    }
+    say::sat(Msat::from_msat(msat))
 }
 
 fn bridge_json(added: &AddedBridge) -> serde_json::Value {
@@ -456,7 +448,8 @@ fn bridge_json(added: &AddedBridge) -> serde_json::Value {
         "url": added.url,
         "info": added.info,
         "rules": added.rules.map(|r| json!({
-            "below": r.below, "up_to": r.up_to, "daily": r.daily, "max_fee": r.max_fee,
+            "below": say::json_sat(r.below), "up_to": say::json_sat(r.up_to),
+            "daily": say::json_sat(r.daily), "max_fee": r.max_fee.map(say::json_sat),
         })),
         "created_at": added.created_at,
     })
@@ -584,14 +577,16 @@ fn activity_line(a: &Activity) -> String {
 
 fn top_up_json(topped: &BridgeTopUp) -> serde_json::Value {
     json!({
-        "bridge": topped.url, "payment": topped.id, "amount": topped.amount,
-        "fee": topped.fee, "credited": topped.credited,
+        "bridge": topped.url, "payment": topped.id, "amount": say::json_sat(topped.amount),
+        "fee": say::json_sat(topped.fee),
+        // In msat, as the bridge counts its accounts.
+        "credited": topped.credited.map(Msat::msat),
     })
 }
 
 fn top_up_text(topped: &BridgeTopUp) -> String {
     let credited = match topped.credited {
-        Some(credited) => format!("{} credited", msat(credited)),
+        Some(credited) => format!("{} credited", say::sat(credited)),
         None => "not credited yet: told the bridge again before the next top-up".to_owned(),
     };
     format!(
@@ -607,9 +602,9 @@ fn imported_json(imported: &licash_wallet::Imported) -> serde_json::Value {
     json!({
         "source": imported.source,
         "added": imported.added,
-        "amount": imported.amount,
+        "amount": say::json_sat(imported.amount),
         "locks": imported.locks,
-        "locked": imported.locked,
+        "locked": say::json_sat(imported.locked),
         "known": imported.known,
         "unknown": imported.unknown,
     })
@@ -617,14 +612,16 @@ fn imported_json(imported: &licash_wallet::Imported) -> serde_json::Value {
 
 fn imported_text(imported: &licash_wallet::Imported) -> String {
     let mut text = format!(
-        "{} notes worth {} sat imported, for a recovery contract with their hub to claim \
+        "{} notes worth {} imported, for a recovery contract with their hub to claim \
          within what the wallet's own notes leave of its cap",
-        imported.added, imported.amount
+        imported.added,
+        say::sat(imported.amount)
     );
     if imported.locks > 0 {
         text += &format!(
-            "; the refunds of {} of its payments stuck, worth {} sat, once expired on Bitcoin",
-            imported.locks, imported.locked
+            "; the refunds of {} of its payments stuck, worth {}, once expired on Bitcoin",
+            imported.locks,
+            say::sat(imported.locked)
         );
     }
     if imported.known > 0 {

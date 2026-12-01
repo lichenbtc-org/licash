@@ -110,7 +110,8 @@ pub async fn run(
             if let Some(due) = wallet.cold_due()? {
                 let rate = onchain::rate(&source, None).await?;
                 let route_to = (due.from.as_str(), due.to.as_str());
-                let limits = (due.max_fee, rate);
+                let max_fee = licash_wallet::Msat::from_sat(due.max_fee);
+                let limits = (max_fee.unwrap_or(licash_wallet::Msat::MAX), rate);
                 match crate::payout::announced(wallet, &route, route_to, due.amount, limits).await {
                     Ok(payout) => {
                         text.push(format!(

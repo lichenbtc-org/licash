@@ -2,6 +2,8 @@
 //! grouped and in sat, fees as a percentage, times in local time. JSON
 //! keeps the raw numbers.
 
+use licash_wallet::Msat;
+
 /// Human output must not execute control sequences supplied by a peer,
 /// nor reorder or hide what it shows: bidirectional overrides and
 /// isolates, and characters of no width, are shown escaped as controls
@@ -127,23 +129,69 @@ pub fn grouped(n: u64) -> String {
     out
 }
 
-/// `12,345 sat`.
-pub fn sat(amount: u64) -> String {
-    format!("{} sat", grouped(amount))
+/// An amount the wallet says: whole satoshis as a `u64` (on chain), or
+/// ecash's [`Msat`], of millisatoshis.
+pub trait Amount: Copy {
+    fn in_msat(self) -> u128;
+}
+
+impl Amount for u64 {
+    fn in_msat(self) -> u128 {
+        u128::from(self) * 1_000
+    }
+}
+
+impl Amount for Msat {
+    fn in_msat(self) -> u128 {
+        u128::from(self.msat())
+    }
+}
+
+/// Grouped satoshis, and the millisatoshis below one as up to three
+/// decimals: `12,345`, `1,000.5`.
+fn number(amount: impl Amount) -> String {
+    let msat = amount.in_msat();
+    let whole = grouped(u64::try_from(msat / 1_000).unwrap_or(u64::MAX));
+    match msat % 1_000 {
+        0 => whole,
+        rest => format!("{whole}.{}", format!("{rest:03}").trim_end_matches('0')),
+    }
+}
+
+/// `12,345 sat`, `0.5 sat`.
+pub fn sat(amount: impl Amount) -> String {
+    format!("{} sat", number(amount))
+}
+
+/// An amount in JSON, in sat as it always was: an integer if whole,
+/// else with the millisatoshis as up to three decimals (`0.5`).
+pub fn json_sat(amount: Msat) -> serde_json::Value {
+    match amount.is_whole_sat() {
+        true => amount.sat_floor().into(),
+        // Exact to the msat in any amount below 2^53 msat.
+        false => (amount.msat() as f64 / 1_000.0).into(),
+    }
+}
+
+/// An amount as an argument takes it: satoshis with up to three
+/// decimals, ungrouped, no unit: `1500.25`.
+pub fn arg(amount: Msat) -> String {
+    let text = amount.to_string();
+    text.trim_end_matches(" sat").to_owned()
 }
 
 /// An amount and its fee, with what the fee is of it: `10,000 + 12 sat
 /// (0.12%)`.
-pub fn plus(amount: u64, fee: u64) -> String {
+pub fn plus<A: Amount>(amount: A, fee: A) -> String {
     match share(fee, amount) {
-        Some(share) => format!("{} + {} ({share})", grouped(amount), sat(fee)),
-        None => format!("{} + {}", grouped(amount), sat(fee)),
+        Some(share) => format!("{} + {} ({share})", number(amount), sat(fee)),
+        None => format!("{} + {}", number(amount), sat(fee)),
     }
 }
 
 /// A cost and its share of the payment, without suggesting it was received.
-pub fn fee_of(fee: u64, amount: u64) -> String {
-    if fee == 0 {
+pub fn fee_of<A: Amount>(fee: A, amount: A) -> String {
+    if fee.in_msat() == 0 {
         return "None".into();
     }
     match share(fee, amount) {
@@ -154,11 +202,11 @@ pub fn fee_of(fee: u64, amount: u64) -> String {
 
 /// What `fee` is of `of`, to two significant digits: `0.24%`, `1.2%`,
 /// `12%`, `<0.01%` below. Nothing for no fee, or a fee of nothing.
-pub fn share(fee: u64, of: u64) -> Option<String> {
+pub fn share<A: Amount>(fee: A, of: A) -> Option<String> {
+    let (fee, of) = (fee.in_msat(), of.in_msat());
     if fee == 0 || of == 0 {
         return None;
     }
-    let (fee, of) = (u128::from(fee), u128::from(of));
     let at = |scale: u128| u64::try_from((fee * scale + of / 2) / of).unwrap_or(u64::MAX);
     Some(match at(10_000) {
         0 => "<0.01%".into(),
@@ -172,18 +220,18 @@ pub fn share(fee: u64, of: u64) -> Option<String> {
 }
 
 /// What a hub or provider takes: `1,000 to 4,000 sat`.
-pub fn between(min: u64, max: u64) -> String {
-    format!("{} to {}", grouped(min), sat(max))
+pub fn between<A: Amount>(min: A, max: A) -> String {
+    format!("{} to {}", number(min), sat(max))
 }
 
-/// A fee of `base` sat and `ppm` parts per million of what it moves:
+/// A fee of `base` and `ppm` parts per million of what it moves:
 /// `1 sat + 0.01%`, either part alone if the other is nothing.
-pub fn fee(base: u64, ppm: u64) -> String {
-    match (base, ppm) {
-        (0, 0) => "free".into(),
-        (base, 0) => sat(base),
-        (0, ppm) => percent(ppm),
-        (base, ppm) => format!("{} + {}", sat(base), percent(ppm)),
+pub fn fee(base: Msat, ppm: u64) -> String {
+    match (base.is_zero(), ppm) {
+        (true, 0) => "free".into(),
+        (false, 0) => sat(base),
+        (true, ppm) => percent(ppm),
+        (false, ppm) => format!("{} + {}", sat(base), percent(ppm)),
     }
 }
 
@@ -192,17 +240,12 @@ pub fn fee(base: u64, ppm: u64) -> String {
 /// note`.
 pub fn payment_fee(fees: &licash_api::Fees) -> String {
     let on_value = fee(fees.spend.base, fees.spend.ppm);
-    let a_note = match (fees.output_msat / 1000, fees.output_msat % 1000) {
-        (0, 0) => return on_value,
-        (whole, 0) => format!("{} a note", sat(whole)),
-        (whole, rest) => format!(
-            "{}.{} sat a note",
-            grouped(whole),
-            format!("{rest:03}").trim_end_matches('0')
-        ),
-    };
-    match (fees.spend.base, fees.spend.ppm) {
-        (0, 0) => a_note,
+    if fees.output_msat.is_zero() {
+        return on_value;
+    }
+    let a_note = format!("{} a note", sat(fees.output_msat));
+    match (fees.spend.base.is_zero(), fees.spend.ppm) {
+        (true, 0) => a_note,
         _ => format!("{on_value} + {a_note}"),
     }
 }
@@ -259,6 +302,23 @@ mod tests {
     }
 
     #[test]
+    fn millisatoshis_are_decimals_of_a_sat() {
+        let msat = Msat::from_msat;
+        assert_eq!(sat(msat(500)), "0.5 sat");
+        assert_eq!(sat(msat(1_234_567_001)), "1,234,567.001 sat");
+        assert_eq!(sat(Msat::sats(2_000)), "2,000 sat");
+        assert_eq!(plus(msat(10_000_000), msat(12_500)), "10,000 + 12.5 sat (0.13%)");
+        assert_eq!(fee_of(msat(1), msat(1_000)), "0.001 sat (0.10%)");
+        assert_eq!(fee_of(Msat::ZERO, msat(1_000)), "None");
+        assert_eq!(between(msat(100), Msat::sats(4)), "0.1 to 4 sat");
+        assert_eq!(arg(msat(1_500_250)), "1500.25");
+        assert_eq!(json_sat(msat(1_500_000)), serde_json::json!(1500));
+        assert_eq!(json_sat(msat(1_500_250)).to_string(), "1500.25");
+        assert_eq!(json_sat(msat(1)).to_string(), "0.001");
+        assert_eq!(arg(msat(1_500_250)).parse(), Ok(msat(1_500_250)));
+    }
+
+    #[test]
     fn a_fee_reads_as_a_share_of_what_it_is_on() {
         assert_eq!(fee_of(0, 42), "None");
         assert_eq!(fee_of(1, 42), "1 sat (2.4%)");
@@ -277,13 +337,17 @@ mod tests {
 
     #[test]
     fn fees_are_sat_and_a_percentage() {
-        assert_eq!(fee(0, 0), "free");
-        assert_eq!(fee(1, 0), "1 sat");
-        assert_eq!(fee(0, 100), "0.01%");
-        assert_eq!(fee(1, 10_000), "1 sat + 1%");
+        assert_eq!(fee(Msat::ZERO, 0), "free");
+        assert_eq!(fee(Msat::sats(1), 0), "1 sat");
+        assert_eq!(fee(Msat::ZERO, 100), "0.01%");
+        assert_eq!(fee(Msat::sats(1), 10_000), "1 sat + 1%");
+        assert_eq!(fee(Msat::from_msat(100), 100), "0.1 sat + 0.01%");
         let fees = |base, ppm, output_msat| licash_api::Fees {
-            spend: licash_api::Fee { base, ppm },
-            output_msat,
+            spend: licash_api::Fee {
+                base: Msat::sats(base),
+                ppm,
+            },
+            output_msat: Msat::from_msat(output_msat),
             ..Default::default()
         };
         assert_eq!(payment_fee(&fees(0, 0, 0)), "free");
@@ -295,7 +359,10 @@ mod tests {
         assert_eq!(payment_fee(&fees(0, 0, 2_000)), "2 sat a note");
         assert_eq!(payment_fee(&fees(0, 0, 1_250)), "1.25 sat a note");
         let all = licash_api::Fees {
-            lock: licash_api::Fee { base: 2, ppm: 0 },
+            lock: licash_api::Fee {
+                base: Msat::sats(2),
+                ppm: 0,
+            },
             ..fees(1, 100, 100)
         };
         assert_eq!(

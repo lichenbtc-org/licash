@@ -18,7 +18,7 @@ use licash_api::Payment;
 use licash_nostr::{wallet::swap_providers, Role, Route};
 use licash_transport::Http;
 use licash_wallet::{
-    Deposit, DepositState, Error, Invoice, InvoiceState, Lock, LockState, PartTo, Payable,
+    Deposit, DepositState, Error, Invoice, InvoiceState, Lock, LockState, Msat, PartTo, Payable,
     PaymentCode, PaymentNote, State, Swap, SwapLimits, SwapState, Wallet,
 };
 use rand_core::{OsRng, RngCore};
@@ -146,14 +146,14 @@ enum Command {
     Pay {
         code: String,
         /// In satoshis [default: what the code asks for].
-        amount: Option<u64>,
+        amount: Option<Msat>,
         /// Write the payment here instead of to stdout, if not sent.
         #[arg(long, short)]
         out: Option<PathBuf>,
         /// All its fees at most, in sat, a swap's included [default: any,
         /// but a payment needing a swap is refused, saying its fees].
         #[arg(long)]
-        max_fee: Option<u64>,
+        max_fee: Option<Msat>,
         /// Also show the payment ID and the hub's full URL.
         #[arg(long)]
         details: bool,
@@ -201,7 +201,7 @@ enum Command {
     /// to hand the payee (its id on stderr).
     Send {
         address: String,
-        amount: u64,
+        amount: Msat,
         /// Through this hub [default: the one holding the most].
         #[arg(long)]
         hub: Option<String>,
@@ -250,7 +250,7 @@ enum Command {
     /// whose id the payee claims it with.
     Lock {
         address: String,
-        amount: u64,
+        amount: Msat,
         hash: String,
         /// Through this hub [default: the one holding the most].
         #[arg(long)]
@@ -280,7 +280,7 @@ enum Command {
     Optimize {
         hub: String,
         #[arg(long)]
-        max_fee: Option<u64>,
+        max_fee: Option<Msat>,
     },
     /// Pay a Lightning invoice through a swap provider, its fee on top: it
     /// pays the invoice from its own Lightning node for a lock of notes at
@@ -291,7 +291,7 @@ enum Command {
         invoice: String,
         /// What to pay a Lightning Address or an LNURL, in sat.
         #[arg(long)]
-        amount: Option<u64>,
+        amount: Option<Msat>,
         /// From notes at this hub [default: the one holding the most].
         #[arg(long)]
         hub: Option<String>,
@@ -302,7 +302,7 @@ enum Command {
         /// more, it is asked on a terminal whether to pay that, else
         /// refused.
         #[arg(long)]
-        max_fee: Option<u64>,
+        max_fee: Option<Msat>,
         /// Seconds to wait for the payment to end; `resume` follows it
         /// after.
         #[arg(long, default_value_t = 60)]
@@ -313,7 +313,7 @@ enum Command {
     /// stderr). `resume` takes the payment once made. Hubs make no
     /// invoices.
     Invoice {
-        amount: u64,
+        amount: Msat,
         /// Paid at this hub [default: the only one trusted].
         #[arg(long)]
         hub: Option<String>,
@@ -411,7 +411,7 @@ enum Command {
     /// Swap notes at one hub for AMOUNT at another through a swap provider,
     /// its fee and the hub's on top. `resume` takes a pending swap on.
     Swap {
-        amount: u64,
+        amount: Msat,
         /// The hub to get AMOUNT at.
         #[arg(long)]
         to: String,
@@ -435,10 +435,10 @@ enum Command {
         from: Option<String>,
         /// The provider's fee at most, in sat [default: 1% and 100].
         #[arg(long)]
-        max_fee: Option<u64>,
+        max_fee: Option<Msat>,
         /// The provider's margin at most, in blocks: how much longer the
         /// notes stay locked should it never pay.
-        #[arg(long, default_value_t = SwapLimits::usual(0).margin)]
+        #[arg(long, default_value_t = SwapLimits::usual(Msat::ZERO).margin)]
         max_margin: u32,
         /// The chain, for its height: the provider's lock is claimed only
         /// with blocks left at the highest of this, the last block the
@@ -480,7 +480,7 @@ enum Command {
         /// claim's fee, the provider's and the hub's [default: 1% and
         /// 2000].
         #[arg(long)]
-        max_fee: Option<u64>,
+        max_fee: Option<Msat>,
         /// The fee rate the claim is budgeted at least, in sat/vB
         /// [default: the chain's estimate within 6 blocks, at least 1].
         #[arg(long)]
@@ -605,7 +605,7 @@ enum Command {
         /// claim's fee, the provider's and the hub's [default: 1% and
         /// 2000].
         #[arg(long, requires = "with_notes")]
-        max_fee: Option<u64>,
+        max_fee: Option<Msat>,
         /// The fee rate the coin's claim is budgeted at least, in sat/vB
         /// [default: the chain's estimate within 6 blocks, at least 1].
         #[arg(long, requires = "with_notes")]
@@ -943,8 +943,8 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     true => None,
                     false => Some(wallet.extra_code(code.index, &hubs)?.to_string()),
                 };
-                let received: u64 = at.received.iter().map(|r| r.amount).sum();
-                let fees: u64 = at.swept.iter().map(|s| s.fee).sum();
+                let received: Msat = at.received.iter().map(|r| r.amount).sum();
+                let fees: Msat = at.swept.iter().map(|s| s.fee).sum();
                 lines.push(format!(
                     "{}  {}  received {} in {} payments, {} in fees  {}",
                     code.index,
@@ -956,8 +956,8 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 ));
                 rows.push(json!({
                     "index": code.index, "label": code.label, "code": text,
-                    "created_at": code.created_at, "received": received,
-                    "payments": at.received.len(), "fees": fees,
+                    "created_at": code.created_at, "received": say::json_sat(received),
+                    "payments": at.received.len(), "fees": say::json_sat(fees),
                 }));
             }
             if lines.is_empty() {
@@ -1010,9 +1010,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 json!({
                     "fees": info.fees, "keysets": info.keysets.len(), "locks": info.locks.is_some(),
                 }),
-                match (fees.spend.base, fees.spend.ppm, fees.output_msat) {
-                    (0, 0, 0) => "trusted: it charges no fee".to_owned(),
-                    _ => format!("trusted: it charges {} a payment", say::payment_fee(&fees)),
+                match fees.spend == licash_api::Fee::default() && fees.output_msat.is_zero() {
+                    true => "trusted: it charges no fee".to_owned(),
+                    false => format!("trusted: it charges {} a payment", say::payment_fee(&fees)),
                 },
             );
         }
@@ -1044,16 +1044,19 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             let balance = wallet.balance()?;
             let rows = balance
                 .iter()
-                .map(|b| json!({ "hub": b.hub, "available": b.available, "pending": b.pending }));
-            let total: u64 = balance.iter().map(|b| b.available).sum();
+                .map(|b| json!({
+                    "hub": b.hub, "available": say::json_sat(b.available),
+                    "pending": say::json_sat(b.pending),
+                }));
+            let total: Msat = balance.iter().map(|b| b.available).sum();
             let mut lines = vec![format!("balance  {}", say::sat(total))];
-            let pending: u64 = balance.iter().map(|b| b.pending).sum();
-            if pending > 0 {
+            let pending: Msat = balance.iter().map(|b| b.pending).sum();
+            if !pending.is_zero() {
                 lines.push(format!("pending  {}", say::sat(pending)));
             }
             if details {
                 lines.extend(balance.iter().map(|b| match b.pending {
-                    0 => format!("{}  {}", b.hub, say::sat(b.available)),
+                    Msat::ZERO => format!("{}  {}", b.hub, say::sat(b.available)),
                     p => format!(
                         "{}  {} ({} pending)",
                         b.hub,
@@ -1065,7 +1068,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             // Left at hubs visited to pay there, apart from the total (and
             // from the JSON rows, which sum to it) until added.
             for b in wallet.visited_balance()? {
-                if b.available + b.pending > 0 {
+                if !(b.available + b.pending).is_zero() {
                     let held = b.available + b.pending;
                     lines.push(format!(
                         "not counted  {} at {} (hub not added: add-hub to count it)",
@@ -1120,7 +1123,10 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             let amount = received.amount;
             show(
                 json,
-                json!({ "id": received.id, "hub": received.hub, "amount": amount, "unlinked": unlinked }),
+                json!({
+                    "id": received.id, "hub": received.hub, "amount": say::json_sat(amount),
+                    "unlinked": unlinked,
+                }),
                 format!("received {}", say::sat(amount)),
             );
         }
@@ -1158,8 +1164,8 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 let rows = sends.iter().map(|s| {
                     let (note, from) = note_json(notes.get(&s.id));
                     let mut row = json!({
-                        "id": s.id, "hub": s.hub, "payee": encode(&s.payee), "amount": s.amount,
-                        "fee": s.fee, "state": state(&s.state), "created_at": s.created_at,
+                        "id": s.id, "hub": s.hub, "payee": encode(&s.payee),
+                        "amount": say::json_sat(s.amount), "fee": say::json_sat(s.fee), "state": state(&s.state), "created_at": s.created_at,
                         "optimization": s.is_optimization(&wallet.address()),
                         "note": note, "shared_code": from.is_some(),
                     });
@@ -1214,7 +1220,8 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             let rows = receipts.iter().map(|r| {
                 let (note, from) = note_json(notes.get(&r.id));
                 json!({
-                    "id": r.id, "hub": r.hub, "amount": r.amount, "received_at": r.received_at,
+                    "id": r.id, "hub": r.hub, "amount": say::json_sat(r.amount),
+                    "received_at": r.received_at,
                     "note": note, "from": from,
                 })
             });
@@ -1228,15 +1235,18 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         Command::Check => {
             let checked = wallet.check().await?;
             let text = match (checked.dropped, checked.recovered) {
-                (0, 0) => "no note was spent elsewhere".into(),
-                (d, 0) => format!("dropped {d} spent by a copy of this wallet, as its hub proved"),
+                (Msat::ZERO, Msat::ZERO) => "no note was spent elsewhere".into(),
+                (d, Msat::ZERO) => format!("dropped {d} spent by a copy of this wallet, as its hub proved"),
                 (d, r) => format!(
                     "dropped {d} spent by a copy of this wallet, as its hub proved, and took {r} of the change those spends paid it"
                 ),
             };
             show(
                 json,
-                json!({ "dropped": checked.dropped, "recovered": checked.recovered }),
+                json!({
+                    "dropped": say::json_sat(checked.dropped),
+                    "recovered": say::json_sat(checked.recovered),
+                }),
                 text,
             );
         }
@@ -1296,7 +1306,10 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             let amount = received.amount;
             show(
                 json,
-                json!({ "id": received.id, "hub": received.hub, "amount": amount, "unlinked": unlinked }),
+                json!({
+                    "id": received.id, "hub": received.hub, "amount": say::json_sat(amount),
+                    "unlinked": unlinked,
+                }),
                 format!("received {}", say::sat(amount)),
             );
         }
@@ -1346,7 +1359,8 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     }
                     show(
                         json,
-                        json!({ "hub": quote.hub, "value": quote.value, "fee": quote.fee,
+                        json!({ "hub": quote.hub, "value": say::json_sat(quote.value),
+                        "fee": say::json_sat(quote.fee),
                         "notes_before": quote.notes_before, "notes_after": quote.notes_after,
                         "id": id, "optimized": id.is_some() }),
                         line,
@@ -1678,14 +1692,14 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
 /// A fee risen past `--max-fee`, as `e` ([`licash_wallet::Error::FeeRose`])
 /// says: on a terminal, the user asked whether to pay it, the fee to allow
 /// then if so; else refused, saying how to accept it.
-pub(crate) fn accept_raise(e: licash_wallet::Error, json: bool) -> anyhow::Result<u64> {
+pub(crate) fn accept_raise(e: licash_wallet::Error, json: bool) -> anyhow::Result<Msat> {
     let licash_wallet::Error::FeeRose { asked, reason, .. } = e else {
         return Err(e.into());
     };
     let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     if !json && terminal {
         eprint!(
-            "{}. Pay {asked} sat in fees? [y/N] ",
+            "{}. Pay {asked} in fees? [y/N] ",
             say::terminal(&reason)
         );
         std::io::stderr().flush()?;
@@ -1695,7 +1709,7 @@ pub(crate) fn accept_raise(e: licash_wallet::Error, json: bool) -> anyhow::Resul
             return Ok(asked);
         }
     }
-    bail!("{reason}: --max-fee {asked} accepts it")
+    bail!("{reason}: --max-fee {} accepts it", say::arg(asked))
 }
 
 /// Follow `lock`, paying an invoice, for up to `wait` seconds: done once
@@ -1872,18 +1886,18 @@ async fn discover(
                 ));
                 let hubs = info.hubs.iter().map(|hub| {
                     json!({
-                        "address": encode(&hub.address), "max": hub.max,
+                        "address": encode(&hub.address), "max": say::json_sat(hub.max),
                         "margin": info.margin_at(hub),
                     })
                 });
                 rows.push(json!({
-                    "key": key, "name": shown, "urls": urls, "fee": fee, "min": info.min,
-                    "max": info.max, "margin": info.margin, "hubs": hubs.collect::<Vec<_>>(),
+                    "key": key, "name": shown, "urls": urls, "fee": fee,
+                    "min": say::json_sat(info.min), "max": say::json_sat(info.max), "margin": info.margin, "hubs": hubs.collect::<Vec<_>>(),
                 }));
             }
             Answer::Bridge(info) => {
                 let trusted = at_trusted(info);
-                let most = |m: Option<u64>| m.map_or("no limit".to_owned(), |m| say::sat(m / 1000));
+                let most = |m: Option<u64>| m.map_or("no limit".to_owned(), |m| say::sat(Msat::from_msat(m)));
                 let address = if info.lightning_address.is_some() {
                     "  address"
                 } else {
@@ -2093,7 +2107,7 @@ async fn pay(
     wallet: &Wallet<Http>,
     route: &Route,
     text: &str,
-    amount: Option<u64>,
+    amount: Option<Msat>,
     how: Paying<'_>,
 ) -> anyhow::Result<()> {
     let Paying {
@@ -2128,11 +2142,15 @@ async fn pay(
         };
         if max_fee.is_none() {
             if json {
-                bail!("{swapping}, {fees} sat in fees at most in all: pay again with --max-fee {fees}");
+                bail!(
+                    "{swapping}, {fees} in fees at most in all: pay again with --max-fee {}",
+                    say::arg(fees)
+                );
             }
             bail!(
-                "{swapping}; fee up to {}: pay again with --max-fee {fees}",
-                say::fee_of(fees, plan.amount)
+                "{swapping}; fee up to {}: pay again with --max-fee {}",
+                say::fee_of(fees, plan.amount),
+                say::arg(fees)
             );
         }
         if json || details || !plan.trusted {
@@ -2141,11 +2159,15 @@ async fn pay(
     }
     if let Some(max) = max_fee.filter(|max| fees > *max) {
         if json {
-            bail!("paying costs {fees} sat in fees at most, more than --max-fee {max}");
+            bail!(
+                "paying costs {fees} in fees at most, more than --max-fee {}",
+                say::arg(max)
+            );
         }
         bail!(
-            "fee up to {} exceeds --max-fee {max}",
-            say::fee_of(fees, plan.amount)
+            "fee up to {} exceeds --max-fee {}",
+            say::fee_of(fees, plan.amount),
+            say::arg(max)
         );
     }
     if progress {
@@ -2158,7 +2180,7 @@ async fn pay(
     }
     let fee = format!(
         "{}{}",
-        if fees == 0 { "" } else { "up to " },
+        if fees.is_zero() { "" } else { "up to " },
         say::fee_of(fees, amount)
     );
     let hub_line = match details {
@@ -2174,7 +2196,10 @@ async fn pay(
     match (&mailed, kept && mailbox) {
         (Some(Ok(relays)), _) => show(
             json,
-            json!({ "id": id, "hub": hub, "amount": amount, "kept": false, "relays": relays }),
+            json!({
+                "id": id, "hub": hub, "amount": say::json_sat(amount), "kept": false,
+                "relays": relays,
+            }),
             format!(
                 "sent to mailbox  {}\nfee              {fee}{hub_line}",
                 say::sat(amount)
@@ -2183,7 +2208,7 @@ async fn pay(
         (None, true) => {
             show(
                 json,
-                json!({ "id": id, "hub": hub, "amount": amount, "kept": true }),
+                json!({ "id": id, "hub": hub, "amount": say::json_sat(amount), "kept": true }),
                 format!(
                     "kept at hub      {}\nfee              {fee}{hub_line}",
                     say::sat(amount)
@@ -2340,7 +2365,9 @@ async fn watch(
         for r in &received {
             show(
                 json,
-                json!({ "received": { "id": r.id, "hub": r.hub, "amount": r.amount } }),
+                json!({
+                    "received": { "id": r.id, "hub": r.hub, "amount": say::json_sat(r.amount) },
+                }),
                 format!("received {} at {}", say::sat(r.amount), r.hub),
             );
         }
@@ -2445,7 +2472,10 @@ async fn mailbox(
         .iter()
         .map(|r| {
             let (note, from) = note_json(notes.get(&r.id));
-            json!({ "id": r.id, "hub": r.hub, "amount": r.amount, "note": note, "from": from })
+            json!({
+                "id": r.id, "hub": r.hub, "amount": say::json_sat(r.amount), "note": note,
+                "from": from,
+            })
         })
         .collect();
     let mut lines: Vec<String> = received
@@ -2494,7 +2524,7 @@ fn at_codes(
             let (text, from) = note_json(note);
             let row = json!({
                 "code": index, "label": label, "id": r.id, "hub": r.hub,
-                "amount": r.amount, "note": text, "from": from,
+                "amount": say::json_sat(r.amount), "note": text, "from": from,
             });
             let line = format!(
                 "received {} at extra code {index} ({}){}",
@@ -2510,7 +2540,7 @@ fn at_codes(
 /// How [`pay`] pays: its fees at most, where to write a payment not
 /// mailed, how it says so, and the note for its payee.
 struct Paying<'a> {
-    max_fee: Option<u64>,
+    max_fee: Option<Msat>,
     out: Option<&'a Path>,
     json: bool,
     details: bool,
@@ -2619,7 +2649,7 @@ async fn find_provider(
     relays: Vec<String>,
     route: &Route,
     (from, to): (&str, &str),
-    amount: u64,
+    amount: Msat,
     limits: SwapLimits,
 ) -> anyhow::Result<String> {
     let relays = match relays {
@@ -2636,7 +2666,7 @@ async fn find_provider(
         format!("no provider announced swaps {amount} from {from} to {to} within the limits")
     })?;
     let (fee, known) = (found.quote.fee, found.known);
-    tracing::info!(provider = %found.url, fee, known, "provider found");
+    tracing::info!(provider = %found.url, %fee, known, "provider found");
     Ok(found.url)
 }
 
@@ -2667,8 +2697,8 @@ fn lock_json(lock: &Lock) -> serde_json::Value {
         _ => None,
     };
     json!({
-        "id": lock.id, "hub": lock.hub, "payee": encode(&lock.payee), "amount": lock.amount,
-        "fee": lock.fee, "hash": hex::encode(lock.hash), "expiry": lock.expiry,
+        "id": lock.id, "hub": lock.hub, "payee": encode(&lock.payee),
+        "amount": say::json_sat(lock.amount), "fee": say::json_sat(lock.fee), "hash": hex::encode(lock.hash), "expiry": lock.expiry,
         "state": lock_state(&lock.state), "preimage": preimage, "invoice": lock.invoice,
         "via": lock.via.as_ref().map(|v| json!({"provider": v.provider, "invoice": v.invoice})),
         "failure": lock.failure, "created_at": lock.created_at,
@@ -2702,7 +2732,7 @@ fn invoice_state(state: &InvoiceState) -> String {
 
 fn invoice_json(invoice: &Invoice) -> serde_json::Value {
     json!({
-        "hash": invoice.hash, "hub": invoice.hub, "amount": invoice.amount,
+        "hash": invoice.hash, "hub": invoice.hub, "amount": say::json_sat(invoice.amount),
         "request": invoice.request, "state": invoice_state(&invoice.state),
         "created_at": invoice.created_at, "protected": invoice.protected,
         "memo": invoice.memo,
@@ -2954,7 +2984,7 @@ fn swap_state(state: &SwapState) -> String {
 fn swap_json(swap: &Swap) -> serde_json::Value {
     json!({
         "hash": swap.hash, "provider": swap.provider, "from": swap.from, "to": swap.to,
-        "amount": swap.amount, "fee": swap.fee, "lock": swap.lock, "theirs": swap.theirs,
+        "amount": say::json_sat(swap.amount), "fee": say::json_sat(swap.fee), "lock": swap.lock, "theirs": swap.theirs,
         "state": swap_state(&swap.state), "created_at": swap.created_at,
     })
 }

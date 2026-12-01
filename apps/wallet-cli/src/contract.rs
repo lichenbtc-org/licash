@@ -251,7 +251,7 @@ pub async fn open_paid(
     chain: Option<&str>,
     hub: &str,
     asked: Asked,
-    (provider, from, max_fee, fee_rate): (Provider, String, Option<u64>, Option<u64>),
+    (provider, from, max_fee, fee_rate): (Provider, String, Option<licash_wallet::Msat>, Option<u64>),
     json: bool,
 ) -> anyhow::Result<()> {
     let node = node(chain)?;
@@ -277,7 +277,7 @@ pub async fn open_paid(
     let to = wallet.fallback_address()?.to_string();
     let floor = crate::payout::least(wallet, &provider, (&from, &to), rate).await?;
     let coin = holder::paid::coin(wallet, hub, ask, floor.unwrap_or(0)).await?;
-    let max_fee = max_fee.unwrap_or(coin.value / 100 + crate::payout::USUAL_MAX_FEE);
+    let max_fee = max_fee.unwrap_or(crate::payout::usual_max_fee(coin.value));
     let pair = (from.as_str(), coin.to.as_str());
     let quote = crate::payout::quote(wallet, provider, pair, coin.value, (max_fee, rate), json);
     let quote = quote.await?;
@@ -410,7 +410,7 @@ fn funds_at_most(funded: u32, cap: u32) -> anyhow::Result<()> {
         funded <= cap,
         "{} sat funded is more than the contract's {}",
         crate::say::grouped(funded.into()),
-        crate::say::sat(cap.into())
+        crate::say::sat(u64::from(cap))
     );
     Ok(())
 }
@@ -482,7 +482,7 @@ impl Terms {
         let mut lines = vec![
             format!(
                 "covers       {}{}",
-                sat(self.cap.into()),
+                sat(u64::from(self.cap)),
                 match self.funded {
                     0 => String::new(),
                     f => format!(
@@ -523,14 +523,14 @@ impl Terms {
             "price        {}: fee {}{}",
             sat(self.price),
             sat(fee),
-            crate::say::share(fee, self.cap.into())
+            crate::say::share(fee, u64::from(self.cap))
                 .map(|s| format!(" ({s} of what it covers)"))
                 .unwrap_or_default()
         ));
         if self.funded > 0 {
             lines.push(format!(
                 "your part    {}, issued back to you as notes once its funding is buried",
-                sat(self.funded.into())
+                sat(u64::from(self.funded))
             ));
             lines.push(format!(
                 "paid         {} from your coin, and the transaction's fee",
@@ -593,6 +593,7 @@ pub fn code_hubs(wallet: &Wallet<Http>, path: &Path) -> anyhow::Result<Vec<Strin
 
 /// What is not protected at a hub: `held` there, of which its live
 /// contracts cover `covered`.
+/// In whole sats.
 pub struct Unprotected {
     pub hub: String,
     pub held: u64,
@@ -617,12 +618,12 @@ pub fn unprotected(wallet: &Wallet<Http>, path: &Path) -> anyhow::Result<Vec<Unp
             continue;
         };
         let smallest = u64::from(terms.range.min_cap);
-        let held: u64 = wallet
-            .balance()?
-            .iter()
+        // In whole sats, as a contract claims them.
+        let held = (wallet.balance()?.iter())
             .filter(|b| b.hub == url)
             .map(|b| b.available + b.pending)
-            .sum();
+            .sum::<licash_wallet::Msat>()
+            .sat_floor();
         let tip = info.locks.as_ref().map_or(0, |l| l.height);
         let urls = wallet.hub_urls(&url)?;
         let here: Vec<Contract> = contracts.iter().filter(|c| c.at(&urls)).cloned().collect();
@@ -661,12 +662,12 @@ fn contract_line(c: &Contract) -> String {
         &licash_contracts::hex_id(&c.id)[..16],
         c.hub,
         state(c),
-        crate::say::sat(c.cap.into()),
+        crate::say::sat(u64::from(c.cap)),
         c.assert_height,
         c.close_height,
         crate::say::sat(c.value),
         crate::say::sat(c.price),
-        share = crate::say::share(c.price, c.cap.into())
+        share = crate::say::share(c.price, u64::from(c.cap))
             .map(|s| format!(" ({s} of what it covers)"))
             .unwrap_or_default(),
         funded = match (c.funded, c.funded_received) {

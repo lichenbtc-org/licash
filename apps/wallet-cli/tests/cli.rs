@@ -4,10 +4,14 @@ use std::{path::Path, process::Output};
 
 use licash::address::Address;
 use licash_api::Fee;
+use licash_wallet::Msat;
 use serde_json::Value;
 use support::{bridge::Bridged, swaps::Swaps, sweep, wallet, Server, DEPOSIT_TIMEOUT};
 
-const FEE: Fee = Fee { base: 1, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(1),
+    ppm: 0,
+};
 
 fn ok(output: Output) -> String {
     assert!(
@@ -38,7 +42,7 @@ fn party(dir: &Path, name: &str, hub: Option<&Server>) -> (std::path::PathBuf, S
     let address = created["address"].as_str().unwrap().to_owned();
     if let Some(hub) = hub {
         let added = json(&file, &["add-hub", &hub.url()]);
-        assert_eq!(added["fees"]["spend"]["base"], 1);
+        assert_eq!(added["fees"]["spend"]["base_msat"], 1_000);
     }
     (file, address)
 }
@@ -47,14 +51,21 @@ fn address(hex: &str) -> Address {
     Address::from_bytes(&hex::decode(hex).unwrap()).unwrap()
 }
 
+/// What `file` holds and has pending, in whole sat.
 fn available(file: &Path) -> (u64, u64) {
+    let (available, pending) = available_msat(file);
+    assert!(available % 1_000 == 0 && pending % 1_000 == 0, "{available} {pending}");
+    (available / 1_000, pending / 1_000)
+}
+
+/// What `file` holds and has pending, in msat: the JSON says sat, with
+/// decimals once fees leave a fraction of one.
+fn available_msat(file: &Path) -> (u64, u64) {
     let balance = json(file, &["balance"]);
     let rows = balance.as_array().unwrap();
+    let msat = |v: &Value| (v.as_f64().unwrap() * 1_000.0).round() as u64;
     rows.iter().fold((0, 0), |(a, p), row| {
-        (
-            a + row["available"].as_u64().unwrap(),
-            p + row["pending"].as_u64().unwrap(),
-        )
+        (a + msat(&row["available"]), p + msat(&row["pending"]))
     })
 }
 
@@ -107,7 +118,7 @@ fn a_hub_charging_more_than_its_contracts_opened_under_is_paid_once_its_fees_are
 
     // Her contract there opened while a payment was free.
     let mut agreed = charged.clone();
-    agreed["spend"]["base"] = 0.into();
+    agreed["spend"]["base_msat"] = 0.into();
     contract_at(&alice, &url, &agreed);
     let refused = "charges more than agreed";
     failed(wallet(&alice, &["send", &bob_at, "10"], None), 1, refused);
@@ -221,7 +232,7 @@ fn owners_pay_and_get_paid_on_the_command_line() {
     failed(
         wallet(&alice, &["send", &bob_at, "69"], None),
         1,
-        "70 needed, 69 available",
+        "70 sat needed, 69 sat available",
     );
     failed(
         wallet(&alice, &["send", "00ff", "1"], None),
@@ -395,11 +406,13 @@ fn a_restored_backup_drops_the_notes_spent_since() {
     let spent = db
         .query_row(
             "SELECT SUM(n.denom) FROM notes n JOIN sends s ON s.id = n.spent_by
-             WHERE s.amount = 30",
+             WHERE s.amount = 30000",
             [],
             |r| r.get::<_, i64>(0),
         )
-        .unwrap() as u64;
+        .unwrap() as u64
+        // The wallet keeps notes in msat.
+        / 1_000;
     assert!((31..=39).contains(&spent));
     // And the change the copy was paid comes back to the first file.
     let checked = json(&alice, &["check"]);
@@ -597,7 +610,7 @@ fn hubs_announced_on_nostr_are_discovered_where_they_answer_as_the_announcer() {
         found[0]["name"],
         format!("hub {}", hub.hub.nostr_secret().unwrap()[0])
     );
-    assert_eq!(found[0]["fees"]["spend"]["base"], 1);
+    assert_eq!(found[0]["fees"]["spend"]["base_msat"], 1_000);
     assert!(!nowhere.exists());
     let text = ok(wallet(&nowhere, &args, None));
     assert!(
@@ -659,8 +672,8 @@ fn an_invoice_made_by_a_provider_pays_the_wallet_at_a_hub_without_a_gateway() {
     let stderr = String::from_utf8_lossy(&asked.stderr).into_owned();
     let hash = stderr.trim().strip_prefix("invoice ").unwrap().to_owned();
     let request = licash_wallet::Payable::read(ok(asked).trim()).unwrap();
-    // Its default fee of 2 and 0.5% on top.
-    assert_eq!(request.amount, 103);
+    // Its default fee of 2 and 0.5% on top, to the msat.
+    assert_eq!(request.amount, Msat::from_msat(102_500));
     let mut held = [0; 32];
     hex::decode_to_slice(&hash, &mut held).unwrap();
     let cltv = node.held_cltv(held).unwrap() as u32;
@@ -706,24 +719,26 @@ fn notes_swap_between_hubs_through_a_provider() {
     assert_eq!(
         text.trim(),
         format!(
-            "swapped 20 + 2 sat (10%) at {} for 20 sat at {}",
+            "swapped 20 + 1.2 sat (6%) at {} for 20 sat at {}",
             a.url(),
             b.url()
         )
     );
     let listed = json(&alice, &["swaps"]);
     assert_eq!(
-        (listed[0]["state"].as_str(), listed[0]["fee"].as_u64()),
-        (Some("done"), Some(2))
+        (listed[0]["state"].as_str(), listed[0]["fee"].as_f64()),
+        (Some("done"), Some(1.2))
     );
     let record = swaps.until(|r| r.stage == licash_swaps::Stage::Done);
-    assert_eq!((record.amount, record.fee, record.paid), (20, 2, 22));
-    assert_eq!((swaps.held(&a), swaps.held(&b)), (22, 200 - 20 - 1));
+    let (fee, paid) = (Msat::from_msat(1_200), Msat::from_msat(21_200));
+    let amount = Msat::sats(20);
+    assert_eq!((record.amount, record.fee, record.paid), (amount, fee, paid));
+    assert_eq!((swaps.held(&a), swaps.held(&b)), (21_200, 179_000));
     ok(wallet(&alice, &["resume"], None));
-    assert_eq!(available(&alice), (100 - 22 - 1 + 20, 0));
+    assert_eq!(available_msat(&alice), (100_000 - 21_200 - 1_000 + 20_000, 0));
 
     // Beyond what the provider swaps: nothing is locked.
-    failed(swap("151"), 1, "swaps 5 to");
+    failed(swap("151"), 1, "swaps 5 sat to");
     assert_eq!(json(&alice, &["swaps"]).as_array().unwrap().len(), 1);
 
     // The provider does not answer once Alice locked: pending until it does.
@@ -740,8 +755,8 @@ fn notes_swap_between_hubs_through_a_provider() {
     assert_eq!(resumed["swaps"][0]["state"], "done", "{resumed}");
     assert_eq!(resumed["swaps"][0]["amount"], 10);
     let text = ok(wallet(&alice, &["swaps"], None));
-    assert!(text.contains("swap done  10 + 2 sat (20%)"), "{text}");
-    swaps.until(|r| r.amount == 10 && r.stage == licash_swaps::Stage::Done);
+    assert!(text.contains("swap done  10 + 1.1 sat (11%)"), "{text}");
+    swaps.until(|r| r.amount == Msat::sats(10) && r.stage == licash_swaps::Stage::Done);
 }
 
 #[test]
@@ -956,7 +971,10 @@ fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheap
     let a = Server::swapping_from(FEE, relays.clone());
     let b = Server::with_relays(FEE, relays.clone());
     let terms = |base, margin| licash_swaps::Config {
-        fee: Fee { base, ppm: 0 },
+        fee: Fee {
+            base: Msat::sats(base),
+            ppm: 0,
+        },
         margin,
         ..support::swaps::CONFIG
     };
@@ -965,7 +983,7 @@ fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheap
     let cheap = Swaps::with(&[&a, &b], 200, 0x51, terms(1, 6));
     let usual = Swaps::start(&[&a, &b], 200);
     let greedy = Swaps::with(&[&a, &b], 200, 0x52, terms(500, 6));
-    let slow_margin = SwapLimits::usual(20).margin;
+    let slow_margin = SwapLimits::usual(Msat::sats(20)).margin;
     let slow = Swaps::with(&[&a, &b], 200, 0x53, terms(1, slow_margin));
     let announce = |secret, url| announce_provider(&runtime, &relays, secret, url);
     for swaps in [&cheap, &usual, &greedy, &slow] {
@@ -984,7 +1002,8 @@ fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheap
     };
     let (alice, bob) = (funded("alice"), funded("bob"));
     let (from, to) = (a.url(), b.url());
-    let found = |file: &Path, amount: u64| -> Vec<(String, u64, bool)> {
+    let found = |file: &Path, amount: u64| -> Vec<(String, Msat, bool)> {
+        let amount = Msat::sats(amount);
         runtime.block_on(async {
             let transport = licash_transport::Http::new(None).unwrap();
             let wallet = licash_wallet::Wallet::open(file, transport).unwrap();
@@ -997,7 +1016,10 @@ fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheap
     };
     assert_eq!(
         found(&alice, 20),
-        [(cheap.url(), 1, false), (usual.url(), 2, false)]
+        [
+            (cheap.url(), Msat::sats(1), false),
+            (usual.url(), Msat::from_msat(1_200), false)
+        ]
     );
     // Beyond what any swaps.
     assert!(found(&alice, 151).is_empty());
@@ -1024,7 +1046,10 @@ fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheap
     ok(swap(&bob, "20", &["--provider", &usual.url()]));
     assert_eq!(
         found(&bob, 20),
-        [(usual.url(), 2, true), (cheap.url(), 1, false)]
+        [
+            (usual.url(), Msat::from_msat(1_200), true),
+            (cheap.url(), Msat::sats(1), false)
+        ]
     );
     let text = ok(swap(&bob, "20", &[]));
     assert!(
@@ -1072,8 +1097,8 @@ fn a_provider_is_found_though_a_hub_was_last_asked_many_blocks_before() {
             &relays,
             &Route::Direct,
             pair,
-            20,
-            SwapLimits::usual(20),
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
         );
         found.await.unwrap()
     });
@@ -1108,19 +1133,19 @@ fn a_payment_at_a_hub_holding_too_little_swaps_there_first_within_its_fees() {
     let swapped = |file: &Path| json(file, &["swaps"]).as_array().unwrap().len();
 
     // 30 at B swaps 31 there first, B's fee of 1 on top: the provider's
-    // fee of 2, A's of 1 on the lock and B's, 4 in all. Refused unless
-    // allowed, nothing locked.
+    // fee of 1 and 1% (1.31), A's of 1 on the lock and B's, 3.31 in all.
+    // Refused unless allowed, nothing locked.
     let (from, to, provider) = (a.url(), b.url(), swaps.url());
-    let swapping = format!("paying 30 at {to} swaps 31 from {from} through {provider} first");
+    let swapping = format!("paying 30 sat at {to} swaps 31 sat from {from} through {provider} first");
     failed(
         pay("30", &[]),
         1,
-        "A swap is needed to send 30 sat; fee up to 4 sat (13%): pay again with --max-fee 4",
+        "A swap is needed to send 30 sat; fee up to 3.31 sat (11%): pay again with --max-fee 3.31",
     );
     failed(
         pay("30", &["--max-fee", "3"]),
         1,
-        "fee up to 4 sat (13%) exceeds --max-fee 3",
+        "fee up to 3.31 sat (11%) exceeds --max-fee 3",
     );
     assert_eq!((swapped(&alice), available(&alice)), (0, (100, 0)));
     let output = pay("30", &["--max-fee", "4", "--json"]);
@@ -1133,13 +1158,13 @@ fn a_payment_at_a_hub_holding_too_little_swaps_there_first_within_its_fees() {
     let listed = json(&alice, &["swaps"]);
     assert_eq!(
         (&listed[0]["state"], &listed[0]["amount"], &listed[0]["fee"]),
-        (&"done".into(), &31.into(), &2.into())
+        (&"done".into(), &31.into(), &1.31.into())
     );
     // Hers is done once she claimed the provider's lock; her change at A
     // comes back once it claimed hers.
     swaps.until(|r| r.stage == licash_swaps::Stage::Done);
     ok(wallet(&alice, &["resume"], None));
-    assert_eq!(available(&alice), (100 - 4 - 30, 0));
+    assert_eq!(available_msat(&alice), (100_000 - 3_310 - 30_000, 0));
     assert_eq!(json(&bob, &["mailbox"])["received"][0]["amount"], 30);
 
     // The provider does not answer once Alice locked: nothing paid, and
@@ -1195,24 +1220,26 @@ fn what_paying_at_a_hub_not_added_leaves_there_is_shown_apart_until_added() {
     swaps.until(|r| r.stage == licash_swaps::Stage::Done);
     ok(wallet(&alice, &["resume"], None));
     assert_eq!(json(&bob, &["mailbox"])["received"][0]["amount"], 3);
-    let (held, _) = available(&alice);
-    assert!(held < 100 - 3, "{held}");
+    // What the swap cost may leave a fraction of a sat.
+    let held = Msat::from_msat(available_msat(&alice).0);
+    assert!(held < Msat::sats(100 - 3), "{held}");
     let text = ok(wallet(&alice, &["balance"], None));
     let apart = format!(
         "not counted  1 sat at {} (hub not added: add-hub to count it)",
         b.url()
     );
     assert!(
-        text.contains(&apart) && text.starts_with(&format!("balance  {held} sat\n")),
+        text.contains(&apart) && text.starts_with(&format!("balance  {held}\n")),
         "{text}"
     );
 
     // Added, it counts.
     ok(wallet(&alice, &["add-hub", &b.url()], None));
-    assert_eq!(available(&alice), (held + 1, 0));
+    let held = held + Msat::sats(1);
+    assert_eq!(available_msat(&alice), (held.msat(), 0));
     let text = ok(wallet(&alice, &["balance"], None));
     assert!(
-        !text.contains("not added") && text.starts_with(&format!("balance  {} sat\n", held + 1)),
+        !text.contains("not added") && text.starts_with(&format!("balance  {held}\n")),
         "{text}"
     );
 }
@@ -1524,7 +1551,7 @@ fn owners_pay_payment_codes_through_mailboxes_or_by_hand() {
     failed(
         wallet(&alice, &["pay", &asking, "21"], None),
         1,
-        "asks for 20, not 21",
+        "asks for 20 sat, not 21 sat",
     );
     failed(
         wallet(&alice, &["pay", &text], None),
@@ -1532,7 +1559,7 @@ fn owners_pay_payment_codes_through_mailboxes_or_by_hand() {
         "the code does not say",
     );
     let unpaid = wallet(&alice, &["pay", &qr, "49"], None);
-    failed(unpaid.clone(), 1, "holding 49 and the fee");
+    failed(unpaid.clone(), 1, "holding 49 sat and the fee");
     assert!(!String::from_utf8_lossy(&unpaid.stderr).contains("on Bitcoin"));
     match handed {
         None => assert_eq!(json(&bob, &["mailbox"])["received"][0]["amount"], 20),

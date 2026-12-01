@@ -141,10 +141,18 @@ pub async fn run(
             let source = source()?;
             let code: PaymentCode = to.parse().context("TO")?;
             let payee = payee(wallet, &code)?;
-            let amount = match (amount, code.amount, all) {
+            // Bitcoin pays whole satoshis: a code asking a part of one is
+            // for notes alone.
+            let asked = match code.amount {
+                Some(asked) if !asked.is_whole_sat() => {
+                    bail!("the code asks for {asked}, not whole satoshis as Bitcoin pays")
+                }
+                asked => asked.map(|asked| asked.sat_floor()),
+            };
+            let amount = match (amount, asked, all) {
                 (_, _, true) => None,
                 (Some(given), Some(asked), _) if given != asked => {
-                    bail!("the code asks for {asked}, not {given}")
+                    bail!("the code asks for {asked} sat, not {given}")
                 }
                 (Some(amount), _, _) | (None, Some(amount), _) => Some(amount),
                 (None, None, false) => bail!("the code does not say how much: an AMOUNT or --all"),

@@ -23,14 +23,17 @@ use licash_api::{Code, Problem};
 use licash_lightning::fake::Fake;
 use licash_swaps::{Config, Provider, Record};
 use licash_transport::Http;
-use licash_wallet::Wallet;
+use licash_wallet::{Msat, Wallet};
 
 use super::Server;
 
 /// Deposits on Bitcoin of 100 to 5,000 (to 150 as it swaps), its fee of 1 and 200 for its
 /// claim's miners on top, at 2 confirmations, confirmed within 10 blocks.
 pub const DEPOSITS: licash_swaps::DepositTerms = licash_swaps::DepositTerms {
-    fee: licash_api::Fee { base: 1, ppm: 0 },
+    fee: licash_api::Fee {
+        base: Msat::sats(1),
+        ppm: 0,
+    },
     miner: 200,
     min: 100,
     max: 5_000,
@@ -45,11 +48,11 @@ pub const DEPOSITS: licash_swaps::DepositTerms = licash_swaps::DepositTerms {
 /// before its clients'.
 pub const CONFIG: Config = Config {
     fee: licash_api::Fee {
-        base: 1,
+        base: Msat::sats(1),
         ppm: 10_000,
     },
-    min: 5,
-    max: 150,
+    min: Msat::sats(5),
+    max: Msat::sats(150),
     margin: 6,
     confirm: 4,
 };
@@ -220,7 +223,7 @@ impl Swaps {
         balance
             .iter()
             .find(|b| b.hub == hub.url())
-            .map_or(0, |b| b.available)
+            .map_or(0, |b| b.available.msat())
     }
 }
 

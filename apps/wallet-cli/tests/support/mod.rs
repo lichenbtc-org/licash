@@ -25,6 +25,7 @@ use bitcoin::{
 };
 use licash::{
     address::{Address, Ephemeral, OwnerKeys},
+    amount::Msat,
     authorization::{Authorization, SignedProposal},
     claim::Branch,
     note::{Derivation, Evidence, IssuerKeys, Keyset, Note},
@@ -163,7 +164,7 @@ impl Server {
             spend: fee,
             lock: fee,
             refund: fee,
-            output_msat: 0,
+            output_msat: Msat::ZERO,
             timing,
         };
         let hub = Arc::new(Hub::open(&seed, &db, policy).unwrap());
@@ -173,7 +174,10 @@ impl Server {
         let deposits = deposits.then(|| {
             let url = esplora::serve(backend.clone());
             let config = deposit::Config {
-                fee: Fee { base: 100, ppm: 0 },
+                fee: Fee {
+                    base: Msat::sats(100),
+                    ppm: 0,
+                },
                 min: 1_000,
                 max: 4_000,
                 depth: 2,
@@ -427,16 +431,16 @@ impl Server {
     /// A payment of `amount` to `to`, its fee paid, from notes the hub's
     /// keys made for someone outside any wallet.
     pub fn pay(&self, to: &Address, amount: u64) -> Payment {
+        let amount = Msat::sats(amount);
         let text = std::fs::read_to_string(&self.seed).unwrap();
         let mut seed = [0; 32];
         hex::decode_to_slice(text.trim(), &mut seed).unwrap();
         let keys = IssuerKeys::from_seed(&seed, 0, MAX_POW).unwrap();
         let keyset = keys.keyset().unwrap();
+        let split = |amount| split(&keyset, amount);
         let info = self.hub.info();
-        let mut total = amount;
-        while amount + info.policy.spend.due(total) != total {
-            total = amount + info.policy.spend.due(total);
-        }
+        let made = split(amount).len();
+        let total = amount + info.policy.fees().spending().due(amount, made);
         let payer = OwnerKeys::from_seed(&[0xfa; 32]).unwrap();
         let inputs: Vec<(Note, Derivation)> = split(total)
             .into_iter()
@@ -444,7 +448,7 @@ impl Server {
             .collect();
         let notes: Vec<Note> = inputs.iter().map(|(note, _)| note.clone()).collect();
         let ephemeral = Ephemeral::random();
-        let to_hub = split(total - amount)
+        let to_hub = split(total.saturating_sub(amount))
             .into_iter()
             .map(|d| (d, &info.address));
         let outputs = split(amount)
@@ -470,18 +474,19 @@ impl Server {
     }
 }
 
-fn split(mut amount: u64) -> Vec<u64> {
+/// `amount` in the fewest notes of `keyset`'s denominations, largest first.
+fn split(keyset: &Keyset, mut amount: Msat) -> Vec<Msat> {
     let mut denoms = Vec::new();
-    for pow in (0..=MAX_POW).rev() {
-        while amount >= 1 << pow {
-            denoms.push(1 << pow);
-            amount -= 1 << pow;
+    for d in keyset.denominations().rev() {
+        while amount >= d {
+            denoms.push(d);
+            amount = amount.saturating_sub(d);
         }
     }
     denoms
 }
 
-fn mint(keys: &IssuerKeys, keyset: &Keyset, to: &Address, denom: u64) -> (Note, Derivation) {
+fn mint(keys: &IssuerKeys, keyset: &Keyset, to: &Address, denom: Msat) -> (Note, Derivation) {
     let d = Ephemeral::random()
         .derive(to, denom, Branch::Pay, 0)
         .unwrap();

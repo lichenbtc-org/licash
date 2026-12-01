@@ -10,14 +10,20 @@ use licash_nostr::{
     Route,
 };
 use licash_transport::Http;
-use licash_wallet::{Payout, PayoutQuote, PayoutState, Wallet};
+use licash_wallet::{Msat, Payout, PayoutQuote, PayoutState, Wallet};
 use serde_json::json;
 
 use crate::{onchain, show};
 
 /// The payout's costs at most on top of its amount by default: 1% and
-/// this, room for the coin's claim at a few times the fee rate.
-pub(crate) const USUAL_MAX_FEE: u64 = 2_000;
+/// this, in sat, room for the coin's claim at a few times the fee rate.
+const USUAL_MAX_FEE: u64 = 2_000;
+
+/// What a payout of `amount` sat costs at most by default: 1% and
+/// [`USUAL_MAX_FEE`].
+pub(crate) fn usual_max_fee(amount: u64) -> Msat {
+    Msat::from_sat((amount / 100).saturating_add(USUAL_MAX_FEE)).unwrap_or(Msat::MAX)
+}
 
 pub(crate) fn source(chain: &str) -> anyhow::Result<Source> {
     chain.parse().context("--chain")
@@ -38,12 +44,12 @@ pub async fn pay(
     chain: &str,
     (provider, from, to): (Provider, &str, &str),
     amount: u64,
-    (max_fee, fee_rate): (Option<u64>, Option<u64>),
+    (max_fee, fee_rate): (Option<Msat>, Option<u64>),
     json: bool,
 ) -> anyhow::Result<()> {
     let source = source(chain)?;
     let rate = onchain::rate(&source, fee_rate).await?;
-    let max_fee = max_fee.unwrap_or(amount / 100 + USUAL_MAX_FEE);
+    let max_fee = max_fee.unwrap_or(usual_max_fee(amount));
     let quote = quote(wallet, provider, (from, to), amount, (max_fee, rate), json).await?;
     let payout = match wallet.payout(&quote).await {
         // Asked again, its fee risen: quoted again within it, if accepted.
@@ -79,7 +85,7 @@ pub(crate) async fn quote(
     provider: Provider,
     (from, to): (&str, &str),
     amount: u64,
-    (max_fee, rate): (u64, FeeRate),
+    (max_fee, rate): (Msat, FeeRate),
     json: bool,
 ) -> anyhow::Result<PayoutQuote> {
     Ok(match provider {
@@ -100,7 +106,7 @@ pub(crate) async fn quote(
                 format!("no provider announced pays {amount} out from {from} within --max-fee")
             })?;
             let (costs, known) = (found.quote.costs(), found.known);
-            tracing::info!(provider = %found.url, costs, known, "provider found");
+            tracing::info!(provider = %found.url, %costs, known, "provider found");
             found.quote
         }
     })
@@ -211,8 +217,7 @@ pub async fn for_fees(
     let least = least(wallet, &announced, (&from, &to), rate).await?;
     let amount = raised(amount, least)?;
     fees_from(balance, amount)?;
-    let max_fee = amount / 100 + USUAL_MAX_FEE;
-    let limits = (max_fee, rate);
+    let limits = (usual_max_fee(amount), rate);
     recorded(wallet, route, (&from, &to), amount, limits, record).await
 }
 
@@ -247,7 +252,7 @@ fn raised(amount: u64, least: Option<u64>) -> anyhow::Result<u64> {
 fn fees_from(balance: Vec<licash_wallet::Balance>, amount: u64) -> anyhow::Result<String> {
     let richest = balance.into_iter().max_by_key(|b| b.available);
     let richest = richest.context("no hub to pay at: `licash-wallet add-hub URL` trusts one")?;
-    if richest.available < amount {
+    if richest.available < Msat::from_sat(amount).unwrap_or(Msat::MAX) {
         bail!(
             "{} needed, {} available at {}, the most at any hub",
             crate::say::sat(amount),
@@ -267,7 +272,7 @@ pub async fn announced(
     route: &Route,
     (from, to): (&str, &str),
     amount: u64,
-    limits: (u64, bitcoin::FeeRate),
+    limits: (Msat, bitcoin::FeeRate),
 ) -> anyhow::Result<Payout> {
     recorded(wallet, route, (from, to), amount, limits, |_| Ok(())).await
 }
@@ -279,7 +284,7 @@ async fn recorded(
     route: &Route,
     (from, to): (&str, &str),
     amount: u64,
-    (max_fee, rate): (u64, bitcoin::FeeRate),
+    (max_fee, rate): (Msat, bitcoin::FeeRate),
     record: impl FnOnce(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<Payout> {
     let relays = licash_nostr::wallet::hub_relays(wallet)?;
@@ -289,7 +294,7 @@ async fn recorded(
     let limits = (max_fee, rate);
     let found = payout_providers(wallet, &relays, route, (from, to), amount, limits);
     let found = found.await?.into_iter().next().with_context(|| {
-        format!("no provider announced pays {amount} out from {from} within {max_fee} sat of fees")
+        format!("no provider announced pays {amount} out from {from} within {max_fee} of fees")
     })?;
     record(&found.quote.ticket)?;
     let payout = wallet.payout(&found.quote).await?;
@@ -329,7 +334,7 @@ fn payout_json(payout: &Payout) -> serde_json::Value {
     json!({
         "hash": payout.hash, "provider": payout.provider, "from": payout.from,
         "address": payout.address, "amount": payout.amount, "budget": payout.budget,
-        "fee": payout.fee, "lock": payout.lock,
+        "fee": crate::say::json_sat(payout.fee), "lock": payout.lock,
         "funding": payout.funding.map(|o| o.to_string()),
         "claim": payout.claim.map(|t| t.to_string()),
         "state": state(&payout.state), "created_at": payout.created_at,
@@ -341,7 +346,12 @@ fn payout_line(payout: &Payout) -> String {
         "{}  payout {}  {}  {} → {}  {}",
         crate::say::when(payout.created_at),
         state(&payout.state),
-        crate::say::plus(payout.amount, payout.budget.saturating_add(payout.fee)),
+        crate::say::plus(
+            Msat::from_sat(payout.amount).unwrap_or(Msat::MAX),
+            Msat::from_sat(payout.budget)
+                .unwrap_or(Msat::MAX)
+                .saturating_add(payout.fee)
+        ),
         payout.from,
         payout.address,
         payout.hash
@@ -371,8 +381,8 @@ mod tests {
     fn at(hub: &str, available: u64) -> Balance {
         Balance {
             hub: hub.into(),
-            available,
-            pending: 0,
+            available: Msat::sats(available),
+            pending: Msat::ZERO,
         }
     }
 
