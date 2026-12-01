@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 licash = { path = "../licash" }
 bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }
+musig2 = { version = "=0.4.1", default-features = false, features = ["k256"] }
+rand_core.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

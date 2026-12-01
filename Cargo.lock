@@ -941,6 +941,8 @@ dependencies = [
  "bitcoin",
  "hex",
  "licash",
+ "musig2",
+ "rand_core",
  "serde_json",
  "thiserror 1.0.69",
 ]
@@ -1055,6 +1057,20 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "musig2"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "183312a1f782d0e27c2e9aa4d68c151301caa39b38f48ea125c1d55ab1ff29f0"
+dependencies = [
+ "base16ct",
+ "hmac",
+ "k256",
+ "secp",
+ "sha2",
+ "subtle",
 ]
 
 [[package]]
@@ -1382,6 +1398,17 @@ dependencies = [
  "pkcs8",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "secp"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3ef0ffc3b1b2720b00b919f6c697b1e64aca7bba54b93e0ef4b8560fac6f946"
+dependencies = [
+ "base16ct",
+ "k256",
+ "subtle",
 ]
 
 [[package]]

@@ -11,6 +11,15 @@
 //! wallet claims with the preimage, paying its payee exactly what it is
 //! owed ([`Htlc::claim_exact`]), and the provider reads the preimage from
 //! the claim ([`Htlc::preimage_in`]).
+//!
+//! Its claimer may also spend it by its key path, a single signature of
+//! the output key that shows neither script, hash nor preimage, which both
+//! keys' holders sign together ([`Htlc::key_claim_capped`],
+//! [`Htlc::key_claim_exact`], [`crate::cosign`]): the refund key's holder
+//! once taking the coin back is worth nothing to it any more, a deposit's
+//! payer once paid in notes, a payout's provider once told the preimage.
+//! Neither signs anything but a claim, so a spend by the key path is
+//! always its claimer's ([`Htlc::spent_by_key`]).
 
 use crate::key_agg::{key_agg, reduce, tagged, KeyAgg};
 use bitcoin::{
@@ -127,6 +136,16 @@ pub fn close_claim_secret(
 enum Path {
     Claim([u8; 32]),
     Refund,
+    /// By the key path, signed by both keys together, as a claim.
+    Key,
+}
+
+/// `secret`, negated if its key's y is odd: the secret of its x-only key.
+pub(crate) fn even(secret: &SecretKey) -> SecretKey {
+    match secret.x_only_public_key(&Secp256k1::signing_only()).1 {
+        Parity::Odd => secret.negate(),
+        Parity::Even => *secret,
+    }
 }
 
 /// What a spend pays its one output.
@@ -296,6 +315,51 @@ impl Htlc {
         )
     }
 
+    /// [`Htlc::claim_capped`] by the key path, unsigned: its witness is
+    /// the signature of both keys together ([`crate::cosign`]), in place of
+    /// the preimage and the claim key's alone. Sized for its own weight, a
+    /// signature alone.
+    pub fn key_claim_capped(
+        &self,
+        funding: OutPoint,
+        value: Amount,
+        to: ScriptBuf,
+        rate: FeeRate,
+    ) -> Result<Transaction, Error> {
+        self.unsigned(funding, value, to, Pay::Capped(rate), Path::Key)
+            .map(|(tx, _)| tx)
+    }
+
+    /// [`Htlc::claim_exact`] by the key path, unsigned, as
+    /// [`Htlc::key_claim_capped`]: the same transaction but for its
+    /// witness, so of the same txid as the claim by the script of the same
+    /// `amount`.
+    pub fn key_claim_exact(
+        &self,
+        funding: OutPoint,
+        value: Amount,
+        to: ScriptBuf,
+        amount: Amount,
+    ) -> Result<Transaction, Error> {
+        self.unsigned(funding, value, to, Pay::Exact(amount), Path::Key)
+            .map(|(tx, _)| tx)
+    }
+
+    /// Whether `tx` spends `outpoint` by the key path: a signature alone
+    /// (and an annex, maybe) in its input's witness, which only both its
+    /// keys' holders make together, and only of a claim
+    /// ([`crate::cosign`]): its claimer's, whichever its terms.
+    pub fn spent_by_key(&self, tx: &Transaction, outpoint: OutPoint) -> bool {
+        let Some(input) = tx.input.iter().find(|i| i.previous_output == outpoint) else {
+            return false;
+        };
+        let mut stack: Vec<&[u8]> = input.witness.iter().collect();
+        if stack.len() > 1 && stack.last().and_then(|a| a.first()) == Some(&0x50) {
+            stack.pop(); // The annex.
+        }
+        matches!(stack.as_slice(), [signature] if matches!(signature.len(), 64 | 65))
+    }
+
     /// The preimage of its hash in `tx`'s spend of `outpoint`, if it spends
     /// it with one: how a party whose coin was claimed learns the preimage,
     /// to settle what else it unlocks. Read from any item of the input's
@@ -367,45 +431,86 @@ impl Htlc {
     ) -> Result<Transaction, Error> {
         let secp = Secp256k1::new();
         let keypair = Keypair::from_secret_key(&secp, secret);
-        // A claim's input is replaceable and enforces no time; a refund's
-        // enforces its lock time, or its relative wait.
-        let (key, script, lock_time, sequence) = match (path, self.wait) {
-            (Path::Claim(_), _) => (
-                self.claim,
-                self.claim_script(),
-                LockTime::ZERO,
-                Sequence::ENABLE_RBF_NO_LOCKTIME,
-            ),
-            (Path::Refund, None) => (
-                self.refund,
-                self.refund_script(),
-                LockTime::from_consensus(self.timeout),
-                Sequence::ENABLE_RBF_NO_LOCKTIME,
-            ),
-            (Path::Refund, Some(wait)) => (
-                self.refund,
-                self.refund_script(),
-                LockTime::ZERO,
-                Sequence::from_height(wait),
-            ),
+        let key = match path {
+            Path::Claim(_) => self.claim,
+            Path::Refund => self.refund,
+            Path::Key => return Err(Error::Signing("signed by both keys".into())),
         };
         if keypair.x_only_public_key().0 != key {
             return Err(Error::Key);
+        }
+        let (mut tx, script) = self.unsigned(funding, value, to, pay, path)?;
+        let prevout = TxOut {
+            value,
+            script_pubkey: self.script_pubkey(),
+        };
+        let sighash = SighashCache::new(&tx)
+            .taproot_script_spend_signature_hash(
+                0,
+                &Prevouts::All(&[prevout]),
+                TapLeafHash::from_script(&script, LeafVersion::TapScript),
+                TapSighashType::Default,
+            )
+            .map_err(|e| Error::Signing(e.to_string()))?;
+        let message = Message::from_digest(sighash.to_byte_array());
+        let signature = Signature {
+            signature: secp.sign_schnorr_no_aux_rand(&message, &keypair),
+            sighash_type: TapSighashType::Default,
+        };
+        tx.input[0].witness = self.witness(path, &script, &signature.to_vec());
+        Ok(tx)
+    }
+
+    /// The witness of a spend by `path`, of the leaf `script` unless by the
+    /// key path, with `signature`.
+    fn witness(&self, path: Path, script: &ScriptBuf, signature: &[u8]) -> Witness {
+        let mut witness = Witness::new();
+        witness.push(signature);
+        match path {
+            Path::Key => return witness,
+            Path::Claim(preimage) => witness.push(preimage),
+            Path::Refund => {}
         }
         let control = self
             .spend_info()
             .control_block(&(script.clone(), LeafVersion::TapScript))
             .expect("a leaf of the tree")
             .serialize();
-        let witness = |signature: &[u8]| {
-            let mut witness = Witness::new();
-            witness.push(signature);
-            if let Path::Claim(preimage) = path {
-                witness.push(preimage);
-            }
-            witness.push(script.as_bytes());
-            witness.push(&control);
-            witness
+        witness.push(script.as_bytes());
+        witness.push(&control);
+        witness
+    }
+
+    /// The spend of `funding` by `path`, paying `to` as `pay` says, of its
+    /// fee at its weight once signed, unsigned (an empty witness), and the
+    /// leaf it spends by (the claim's, by the key path).
+    fn unsigned(
+        &self,
+        funding: OutPoint,
+        value: Amount,
+        to: ScriptBuf,
+        pay: Pay,
+        path: Path,
+    ) -> Result<(Transaction, ScriptBuf), Error> {
+        // A claim's input is replaceable and enforces no time, by its
+        // script or its key; a refund's enforces its lock time, or its
+        // relative wait.
+        let (script, lock_time, sequence) = match (path, self.wait) {
+            (Path::Claim(_) | Path::Key, _) => (
+                self.claim_script(),
+                LockTime::ZERO,
+                Sequence::ENABLE_RBF_NO_LOCKTIME,
+            ),
+            (Path::Refund, None) => (
+                self.refund_script(),
+                LockTime::from_consensus(self.timeout),
+                Sequence::ENABLE_RBF_NO_LOCKTIME,
+            ),
+            (Path::Refund, Some(wait)) => (
+                self.refund_script(),
+                LockTime::ZERO,
+                Sequence::from_height(wait),
+            ),
         };
         let mut tx = Transaction {
             version: transaction::Version::TWO,
@@ -415,7 +520,7 @@ impl Htlc {
                 script_sig: ScriptBuf::new(),
                 sequence,
                 // Sized with a signature's 64 bytes.
-                witness: witness(&[0; 64]),
+                witness: self.witness(path, &script, &[0; 64]),
             }],
             output: vec![TxOut {
                 value,
@@ -439,25 +544,7 @@ impl Htlc {
             Pay::Exact(amount) if amount <= value && amount >= dust => amount,
             Pay::Exact(amount) => return Err(Error::Exact { value, amount }),
         };
-        let prevout = TxOut {
-            value,
-            script_pubkey: self.script_pubkey(),
-        };
-        let leaf = TapLeafHash::from_script(&script, LeafVersion::TapScript);
-        let sighash = SighashCache::new(&tx)
-            .taproot_script_spend_signature_hash(
-                0,
-                &Prevouts::All(&[prevout]),
-                leaf,
-                TapSighashType::Default,
-            )
-            .map_err(|e| Error::Signing(e.to_string()))?;
-        let message = Message::from_digest(sighash.to_byte_array());
-        let signature = Signature {
-            signature: secp.sign_schnorr_no_aux_rand(&message, &keypair),
-            sighash_type: TapSighashType::Default,
-        };
-        tx.input[0].witness = witness(&signature.to_vec());
-        Ok(tx)
+        tx.input[0].witness = Witness::new();
+        Ok((tx, script))
     }
 }
