@@ -159,6 +159,9 @@ A program is a path, or an id installed in `$LICASH_SP1_SHARE/programs/<id>.elf`
 
 The hub's image (apps/hub/Dockerfile) installs all of it: its prover proves
 with no network. `LICASH_SP1_DEVICE=cpu` keeps a CUDA build off the GPU.
+SP1's executor maps its runs in `/dev/shm`: the benchmark's crashes in a
+container's default 64 MB (and in 128 MB), and `probe` wants 1 GB
+(`--shm-size 2g`, Compose's `shm_size`).
 
 A proof takes 48 GB of memory or more on the CPU: below 100 GB the prover
 runs one worker of each of SP1's kinds, which halves its memory and takes

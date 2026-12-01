@@ -21,6 +21,8 @@ services:
     # Its node, on the host.
     extra_hosts:
       - host.docker.internal:host-gateway
+    # SP1's executor maps its runs in /dev/shm (64 MB unless given more).
+    shm_size: 2gb
     # The GPU proves (docs/sp1.md).
     deploy:
       resources:

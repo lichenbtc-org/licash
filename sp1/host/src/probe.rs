@@ -209,6 +209,18 @@ pub fn memory() -> Option<u64> {
     }
 }
 
+/// The shared memory (`/dev/shm`) SP1's executor maps a run in: a
+/// container has 64 MB unless given more, and the benchmark's run crashes
+/// (SIGBUS) in 128 MB, not in 192 MB. A proof's need is not measured: this
+/// keeps a margin.
+pub const MIN_SHM: u64 = 1_000_000_000;
+
+/// The size of `/dev/shm`, in bytes, if known.
+fn shm() -> Option<u64> {
+    let s = rustix::fs::statvfs("/dev/shm").ok()?;
+    Some(s.f_blocks * s.f_frsize)
+}
+
 /// The ids of the programs installed.
 fn programs() -> Vec<String> {
     let Ok(dir) = std::fs::read_dir(share().join("programs")) else {
@@ -267,7 +279,19 @@ pub async fn probe(program: Option<&str>) -> Value {
             share().join("programs").display()
         ));
     }
-    if let Some(program) = program.filter(|p| programs.iter().any(|q| q == p)) {
+    let shm = shm();
+    if let Some(shm) = shm.filter(|s| *s < MIN_SHM) {
+        problems.push(format!(
+            "{} MB of shared memory (/dev/shm), short of the {} MB SP1's executor \
+             maps its runs in: give the container more (--shm-size 2g, Compose's \
+             shm_size)",
+            shm / 1_000_000,
+            MIN_SHM / 1_000_000
+        ));
+    }
+    // A run crashes without it: no program would seem to prove.
+    let runs = shm.is_none_or(|s| s >= MIN_SHM);
+    if let Some(program) = program.filter(|p| runs && programs.iter().any(|q| q == p)) {
         if let Err(e) = crate::reads::proves_bench(program).await {
             problems.push(format!(
                 "the program {program} does not prove the statement this build makes \

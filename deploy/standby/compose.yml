@@ -10,6 +10,8 @@ services:
     image: ghcr.io/lichenbtc-org/licash-hub-standby:${LICASH_TAG:-main}
     restart: unless-stopped
     env_file: standby.env
+    # SP1's executor maps its runs in /dev/shm (64 MB unless given more).
+    shm_size: 2gb
     environment:
       LICASH_STANDBY_REPLICA: file:///replica/hub
       LICASH_HUB_STANDBY_KEYS: /keys/standby.json

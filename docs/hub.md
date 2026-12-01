@@ -1289,8 +1289,12 @@ taking and refunding no locks, until you act); a halt; and alerts.
 ```sh
 docker build -f apps/hub/Dockerfile -t licash-hub .
 docker run --rm -v licash-hub:/data licash-hub init
-docker run -d -p 8338:8338 -v licash-hub:/data licash-hub
+docker run -d -p 8338:8338 --shm-size 2g -v licash-hub:/data licash-hub
 ```
+
+The prover's executor maps its runs in `/dev/shm`, which a container has
+64 MB of unless given more (`--shm-size`, Compose's `shm_size`): the
+prover is not ready with less than 1 GB.
 
 ## Keysets
 

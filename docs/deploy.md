@@ -103,7 +103,8 @@ up): [docs/sp1.md](sp1.md). It admits only the contracts whose exits it
 can prove in time, at once, by its benchmark.
 
 The standby proves as the hub does: give it a GPU, or the memory to prove
-on its CPU. Proving on machines rented when a proof is due is not
+on its CPU. Either container needs 1 GB of `/dev/shm` for the prover
+(`shm_size` in both compose files). Proving on machines rented when a proof is due is not
 supported yet.
 
 ## Watching it
