@@ -1472,7 +1472,13 @@ async fn no_swap_is_made_to_a_hub_whose_window_the_lock_paying_the_provider_cann
 async fn a_provider_trusting_a_hub_swaps_into_it_from_a_hub_too_short_for_the_forced_lead() {
     // A's window the longer, but too short for the lead B's window takes.
     let eco = Eco::with(200, WINDOW, CONFIG).await;
-    let quoted = (eco.client).swap_quote(PROVIDER, A, B, 20, SwapLimits::usual(20));
+    let quoted = (eco.client).swap_quote(
+        PROVIDER,
+        A,
+        B,
+        Msat::sats(20),
+        SwapLimits::usual(Msat::sats(20)),
+    );
     assert!(matches!(quoted.await, Err(Error::Invalid(why)) if why.contains("admits none")));
     eco.stop();
     let trusting = eco.reopen(None).unwrap().trust_hub(B, 0);
@@ -1489,11 +1495,17 @@ async fn a_provider_trusting_a_hub_swaps_into_it_from_a_hub_too_short_for_the_fo
 
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
-    assert_eq!(held(&eco.client, B), 20);
+    assert_eq!(held(&eco.client, B), Msat::sats(20));
     let record = provider.records(1).unwrap().remove(0);
     assert_eq!(
         record.expiry,
@@ -1509,7 +1521,13 @@ async fn a_provider_trusting_a_hub_swaps_into_it_from_a_hub_too_short_for_the_fo
     let info = eco.provider().info().unwrap();
     assert_eq!(info.hub(&eco.address(B)).unwrap().margin, Some(LEAD_B));
     assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Done);
-    let quoted = (eco.client).swap_quote(PROVIDER, A, B, 20, SwapLimits::usual(20));
+    let quoted = (eco.client).swap_quote(
+        PROVIDER,
+        A,
+        B,
+        Msat::sats(20),
+        SwapLimits::usual(Msat::sats(20)),
+    );
     assert!(matches!(quoted.await, Err(Error::Invalid(why)) if why.contains("admits none")));
 }
 

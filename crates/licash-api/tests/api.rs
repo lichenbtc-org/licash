@@ -895,11 +895,15 @@ fn lightning_payment_bodies_name_their_fields_on_the_wire() {
     // the rest as before.
     let notes = swaps::Notes {
         node: "03".repeat(33),
-        fee: Fee { base: 2, ppm: 5000 },
+        fee: Fee {
+            base: Msat::sats(2),
+            ppm: 5000,
+        },
         blocks: 65,
         hubs: vec![hub.address()],
     };
-    assert_eq!(notes.pays(10_000_000), terms.pays(10_000_000));
+    let invoice = Msat::from_msat(10_000_500);
+    assert_eq!(notes.pays(invoice), terms.pays(invoice));
     let paying = Lightning {
         notes: vec![notes],
         ..terms
@@ -907,19 +911,19 @@ fn lightning_payment_bodies_name_their_fields_on_the_wire() {
     let value = serde_json::to_value(&paying).unwrap();
     assert_eq!(
         value["notes"],
-        json!([{"node": "03".repeat(33), "fee": {"base": 2, "ppm": 5000}, "blocks": 65,
+        json!([{"node": "03".repeat(33), "fee": {"base_msat": 2_000, "ppm": 5000}, "blocks": 65,
                 "hubs": [hub.address()]}])
     );
     assert_eq!(json(&paying), paying);
     assert_eq!(swaps::LIGHTNING_QUOTE, "/v1/swaps/lightning-quote");
     let quoted = swaps::LightningQuoted {
-        amount: 10_052,
-        fee: 52,
+        amount: Msat::from_msat(10_052_503),
+        fee: Msat::from_msat(52_003),
         notes: true,
     };
     assert_eq!(
         serde_json::to_value(&quoted).unwrap(),
-        json!({"amount": 10_052, "fee": 52, "notes": true})
+        json!({"amount_msat": 10_052_503, "fee_msat": 52_003, "notes": true})
     );
 }
 

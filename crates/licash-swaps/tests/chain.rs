@@ -14,6 +14,7 @@ use std::{
 };
 
 use licash::spend::{lock_hash, ChainProfile};
+use licash::Msat;
 use licash_api::{
     swaps::{self, LightningRequest, ReceiveRequest},
     Fee, Hex, ReceiveState,
@@ -30,23 +31,32 @@ const B: &str = "http://b.test";
 const T: &str = "http://t.test";
 /// The provider whose node made the invoice, at B.
 const R: &str = "http://r.test";
-const FEE: Fee = Fee { base: 1, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(1),
+    ppm: 0,
+};
 const TIMED: Timing = Timing {
     window: 144,
     max_lag: 3600,
     ..TIMING
 };
 const CONFIG: Config = Config {
-    fee: Fee { base: 1, ppm: 0 },
-    min: 5,
-    max: 150,
+    fee: Fee {
+        base: Msat::sats(1),
+        ppm: 0,
+    },
+    min: Msat::sats(5),
+    max: Msat::sats(150),
     margin: 6,
     confirm: 4,
 };
 const RECEIVES: ReceiveTerms = ReceiveTerms {
-    fee: Fee { base: 2, ppm: 0 },
-    min: 10,
-    max: 500,
+    fee: Fee {
+        base: Msat::sats(2),
+        ppm: 0,
+    },
+    min: Msat::sats(10),
+    max: Msat::sats(500),
     max_open: 3,
 };
 const HELD: u64 = 3_000;
@@ -55,10 +65,10 @@ fn terms(node: &Fake) -> swaps::Lightning {
     swaps::Lightning {
         node: node.pubkey(),
         fee: Fee {
-            base: 2,
+            base: Msat::sats(2),
             ppm: 10_000,
         },
-        max: 2_000,
+        max: Msat::sats(2_000),
         slack: 24,
         notes: Vec::new(),
     }
@@ -271,7 +281,7 @@ impl Eco {
         let request = ReceiveRequest {
             hub: self.net.hub(B).info().address,
             address: self.payee.address(),
-            amount,
+            amount: Msat::sats(amount),
             hash: Hex(hash.to_vec()),
             memo: None,
             asks: None,
@@ -316,16 +326,19 @@ async fn a_client_pays_another_providers_receipt_in_notes_through_its_own() {
     assert!(t_notes[0].hubs.is_empty());
     // R takes no lock from A: the client pays through T.
     let tip = eco.net.view(A).height();
-    let paid = eco.client.pay_invoice_via(R, A, &invoice, 100).await;
+    let paid = eco
+        .client
+        .pay_invoice_via(R, A, &invoice, Msat::sats(100))
+        .await;
     assert!(paid.is_err(), "{paid:?}");
     let lock = eco
         .client
-        .pay_invoice_via(T, A, &invoice, 100)
+        .pay_invoice_via(T, A, &invoice, Msat::sats(100))
         .await
         .unwrap();
     assert_eq!(lock.state, LockState::Locked);
     assert_eq!(lock.expiry, tip + t_notes[0].blocks + 3);
-    assert_eq!(lock.amount, t_notes[0].pays(102_000));
+    assert_eq!(lock.amount, t_notes[0].pays(Msat::sats(102)));
     // T locked to R at B, which took it over: no Lightning payment.
     let t_locks = eco.t().wallet().locks().unwrap();
     assert_eq!(t_locks.len(), 1);
@@ -373,7 +386,10 @@ async fn a_peer_declining_the_invoice_has_nothing_locked_by_the_client() {
     eco.reopen_r(false);
     assert!(eco.r().lightning_now().await.unwrap().notes.is_empty());
     assert_eq!(eco.t().lightning_now().await.unwrap().notes.len(), 1);
-    let paid = eco.client.pay_invoice_via(T, A, &invoice, 100).await;
+    let paid = eco
+        .client
+        .pay_invoice_via(T, A, &invoice, Msat::sats(100))
+        .await;
     let Err(licash_wallet::Error::Refused { problem, .. }) = paid else {
         panic!("{paid:?}");
     };
@@ -399,7 +415,7 @@ async fn a_peer_unreachable_once_the_client_locked_fails_the_payment_locking_not
         .lock(
             A,
             &eco.t().wallet().address(),
-            t_notes[0].pays(102_000),
+            t_notes[0].pays(Msat::sats(102)),
             hash,
             Some(tip + t_notes[0].blocks + 3),
         )
@@ -427,7 +443,7 @@ async fn a_receipt_never_claimed_refunds_the_peer_and_fails_the_payment() {
     let (invoice, hash) = eco.receive(100, 9).await;
     let lock = eco
         .client
-        .pay_invoice_via(T, A, &invoice, 100)
+        .pay_invoice_via(T, A, &invoice, Msat::sats(100))
         .await
         .unwrap();
     eco.follow().await;
@@ -461,7 +477,7 @@ async fn a_peer_named_with_a_slash_paid_through_across_a_restart() {
     let (invoice, hash) = eco.receive(100, 10).await;
     let lock = eco
         .client
-        .pay_invoice_via(T, A, &invoice, 100)
+        .pay_invoice_via(T, A, &invoice, Msat::sats(100))
         .await
         .unwrap();
     assert_eq!(lock.state, LockState::Locked);

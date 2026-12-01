@@ -272,14 +272,14 @@ impl<T: Transport> Provider<T> {
         let local = (payer.node.liquidity().await)
             .map_err(|e| unavailable(format!("its Lightning node: {e}")))?
             .local;
-        let due = terms.pays(msat);
-        if due > local {
+        if msat > most_paid(terms, local) {
             return Err(declined("above what the provider's channels pay now"));
         }
+        let due = terms.pays(msat);
         self.admit(from, due)?;
         Ok(swaps::LightningQuoted {
             amount: due,
-            fee: due - msat.div_ceil(1000),
+            fee: due - msat,
             notes: false,
         })
     }

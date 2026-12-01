@@ -1362,7 +1362,7 @@ async fn a_short_lock_raises_no_ones_least_but_its_own() {
         .lock(
             A,
             &provider,
-            2_500,
+            Msat::sats(2_500),
             lock_hash(&preimage),
             Some(tip + 36 + 1 + 18),
         )
@@ -1553,7 +1553,7 @@ async fn a_payout_claimed_by_its_coins_key_path_shows_nothing_of_its_terms() {
     eco.follow().await;
     let record = eco.provider().records(1).unwrap().remove(0);
     assert_eq!(record.stage, Stage::Done);
-    assert_eq!(record.amount, value);
+    assert_eq!(record.amount, Msat::sats(value));
     assert_eq!(eco.client_follows(&payout).await.state, PayoutState::Done);
 }
 

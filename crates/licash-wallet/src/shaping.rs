@@ -826,21 +826,26 @@ mod tests {
 
     #[test]
     fn an_automatic_remint_costs_less_than_the_surplus_notes_it_removes() {
+        let sats = |v: &[u64]| v.iter().map(|s| sat(*s)).collect::<Vec<_>>();
         // Free work always pays for itself, even removing nothing.
-        assert!(pays_for_itself(0, 0, vec![]));
-        assert!(pays_for_itself(0, 0, vec![65_536]));
+        assert!(pays_for_itself(Msat::ZERO, 0, vec![]));
+        assert!(pays_for_itself(Msat::ZERO, 0, sats(&[65_536])));
         // Removing nothing, it is worth nothing: no paid split.
-        assert!(!pays_for_itself(1, 0, vec![65_536]));
+        assert!(!pays_for_itself(Msat::from_msat(1), 0, sats(&[65_536])));
         // Ten 1 sat notes removed are worth 10 sat, not the large note.
-        let spent = [vec![65_536], vec![1; 12]].concat();
-        assert!(pays_for_itself(9, 10, spent.clone()));
-        assert!(!pays_for_itself(10, 10, spent.clone()));
+        let spent = sats(&[vec![65_536], vec![1; 12]].concat());
+        assert!(pays_for_itself(sat(9), 10, spent.clone()));
+        assert!(!pays_for_itself(sat(10), 10, spent.clone()));
         // The smallest notes spent are what it is worth, whatever order.
-        assert!(pays_for_itself(4, 2, vec![8, 2, 4, 3]));
-        assert!(!pays_for_itself(5, 2, vec![8, 2, 4, 3]));
+        assert!(pays_for_itself(sat(4), 2, sats(&[8, 2, 4, 3])));
+        assert!(!pays_for_itself(sat(5), 2, sats(&[8, 2, 4, 3])));
         // More removed than spent counts only what was spent.
-        assert!(!pays_for_itself(3, 5, vec![1, 2]));
-        assert!(!pays_for_itself(u64::MAX, 2, vec![u64::MAX, u64::MAX]));
+        assert!(!pays_for_itself(sat(3), 5, sats(&[1, 2])));
+        assert!(!pays_for_itself(Msat::MAX, 2, vec![Msat::MAX, Msat::MAX]));
+        // Notes of under a sat are worth what they are, to the msat.
+        let m = Msat::from_msat;
+        assert!(pays_for_itself(m(599), 2, vec![m(500), m(100), sat(1)]));
+        assert!(!pays_for_itself(m(600), 2, vec![m(500), m(100), sat(1)]));
     }
 
     #[test]

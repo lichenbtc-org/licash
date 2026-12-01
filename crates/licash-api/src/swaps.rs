@@ -535,7 +535,7 @@ pub struct Lightning {
 pub struct Notes {
     /// The node's public key, in hex.
     pub node: String,
-    /// Its fee on an invoice's amount, in whole satoshis rounded up.
+    /// Its fee on an invoice's amount, to the millisatoshi.
     pub fee: Fee,
     /// The blocks the client's lock outlives the tip by, at least: the
     /// provider pays the invoice's payee by a lock of its own expiring
@@ -548,10 +548,10 @@ pub struct Notes {
 }
 
 impl Notes {
-    /// What a lock pays to have an invoice of `msat` paid in notes.
-    pub fn pays(&self, msat: u64) -> u64 {
-        let sat = msat.div_ceil(1000);
-        sat.saturating_add(self.fee.due(sat))
+    /// What a lock pays to have an invoice of `amount` paid in notes: its
+    /// amount and the provider's fee.
+    pub fn pays(&self, amount: Msat) -> Msat {
+        amount.saturating_add(self.fee.due(amount))
     }
 }
 
@@ -576,8 +576,10 @@ pub struct LightningQuote {
 /// ([`Lightning::notes`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LightningQuoted {
-    pub amount: u64,
-    pub fee: u64,
+    #[serde(rename = "amount_msat")]
+    pub amount: Msat,
+    #[serde(rename = "fee_msat")]
+    pub fee: Msat,
     pub notes: bool,
 }
 

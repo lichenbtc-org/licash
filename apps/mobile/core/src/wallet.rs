@@ -783,15 +783,16 @@ impl Wallet {
     pub fn ask_code_invoice_for(
         &self,
         index: u32,
-        invoiced: u64,
+        invoiced_msat: u64,
         memo: Option<String>,
     ) -> Result<LightningInvoice, LicashError> {
         let _timed = crate::log::timed("ask_code_invoice_for");
         let memo = said(memo)?;
+        let invoiced = msat(invoiced_msat);
         match self.provider_invoice(invoiced, true, memo.as_deref(), Some(index))? {
             Some(asked) => self.invoice_now(asked, Some(index)),
             None => Err(LicashError::invalid(format!(
-                "no swap provider takes an invoice of {invoiced} sat over Lightning at a hub \
+                "no swap provider takes an invoice of {invoiced} over Lightning at a hub \
                  you trust now"
             ))),
         }

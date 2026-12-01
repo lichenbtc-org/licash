@@ -174,8 +174,8 @@ count like swaps against what the contracts at the source hub protect. A
 provider with Lightning payments under way refuses to start without `--lnd`.
 A wallet asks first, locking nothing, whether the provider would pay the
 invoice for its lock at a hub (`POST /v1/swaps/lightning-quote` with
-`{"from": HUB, "request": INVOICE}`, answered the lock's `amount`, the
-`fee` in it and whether it pays `notes`, or declined as the payment itself
+`{"from": HUB, "request": INVOICE}`, answered the lock's `amount_msat`,
+the `fee_msat` in it and whether it pays `notes`, or declined as the payment itself
 would be), when the provider's info names the feature `lightning-quote`:
 a provider that would decline the payment is never paid a lock to.
 
@@ -281,7 +281,7 @@ its Lightning fee, as for any invoice. An HTLC that paid the invoice first
 keeps it: the payment in notes fails, the client's lock is refunded once
 expired. A receipt not locked or not claimed this way is canceled, the
 client's lock refunded; nothing is lost, as the invoice is never settled.
-Its info names its receipts' node under `lightning.notes`, with the fee and
+Its info names its receipts' node under `lightning.notes`, with the fee (`base_msat` and `ppm`) and
 the blocks above the tip a lock paying it in notes outlives at least (the
 longest lead at a hub it trusts and the wallet's 15 blocks to claim: 65 by
 default) and the hubs it trusts: a wallet locks for those blocks and 3,

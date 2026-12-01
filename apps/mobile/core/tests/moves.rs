@@ -1250,12 +1250,15 @@ fn a_phone_is_paid_over_lightning_at_an_extra_code_through_a_provider() {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    assert!(phone.ask_code_invoice_for(9, 500, None).is_err());
+    assert!(phone.ask_code_invoice_for(9, 500_000, None).is_err());
     let before = held(&hubs, &phone, 1);
     let invoice = phone
-        .ask_code_invoice_for(code.index, 500, Some("Lunch".into()))
+        .ask_code_invoice_for(code.index, 500_000, Some("Lunch".into()))
         .unwrap();
-    assert_eq!((invoice.amount, invoice.asks), (495, Some(500)));
+    assert_eq!(
+        (invoice.amount_msat, invoice.asks_msat),
+        (495_522, Some(500_000))
+    );
     let hash: [u8; 32] = hex::decode(&invoice.hash).unwrap().try_into().unwrap();
     let cltv = node.held_cltv(hash).unwrap() as u32;
     node.pay_held(hash, 3 + cltv);
@@ -1277,10 +1280,13 @@ fn a_phone_is_paid_over_lightning_at_an_extra_code_through_a_provider() {
     assert!(phone.follow_invoice(invoice.hash.clone()).is_err());
     assert_eq!(held(&hubs, &phone, 1), before);
     let at = phone.codes().unwrap().remove(0);
-    assert_eq!((at.received, at.payments), (495, 1));
+    assert_eq!((at.received_msat, at.payments), (495_522, 1));
     phone.collect().unwrap();
     let after = held(&hubs, &phone, 1);
-    assert!(after > before && after < before + 495, "{before} {after}");
+    assert!(
+        after > before && after < before + 495_522,
+        "{before} {after}"
+    );
     drop(swaps);
 }
 

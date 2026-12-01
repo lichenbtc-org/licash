@@ -70,8 +70,8 @@ class BridgesTest {
         fun found(trusted: Boolean, max: ULong?) =
             FoundBridge("https://bridge.example", null, "https://hub.example.org", trusted, max, null, true)
         assertEquals(
-            "At hub.example.org, a hub you use · holds 100,000 sat at most",
-            foundWords(found(true, 100_000uL)),
+            "At hub.example.org, a hub you use · holds 100,000.5 sat at most",
+            foundWords(found(true, 100_000_500uL)),
         )
         assertEquals("At hub.example.org, a hub you don't use", foundWords(found(false, null)))
     }

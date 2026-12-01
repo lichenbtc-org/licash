@@ -45,10 +45,10 @@ pub struct FoundBridge {
     /// it: a top-up to one it does not is a payment through another hub.
     pub hub: String,
     pub trusted_hub: bool,
-    /// The most an account may hold, and one payment be, in sat, if
+    /// The most an account may hold, and one payment be, in msat, if
     /// bounded.
-    pub max_balance: Option<u64>,
-    pub max_payment: Option<u64>,
+    pub max_balance_msat: Option<u64>,
+    pub max_payment_msat: Option<u64>,
     /// Whether it serves Lightning Addresses.
     pub addresses: bool,
 }
@@ -244,8 +244,8 @@ impl Wallet {
                 name: b.name.or(b.info.name),
                 hub: b.info.hub,
                 trusted_hub: b.at_trusted_hub,
-                max_balance: b.info.max_balance.map(|m| m / 1000),
-                max_payment: b.info.max_payment.map(|m| m / 1000),
+                max_balance_msat: b.info.max_balance,
+                max_payment_msat: b.info.max_payment,
                 addresses: b.info.lightning_address.is_some(),
                 url: b.url,
             })

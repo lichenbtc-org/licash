@@ -36,6 +36,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
+use licash::Msat;
 use licash_api::{
     swaps::{self, LightningSwap},
     Fee, Problem,
@@ -150,16 +151,16 @@ pub(crate) struct Route {
 
 /// What a lock pays the provider to have an invoice paid through a peer,
 /// on the peer's fee `peer`, the provider's own `own` and the fee of the
-/// hub it locks at, `hub`: each, and a little more for rounding and the
-/// hub's fee on the notes the lock makes. The payment checks what the hub
+/// hub it locks at, `hub`: each, and a little more (a sat) for rounding
+/// and the hub's fee on the notes the lock makes. The payment checks what the hub
 /// and the peer ask in fact.
 fn chained_fee(peer: Fee, own: Fee, hub: &licash_api::Fees) -> Fee {
-    let notes = hub.output_msat.saturating_mul(64).div_ceil(1000);
+    let notes = hub.output_msat.saturating_mul(64);
     Fee {
         base: (peer.base.saturating_add(own.base))
             .saturating_add(hub.lock.base)
             .saturating_add(notes)
-            .saturating_add(1),
+            .saturating_add(Msat::sats(1)),
         ppm: (peer.ppm.saturating_add(own.ppm))
             .saturating_add(hub.lock.ppm)
             .saturating_add(1),
@@ -268,7 +269,7 @@ impl<T: Transport> Provider<T> {
             let Some(notes) = payees(info).find(|n| n.node == node) else {
                 continue;
             };
-            let mut best: Option<(u64, Route)> = None;
+            let mut best: Option<(Msat, Route)> = None;
             for (url, at) in &hubs {
                 let Some(locks) = &at.locks else {
                     continue;
@@ -282,7 +283,7 @@ impl<T: Transport> Provider<T> {
                 let Some(lead) = self.lead(url, locks)? else {
                     continue;
                 };
-                let free = (stock.iter().find(|s| s.url == *url)).map_or(0, |s| s.free);
+                let free = (stock.iter().find(|s| s.url == *url)).map_or(Msat::ZERO, |s| s.free);
                 if best.as_ref().is_some_and(|(most, _)| *most >= free) {
                     continue;
                 }
@@ -358,22 +359,22 @@ impl<T: Transport> Provider<T> {
         own: &Own<'_>,
         route: &Route,
     ) -> Result<swaps::LightningQuoted, Problem> {
-        let sat = own.msat.div_ceil(1000);
-        let due = route.terms.pays(own.msat);
+        let amount = own.msat;
+        let due = route.terms.pays(amount);
         self.admit(own.from, due)?;
         let tip = self.hub_height(&route.hub).map_err(unavailable)?;
         // As a client's lock expiring the provider's blocks and the
         // wallet's margin above the tip would allow.
         let expiry = (tip.saturating_add(route.terms.blocks)).saturating_add(WALLET_MARGIN);
         let latest = Self::chain_latest(route, expiry);
-        let costs = (due - sat).saturating_sub(own.terms.fee.due(sat));
+        let costs = (due - amount).saturating_sub(own.terms.fee.due(amount));
         (self.wallet)
             .invoice_quote_via_by(&route.peer, &route.hub, own.text, costs, latest)
             .await
             .map_err(|e| declined(format!("its peer {} would not pay it: {e}", route.peer)))?;
         Ok(swaps::LightningQuoted {
             amount: due,
-            fee: due - sat,
+            fee: due - amount,
             notes: true,
         })
     }
@@ -405,8 +406,8 @@ impl<T: Transport> Provider<T> {
         if incoming.hash != hash {
             return Err(declined("the lock is not under the invoice's hash"));
         }
-        let sat = own.msat.div_ceil(1000);
-        let due = route.terms.pays(own.msat);
+        let amount = own.msat;
+        let due = route.terms.pays(amount);
         if incoming.amount < due {
             return Err(declined(format!(
                 "the lock pays {}, the invoice and the fee through peer {} {due}",
@@ -431,10 +432,15 @@ impl<T: Transport> Provider<T> {
                 incoming.expiry, route.peer, route.lead
             )));
         }
-        self.record_chain(own, route, (hash, sat, due - sat), (&incoming, latest))?;
+        self.record_chain(
+            own,
+            route,
+            (hash, amount, due - amount),
+            (&incoming, latest),
+        )?;
         // What the provider keeps: its own fee, whatever the peer and the
         // hub ask within the rest.
-        let costs = (due - sat).saturating_sub(own.terms.fee.due(sat));
+        let costs = (due - amount).saturating_sub(own.terms.fee.due(amount));
         let id = hex::encode(own.key);
         let paid = (self.wallet)
             .pay_invoice_via_by(&route.peer, &route.hub, own.text, costs, latest)
@@ -470,14 +476,14 @@ impl<T: Transport> Provider<T> {
     }
 
     /// Record the payment of the client's lock of `own` through the peer of
-    /// `route`, as a Lightning payment of `sat` and `fee`, the provider's
+    /// `route`, as a Lightning payment of `amount` and `fee`, the provider's
     /// lock to the peer expiring by `latest`: if the provider may yet take
     /// as many of the lock's hub's notes, and holds no swap under its hash.
     fn record_chain(
         &self,
         own: &Own<'_>,
         route: &Route,
-        (hash, sat, fee): ([u8; 32], u64, u64),
+        (hash, amount, fee): ([u8; 32], Msat, Msat),
         (incoming, latest): (&licash_wallet::Incoming, u32),
     ) -> Result<(), Problem> {
         let _taking = self.taking.lock().unwrap_or_else(PoisonError::into_inner);
@@ -485,8 +491,8 @@ impl<T: Transport> Provider<T> {
         // What it locks to the peer: no more than the invoice and the fees.
         let free = (self.stock().map_err(unavailable)?.into_iter())
             .find(|s| s.url == route.hub)
-            .map_or(0, |s| s.free);
-        if free < sat + fee {
+            .map_or(Msat::ZERO, |s| s.free);
+        if free < amount.saturating_add(fee) {
             return Err(declined(format!(
                 "the provider holds too little at hub {} now",
                 route.hub
@@ -498,7 +504,7 @@ impl<T: Transport> Provider<T> {
         );
         let notice = Notice::Accepted {
             id: hex::encode(own.key),
-            amount: sat,
+            amount,
             fee,
             from: own.from.to_owned(),
             to: to.clone(),
@@ -524,9 +530,9 @@ impl<T: Transport> Provider<T> {
                     own.from,
                     to,
                     payee.as_slice(),
-                    store::sat(sat)?,
-                    store::sat(fee)?,
-                    store::sat(incoming.amount)?,
+                    store::sql_msat(amount)?,
+                    store::sql_msat(fee)?,
+                    store::sql_msat(incoming.amount)?,
                     incoming.expiry,
                     latest,
                     at

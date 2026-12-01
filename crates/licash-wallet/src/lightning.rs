@@ -490,7 +490,7 @@ impl<T: Transport> Wallet<T> {
         provider: &str,
         url: &str,
         request: &str,
-        costs: u64,
+        costs: Msat,
         latest: u32,
     ) -> Result<Lock, Error> {
         Box::pin(self.paying_via(provider, url, request, costs, (Some(costs), Some(latest)))).await
@@ -504,7 +504,7 @@ impl<T: Transport> Wallet<T> {
         provider: &str,
         url: &str,
         request: &str,
-        costs: u64,
+        costs: Msat,
         latest: u32,
     ) -> Result<ViaQuote, Error> {
         let quote = self
@@ -517,7 +517,7 @@ impl<T: Transport> Wallet<T> {
                 agreed: costs,
                 asked: quote.costs(),
                 reason: format!(
-                    "provider {provider} and hub {url} ask {} sat to pay the invoice, more than \
+                    "provider {provider} and hub {url} ask {} to pay the invoice, more than \
                      {costs}",
                     quote.costs()
                 ),
@@ -661,7 +661,7 @@ impl<T: Transport> Wallet<T> {
         &self,
         provider: &str,
         offer: &swaps::Info,
-        (info, amount): (&licash_api::Info, u64),
+        (info, amount): (&licash_api::Info, Msat),
         invoice: &Bolt11Invoice,
         request: &str,
     ) -> Result<(), Error> {
@@ -686,7 +686,7 @@ impl<T: Transport> Wallet<T> {
             .is_some();
         if quoted.notes != notes || quoted.amount > amount {
             return Err(Error::Invalid(format!(
-                "provider {provider} would pay the invoice for {} sat{}, not as its terms say",
+                "provider {provider} would pay the invoice for {}{}, not as its terms say",
                 quoted.amount,
                 if quoted.notes { " in notes" } else { "" },
             )));

@@ -743,10 +743,11 @@ async fn an_invoice_at_an_extra_code_shows_the_provider_that_codes_address_only(
     let eco = Eco::new().await;
     let (wallet, _) = eco.client(0x63).await;
     let code = wallet.add_code("Shop").await.unwrap();
-    let missing = wallet.invoice_at_code(9, PROVIDER, A, 100, None).await;
+    let sat = Msat::sats;
+    let missing = wallet.invoice_at_code(9, PROVIDER, A, sat(100), None).await;
     assert!(missing.is_err(), "{missing:?}");
     let invoice = wallet
-        .invoice_at_code(code.index, PROVIDER, A, 100, Some("Lunch"))
+        .invoice_at_code(code.index, PROVIDER, A, sat(100), Some("Lunch"))
         .await
         .unwrap();
     assert_eq!(invoice.state, InvoiceState::Open);
@@ -765,7 +766,11 @@ async fn an_invoice_at_an_extra_code_shows_the_provider_that_codes_address_only(
         .await
         .unwrap();
     assert_eq!(paid.state, InvoiceState::Received, "{paid:?}");
-    assert!(wallet.balance().unwrap().iter().all(|b| b.available == 0));
+    assert!(wallet
+        .balance()
+        .unwrap()
+        .iter()
+        .all(|b| b.available.is_zero()));
     // Paid on to this wallet as what the code collects, less the hub's fee.
     let inboxed = wallet.collect_inbox().await.unwrap();
     assert!(
@@ -777,9 +782,9 @@ async fn an_invoice_at_an_extra_code_shows_the_provider_that_codes_address_only(
     let activity = wallet.code_activity().unwrap();
     // Shown as the code's, as any payment to it.
     assert_eq!(activity[0].received.len(), 1);
-    assert_eq!(activity[0].received[0].amount, 100);
-    let held: u64 = wallet.balance().unwrap().iter().map(|b| b.available).sum();
-    assert!(held > 90 && held < 100, "{held}");
+    assert_eq!(activity[0].received[0].amount, sat(100));
+    let held: Msat = wallet.balance().unwrap().iter().map(|b| b.available).sum();
+    assert!(held > sat(90) && held < sat(100), "{held}");
     eco.follow().await;
     assert_eq!(eco.state(&hash), ReceiptState::Settled);
 }
@@ -790,7 +795,7 @@ async fn an_invoice_at_an_extra_code_is_claimed_as_its_code_is_collected() {
     let (wallet, _) = eco.client(0x64).await;
     let code = wallet.add_code("Tips").await.unwrap();
     let invoice = wallet
-        .invoice_at_code(code.index, PROVIDER, A, 100, None)
+        .invoice_at_code(code.index, PROVIDER, A, Msat::sats(100), None)
         .await
         .unwrap();
     let request: Bolt11Invoice = invoice.request.unwrap().parse().unwrap();
@@ -804,8 +809,8 @@ async fn an_invoice_at_an_extra_code_is_claimed_as_its_code_is_collected() {
         .await
         .unwrap();
     assert_eq!(followed.state, InvoiceState::Received, "{followed:?}");
-    let held: u64 = wallet.balance().unwrap().iter().map(|b| b.available).sum();
-    assert!(held > 90 && held < 100, "{held}");
+    let held: Msat = wallet.balance().unwrap().iter().map(|b| b.available).sum();
+    assert!(held > Msat::sats(90) && held < Msat::sats(100), "{held}");
 }
 
 #[tokio::test]

@@ -1866,8 +1866,8 @@ class Engine(context: Context) {
      * are taken by that identity, and moved to the wallet as what it
      * collects is.
      */
-    suspend fun askCodeInvoiceFor(index: UInt, amount: ULong, memo: String? = null): Result<LightningInvoice> = io {
-        val asked = local { it.askCodeInvoiceFor(index, amount, memo) }
+    suspend fun askCodeInvoiceFor(index: UInt, amountMsat: ULong, memo: String? = null): Result<LightningInvoice> = io {
+        val asked = local { it.askCodeInvoiceFor(index, amountMsat, memo) }
         prefs.askedAt = System.currentTimeMillis() / 1000
         refresh()
         asked

@@ -164,7 +164,7 @@ internal fun BridgesPage(engine: Engine) {
 /** A bridge found on Nostr, in words: where it holds and how much at most. */
 internal fun foundWords(found: FoundBridge): String {
     val at = "At ${name(found.hub)}" + if (found.trustedHub) ", a hub you use" else ", a hub you don't use"
-    val holds = found.maxBalance?.let { "holds ${sat(it)} at most" }
+    val holds = found.maxBalanceMsat?.let { "holds ${msat(it)} at most" }
     return listOfNotNull(at, holds).joinToString(" · ")
 }
 
@@ -214,8 +214,8 @@ private fun FindBridges(engine: Engine, added: (Bridge) -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Line("Hub", name(f.hub) + if (f.trustedHub) "" else " (not yours)")
-            f.maxBalance?.let { Line("Holds at most", sat(it)) }
-            f.maxPayment?.let { Line("Pays at most", sat(it)) }
+            f.maxBalanceMsat?.let { Line("Holds at most", msat(it)) }
+            f.maxPaymentMsat?.let { Line("Pays at most", msat(it)) }
             Say(BRIDGES_MEANS)
             BigButton(
                 if (adding) "Adding…" else "Add bridge",

@@ -10,6 +10,7 @@ mod net;
 use std::sync::Arc;
 
 use licash::spend::{lock_hash, ChainProfile, ProposalId};
+use licash::Msat;
 use licash_api::{
     swaps::{self, LightningRequest, ReceiveRequest, State},
     Code, Fee, Hex, ReceiveState,
@@ -23,7 +24,10 @@ use net::{Link, Net, TIMING};
 const A: &str = "http://a.test";
 const B: &str = "http://b.test";
 const PROVIDER: &str = "http://swaps.test";
-const FEE: Fee = Fee { base: 1, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(1),
+    ppm: 0,
+};
 /// Locks of up to 141 blocks: room for an invoice's routes and the slack.
 /// Synced an hour after the last block, however slow the tests run: none
 /// of these is about a hub lagging.
@@ -33,16 +37,22 @@ const TIMED: Timing = Timing {
     ..TIMING
 };
 const CONFIG: Config = Config {
-    fee: Fee { base: 1, ppm: 0 },
-    min: 5,
-    max: 150,
+    fee: Fee {
+        base: Msat::sats(1),
+        ppm: 0,
+    },
+    min: Msat::sats(5),
+    max: Msat::sats(150),
     margin: 6,
     confirm: 4,
 };
 const RECEIVES: ReceiveTerms = ReceiveTerms {
-    fee: Fee { base: 2, ppm: 0 },
-    min: 10,
-    max: 500,
+    fee: Fee {
+        base: Msat::sats(2),
+        ppm: 0,
+    },
+    min: Msat::sats(10),
+    max: Msat::sats(500),
     max_open: 3,
 };
 /// What the provider and the client hold at A to start with.
@@ -55,10 +65,10 @@ fn terms(node: &Fake) -> swaps::Lightning {
     swaps::Lightning {
         node: node.pubkey(),
         fee: Fee {
-            base: 2,
+            base: Msat::sats(2),
             ppm: 10_000,
         },
-        max: 2_000,
+        max: Msat::sats(2_000),
         slack: 24,
         notes: Vec::new(),
     }
@@ -238,7 +248,7 @@ impl Eco {
         let request = ReceiveRequest {
             hub: self.net.hub(A).info().address,
             address: self.payee.address(),
-            amount,
+            amount: Msat::sats(amount),
             hash: Hex(hash.to_vec()),
             memo: None,
             asks: None,
@@ -264,7 +274,7 @@ impl Eco {
     ) -> (Lock, LightningRequest) {
         let hash: lightning_invoice::Bolt11Invoice = invoice.parse().unwrap();
         let hash = *hash.payment_hash().as_ref();
-        let pays = terms(&self.node).pays(sat * 1000);
+        let pays = terms(&self.node).pays(Msat::sats(sat));
         let address = self.provider().wallet().address();
         let lock = (self.client)
             .lock(url, &address, pays, hash, Some(expiry))
@@ -298,12 +308,12 @@ impl Eco {
         hex::encode(status.lock().unwrap().unwrap().as_bytes())
     }
 
-    fn provider_held(&self) -> u64 {
+    fn provider_held(&self) -> Msat {
         let balance = self.provider().wallet().balance().unwrap();
         balance
             .iter()
             .find(|b| b.hub == A)
-            .map_or(0, |b| b.available)
+            .map_or(Msat::ZERO, |b| b.available)
     }
 }
 
@@ -314,7 +324,7 @@ async fn a_client_paying_a_receipt_of_its_provider_pays_it_in_notes() {
     let tip = eco.height();
     let lock = eco
         .via()
-        .pay_invoice_via(PROVIDER, A, &invoice, 100)
+        .pay_invoice_via(PROVIDER, A, &invoice, Msat::sats(100))
         .await
         .unwrap();
     assert_eq!(lock.state, LockState::Locked);
@@ -322,7 +332,11 @@ async fn a_client_paying_a_receipt_of_its_provider_pays_it_in_notes() {
     assert!(eco.node.sent().is_empty());
     assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Canceled);
     let record = eco.provider().records(1).unwrap().remove(0);
-    assert_eq!((record.amount, record.fee), (102, 2 + 2));
+    // 2 sat and 10,000 ppm of 102 sat, to the msat.
+    assert_eq!(
+        (record.amount, record.fee),
+        (Msat::sats(102), Msat::from_msat(3_020))
+    );
     assert_eq!(record.expiry, lock.expiry - OWN_LEAD);
     assert!(record.expiry > tip + licash_swaps::RECEIVE_BLOCKS);
     assert_eq!(eco.provider().open_own_invoices().unwrap(), 1);
@@ -333,7 +347,10 @@ async fn a_client_paying_a_receipt_of_its_provider_pays_it_in_notes() {
     assert_eq!(eco.receipt(&hash), ReceiptState::Locked);
     let paying = eco.payee_lock(&hash);
     let payee = eco.payee.incoming(A, &paying).await.unwrap();
-    assert_eq!((payee.amount, payee.expiry), (100, record.expiry));
+    assert_eq!(
+        (payee.amount, payee.expiry),
+        (Msat::sats(100), record.expiry)
+    );
     eco.follow().await;
     assert_eq!(eco.stage(), Stage::Accepted);
 
@@ -346,7 +363,10 @@ async fn a_client_paying_a_receipt_of_its_provider_pays_it_in_notes() {
     let paid = eco.client.follow_lock(&lock.id).await.unwrap();
     assert_eq!(paid.state, LockState::Paid([5; 32]));
     // Its lock to the payee paid A's fee.
-    assert_eq!(eco.provider_held(), HELD - 100 - FEE.base + lock.amount);
+    assert_eq!(
+        eco.provider_held(),
+        Msat::sats(HELD - 100) - FEE.base + lock.amount
+    );
     assert_eq!(eco.provider().open_own_invoices().unwrap(), 0);
     let id = ProposalId::from_bytes(hex::decode(&lock.id).unwrap().try_into().unwrap());
     let answer = eco.provider().invoice(&id).unwrap().unwrap();
@@ -354,12 +374,12 @@ async fn a_client_paying_a_receipt_of_its_provider_pays_it_in_notes() {
     assert_eq!(answer.preimage().unwrap(), Some([5; 32]));
     assert!(eco.node.sent().is_empty());
     let stats = eco.provider().stats().unwrap();
-    assert_eq!((stats.done, stats.earned), (1, 4));
+    assert_eq!((stats.done, stats.earned), (1, Msat::from_msat(3_020)));
 
     // Asked again, the same lock, nothing more locked or paid.
     let again = eco
         .via()
-        .pay_invoice_via(PROVIDER, A, &invoice, 100)
+        .pay_invoice_via(PROVIDER, A, &invoice, Msat::sats(100))
         .await
         .unwrap();
     assert_eq!((again.id, again.state), (lock.id, LockState::Paid([5; 32])));
@@ -454,7 +474,7 @@ async fn an_unclaimed_receipt_paid_in_notes_is_canceled_and_both_locks_refunded(
     assert_eq!(eco.receipt(&hash), ReceiptState::Canceled);
     assert_eq!(eco.stage(), Stage::Failed);
     // Refunded, but for A's fee on its lock.
-    assert_eq!(eco.provider_held(), HELD - FEE.base);
+    assert_eq!(eco.provider_held(), Msat::sats(HELD) - FEE.base);
     eco.mine(expiry - eco.height() + 1).await;
     let lock = eco.client.follow_lock(&lock.id).await.unwrap();
     assert_eq!(lock.state, LockState::Refunded);
@@ -607,11 +627,11 @@ async fn a_wallet_locks_for_the_notes_its_provider_names_whatever_its_channels_p
     let tip = eco.height();
     let lock = eco
         .via()
-        .pay_invoice_via(PROVIDER, A, &invoice, 100)
+        .pay_invoice_via(PROVIDER, A, &invoice, Msat::sats(100))
         .await
         .unwrap();
     assert_eq!(lock.expiry, tip + blocks + 3);
-    assert_eq!(lock.amount, terms(&eco.node).pays(102_000));
+    assert_eq!(lock.amount, terms(&eco.node).pays(Msat::sats(102)));
     eco.follow().await;
     let paying = eco.payee_lock(&hash);
     eco.payee.claim(A, &paying, &[18; 32]).await.unwrap();
@@ -635,7 +655,10 @@ async fn a_wallet_locks_nothing_for_an_own_invoice_its_provider_would_decline() 
     let (invoice, _) = eco.receive(100, 19).await;
     // Its own invoices' delta too long for A over Lightning, and declined
     // in notes when asked: nothing locked either way.
-    let paid = eco.via().pay_invoice_via(PROVIDER, A, &invoice, 100).await;
+    let paid = eco
+        .via()
+        .pay_invoice_via(PROVIDER, A, &invoice, Msat::sats(100))
+        .await;
     assert!(paid.is_err());
     assert!(eco.client.locks().unwrap().is_empty());
     let from = eco.net.hub(A).info().address;
@@ -662,10 +685,10 @@ async fn a_provider_quotes_what_it_would_pay_locking_nothing() {
         .quote_invoice(&quote(&invoice))
         .await
         .unwrap();
-    let pays = terms(&eco.node).pays(102_000);
+    let pays = terms(&eco.node).pays(Msat::sats(102));
     assert_eq!(
         (quoted.amount, quoted.fee, quoted.notes),
-        (pays, pays - 102, true)
+        (pays, pays - Msat::sats(102), true)
     );
     assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Open);
     assert!(eco.provider().records(1).unwrap().is_empty());

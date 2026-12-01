@@ -1331,14 +1331,20 @@ async fn note_work_is_reported_while_resting_and_not_once_healthy_or_unaffordabl
     assert!(carol.optimization_quote(HUB).unwrap().is_some());
 
     // Free, it is split all the same.
-    let free = charging(Fee { base: 0, ppm: 0 });
+    let free = charging(Fee {
+        base: Msat::ZERO,
+        ppm: 0,
+    });
     let dave = party(&free, 4).await;
     dave.receive(&free.pay(HUB, &dave.address(), 128)).unwrap();
     dave.unlink().await.unwrap();
     rested_notes(&dave);
     assert!(dave.note_maintenance_needed().unwrap());
     assert_eq!(dave.maintain_notes().await.unwrap(), 1);
-    assert_eq!((dave.sends().unwrap()[0].fee, available(&dave).0), (0, 128));
+    assert_eq!(
+        (dave.sends().unwrap()[0].fee, available(&dave).0),
+        (Msat::ZERO, Msat::sats(128))
+    );
 }
 
 /// A hub sending dust to force paid remints, rests and the daily budget
@@ -1349,28 +1355,37 @@ async fn note_work_is_reported_while_resting_and_not_once_healthy_or_unaffordabl
 async fn a_hub_sending_dust_never_earns_more_in_remint_fees_than_it_sent() {
     const SANE: licash_api::Fees = licash_api::Fees {
         spend: Fee {
-            base: 10,
+            base: Msat::sats(10),
             ppm: 10_000,
         },
         lock: Fee {
-            base: 10,
+            base: Msat::sats(10),
             ppm: 10_000,
         },
         refund: Fee {
-            base: 10,
+            base: Msat::sats(10),
             ppm: 10_000,
         },
-        output_msat: 1_000,
+        output_msat: Msat::from_msat(1_000),
     };
-    // (spend fee, per-note msat, renew limit, ceilings, must remint)
+    // (spend fee, per-note fee, renew limit, ceilings, must remint)
     let setups = [
-        (Fee { base: 1, ppm: 100 }, 100, None, None, true),
         (
             Fee {
-                base: 0,
+                base: Msat::sats(1),
+                ppm: 100,
+            },
+            Msat::from_msat(100),
+            None,
+            None,
+            true,
+        ),
+        (
+            Fee {
+                base: Msat::ZERO,
                 ppm: 10_000,
             },
-            0,
+            Msat::ZERO,
             Some(u32::MAX),
             None,
             false,
@@ -1379,7 +1394,7 @@ async fn a_hub_sending_dust_never_earns_more_in_remint_fees_than_it_sent() {
     ];
     for (fee, output_msat, limit, ceilings, must_remint) in setups {
         let net = Net::new();
-        net.start_per_note(HUB, fee, output_msat);
+        net.start_per_note(HUB, fee, output_msat.msat());
         let alice = party(&net, 1).await;
         if let Some(limit) = limit {
             alice.set_renew_limit(limit);
@@ -1392,13 +1407,13 @@ async fn a_hub_sending_dust_never_earns_more_in_remint_fees_than_it_sent() {
         alice.unlink().await.unwrap();
         let start = available(&alice).0;
         let db = rusqlite::Connection::open(alice._dir.path().join("w.sqlite")).unwrap();
-        let mut sent = 0;
+        let mut sent = Msat::ZERO;
         // Below the healthy count, just past it, then well past it.
         for dust in [3, 9, 30] {
             for _ in 0..dust {
                 alice.receive(&net.pay(HUB, &alice.address(), 1)).unwrap();
             }
-            sent += dust;
+            sent += Msat::sats(dust);
             alice.unlink().await.unwrap();
             rested_notes(&alice);
             db.execute(
@@ -1410,7 +1425,7 @@ async fn a_hub_sending_dust_never_earns_more_in_remint_fees_than_it_sent() {
             // What the wallet holds is what it began with, and the dust,
             // less the fees: those stay below the dust.
             let fees = start + sent - available(&alice).0;
-            assert!(fees < sent, "{fee:?}: paid {fees} for {sent} sat of dust");
+            assert!(fees < sent, "{fee:?}: paid {fees} for {sent} of dust");
         }
         // Not vacuous: dust worth more than its merging is merged.
         if must_remint {

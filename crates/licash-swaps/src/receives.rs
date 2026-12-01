@@ -689,7 +689,7 @@ impl<T: Transport> Provider<T> {
         let hash = &receipt.hash;
         match receipt.state {
             ReceiptState::Paid => {
-                tracing::info!(hash = %hex::encode(hash), amount = receipt.amount, "receipt paid in notes");
+                tracing::info!(hash = %hex::encode(hash), amount = %receipt.amount, "receipt paid in notes");
                 self.finish_receipt(hash, ReceiptState::Settled, "paid in notes")
             }
             ReceiptState::Open | ReceiptState::Locked => {
@@ -808,7 +808,7 @@ impl<T: Transport> Provider<T> {
                 })?;
                 let receipt = self.receipt(hash)?.expect("recorded");
                 if in_notes {
-                    tracing::info!(hash = %hex::encode(hash), amount = receipt.amount, "receipt paid in notes");
+                    tracing::info!(hash = %hex::encode(hash), amount = %receipt.amount, "receipt paid in notes");
                     return self.finish_receipt(hash, ReceiptState::Settled, "paid in notes");
                 }
                 self.settle_receipt(taker, &receipt).await

@@ -30,6 +30,7 @@
 //! (no hub trusted, and [`Provider::open_own_invoices`] none), its file is
 //! safe to open with it.
 
+use licash::Msat;
 use licash_api::{
     swaps::{self, LightningSwap},
     Problem,
@@ -134,7 +135,7 @@ pub(crate) struct Own<'a> {
     pub from: &'a str,
     pub invoice: &'a Bolt11Invoice,
     pub text: &'a str,
-    pub msat: u64,
+    pub msat: Msat,
     pub terms: &'a swaps::Lightning,
     pub info: &'a NodeInfo,
 }
@@ -202,8 +203,12 @@ impl<T: Transport> Provider<T> {
             )
             .map_err(unavailable)?
             .map_err(declined)?;
-        let sat = own.msat.div_ceil(1000);
-        self.record_own(own, &receipt, (hash, sat, due - sat), (&incoming, expiry))?;
+        self.record_own(
+            own,
+            &receipt,
+            (hash, own.msat, due - own.msat),
+            (&incoming, expiry),
+        )?;
         tracing::info!(
             id = %hex::encode(own.key), hash = %hex::encode(hash), from = own.from,
             hub = %receipt.hub, expiry, "own invoice taken in notes"
@@ -266,7 +271,7 @@ impl<T: Transport> Provider<T> {
         from: &str,
         invoice: &Bolt11Invoice,
         text: &str,
-        msat: u64,
+        msat: Msat,
         terms: &swaps::Lightning,
     ) -> Option<Result<swaps::LightningQuoted, Problem>> {
         let hash = *invoice.payment_hash().as_ref();
@@ -280,7 +285,7 @@ impl<T: Transport> Provider<T> {
             self.admit(from, due)?;
             let free = (self.stock().map_err(unavailable)?.into_iter())
                 .find(|s| s.url == receipt.hub)
-                .map_or(0, |s| s.free);
+                .map_or(Msat::ZERO, |s| s.free);
             if free < receipt.amount {
                 return Err(declined(
                     "the provider holds too little at the receipt's hub now",
@@ -288,7 +293,7 @@ impl<T: Transport> Provider<T> {
             }
             Ok(swaps::LightningQuoted {
                 amount: due,
-                fee: due - msat.div_ceil(1000),
+                fee: due - msat,
                 notes: true,
             })
         })())
@@ -369,7 +374,7 @@ impl<T: Transport> Provider<T> {
     }
 
     /// Record the payment of the receipt by the client's lock, as a
-    /// Lightning payment of `sat` and `fee`, and its marker `taking`,
+    /// Lightning payment of `amount` and `fee`, and its marker `taking`,
     /// expiring `expiry` at the receipt's hub: if the receipt is still
     /// open, and the provider may yet take as many of the lock's hub's
     /// notes, and holds the receipt's amount at its hub.
@@ -377,7 +382,7 @@ impl<T: Transport> Provider<T> {
         &self,
         own: &Own<'_>,
         receipt: &crate::Receipt,
-        (hash, sat, fee): ([u8; 32], u64, u64),
+        (hash, amount, fee): ([u8; 32], Msat, Msat),
         (incoming, expiry): (&licash_wallet::Incoming, u32),
     ) -> Result<(), Problem> {
         let _taking = self
@@ -387,7 +392,7 @@ impl<T: Transport> Provider<T> {
         self.admit(own.from, incoming.amount)?;
         let free = (self.stock().map_err(unavailable)?.into_iter())
             .find(|s| s.url == receipt.hub)
-            .map_or(0, |s| s.free);
+            .map_or(Msat::ZERO, |s| s.free);
         if free < receipt.amount {
             return Err(declined(
                 "the provider holds too little at the receipt's hub now",
@@ -399,7 +404,7 @@ impl<T: Transport> Provider<T> {
         );
         let notice = Notice::Accepted {
             id: hex::encode(own.key),
-            amount: sat,
+            amount,
             fee,
             from: own.from.to_owned(),
             to: to.clone(),
@@ -435,9 +440,9 @@ impl<T: Transport> Provider<T> {
                     own.from,
                     to,
                     payee.as_slice(),
-                    store::sat(sat)?,
-                    store::sat(fee)?,
-                    store::sat(incoming.amount)?,
+                    store::sql_msat(amount)?,
+                    store::sql_msat(fee)?,
+                    store::sql_msat(incoming.amount)?,
                     incoming.expiry,
                     expiry,
                     at

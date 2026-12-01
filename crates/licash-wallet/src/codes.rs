@@ -286,7 +286,7 @@ impl<T: Transport> Wallet<T> {
         index: u32,
         provider: &str,
         url: &str,
-        amount: u64,
+        amount: Msat,
         memo: Option<&str>,
     ) -> Result<Invoice, Error> {
         if !self.codes()?.iter().any(|c| c.index == index) {
