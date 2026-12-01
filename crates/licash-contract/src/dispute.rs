@@ -287,7 +287,8 @@ impl Opening {
         Ok(a.proof_with(pair).is_some_and(|p| self.verifies(&p)))
     }
     fn verifies(&self, proof: &Proof<Bn254>) -> bool {
-        graph::kind(&self.base, self.mock).verify(&graph::journal(&self.base), proof)
+        graph::kind(&self.base, self.mock)
+            .is_ok_and(|k| k.verify(&graph::journal(&self.base), proof))
     }
     pub fn challenge(&self, keys: &HolderKeys, asserted: &Transaction) -> Result<Transaction> {
         ensure!(keys.public() == self.holder, "another holder's keys");
@@ -310,7 +311,7 @@ impl Opening {
             &keys.garbler,
             n,
             m,
-            &graph::kind(&self.base, self.mock),
+            &graph::kind(&self.base, self.mock)?,
             &graph::journal(&self.base),
         );
         let sighash = HubProves::challenge_sighash(&self.set)?;

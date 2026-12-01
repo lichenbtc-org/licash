@@ -88,8 +88,9 @@ fn base_at(keyset: Keyset, id: u32) -> Base {
             answer_window: 12,
         },
         recipe: Recipe {
-            graph_version: 2,
+            graph_version: 3,
             program: [11; 32],
+            setup: [13; 32],
             instances: 4,
             kept: 2,
         },

@@ -16,11 +16,11 @@ ark-groth16 = { version = "0.5", default-features = false, features = ["std"] }
 k256 = "0.13"
 licash = { path = "../licash" }
 licash-hp = { path = "../licash-hp" }
-lichen-babe = { git = "https://github.com/lichenbtc-org/lichen", rev = "598316c977e67ae39a7e374945a415c4eca92c84" }
+lichen-babe = { git = "https://github.com/lichenbtc-org/lichen", rev = "7ca892127bfcf83ff220062d24086eab540d0d4e" }
 # as Lichen's workspace takes them
 lichen-btc = { git = "https://github.com/lichenbtc-org/lichen-btc", rev = "d7d2de04f7f8d51b44f61a68c7e1789f36502071" }
 lichen-wots = { git = "https://github.com/lichenbtc-org/lichen-btc", rev = "d7d2de04f7f8d51b44f61a68c7e1789f36502071" }
-lichen-contract = { git = "https://github.com/lichenbtc-org/lichen", rev = "598316c977e67ae39a7e374945a415c4eca92c84" }
+lichen-contract = { git = "https://github.com/lichenbtc-org/lichen", rev = "7ca892127bfcf83ff220062d24086eab540d0d4e" }
 licash-statement = { path = "../licash-statement" }
 rand_chacha = "0.3"
 rand_core = { version = "0.6", features = ["getrandom"] }

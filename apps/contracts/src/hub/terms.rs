@@ -628,8 +628,10 @@ impl Timing {
                 answer_window: self.on.answer_window,
             },
             recipe: Recipe {
-                graph_version: 2,
+                graph_version: licash::base::GRAPH_VERSION,
+                // both hers to name, from her trust (`offer`)
                 program: [0; 32],
+                setup: [0; 32],
                 instances,
                 kept,
             },
@@ -759,13 +761,13 @@ mod tests {
         let (regtest, bounds) = quoted(ChainProfile::Core30DefaultRegtest);
         assert_eq!(
             regtest,
-            "3811ebc64fc5214e63aa563ca84606f86a981e15e420529b022980129942396d"
+            "54a994200b4bbd0e68fed35ae32cc3fbdf8ae08b9f9da9f1ef6bfc464dd98786"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 2));
         let (signet, bounds) = quoted(ChainProfile::Core30Signet);
         assert_eq!(
             signet,
-            "2163fb6cd62e0f655661f653e60eb21ec7f70e608966837029d34c12f79699b0"
+            "0b67e8121bcc9e30a8281bb35de0512977be76fbbae2b422f32465d5d834dcc1"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 12));
         let graph = |t: Timing| least(&t, &keyset, &checkpoint).graph.id;

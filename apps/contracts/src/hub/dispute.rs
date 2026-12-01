@@ -1445,7 +1445,7 @@ impl Openings {
             return Ok(Played::Idle);
         }
         let journal = graph::journal(&o.base);
-        let kind = graph::kind(&o.base, o.mock);
+        let kind = graph::kind(&o.base, o.mock)?;
         let proof = match pins.evidence(&tag)?.filter(|p| !p.is_empty()) {
             Some(pinned) => lichen_babe::statement::proof_from_bytes(&pinned)
                 .context("the pinned proof does not decode")?,
@@ -1800,13 +1800,13 @@ impl Openings {
             }
         };
         let journal = graph::journal(&o.base);
-        let kind = graph::kind(&o.base, o.mock);
+        let kind = graph::kind(&o.base, o.mock)?;
         let proof = match prover {
             None => lichen_babe::statement::mock_prove(&journal),
             Some(prover) => {
                 let seal = prover.proof(id, &program)?;
                 let proof = match seal {
-                    Some(seal) => lichen_babe::risc0::proof_from_seal(&seal)?,
+                    Some(seal) => lichen_babe::statement::proof_from_seal(&seal)?,
                     None => {
                         commit(
                             tip,

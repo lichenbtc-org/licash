@@ -156,8 +156,9 @@ fn parts() -> Parts {
             answer_window: 12,
         },
         recipe: Recipe {
-            graph_version: 2,
+            graph_version: 3,
             program: [11; 32],
+            setup: [13; 32],
             instances: 4,
             kept: 2,
         },
@@ -191,7 +192,7 @@ fn complete_base_roundtrips_with_explicit_keyset_checkpoint_and_fee_preimages() 
     assert!(bytes.len() < licash::base::MAX_BASE_BYTES);
     let restored = Base::from_bytes(&bytes).unwrap();
     assert_eq!(restored.to_bytes(), bytes);
-    assert_eq!(restored.digest(), tagged_hash("licash/base/v6", &[&bytes]));
+    assert_eq!(restored.digest(), tagged_hash("licash/base/v7", &[&bytes]));
     assert_eq!(restored.parts().keyset.id(), base.parts().keyset.id());
     assert_eq!(
         restored.parts().chain.checkpoint.commitment(),
@@ -219,8 +220,12 @@ fn a_base_commits_to_her_keys_her_funded_part_and_where_the_default_pays_her_res
     let p = parts();
     let base = Base::new(p.clone()).unwrap();
     let bytes = base.to_bytes();
-    assert!(bytes.starts_with(b"LICASH-BASE\x06"));
-    assert_eq!(base.digest(), tagged_hash("licash/base/v6", &[&bytes]));
+    assert!(bytes.starts_with(b"LICASH-BASE\x07"));
+    // The form before, of contracts proven with RISC Zero, is not read.
+    let mut sixth = bytes.clone();
+    sixth[b"LICASH-BASE".len()] = 6;
+    assert!(Base::from_bytes(&sixth).is_err());
+    assert_eq!(base.digest(), tagged_hash("licash/base/v7", &[&bytes]));
     let restored = Base::from_bytes(&bytes).unwrap();
     assert_eq!(restored.parts().holder_wots, [9; 32]);
     assert_eq!(restored.parts().funded, [7; 32]);
@@ -280,7 +285,7 @@ fn a_base_commits_to_her_keys_her_funded_part_and_where_the_default_pays_her_res
 fn every_agreed_base_field_changes_the_independent_key_context() {
     let original = parts();
     let digest = Base::new(original.clone()).unwrap().digest();
-    for field in 0..59 {
+    for field in 0..60 {
         let mut p = original.clone();
         match field {
             0 => p.nonce[0] ^= 1,
@@ -335,6 +340,7 @@ fn every_agreed_base_field_changes_the_independent_key_context() {
             56 => p.funded[0] ^= 1,
             57 => p.close.script[2] ^= 1,
             58 => p.close.fee += 1,
+            59 => p.recipe.setup[0] ^= 1,
             _ => p.deposit[32..].copy_from_slice(&8u32.to_le_bytes()),
         }
         let changed = Base::new(p).unwrap();
@@ -348,7 +354,7 @@ fn every_agreed_base_field_changes_the_independent_key_context() {
 
 #[test]
 fn absent_or_unsupported_base_terms_are_rejected_not_defaulted() {
-    for field in 0..18 {
+    for field in 0..19 {
         let mut p = parts();
         match field {
             0 => p.nonce = [0; 32],
@@ -368,6 +374,7 @@ fn absent_or_unsupported_base_terms_are_rejected_not_defaulted() {
             14 => p.recipe.program = [0; 32],
             15 => p.limits.max_authorizations = 31,
             16 => p.graph.contest_window = 1,
+            17 => p.recipe.setup = [0; 32],
             _ => p.fees.max_rate_sat_per_kvb = 0,
         }
         assert!(Base::new(p).is_err(), "field {field}");
@@ -411,12 +418,15 @@ fn a_publication_window_at_the_most_is_refused_without_overflow() {
 }
 
 #[test]
-fn a_party_checks_the_program_it_trusts_and_the_time_left_to_request() {
+fn a_party_checks_the_program_and_setup_it_trusts_and_the_time_left_to_request() {
     let base = Base::new(parts()).unwrap();
     // F buried, the request's delay and the margin: 1 + 6 + 8 blocks
-    base.check(&[11; 32], 800 - 15).unwrap();
-    assert!(base.check(&[11; 32], 800 - 14).is_err());
-    assert!(base.check(&[12; 32], 0).is_err());
+    base.check(&[11; 32], &[13; 32], 800 - 15).unwrap();
+    assert!(base.check(&[11; 32], &[13; 32], 800 - 14).is_err());
+    assert!(base.check(&[12; 32], &[13; 32], 0).is_err());
+    // A setup whose secret another may know proves anything: refused.
+    let e = base.check(&[11; 32], &[14; 32], 0).unwrap_err();
+    assert!(e.to_string().contains("Groth16 setup"), "{e}");
     // A fresh nonce is explicit local action, not a migration or a claim that
     // stale signed contexts can be silently re-keyed.
     assert_ne!(Base::fresh_nonce(), Base::fresh_nonce());

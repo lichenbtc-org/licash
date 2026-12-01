@@ -239,6 +239,7 @@ impl Writer {
         }
         self.u32(q.recipe.graph_version);
         self.bytes(&q.recipe.program);
+        self.bytes(&q.recipe.setup);
         self.u16(q.recipe.instances);
         self.u16(q.recipe.kept);
         self.blob(&q.chain.checkpoint.to_bytes());
@@ -447,6 +448,7 @@ impl<'a> Reader<'a> {
             recipe: Recipe {
                 graph_version: self.u32()?,
                 program: self.array()?,
+                setup: self.array()?,
                 instances: self.u16()?,
                 kept: self.u16()?,
             },

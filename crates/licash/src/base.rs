@@ -19,13 +19,15 @@ use crate::{
     Error,
 };
 
-/// The Base's tag and digest domain: the sixth form of it, the only one
-/// read, whose rules the statement judges by.
-const BASE_TAG: &[u8] = b"LICASH-BASE\x06";
+/// The Base's tag and digest domain: the seventh form of it (its recipe
+/// names the Groth16 setup its proofs verify under), the only one read,
+/// whose rules the statement judges by.
+const BASE_TAG: &[u8] = b"LICASH-BASE\x07";
 pub const MAX_BASE_BYTES: usize = 128_000;
 const MAX_MONEY: u64 = 2_100_000_000_000_000;
-/// The one graph a Base can name: Lichen's hub-proves graph.
-pub const GRAPH_VERSION: u32 = 2;
+/// The one graph a Base can name: Lichen's hub-proves graph, its
+/// statement proven with SP1 (2, before, with RISC Zero).
+pub const GRAPH_VERSION: u32 = 3;
 
 /// The fewest notes a Base's statement may read of one spend or one claim
 /// (`Limits::max_authorizations`): every spend's
@@ -116,12 +118,14 @@ impl GraphTerms {
 
 /// The statement's program and the cut-and-choose: the holder garbles
 /// `instances` for it, of which the Hub keeps `kept`. The program is the
-/// image id of the Hub's statement's guest; each party checks it is one it
-/// trusts before garbling or funding.
+/// verifying key hash of the Hub's statement's program, and `setup` the
+/// digest of the Groth16 setup its proofs verify under; each party checks
+/// both are ones it trusts before garbling or funding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recipe {
     pub graph_version: u32,
     pub program: [u8; 32],
+    pub setup: [u8; 32],
     pub instances: u16,
     pub kept: u16,
 }
@@ -375,6 +379,7 @@ impl Base {
         let r = &p.recipe;
         if r.graph_version != GRAPH_VERSION
             || r.program == [0; 32]
+            || r.setup == [0; 32]
             || r.kept == 0
             || r.kept >= r.instances
         {
@@ -427,6 +432,7 @@ impl Base {
         let r = &p.recipe;
         bytes.extend(r.graph_version.to_be_bytes());
         bytes.extend(r.program);
+        bytes.extend(r.setup);
         bytes.extend(r.instances.to_be_bytes());
         bytes.extend(r.kept.to_be_bytes());
         let c = &p.chain;
@@ -501,6 +507,7 @@ impl Base {
         let recipe = Recipe {
             graph_version: reader.u32()?,
             program: reader.array()?,
+            setup: reader.array()?,
             instances: reader.u16()?,
             kept: reader.u16()?,
         };
@@ -548,16 +555,27 @@ impl Base {
     }
 
     pub fn digest(&self) -> [u8; 32] {
-        crypto::tagged_hash("licash/base/v6", &[&self.to_bytes()])
+        crypto::tagged_hash("licash/base/v7", &[&self.to_bytes()])
     }
 
     /// What each party checks of agreed terms before it garbles or funds:
-    /// the statement's program is the one it trusts (a program that
-    /// accepts anything would let the Hub void any claim), and F funded
-    /// at `tip_height` still lets her request in time.
-    pub fn check(&self, trusted: &[u8; 32], tip_height: u32) -> Result<(), Error> {
-        if &self.0.recipe.program != trusted {
+    /// the statement's program and the setup its proofs verify under are
+    /// the ones it trusts (a program that accepts anything would let the
+    /// Hub void any claim, and so would a setup whose secret it knows), and
+    /// F funded at `tip_height` still lets her request in time.
+    pub fn check(
+        &self,
+        program: &[u8; 32],
+        setup: &[u8; 32],
+        tip_height: u32,
+    ) -> Result<(), Error> {
+        if &self.0.recipe.program != program {
             return Err(bad("opening names a program this party does not trust"));
+        }
+        if &self.0.recipe.setup != setup {
+            return Err(bad(
+                "opening names a Groth16 setup this party does not trust",
+            ));
         }
         if !self.fundable_at(tip_height) {
             return Err(bad(

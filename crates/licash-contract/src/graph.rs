@@ -152,13 +152,21 @@ impl HubPub {
     }
 }
 
-/// What the instances are garbled for: a genuine proof by Base's program
-/// (the hub's statement's guest), or, under mock trust, anyone's.
-pub fn kind(base: &Base, mock: bool) -> Kind {
-    match mock {
-        true => Kind::Mock,
-        false => Kind::Risc0(base.parts().recipe.program),
+/// What the instances are garbled for: a genuine SP1 proof by Base's
+/// program (the hub's statement's), under SP1's public Groth16 setup, or,
+/// under mock trust, anyone's. A Base naming another setup (RISC Zero's, of
+/// an earlier release, or another SP1 release's) is refused: this build's
+/// key would not verify its proofs.
+pub fn kind(base: &Base, mock: bool) -> Result<Kind> {
+    if mock {
+        return Ok(Kind::Mock);
     }
+    let r = &base.parts().recipe;
+    ensure!(
+        r.setup == lichen_babe::sp1::setup_digest(),
+        "the contract's proofs verify under a Groth16 setup this build does not have"
+    );
+    Ok(Kind::Sp1(r.program))
 }
 
 /// The statement's journal, fixed by Base.

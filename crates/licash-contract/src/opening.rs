@@ -39,6 +39,10 @@ pub use state::Peek;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Trust {
     pub program: [u8; 32],
+    /// The digest of the Groth16 setup its proofs verify under
+    /// ([`licash::base::Recipe::setup`]): SP1's public one
+    /// (`lichen_babe::sp1::setup_digest`), or [`MOCK_SETUP`].
+    pub setup: [u8; 32],
     pub mock: bool,
     /// Whether its program decides the compact filing
     /// ([`licash::recovery::Format`]), which a contract of graph id
@@ -91,6 +95,9 @@ pub struct Trust {
 /// The chain program a mock statement reads the exit through: none runs,
 /// the hub makes each receipt's journal itself and a mock proof binds it.
 pub const MOCK_CHAIN: [u8; 32] = [12; 32];
+/// The setup a mock statement's Base names: no Groth16 key, a mock proof
+/// is anyone's ([`lichen_babe::statement::Kind::Mock`]).
+pub const MOCK_SETUP: [u8; 32] = [13; 32];
 
 impl Trust {
     /// Regtest's: decides every graph signet's program does, proven by
@@ -98,6 +105,7 @@ impl Trust {
     pub fn mock() -> Self {
         Self {
             program: [11; 32],
+            setup: MOCK_SETUP,
             mock: true,
             compact: true,
             lean: true,
@@ -296,7 +304,7 @@ fn offer(
     quote: &Quote,
     id: [u8; 32],
     open: &wire::Open,
-    program: [u8; 32],
+    trust: &Trust,
     checkpoint: &Checkpoint,
     hub: licash::base::Party,
 ) -> Result<Base> {
@@ -305,7 +313,8 @@ fn offer(
     graph.close_height = open.wanted.close_height;
     graph.response_window = open.wanted.response_window;
     let mut recipe = quote.recipe.clone();
-    recipe.program = program;
+    recipe.program = trust.program;
+    recipe.setup = trust.setup;
     let mut chain = quote.chain.clone();
     chain.checkpoint = checkpoint.clone();
     ensure!(
@@ -833,12 +842,12 @@ impl Holder {
         let out = h.pending()?;
         Ok((h, out))
     }
-    fn expected_base(&self, program: [u8; 32], hub: licash::base::Party) -> Result<Base> {
+    fn expected_base(&self, trust: &Trust, hub: licash::base::Party) -> Result<Base> {
         offer(
             &self.quote,
             self.id,
             &self.open,
-            program,
+            trust,
             &self.checkpoint,
             hub,
         )
@@ -854,16 +863,16 @@ impl Holder {
     pub fn funded_notes(&self) -> Option<&wire::FundedNotes> {
         Some(&self.open.funded)
     }
-    fn garbler(&self) -> Garbler {
+    fn garbler(&self) -> Result<Garbler> {
         let b = self.base().expect("terms first");
         let r = &b.parts().recipe;
-        Garbler::new(
+        Ok(Garbler::new(
             &self.keys.garbler,
             r.instances as u32,
             r.kept as u32,
-            &graph::kind(b, self.open.mock),
+            &graph::kind(b, self.open.mock)?,
             &journal(b),
-        )
+        ))
     }
     fn graph(&self, funding: &Transaction) -> Result<(HubProves, Vec<Presign>)> {
         let t = self.terms.as_ref().context("no terms")?;
@@ -917,7 +926,7 @@ impl Holder {
                     self.id,
                     Kind::Opened,
                     wire::Opened {
-                        opened: self.garbler().open(kept)?,
+                        opened: self.garbler()?.open(kept)?,
                     }
                     .encode(),
                 )];
@@ -979,7 +988,7 @@ impl Holder {
             self.kept.as_ref().is_some_and(|k| k.contains(&i)),
             "instance not kept"
         );
-        Ok(self.garbler().instance(i).to_bytes())
+        Ok(self.garbler()?.instance(i).to_bytes())
     }
     pub fn step(&mut self, input: Input, ctx: &Context) -> Result<Vec<Out>> {
         same_kind(self.open.mock, ctx)?;
@@ -1002,7 +1011,7 @@ impl Holder {
                             &self.keys.garbler,
                             r.instances as u32,
                             r.kept as u32,
-                            &graph::kind(b, self.open.mock),
+                            &graph::kind(b, self.open.mock)?,
                             &journal(b),
                         );
                         let pairs = par(r.instances as usize, |i| {
@@ -1038,7 +1047,11 @@ impl Holder {
                         }
                         ensure!(self.phase() == Phase::Chosen, "offer out of order");
                         let (babe, set) = self.graph(&o.funding)?;
-                        self.base().unwrap().check(&ctx.trust.program, ctx.tip)?;
+                        self.base().unwrap().check(
+                            &ctx.trust.program,
+                            &ctx.trust.setup,
+                            ctx.tip,
+                        )?;
                         check_funds(
                             self.base().unwrap(),
                             &self.open,
@@ -1113,7 +1126,9 @@ impl Holder {
                     "deposit signature out of order"
                 );
                 let o = self.offer.as_ref().unwrap();
-                self.base().unwrap().check(&ctx.trust.program, ctx.tip)?;
+                self.base()
+                    .unwrap()
+                    .check(&ctx.trust.program, &ctx.trust.setup, ctx.tip)?;
                 let mine = at(&o.funding, self.deposit());
                 ensure!(tx.compute_txid() == o.funding.compute_txid(), "another F");
                 // Funded once her deposit is signed: the hub may complete
@@ -1144,12 +1159,13 @@ impl Holder {
             )),
             "the hub's payout must be native segwit"
         );
-        let expected = self.expected_base(ctx.trust.program, t.base.parts().parties[1].clone())?;
+        let expected = self.expected_base(&ctx.trust, t.base.parts().parties[1].clone())?;
         ensure!(
             expected.to_bytes() == t.base.to_bytes(),
             "terms differ from quote"
         );
-        t.base.check(&ctx.trust.program, ctx.tip)?;
+        t.base
+            .check(&ctx.trust.program, &ctx.trust.setup, ctx.tip)?;
         // Reject insufficient graph collateral before spending time garbling.
         graph::build(
             &t.base,
@@ -1432,11 +1448,11 @@ impl Hub {
                             &self.quote,
                             m.id,
                             &o,
-                            ctx.trust.program,
+                            &ctx.trust,
                             &self.quote.chain.checkpoint,
                             self.party()?,
                         )?;
-                        b.check(&ctx.trust.program, ctx.tip)?;
+                        b.check(&ctx.trust.program, &ctx.trust.setup, ctx.tip)?;
                         self.id = Some(m.id);
                         self.open = Some(o);
                         self.base = Some(b);
@@ -1500,7 +1516,7 @@ impl Hub {
                             self.kept.as_ref().unwrap(),
                             &c.dealing,
                             &o.opened,
-                            &graph::kind(b, self.open.as_ref().unwrap().mock),
+                            &graph::kind(b, self.open.as_ref().unwrap().mock)?,
                             &journal(b),
                             &mut OsRng,
                         )?;
@@ -1545,7 +1561,7 @@ impl Hub {
                         ensure!(self.phase() == HubPhase::Offered, "consent out of order");
                         let (_, set) = self.graph(&o.funding)?;
                         let b = self.base.as_ref().unwrap();
-                        b.check(&ctx.trust.program, ctx.tip)?;
+                        b.check(&ctx.trust.program, &ctx.trust.setup, ctx.tip)?;
                         check_sigs(
                             &set,
                             &graph::party_pub(&b.parts().parties[0])?.payment,
@@ -1579,7 +1595,7 @@ impl Hub {
                     "funding out of order"
                 );
                 let b = self.base.as_ref().unwrap();
-                b.check(&ctx.trust.program, ctx.tip)?;
+                b.check(&ctx.trust.program, &ctx.trust.setup, ctx.tip)?;
                 check_funds(
                     b,
                     self.open.as_ref().unwrap(),
@@ -1601,7 +1617,7 @@ impl Hub {
                 self.base
                     .as_ref()
                     .unwrap()
-                    .check(&ctx.trust.program, ctx.tip)?;
+                    .check(&ctx.trust.program, &ctx.trust.setup, ctx.tip)?;
                 // F whole at once, of her deposit's signature it holds:
                 // its own never leave but in it.
                 let funded = with_deposit(&tx, deposit, mine, &o.prevouts)?;
@@ -1721,8 +1737,9 @@ pub mod testing {
                 answer_window: 12,
             },
             recipe: Recipe {
-                graph_version: 2,
+                graph_version: 3,
                 program: [11; 32],
+                setup: [13; 32],
                 instances: 4,
                 kept: 2,
             },
@@ -1868,6 +1885,7 @@ mod tests {
             tip: 1,
             trust: Trust {
                 program: [11; 32],
+                setup: MOCK_SETUP,
                 mock: true,
                 compact,
                 lean,
@@ -2122,7 +2140,7 @@ mod tests {
         let hub_keys = HubKeys::from_secret(&[2; 32]);
         let hub = graph::party(&hub_keys.party.public());
         let checkpoint = q.chain.checkpoint.clone();
-        let b = offer(&q, id, &open, [11; 32], &checkpoint, hub.clone()).unwrap();
+        let b = offer(&q, id, &open, &Trust::mock(), &checkpoint, hub.clone()).unwrap();
         assert_eq!(b.parts().holder_wots, digest);
         assert_eq!(
             b.parts().funded,
@@ -2187,13 +2205,13 @@ mod tests {
                 },
                 ..open.clone()
             };
-            let e = offer(&q, id, &other, [11; 32], &checkpoint, hub.clone()).unwrap_err();
+            let e = offer(&q, id, &other, &Trust::mock(), &checkpoint, hub.clone()).unwrap_err();
             assert!(e.to_string().contains(error), "{e}");
         }
         // A quote of no part of hers opens nothing.
         let mut none = q.clone();
         none.graph.deposit_units = 0;
-        let e = offer(&none, id, &open, [11; 32], &checkpoint, hub.clone()).unwrap_err();
+        let e = offer(&none, id, &open, &Trust::mock(), &checkpoint, hub.clone()).unwrap_err();
         assert!(e.to_string().contains("funded"), "{e}");
         // Neither does a fee that leaves no notes worth a dust output.
         let dear = wire::Open {
@@ -2203,7 +2221,7 @@ mod tests {
             },
             ..open.clone()
         };
-        let e = offer(&q, id, &dear, [11; 32], &checkpoint, hub).unwrap_err();
+        let e = offer(&q, id, &dear, &Trust::mock(), &checkpoint, hub).unwrap_err();
         assert!(e.to_string().contains("default close"), "{e}");
     }
 
@@ -2816,6 +2834,7 @@ mod tests {
             tip: 2000,
             trust: Trust {
                 program: [99; 32],
+                setup: MOCK_SETUP,
                 mock: true,
                 compact: true,
                 lean: true,
@@ -2840,6 +2859,7 @@ mod tests {
                 tip: 1,
                 trust: Trust {
                     program: [11; 32],
+                    setup: MOCK_SETUP,
                     mock: false,
                     compact: false,
                     lean: false,

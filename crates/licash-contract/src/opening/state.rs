@@ -8,13 +8,16 @@ use crate::wire::{Reader, Writer};
 use lichen_btc::bitcoin::hashes::sha256;
 
 const MAGIC: [u8; 4] = *b"LCOS";
-/// 7: its keyset and notes count millisatoshis. 6 (her consent carries her
-/// deposit's signature, which she gives first, and her F may be signed by
-/// her alone) and 5 before it counted whole satoshis: they are refused, to
-/// be played by the release that wrote them until the contract closes.
-pub const FORMAT: u16 = 7;
+/// 8: its Base names the Groth16 setup its proofs verify under, SP1's
+/// (Base form 7). 7, before, is of contracts proven with RISC Zero, which
+/// this release does not prove or verify: it is refused by name, played to
+/// its end by the release before. 6 and 5 counted whole satoshis: they are
+/// refused as well, to be played by the release that wrote them.
+pub const FORMAT: u16 = 8;
 /// The last format of whole satoshis.
 const WHOLE_SATOSHIS: u16 = 6;
+/// The format of contracts opened under RISC Zero in millisatoshis.
+const RISC_ZERO: u16 = 7;
 
 #[derive(Clone, Debug)]
 pub struct Peek {
@@ -52,6 +55,11 @@ fn read(bytes: &[u8], side: u8) -> Result<(Reader<'_>, u8)> {
         format > WHOLE_SATOSHIS,
         "opening state of format {format}, of notes in whole satoshis: the release that wrote it plays it until the contract closes"
     );
+    ensure!(
+        format != RISC_ZERO,
+        "a contract opened under RISC Zero (opening state format {format}): \
+         this release proves with SP1, recover it with the release before"
+    );
     ensure!(format == FORMAT, "unsupported opening state format");
     ensure!(r.u8()? == DERIVATION, "another key derivation");
     ensure!(r.u8()? == side, "another opening side");
@@ -83,6 +91,11 @@ fn stored_context(base: Option<&Base>, binding: bool, ctx: &Context) -> Context 
                 base.expect("binding Base").parts().recipe.program
             } else {
                 ctx.trust.program
+            },
+            setup: if binding {
+                base.expect("binding Base").parts().recipe.setup
+            } else {
+                ctx.trust.setup
             },
             mock: ctx.trust.mock,
             compact: ctx.trust.compact,
@@ -193,7 +206,7 @@ impl Holder {
                 "invalid stored commitments"
             );
             ensure!(
-                c.dealing == *h.garbler().dealing(),
+                c.dealing == *h.garbler()?.dealing(),
                 "stored dealing of another garbler"
             );
         } else {
@@ -380,7 +393,7 @@ impl Hub {
                 &h.quote,
                 h.id.unwrap(),
                 open,
-                ctx.trust.program,
+                &ctx.trust,
                 &h.quote.chain.checkpoint,
                 h.party()?,
             )?;
@@ -602,5 +615,52 @@ mod whole_satoshis {
         // As stored, of format 5.
         assert_eq!(HUBS[0][4..6], 5u16.to_be_bytes());
         refused(Hub::peek(HUBS[2]), 5);
+    }
+}
+
+/// Snapshots of contracts opened under RISC Zero in millisatoshis (format
+/// 7, the same header as format 5's): refused by name, on either side, so
+/// that her app and the hub say why and leave them to the release before.
+#[cfg(test)]
+mod risc_zero {
+    use super::*;
+
+    const HOLDER_FUNDED: &[u8] = include_bytes!("../../tests/data/format5/holder-funded.bin");
+    const HUB_FUNDED: &[u8] = include_bytes!("../../tests/data/format5/hub-funded.bin");
+
+    fn ctx() -> Context {
+        Context {
+            tip: 1,
+            trust: Trust::mock(),
+        }
+    }
+
+    /// The same snapshot under another header format, its checksum redone.
+    fn as_format(bytes: &[u8], format: u16) -> Vec<u8> {
+        let mut body = bytes[..bytes.len() - 32].to_vec();
+        body[4..6].copy_from_slice(&format.to_be_bytes());
+        let digest = sha256::Hash::hash(&body).to_byte_array();
+        body.extend(digest);
+        body
+    }
+
+    #[test]
+    fn a_contract_opened_under_risc_zero_is_refused_by_name() {
+        let holder = as_format(HOLDER_FUNDED, RISC_ZERO);
+        let hub = as_format(HUB_FUNDED, RISC_ZERO);
+        for e in [
+            Holder::load(&holder, &[1; 32], &ctx())
+                .map(|_| ())
+                .unwrap_err(),
+            Hub::load(&hub, &ctx()).map(|_| ()).unwrap_err(),
+            Hub::peek(&hub).map(|_| ()).unwrap_err(),
+        ] {
+            assert!(e.to_string().contains("opened under RISC Zero"), "{e}");
+            assert!(e.to_string().contains("format 7"), "{e}");
+        }
+        let e = Hub::peek(&as_format(HUB_FUNDED, FORMAT + 2))
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(e.to_string(), "unsupported opening state format");
     }
 }

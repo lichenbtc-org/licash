@@ -367,6 +367,7 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
         ChainProfile::Core30DefaultRegtest => Ok(Trust::mock()),
         ChainProfile::Core30Signet | ChainProfile::Mutinynet => Ok(Trust {
             program: SIGNET,
+            setup: lichen_babe::sp1::setup_digest(),
             mock: false,
             compact: SIGNET_COMPACT,
             lean: SIGNET_LEAN,
