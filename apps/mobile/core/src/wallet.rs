@@ -99,6 +99,10 @@ pub struct Wallet {
     /// The swap providers announced, as last looked for
     /// ([`Wallet::refresh_providers`]): quotes ask them without looking.
     announced: Announcements,
+    /// When each swap provider, by URL, last failed to pay an invoice,
+    /// locking nothing ([`Wallet::pay_invoice_via`]): ordered last in
+    /// quotes a while after, kept in memory only.
+    failed_vias: Mutex<HashMap<String, Instant>>,
     /// The height each deposit to refund whose payment its hub never saw
     /// was last looked for at, by its hash: in memory only.
     refunds_looked: Mutex<HashMap<String, u32>>,
@@ -298,6 +302,7 @@ impl Wallet {
             times: Mutex::new(HashMap::new()),
             onions_asked: Mutex::new(None),
             announced: Announcements::default(),
+            failed_vias: Mutex::default(),
             refunds_looked: Mutex::new(HashMap::new()),
             mailbox: Mutex::new(None),
             keeping: Mutex::new(()),

@@ -47,12 +47,14 @@ impl Wallet {
     /// The ways to pay the Lightning invoice `text` with the notes held
     /// now, the cheapest first: through each swap provider announced on
     /// the relays the hubs name that pays it for a lock at a hub holding
-    /// enough. Refused if none can: hubs pay no invoices.
+    /// enough, those that failed to lately ([`FAILED_LATELY`]) last.
+    /// Refused if none can: hubs pay no invoices.
     pub fn invoice_offers(&self, text: String) -> Result<Vec<InvoiceQuote>, LicashError> {
         let _timed = crate::log::timed("invoice_offers");
         let invoice = self.wallet.read_invoice(&text)?;
         let mut offers = self.provider_offers(&invoice)?;
-        offers.sort_by_key(|o| o.fee);
+        let failed = self.failed_lately();
+        offers.sort_by_key(|o| (failed.contains(&o.provider.url), o.fee));
         if offers.is_empty() {
             return Err(LicashError::invalid(super::NO_PAYER));
         }
@@ -97,6 +99,7 @@ impl Wallet {
             return Err(e.into());
         }
         tracing::info!(%provider, "paying the invoice failed, nothing locked: {e}");
+        self.failed_via(&provider);
         let others = self.invoice_offers(text).unwrap_or_default();
         let others = others
             .into_iter()
@@ -108,6 +111,7 @@ impl Wallet {
                 Err(again) => {
                     let through = &other.provider.url;
                     tracing::info!(%through, "paying the invoice failed, nothing locked: {again}");
+                    self.failed_via(through);
                 }
             }
         }
@@ -115,7 +119,30 @@ impl Wallet {
     }
 }
 
+/// How long a provider that failed to pay an invoice, locking nothing, is
+/// quoted after those that did not: a provider declining whom it cannot
+/// pay, such as a payee at a hub it does not trust, is passed over by the
+/// next payments too.
+const FAILED_LATELY: std::time::Duration = std::time::Duration::from_secs(3600);
+
 impl Wallet {
+    /// The provider at `url` failed to pay an invoice, locking nothing.
+    fn failed_via(&self, url: &str) {
+        let mut failed =
+            (self.failed_vias.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        failed.retain(|_, at| at.elapsed() < FAILED_LATELY);
+        failed.insert(url.to_owned(), std::time::Instant::now());
+    }
+
+    /// The providers that failed to pay an invoice lately, by URL.
+    fn failed_lately(&self) -> std::collections::HashSet<String> {
+        let failed = (self.failed_vias.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        (failed.iter())
+            .filter(|(_, at)| at.elapsed() < FAILED_LATELY)
+            .map(|(url, _)| url.clone())
+            .collect()
+    }
+
     /// What paying `invoice` costs through each swap provider announced
     /// that pays it, from each hub trusted holding at least what it asks:
     /// none if no hub names relays, or none answers. Whatever their fees:
@@ -222,17 +249,19 @@ impl Wallet {
     }
 
     /// Ask the swap provider announced that has the wallet paid over
-    /// Lightning at a hub trusted for least for an invoice paying the wallet
-    /// `amount`, or, `invoiced`, asking the payer `amount`, its fee in it:
-    /// None if no provider takes it.
+    /// Lightning at a hub trusted for least, or for a little more if it
+    /// pays its own invoices there in notes ([`receiving_through`]), for an
+    /// invoice paying the wallet `amount`, or, `invoiced`, asking the payer
+    /// `amount`, its fee in it: None if no provider takes it.
     pub(super) fn provider_invoice(
         &self,
         amount: u64,
         invoiced: bool,
         memo: Option<&str>,
     ) -> Result<Option<Result<licash_wallet::Invoice, licash_wallet::Error>>, LicashError> {
-        // Its fee, what it pays the wallet, at which hub, through which.
-        let mut best: Option<(u64, u64, String, String)> = None;
+        // Its fee, whether paid in notes, what it pays the wallet, at which
+        // hub, through which.
+        let mut offers: Vec<(u64, bool, u64, String, String)> = Vec::new();
         for (hub, provider) in self.receive_offers()? {
             let (terms, max) = (&provider.offer.terms, provider.offer.max);
             let paid = match invoiced {
@@ -243,14 +272,59 @@ impl Wallet {
                 continue;
             }
             let fee = terms.fee.due(paid);
-            if best.as_ref().is_none_or(|(least, ..)| fee < *least) {
-                best = Some((fee, paid, hub, provider.url));
-            }
+            offers.push((fee, provider.offer.notes, paid, hub, provider.url));
         }
-        let Some((_, paid, hub, provider)) = best else {
+        let fees: Vec<(u64, bool)> = offers.iter().map(|o| (o.0, o.1)).collect();
+        let Some(best) = receiving_through(&fees, amount) else {
             return Ok(None);
         };
+        let (_, _, paid, hub, provider) = offers.swap_remove(best);
         let asked = self.wallet.invoice_through(&provider, &hub, paid, memo);
         Ok(Some(self.operation(asked)))
+    }
+}
+
+/// Which of the offers to have `amount` paid, each its fee and whether its
+/// provider pays its own invoices there in notes, to take: the cheapest
+/// paid in notes costing at most 1% of the amount and 100 sat more than
+/// the cheapest, a payer through any provider then paying it in notes or
+/// over Lightning alike, else the cheapest. The first among equals.
+pub(crate) fn receiving_through(offers: &[(u64, bool)], amount: u64) -> Option<usize> {
+    let cheapest = (0..offers.len()).min_by_key(|&i| offers[i].0)?;
+    let within = offers[cheapest]
+        .0
+        .saturating_add(amount / 100)
+        .saturating_add(100);
+    let in_notes = (0..offers.len())
+        .filter(|&i| offers[i].1 && offers[i].0 <= within)
+        .min_by_key(|&i| offers[i].0);
+    Some(in_notes.unwrap_or(cheapest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::receiving_through;
+
+    #[test]
+    fn a_wallet_is_paid_through_a_provider_paying_in_notes_costing_little_more() {
+        assert_eq!(receiving_through(&[], 10_000), None);
+        // The cheapest, paid in notes or not, if none is.
+        assert_eq!(
+            receiving_through(&[(30, false), (20, false)], 10_000),
+            Some(1)
+        );
+        // Paid in notes within 1% and 100 sat: 10,000 sat allow 200 more.
+        assert_eq!(
+            receiving_through(&[(20, false), (220, true)], 10_000),
+            Some(1)
+        );
+        assert_eq!(
+            receiving_through(&[(20, false), (221, true)], 10_000),
+            Some(0)
+        );
+        // The cheapest of those paid in notes, and the first among equals.
+        let offers = [(20, false), (90, true), (50, true), (50, true)];
+        assert_eq!(receiving_through(&offers, 10_000), Some(2));
+        assert_eq!(receiving_through(&[(5, true), (5, true)], 1), Some(0));
     }
 }
