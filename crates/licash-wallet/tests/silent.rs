@@ -1143,6 +1143,31 @@ async fn a_coin_signed_into_anothers_transaction_is_reserved_for_it() {
     s.wallet.spend_silent(elsewhere(), None, rate()).unwrap();
 }
 
+/// A digest signed by a coin's key shows the coin is the wallet's without
+/// spending it or reserving it; never by a coin not the wallet's.
+#[tokio::test]
+async fn a_coin_signs_a_digest_by_its_key_and_stays_free() {
+    let s = setup().await;
+    s.wallet.watch_silent(HUB, 1).unwrap();
+    let paying = s.pay(&[s.address()], &[10_000]);
+    s.mine(vec![paying]);
+    s.scan().await.unwrap();
+    let coin = s.wallet.silent_coins().unwrap()[0].outpoint;
+    let digest = [9; 32];
+    let signature = s.wallet.sign_with_coin(&coin, digest).unwrap();
+    let script = s.chain.lock().unwrap().outputs[&coin].script_pubkey.clone();
+    let key = XOnlyPublicKey::from_slice(&script.as_bytes()[2..]).unwrap();
+    let signature = bitcoin::secp256k1::schnorr::Signature::from_slice(&signature).unwrap();
+    Secp256k1::verification_only()
+        .verify_schnorr(&signature, &Message::from_digest(digest), &key)
+        .unwrap();
+    assert_eq!(s.wallet.silent_coins().unwrap()[0].spending, None);
+    let theirs = OutPoint::new(Txid::from_byte_array([3; 32]), 0);
+    let theirs = s.wallet.sign_with_coin(&theirs, digest);
+    assert!(matches!(theirs, Err(Error::Invalid(_))), "{theirs:?}");
+    s.wallet.spend_silent(elsewhere(), None, rate()).unwrap();
+}
+
 /// The other party never completed the transaction the wallet's coin was
 /// signed into: the coin spent back to the wallet in its place, the same
 /// cancel each time asked, and found as its change once mined.

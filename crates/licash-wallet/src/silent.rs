@@ -1425,6 +1425,34 @@ impl<T: Transport> Wallet<T> {
         Ok(signed)
     }
 
+    /// A BIP-340 signature of `digest` by the key of the wallet's coin
+    /// `outpoint`, unspent: what shows another that the coin is the
+    /// wallet's without spending it (a hub's gate on the upload of a
+    /// Groth16 setup of hers). `digest` is to be a tagged hash of the
+    /// signer's own, never a transaction's: the coin is not reserved.
+    /// Refused unless the wallet holds the coin.
+    pub fn sign_with_coin(&self, outpoint: &OutPoint, digest: [u8; 32]) -> Result<[u8; 64], Error> {
+        let keys = &self.keys.silent;
+        self.store.read(|c| {
+            let Some((held, _)) = coin(c, outpoint)? else {
+                return Err(Error::Invalid(format!(
+                    "coin {outpoint}: not the wallet's, or spent"
+                )));
+            };
+            let secret = keys.spend_secret(&held.found).map_err(invalid)?;
+            let secp = Secp256k1::new();
+            let keypair = Keypair::from_secret_key(&secp, &secret);
+            if keypair.x_only_public_key().0 != held.found.output {
+                return Err(Error::Invalid(format!("no key for coin {outpoint}")));
+            }
+            let mut aux = [0; 32];
+            OsRng.fill_bytes(&mut aux);
+            let message = Message::from_digest(digest);
+            let signature = secp.sign_schnorr_with_aux_rand(&message, &keypair, &aux);
+            Ok(*signature.as_ref())
+        })
+    }
+
     /// Cancel the wallet's input `index` of `tx`, another party's
     /// transaction it signed ([`Wallet::sign_input`]), which it cannot
     /// broadcast: the coin spent whole back to the wallet's change address
