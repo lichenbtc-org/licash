@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
 use licash::spend::ChainProfile;
 use licash_bridge::{Bridge, Config};
 use licash_transport::Http;
-use licash_wallet::Wallet;
+use licash_wallet::{Msat, Wallet};
 use rand_core::{OsRng, RngCore};
 
 #[derive(Parser)]
@@ -224,16 +224,14 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             let bridge = Bridge::open(wallet, config)?;
             let status = bridge.status()?;
             println!("Accounts  {}", status.accounts);
-            println!("Owed      {} sat", status.owed / 1000);
-            println!("Held      {} sat", status.held);
+            let (owed, held) = (Msat::from_msat(status.owed), Msat::from_msat(status.held));
+            println!("Owed      {owed}");
+            println!("Held      {held}");
             if status.frozen {
                 println!("Frozen    its notes were exported: it pays nothing out");
             }
-            if status.held.saturating_mul(1000) < status.owed {
-                println!(
-                    "Short     {} sat",
-                    (status.owed / 1000).saturating_sub(status.held)
-                );
+            if held < owed {
+                println!("Short     {}", owed.saturating_sub(held));
             }
             Ok(())
         }
@@ -253,12 +251,12 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 None => println!("{text}"),
             }
             eprintln!(
-                "Frozen: {} notes worth {} sat exported. It pays nothing out until unfrozen.",
+                "Frozen: {} notes worth {} exported. It pays nothing out until unfrozen.",
                 exported.notes, exported.amount
             );
             if exported.locks > 0 {
                 eprintln!(
-                    "With the refunds of {} payments stuck on its hub, worth {} sat.",
+                    "With the refunds of {} payments stuck on its hub, worth {}.",
                     exported.locks, exported.locked
                 );
             }

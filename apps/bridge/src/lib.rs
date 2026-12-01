@@ -35,7 +35,7 @@ use licash_api::{
     bridge::{self, Activity, Connect, Connected, Direction, Info, Permission, State},
     Code, Problem,
 };
-use licash_wallet::{InvoiceState, Lock, LockState, ReceiveOffer, Transport, Wallet};
+use licash_wallet::{InvoiceState, Lock, LockState, Msat, ReceiveOffer, Transport, Wallet};
 use lightning_invoice::Bolt11Invoice;
 use nostr::prelude::{Keys, NostrWalletConnectUri, RelayUrl, SecretKey};
 use rand_core::{OsRng, RngCore};
@@ -151,7 +151,7 @@ pub struct Status {
     pub accounts: usize,
     /// What the accounts hold, payments under way included, in msat.
     pub owed: u64,
-    /// What its wallet holds at its hub, in sat.
+    /// What its wallet holds at its hub, in msat.
     pub held: u64,
     pub frozen: bool,
 }
@@ -241,9 +241,9 @@ impl Drop for Invoicing<'_> {
 struct Receiving {
     /// The fee on its amount, asked on top.
     fee: licash_api::Fee,
-    /// The least and the most it pays, in sat.
-    min: u64,
-    max: u64,
+    /// The least and the most it pays.
+    min: Msat,
+    max: Msat,
     /// The provider making it.
     via: String,
 }
@@ -370,7 +370,7 @@ impl<T: Transport> Bridge<T> {
                     Ok(info) => info.receive.map(|terms| ReceiveOffer {
                         info,
                         terms,
-                        max: 0,
+                        max: Msat::ZERO,
                         notes: false,
                     }),
                     Err(e) => {
@@ -436,7 +436,7 @@ impl<T: Transport> Bridge<T> {
             Ok((accounts.len(), owed, store::meta(c)?.frozen_at.is_some()))
         })?;
         let balance = self.wallet.balance().map_err(wallet_error)?;
-        let held = balance.iter().map(|b| b.available + b.pending).sum();
+        let held = (balance.iter().map(|b| b.available + b.pending).sum::<Msat>()).msat();
         Ok(Status {
             accounts,
             owed,
@@ -511,8 +511,8 @@ impl<T: Transport> Bridge<T> {
             .export_notes(&source, to)
             .map_err(wallet_error)?;
         tracing::warn!(
-            to = %hex::encode(to), notes = sealed.notes, amount = sealed.amount,
-            locks = sealed.locks, locked = sealed.locked, "frozen, its notes exported"
+            to = %hex::encode(to), notes = sealed.notes, amount = %sealed.amount,
+            locks = sealed.locks, locked = %sealed.locked, "frozen, its notes exported"
         );
         Ok(licash_api::bridge::Exported {
             export: licash_api::Hex(sealed.sealed),
@@ -937,18 +937,16 @@ impl<T: Transport> Bridge<T> {
         let hub = &self.config.hub;
         let via = self.via()?;
         // Its fee and the hub's on the lock to it, in all.
-        let quote = (self.wallet.invoice_quote_via(via, hub, request, u64::MAX)).await;
+        let quote = (self.wallet.invoice_quote_via(via, hub, request, Msat::MAX)).await;
         let quote = quote.map_err(wallet_error)?;
         let (fee, provider_fee) = (quote.costs(), quote.fee);
-        if max_fee.is_some_and(|max| fee.saturating_mul(1000) > max) {
+        if max_fee.is_some_and(|max| fee.msat() > max) {
             return Err(Error::Quota(format!(
-                "it costs {fee} sat on top, more than allowed"
+                "it costs {fee} on top, more than allowed"
             )));
         }
         let reserve = amount
-            .div_ceil(1000)
-            .checked_add(fee)
-            .and_then(|sat| sat.checked_mul(1000))
+            .checked_add(fee.msat())
             .ok_or_else(|| Error::Invalid("an amount out of range".into()))?;
         let at = now();
         let payment = self.store.write(|tx| {
@@ -1050,11 +1048,7 @@ impl<T: Transport> Bridge<T> {
     }
 
     fn decide_by(&self, payment: &Payment, lock: &Lock) -> Result<(), Error> {
-        let cost = |lock: &Lock| {
-            lock.cost
-                .unwrap_or(lock.amount + lock.fee)
-                .saturating_mul(1000)
-        };
+        let cost = |lock: &Lock| lock.cost.unwrap_or(lock.amount + lock.fee).msat();
         let hash = &payment.hash;
         let decided = match &lock.state {
             LockState::Paid(preimage) => self.store.write(|tx| {
@@ -1062,7 +1056,7 @@ impl<T: Transport> Bridge<T> {
             })?,
             LockState::Refunded | LockState::Abandoned(_) => {
                 let failure = lock.failure.clone().unwrap_or_else(|| "not paid".into());
-                let charged = lock.cost.unwrap_or(0).saturating_mul(1000);
+                let charged = lock.cost.unwrap_or_default().msat();
                 self.store.write(|tx| {
                     store::decide_payment(tx, hash, State::Failed, charged, None, Some(&failure))
                 })?
@@ -1187,7 +1181,7 @@ impl<T: Transport> Bridge<T> {
             connection: link.map(|l| l.key),
             invoice: request,
             amount,
-            credits: asked.amount.saturating_mul(1000),
+            credits: asked.amount.msat(),
             description: description.map(str::to_owned),
             description_hash: committed,
             zap,
@@ -1303,7 +1297,7 @@ impl<T: Transport> Bridge<T> {
         match followed {
             Ok(invoice) => {
                 let settled = match invoice.state {
-                    InvoiceState::Received => Some(Some(invoice.amount.saturating_mul(1000))),
+                    InvoiceState::Received => Some(Some(invoice.amount.msat())),
                     InvoiceState::Canceled(_) => Some(None),
                     _ => None,
                 };

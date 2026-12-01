@@ -16,6 +16,7 @@ use axum::{
     Router,
 };
 use http_body_util::BodyExt;
+use licash::amount::Msat;
 use licash::spend::{lock_hash, ChainProfile};
 use licash_api::{
     bridge::{self, Budget, Connect, Period, Permission, Signed, State},
@@ -125,7 +126,7 @@ async fn provider_over(
     let wallet = Wallet::create(&path, &[seed; 32], regtest, Local(app.clone(), None)).unwrap();
     wallet.add_hub(HUB).await.unwrap();
     if stock > 0 {
-        let stock = mint::pay(hub, (&dir.join("seed"), 6), HUB, &wallet.address(), stock);
+        let stock = mint::pay(hub, (&dir.join("seed"), 6), HUB, &wallet.address(), Msat::sats(stock));
         wallet.receive(&stock).unwrap();
     }
     let swaps = licash_swaps::Config {
@@ -134,15 +135,15 @@ async fn provider_over(
         ..licash_swaps::Config::default()
     };
     let receives = ReceiveTerms {
-        fee: Fee { base: 1, ppm: 0 },
-        min: 1,
-        max: 50_000,
+        fee: fee(1),
+        min: Msat::sats(1),
+        max: Msat::sats(50_000),
         max_open: 100,
     };
     let pays = licash_api::swaps::Lightning {
         node: node.pubkey(),
-        fee: Fee { base: 2, ppm: 0 },
-        max: 50_000,
+        fee: fee(2),
+        max: Msat::sats(50_000),
         slack: 24,
         notes: Vec::new(),
     };
@@ -179,7 +180,7 @@ impl Net {
         // 1 sat on a payment in notes.
         let policy = Policy {
             timing: TIMING,
-            spend: licash_hub::Fee { base: 1, ppm: 0 },
+            spend: fee(1),
             ..Policy::default()
         };
         let hub = Arc::new(Hub::open(&seed, &db, policy).unwrap());
@@ -329,10 +330,18 @@ impl Net {
         let wallet = Wallet::create(&path, &[seed; 32], regtest, both).unwrap();
         wallet.add_hub(HUB).await.unwrap();
         if amount > 0 {
-            let paid = mint::pay(&self.hub, (&self.seed, 6), HUB, &wallet.address(), amount);
+            let paid = mint::pay(&self.hub, (&self.seed, 6), HUB, &wallet.address(), Msat::sats(amount));
             wallet.receive(&paid).unwrap();
         }
         wallet
+    }
+}
+
+/// A fee of `base` sat on each.
+fn fee(base: u64) -> Fee {
+    Fee {
+        base: Msat::sats(base),
+        ppm: 0,
     }
 }
 
@@ -411,7 +420,7 @@ async fn only_the_pairing_code_registers_the_owner_and_hands_the_account_on() {
         Err(Error::Unauthorized(_))
     ));
     let status = net.bridge.status().unwrap();
-    assert_eq!((status.accounts, status.owed, status.held), (1, 9_000, 9));
+    assert_eq!((status.accounts, status.owed, status.held), (1, 9_000, 9_000));
 }
 
 #[tokio::test]
@@ -754,7 +763,7 @@ async fn the_management_api_answers_signed_requests_once() {
         serde_json::from_slice(&r.body).unwrap()
     };
     assert_eq!(info.nostr, net.bridge.keys().public_key().to_hex());
-    assert_eq!(info.receive_fee, Fee { base: 1, ppm: 0 });
+    assert_eq!(info.receive_fee, fee(1));
     assert!(!info.open);
     let signed = |path: &str, request: &str| {
         let at = licash_store::now();
@@ -835,9 +844,10 @@ async fn a_wallet_pairs_tops_up_by_its_rules_and_withdraws() {
 
     // In notes at the bridge's hub: credited whole, the hub's fee on top.
     let before = held(&wallet);
-    let topped = wallet.top_up_bridge(BRIDGE, 30, None).await.unwrap();
-    assert_eq!((topped.amount, topped.credited), (30, Some(30_000)));
-    assert_eq!(held(&wallet), before - 30 - topped.fee);
+    let topped = wallet.top_up_bridge(BRIDGE, Msat::sats(30), None).await.unwrap();
+    let credited = Some(Msat::sats(30));
+    assert_eq!((topped.amount, topped.credited), (Msat::sats(30), credited));
+    assert_eq!(held(&wallet), before - Msat::sats(30) - topped.fee);
     let account = wallet.bridge_account(BRIDGE).await.unwrap();
     assert_eq!(account.balance, 30_000);
     assert_eq!(
@@ -847,25 +857,29 @@ async fn a_wallet_pairs_tops_up_by_its_rules_and_withdraws() {
 
     // Below 40: up to 60, but 50 a day, 30 of it topped up already.
     let rules = licash_wallet::BridgeRules {
-        below: 40,
-        up_to: 60,
-        daily: 50,
-        max_fee: Some(5),
+        below: Msat::sats(40),
+        up_to: Msat::sats(60),
+        daily: Msat::sats(50),
+        max_fee: Some(Msat::sats(5)),
     };
-    let wrong = licash_wallet::BridgeRules { below: 70, ..rules };
+    let wrong = licash_wallet::BridgeRules {
+        below: Msat::sats(70),
+        ..rules
+    };
     assert!(wallet.set_bridge_rules(BRIDGE, Some(wrong)).is_err());
     wallet.set_bridge_rules(BRIDGE, Some(rules)).unwrap();
     assert_eq!(wallet.bridge(BRIDGE).unwrap().rules, Some(rules));
     let done = wallet.top_up_bridges().await.unwrap();
     assert_eq!(done.len(), 1);
     let topped = done[0].1.as_ref().unwrap();
-    assert_eq!((topped.amount, topped.credited), (20, Some(20_000)));
+    let credited = Some(Msat::sats(20));
+    assert_eq!((topped.amount, topped.credited), (Msat::sats(20), credited));
     assert_eq!(wallet.bridge_account(BRIDGE).await.unwrap().balance, 50_000);
     // Above the rules: none; below them, the day's limit reached: none.
     assert!(wallet.top_up_bridges().await.unwrap().is_empty());
     let higher = licash_wallet::BridgeRules {
-        below: 100,
-        up_to: 200,
+        below: Msat::sats(100),
+        up_to: Msat::sats(200),
         ..rules
     };
     wallet.set_bridge_rules(BRIDGE, Some(higher)).unwrap();
@@ -879,12 +893,13 @@ async fn a_wallet_pairs_tops_up_by_its_rules_and_withdraws() {
     // Back to the wallet in notes, the bridge's hub's fee out of the
     // account too.
     let before = held(&wallet);
-    let paid = wallet.withdraw_bridge(BRIDGE, 10).await.unwrap();
-    assert_eq!((paid.state, paid.amount), (State::Settled, 10_000));
-    assert!(paid.payment.is_some() && paid.fee > 0, "{paid:?}");
-    assert_eq!(held(&wallet), before + 10);
+    let paid = wallet.withdraw_bridge(BRIDGE, Msat::sats(10)).await.unwrap();
+    let settled = (State::Settled, Msat::sats(10));
+    assert_eq!((paid.state, paid.amount), settled);
+    assert!(paid.payment.is_some() && !paid.fee.is_zero(), "{paid:?}");
+    assert_eq!(held(&wallet), before + Msat::sats(10));
     let account = wallet.bridge_account(BRIDGE).await.unwrap();
-    assert_eq!(account.balance, 50_000 - 10_000 - paid.fee);
+    assert_eq!(account.balance, 50_000 - 10_000 - paid.fee.msat());
     // Asked again under its id: the same payout, not another.
     let key = wallet.bridge_key(&net.bridge.info().unwrap()).unwrap();
     let mut key_ = [0u8; 32];
@@ -893,7 +908,7 @@ async fn a_wallet_pairs_tops_up_by_its_rules_and_withdraws() {
     let code = wallet.payment_code(&reached[..1]).unwrap().licash.unwrap();
     let payout = bridge::Payout {
         id: paid.id.clone(),
-        amount: 10,
+        amount: Msat::sats(10),
         code: code.to_string(),
     };
     let same = net.bridge.payout(&key_, &payout).await.unwrap();
@@ -910,7 +925,7 @@ async fn a_wallet_pairs_tops_up_by_its_rules_and_withdraws() {
     };
     let elsewhere = bridge::Payout {
         id: hex::encode([7; 32]),
-        amount: 10,
+        amount: Msat::sats(10),
         code: elsewhere.to_string(),
     };
     let refused = net.bridge.payout(&key_, &elsewhere).await;
@@ -919,7 +934,7 @@ async fn a_wallet_pairs_tops_up_by_its_rules_and_withdraws() {
         "{refused:?}"
     );
     // More than it holds: refused, nothing taken.
-    let more = wallet.withdraw_bridge(BRIDGE, 1_000).await;
+    let more = wallet.withdraw_bridge(BRIDGE, Msat::sats(1_000)).await;
     assert!(more.is_err(), "{more:?}");
     assert_eq!(
         wallet.bridge_account(BRIDGE).await.unwrap().balance,
@@ -947,7 +962,7 @@ async fn a_deposit_credits_the_account_its_note_names_once_whoever_hands_it_in()
     let (alice, mallory) = (net.user(9, 200).await, net.user(10, 0).await);
     alice.add_bridge(BRIDGE, None, true).await.unwrap();
     mallory.add_bridge(BRIDGE, None, true).await.unwrap();
-    let topped = alice.top_up_bridge(BRIDGE, 30, None).await.unwrap();
+    let topped = alice.top_up_bridge(BRIDGE, Msat::sats(30), None).await.unwrap();
     let payment = alice.payment(&topped.id).unwrap();
     let info = net.bridge.info().unwrap();
     let key = |wallet: &Wallet<Both>| {
@@ -956,7 +971,7 @@ async fn a_deposit_credits_the_account_its_note_names_once_whoever_hands_it_in()
         key
     };
     let deposit = bridge::Deposit {
-        amount: 30,
+        amount: Msat::sats(30),
         payment: Some(payment.clone()),
     };
     // Handed in by another account, as its hub could: credited to none.
@@ -964,7 +979,7 @@ async fn a_deposit_credits_the_account_its_note_names_once_whoever_hands_it_in()
     assert!(matches!(&stolen, Err(Error::Unauthorized(_))), "{stolen:?}");
     // Its note stripped: the same.
     let stripped = bridge::Deposit {
-        amount: 30,
+        amount: Msat::sats(30),
         payment: Some(licash_api::Payment {
             note: None,
             ..payment
@@ -976,7 +991,7 @@ async fn a_deposit_credits_the_account_its_note_names_once_whoever_hands_it_in()
     // Again by its payer: the same deposit, credited once.
     let again = net.bridge.deposit(&key(&alice), &deposit).await.unwrap();
     let credited = again.credited.unwrap();
-    assert_eq!((credited.id, credited.amount), (topped.id, 30_000));
+    assert_eq!((credited.id, credited.amount), (topped.id, Msat::sats(30)));
     assert_eq!(alice.bridge_account(BRIDGE).await.unwrap().balance, 30_000);
 }
 
@@ -989,7 +1004,7 @@ async fn top_ups_count_against_the_daily_limit_whatever_the_bridge_answers() {
         .await
         .unwrap();
     // Refused before anything was paid: never counted.
-    let short = wallet.top_up_bridge(BRIDGE, 90, None).await;
+    let short = wallet.top_up_bridge(BRIDGE, Msat::sats(90), None).await;
     assert!(short.is_err(), "{short:?}");
 
     // Paid, the bridge's answer lost: not credited yet, still counted.
@@ -997,28 +1012,28 @@ async fn top_ups_count_against_the_daily_limit_whatever_the_bridge_answers() {
         .transport()
         .deaf
         .store(true, std::sync::atomic::Ordering::SeqCst);
-    let topped = wallet.top_up_bridge(BRIDGE, 30, None).await.unwrap();
+    let topped = wallet.top_up_bridge(BRIDGE, Msat::sats(30), None).await.unwrap();
     assert_eq!(topped.credited, None);
     wallet
         .transport()
         .deaf
         .store(false, std::sync::atomic::Ordering::SeqCst);
     let rules = licash_wallet::BridgeRules {
-        below: 40,
-        up_to: 50,
-        daily: 40,
+        below: Msat::sats(40),
+        up_to: Msat::sats(50),
+        daily: Msat::sats(40),
         max_fee: None,
     };
     wallet.set_bridge_rules(BRIDGE, Some(rules)).unwrap();
     // Told the bridge first, credited; then 20 short of 50, but 40 a day,
     // 30 of it topped up.
     let done = wallet.top_up_bridges().await.unwrap();
-    assert_eq!(done[0].1.as_ref().unwrap().amount, 10);
+    assert_eq!(done[0].1.as_ref().unwrap().amount, Msat::sats(10));
     assert_eq!(wallet.bridge_account(BRIDGE).await.unwrap().balance, 40_000);
 }
 
 /// What `wallet` holds in notes, available.
-fn held<T: Transport>(wallet: &Wallet<T>) -> u64 {
+fn held<T: Transport>(wallet: &Wallet<T>) -> Msat {
     wallet.balance().unwrap().iter().map(|b| b.available).sum()
 }
 
@@ -1296,9 +1311,9 @@ async fn an_owner_freezes_the_bridge_and_imports_its_notes_to_claim() {
         .add_bridge(BRIDGE, Some(&net.pairing), true)
         .await
         .unwrap();
-    wallet.top_up_bridge(BRIDGE, 30, None).await.unwrap();
-    let held = net.bridge.status().unwrap().held;
-    assert!(held >= 30, "{held}");
+    wallet.top_up_bridge(BRIDGE, Msat::sats(30), None).await.unwrap();
+    let held = Msat::from_msat(net.bridge.status().unwrap().held);
+    assert!(held >= Msat::sats(30), "{held}");
 
     // Not while a payment is under way, whose notes are its lock's; frozen
     // from the first ask all the same.
@@ -1324,12 +1339,12 @@ async fn an_owner_freezes_the_bridge_and_imports_its_notes_to_claim() {
     assert_eq!(imported.source, net.bridge.keys().public_key().to_hex());
     assert_eq!(wallet.imported_notes().unwrap()[0].amount, held);
     // Frozen: nothing paid out, no invoice made; the same export again.
-    let paid = wallet.withdraw_bridge(BRIDGE, 5).await;
+    let paid = wallet.withdraw_bridge(BRIDGE, Msat::sats(5)).await;
     assert!(
         matches!(&paid, Err(licash_wallet::Error::Invalid(m)) if m.contains("exported")),
         "{paid:?}"
     );
-    assert!(wallet.top_up_bridge(BRIDGE, 5, None).await.is_err());
+    assert!(wallet.top_up_bridge(BRIDGE, Msat::sats(5), None).await.is_err());
     let again = wallet.export_bridge(BRIDGE).await.unwrap().0;
     assert_eq!((again.added, again.known), (0, imported.added));
     assert!(wallet.import_notes(&export).is_ok());
@@ -1338,7 +1353,7 @@ async fn an_owner_freezes_the_bridge_and_imports_its_notes_to_claim() {
     wallet.discard_imported(&imported.source).unwrap();
     assert!(net.bridge.unfreeze().unwrap());
     assert!(!net.bridge.unfreeze().unwrap());
-    wallet.withdraw_bridge(BRIDGE, 5).await.unwrap();
+    wallet.withdraw_bridge(BRIDGE, Msat::sats(5)).await.unwrap();
 }
 
 /// A payment its hub holds, and may never decide should it stop
@@ -1352,7 +1367,7 @@ async fn a_bridge_stuck_on_a_payment_exports_its_lock_with_its_notes() {
         .add_bridge(BRIDGE, Some(&net.pairing), true)
         .await
         .unwrap();
-    wallet.top_up_bridge(BRIDGE, 30, None).await.unwrap();
+    wallet.top_up_bridge(BRIDGE, Msat::sats(30), None).await.unwrap();
     let mut key = [0u8; 32];
     let info = net.bridge.info().unwrap();
     hex::decode_to_slice(wallet.bridge_key(&info).unwrap(), &mut key).unwrap();
@@ -1385,7 +1400,7 @@ async fn a_bridge_stuck_on_a_payment_exports_its_lock_with_its_notes() {
     let (imported, _) = wallet.export_bridge(BRIDGE).await.unwrap();
     assert!(net.bridge.status().unwrap().frozen);
     assert_eq!(imported.locks, 1);
-    assert!(imported.locked >= 10, "{imported:?}");
+    assert!(imported.locked >= Msat::sats(10), "{imported:?}");
     let listed = &wallet.imported_notes().unwrap()[0];
     assert_eq!((listed.locks, listed.locked), (1, imported.locked));
     assert!(!paying.is_finished());
@@ -1494,14 +1509,15 @@ async fn a_bridge_is_topped_up_and_pays_through_its_provider() {
     net.bridge.round().await.unwrap();
     assert_eq!(
         net.bridge.info().unwrap().receive_fee,
-        Fee { base: 1, ppm: 0 }
+        fee(1)
     );
     // Topped up through the provider: 100 sat asked, 99 credited.
     let owner = net.owner(100_000).await;
     assert_eq!(balance(&net, &owner), 99_000);
-    // Of a part of a sat: refused, a provider's invoices asking whole ones.
-    let sub_sat = net.bridge.top_up(&owner, 10_500).await;
-    assert!(matches!(sub_sat, Err(Error::Invalid(_))), "{sub_sat:?}");
+    // Of a part of a sat: invoiced to the msat, its notes too, the
+    // provider's 1 sat out of it.
+    let sub_sat = net.bridge.top_up(&owner, 10_500).await.unwrap();
+    assert_eq!((sub_sat.amount, sub_sat.credits), (10_500, 9_500));
 
     let connected = net
         .bridge
@@ -1548,7 +1564,7 @@ async fn a_bridge_whose_provider_holds_nothing_at_its_hub_still_answers() {
     net.bridge.round().await.unwrap();
     assert_eq!(
         net.bridge.info().unwrap().receive_fee,
-        Fee { base: 1, ppm: 0 }
+        fee(1)
     );
     net.bridge.set_username(&owner, Some("alice")).unwrap();
     let app = licash_bridge::router(net.bridge.clone());
@@ -1574,9 +1590,10 @@ async fn a_lightning_address_is_paid_through_the_provider() {
     // 1 sat of notes at least, the provider's 1 on top.
     assert_eq!(pay["minSendable"].as_u64(), Some(2_000));
     let metadata = pay["metadata"].as_str().unwrap();
-    // Of a part of a sat: refused.
-    let refused = get_json(&app, "/lnurlp/alice/callback?amount=21500").await;
-    assert_eq!(refused["status"], "ERROR");
+    // Of a part of a sat: invoiced to the msat.
+    let sub_sat = get_json(&app, "/lnurlp/alice/callback?amount=21500").await;
+    let sub_sat: lightning_invoice::Bolt11Invoice = sub_sat["pr"].as_str().unwrap().parse().unwrap();
+    assert_eq!(sub_sat.amount_milli_satoshis(), Some(21_500));
     let paid = get_json(&app, "/lnurlp/alice/callback?amount=21000").await;
     let invoice: lightning_invoice::Bolt11Invoice = paid["pr"].as_str().unwrap().parse().unwrap();
     assert_eq!(invoice.amount_milli_satoshis(), Some(21_000));

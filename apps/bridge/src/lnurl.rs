@@ -17,7 +17,7 @@ use axum::{
     Json, Router,
 };
 use licash_api::bridge::State as Settled;
-use licash_wallet::Transport;
+use licash_wallet::{Msat, Transport};
 use nostr::prelude::{Event, EventBuilder, FinalizeEvent, Kind, RelayUrl, Tag, Timestamp};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -260,12 +260,12 @@ impl<T: Transport> Bridge<T> {
     /// at least and at most.
     fn sendable(&self) -> Result<(u64, u64), Error> {
         let terms = self.receiving()?;
-        let asks = |notes: u64| (notes + terms.fee.due(notes)).saturating_mul(1000);
+        let asks = |notes: Msat| (notes.saturating_add(terms.fee.due(notes))).msat();
         let mut most = asks(terms.max);
         if let Some(max) = self.config.max_balance {
             most = most.min(max);
         }
-        Ok((asks(terms.min.max(1)), most))
+        Ok((asks(terms.min.max(Msat::from_msat(1))), most))
     }
 
     /// The LNURL-pay request of the address of `name` (LUD-06).

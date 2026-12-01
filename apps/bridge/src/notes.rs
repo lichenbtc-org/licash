@@ -16,7 +16,7 @@
 use licash_api::bridge::{
     self, Activity, Credited, Deposit, Deposited, Direction, PaidOut, Payout, State,
 };
-use licash_wallet::{LicashCode, Transport};
+use licash_wallet::{LicashCode, Msat, Transport};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use crate::{key_hex, now, store, wallet_error, Bridge, Error};
@@ -193,10 +193,12 @@ fn send_key(key: &[u8; 32], id: &[u8; 32]) -> [u8; 32] {
     licash::crypto::tagged_hash("licash/bridge/payout", &[key, id])
 }
 
-fn msat(sat: u64) -> Result<u64, Error> {
-    sat.checked_mul(1000)
+/// `amount` in millisatoshis, as the bridge's records count: more than
+/// none.
+fn msat(amount: Msat) -> Result<u64, Error> {
+    Some(amount.msat())
         .filter(|msat| *msat > 0)
-        .ok_or_else(|| Error::Invalid("an amount of more than 0 sat, in range".into()))
+        .ok_or_else(|| Error::Invalid("an amount of more than 0 msat".into()))
 }
 
 /// Paying into and out of accounts in notes.
@@ -232,7 +234,7 @@ impl<T: Transport> Bridge<T> {
         let named = bridge::deposit_note(&hex::encode(key));
         if note.and_then(|n| n.text).as_deref() != Some(named.as_str()) {
             tracing::warn!(
-                id = %received.id, amount = received.amount,
+                id = %received.id, amount = %received.amount,
                 "a deposit whose note names no account of its sender: credited to none"
             );
             return Err(Error::Unauthorized(
@@ -271,7 +273,7 @@ impl<T: Transport> Bridge<T> {
         }
         deposited.credited = Some(Credited {
             id: received.id,
-            amount,
+            amount: Msat::from_msat(amount),
         });
         Ok(deposited)
     }
@@ -435,8 +437,8 @@ impl<T: Transport> Bridge<T> {
         Ok(PaidOut {
             id: hex::encode(p.id),
             state: p.state,
-            amount: p.amount,
-            fee: p.fee(),
+            amount: Msat::from_msat(p.amount),
+            fee: Msat::from_msat(p.fee()),
             payment,
             failure: p.failure,
         })
