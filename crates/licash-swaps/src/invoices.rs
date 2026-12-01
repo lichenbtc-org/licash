@@ -198,7 +198,63 @@ impl<T: Transport> Provider<T> {
         let terms = &payer.terms;
         Some(swaps::Lightning {
             max: terms.max.min(most_paid(terms, local)),
+            notes: self.own_notes(terms).await,
             ..terms.clone()
+        })
+    }
+
+    /// Whether it would pay the invoice `quote` asks about for a lock at
+    /// its hub, and for what, as [`Provider::take_invoice`] checks it
+    /// before the lock: nothing is recorded or locked.
+    pub async fn quote_invoice(
+        &self,
+        quote: &swaps::LightningQuote,
+    ) -> Result<swaps::LightningQuoted, Problem> {
+        let invoice: Bolt11Invoice = quote
+            .request
+            .trim()
+            .parse()
+            .map_err(|e| Problem::invalid(format!("invoice: {e}")))?;
+        let text = invoice.to_string();
+        let Some(payer) = &self.lightning else {
+            return Err(declined("no Lightning payments"));
+        };
+        let terms = &payer.terms;
+        let hubs = self.wallet.hubs().map_err(unavailable)?;
+        let Some((from, _)) = hubs.iter().find(|(_, info)| info.address == quote.from) else {
+            return Err(declined("no payments from this hub"));
+        };
+        let info = payer
+            .node
+            .info()
+            .await
+            .map_err(|e| unavailable(format!("its Lightning node: {e}")))?;
+        let msat = payable(&invoice, terms, &info).map_err(declined)?;
+        if let Some(quoted) = self.quote_own(from, &invoice, &text, msat, terms) {
+            return quoted;
+        }
+        let hash = *invoice.payment_hash().as_ref();
+        let held = self.store.read(|c| {
+            let swapped = c
+                .prepare("SELECT 1 FROM provider_swaps WHERE hash = ?1")?
+                .exists([hash])?;
+            Ok(swapped || crate::held_beyond_swaps(c, &hash)?)
+        });
+        if held.map_err(unavailable)? {
+            return Err(declined("a swap under this hash was taken before"));
+        }
+        let local = (payer.node.liquidity().await)
+            .map_err(|e| unavailable(format!("its Lightning node: {e}")))?
+            .local;
+        let due = terms.pays(msat);
+        if due > local {
+            return Err(declined("above what the provider's channels pay now"));
+        }
+        self.admit(from, due)?;
+        Ok(swaps::LightningQuoted {
+            amount: due,
+            fee: due - msat.div_ceil(1000),
+            notes: false,
         })
     }
 

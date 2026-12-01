@@ -166,32 +166,7 @@ impl<T: Transport> Provider<T> {
         hash: [u8; 32],
         receipt: crate::Receipt,
     ) -> Result<LightningSwap, Problem> {
-        let Some(node) = self.receipt_node() else {
-            return Err(declined("the provider takes no receipts now"));
-        };
-        let same = receipt
-            .request
-            .as_deref()
-            .and_then(|r| r.parse::<Bolt11Invoice>().ok());
-        if same.is_none_or(|r| r.to_string() != own.text) {
-            return Err(declined("not the invoice of the receipt under its hash"));
-        }
-        let open = receipt.state == crate::ReceiptState::Open
-            && receipt.lock.is_none()
-            && receipt.expiry.is_none();
-        if !open {
-            return Err(declined("the invoice is paid"));
-        }
-        let age = u64::try_from(now() - receipt.created_at).unwrap_or(0);
-        if age >= RECEIVE_EXPIRY {
-            return Err(declined("the invoice expired"));
-        }
-        if self.trust(&receipt.hub).map_err(unavailable)?.is_none() {
-            return Err(declined(format!(
-                "the provider pays no invoice of its own to hub {}, which it does not trust",
-                receipt.hub
-            )));
-        }
+        let node = self.payable_receipt(&receipt, own.text)?;
         let Some(_hold) = Hold::take(&self.busy, own.key) else {
             return Err(unavailable("the payment is under way"));
         };
@@ -243,6 +218,114 @@ impl<T: Transport> Provider<T> {
         self.invoice(&licash::spend::ProposalId::from_bytes(own.key))
             .map_err(unavailable)?
             .ok_or_else(|| unavailable("the payment is not recorded"))
+    }
+
+    /// The node of a receipt the provider would take a client's lock of
+    /// for, invoice `text`: declined unless the receipt is open, of that
+    /// invoice, not expired, and at a hub its operator trusts.
+    fn payable_receipt(
+        &self,
+        receipt: &crate::Receipt,
+        text: &str,
+    ) -> Result<std::sync::Arc<dyn Node>, Problem> {
+        let Some(node) = self.receipt_node() else {
+            return Err(declined("the provider takes no receipts now"));
+        };
+        let same = receipt
+            .request
+            .as_deref()
+            .and_then(|r| r.parse::<Bolt11Invoice>().ok());
+        if same.is_none_or(|r| r.to_string() != text) {
+            return Err(declined("not the invoice of the receipt under its hash"));
+        }
+        let open = receipt.state == crate::ReceiptState::Open
+            && receipt.lock.is_none()
+            && receipt.expiry.is_none();
+        if !open {
+            return Err(declined("the invoice is paid"));
+        }
+        let age = u64::try_from(now() - receipt.created_at).unwrap_or(0);
+        if age >= RECEIVE_EXPIRY {
+            return Err(declined("the invoice expired"));
+        }
+        if self.trust(&receipt.hub).map_err(unavailable)?.is_none() {
+            return Err(declined(format!(
+                "the provider pays no invoice of its own to hub {}, which it does not trust",
+                receipt.hub
+            )));
+        }
+        Ok(node)
+    }
+
+    /// Whether the provider would take a lock at hub `from` paying
+    /// `invoice` of `msat`, its text `text`, on `terms`, if it is one of
+    /// its receipts': none if not, to be quoted as any other. Nothing is
+    /// recorded.
+    pub(crate) fn quote_own(
+        &self,
+        from: &str,
+        invoice: &Bolt11Invoice,
+        text: &str,
+        msat: u64,
+        terms: &swaps::Lightning,
+    ) -> Option<Result<swaps::LightningQuoted, Problem>> {
+        let hash = *invoice.payment_hash().as_ref();
+        let receipt = match self.receipt(&hash) {
+            Ok(receipt) => receipt?,
+            Err(e) => return Some(Err(unavailable(e))),
+        };
+        Some((|| {
+            self.payable_receipt(&receipt, text)?;
+            let due = terms.pays(msat);
+            self.admit(from, due)?;
+            let free = (self.stock().map_err(unavailable)?.into_iter())
+                .find(|s| s.url == receipt.hub)
+                .map_or(0, |s| s.free);
+            if free < receipt.amount {
+                return Err(declined(
+                    "the provider holds too little at the receipt's hub now",
+                ));
+            }
+            Ok(swaps::LightningQuoted {
+                amount: due,
+                fee: due - msat.div_ceil(1000),
+                notes: true,
+            })
+        })())
+    }
+
+    /// The nodes whose invoices it pays in notes, on `terms`: its receipts'
+    /// node, if it trusts a hub, for a lock outliving the tip by the
+    /// longest lead at a hub it trusts, and the wallet's time to claim.
+    pub(crate) async fn own_notes(&self, terms: &swaps::Lightning) -> Vec<swaps::Notes> {
+        if self.trusted.is_empty() {
+            return Vec::new();
+        }
+        let Some(node) = self.receipt_node() else {
+            return Vec::new();
+        };
+        let Ok(hubs) = self.wallet.hubs() else {
+            return Vec::new();
+        };
+        let trusted: Vec<(u32, licash::address::Address)> = (hubs.iter())
+            .filter_map(|(url, info)| {
+                let locks = info.locks.as_ref()?;
+                self.trust(url).ok()??;
+                Some((self.lead(url, locks).ok()??, info.address))
+            })
+            .collect();
+        let lead = trusted.iter().map(|(lead, _)| *lead).max();
+        let (Some(lead), Ok(info)) = (lead, node.info().await) else {
+            return Vec::new();
+        };
+        vec![swaps::Notes {
+            node: info.pubkey,
+            fee: terms.fee,
+            blocks: lead
+                .saturating_add(RECEIVE_BLOCKS)
+                .saturating_add(TIP_SLACK),
+            hubs: trusted.into_iter().map(|(_, address)| address).collect(),
+        }]
     }
 
     /// The expiry of the lock to a receipt's wallet at the hub its wallet

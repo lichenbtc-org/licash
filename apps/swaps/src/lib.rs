@@ -150,6 +150,7 @@ fn paths<T: Transport + 'static, C: Chain + Send + 'static>(
         .route(swaps::CHAIN_SWAP_COSIGN, post(cosign_payout::<T, C>))
         .route(swaps::LIGHTNING_SWAPS, post(take_invoice::<T, C>))
         .route(swaps::LIGHTNING_SWAP_STATE, get(invoice_state::<T, C>))
+        .route(swaps::LIGHTNING_QUOTE, post(quote_invoice::<T, C>))
         .route(swaps::RECEIVES, post(take_receive::<T, C>))
         .route(swaps::RECEIVE_STATE, get(receive_state::<T, C>))
         .route(swaps::DEPOSITS, post(take_deposit::<T, C>))
@@ -429,6 +430,23 @@ async fn take_invoice<T: Transport + 'static, C>(
             tracing::debug!(code = ?p.code, message = %p.message, "invoice declined");
         })?;
     Ok(Json(payment))
+}
+
+/// Whether it would pay an invoice for a lock at one of its hubs, locking
+/// and recording nothing.
+async fn quote_invoice<T: Transport + 'static, C>(
+    State(served): Shared<T, C>,
+    body: Result<Json<swaps::LightningQuote>, JsonRejection>,
+) -> Answer<swaps::LightningQuoted> {
+    let Json(quote) = body?;
+    let quoted = served
+        .provider
+        .quote_invoice(&quote)
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "invoice not quoted");
+        })?;
+    Ok(Json(quoted))
 }
 
 async fn invoice_state<T: Transport + 'static, C>(

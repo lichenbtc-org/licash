@@ -156,6 +156,7 @@ async fn a_provider_paying_over_lightning_says_so_and_takes_invoices_from_its_hu
         fee: licash_api::Fee { base: 2, ppm: 5000 },
         max: 100_000,
         slack: 80,
+        notes: Vec::new(),
     };
     let provider = Provider::create(wallet, Config::default())
         .unwrap()
@@ -185,6 +186,20 @@ async fn a_provider_paying_over_lightning_says_so_and_takes_invoices_from_its_hu
     let declined = problem(&answer);
     assert!(declined.message.contains("from this hub"), "{declined:?}");
     assert!(node.sent().is_empty());
+    // Asked first, locking nothing: declined alike.
+    assert!(info
+        .features
+        .iter()
+        .any(|f| f == swaps::FEATURE_LIGHTNING_QUOTE));
+    let quote = swaps::LightningQuote {
+        from: address,
+        request: invoice,
+    };
+    let body = serde_json::to_string(&quote).unwrap();
+    let (status, answer) = call(&router, swaps::LIGHTNING_QUOTE, Some(&body)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let declined = problem(&answer);
+    assert!(declined.message.contains("from this hub"), "{declined:?}");
 }
 
 fn licash_swaps(dir: &tempfile::TempDir, args: &[&str]) -> std::process::Output {

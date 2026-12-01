@@ -50,6 +50,7 @@ fn terms(node: &Fake) -> swaps::Lightning {
         },
         max: 2_000,
         slack: 24,
+        notes: Vec::new(),
     }
 }
 
@@ -525,6 +526,13 @@ impl Transport for Via {
             let answer = match (path, body) {
                 (swaps::SWAPS_INFO, None) => {
                     Ok(serde_json::to_vec(&provider.info().unwrap()).unwrap())
+                }
+                (swaps::LIGHTNING_QUOTE, Some(body)) => {
+                    let quote: swaps::LightningQuote = serde_json::from_slice(&body).unwrap();
+                    provider
+                        .quote_invoice(&quote)
+                        .await
+                        .map(|answer| serde_json::to_vec(&answer).unwrap())
                 }
                 (swaps::LIGHTNING_SWAPS, Some(body)) => {
                     let request: LightningRequest = serde_json::from_slice(&body).unwrap();

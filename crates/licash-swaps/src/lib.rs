@@ -811,6 +811,9 @@ impl<T: Transport> Provider<T> {
         if chain.is_some() || deposits.is_some() {
             features.push(swaps::FEATURE_COSIGN.to_owned());
         }
+        if self.lightning.is_some() {
+            features.push(swaps::FEATURE_LIGHTNING_QUOTE.to_owned());
+        }
         Ok(swaps::Info {
             address: self.wallet.address(),
             fee: self.config.fee,

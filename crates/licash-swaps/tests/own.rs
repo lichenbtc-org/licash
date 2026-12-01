@@ -25,8 +25,11 @@ const B: &str = "http://b.test";
 const PROVIDER: &str = "http://swaps.test";
 const FEE: Fee = Fee { base: 1, ppm: 0 };
 /// Locks of up to 141 blocks: room for an invoice's routes and the slack.
+/// Synced an hour after the last block, however slow the tests run: none
+/// of these is about a hub lagging.
 const TIMED: Timing = Timing {
     window: 144,
+    max_lag: 3600,
     ..TIMING
 };
 const CONFIG: Config = Config {
@@ -57,6 +60,7 @@ fn terms(node: &Fake) -> swaps::Lightning {
         },
         max: 2_000,
         slack: 24,
+        notes: Vec::new(),
     }
 }
 
@@ -80,6 +84,13 @@ impl Transport for Via {
                     let mut info = provider.info().unwrap();
                     info.lightning = provider.lightning_now().await;
                     Ok(serde_json::to_vec(&info).unwrap())
+                }
+                (swaps::LIGHTNING_QUOTE, Some(body)) => {
+                    let quote: swaps::LightningQuote = serde_json::from_slice(&body).unwrap();
+                    provider
+                        .quote_invoice(&quote)
+                        .await
+                        .map(|answer| serde_json::to_vec(&answer).unwrap())
                 }
                 (swaps::LIGHTNING_SWAPS, Some(body)) => {
                     let request: LightningRequest = serde_json::from_slice(&body).unwrap();
@@ -577,4 +588,112 @@ async fn a_hub_refusing_the_lock_to_the_payee_for_now_is_asked_again() {
     eco.follow().await;
     let paid = eco.client.follow_lock(&lock.id).await.unwrap();
     assert_eq!(paid.state, LockState::Paid([17; 32]));
+}
+
+#[tokio::test]
+async fn a_wallet_locks_for_the_notes_its_provider_names_whatever_its_channels_pay() {
+    let eco = Eco::new().await;
+    eco.node.channels(0, 0);
+    let notes = eco.provider().lightning_now().await.unwrap().notes;
+    // Its receipts' node, for the lead at A, the payee's time to claim and
+    // the heights' slack.
+    let blocks = OWN_LEAD + licash_swaps::RECEIVE_BLOCKS + 3;
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        (notes[0].node.clone(), notes[0].blocks),
+        (eco.node.pubkey(), blocks)
+    );
+    let (invoice, hash) = eco.receive(100, 18).await;
+    let tip = eco.height();
+    let lock = eco
+        .via()
+        .pay_invoice_via(PROVIDER, A, &invoice, 100)
+        .await
+        .unwrap();
+    assert_eq!(lock.expiry, tip + blocks + 3);
+    assert_eq!(lock.amount, terms(&eco.node).pays(102_000));
+    eco.follow().await;
+    let paying = eco.payee_lock(&hash);
+    eco.payee.claim(A, &paying, &[18; 32]).await.unwrap();
+    eco.follow().await;
+    eco.follow().await;
+    let paid = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(paid.state, LockState::Paid([18; 32]));
+}
+
+#[tokio::test]
+async fn a_wallet_locks_nothing_for_an_own_invoice_its_provider_would_decline() {
+    let node = Arc::new(Fake::new());
+    let eco = Eco::with(node.clone(), node, &[]).await;
+    assert!(eco
+        .provider()
+        .lightning_now()
+        .await
+        .unwrap()
+        .notes
+        .is_empty());
+    let (invoice, _) = eco.receive(100, 19).await;
+    // Its own invoices' delta too long for A over Lightning, and declined
+    // in notes when asked: nothing locked either way.
+    let paid = eco.via().pay_invoice_via(PROVIDER, A, &invoice, 100).await;
+    assert!(paid.is_err());
+    assert!(eco.client.locks().unwrap().is_empty());
+    let from = eco.net.hub(A).info().address;
+    let quote = swaps::LightningQuote {
+        from,
+        request: invoice,
+    };
+    let problem = eco.provider().quote_invoice(&quote).await.unwrap_err();
+    assert!(problem.message.contains("does not trust"), "{problem:?}");
+    assert!(eco.node.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_provider_quotes_what_it_would_pay_locking_nothing() {
+    let eco = Eco::new().await;
+    let from = eco.net.hub(A).info().address;
+    let (invoice, hash) = eco.receive(100, 20).await;
+    let quote = |request: &str| swaps::LightningQuote {
+        from,
+        request: request.to_owned(),
+    };
+    let quoted = eco
+        .provider()
+        .quote_invoice(&quote(&invoice))
+        .await
+        .unwrap();
+    let pays = terms(&eco.node).pays(102_000);
+    assert_eq!(
+        (quoted.amount, quoted.fee, quoted.notes),
+        (pays, pays - 102, true)
+    );
+    assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Open);
+    assert!(eco.provider().records(1).unwrap().is_empty());
+    // Another node's invoice, over Lightning, while its channels pay it.
+    let other = eco
+        .node
+        .invoice(50_000, [21; 32], 18, licash_lightning::fake::Outcome::Hang);
+    let quoted = eco.provider().quote_invoice(&quote(&other)).await.unwrap();
+    assert!(!quoted.notes);
+    eco.node.channels(0, 0);
+    let problem = eco
+        .provider()
+        .quote_invoice(&quote(&other))
+        .await
+        .unwrap_err();
+    assert_eq!(problem.code, Code::Declined);
+}
+
+#[tokio::test]
+async fn a_payee_learns_whether_its_provider_pays_its_invoices_in_notes_at_its_hub() {
+    let eco = Eco::new().await;
+    let notes = eco.provider().lightning_now().await.unwrap().notes;
+    assert_eq!(notes[0].hubs, vec![eco.net.hub(A).info().address]);
+    let offer = eco.via().receive_offer(PROVIDER, A).await.unwrap();
+    assert!(offer.notes);
+    // Trusting no hub, it names none.
+    let node = Arc::new(Fake::new());
+    let eco = Eco::with(node.clone(), node, &[]).await;
+    let offer = eco.via().receive_offer(PROVIDER, A).await.unwrap();
+    assert!(!offer.notes);
 }
