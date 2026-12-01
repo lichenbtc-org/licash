@@ -61,6 +61,8 @@ pub const SWAP_STATE: &str = "/v1/swaps/{id}";
 pub const CHAIN_SWAPS: &str = "/v1/swaps/chain";
 /// The path of [`chain_swap_state`], as a route.
 pub const CHAIN_SWAP_STATE: &str = "/v1/swaps/chain/{id}";
+/// The path of [`chain_swap_cosign`], as a route: POST.
+pub const CHAIN_SWAP_COSIGN: &str = "/v1/swaps/chain/{id}/cosign";
 /// Where invoices are paid over Lightning ([`LightningRequest`]).
 pub const LIGHTNING_SWAPS: &str = "/v1/swaps/lightning";
 /// The path of [`lightning_swap_state`], as a route.
@@ -78,6 +80,10 @@ pub const DEPOSITS: &str = "/v1/swaps/deposit";
 /// The path of [`deposit_state`], as a route: where the deposit stands,
 /// and where its wallet tells the provider of its payment.
 pub const DEPOSIT_STATE: &str = "/v1/swaps/deposit/{hash}";
+/// The path of [`deposit_cosign`], as a route: POST.
+pub const DEPOSIT_COSIGN: &str = "/v1/swaps/deposit/{hash}/cosign";
+/// The path of [`deposit_sweep`], as a route: POST.
+pub const DEPOSIT_SWEEP: &str = "/v1/swaps/deposit/{hash}/sweep";
 
 /// Where a provider taking donations ([`Info::donations`]) serves the
 /// LNURL-pay request (LUD-06) of donations to the wallet of a Licash code,
@@ -142,6 +148,56 @@ pub fn receive_state(hash: &[u8; 32]) -> String {
 /// Where the deposit under `hash` stands at a provider.
 pub fn deposit_state(hash: &[u8; 32]) -> String {
     format!("{DEPOSITS}/{}", hex::encode(hash))
+}
+
+/// Where a wallet paid the notes of its deposit under `hash`, at a provider
+/// naming [`FEATURE_COSIGN`], starts the provider's claim of the deposit's
+/// coin by its key path ([`crate::CosignStart`]): answered the claim and
+/// the provider's part of its signature ([`crate::CosignOffer`]).
+pub fn deposit_cosign(hash: &[u8; 32]) -> String {
+    format!("{DEPOSITS}/{}/cosign", hex::encode(hash))
+}
+
+/// Where a wallet hands the provider its claim of the deposit's coin under
+/// `hash` by its key path, signed whole ([`crate::Cosigned`]): answered
+/// `{}` once kept.
+pub fn deposit_sweep(hash: &[u8; 32]) -> String {
+    format!("{DEPOSITS}/{}/sweep", hex::encode(hash))
+}
+
+/// Where a wallet tells the provider the preimage of the payout of its
+/// lock `id` with its claim of the payout's coin by the key path
+/// ([`PayoutCosign`]), at a provider naming [`FEATURE_COSIGN`]: answered
+/// the provider's part of the claim's signature ([`crate::CosignPart`]).
+/// Told the preimage, the provider never takes the coin back.
+pub fn chain_swap_cosign(id: &ProposalId) -> String {
+    format!("{CHAIN_SWAPS}/{}/cosign", hex::encode(id.as_bytes()))
+}
+
+/// [`crate::FEATURE_COSIGN`], of a provider: it signs a wallet's claim of a
+/// payout's coin by its key path once told its preimage
+/// ([`chain_swap_cosign`]), and claims a deposit's coin by its key path,
+/// signed with the wallet it paid in notes ([`deposit_cosign`]).
+pub const FEATURE_COSIGN: &str = crate::FEATURE_COSIGN;
+
+/// A wallet's claim of a payout's coin by its key path, unsigned
+/// (consensus bytes), the preimage of the payout's hash (32 bytes), and
+/// the wallet's public nonce (MuSig2, 66 bytes): the provider signs last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PayoutCosign {
+    pub preimage: Hex,
+    pub tx: Hex,
+    pub nonce: Hex,
+}
+
+impl PayoutCosign {
+    pub fn preimage(&self) -> Result<[u8; 32], Problem> {
+        self.preimage.array("preimage")
+    }
+
+    pub fn nonce(&self) -> Result<[u8; 66], Problem> {
+        self.nonce.array("nonce")
+    }
 }
 
 /// What a provider swaps, and on what terms.

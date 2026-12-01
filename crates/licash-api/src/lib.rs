@@ -85,6 +85,95 @@ pub fn deposit_lock(refund: &[u8; 32]) -> String {
     format!("{DEPOSIT}/{}/lock", hex::encode(refund))
 }
 
+/// Where a wallet paid its deposit's notes, at a hub naming
+/// [`FEATURE_COSIGN`], starts the hub's claim of the deposit's coin by its
+/// key path ([`CosignStart`]): answered the claim and the hub's part of
+/// its signature ([`CosignOffer`]).
+pub fn deposit_cosign(refund: &[u8; 32]) -> String {
+    format!("{DEPOSIT}/{}/cosign", hex::encode(refund))
+}
+
+/// The path of [`deposit_cosign`], as a route: POST.
+pub const DEPOSIT_COSIGN: &str = "/v1/deposit/{refund}/cosign";
+
+/// Where a wallet hands the hub its claim of the deposit's coin by its key
+/// path, signed whole ([`Cosigned`]): answered `{}` once kept.
+pub fn deposit_sweep(refund: &[u8; 32]) -> String {
+    format!("{DEPOSIT}/{}/sweep", hex::encode(refund))
+}
+
+/// The path of [`deposit_sweep`], as a route: POST.
+pub const DEPOSIT_SWEEP: &str = "/v1/deposit/{refund}/sweep";
+
+/// The [`Info::features`] of a hub, or of a swap provider, that claims a
+/// hash-locked coin on Bitcoin by its key path, signed with the coin's
+/// other key's holder (MuSig2): a signature alone on Bitcoin, none of the
+/// coin's script, hash or preimage. A wallet asks so only of one naming
+/// this.
+pub const FEATURE_COSIGN: &str = "cosign";
+
+/// A wallet's start of a claim of a coin by its key path, signed with the
+/// coin's claimer: its public nonce (MuSig2, 66 bytes), drawn before the
+/// claim is known. The claimer signs last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CosignStart {
+    pub nonce: Hex,
+}
+
+impl CosignStart {
+    pub fn new(nonce: [u8; 66]) -> Self {
+        Self {
+            nonce: Hex(nonce.to_vec()),
+        }
+    }
+
+    pub fn nonce(&self) -> Result<[u8; 66], Problem> {
+        self.nonce.array("nonce")
+    }
+}
+
+/// A part of a claim's signature by a coin's key path: its signer's public
+/// nonce (66 bytes) and partial signature (32 bytes), MuSig2's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CosignPart {
+    pub nonce: Hex,
+    pub partial: Hex,
+}
+
+impl CosignPart {
+    pub fn new(nonce: [u8; 66], partial: [u8; 32]) -> Self {
+        Self {
+            nonce: Hex(nonce.to_vec()),
+            partial: Hex(partial.to_vec()),
+        }
+    }
+
+    pub fn nonce(&self) -> Result<[u8; 66], Problem> {
+        self.nonce.array("nonce")
+    }
+
+    pub fn partial(&self) -> Result<[u8; 32], Problem> {
+        self.partial.array("partial")
+    }
+}
+
+/// A claimer's answer to a [`CosignStart`]: its claim of the coin, the
+/// transaction unsigned (consensus bytes), and its part of the claim's
+/// signature.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CosignOffer {
+    pub tx: Hex,
+    #[serde(flatten)]
+    pub part: CosignPart,
+}
+
+/// A claim of a coin by its key path, signed whole: the transaction's
+/// consensus bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cosigned {
+    pub tx: Hex,
+}
+
 /// Where a receipt over Lightning of `hash` stands.
 pub fn ln_receive_state(hash: &[u8; 32]) -> String {
     format!("{LN_RECEIVE}/{}", hex::encode(hash))

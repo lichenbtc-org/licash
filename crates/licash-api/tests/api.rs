@@ -1781,3 +1781,78 @@ fn a_cap_is_any_size_its_payout_pays_exactly() {
         assert!(u64::from(down) <= sat && sat - u64::from(down) < u64::from(MIN_REST));
     }
 }
+
+/// What signs a coin's claim by its key path with its other key's holder:
+/// nonces, partial signatures and transactions as hex, at paths of the
+/// payout and of the deposit, at a hub or a provider naming the feature.
+#[test]
+fn claims_by_the_key_path_are_cosigned_in_nonces_and_partial_signatures() {
+    use licash_api::{
+        deposit_cosign, deposit_sweep, swaps, CosignOffer, CosignPart, CosignStart, Cosigned,
+        DEPOSIT_COSIGN, DEPOSIT_SWEEP, FEATURE_COSIGN,
+    };
+    assert_eq!(FEATURE_COSIGN, "cosign");
+    assert_eq!(swaps::FEATURE_COSIGN, "cosign");
+    let start = CosignStart::new([2; 66]);
+    assert_eq!(
+        serde_json::to_value(&start).unwrap(),
+        serde_json::json!({"nonce": "02".repeat(66)})
+    );
+    assert_eq!(json(&start).nonce().unwrap(), [2; 66]);
+    let part = CosignPart::new([3; 66], [4; 32]);
+    let offer = CosignOffer {
+        tx: Hex(vec![5; 10]),
+        part: part.clone(),
+    };
+    assert_eq!(
+        serde_json::to_value(&offer).unwrap(),
+        serde_json::json!({"tx": "05".repeat(10), "nonce": "03".repeat(66), "partial": "04".repeat(32)})
+    );
+    assert_eq!(json(&offer), offer);
+    assert_eq!(json(&part).partial().unwrap(), [4; 32]);
+    let short = CosignPart {
+        nonce: Hex(vec![3; 65]),
+        partial: Hex(vec![4; 31]),
+    };
+    assert!(short.nonce().is_err() && short.partial().is_err());
+    let signed = Cosigned {
+        tx: Hex(vec![6; 3]),
+    };
+    assert_eq!(
+        serde_json::to_value(&signed).unwrap(),
+        serde_json::json!({"tx": "060606"})
+    );
+    let payout = swaps::PayoutCosign {
+        preimage: Hex(vec![7; 32]),
+        tx: Hex(vec![5; 10]),
+        nonce: Hex(vec![2; 66]),
+    };
+    assert_eq!(json(&payout), payout);
+    assert_eq!(payout.preimage().unwrap(), [7; 32]);
+    assert_eq!(payout.nonce().unwrap(), [2; 66]);
+
+    let id = ProposalId::from_bytes([1; 32]);
+    let ones = "01".repeat(32);
+    assert_eq!(
+        swaps::chain_swap_cosign(&id),
+        format!("/v1/swaps/chain/{ones}/cosign")
+    );
+    assert_eq!(swaps::CHAIN_SWAP_COSIGN, "/v1/swaps/chain/{id}/cosign");
+    assert_eq!(
+        swaps::deposit_cosign(&[1; 32]),
+        format!("/v1/swaps/deposit/{ones}/cosign")
+    );
+    assert_eq!(
+        swaps::deposit_sweep(&[1; 32]),
+        format!("/v1/swaps/deposit/{ones}/sweep")
+    );
+    assert_eq!(swaps::DEPOSIT_COSIGN, "/v1/swaps/deposit/{hash}/cosign");
+    assert_eq!(swaps::DEPOSIT_SWEEP, "/v1/swaps/deposit/{hash}/sweep");
+    assert_eq!(
+        deposit_cosign(&[1; 32]),
+        format!("/v1/deposit/{ones}/cosign")
+    );
+    assert_eq!(deposit_sweep(&[1; 32]), format!("/v1/deposit/{ones}/sweep"));
+    assert_eq!(DEPOSIT_COSIGN, "/v1/deposit/{refund}/cosign");
+    assert_eq!(DEPOSIT_SWEEP, "/v1/deposit/{refund}/sweep");
+}
