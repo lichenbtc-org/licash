@@ -371,6 +371,7 @@ impl<T: Transport> Bridge<T> {
                         info,
                         terms,
                         max: 0,
+                        notes: false,
                     }),
                     Err(e) => {
                         tracing::debug!(%via, "the provider: {e}");

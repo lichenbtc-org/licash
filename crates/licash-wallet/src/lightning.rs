@@ -260,7 +260,9 @@ impl<T: Transport> Wallet<T> {
 /// through a provider of `terms`: the soonest its routes take, those of
 /// [`ROUTE_BLOCKS`] beyond its final delta (twice that for an invoice of
 /// the provider's own node), and the provider's slack, at most the latest the hub admits. Refused unless the hub admits the
-/// soonest a provider takes.
+/// soonest a provider takes. An invoice the provider pays in notes
+/// ([`swaps::Lightning::notes`]) takes no route: its lock expires the
+/// provider's blocks and [`CLTV_MARGIN`] above the tip.
 fn via_expiry(
     url: &str,
     info: &licash_api::Info,
@@ -274,6 +276,21 @@ fn via_expiry(
     let latest = locks
         .latest_expiry(locks.min_depth.max(1))
         .map_err(|p| unavailable(url, p))?;
+    // Paid in notes, no route: the provider's own blocks, and a margin.
+    if let Some(notes) = paid_in_notes(terms, invoice) {
+        let soonest = locks
+            .height
+            .saturating_add(notes.blocks)
+            .saturating_add(CLTV_MARGIN as u32);
+        if soonest > latest {
+            return Err(Error::Invalid(format!(
+                "the provider pays the invoice in notes for a lock of {} blocks, more than hub \
+                 {url} admits",
+                notes.blocks
+            )));
+        }
+        return Ok(soonest);
+    }
     let delta = invoice
         .min_final_cltv_expiry_delta()
         .saturating_add(CLTV_MARGIN);
@@ -294,6 +311,16 @@ fn via_expiry(
     let own = hex::encode(invoice.get_payee_pub_key().serialize()) == terms.node;
     let route = if own { 2 * ROUTE_BLOCKS } else { ROUTE_BLOCKS };
     Ok(soonest.saturating_add(route).min(latest))
+}
+
+/// The terms the provider of `terms` pays `invoice` in notes on, if its
+/// node is one it names ([`swaps::Lightning::notes`]).
+fn paid_in_notes<'a>(
+    terms: &'a swaps::Lightning,
+    invoice: &Bolt11Invoice,
+) -> Option<&'a swaps::Notes> {
+    let payee = hex::encode(invoice.get_payee_pub_key().serialize());
+    terms.notes.iter().find(|n| n.node == payee)
 }
 
 /// What a lock paying `invoice`, of `msat`, through the provider at
@@ -320,10 +347,12 @@ fn via_terms(
     if offer.address == info.address {
         return refuse("names a hub's address as its own".into());
     }
-    if msat > terms.max.saturating_mul(1000) {
+    // In notes, of any amount its node asked, whatever its channels pay.
+    let notes = paid_in_notes(terms, invoice);
+    if notes.is_none() && msat > terms.max.saturating_mul(1000) {
         return refuse(format!("pays invoices of at most {} sat", terms.max));
     }
-    let amount = terms.pays(msat);
+    let amount = notes.map_or_else(|| terms.pays(msat), |n| n.pays(msat));
     let fee = amount - msat.div_ceil(1000);
     if fee > max_fee {
         return Err(Error::FeeRose {
@@ -479,6 +508,8 @@ impl<T: Transport> Wallet<T> {
                 // than quoted if the hub's is less: the total is checked.
                 let most = costs.map_or(max_fee, |costs| costs.max(max_fee));
                 let (amount, fee, expiry) = via_terms(&provider, &offer, at, &invoice, msat, most)?;
+                self.quote_provider(&provider, &offer, (&info, amount), &invoice, &request)
+                    .await?;
                 tracing::info!(%url, %provider, msat, amount, expiry, "paying an invoice through a provider");
                 let at = (url.as_str(), hub, &info);
                 let pays = Pays::Via {
@@ -547,6 +578,48 @@ impl<T: Transport> Wallet<T> {
     /// it gave up or declined is recorded as the lock's failure, which ends
     /// the asking: the lock is refunded once expired. No answer is asked
     /// again.
+    /// Ask the provider at `provider` saying `offer` of itself, if it
+    /// answers such questions ([`swaps::FEATURE_LIGHTNING_QUOTE`]), whether
+    /// it would pay `invoice`, its text `request`, for a lock paying
+    /// `amount` at the hub saying `info`: refused, nothing locked, if it
+    /// would not, or not as the wallet would lock for, in notes or not.
+    async fn quote_provider(
+        &self,
+        provider: &str,
+        offer: &swaps::Info,
+        (info, amount): (&licash_api::Info, u64),
+        invoice: &Bolt11Invoice,
+        request: &str,
+    ) -> Result<(), Error> {
+        if !offer
+            .features
+            .iter()
+            .any(|f| f == swaps::FEATURE_LIGHTNING_QUOTE)
+        {
+            return Ok(());
+        }
+        let quote = swaps::LightningQuote {
+            from: info.address,
+            request: request.to_owned(),
+        };
+        let quoted = self
+            .post::<swaps::LightningQuoted>(provider, swaps::LIGHTNING_QUOTE, &quote)
+            .await?;
+        let notes = offer
+            .lightning
+            .as_ref()
+            .and_then(|terms| paid_in_notes(terms, invoice))
+            .is_some();
+        if quoted.notes != notes || quoted.amount > amount {
+            return Err(Error::Invalid(format!(
+                "provider {provider} would pay the invoice for {} sat{}, not as its terms say",
+                quoted.amount,
+                if quoted.notes { " in notes" } else { "" },
+            )));
+        }
+        Ok(())
+    }
+
     pub(crate) async fn ask_provider(
         &self,
         url: &str,
@@ -625,6 +698,10 @@ pub struct ReceiveOffer {
     pub terms: swaps::Receives,
     /// The most it takes there now: its terms, and what it holds there.
     pub max: u64,
+    /// Whether it pays its own invoices to the wallet there in notes
+    /// ([`swaps::Notes::hubs`]): a payer through it then locks for hours,
+    /// not days, and needs none of its channels.
+    pub notes: bool,
 }
 
 /// Getting paid over Lightning through a swap provider.
@@ -654,7 +731,15 @@ impl<T: Transport> Wallet<T> {
             Ok((terms, max))
         };
         let (info, (terms, max)) = self.quoted_terms(&provider, judge).await?;
-        Ok(ReceiveOffer { info, terms, max })
+        let notes = (info.lightning.iter())
+            .flat_map(|l| &l.notes)
+            .any(|n| n.hubs.contains(&hub_info.address));
+        Ok(ReceiveOffer {
+            info,
+            terms,
+            max,
+            notes,
+        })
     }
 
     /// Ask the provider at `provider` for an invoice paying this wallet
