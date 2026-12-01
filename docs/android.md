@@ -96,6 +96,9 @@ counted as pending; moves between hubs and payouts on Bitcoin, which may be
 to the wallet itself, count until done. Send's "Under way" or "Sending"
 result has "See progress", opening the payment's details (a code waiting
 for a swap opens that swap), as the history does later.
+Amounts in notes are shown, and typed, in sat with up to three decimals
+(`12,345.5 sat`), as hubs count them to the millisatoshi; amounts on
+Bitcoin, and a vault's cap and price, in whole sats.
 The step is, the most pressing first: setting up the first vault, above; the offer
 for bitcoin that arrived; bitcoin too little for a vault, to add; saving
 the recovery words of a wallet made here, once it holds something (a
@@ -790,6 +793,16 @@ fallback address. The app has no screen for it yet.
   blocks are fetched afresh. Notes, contracts, recoveries and payments under
   way are untouched. Nothing runs on its own: existing wallets see no change
   until a backup, restore or reset is asked for.
+
+## Upgrading from note format v5
+
+A wallet of the release before note format v6 (wallet schema 6) counts its
+notes in whole sats, which this version does not read: hubs of v6 count in
+millisatoshis and issue notes of under a sat too. As from v4 (below), it
+is refused when the app starts and its file left as it is: before
+updating, spend or pay out its notes, and let its contracts close, with
+the release before, then clear the app's data and create a new wallet.
+Hubs of v6 are new hubs.
 
 ## Upgrading from note format v4
 

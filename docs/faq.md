@@ -57,7 +57,8 @@ Bitcoin's network) and the part of the cap you do not fund yourself. By default 
 
 ### What does the hub see?
 
-Which notes are spent together, and their denominations (powers of two).
+Which notes are spent together, and their denominations (1 to 500 msat
+below a sat, powers of two of sats above).
 Not your balance, nor who pays whom: it cannot link a note's spending to
 its issuance. Paper, Privacy.
 

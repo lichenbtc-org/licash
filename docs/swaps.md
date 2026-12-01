@@ -56,7 +56,12 @@ one snapshot of it (`sqlite3 wallet.sqlite ".backup FILE"`, or a copy with
 the provider stopped) is the whole of them, the contracts it keeps included
 (and `<data>/contracts`, their instances). A directory with a `swaps.sqlite`
 or a `contracts.sqlite` of an earlier layout is refused by name, never read
-nor replaced: there is no migration. A stopped provider takes its swaps on when
+nor replaced: there is no migration. So is a `wallet.sqlite` of the
+release before note format v6 (wallet schema 6, its swaps in whole sats):
+finish its swaps and spend or pay out its notes with that release first.
+The provider counts in millisatoshis: its fees are exact to one, and
+amounts of notes it is given (`--min`, `--max`, the fee bases) are in sat
+with up to three decimals. A stopped provider takes its swaps on when
 started again, but a swap whose client lock expires before it claims it is
 lost (`status` counts it, and a high-priority notification says so):
 `--margin` sets the blocks it keeps for that. Its wallet unlinks the notes
@@ -223,14 +228,14 @@ to it; the provider logs at start which domain it serves, or why none.
 With `--lnd` and `--receive`, it also takes payments over Lightning for
 wallets, as a hub's gateway does, so that a wallet can be paid over
 Lightning at a hub without one. Its info names the terms under `receive`.
-A wallet asks (`POST /v1/swaps/receive`) for an invoice of `amount` under
+A wallet asks (`POST /v1/swaps/receive`) for an invoice of `amount_msat` under
 a hash of its own, to its address at a hub the provider swaps at; the
 invoice asks the amount and the provider's fee (`--receive-fee-base`, 2
 sat, and `--receive-fee-ppm`, 5000, the hub's fee on the lock included),
 from `--receive-min` (100 sat) to `--receive-max` (1,000,000 sat), and
 `GET /v1/swaps/receive/HASH` says where it stands. A provider whose info
-names the feature `receive-exact` also takes `asks`, what the invoice asks
-in whole satoshis, at least the amount and its fee, the rest its own, and
+names the feature `receive-exact` also takes `asks_msat`, what the invoice
+asks to the millisatoshi, at least the amount and its fee, the rest its own, and
 `description_hash`, the hash of a description given elsewhere that the
 invoice commits to instead of a memo: as LNURL-pay wants, for a bridge's
 Lightning Addresses. Once the invoice is paid,

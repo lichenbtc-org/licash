@@ -14,6 +14,11 @@ licash-wallet resume                      # after a payment ended pending
 A wallet trusts hubs of one network, `bitcoin` unless `init --network`
 names `regtest`, `signet` or `mutinynet`.
 
+Amounts in notes are in sat, to the millisatoshi: commands take and show
+up to three decimals (`send <address> 0.5`), and `--json` gives them as
+numbers of sat, with decimals when not whole. Amounts on Bitcoin
+(deposits, payouts, contracts' caps and prices) are whole sats.
+
 `address`, `code`, `invoice` and `deposit` take `--qr` to also draw what
 they print as a QR code, black on white, for a payer's phone to scan off
 the screen. It is drawn only when stdout is a terminal and without `--json`:
@@ -45,7 +50,13 @@ largest denomination. This leaves receiving room below the 32-note claim
 limit without tying a distribution to a contract's cap. Linked notes are
 not added merely to consolidate. Any increase in the payment's fee must
 fit its live contract ceilings or the automatic fee allowance above.
-The resulting denominations can change whether a later Lightning lock
+Notes of under a sat (1, 5, 10, 50, 100 and 500 msat) are made in the
+fewest that make up what an amount has below a sat, and kept apart from
+that count (at most 15 of them); past that they count as any note, so a
+remint merges them into sats. A payment's change is rounded down to
+whole sats, what is below one paid to its hub with the fee, whenever the
+fee on notes of under a sat would take more than that: never more than
+a sat is given up so, and never of the amount paid. The resulting denominations can change whether a later Lightning lock
 needs a paid self-payment to make exact notes. Consolidation also consumes
 old notes: keep wallet backups current, since a stale copy does not know
 the replacement notes and cannot recover them from the seed alone.
@@ -78,7 +89,10 @@ wallets of v2, which refuse them in turn. So, likewise, is a wallet of the
 release before note format v4 (wallet schema 4), whose notes and grants
 this version does not read, and hubs of v4 are new hubs, and one of the
 release before note format v5 (wallet schema 5), whose notes' messages
-carry a nonce this version does not read: hubs of v5 are new hubs.
+carry a nonce this version does not read: hubs of v5 are new hubs. So,
+too, is a wallet of the release before note format v6 (wallet schema 6),
+whose amounts are whole sats: hubs of v6 count in millisatoshis, under a
+keyset of notes of under a sat too, and are new hubs.
 
 `code` prints a payment code (a BIP321 URI, `--qr` for a QR code) naming the
 wallet, the hubs it is paid at and its Nostr mailbox, if they name relays.

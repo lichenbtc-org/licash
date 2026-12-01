@@ -184,7 +184,10 @@ show.
 
 `<data>/<network>/observatory.sqlite` holds the services, probes,
 terms and moves. Its schema is versioned; an observatory refuses records
-written by a later version rather than misreading them. A column added
+written by a later version rather than misreading them. Amounts are kept
+in millisatoshis since its version 2: a file of version 1, in whole sats,
+is converted once as it is opened, so an older image no longer opens it
+(keep a copy from before the upgrade to roll back). A column added
 later (as the swap's time of a move on Bitcoin) is nullable and added when
 a file is opened, so an older image still opens the file after a rollback.
 

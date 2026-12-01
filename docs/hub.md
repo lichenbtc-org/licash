@@ -15,16 +15,19 @@ licash-hub --data ./hub dashboard
 
 A hub charges for what it does unless told otherwise. A payment, and each
 branch of a lock, pays `base + ppm of the notes spent + a fee for each note
-made for others than the hub`: by default 1 sat, 100 ppm (rounded up) and
-0.1 sat a note (their sum rounded to the nearest sat). `--spend-fee-base`
+made for others than the hub`: by default 0.1 sat, 100 ppm and 0.1 sat a
+note, to the millisatoshi (the ppm rounded up to one). `--spend-fee-base`
 and `--spend-fee-ppm` set the first two on a payment, `--lock-fee-*` and
 `--refund-fee-*` in a lock's pay and refund branches, `--output-fee-msat`
-the fee on a note, in thousandths of a sat, for all three. A hub that ran
+the fee on a note, in thousandths of a sat, for all three. A base is in
+sat, of up to three decimals (`--spend-fee-base 0.25`). A hub that ran
 without these flags charged nothing: upgraded, it charges the defaults
 (`run` logs what it charges as it starts), and 0 on each keeps it free.
-Wallets that predate the fee on notes do not pay it, so a payment of theirs
-that makes five notes or more is refused until they upgrade:
-`--output-fee-msat 0` spares them.
+
+Notes are of 1, 5, 10, 50, 100 and 500 msat below a sat, and of every
+power of two of sats above, so an amount is paid to the millisatoshi. Only
+on Bitcoin are amounts whole sats: a contract's cap and price, deposits,
+payouts, and a claim, which pays the notes it names to the sat below.
 
 Fees may change at any restart, but a wallet holding a recovery contract
 agreed to those charged as it opened, and no more: it stops paying a hub
@@ -1337,7 +1340,7 @@ is tied to now:
 ## Upgrading
 
 Stop the hub, back up `<data>` (see the backups above), replace the binary and start it
-again, except from a ledger of schema 3, 2 or 1, whose hub is not replaced (below).
+again, except from a ledger of schema 4, 3, 2 or 1, whose hub is not replaced (below).
 Before starting it:
 
 - Install every program of `r0/programs/` (see `docs/r0.md`): a contract
@@ -1407,6 +1410,24 @@ Before starting it:
   Lightning, through swap providers. Run a provider (`licash-swaps`, with
   `--deposits` and `--lnd --receive`) at hubs whose users had these from
   the hub, restocked by contracts it funds.
+
+### From a ledger of schema 4
+
+A hub of note format v6 reads a `hub.sqlite` of ledger schema 5 only. It
+counts notes, fees and balances in millisatoshis, and issues notes of
+under a sat too (1 to 500 msat) under a keyset with keys for them; its
+API names amounts in msat (`amount_msat`, `base_msat`), so wallets and
+providers of an earlier release are refused rather than read a thousand
+times off. Its contracts open with snapshots of format 7 under a rebuilt
+program (`docs/r0.md`); an opening of format 6 or before, under way at
+the upgrade, is refused. A ledger of schema 4 is refused at start, saying
+so, and left as it is, as from schema 3 (below): its contracts end under
+the hub that opened them, which keeps its binary, its programs and its
+URL, and a Docker hub that follows `main` must be pinned to its own
+`sha-` tag first. The steps are those below: `licash-hub audit` reads
+ledgers of schema 1 to 5, and the swaps wallet of that release is of
+wallet schema 6, refused by this one: spend or pay out its notes with the
+old binary first.
 
 ### From a ledger of schema 3
 

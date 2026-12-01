@@ -32,8 +32,9 @@ sees each payment's amount, and links the bridge's receipts. Its terms
 are asked again each round: its fee on receiving is what the bridge's info
 names, and its limits are the Lightning Addresses'. While it holds too
 little at the hub to pay the bridge, its terms are still named, with
-nothing to be paid at once. Invoices ask whole satoshis: a top-up or a
-Lightning Address payment of a part of one is refused. The provider must
+nothing to be paid at once. Invoices ask to the millisatoshi: a top-up or
+a Lightning Address payment of a part of a sat is credited exactly, paid
+in notes of under a sat. The provider must
 name the feature `receive-exact` for the bridge to be paid through it.
 
 Back up `<data>/wallet.sqlite`: it holds the bridge's wallet and its
