@@ -450,7 +450,13 @@ still holds it and must hand it over), and paid on to the wallet's own
 code after a delay of between 1 and 30 minutes, a different one for each
 payment, less the hub's fee: an amount below that fee waits for more. The
 history shows each payment at the code, named "To" it, its fee
-that of moving it to the balance. "Share my address" may share a separate
+that of moving it to the balance. A Lightning invoice asked of a swap
+provider may pay an identity too ("Identity" under "More ways" on the
+Lightning tab): the provider learns that code's address, never the
+wallet's own, so two invoices of different identities share no address.
+Its notes are taken by that code, followed while shown and as its code is
+collected, and paid on to the wallet's own code as any payment to it.
+"Share my address" may share a separate
 code instead ("Share as"). Each code is kept in a wallet file of its own
 beside the wallet's (`wallet.sqlite.codes/`), deleted with it, outside
 the state bundle and the automatic backup: a wallet restored from either
