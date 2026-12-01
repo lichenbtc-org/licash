@@ -1,3 +1,4 @@
+use licash::Msat;
 use licash::{
     address::{Ephemeral, OwnerKeys},
     authorization::{Authorization, PreparedGrant, SignedProposal},
@@ -58,7 +59,7 @@ fn owner(seed: u8) -> OwnerKeys {
 
 fn received(to: &OwnerKeys, denom: u64) -> Derivation {
     Ephemeral::random()
-        .derive(&to.address(), denom, Branch::Pay, 0)
+        .derive(&to.address(), Msat::sats(denom), Branch::Pay, 0)
         .unwrap()
 }
 
@@ -94,8 +95,10 @@ fn granted_outputs_unlink_under_the_grants_nonces() {
     let inputs = [input];
     let e = Ephemeral::random();
     let outputs = [
-        e.derive(&bob.address(), 4, Branch::Pay, 0).unwrap(),
-        e.derive(&alice.address(), 4, Branch::Pay, 1).unwrap(),
+        e.derive(&bob.address(), Msat::sats(4), Branch::Pay, 0)
+            .unwrap(),
+        e.derive(&alice.address(), Msat::sats(4), Branch::Pay, 1)
+            .unwrap(),
     ];
     let proposal = Proposal::new(
         &issuer.keyset,
@@ -175,7 +178,7 @@ fn a_nonce_answers_one_request_and_replays_only_that_one() {
     let k = (s1 - s2) * (e1 - e2).invert().unwrap();
     assert_eq!(
         Point::from_projective(&crypto::generator_mul(&k)),
-        issuer.keyset.key(4).unwrap()
+        issuer.keyset.key(Msat::sats(4)).unwrap()
     );
 }
 
@@ -251,7 +254,7 @@ fn requests_roundtrip_and_refuse_malformed_bytes() {
     assert_eq!(&bytes[..10], b"LICASH-UL\x02");
     assert_eq!(Request::from_bytes(&bytes).unwrap(), request);
     assert_eq!(request.keyset(), issuer.keyset.id());
-    assert_eq!(request.denomination(), 4);
+    assert_eq!(request.denomination(), Msat::sats(4));
     assert_eq!(request.blinded(), d.blinded().unwrap());
     for n in 0..bytes.len() {
         assert!(Request::from_bytes(&bytes[..n]).is_err());
@@ -291,11 +294,16 @@ fn derived_nonces_are_fixed_by_their_secret_and_output() {
     assert_ne!(commit(&[8; 32], &issuer.keyset, &output), nonce);
     let other = Output::from_derivation(&received(&owner(2), 4)).unwrap();
     assert_ne!(commit(&[9; 32], &issuer.keyset, &other), nonce);
-    let unlinkable = Output::new(4, output.blinded(), [3; 32]).unwrap();
+    let unlinkable = Output::new(Msat::sats(4), output.blinded(), [3; 32]).unwrap();
     assert_ne!(commit(&[9; 32], &issuer.keyset, &unlinkable), nonce);
     let keyset = IssuerKeys::random(3).unwrap().keyset().unwrap();
     assert_ne!(commit(&[9; 32], &keyset, &output), nonce);
-    let big = Output::new(16, output.blinded(), *output.unlink_commitment()).unwrap();
+    let big = Output::new(
+        Msat::sats(16),
+        output.blinded(),
+        *output.unlink_commitment(),
+    )
+    .unwrap();
     assert!(Nonce::derive(&[9; 32], &issuer.keyset, &big).is_err());
 }
 

@@ -18,7 +18,7 @@ use crate::{
     crypto::{generator_mul, random_scalar, scalar_from_hash, tagged_hash, Point},
     note::{non_identity, Derivation, HoldRoot},
     spend::{Output, Proposal},
-    Error,
+    Error, Msat,
 };
 
 pub const ADDRESS_BYTES: usize = 3 * 33;
@@ -158,7 +158,7 @@ impl Ephemeral {
     pub fn derive(
         &self,
         to: &Address,
-        denom: u64,
+        denom: Msat,
         branch: Branch,
         position: usize,
     ) -> Result<Derivation, Error> {
@@ -223,7 +223,7 @@ impl ScanKey {
     pub fn derive(
         &self,
         ephemeral: &Point,
-        denom: u64,
+        denom: Msat,
         branch: Branch,
         position: usize,
     ) -> Result<Derivation, Error> {

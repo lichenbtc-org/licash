@@ -8,6 +8,9 @@
 //! rounds `b′` down to whole `2^low_bits` units (the bits below have no
 //! output): a holder recovering through a dispute loses less than
 //! `2^low_bits` satoshis to rounding, as she pays her own exit's fees.
+//! Notes count millisatoshis and the graph whole satoshis: what a claim is
+//! owed is the whole satoshis of its notes' sum ([`crate::recovery::owed`]),
+//! so she loses less than one more to it.
 
 use crate::{
     chain::{Checkpoint, OutPoint},

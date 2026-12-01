@@ -11,6 +11,7 @@
 //! penalty mode.
 
 use crate::{
+    amount::{Msat, MSAT_PER_SAT},
     authorization::{
         granted_digest, plain_digest, Authorization, GrantHead, SignedProposal, Unlock,
         GRANT_HEAD_BYTES,
@@ -1195,7 +1196,8 @@ fn void(
 }
 
 /// What no evidence voided: settled, funded and timed items, and the fallbacks of
-/// the Plain sources shown executed, capped at the claim's amount. Under v4
+/// the Plain sources shown executed, in whole satoshis, the millisatoshis
+/// below one of their sum dropped, capped at the claim's amount. Under v4
 /// a timed lock's Pay item counts only if the claim advertises an
 /// activation of the lock (which [`eligible`] verified on Bitcoin): the
 /// statement can't see an expiry, so a Pay without one may have been
@@ -1224,9 +1226,10 @@ fn live(claim: &UnsignedClaim, mask: u32, executed: &BTreeSet<ProposalId>, judge
             },
         };
         if valued {
-            live += u128::from(item.message().denomination());
+            live += u128::from(item.message().denomination().msat());
         }
     }
+    let live = live / u128::from(MSAT_PER_SAT);
     u32::try_from(live.min(u128::from(claim.amount()))).expect("bounded by amount")
 }
 
@@ -1698,10 +1701,9 @@ fn eligible(filing: &Filing, base: &Base, request: &Request, chain: &Chain) -> R
             return Err(bad("funded outputs not those Base commits to"));
         }
         // What she funded is what the outputs are worth: no more is owed.
-        let worth = funded
-            .iter()
-            .try_fold(0u64, |s, o| s.checked_add(o.denomination()));
-        if worth != Some(u64::from(parts.graph.deposit_units)) {
+        // Her part is whole satoshis, the outputs' millisatoshis.
+        let worth = Msat::checked_sum(funded.iter().map(|o| o.denomination()));
+        if worth != Msat::from_sat(u64::from(parts.graph.deposit_units)) {
             return Err(bad("funded outputs not worth what she funded"));
         }
     }

@@ -17,15 +17,36 @@ use crate::{
         seal_verify_opened, tagged_hash, Dleq, DleqCommit, Point, ScalarBytes, Seal,
     },
     ec::Pt,
-    Error,
+    Error, Msat,
 };
 
-const TAG: &[u8] = b"licash/note/v3";
-const NOTE_TAG: &[u8] = b"LICASH-NT\x05";
+const TAG: &[u8] = b"licash/note/v4";
+const NOTE_TAG: &[u8] = b"LICASH-NT\x06";
 const DST: &[u8] = b"LICASH-V2-secp256k1_XMD:SHA-256_SSWU_RO_";
-const KEYSET_TAG: &[u8] = b"LICASH-KS\x05";
-const ISSUED_TAG: &[u8] = b"LICASH-IS\x05";
+const KEYSET_TAG: &[u8] = b"LICASH-KS\x06";
+const ISSUED_TAG: &[u8] = b"LICASH-IS\x06";
 const MAX_KEYS: usize = 64;
+
+/// The denominations below a satoshi every keyset of [`IssuerKeys`] has,
+/// in millisatoshis: decimal prices of a fraction of a sat in few notes,
+/// each dividing the next, and their largest the half of a satoshi.
+pub const SUB_SAT: [u64; 6] = [1, 5, 10, 50, 100, 500];
+
+/// The largest exponent of [`IssuerKeys`]'s whole-satoshi denominations,
+/// `2^p` sat each: the largest, 2^53 sat in millisatoshis, still fits an
+/// `i64`, which is how SQLite keeps it.
+pub const MAX_SAT_POW: u32 = 53;
+
+/// The denominations of a keyset of [`IssuerKeys`] of `max_pow`, smallest
+/// first: [`SUB_SAT`], then every power of two of satoshis to `2^max_pow`.
+pub fn denominations(max_pow: u32) -> Result<Vec<Msat>, Error> {
+    if max_pow > MAX_SAT_POW {
+        return Err(bad("denomination exponent past MAX_SAT_POW"));
+    }
+    let sub = SUB_SAT.iter().map(|msat| Msat::from_msat(*msat));
+    let whole = (0..=max_pow).map(|power| Msat::sats(1u64 << power));
+    Ok(sub.chain(whole).collect())
+}
 pub const PUBLIC_FIELDS_BYTES: usize = 8 + 32 + 32;
 pub const MESSAGE_BYTES: usize = TAG.len() + PUBLIC_FIELDS_BYTES;
 
@@ -48,21 +69,23 @@ pub(crate) fn non_identity(point: &Point) -> Result<ProjectivePoint, Error> {
 /// packet's proof ([`Evidence::Granted`]), and its owners sign the grant's
 /// head. v5 is v4 with a message of the denomination, owner key and hold
 /// key alone: the owner key is one-time, so a nonce made nothing unique
-/// that it did not. A note, keyset or Base of an earlier format is refused
-/// by its framing and id, never verified under the other rule.
+/// that it did not. v6 is v5 with denominations of millisatoshis, not
+/// satoshis ([`Msat`]). A note, keyset or Base of an earlier format is
+/// refused by its framing and id, never verified under the other rule.
 fn format_commitment() -> [u8; 32] {
-    tagged_hash("licash/note-format/v5", &[TAG, DST])
+    tagged_hash("licash/note-format/v6", &[TAG, DST, b"msat"])
 }
 
 /// Separately typed public issuer metadata. Its ID commits the exact note
 /// format/map as well as the denomination and credential keys.
 /// The issuer Schnorr key is also monetary admission authority for certified
 /// pending claims; it is not a low-trust metadata-signing key.
-/// Native denominations count satoshis, not per-contract exchange-rate units.
+/// Native denominations count millisatoshis ([`Msat`]), not per-contract
+/// exchange-rate units.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Keyset {
     id: [u8; 32],
-    keys: BTreeMap<u64, Point>,
+    keys: BTreeMap<Msat, Point>,
     issuer: [u8; 32],
 }
 
@@ -73,7 +96,7 @@ impl std::fmt::Debug for Keyset {
 }
 
 impl Keyset {
-    fn from_parts(keys: BTreeMap<u64, Point>, issuer: [u8; 32]) -> Result<Self, Error> {
+    fn from_parts(keys: BTreeMap<Msat, Point>, issuer: [u8; 32]) -> Result<Self, Error> {
         if keys.is_empty() || keys.len() > MAX_KEYS {
             return Err(bad("denomination-key count"));
         }
@@ -81,18 +104,18 @@ impl Keyset {
         let mut distinct = BTreeSet::from([issuer]);
         let mut records = Vec::with_capacity(keys.len() * 41);
         for (denom, key) in &keys {
-            if *denom == 0 {
+            if denom.is_zero() {
                 return Err(bad("zero note denomination"));
             }
             non_identity(key)?;
             if !distinct.insert(key.x_only()) {
                 return Err(bad("reused signing key"));
             }
-            records.extend(denom.to_be_bytes());
+            records.extend(denom.msat().to_be_bytes());
             records.extend(key.0);
         }
         let id = tagged_hash(
-            "licash/keyset/v2",
+            "licash/keyset/v3",
             &[
                 &format_commitment(),
                 &issuer,
@@ -111,14 +134,14 @@ impl Keyset {
     pub fn issuer(&self) -> &[u8; 32] {
         &self.issuer
     }
-    pub fn key(&self, denom: u64) -> Result<Point, Error> {
+    pub fn key(&self, denom: Msat) -> Result<Point, Error> {
         self.keys
             .get(&denom)
             .copied()
             .ok_or(Error::UnknownDenomination(denom))
     }
     /// The denominations it issues, smallest first.
-    pub fn denominations(&self) -> impl DoubleEndedIterator<Item = u64> + '_ {
+    pub fn denominations(&self) -> impl DoubleEndedIterator<Item = Msat> + '_ {
         self.keys.keys().copied()
     }
 
@@ -128,7 +151,7 @@ impl Keyset {
         bytes.extend(self.issuer);
         bytes.extend((self.keys.len() as u32).to_be_bytes());
         for (denom, key) in &self.keys {
-            bytes.extend(denom.to_be_bytes());
+            bytes.extend(denom.msat().to_be_bytes());
             bytes.extend(key.0);
         }
         bytes
@@ -164,7 +187,10 @@ impl Keyset {
                 return Err(bad("noncanonical denomination order"));
             }
             previous = denom;
-            keys.insert(denom, Point(record[8..].try_into().expect("fixed record")));
+            keys.insert(
+                Msat::from_msat(denom),
+                Point(record[8..].try_into().expect("fixed record")),
+            );
         }
         let keyset = Self::from_parts(keys, issuer)?;
         if keyset.id != claimed_id {
@@ -179,7 +205,7 @@ impl Keyset {
 /// a certificate can acknowledge pending debt without producing an actual coin.
 #[derive(Clone)]
 pub struct IssuerKeys {
-    notes: BTreeMap<u64, Scalar>,
+    notes: BTreeMap<Msat, Scalar>,
     issuer: Scalar,
     id: [u8; 32],
 }
@@ -191,7 +217,7 @@ impl std::fmt::Debug for IssuerKeys {
 }
 
 impl IssuerKeys {
-    pub(crate) fn denomination_secret(&self, denom: u64) -> Result<&Scalar, Error> {
+    pub(crate) fn denomination_secret(&self, denom: Msat) -> Result<&Scalar, Error> {
         self.notes
             .get(&denom)
             .ok_or(Error::UnknownDenomination(denom))
@@ -206,38 +232,35 @@ impl IssuerKeys {
         &self.id
     }
 
+    /// Random keys of the [`denominations`] of `max_pow`.
     pub fn random(max_pow: u32) -> Result<Self, Error> {
-        if max_pow >= 64 {
-            return Err(bad("denomination exponent exceeds u64"));
-        }
-        let notes = (0..=max_pow)
-            .map(|power| (1u64 << power, crate::crypto::random_scalar()))
+        let notes = denominations(max_pow)?
+            .into_iter()
+            .map(|denom| (denom, crate::crypto::random_scalar()))
             .collect();
         Self::from_secrets(notes, crate::crypto::random_scalar())
     }
 
-    /// The keys of keyset `index` of an issuer seed, denominations 1 to
-    /// `2^max_pow`. Each `(index, max_pow)` gives independent keys.
+    /// The keys of keyset `index` of an issuer seed, of the
+    /// [`denominations`] of `max_pow`. Each `(index, max_pow)` gives
+    /// independent keys.
     pub fn from_seed(seed: &[u8; 32], index: u32, max_pow: u32) -> Result<Self, Error> {
-        if max_pow >= 64 {
-            return Err(bad("denomination exponent exceeds u64"));
-        }
         let path = [index.to_be_bytes(), max_pow.to_be_bytes()].concat();
-        let notes = (0..=max_pow)
-            .map(|power| {
-                let denom = 1u64 << power;
+        let notes = denominations(max_pow)?
+            .into_iter()
+            .map(|denom| {
                 let hash = tagged_hash(
-                    "licash/issuer/denomination/v2",
-                    &[seed, &path, &denom.to_be_bytes()],
+                    "licash/issuer/denomination/v3",
+                    &[seed, &path, &denom.msat().to_be_bytes()],
                 );
                 (denom, scalar_from_hash(&hash))
             })
             .collect();
-        let issuer = tagged_hash("licash/issuer/admission/v2", &[seed, &path]);
+        let issuer = tagged_hash("licash/issuer/admission/v3", &[seed, &path]);
         Self::from_secrets(notes, scalar_from_hash(&issuer))
     }
 
-    fn from_secrets(notes: BTreeMap<u64, Scalar>, issuer: Scalar) -> Result<Self, Error> {
+    fn from_secrets(notes: BTreeMap<Msat, Scalar>, issuer: Scalar) -> Result<Self, Error> {
         if issuer == Scalar::ZERO || notes.values().any(|k| *k == Scalar::ZERO) {
             return Err(Error::InvalidScalar);
         }
@@ -264,7 +287,7 @@ impl IssuerKeys {
 
     /// Stateless curve/DLEQ primitive only. It does not record issuance,
     /// promise unlinking, create accepted notes or replace durable Hub policy.
-    pub fn prove_blinded(&self, denom: u64, blinded: Point) -> Result<BlindProof, Error> {
+    pub fn prove_blinded(&self, denom: Msat, blinded: Point) -> Result<BlindProof, Error> {
         let key = self
             .notes
             .get(&denom)
@@ -286,7 +309,7 @@ impl IssuerKeys {
 #[derive(Clone, PartialEq, Eq)]
 pub struct BlindProof {
     keyset: [u8; 32],
-    denom: u64,
+    denom: Msat,
     blinded: Point,
     signature: Point,
     proof: crate::crypto::Dleq,
@@ -324,7 +347,7 @@ impl BlindProof {
         Ok(Point::from_projective(&point))
     }
 
-    pub fn verify(&self, keyset: &Keyset, denom: u64, blinded: &Point) -> Result<(), Error> {
+    pub fn verify(&self, keyset: &Keyset, denom: Msat, blinded: &Point) -> Result<(), Error> {
         if &self.keyset != keyset.id() || self.denom != denom || &self.blinded != blinded {
             return Err(bad("issuance context mismatch"));
         }
@@ -598,7 +621,7 @@ impl MintResponse {
         let p = &self.proof;
         let mut bytes = ISSUED_TAG.to_vec();
         bytes.extend(p.keyset);
-        bytes.extend(p.denom.to_be_bytes());
+        bytes.extend(p.denom.msat().to_be_bytes());
         bytes.extend(p.blinded.0);
         bytes.extend(p.signature.0);
         bytes.extend(p.proof.e.0);
@@ -615,7 +638,7 @@ impl MintResponse {
         let mut r = Reader::new(bytes, "issuance", ISSUED_TAG)?;
         let proof = BlindProof {
             keyset: r.array()?,
-            denom: r.u64()?,
+            denom: Msat::from_msat(r.u64()?),
             blinded: Point(r.array()?),
             signature: Point(r.array()?),
             proof: Dleq {
@@ -706,7 +729,7 @@ impl MintLedger {
         self.records.len()
     }
 
-    pub fn mint(&mut self, denom: u64, blinded: Point) -> Result<MintResponse, Error> {
+    pub fn mint(&mut self, denom: Msat, blinded: Point) -> Result<MintResponse, Error> {
         if let Some(record) = self.records.get(&blinded) {
             if record.proof.denom != denom {
                 return Err(bad("blinded point already has different mint terms"));
@@ -732,7 +755,7 @@ impl MintLedger {
 /// Public canonical message. Q is part of Y, not a detachable certificate.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Message {
-    denom: u64,
+    denom: Msat,
     owner: [u8; 32],
     hold: [u8; 32],
 }
@@ -744,8 +767,8 @@ impl std::fmt::Debug for Message {
 }
 
 impl Message {
-    pub fn new(denom: u64, owner: [u8; 32], hold: [u8; 32]) -> Result<Self, Error> {
-        if denom == 0 {
+    pub fn new(denom: Msat, owner: [u8; 32], hold: [u8; 32]) -> Result<Self, Error> {
+        if denom.is_zero() {
             return Err(bad("zero note denomination"));
         }
         k256::schnorr::VerifyingKey::from_bytes(&owner).map_err(|_| Error::InvalidPoint)?;
@@ -753,7 +776,7 @@ impl Message {
         Ok(Self { denom, owner, hold })
     }
 
-    pub fn denomination(&self) -> u64 {
+    pub fn denomination(&self) -> Msat {
         self.denom
     }
     pub fn owner(&self) -> &[u8; 32] {
@@ -774,7 +797,7 @@ impl Message {
     /// carrier. Untagged fields alone are not a note or an issuer proof.
     pub fn public_fields(&self) -> [u8; PUBLIC_FIELDS_BYTES] {
         let mut bytes = [0; PUBLIC_FIELDS_BYTES];
-        bytes[..8].copy_from_slice(&self.denom.to_be_bytes());
+        bytes[..8].copy_from_slice(&self.denom.msat().to_be_bytes());
         bytes[8..40].copy_from_slice(&self.owner);
         bytes[40..].copy_from_slice(&self.hold);
         bytes
@@ -785,7 +808,9 @@ impl Message {
             return Err(bad("public note field length"));
         }
         Self::new(
-            u64::from_be_bytes(bytes[..8].try_into().expect("checked field length")),
+            Msat::from_msat(u64::from_be_bytes(
+                bytes[..8].try_into().expect("checked field length"),
+            )),
             bytes[8..40].try_into().expect("checked field length"),
             bytes[40..].try_into().expect("checked field length"),
         )
@@ -968,7 +993,7 @@ impl std::fmt::Debug for Derivation {
 
 impl Derivation {
     pub fn derive(
-        denom: u64,
+        denom: Msat,
         spend_root: Point,
         hold_root: Point,
         shared: &[u8; 32],

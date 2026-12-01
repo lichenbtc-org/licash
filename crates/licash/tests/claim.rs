@@ -1,5 +1,6 @@
 //! Public metadata checks only. None of these objects is a recovery proof.
 use k256::Scalar;
+use licash::Msat;
 use licash::{
     authorization::{Authorization, SignedProposal},
     chain::ActivationRef,
@@ -18,7 +19,7 @@ fn point(value: u64) -> Point {
 }
 fn derive(index: u32) -> Derivation {
     Derivation::derive(
-        4,
+        Msat::sats(4),
         point(17),
         HoldRoot::from_seed(&[7; 32]).unwrap().public(),
         &[23; 32],
@@ -82,7 +83,9 @@ fn source_fixture_for_output(
     ephemeral: u64,
 ) -> (SignedProposal, Vec<Note>, Certificate) {
     let d = derive(0);
-    let proof = keys.prove_blinded(4, d.blinded().unwrap()).unwrap();
+    let proof = keys
+        .prove_blinded(Msat::sats(4), d.blinded().unwrap())
+        .unwrap();
     let input = Note::from_parts(
         keyset,
         *keyset.id(),
@@ -200,7 +203,8 @@ fn context_amount_item_order_keyset_and_full_messages_change_e() {
             3 => parts.items.reverse(),
             _ => {
                 let old = parts.items[0].message();
-                parts.items[0] = Item::Settled(Message::new(4, *old.hold(), *old.owner()).unwrap());
+                parts.items[0] =
+                    Item::Settled(Message::new(Msat::sats(4), *old.hold(), *old.owner()).unwrap());
                 parts.authorizations =
                     canonical(parts.items.iter().map(|i| i.message().clone()).collect());
             }

@@ -1,8 +1,9 @@
 use k256::Scalar;
+use licash::Msat;
 use licash::{
     crypto::{self, Point, ScalarBytes},
     note::Evidence,
-    note::{Derivation, HoldRoot, Keyset, Message, MintLedger, Note, MESSAGE_BYTES},
+    note::{Derivation, HoldRoot, Keyset, Message, MintLedger, Note, MAX_SAT_POW, MESSAGE_BYTES},
     spend::{ChainProfile, Output, Proposal, TimedLock, TimedTerms},
 };
 
@@ -16,7 +17,7 @@ fn point(key: u64) -> Point {
 
 fn derive(denom: u64, index: u32) -> Derivation {
     Derivation::derive(
-        denom,
+        Msat::sats(denom),
         point(17),
         HoldRoot::from_seed(&[7; 32]).unwrap().public(),
         &[23; 32],
@@ -28,7 +29,7 @@ fn derive(denom: u64, index: u32) -> Derivation {
 fn mint(ledger: &mut MintLedger, denom: u64, index: u32) -> Note {
     let output = derive(denom, index);
     ledger
-        .mint(denom, output.blinded().unwrap())
+        .mint(Msat::sats(denom), output.blinded().unwrap())
         .unwrap()
         .open(ledger.keyset(), &output)
         .unwrap()
@@ -229,8 +230,8 @@ fn output_target_unlink_commitment_and_ephemeral_are_bound() {
     let (ledger, notes, proposal) = fixture(false);
     let original = proposal.outputs()[0];
     for altered in [
-        Output::new(4, point(53), *original.unlink_commitment()).unwrap(),
-        Output::new(4, original.blinded(), [59; 32]).unwrap(),
+        Output::new(Msat::sats(4), point(53), *original.unlink_commitment()).unwrap(),
+        Output::new(Msat::sats(4), original.blinded(), [59; 32]).unwrap(),
     ] {
         let next = Proposal::new(
             ledger.keyset(),
@@ -260,7 +261,7 @@ fn output_target_unlink_commitment_and_ephemeral_are_bound() {
         d.unlink_commitment(),
         licash::note::unlink_commitment(&expected.seed)
     );
-    assert_eq!(original.denomination(), 4);
+    assert_eq!(original.denomination(), Msat::sats(4));
 }
 
 #[test]
@@ -297,8 +298,8 @@ fn decoder_rejects_truncation_counts_tags_trailing_and_invalid_points() {
             "field {field}"
         );
     }
-    assert!(Output::new(0, point(19), [0; 32]).is_err());
-    assert!(Output::new(4, Point([0; 33]), [0; 32]).is_err());
+    assert!(Output::new(Msat::sats(0), point(19), [0; 32]).is_err());
+    assert!(Output::new(Msat::sats(4), Point([0; 33]), [0; 32]).is_err());
 }
 
 #[test]
@@ -371,8 +372,8 @@ fn contextual_verification_is_required_after_successful_structural_decoding() {
         } else {
             pay_count_offset() + 4
         };
-        bytes[start..start + 8].copy_from_slice(&3u64.to_be_bytes());
-        bytes[start + OUT_BYTES..start + OUT_BYTES + 8].copy_from_slice(&5u64.to_be_bytes());
+        bytes[start..start + 8].copy_from_slice(&3_000u64.to_be_bytes());
+        bytes[start + OUT_BYTES..start + OUT_BYTES + 8].copy_from_slice(&5_000u64.to_be_bytes());
         // Each branch still totals eight, but these keys do not exist.
         let decoded = Proposal::from_commitment_bytes(&bytes).unwrap();
         assert!(decoded.verify(ledger.keyset(), &notes).is_err());
@@ -404,15 +405,18 @@ fn source_vectors_are_not_limited_by_the_32_claim_item_ceiling() {
 
 #[test]
 fn aggregate_values_are_exact_u128_not_wrapping_u64() {
-    let mut ledger = MintLedger::fresh(63).unwrap();
+    // Three of the largest notes are worth more than a u64 of millisatoshis.
+    let mut ledger = MintLedger::fresh(MAX_SAT_POW).unwrap();
     let notes = vec![
-        mint(&mut ledger, 1u64 << 63, 0),
-        mint(&mut ledger, 1u64 << 63, 1),
+        mint(&mut ledger, 1u64 << MAX_SAT_POW, 0),
+        mint(&mut ledger, 1u64 << MAX_SAT_POW, 1),
+        mint(&mut ledger, 1u64 << MAX_SAT_POW, 3),
         mint(&mut ledger, 1, 2),
     ];
     let pay = vec![
-        output(1u64 << 63, 10),
-        output(1u64 << 63, 11),
+        output(1u64 << MAX_SAT_POW, 10),
+        output(1u64 << MAX_SAT_POW, 11),
+        output(1u64 << MAX_SAT_POW, 13),
         output(1, 12),
     ];
     let proposal = Proposal::new(ledger.keyset(), &notes, point(19), pay, None).unwrap();
@@ -437,20 +441,21 @@ fn all_valid_issuance_evidence_variants_share_the_same_proposal_identity() {
     let scalar = Scalar::from(31u64);
     let public = point(31);
     let credential = point(43).x_only();
-    let mut records = 4u64.to_be_bytes().to_vec();
+    let mut records = 4_000u64.to_be_bytes().to_vec();
     records.extend(public.0);
     let format = crypto::tagged_hash(
-        "licash/note-format/v5",
+        "licash/note-format/v6",
         &[
-            b"licash/note/v3",
+            b"licash/note/v4",
             b"LICASH-V2-secp256k1_XMD:SHA-256_SSWU_RO_",
+            b"msat",
         ],
     );
     let id = crypto::tagged_hash(
-        "licash/keyset/v2",
+        "licash/keyset/v3",
         &[&format, &credential, &1u32.to_be_bytes(), &records],
     );
-    let mut encoded = b"LICASH-KS\x05".to_vec();
+    let mut encoded = b"LICASH-KS\x06".to_vec();
     encoded.extend(id);
     encoded.extend(credential);
     encoded.extend(1u32.to_be_bytes());
@@ -515,5 +520,5 @@ fn all_valid_issuance_evidence_variants_share_the_same_proposal_identity() {
             expected = Some(proposal.id());
         }
     }
-    assert!(Message::new(0, point(17).x_only(), point(19).x_only()).is_err());
+    assert!(Message::new(Msat::sats(0), point(17).x_only(), point(19).x_only()).is_err());
 }

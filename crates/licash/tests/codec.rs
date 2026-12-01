@@ -1,4 +1,5 @@
 use k256::Scalar;
+use licash::Msat;
 use licash::{
     address::{Ephemeral, OwnerKeys},
     authorization::{Authorization, Grant, PreparedGrant, SignedProposal},
@@ -8,7 +9,7 @@ use licash::{
     spend::{Output, Proposal},
 };
 
-const NOTE_TAG: &[u8] = b"LICASH-NT\x05";
+const NOTE_TAG: &[u8] = b"LICASH-NT\x06";
 /// Tag, keyset, public fields, C, evidence tag, DLEQ, blinding, commitment.
 const LINKED_NOTE_BYTES: usize = 10 + 32 + 72 + 33 + 1 + 64 + 32 + 66;
 
@@ -23,10 +24,10 @@ struct Fixture {
 /// A note of `denom` to `owner` with ordinary issuance evidence.
 fn issue(keys: &IssuerKeys, keyset: &Keyset, owner: &OwnerKeys, denom: u64) -> (Derivation, Note) {
     let d = Ephemeral::random()
-        .derive(&owner.address(), denom, Branch::Pay, 0)
+        .derive(&owner.address(), Msat::sats(denom), Branch::Pay, 0)
         .unwrap();
     let b = d.blinded().unwrap();
-    let proof = keys.prove_blinded(denom, b).unwrap();
+    let proof = keys.prove_blinded(Msat::sats(denom), b).unwrap();
     let note = Note::from_parts(
         keyset,
         *keyset.id(),
@@ -67,7 +68,7 @@ fn fixture() -> Fixture {
         &keyset,
         &notes,
         e.public(),
-        vec![out(&bob, 4, 0), out(&alice, 2, 1)],
+        vec![out(&bob, Msat::sats(4), 0), out(&alice, Msat::sats(2), 1)],
         None,
     )
     .unwrap();
@@ -173,7 +174,7 @@ fn a_peek_reads_what_a_note_claims_without_verifying_it() {
     let peek = Note::peek(&bytes).unwrap();
     assert_eq!(&peek.keyset, f.keyset.id());
     assert_eq!(&peek.message, note.message());
-    assert_eq!(peek.message.denomination(), 4);
+    assert_eq!(peek.message.denomination(), Msat::sats(4));
     assert!(!peek.unlinked);
     refuses_framing_errors(&bytes, |b| Note::peek(b).is_ok());
     // An unlinked form that does not verify still frames, and says so.
@@ -244,7 +245,15 @@ fn a_keyset_lists_its_denominations_and_keeps_them_through_its_bytes() {
         .unwrap()
         .keyset()
         .unwrap();
-    assert_eq!(keyset.denominations().collect::<Vec<_>>(), [1, 2, 4, 8]);
+    let msat = |amounts: &[u64]| {
+        amounts
+            .iter()
+            .map(|m| Msat::from_msat(*m))
+            .collect::<Vec<_>>()
+    };
+    let expected = msat(&[1, 5, 10, 50, 100, 500, 1_000, 2_000, 4_000, 8_000]);
+    assert_eq!(keyset.denominations().collect::<Vec<_>>(), expected);
     let back = Keyset::from_bytes(&keyset.to_bytes()).unwrap();
-    assert_eq!(back.denominations().rev().collect::<Vec<_>>(), [8, 4, 2, 1]);
+    let reversed: Vec<_> = expected.into_iter().rev().collect();
+    assert_eq!(back.denominations().rev().collect::<Vec<_>>(), reversed);
 }

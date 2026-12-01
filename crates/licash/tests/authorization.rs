@@ -1,4 +1,5 @@
 use k256::Scalar;
+use licash::Msat;
 use licash::{
     authorization::{Authorization, Grant, PreparedGrant, SignedProposal},
     crypto::{self, Point, Signature},
@@ -14,7 +15,7 @@ fn point(key: u64) -> Point {
 
 fn derive_amount(denom: u64, index: u32) -> Derivation {
     Derivation::derive(
-        denom,
+        Msat::sats(denom),
         point(17),
         HoldRoot::from_seed(&[7; 32]).unwrap().public(),
         &[23; 32],
@@ -41,7 +42,7 @@ fn owner(index: u32) -> Scalar {
 fn input(keys: &IssuerKeys, keyset: &Keyset, index: u32) -> Note {
     let d = derive(index);
     let b = d.blinded().unwrap();
-    let proof = keys.prove_blinded(4, b).unwrap();
+    let proof = keys.prove_blinded(Msat::sats(4), b).unwrap();
     Note::from_parts(
         keyset,
         *keyset.id(),
@@ -397,7 +398,7 @@ fn the_issuer_proofs_and_owner_commitments_bind_every_packet_field_order_and_cou
                 grant.packets.pop();
             }
             3 => grant.packets.swap(0, 1),
-            4 => grant.packets[0].denom = 2,
+            4 => grant.packets[0].denom = Msat::sats(2),
             5 => grant.packets[0].blinded = point(79),
             6 => grant.packets[0].sealed = point(79),
             7 => grant.packets[0].seal.s_t.0[31] ^= 1,
@@ -477,7 +478,7 @@ fn authenticated_keysets_notes_and_the_exact_source_are_checked_again() {
 fn output_unlink_authority_is_checked_when_opening_not_inferred_from_a_curve_target() {
     let (keys, keyset, notes, proposal) = fixture();
     let mut outputs = proposal.outputs().to_vec();
-    outputs[0] = Output::new(4, outputs[0].blinded(), [101; 32]).unwrap();
+    outputs[0] = Output::new(Msat::sats(4), outputs[0].blinded(), [101; 32]).unwrap();
     let changed = Proposal::new(&keyset, &notes, point(19), outputs, None).unwrap();
     let prepared = PreparedGrant::new(&keys, &changed).unwrap();
     let signed = SignedProposal::sign(

@@ -10,6 +10,7 @@ use bitcoin::{
     transaction, Amount, Block, OutPoint, ScriptBuf, Transaction, TxIn, TxOut, Txid,
 };
 use k256::Scalar;
+use licash::Msat;
 use licash::{
     authorization::{Authorization, PreparedGrant, SignedProposal},
     base::{Base, ChainTerms, Close, Fees, GraphTerms, Limits, Parts, Party, Recipe},
@@ -18,7 +19,7 @@ use licash::{
     crypto::{self, Point},
     hold,
     note::Evidence as Issuance,
-    note::{Derivation, HoldRoot, IssuerKeys, Keyset, Note},
+    note::{Derivation, HoldRoot, IssuerKeys, Keyset, Note, MAX_SAT_POW},
     recovery::{
         self, disclosures, evidence_from_bytes, evidence_to_bytes, ActivationWitness, Evidence,
         Filing, Format, Owed, Publication, SourceWitness, Witness,
@@ -118,7 +119,14 @@ fn base_at(keyset: Keyset, id: u32) -> Base {
 
 /// Wallet-side derivation: a holder output at (shared, index).
 fn derive(root: u64, hold: &HoldRoot, denom: u64, shared: u8, index: u32) -> Derivation {
-    Derivation::derive(denom, point(root), hold.public(), &[shared; 32], index).unwrap()
+    Derivation::derive(
+        Msat::sats(denom),
+        point(root),
+        hold.public(),
+        &[shared; 32],
+        index,
+    )
+    .unwrap()
 }
 fn owner(root: u64, shared: u8, index: u32) -> Scalar {
     Scalar::from(root)
@@ -1145,7 +1153,7 @@ fn a_withheld_granted_payment_is_countered_only_by_publishing_its_unlock() {
         panic!("granted fixture");
     };
     let found = grant.unlock_in(&posted.values).unwrap();
-    let mut opened = 0;
+    let mut opened = Msat::ZERO;
     for (index, d) in w.paid.iter().chain(&w.change).enumerate() {
         let note = w
             .signed
@@ -1154,7 +1162,7 @@ fn a_withheld_granted_payment_is_countered_only_by_publishing_its_unlock() {
         note.verify(&keyset).unwrap();
         opened += note.message().denomination();
     }
-    assert_eq!(opened, 128);
+    assert_eq!(opened, Msat::sats(128));
     assert!(grant.unlock_in(&[[0; 32]; 32]).is_none());
 }
 
@@ -1298,10 +1306,11 @@ fn second_claim_of_an_input_voids_the_outputs_of_a_lock_of_the_holders_own_notes
 /// denominations of the surviving items add up to.
 #[test]
 fn surviving_value_beyond_u64_is_capped_at_the_request() {
-    let o = open_with(63);
+    // Three of the largest notes are worth more than a u64 of millisatoshis.
+    let o = open_with(MAX_SAT_POW);
     let keyset = o.base.parts().keyset.clone();
     let ds: Vec<_> = (0..3)
-        .map(|i| derive(SPEND, &hold(), 1 << 63, 23, i))
+        .map(|i| derive(SPEND, &hold(), 1 << MAX_SAT_POW, 23, i))
         .collect();
     let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
     let items = ds
@@ -1319,7 +1328,7 @@ fn surviving_value_beyond_u64_is_capped_at_the_request() {
             &o,
             &notes[..1],
             &[owner(SPEND, 23, 0)],
-            vec![bob(1 << 63, 0)],
+            vec![bob(1 << MAX_SAT_POW, 0)],
         ),
         notes: notes[..1].to_vec(),
         unlock: None,
@@ -1332,6 +1341,75 @@ fn surviving_value_beyond_u64_is_capped_at_the_request() {
     };
     let c = decide(&o, &request, &p, &witness, &[spent], None).unwrap();
     assert_eq!((c.mask, c.owed), (0b1, 128));
+}
+
+/// Notes count millisatoshis and a claim whole satoshis: a claim asks at
+/// most the whole satoshis of its notes, and is owed the whole satoshis of
+/// those no evidence voided, the millisatoshis below one dropped.
+#[test]
+fn a_claim_of_notes_below_a_satoshi_is_owed_their_whole_satoshis() {
+    let o = open();
+    let keyset = o.base.parts().keyset.clone();
+    let msat = |m| Msat::from_msat(m);
+    let ds: Vec<_> = [500, 500, 100, 1_000]
+        .into_iter()
+        .enumerate()
+        .map(|(i, m)| {
+            Derivation::derive(msat(m), point(SPEND), hold().public(), &[23; 32], i as u32).unwrap()
+        })
+        .collect();
+    let notes: Vec<_> = ds.iter().map(|d| mint(&o.issuer, &keyset, d)).collect();
+    let items = || -> Vec<_> {
+        ds.iter()
+            .map(|d| Item::Settled(d.message().clone()))
+            .collect()
+    };
+    // 2,100 msat: 2 sat may be asked, not 3.
+    let p = o.base.parts();
+    let context = claim::Context {
+        base: o.base.digest(),
+        deposit: p.deposit,
+        cap: p.cap,
+    };
+    let mut authorizations: Vec<_> = ds.iter().map(|d| d.message().clone()).collect();
+    authorizations.sort_by_key(|m| m.identifier().unwrap());
+    let parts = || claim::Parts {
+        items: items(),
+        sources: vec![],
+        activations: vec![],
+        authorizations: authorizations.clone(),
+    };
+    assert!(UnsignedClaim::new(context, &keyset, 3, parts(), LIMIT).is_err());
+    let unsigned = claim(&o, items(), vec![], vec![], &ds, 2);
+    let p = Publication::sign(unsigned, &hold_keys(&ds), LIMIT).unwrap();
+    let request = Request {
+        amount: 2,
+        claim_digest: *p.claim().digest(),
+    };
+    let witness = Witness {
+        notes: notes.clone(),
+        sources: vec![],
+        activations: vec![],
+        funded: vec![],
+    };
+    let uncontested = decide(&o, &request, &p, &witness, &[], None).unwrap();
+    assert_eq!(uncontested.owed, 2);
+    // Spending a 500 msat note leaves 1,600 msat: 1 sat owed.
+    let spent = Evidence::Spend {
+        signed: spend(
+            &o,
+            &notes[..1],
+            &[owner(SPEND, 23, 0)],
+            vec![Output::from_derivation(
+                &Derivation::derive(msat(500), point(41), hold().public(), &[29; 32], 0).unwrap(),
+            )
+            .unwrap()],
+        ),
+        notes: notes[..1].to_vec(),
+        unlock: None,
+    };
+    let c = decide(&o, &request, &p, &witness, &[spent], None).unwrap();
+    assert_eq!((c.mask, c.owed), (0b1, 1));
 }
 
 #[test]

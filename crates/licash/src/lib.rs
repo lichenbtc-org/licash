@@ -10,6 +10,7 @@
 //! `codec` holds the canonical bytes of what parties exchange.
 
 pub mod address;
+pub mod amount;
 pub mod authorization;
 pub mod base;
 pub mod chain;
@@ -29,6 +30,8 @@ pub mod source;
 pub mod spend;
 pub mod unlink;
 
+pub use amount::Msat;
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Error {
     #[error("invalid point encoding")]
@@ -39,8 +42,8 @@ pub enum Error {
     BadDleq,
     #[error("signature does not verify")]
     BadSignature,
-    #[error("unknown denomination {0}")]
-    UnknownDenomination(u64),
+    #[error("unknown denomination of {0:?}")]
+    UnknownDenomination(Msat),
     #[error("{0}")]
     Protocol(String),
 }

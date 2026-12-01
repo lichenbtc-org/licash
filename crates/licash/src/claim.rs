@@ -6,6 +6,7 @@
 //! source-body matching, positive activation, publication or final-D authority.
 
 use crate::{
+    amount::MSAT_PER_SAT,
     chain::ActivationRef,
     crypto::{tagged_hash, Point, ScalarBytes},
     hold,
@@ -329,10 +330,12 @@ impl UnsignedClaim {
                 }
             };
             if !fallback {
-                value += u128::from(item.message().denomination());
+                value += u128::from(item.message().denomination().msat());
             }
         }
-        if u128::from(amount) > value {
+        // The amount is in whole satoshis, the notes' value in
+        // millisatoshis: at most the whole satoshis of it.
+        if u128::from(amount) > value / u128::from(MSAT_PER_SAT) {
             return Err(bad("claim amount exceeds nonfallback face value"));
         }
         if branches.len() != sources.len() {

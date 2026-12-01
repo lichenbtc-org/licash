@@ -1,4 +1,5 @@
 use k256::Scalar;
+use licash::Msat;
 use licash::{
     authorization::{Authorization, SignedProposal},
     crypto::{self, Point, Signature},
@@ -13,7 +14,7 @@ fn point(key: u64) -> Point {
 }
 fn derive(index: u32) -> Derivation {
     Derivation::derive(
-        4,
+        Msat::sats(4),
         point(17),
         HoldRoot::from_seed(&[7; 32]).unwrap().public(),
         &[23; 32],
@@ -36,7 +37,9 @@ fn fixture() -> (IssuerKeys, Keyset, Vec<Note>, SignedProposal) {
         .into_iter()
         .map(|i| {
             let d = derive(i);
-            let proof = keys.prove_blinded(4, d.blinded().unwrap()).unwrap();
+            let proof = keys
+                .prove_blinded(Msat::sats(4), d.blinded().unwrap())
+                .unwrap();
             Note::from_parts(
                 &keyset,
                 *keyset.id(),
@@ -480,17 +483,17 @@ fn receipt_authentication_rechecks_the_expected_keyset_and_each_declared_denomin
     ] {
         let mut bytes = signed.proposal().commitment_bytes();
         let amount_at = if at == input_at {
-            at + b"licash/note/v3".len()
+            at + b"licash/note/v4".len()
         } else {
             at
         };
-        bytes[amount_at..amount_at + 8].copy_from_slice(&7u64.to_be_bytes());
-        bytes[amount_at + width..amount_at + width + 8].copy_from_slice(&1u64.to_be_bytes());
+        bytes[amount_at..amount_at + 8].copy_from_slice(&7_000u64.to_be_bytes());
+        bytes[amount_at + width..amount_at + width + 8].copy_from_slice(&1_000u64.to_be_bytes());
         let unsupported = Proposal::from_commitment_bytes(&bytes).unwrap();
         assert_eq!(
             cert.authenticate_source(&keyset, &unsupported, signed.signatures())
                 .unwrap_err(),
-            licash::Error::UnknownDenomination(7)
+            licash::Error::UnknownDenomination(Msat::sats(7))
         );
     }
 }

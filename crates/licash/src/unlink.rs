@@ -30,7 +30,7 @@ use crate::{
         MintResponse, Note,
     },
     spend::Output,
-    Error,
+    Error, Msat,
 };
 
 const REQUEST_TAG: &[u8] = b"LICASH-UL\x02";
@@ -49,7 +49,7 @@ fn bad(reason: &str) -> Error {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Request {
     keyset: [u8; 32],
-    denom: u64,
+    denom: Msat,
     blinded: Point,
     capability: [u8; 32],
     challenge: ScalarBytes,
@@ -65,7 +65,7 @@ impl Request {
     pub fn keyset(&self) -> &[u8; 32] {
         &self.keyset
     }
-    pub fn denomination(&self) -> u64 {
+    pub fn denomination(&self) -> Msat {
         self.denom
     }
     /// The issuance's blinded point `B`, which names its nonce.
@@ -86,7 +86,7 @@ impl Request {
         for part in [
             REQUEST_TAG,
             &self.keyset,
-            &self.denom.to_be_bytes(),
+            &self.denom.msat().to_be_bytes(),
             &self.blinded.0,
             &self.capability,
             &self.challenge.0,
@@ -102,7 +102,7 @@ impl Request {
         let mut r = Reader::new(bytes, "unlink request", REQUEST_TAG)?;
         let request = Self {
             keyset: r.array()?,
-            denom: r.u64()?,
+            denom: Msat::from_msat(r.u64()?),
             blinded: Point(r.array()?),
             capability: r.array()?,
             challenge: ScalarBytes(r.array()?),
@@ -147,7 +147,7 @@ impl Answer {
 #[derive(Clone)]
 pub struct Nonce {
     keyset: [u8; 32],
-    denom: u64,
+    denom: Msat,
     blinded: Point,
     commitment: [u8; 32],
     w: ScalarBytes,
@@ -174,7 +174,7 @@ impl Nonce {
             &[
                 secret,
                 keyset.id(),
-                &output.denomination().to_be_bytes(),
+                &output.denomination().msat().to_be_bytes(),
                 &output.blinded().0,
                 output.unlink_commitment(),
             ],
@@ -200,7 +200,7 @@ impl Nonce {
     pub fn keyset(&self) -> &[u8; 32] {
         &self.keyset
     }
-    pub fn denomination(&self) -> u64 {
+    pub fn denomination(&self) -> Msat {
         self.denom
     }
     /// The issuance's blinded point `B`, which names this nonce.
@@ -433,7 +433,7 @@ mod tests {
         let keyset = keys.keyset().unwrap();
         let owner = OwnerKeys::from_seed(&[1; 32]).unwrap();
         let d = Ephemeral::random()
-            .derive(&owner.address(), 4, Branch::Pay, 0)
+            .derive(&owner.address(), Msat::sats(4), Branch::Pay, 0)
             .unwrap();
         let nonce = Nonce::new(&keyset, &Output::from_derivation(&d).unwrap()).unwrap();
         let bytes = nonce.issue(&keys).unwrap().to_bytes();
@@ -447,7 +447,7 @@ mod tests {
         let blinded = d.blinded().unwrap().to_projective().unwrap();
         let commit = nonce.commit().unwrap();
         let (_, seal) = crypto::seal_prove(
-            keys.denomination_secret(4).unwrap(),
+            keys.denomination_secret(Msat::sats(4)).unwrap(),
             &unlock,
             &blinded,
             &mask,

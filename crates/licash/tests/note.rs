@@ -1,4 +1,5 @@
 use k256::Scalar;
+use licash::Msat;
 use licash::{
     crypto::{self, Point, ScalarBytes},
     ec::Pt,
@@ -11,7 +12,7 @@ fn point(key: u64) -> Point {
 }
 
 fn derive(index: u32, hold: &HoldRoot) -> Derivation {
-    Derivation::derive(1, point(17), hold.public(), &[23; 32], index).unwrap()
+    Derivation::derive(Msat::sats(1), point(17), hold.public(), &[23; 32], index).unwrap()
 }
 
 #[test]
@@ -21,8 +22,9 @@ fn canonical_message_binds_amount_owner_and_hold_key() {
     let message = output.message();
     let bytes = message.to_bytes();
     assert_eq!(MESSAGE_BYTES, 86);
-    assert_eq!(&bytes[..14], b"licash/note/v3");
-    assert_eq!(&bytes[14..22], &1u64.to_be_bytes());
+    assert_eq!(&bytes[..14], b"licash/note/v4");
+    // The denomination, 1 sat, in millisatoshis.
+    assert_eq!(&bytes[14..22], &1_000u64.to_be_bytes());
     assert_eq!(&bytes[22..54], message.owner());
     assert_eq!(&bytes[54..], message.hold());
     assert_eq!(Message::from_bytes(&bytes).unwrap(), *message);
@@ -53,11 +55,13 @@ fn invalid_encodings_do_not_acquire_default_authority() {
     let mut wrong_tag = bytes;
     wrong_tag[13] = b'1';
     assert!(Message::from_bytes(&wrong_tag).is_err());
-    assert!(Message::new(0, point(17).x_only(), point(29).x_only()).is_err());
-    assert!(Message::new(1, [0xff; 32], point(29).x_only()).is_err());
-    assert!(Message::new(1, point(17).x_only(), [0xff; 32]).is_err());
-    assert!(Derivation::derive(1, Point([0; 33]), root.public(), &[23; 32], 0).is_err());
-    assert!(Derivation::derive(1, point(17), Point([0; 33]), &[23; 32], 0).is_err());
+    assert!(Message::new(Msat::sats(0), point(17).x_only(), point(29).x_only()).is_err());
+    assert!(Message::new(Msat::sats(1), [0xff; 32], point(29).x_only()).is_err());
+    assert!(Message::new(Msat::sats(1), point(17).x_only(), [0xff; 32]).is_err());
+    assert!(
+        Derivation::derive(Msat::sats(1), Point([0; 33]), root.public(), &[23; 32], 0).is_err()
+    );
+    assert!(Derivation::derive(Msat::sats(1), point(17), Point([0; 33]), &[23; 32], 0).is_err());
 }
 
 #[test]
@@ -203,7 +207,7 @@ fn all_32_outputs_have_independent_hold_keys_and_identifiers() {
 /// neither equality nor what a copy or a re-decoded message computes.
 #[test]
 fn a_remembered_identifier_does_not_change_the_message() {
-    let fresh = || Message::new(8, point(17).x_only(), point(29).x_only()).unwrap();
+    let fresh = || Message::new(Msat::sats(8), point(17).x_only(), point(29).x_only()).unwrap();
     let (used, untouched) = (fresh(), fresh());
     let y = used.identifier().unwrap();
     assert_eq!(used.identifier().unwrap(), y);
@@ -217,6 +221,6 @@ fn a_remembered_identifier_does_not_change_the_message() {
             .unwrap(),
         y
     );
-    let other = Message::new(8, point(17).x_only(), point(31).x_only()).unwrap();
+    let other = Message::new(Msat::sats(8), point(17).x_only(), point(31).x_only()).unwrap();
     assert!(other != used && other.identifier().unwrap() != y);
 }

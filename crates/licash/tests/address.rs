@@ -1,4 +1,5 @@
 use k256::Scalar;
+use licash::Msat;
 use licash::{
     address::{index, Address, Ephemeral, OwnerKeys, ScanKey, ADDRESS_BYTES, REFUND_INDEX},
     claim::Branch,
@@ -13,17 +14,21 @@ fn keys(seed: u8) -> OwnerKeys {
 
 fn note(ledger: &mut MintLedger, owner: &OwnerKeys, denom: u64, position: usize) -> Note {
     let output = Ephemeral::random()
-        .derive(&owner.address(), denom, Branch::Pay, position)
+        .derive(&owner.address(), Msat::sats(denom), Branch::Pay, position)
         .unwrap();
     ledger
-        .mint(denom, output.blinded().unwrap())
+        .mint(Msat::sats(denom), output.blinded().unwrap())
         .unwrap()
         .open(ledger.keyset(), &output)
         .unwrap()
 }
 
 fn out(e: &Ephemeral, to: &OwnerKeys, denom: u64, branch: Branch, position: usize) -> Output {
-    Output::from_derivation(&e.derive(&to.address(), denom, branch, position).unwrap()).unwrap()
+    Output::from_derivation(
+        &e.derive(&to.address(), Msat::sats(denom), branch, position)
+            .unwrap(),
+    )
+    .unwrap()
 }
 
 /// Alice pays Bob 6 of her 8 (outputs 4 and 2 to Bob at positions 0 and 2,
@@ -49,7 +54,7 @@ fn payment(ledger: &mut MintLedger, alice: &OwnerKeys, bob: &OwnerKeys) -> (Ephe
     (e, proposal)
 }
 
-fn found(scan: &ScanKey, proposal: &Proposal) -> Vec<(Branch, u32, u64)> {
+fn found(scan: &ScanKey, proposal: &Proposal) -> Vec<(Branch, u32, Msat)> {
     scan.receive(proposal)
         .unwrap()
         .into_iter()
@@ -65,10 +70,12 @@ fn payer_and_recipient_derive_the_same_receipt_secret_and_outputs() {
         e.shared(&bob.address()).unwrap(),
         bob.scan_key().shared(&e.public()).unwrap()
     );
-    let paid = e.derive(&bob.address(), 4, Branch::Pay, 3).unwrap();
+    let paid = e
+        .derive(&bob.address(), Msat::sats(4), Branch::Pay, 3)
+        .unwrap();
     let seen = bob
         .scan_key()
-        .derive(&e.public(), 4, Branch::Pay, 3)
+        .derive(&e.public(), Msat::sats(4), Branch::Pay, 3)
         .unwrap();
     assert_eq!(paid.message(), seen.message());
     assert_eq!(paid.blinded().unwrap(), seen.blinded().unwrap());
@@ -94,11 +101,17 @@ fn each_party_recognizes_exactly_its_outputs_in_both_branches() {
     let (_, proposal) = payment(&mut ledger, &alice, &bob);
     assert_eq!(
         found(bob.scan_key(), &proposal),
-        vec![(Branch::Pay, 0, 4), (Branch::Pay, 2, 2)]
+        vec![
+            (Branch::Pay, 0, Msat::sats(4)),
+            (Branch::Pay, 2, Msat::sats(2))
+        ]
     );
     assert_eq!(
         found(alice.scan_key(), &proposal),
-        vec![(Branch::Pay, 1, 2), (Branch::Refund, 0, 8)]
+        vec![
+            (Branch::Pay, 1, Msat::sats(2)),
+            (Branch::Refund, 0, Msat::sats(8))
+        ]
     );
     assert!(found(carol.scan_key(), &proposal).is_empty());
 }
@@ -161,14 +174,16 @@ fn derivation_indices_put_refunds_in_their_own_space() {
     let bob = keys(2);
     let e = Ephemeral::random();
     let direct = Derivation::derive(
-        4,
+        Msat::sats(4),
         bob.address().spend(),
         bob.address().hold(),
         &e.shared(&bob.address()).unwrap(),
         REFUND_INDEX + 2,
     )
     .unwrap();
-    let derived = e.derive(&bob.address(), 4, Branch::Refund, 2).unwrap();
+    let derived = e
+        .derive(&bob.address(), Msat::sats(4), Branch::Refund, 2)
+        .unwrap();
     assert_eq!(direct.message(), derived.message());
 }
 

@@ -1,7 +1,8 @@
 use k256::Scalar;
+use licash::Msat;
 use licash::{
     crypto::{self, Point},
-    note::{Derivation, HoldRoot, IssuerKeys, Keyset},
+    note::{Derivation, HoldRoot, IssuerKeys, Keyset, MAX_SAT_POW, SUB_SAT},
 };
 
 #[test]
@@ -14,7 +15,7 @@ fn fresh_keys_and_strict_metadata_are_namespaced() {
         keyset.id()
     );
     let bytes = keyset.to_bytes();
-    let records = &bytes[b"LICASH-KS\x05".len() + 68..];
+    let records = &bytes[b"LICASH-KS\x06".len() + 68..];
     let mut old_parts: Vec<&[u8]> = vec![keyset.issuer()];
     for record in records.as_chunks::<41>().0 {
         old_parts.push(record);
@@ -34,7 +35,7 @@ fn fresh_keys_and_strict_metadata_are_namespaced() {
 fn metadata_rejects_wrong_ids_lengths_order_and_curve_keys() {
     let keyset = IssuerKeys::random(2).unwrap().keyset().unwrap();
     let original = keyset.to_bytes();
-    let tag = b"LICASH-KS\x05".len();
+    let tag = b"LICASH-KS\x06".len();
     let records = tag + 32 + 32 + 4;
     for mutation in 0..7 {
         let mut bytes = original.clone();
@@ -62,31 +63,31 @@ fn blinded_proof_is_scoped_to_the_new_keyset_denomination_and_target() {
     let keyset = issuer.keyset().unwrap();
     let hold = HoldRoot::from_seed(&[7; 32]).unwrap();
     let spend = Point::from_projective(&crypto::generator_mul(&Scalar::from(17u64)));
-    let output = Derivation::derive(4, spend, hold.public(), &[23; 32], 0).unwrap();
+    let output = Derivation::derive(Msat::sats(4), spend, hold.public(), &[23; 32], 0).unwrap();
     let blinded = output.blinded().unwrap();
-    let proof = issuer.prove_blinded(4, blinded).unwrap();
-    proof.verify(&keyset, 4, &blinded).unwrap();
-    assert!(proof.verify(&keyset, 2, &blinded).is_err());
+    let proof = issuer.prove_blinded(Msat::sats(4), blinded).unwrap();
+    proof.verify(&keyset, Msat::sats(4), &blinded).unwrap();
+    assert!(proof.verify(&keyset, Msat::sats(2), &blinded).is_err());
     assert!(proof
         .verify(
             &IssuerKeys::random(3).unwrap().keyset().unwrap(),
-            4,
+            Msat::sats(4),
             &blinded
         )
         .is_err());
-    assert!(proof.verify(&keyset, 4, &spend).is_err());
-    assert!(issuer.prove_blinded(3, blinded).is_err());
-    assert!(issuer.prove_blinded(4, Point([0; 33])).is_err());
+    assert!(proof.verify(&keyset, Msat::sats(4), &spend).is_err());
+    assert!(issuer.prove_blinded(Msat::sats(3), blinded).is_err());
+    assert!(issuer.prove_blinded(Msat::sats(4), Point([0; 33])).is_err());
     let c = crypto::unblind(
         &proof.signature().to_projective().unwrap(),
         &output.blinding().to_scalar().unwrap(),
-        &keyset.key(4).unwrap().to_projective().unwrap(),
+        &keyset.key(Msat::sats(4)).unwrap().to_projective().unwrap(),
     );
     assert_eq!(
         proof.open_point(&keyset, &output).unwrap(),
         Point::from_projective(&c)
     );
-    let other = Derivation::derive(4, spend, hold.public(), &[23; 32], 1).unwrap();
+    let other = Derivation::derive(Msat::sats(4), spend, hold.public(), &[23; 32], 1).unwrap();
     assert!(proof.open_point(&keyset, &other).is_err());
     assert_eq!(format!("{proof:?}"), "BlindProof(..)");
 }
@@ -94,7 +95,7 @@ fn blinded_proof_is_scoped_to_the_new_keyset_denomination_and_target() {
 #[test]
 fn signing_keys_cannot_be_reused_even_with_a_recomputed_metadata_id() {
     let original = IssuerKeys::random(2).unwrap().keyset().unwrap().to_bytes();
-    let tag = b"LICASH-KS\x05".len();
+    let tag = b"LICASH-KS\x06".len();
     let start = tag + 68;
     for mutation in 0..4 {
         let mut bytes = original.clone();
@@ -113,14 +114,15 @@ fn signing_keys_cannot_be_reused_even_with_a_recomputed_metadata_id() {
             _ => bytes[start + 8..start + 41].fill(0),
         }
         let format = crypto::tagged_hash(
-            "licash/note-format/v5",
+            "licash/note-format/v6",
             &[
-                b"licash/note/v3",
+                b"licash/note/v4",
                 b"LICASH-V2-secp256k1_XMD:SHA-256_SSWU_RO_",
+                b"msat",
             ],
         );
         let id = crypto::tagged_hash(
-            "licash/keyset/v2",
+            "licash/keyset/v3",
             &[
                 &format,
                 &bytes[tag + 32..tag + 64],
@@ -134,16 +136,24 @@ fn signing_keys_cannot_be_reused_even_with_a_recomputed_metadata_id() {
 }
 
 #[test]
-fn the_full_u64_binary_denomination_range_has_distinct_keys() {
-    let keyset = IssuerKeys::random(63).unwrap().keyset().unwrap();
+fn the_full_denomination_range_has_distinct_keys() {
+    let keyset = IssuerKeys::random(MAX_SAT_POW).unwrap().keyset().unwrap();
     let mut keys = std::collections::BTreeSet::new();
-    for power in 0..64 {
-        assert!(keys.insert(keyset.key(1u64 << power).unwrap().x_only()));
+    for msat in SUB_SAT {
+        assert!(keys.insert(keyset.key(Msat::from_msat(msat)).unwrap().x_only()));
     }
-    assert_eq!(keys.len(), 64);
-    assert!(keyset.key(0).is_err());
-    assert!(keyset.key(3).is_err());
+    for power in 0..=MAX_SAT_POW {
+        assert!(keys.insert(keyset.key(Msat::sats(1u64 << power)).unwrap().x_only()));
+    }
+    assert_eq!(keys.len(), SUB_SAT.len() + 54);
+    // The largest note still fits an `i64` of millisatoshis.
+    let largest = keyset.denominations().next_back().unwrap();
+    assert!(i64::try_from(largest.msat()).is_ok());
+    assert!(keyset.key(Msat::ZERO).is_err());
+    assert!(keyset.key(Msat::sats(3)).is_err());
+    assert!(keyset.key(Msat::from_msat(2)).is_err());
     assert_eq!(Keyset::from_bytes(&keyset.to_bytes()).unwrap(), keyset);
+    assert!(IssuerKeys::random(MAX_SAT_POW + 1).is_err());
 }
 
 #[test]
@@ -154,7 +164,7 @@ fn seeded_issuer_keys_are_deterministic_and_independent_per_index_and_size() {
     // Hubs check their stored keysets against this derivation at startup.
     assert_eq!(
         hex::encode(keyset.id()),
-        "348c118699ce7f6244a6c6bc1d01d52b50d10debbd298d67d3041bc0272066bd"
+        "78c8081242fed49944ed95563269f56f0c014cf1f7d3152e4bdd152dc785ed56"
     );
     let again = IssuerKeys::from_seed(&[5; 32], 0, 3).unwrap();
     assert_eq!(again.keyset().unwrap(), keyset);
@@ -166,9 +176,12 @@ fn seeded_issuer_keys_are_deterministic_and_independent_per_index_and_size() {
         assert_ne!(other.id(), keyset.id());
         assert_ne!(other.issuer(), keyset.issuer());
         for denom in [1, 2, 4, 8] {
-            assert_ne!(other.key(denom).unwrap(), keyset.key(denom).unwrap());
+            assert_ne!(
+                other.key(Msat::sats(denom)).unwrap(),
+                keyset.key(Msat::sats(denom)).unwrap()
+            );
         }
     }
-    assert!(keyset.key(16).is_err());
+    assert!(keyset.key(Msat::sats(16)).is_err());
     assert!(IssuerKeys::from_seed(&[5; 32], 0, 64).is_err());
 }

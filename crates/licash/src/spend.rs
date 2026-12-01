@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use crate::{
     crypto::{generator_mul, tagged_hash, Point, ScalarBytes},
     note::{non_identity, Derivation, Keyset, Message, Note, MESSAGE_BYTES},
-    Error,
+    Error, Msat,
 };
 
 const TAG: &[u8] = b"LICASH-SP\x02";
@@ -263,7 +263,7 @@ impl TimedTerms {
 /// derivation when accepting a receipt; structure alone cannot establish it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Output {
-    denom: u64,
+    denom: Msat,
     blinded: Point,
     unlink_commitment: [u8; 32],
 }
@@ -275,8 +275,8 @@ impl std::fmt::Debug for Output {
 }
 
 impl Output {
-    pub fn new(denom: u64, blinded: Point, unlink_commitment: [u8; 32]) -> Result<Self, Error> {
-        if denom == 0 {
+    pub fn new(denom: Msat, blinded: Point, unlink_commitment: [u8; 32]) -> Result<Self, Error> {
+        if denom.is_zero() {
             return Err(bad("zero output denomination"));
         }
         non_identity(&blinded)?;
@@ -295,7 +295,7 @@ impl Output {
         )
     }
 
-    pub fn denomination(&self) -> u64 {
+    pub fn denomination(&self) -> Msat {
         self.denom
     }
     pub fn blinded(&self) -> Point {
@@ -318,7 +318,7 @@ impl Output {
     }
 
     fn encode(&self, bytes: &mut Vec<u8>) {
-        bytes.extend(self.denom.to_be_bytes());
+        bytes.extend(self.denom.msat().to_be_bytes());
         bytes.extend(self.blinded.0);
         bytes.extend(self.unlink_commitment);
     }
@@ -339,7 +339,7 @@ impl Output {
 
     fn decode(reader: &mut Reader<'_>) -> Result<Self, Error> {
         Self::new(
-            u64::from_be_bytes(reader.array()?),
+            Msat::from_msat(u64::from_be_bytes(reader.array()?)),
             Point(reader.array()?),
             reader.array()?,
         )
@@ -484,7 +484,7 @@ impl Proposal {
                 return Err(bad("duplicate proposal input"));
             }
             total = total
-                .checked_add(u128::from(input.denomination()))
+                .checked_add(u128::from(input.denomination().msat()))
                 .ok_or_else(|| bad("input value overflow"))?;
         }
         let mut targets = BTreeSet::new();
@@ -497,7 +497,7 @@ impl Proposal {
                     return Err(bad("duplicate proposal output"));
                 }
                 value = value
-                    .checked_add(u128::from(output.denom))
+                    .checked_add(u128::from(output.denom.msat()))
                     .ok_or_else(|| bad("output value overflow"))?;
             }
             if value != total {

@@ -1,4 +1,5 @@
 use k256::Scalar;
+use licash::Msat;
 use licash::{
     crypto::{self, Point, ScalarBytes},
     hold::Context,
@@ -9,7 +10,7 @@ use licash::{
 fn note(index: u32) -> (Message, ScalarBytes) {
     let root = HoldRoot::from_seed(&[7; 32]).unwrap();
     let spend = Point::from_projective(&crypto::generator_mul(&Scalar::from(17u64)));
-    let d = Derivation::derive(4, spend, root.public(), &[23; 32], index).unwrap();
+    let d = Derivation::derive(Msat::sats(4), spend, root.public(), &[23; 32], index).unwrap();
     (d.message().clone(), d.hold_key(&root).unwrap())
 }
 

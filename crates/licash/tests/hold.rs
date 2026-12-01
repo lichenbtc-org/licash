@@ -1,4 +1,5 @@
 use k256::Scalar;
+use licash::Msat;
 use licash::{
     crypto::{self, Point, ScalarBytes, Signature},
     hold::{authorization_root, Context, Envelope, Record, RECORD_BYTES},
@@ -10,7 +11,8 @@ fn entries(count: u32) -> Vec<(Message, ScalarBytes)> {
     let spend = Point::from_projective(&crypto::generator_mul(&Scalar::from(17u64)));
     let mut entries: Vec<_> = (0..count)
         .map(|index| {
-            let d = Derivation::derive(4, spend, root.public(), &[23; 32], index).unwrap();
+            let d =
+                Derivation::derive(Msat::sats(4), spend, root.public(), &[23; 32], index).unwrap();
             (d.message().clone(), d.hold_key(&root).unwrap())
         })
         .collect();
@@ -151,7 +153,7 @@ fn zero_wrong_and_spending_keys_are_not_hold_authority() {
 #[test]
 fn notes_sharing_a_hold_key_cannot_exchange_authorization_signatures() {
     let (first, key) = entries(1).remove(0);
-    let second = Message::new(8, *first.owner(), *first.hold()).unwrap();
+    let second = Message::new(Msat::sats(8), *first.owner(), *first.hold()).unwrap();
     let mut entries = vec![(first, key), (second, key)];
     entries.sort_by_key(|(m, _)| m.identifier().unwrap());
     let root = authorization_root(&messages(&entries), 2).unwrap();

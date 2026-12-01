@@ -31,7 +31,7 @@ use crate::{
     note::Evidence,
     note::{non_identity, Derivation, IssuerKeys, Keyset, Note},
     spend::{Proposal, ProposalId},
-    unlink, Error,
+    unlink, Error, Msat,
 };
 
 fn bad(reason: &str) -> Error {
@@ -77,7 +77,7 @@ fn unlock_key(unlock: &Unlock) -> Result<Point, Error> {
 /// `sealed` is `k_d B + t U`, which `seal` proves.
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Packet {
-    pub denom: u64,
+    pub denom: Msat,
     pub blinded: Point,
     pub sealed: Point,
     pub seal: Seal,
@@ -188,7 +188,7 @@ impl Grant {
         bytes.extend(self.unlock_key.0);
         bytes.extend(count.to_be_bytes());
         for packet in &self.packets {
-            bytes.extend(packet.denom.to_be_bytes());
+            bytes.extend(packet.denom.msat().to_be_bytes());
             bytes.extend(packet.blinded.0);
             bytes.extend(packet.sealed.0);
             bytes.extend(packet.seal.to_bytes());
@@ -224,7 +224,7 @@ impl Grant {
         let mut packets = Vec::with_capacity(count);
         for _ in 0..count {
             packets.push(Packet {
-                denom: r.u64()?,
+                denom: Msat::from_msat(r.u64()?),
                 blinded: Point(r.array()?),
                 sealed: Point(r.array()?),
                 seal: Seal::from_bytes(&r.array()?),
@@ -749,8 +749,10 @@ mod tests {
         let keyset = keys.keyset().unwrap();
         let spend = Point::from_projective(&crypto::generator_mul(&Scalar::from(17u64)));
         let hold = HoldRoot::from_seed(&[7; 32]).unwrap();
-        let input = Derivation::derive(4, spend, hold.public(), &[23; 32], 0).unwrap();
-        let proof = keys.prove_blinded(4, input.blinded().unwrap()).unwrap();
+        let input = Derivation::derive(Msat::sats(4), spend, hold.public(), &[23; 32], 0).unwrap();
+        let proof = keys
+            .prove_blinded(Msat::sats(4), input.blinded().unwrap())
+            .unwrap();
         let note = Note::from_parts(
             &keyset,
             *keyset.id(),
@@ -766,7 +768,7 @@ mod tests {
             },
         )
         .unwrap();
-        let output = Derivation::derive(4, spend, hold.public(), &[23; 32], 1).unwrap();
+        let output = Derivation::derive(Msat::sats(4), spend, hold.public(), &[23; 32], 1).unwrap();
         let proposal = Proposal::new(
             &keyset,
             std::slice::from_ref(&note),
@@ -821,7 +823,7 @@ mod tests {
             match field {
                 0 => grant.packets[0].commit.r1 = Point([0; 33]),
                 1 => grant.packets[0].commit.r2 = Point([0xff; 33]),
-                2 => grant.packets[0].denom = 2,
+                2 => grant.packets[0].denom = Msat::sats(2),
                 3 => grant.packets[0].seal.s_k.0[31] ^= 1,
                 4 => grant.packets[0].seal.e.0[31] ^= 1,
                 _ => grant.packets[0].blinded = spend,
