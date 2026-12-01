@@ -852,7 +852,51 @@ is alerted, and her timeout pays her what she claims, with the hub's reserve
 once a response is in a block: restoring the newer `hub.sqlite` is the only
 way back without witnesses.
 
-### Contract witnesses
+#### Her own setup
+
+With `--contracts-own-setup-fee SAT` the hub also opens contracts under a
+holder's own Groth16 setup ([sp1.md](sp1.md), "A setup of her own"), for
+SAT more than its fee each, unsurcharged: what keeping and checking hers
+costs. It takes her transcript at `PUT /v1/contracts/setups/{digest}/{phase1,phase2}`,
+signed for with a coin of hers (headers `licash-setup-coin`, `TXID:VOUT`,
+and `licash-setup-sig`), says how far it got at `GET
+/v1/contracts/setups/{digest}`, and quotes a contract under it
+(`&setup={digest}`) once it is ready. It needs the prover (not the mock
+authority) and `licash-setup` (`LICASH_SETUP`), both in its image.
+
+Its setups are kept in `setups/` of its data directory: each transcript
+until it is checked (two at most at once), then its keys (gigabytes each)
+for as long as a contract may be open under it; nothing of a ready setup is
+deleted. A check takes hours and tens of GB of memory, one at a time; the
+test proof runs when no dispute's proof is to be made, and stops for one.
+A setup refused keeps its reason (`failed`) and nothing of its transcript
+or keys, except the keys installed of one whose test proof failed. Only a
+transcript `licash-setup verify` refuses (exit 3) or one of another key is
+refused for it; a check that crashed, ran out of time or memory, or could
+not read or write a file (exit 1) is tried again, refused once it was cut
+short twice, and one that could not start (no `licash-setup`, no SP1
+circuit) is not counted. To have a refused setup taken again, delete its
+directory, `setups/<digest>/` (its coin stays bound to it), or, of one
+whose test proof failed, its `failed` and `tests`. An upload that made no
+progress for three days is dropped, one holding no part yet after six
+hours. A reverse proxy in front of it must
+let a request body of 3.3 GB through, and wait for it (24 hours).
+
+A hub holding a live contract under a holder's own setup does not start
+without `--contracts-own-setup-fee`: it proves that contract under her
+setup alone, and would answer none of its claims. A standby is to have
+`setups/` too, copied as the hub's backups are: a claim of a contract
+whose holder's setup it does not hold ready is withheld, alerted, and
+each such contract is alerted at start. Its installed keys link to SP1's
+public setup in the image (`/usr/local/share/licash-sp1/groth16`): a
+standby runs the same image.
+
+Each setup holds one of the two places of those pending for as long as
+it is uploaded, so a holder of two coins worth the fee can keep others
+waiting for as long as she keeps uploading, however slowly; and an upload's signature names the
+setup and the coin, not the hub, so a hub she uploaded to could replay it
+at another, whose check would refuse it there. Both are known limits.
+
 
 A witness (`licash-witness`, a service of its own) keeps each one-time
 answer apart from `hub.sqlite`, so that neither a restore of it older than
