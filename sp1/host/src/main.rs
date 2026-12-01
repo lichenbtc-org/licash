@@ -16,6 +16,13 @@
 //!   licash-sp1 hp-reads <base.bin> [program]
 //!                                         whether a program reads a statement's input of a Base
 //!   licash-sp1 bench <out.json> [program] how fast it proves, as JSON
+//!   licash-sp1 setup-install <keys-dir> <setup-dir>
+//!                                         install a contract's own Groth16 keys as a setup
+//!   licash-sp1 setup-test <work-dir> [program]
+//!                                         prove the benchmark's input under `--setup`'s keys
+//!
+//! `hp-prove` and `setup-test` take `--setup <setup-dir>`: proven under a
+//! contract's own Groth16 setup ([`setup`]), not SP1's public one.
 //!
 //! A program is an ELF's path, or an id kept in the programs directory
 //! ([`probe::share`]) or the checkout's `sp1/programs`; by default the
@@ -34,6 +41,7 @@ mod chain;
 mod hp;
 mod probe;
 mod reads;
+mod setup;
 mod zkvm;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -66,13 +74,23 @@ fn with_assumptions<'a>(
 
 fn main() -> Result<()> {
     // The environment the SDK reads, set before any thread is.
+    let (args, own) = setup::take_setup(std::env::args().skip(1).collect())?;
+    if let Some(dir) = &own {
+        ensure!(
+            matches!(
+                args.first().map(String::as_str),
+                Some("hp-prove" | "setup-test")
+            ),
+            "--setup is of hp-prove and setup-test"
+        );
+        setup::use_setup(dir)?;
+    }
     probe::use_share();
-    tokio::runtime::Runtime::new()?.block_on(run())
+    tokio::runtime::Runtime::new()?.block_on(run(args))
 }
 
-async fn run() -> Result<()> {
+async fn run(args: Vec<String>) -> Result<()> {
     probe::with_parent();
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         // The ids the programs kept in sp1/programs are named by.
@@ -109,12 +127,20 @@ async fn run() -> Result<()> {
         ["hp-reads", base, program @ ..] if program.len() <= 1 => {
             reads::reads(base, program.first().copied()).await
         }
+        ["setup-install", keys, dir] => {
+            setup::install(keys.as_ref(), dir.as_ref(), &probe::groth16_dir())
+        }
+        // The benchmark's input proven under a setup: a hub's test of a
+        // contract's own before it opens one under it.
+        ["setup-test", work, program @ ..] if program.len() <= 1 => {
+            hp::prove_input(bench::input()?, work.as_ref(), program.first().copied(), &[]).await
+        }
         ["probe", program @ ..] if program.len() <= 1 => {
             let report = probe::probe(program.first().copied()).await;
             println!("{}", serde_json::to_string(&report)?);
             Ok(())
         }
-        _ => bail!("usage: licash-sp1 vkey <elf> | hp-exec <input.bin> [program] [--assume <proof>].. | hp-prove <input.bin> <work-dir> [program] [--assume <proof>].. | chain-exec <batch.bin> [program] [--assume <proof>] | chain-prove <batch.bin> <work-dir> [program] [--assume <proof>] | hp-reads <base.bin> [program] | probe [program] | bench <out.json> [program]"),
+        _ => bail!("usage: licash-sp1 vkey <elf> | hp-exec <input.bin> [program] [--assume <proof>].. | hp-prove <input.bin> <work-dir> [program] [--assume <proof>].. | chain-exec <batch.bin> [program] [--assume <proof>] | chain-prove <batch.bin> <work-dir> [program] [--assume <proof>] | hp-reads <base.bin> [program] | probe [program] | bench <out.json> [program] | setup-install <keys-dir> <setup-dir> | setup-test <work-dir> [program] (hp-prove and setup-test: [--setup <setup-dir>])"),
     }
 }
 

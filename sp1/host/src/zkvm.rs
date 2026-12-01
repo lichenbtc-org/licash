@@ -203,12 +203,21 @@ pub fn agrees(run: Run, expected: &Result<Vec<u8>>) -> Result<Option<u64>> {
     }
 }
 
+/// The Groth16 key proofs are made under: that of the setup SP1 proves
+/// with ([`crate::probe::groth16_dir`]), SP1's public one or a contract's
+/// own (`--setup`).
+pub fn groth16_key() -> Result<Vec<u8>> {
+    let path = crate::probe::groth16_dir().join("groth16_vk.bin");
+    std::fs::read(&path).with_context(|| format!("the Groth16 key at {}", path.display()))
+}
+
 /// A Groth16 proof's 256-byte seal (`lichen_babe::sp1`'s and a contract's),
-/// checked as a holder's garbling checks it: plain Groth16 under SP1's
-/// public key, its inputs computed from what she knows at opening (the
-/// statement's id, its journal, exit code 0, the release's recursion root,
-/// nonce 0), none read from the proof.
-pub fn seal(proof: &SP1ProofWithPublicValues, id: &[u8; 32]) -> Result<[u8; 256]> {
+/// checked as a holder's garbling checks it: plain Groth16 under `key`
+/// (gnark's encoding: SP1's public key, or the contract's own), its inputs
+/// computed from what she knows at opening (the statement's id, its
+/// journal, exit code 0, the release's recursion root, nonce 0), none read
+/// from the proof.
+pub fn seal(proof: &SP1ProofWithPublicValues, id: &[u8; 32], key: &[u8]) -> Result<[u8; 256]> {
     use ark_groth16::{prepare_verifying_key, Groth16};
     let bytes = proof.bytes();
     ensure!(
@@ -217,8 +226,8 @@ pub fn seal(proof: &SP1ProofWithPublicValues, id: &[u8; 32]) -> Result<[u8; 256]
         bytes.len()
     );
     // SP1's selector: the key's hash, its first four bytes.
-    let key = <sha2::Sha256 as sha2::Digest>::digest(*sp1_verifier::GROTH16_VK_BYTES);
-    ensure!(bytes[..4] == key[..4], "another key's proof");
+    let hash = <sha2::Sha256 as sha2::Digest>::digest(key);
+    ensure!(bytes[..4] == hash[..4], "another key's proof");
     ensure!(bytes[4..36] == [0u8; 32], "an exit code");
     ensure!(
         bytes[36..68] == *sp1_verifier::VK_ROOT_BYTES,
@@ -227,9 +236,7 @@ pub fn seal(proof: &SP1ProofWithPublicValues, id: &[u8; 32]) -> Result<[u8; 256]
     ensure!(bytes[68..100] == [0u8; 32], "a nonce");
     let err = |e| anyhow::anyhow!("{e:?}");
     let ark = sp1_verifier::load_ark_proof_from_bytes(&bytes[100..]).map_err(err)?;
-    let vk =
-        sp1_verifier::load_ark_groth16_verifying_key_from_bytes(&sp1_verifier::GROTH16_VK_BYTES)
-            .map_err(err)?;
+    let vk = sp1_verifier::load_ark_groth16_verifying_key_from_bytes(key).map_err(err)?;
     let digest = sp1_verifier::hash_public_inputs(proof.public_values.as_slice());
     let inputs = sp1_verifier::load_ark_public_inputs_from_bytes(
         id,
@@ -239,10 +246,7 @@ pub fn seal(proof: &SP1ProofWithPublicValues, id: &[u8; 32]) -> Result<[u8; 256]
         &[0; 32],
     );
     let ok = Groth16::<ark_bn254::Bn254>::verify_proof(&prepare_verifying_key(&vk), &ark, &inputs)?;
-    ensure!(
-        ok,
-        "the Groth16 proof does not verify under SP1's public key"
-    );
+    ensure!(ok, "the Groth16 proof does not verify under its key");
     Ok(bytes[100..].try_into().expect("256 bytes"))
 }
 
@@ -259,9 +263,14 @@ pub async fn prove(
         false => request.compressed().await,
     };
     let proof = proof.context("the proof")?;
-    client
-        .verify(&proof, pk.verifying_key(), None)
-        .context("the proof made does not verify")?;
+    // The SDK verifies a Groth16 proof under SP1's public key alone: one
+    // under a contract's own is verified by its seal ([`seal`]), as SP1's
+    // prover verified it under the key it proved with.
+    if !groth16 || groth16_key()? == *sp1_verifier::GROTH16_VK_BYTES {
+        client
+            .verify(&proof, pk.verifying_key(), None)
+            .context("the proof made does not verify")?;
+    }
     Ok(proof)
 }
 

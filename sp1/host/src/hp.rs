@@ -97,7 +97,16 @@ pub async fn prove(
     program: Option<&str>,
     assume: &[String],
 ) -> Result<()> {
-    let bytes = read(path)?;
+    prove_input(read(path)?, work, program, assume).await
+}
+
+/// Prove `bytes`, an input, as [`prove`] proves an input's file.
+pub async fn prove_input(
+    bytes: Vec<u8>,
+    work: &Path,
+    program: Option<&str>,
+    assume: &[String],
+) -> Result<()> {
     let elf = probe::program(program)?;
     let expected = expected(&bytes)?;
     create_dir_all(work)?;
@@ -124,7 +133,7 @@ pub async fn prove(
         proof.public_values.as_slice() == expected,
         "the proof's journal is not the library's"
     );
-    let seal = zkvm::seal(&proof, &id)?;
+    let seal = zkvm::seal(&proof, &id, &zkvm::groth16_key()?)?;
     keep(&out, &export(&id, &expected, &seal)?)?;
     println!(
         "hp: proved on the {}, verified and exported {} ({:.1} s)",

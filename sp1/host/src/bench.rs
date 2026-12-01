@@ -54,7 +54,11 @@ pub async fn bench(out: &Path, program: Option<&str>) -> Result<()> {
     zkvm::prove(&client, &pk, zkvm::stdin(&bytes, &[]), false).await?;
     let compressed = t.elapsed().as_secs_f64();
     println!("bench: compressed, {compressed:.1} s");
-    zkvm::seal(&proof, &zkvm::statement_id(pk.verifying_key()))?;
+    zkvm::seal(
+        &proof,
+        &zkvm::statement_id(pk.verifying_key()),
+        &zkvm::groth16_key()?,
+    )?;
     let report = report(device, cycles, compressed, groth16);
     println!("bench: {report}");
     keep(out, &serde_json::to_vec(&report)?)?;
