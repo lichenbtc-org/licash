@@ -7,6 +7,8 @@ use serde::Serialize;
 #[serde(rename_all = "snake_case")]
 pub enum Unit {
     Sat,
+    /// Millisatoshis, read as satoshis of up to three decimals.
+    Msat,
     Count,
     Blocks,
 }

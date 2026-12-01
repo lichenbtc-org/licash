@@ -127,6 +127,8 @@ pub enum Column {
 pub enum Cell {
     Text(String),
     Sat(i64),
+    /// Millisatoshis, read as satoshis of up to three decimals.
+    Msat(i64),
     Int(i64),
     /// Unix seconds, read as an age or a date.
     Time(i64),

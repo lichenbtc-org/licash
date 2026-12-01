@@ -35,6 +35,16 @@ pub fn grouped(value: i64) -> String {
 pub fn amount(value: i64, unit: Unit) -> String {
     match unit {
         Unit::Sat => format!("{} sat", grouped(value)),
+        Unit::Msat => {
+            let (sat, rest) = (value / 1_000, (value % 1_000).unsigned_abs());
+            let sign = if value < 0 && sat == 0 { "-" } else { "" };
+            if rest == 0 {
+                format!("{sign}{} sat", grouped(sat))
+            } else {
+                let decimals = format!("{rest:03}");
+                format!("{sign}{}.{} sat", grouped(sat), decimals.trim_end_matches('0'))
+            }
+        }
         Unit::Count => grouped(value),
         Unit::Blocks => format!("{} blocks", grouped(value)),
     }
@@ -53,6 +63,9 @@ pub fn shortest(value: f64, unit: Unit) -> String {
 /// `value` in `unit`, in thousands from `thousands` on, and in millions
 /// and billions.
 fn scaled(value: f64, unit: Unit, thousands: f64) -> String {
+    if unit == Unit::Msat {
+        return scaled(value / 1_000.0, Unit::Sat, thousands);
+    }
     let abs = value.abs();
     let (scaled, suffix) = if abs >= 1e9 {
         (value / 1e9, "G")
@@ -75,7 +88,7 @@ fn scaled(value: f64, unit: Unit, thousands: f64) -> String {
         format!("{scaled:.1}{suffix}")
     };
     match unit {
-        Unit::Sat => format!("{number} sat"),
+        Unit::Sat | Unit::Msat => format!("{number} sat"),
         Unit::Count => number,
         Unit::Blocks => format!("{number} blocks"),
     }
@@ -93,7 +106,16 @@ pub fn percent(ratio: f64) -> String {
 
 /// A transaction fee as a share of its charging basis, when known.
 pub fn fee(fee: i64, basis: i64) -> String {
-    let value = amount(fee, Unit::Sat);
+    fee_in(fee, basis, Unit::Sat)
+}
+
+/// [`fee`] of `fee` and `basis` in millisatoshis.
+pub fn msat_fee(fee: i64, basis: i64) -> String {
+    fee_in(fee, basis, Unit::Msat)
+}
+
+fn fee_in(fee: i64, basis: i64, unit: Unit) -> String {
+    let value = amount(fee, unit);
     match fee_share(fee, basis) {
         Some(share) => format!("{value} ({share})"),
         None => value,
@@ -337,6 +359,13 @@ mod tests {
     #[test]
     fn amounts_group_thousands() {
         assert_eq!(amount(1_234_567, Unit::Sat), "1,234,567 sat");
+        assert_eq!(amount(1_234_567, Unit::Msat), "1,234.567 sat");
+        assert_eq!(amount(-1_500, Unit::Msat), "-1.5 sat");
+        assert_eq!(amount(-500, Unit::Msat), "-0.5 sat");
+        assert_eq!(amount(2_000, Unit::Msat), "2 sat");
+        assert_eq!(compact(12_345_678_000.0, Unit::Msat), "12.3M sat");
+        assert_eq!(shortest(500.0, Unit::Msat), "0.5 sat");
+        assert_eq!(msat_fee(100, 1_000_000), "0.1 sat (0.01%)");
         assert_eq!(amount(-1_000, Unit::Count), "-1,000");
         assert_eq!(amount(999, Unit::Count), "999");
         assert_eq!(compact(12_345_678.0, Unit::Sat), "12.3M sat");

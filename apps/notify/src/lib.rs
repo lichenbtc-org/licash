@@ -5,6 +5,7 @@
 mod relay;
 mod target;
 
+use licash::amount::Msat;
 pub use relay::{Item, Outbox, Relay, Timing};
 pub use target::Target;
 
@@ -34,24 +35,59 @@ impl Message {
 
 /// `amount` sat as an operator reads it: `12,345 sat`.
 pub fn sat(amount: u64) -> String {
-    grouped(amount) + " sat"
+    shown(u128::from(amount) * 1_000)
+}
+
+/// `amount` as an operator reads it, in sat with the millisatoshis below
+/// one as up to three decimals: `12,345.5 sat`.
+pub fn msat(amount: Msat) -> String {
+    shown(u128::from(amount.msat()))
 }
 
 /// `amount` sat, signed: `-1,234 sat`.
 pub fn sat_signed(amount: i64) -> String {
-    let sign = if amount < 0 { "-" } else { "" };
-    format!("{sign}{}", sat(amount.unsigned_abs()))
+    shown_signed(i128::from(amount) * 1_000)
+}
+
+/// `amount` millisatoshis, signed, in sat: `-1,234.5 sat`.
+pub fn msat_signed(amount: i64) -> String {
+    shown_signed(i128::from(amount))
 }
 
 /// `amount` sat and its rate of `of` as a percentage, rounded as the
 /// dashboards show it: `106 sat (0.21%)`, `1 sat (12.5%)`. No rate of
 /// nothing.
 pub fn sat_rate(amount: i64, of: u64) -> String {
-    if of == 0 {
-        return sat_signed(amount);
+    shown_rate(i128::from(amount) * 1_000, u128::from(of) * 1_000)
+}
+
+/// [`sat_rate`] of `amount` millisatoshis, signed, and `of`:
+/// `0.5 sat (50.0%)`.
+pub fn msat_rate(amount: i64, of: Msat) -> String {
+    shown_rate(i128::from(amount), u128::from(of.msat()))
+}
+
+/// `msat` in sat, of up to three decimals, its thousands grouped.
+fn shown(msat: u128) -> String {
+    let (sat, rest) = (msat / 1_000, msat % 1_000);
+    if rest == 0 {
+        return grouped(sat) + " sat";
     }
-    let (abs, of) = (u128::from(amount.unsigned_abs()), u128::from(of));
-    let rounded = |scale: u128| u64::try_from((abs * scale + of / 2) / of).unwrap_or(u64::MAX);
+    let decimals = format!("{rest:03}");
+    format!("{}.{} sat", grouped(sat), decimals.trim_end_matches('0'))
+}
+
+fn shown_signed(msat: i128) -> String {
+    let sign = if msat < 0 { "-" } else { "" };
+    format!("{sign}{}", shown(msat.unsigned_abs()))
+}
+
+fn shown_rate(amount: i128, of: u128) -> String {
+    if of == 0 {
+        return shown_signed(amount);
+    }
+    let abs = amount.unsigned_abs();
+    let rounded = |scale: u128| (abs * scale + of / 2) / of;
     // Below 1% in hundredths of a percent, from 1% in tenths.
     let (rate, units) = match rounded(10_000) {
         0 if abs == 0 => ("0".to_owned(), 0),
@@ -62,11 +98,11 @@ pub fn sat_rate(amount: i64, of: u64) -> String {
         }
     };
     let sign = if amount < 0 && units > 0 { "-" } else { "" };
-    format!("{} ({sign}{rate}%)", sat_signed(amount))
+    format!("{} ({sign}{rate}%)", shown_signed(amount))
 }
 
 /// `n` with commas between thousands.
-fn grouped(n: u64) -> String {
+fn grouped(n: u128) -> String {
     let digits = n.to_string();
     let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, digit) in digits.chars().enumerate() {
@@ -134,6 +170,20 @@ mod tests {
         assert_eq!(sat_rate(0, 7), "0 sat (0%)");
         assert_eq!(sat_rate(5, 0), "5 sat");
         assert!(sat_rate(i64::MIN, 1).starts_with("-9,223,372,036,854,775,808 sat (-"));
+    }
+
+    #[test]
+    fn millisatoshis_read_as_satoshis_of_up_to_three_decimals() {
+        assert_eq!(msat(Msat::ZERO), "0 sat");
+        assert_eq!(msat(Msat::from_msat(1)), "0.001 sat");
+        assert_eq!(msat(Msat::from_msat(1_500)), "1.5 sat");
+        assert_eq!(msat(Msat::from_msat(1_234_567_890)), "1,234,567.89 sat");
+        assert_eq!(msat(Msat::MAX), "18,446,744,073,709,551.615 sat");
+        assert_eq!(msat_signed(-1_234_500), "-1,234.5 sat");
+        assert_eq!(msat_signed(i64::MIN), "-9,223,372,036,854,775.808 sat");
+        assert_eq!(msat_rate(500, Msat::sats(1)), "0.5 sat (50.0%)");
+        assert_eq!(msat_rate(-100, Msat::sats(50)), "-0.1 sat (-0.20%)");
+        assert_eq!(msat_rate(5, Msat::ZERO), "0.005 sat");
     }
 
     #[test]

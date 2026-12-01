@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-pub use format::{fee, fee_share, grouped, set_block_seconds, span};
+pub use format::{amount, fee, fee_share, grouped, msat_fee, set_block_seconds, span};
 pub use page::{
     Better, Card, Cell, Check, Column, Measure, Page, Panel, Ref, Row, Table, Tone, Value,
 };

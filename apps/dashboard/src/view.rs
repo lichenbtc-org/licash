@@ -386,6 +386,7 @@ pub fn cell_text(cell: &Cell, now: i64) -> String {
     match cell {
         Cell::Text(s) => s.clone(),
         Cell::Sat(v) => format::amount(*v, Unit::Sat),
+        Cell::Msat(v) => format::amount(*v, Unit::Msat),
         Cell::Int(v) => format::grouped(*v),
         Cell::Time(at) => format::when(*at, now),
         Cell::Blocks(b) => format::blocks(*b),

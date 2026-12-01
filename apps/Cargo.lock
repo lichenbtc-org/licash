@@ -3721,6 +3721,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "axum",
+ "licash",
  "percent-encoding",
  "reqwest",
  "rustls",
