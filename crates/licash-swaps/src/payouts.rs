@@ -48,7 +48,7 @@ use licash_api::{
     swaps::{self, ChainRequest, ChainSwap},
     Funding, Hex, Problem,
 };
-use licash_onchain::{deadline, deposit::Htlc, silent_claim::Share};
+use licash_onchain::{cosign, deadline, deposit::Htlc, silent_claim::Share};
 use licash_wallet::{first_spend, payout_depth, Blocks, Payee, Transport};
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension};
@@ -401,6 +401,73 @@ impl<T: Transport> Provider<T> {
             .map_err(unavailable)?
             .ok_or_else(|| unavailable("the payout is not recorded"))?;
         with_share(answer, scan, &coin.refund_key)
+    }
+
+    /// Sign, last, the client's claim of the coin of the payout of its lock
+    /// `id` by the coin's key path, told the payout's preimage
+    /// ([`swaps::PayoutCosign`]): the provider's part of the claim's
+    /// signature ([`licash_onchain::cosign`]). The payout is paid once told
+    /// ([`Stage::Paid`], its client's lock claimed next), recorded before
+    /// signing: the provider never takes the coin back after. Told again
+    /// the same, signed again. Declined, nothing recorded, unless the coin
+    /// is confirmed, not being taken back nor timed out, the preimage of its
+    /// hash, and the claim spends the coin alone. Of the claim's outputs
+    /// nothing is checked: told the preimage, the provider is owed nothing
+    /// of the coin.
+    pub async fn cosign_payout(
+        &self,
+        id: &ProposalId,
+        ask: &swaps::PayoutCosign,
+        chain: &impl Chain,
+    ) -> Result<licash_api::CosignPart, Problem> {
+        let key = *id.as_bytes();
+        let preimage = ask.preimage()?;
+        let nonce = ask.nonce()?;
+        let tx: Transaction = deserialize(&ask.tx.0)
+            .map_err(|e| Problem::invalid(format!("not a transaction: {e}")))?;
+        let unknown = || Problem::new(licash_api::Code::UnknownLock, "no such payout");
+        let coin = self.coin(&key).map_err(unavailable)?.ok_or_else(unknown)?;
+        if licash::spend::lock_hash(&preimage) != coin.htlc.hash {
+            return Err(Problem::new(
+                licash_api::Code::Preimage,
+                "not the preimage of the payout's hash",
+            ));
+        }
+        let (Some(outpoint), Some((funding, vout))) = (coin.outpoint(), &coin.funding) else {
+            return Err(declined("its coin is not paid yet"));
+        };
+        let value = funding.output[*vout as usize].value;
+        // Checked before anything is recorded.
+        coin.htlc
+            .key_sighash(&tx, outpoint, value)
+            .map_err(|e| Problem::invalid(e.to_string()))?;
+        let tip = chain.height().await.map_err(unavailable)?;
+        // Not while the payout is followed, which may take the coin back.
+        let Some(_hold) = Hold::take(&self.busy, key) else {
+            return Err(unavailable("the payout is busy: ask again"));
+        };
+        let row = self.row(&key).map_err(unavailable)?.ok_or_else(unknown)?;
+        let coin = self.coin(&key).map_err(unavailable)?.ok_or_else(unknown)?;
+        match row.stage {
+            Stage::Paid | Stage::Done | Stage::Lost if row.preimage == Some(preimage) => {}
+            Stage::Locked if coin.refund.is_some() || tip >= coin.htlc.timeout => {
+                return Err(declined("its coin timed out: it is taken back"));
+            }
+            Stage::Locked => {
+                if !self
+                    .advance(&key, Stage::Locked, Stage::Paid, Some(&preimage), None)
+                    .map_err(unavailable)?
+                {
+                    return Err(unavailable("the payout moved meanwhile: ask again"));
+                }
+                tracing::info!(id = %hex::encode(key), "payout's preimage told: cosigning its claim");
+            }
+            _ => return Err(declined("its coin is not confirmed, or the payout is over")),
+        }
+        let (nonce, partial) =
+            cosign::sign_last(&coin.htlc, &tx, outpoint, value, &coin.refund_key, &nonce)
+                .map_err(|e| Problem::invalid(e.to_string()))?;
+        Ok(licash_api::CosignPart::new(nonce, partial))
     }
 
     /// Record the payout `id` on `taken`, its coin `htlc`, and pay the coin
@@ -920,6 +987,16 @@ impl<T: Transport> Provider<T> {
             self.advance(id, Stage::Locked, Stage::Paid, Some(&preimage), None)?;
             let row = self.row(id)?.expect("recorded");
             return self.claim(id, &row).await;
+        }
+        if coin.htlc.spent_by_key(&spend, outpoint) {
+            // Signed by the provider only once paid, recorded before: so
+            // never while locked, but of a record restored from before.
+            tracing::error!(
+                id = %hex::encode(id), height = at,
+                "payout's coin claimed by its key path, its preimage unknown: lost"
+            );
+            self.advance(id, Stage::Locked, Stage::Lost, None, None)?;
+            return Ok(());
         }
         // Its only other spend: the provider's.
         let need = payout_depth(self.wallet.network());

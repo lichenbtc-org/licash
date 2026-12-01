@@ -159,6 +159,20 @@ impl Chain for Pool {
 struct Desk {
     provider: Mutex<Option<Arc<Provider<Link>>>>,
     pool: Pool,
+    /// Whether it serves its clients' claims to cosign: a provider naming
+    /// the feature answers nothing there until a test turns it on, its
+    /// clients claiming by the script as of a provider not cosigning.
+    cosign: Mutex<Cosigning>,
+    /// The last claim asked to cosign.
+    asked: Mutex<Option<swaps::PayoutCosign>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cosigning {
+    Off,
+    On,
+    /// Kept, then refused.
+    Kept,
 }
 
 impl Desk {
@@ -176,6 +190,27 @@ impl Desk {
                     .take_payout(&request, &self.pool)
                     .await
                     .map(|swap| serde_json::to_vec(&swap).unwrap())
+            }
+            (path, Some(body))
+                if *self.cosign.lock().unwrap() != Cosigning::Off
+                    && path.starts_with(swaps::CHAIN_SWAPS)
+                    && path.ends_with("/cosign") =>
+            {
+                let id = path
+                    .trim_start_matches(swaps::CHAIN_SWAPS)
+                    .trim_start_matches('/')
+                    .trim_end_matches("/cosign");
+                let id = licash_api::lock_id(id).unwrap();
+                let ask: swaps::PayoutCosign = serde_json::from_slice(&body).unwrap();
+                *self.asked.lock().unwrap() = Some(ask.clone());
+                let how = *self.cosign.lock().unwrap();
+                match how {
+                    Cosigning::Kept => Err(Problem::new(Code::Unavailable, "not now")),
+                    _ => provider
+                        .cosign_payout(&id, &ask, &self.pool)
+                        .await
+                        .map(|part| serde_json::to_vec(&part).unwrap()),
+                }
             }
             _ => Err(Problem::invalid("no such route")),
         };
@@ -266,6 +301,8 @@ impl Eco {
         let desk = Arc::new(Desk {
             provider: Mutex::new(Some(Arc::new(provider))),
             pool: pool.clone(),
+            cosign: Mutex::new(Cosigning::Off),
+            asked: Mutex::default(),
         });
         let link = Client(net.clone(), desk.clone());
         let client = Wallet::create(
@@ -1370,5 +1407,181 @@ async fn a_payout_to_a_silent_payment_address_pays_what_its_payee_finds() {
     );
     eco.follow().await;
     assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Done);
+    assert_eq!(eco.client_follows(&payout).await.state, PayoutState::Done);
+}
+
+impl Eco {
+    /// The provider serves its clients' claims to cosign as `how`.
+    fn cosigning(&self, how: Cosigning) {
+        *self.desk.cosign.lock().unwrap() = how;
+    }
+
+    /// The last claim the client asked the provider to cosign.
+    fn asked(&self) -> swaps::PayoutCosign {
+        self.desk.asked.lock().unwrap().clone().expect("asked")
+    }
+}
+
+/// The id of the client's lock paying for `payout`.
+fn lock_of(payout: &Payout) -> licash::spend::ProposalId {
+    let bytes = hex::decode(payout.lock.as_ref().unwrap()).unwrap();
+    licash::spend::ProposalId::from_bytes(bytes.try_into().unwrap())
+}
+
+/// A provider that cosigns: told the preimage, it signs its client's
+/// claim by the coin's key path, the client broadcasts that in place of
+/// its claim by the script (the same txid), and on Bitcoin the claim is a
+/// signature alone. The provider is paid once told, before the claim is
+/// mined, and claims its client's lock.
+#[tokio::test]
+async fn a_payout_claimed_by_its_coins_key_path_shows_nothing_of_its_terms() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.cosigning(Cosigning::On);
+    let features = eco.provider().info().unwrap().features;
+    assert!(
+        features.iter().any(|f| f == swaps::FEATURE_COSIGN),
+        "{features:?}"
+    );
+    let payout = eco.pay_out(1_000).await;
+    let value = payout.amount + payout.budget;
+    eco.pool.mine();
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Locked);
+    let claimed = eco.client_follows(&payout).await;
+    assert_eq!(claimed.state, PayoutState::Claimed);
+    // Told, before anything is mined: paid.
+    assert_eq!(eco.stage(), Stage::Paid);
+    let claim = eco.pool.waiting();
+    assert_eq!(claim.len(), 1);
+    assert_eq!(Some(claim[0].compute_txid()), claimed.claim);
+    let witness: Vec<&[u8]> = claim[0].input[0].witness.iter().collect();
+    assert_eq!(witness.len(), 1, "a signature alone");
+    assert_eq!(witness[0].len(), 64);
+    let hash = hex::decode(&payout.hash).unwrap();
+    let shown: Vec<u8> = bitcoin::consensus::serialize(&claim[0]);
+    assert!(!shown.windows(32).any(|w| w == hash.as_slice()));
+    // Broadcast again as followed: the same.
+    assert_eq!(eco.client.payout_claims().unwrap(), claim);
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+    let mined = eco.pool.mine();
+    assert!(mined.iter().any(is_claim), "{mined:?}");
+    for _ in 0..3 {
+        eco.pool.mine();
+    }
+    eco.follow().await;
+    let record = eco.provider().records(1).unwrap().remove(0);
+    assert_eq!(record.stage, Stage::Done);
+    assert_eq!(record.amount, value);
+    assert_eq!(eco.client_follows(&payout).await.state, PayoutState::Done);
+}
+
+/// A provider signs a claim by its coin's key path only told the
+/// preimage of the payout's hash, of a claim spending the coin alone:
+/// refused, nothing is recorded. Told, it is paid, and told again, signs
+/// again.
+#[tokio::test]
+async fn a_provider_cosigns_only_told_the_preimage_a_claim_of_its_coin_alone() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    let payout = eco.pay_out(1_000).await;
+    eco.pool.mine();
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Locked);
+    // The client's claim asked of a provider that refuses for now: claimed
+    // by the script, left out of the blocks.
+    eco.cosigning(Cosigning::Kept);
+    assert_eq!(
+        eco.client_follows(&payout).await.state,
+        PayoutState::Claimed
+    );
+    eco.pool.mine_if(|_| false);
+    let ask = eco.asked();
+    let id = lock_of(&payout);
+    let provider = eco.provider();
+    let mut wrong = ask.clone();
+    wrong.preimage = licash_api::Hex(vec![9; 32]);
+    let refused = provider.cosign_payout(&id, &wrong, &eco.pool).await;
+    assert!(matches!(refused, Err(p) if p.code == Code::Preimage));
+    let tx: Transaction = bitcoin::consensus::deserialize(&ask.tx.0).unwrap();
+    let mut more = tx.clone();
+    more.input.push(TxIn {
+        previous_output: OutPoint::new(Txid::from_byte_array([1; 32]), 0),
+        ..Default::default()
+    });
+    let mut wider = ask.clone();
+    wider.tx = licash_api::Hex(bitcoin::consensus::serialize(&more));
+    let refused = provider.cosign_payout(&id, &wider, &eco.pool).await;
+    assert!(matches!(refused, Err(p) if p.code == Code::Invalid));
+    assert_eq!(eco.stage(), Stage::Locked);
+    let part = provider.cosign_payout(&id, &ask, &eco.pool).await.unwrap();
+    assert_eq!(eco.stage(), Stage::Paid);
+    let again = provider.cosign_payout(&id, &ask, &eco.pool).await.unwrap();
+    assert_eq!(again, part);
+    // Paid: its client's lock claimed, the coin never taken back.
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+    let unknown = licash::spend::ProposalId::from_bytes([3; 32]);
+    let refused = provider.cosign_payout(&unknown, &ask, &eco.pool).await;
+    assert!(matches!(refused, Err(p) if p.code == Code::UnknownLock));
+}
+
+/// A provider whose coin timed out takes it back: it signs no claim by the
+/// key path then, its preimage told or not, and the payout stays locked.
+#[tokio::test]
+async fn a_provider_cosigns_no_claim_of_a_coin_timed_out() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    let payout = eco.pay_out(1_000).await;
+    eco.pool.mine();
+    eco.follow().await;
+    eco.cosigning(Cosigning::Kept);
+    assert_eq!(
+        eco.client_follows(&payout).await.state,
+        PayoutState::Claimed
+    );
+    eco.pool.mine_if(|_| false);
+    eco.mine_to(timeout(&eco));
+    let declined = eco
+        .provider()
+        .cosign_payout(&lock_of(&payout), &eco.asked(), &eco.pool)
+        .await;
+    assert!(matches!(declined, Err(p) if p.code == Code::Declined));
+    assert_eq!(eco.stage(), Stage::Locked);
+    eco.follow().await;
+    assert_eq!(eco.pool.waiting().len(), 1, "its refund");
+    assert!(!eco.pool.waiting().iter().any(is_claim));
+}
+
+/// A claim by the key path left out of the blocks near the coin's timeout
+/// is made again by the script at a higher fee and a higher fee rate: it
+/// takes the lighter claim's place.
+#[tokio::test]
+async fn a_claim_by_the_key_path_left_out_is_made_again_by_the_script_at_a_higher_rate() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.cosigning(Cosigning::On);
+    let payout = eco.pay_out(1_000).await;
+    eco.pool.mine();
+    eco.follow().await;
+    eco.client_follows(&payout).await;
+    let by_key = eco.pool.waiting().remove(0);
+    assert_eq!(by_key.input[0].witness.len(), 1);
+    eco.pool.mine_if(|_| false);
+    let claim_by = timeout(&eco) - licash_wallet::CLAIM_ROOM;
+    eco.mine_to(claim_by + 1);
+    eco.client_follows(&payout).await;
+    let again = eco.client.payout_claims().unwrap().remove(0);
+    assert_ne!(again.compute_txid(), by_key.compute_txid());
+    assert!(again.input[0].witness.len() > 1, "by the script");
+    let fee = |tx: &Transaction| payout.amount + payout.budget - pays(tx);
+    assert!(fee(&again) > fee(&by_key));
+    assert!(
+        fee(&again) * by_key.weight().to_wu() > fee(&by_key) * again.weight().to_wu(),
+        "at a higher rate"
+    );
+    eco.pool.mine();
+    for _ in 0..3 {
+        eco.pool.mine();
+    }
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
     assert_eq!(eco.client_follows(&payout).await.state, PayoutState::Done);
 }

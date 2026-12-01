@@ -35,7 +35,7 @@ use bitcoin::{
     hashes::Hash,
     key::TweakedPublicKey,
     secp256k1::{PublicKey, SecretKey, XOnlyPublicKey},
-    Amount, Block, FeeRate, OutPoint, ScriptBuf, Transaction, Txid,
+    Amount, Block, FeeRate, OutPoint, ScriptBuf, Transaction, Txid, Witness,
 };
 use licash::spend::{lock_hash, ChainProfile, ProposalId};
 use licash_api::{
@@ -43,7 +43,7 @@ use licash_api::{
     Info,
 };
 use licash_onchain::{
-    deadline,
+    cosign, deadline,
     deposit::{self, Htlc},
     silent::SpAddress,
     silent_claim::{self, Share},
@@ -60,6 +60,49 @@ use crate::{
 
 /// `share`, as the provider answered it, if a share of `blinded` proven
 /// of the secret of `refund`.
+/// The component of payouts' claims by their coins' key path, signed with
+/// their providers, and its version.
+const KEY_COMPONENT: &str = "payout_key_claims";
+const KEY_VERSION: i64 = 1;
+const KEY_SCHEMA: &str = "
+-- A payout's claim by its coin's key path, signed with its provider: of
+-- the same txid as its claim by the script (`payout_claims.claim_tx`),
+-- broadcast in its place while that is the claim, never once it is made
+-- again at a higher fee.
+CREATE TABLE payout_key_claims (
+    hash BLOB PRIMARY KEY REFERENCES payouts (hash),
+    claim_tx BLOB NOT NULL
+) STRICT;
+";
+
+/// The claim by its coin's key path of the payout of `hash`, if the file
+/// keeps any and one was signed.
+fn key_claim(c: &rusqlite::Connection, hash: &[u8; 32]) -> Result<Option<Transaction>, Error> {
+    let kept = licash_store::component_version(c, KEY_COMPONENT)
+        .map_err(|e| Error::Setup(e.to_string()))?;
+    if kept.is_none() {
+        return Ok(None);
+    }
+    let tx: Option<Vec<u8>> = c
+        .query_row(
+            "SELECT claim_tx FROM payout_key_claims WHERE hash = ?1",
+            [hash],
+            |r| r.get(0),
+        )
+        .optional()?;
+    tx.map(|tx| deserialize(&tx).map_err(invalid)).transpose()
+}
+
+/// Of `claim`, a payout's claim by the script, and `by_key`, its claim by
+/// the key path if signed, the one to broadcast: by the key path while it
+/// is of the same txid, the same claim but for its witness.
+fn broadcast_claim(claim: Transaction, by_key: Option<Transaction>) -> Transaction {
+    match by_key {
+        Some(by_key) if by_key.compute_txid() == claim.compute_txid() => by_key,
+        _ => claim,
+    }
+}
+
 fn proven_share(
     share: &swaps::Share,
     refund: &XOnlyPublicKey,
@@ -662,20 +705,23 @@ impl<T: Transport> Wallet<T> {
     /// follow, as a claim dropped or not confirmed yet loses the coin to
     /// the provider once it times out. A follow near the timeout may make
     /// a claim again at a higher fee, in place of the one before: the
-    /// latest is returned.
+    /// latest is returned. A claim signed with its provider by the coin's
+    /// key path is returned in place of the same by the script.
     pub fn payout_claims(&self) -> Result<Vec<Transaction>, Error> {
-        let claims: Vec<Vec<u8>> = self.store.read(|c| {
+        self.store.read(|c| {
             let mut stmt = c.prepare(
-                "SELECT c.claim_tx FROM payout_claims c JOIN payouts p ON p.hash = c.hash
+                "SELECT c.hash, c.claim_tx FROM payout_claims c JOIN payouts p ON p.hash = c.hash
                  WHERE p.done_at IS NULL AND p.failed IS NULL ORDER BY p.created_at, p.rowid",
             )?;
-            let rows = stmt.query_map([], |r| r.get(0))?;
-            Ok(rows.collect::<Result<_, _>>()?)
-        })?;
-        claims
-            .iter()
-            .map(|tx| deserialize(tx).map_err(invalid))
-            .collect()
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let rows: Vec<([u8; 32], Vec<u8>)> = rows.collect::<Result<_, _>>()?;
+            rows.into_iter()
+                .map(|(hash, tx)| {
+                    let claim = deserialize(&tx).map_err(invalid)?;
+                    Ok(broadcast_claim(claim, key_claim(c, &hash)?))
+                })
+                .collect()
+        })
     }
 
     /// The payouts made, newest first.
@@ -743,7 +789,9 @@ impl<T: Transport> Wallet<T> {
         let kept = first_spend(chain, funding, &htlc.script_pubkey(), first..=tip)
             .await?
             .filter(|(at, spend)| {
-                (spend.compute_txid() == claim.compute_txid() || htlc.claimed_by(spend, funding))
+                (spend.compute_txid() == claim.compute_txid()
+                    || htlc.claimed_by(spend, funding)
+                    || htlc.spent_by_key(spend, funding))
                     && (tip + 1).saturating_sub(*at) >= need
             });
         let reopened = self.store.write(|tx| {
@@ -830,22 +878,11 @@ impl<T: Transport> Wallet<T> {
         record: &Record,
         height: Option<u32>,
     ) -> Result<Option<(licash_api::Funding, u32)>, Error> {
-        let from_hub = record.from.0;
-        let lock: Option<[u8; 32]> = self.store.read(|c| {
-            Ok(c.query_row(
-                "SELECT id FROM locks WHERE hash = ?1 AND hub = ?2
-                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                params![hash, from_hub],
-                |r| r.get(0),
-            )
-            .optional()?)
-        })?;
         // Recorded before its lock, which was never made.
-        let Some(lock) = lock else {
+        let Some(id) = self.payout_lock(hash, record.from.0)? else {
             self.fail_payout(hash, "its lock was not made")?;
             return Ok(None);
         };
-        let id = ProposalId::from_bytes(lock);
         let ours = match self.advance_lock(&id, height).await {
             Ok(ours) => ours,
             Err(Error::Refused { problem, .. }) => {
@@ -1076,7 +1113,7 @@ impl<T: Transport> Wallet<T> {
                 &record.preimage,
             )
             .map_err(invalid)?;
-        self.store.write(|tx| {
+        let claimed = self.store.write(|tx| {
             let claimed = tx.execute(
                 "INSERT INTO payout_claims (hash, funding_txid, funding_vout, funding_height,
                     value, claim_tx, revealed_at, scanned_height)
@@ -1099,13 +1136,106 @@ impl<T: Transport> Wallet<T> {
                     params![hash, script.as_bytes()],
                 )?;
             }
-            Ok(())
+            Ok(claimed == 1)
         })?;
         tracing::info!(
             hash = %hex::encode(hash), claim = %claim.compute_txid(),
             "claiming the provider's coin"
         );
+        if claimed {
+            let cosigned = self
+                .cosign_claim(hash, record, &htlc, (funding, output.value), &claim)
+                .await;
+            match cosigned {
+                Ok(true) => tracing::info!(
+                    hash = %hex::encode(hash),
+                    "the provider's coin claimed by its key path, signed with the provider"
+                ),
+                Ok(false) => {}
+                Err(e) => tracing::info!(
+                    hash = %hex::encode(hash),
+                    "the provider's coin claimed by its script, its provider not cosigning: {e}"
+                ),
+            }
+        }
         Ok(())
+    }
+
+    /// Have the provider sign `claim`, the payout `hash`'s claim by the
+    /// script of `funding` worth `value`, just made, with the wallet, by
+    /// the coin's key path, telling it the preimage: kept, to broadcast in
+    /// its place ([`Wallet::payout_claims`]), a signature alone on Bitcoin,
+    /// none of the coin's script, hash or preimage. Asked once, of a
+    /// provider naming [`swaps::FEATURE_COSIGN`], before anything is
+    /// broadcast: same-txid claims differing in their witness alone do not
+    /// replace one another once one is out. Whether it signed; any error
+    /// leaves the claim by the script, told the provider the preimage
+    /// maybe, which the claim tells it anyway.
+    async fn cosign_claim(
+        &self,
+        hash: &[u8; 32],
+        record: &Record,
+        htlc: &Htlc,
+        (funding, value): (OutPoint, Amount),
+        claim: &Transaction,
+    ) -> Result<bool, Error> {
+        let provider = &record.provider;
+        let cosigns =
+            |info: &swaps::Info| Ok(info.features.iter().any(|f| f == swaps::FEATURE_COSIGN));
+        let (_, cosigns) = self.quoted_terms(provider, cosigns).await?;
+        let Some(id) = self.payout_lock(hash, record.from.0)? else {
+            return Ok(false);
+        };
+        if !cosigns {
+            return Ok(false);
+        }
+        let mut unsigned = claim.clone();
+        unsigned.input[0].witness = Witness::new();
+        let (started, nonce) = cosign::start(htlc, &record.claim_key()?).map_err(invalid)?;
+        let ask = swaps::PayoutCosign {
+            preimage: licash_api::Hex(record.preimage.to_vec()),
+            tx: licash_api::Hex(serialize(&unsigned)),
+            nonce: licash_api::Hex(nonce.to_vec()),
+        };
+        let path = swaps::chain_swap_cosign(&id);
+        let part: licash_api::CosignPart = self.post(provider, &path, &ask).await?;
+        let theirs = |p: licash_api::Problem| unavailable(provider, p.message);
+        let (nonce, partial) = (
+            part.nonce().map_err(theirs)?,
+            part.partial().map_err(theirs)?,
+        );
+        let signed = started
+            .finish(&unsigned, funding, value, &nonce, &partial)
+            .map_err(|e| unavailable(provider, e.to_string()))?;
+        if signed.compute_txid() != claim.compute_txid() {
+            return Err(invalid("a claim by the key path of another txid"));
+        }
+        self.store.write(|tx| {
+            licash_store::component_in(tx, KEY_COMPONENT, KEY_VERSION, KEY_SCHEMA)
+                .map_err(|e| Error::Setup(e.to_string()))?;
+            tx.execute(
+                "INSERT INTO payout_key_claims (hash, claim_tx) VALUES (?1, ?2)
+                 ON CONFLICT (hash) DO NOTHING",
+                params![hash, serialize(&signed)],
+            )?;
+            Ok(())
+        })?;
+        Ok(true)
+    }
+
+    /// The id of the wallet's lock at the hub `hub` paying the provider for
+    /// the payout `hash`, if made.
+    fn payout_lock(&self, hash: &[u8; 32], hub: i64) -> Result<Option<ProposalId>, Error> {
+        let lock: Option<[u8; 32]> = self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM locks WHERE hash = ?1 AND hub = ?2
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                params![hash, hub],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })?;
+        Ok(lock.map(ProposalId::from_bytes))
     }
 
     /// Follow the claim of the payout `hash` until it confirms at depth, or
@@ -1132,8 +1262,10 @@ impl<T: Transport> Wallet<T> {
         let spent = first_spend(chain, funding, &script, first..=tip)
             .await?
             .map(|(height, spend)| {
+                // By the key path, only the wallet's: signed with its key.
                 let claimed = spend.compute_txid() == claim.compute_txid()
-                    || htlc.claimed_by(&spend, funding);
+                    || htlc.claimed_by(&spend, funding)
+                    || htlc.spent_by_key(&spend, funding);
                 (height, claimed)
             });
         let need = payout_depth(self.network());
@@ -1174,7 +1306,10 @@ impl<T: Transport> Wallet<T> {
                 format!("its claim has {} of {need} confirmations", tip + 1 - height),
             ),
             None => {
-                self.remake_claim(hash, record, &htlc, &claim, tip)?;
+                // In place of the claim broadcast, maybe by the key path.
+                let by_key = self.store.read(|c| key_claim(c, hash))?;
+                let broadcast = broadcast_claim(claim.clone(), by_key);
+                self.remake_claim(hash, record, &htlc, (&claim, &broadcast), tip)?;
                 (tip, "its claim is not confirmed yet".to_string())
             }
         };
@@ -1198,13 +1333,14 @@ impl<T: Transport> Wallet<T> {
     /// lowered to pay it (dust at least). The preimage is out: the payee
     /// paid less beats the provider taking its coin back with the wallet's
     /// lock paid. Recorded before anything is broadcast; kept while it pays
-    /// that rate.
+    /// that rate. `claim` is by the script, `broadcast` the claim in its
+    /// place, which it replaces: maybe the same by the key path, lighter.
     fn remake_claim(
         &self,
         hash: &[u8; 32],
         record: &Record,
         htlc: &Htlc,
-        claim: &Transaction,
+        (claim, broadcast): (&Transaction, &Transaction),
         tip: u32,
     ) -> Result<(), Error> {
         let (funding, _, value) = record
@@ -1231,7 +1367,8 @@ impl<T: Transport> Wallet<T> {
                 &record.preimage,
             )
         };
-        let Some(remade) = deadline::remake(Some(claim), value, rate, build).map_err(invalid)?
+        let Some(remade) =
+            deadline::remake(Some(broadcast), value, rate, build).map_err(invalid)?
         else {
             return Ok(());
         };

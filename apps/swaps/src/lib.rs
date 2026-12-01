@@ -142,6 +142,7 @@ fn paths<T: Transport + 'static, C: Chain + Send + 'static>(
         .route(swaps::SWAP_STATE, get(state::<T, C>))
         .route(swaps::CHAIN_SWAPS, post(take_payout::<T, C>))
         .route(swaps::CHAIN_SWAP_STATE, get(payout_state::<T, C>))
+        .route(swaps::CHAIN_SWAP_COSIGN, post(cosign_payout::<T, C>))
         .route(swaps::LIGHTNING_SWAPS, post(take_invoice::<T, C>))
         .route(swaps::LIGHTNING_SWAP_STATE, get(invoice_state::<T, C>))
         .route(swaps::RECEIVES, post(take_receive::<T, C>))
@@ -382,6 +383,28 @@ async fn payout_state<T: Transport + 'static, C>(
         Some(payout) => Ok(Json(payout)),
         None => Err(Problem::new(Code::UnknownLock, "no such payout").into()),
     }
+}
+
+/// Sign a client's claim of its payout's coin by the coin's key path, told
+/// the payout's preimage ([`Provider::cosign_payout`]).
+async fn cosign_payout<T: Transport + 'static, C: Chain>(
+    State(served): Shared<T, C>,
+    Path(id): Path<String>,
+    body: Result<Json<swaps::PayoutCosign>, JsonRejection>,
+) -> Answer<licash_api::CosignPart> {
+    let id = licash_api::lock_id(&id)?;
+    let Json(ask) = body?;
+    let Some(chain) = &served.chain else {
+        return Err(Problem::new(Code::Declined, "no payouts on Bitcoin").into());
+    };
+    let part = served
+        .provider
+        .cosign_payout(&id, &ask, chain.as_ref())
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "payout's claim not cosigned");
+        })?;
+    Ok(Json(part))
 }
 
 /// Pay an invoice, declined unless the provider pays them

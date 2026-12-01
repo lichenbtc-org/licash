@@ -788,6 +788,16 @@ impl<T: Transport> Provider<T> {
             .filter_map(|h| h.margin)
             .max()
             .unwrap_or(self.config.margin);
+        let chain = self.chain_info()?;
+        let deposits = self.deposit_terms();
+        let mut features: Vec<String> = (self.receive_terms().iter())
+            .map(|_| swaps::FEATURE_RECEIVE_EXACT.to_owned())
+            .collect();
+        // Its coins on Bitcoin, of payouts and of deposits, claimed by their
+        // key path, signed with the wallet's.
+        if chain.is_some() || deposits.is_some() {
+            features.push(swaps::FEATURE_COSIGN.to_owned());
+        }
         Ok(swaps::Info {
             address: self.wallet.address(),
             fee: self.config.fee,
@@ -796,14 +806,12 @@ impl<T: Transport> Provider<T> {
             margin,
             hubs,
             nostr: None,
-            chain: self.chain_info()?,
+            chain,
             donations: self.donations(),
             receive: self.receive_terms(),
-            deposits: self.deposit_terms(),
+            deposits,
             lightning: self.lightning_terms().cloned(),
-            features: (self.receive_terms().iter())
-                .map(|_| swaps::FEATURE_RECEIVE_EXACT.to_owned())
-                .collect(),
+            features,
         })
     }
 

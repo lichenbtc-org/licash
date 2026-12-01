@@ -3772,6 +3772,8 @@ version = "0.0.1"
 dependencies = [
  "bitcoin",
  "licash",
+ "musig2",
+ "rand_core 0.6.4",
  "thiserror 1.0.69",
 ]
 
