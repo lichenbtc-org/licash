@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use bitcoin::{hashes::Hash, Txid};
 
-use crate::{Error, Transport, Wallet};
+use crate::{Error, Msat, Transport, Wallet};
 
 /// When the wallet's operations ended, and its notes and coins came and went.
 #[derive(Clone, Debug, Default)]
@@ -29,7 +29,7 @@ pub struct Journal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteSpan {
     pub hub: String,
-    pub amount: u64,
+    pub amount: Msat,
     pub added_at: i64,
     /// When the operation spending it ended: none while it is held, or if
     /// a contract's recovery claimed it (which records no time).
@@ -96,7 +96,7 @@ impl<T: Transport> Wallet<T> {
             let rows = stmt.query_map([], |r| {
                 Ok(NoteSpan {
                     hub: r.get(0)?,
-                    amount: r.get::<_, i64>(1)? as u64,
+                    amount: Msat::from_msat(r.get::<_, i64>(1)? as u64),
                     added_at: r.get(2)?,
                     spent_at: r.get(3)?,
                     gone_at: r.get(4)?,
