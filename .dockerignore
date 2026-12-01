@@ -19,8 +19,8 @@
 !crates/licash-hp
 !crates/licash-statement
 # Its prover, and the programs contracts open under.
-!r0/host
-!r0/programs
+!sp1/host
+!sp1/programs
 !regtest/Cargo.toml
 !apps
 **/target

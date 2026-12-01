@@ -1,4 +1,4 @@
-# The hub service, with the prover of its statement (r0/host) on x86-64.
+# The hub service, with the prover of its statement (sp1/host) on x86-64.
 # Build from the repository root:
 #   docker build -f apps/hub/Dockerfile -t licash-hub .
 # --platform linux/arm64 or linux/arm/v7 cross-compiles (apps/image-build.sh),
@@ -14,64 +14,86 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/apps/target,sharing=locked \
     apps/image-build.sh licash-hub-service:licash-hub
 
-# The prover: its CPU build, and its CUDA build, which the CPU build proves
-# through when the container is given a GPU (CUDA 12.4: NVIDIA drivers 550
-# and newer), for the GPU generations of CUDA_ARCHS (Turing on). With RISC
-# Zero's Groth16 setup and native prover, from its prover image, and the
-# programs contracts open under (r0/programs).
-FROM nvidia/cuda:12.4.1-devel-ubuntu22.04 AS prover-amd64
-ARG CUDA_ARCHS="75 80 86 89"
+# The prover (sp1/host), one build that proves on the CPU, and on a GPU
+# when the container is given one (an NVIDIA driver of CUDA 12.8 or newer,
+# 570 on), through SP1 6.10.0's GPU server. Everything a proof needs is in
+# the image, so that the prover runs with no network: SP1's public Groth16
+# setup (circuit v6.1.0), the GPU server and the CUDA runtime it links,
+# each pinned by its digest, and the programs contracts open under
+# (sp1/programs).
+FROM rust:1-trixie AS prover-amd64
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl build-essential pkg-config clang protobuf-compiler \
+    && apt-get install -y --no-install-recommends clang libclang-dev protobuf-compiler golang-go \
     && rm -rf /var/lib/apt/lists/*
-RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
-ENV PATH=/root/.cargo/bin:$PATH CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true
+# Before the sources: no change of theirs fetches these again.
+# SP1's Groth16 setup, as its SDK would download it (6.2 GB, 8.4 GB
+# extracted: streamed, so that the image holds it once), each file checked
+# against its digest, and marked complete as the SDK marks what it
+# installed. Its verifying key is the one sp1-verifier 6.10.0 holds.
+# SP1_CIRCUITS names a mirror of SP1's bucket (the digests hold either way).
+ARG SP1_CIRCUITS=https://sp1-circuits.s3-us-east-2.amazonaws.com
+RUN set -eu; \
+    dir=/opt/sp1/share/licash-sp1/groth16/v6.1.0; \
+    mkdir -p "$dir"; \
+    curl -sSfL "$SP1_CIRCUITS/v6.1.0-groth16.tar.gz" \
+        | tar -xz -C "$dir" --no-same-owner --exclude='._*' --exclude='*.sol'; \
+    cd "$dir"; \
+    printf '%s\n' \
+        '4388a21c687fdd5f218d7e3d13190cac4c5355818d3605fd5fb811df468ee696  groth16_vk.bin' \
+        'c3760e0e3b58487f8704680d5b3ad32a9fbca9f3cb0749d69055c4f1271ca167  groth16_pk.bin' \
+        'd6a66be2702206e2b1a20bebf7096142864feac9e399a309e5e6e00353264cbc  groth16_circuit.bin' \
+        '1fb0b3d5f59c45b8f41973b111604aba2402db3c8e887074300ab8d164def92b  constraints.json' \
+        'ee2ac8e094712a87ec3b0dc50ed39704aa90ee066ce4c5bf6160d54f04014c94  groth16_witness.json' \
+        | sha256sum -c -; \
+    touch .complete
+# The GPU server, where licash-sp1 points the SDK (<share>/.sp1/bin): the
+# one it checks the digest of (sp1/host/src/probe.rs).
+ADD --checksum=sha256:20ee4b96fa6e5a2ce8a9da523ee42b75c698658ae1d4366e57b52bdd642f1bdb \
+    https://github.com/succinctlabs/sp1/releases/download/v6.10.0/sp1_gpu_server_v6.10.0_x86_64.tar.gz /tmp/gpu-server.tar.gz
+RUN mkdir -p /opt/sp1/share/licash-sp1/.sp1/bin \
+    && tar -xzf /tmp/gpu-server.tar.gz -C /opt/sp1/share/licash-sp1/.sp1/bin sp1-gpu-server \
+    && rm /tmp/gpu-server.tar.gz \
+    && echo "4043fe250c471515e144f4ae722b7ea3afd9bdc257609d3bcd9fea6247f74537  /opt/sp1/share/licash-sp1/.sp1/bin/sp1-gpu-server" | sha256sum -c -
+COPY --from=nvidia/cuda:12.8.1-runtime-ubuntu24.04@sha256:ebef3c171eeef0298e4eb2e4be843105edf3b8b0ac45e0b43acee358e8046867 \
+    /usr/local/cuda/lib64/libcudart.so.12* /opt/sp1/lib/licash-sp1/
+ENV CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true
 WORKDIR /src
 COPY . .
-RUN --mount=type=cache,id=licash-r0-registry,target=/root/.cargo/registry,sharing=locked \
-    --mount=type=cache,id=licash-r0-target,target=/src/r0/host/target,sharing=locked \
+RUN --mount=type=cache,id=licash-sp1-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=licash-sp1-target,target=/src/sp1/host/target,sharing=locked \
     set -eu; \
     # Built again whatever the cached target's times: a source edited while
     # an earlier build ran is older than what that build left.
-    find r0/host/src crates/licash/src crates/licash-chain/src crates/licash-hp/src crates/licash-statement/src -name '*.rs' -exec touch {} +; \
-    flags=; for a in $CUDA_ARCHS; do flags="$flags -gencode arch=compute_$a,code=sm_$a"; done; \
-    newest=${CUDA_ARCHS##* }; \
-    export NVCC_APPEND_FLAGS="$flags -gencode arch=compute_$newest,code=compute_$newest"; \
-    cargo build --locked --release --manifest-path r0/host/Cargo.toml --features cuda --target-dir r0/host/target/cuda; \
-    unset NVCC_APPEND_FLAGS; \
-    cargo build --locked --release --manifest-path r0/host/Cargo.toml; \
-    share=/opt/r0/share/licash-r0; \
-    mkdir -p /opt/r0/bin "$share/programs" "$share/groth16"; \
-    cp r0/host/target/release/licash-r0 /opt/r0/bin/; \
-    cp r0/host/target/cuda/release/licash-r0 /opt/r0/bin/licash-r0-cuda; \
-    cp r0/host/licash-r0-remote /opt/r0/bin/; \
-    cp r0/programs/*.bin "$share/programs/"; \
-    cp r0/host/bench.bin "$share/"
-COPY --from=risczero/risc0-groth16-prover:v2026-10-20.1@sha256:e8c2068fb34bbc41447255aa980a89cbb7d6e5a80c0d66041264431f2a955e47 \
-    /usr/local/bin/stark_verify /usr/local/bin/prover \
-    /app/stark_verify.dat /app/stark_verify.cs /app/stark_verify_final.pk.dmp \
-    /opt/r0/share/licash-r0/groth16/
+    find sp1/host/src crates/licash/src crates/licash-chain/src crates/licash-hp/src crates/licash-statement/src -name '*.rs' -exec touch {} +; \
+    cargo build --locked --release --manifest-path sp1/host/Cargo.toml --features cuda; \
+    share=/opt/sp1/share/licash-sp1; \
+    mkdir -p /opt/sp1/bin "$share/programs"; \
+    cp sp1/host/target/release/licash-sp1 /opt/sp1/bin/; \
+    cp sp1/programs/*.elf "$share/programs/"; \
+    cp sp1/host/bench.bin "$share/"
 
-# No prover on ARM: RISC Zero's Groth16 prover is x86-64 only.
+# No prover on ARM: SP1's GPU server is x86-64 only, and a proof on the
+# CPU takes more memory (48 GB) than ARM hubs have.
 FROM --platform=$BUILDPLATFORM debian:trixie-slim AS prover-none
-RUN mkdir -p /opt/r0
+RUN mkdir -p /opt/sp1
 FROM prover-none AS prover-arm64
 FROM prover-none AS prover-arm
 FROM prover-${TARGETARCH} AS prover
 
 FROM debian:trixie-slim AS runtime
-# Root certificates, for notifications and Esplora over HTTPS; GMP, for the
-# Groth16 witness generator; SSH, to the machines that prove segments too
-# (`licash-r0-remote`, docs/r0.md).
+# Root certificates, for notifications and Esplora over HTTPS; the C++
+# runtime, for SP1's GPU server.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libgmp10 openssh-client \
+    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin licash \
     && mkdir -p /data && chown licash /data && chmod 700 /data
 COPY --from=build /usr/local/bin/licash-hub /usr/local/bin/licash-hub
 USER 10001
-# The GPU's compute, when the container is given one (--gpus).
-ENV LICASH_HUB_DATA=/data LICASH_HUB_LISTEN=0.0.0.0:8338 NVIDIA_DRIVER_CAPABILITIES=compute,utility
+# The GPU's compute, when the container is given one (--gpus), and the CUDA
+# runtime the GPU server links.
+ENV LICASH_HUB_DATA=/data LICASH_HUB_LISTEN=0.0.0.0:8338 NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    LD_LIBRARY_PATH=/usr/local/lib/licash-sp1
 VOLUME /data
 EXPOSE 8338
 # Unhealthy once the hub halts (see docs/hub.md).
@@ -84,7 +106,7 @@ CMD ["run"]
 # Litestream, which restores its ledger from the hub's replica at each
 # start (apps/hub/standby.sh). x86-64 and arm64, as Litestream's image.
 FROM runtime AS standby
-COPY --from=prover /opt/r0/ /usr/local/
+COPY --from=prover /opt/sp1/ /usr/local/
 COPY --from=litestream/litestream:0.5.18@sha256:513bff62a88fc0c86c73d27333c41c54c89fe890a7c32a551600adff9309b11b \
     /usr/local/bin/litestream /usr/local/bin/litestream
 COPY --chmod=755 apps/hub/standby.sh /usr/local/bin/licash-hub-standby
@@ -94,4 +116,4 @@ ENTRYPOINT ["licash-hub-standby"]
 CMD ["run"]
 
 FROM runtime AS production
-COPY --from=prover /opt/r0/ /usr/local/
+COPY --from=prover /opt/sp1/ /usr/local/
