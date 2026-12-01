@@ -17,7 +17,8 @@ pub use tor::TorClient;
 pub use wallet::{
     wallet_exists, AppTerms, BalancePoint, BalanceSample, Bridge, BridgeAccount, BridgeApp,
     BridgeLine, BridgeTopUp, BudgetPeriod, ConnectedApp, Contact, ExportedNotes, Flow, FoundBridge,
-    HubAmount, ImportSource, ImportedNotes, StatEvent, Stats, TopUpRules, Unlink, Wallet, Way,
+    FrozenHub, HubAmount, HubExport, ImportSource, ImportedNotes, StatEvent, Stats, TopUpRules,
+    Unlink, Wallet, Way,
 };
 
 uniffi::setup_scaffolding!();

@@ -1316,6 +1316,38 @@ fn funded(net: &Net, light: &Arc<Light>, name: &str) -> Arc<Wallet> {
 }
 
 #[test]
+fn a_phone_exports_its_notes_at_a_hub_to_a_laptop_and_spends_none_there_until_unfrozen() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let phone = funded(&net, &light, "phone");
+    let held = notes(&phone);
+    let laptop = net.wallet("laptop", net.height());
+    let hub = phone.hubs().unwrap()[0].url.clone();
+    let code = laptop.pairing_code().unwrap();
+    assert!(phone.exported_hubs().unwrap().is_empty());
+    assert!(phone.export_hub(hub.clone(), "nonsense".into()).is_err());
+
+    let exported = phone.export_hub(hub.clone(), code.clone()).unwrap();
+    assert_eq!((exported.amount_msat, exported.locks), (held, 0));
+    let imported = laptop.import_notes(exported.export.clone()).unwrap();
+    assert_eq!((imported.amount_msat, imported.unknown), (held, 0));
+    let frozen = phone.exported_hubs().unwrap();
+    assert_eq!(frozen.len(), 1);
+    assert_eq!((&frozen[0].hub, &frozen[0].pairing), (&hub, &code));
+    // Frozen: nothing paid there.
+    let asked = laptop.payment_code(Some(500)).unwrap();
+    assert!(phone.pay(asked.qr.clone(), None, None, None).is_err());
+    assert_eq!(notes(&phone), held);
+
+    // Undone: discarded on the laptop, then unfrozen on the phone.
+    laptop.discard_imported(imported.source).unwrap();
+    assert!(phone.unfreeze_hub(hub).unwrap());
+    assert!(phone.exported_hubs().unwrap().is_empty());
+    phone.pay(asked.qr, None, None, None).unwrap();
+    assert!(notes(&phone) < held);
+}
+
+#[test]
 fn a_phone_pays_a_code_as_quoted() {
     let net = Net::new(true);
     let light = Light::new(&net);

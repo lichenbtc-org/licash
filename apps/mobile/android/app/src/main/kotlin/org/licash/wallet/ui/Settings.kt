@@ -69,6 +69,7 @@ import org.licash.wallet.tapPermissions
 private enum class Page(val title: String) {
     Hubs("Hubs"),
     Bridges("Connected apps"),
+    Laptop("Protected by a laptop"),
     Backup("Backup"),
     Cold("Cold storage"),
     Bitcoin("Bitcoin"),
@@ -126,6 +127,7 @@ fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, bac
                 when (p) {
                     Page.Hubs -> HubsPage(engine, ui)
                     Page.Bridges -> BridgesPage(engine)
+                    Page.Laptop -> LaptopPage(engine, ui)
                     Page.Backup -> BackupPage(engine, ui)
                     Page.Cold -> ColdPage(engine, ui)
                     Page.Bitcoin -> BitcoinPage(engine, ui)
@@ -158,6 +160,10 @@ private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> U
             Divider()
             Entry("Connected apps", sub = "Nostr Wallet Connect, through a bridge", icon = Glyphs.code, tag = "bridges") {
                 open(Page.Bridges)
+            }
+            Divider()
+            Entry("Protected by a laptop", sub = "Its contracts claim this phone's notes", icon = Glyphs.shield, tag = "laptop") {
+                open(Page.Laptop)
             }
         }
         // An advanced feature: shown in advanced mode, or once set up.

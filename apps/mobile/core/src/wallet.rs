@@ -42,6 +42,7 @@ mod codes;
 mod cold;
 mod contacts;
 mod contracts;
+mod devices;
 mod donations;
 mod exits;
 mod fees;
@@ -60,6 +61,7 @@ pub use bridges::{
     ConnectedApp, ExportedNotes, FoundBridge, ImportSource, ImportedNotes, TopUpRules,
 };
 pub use contacts::Contact;
+pub use devices::{FrozenHub, HubExport};
 pub use samples::BalanceSample;
 pub use stats::{BalancePoint, Flow, HubAmount, StatEvent, Stats, Unlink, Way};
 

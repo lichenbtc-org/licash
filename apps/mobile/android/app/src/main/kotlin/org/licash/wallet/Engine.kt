@@ -61,8 +61,10 @@ import org.licash.core.ExtraCode
 import org.licash.core.FeesRaised
 import org.licash.core.FolderFile
 import org.licash.core.FoundBridge
+import org.licash.core.FrozenHub
 import org.licash.core.Holding
 import org.licash.core.Hub
+import org.licash.core.HubExport
 import org.licash.core.HubsFound
 import org.licash.core.ImportSource
 import org.licash.core.ImportedNotes
@@ -1693,6 +1695,30 @@ class Engine(context: Context) {
 
     /** Forget the notes imported of the bridge of key `source`: refused while a recovery claims them. */
     suspend fun discardImported(source: String): Result<UInt> = io { locked { it.discardImported(source) } }
+
+    /**
+     * Freeze the hub at `hub` and export the phone's notes there to the wallet that showed the
+     * pairing `code` (a laptop's, with contracts), for its recoveries to claim.
+     */
+    suspend fun exportHub(hub: String, code: String): Result<HubExport> = io {
+        try {
+            locked { it.exportHub(hub, code) }
+        } finally {
+            refresh()
+        }
+    }
+
+    /** The hubs frozen, their notes exported to another wallet. */
+    suspend fun exportedHubs(): Result<List<FrozenHub>> = io { local { it.exportedHubs() } }
+
+    /** Unfreeze the hub at `hub`, once the other wallet discarded its notes: whether it was frozen. */
+    suspend fun unfreezeHub(hub: String): Result<Boolean> = io {
+        try {
+            locked { it.unfreezeHub(hub) }
+        } finally {
+            refresh()
+        }
+    }
 
     /** The code on Bitcoin: an address any wallet pays, handed out, and watched from then on. */
     suspend fun bitcoinCode(amount: ULong?): Result<Code> = io { local { it.bitcoinCode(amount) } }
