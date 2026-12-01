@@ -251,6 +251,38 @@ A provider with receipts under way refuses to start without
 the provider's file when first taken: an existing provider's file is
 otherwise as it was.
 
+A client may ask the provider to pay one of its own receipts' invoices, a
+Licash user paying another over Lightning without knowing it. Paying it
+over Lightning would route a payment out of the node and back to it: LND
+pays such a circular route (the provider's payments allow self payment),
+but only through a channel peer that allows it too
+(`allow-circular-route=true` in its LND), so a node of one channel needs
+its peer's help. A provider trusting the receipt's hub (`--trust-hub`) pays
+it in notes instead: the client's lock pays the receipt, no Lightning hop,
+and none of its channels' liquidity. Asked to pay the invoice, it records the
+payment, sets the receipt's amount aside, cancels the invoice so that no
+HTLC pays it any more, and locks the amount to the receipt's wallet the
+lead (50 blocks by default) before the client's lock expires; the wallet's
+claim shows the preimage, which claims the client's lock. The client's lock
+must leave room for that lead and the wallet's 15 blocks to claim, which
+any lock paying the invoice's final CLTV delta does. The provider's fee is
+its Lightning fee, as for any invoice. An HTLC that paid the invoice first
+keeps it: the payment in notes fails, the client's lock is refunded once
+expired. A receipt not locked or not claimed this way is canceled, the
+client's lock refunded; nothing is lost, as the invoice is never settled.
+The receipts of a hub not trusted are declined: their lock to the wallet
+would have to expire the hub's window and more before the client's, which
+no hub admits; a client pays them through another provider. A hub error
+locking to the wallet is retried while the wallet would still have time to
+claim, and a held receipt is followed to its preimage even while the node
+is down. Every step is recorded before the next, and
+taken on again after a restart. The payments in notes are kept in a table
+of their own, made in the provider's file when first taken. An older
+provider would not know them, and could lose what it locked for them:
+before running one, drop `--trust-hub`, which takes no more, and wait for
+those under way to be settled or canceled (each logged as `receipt paid
+in notes` or `receipt canceled`).
+
 With `--deposits` (and `--chain`), it also takes deposits on Bitcoin for
 wallets, paid on in notes: hubs take new deposits only to return a
 contract's reserve, so coins become notes through providers. Its info names

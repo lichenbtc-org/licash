@@ -32,11 +32,14 @@ use licash_api::{
     swaps::{ReceiveRequest, Receives},
     Fee, Problem, ReceiveState, ReceiveStatus, Receiving,
 };
-use licash_lightning::{Description, Held, HeldState, Node};
+use licash_lightning::{Description, HeldState, Node};
 use licash_wallet::{LockState, Transport};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::{declined, now, store, unavailable, Error, Hold, Provider, MIN_ROOM, SETTLE_MARGIN};
+use crate::{
+    declined, now, own::Takeover, store, unavailable, Error, Hold, Provider, MIN_ROOM,
+    SETTLE_MARGIN,
+};
 
 /// Blocks the provider's lock lives at most past the payer's HTLCs'
 /// arrival: the wallet's time to claim it, within its hub's window.
@@ -175,6 +178,11 @@ pub struct Receipt {
 }
 
 impl Receipt {
+    /// The preimage its wallet showed, once it did.
+    pub(crate) fn preimage(&self) -> Option<[u8; 32]> {
+        self.preimage
+    }
+
     /// Where it stands, as its wallet is told: paid on once the preimage
     /// is out, whether settled or lost to the provider.
     fn status(&self) -> ReceiveStatus {
@@ -290,6 +298,11 @@ impl<T: Transport> Provider<T> {
             alerted: Mutex::default(),
         });
         Ok(self)
+    }
+
+    /// The node it takes receipts through, if it takes any.
+    pub(crate) fn receipt_node(&self) -> Option<Arc<dyn Node>> {
+        self.receives.as_ref().map(|t| t.node.clone())
     }
 
     /// The receipts it takes, as its info tells wallets: none if it takes
@@ -551,18 +564,30 @@ impl<T: Transport> Provider<T> {
             return Ok(pending);
         }
         let tip = match taker.node.info().await {
-            Ok(info) => info.height,
+            Ok(info) => Some(info.height),
             Err(e) => {
                 tracing::warn!(error = %e, "the Lightning node does not answer");
                 pending.push(("node".to_owned(), e));
-                return Ok(pending);
+                None
             }
         };
         for hash in open {
             let Some(_hold) = Hold::take(&self.busy, hash) else {
                 continue;
             };
-            if let Err(e) = self.follow_receipt(taker, &hash, tip).await {
+            let followed = match tip {
+                Some(tip) => self.follow_receipt(taker, &hash, tip).await,
+                // Paid in notes, its invoice canceled: followed to the
+                // preimage that claims the client's lock, node or not.
+                None => match self.taken(&hash) {
+                    Ok(Some(t)) if t.state == Takeover::Held => {
+                        self.follow_receipt(taker, &hash, 0).await
+                    }
+                    Ok(_) => Ok(()),
+                    Err(e) => Err(e),
+                },
+            };
+            if let Err(e) = followed {
                 tracing::warn!(hash = %hex::encode(hash), "receipt pending: {e}");
                 pending.push((hex::encode(hash), e.to_string()));
             }
@@ -572,9 +597,18 @@ impl<T: Transport> Provider<T> {
 
     /// Act on the receipt `hash` under way at height `tip` of the node.
     async fn follow_receipt(&self, taker: &Taker, hash: &[u8; 32], tip: u32) -> Result<(), Error> {
+        // Taken over by a client's lock ([`crate::own`]): its invoice is
+        // canceled, which neither cancels nor loses the receipt.
+        let mut taken = self.taken(hash)?.map(|t| t.state);
+        if taken == Some(Takeover::Taking) {
+            taken = Some(self.resolve(taker.node.as_ref(), hash).await?);
+        }
         let Some(receipt) = self.receipt(hash)? else {
             return Ok(());
         };
+        if taken == Some(Takeover::Held) {
+            return self.held_receipt(taker, &receipt, tip).await;
+        }
         if receipt.state == ReceiptState::Paid {
             return self.settle_receipt(taker, &receipt).await;
         }
@@ -609,7 +643,11 @@ impl<T: Transport> Provider<T> {
                 }
                 Ok(())
             }
-            HeldState::Accepted => self.accepted_receipt(taker, &receipt, &held, tip).await,
+            HeldState::Accepted => {
+                let settle_by = held.min_expiry.unwrap_or(0).saturating_sub(SETTLE_MARGIN);
+                self.accepted_receipt(taker, &receipt, settle_by, tip, false)
+                    .await
+            }
             // Settled by the provider alone, with the preimage it learned.
             HeldState::Settled => self.finish_receipt(hash, ReceiptState::Settled, "paid"),
             HeldState::Canceled => {
@@ -640,18 +678,44 @@ impl<T: Transport> Provider<T> {
         }
     }
 
-    /// The receipt's HTLCs held: lock its amount to the wallet, then follow
-    /// that lock to the preimage, or to its refund.
+    /// The receipt paid by a client's lock in notes ([`crate::own`]), its
+    /// invoice canceled: locked to the wallet by the expiry recorded with
+    /// it, settled once the wallet showed the preimage, which claims the
+    /// client's lock; canceled, never lost, if the lock to the wallet was
+    /// not made or refunded.
+    async fn held_receipt(&self, taker: &Taker, receipt: &Receipt, tip: u32) -> Result<(), Error> {
+        let hash = &receipt.hash;
+        match receipt.state {
+            ReceiptState::Paid => {
+                tracing::info!(hash = %hex::encode(hash), amount = receipt.amount, "receipt paid in notes");
+                self.finish_receipt(hash, ReceiptState::Settled, "paid in notes")
+            }
+            ReceiptState::Open | ReceiptState::Locked => {
+                // The client's lock claimed before it expires.
+                let by = self.own_expiry_from(hash)?;
+                self.accepted_receipt(taker, receipt, by, tip, true).await
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The receipt's HTLCs held, to settle by `settle_by`, or the receipt
+    /// paid `in_notes`: lock its amount to the wallet, then follow that
+    /// lock to the preimage, or to its refund.
     async fn accepted_receipt(
         &self,
         taker: &Taker,
         receipt: &Receipt,
-        held: &Held,
+        settle_by: u32,
         tip: u32,
+        in_notes: bool,
     ) -> Result<(), Error> {
         let hash = &receipt.hash;
-        let settle_by = held.min_expiry.unwrap_or(0).saturating_sub(SETTLE_MARGIN);
         let lock = match (receipt.lock, receipt.expiry) {
+            // Its expiry recorded as it was taken over: none, not locked.
+            (None, None) if in_notes => {
+                return self.finish_receipt(hash, ReceiptState::Canceled, "not locked")
+            }
             (Some(lock), _) => lock,
             (None, None) => {
                 let Some(expiry) = self.receipt_expiry(receipt, settle_by, tip)? else {
@@ -687,7 +751,7 @@ impl<T: Transport> Provider<T> {
                     let why = "the provider holds too little at its hub now";
                     return self.cancel_receipt(taker, hash, why).await;
                 }
-                return self.lock_receipt(taker, receipt, expiry).await;
+                return self.lock_receipt(taker, receipt, expiry, false).await;
             }
             (None, Some(expiry)) => {
                 let locks = self.wallet.locks()?;
@@ -701,7 +765,7 @@ impl<T: Transport> Provider<T> {
                         lock
                     }
                     // Stopped before the wallet recorded a lock: none made.
-                    None => return self.lock_receipt(taker, receipt, expiry).await,
+                    None => return self.lock_receipt(taker, receipt, expiry, in_notes).await,
                 }
             }
         };
@@ -715,10 +779,10 @@ impl<T: Transport> Provider<T> {
                         .lock_record(&licash::spend::ProposalId::from_bytes(lock))?;
                     if let LockState::Abandoned(reason) = record.state {
                         let why = format!("its hub refused the lock: {reason}");
-                        return self.cancel_receipt(taker, hash, &why).await;
+                        return self.give_up_receipt(taker, hash, &why, in_notes).await;
                     }
                 }
-                self.check_withheld_receipt(taker, receipt, &lock, settle_by)?;
+                self.check_withheld_receipt(taker, receipt, &lock, settle_by, in_notes)?;
                 return Err(e.into());
             }
         };
@@ -729,7 +793,7 @@ impl<T: Transport> Provider<T> {
                     self.finish_receipt(hash, ReceiptState::Locked, "locked")?;
                     tracing::info!(hash = %hex::encode(hash), lock = %hex::encode(lock), "receipt locked");
                 }
-                self.check_withheld_receipt(taker, receipt, &lock, settle_by)
+                self.check_withheld_receipt(taker, receipt, &lock, settle_by, in_notes)
             }
             LockState::Paid(preimage) => {
                 self.store.write(|tx| {
@@ -741,15 +805,19 @@ impl<T: Transport> Provider<T> {
                     Ok(())
                 })?;
                 let receipt = self.receipt(hash)?.expect("recorded");
+                if in_notes {
+                    tracing::info!(hash = %hex::encode(hash), amount = receipt.amount, "receipt paid in notes");
+                    return self.finish_receipt(hash, ReceiptState::Settled, "paid in notes");
+                }
                 self.settle_receipt(taker, &receipt).await
             }
             LockState::Refunded => {
-                self.cancel_receipt(taker, hash, "its lock was refunded: never claimed")
-                    .await
+                let why = "its lock was refunded: never claimed";
+                self.give_up_receipt(taker, hash, why, in_notes).await
             }
             LockState::Abandoned(reason) => {
                 let why = format!("its hub refused the lock: {reason}");
-                self.cancel_receipt(taker, hash, &why).await
+                self.give_up_receipt(taker, hash, &why, in_notes).await
             }
             _ => Ok(()),
         }
@@ -784,12 +852,15 @@ impl<T: Transport> Provider<T> {
     }
 
     /// Lock the receipt's amount to its wallet, expiring at `expiry`:
-    /// cancel its invoice if nothing was locked.
+    /// cancel its invoice if nothing was locked. Paid `in_notes`, asked
+    /// again while the wallet would have time to claim: a client's lock
+    /// waits on it, not HTLCs failed back at once.
     async fn lock_receipt(
         &self,
         taker: &Taker,
         receipt: &Receipt,
         expiry: u32,
+        in_notes: bool,
     ) -> Result<(), Error> {
         let hash = &receipt.hash;
         let address = Address::from_bytes(&receipt.address).map_err(licash_wallet::Error::from)?;
@@ -820,10 +891,42 @@ impl<T: Transport> Provider<T> {
                 self.set_receipt_lock(hash, &crate::lock_id(&id)?)
             }
             Err(e) => {
-                self.cancel_receipt(taker, hash, &format!("not locked: {e}"))
-                    .await
+                if in_notes && self.room_to_lock(&receipt.hub, expiry)? {
+                    return Err(e.into());
+                }
+                let why = format!("not locked: {e}");
+                self.give_up_receipt(taker, hash, &why, in_notes).await
             }
         }
+    }
+
+    /// Whether a lock at hub `url` expiring at `expiry` leaves its wallet
+    /// time to claim, as the hub last said its height.
+    fn room_to_lock(&self, url: &str, expiry: u32) -> Result<bool, Error> {
+        let hubs = self.wallet.hubs()?;
+        let height = (hubs.iter())
+            .find(|(u, _)| u == url)
+            .and_then(|(_, info)| info.locks.as_ref())
+            .map(|l| l.height);
+        let room = RECEIVE_BLOCKS.saturating_add(TIP_SLACK).max(MIN_ROOM);
+        Ok(height.is_some_and(|h| expiry >= h.saturating_add(room)))
+    }
+
+    /// Give the receipt up, nothing locked to its wallet or refunded:
+    /// cancel its invoice, failing its HTLCs back; paid `in_notes`, its
+    /// invoice is canceled already, and the client's lock is refunded.
+    async fn give_up_receipt(
+        &self,
+        taker: &Taker,
+        hash: &[u8; 32],
+        why: &str,
+        in_notes: bool,
+    ) -> Result<(), Error> {
+        if !in_notes {
+            return self.cancel_receipt(taker, hash, why).await;
+        }
+        tracing::info!(hash = %hex::encode(hash), why, "receipt canceled");
+        self.finish_receipt(hash, ReceiptState::Canceled, why)
     }
 
     /// The state of the receipt's lock as the wallet recorded it, if one.
@@ -857,6 +960,7 @@ impl<T: Transport> Provider<T> {
         receipt: &Receipt,
         lock: &[u8; 32],
         settle_by: u32,
+        in_notes: bool,
     ) -> Result<(), Error> {
         let Some(expiry) = receipt.expiry else {
             return Ok(());
@@ -874,16 +978,23 @@ impl<T: Transport> Provider<T> {
         if height < expiry.saturating_add(depth).saturating_add(reaction) {
             return Ok(());
         }
-        let message = format!(
+        let message =
+            format!(
             "Hub {} has neither paid nor refunded the provider's lock {} of receipt {}, expired \
              at {expiry}: it may keep the preimage. Request the lock's refund on Bitcoin, \
              confirmed after height {} and by height {}, for the hub to publish the preimage, \
-             and settle the invoice with it by height {settle_by}.",
+             and {} with it {} height {settle_by}.",
             receipt.hub,
             hex::encode(lock),
             hex::encode(receipt.hash),
             expiry.saturating_add(depth),
             expiry.saturating_add(self.config.confirm),
+            if in_notes {
+                "claim the client's lock paying it"
+            } else {
+                "settle the invoice"
+            },
+            if in_notes { "before it expires at" } else { "by" },
         );
         self.alert_receipt(
             taker,

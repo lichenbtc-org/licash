@@ -36,7 +36,9 @@ use licash_wallet::Transport;
 use lightning_invoice::Bolt11Invoice;
 use rusqlite::{params, OptionalExtension};
 
-use crate::{declined, emit, now, refused, unavailable, Error, Hold, Notice, Provider, Row, Stage};
+use crate::{
+    declined, emit, now, own::Own, refused, unavailable, Error, Hold, Notice, Provider, Row, Stage,
+};
 
 /// The fewest blocks of slack a provider pays invoices with: LND's least
 /// CLTV delta.
@@ -244,6 +246,20 @@ impl<T: Transport> Provider<T> {
             .await
             .map_err(|e| unavailable(format!("its Lightning node: {e}")))?;
         let msat = payable(&invoice, terms, &info).map_err(declined)?;
+        // One of its own receipts' invoices: paid by the lock in notes,
+        // whatever its channels pay.
+        let own = Own {
+            key,
+            from,
+            invoice: &invoice,
+            text: &text,
+            msat,
+            terms,
+            info: &info,
+        };
+        if let Some(taken) = self.take_own(&own).await {
+            return taken;
+        }
         // Its fee pays the routes: what the channels must pay, both.
         let local = (payer.node.liquidity().await)
             .map_err(|e| unavailable(format!("its Lightning node: {e}")))?
@@ -457,8 +473,9 @@ impl<T: Transport> Provider<T> {
     /// still be paid in time. The payments that could not move now, by id
     /// and why; `node` if the node did not answer.
     pub async fn follow_invoices(&self) -> Result<Vec<(String, String)>, Error> {
+        let mut pending = self.follow_own_invoices().await?;
         let Some(payer) = &self.lightning else {
-            return Ok(Vec::new());
+            return Ok(pending);
         };
         let open: Vec<([u8; 32], String)> = self.store.read(|c| {
             let mut stmt = c.prepare(
@@ -467,9 +484,16 @@ impl<T: Transport> Provider<T> {
                  ORDER BY created_at, rowid",
             )?;
             let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            Ok(rows.collect::<Result<_, _>>()?)
+            let mut open = Vec::new();
+            for row in rows {
+                let (id, state): ([u8; 32], String) = row?;
+                // Paid in notes, never by the node: followed apart.
+                if crate::own::by_id(c, &id)?.is_none() {
+                    open.push((id, state));
+                }
+            }
+            Ok(open)
         })?;
-        let mut pending = Vec::new();
         if open.is_empty() {
             return Ok(pending);
         }

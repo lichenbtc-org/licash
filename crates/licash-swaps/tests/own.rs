@@ -1,0 +1,580 @@
+//! Invoices of a provider's own node paid in notes: a client asks the
+//! provider to pay the invoice of a receipt it took, at a hub its operator
+//! trusts, and the provider takes the client's lock in the HTLCs' stead,
+//! no Lightning payment made.
+
+#[allow(dead_code)]
+#[path = "../../licash-wallet/tests/net/mod.rs"]
+mod net;
+
+use std::sync::Arc;
+
+use licash::spend::{lock_hash, ChainProfile, ProposalId};
+use licash_api::{
+    swaps::{self, LightningRequest, ReceiveRequest, State},
+    Code, Fee, Hex, ReceiveState,
+};
+use licash_hub::Timing;
+use licash_lightning::{fake::Fake, HeldState};
+use licash_swaps::{Config, Provider, ReceiptState, ReceiveTerms, Stage};
+use licash_wallet::{Lock, LockState, Response, Transport, Wallet};
+use net::{Link, Net, TIMING};
+
+const A: &str = "http://a.test";
+const B: &str = "http://b.test";
+const PROVIDER: &str = "http://swaps.test";
+const FEE: Fee = Fee { base: 1, ppm: 0 };
+/// Locks of up to 141 blocks: room for an invoice's routes and the slack.
+const TIMED: Timing = Timing {
+    window: 144,
+    ..TIMING
+};
+const CONFIG: Config = Config {
+    fee: Fee { base: 1, ppm: 0 },
+    min: 5,
+    max: 150,
+    margin: 6,
+    confirm: 4,
+};
+const RECEIVES: ReceiveTerms = ReceiveTerms {
+    fee: Fee { base: 2, ppm: 0 },
+    min: 10,
+    max: 500,
+    max_open: 3,
+};
+/// What the provider and the client hold at A to start with.
+const HELD: u64 = 3_000;
+/// The provider's lead at A, trusted: detection, confirmation, margin and
+/// one.
+const OWN_LEAD: u32 = 1 + 4 + 6 + 1;
+
+fn terms(node: &Fake) -> swaps::Lightning {
+    swaps::Lightning {
+        node: node.pubkey(),
+        fee: Fee {
+            base: 2,
+            ppm: 10_000,
+        },
+        max: 2_000,
+        slack: 24,
+    }
+}
+
+/// A client's way to the hub and the provider.
+#[derive(Clone)]
+struct Via(Arc<Net>, Arc<Provider<Link>>);
+
+impl Transport for Via {
+    fn request(
+        &self,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        let (net, provider, url) = (self.0.clone(), self.1.clone(), url.to_owned());
+        async move {
+            let Some(path) = url.strip_prefix(PROVIDER) else {
+                return net.serve(&url, body);
+            };
+            let answer = match (path, body) {
+                (swaps::SWAPS_INFO, None) => {
+                    let mut info = provider.info().unwrap();
+                    info.lightning = provider.lightning_now().await;
+                    Ok(serde_json::to_vec(&info).unwrap())
+                }
+                (swaps::LIGHTNING_SWAPS, Some(body)) => {
+                    let request: LightningRequest = serde_json::from_slice(&body).unwrap();
+                    provider
+                        .take_invoice(&request)
+                        .await
+                        .map(|answer| serde_json::to_vec(&answer).unwrap())
+                }
+                _ => Err(licash_api::Problem::invalid("no such route")),
+            };
+            Ok(match answer {
+                Ok(body) => Response { status: 200, body },
+                Err(problem) => Response {
+                    status: problem.code.status(),
+                    body: serde_json::to_vec(&problem).unwrap(),
+                },
+            })
+        }
+    }
+}
+
+struct Eco {
+    net: Arc<Net>,
+    dir: tempfile::TempDir,
+    /// The node it pays invoices through.
+    node: Arc<Fake>,
+    /// The node it takes receipts through: `node`, unless told otherwise.
+    receiver: Arc<Fake>,
+    provider: Option<Arc<Provider<Link>>>,
+    payee: Wallet<Link>,
+    client: Wallet<Link>,
+}
+
+impl Eco {
+    /// Hub A; a provider holding 3,000 there, paying invoices and taking
+    /// receipts through one node, trusting A; a payee at A, and a client
+    /// holding 3,000 there.
+    async fn new() -> Self {
+        let node = Arc::new(Fake::new());
+        Self::with(node.clone(), node, &[(A, 0)]).await
+    }
+
+    /// [`Eco::new`], taking receipts through `receiver`, trusting `trust`.
+    async fn with(node: Arc<Fake>, receiver: Arc<Fake>, trust: &[(&str, u64)]) -> Self {
+        let net = Net::new();
+        net.start_timed(A, FEE, TIMED);
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = |name: &str, seed: u8| {
+            Wallet::create(
+                &dir.path().join(name),
+                &[seed; 32],
+                ChainProfile::Core30DefaultRegtest,
+                Link(net.clone()),
+            )
+            .unwrap()
+        };
+        let (provider, payee, client) = (
+            wallet("wallet.sqlite", 0x50),
+            wallet("payee.sqlite", 0xd0),
+            wallet("client.sqlite", 0xc1),
+        );
+        for w in [&provider, &payee, &client] {
+            w.add_hub(A).await.unwrap();
+        }
+        for w in [&provider, &client] {
+            w.receive(&net.pay(A, &w.address(), HELD)).unwrap();
+        }
+        let mut eco = Self {
+            net,
+            dir,
+            node,
+            receiver,
+            provider: None,
+            payee,
+            client,
+        };
+        eco.open(Some(provider), trust);
+        eco.sync_nodes();
+        eco
+    }
+
+    /// The provider opened on its wallet, or its file, trusting `trust`.
+    fn open(&mut self, wallet: Option<Wallet<Link>>, trust: &[(&str, u64)]) {
+        drop(self.provider.take());
+        let provider = match wallet {
+            Some(wallet) => Provider::create(wallet, CONFIG),
+            None => Provider::open(
+                Wallet::open(
+                    &self.dir.path().join("wallet.sqlite"),
+                    Link(self.net.clone()),
+                )
+                .unwrap(),
+                CONFIG,
+            ),
+        };
+        let mut provider = provider
+            .unwrap()
+            .pay_lightning(self.node.clone(), terms(&self.node))
+            .unwrap()
+            .take_receives(self.receiver.clone(), RECEIVES)
+            .unwrap();
+        for (url, cap) in trust {
+            provider = provider.trust_hub(*url, *cap);
+        }
+        self.provider = Some(Arc::new(provider));
+    }
+
+    /// The provider stopped and opened again, trusting A.
+    fn restart(&mut self) {
+        self.open(None, &[(A, 0)]);
+    }
+
+    fn provider(&self) -> &Provider<Link> {
+        self.provider.as_deref().unwrap()
+    }
+
+    /// The client, reaching the provider in process.
+    fn via(&self) -> Wallet<Via> {
+        Wallet::open(
+            &self.dir.path().join("client.sqlite"),
+            Via(self.net.clone(), self.provider.clone().unwrap()),
+        )
+        .unwrap()
+    }
+
+    fn height(&self) -> u32 {
+        self.net.view(A).height()
+    }
+
+    fn sync_nodes(&self) {
+        self.node.tip(self.height(), [0; 32]);
+        self.receiver.tip(self.height(), [0; 32]);
+    }
+
+    async fn mine(&self, blocks: u32) {
+        self.net.mine(A, blocks, None);
+        self.sync_nodes();
+        self.provider().wallet().add_hub(A).await.unwrap();
+    }
+
+    /// The payee's receipt of `amount` under the preimage `[seed; 32]`:
+    /// its invoice and hash.
+    async fn receive(&self, amount: u64, seed: u8) -> (String, [u8; 32]) {
+        let hash = lock_hash(&[seed; 32]);
+        let request = ReceiveRequest {
+            hub: self.net.hub(A).info().address,
+            address: self.payee.address(),
+            amount,
+            hash: Hex(hash.to_vec()),
+            memo: None,
+            asks: None,
+            description_hash: None,
+        };
+        let receiving = self.provider().receive(&request, None).await.unwrap();
+        (receiving.request, hash)
+    }
+
+    /// A lock of the client paying `invoice` of `sat` and the provider's
+    /// fee to the provider, expiring at `expiry`, and the request to pay.
+    async fn lock(&self, invoice: &str, sat: u64, expiry: u32) -> (Lock, LightningRequest) {
+        self.lock_at(A, invoice, sat, expiry).await
+    }
+
+    /// [`Eco::lock`], at hub `url`.
+    async fn lock_at(
+        &self,
+        url: &str,
+        invoice: &str,
+        sat: u64,
+        expiry: u32,
+    ) -> (Lock, LightningRequest) {
+        let hash: lightning_invoice::Bolt11Invoice = invoice.parse().unwrap();
+        let hash = *hash.payment_hash().as_ref();
+        let pays = terms(&self.node).pays(sat * 1000);
+        let address = self.provider().wallet().address();
+        let lock = (self.client)
+            .lock(url, &address, pays, hash, Some(expiry))
+            .await
+            .unwrap();
+        let id = ProposalId::from_bytes(hex::decode(&lock.id).unwrap().try_into().unwrap());
+        let address = self.net.hub(url).info().address;
+        (lock, LightningRequest::new(&address, &id, invoice))
+    }
+
+    /// The provider follows its receipts and payments: none pending.
+    async fn follow(&self) {
+        let pending = self.provider().follow_receives().await.unwrap();
+        assert!(pending.is_empty(), "{pending:?}");
+        let pending = self.provider().follow_invoices().await.unwrap();
+        assert!(pending.is_empty(), "{pending:?}");
+    }
+
+    fn receipt(&self, hash: &[u8; 32]) -> ReceiptState {
+        self.provider().receipt(hash).unwrap().unwrap().state
+    }
+
+    fn stage(&self) -> Stage {
+        self.provider().records(1).unwrap()[0].stage
+    }
+
+    /// The lock the provider tells the payee to claim.
+    fn payee_lock(&self, hash: &[u8; 32]) -> String {
+        let status = self.provider().receive_status(hash).unwrap().unwrap();
+        assert_eq!(status.state, ReceiveState::Locked);
+        hex::encode(status.lock().unwrap().unwrap().as_bytes())
+    }
+
+    fn provider_held(&self) -> u64 {
+        let balance = self.provider().wallet().balance().unwrap();
+        balance
+            .iter()
+            .find(|b| b.hub == A)
+            .map_or(0, |b| b.available)
+    }
+}
+
+#[tokio::test]
+async fn a_client_paying_a_receipt_of_its_provider_pays_it_in_notes() {
+    let eco = Eco::new().await;
+    let (invoice, hash) = eco.receive(100, 5).await;
+    let tip = eco.height();
+    let lock = eco
+        .via()
+        .pay_invoice_via(PROVIDER, A, &invoice, 100)
+        .await
+        .unwrap();
+    assert_eq!(lock.state, LockState::Locked);
+    // Taken over: no Lightning payment, the invoice canceled.
+    assert!(eco.node.sent().is_empty());
+    assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Canceled);
+    let record = eco.provider().records(1).unwrap().remove(0);
+    assert_eq!((record.amount, record.fee), (102, 2 + 2));
+    assert_eq!(record.expiry, lock.expiry - OWN_LEAD);
+    assert!(record.expiry > tip + licash_swaps::RECEIVE_BLOCKS);
+    assert_eq!(eco.provider().open_own_invoices().unwrap(), 1);
+
+    // The receipt locked to the payee by the expiry recorded, never shown
+    // canceled to it.
+    eco.follow().await;
+    assert_eq!(eco.receipt(&hash), ReceiptState::Locked);
+    let paying = eco.payee_lock(&hash);
+    let payee = eco.payee.incoming(A, &paying).await.unwrap();
+    assert_eq!((payee.amount, payee.expiry), (100, record.expiry));
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Accepted);
+
+    // Claimed, its preimage claims the client's lock.
+    eco.payee.claim(A, &paying, &[5; 32]).await.unwrap();
+    eco.follow().await;
+    eco.follow().await;
+    assert_eq!(eco.receipt(&hash), ReceiptState::Settled);
+    assert_eq!(eco.stage(), Stage::Done);
+    let paid = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(paid.state, LockState::Paid([5; 32]));
+    // Its lock to the payee paid A's fee.
+    assert_eq!(eco.provider_held(), HELD - 100 - FEE.base + lock.amount);
+    assert_eq!(eco.provider().open_own_invoices().unwrap(), 0);
+    let id = ProposalId::from_bytes(hex::decode(&lock.id).unwrap().try_into().unwrap());
+    let answer = eco.provider().invoice(&id).unwrap().unwrap();
+    assert_eq!(answer.state, State::Done);
+    assert_eq!(answer.preimage().unwrap(), Some([5; 32]));
+    assert!(eco.node.sent().is_empty());
+    let stats = eco.provider().stats().unwrap();
+    assert_eq!((stats.done, stats.earned), (1, 4));
+
+    // Asked again, the same lock, nothing more locked or paid.
+    let again = eco
+        .via()
+        .pay_invoice_via(PROVIDER, A, &invoice, 100)
+        .await
+        .unwrap();
+    assert_eq!((again.id, again.state), (lock.id, LockState::Paid([5; 32])));
+    assert_eq!(eco.client.locks().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_outside_payer_first_keeps_the_receipt_and_the_lock_is_refunded() {
+    let eco = Eco::new().await;
+    let (invoice, hash) = eco.receive(100, 6).await;
+    // Paid over Lightning before the client asks.
+    eco.receiver.pay_held(hash, eco.height() + 140);
+    let expiry = eco.height() + 100;
+    let (lock, request) = eco.lock(&invoice, 102, expiry).await;
+    let answer = eco.provider().take_invoice(&request).await.unwrap();
+    assert_eq!(answer.state, State::Failed);
+    assert!(eco.node.sent().is_empty());
+
+    // The receipt paid on as ever; the client's lock refunded once expired.
+    eco.follow().await;
+    assert_eq!(eco.receipt(&hash), ReceiptState::Locked);
+    let paying = eco.payee_lock(&hash);
+    eco.payee.claim(A, &paying, &[6; 32]).await.unwrap();
+    eco.follow().await;
+    assert_eq!(eco.receipt(&hash), ReceiptState::Settled);
+    assert_eq!(eco.receiver.held(hash).unwrap().0, HeldState::Settled);
+    assert_eq!(eco.stage(), Stage::Failed);
+    eco.mine(expiry - eco.height() + 1).await;
+    let lock = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(lock.state, LockState::Refunded);
+}
+
+#[tokio::test]
+async fn an_outside_payer_after_the_takeover_is_failed_back() {
+    let eco = Eco::new().await;
+    let (invoice, hash) = eco.receive(100, 7).await;
+    let (_, request) = eco.lock(&invoice, 102, eco.height() + 100).await;
+    let answer = eco.provider().take_invoice(&request).await.unwrap();
+    assert_eq!(answer.state, State::Accepted);
+    assert!(!eco.receiver.try_pay_held(hash, eco.height() + 140));
+    eco.follow().await;
+    assert_eq!(eco.receipt(&hash), ReceiptState::Locked);
+}
+
+#[tokio::test]
+async fn a_provider_stopped_before_canceling_takes_its_invoice_over_after_a_restart() {
+    let receiver = Arc::new(Fake::with_key(3));
+    let mut eco = Eco::with(Arc::new(Fake::new()), receiver, &[(A, 0)]).await;
+    let (invoice, hash) = eco.receive(100, 8).await;
+    let (lock, request) = eco.lock(&invoice, 102, eco.height() + 100).await;
+    // Its receipts' node unreachable: recorded, the invoice not canceled.
+    eco.receiver.down(true);
+    let answer = eco.provider().take_invoice(&request).await.unwrap();
+    assert_eq!(answer.state, State::Accepted);
+    eco.restart();
+    let status = eco.provider().receive_status(&hash).unwrap().unwrap();
+    assert_eq!(status.state, ReceiveState::Open);
+    assert!(eco.provider().follow_receives().await.unwrap().len() == 1);
+    // Back: canceled, then locked to the payee, once.
+    eco.receiver.down(false);
+    eco.follow().await;
+    assert_eq!(eco.receiver.held(hash).unwrap().0, HeldState::Canceled);
+    assert_eq!(eco.receipt(&hash), ReceiptState::Locked);
+    let paying = eco.payee_lock(&hash);
+    eco.restart();
+    eco.follow().await;
+    assert_eq!(eco.payee_lock(&hash), paying);
+    eco.payee.claim(A, &paying, &[8; 32]).await.unwrap();
+    eco.restart();
+    eco.follow().await;
+    eco.restart();
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+    let paid = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(paid.state, LockState::Paid([8; 32]));
+    assert!(eco.node.sent().is_empty());
+}
+
+#[tokio::test]
+async fn an_unclaimed_receipt_paid_in_notes_is_canceled_and_both_locks_refunded() {
+    let eco = Eco::new().await;
+    let (invoice, hash) = eco.receive(100, 9).await;
+    let expiry = eco.height() + 100;
+    let (lock, request) = eco.lock(&invoice, 102, expiry).await;
+    eco.provider().take_invoice(&request).await.unwrap();
+    eco.follow().await;
+    assert_eq!(eco.receipt(&hash), ReceiptState::Locked);
+    let record = eco.provider().records(1).unwrap().remove(0);
+    eco.mine(record.expiry - eco.height() + 1).await;
+    eco.follow().await;
+    eco.follow().await;
+    assert_eq!(eco.receipt(&hash), ReceiptState::Canceled);
+    assert_eq!(eco.stage(), Stage::Failed);
+    // Refunded, but for A's fee on its lock.
+    assert_eq!(eco.provider_held(), HELD - FEE.base);
+    eco.mine(expiry - eco.height() + 1).await;
+    let lock = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(lock.state, LockState::Refunded);
+}
+
+#[tokio::test]
+async fn a_lock_too_short_for_the_lead_takes_nothing_over() {
+    let eco = Eco::new().await;
+    let (invoice, hash) = eco.receive(100, 10).await;
+    let soon = eco.height() + OWN_LEAD + licash_swaps::RECEIVE_BLOCKS;
+    let (_, request) = eco.lock(&invoice, 102, soon).await;
+    let problem = eco.provider().take_invoice(&request).await.unwrap_err();
+    assert_eq!(problem.code, Code::Declined);
+    assert!(problem.message.contains("too soon"), "{}", problem.message);
+    assert!(eco.provider().records(1).unwrap().is_empty());
+    assert_eq!(eco.receiver.held(hash).unwrap().0, HeldState::Open);
+}
+
+#[tokio::test]
+async fn an_own_invoice_is_paid_in_notes_whatever_the_channels_pay() {
+    let eco = Eco::new().await;
+    eco.node.channels(0, 0);
+    let (invoice, hash) = eco.receive(100, 11).await;
+    let (_, request) = eco.lock(&invoice, 102, eco.height() + 100).await;
+    let answer = eco.provider().take_invoice(&request).await.unwrap();
+    assert_eq!(answer.state, State::Accepted);
+    assert_eq!(eco.receiver.held(hash).unwrap().0, HeldState::Canceled);
+}
+
+#[tokio::test]
+async fn a_receipt_at_a_hub_not_trusted_is_not_paid_in_notes() {
+    let node = Arc::new(Fake::new());
+    let eco = Eco::with(node.clone(), node, &[]).await;
+    let (invoice, hash) = eco.receive(100, 12).await;
+    let (_, request) = eco.lock(&invoice, 102, eco.height() + 100).await;
+    let problem = eco.provider().take_invoice(&request).await.unwrap_err();
+    assert_eq!(problem.code, Code::Declined);
+    assert!(eco.node.sent().is_empty());
+    assert!(eco.provider().records(1).unwrap().is_empty());
+    assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Open);
+}
+
+#[tokio::test]
+async fn a_receipt_paid_in_notes_is_followed_to_its_preimage_with_the_node_down() {
+    let receiver = Arc::new(Fake::with_key(3));
+    let eco = Eco::with(Arc::new(Fake::new()), receiver, &[(A, 0)]).await;
+    let (invoice, hash) = eco.receive(100, 13).await;
+    let (lock, request) = eco.lock(&invoice, 102, eco.height() + 100).await;
+    eco.provider().take_invoice(&request).await.unwrap();
+    eco.follow().await;
+    let paying = eco.payee_lock(&hash);
+    // Its receipts' node gone for good: the claim still claims.
+    eco.receiver.down(true);
+    eco.payee.claim(A, &paying, &[13; 32]).await.unwrap();
+    let pending = eco.provider().follow_receives().await.unwrap();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0].0, "node");
+    let pending = eco.provider().follow_invoices().await.unwrap();
+    assert!(pending.is_empty(), "{pending:?}");
+    assert_eq!(eco.receipt(&hash), ReceiptState::Settled);
+    assert_eq!(eco.stage(), Stage::Done);
+    let paid = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(paid.state, LockState::Paid([13; 32]));
+}
+
+#[tokio::test]
+async fn a_receipt_taken_over_is_paid_on_once_its_hub_is_trusted_no_more() {
+    let mut eco = Eco::new().await;
+    let (invoice, hash) = eco.receive(100, 14).await;
+    let (lock, request) = eco.lock(&invoice, 102, eco.height() + 100).await;
+    eco.provider().take_invoice(&request).await.unwrap();
+    eco.open(None, &[]);
+    eco.follow().await;
+    let paying = eco.payee_lock(&hash);
+    eco.payee.claim(A, &paying, &[14; 32]).await.unwrap();
+    eco.follow().await;
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+    let paid = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(paid.state, LockState::Paid([14; 32]));
+    // Another receipt now is not.
+    let (invoice, _) = eco.receive(100, 15).await;
+    let (_, request) = eco.lock(&invoice, 102, eco.height() + 100).await;
+    let problem = eco.provider().take_invoice(&request).await.unwrap_err();
+    assert_eq!(problem.code, Code::Declined);
+}
+
+#[tokio::test]
+async fn a_client_at_another_hub_pays_a_receipt_in_notes() {
+    let net_b = |eco: &Eco| eco.net.start_timed(B, FEE, TIMED);
+    let mut eco = Eco::new().await;
+    net_b(&eco);
+    eco.provider().wallet().add_hub(B).await.unwrap();
+    eco.client.add_hub(B).await.unwrap();
+    eco.client
+        .receive(&eco.net.pay(B, &eco.client.address(), HELD))
+        .unwrap();
+    // Notes of B taken in up to a cap, no contract there.
+    eco.open(None, &[(A, 0), (B, 1_000)]);
+    let (invoice, hash) = eco.receive(100, 16).await;
+    let expiry = eco.net.view(B).height() + 100;
+    let (lock, request) = eco.lock_at(B, &invoice, 102, expiry).await;
+    let answer = eco.provider().take_invoice(&request).await.unwrap();
+    assert_eq!(answer.state, State::Accepted);
+    eco.follow().await;
+    let paying = eco.payee_lock(&hash);
+    eco.payee.claim(A, &paying, &[16; 32]).await.unwrap();
+    eco.follow().await;
+    eco.follow().await;
+    assert_eq!(eco.stage(), Stage::Done);
+    let paid = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(paid.state, LockState::Paid([16; 32]));
+    assert!(eco.node.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_hub_refusing_the_lock_to_the_payee_for_now_is_asked_again() {
+    let eco = Eco::new().await;
+    let (invoice, hash) = eco.receive(100, 17).await;
+    let (lock, request) = eco.lock(&invoice, 102, eco.height() + 100).await;
+    eco.provider().take_invoice(&request).await.unwrap();
+    eco.net
+        .fail(licash_api::LOCK, net::Fault::Refused(Code::Unavailable));
+    // Not canceled: the client's lock waits on it, unlike HTLCs.
+    eco.provider().follow_receives().await.unwrap();
+    assert_eq!(eco.receipt(&hash), ReceiptState::Open);
+    eco.follow().await;
+    let paying = eco.payee_lock(&hash);
+    eco.payee.claim(A, &paying, &[17; 32]).await.unwrap();
+    eco.follow().await;
+    eco.follow().await;
+    let paid = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(paid.state, LockState::Paid([17; 32]));
+}

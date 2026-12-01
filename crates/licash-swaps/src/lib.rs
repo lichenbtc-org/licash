@@ -54,6 +54,7 @@ mod donations;
 mod invoices;
 mod issue;
 mod names;
+mod own;
 mod payouts;
 mod receives;
 mod store;
