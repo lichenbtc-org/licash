@@ -14,6 +14,7 @@ use axum::{
     Router,
 };
 use http_body_util::BodyExt;
+use licash::amount::Msat;
 use licash::spend::ChainProfile;
 use licash_api::{swaps, Code, Problem};
 use licash_lightning::fake::{Fake, Outcome};
@@ -85,7 +86,7 @@ async fn the_api_answers_what_the_provider_swaps_and_declines_the_rest() {
 
     let address = provider.wallet().address();
     let id = licash::spend::ProposalId::from_bytes([1; 32]);
-    let request = swaps::Request::new(&address, &id, &address, &address, 5000);
+    let request = swaps::Request::new(&address, &id, &address, &address, Msat::sats(5000));
     let body = serde_json::to_string(&request).unwrap();
     let (status, answer) = call(&router, swaps::SWAPS, Some(&body)).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -153,8 +154,11 @@ async fn a_provider_paying_over_lightning_says_so_and_takes_invoices_from_its_hu
     let node = Arc::new(Fake::new());
     let terms = swaps::Lightning {
         node: node.pubkey(),
-        fee: licash_api::Fee { base: 2, ppm: 5000 },
-        max: 100_000,
+        fee: licash_api::Fee {
+            base: Msat::sats(2),
+            ppm: 5000,
+        },
+        max: Msat::sats(100_000),
         slack: 80,
         notes: Vec::new(),
     };
@@ -168,13 +172,13 @@ async fn a_provider_paying_over_lightning_says_so_and_takes_invoices_from_its_hu
     assert_eq!(status, StatusCode::OK);
     let info: swaps::Info = serde_json::from_slice(&body).unwrap();
     assert_eq!(info.lightning, Some(terms.clone()));
-    // No more than its node's channels pay, its fee in it: 9,948 and 2 and
-    // 0.5% on it pay 10,000.
+    // No more than its node's channels pay, its fee in it: 9,948.258 and 2
+    // and 0.5% on it, rounded up to the millisatoshi, pay 10,000.
     node.channels(10_000, 0);
     let (_, body) = call(&router, swaps::SWAPS_INFO, None).await;
     let info: swaps::Info = serde_json::from_slice(&body).unwrap();
     let max = info.lightning.map(|l| l.max);
-    assert_eq!(max, Some(9_948));
+    assert_eq!(max, Some(Msat::from_msat(9_948_258)));
 
     // From a hub it does not know.
     let id = licash::spend::ProposalId::from_bytes([1; 32]);
@@ -540,7 +544,7 @@ async fn donations_over_lnurl_answer_as_lnurl_asks() {
     assert_eq!(status, StatusCode::OK);
     let info: serde_json::Value = serde_json::from_slice(&info).unwrap();
     assert_eq!(info["donations"]["url"], "https://swaps.test", "{info}");
-    assert_eq!(info["donations"]["min"], 100, "{info}");
+    assert_eq!(info["donations"]["min_msat"], 100_000, "{info}");
     // Not a code.
     let answer = ask("/v1/lnurlp/nonsense".into()).await;
     refused(&answer, "not a Licash code");
@@ -650,12 +654,12 @@ async fn receipts_over_lightning_are_asked_and_followed_through_the_api() {
     let (status, info) = call(&router, swaps::SWAPS_INFO, None).await;
     assert_eq!(status, StatusCode::OK);
     let info: serde_json::Value = serde_json::from_slice(&info).unwrap();
-    assert_eq!(info["receive"]["min"], 100, "{info}");
+    assert_eq!(info["receive"]["min_msat"], 100_000, "{info}");
     // At a hub it does not swap at: declined, no invoice made.
     let request = swaps::ReceiveRequest {
         hub: address,
         address,
-        amount: 1_000,
+        amount: Msat::sats(1_000),
         hash: licash_api::Hex(vec![1; 32]),
         memo: None,
         asks: None,
@@ -785,7 +789,7 @@ async fn a_trusted_proxys_malformed_chain_is_refused_for_receipts_and_donations(
         let request = swaps::ReceiveRequest {
             hub: address,
             address,
-            amount: 1_000,
+            amount: Msat::sats(1_000),
             hash: licash_api::Hex(vec![1; 32]),
             memo: None,
             asks: None,
@@ -842,9 +846,10 @@ fn receipts_need_a_node_and_one_under_way_needs_them() {
     let swaps = rusqlite::Connection::open(dir.path().join("data/wallet.sqlite")).unwrap();
     swaps
         .execute_batch(
-            "INSERT INTO provider_receives (hash, hub, address, amount, sat, request, state,
+            "INSERT INTO provider_receives (hash, hub, address, amount, asks, request, state,
                 created_at, updated_at)
-             VALUES (zeroblob(32), 'http://a.test', x'00', 100, 102, 'lnbcrt', 'open', 0, 0);",
+             VALUES (zeroblob(32), 'http://a.test', x'00', 100000, 102000, 'lnbcrt', 'open',
+                0, 0);",
         )
         .unwrap();
     drop(swaps);
@@ -889,9 +894,10 @@ fn donations_need_a_node_and_the_lnurl_of_a_code_is_printed() {
     let swaps = rusqlite::Connection::open(dir.path().join("data/wallet.sqlite")).unwrap();
     swaps
         .execute_batch(
-            "INSERT INTO provider_donations (hash, preimage, code, sat, amount, request, state,
+            "INSERT INTO provider_donations (hash, preimage, code, asks, amount, request, state,
                 created_at, updated_at)
-             VALUES (zeroblob(32), zeroblob(32), 'licash1', 100, 98, 'lnbcrt', 'open', 0, 0);",
+             VALUES (zeroblob(32), zeroblob(32), 'licash1', 100000, 98000, 'lnbcrt', 'open',
+                0, 0);",
         )
         .unwrap();
     drop(swaps);

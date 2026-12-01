@@ -11,6 +11,7 @@ use std::{
 
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use licash::amount::Msat;
 use licash::spend::ChainProfile;
 use licash_api::{swaps, Fee};
 use licash_contracts::holder::Node;
@@ -87,22 +88,42 @@ impl Notify {
     }
 }
 
+/// An amount given in satoshis, with up to three decimals for the
+/// millisatoshis below one: `1.5` is 1,500 msat.
+#[derive(Clone, Copy)]
+struct Sat(Msat);
+
+impl std::str::FromStr for Sat {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        s.parse().map(Sat)
+    }
+}
+
+impl std::fmt::Display for Sat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let shown = self.0.to_string();
+        f.write_str(shown.trim_end_matches(" sat"))
+    }
+}
+
 /// What the provider swaps, and on what terms.
 #[derive(Args)]
 struct Terms {
-    /// The fee on each swap, in the smallest unit.
-    #[arg(long, env = "LICASH_SWAPS_FEE_BASE", default_value_t = Config::default().fee.base)]
-    fee_base: u64,
+    /// The fee on each swap, in satoshis, of up to three decimals.
+    #[arg(long, env = "LICASH_SWAPS_FEE_BASE", default_value_t = Sat(Config::default().fee.base))]
+    fee_base: Sat,
     /// The fee on each swap, in parts per million of its amount.
     #[arg(long, env = "LICASH_SWAPS_FEE_PPM", default_value_t = Config::default().fee.ppm,
           value_parser = clap::value_parser!(u64).range(0..=1_000_000))]
     fee_ppm: u64,
-    /// The least swapped at once.
-    #[arg(long, env = "LICASH_SWAPS_MIN", default_value_t = Config::default().min)]
-    min: u64,
-    /// The most swapped at once.
-    #[arg(long, env = "LICASH_SWAPS_MAX", default_value_t = Config::default().max)]
-    max: u64,
+    /// The least swapped at once, in satoshis, of up to three decimals.
+    #[arg(long, env = "LICASH_SWAPS_MIN", default_value_t = Sat(Config::default().min))]
+    min: Sat,
+    /// The most swapped at once, in satoshis, of up to three decimals.
+    #[arg(long, env = "LICASH_SWAPS_MAX", default_value_t = Sat(Config::default().max))]
+    max: Sat,
     /// Blocks the provider needs to claim the client's lock once it holds
     /// the preimage.
     #[arg(long, env = "LICASH_SWAPS_MARGIN", default_value_t = Config::default().margin)]
@@ -118,7 +139,7 @@ struct Terms {
 
 impl Terms {
     fn config(&self) -> anyhow::Result<Config> {
-        anyhow::ensure!(self.min <= self.max, "--min must not exceed --max");
+        anyhow::ensure!(self.min.0 <= self.max.0, "--min must not exceed --max");
         anyhow::ensure!(
             self.margin > licash_wallet::CLAIM_MARGIN + 2,
             "--margin must exceed {}",
@@ -126,11 +147,11 @@ impl Terms {
         );
         Ok(Config {
             fee: Fee {
-                base: self.fee_base,
+                base: self.fee_base.0,
                 ppm: self.fee_ppm,
             },
-            min: self.min,
-            max: self.max,
+            min: self.min.0,
+            max: self.max.0,
             margin: self.margin,
             confirm: self.confirm,
         })
@@ -357,9 +378,9 @@ impl ContractArgs {
 /// What the provider pays out on Bitcoin, with `--chain`.
 #[derive(Args)]
 struct PayoutTerms {
-    /// The fee on each payout, in satoshis.
-    #[arg(long, env = "LICASH_SWAPS_PAYOUT_FEE_BASE", default_value_t = 0)]
-    payout_fee_base: u64,
+    /// The fee on each payout, in satoshis, of up to three decimals.
+    #[arg(long, env = "LICASH_SWAPS_PAYOUT_FEE_BASE", default_value_t = Sat(Msat::ZERO))]
+    payout_fee_base: Sat,
     /// The fee on each payout, in parts per million of its coin's value.
     #[arg(long, env = "LICASH_SWAPS_PAYOUT_FEE_PPM", default_value_t = 2000,
           value_parser = clap::value_parser!(u64).range(0..=1_000_000))]
@@ -430,7 +451,7 @@ impl PayoutTerms {
         };
         Ok(swaps::Chain {
             fee: Fee {
-                base: self.payout_fee_base,
+                base: self.payout_fee_base.0,
                 ppm: self.payout_fee_ppm,
             },
             miner: self.payout_miner,
@@ -477,17 +498,18 @@ struct LightningArgs {
         requires = "lnd"
     )]
     lnd_cert: Option<PathBuf>,
-    /// The fee on each invoice paid, routing fees included, in satoshis.
-    #[arg(long, env = "LICASH_SWAPS_LN_FEE_BASE", default_value_t = 2)]
-    ln_fee_base: u64,
+    /// The fee on each invoice paid, routing fees included, in satoshis,
+    /// of up to three decimals.
+    #[arg(long, env = "LICASH_SWAPS_LN_FEE_BASE", default_value_t = Sat(Msat::sats(2)))]
+    ln_fee_base: Sat,
     /// The fee on each invoice paid, in parts per million of its amount.
     #[arg(long, env = "LICASH_SWAPS_LN_FEE_PPM", default_value_t = 5000,
           value_parser = clap::value_parser!(u64).range(0..=1_000_000))]
     ln_fee_ppm: u64,
-    /// The largest invoice paid, in satoshis: less while the node's
-    /// channels pay less, with the fee.
-    #[arg(long, env = "LICASH_SWAPS_LN_MAX", default_value_t = 1_000_000)]
-    ln_max: u64,
+    /// The largest invoice paid, in satoshis, of up to three decimals:
+    /// less while the node's channels pay less, with the fee.
+    #[arg(long, env = "LICASH_SWAPS_LN_MAX", default_value_t = Sat(Msat::sats(1_000_000)))]
+    ln_max: Sat,
     /// Blocks between the end of a payment's route timelock and the expiry
     /// of the client's lock paying for it: the provider's time to learn
     /// the preimage, on Bitcoin at worst, and claim, its node's downtime
@@ -543,10 +565,10 @@ impl LightningArgs {
         let terms = swaps::Lightning {
             node: info.pubkey,
             fee: Fee {
-                base: self.ln_fee_base,
+                base: self.ln_fee_base.0,
                 ppm: self.ln_fee_ppm,
             },
-            max: self.ln_max,
+            max: self.ln_max.0,
             slack: self.ln_slack,
             notes: Vec::new(),
         };
@@ -572,19 +594,19 @@ struct DonationArgs {
     /// The fee on each donation, taken from it, in satoshis: the hub's fee
     /// on paying the payee comes out of it.
     #[arg(long, env = "LICASH_SWAPS_DONATION_FEE_BASE",
-          default_value_t = DonationTerms::default().fee.base)]
-    donation_fee_base: u64,
+          default_value_t = Sat(DonationTerms::default().fee.base))]
+    donation_fee_base: Sat,
     /// The fee on each donation, in parts per million of it.
     #[arg(long, env = "LICASH_SWAPS_DONATION_FEE_PPM",
           default_value_t = DonationTerms::default().fee.ppm,
           value_parser = clap::value_parser!(u64).range(0..=1_000_000))]
     donation_fee_ppm: u64,
-    /// The smallest donation, in satoshis.
-    #[arg(long, env = "LICASH_SWAPS_DONATION_MIN", default_value_t = DonationTerms::default().min)]
-    donation_min: u64,
-    /// The largest donation, in satoshis.
-    #[arg(long, env = "LICASH_SWAPS_DONATION_MAX", default_value_t = DonationTerms::default().max)]
-    donation_max: u64,
+    /// The smallest donation, in satoshis, of up to three decimals.
+    #[arg(long, env = "LICASH_SWAPS_DONATION_MIN", default_value_t = Sat(DonationTerms::default().min))]
+    donation_min: Sat,
+    /// The largest donation, in satoshis, of up to three decimals.
+    #[arg(long, env = "LICASH_SWAPS_DONATION_MAX", default_value_t = Sat(DonationTerms::default().max))]
+    donation_max: Sat,
     /// The most donations whose invoices are open at once.
     #[arg(long, env = "LICASH_SWAPS_DONATION_MAX_OPEN",
           default_value_t = DonationTerms::default().max_open)]
@@ -602,19 +624,19 @@ struct ReceiveArgs {
     /// The fee on each receipt, asked on top, in satoshis: the hub's fee
     /// on the lock comes out of it.
     #[arg(long, env = "LICASH_SWAPS_RECEIVE_FEE_BASE",
-          default_value_t = ReceiveTerms::default().fee.base)]
-    receive_fee_base: u64,
+          default_value_t = Sat(ReceiveTerms::default().fee.base))]
+    receive_fee_base: Sat,
     /// The fee on each receipt, in parts per million of it.
     #[arg(long, env = "LICASH_SWAPS_RECEIVE_FEE_PPM",
           default_value_t = ReceiveTerms::default().fee.ppm,
           value_parser = clap::value_parser!(u64).range(0..=1_000_000))]
     receive_fee_ppm: u64,
-    /// The smallest receipt, in satoshis.
-    #[arg(long, env = "LICASH_SWAPS_RECEIVE_MIN", default_value_t = ReceiveTerms::default().min)]
-    receive_min: u64,
-    /// The largest receipt, in satoshis.
-    #[arg(long, env = "LICASH_SWAPS_RECEIVE_MAX", default_value_t = ReceiveTerms::default().max)]
-    receive_max: u64,
+    /// The smallest receipt, in satoshis, of up to three decimals.
+    #[arg(long, env = "LICASH_SWAPS_RECEIVE_MIN", default_value_t = Sat(ReceiveTerms::default().min))]
+    receive_min: Sat,
+    /// The largest receipt, in satoshis, of up to three decimals.
+    #[arg(long, env = "LICASH_SWAPS_RECEIVE_MAX", default_value_t = Sat(ReceiveTerms::default().max))]
+    receive_max: Sat,
     /// The most receipts under way at once.
     #[arg(long, env = "LICASH_SWAPS_RECEIVE_MAX_OPEN",
           default_value_t = ReceiveTerms::default().max_open)]
@@ -626,11 +648,11 @@ impl ReceiveArgs {
     fn terms(&self) -> Option<ReceiveTerms> {
         self.receive.then_some(ReceiveTerms {
             fee: Fee {
-                base: self.receive_fee_base,
+                base: self.receive_fee_base.0,
                 ppm: self.receive_fee_ppm,
             },
-            min: self.receive_min,
-            max: self.receive_max,
+            min: self.receive_min.0,
+            max: self.receive_max.0,
             max_open: self.receive_max_open,
         })
     }
@@ -647,8 +669,8 @@ struct DepositArgs {
     /// The fee on each deposit, paid on top, in satoshis: the hub's fee on
     /// the lock comes out of it.
     #[arg(long, env = "LICASH_SWAPS_DEPOSIT_FEE_BASE",
-          default_value_t = DepositTerms::default().fee.base)]
-    deposit_fee_base: u64,
+          default_value_t = Sat(DepositTerms::default().fee.base))]
+    deposit_fee_base: Sat,
     /// The fee on each deposit, in parts per million of it.
     #[arg(long, env = "LICASH_SWAPS_DEPOSIT_FEE_PPM",
           default_value_t = DepositTerms::default().fee.ppm,
@@ -694,7 +716,7 @@ impl DepositArgs {
     fn terms(&self) -> Option<DepositTerms> {
         self.deposits.then_some(DepositTerms {
             fee: Fee {
-                base: self.deposit_fee_base,
+                base: self.deposit_fee_base.0,
                 ppm: self.deposit_fee_ppm,
             },
             miner: self.deposit_miner,
@@ -719,11 +741,11 @@ impl DonationArgs {
             lnurl_base(url)?,
             DonationTerms {
                 fee: Fee {
-                    base: self.donation_fee_base,
+                    base: self.donation_fee_base.0,
                     ppm: self.donation_fee_ppm,
                 },
-                min: self.donation_min,
-                max: self.donation_max,
+                min: self.donation_min.0,
+                max: self.donation_max.0,
                 max_open: self.donation_max_open,
             },
         )))
@@ -1357,7 +1379,7 @@ async fn serve(
         );
         if let Some(terms) = provider.deposit_terms() {
             tracing::info!(
-                fee_base = terms.fee.base,
+                fee_base = %terms.fee.base,
                 fee_ppm = terms.fee.ppm,
                 min = terms.min,
                 max = terms.max,
@@ -1388,10 +1410,10 @@ async fn serve(
     }
     if let Some(terms) = provider.receive_terms() {
         tracing::info!(
-            fee_base = terms.fee.base,
+            fee_base = %terms.fee.base,
             fee_ppm = terms.fee.ppm,
-            min = terms.min,
-            max = terms.max,
+            min = %terms.min,
+            max = %terms.max,
             "taking payments over Lightning for wallets"
         );
         critical.spawn(
@@ -1401,10 +1423,10 @@ async fn serve(
     }
     if let (Some(terms), Some(route)) = (provider.donation_terms(), mailing) {
         tracing::info!(
-            fee_base = terms.fee.base,
+            fee_base = %terms.fee.base,
             fee_ppm = terms.fee.ppm,
-            min = terms.min,
-            max = terms.max,
+            min = %terms.min,
+            max = %terms.max,
             "taking donations over LNURL-pay"
         );
         critical.spawn(
@@ -1589,6 +1611,7 @@ fn status(data: &Path, json: bool, latest: u32, details: bool) -> anyhow::Result
     // What it earned first, then what it did and holds; who it is last.
     let n = |v: u64| licash_dashboard::grouped(v as i64);
     let sat = |v: u64| format!("{} sat", n(v));
+    let msat = licash_notify::msat;
     let done: Vec<String> = [
         (stats.done, "done"),
         (stats.open, "open"),
@@ -1600,7 +1623,7 @@ fn status(data: &Path, json: bool, latest: u32, details: bool) -> anyhow::Result
     .map(|(count, what)| format!("{} {what}", n(count)))
     .collect();
     let mut rows = vec![
-        ("earned".to_owned(), sat(stats.earned)),
+        ("earned".to_owned(), msat(stats.earned)),
         (
             "swaps".to_owned(),
             match done.is_empty() {
@@ -1612,28 +1635,28 @@ fn status(data: &Path, json: bool, latest: u32, details: bool) -> anyhow::Result
             "lost".to_owned(),
             match stats.lost {
                 0 => "none".to_owned(),
-                1 => format!("1 swap, {}", sat(stats.lost_amount)),
-                count => format!("{} swaps, {}", n(count), sat(stats.lost_amount)),
+                1 => format!("1 swap, {}", msat(stats.lost_amount)),
+                count => format!("{} swaps, {}", n(count), msat(stats.lost_amount)),
             },
         ),
     ];
     rows.push((
         "balance".to_owned(),
-        sat(balance.iter().map(|b| b.available).sum()),
+        msat(balance.iter().map(|b| b.available).sum()),
     ));
-    let pending = balance.iter().map(|b| b.pending).sum();
-    if pending > 0 {
-        rows.push(("pending".to_owned(), sat(pending)));
+    let pending: Msat = balance.iter().map(|b| b.pending).sum();
+    if !pending.is_zero() {
+        rows.push(("pending".to_owned(), msat(pending)));
     }
     if details {
         for b in &balance {
-            let pending = match b.pending {
-                0 => String::new(),
-                p => format!(", {} pending", sat(p)),
+            let pending = match b.pending.is_zero() {
+                true => String::new(),
+                false => format!(", {} pending", msat(b.pending)),
             };
             rows.push((
                 dashboard::short(&b.hub),
-                format!("{}{pending}", sat(b.available)),
+                format!("{}{pending}", msat(b.available)),
             ));
         }
     }
@@ -1672,8 +1695,11 @@ fn status(data: &Path, json: bool, latest: u32, details: bool) -> anyhow::Result
         .map(|s| {
             format!(
                 "{}, fee {}",
-                sat(s.amount),
-                licash_dashboard::fee(s.fee as i64, s.amount as i64)
+                msat(s.amount),
+                licash_notify::msat_rate(
+                    i64::try_from(s.fee.msat()).unwrap_or(i64::MAX),
+                    s.amount
+                )
             )
         })
         .collect();

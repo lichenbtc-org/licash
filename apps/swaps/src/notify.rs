@@ -4,10 +4,11 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use licash_notify::{
-    list, sat, sat_rate, sat_signed, short, Item, Message, Outbox, Priority, Relay, Target,
+    list, msat as sat, msat_rate as sat_rate, msat_signed as sat_signed, short, Item, Message,
+    Outbox, Priority, Relay, Target,
 };
 use licash_swaps::{Event, Notice, Outcome, Provider};
-use licash_wallet::Transport;
+use licash_wallet::{Msat, Transport};
 
 /// The kinds of the provider's events.
 pub const KINDS: [&str; 6] = ["accepted", "done", "refunded", "failed", "lost", "alert"];
@@ -246,8 +247,9 @@ fn route(from: &str, to: &str) -> String {
     format!("{} → {to}", crate::dashboard::short(from))
 }
 
-fn signed(amount: u64) -> i64 {
-    i64::try_from(amount).unwrap_or(i64::MAX)
+/// `amount` in millisatoshis, signed.
+fn signed(amount: Msat) -> i64 {
+    i64::try_from(amount.msat()).unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]
@@ -274,9 +276,9 @@ mod tests {
                 hash: "cd".into(),
                 from: "https://a.example".into(),
                 to: to.into(),
-                amount,
-                fee: 100,
-                paid,
+                amount: Msat::sats(amount),
+                fee: Msat::sats(100),
+                paid: Msat::sats(paid),
                 lock: None,
                 expiry: 900,
                 stage: Stage::Done,
@@ -284,7 +286,7 @@ mod tests {
                 created_at: 0,
                 updated_at: 0,
             },
-            hub_fee,
+            hub_fee: hub_fee.map(Msat::sats),
         }
     }
 
@@ -296,19 +298,19 @@ mod tests {
         let notices = [
             Notice::Accepted {
                 id: id.clone(),
-                amount: 5000,
-                fee: 6,
+                amount: Msat::sats(5000),
+                fee: Msat::sats(6),
                 from: "https://a.example".into(),
                 to: "https://b.example/".into(),
             },
             Notice::Done {
                 id: id.clone(),
-                amount: 5000,
-                fee: 6,
+                amount: Msat::sats(5000),
+                fee: Msat::sats(6),
             },
             Notice::Refunded {
                 id: id.clone(),
-                amount: 5000,
+                amount: Msat::sats(5000),
             },
             Notice::Failed {
                 id: id.clone(),
@@ -316,7 +318,7 @@ mod tests {
             },
             Notice::Lost {
                 id: id.clone(),
-                amount: 5000,
+                amount: Msat::sats(5000),
                 reason: "too late".into(),
             },
             Notice::Alert {
@@ -360,8 +362,8 @@ mod tests {
         let id = "ab".to_owned();
         let done = event(&Notice::Done {
             id: id.clone(),
-            amount: 50_000,
-            fee: 100,
+            amount: Msat::sats(50_000),
+            fee: Msat::sats(100),
         });
         // Paid 6 sat beyond its fee, less what its lock paid hub B.
         let settled = outcome(ONION, 50_000, 50_106, Some(51));
@@ -388,7 +390,7 @@ mod tests {
 
         let refunded = event(&Notice::Refunded {
             id: id.clone(),
-            amount: 50_000,
+            amount: Msat::sats(50_000),
         });
         let back = outcome(ONION, 50_000, 50_106, Some(5));
         assert_eq!(
@@ -407,7 +409,7 @@ mod tests {
         );
         let lost = event(&Notice::Lost {
             id,
-            amount: 50_000,
+            amount: Msat::sats(50_000),
             reason: "too late".into(),
         });
         assert_eq!(
@@ -418,12 +420,31 @@ mod tests {
     }
 
     #[test]
+    fn a_swap_of_millisatoshis_reads_to_the_millisatoshi() {
+        let done = event(&Notice::Done {
+            id: "ab".into(),
+            amount: Msat::from_msat(1_500),
+            fee: Msat::from_msat(102),
+        });
+        let mut settled = outcome(ONION, 0, 0, None);
+        settled.record.amount = Msat::from_msat(1_500);
+        settled.record.paid = Msat::from_msat(1_602);
+        settled.hub_fee = Some(Msat::from_msat(101));
+        assert_eq!(
+            message(&done, Some(&settled)).body,
+            "• Route: a.example → abcdefgh….onion\n• Amount: 1.5 sat\n\
+             • Income: 0.102 sat (6.8%)\n• Costs: 0.101 sat\n• Profit: 0.001 sat (0.07%)\n\
+             • Swap: ab"
+        );
+    }
+
+    #[test]
     fn a_payout_reads_as_one_its_charge_with_the_miner_fee_in_it() {
         let id = "cd".repeat(32);
         let accepted = Notice::Accepted {
             id: id.clone(),
-            amount: 125_000,
-            fee: 1_250,
+            amount: Msat::sats(125_000),
+            fee: Msat::sats(1_250),
             from: "https://a.example".into(),
             to: "bitcoin:signet".into(),
         };
@@ -436,8 +457,8 @@ mod tests {
         );
         let done = Notice::Done {
             id,
-            amount: 125_000,
-            fee: 1_250,
+            amount: Msat::sats(125_000),
+            fee: Msat::sats(1_250),
         };
         let paid = outcome("bitcoin:signet", 125_000, 126_250, None);
         let done = message(&event(&done), Some(&paid));
@@ -454,8 +475,8 @@ mod tests {
         let id = "ef".repeat(32);
         let accepted = Notice::Accepted {
             id: id.clone(),
-            amount: 10_000,
-            fee: 52,
+            amount: Msat::sats(10_000),
+            fee: Msat::sats(52),
             from: "https://a.example".into(),
             to: "lightning:regtest".into(),
         };

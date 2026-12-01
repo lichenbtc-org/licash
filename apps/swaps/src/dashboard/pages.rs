@@ -7,6 +7,7 @@ use licash_dashboard::{
     grouped, span, Better, Card, Cell, Check, Column, Measure, Page, Panel, Ref, Report, Row,
     Table, Tone, Unit, Value,
 };
+use licash::amount::Msat;
 use licash_swaps::Notice;
 
 use super::{flows, levels, short, Hub, Records, Swap, NEVER_CLAIMED};
@@ -30,7 +31,8 @@ struct Now<'a> {
     under_way: Vec<&'a Swap>,
 }
 
-/// A hub the owner added, and what the provider holds there.
+/// A hub the owner added, and what the provider holds there, in
+/// millisatoshis.
 struct Stock<'a> {
     hub: &'a Hub,
     held: i64,
@@ -45,7 +47,8 @@ impl Stock<'_> {
     /// is reserved and the hub's fee, as it quotes it.
     fn free(&self) -> i64 {
         let fee = self.hub.info.as_ref().map_or(0, |i| {
-            i64::try_from(i.fees.locking().at_most(self.held.max(0) as u64)).unwrap_or(i64::MAX)
+            let held = Msat::from_msat(self.held.max(0) as u64);
+            i64::try_from(i.fees.locking().at_most(held).msat()).unwrap_or(i64::MAX)
         });
         (self.held - self.reserved).saturating_sub(fee).max(0)
     }
@@ -207,24 +210,24 @@ fn recent(r: &Records) -> Table {
                     Tone::Normal,
                     "taken".into(),
                     format!("{} → {}", short(from), short(to)),
-                    Some(*amount as i64),
-                    format!("fee {}", licash_dashboard::fee(*fee as i64, *amount as i64)),
+                    Some(msat(*amount)),
+                    format!("fee {}", licash_dashboard::msat_fee(msat(*fee), msat(*amount))),
                 ),
                 Some(Notice::Done { id, amount, fee }) => (
                     Tone::Good,
                     "done".into(),
                     route(id),
-                    Some(*amount as i64),
+                    Some(msat(*amount)),
                     format!(
                         "earned {}",
-                        licash_dashboard::fee(*fee as i64, *amount as i64)
+                        licash_dashboard::msat_fee(msat(*fee), msat(*amount))
                     ),
                 ),
                 Some(Notice::Refunded { id, amount }) => (
                     Tone::Warn,
                     "refunded".into(),
                     route(id),
-                    Some(*amount as i64),
+                    Some(msat(*amount)),
                     NEVER_CLAIMED.to_owned(),
                 ),
                 Some(Notice::Failed { id, reason }) => (
@@ -238,7 +241,7 @@ fn recent(r: &Records) -> Table {
                     Tone::Bad,
                     "lost".into(),
                     route(id),
-                    Some(*amount as i64),
+                    Some(msat(*amount)),
                     reason.clone(),
                 ),
                 Some(Notice::Alert { message }) => (
@@ -264,7 +267,7 @@ fn recent(r: &Records) -> Table {
                     Cell::Time(e.at),
                     Cell::Text(event),
                     Cell::Text(route),
-                    amount.map_or(Cell::Empty, Cell::Sat),
+                    amount.map_or(Cell::Empty, Cell::Msat),
                     Cell::Text(detail),
                 ],
             )
@@ -361,7 +364,7 @@ fn under_way_table(state: &Now) -> Table {
                 vec![
                     Cell::Time(s.created_at),
                     Cell::Text(s.route()),
-                    Cell::Sat(s.amount),
+                    Cell::Msat(s.amount),
                     left.map_or(Cell::Empty, Cell::Blocks),
                     Cell::Text(what.into()),
                 ],
@@ -400,7 +403,7 @@ fn failures(r: &Records) -> Table {
                 vec![
                     Cell::Time(s.updated_at),
                     Cell::Text(s.route()),
-                    Cell::Sat(s.amount),
+                    Cell::Msat(s.amount),
                     Cell::Text(reason),
                 ],
             )
@@ -455,13 +458,13 @@ fn liquidity(state: &Now) -> Page {
                 now_card(
                     "Reserved",
                     Some(sum(|s| s.reserved)),
-                    Unit::Sat,
+                    Unit::Msat,
                     format!("for {taking} swaps locking"),
                 ),
                 now_card(
                     "Free",
                     Some(sum(|s| s.free())),
-                    Unit::Sat,
+                    Unit::Msat,
                     format!("to lock at {swapping} hubs"),
                 ),
                 on_chain,
@@ -505,9 +508,9 @@ fn hubs(state: &Now) -> Table {
                 tone,
                 vec![
                     Cell::Text(short(&s.hub.url)),
-                    Cell::Sat(s.held),
-                    Cell::Sat(s.reserved),
-                    Cell::Sat(s.free()),
+                    Cell::Msat(s.held),
+                    Cell::Msat(s.reserved),
+                    Cell::Msat(s.free()),
                     s.hub.height().map_or(Cell::Empty, Cell::Int),
                     Cell::Time(s.hub.updated_at),
                 ],
@@ -657,8 +660,8 @@ fn checks(r: &Records, state: &Now, now: i64, service: Check) -> Vec<Check> {
             "Losses",
             Tone::Bad,
             format!(
-                "{n} in the last week, {} sat",
-                grouped(lost.iter().map(|s| s.amount).sum())
+                "{n} in the last week, {}",
+                licash_dashboard::amount(lost.iter().map(|s| s.amount).sum(), Unit::Msat)
             ),
         ),
     });
@@ -687,4 +690,9 @@ fn checks(r: &Records, state: &Now, now: i64, service: Check) -> Vec<Check> {
         n => Check::new("Alerts", Tone::Warn, format!("{n} in the last day")),
     });
     checks
+}
+
+/// `amount` in millisatoshis, as the dashboard counts them.
+fn msat(amount: Msat) -> i64 {
+    i64::try_from(amount.msat()).unwrap_or(i64::MAX)
 }

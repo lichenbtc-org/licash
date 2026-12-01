@@ -46,13 +46,26 @@ fn check_screens(report: &Report) {
     }
 }
 
+/// In sat, of a series of millisatoshis.
 fn summed(report: &Report, series: &str, label: &str) -> (usize, i64) {
     let series = report.series.iter().find(|s| s.id == series).unwrap();
     let Some(label) = series.labels.iter().position(|l| l == label) else {
         return (0, 0);
     };
     let facts = series.facts.iter().filter(|f| f.label as usize == label);
-    facts.fold((0, 0), |(n, sum), f| (n + 1, sum + f.value))
+    let (n, sum) = facts.fold((0, 0), |(n, sum), f| (n + 1, sum + f.value));
+    (n, in_sat(series.unit, sum))
+}
+
+/// `value` of `unit` in sat, those of millisatoshis whole.
+fn in_sat(unit: Unit, value: i64) -> i64 {
+    match unit {
+        Unit::Msat => {
+            assert_eq!(value % 1_000, 0, "{value} msat");
+            value / 1_000
+        }
+        _ => value,
+    }
 }
 
 fn panels(report: &Report) -> impl Iterator<Item = &Panel> {
@@ -78,7 +91,12 @@ fn now_card(report: &Report, title: &str) -> (Option<i64>, String) {
         .map(|c| (&c.title, &c.value))
         .find(|(t, _)| *t == title)
     {
-        Some((_, Value::Now { value, detail, .. })) => (*value, detail.clone()),
+        Some((_, Value::Now {
+            value,
+            unit,
+            detail,
+            ..
+        })) => (value.map(|v| in_sat(*unit, v)), detail.clone()),
         _ => panic!("no card {title} of a value now"),
     }
 }
@@ -105,7 +123,7 @@ fn info(height: Option<u32>) -> String {
     let fixture = include_str!("../../../../crates/licash-wallet/tests/fixtures/info.json");
     let mut info: serde_json::Value = serde_json::from_str(fixture).unwrap();
     // No fee to lock: what is free is what is held less what is reserved.
-    info["fees"]["lock"] = serde_json::json!({ "base": 0, "ppm": 0 });
+    info["fees"]["lock"] = serde_json::json!({ "base_msat": 0, "ppm": 0 });
     info["locks"] = match height {
         Some(height) => serde_json::json!({
             "checkpoint": "00", "height": height, "window": 1000, "reaction": 6,
@@ -176,7 +194,7 @@ fn note(
             params![
                 format!("{hub} {denom}").into_bytes(),
                 vec![hub; 32],
-                denom,
+                denom * 1_000,
                 spent_by.map(|s| s.to_vec()),
                 unlinked,
                 gone,
@@ -216,8 +234,8 @@ fn swap(
                 vec![n + 100; 32],
                 from,
                 to,
-                amount,
-                fee,
+                amount * 1_000,
+                fee * 1_000,
                 expiry_from,
                 state,
                 reason,
@@ -239,7 +257,7 @@ fn the_dashboard_reads_swaps_fees_losses_and_notes_from_the_records() {
     wallet
         .execute(
             "INSERT INTO sends (id, hub, payee, amount, fee, offer, created_at)
-             VALUES (?1, 1, X'00', 512, 0, '{}', ?2)",
+             VALUES (?1, 1, X'00', 512000, 0, '{}', ?2)",
             params![send.to_vec(), NOW - 2 * DAY],
         )
         .unwrap();
@@ -424,6 +442,8 @@ fn texts(row: &licash_dashboard::Row) -> Vec<String> {
     let text = |c: &Cell| match c {
         Cell::Text(s) => s.clone(),
         Cell::Sat(v) | Cell::Int(v) | Cell::Time(v) | Cell::Blocks(v) => v.to_string(),
+        Cell::Msat(v) if v % 1_000 == 0 => (v / 1_000).to_string(),
+        Cell::Msat(v) => (*v as f64 / 1_000.0).to_string(),
         Cell::Empty => String::new(),
     };
     row.cells.iter().skip(1).map(text).collect()
@@ -476,13 +496,13 @@ fn recent_events_read_the_notices_newest_first_with_their_swaps() {
         &swaps,
         NOW - DAY,
         &format!(
-            r#"{{"kind":"accepted","id":"{one}","amount":1000,"fee":10,"from":"{a}","to":"{b}"}}"#
+            r#"{{"kind":"accepted","id":"{one}","amount":1000000,"fee":10000,"from":"{a}","to":"{b}"}}"#
         ),
     );
     event(
         &swaps,
         NOW - DAY + 60,
-        &format!(r#"{{"kind":"done","id":"{one}","amount":1000,"fee":10}}"#),
+        &format!(r#"{{"kind":"done","id":"{one}","amount":1000000,"fee":10000}}"#),
     );
     event(
         &swaps,
@@ -495,7 +515,7 @@ fn recent_events_read_the_notices_newest_first_with_their_swaps() {
     event(
         &swaps,
         NOW - 60,
-        r#"{"kind":"lost","id":"00","amount":5,"reason":"expired"}"#,
+        r#"{"kind":"lost","id":"00","amount":5000,"reason":"expired"}"#,
     );
     event(&swaps, NOW - 30, r#"{"kind":"swap_paused","id":"00"}"#);
     event(
@@ -599,6 +619,23 @@ fn a_wallet_file_of_none_or_of_newer_components_is_not_read() {
     .unwrap();
     let err = read(dir.path()).err().unwrap().to_string();
     assert!(err.starts_with("no swaps in"), "{err}");
+}
+
+#[test]
+fn a_wallet_file_of_whole_satoshis_is_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(provider(dir.path()));
+    let conn = Connection::open(dir.path().join("wallet.sqlite")).unwrap();
+    for (component, older) in [("provider", PROVIDER_VERSION - 1), ("wallet", WALLET_VERSION - 1)] {
+        conn.execute(
+            "UPDATE schema_versions SET version = ?1 WHERE component = ?2",
+            params![older, component],
+        )
+        .unwrap();
+        let err = read(dir.path()).err().unwrap().to_string();
+        let says = format!("holds the {component} of version {older}, of whole satoshis");
+        assert!(err.contains(&says), "{err}");
+    }
 }
 
 #[test]

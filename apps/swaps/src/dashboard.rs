@@ -17,9 +17,11 @@ use licash_dashboard::{Probe, Report, Series, Unit};
 use licash_store::Kind;
 use rusqlite::Connection;
 
-/// The versions of the components read: the wallet's and the provider's.
-const WALLET_VERSION: i64 = 6;
-const PROVIDER_VERSION: i64 = 2;
+/// The versions of the components read: the wallet's and the provider's,
+/// those of millisatoshis. Those before counted whole satoshis: read by the
+/// release that wrote them, not misread here.
+const WALLET_VERSION: i64 = 7;
+const PROVIDER_VERSION: i64 = 3;
 
 /// Why a swap ended without paying, beside a reason recorded.
 const NEVER_CLAIMED: &str = "never claimed";
@@ -38,6 +40,7 @@ struct Swap {
     lightning: bool,
     from: String,
     to: String,
+    /// In millisatoshis, as its fee.
     amount: i64,
     fee: i64,
     expiry_from: i64,
@@ -94,6 +97,7 @@ impl Hub {
 /// spent, or went.
 struct Note {
     hub: i64,
+    /// In millisatoshis.
     denom: i64,
     added_at: i64,
     left_at: Option<i64>,
@@ -145,9 +149,13 @@ fn read(data: &Path) -> Result<Records> {
     };
     for (component, newest) in [("wallet", WALLET_VERSION), ("provider", PROVIDER_VERSION)] {
         match licash_store::component_version(&db, component)? {
-            Some(v) if v <= newest => {}
-            Some(v) => bail!(
+            Some(v) if v == newest => {}
+            Some(v) if v > newest => bail!(
                 "{} holds the {component} of version {v}, newer than this provider reads",
+                path.display()
+            ),
+            Some(v) => bail!(
+                "{} holds the {component} of version {v}, of whole satoshis: read it with the release that wrote it",
                 path.display()
             ),
             None if component == "provider" => {
@@ -293,11 +301,11 @@ pub fn short(url: &str) -> String {
 /// The series of what the swaps did, each at the time it did it: taken
 /// when accepted, paid and failed when they ended.
 fn flows(r: &Records) -> Vec<Series> {
-    let mut taken = Series::flow("taken", "Swaps taken", Unit::Sat);
-    let mut volume = Series::flow("volume", "Swapped", Unit::Sat);
-    let mut fees = Series::flow("fees", "Fees earned", Unit::Sat);
-    let mut lost = Series::flow("lost", "Lost", Unit::Sat);
-    let mut failures = Series::flow("failures", "Failures", Unit::Sat);
+    let mut taken = Series::flow("taken", "Swaps taken", Unit::Msat);
+    let mut volume = Series::flow("volume", "Swapped", Unit::Msat);
+    let mut fees = Series::flow("fees", "Fees earned", Unit::Msat);
+    let mut lost = Series::flow("lost", "Lost", Unit::Msat);
+    let mut failures = Series::flow("failures", "Failures", Unit::Msat);
     for s in &r.swaps {
         let route = s.route();
         taken.add(s.created_at, &route, s.amount);
@@ -318,7 +326,7 @@ fn flows(r: &Records) -> Vec<Series> {
 
 /// The series of the notes the wallet held, by hub: those it swaps from.
 fn levels(r: &Records) -> Vec<Series> {
-    let mut stock = Series::level("stock", "Notes held", Unit::Sat);
+    let mut stock = Series::level("stock", "Notes held", Unit::Msat);
     for hub in r.hubs.iter().filter(|h| h.trusted) {
         stock.label(&short(&hub.url));
     }

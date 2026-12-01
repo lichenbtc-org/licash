@@ -204,8 +204,8 @@ async fn pay_request<T: Transport + 'static>(
         Ok(json!({
             "tag": "payRequest",
             "callback": format!("{}/callback", swaps::donation_url(&url, &code)),
-            "minSendable": min * 1000,
-            "maxSendable": max * 1000,
+            "minSendable": min.msat(),
+            "maxSendable": max.msat(),
             "metadata": licash_swaps::METADATA,
         }))
     });
@@ -222,11 +222,13 @@ async fn donate<T: Transport + 'static>(
         Ok(Admission(source)) => source,
         Err(licash_serve::Malformed(problem)) => return lnurl_answer(Err(problem)),
     };
-    let Some(msat) = query.get("amount").and_then(|a| a.parse::<u64>().ok()) else {
+    let Some(amount) = (query.get("amount").and_then(|a| a.parse::<u64>().ok()))
+        .map(licash::amount::Msat::from_msat)
+    else {
         return lnurl_answer(Err(Problem::invalid("an amount in millisatoshis")));
     };
     let source = source.as_ref().map(AdmissionSource::as_bytes);
-    let invoice = provider.donate(&code, msat, source).await;
+    let invoice = provider.donate(&code, amount, source).await;
     lnurl_answer(invoice.map(|pr| json!({ "pr": pr, "routes": [] })))
 }
 
@@ -257,8 +259,8 @@ async fn named_pay_request<T: Transport + 'static>(
         Ok(json!({
             "tag": "payRequest",
             "callback": format!("{}/.well-known/lnurlp/{name}/callback", url.trim_end_matches('/')),
-            "minSendable": min * 1000,
-            "maxSendable": max * 1000,
+            "minSendable": min.msat(),
+            "maxSendable": max.msat(),
             "metadata": metadata,
         }))
     });
@@ -275,7 +277,9 @@ async fn donate_named<T: Transport + 'static>(
         Ok(Admission(source)) => source,
         Err(licash_serve::Malformed(problem)) => return lnurl_answer(Err(problem)),
     };
-    let Some(msat) = query.get("amount").and_then(|a| a.parse::<u64>().ok()) else {
+    let Some(amount) = (query.get("amount").and_then(|a| a.parse::<u64>().ok()))
+        .map(licash::amount::Msat::from_msat)
+    else {
         return lnurl_answer(Err(Problem::invalid("an amount in millisatoshis")));
     };
     let (code, metadata) = match provider.named(&name) {
@@ -284,7 +288,7 @@ async fn donate_named<T: Transport + 'static>(
     };
     let source = source.as_ref().map(AdmissionSource::as_bytes);
     let invoice = provider
-        .donate_committing(&code, msat, &metadata, source)
+        .donate_committing(&code, amount, &metadata, source)
         .await;
     lnurl_answer(invoice.map(|pr| json!({ "pr": pr, "routes": [] })))
 }

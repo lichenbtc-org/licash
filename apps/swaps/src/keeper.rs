@@ -32,7 +32,7 @@ use licash_contracts::holder::{
     safety, Ask, Contract, Fate, Fit, Node,
 };
 use licash_swaps::Provider;
-use licash_wallet::{Blocks as _, PayoutState, SilentCoin, Transport};
+use licash_wallet::{Blocks as _, Msat, PayoutState, SilentCoin, Transport};
 
 /// When the keeper acts on a live contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,12 +66,13 @@ pub struct Hub {
     /// Every URL the wallet knows it by.
     pub urls: Vec<String>,
     /// What the provider holds and is owed there
-    /// ([`Provider::exposure`]).
+    /// ([`Provider::exposure`]), in sat, rounded up.
     pub exposure: u64,
-    /// The notes it holds there now: what a recovery claims of.
+    /// The notes it holds there now: what a recovery claims of, in whole
+    /// sat.
     pub notes: u64,
-    /// What it can lock there now, of those notes ([`Provider::free`]):
-    /// none if the hub locks nothing.
+    /// What it can lock there now, of those notes ([`Provider::free`]),
+    /// in whole sat: none if the hub locks nothing.
     pub free: Option<u64>,
     /// The caps the provider may open a contract of there now: none if
     /// the hub offers its fixed terms only.
@@ -848,13 +849,14 @@ impl<T: Transport + 'static> Keeper<T> {
             let notes = (balance.iter())
                 .filter(|b| urls.contains(&b.hub))
                 .map(|b| b.available)
-                .sum();
+                .fold(Msat::ZERO, Msat::saturating_add)
+                .sat_floor();
             // As it last said, else as the wallet keeps it.
             let offer = (self.offers.get(&url).copied())
                 .or_else(|| stored.get(&url).and_then(|i| i.contracts));
             hubs.push(Hub {
-                exposure: self.provider.exposure(&url)?,
-                free: self.provider.free(&url)?,
+                exposure: self.provider.exposure(&url)?.sat_ceil(),
+                free: self.provider.free(&url)?.map(Msat::sat_floor),
                 sizes: offer.and_then(|c| Sizes::of(c.range, largest)),
                 lends: offer.and_then(|c| c.funds),
                 trusted: self.provider.trust(&url)?.unwrap_or(0),
@@ -985,7 +987,7 @@ impl<T: Transport + 'static> Keeper<T> {
             }
             let to = wallet.fallback_address()?.to_string();
             let quote = wallet
-                .payout_quote(via, url, &to, amount, max_fee, rate)
+                .payout_quote(via, url, &to, amount, Msat::sats(max_fee), rate)
                 .await?;
             wallet.payout(&quote).await.map(Some)
         };
