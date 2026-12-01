@@ -492,10 +492,13 @@ anchor and that coin, at the chain's estimate for the blocks left before
 the hub's payout becomes valid, made again at a higher rate while it is in
 no block, and paying at most what the challenge wins.
 
-`discover --relay wss://relay.example` lists the hubs announced on Nostr,
-at the URLs that answer as the hub that announced them; with `--swaps`, the
-swap providers; with `--bridges`, the NWC bridges open to anyone, those at
-hubs the wallet trusts first.
+`discover` lists the hubs announced on Nostr, at the URLs that answer as
+the hub that announced them; with `--swaps`, the swap providers; with
+`--bridges`, the NWC bridges open to anyone, those at hubs the wallet
+trusts first. It asks the relays `--relay wss://relay.example` names, else
+those the wallet's hubs name, else well-known public relays (none on
+regtest), reached directly unless through `--tor` or `--proxy`, which add
+their onion services.
 
 `bridge` keeps accounts at NWC bridges ([docs/bridge.md](bridge.md)), for
 apps to pay and be paid through Nostr Wallet Connect. `bridge add URL`

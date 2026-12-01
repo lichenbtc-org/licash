@@ -474,9 +474,14 @@ Android 12 present and read the code over NFC, with no Bluetooth.
 
 Settings, "Connected apps", keeps accounts at NWC bridges
 ([docs/bridge.md](bridge.md)), for apps to pay and be paid through Nostr
-Wallet Connect: a bridge added by its URL, with the pairing code its
-operator printed if it is its owner's only; one of plain HTTP across a
-network only with "Allow plain HTTP" turned on. Each bridge's page shows the
+Wallet Connect: a bridge found on Nostr, or added by its URL, with the
+pairing code its operator printed if it is its owner's only; one of plain
+HTTP across a network only with "Allow plain HTTP" turned on. "Find
+bridges" lists the bridges open to anyone announced on the relays the hubs
+name and the default ones, at a URL that answers as the key that announced
+them, not added yet, those at hubs you use first; those reached over plain
+HTTP across a network are left out. A tap shows one, and "Add bridge" adds
+it. Each bridge's page shows the
 balance in sat, tops it up from the hub holding the most or withdraws to
 it, and sets the top-up rules (below so much, up to so much, at most so
 much a day, the most fee), which each sync applies after moving notes,
