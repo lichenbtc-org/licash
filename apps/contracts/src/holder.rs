@@ -68,6 +68,13 @@ pub fn after_assert(quote: &Quote) -> u32 {
 /// The blocks she has to respond to the hub's request, at least.
 pub const RESPONSE_WINDOW: u16 = 8;
 
+/// Blocks a contract may close sooner than she asked, its hub counting
+/// from a checkpoint behind her tip: the 6 a checkpoint is buried, as many
+/// the hub's scan may trail by, as many its quote may age, and her tip
+/// some ahead of its. A hub quoting an older checkpoint would sell her
+/// blocks it never covers.
+pub const STALE_CHECKPOINT: u32 = 36;
+
 /// What she asks of a hub.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ask {
@@ -1010,7 +1017,14 @@ fn wanted(offer: &Offer, tip: u32, blocks: u32) -> Result<Wanted> {
         .checkpoint
         .height()
         .saturating_add(bounds.lock);
-    let close_height = tip.saturating_add(blocks).min(latest);
+    let asked = tip.saturating_add(blocks);
+    let close_height = asked.min(latest);
+    ensure!(
+        asked - close_height <= STALE_CHECKPOINT,
+        "the hub quotes from block {}, {} behind the chain: ask again",
+        offer.quote.chain.checkpoint.height(),
+        tip.saturating_sub(offer.quote.chain.checkpoint.height())
+    );
     let response_window = RESPONSE_WINDOW
         .max(bounds.response_window)
         .max(offer.quote.graph.publication_window.saturating_add(2));
@@ -1910,6 +1924,10 @@ mod tests {
                     quote,
                 };
                 let (g, c) = (&offer.quote.graph, &offer.quote.chain);
+                // As old as a quote may be: refused older.
+                let stale = checkpoint.height() + STALE_CHECKPOINT + 1;
+                let refused = wanted(&offer, stale, blocks).unwrap_err().to_string();
+                assert!(refused.contains("behind the chain"), "{refused}");
                 for age in [0, 6] {
                     let tip = checkpoint.height() + age;
                     let wanted = wanted(&offer, tip, blocks).unwrap();

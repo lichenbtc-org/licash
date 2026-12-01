@@ -621,7 +621,9 @@ struct PolicyArgs {
     /// Blocks from its checkpoint within which a lock is decided.
     #[arg(long, env = "LICASH_HUB_LOCK_MAX_HEADERS", default_value_t = Timing::default().max_headers)]
     lock_max_headers: u32,
-    /// Confirmations of a block before it becomes a checkpoint.
+    /// Confirmations of a block before it becomes a checkpoint. Wallets
+    /// refuse a contract its quote's checkpoint shortens by more than 36
+    /// blocks: keep it well below that.
     #[arg(long, env = "LICASH_HUB_CHECKPOINT_BURY", default_value_t = Timing::default().bury)]
     checkpoint_bury: u32,
     /// Seconds after the scan last reached the tip that the hub stops
