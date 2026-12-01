@@ -84,7 +84,7 @@ internal fun inAndOut(flow: Flow): String {
  */
 internal fun optimizedNotes(notes: NotesOf): String? {
     if (notes.spent.isEmpty()) return null
-    val kept = notes.paid.find { it.to == PaidTo.KEPT }?.notes?.size ?: notes.made.size
+    val kept = notes.paid.find { it.to == PaidTo.KEPT }?.notesMsat?.size ?: notes.made.size
     return "${notes.spent.size} in, $kept kept"
 }
 
