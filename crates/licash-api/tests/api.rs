@@ -1571,6 +1571,7 @@ fn a_hubs_contract_range_is_required_and_prices_the_hubs_part_by_the_year() {
         ppm_year: 10_000,
         ppm_year_funded: 0,
         year_blocks: licash_api::YEAR_BLOCKS,
+        own_setup_fee: None,
     };
     let offered = Contracts {
         mock: false,
@@ -1772,6 +1773,7 @@ fn a_contracts_interest_counts_the_year_its_hub_says() {
         ppm_year: 10_000,
         ppm_year_funded: 0,
         year_blocks: licash_api::YEAR_BLOCKS,
+        own_setup_fee: None,
     };
     let sent = serde_json::to_value(bitcoin).unwrap();
     assert!(sent.get("year_blocks").is_none(), "{sent}");
@@ -1801,6 +1803,43 @@ fn a_contracts_interest_counts_the_year_its_hub_says() {
         ..bitcoin
     };
     assert_eq!(rate(1, 1, 1, none.year_blocks), 0);
+}
+
+#[test]
+fn a_contract_under_her_own_setup_costs_the_fee_its_hub_says_more() {
+    let range = ContractRange {
+        min_cap: 131_071,
+        max_cap: 134_217_727,
+        min_blocks: 432,
+        max_blocks: 26_280,
+        per_coin: 2,
+        reserve: 20_000,
+        fee: 3_000,
+        ppm_year: 10_000,
+        ppm_year_funded: 0,
+        year_blocks: licash_api::YEAR_BLOCKS,
+        own_setup_fee: None,
+    };
+    // A hub that opens none says none, as hubs before it did.
+    let sent = serde_json::to_value(range).unwrap();
+    assert!(sent.get("own_setup_fee").is_none(), "{sent}");
+    assert_eq!(range.own_setup(), None);
+    let whale = ContractRange {
+        own_setup_fee: Some(50_000),
+        ..range
+    };
+    assert_eq!(
+        serde_json::to_value(whale).unwrap()["own_setup_fee"],
+        50_000
+    );
+    assert_eq!(json(&whale), whale);
+    let own = whale.own_setup().unwrap();
+    assert_eq!(own.fee, 53_000);
+    assert_eq!(own.own_setup_fee, None);
+    assert_eq!(
+        own.price(131_071, 26_280, 0),
+        range.price(131_071, 26_280, 0) + 50_000
+    );
 }
 
 #[test]

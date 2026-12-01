@@ -135,6 +135,7 @@ fn build(id: u32) -> Opened {
     };
     let (mut holder, first) = Holder::start(
         Start {
+            setup: None,
             seed,
             checkpoint: quote.chain.checkpoint.clone(),
             quote: quote.clone(),

@@ -65,7 +65,7 @@ hub's prover lacking one responds to no contested claim of its contracts
 | signet | `chain` (the chain program the statements of graph id 11 on verify proofs of) | `a5b2475ff8139211b055f917a85a7d258119072c67508c05698b8d658876363c` |
 | signet | `hp` (the Hub's statement), new contracts (graph id 16) | `004ea3084a5dc7ed3503c873de35aefbc8e26be3d7eeff0abe941af6de9531d8` |
 
-The move to SP1 was a reset (Base v7, opening state 7): no contract opened
+The move to SP1 was a reset (Base v7, opening state 8): no contract opened
 under RISC Zero is read or proven by this release, so `SIGNET_BEFORE` is
 empty. Those contracts are played by the release before, whose hub image
 holds their programs, until they end ([Upgrading](hub.md#upgrading)); a

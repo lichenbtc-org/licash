@@ -21,8 +21,12 @@ licash-tor.workspace = true
 licash-transport = { workspace = true, features = ["tor"] }
 anyhow.workspace = true
 clap.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 hex = "0.4"
 jiff = "0.2"
+lichen-babe = { git = "https://github.com/lichenbtc-org/lichen", rev = "7c26c6cedae1bd0d18cf594a8bca7952b8f8e7e0" }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "socks", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 qrcode = { version = "0.14", default-features = false }
 rand_core = { version = "0.6", features = ["getrandom"] }
 serde.workspace = true

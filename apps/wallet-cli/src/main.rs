@@ -34,6 +34,7 @@ mod onchain;
 mod payout;
 mod qr;
 mod say;
+mod setup;
 
 /// The exit status of a payment recorded but not finished: retry later.
 const PENDING: u8 = 75;
@@ -524,6 +525,14 @@ enum Command {
         #[command(subcommand)]
         command: device::DeviceCommand,
     },
+    /// A Groth16 setup of your own, which contracts open under instead of
+    /// SP1's public one (docs/sp1.md, "A setup of her own"): uploaded to a
+    /// hub that opens such contracts, then named at `open-contract
+    /// --setup`.
+    Setup {
+        #[command(subcommand)]
+        command: setup::SetupCommand,
+    },
     /// Cold storage: notes withdrawn now and then to an external wallet by
     /// its extended public key, never to an address twice, and what it
     /// holds.
@@ -587,8 +596,14 @@ enum Command {
         /// wallet's, as `contracts --chain` carries it on; should it not,
         /// the coin stays yours. For notes on Lightning, receive them at a
         /// hub first.
-        #[arg(long, conflicts_with_all = ["coin", "any_fees"])]
+        #[arg(long, conflicts_with_all = ["coin", "any_fees", "setup"])]
         with_notes: bool,
+        /// Under your own Groth16 setup at DIR (`licash-setup make`'s
+        /// output; `setup upload`), one the hub holds ready, for its fee
+        /// for one more: none but you verifies its proofs [default: SP1's
+        /// public setup].
+        #[arg(long, value_name = "DIR")]
+        setup: Option<std::path::PathBuf>,
         /// The swap provider paying the coin, by its URL [default: of those
         /// announced on the relays that pay it within --max-fee, one paid
         /// out through before, else the cheapest].
@@ -1590,6 +1605,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         Command::Device { command } => {
             return device::run(&wallet, command, json).await;
         }
+        Command::Setup { command } => {
+            return setup::run(&wallet, command, cli.proxy.as_deref(), json).await;
+        }
         Command::Cold { chain, command } => {
             let route = route(tor, cli.proxy.as_deref())?;
             return cold::run(&wallet, chain, route, command, json).await;
@@ -1625,6 +1643,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             coin,
             any_fees,
             with_notes,
+            setup,
             provider,
             relays,
             from,
@@ -1632,6 +1651,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             fee_rate,
             chain,
         } => {
+            let setup = setup.as_deref().map(setup::key_of).transpose()?;
             let ask = contract::Asked {
                 blocks,
                 max_price,
@@ -1639,6 +1659,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 inbound,
                 coin,
                 any_fees,
+                setup,
             };
             if with_notes {
                 let provider = match provider {

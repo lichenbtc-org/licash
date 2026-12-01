@@ -197,6 +197,29 @@ impl Openings {
             && script == Some(value.script_pubkey.to_hex_string().as_str()))
     }
 
+    /// The confirmed coin at `outpoint`, unspent, if there is one: its
+    /// value and script.
+    pub(super) async fn confirmed_coin(&self, outpoint: OutPoint) -> Result<Option<TxOut>> {
+        let found: Value = self
+            .wallet
+            .rpc(
+                "gettxout",
+                json!([outpoint.txid.to_string(), outpoint.vout, false]),
+            )
+            .await?;
+        if found.is_null() || found["confirmations"].as_u64().unwrap_or(0) < 1 {
+            return Ok(None);
+        }
+        let btc = found["value"].as_f64().context("gettxout: no value")?;
+        let script = found["scriptPubKey"]["hex"]
+            .as_str()
+            .context("gettxout: no script")?;
+        Ok(Some(TxOut {
+            value: bitcoin::Amount::from_sat((btc * 100_000_000.0).round() as u64),
+            script_pubkey: bitcoin::ScriptBuf::from_hex(script)?,
+        }))
+    }
+
     /// Lock `coins` in the node's wallet, across its restarts where it
     /// can: a failure is logged, the coin spent or locked already.
     pub(super) async fn lock_coins(&self, coins: &[OutPoint]) {

@@ -16,11 +16,16 @@ use licash_store::Kind;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// The format of the rows: a machine's stored bytes, of
-/// `licash_contract`'s format 7 (contracts proven with SP1). Older rows are
+/// `licash_contract`'s format 8 (contracts proven with SP1). Older rows are
 /// retained, not reinterpreted: no exit of theirs is played, so a hub with a
 /// live one does not start ([`Store::unreadable_signed`]). Format 4 was of
 /// contracts proven with RISC Zero.
 pub(super) const FORMAT: i64 = 5;
+/// The format of the rows of contracts whose proofs verify under the
+/// holder's own key (`licash_contract`'s format 9), set as the row is
+/// inserted: one a release before refuses to start on, rather than leave
+/// it undefended.
+pub(super) const OWN_KEY: i64 = 6;
 
 /// The component the openings' tables are, and its version.
 const COMPONENT: &str = "openings";
@@ -297,10 +302,11 @@ impl Store {
     /// whose exit the hub plays.
     pub fn signed_ids(&self) -> Result<Vec<[u8; 32]>> {
         let mut stmt = self.0.prepare(
-            "SELECT id FROM openings WHERE irrevocable = 1 AND abandoned = 0 AND format = ?1
+            "SELECT id FROM openings WHERE irrevocable = 1 AND abandoned = 0
+             AND format IN (?1, ?2)
              AND id NOT IN (SELECT id FROM opening_ended) ORDER BY created_at, rowid",
         )?;
-        let rows = stmt.query_map([FORMAT], |r| r.get(0))?;
+        let rows = stmt.query_map([FORMAT, OWN_KEY], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -311,9 +317,10 @@ impl Store {
         let mut stmt = self.0.prepare(
             "SELECT state FROM openings
              WHERE (irrevocable = 1 OR length(coins) > 0) AND abandoned = 0 AND mock = 0
-               AND format = ?1 AND id != ?2 AND id NOT IN (SELECT id FROM opening_ended)",
+               AND format IN (?1, ?3) AND id != ?2
+               AND id NOT IN (SELECT id FROM opening_ended)",
         )?;
-        let rows = stmt.query_map(params![FORMAT, except], |r| r.get(0))?;
+        let rows = stmt.query_map(params![FORMAT, except, OWN_KEY], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -325,9 +332,10 @@ impl Store {
         let mut stmt = self.0.prepare(
             "SELECT state FROM openings
              WHERE (irrevocable = 1 OR length(coins) > 0) AND abandoned = 0
-               AND format = ?1 AND id != ?2 AND id NOT IN (SELECT id FROM opening_ended)",
+               AND format IN (?1, ?3) AND id != ?2
+               AND id NOT IN (SELECT id FROM opening_ended)",
         )?;
-        let rows = stmt.query_map(params![FORMAT, except], |r| r.get(0))?;
+        let rows = stmt.query_map(params![FORMAT, except, OWN_KEY], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -598,22 +606,37 @@ impl Store {
     /// defended by the release that stored them alone.
     pub fn unreadable_signed(&self) -> Result<Vec<([u8; 32], i64)>> {
         let mut stmt = self.0.prepare(
-            "SELECT id, format FROM openings WHERE irrevocable = 1 AND abandoned = 0 AND format != ?1
-               AND id NOT IN (SELECT id FROM opening_ended)
+            "SELECT id, format FROM openings WHERE irrevocable = 1 AND abandoned = 0
+               AND format NOT IN (?1, ?2) AND id NOT IN (SELECT id FROM opening_ended)
              ORDER BY created_at, rowid",
         )?;
-        let rows = stmt.query_map([FORMAT], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = stmt.query_map([FORMAT, OWN_KEY], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The signed openings not given up nor ended under their holders' own
+    /// keys ([`OWN_KEY`]), with their state.
+    pub fn live_own_key(&self) -> Result<Vec<([u8; 32], Vec<u8>)>> {
+        let mut stmt = self.0.prepare(
+            "SELECT id, state FROM openings WHERE irrevocable = 1 AND abandoned = 0
+               AND format = ?1 AND id NOT IN (SELECT id FROM opening_ended)
+             ORDER BY created_at, rowid",
+        )?;
+        let rows = stmt.query_map([OWN_KEY], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// A new opening, of the holder's deposit `deposit`: false if another
     /// opening not given up spends it. What the hub charges, if told, is
-    /// kept with it.
+    /// kept with it. Its row is of [`OWN_KEY`] if its proofs verify under
+    /// her own key (`own_key`), else of [`FORMAT`].
+    #[allow(clippy::too_many_arguments)]
     pub fn insert(
         &self,
         id: &[u8; 32],
         phase: u8,
         mock: bool,
+        own_key: bool,
         deposit: &OutPoint,
         last: &[u8; 32],
         state: &[u8],
@@ -627,7 +650,7 @@ impl Store {
              ON CONFLICT DO NOTHING",
             params![
                 id,
-                FORMAT,
+                if own_key { OWN_KEY } else { FORMAT },
                 phase,
                 mock,
                 serialize(deposit),
@@ -751,7 +774,7 @@ fn row(c: &Connection, id: &[u8; 32]) -> Result<Option<Row>> {
         )
         .optional()?;
     match row {
-        Some((FORMAT, row)) => Ok(Some(row)),
+        Some((FORMAT | OWN_KEY, row)) => Ok(Some(row)),
         Some((format, _)) => bail!("an opening stored in format {format}, unknown"),
         None => Ok(None),
     }
@@ -774,7 +797,7 @@ mod tests {
             vout: 0,
         };
         for n in [1, 2] {
-            ensure!(store.insert(&[n; 32], 0, true, &deposit(n), &[0; 32], b"state")?);
+            ensure!(store.insert(&[n; 32], 0, true, false, &deposit(n), &[0; 32], b"state")?);
             store.save(&[n; 32], 0, true, &[0; 32], b"state")?;
         }
         let coin = |n| {
@@ -822,7 +845,7 @@ mod tests {
             vout: 0,
         };
         for n in [1, 2] {
-            ensure!(store.insert(&[n; 32], 0, true, &outpoint(n), &[0; 32], b"state")?);
+            ensure!(store.insert(&[n; 32], 0, true, false, &outpoint(n), &[0; 32], b"state")?);
             store.save(&[n; 32], 0, true, &[0; 32], b"state")?;
             store.set_coins(&[n; 32], &[outpoint(10 + n)])?;
         }
@@ -846,7 +869,7 @@ mod tests {
         ensure!(store.unfunded_count()? == 0);
         ensure!(store.signed_ids()? == vec![[2; 32]]);
         ensure!(store.locked()? == vec![outpoint(12)]);
-        ensure!(store.insert(&[3; 32], 0, true, &outpoint(1), &[0; 32], b"state")?);
+        ensure!(store.insert(&[3; 32], 0, true, false, &outpoint(1), &[0; 32], b"state")?);
         // Never what the idle sweep gives up.
         ensure!(store.abandon(&[2; 32], i64::MAX)?.is_none());
         Ok(())
@@ -869,7 +892,7 @@ mod tests {
                 },
             )
         };
-        ensure!(store.insert(&id, 0, true, &coin(9).0, &[0; 32], b"state")?);
+        ensure!(store.insert(&id, 0, true, false, &coin(9).0, &[0; 32], b"state")?);
         ensure!(
             store.extra_coins(&id, "assert")?.is_empty() && store.child(&id, "assert")?.is_none()
         );
@@ -907,7 +930,7 @@ mod tests {
         };
         let (id, other) = ([1; 32], [2; 32]);
         for id in [id, other] {
-            ensure!(store.insert(&id, 0, true, &deposit(id[0]), &[0; 32], b"state")?);
+            ensure!(store.insert(&id, 0, true, false, &deposit(id[0]), &[0; 32], b"state")?);
         }
         store.end(&other, 100)?;
         ensure!(!store.began_signing(&id, "respond")?);
@@ -934,7 +957,7 @@ mod tests {
             vout: 0,
         };
         for n in [3, 1, 2] {
-            ensure!(store.insert(&[n; 32], 0, true, &deposit(n), &[0; 32], b"state")?);
+            ensure!(store.insert(&[n; 32], 0, true, false, &deposit(n), &[0; 32], b"state")?);
         }
         // The second made first, the first last; the third as made.
         let at = |n: u8, t: i64| {
@@ -1051,7 +1074,7 @@ mod tests {
                 txid: bitcoin::Txid::from_byte_array([n as u8 + 1; 32]),
                 vout: 0,
             };
-            assert!(store.insert(id, 0, true, &deposit, &[0; 32], b"state")?);
+            assert!(store.insert(id, 0, true, false, &deposit, &[0; 32], b"state")?);
         }
         store.save(&[1; 32], 0, true, &[0; 32], b"state")?;
         store.save(&[2; 32], 0, true, &[0; 32], b"state")?;

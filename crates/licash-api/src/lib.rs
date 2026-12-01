@@ -1310,9 +1310,27 @@ pub struct ContractRange {
     /// interest is many more blocks on a chain of quicker ones.
     #[serde(default = "bitcoins_year", skip_serializing_if = "is_bitcoins_year")]
     pub year_blocks: u32,
+    /// What the hub charges besides [`fee`](Self::fee) for opening a
+    /// contract whose proofs verify under its holder's own Groth16 setup,
+    /// its proving key kept and proven with: none if it opens none. Left
+    /// out of its info then, as hubs before it said none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_setup_fee: Option<u64>,
 }
 
 impl ContractRange {
+    /// The range of a contract under its holder's own Groth16 setup: its
+    /// fee [`own_setup_fee`](Self::own_setup_fee) more. None if the hub
+    /// opens none.
+    pub fn own_setup(&self) -> Option<ContractRange> {
+        let more = self.own_setup_fee?;
+        Some(ContractRange {
+            fee: self.fee.saturating_add(more),
+            own_setup_fee: None,
+            ..*self
+        })
+    }
+
     /// The hub's fee for a contract of `cap` sat over `blocks`, `funded`
     /// sat of it funded by its holder.
     pub fn fee(&self, cap: u32, blocks: u32, funded: u32) -> ContractFee {

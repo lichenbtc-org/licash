@@ -44,6 +44,7 @@ use licash_contract::wire::{Reader, Writer};
 pub mod holder;
 #[cfg(feature = "node")]
 pub mod hub;
+pub mod setup;
 #[cfg(test)]
 mod testing;
 

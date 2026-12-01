@@ -383,7 +383,7 @@ async fn an_import_gives_what_the_hub_signed_once() {
                 vout: n as u32,
             };
             assert!(store
-                .insert(id, 0, true, &deposit, &[0; 32], state)
+                .insert(id, 0, true, false, &deposit, &[0; 32], state)
                 .unwrap());
             store.save(id, 0, true, &[0; 32], state).unwrap();
         }
@@ -474,7 +474,7 @@ async fn an_import_is_run_again_until_sealed() {
         let store = Store::open(hub.path()).unwrap();
         let deposit = bitcoin::OutPoint::null();
         assert!(store
-            .insert(&ID, 0, true, &deposit, &[0; 32], b"state")
+            .insert(&ID, 0, true, false, &deposit, &[0; 32], b"state")
             .unwrap());
         store.begin_signing(&ID, "respond").unwrap();
     }
@@ -499,7 +499,7 @@ async fn an_import_sealed_in_part_is_run_again() {
         let store = Store::open(hub.path()).unwrap();
         let deposit = bitcoin::OutPoint::null();
         assert!(store
-            .insert(&ID, 0, true, &deposit, &[0; 32], b"state")
+            .insert(&ID, 0, true, false, &deposit, &[0; 32], b"state")
             .unwrap());
         store.begin_signing(&ID, "respond").unwrap();
     }

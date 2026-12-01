@@ -107,6 +107,8 @@ pub struct Asked {
     pub coin: Option<bitcoin::OutPoint>,
     /// At a hub charging more than is sane too.
     pub any_fees: bool,
+    /// Under her own Groth16 setup, its key.
+    pub setup: Option<std::sync::Arc<lichen_babe::sp1::Key>>,
 }
 
 /// Open a contract at `hub` closing `blocks` from now [default: as late
@@ -141,6 +143,7 @@ pub async fn open(
         cap: asked.cap,
         inbound: asked.inbound,
         deposit: asked.coin,
+        setup: asked.setup,
     };
     let opening = async {
         match asked.any_fees {
@@ -275,6 +278,7 @@ pub async fn open_paid(
         cap: asked.cap,
         inbound: asked.inbound,
         deposit: None,
+        setup: None,
     };
     let source = crate::payout::source(chain.unwrap_or_default())?;
     let rate = crate::onchain::rate(&source, fee_rate).await?;
@@ -971,6 +975,7 @@ mod tests {
             ppm_year: 20_000,
             ppm_year_funded: 5_000,
             year_blocks: licash_api::YEAR_BLOCKS,
+            own_setup_fee: None,
         }
     }
 

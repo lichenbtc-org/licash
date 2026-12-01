@@ -1059,6 +1059,9 @@ impl Openings {
             let unit = o.base.parts().graph.unit_sats;
             let stake = u64::from(b.saturating_sub(decided.owed)) * unit;
             let program = &o.base.parts().recipe.program;
+            if let Some(key) = &o.setup {
+                prover.under_setup(id, key.digest());
+            }
             match prover.admit(id, program, stake, cycles, deadline, release, tip) {
                 Admission::Admit => {}
                 Admission::Wait => {
@@ -1161,6 +1164,9 @@ impl Openings {
         if let Some(prover) = prover {
             let (deadline, release, cycles) = job(&evidence);
             let program = o.base.parts().recipe.program;
+            if let Some(key) = &o.setup {
+                prover.under_setup(id, key.digest());
+            }
             prover.commit(id, program, deadline, release, cycles, false, false, tip);
         }
         let window = (r_at, respond_deadline(o, r_at));
@@ -1445,7 +1451,7 @@ impl Openings {
             return Ok(Played::Idle);
         }
         let journal = graph::journal(&o.base);
-        let kind = graph::kind(&o.base, o.mock)?;
+        let kind = graph::kind(&o.base, o.mock, o.setup.as_ref())?;
         let proof = match pins.evidence(&tag)?.filter(|p| !p.is_empty()) {
             Some(pinned) => lichen_babe::statement::proof_from_bytes(&pinned)
                 .context("the pinned proof does not decode")?,
@@ -1725,6 +1731,9 @@ impl Openings {
         let program = parts.recipe.program;
         let commit = |release: u32, cycles: u64, frozen: bool, proven: bool| {
             let Some(prover) = prover else { return };
+            if let Some(key) = &o.setup {
+                prover.under_setup(id, key.digest());
+            }
             let fits = prover.commit(id, program, deadline, release, cycles, frozen, proven, tip);
             if proven {
                 return;
@@ -1800,7 +1809,7 @@ impl Openings {
             }
         };
         let journal = graph::journal(&o.base);
-        let kind = graph::kind(&o.base, o.mock)?;
+        let kind = graph::kind(&o.base, o.mock, o.setup.as_ref())?;
         let proof = match prover {
             None => lichen_babe::statement::mock_prove(&journal),
             Some(prover) => {

@@ -294,6 +294,12 @@ pub struct Timing {
     pair: bool,
     /// What it lends ([`Timing::with_lending`]).
     lending: Lending,
+    /// What it charges besides its fee for a contract under its holder's
+    /// own Groth16 setup, unsurcharged: none if it opens none
+    /// ([`Timing::with_own_setup_fee`]).
+    own_setup_fee: Option<u64>,
+    /// Whether these are the terms of such a contract ([`Timing::own_setup`]).
+    own: bool,
 }
 
 /// The most blocks of work a hub may ask for beyond its network's floor:
@@ -350,6 +356,8 @@ impl Timing {
             nulldata: false,
             pair: false,
             lending: Lending::default(),
+            own_setup_fee: None,
+            own: false,
         })
     }
 
@@ -385,6 +393,32 @@ impl Timing {
             opening_fee: fee,
             ..self
         }
+    }
+
+    /// These terms, the hub opening contracts under their holder's own
+    /// Groth16 setup for `fee` sat more than its fee, or none if `None`:
+    /// what keeping her proving key (gigabytes) and checking her setup
+    /// cost it. Not surcharged: that cost does not grow as its contracts
+    /// fill up.
+    pub fn with_own_setup_fee(self, fee: Option<u64>) -> Self {
+        Self {
+            own_setup_fee: fee,
+            ..self
+        }
+    }
+
+    /// What it charges for a contract under its holder's own Groth16
+    /// setup besides its fee: none if it opens none.
+    pub fn own_setup_fee(&self) -> Option<u64> {
+        self.own_setup_fee
+    }
+
+    /// These terms, of a contract under its holder's own Groth16 setup:
+    /// its fee [`Timing::with_own_setup_fee`] more. None if the hub opens
+    /// none.
+    pub fn own_setup(self) -> Option<Self> {
+        self.own_setup_fee?;
+        Some(Self { own: true, ..self })
     }
 
     /// These terms, its statement reading `depth` blocks of work on top
@@ -463,9 +497,16 @@ impl Timing {
         1 << self.step
     }
 
-    /// The hub's fee for an opening, surcharged at its step.
+    /// The hub's fee for an opening, surcharged at its step, and what it
+    /// charges for her own setup if these terms are of one.
     fn opening_fee(&self) -> u64 {
-        self.opening_fee.saturating_mul(u64::from(self.surcharge()))
+        let own = match self.own {
+            true => self.own_setup_fee.unwrap_or(0),
+            false => 0,
+        };
+        self.opening_fee
+            .saturating_mul(u64::from(self.surcharge()))
+            .saturating_add(own)
     }
 
     /// The terms holders choose among, as the hub's info says them.
@@ -484,6 +525,7 @@ impl Timing {
             ppm_year: r.ppm_year.saturating_mul(self.surcharge()),
             ppm_year_funded: r.ppm_year_funded.saturating_mul(self.surcharge()),
             year_blocks: self.profile.blocks_a_year(),
+            own_setup_fee: self.own_setup_fee.filter(|_| !self.own),
         }
     }
 
@@ -997,6 +1039,32 @@ mod tests {
                 RESERVE_ALICE.saturating_add(fee + interest)
             );
             assert_eq!(at.range().fee, fee);
+        }
+    }
+
+    /// A contract under her own setup costs the hub's fee for it more,
+    /// unsurcharged, as its info says; a hub that opens none says none and
+    /// quotes none. Without one, the quote is as it was.
+    #[test]
+    fn her_own_setup_costs_the_fee_announced_for_it_more() {
+        let parts = Hub::peek(funded()).unwrap().base.parts().clone();
+        let (keyset, checkpoint) = (parts.keyset, parts.chain.checkpoint);
+        let timing = Timing::of(ChainProfile::Core30Signet, RANGE).unwrap();
+        assert!(timing.own_setup().is_none());
+        assert_eq!(timing.range().own_setup_fee, None);
+        let whale = timing.with_own_setup_fee(Some(40_000));
+        let quote = |t: &Timing| t.quote_for(keyset.clone(), checkpoint.clone(), CAP, 1_000, 0);
+        assert_eq!(digest(&quote(&whale)), digest(&quote(&timing)));
+        assert_eq!(whale.range().own_setup_fee, Some(40_000));
+        for step in [0, 3] {
+            let at = whale.at_step(step);
+            let own = at.own_setup().unwrap();
+            assert_eq!(
+                quote(&own).fees.opening_fee_quote,
+                quote(&at).fees.opening_fee_quote + 40_000
+            );
+            assert_eq!(own.range(), at.range().own_setup().unwrap());
+            assert_eq!(own.price(CAP, 1_000, 0), at.price(CAP, 1_000, 0) + 40_000);
         }
     }
 

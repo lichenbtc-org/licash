@@ -1127,6 +1127,7 @@ impl<T: Transport + 'static> Keeper<T> {
             cap: None,
             inbound: 0,
             deposit: None,
+            setup: None,
         };
         let ask = match opening {
             Opening::Cap(cap) => Ask {
@@ -1450,6 +1451,7 @@ mod tests {
             ppm_year: 10_000,
             ppm_year_funded: 0,
             year_blocks: licash_api::YEAR_BLOCKS,
+            own_setup_fee: None,
         };
         assert_eq!(
             Sizes::of(range, 1_000_000),

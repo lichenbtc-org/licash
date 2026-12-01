@@ -56,6 +56,15 @@ impl Openings {
             return Err(Refused::bad("an opening starts with an Open"));
         }
         let open = wire::Open::decode(&envelope.body).map_err(Refused::bad)?;
+        // Under her own setup, one the hub holds checked and ready, of
+        // the very key she names: proven only under it.
+        let own = open.setup.as_ref().map(|key| key.digest());
+        if let (Some(key), Some(digest)) = (&open.setup, &own) {
+            self.terms_for(own)?;
+            if self.own_key(digest).as_ref() != Some(key.as_ref()) {
+                return Err(Refused::bad("her setup here is of another key"));
+            }
+        }
         let new = (self.store().row(&envelope.id))
             .map_err(Refused::unavailable)?
             .is_none();
@@ -70,10 +79,10 @@ impl Openings {
             false => 0..=terms::MAX_STEP,
         };
         // Reject cheap size/collateral and policy failures before node RPC.
-        self.timing()
+        self.terms_for(own)?
             .allows(opening.quote.cap, terms::lock_of(&opening.quote))
             .map_err(Refused::bad)?;
-        self.terms_of(&opening.quote, steps).await?;
+        self.terms_of(&opening.quote, steps, own).await?;
         // Before she garbles for it; again, held, as it is funded.
         self.room_for(&envelope.id, quote_cycles(&opening.quote))?;
         let confirmed = self.confirmed(open.deposit, &open.coin).await;
@@ -163,13 +172,16 @@ impl Openings {
     }
 
     /// Refused unless `quote` is the hub's: its terms surcharged at one of
-    /// `steps`, checkpointed at a block of its best chain buried as a new
+    /// `steps`, of a contract under her own setup `own` (its digest) if
+    /// named, checkpointed at a block of its best chain buried as a new
     /// quote's, at most [`MAX_AGE`] deeper, and kept as a lock checkpoint.
     async fn terms_of(
         &self,
         quote: &Quote,
         steps: std::ops::RangeInclusive<u32>,
+        own: Option<[u8; 32]>,
     ) -> Result<(), Refused> {
+        let terms = self.terms_for(own)?;
         let height = quote.chain.checkpoint.height();
         let tip = self
             .source
@@ -187,7 +199,7 @@ impl Openings {
         // and what she funds of it (`deposit_units`, of 1-sat units).
         let (cap, blocks) = (quote.cap, terms::lock_of(quote));
         let funded = quote.graph.deposit_units;
-        self.timing().allows(cap, blocks).map_err(Refused::bad)?;
+        terms.allows(cap, blocks).map_err(Refused::bad)?;
         let checkpoint = self.source.checkpoint(height).await;
         let checkpoint = checkpoint.map_err(Refused::unavailable)?;
         let bytes = |q: &Quote| {
@@ -198,7 +210,7 @@ impl Openings {
         let theirs = bytes(quote);
         // One quoted at another surcharge than now: asked again.
         for step in steps {
-            let timing = self.timing().at_step(step);
+            let timing = terms.at_step(step);
             let ours =
                 timing.quote_for(self.keyset.clone(), checkpoint.clone(), cap, blocks, funded);
             if bytes(&ours) == theirs {
@@ -298,7 +310,15 @@ impl Openings {
                     let store = self.store();
                     admits(&store)?;
                     store
-                        .insert(&id, phase(&hub), ctx.trust.mock, &deposit, &last, &state)
+                        .insert(
+                            &id,
+                            phase(&hub),
+                            ctx.trust.mock,
+                            hub.own_key().is_some(),
+                            &deposit,
+                            &last,
+                            &state,
+                        )
                         .map_err(Refused::unavailable)?
                 };
                 if !inserted {

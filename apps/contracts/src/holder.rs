@@ -76,7 +76,7 @@ pub const RESPONSE_WINDOW: u16 = 8;
 pub const STALE_CHECKPOINT: u32 = 36;
 
 /// What she asks of a hub.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
     /// Blocks from now to the close, when the hub's collateral returns
     /// to it: at most what the hub offers.
@@ -101,6 +101,10 @@ pub struct Ask {
     /// she funds of the contract herself, issued her as notes at the hub
     /// once F is buried: no change comes back from it.
     pub deposit: Option<OutPoint>,
+    /// The key of her own Groth16 setup the contract's proofs are to
+    /// verify under, one the hub holds ready ([`crate::setup`]): none for
+    /// SP1's public one. Its fee more ([`licash_api::ContractRange::own_setup`]).
+    pub setup: Option<std::sync::Arc<lichen_babe::sp1::Key>>,
 }
 
 /// Open a contract at `hub`, a hub `wallet` trusts, on its offer now:
@@ -168,7 +172,7 @@ async fn open_at<T: Transport, C: Chain>(
 ) -> Result<Contract> {
     let (mut requoted, mut busy, mut again) = (false, driver::Busy::default(), 0);
     loop {
-        match open_once(wallet, chain, wallet_file, hub, ask, sane, resumes).await {
+        match open_once(wallet, chain, wallet_file, hub, ask.clone(), sane, resumes).await {
             Err(e) if !requoted && e.downcast_ref::<driver::Requote>().is_some() => {
                 tracing::info!(%hub, "its quote refused as the hub's no longer: asked again: {e:#}");
                 requoted = true;
@@ -223,7 +227,18 @@ async fn open_once<T: Transport, C: Chain>(
     // funded in, and the dust her coin may leave.
     let least_offer = least_offer(wallet, &hub, &contracts.range, ask.blocks).await?;
     let (denominations, notes) = funding_notes(&least_offer.quote);
-    let pricing = Pricing::of(&contracts);
+    // Under her own setup, priced as the hub prices one.
+    let range = match &ask.setup {
+        None => contracts.range,
+        Some(_) => contracts
+            .range
+            .own_setup()
+            .with_context(|| format!("{hub} opens no contract under a setup of her own"))?,
+    };
+    let pricing = Pricing {
+        range: &range,
+        lends: contracts.funds,
+    };
     let dust = least_offer.quote.graph.dust;
     let least = ask.cap.unwrap_or(0);
     let free = free(wallet, &store)?;
@@ -251,7 +266,8 @@ async fn open_once<T: Transport, C: Chain>(
         }
     };
     let chosen = (fitted.cap, ask.blocks);
-    let offer = offer(wallet, &hub, chosen, u64::from(fitted.funded)).await?;
+    let setup = ask.setup.as_ref().map(|k| k.digest());
+    let offer = offer_of(wallet, &hub, chosen, u64::from(fitted.funded), setup).await?;
     let keysets = info
         .keysets()
         .map_err(|e| anyhow!("{hub}'s keysets: {e:?}"))?;
@@ -327,6 +343,7 @@ async fn open_once<T: Transport, C: Chain>(
         checkpoint,
         funded: funded_notes,
         close,
+        setup: ask.setup,
     };
     let ctx = licash_contract::opening::Context { tip, trust };
     let (holder, outs) = Holder::start(start, &ctx)?;
@@ -977,8 +994,20 @@ pub async fn least_offer<T: Transport>(
 pub async fn offer<T: Transport>(
     wallet: &Wallet<T>,
     hub: &str,
+    chosen: (u32, u32),
+    funded: u64,
+) -> Result<Offer> {
+    offer_of(wallet, hub, chosen, funded, None).await
+}
+
+/// [`offer`], of a contract under her own setup, `setup` its digest, if
+/// named: one the hub holds ready, its fee more.
+async fn offer_of<T: Transport>(
+    wallet: &Wallet<T>,
+    hub: &str,
     (cap, blocks): (u32, u32),
     funded: u64,
+    setup: Option<[u8; 32]>,
 ) -> Result<Offer> {
     let mut url = format!(
         "{}{QUOTE}?cap={cap}&blocks={blocks}",
@@ -986,6 +1015,9 @@ pub async fn offer<T: Transport>(
     );
     if funded > 0 {
         url.push_str(&format!("&funded={funded}"));
+    }
+    if let Some(digest) = setup {
+        url.push_str(&format!("&setup={}", hex::encode(digest)));
     }
     // Turned away busy, asked again a while: see [`driver::Busy`].
     let mut busy = driver::Busy::default();
@@ -1311,6 +1343,7 @@ mod tests {
             ppm_year: 20_000,
             ppm_year_funded: 0,
             year_blocks: licash_api::YEAR_BLOCKS,
+            own_setup_fee: None,
         }
     }
 

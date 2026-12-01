@@ -134,6 +134,7 @@ const RETRY: Duration = Duration::from_secs(60);
 const REPROBE: Duration = Duration::from_secs(15 * 60);
 
 use super::chain::HubChain;
+use super::setups::Setups;
 use super::Alert;
 
 /// The prover's speed, as benchmarked: the cycles a segment holds, the
@@ -339,6 +340,11 @@ struct State {
     /// Whether the operator was told that proofs committed to are made in
     /// time only by the machines it counts on beside the hub's own.
     renting: bool,
+    /// The contracts under their holder's own setup, its digest
+    /// ([`Prover::under_setup`]): proven under it.
+    own: HashMap<[u8; 32], [u8; 32]>,
+    /// After a failed test of a holder's setup: when to test again.
+    setup_retry: Option<Instant>,
 }
 
 struct Inner {
@@ -357,6 +363,9 @@ struct Inner {
     state: Mutex<State>,
     wake: Condvar,
     alert: OnceLock<Arc<Alert>>,
+    /// The holders' own setups the hub keeps, if it opens contracts under
+    /// them: tested here, when no dispute's proof is to be made.
+    setups: OnceLock<Arc<Setups>>,
 }
 
 /// Those of `programs` that `probe` doesn't install.
@@ -426,6 +435,7 @@ impl Prover {
             state: Mutex::default(),
             wake: Condvar::new(),
             alert: OnceLock::new(),
+            setups: OnceLock::new(),
         });
         let worker = inner.clone();
         std::thread::Builder::new()
@@ -448,6 +458,20 @@ impl Prover {
 
     pub fn alert(&self, message: &str) {
         self.0.alert(message);
+    }
+
+    /// Test the holders' `setups` once each is installed, when no
+    /// dispute's proof is to be made, and prove the contracts under them
+    /// with them. Set once.
+    pub fn test_setups(&self, setups: Arc<Setups>) {
+        let _ = self.0.setups.set(setups);
+        self.0.wake.notify_all();
+    }
+
+    /// Contract `id` is under its holder's own setup `digest`: told before
+    /// its claim is admitted or committed to, on each poll.
+    pub fn under_setup(&self, id: &[u8; 32], digest: [u8; 32]) {
+        self.0.state().own.insert(*id, digest);
     }
 
     /// That the program `base` names reads a statement's input of it:
@@ -512,6 +536,7 @@ impl Prover {
             state: Mutex::default(),
             wake: Condvar::new(),
             alert: OnceLock::new(),
+            setups: OnceLock::new(),
         });
         inner.state().readiness = Some(Readiness::Ready(speed));
         Self(inner)
@@ -687,6 +712,15 @@ impl Prover {
             let program = hex::encode(program);
             return Admission::Withhold(format!("its program, {program}, is not installed"));
         }
+        if let Some(digest) = s.own.get(id) {
+            let ready = self.0.setups.get().and_then(|setups| setups.ready(digest));
+            if ready.is_none() {
+                let digest = hex::encode(digest);
+                return Admission::Withhold(format!(
+                    "its holder's own setup, {digest}, is not ready here (setups/{digest})"
+                ));
+            }
+        }
         if first == polls {
             return Admission::Wait;
         }
@@ -740,6 +774,13 @@ impl Prover {
         let live = |seen: u64| seen + FORGET_POLLS >= polls;
         s.jobs.retain(|_, j| live(j.seen));
         s.candidates.retain(|_, c| live(c.seen));
+        let State {
+            own,
+            jobs,
+            candidates,
+            ..
+        } = &mut *s;
+        own.retain(|id, _| jobs.contains_key(id) || candidates.contains_key(id));
         if let Some((id, _)) = s.running {
             if !s.jobs.contains_key(&id) {
                 s.cancel = true;
@@ -1023,11 +1064,12 @@ impl Inner {
                     // Nothing to contest: the header chain's batches, once.
                     // The lock is not held while one runs, so the next
                     // check is of what was committed meanwhile.
-                    if self.chain.is_some() && !chained {
+                    if (self.chain.is_some() || self.setups.get().is_some()) && !chained {
                         chained = true;
                         drop(s);
                         seen = demanded();
                         self.background();
+                        self.test_setup();
                         s = self.state();
                         continue;
                     }
@@ -1154,6 +1196,73 @@ impl Inner {
         true
     }
 
+    /// Test the next holder's setup installed and not tested, if the
+    /// prover is free of disputes: the benchmark's statement proven under
+    /// its keys, stopped (to be tested again whole) the moment a dispute's
+    /// proof can run. Its proof decides it ([`Setups::tested`]).
+    fn test_setup(&self) {
+        let Some(setups) = self.setups.get() else {
+            return;
+        };
+        if self.state().setup_retry.is_some_and(|r| r > Instant::now()) {
+            return;
+        }
+        let Some(digest) = setups.to_test().into_iter().next() else {
+            return;
+        };
+        let work = setups.dir_of(&digest).join("test");
+        let ran = (|| -> Result<bool> {
+            std::fs::create_dir_all(&work)?;
+            let _ = std::fs::remove_file(work.join("proof.json"));
+            let log = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(work.join("prover.log"))?;
+            let mut command = self.command();
+            command
+                .arg("setup-test")
+                .arg(&work)
+                .arg(hex::encode(self.program))
+                .arg("--setup")
+                .arg(setups.installed(&digest));
+            let mut child = command
+                .stdout(log.try_clone()?)
+                .stderr(log)
+                .spawn()
+                .with_context(|| format!("run {}", self.command))?;
+            tracing::info!(setup = %hex::encode(digest), "testing a holder's setup");
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    ensure!(status.success(), "{status}");
+                    return Ok(true);
+                }
+                let dispute = {
+                    let s = self.state();
+                    s.cancel || self.next(&s).is_some()
+                };
+                if dispute {
+                    stop(&mut child);
+                    tracing::info!("a test of a holder's setup stopped for a dispute's proof");
+                    return Ok(false);
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        })();
+        match ran {
+            Ok(true) => setups.tested(&digest, &self.program, &work.join("proof.json")),
+            Ok(false) => {}
+            Err(e) => {
+                self.state().setup_retry = Some(Instant::now() + RETRY);
+                tracing::error!(
+                    setup = %hex::encode(digest),
+                    "a test of a holder's setup failed (see setups/{}/test/prover.log): {e:#}",
+                    hex::encode(digest)
+                );
+                setups.test_failed(&digest);
+            }
+        }
+    }
+
     /// Prove `id`'s frozen input with `program`: whether it was proved, or
     /// stopped as no longer needed.
     fn prove(&self, id: &[u8; 32], program: &[u8; 32]) -> Result<bool> {
@@ -1168,6 +1277,17 @@ impl Inner {
             .arg(dir.join("input.bin"))
             .arg(&dir)
             .arg(hex::encode(program));
+        // Under its holder's own setup, if it is: proven with its keys.
+        let own = self.state().own.get(id).copied();
+        if let Some(digest) = own {
+            let setups = self.setups.get().context("no setups of holders kept")?;
+            ensure!(
+                setups.ready(&digest).is_some(),
+                "its holder's setup, {}, is not ready",
+                hex::encode(digest)
+            );
+            command.arg("--setup").arg(setups.installed(&digest));
+        }
         // the receipt of the chain its statement verifies, frozen with it
         let chain = dir.join("chain.receipt");
         if chain.exists() {

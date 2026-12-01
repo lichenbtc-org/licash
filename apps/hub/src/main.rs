@@ -275,6 +275,18 @@ struct Chain {
         requires = "contracts"
     )]
     contracts_fee: u64,
+    /// Open contracts under their holders' own Groth16 setups (docs/sp1.md,
+    /// "A setup of her own"), for SAT more than the fee each, unsurcharged:
+    /// what keeping and checking hers costs (gigabytes uploaded, hours of
+    /// a check, a test proof). Their setups are kept in `setups/` of the
+    /// data directory, which a standby is to have too. None unless set.
+    #[arg(
+        long = "contracts-own-setup-fee",
+        value_name = "SAT",
+        env = "LICASH_HUB_CONTRACTS_OWN_SETUP_FEE",
+        requires = "contracts"
+    )]
+    contracts_own_setup_fee: Option<u64>,
     /// The most contracts live at once, signed and not ended or under
     /// way: as many as the hub proves the exits of, all at once, within
     /// an assertion window, twice over. Past half of them its fee doubles
@@ -1054,6 +1066,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             let work_depth = chain.contracts_work_depth;
             let witnessing = chain.witnesses.clone();
             let opening_fee = chain.contracts_fee;
+            let own_setup_fee = chain.contracts_own_setup_fee;
             let wallet = match (&chain.contracts_wallet, &chain.url) {
                 (Some(url), _) => Some(url.parse::<Source>().context("--contracts-wallet")?),
                 (None, Some(url)) if contracting && url.starts_with("esplora+") => anyhow::bail!(
@@ -1223,6 +1236,14 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                     openings.limit_live(max_live);
                     openings.lend(lending);
                     openings.charge_opening(opening_fee);
+                    if let Some(fee) = own_setup_fee {
+                        openings
+                            .open_own_setups(fee)
+                            .context("--contracts-own-setup-fee")?;
+                    }
+                    openings
+                        .check_own_setups()
+                        .context("the contracts under their holders' own setups")?;
                     if let Some(depth) = work_depth {
                         openings.ask_work(depth).context("--contracts-work-depth")?;
                     }

@@ -316,6 +316,7 @@ impl ContractRange {
             ppm_year: self.ppm_year,
             ppm_year_funded: self.ppm_year_funded,
             year_blocks: self.year_blocks,
+            own_setup_fee: None,
         }
     }
 }

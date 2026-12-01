@@ -176,6 +176,7 @@ impl Wallet {
             cap: None,
             inbound: 0,
             deposit: None,
+            setup: None,
         };
         let _contracting = self
             .contracting
@@ -221,6 +222,7 @@ impl Wallet {
             cap: Some(cap),
             inbound: 0,
             deposit,
+            setup: None,
         };
         self.opened(chain, &hub, ask)
     }
@@ -255,6 +257,7 @@ impl Wallet {
             cap,
             inbound: 0,
             deposit: None,
+            setup: None,
         };
         // As large as a provider pays out at least, the rest hers.
         let to = self.wallet.fallback_address()?.to_string();
@@ -263,7 +266,7 @@ impl Wallet {
             None => self.payout_least(&to, &self.richest()?)?,
         };
         let floor = floor.unwrap_or(0).max(worth.unwrap_or(0));
-        let coin = holder::paid::coin(&self.wallet, &hub, ask, floor);
+        let coin = holder::paid::coin(&self.wallet, &hub, ask.clone(), floor);
         let coin = self.operation(coin).map_err(unavailable)?;
         let payout = self.payout_quote(coin.to.clone(), Some(coin.value), from)?;
         Ok(PaidContractQuote {
@@ -296,6 +299,7 @@ impl Wallet {
             cap,
             inbound: 0,
             deposit: None,
+            setup: None,
         };
         let _contracting = self
             .contracting
@@ -1005,6 +1009,7 @@ mod tests {
             ppm_year: 10_000,
             ppm_year_funded: 0,
             year_blocks: licash_api::YEAR_BLOCKS,
+            own_setup_fee: None,
         }
     }
 

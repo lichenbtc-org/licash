@@ -16,6 +16,7 @@ mod node;
 mod prover;
 mod responses;
 mod run;
+mod setups;
 mod standby;
 mod store;
 pub mod terms;
@@ -36,7 +37,7 @@ use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::Router;
 pub use dispute::{Claims, Evidencer, Found, LockCheckpoints, Played};
 pub use fold::FoldLedger;
@@ -62,6 +63,7 @@ pub use licash_contract::opening::HubPhase;
 use licash_contract::opening::{Context, Hub, Trust};
 
 use crate::{
+    setup::{SETUP, SETUP_PART},
     Frame, Offer, EVIDENCE, FOLD, FOLD_CLAIM, FOLD_SIGN, FUNDED, INSTANCE, MAX_BODY, OPEN, PROOF,
     QUOTE, STEP,
 };
@@ -112,6 +114,10 @@ const REQUEST_TIME: Duration = Duration::from_secs(300);
 /// How long an instance's upload may take, its body read and stepped: 25
 /// MB over Tor from a phone, at 15 KB/s at worst.
 const INSTANCE_TIME: Duration = Duration::from_secs(30 * 60);
+
+/// How long a part of a holder's setup may take to upload: 3.2 GB at 40
+/// kB/s at worst (over Tor).
+const SETUP_TIME: Duration = Duration::from_secs(24 * 3600);
 
 /// The most bytes of a request about a contract opened (a fold, her
 /// evidence, a proof): a nonce, a signature, a claim's filing, whose
@@ -186,6 +192,10 @@ pub struct Openings {
     /// What the operator is told of the hub's header chain, once there is a
     /// way to tell them, and again only when it changes.
     chain_told: Mutex<Option<String>>,
+    /// The live contracts under a holder's own setup not ready here, found
+    /// at startup ([`Openings::check_own_setups`]): told the operator once
+    /// there is a way to.
+    setups_told: Mutex<Vec<String>>,
     /// The hub's header chain, which contracts of a graph that reads their
     /// exit on it are quoted on and proven with: none where the program
     /// trusted reads every header.
@@ -218,6 +228,9 @@ pub struct Openings {
     witnesses: std::sync::OnceLock<Witnesses>,
     /// A standby's, its steps deferred ([`Openings::defer_as_standby`]).
     deferral: standby::Deferral,
+    /// The holders' own setups it keeps, if it opens contracts under them
+    /// ([`Openings::open_own_setups`]).
+    setups: std::sync::OnceLock<Arc<setups::Setups>>,
 }
 
 /// How full the hub's contracts are ([`Openings::load`]).
@@ -274,6 +287,14 @@ impl Refused {
             status: StatusCode::SERVICE_UNAVAILABLE,
             reason: format!("{reason:#}"),
         }
+    }
+}
+
+/// A hub that opens no contract under a holder's own setup: 404.
+fn no_setups() -> Refused {
+    Refused {
+        status: StatusCode::NOT_FOUND,
+        reason: "this hub opens no contract under a setup of hers".into(),
     }
 }
 
@@ -351,7 +372,8 @@ pub fn openings(data: &Path) -> Result<Vec<Summary>> {
             abandoned: row.abandoned,
             created_at: row.created_at.max(0) as u64,
             updated_at: row.updated_at.max(0) as u64,
-            terms: (row.format == store::FORMAT)
+            terms: [store::FORMAT, store::OWN_KEY]
+                .contains(&row.format)
                 .then(|| peek(&row.state))
                 .flatten(),
         })
@@ -447,6 +469,7 @@ impl Openings {
             }),
             chain,
             chain_told: Mutex::new(chain_told),
+            setups_told: Mutex::default(),
             alert: std::sync::OnceLock::new(),
             withheld: Mutex::default(),
             over_capacity: Default::default(),
@@ -459,6 +482,7 @@ impl Openings {
             funds: Mutex::new(None),
             witnesses: std::sync::OnceLock::new(),
             deferral: Default::default(),
+            setups: std::sync::OnceLock::new(),
         });
         if let Err(e) = openings.learn_funds().await {
             tracing::warn!("contracts need the node's wallet, to fund F: {e:#}");
@@ -580,6 +604,140 @@ impl Openings {
     pub fn charge_opening(&self, fee: u64) {
         let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
         *timing = timing.with_opening_fee(fee);
+    }
+
+    /// Open contracts under their holders' own Groth16 setups, for `fee`
+    /// sat more than its fee ([`Timing::with_own_setup_fee`]): it takes
+    /// their uploads ([`crate::setup`]), checks them and tests them with
+    /// its prover, in `setups/` of its data, which a standby is to have
+    /// too. Refused under the mock authority, which proves nothing. Set
+    /// once.
+    pub fn open_own_setups(&self, fee: u64) -> Result<()> {
+        let Some(prover) = &self.prover else {
+            bail!("a hub under the mock authority opens no contract under a setup of hers");
+        };
+        let setups = setups::Setups::start(&self.data)?;
+        prover.test_setups(setups.clone());
+        ensure!(
+            self.setups.set(setups).is_ok(),
+            "the holders' setups opened twice"
+        );
+        let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
+        *timing = timing.with_own_setup_fee(Some(fee));
+        Ok(())
+    }
+
+    /// That the hub defends each live contract under its holder's own
+    /// setup: refused to start on one with no setups taken (without
+    /// `--contracts-own-setup-fee`), whose every claim would go unanswered,
+    /// found only as one is made; a setup not ready said of each.
+    pub fn check_own_setups(&self) -> Result<()> {
+        let live = self.store().live_own_key()?;
+        if live.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<_> = live.iter().map(|(id, _)| crate::hex_id(id)).collect();
+        let Some(setups) = self.setups.get() else {
+            bail!(
+                "{} signed contracts live under their holders' own setups ({}), which this \
+                 hub proves only under them: give --contracts-own-setup-fee (its setups/ \
+                 with them, at a standby too)",
+                ids.len(),
+                ids.join(", ")
+            );
+        };
+        let mut told = Vec::new();
+        for (id, state) in live {
+            let message = match Hub::peek(&state) {
+                Ok(peek) => {
+                    let digest = peek.base.parts().recipe.setup;
+                    if setups.ready(&digest).is_some() {
+                        continue;
+                    }
+                    format!(
+                        "contract {} is live under its holder's own setup {}, not ready here \
+                         ({:?}): none of its claims is answered until it is (setups/ of the \
+                         hub it was opened at)",
+                        crate::hex_id(&id),
+                        hex::encode(digest),
+                        setups.status(&digest)
+                    )
+                }
+                Err(e) => format!(
+                    "contract {} is live under its holder's own setup, its state unread: {e:#}",
+                    crate::hex_id(&id)
+                ),
+            };
+            tracing::error!("{message}");
+            told.push(message);
+        }
+        *self
+            .setups_told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = told;
+        Ok(())
+    }
+
+    /// The key of her setup `digest`, if the hub holds it ready.
+    fn own_key(&self, digest: &[u8; 32]) -> Option<lichen_babe::sp1::Key> {
+        self.setups.get()?.ready(digest)
+    }
+
+    /// Its terms now, of a contract under her own setup `setup` (its
+    /// digest) if named: refused unless the hub holds it ready.
+    fn terms_for(&self, setup: Option<[u8; 32]>) -> Result<Timing, Refused> {
+        let Some(digest) = setup else {
+            return Ok(self.timing());
+        };
+        let (Some(setups), Some(terms)) = (self.setups.get(), self.timing().own_setup()) else {
+            return Err(Refused::bad(
+                "this hub opens no contract under a setup of hers",
+            ));
+        };
+        match setups.ready(&digest) {
+            Some(_) => Ok(terms),
+            None => Err(Refused::bad(format!(
+                "her setup {} is not ready here: {:?}",
+                hex::encode(digest),
+                setups.status(&digest)
+            ))),
+        }
+    }
+
+    /// The [`crate::setup::Status`] of her setup `digest` here.
+    pub fn setup_status(&self, digest: &[u8; 32]) -> Result<crate::setup::Status, Refused> {
+        let setups = self.setups.get().ok_or_else(no_setups)?;
+        Ok(setups.status(digest))
+    }
+
+    /// Keep `body`, part `part` of her setup `digest`, its `length` bytes
+    /// said, signed for by the coin `outpoint` with `signature`
+    /// ([`setups::Setups::admit`]): its status after.
+    pub async fn keep_setup(
+        &self,
+        digest: [u8; 32],
+        part: crate::setup::Part,
+        length: Option<u64>,
+        (outpoint, signature): (bitcoin::OutPoint, Vec<u8>),
+        body: axum::body::Body,
+    ) -> Result<crate::setup::Status, Refused> {
+        let setups = self.setups.get().ok_or_else(no_setups)?;
+        let fee = self.timing().own_setup_fee().ok_or_else(no_setups)?;
+        // Before the chain is asked of its coin.
+        setups::Setups::sized(part, length)?;
+        let coin = self.confirmed_coin(outpoint).await;
+        let coin = coin.map_err(Refused::unavailable)?;
+        setups.admit(
+            &digest,
+            part,
+            length,
+            &outpoint,
+            coin.as_ref(),
+            &signature,
+            fee,
+        )?;
+        let length = length.unwrap_or(0);
+        setups.keep(digest, part, length, body).await
     }
 
     /// Ask `depth` blocks of work on top of a request's response in the
@@ -721,7 +879,20 @@ impl Openings {
     /// `funded` sat of it hers, the rest lent by the hub. Unavailable
     /// while it admits no new opening, or lends less now.
     pub async fn offer(&self, cap: u32, blocks: u32, funded: u32) -> Result<Offer, Refused> {
-        self.timing().allows(cap, blocks).map_err(Refused::bad)?;
+        self.offer_of(cap, blocks, funded, None).await
+    }
+
+    /// [`Openings::offer`], under her own setup `setup` (its digest) if
+    /// named: one the hub holds ready, its fee more.
+    pub async fn offer_of(
+        &self,
+        cap: u32,
+        blocks: u32,
+        funded: u32,
+        setup: Option<[u8; 32]>,
+    ) -> Result<Offer, Refused> {
+        let terms = self.terms_for(setup)?;
+        terms.allows(cap, blocks).map_err(Refused::bad)?;
         if funded > cap {
             return Err(Refused::bad(format!(
                 "{funded} sat funded, more than the {cap} sat contract"
@@ -737,7 +908,7 @@ impl Openings {
         let checkpoint = self.source.checkpoint(height).await;
         let checkpoint = checkpoint.map_err(Refused::unavailable)?;
         self.on_chain(&checkpoint).await?;
-        let timing = self.timing().at_step(self.step_now()?);
+        let timing = terms.at_step(self.step_now()?);
         let quote = timing.quote_for(self.keyset.clone(), checkpoint, cap, blocks, funded);
         let bounds = self.timing().bounds(&quote);
         Ok(Offer { quote, bounds })
@@ -958,6 +1129,14 @@ impl Openings {
             .clone()
         {
             f(&message);
+        }
+        for message in self
+            .setups_told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+        {
+            f(message);
         }
         let _ = self.alert.set(f);
     }
@@ -1195,6 +1374,11 @@ pub fn router(openings: Arc<Openings>) -> Router {
         .route(PROOF, post(show_proof).layer(small(2)))
         // Its body unread.
         .route(FUNDED, post(funded).layer(budget(2, REQUEST_TIME)))
+        .route(SETUP, get(setup_status).layer(small(4)))
+        // Gigabytes each, streamed to disk: as many at once as the setups
+        // take (two, each of two parts), the rest refused before a byte of
+        // their body is read, some at once.
+        .route(SETUP_PART, put(setup_part).layer(budget(8, SETUP_TIME)))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(openings)
 }
@@ -1358,7 +1542,59 @@ async fn quote(
         ));
     };
     let funded = number("funded")?.unwrap_or(0);
-    Ok(openings.offer(cap, blocks, funded).await?.encode())
+    let setup = asked.get("setup").map(|d| crate::parse_id(d));
+    let setup = setup
+        .transpose()
+        .map_err(|e| Refused::bad(format!("setup: {e:#}")))?;
+    Ok(openings
+        .offer_of(cap, blocks, funded, setup)
+        .await?
+        .encode())
+}
+
+async fn setup_status(
+    State(openings): State<Arc<Openings>>,
+    UrlPath(digest): UrlPath<String>,
+) -> Result<axum::Json<crate::setup::Status>, Refused> {
+    let digest = crate::parse_id(&digest).map_err(Refused::bad)?;
+    Ok(axum::Json(openings.setup_status(&digest)?))
+}
+
+/// The coin a setup's upload is signed for with, its signature, and the
+/// length said, of its `headers`.
+fn signed_for(
+    headers: &axum::http::HeaderMap,
+) -> Result<(bitcoin::OutPoint, Vec<u8>, Option<u64>), Refused> {
+    use crate::setup::{COIN_HEADER, SIG_HEADER};
+    let header = |name: &str| {
+        let value = headers.get(name).and_then(|v| v.to_str().ok());
+        value.ok_or_else(|| Refused::bad(format!("no {name}")))
+    };
+    let coin =
+        (header(COIN_HEADER)?.parse()).map_err(|e| Refused::bad(format!("{COIN_HEADER}: {e}")))?;
+    let signature =
+        hex::decode(header(SIG_HEADER)?).map_err(|e| Refused::bad(format!("{SIG_HEADER}: {e}")))?;
+    let length = (headers.get(axum::http::header::CONTENT_LENGTH))
+        .and_then(|v| v.to_str().ok()?.parse().ok());
+    Ok((coin, signature, length))
+}
+
+/// A part of her setup's transcript, signed for by a coin of hers: read
+/// only once the coin and the part's length are taken.
+async fn setup_part(
+    State(openings): State<Arc<Openings>>,
+    UrlPath((digest, part)): UrlPath<(String, String)>,
+    request: Request,
+) -> Result<axum::Json<crate::setup::Status>, Refused> {
+    use crate::setup::Part;
+    let digest = crate::parse_id(&digest).map_err(Refused::bad)?;
+    let part = Part::parse(&part).ok_or_else(|| Refused::bad(format!("no part {part}")))?;
+    let (parts, body) = request.into_parts();
+    let (coin, signature, length) = signed_for(&parts.headers)?;
+    let status = openings
+        .keep_setup(digest, part, length, (coin, signature), body)
+        .await?;
+    Ok(axum::Json(status))
 }
 
 async fn funded(
@@ -1470,11 +1706,17 @@ fn refuse_unreadable(store: &Store, data: &Path) -> Result<()> {
         return Ok(());
     };
     let ids: Vec<_> = unreadable.iter().map(|(id, _)| crate::hex_id(id)).collect();
+    let (by, run) = match *format > store::OWN_KEY {
+        true => ("a later release", "run that release"),
+        false => (
+            "an earlier release (up to 4, proven with RISC Zero)",
+            "run the release before until they end",
+        ),
+    };
     bail!(
-        "{} signed contracts live in {} are stored by an earlier release (format {format}; up \
-         to 4, proven with RISC Zero), which this release neither reads nor defends ({}): run \
-         the release before until they end, or start this one from a new data directory, \
-         giving them up",
+        "{} signed contracts live in {} are stored by {by} (format {format}), which this \
+         release neither reads nor defends ({}): {run}, or start this one from a new data \
+         directory, giving them up",
         ids.len(),
         data.display(),
         ids.join(", ")
@@ -1538,7 +1780,7 @@ mod tests {
         let id = [7; 32];
         openings
             .store()
-            .insert(&id, 0, true, &deposit(0), &[0; 32], funded())
+            .insert(&id, 0, true, false, &deposit(0), &[0; 32], funded())
             .unwrap();
         let refused = [
             openings.offer_fold(&id, &[1; 130]).await.err(),
@@ -1610,7 +1852,7 @@ mod tests {
         let funded_id = [3; 32];
         openings
             .store()
-            .insert(&funded_id, 0, true, &deposit(0), &[0; 32], funded())
+            .insert(&funded_id, 0, true, false, &deposit(0), &[0; 32], funded())
             .unwrap();
         let app = router(openings);
         let url = |id: &[u8; 32]| INSTANCE.replace("{id}", &crate::hex_id(id));
@@ -1743,6 +1985,7 @@ mod tests {
             prover: None,
             chain: None,
             chain_told: Mutex::default(),
+            setups_told: Mutex::default(),
             alert: std::sync::OnceLock::new(),
             withheld: Mutex::default(),
             over_capacity: Default::default(),
@@ -1755,6 +1998,7 @@ mod tests {
             funds: Mutex::new(None),
             witnesses: std::sync::OnceLock::from(Witnesses::none()),
             deferral: Default::default(),
+            setups: std::sync::OnceLock::new(),
         }
     }
 
@@ -1848,7 +2092,7 @@ mod tests {
         let store = openings.store();
         let id = [1; 32];
         store
-            .insert(&id, 0, true, &deposit(1), &[0; 32], funded())
+            .insert(&id, 0, true, false, &deposit(1), &[0; 32], funded())
             .unwrap();
         drop(store);
         assert_eq!(said(&openings).0, Some(1_000_000));
@@ -1886,7 +2130,15 @@ mod tests {
             let store = openings.store();
             let id = [n; 32];
             store
-                .insert(&id, 0, true, &deposit(u32::from(n)), &[0; 32], funded())
+                .insert(
+                    &id,
+                    0,
+                    true,
+                    false,
+                    &deposit(u32::from(n)),
+                    &[0; 32],
+                    funded(),
+                )
                 .unwrap();
             // Signed or under way alike.
             if n % 2 == 0 {
@@ -1928,7 +2180,7 @@ mod tests {
         let id = [5; 32];
         let store = openings.store();
         store
-            .insert(&id, 0, true, &deposit(0), &[0; 32], funded())
+            .insert(&id, 0, true, false, &deposit(0), &[0; 32], funded())
             .unwrap();
         store.set_coins(&id, &[deposit(1)]).unwrap();
         std::thread::scope(|scope| {
@@ -1986,7 +2238,15 @@ mod tests {
             let id = [n; 32];
             let store = openings.store();
             store
-                .insert(&id, 0, false, &deposit(u32::from(n)), &[0; 32], funded())
+                .insert(
+                    &id,
+                    0,
+                    false,
+                    false,
+                    &deposit(u32::from(n)),
+                    &[0; 32],
+                    funded(),
+                )
                 .unwrap();
             store
                 .set_coins(&id, &[deposit(100 + u32::from(n))])
@@ -2006,11 +2266,11 @@ mod tests {
         assert!(openings.room_for(&[4; 32], largest).is_ok());
         openings
             .store()
-            .insert(&[5; 32], 0, false, &deposit(5), &[0; 32], funded())
+            .insert(&[5; 32], 0, false, false, &deposit(5), &[0; 32], funded())
             .unwrap();
         openings
             .store()
-            .insert(&[6; 32], 0, true, &deposit(6), &[0; 32], funded())
+            .insert(&[6; 32], 0, true, false, &deposit(6), &[0; 32], funded())
             .unwrap();
         openings
             .store()
@@ -2052,7 +2312,7 @@ mod tests {
         let id = [3; 32];
         openings
             .store()
-            .insert(&id, 0, true, &deposit(0), &[0; 32], funded())
+            .insert(&id, 0, true, false, &deposit(0), &[0; 32], funded())
             .unwrap();
         openings.store().set_coins(&id, &[deposit(1)]).unwrap();
         assert_eq!(openings.store().stale(i64::MAX).unwrap(), vec![id]);
@@ -2090,7 +2350,7 @@ mod tests {
         let (stored, busy, refused) = ([1; 32], [2; 32], [3; 32]);
         openings
             .store()
-            .insert(&stored, 0, true, &deposit(0), &[0; 32], funded())
+            .insert(&stored, 0, true, false, &deposit(0), &[0; 32], funded())
             .unwrap();
         openings.busy().insert(busy);
         for id in [stored, busy, refused] {
@@ -2112,7 +2372,15 @@ mod tests {
             let store = openings.store();
             assert!(run::admits(&store).is_ok());
             store
-                .insert(&[n; 32], 0, true, &deposit(n.into()), &[0; 32], funded())
+                .insert(
+                    &[n; 32],
+                    0,
+                    true,
+                    false,
+                    &deposit(n.into()),
+                    &[0; 32],
+                    funded(),
+                )
                 .unwrap();
         }
         let why = run::admits(&openings.store()).unwrap_err().reason;
@@ -2126,6 +2394,56 @@ mod tests {
         assert!(quoted.reason.contains("under way"), "{}", quoted.reason);
     }
 
+    /// A hub holding a live contract under her own setup starts only with
+    /// the setups taken: else none of its claims is answered, found only
+    /// as one is made.
+    #[test]
+    fn a_hub_with_a_live_contract_under_her_own_setup_starts_only_with_setups() {
+        let dir = tempfile::tempdir().unwrap();
+        let openings = test_openings(dir.path());
+        assert!(openings.check_own_setups().is_ok());
+        let store = openings.store();
+        store
+            .insert(&[1; 32], 0, true, false, &deposit(1), &[0; 32], funded())
+            .unwrap();
+        store.save(&[1; 32], 0, true, &[0; 32], funded()).unwrap();
+        // Under way, never signed: nothing of the hub's in it.
+        store
+            .insert(&[2; 32], 0, true, true, &deposit(2), &[0; 32], funded())
+            .unwrap();
+        drop(store);
+        assert!(openings.check_own_setups().is_ok());
+        let store = openings.store();
+        store.save(&[2; 32], 0, true, &[0; 32], funded()).unwrap();
+        drop(store);
+        let why = openings.check_own_setups().unwrap_err().to_string();
+        assert!(why.contains(&crate::hex_id(&[2; 32])), "{why}");
+        assert!(!why.contains(&crate::hex_id(&[1; 32])), "{why}");
+        assert!(why.contains("--contracts-own-setup-fee"), "{why}");
+        // With the setups taken, it starts (saying hers is not ready).
+        let limits = setups::Limits {
+            memory: 1 << 30,
+            time: Duration::from_secs(60),
+        };
+        let setups = setups::Setups::with(
+            dir.path(),
+            "false".into(),
+            "false".into(),
+            dir.path().into(),
+            limits,
+        )
+        .unwrap();
+        assert!(openings.setups.set(setups).is_ok());
+        assert!(openings.check_own_setups().is_ok());
+        // Told the operator once there is a way to.
+        let told = Arc::new(Mutex::new(Vec::<String>::new()));
+        let into = told.clone();
+        openings.alert_with(Arc::new(move |m: &str| into.lock().unwrap().push(m.into())));
+        let told = told.lock().unwrap();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains(&crate::hex_id(&[2; 32])), "{told:?}");
+    }
+
     /// Upgraded from a release whose contracts were proven with RISC Zero,
     /// the hub starts only once none of them is live: it plays none.
     #[test]
@@ -2135,10 +2453,10 @@ mod tests {
         let store = Store::open(&data).unwrap();
         // Under way, never signed: nothing of the hub's in it.
         store
-            .insert(&[1; 32], 0, true, &deposit(1), &[0; 32], funded())
+            .insert(&[1; 32], 0, true, false, &deposit(1), &[0; 32], funded())
             .unwrap();
         store
-            .insert(&[2; 32], 0, true, &deposit(2), &[0; 32], funded())
+            .insert(&[2; 32], 0, true, false, &deposit(2), &[0; 32], funded())
             .unwrap();
         store.save(&[2; 32], 0, true, &[0; 32], funded()).unwrap();
         let db = rusqlite::Connection::open(dir.path().join("hub.sqlite")).unwrap();
@@ -2157,7 +2475,7 @@ mod tests {
         let store = Store::open(&crate::testing::hub_data(dir.path())).unwrap();
         let id = [4; 32];
         store
-            .insert(&id, 0, true, &deposit(0), &[0; 32], funded())
+            .insert(&id, 0, true, false, &deposit(0), &[0; 32], funded())
             .unwrap();
         store.set_coins(&id, &[deposit(1)]).unwrap();
         let db = rusqlite::Connection::open(dir.path().join("hub.sqlite")).unwrap();
@@ -2202,6 +2520,7 @@ mod tests {
                     &[id; 32],
                     0,
                     true,
+                    false,
                     &deposit(u32::from(id)),
                     &[0; 32],
                     funded()
@@ -2231,11 +2550,11 @@ mod tests {
         // One never signed, one whose deposit is another's, one given up.
         assert!(openings
             .store()
-            .insert(&[3; 32], 0, true, &deposit(3), &[0; 32], funded())
+            .insert(&[3; 32], 0, true, false, &deposit(3), &[0; 32], funded())
             .unwrap());
         assert!(!openings
             .store()
-            .insert(&[4; 32], 0, true, &deposit(3), &[0; 32], funded())
+            .insert(&[4; 32], 0, true, false, &deposit(3), &[0; 32], funded())
             .unwrap());
         openings.store().abandon(&[3; 32], i64::MAX).unwrap();
         openings.charging(now);
@@ -2261,14 +2580,14 @@ mod tests {
         let store = Store::open(&crate::testing::hub_data(dir.path())).unwrap();
         assert!(openings(dir.path()).unwrap().is_empty());
         store
-            .insert(&[1; 32], 0, true, &deposit(0), &[0; 32], funded())
+            .insert(&[1; 32], 0, true, false, &deposit(0), &[0; 32], funded())
             .unwrap();
         store
             .save(&[1; 32], HubPhase::Funded as u8, true, &[0; 32], funded())
             .unwrap();
         // A state that does not read, given up.
         store
-            .insert(&[2; 32], 0, true, &deposit(1), &[0; 32], b"state")
+            .insert(&[2; 32], 0, true, false, &deposit(1), &[0; 32], b"state")
             .unwrap();
         store.abandon(&[2; 32], i64::MAX).unwrap();
         let all = openings(dir.path()).unwrap();

@@ -84,14 +84,9 @@ pub async fn coin<T: Transport>(
     ask: Ask,
     floor: u64,
 ) -> Result<Coin> {
-    let planned = |pricing: &Pricing, dust: u64, notes: (&[u64], usize), least: u32| {
-        plan(
-            pricing,
-            ask.blocks,
-            dust,
-            notes,
-            (least, ask.inbound, floor),
-        )
+    let (blocks, inbound) = (ask.blocks, ask.inbound);
+    let planned = move |pricing: &Pricing, dust: u64, notes: (&[u64], usize), least: u32| {
+        plan(pricing, blocks, dust, notes, (least, inbound, floor))
     };
     sized(wallet, hub, ask, planned).await
 }
@@ -106,9 +101,9 @@ pub async fn coin_worth<T: Transport>(
     ask: Ask,
     value: u64,
 ) -> Result<Coin> {
-    let fitted = |pricing: &Pricing, dust: u64, notes: (&[u64], usize), least: u32| {
-        fit(pricing, ask.blocks, value, dust, notes, least, ask.inbound)
-            .map(|fitted| (value, fitted))
+    let (blocks, inbound) = (ask.blocks, ask.inbound);
+    let fitted = move |pricing: &Pricing, dust: u64, notes: (&[u64], usize), least: u32| {
+        fit(pricing, blocks, value, dust, notes, least, inbound).map(|fitted| (value, fitted))
     };
     sized(wallet, hub, ask, fitted).await
 }
@@ -125,6 +120,10 @@ async fn sized<T: Transport>(
     ensure!(
         ask.deposit.is_none(),
         "a coin paid for is the deposit: none other to name"
+    );
+    ensure!(
+        ask.setup.is_none(),
+        "a contract paid for with notes opens under SP1's public setup"
     );
     let hub = hub.trim_end_matches('/').to_owned();
     ensure!(
@@ -366,6 +365,7 @@ async fn carry_on_one<T: Transport, C: Chain>(
         cap: row.cap,
         inbound: 0,
         deposit: Some(coin.outpoint),
+        setup: None,
     };
     match open_at(wallet, chain, wallet_file, &row.hub, ask, true, RESUMES).await {
         Ok(contract) => {
@@ -428,6 +428,7 @@ mod tests {
             ppm_year: 20_000,
             ppm_year_funded: 0,
             year_blocks: licash_api::YEAR_BLOCKS,
+            own_setup_fee: None,
         }
     }
 
@@ -442,6 +443,7 @@ mod tests {
             cap: None,
             inbound: 0,
             deposit: None,
+            setup: None,
         };
         assert_eq!(ceiling(&ask(u64::MAX), 31_000), 31_000);
         assert_eq!(ceiling(&ask(40_000), 31_000), 40_000);

@@ -595,7 +595,14 @@ async fn a_wallet_quoted_before_the_hub_surcharged_opens_on_a_quote_asked_again(
         max_price: 60_000,
         ..ask()
     };
-    let first = holder::open(&wallet, &chain, &mine.join("wallet.sqlite"), &url, ask).await?;
+    let first = holder::open(
+        &wallet,
+        &chain,
+        &mine.join("wallet.sqlite"),
+        &url,
+        ask.clone(),
+    )
+    .await?;
     ensure!(
         first.phase == Phase::Funded && first.price == 28_000,
         "{first:?}"
@@ -603,7 +610,14 @@ async fn a_wallet_quoted_before_the_hub_surcharged_opens_on_a_quote_asked_again(
 
     // One of 2 live once the hub quoted her: its fee doubled since.
     armed.store(true, Ordering::SeqCst);
-    let refused = holder::open(&wallet, &chain, &mine.join("wallet.sqlite"), &url, ask).await;
+    let refused = holder::open(
+        &wallet,
+        &chain,
+        &mine.join("wallet.sqlite"),
+        &url,
+        ask.clone(),
+    )
+    .await;
     let refused = format!("{:#}", refused.expect_err("opened on a quote gone"));
     ensure!(refused.contains("ask again"), "{refused}");
     ensure!(!armed.load(Ordering::SeqCst), "not quoted");
@@ -638,6 +652,7 @@ fn ask() -> Ask {
         cap: None,
         inbound: 0,
         deposit: None,
+        setup: None,
     }
 }
 
@@ -913,6 +928,7 @@ async fn a_wallet_opens_a_contract_of_terms_it_chose_on_a_small_coin() -> Result
         cap: Some(2_097_151),
         inbound: 0,
         deposit: Some(small.outpoint),
+        setup: None,
     };
     let first = holder::open(&wallet, &chain, &mine.join("wallet.sqlite"), &url, ask).await?;
     ensure!(first.phase == Phase::Funded, "{first:?}");
@@ -929,6 +945,7 @@ async fn a_wallet_opens_a_contract_of_terms_it_chose_on_a_small_coin() -> Result
         cap: None,
         inbound: 0,
         deposit: None,
+        setup: None,
     };
     let second = holder::open(&wallet, &chain, &mine.join("wallet.sqlite"), &url, fixed).await?;
     ensure!(second.cap == 131_071 && second.value == 65_000);
@@ -7518,6 +7535,7 @@ async fn a_holder_funds_part_of_her_contract_and_is_issued_its_notes_once_f_is_b
         cap: None,
         inbound: 0,
         deposit: Some(coin),
+        setup: None,
     };
     let opened = holder::open_with(&wallet, &chain, &mine.join("wallet.sqlite"), &url, ask).await?;
     ensure!(
