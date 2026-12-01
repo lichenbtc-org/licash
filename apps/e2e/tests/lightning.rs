@@ -407,8 +407,8 @@ async fn a_provider_trusting_a_hub_pays_its_own_receipt_there_in_notes() -> anyh
 
 #[tokio::test]
 #[ignore = "needs the stack of apps/e2e/run.sh"]
-async fn a_provider_pays_a_peers_receipt_in_notes_for_a_lock_at_another_hub(
-) -> anyhow::Result<()> {
+async fn a_provider_pays_a_peers_receipt_in_notes_for_a_lock_at_another_hub() -> anyhow::Result<()>
+{
     let eco = Eco::up().await?;
     let (hub1, hub2) = (eco.hub(1), eco.hub(2));
     let (rose, jude) = (eco.wallet("rose-chained")?, eco.wallet("jude")?);
@@ -427,7 +427,9 @@ async fn a_provider_pays_a_peers_receipt_in_notes_for_a_lock_at_another_hub(
             return Ok(None);
         };
         let notes = info.lightning.map(|l| l.notes).unwrap_or_default();
-        Ok(notes.into_iter().find(|n| n.node == node["identity_pubkey"]))
+        Ok(notes
+            .into_iter()
+            .find(|n| n.node == node["identity_pubkey"]))
     })
     .await?;
     // Through a peer: no payee's hub of its own.
@@ -439,7 +441,9 @@ async fn a_provider_pays_a_peers_receipt_in_notes_for_a_lock_at_another_hub(
         .pay_invoice_via(eco.provider(SWAPS2), hub1, request, Msat::sats(1_000))
         .await;
     assert!(refused.is_err(), "{refused:?}");
-    let lock = jude.pay_invoice_via(swaps3, hub1, request, Msat::sats(1_000)).await?;
+    let lock = jude
+        .pay_invoice_via(swaps3, hub1, request, Msat::sats(1_000))
+        .await?;
     assert_eq!(
         received(&rose, &invoice.hash).await?,
         InvoiceState::Received

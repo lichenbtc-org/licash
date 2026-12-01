@@ -575,7 +575,11 @@ impl Eco {
         id: &str,
     ) -> anyhow::Result<swaps::LightningSwap> {
         let id = licash_api::lock_id(id).map_err(|p| anyhow::anyhow!(p.message))?;
-        let url = format!("{}{}", self.provider(service), swaps::lightning_swap_state(&id));
+        let url = format!(
+            "{}{}",
+            self.provider(service),
+            swaps::lightning_swap_state(&id)
+        );
         let response = self.http.get(url).send().await?.error_for_status()?;
         Ok(response.json().await?)
     }
