@@ -1,0 +1,215 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/consensys/gnark-crypto/ecc"
+	curve "github.com/consensys/gnark-crypto/ecc/bn254"
+	"github.com/consensys/gnark/backend/groth16"
+	cs "github.com/consensys/gnark/constraint/bn254"
+	"github.com/consensys/gnark/frontend"
+	"github.com/consensys/gnark/frontend/cs/r1cs"
+)
+
+// A toy circuit: y = x^5 + x, in a few constraints.
+type toy struct {
+	X frontend.Variable
+	Y frontend.Variable `gnark:",public"`
+}
+
+func (c *toy) Define(api frontend.API) error {
+	x2 := api.Mul(c.X, c.X)
+	x4 := api.Mul(x2, x2)
+	x5 := api.Mul(x4, c.X)
+	api.AssertIsEqual(c.Y, api.Add(x5, c.X))
+	return nil
+}
+
+// A setup of the toy circuit, made once: the circuit's file, its domain,
+// and the holder's directory.
+var made struct {
+	once    sync.Once
+	circuit string
+	n       int
+	holder  string
+	r       *cs.R1CS
+}
+
+func toySetup(t *testing.T) (string, int, string, *cs.R1CS) {
+	made.once.Do(func() {
+		ccs, err := frontend.Compile(ecc.BN254.ScalarField(), r1cs.NewBuilder, &toy{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := ccs.(*cs.R1CS)
+		dir, err := os.MkdirTemp("", "licash-setup")
+		if err != nil {
+			t.Fatal(err)
+		}
+		made.circuit = filepath.Join(dir, "circuit.bin")
+		if err := write(made.circuit, r); err != nil {
+			t.Fatal(err)
+		}
+		made.n = int(ecc.NextPowerOfTwo(uint64(r.GetNbConstraints())))
+		made.holder = filepath.Join(dir, "holder")
+		if err := makeSetup(made.circuit, "", made.n, made.holder); err != nil {
+			t.Fatal(err)
+		}
+		made.r = r
+	})
+	if made.r == nil {
+		t.Fatal("no toy setup")
+	}
+	return made.circuit, made.n, made.holder, made.r
+}
+
+// The hub derives the holder's verifying key, and its proving key proves.
+func TestTheHubDerivesHerKeyAndItProves(t *testing.T) {
+	circuit, n, holder, r := toySetup(t)
+	hub := t.TempDir()
+	if err := verifySetup(circuit, "", n, holder, hub); err != nil {
+		t.Fatal(err)
+	}
+	hers, _ := os.ReadFile(filepath.Join(holder, "groth16_vk.bin"))
+	its, _ := os.ReadFile(filepath.Join(hub, "groth16_vk.bin"))
+	if len(hers) == 0 || !bytes.Equal(hers, its) {
+		t.Fatal("the hub derived another verifying key")
+	}
+	pk := groth16.NewProvingKey(ecc.BN254)
+	f, err := os.Open(filepath.Join(hub, "groth16_pk.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := pk.ReadDump(bufio.NewReader(f)); err != nil {
+		t.Fatal(err)
+	}
+	vk := groth16.NewVerifyingKey(ecc.BN254)
+	if _, err := vk.ReadFrom(bytes.NewReader(its)); err != nil {
+		t.Fatal(err)
+	}
+	w, err := frontend.NewWitness(&toy{X: 3, Y: 246}, ecc.BN254.ScalarField())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := groth16.Prove(r, pk, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, _ := w.Public()
+	if err := groth16.Verify(proof, vk, public); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The sizes the transcript is checked against are those gnark writes.
+func TestTheTranscriptIsOfTheSizesExpected(t *testing.T) {
+	_, n, holder, r := toySetup(t)
+	for name, want := range map[string]int64{
+		"phase1.bin": phase1Size(int64(n)),
+		"phase2.bin": phase2Size(pkkLen(r), int64(n-1)),
+	} {
+		st, err := os.Stat(filepath.Join(holder, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Size() != want {
+			t.Fatalf("%s: %d bytes, expected %d", name, st.Size(), want)
+		}
+	}
+}
+
+// A transcript changed in any of these ways is refused.
+func TestATamperedTranscriptIsRefused(t *testing.T) {
+	circuit, n, holder, r := toySetup(t)
+	n64 := int64(n)
+	// Phase 1's offsets: its proofs, N, [β]₂, [τⁱ]₁ from i = 1, [τⁱ]₂.
+	const tauProof, n1, beta2, tau1 = 0, 3 * proofSize, 3*proofSize + 8, 3*proofSize + 8 + g2Size
+	tau2 := tau1 + (2*n64-2)*g1Size
+	// Phase 2's: [δ]₁, PKK's count and points, Z's.
+	const pkk = 2 + g1Size + sliceCount
+	z := pkk + pkkLen(r)*g1Size + sliceCount
+	var infinity curve.G1Affine
+	zero := infinity.Bytes()
+	copyAt := func(to, from int64, size int) func([]byte) []byte {
+		return func(b []byte) []byte {
+			copy(b[to:to+int64(size)], b[from:from+int64(size)])
+			return b
+		}
+	}
+	for _, c := range []struct {
+		name, file, refusal string
+		change              func([]byte) []byte
+	}{
+		{"a [τ²]₁ of another power", "phase1.bin", "phase 1", copyAt(tau1+g1Size, tau1+2*g1Size, g1Size)},
+		{"a [τ²]₂ of another power", "phase1.bin", "phase 1", copyAt(tau2+g2Size, tau2+2*g2Size, g2Size)},
+		{"a [β]₂ not [β]₁'s", "phase1.bin", "phase 1", copyAt(beta2, tau2, g2Size)},
+		{"a contribution of zero", "phase1.bin", "phase 1", func(b []byte) []byte {
+			copy(b[tauProof:], zero[:])
+			return b
+		}},
+		{"another domain", "phase1.bin", "of domain", func(b []byte) []byte {
+			b[n1+7] ^= 1
+			return b
+		}},
+		{"a byte more", "phase1.bin", "bytes, not", func(b []byte) []byte { return append(b, 0) }},
+		{"a byte less", "phase2.bin", "bytes, not", func(b []byte) []byte { return b[:len(b)-1] }},
+		{"a PKK point of another", "phase2.bin", "phase 2", copyAt(pkk, pkk+g1Size, g1Size)},
+		{"a Z point of another", "phase2.bin", "phase 2", copyAt(z, z+g1Size, g1Size)},
+		{"a commitment", "phase2.bin", "commitments", func(b []byte) []byte {
+			b[1] = 1
+			return b
+		}},
+		{"PKK's count", "phase2.bin", "PKK points", func(b []byte) []byte {
+			b[pkk-1] ^= 1
+			return b
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in := t.TempDir()
+			for _, f := range []string{"phase1.bin", "phase2.bin"} {
+				b, err := os.ReadFile(filepath.Join(holder, f))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if f == c.file {
+					b = c.change(b)
+				}
+				if err := os.WriteFile(filepath.Join(in, f), b, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := verifySetup(circuit, "", n, in, t.TempDir())
+			t.Log(err)
+			if err == nil || !strings.Contains(err.Error(), c.refusal) {
+				t.Fatalf("not refused for %q: %v", c.refusal, err)
+			}
+			// The transcript's fault, which the hub refuses it for.
+			var r refusedErr
+			if !errors.As(err, &r) {
+				t.Fatalf("not the transcript's fault: %v", err)
+			}
+		})
+	}
+}
+
+// Another circuit than SP1's is refused by its digest.
+func TestAnotherCircuitIsRefused(t *testing.T) {
+	circuit, _, _, _ := toySetup(t)
+	_, err := readCircuit(circuit, circuitSHA256)
+	if err == nil || !strings.Contains(err.Error(), "not SP1's circuit") {
+		t.Fatalf("not refused: %v", err)
+	}
+	// The hub's fault, not her transcript's.
+	var r refusedErr
+	if errors.As(err, &r) {
+		t.Fatalf("taken for the transcript's fault: %v", err)
+	}
+}
