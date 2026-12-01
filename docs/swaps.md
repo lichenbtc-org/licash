@@ -247,8 +247,8 @@ sees which receipts go to one wallet's address. The lock expires early
 enough for the provider to force the preimage out on Bitcoin, should the
 hub keep it, and settle 18 blocks before the HTLCs expire: the invoice's
 final CLTV delta is the hub's lead (the refund request's confirmation, the
-hub's response window, a block to read the preimage, the provider's margin
-and one), 18 blocks, 15 for the wallet to claim and 3 of slack, about 230
+span the hub's disclosure counts within, a block to read the preimage, the
+provider's margin and one), 18 blocks, 15 for the wallet to claim and 3 of slack, about 230
 blocks on a hub with a day's window. A lock that expired, neither paid nor
 refunded, alerts the operator and never cancels the invoice. At most
 `--receive-max-open` receipts are under way at once (100 by default), and
@@ -293,8 +293,8 @@ cheapest of all, and the cheapest of all otherwise. A wallet paying an
 invoice orders a provider that failed to pay one, locking nothing, after
 the others for an hour.
 The receipts of a hub not trusted are declined: their lock to the wallet
-would have to expire the hub's window and more before the client's, which
-no hub admits; a client pays them through another provider. A hub error
+would have to expire the span the hub's disclosure counts within and more
+before the client's, which no hub admits; a client pays them through another provider. A hub error
 locking to the wallet is retried while the wallet would still have time to
 claim, and a held receipt is followed to its preimage even while the node
 is down. Every step is recorded before the next, and
@@ -437,10 +437,17 @@ operator's `licash-wallet` should leave alone while the provider runs.
 The client reveals its preimage to the destination hub, which issues the
 provider's lock there and could keep the preimage from it. The provider
 would then learn it only from a refund request of its lock on Bitcoin,
-which the hub voids only by publishing the preimage within its response
-window. So its lock expires earlier than the client's by that window,
-`--confirm` (the blocks to get the request confirmed, 36 by default) and
-`--margin`, and `/v1/swaps/info` gives that margin for each hub. A swap is
+which the hub voids only by disclosing the preimage in time: within its
+response window and, from graph 17 on, the publication window after its
+response, past which a disclosure counts for nothing. Before graph 17 a
+contested hub could disclose until its assertion's deadline, so the span
+is the response, contest and assert windows. So its lock expires earlier
+than the client's by that span, as the signed terms of the contracts
+protecting its notes at that hub set it (the longest of them; the response window the hub says
+its contracts have under `--no-contracts`), `--confirm` (the blocks to get
+the request confirmed, 36 by default) and `--margin`, and
+`/v1/swaps/info` gives that margin for each hub. With no live contract at
+a hub, it locks nothing there unless it trusts that hub. A swap is
 declined unless the source hub admits a lock that late, which takes a
 source hub with a longer window than the destination's: between hubs of
 equal windows, the provider swaps nothing. It makes no refund request

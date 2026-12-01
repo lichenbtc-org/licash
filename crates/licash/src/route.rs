@@ -13,8 +13,12 @@
 //! A party that pays at a hub without issuing the lock, a provider swapping
 //! between hubs, has no such guarantee: the hub learns the preimage and can
 //! keep it, and the payer obtains it only by requesting its refund on
-//! Bitcoin, which the hub can void only by publishing the preimage. Its
-//! lock elsewhere must outlive that hub's response window as well.
+//! Bitcoin, which the hub can void only by disclosing the preimage there in
+//! time. Its lock elsewhere must outlive that forced span as well: the
+//! hub's response window and, from graph
+//! [`crate::recovery::DISCLOSE_BY_FROM`] on, the publication window after
+//! the response, past which a disclosure counts for nothing
+//! ([`forced_span`]).
 //!
 //! A refund is owed on Bitcoin only once the lock expired at depth (under
 //! a v4 Base), when the hub holds any preimage. A hub admits a lock only if
@@ -72,27 +76,48 @@ impl Hop {
 
     /// Height by which a payer of a lock it did not issue, expiring at
     /// `expiry`, whose refund request confirms within `confirm` blocks of
-    /// it, has read the preimage or is owed the refund. None unless
-    /// `confirm` exceeds the lock's depth: her refund is owed only on a
-    /// chain past `expiry + depth`, so she requests it no earlier (filed
-    /// before, it is owed nothing and given up).
-    pub fn forced_by(&self, expiry: u32) -> Option<u32> {
+    /// it, has read the preimage or is owed the refund, the hub's
+    /// disclosure counting within `span` blocks of that request
+    /// ([`forced_span`]). None unless `confirm` exceeds the lock's depth:
+    /// her refund is owed only on a chain past `expiry + depth`, so she
+    /// requests it no earlier (filed before, it is owed nothing and given
+    /// up).
+    pub fn forced_by(&self, expiry: u32, span: u32) -> Option<u32> {
         if self.confirm <= self.depth {
             return None;
         }
-        sum(&[expiry, self.confirm, self.window, self.detect])
+        sum(&[expiry, self.confirm, span, self.detect])
     }
 
     /// Least expiry of a lock elsewhere that pays that payer.
-    pub fn forced_upstream_expiry(&self, expiry: u32) -> Option<u32> {
-        sum(&[self.forced_by(expiry)?, self.margin, 1])
+    pub fn forced_upstream_expiry(&self, expiry: u32, span: u32) -> Option<u32> {
+        sum(&[self.forced_by(expiry, span)?, self.margin, 1])
     }
 
     /// Blocks by which a lock elsewhere that pays that payer outlives the
-    /// lock at least: `forced_upstream_expiry(e) - e`, if `confirm`
+    /// lock at least: `forced_upstream_expiry(e, span) - e`, if `confirm`
     /// exceeds the depth (which callers of it alone check).
-    pub fn forced_lead(&self) -> Option<u32> {
-        sum(&[self.confirm, self.window, self.detect, self.margin, 1])
+    pub fn forced_lead(&self, span: u32) -> Option<u32> {
+        sum(&[self.confirm, span, self.detect, self.margin, 1])
+    }
+}
+
+/// Blocks from a refund request in a block until the hub's disclosure of
+/// the preimage, under a contract of `graph`, can no longer count: its
+/// response window, then, from [`crate::recovery::DISCLOSE_BY_FROM`] on,
+/// the publication window after its response, past which the statement
+/// counts none. Before that graph, a hub whose response she contested
+/// could still disclose until its assertion's deadline: the contest and
+/// assertion windows besides. None if it overflows.
+pub fn forced_span(graph: &crate::base::GraphTerms) -> Option<u32> {
+    let respond = u32::from(graph.response_window);
+    match crate::recovery::disclose_by(graph.id) {
+        true => sum(&[respond, graph.publication_window.into()]),
+        false => sum(&[
+            respond,
+            graph.contest_window.into(),
+            graph.assert_window.into(),
+        ]),
     }
 }
 
@@ -172,20 +197,56 @@ mod tests {
         let to = hop(24);
         // Its refund request confirms by 107, the hub answers by 131 and
         // the payer reads the preimage by 132.
-        assert_eq!(to.forced_by(105), Some(132));
-        assert_eq!(to.forced_upstream_expiry(105), Some(135));
-        assert_eq!(to.forced_lead(), Some(30));
+        assert_eq!(to.forced_by(105, 24), Some(132));
+        assert_eq!(to.forced_upstream_expiry(105, 24), Some(135));
+        assert_eq!(to.forced_lead(24), Some(30));
         assert_eq!(to.lead(), Some(6));
         assert_eq!(to.upstream_expiry(105), Some(111));
         // A refund is owed only past the lock's expiry at depth: a request
         // due no later is none.
         let early = Hop { depth: 2, ..to };
-        assert_eq!(early.forced_by(105), None);
-        assert_eq!(early.forced_upstream_expiry(105), None);
+        assert_eq!(early.forced_by(105, 24), None);
+        assert_eq!(early.forced_upstream_expiry(105, 24), None);
         // A lock that pays it elsewhere must outlive that window, which a
         // hub with the same window cannot admit.
         assert!(!hop(24).admits(100, 135));
         assert!(hop(40).admits(100, 135));
-        assert!(to.forced_by(u32::MAX - 3).is_none());
+        assert!(to.forced_by(u32::MAX - 3, 24).is_none());
+        // A shorter span, as the disclosure's within the publication
+        // window, a shorter lead.
+        assert_eq!(to.forced_lead(9), Some(15));
+    }
+
+    #[test]
+    fn a_disclosure_counts_for_a_shorter_span_from_its_graph_on() {
+        let mut g = crate::base::GraphTerms {
+            id: crate::recovery::DISCLOSE_BY_FROM,
+            unit_sats: 1,
+            bits: 16,
+            low_bits: 9,
+            deposit_units: 0,
+            close_height: 0,
+            reserve_alice: 0,
+            reserve_hub: 0,
+            to_self_delay: 0,
+            commit_fee: 0,
+            presign_fee: 0,
+            dust: 0,
+            delta: 0,
+            delta_prime: 0,
+            deadline_margin: 0,
+            request_height: 0,
+            response_window: 144,
+            publication_window: 6,
+            contest_window: 12,
+            assert_window: 144,
+            challenge_window: 0,
+            answer_window: 0,
+        };
+        assert_eq!(forced_span(&g), Some(150));
+        // Before it, a contested hub discloses until its assertion's
+        // deadline.
+        g.id -= 1;
+        assert_eq!(forced_span(&g), Some(300));
     }
 }

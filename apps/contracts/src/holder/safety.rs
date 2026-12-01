@@ -23,6 +23,11 @@ pub struct Safety {
     /// Latest planned R confirmation, not the time to start broadcasting.
     /// None if the margin does not fit before the assertion deadline.
     pub request_by: Option<u32>,
+    /// Blocks from her request in a block until the hub's disclosure of a
+    /// preimage no longer counts ([`licash::route::forced_span`]): how
+    /// long a lock she paid at the hub may take to be settled or owed her
+    /// on Bitcoin. None if it overflows.
+    pub forced: Option<u32>,
 }
 
 impl Safety {
@@ -32,6 +37,7 @@ impl Safety {
         exit_margin: u32,
         timeout_slack: u32,
         challenge_window: u32,
+        forced: Option<u32>,
     ) -> Self {
         let request_by = response_window
             .checked_add(exit_margin)
@@ -44,6 +50,7 @@ impl Safety {
             timeout_slack,
             challenge_window,
             request_by,
+            forced,
         }
     }
 
@@ -93,6 +100,7 @@ pub(super) fn of_seed(
         exit_margin,
         timeout_slack,
         u32::from(graph.challenge_window),
+        licash::route::forced_span(graph),
     ))
 }
 
@@ -102,20 +110,23 @@ mod tests {
 
     #[test]
     fn the_holder_chooses_the_margin_and_the_equal_boundary_fits() {
-        let s = Safety::new(10_000, 12, 2_016, 6, 144);
+        let s = Safety::new(10_000, 12, 2_016, 6, 144, None);
         assert_eq!(s.request_by, Some(7_966));
         assert!(!s.overdue(7_966));
         assert!(s.overdue(7_967));
         assert_eq!(
-            Safety::new(10_000, 12, 1_008, 6, 144).request_by,
+            Safety::new(10_000, 12, 1_008, 6, 144, None).request_by,
             Some(8_974)
         );
     }
 
     #[test]
     fn short_and_overflowing_terms_are_not_feasible() {
-        assert_eq!(Safety::new(100, 12, 2_016, 6, 144).request_by, None);
-        assert!(Safety::new(100, 12, 2_016, 6, 144).overdue(0));
-        assert_eq!(Safety::new(u32::MAX, 12, u32::MAX, 6, 144).request_by, None);
+        assert_eq!(Safety::new(100, 12, 2_016, 6, 144, None).request_by, None);
+        assert!(Safety::new(100, 12, 2_016, 6, 144, None).overdue(0));
+        assert_eq!(
+            Safety::new(u32::MAX, 12, u32::MAX, 6, 144, None).request_by,
+            None
+        );
     }
 }

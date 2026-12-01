@@ -149,6 +149,10 @@ pub struct Kept {
     /// Of a live one past its `claim_at`: what the others at its hub,
     /// claiming later, would recover of the notes there now.
     pub others_recover: u64,
+    /// Of a live one, blocks from its request in a block until the hub's
+    /// disclosure of a preimage no longer counts
+    /// ([`safety::Safety::forced`]): none if unknown.
+    pub forced: Option<u32>,
 }
 
 impl Kept {
@@ -216,6 +220,9 @@ pub struct Plan {
     /// The most the provider may hold at each hub
     /// ([`Provider::limit_intake`]).
     pub limits: HashMap<String, u64>,
+    /// The span of a forced refund at each hub with a live contract that
+    /// knows it, the longest of theirs ([`Provider::time_forced`]).
+    pub forced: HashMap<String, u32>,
     /// Contracts to force closed now: past their `claim_at`, the others
     /// at their hubs recovering less than the notes held there.
     pub force_close: Vec<[u8; 32]>,
@@ -262,6 +269,10 @@ pub struct Plan {
 /// At a hub its operator trusts ([`Hub::trusted`]), the provider may hold
 /// that much besides, which no contract need protect: contracts there
 /// are kept for what it holds beyond, and none missing is alerted of.
+///
+/// The provider's locks at each hub are timed by the longest forced span
+/// of its live contracts there ([`Kept::forced`]); with none, it locks
+/// nothing there but at a hub its operator trusts.
 pub fn plan(
     tip: u32,
     hubs: &[Hub],
@@ -369,6 +380,13 @@ pub fn plan(
         }
         plan.limits
             .insert(hub.url.clone(), limit.saturating_add(hub.trusted));
+        let forced = (here.iter())
+            .filter(|k| k.live(tip))
+            .filter_map(|k| k.forced)
+            .max();
+        if let Some(span) = forced {
+            plan.forced.insert(hub.url.clone(), span);
+        }
     }
     plan
 }
@@ -547,9 +565,9 @@ pub struct Keeper<T: Transport> {
     chain: Node,
     wallet_file: PathBuf,
     settings: Settings,
-    /// Each live contract's [`safety::Safety::request_by`]: its signed
-    /// terms never change.
-    request_by: HashMap<[u8; 32], Option<u32>>,
+    /// Each live contract's [`safety::Safety::request_by`] and
+    /// [`safety::Safety::forced`]: its signed terms never change.
+    request_by: HashMap<[u8; 32], (Option<u32>, Option<u32>)>,
     failures: HashMap<[u8; 32], Failure>,
     /// The first contracts that failed to open, by hub.
     first_failures: HashMap<String, Failure>,
@@ -576,6 +594,7 @@ impl<T: Transport + 'static> Keeper<T> {
         settings: Settings,
     ) -> Self {
         provider.limit_intake(Some(HashMap::new()));
+        provider.time_forced(Some(HashMap::new()));
         Self {
             provider,
             chain,
@@ -702,6 +721,7 @@ impl<T: Transport + 'static> Keeper<T> {
         );
 
         self.provider.limit_intake(Some(plan.limits.clone()));
+        self.provider.time_forced(Some(plan.forced.clone()));
         for id in &plan.force_close {
             let hex = licash_contracts::hex_id(id);
             let told = match recovery::force_close(wallet, &self.chain, &self.wallet_file, id, rate).await
@@ -779,6 +799,7 @@ impl<T: Transport + 'static> Keeper<T> {
         let mut kept = Vec::new();
         for contract in contracts {
             let hex = licash_contracts::hex_id(&contract.id);
+            let mut forced = None;
             let deadlines = match contract.live(tip) {
                 false => None,
                 true => {
@@ -786,12 +807,13 @@ impl<T: Transport + 'static> Keeper<T> {
                         Some(by) => Ok(*by),
                         None => {
                             safety::of(wallet, &self.wallet_file, &contract.id, tip, margin, slack)
-                                .map(|s| s.request_by)
+                                .map(|s| (s.request_by, s.forced))
                         }
                     };
                     match request_by {
-                        Ok(by) => {
-                            self.request_by.insert(contract.id, by);
+                        Ok((by, span)) => {
+                            self.request_by.insert(contract.id, (by, span));
+                            forced = span;
                             if by.is_none() {
                                 alerts.push((
                                     format!("margin {hex}"),
@@ -822,6 +844,7 @@ impl<T: Transport + 'static> Keeper<T> {
                 deadlines,
                 recovering: recovering.contains(&contract.id),
                 others_recover: 0,
+                forced,
             });
         }
         Ok(kept)
@@ -1351,6 +1374,7 @@ mod tests {
             deadlines: Some(Deadlines::new(Some(request_by), DAY, LEAD)),
             recovering: false,
             others_recover: 0,
+            forced: Some(150),
         }
     }
 
@@ -1698,6 +1722,26 @@ mod tests {
             }]
         );
         assert!(plan.drains.is_empty());
+    }
+
+    /// The provider's locks at a hub are timed by the longest forced span
+    /// of its live contracts there, of those that know it: at a hub with
+    /// none, it locks nothing.
+    #[test]
+    fn a_hub_times_locks_by_the_longest_forced_span_of_its_live_contracts() {
+        let mut long = kept(2, 1_024, 0, 60_000);
+        long.forced = Some(300);
+        let mut unread = kept(3, 2_048, 0, 50_000);
+        (unread.deadlines, unread.forced) = (None, Some(900));
+        let mut recovering = kept(4, 2_048, 0, 50_000);
+        (recovering.recovering, recovering.forced) = (true, Some(900));
+        let mut unknown = kept(5, 2_048, 0, 50_000);
+        unknown.forced = None;
+        let all = [kept(1, 4_096, 0, 50_000), long, unread, recovering, unknown];
+        let plan = planned(100, &[hub(500, 500)], &all);
+        assert_eq!(plan.forced, HashMap::from([(HUB.to_owned(), 300)]));
+        let plan = planned(100, &[hub(500, 500)], &all[2..]);
+        assert!(plan.forced.is_empty());
     }
 
     #[test]

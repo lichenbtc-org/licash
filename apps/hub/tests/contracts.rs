@@ -7538,14 +7538,31 @@ async fn a_providers_keeper_opens_the_first_contract_at_a_hub_where_told_to() ->
     // Once: being opened, then live, its cap taken in.
     let plan = keeper.round().await?;
     ensure!(plan.alerts.is_empty(), "{plan:?}");
+    ensure!(plan.forced.is_empty(), "{plan:?}");
     rt.mine(1)?;
     keeper.round().await?;
-    keeper.round().await?;
+    let plan = keeper.round().await?;
     ensure!(holder::list(&mine.join("wallet.sqlite"))?.len() == 1);
     ensure!(
         provider.intake() == limited(131_071),
         "{:?}",
         provider.intake()
+    );
+    // Its locks there timed by the contract: its disclosure counts within
+    // its response window and the publication window after (regtest's
+    // floor, 6), from the graph regtest quotes.
+    let s = licash_contracts::holder::safety::of(
+        provider.wallet(),
+        &mine.join("wallet.sqlite"),
+        &opened[0].id,
+        rt.height()?,
+        0,
+        0,
+    )?;
+    ensure!(s.forced == Some(s.response_window + 6), "{s:?}");
+    ensure!(
+        plan.forced == HashMap::from([(url.clone(), s.response_window + 6)]),
+        "{plan:?}"
     );
     Ok(())
 }

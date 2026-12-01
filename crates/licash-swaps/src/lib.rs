@@ -13,13 +13,18 @@
 //! The client reveals the preimage to hub `to`, which issues the
 //! provider's lock, and that hub can keep it from the provider. The
 //! provider then obtains it only by requesting the lock's refund on
-//! Bitcoin, which the hub voids only by publishing the preimage, within its
-//! response window. So the provider's lock expires that window, the
-//! request's confirmation ([`Config::confirm`]) and [`Config::margin`]
-//! blocks before the client's at least ([`licash::route::Hop::forced_lead`]),
-//! and the provider swaps only between hubs where that fits: hub `from`'s
-//! window must be the longer. The provider makes no such request itself:
-//! it alerts its operator with the deadline.
+//! Bitcoin, which the hub voids only by disclosing the preimage there in
+//! time: within its response window and, from graph
+//! [`licash::recovery::DISCLOSE_BY_FROM`] on, the publication window after
+//! its response, past which the disclosure counts for nothing. So the
+//! provider's lock expires that span, as the contracts protecting its notes
+//! at hub `to` set it ([`Provider::time_forced`]), the request's
+//! confirmation ([`Config::confirm`]) and [`Config::margin`] blocks before
+//! the client's at least ([`licash::route::Hop::forced_lead`]), and the
+//! provider swaps only between hubs where that fits: hub `from`'s window
+//! must be the longer. With no contract at hub `to`, it locks nothing there
+//! but at a hub its operator trusts. The provider makes no such request
+//! itself: it alerts its operator with the deadline.
 //!
 //! The provider swaps between the hubs its wallet added. Each step is
 //! recorded before the next is asked for, so a provider stopped at any
@@ -161,16 +166,18 @@ impl Config {
     }
 
     /// Blocks by which the client's lock outlives the provider's at a hub
-    /// of `locks` at least, if the provider may lock there: once its lock
-    /// expires, the provider learns the hub keeps the preimage before the
-    /// refund request is due, past the lock's expiry at depth, before
-    /// which a refund is owed nothing on Bitcoin.
-    pub fn lead(&self, locks: &Locks) -> Option<u32> {
+    /// of `locks` at least, if the provider may lock there, the hub's
+    /// disclosure counting within `span` blocks of its refund request
+    /// ([`licash::route::forced_span`]): once its lock expires, the
+    /// provider learns the hub keeps the preimage before the refund
+    /// request is due, past the lock's expiry at depth, before which a
+    /// refund is owed nothing on Bitcoin.
+    pub fn lead(&self, locks: &Locks, span: u32) -> Option<u32> {
         let seen = locks.min_depth.max(1).saturating_add(locks.reaction);
         if self.confirm <= seen {
             return None;
         }
-        self.hop(locks).forced_lead()
+        self.hop(locks).forced_lead(span)
     }
 
     /// Blocks by which the client's lock outlives the provider's at its
@@ -545,6 +552,9 @@ pub struct Provider<T: Transport> {
     /// The most it may come to hold at each hub, if limited
     /// ([`Provider::limit_intake`]).
     intake: Mutex<Option<HashMap<String, u64>>>,
+    /// The span of a forced refund at each hub, if its contracts there
+    /// set it ([`Provider::time_forced`]).
+    forced: Mutex<Option<HashMap<String, u32>>>,
     /// The hubs its operator trusts not to keep a preimage from it, by a
     /// URL of each, and what it may hold at each with no contract there
     /// ([`Provider::trust_hub`]).
@@ -735,6 +745,7 @@ impl<T: Transport> Provider<T> {
             late: Mutex::default(),
             issuer: issuer.map(Arc::new),
             intake: Mutex::default(),
+            forced: Mutex::default(),
             trusted: HashMap::new(),
             peers: chain::Peers::default(),
             lightning: None,
@@ -940,6 +951,42 @@ impl<T: Transport> Provider<T> {
             .clone()
     }
 
+    /// Time the provider's locks at each hub by `spans`, by the hub's URL
+    /// as its wallet knows it, in blocks: from its refund request in a
+    /// block until the hub's disclosure of the preimage no longer counts,
+    /// under the contracts protecting its notes there
+    /// ([`licash::route::forced_span`]), the longest of them. No lock at a
+    /// hub not named, unless trusted ([`Provider::trust_hub`]): no
+    /// contract there forces a refund out. None, as until set, takes the
+    /// response window each hub says its contracts have
+    /// ([`Locks::window`]), as a provider unprotected by contracts must.
+    pub fn time_forced(&self, spans: Option<HashMap<String, u32>>) {
+        *self.forced.lock().unwrap_or_else(PoisonError::into_inner) = spans;
+    }
+
+    /// The span of a forced refund at the hub its wallet names `url`, of
+    /// `locks` ([`Provider::time_forced`]): none if no contract there sets
+    /// it.
+    fn forced_span(&self, url: &str, locks: &Locks) -> Result<Option<u32>, Error> {
+        let spans = self
+            .forced
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(spans) = spans else {
+            return Ok(Some(locks.window));
+        };
+        if let Some(span) = spans.get(url) {
+            return Ok(Some(*span));
+        }
+        for (named, span) in &spans {
+            if self.wallet.hub_urls(named)?.iter().any(|u| u == url) {
+                return Ok(Some(*span));
+            }
+        }
+        Ok(None)
+    }
+
     /// The provider, trusting the hub at `url` not to keep a preimage
     /// from it: its locks there expire [`Config::own_lead`] blocks before
     /// the client's, not [`Config::lead`], and it may hold up to `cap` of
@@ -968,11 +1015,15 @@ impl<T: Transport> Provider<T> {
     /// Blocks by which the client's lock outlives the provider's at the
     /// hub its wallet names `url`, of `locks`, at least, if it may lock
     /// there: [`Config::own_lead`] at a hub its operator trusts
-    /// ([`Provider::trust_hub`]), else [`Config::lead`].
+    /// ([`Provider::trust_hub`]), else [`Config::lead`] by its forced
+    /// span ([`Provider::time_forced`]), none without one.
     pub(crate) fn lead(&self, url: &str, locks: &Locks) -> Result<Option<u32>, Error> {
-        Ok(match self.trust(url)? {
-            Some(_) => self.config.own_lead(locks),
-            None => self.config.lead(locks),
+        if self.trust(url)?.is_some() {
+            return Ok(self.config.own_lead(locks));
+        }
+        Ok(match self.forced_span(url, locks)? {
+            Some(span) => self.config.lead(locks, span),
+            None => None,
         })
     }
 
@@ -1761,11 +1812,14 @@ impl<T: Transport> Provider<T> {
         // leaves time to read the preimage before the client's lock expires.
         let mut deadline = row.expiry.saturating_add(self.config.confirm);
         if let Some(to) = to {
+            // As its contracts there time it, else as the hub says they
+            // do: one gone since, the provider is told all the same.
+            let span = self.forced_span(&row.to, to)?.unwrap_or(to.window);
             let after = Hop {
                 confirm: 0,
                 ..self.config.hop(to)
             }
-            .forced_lead();
+            .forced_lead(span);
             deadline = deadline.min(row.expiry_from.saturating_sub(after.unwrap_or(u32::MAX)));
         }
         // Told past the lock's expiry at depth: a refund requested now is

@@ -1909,6 +1909,57 @@ fn limits(of: &[(&str, u64)]) -> Option<HashMap<String, u64>> {
     )
 }
 
+/// Its contracts at a hub time its locks there: the client's lock
+/// outlives the provider's by the span their disclosure counts within,
+/// not the window the hub says they have, and by nothing at a hub where
+/// none sets it, where it locks nothing. Unset, as a provider no contract
+/// protects, the hub's word.
+#[tokio::test]
+async fn a_provider_times_its_locks_at_a_hub_by_its_contracts_there() {
+    let eco = Eco::new(200).await;
+    let provider = eco.provider();
+    let margin = |url| {
+        let info = provider.info().unwrap();
+        info.hub(&eco.address(url)).unwrap().margin
+    };
+    assert_eq!((margin(B), margin(A)), (Some(LEAD_B), Some(LEAD_A)));
+
+    // Response window 6 and publication window 3, say.
+    let span = 9;
+    let lead_b = CONFIG.confirm + span + 1 + CONFIG.margin + 1;
+    provider.time_forced(Some(HashMap::from([(B.to_owned(), span)])));
+    assert_eq!((margin(B), margin(A)), (Some(lead_b), None));
+    let swap = eco
+        .client
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(swap.state, SwapState::Done);
+    let record = provider.records(1).unwrap().remove(0);
+    assert!(record.expiry <= eco.expiry(A, swap.lock.as_ref().unwrap()) - lead_b);
+
+    // No contract at B: no lock there, so no swap into it.
+    provider.time_forced(Some(HashMap::new()));
+    assert_eq!(margin(B), None);
+    let quoted = (eco.client).swap_quote(
+        PROVIDER,
+        A,
+        B,
+        Msat::sats(20),
+        SwapLimits::usual(Msat::sats(20)),
+    );
+    assert!(quoted.await.is_err());
+
+    provider.time_forced(None);
+    assert_eq!(margin(B), Some(LEAD_B));
+}
+
 #[tokio::test]
 async fn a_provider_takes_notes_at_each_hub_only_within_its_limit_there() {
     const SECURE_A: &str = "https://a.test";
