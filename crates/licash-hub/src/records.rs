@@ -96,6 +96,9 @@ pub struct Notes {
 pub struct Excess {
     /// The keyset's index.
     pub keyset: u32,
+    /// Named apart from the whole satoshis of earlier releases, so that
+    /// those kept do not read as millisatoshis.
+    #[serde(rename = "denom_msat")]
     pub denom: Msat,
     pub notes: u64,
 }
