@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
@@ -61,6 +62,30 @@ internal fun flowOf(notes: NotesOf): Flow? {
             .orEmpty()
     }
     return if (spent.isEmpty() && out.isEmpty()) null else Flow(spent, out)
+}
+
+/** `1 note`, `3 notes`. */
+private fun notes(count: Int): String = if (count == 1) "1 note" else "$count notes"
+
+/**
+ * How many notes `flow` spent and made, not to count its bars: `41 notes
+ * in, 22 out.`, or, none spent (as received), `2 notes made.`. Under way,
+ * a part whose notes are not made yet counts none.
+ */
+internal fun inAndOut(flow: Flow): String {
+    val out = flow.out.sumOf { it.notes.size }
+    return if (flow.spent.isEmpty()) "${notes(out)} made." else "${notes(flow.spent.size)} in, $out out."
+}
+
+/**
+ * How many notes a note optimization spent and how many the wallet keeps
+ * instead, known before its hub makes them: `41 in, 22 kept`. Null if it
+ * spent none, as one given up.
+ */
+internal fun optimizedNotes(notes: NotesOf): String? {
+    if (notes.spent.isEmpty()) return null
+    val kept = notes.paid.find { it.to == PaidTo.KEPT }?.notes?.size ?: notes.made.size
+    return "${notes.spent.size} in, $kept kept"
 }
 
 /** Whom a part of a payment of `kind` paid, in words. */
@@ -141,8 +166,8 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
         }
     }
     Text(
-        "Each bar is a note: twice as large, a step longer.",
-        modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+        "${inAndOut(flow)} Each bar is a note: twice as large, a step longer.",
+        modifier = Modifier.padding(top = 8.dp, bottom = 8.dp).testTag("notes-in-out"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

@@ -131,7 +131,7 @@ fun ActivityDetails(engine: Engine, ui: Ui, shown: Activity, back: () -> Unit) {
             )
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        Summary(activity, details, tx, ui.developer, txid?.let { engine.explorerLink(it) }?.let { { view(it) } }, ui.contacts[activity.key], reserve)
+        Summary(activity, details, tx, ui.developer, txid?.let { engine.explorerLink(it) }?.let { { view(it) } }, ui.contacts[activity.key], reserve, notes)
         // Who paid, as they proved to this wallet alone: a contact, or one to keep.
         activity.from?.takeIf { activity.kind == Kind.RECEIVED }?.let { SaveContact(engine, it, payer = true) }
         // A payment made, done: its file to hand again, should its payee not have it.
@@ -409,6 +409,7 @@ private fun Summary(
     view: (() -> Unit)?,
     contact: String? = null,
     reserve: ULong? = null,
+    notes: NotesOf? = null,
 ) {
     val failed = activity.state == State.FAILED
     Group("") {
@@ -476,7 +477,13 @@ private fun Summary(
             } else {
                 (details as? Details.Notes)?.let { Line("At", name(it.hub)) }
                 if (activity.kind == Kind.FUNDED) Say(FUNDED_MEANS)
-                if (activity.kind == Kind.OPTIMIZED) Say("Smaller notes leave room for receiving and help recovery fit its note limit.")
+                if (activity.kind == Kind.OPTIMIZED) {
+                    // How many went in and how many it keeps, not to count them.
+                    if (developer && !failed) {
+                        notes?.let(::optimizedNotes)?.let { Line("Notes", it, tag = "optimized-notes") }
+                    }
+                    Say("Smaller notes leave room for receiving and help recovery fit its note limit.")
+                }
             }
         }
         // Whom it was paid to: a contact. Who paid is said below, as proved.

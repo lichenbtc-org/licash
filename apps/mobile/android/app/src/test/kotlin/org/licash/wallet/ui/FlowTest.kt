@@ -60,6 +60,42 @@ class FlowTest {
     }
 
     @Test
+    fun the_notes_in_and_out_are_counted_not_to_count_the_bars() {
+        val paid = flowOf(
+            NotesOf(
+                spent = listOf(note(4_096uL), note(2_048uL)),
+                made = emptyList(),
+                paid = listOf(
+                    part(PaidTo.PAYEE, 5_000uL, listOf(4_096uL, 512uL, 256uL, 128uL, 8uL)),
+                    part(PaidTo.KEPT, 1_024uL, listOf(1_024uL)),
+                ),
+            ),
+        )!!
+        assertEquals("2 notes in, 6 out.", inAndOut(paid))
+        val received = flowOf(NotesOf(spent = emptyList(), made = listOf(note(512uL)), paid = emptyList()))!!
+        assertEquals("1 note made.", inAndOut(received))
+        // Under way, a part not made yet counts none.
+        assertEquals("1 note in, 0 out.", inAndOut(Flow(listOf(64uL), listOf(Bucket(PaidTo.PAYEE, 64uL, emptyList())))))
+    }
+
+    @Test
+    fun an_optimization_says_its_notes_in_and_kept() {
+        val dust = List(30) { note(1uL) } + note(64uL)
+        val kept = listOf(16uL, 8uL, 8uL, 8uL, 8uL, 8uL, 4uL, 4uL, 4uL, 4uL, 4uL, 4uL, 2uL, 2uL, 1uL)
+        val optimized = NotesOf(
+            spent = dust,
+            made = emptyList(),
+            paid = listOf(part(PaidTo.HUB, 1uL, listOf(1uL)), part(PaidTo.KEPT, 93uL, kept)),
+        )
+        // Kept known from its proposal, before its hub makes the notes.
+        assertEquals("31 in, 15 kept", optimizedNotes(optimized))
+        // No parts (an older record, say): the notes made.
+        assertEquals("1 in, 2 kept", optimizedNotes(NotesOf(listOf(note(64uL)), listOf(note(32uL), note(31uL)), emptyList())))
+        // Given up, it spent none.
+        assertNull(optimizedNotes(NotesOf(spent = emptyList(), made = emptyList(), paid = emptyList())))
+    }
+
+    @Test
     fun parts_are_headed_in_a_word() {
         assertEquals("Provider", shortTo(Kind.PAYOUT, PaidTo.PAYEE))
         assertEquals("Invoice", shortTo(Kind.LIGHTNING, PaidTo.PAYEE))
