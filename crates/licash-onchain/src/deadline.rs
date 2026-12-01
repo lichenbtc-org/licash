@@ -42,9 +42,13 @@ pub fn replaces(fee: Amount, vsize: u64, old: Amount) -> bool {
 
 /// The spend of a coin worth `value` to broadcast in place of `old`, the
 /// one made before if any, now that the rate to pay is `rate`: `build`
-/// makes it at a rate. None while `old` pays as much as `rate` would, or
-/// nothing `build` makes pays enough more to replace it; at the least rate
-/// that replaces it if `rate` pays more than `old` but too little to.
+/// makes it at a rate. None while `old` pays as much as `rate` would, in
+/// fee or in rate, or nothing `build` makes pays enough more to replace
+/// it; at the least rate that replaces it if `rate` pays more than `old`
+/// but too little to. Of spends of unlike weights (a coin's claim by its
+/// key path, lighter than by its script), one paying a higher fee at no
+/// higher rate is no better: a miner takes the higher rate, and so does a
+/// node's mempool.
 pub fn remake<E>(
     old: Option<&Transaction>,
     value: Amount,
@@ -59,7 +63,14 @@ pub fn remake<E>(
     let Some(old) = old else {
         return Ok(Some(tx));
     };
-    if fee(&tx) <= fee(old) {
+    // More fee, and more per weight: `fee / weight` above the old one's.
+    let outbids = |tx: &Transaction| {
+        let per = |tx: &Transaction, of: &Transaction| {
+            u128::from(fee(tx).to_sat()) * u128::from(of.weight().to_wu())
+        };
+        fee(tx) > fee(old) && per(tx, old) > per(old, tx)
+    };
+    if !outbids(&tx) {
         return Ok(None);
     }
     if !replaces(fee(&tx), tx.vsize() as u64, fee(old)) {
@@ -69,7 +80,7 @@ pub fn remake<E>(
             .div_ceil(tx.weight().to_wu().max(1));
         tx = build(FeeRate::from_sat_per_kwu(per_kwu))?;
     }
-    Ok(replaces(fee(&tx), tx.vsize() as u64, fee(old)).then_some(tx))
+    Ok((replaces(fee(&tx), tx.vsize() as u64, fee(old)) && outbids(&tx)).then_some(tx))
 }
 
 #[cfg(test)]
@@ -119,6 +130,38 @@ mod tests {
         let last = remake(Some(&next), value, all, spend).unwrap().unwrap();
         assert_eq!(fee(&last), 10_000 - 330);
         assert_eq!(remake(Some(&last), value, all, spend).unwrap(), None);
+    }
+
+    /// A spend lighter than [`spend`], as a claim by a key path is than
+    /// by a script: all of 10,000 at `rate` but 330 at most.
+    fn light(rate: FeeRate) -> Result<Transaction, ()> {
+        let mut tx = spend(rate)?;
+        tx.input[0].witness = Witness::from_slice(&[[0u8; 64]]);
+        let fee = rate.fee_wu(tx.weight()).ok_or(())?;
+        let left = Amount::from_sat(10_000).checked_sub(fee);
+        tx.output[0].value = left.unwrap_or(Amount::ZERO).max(Amount::from_sat(330));
+        Ok(tx)
+    }
+
+    /// A heavier spend at the same rate pays more fee but no more per
+    /// weight: it takes no lighter one's place until the rate rises, then
+    /// as much more as replaces it.
+    #[test]
+    fn a_heavier_spend_takes_a_lighter_ones_place_only_at_a_higher_rate() {
+        let value = Amount::from_sat(10_000);
+        let fee = |tx: &Transaction| 10_000 - tx.output[0].value.to_sat();
+        let first = light(TWO).unwrap();
+        assert!(spend(TWO).unwrap().weight() > first.weight());
+        assert!(fee(&spend(TWO).unwrap()) > fee(&first));
+        assert_eq!(remake(Some(&first), value, TWO, spend).unwrap(), None);
+        let three = FeeRate::from_sat_per_vb_u32(3);
+        let next = remake(Some(&first), value, three, spend).unwrap().unwrap();
+        assert!(fee(&next) >= fee(&first) + next.vsize() as u64);
+        // A lighter one in a heavier one's place, at a higher rate but no
+        // more fee: none.
+        let heavy = spend(TWO).unwrap();
+        let cheaper = FeeRate::from_sat_per_vb_u32(2);
+        assert_eq!(remake(Some(&heavy), value, cheaper, light).unwrap(), None);
     }
 
     const TWO: FeeRate = FeeRate::from_sat_per_vb_u32(2);
