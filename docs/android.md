@@ -286,7 +286,11 @@ starts its foreground service, so catching up continues should she leave
 it: its notification shows the step and how far, and it stops once caught
 up, or after an hour. History shows each
 remint as "Optimized notes",
-its fee alone. In advanced mode, a hub's sheet in Settings offers "Optimize
+its fee alone, and in advanced mode how many notes went in and how many it
+keeps; the drawing of any line's notes says how many went in and out. A
+remint the app makes unasked never costs more than the surplus notes it
+merges are worth (see the CLI reference), so dust sent to force one earns
+its sender nothing. In advanced mode, a hub's sheet in Settings offers "Optimize
 notes": a preview, then a remint within the fee shown, bypassing the rests
 and the daily budget but never the contract ceilings.
 

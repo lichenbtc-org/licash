@@ -57,11 +57,18 @@ hours after unlinking (a few minutes when nearing the 32-note limit), as
 does the hub after each remint, so that a remint follows no payment closely.
 Its fee must fit the live contract ceilings or the automatic allowance
 above, and at most 1% of the notes held at that hub (at least 1 sat) is
-spent on it in any 24 hours. A failed remint never fails the command, and
+spent on it in any 24 hours. A paid remint must also cost less than the
+notes it removes past the healthy 24 are worth, counting the smallest notes
+it spends: someone sending the wallet dust to force remints (its hub, say)
+never earns more in fees than it sent. So large notes alone are split
+automatically only where that is free; a payment's change or `optimize`
+splits them otherwise. A failed remint never fails the command, and
 one refused for its fee is not retried at a higher one. `optimize <hub>`
 previews a remint with its fee; `optimize <hub> --max-fee SAT` makes it
-now, within that fee and the contract ceilings, bypassing the rests and the
-daily budget. `history` lists a remint as `optimized notes`, with its fee.
+now, within that fee and the contract ceilings, bypassing the rests, the
+daily budget and the worth rule. `history` lists a remint as `optimized
+notes`, with how many notes went in and how many it keeps (`notes_in` and
+`notes_kept` with `--json`), and its fee.
 A wallet file is never migrated: one of another version is refused and left
 as it is. A wallet of the release before note format v3 (wallet schema 3)
 holds notes whose issuance proofs this version does not verify: spend or pay
