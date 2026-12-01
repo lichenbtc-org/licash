@@ -79,6 +79,9 @@ pub struct Hub {
     /// The most of a contract's cap the hub lends now, as it last said:
     /// none if it did not say.
     pub lends: Option<u32>,
+    /// What the provider may hold there with no contract, its operator
+    /// trusting the hub ([`Provider::trust`]): none if it does not.
+    pub trusted: u64,
 }
 
 /// The caps a contract the provider opens at a hub may be now, in sat:
@@ -254,6 +257,10 @@ pub struct Plan {
 /// hub is drained once its replacement failed, or it is past its
 /// `claim_at`. Past it, it is forced closed if the others there claiming
 /// later would recover less than the notes held there.
+///
+/// At a hub its operator trusts ([`Hub::trusted`]), the provider may hold
+/// that much besides, which no contract need protect: contracts there
+/// are kept for what it holds beyond, and none missing is alerted of.
 pub fn plan(
     tip: u32,
     hubs: &[Hub],
@@ -265,6 +272,9 @@ pub fn plan(
 ) -> Plan {
     let mut plan = Plan::default();
     for hub in hubs {
+        // What contracts must protect: beyond what the provider may hold
+        // at a hub its operator trusts.
+        let exposure = hub.exposure.saturating_sub(hub.trusted);
         let here: Vec<&Kept> = (kept.iter())
             .filter(|k| k.contract.at(&hub.urls) && !k.contract.over(tip))
             .collect();
@@ -300,7 +310,7 @@ pub fn plan(
                     drain |= failed.contains(&old.contract.id);
                     if !waiting.contains(&old.contract.id) {
                         let total = limit + u64::from(old.contract.cap);
-                        let cap = resize(old.contract.cap, hub.exposure, total, hub.sizes);
+                        let cap = resize(old.contract.cap, exposure, total, hub.sizes);
                         let price = scaled_price(old.contract.price, old.contract.cap, cap);
                         plan.successors.push(Successor {
                             hub: hub.url.clone(),
@@ -318,7 +328,7 @@ pub fn plan(
         let protecting = here.iter().any(|k| k.live(tip) || k.opening(tip));
         let opening = here.iter().any(|k| k.opening(tip));
         let replacing = plan.successors.iter().any(|s| s.hub == hub.url);
-        let full = limit > 0 && hub.exposure.saturating_mul(10) >= limit.saturating_mul(9);
+        let full = limit > 0 && exposure.saturating_mul(10) >= limit.saturating_mul(9);
         let grow = protecting && !opening && !replacing && full && !drain;
         let mut grown = false;
         if let Some(sizes) = hub.sizes.filter(|_| grow) {
@@ -342,21 +352,22 @@ pub fn plan(
         if restock && hub.sizes.is_some() {
             plan.restocks.push(hub.url.clone());
         }
-        if !protecting {
+        if !protecting && hub.trusted == 0 {
             plan.alerts.push(Alert::NoContract {
                 hub: hub.url.clone(),
             });
-        } else if hub.exposure > limit {
+        } else if exposure > limit {
             plan.alerts.push(Alert::Unprotected {
                 hub: hub.url.clone(),
-                exposure: hub.exposure,
+                exposure,
                 limit,
             });
         }
-        if drain && hub.exposure > limit {
-            plan.drains.push((hub.url.clone(), hub.exposure - limit));
+        if drain && exposure > limit {
+            plan.drains.push((hub.url.clone(), exposure - limit));
         }
-        plan.limits.insert(hub.url.clone(), limit);
+        plan.limits
+            .insert(hub.url.clone(), limit.saturating_add(hub.trusted));
     }
     plan
 }
@@ -846,6 +857,7 @@ impl<T: Transport + 'static> Keeper<T> {
                 free: self.provider.free(&url)?,
                 sizes: offer.and_then(|c| Sizes::of(c.range, largest)),
                 lends: offer.and_then(|c| c.funds),
+                trusted: self.provider.trust(&url)?.unwrap_or(0),
                 url,
                 urls,
                 notes,
@@ -1358,6 +1370,7 @@ mod tests {
             free: Some(notes),
             sizes: None,
             lends: None,
+            trusted: 0,
         }
     }
 
@@ -1615,6 +1628,35 @@ mod tests {
         let plan = planned(100, &[hub(0, 0)], &[opening(1, 4_096, 90)]);
         assert_eq!(plan.limits[HUB], 0);
         assert!(plan.alerts.is_empty(), "{:?}", plan.alerts);
+    }
+
+    #[test]
+    fn a_trusted_hub_takes_in_its_trusted_cap_beside_what_contracts_protect() {
+        let trusted = |exposure| Hub {
+            trusted: 1_000,
+            ..hub(exposure, exposure)
+        };
+        // No contract: the trusted cap alone, and none missing is told of.
+        let plan = planned(100, &[trusted(500)], &[]);
+        assert_eq!(plan.limits, HashMap::from([(HUB.to_owned(), 1_000)]));
+        assert!(plan.alerts.is_empty(), "{:?}", plan.alerts);
+        // Beyond it, what no contract protects is.
+        let plan = planned(100, &[trusted(1_500)], &[]);
+        let beyond = Alert::Unprotected {
+            hub: HUB.into(),
+            exposure: 500,
+            limit: 0,
+        };
+        assert_eq!(plan.alerts, [beyond]);
+        assert!(plan.drains.is_empty());
+        // With a contract: both, its cap judged against what it must
+        // protect alone, nowhere near full.
+        let plan = planned(100, &[trusted(4_000)], &[kept(1, 4_096, 0, 50_000)]);
+        assert_eq!(plan.limits[HUB], 5_096);
+        assert!(plan.alerts.is_empty(), "{:?}", plan.alerts);
+        // Untrusted, the same hub takes in only what contracts protect.
+        let plan = planned(100, &[hub(500, 500)], &[]);
+        assert_eq!(plan.limits[HUB], 0);
     }
 
     #[test]

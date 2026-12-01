@@ -42,6 +42,12 @@
 //! itself, and it keeps no preimage from itself, so its lock expires only
 //! [`Config::own_lead`] blocks before the client's, between hubs of any
 //! windows.
+//!
+//! An operator may trust a hub not to keep a preimage from the provider,
+//! as when it runs that hub too ([`Provider::trust_hub`]): the provider's
+//! lock there then expires [`Config::own_lead`] blocks before the
+//! client's, as an issuer's does. A hub that keeps the preimage anyway
+//! keeps what the provider locked there, and no contract recovers it.
 
 mod deposits;
 mod donations;
@@ -532,6 +538,10 @@ pub struct Provider<T: Transport> {
     /// The most it may come to hold at each hub, if limited
     /// ([`Provider::limit_intake`]).
     intake: Mutex<Option<HashMap<String, u64>>>,
+    /// The hubs its operator trusts not to keep a preimage from it, by a
+    /// URL of each, and what it may hold at each with no contract there
+    /// ([`Provider::trust_hub`]).
+    trusted: HashMap<String, u64>,
     /// What it pays over Lightning, and through which node, if it does.
     lightning: Option<invoices::Payer>,
     /// Donations taken, if any ([`Provider::take_donations`]).
@@ -716,6 +726,7 @@ impl<T: Transport> Provider<T> {
             late: Mutex::default(),
             issuer: issuer.map(Arc::new),
             intake: Mutex::default(),
+            trusted: HashMap::new(),
             lightning: None,
             donations: None,
             receives: None,
@@ -757,7 +768,7 @@ impl<T: Transport> Provider<T> {
 
     /// What the provider swaps now, as its hubs last said of themselves:
     /// at each hub that follows a chain, the most it can lock there and by
-    /// how much the client's lock must outlive its own ([`Config::lead`]),
+    /// how much the client's lock must outlive its own ([`Provider::lead`]),
     /// nothing where it may not lock. The margin it gives for every hub, to
     /// clients that read no other, is the most of them.
     ///
@@ -833,7 +844,7 @@ impl<T: Transport> Provider<T> {
             let free = available
                 .saturating_sub(self.reserved(&url)?)
                 .saturating_sub(info.fees.locking().at_most(available));
-            let lead = self.config.lead(locks);
+            let lead = self.lead(&url, locks)?;
             stock.push(Stock {
                 url,
                 address: info.address,
@@ -912,6 +923,42 @@ impl<T: Transport> Provider<T> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The provider, trusting the hub at `url` not to keep a preimage
+    /// from it: its locks there expire [`Config::own_lead`] blocks before
+    /// the client's, not [`Config::lead`], and it may hold up to `cap` of
+    /// that hub's notes with no contract protecting them there, on top of
+    /// what contracts protect ([`Provider::trust`]). Reckless unless its
+    /// operator runs that hub, or trusts who does: should the hub keep a
+    /// preimage, it keeps what the provider locked there, which the
+    /// provider no longer has the time to force out on Bitcoin.
+    pub fn trust_hub(mut self, url: impl Into<String>, cap: u64) -> Self {
+        self.trusted.insert(url.into(), cap);
+        self
+    }
+
+    /// What the provider may hold of the notes of the hub its wallet
+    /// names `url` with no contract there, if its operator trusts that hub
+    /// ([`Provider::trust_hub`]): named by any URL the wallet knows it by.
+    pub fn trust(&self, url: &str) -> Result<Option<u64>, Error> {
+        for (trusted, cap) in &self.trusted {
+            if trusted == url || self.wallet.hub_urls(trusted)?.iter().any(|u| u == url) {
+                return Ok(Some(*cap));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Blocks by which the client's lock outlives the provider's at the
+    /// hub its wallet names `url`, of `locks`, at least, if it may lock
+    /// there: [`Config::own_lead`] at a hub its operator trusts
+    /// ([`Provider::trust_hub`]), else [`Config::lead`].
+    pub(crate) fn lead(&self, url: &str, locks: &Locks) -> Result<Option<u32>, Error> {
+        Ok(match self.trust(url)? {
+            Some(_) => self.config.own_lead(locks),
+            None => self.config.lead(locks),
+        })
     }
 
     /// What the provider holds of the notes of the hub at `url`, by any
@@ -1141,7 +1188,7 @@ impl<T: Transport> Provider<T> {
         };
         let lead = match own_address {
             Some(_) => config.own_lead(locks),
-            None => config.lead(locks),
+            None => self.lead(to, locks).map_err(unavailable)?,
         };
         let Some(lead) = lead else {
             return Err(declined(format!(

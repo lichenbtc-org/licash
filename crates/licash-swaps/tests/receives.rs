@@ -313,6 +313,42 @@ async fn a_payment_expiring_too_soon_to_lock_is_failed_back_unlocked() {
 }
 
 #[tokio::test]
+async fn a_provider_trusting_the_hub_asks_and_locks_by_the_short_lead() {
+    let mut eco = Eco::new().await;
+    drop(eco.provider.take());
+    let wallet = Wallet::open(&eco.path(), Link(eco.net.clone())).unwrap();
+    let provider = Provider::open(wallet, Config::default())
+        .unwrap()
+        .take_receives(eco.node.clone(), TERMS)
+        .unwrap()
+        .trust_hub(A, 0);
+    eco.provider = Some(Arc::new(provider));
+    // The margin, the confirmation budget, a block to read the preimage
+    // and one: no window of A's.
+    let own = 36 + 1 + 12 + 1;
+    let cltv = SETTLE_MARGIN + own + RECEIVE_BLOCKS + 3;
+    let (_, hash) = eco.receive(100, 5).await;
+    assert_eq!(eco.node.held_cltv(hash), Some(cltv.into()));
+    let paid_at = eco.height();
+    eco.pay(hash, cltv);
+    eco.follow().await;
+    let receipt = eco.provider().receipt(&hash).unwrap().unwrap();
+    assert_eq!(receipt.expiry, Some(paid_at + RECEIVE_BLOCKS + 3));
+    let lock = eco.lock(&hash);
+    eco.payee.claim(A, &lock, &[5; 32]).await.unwrap();
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), ReceiptState::Settled);
+
+    // Trusted no more, the same delta is too short to lock by.
+    eco.restart();
+    let (_, hash) = eco.receive(100, 6).await;
+    assert_eq!(eco.node.held_cltv(hash), Some(CLTV.into()));
+    eco.pay(hash, cltv);
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), ReceiptState::Canceled);
+}
+
+#[tokio::test]
 async fn a_provider_stopped_while_locking_adopts_its_lock_never_locking_again() {
     let mut eco = Eco::new().await;
     let (_, hash) = eco.receive(100, 5).await;

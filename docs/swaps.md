@@ -355,8 +355,23 @@ source hub with a longer window than the destination's: between hubs of
 equal windows, the provider swaps nothing. It makes no refund request
 itself: a high-priority alert names the provider's lock left neither paid
 nor refunded after it expired, and the height the request must confirm by.
-A hub can provide the swaps into it instead, issuing the provider's lock
-itself, with no such risk: see `licash-hub run --swaps`.
+
+An operator running a hub may trust it not to keep a preimage from its own
+provider: `--trust-hub URL=SAT` (repeated, or comma separated in
+`LICASH_SWAPS_TRUST_HUB`) has the provider lock there, for swaps, receipts
+and deposits, only `--confirm`, `--margin` and two blocks (50 by default)
+before the client's lock expires, without the hub's window, and take in up
+to SAT of that hub's notes with no contract there, besides what contracts
+protect (none are alerted of as missing while SAT is above zero). Swaps,
+receipts and deposits then fit between hubs of a day's window: a receipt's
+invoice asks a final CLTV delta of about 83 blocks there instead of 230.
+The trust is the operator's alone: a hub that keeps a preimage anyway, or
+stops answering past the lead, keeps what the provider locked there, and
+no contract recovers what it holds there beyond what contracts protect.
+Clients are as safe as with any provider; they may read the trust from the
+short margin `/v1/swaps/info` gives for that hub. Nothing of it is kept:
+dropped, swaps under way keep their expiries, and new ones take the full
+lead again.
 
 With `--nostr-relay URL --announce-url URL`, the provider announces itself on
 Nostr relays for wallets to discover, under the key `/v1/swaps/info` names.

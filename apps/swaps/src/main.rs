@@ -255,10 +255,60 @@ struct ContractArgs {
     /// unprotected [default: only take no more in there].
     #[arg(long, value_name = "URL", env = "LICASH_SWAPS_DRAIN_VIA")]
     drain_via: Option<String>,
+    /// Trust the hub at URL not to keep a preimage from the provider, as
+    /// when its operator runs that hub too: lock there for swaps, receipts
+    /// and deposits only 50 blocks or so (the margin and the confirmation
+    /// budget) before the client's lock expires, instead of the hub's
+    /// response window more, and take in up to SAT of its notes with no
+    /// contract there, besides what contracts protect. Reckless otherwise:
+    /// a hub that keeps a preimage keeps what the provider locked there,
+    /// and no contract recovers what it holds beyond them. Repeat it, or
+    /// separate them with commas, for more hubs.
+    #[arg(
+        long,
+        value_name = "URL=SAT",
+        env = "LICASH_SWAPS_TRUST_HUB",
+        value_delimiter = ',',
+        value_parser = trusted_hub
+    )]
+    trust_hub: Vec<(String, u64)>,
+}
+
+/// A hub trusted, as `URL=SAT` ([`ContractArgs::trust_hub`]).
+fn trusted_hub(arg: &str) -> Result<(String, u64), String> {
+    let (url, cap) =
+        (arg.rsplit_once('=')).ok_or_else(|| format!("{arg}: a hub trusted is URL=SAT"))?;
+    let host = (url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://")))
+    .ok_or_else(|| format!("{url}: a hub is reached over http:// or https://"))?;
+    if host.is_empty() {
+        return Err(format!("{url}: no host"));
+    }
+    let cap = cap.parse().map_err(|e| format!("{cap}: {e}"))?;
+    Ok((url.to_owned(), cap))
 }
 
 impl ContractArgs {
     /// The keeper of the contracts of `provider`, whose files are in
+    /// `provider`, trusting the hubs of --trust-hub.
+    fn trusting(&self, mut provider: Provider<Http>) -> anyhow::Result<Provider<Http>> {
+        for (url, cap) in &self.trust_hub {
+            let known = provider.wallet().hub_urls(url).context("--trust-hub")?;
+            if known.is_empty() {
+                tracing::warn!(%url, "--trust-hub: no hub the provider's wallet knows");
+            }
+            tracing::warn!(
+                %url,
+                cap,
+                "--trust-hub: the provider trusts this hub not to keep a preimage from it, and \
+                 holds up to the cap of its notes unprotected"
+            );
+            provider = provider.trust_hub(url.clone(), *cap);
+        }
+        Ok(provider)
+    }
+
     /// `data`, on `chain`: none with --no-contracts. Refused where contracts
     /// cannot protect its notes.
     fn keeper(
@@ -1088,6 +1138,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 (Some(_), None, Some(client)) => Some(Route::Tor(client.clone())),
                 (Some(_), None, None) => Some(Route::Direct),
             };
+            let provider = contracts.trusting(provider)?;
             let provider = Arc::new(provider);
             // Before it serves: nothing is taken in unprotected.
             let keeper = contracts.keeper(&provider, chain.chain.as_deref(), &data)?;
@@ -1682,6 +1733,49 @@ mod tests {
         let named = contracts(&["--contract-exit-days", "9"]);
         let old = contracts(&["--contract-proof-days", "9"]);
         assert_eq!((named.contract_exit_days, old.contract_exit_days), (9, 9));
+    }
+
+    #[test]
+    fn hubs_are_trusted_only_as_named_each_with_its_cap() {
+        assert!(contracts(&[]).trust_hub.is_empty());
+        let named = contracts(&[
+            "--trust-hub",
+            "https://hub.example=100000",
+            "--trust-hub",
+            "http://other.onion/=0",
+        ]);
+        assert_eq!(
+            named.trust_hub,
+            [
+                ("https://hub.example".to_owned(), 100_000),
+                ("http://other.onion/".to_owned(), 0)
+            ]
+        );
+        for bad in [
+            "https://hub.example",
+            "hub.example=1",
+            "https://=1",
+            "https://a=x",
+        ] {
+            let args = ["licash-swaps", "run", "--trust-hub", bad];
+            assert!(Cli::try_parse_from(args).is_err(), "{bad}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = Wallet::create(
+            &dir.path().join("wallet.sqlite"),
+            &[7; 32],
+            ChainProfile::Core30DefaultRegtest,
+            Http::new(None).unwrap(),
+        )
+        .unwrap();
+        let provider = Provider::create(wallet, Config::default()).unwrap();
+        let provider = named.trusting(provider).unwrap();
+        assert_eq!(
+            provider.trust("https://hub.example").unwrap(),
+            Some(100_000)
+        );
+        assert_eq!(provider.trust("https://else.example").unwrap(), None);
     }
 
     #[test]

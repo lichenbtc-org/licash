@@ -1260,6 +1260,51 @@ async fn no_swap_is_made_to_a_hub_whose_window_the_lock_paying_the_provider_cann
 }
 
 #[tokio::test]
+async fn a_provider_trusting_a_hub_swaps_into_it_from_a_hub_too_short_for_the_forced_lead() {
+    // A's window the longer, but too short for the lead B's window takes.
+    let eco = Eco::with(200, WINDOW, CONFIG).await;
+    let quoted = (eco.client).swap_quote(PROVIDER, A, B, 20, SwapLimits::usual(20));
+    assert!(matches!(quoted.await, Err(Error::Invalid(why)) if why.contains("admits none")));
+    eco.stop();
+    let trusting = eco.reopen(None).unwrap().trust_hub(B, 0);
+    *eco.desk.provider.lock().unwrap() = Some(Arc::new(trusting));
+    let provider = eco.provider();
+    // At B its lock expires as early as an issuer's: B keeps no preimage
+    // from it, its operator says. A, not trusted, keeps the forced lead.
+    assert_eq!(provider.trust(B).unwrap(), Some(0));
+    assert_eq!(provider.trust(A).unwrap(), None);
+    let info = provider.info().unwrap();
+    let margin = |url| info.hub(&eco.address(url)).unwrap().margin;
+    let lead_a = CONFIG.confirm + WINDOW + 1 + CONFIG.margin + 1;
+    assert_eq!((margin(B), margin(A)), (Some(OWN_LEAD), Some(lead_a)));
+
+    let swap = eco
+        .client
+        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .await
+        .unwrap();
+    assert_eq!(swap.state, SwapState::Done);
+    assert_eq!(held(&eco.client, B), 20);
+    let record = provider.records(1).unwrap().remove(0);
+    assert_eq!(
+        record.expiry,
+        eco.expiry(A, swap.lock.as_ref().unwrap()) - OWN_LEAD
+    );
+    assert!(provider.step().await.unwrap().is_empty());
+    assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Done);
+
+    // Trusted no more: the swap recorded keeps its expiry, and no new one
+    // fits between these hubs.
+    drop(provider);
+    eco.restart();
+    let info = eco.provider().info().unwrap();
+    assert_eq!(info.hub(&eco.address(B)).unwrap().margin, Some(LEAD_B));
+    assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Done);
+    let quoted = (eco.client).swap_quote(PROVIDER, A, B, 20, SwapLimits::usual(20));
+    assert!(matches!(quoted.await, Err(Error::Invalid(why)) if why.contains("admits none")));
+}
+
+#[tokio::test]
 async fn a_provider_locks_nowhere_its_operator_would_hear_of_a_kept_preimage_too_late() {
     // A refund request that confirms within 3 blocks of the lock's expiry
     // is due before the hub, at depth 1 and reaction 2, has to refund.

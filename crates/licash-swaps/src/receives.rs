@@ -381,7 +381,7 @@ impl<T: Transport> Provider<T> {
         else {
             return Err(declined("no receipts at this hub"));
         };
-        let Some(lead) = self.config.lead(&locks) else {
+        let Some(lead) = self.lead(&url, &locks).map_err(unavailable)? else {
             return Err(declined("no receipts at this hub now"));
         };
         let at = now();
@@ -772,7 +772,7 @@ impl<T: Transport> Provider<T> {
         else {
             return Ok(None);
         };
-        let Some(lead) = self.config.lead(locks) else {
+        let Some(lead) = self.lead(&receipt.hub, locks)? else {
             return Ok(None);
         };
         let latest = locks

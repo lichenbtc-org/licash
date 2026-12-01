@@ -517,7 +517,7 @@ impl<T: Transport> Provider<T> {
         else {
             return Err(declined("no deposits at this hub"));
         };
-        let Some(lead) = self.config.lead(&locks) else {
+        let Some(lead) = self.lead(&url, &locks).map_err(unavailable)? else {
             return Err(declined("no deposits at this hub now"));
         };
         let tip = chain.height().await.map_err(unavailable)?;
@@ -949,7 +949,7 @@ impl<T: Transport> Provider<T> {
                 deposit.hub
             )));
         };
-        let Some(lead) = self.config.lead(&locks) else {
+        let Some(lead) = self.lead(&deposit.hub, &locks)? else {
             return Err(Error::Setup(format!(
                 "the locks of {} leave no safe lead",
                 deposit.hub
