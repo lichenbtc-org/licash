@@ -1209,6 +1209,76 @@ pub async fn hubs_found<T: Transport>(
     Ok(HubsFound { hubs, silent })
 }
 
+/// An NWC bridge announced on Nostr, open to anyone, and what it says of
+/// itself.
+#[derive(Clone, Debug)]
+pub struct AnnouncedBridge {
+    /// The first URL announced that answered as the bridge, without a
+    /// trailing slash.
+    pub url: String,
+    /// The key that announced it, x-only in hex: the one its info names.
+    pub key: String,
+    pub name: Option<String>,
+    pub info: licash_api::bridge::Info,
+    /// Whether its hub is one the wallet trusts.
+    pub at_trusted_hub: bool,
+}
+
+/// The NWC bridges announced on `relays` for `wallet`'s network, asked
+/// through `route`, that keep an account for anyone, but those the wallet
+/// added: each at the first URL it was announced at that answers as the key
+/// that announced it, those at hubs the wallet trusts first, else newest
+/// first. URLs of plain HTTP across a network ([`licash_wallet::plain_http`])
+/// are not asked: anyone on the way could answer in the bridge's stead, and
+/// a wallet adds such a one only when told to. Adding one is the owner's
+/// call.
+pub async fn bridges_found<T: Transport>(
+    wallet: &Wallet<T>,
+    relays: &[String],
+    route: &Route,
+) -> anyhow::Result<Vec<AnnouncedBridge>> {
+    let network = wallet.network().name();
+    let mut found = crate::discover(relays, route, Role::Bridge, network).await?;
+    for service in &mut found {
+        let urls = &mut service.announcement.urls;
+        urls.retain(|url| !licash_wallet::plain_http(url));
+        for url in urls.iter_mut() {
+            *url = url.trim_end_matches('/').to_owned();
+        }
+    }
+    found.retain(|service| !service.announcement.urls.is_empty());
+    let added: HashSet<String> = (wallet.bridges()?.into_iter())
+        .map(|bridge| bridge.info.nostr.to_ascii_lowercase())
+        .collect();
+    found.retain(|service| !added.contains(&service.key.to_ascii_lowercase()));
+    let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
+    let trusted: Vec<String> = wallet.hubs()?.into_iter().map(|(url, _)| url).collect();
+    let ask = |url: String| async move { wallet.bridge_info(&url).await };
+    let asked = few(crate::reachable(found, route), BRIDGES_ASKED);
+    fn nostr(info: &licash_api::bridge::Info) -> Option<&str> {
+        Some(&info.nostr)
+    }
+    let answering = answering(asked, ask, nostr, None).await?;
+    let mut bridges: Vec<AnnouncedBridge> = answering
+        .into_iter()
+        .filter(|(_, _, info)| info.open && info.network == network)
+        .map(|(service, url, info)| AnnouncedBridge {
+            at_trusted_hub: trusted.iter().any(|hub| same(hub, &info.hub)),
+            url,
+            key: service.key,
+            name: service.announcement.name,
+            info,
+        })
+        .collect();
+    // Stable: newest announced first among equals.
+    bridges.sort_by_key(|bridge| !bridge.at_trusted_hub);
+    Ok(bridges)
+}
+
+/// The most bridges announced asked in one look for them, as
+/// [`HUBS_ASKED`] for hubs.
+const BRIDGES_ASKED: usize = HUBS_ASKED;
+
 /// `most` of `found` at most, in an order of their own, as found.
 fn few(found: Vec<Found>, most: usize) -> Vec<Found> {
     if found.len() <= most {
@@ -1222,7 +1292,7 @@ fn few(found: Vec<Found>, most: usize) -> Vec<Found> {
     let ask: HashSet<usize> = by[..most].iter().map(|(_, i)| *i).collect();
     tracing::debug!(
         found = found.len(),
-        "{} hubs announced not asked",
+        "{} services announced not asked",
         found.len() - most
     );
     (found.into_iter().enumerate())

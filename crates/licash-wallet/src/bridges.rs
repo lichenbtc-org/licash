@@ -116,7 +116,7 @@ fn bridge_url(url: &str) -> Result<String, Error> {
 
 /// Whether the bridge URL `url` is of plain HTTP across a network: not of
 /// an onion service, which Tor authenticates, nor of this machine.
-fn plain_http(url: &str) -> bool {
+pub fn plain_http(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("http://") else {
         return false;
     };
@@ -267,7 +267,9 @@ impl<T: Transport> Wallet<T> {
         Ok(hex::encode(licash::crypto::x_only_pub(&secret)))
     }
 
-    async fn bridge_info(&self, url: &str) -> Result<Info, Error> {
+    /// What the bridge at `url` says of itself, unsigned: nothing of the
+    /// wallet's is told it.
+    pub async fn bridge_info(&self, url: &str) -> Result<Info, Error> {
         let response = self
             .transport
             .request(&format!("{url}{}", bridge::INFO), None)
