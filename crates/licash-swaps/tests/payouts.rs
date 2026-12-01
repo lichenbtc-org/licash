@@ -159,8 +159,8 @@ impl Chain for Pool {
 struct Desk {
     provider: Mutex<Option<Arc<Provider<Link>>>>,
     pool: Pool,
-    /// Whether it serves its clients' claims to cosign: a provider naming
-    /// the feature answers nothing there until a test turns it on, its
+    /// Whether it serves its clients' claims to cosign: as the service
+    /// does, unless a test of the claims by the script turns it off, its
     /// clients claiming by the script as of a provider not cosigning.
     cosign: Mutex<Cosigning>,
     /// The last claim asked to cosign.
@@ -169,10 +169,14 @@ struct Desk {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cosigning {
+    /// No answer there: as a provider before the feature, or one failing.
     Off,
     On,
     /// Kept, then refused.
     Kept,
+    /// Answered to ask again once, as a provider busy with the payout in
+    /// its own round, then on.
+    Busy,
 }
 
 impl Desk {
@@ -206,6 +210,13 @@ impl Desk {
                 let how = *self.cosign.lock().unwrap();
                 match how {
                     Cosigning::Kept => Err(Problem::new(Code::Unavailable, "not now")),
+                    Cosigning::Busy => {
+                        *self.cosign.lock().unwrap() = Cosigning::On;
+                        Err(Problem::new(
+                            Code::Unavailable,
+                            "the payout is busy: ask again",
+                        ))
+                    }
                     _ => provider
                         .cosign_payout(&id, &ask, &self.pool)
                         .await
@@ -301,7 +312,7 @@ impl Eco {
         let desk = Arc::new(Desk {
             provider: Mutex::new(Some(Arc::new(provider))),
             pool: pool.clone(),
-            cosign: Mutex::new(Cosigning::Off),
+            cosign: Mutex::new(Cosigning::On),
             asked: Mutex::default(),
         });
         let link = Client(net.clone(), desk.clone());
@@ -430,9 +441,13 @@ fn is_claim(tx: &Transaction) -> bool {
     tx.output.len() == 1 && tx.output[0].value == Amount::from_sat(1_000)
 }
 
+/// A client of a provider not cosigning claims its coin by the script, by
+/// a claim leaf taking a preimage of 32 bytes only: the provider reads the
+/// preimage off the claim and is paid its lock.
 #[tokio::test]
-async fn a_payout_claimed_pays_the_provider_its_lock() {
+async fn a_payout_claimed_by_the_script_pays_the_provider_its_lock() {
     let eco = Eco::new(STOCK, TERMS).await;
+    eco.cosigning(Cosigning::Off);
     let info = eco.provider().info().unwrap().chain.unwrap();
     assert_eq!(info, TERMS);
     let payout = eco.pay_out(1_000).await;
@@ -542,9 +557,13 @@ async fn a_coin_never_claimed_is_taken_back_once_timed_out() {
     assert_eq!(left, HELD - FEE.base);
 }
 
+/// A claim by the script, its provider not cosigning, mined past the
+/// coin's timeout but inside the claim margin: the provider, which took
+/// the coin back meanwhile, reads the preimage off it and is paid.
 #[tokio::test]
 async fn a_claim_mined_late_still_pays_the_provider_inside_the_claim_margin() {
     let eco = Eco::new(STOCK, TERMS).await;
+    eco.cosigning(Cosigning::Off);
     let payout = eco.pay_out(1_000).await;
     eco.pool.mine();
     eco.follow().await;
@@ -748,9 +767,11 @@ async fn a_refund_left_out_of_the_blocks_is_made_again_at_a_rising_rate() {
 /// Bitcoin then replaces with others, its client's claim in the first:
 /// the provider takes the claim and is paid. `legacy`: the file holds no
 /// hash of the block looked through to, as a provider of a version before
-/// left it.
+/// left it. Of a provider not cosigning, which learns the preimage only
+/// from the claim on Bitcoin.
 async fn claimed_in_blocks_replacing_those_looked_through(legacy: bool) {
     let eco = Eco::new(STOCK, TERMS).await;
+    eco.cosigning(Cosigning::Off);
     let payout = eco.pay_out(1_000).await;
     eco.pool.mine();
     eco.follow().await;
@@ -886,11 +907,12 @@ async fn made_unsized(eco: &Eco, recorded: bool) -> (Htlc, Transaction) {
 }
 
 /// A coin made unsized before the provider was upgraded, claimed by its
-/// client after: the provider reads the preimage off the claim, by the
-/// unsized claim leaf, and is paid its lock.
+/// client after by the script: the provider reads the preimage off the
+/// claim, by the unsized claim leaf, and is paid its lock.
 #[tokio::test]
 async fn a_coin_made_unsized_before_an_upgrade_is_followed_to_its_claim() {
     let eco = Eco::new(STOCK, TERMS).await;
+    eco.cosigning(Cosigning::Off);
     let payout = eco.pay_out(1_000).await;
     let (legacy, coin) = made_unsized(&eco, true).await;
     eco.pool.mine();
@@ -1054,9 +1076,13 @@ async fn a_refund_replaced_out_of_the_chain_is_made_again() {
     assert_eq!(refunds_undone(&eco), 1);
 }
 
+/// A claim by the script, its provider not cosigning, mined in place of
+/// the refund a reorganization undid: the provider reads the preimage off
+/// it and is paid.
 #[tokio::test]
 async fn a_claim_mined_in_place_of_a_refund_still_pays_the_provider() {
     let eco = Eco::new(STOCK, TERMS).await;
+    eco.cosigning(Cosigning::Off);
     let claim = refunded(&eco, true).await;
     let at = eco.pool.view.height();
     eco.net.reorg(A, at - 1);
@@ -1485,7 +1511,6 @@ fn lock_of(payout: &Payout) -> licash::spend::ProposalId {
 #[tokio::test]
 async fn a_payout_claimed_by_its_coins_key_path_shows_nothing_of_its_terms() {
     let eco = Eco::new(STOCK, TERMS).await;
-    eco.cosigning(Cosigning::On);
     let features = eco.provider().info().unwrap().features;
     assert!(
         features.iter().any(|f| f == swaps::FEATURE_COSIGN),
@@ -1523,6 +1548,26 @@ async fn a_payout_claimed_by_its_coins_key_path_shows_nothing_of_its_terms() {
     assert_eq!(record.stage, Stage::Done);
     assert_eq!(record.amount, value);
     assert_eq!(eco.client_follows(&payout).await.state, PayoutState::Done);
+}
+
+/// A provider busy with the payout in its own round when first asked,
+/// answering to ask again: asked again, it cosigns, the claim by the key
+/// path.
+#[tokio::test]
+async fn a_provider_busy_when_asked_to_cosign_is_asked_again() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.cosigning(Cosigning::Busy);
+    let payout = eco.pay_out(1_000).await;
+    eco.pool.mine();
+    eco.follow().await;
+    assert_eq!(
+        eco.client_follows(&payout).await.state,
+        PayoutState::Claimed
+    );
+    assert_eq!(eco.stage(), Stage::Paid);
+    let claim = eco.pool.waiting();
+    assert_eq!(claim.len(), 1);
+    assert_eq!(claim[0].input[0].witness.len(), 1, "by the key path");
 }
 
 /// A provider signs a claim by its coin's key path only told the
@@ -1606,7 +1651,6 @@ async fn a_provider_cosigns_no_claim_of_a_coin_timed_out() {
 #[tokio::test]
 async fn a_claim_by_the_key_path_left_out_is_made_again_by_the_script_at_a_higher_rate() {
     let eco = Eco::new(STOCK, TERMS).await;
-    eco.cosigning(Cosigning::On);
     let payout = eco.pay_out(1_000).await;
     eco.pool.mine();
     eco.follow().await;

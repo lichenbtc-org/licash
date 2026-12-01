@@ -83,8 +83,8 @@ struct Net {
     backend: esplora::Shared,
     dir: tempfile::TempDir,
     /// Whether the hub's info names [`licash_api::FEATURE_COSIGN`] to its
-    /// wallets: not unless a test turns it on, the claims of the others by
-    /// the script, as before the feature.
+    /// wallets, as the service does: not as a test of the claims by the
+    /// script turns it off, as of a hub before the feature.
     cosign: Arc<AtomicBool>,
 }
 
@@ -114,7 +114,7 @@ impl Net {
             deposits: Some(deposits.clone()),
             ..Default::default()
         };
-        let cosign = Arc::new(AtomicBool::new(false));
+        let cosign = Arc::new(AtomicBool::new(true));
         let shown = cosign.clone();
         let app =
             licash_hub_service::router(hub.clone(), services).layer(axum::middleware::from_fn(
@@ -645,9 +645,12 @@ async fn a_deposit_asked_while_the_scan_lags_keeps_its_whole_window() {
     assert_eq!(terms.fund_by, tip + deposits.window);
 }
 
+/// Of a hub its wallets sign no claims by the key path with: it claims
+/// the coins by the script, with the preimage.
 #[tokio::test]
 async fn a_deposit_paid_at_depth_is_received_and_its_coins_claimed() {
     let net = Net::new().await;
+    net.not_cosigning();
     let asked_at = net.height();
     let deposits = net.info().await.deposits.unwrap();
     assert_eq!(
@@ -2527,9 +2530,10 @@ fn by_key(tx: &Transaction) -> bool {
 }
 
 impl Net {
-    /// Have the hub's info name [`licash_api::FEATURE_COSIGN`].
-    fn cosigning(&self) {
-        self.cosign.store(true, Ordering::SeqCst);
+    /// Have the hub's info name no [`licash_api::FEATURE_COSIGN`]: its
+    /// wallets leave it its claims by the script.
+    fn not_cosigning(&self) {
+        self.cosign.store(false, Ordering::SeqCst);
     }
 
     /// The claim of the coin of `name`'s deposit `hash`, paid by `funding`,
@@ -2618,7 +2622,6 @@ impl Net {
 #[tokio::test]
 async fn a_deposits_coin_claimed_by_its_key_path_shows_nothing_of_its_terms() {
     let net = Net::new().await;
-    net.cosigning();
     assert!(net
         .info()
         .await
@@ -2679,6 +2682,7 @@ async fn a_deposits_coin_claimed_by_its_key_path_shows_nothing_of_its_terms() {
 #[tokio::test]
 async fn a_hub_keeps_a_claim_by_the_key_path_only_signed_whole_and_paying_it() {
     let net = Net::waiting_for_cosigns(std::time::Duration::from_secs(3_600)).await;
+    net.not_cosigning();
     let alice = net.wallet("alice");
     let deposit = alice.deposit(HUB, 3_000).await.unwrap();
     let terms = deposit.terms.clone().unwrap();
@@ -2758,6 +2762,7 @@ fn funding_state(net: &Net, hash: &str) -> ReceiveState {
 #[tokio::test]
 async fn a_claim_by_the_script_out_first_is_left_to_confirm() {
     let net = Net::new().await;
+    net.not_cosigning();
     let alice = net.wallet("alice");
     let deposit = alice.deposit(HUB, 3_000).await.unwrap();
     let terms = deposit.terms.clone().unwrap();
@@ -2784,6 +2789,7 @@ async fn a_claim_by_the_script_out_first_is_left_to_confirm() {
 #[tokio::test]
 async fn a_deposit_settled_waits_for_its_claim_by_the_key_path_till_its_timeout_nears() {
     let net = Net::waiting_for_cosigns(std::time::Duration::from_secs(3_600)).await;
+    net.not_cosigning();
     let alice = net.wallet("alice");
     let deposit = alice.deposit(HUB, 3_000).await.unwrap();
     let terms = deposit.terms.clone().unwrap();
@@ -2816,7 +2822,6 @@ async fn a_deposit_settled_waits_for_its_claim_by_the_key_path_till_its_timeout_
 #[tokio::test]
 async fn a_close_deposits_coin_is_claimed_by_its_key_path() {
     let net = Net::new().await;
-    net.cosigning();
     let alice = net.wallet("alice");
     let (close, timeout) = close_deposit(&net, &alice).await;
     net.deposits

@@ -1384,7 +1384,7 @@ fn owners_deposit_on_bitcoin_through_a_provider() {
         paid.to_string()
     );
     assert_eq!(available(&alice), (140, 0));
-    // The provider claims the coin with the preimage the claim showed.
+    // The provider claims the coin, by its key path signed with the wallet.
     let mut sent = Vec::new();
     for _ in 0..100 {
         sent = hub.sent();
@@ -1396,6 +1396,7 @@ fn owners_deposit_on_bitcoin_through_a_provider() {
     assert_eq!(sent.len(), 1, "{sent:?}");
     let spent = sent[0].input.iter().map(|i| i.previous_output);
     assert!(spent.collect::<Vec<_>>().contains(&paid));
+    assert_eq!(sent[0].input[0].witness.len(), 1, "by the key path");
     hub.confirm_sent();
 
     // A coin paid to her silent payment address, moved whole through it.

@@ -141,7 +141,7 @@ async fn a_wallet_with_no_coin_pays_for_a_contract_with_notes() -> anyhow::Resul
     assert_eq!(done.state, PayoutState::Done, "{done:?}");
     assert_eq!(done.claim, Some(contract.deposit.txid));
 
-    // The provider paid with the preimage her claim revealed.
+    // The provider paid with the preimage she told it, signing her claim.
     until("the provider paid", 120, || async {
         Ok((eco.payout_state(&lock).await?.state == State::Done).then_some(()))
     })

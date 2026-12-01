@@ -1,6 +1,7 @@
 //! Deposits on Bitcoin for wallets: a coin hash-locked to the provider
 //! under the wallet's hash, paid on as a lock of the provider's notes to
-//! the wallet once told of, the coin claimed with the preimage the
+//! the wallet once told of, the coin claimed by its key path, signed with
+//! the wallet once its notes are received, else with the preimage the
 //! wallet's claim shows; nothing locked for a coin never told of, and the
 //! coin left to its payer once the lock is refunded.
 
@@ -882,7 +883,9 @@ async fn a_wallet_deposits_on_bitcoin_through_a_provider_and_claims_its_notes() 
         balance.iter().find(|b| b.hub == A).unwrap().available,
         1_000
     );
-    // The provider claims the coin with the preimage the claim showed.
+    // The provider claims the coin by its key path, signed with the wallet
+    // once it received its notes, and is paid on with the preimage the
+    // wallet's claim showed.
     eco.follow().await;
     assert_eq!(eco.state(&hash), DepositState::Paid);
     assert_eq!(eco.pool.waiting().len(), 1);

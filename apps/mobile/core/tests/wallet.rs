@@ -2833,7 +2833,10 @@ impl Depositing {
                     max_open: 10,
                 };
                 let provider = licash_swaps::Provider::create(wallet, config).unwrap();
-                let provider = Arc::new(provider.take_deposits(terms).unwrap());
+                // Waiting for its claims by the key path, as the service.
+                let provider = provider.take_deposits(terms).unwrap();
+                let grace = licash_swaps_service::COSIGN_GRACE;
+                let provider = Arc::new(provider.wait_for_cosigned_sweeps(grace));
                 let nostr = provider.nostr_secret().unwrap();
                 let chain = Arc::new(licash_swaps_service::ChainView(chain));
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2972,7 +2975,7 @@ fn a_phone_moves_a_coin_to_notes_through_a_provider_announced_before_its_hub() {
         } => assert_eq!((shown, depth), (Some(provider.url.clone()), None)),
         other => panic!("{other:?}"),
     }
-    // The provider sweeps the coin with the preimage the claim showed.
+    // The provider sweeps the coin, by its key path signed with the app.
     let mut swept = false;
     for _ in 0..50 {
         let sent = net.sent();
@@ -2985,4 +2988,14 @@ fn a_phone_moves_a_coin_to_notes_through_a_provider_announced_before_its_hub() {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     assert!(swept, "{:?}", net.sent());
+    let sent = net.sent();
+    let sweep = sent
+        .iter()
+        .find(|tx| tx.input.iter().any(|i| i.previous_output == paid))
+        .unwrap();
+    assert_eq!(
+        sweep.input[0].witness.len(),
+        1,
+        "by the key path: {sweep:?}"
+    );
 }

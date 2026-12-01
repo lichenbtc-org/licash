@@ -132,7 +132,11 @@ impl Swaps {
                 let chain = depositing
                     .map(|url| Arc::new(licash_swaps_service::ChainView(url.parse().unwrap())));
                 let provider = match &chain {
-                    Some(_) => provider.take_deposits(DEPOSITS).unwrap(),
+                    // Waiting for its claims by the key path, as the service.
+                    Some(_) => provider
+                        .take_deposits(DEPOSITS)
+                        .unwrap()
+                        .wait_for_cosigned_sweeps(licash_swaps_service::COSIGN_GRACE),
                     None => provider,
                 };
                 let provider = Arc::new(provider);
