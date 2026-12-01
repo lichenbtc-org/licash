@@ -2525,3 +2525,70 @@ fn owners_top_up_a_bridge_and_connect_apps_on_the_command_line() {
     );
     assert_eq!(json(&alice, &["bridge", "imported"]), serde_json::json!([]));
 }
+
+#[test]
+fn a_phone_s_notes_go_to_a_laptop_s_wallet_and_stay_frozen_on_the_phone_until_unfrozen() {
+    let hub = Server::start(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let (phone, phone_at) = party(dir.path(), "phone", Some(&hub));
+    let (laptop, laptop_at) = party(dir.path(), "laptop", Some(&hub));
+    let funds = dir.path().join("funds.json");
+    let payment = hub.pay(&address(&phone_at), 100);
+    std::fs::write(&funds, serde_json::to_string(&payment).unwrap()).unwrap();
+    json(&phone, &["receive", funds.to_str().unwrap()]);
+
+    let code = json(&laptop, &["device", "pair"])["pairing"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let out = dir.path().join("export.hex");
+    let out = out.to_str().unwrap();
+    let url = hub.url();
+    // Freezing is said out loud first.
+    failed(
+        wallet(
+            &phone,
+            &["device", "export", &url, "--to", &code, "--out", out],
+            None,
+        ),
+        1,
+        "--yes",
+    );
+    let exported = json(
+        &phone,
+        &[
+            "device", "export", &url, "--to", &code, "--out", out, "--yes",
+        ],
+    );
+    assert_eq!(exported["amount"], 100);
+    let imported = json(&laptop, &["device", "import", out]);
+    assert_eq!(
+        (imported["amount"].as_u64(), imported["unknown"].as_u64()),
+        (Some(100), Some(0))
+    );
+    // Not the laptop's to spend; the phone's frozen.
+    assert_eq!(available(&laptop), (0, 0));
+    let listed = json(&phone, &["device", "exported"]);
+    assert_eq!(listed[0]["pairing"], code.as_str());
+    failed(
+        wallet(&phone, &["send", &laptop_at, "10"], None),
+        1,
+        "exported",
+    );
+
+    let source = imported["source"].as_str().unwrap().to_owned();
+    assert_eq!(json(&laptop, &["device", "imported"])[0]["amount"], 100);
+    failed(
+        wallet(&phone, &["device", "unfreeze", &url], None),
+        1,
+        "--yes",
+    );
+    json(&laptop, &["device", "discard", &source]);
+    let unfrozen = json(&phone, &["device", "unfreeze", &url, "--yes"]);
+    assert_eq!(unfrozen["unfrozen"], true);
+    assert!(json(&phone, &["device", "exported"])
+        .as_array()
+        .unwrap()
+        .is_empty());
+    ok(wallet(&phone, &["send", &laptop_at, "10"], None));
+}

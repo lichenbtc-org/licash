@@ -29,6 +29,7 @@ mod background;
 mod bridge;
 mod cold;
 mod contract;
+mod device;
 mod onchain;
 mod payout;
 mod qr;
@@ -515,6 +516,13 @@ enum Command {
     Bridge {
         #[command(subcommand)]
         command: bridge::BridgeCommand,
+    },
+    /// Notes of a wallet of yours without contracts (on a phone, say)
+    /// handed to one with them (on a laptop or a server), for its
+    /// recoveries to claim should their hub stop cooperating.
+    Device {
+        #[command(subcommand)]
+        command: device::DeviceCommand,
     },
     /// Cold storage: notes withdrawn now and then to an external wallet by
     /// its extended public key, never to an address twice, and what it
@@ -1578,6 +1586,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         }
         Command::Bridge { command } => {
             return bridge::run(&wallet, command, json).await;
+        }
+        Command::Device { command } => {
+            return device::run(&wallet, command, json).await;
         }
         Command::Cold { chain, command } => {
             let route = route(tor, cli.proxy.as_deref())?;

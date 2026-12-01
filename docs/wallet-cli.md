@@ -552,6 +552,24 @@ make the claim unsound. `bridge imported` lists them, and `bridge discard
 SOURCE` forgets them (refused while a recovery claims them), for the
 operator to unfreeze the bridge.
 
+A wallet without contracts of its own (on a phone, say) can be protected
+by another of its owner's that has them (on a laptop or a server).
+`device pair [--qr]` on that one shows a pairing code, a new one each time
+and kept nowhere: its key for it derives from the seed, so a restore
+imports all the same. `device export HUB --to CODE --out FILE --yes` on
+the first freezes HUB there and writes its notes at HUB, and the refunds
+of its payments stuck there, sealed to that code; `device import FILE`
+imports them on the other, as a bridge's are. Frozen, the wallet pays,
+locks, unlinks, renews and remakes nothing at HUB, nor do its own
+recoveries claim those notes; it still receives there, and the same
+export again, to the same code, hands over what arrived since. `device
+exported` lists the hubs frozen. To undo it, `device discard SOURCE` on
+the wallet that imported (as `device imported` lists it), then `device
+unfreeze HUB --yes` on the one that exported: a note claimed by both
+wallets is void for both, and one spent at its hub is lost to the other's
+claim. A build before this one, or a copy of the wallet's file from
+before the export, knows of no freeze: back up again after exporting.
+
 With `--tor`, the wallet reaches hubs, swap providers and Nostr relays,
 onion services included, through a Tor client of its own (Arti), which
 keeps its state in `tor/` next to the wallet file. Each payment it takes

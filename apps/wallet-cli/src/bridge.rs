@@ -362,36 +362,7 @@ pub async fn run(wallet: &Wallet<Http>, command: BridgeCommand, json: bool) -> a
             let imported = wallet.import_notes(&export)?;
             show(json, imported_json(&imported), imported_text(&imported));
         }
-        BridgeCommand::Imported => {
-            let sources = wallet.imported_notes()?;
-            let rows: Vec<_> = (sources.iter())
-                .map(|s| {
-                    json!({
-                        "source": s.source,
-                        "notes": s.notes,
-                        "amount": say::json_sat(s.amount),
-                        "locks": s.locks,
-                        "locked": say::json_sat(s.locked),
-                        "claimed": s.claimed,
-                        "void": s.void,
-                    })
-                })
-                .collect();
-            let text = match sources.is_empty() {
-                true => "no notes imported".to_owned(),
-                false => (sources.iter())
-                    .map(|s| {
-                        format!(
-                            "{}  {} notes, {} sat, {} locks' refunds, {} sat, {} claimed, \
-                             {} dropped",
-                            s.source, s.notes, s.amount, s.locks, s.locked, s.claimed, s.void
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            };
-            show(json, json!(rows), text);
-        }
+        BridgeCommand::Imported => show_imported(wallet, json)?,
         BridgeCommand::Discard { source } => {
             let gone = wallet.discard_imported(&source)?;
             show(
@@ -598,7 +569,41 @@ fn top_up_text(topped: &BridgeTopUp) -> String {
     )
 }
 
-fn imported_json(imported: &licash_wallet::Imported) -> serde_json::Value {
+/// The notes imported, by the wallet or bridge they came from, and those
+/// a recovery claims: of `bridge imported` and `device imported`.
+pub(crate) fn show_imported(wallet: &Wallet<Http>, json: bool) -> anyhow::Result<()> {
+    let sources = wallet.imported_notes()?;
+    let rows: Vec<_> = (sources.iter())
+        .map(|s| {
+            json!({
+                "source": s.source,
+                "notes": s.notes,
+                "amount": say::json_sat(s.amount),
+                "locks": s.locks,
+                "locked": say::json_sat(s.locked),
+                "claimed": s.claimed,
+                "void": s.void,
+            })
+        })
+        .collect();
+    let text = match sources.is_empty() {
+        true => "no notes imported".to_owned(),
+        false => (sources.iter())
+            .map(|s| {
+                format!(
+                    "{}  {} notes, {} sat, {} locks' refunds, {} sat, {} claimed, \
+                     {} dropped",
+                    s.source, s.notes, s.amount, s.locks, s.locked, s.claimed, s.void
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    show(json, json!(rows), text);
+    Ok(())
+}
+
+pub(crate) fn imported_json(imported: &licash_wallet::Imported) -> serde_json::Value {
     json!({
         "source": imported.source,
         "added": imported.added,
@@ -610,7 +615,7 @@ fn imported_json(imported: &licash_wallet::Imported) -> serde_json::Value {
     })
 }
 
-fn imported_text(imported: &licash_wallet::Imported) -> String {
+pub(crate) fn imported_text(imported: &licash_wallet::Imported) -> String {
     let mut text = format!(
         "{} notes worth {} imported, for a recovery contract with their hub to claim \
          within what the wallet's own notes leave of its cap",
