@@ -1173,7 +1173,7 @@ mod tests {
         // One a release before opened under RISC Zero, told by its state's
         // header.
         store
-            .save(&[2; 32], Phase::Funded, Some(f), b"LCOS\x00\x06rest")
+            .save(&[2; 32], Phase::Funded, Some(f), b"LCOS\x00\x07rest")
             .unwrap();
         let all = store.list().unwrap();
         assert!(all.iter().find(|c| c.id == [2; 32]).unwrap().risc_zero);

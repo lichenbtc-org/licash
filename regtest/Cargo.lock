@@ -961,6 +961,7 @@ dependencies = [
  "lichen-wots",
  "rand_chacha",
  "rand_core",
+ "sp1-verifier",
 ]
 
 [[package]]

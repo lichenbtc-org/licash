@@ -22,6 +22,7 @@ use lichen_btc::bitcoin::{
 use lichen_contract::{sig_name, sign_all, PartyPubKeys, Presign};
 use rand_core::{OsRng, RngCore};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::{
     graph::{self, contract_output, HolderPub, HubProves, HubPub, FUNDING_VOUT},
@@ -314,7 +315,7 @@ fn offer(
     graph.response_window = open.wanted.response_window;
     let mut recipe = quote.recipe.clone();
     recipe.program = trust.program;
-    recipe.setup = trust.setup;
+    recipe.setup = setup_of(open, trust);
     let mut chain = quote.chain.clone();
     chain.checkpoint = checkpoint.clone();
     ensure!(
@@ -690,12 +691,24 @@ pub struct Start {
     /// Where the default returns her reserve instead of `payout`: the Hub's
     /// deposit that swaps it for notes.
     pub close: wire::CloseOffer,
+    /// The key of her own Groth16 setup the contract's proofs are to
+    /// verify under, if not SP1's public one ([`wire::Open::setup`]).
+    pub setup: Option<Arc<lichen_babe::sp1::Key>>,
+}
+
+/// The Groth16 setup a contract's proofs verify under, its digest: her own
+/// key's if her Open carries one, else the one trusted.
+pub fn setup_of(open: &wire::Open, trust: &Trust) -> [u8; 32] {
+    open.setup.as_ref().map_or(trust.setup, |k| k.digest())
 }
 
 /// What the holder keeps to play a funded contract. She needs no uploaded
 /// instances: her seed rebuilds them, including her challenge secrets.
 pub struct Opening {
     pub mock: bool,
+    /// Her own key, if the contract's proofs verify under one
+    /// ([`wire::Open::setup`]).
+    pub setup: Option<Arc<lichen_babe::sp1::Key>>,
     pub base: Base,
     pub babe: HubProves,
     pub set: Vec<Presign>,
@@ -710,6 +723,9 @@ pub struct Opening {
 }
 pub struct HubOpening {
     pub mock: bool,
+    /// Her own key, if the contract's proofs verify under one
+    /// ([`wire::Open::setup`]).
+    pub setup: Option<Arc<lichen_babe::sp1::Key>>,
     pub base: Base,
     pub babe: HubProves,
     pub set: Vec<Presign>,
@@ -807,6 +823,10 @@ impl Holder {
              her none of",
             g.id
         );
+        ensure!(
+            !(ctx.trust.mock && s.setup.is_some()),
+            "a key of her own under mock trust"
+        );
         let keys = HolderKeys::derive(&s.seed, &id);
         let open = wire::Open {
             party: PartyPubKeys {
@@ -821,6 +841,7 @@ impl Holder {
             request_keys: keys.public().request_keys()?.digest(),
             funded: s.funded,
             close: s.close,
+            setup: s.setup,
         };
         check_deposit(&open, &s.quote.graph, &s.quote.fees)?;
         let h = Self {
@@ -870,7 +891,7 @@ impl Holder {
             &self.keys.garbler,
             r.instances as u32,
             r.kept as u32,
-            &graph::kind(b, self.open.mock)?,
+            &graph::kind(b, self.open.mock, self.open.setup.as_ref())?,
             &journal(b),
         ))
     }
@@ -1011,7 +1032,7 @@ impl Holder {
                             &self.keys.garbler,
                             r.instances as u32,
                             r.kept as u32,
-                            &graph::kind(b, self.open.mock)?,
+                            &graph::kind(b, self.open.mock, self.open.setup.as_ref())?,
                             &journal(b),
                         );
                         let pairs = par(r.instances as usize, |i| {
@@ -1049,7 +1070,7 @@ impl Holder {
                         let (babe, set) = self.graph(&o.funding)?;
                         self.base().unwrap().check(
                             &ctx.trust.program,
-                            &ctx.trust.setup,
+                            &setup_of(&self.open, &ctx.trust),
                             ctx.tip,
                         )?;
                         check_funds(
@@ -1126,9 +1147,11 @@ impl Holder {
                     "deposit signature out of order"
                 );
                 let o = self.offer.as_ref().unwrap();
-                self.base()
-                    .unwrap()
-                    .check(&ctx.trust.program, &ctx.trust.setup, ctx.tip)?;
+                self.base().unwrap().check(
+                    &ctx.trust.program,
+                    &setup_of(&self.open, &ctx.trust),
+                    ctx.tip,
+                )?;
                 let mine = at(&o.funding, self.deposit());
                 ensure!(tx.compute_txid() == o.funding.compute_txid(), "another F");
                 // Funded once her deposit is signed: the hub may complete
@@ -1164,8 +1187,11 @@ impl Holder {
             expected.to_bytes() == t.base.to_bytes(),
             "terms differ from quote"
         );
-        t.base
-            .check(&ctx.trust.program, &ctx.trust.setup, ctx.tip)?;
+        t.base.check(
+            &ctx.trust.program,
+            &setup_of(&self.open, &ctx.trust),
+            ctx.tip,
+        )?;
         // Reject insufficient graph collateral before spending time garbling.
         graph::build(
             &t.base,
@@ -1181,6 +1207,7 @@ impl Holder {
         let (babe, set) = self.graph(&o.funding)?;
         Ok(Opening {
             mock: self.open.mock,
+            setup: self.open.setup.clone(),
             base: self.base().context("no terms")?.clone(),
             babe,
             set,
@@ -1295,6 +1322,11 @@ impl Hub {
     /// the same lock, and no other contract's.
     pub fn funded_preimage(&self) -> [u8; 32] {
         licash::crypto::tagged_hash("licash/funded-preimage/v1", &[&self.secret])
+    }
+    /// Her own key the contract's proofs verify under, if her Open
+    /// carries one ([`wire::Open::setup`]).
+    pub fn own_key(&self) -> Option<&Arc<lichen_babe::sp1::Key>> {
+        self.open.as_ref().and_then(|o| o.setup.as_ref())
     }
     pub fn base(&self) -> Option<&Base> {
         self.base.as_ref()
@@ -1452,7 +1484,7 @@ impl Hub {
                             &self.quote.chain.checkpoint,
                             self.party()?,
                         )?;
-                        b.check(&ctx.trust.program, &ctx.trust.setup, ctx.tip)?;
+                        b.check(&ctx.trust.program, &setup_of(&o, &ctx.trust), ctx.tip)?;
                         self.id = Some(m.id);
                         self.open = Some(o);
                         self.base = Some(b);
@@ -1516,7 +1548,11 @@ impl Hub {
                             self.kept.as_ref().unwrap(),
                             &c.dealing,
                             &o.opened,
-                            &graph::kind(b, self.open.as_ref().unwrap().mock)?,
+                            &graph::kind(
+                                b,
+                                self.open.as_ref().unwrap().mock,
+                                self.open.as_ref().unwrap().setup.as_ref(),
+                            )?,
                             &journal(b),
                             &mut OsRng,
                         )?;
@@ -1561,7 +1597,11 @@ impl Hub {
                         ensure!(self.phase() == HubPhase::Offered, "consent out of order");
                         let (_, set) = self.graph(&o.funding)?;
                         let b = self.base.as_ref().unwrap();
-                        b.check(&ctx.trust.program, &ctx.trust.setup, ctx.tip)?;
+                        b.check(
+                            &ctx.trust.program,
+                            &setup_of(self.open.as_ref().unwrap(), &ctx.trust),
+                            ctx.tip,
+                        )?;
                         check_sigs(
                             &set,
                             &graph::party_pub(&b.parts().parties[0])?.payment,
@@ -1595,7 +1635,11 @@ impl Hub {
                     "funding out of order"
                 );
                 let b = self.base.as_ref().unwrap();
-                b.check(&ctx.trust.program, &ctx.trust.setup, ctx.tip)?;
+                b.check(
+                    &ctx.trust.program,
+                    &setup_of(self.open.as_ref().unwrap(), &ctx.trust),
+                    ctx.tip,
+                )?;
                 check_funds(
                     b,
                     self.open.as_ref().unwrap(),
@@ -1614,10 +1658,11 @@ impl Hub {
                 let mine = at(&o.funding, self.open.as_ref().unwrap().deposit);
                 let deposit = &self.consent.as_ref().unwrap().deposit;
                 hub_signed(&o.funding, &tx, mine)?;
-                self.base
-                    .as_ref()
-                    .unwrap()
-                    .check(&ctx.trust.program, &ctx.trust.setup, ctx.tip)?;
+                self.base.as_ref().unwrap().check(
+                    &ctx.trust.program,
+                    &setup_of(self.open.as_ref().unwrap(), &ctx.trust),
+                    ctx.tip,
+                )?;
                 // F whole at once, of her deposit's signature it holds:
                 // its own never leave but in it.
                 let funded = with_deposit(&tx, deposit, mine, &o.prevouts)?;
@@ -1641,6 +1686,7 @@ impl Hub {
         let sigs = sign_all(&set, &self.keys.party.payment)?;
         Ok(HubOpening {
             mock: self.open.as_ref().unwrap().mock,
+            setup: self.open.as_ref().unwrap().setup.clone(),
             base: self.base.clone().unwrap(),
             babe,
             set,
@@ -1864,6 +1910,7 @@ mod tests {
             script_pubkey: ScriptBuf::new_p2tr(SECP256K1, key.x_only_public_key().0, None),
         };
         let start = |q: &Quote| Start {
+            setup: None,
             seed: [1; 32],
             quote: q.clone(),
             checkpoint: q.chain.checkpoint.clone(),
@@ -2013,12 +2060,124 @@ mod tests {
         assert_eq!(late(by - 1, false), None);
     }
 
+    /// Her own key rides on her Open and is the setup Base names, on both
+    /// sides; their snapshots are of the format that says so, read back
+    /// as written, and refused under the other. Under mock trust, none.
+    #[test]
+    fn her_own_key_is_the_setup_base_names_and_her_snapshots_say_so() {
+        let id = [3; 32];
+        let mut q = Quote::from_base(&testing::base(&id));
+        q.recipe.setup = [0; 32];
+        let key = HolderKeys::derive(&[1; 32], &id).party.funding;
+        let own = wire::tests::own_key();
+        let start = |setup| Start {
+            setup,
+            seed: [1; 32],
+            quote: q.clone(),
+            checkpoint: q.chain.checkpoint.clone(),
+            deposit: OutPoint {
+                txid: Txid::from_byte_array([4; 32]),
+                vout: 0,
+            },
+            coin: TxOut {
+                value: Amount::from_sat(1_001_012),
+                script_pubkey: ScriptBuf::new_p2tr(SECP256K1, key.x_only_public_key().0, None),
+            },
+            payout: wallet_script(5),
+            wanted: wire::Wanted {
+                request_height: q.graph.request_height,
+                close_height: q.graph.close_height,
+                response_window: q.graph.response_window,
+            },
+            funded: testing::funded(),
+            close: testing::close(),
+        };
+        let mock = Context {
+            tip: 1,
+            trust: Trust::mock(),
+        };
+        let e = Holder::with_id(start(Some(own.clone())), id, &mock)
+            .err()
+            .unwrap();
+        assert!(e.to_string().contains("mock"), "{e}");
+        let ctx = Context {
+            trust: Trust {
+                program: q.recipe.program,
+                setup: lichen_babe::sp1::setup_digest(),
+                mock: false,
+                ..Trust::mock()
+            },
+            ..mock
+        };
+        let (mut a, first) = Holder::with_id(start(Some(own.clone())), id, &ctx).unwrap();
+        let bounds = Bounds {
+            lock: 2000,
+            response_window: 24,
+        };
+        let mut h = Hub::with(&[2; 32], q.clone(), Some(bounds));
+        h.payout = Some(wallet_script(6));
+        let format = |bytes: &[u8]| u16::from_be_bytes([bytes[4], bytes[5]]);
+        h.step(Input::Message(sent(&first, Kind::Open)), &ctx)
+            .unwrap();
+        assert_eq!(h.own_key(), Some(&own));
+        let r = &h.base().unwrap().parts().recipe;
+        assert_eq!(r.setup, own.digest());
+        assert_ne!(r.setup, ctx.trust.setup);
+        assert_eq!(
+            graph::kind(h.base().unwrap(), false, Some(&own)).unwrap(),
+            lichen_babe::statement::Kind::Sp1Own(r.program, own.clone())
+        );
+        // Not under SP1's key, nor her key under mock trust.
+        assert!(graph::kind(h.base().unwrap(), false, None).is_err());
+        assert!(graph::kind(h.base().unwrap(), true, Some(&own)).is_err());
+        assert_eq!(format(&a.to_bytes()), state::OWN_KEY);
+        assert_eq!(format(&h.to_bytes()), state::OWN_KEY);
+        reload(&mut a, &mut h, &ctx);
+        assert_eq!(h.own_key(), Some(&own));
+        // The same snapshot said to be of SP1's key, its checksum redone.
+        let as_format = |bytes: &[u8], f: u16| {
+            let mut body = bytes[..bytes.len() - 32].to_vec();
+            body[4..6].copy_from_slice(&f.to_be_bytes());
+            let digest = lichen_btc::bitcoin::hashes::sha256::Hash::hash(&body).to_byte_array();
+            [body, digest.to_vec()].concat()
+        };
+        let e = Hub::load(&as_format(&h.to_bytes(), state::FORMAT), &ctx)
+            .err()
+            .unwrap();
+        let says = format!("of an Open that says {}", state::OWN_KEY);
+        assert!(e.to_string().contains(&says), "{e}");
+        let e = Holder::load(&as_format(&a.to_bytes(), state::FORMAT), &[1; 32], &ctx)
+            .err()
+            .unwrap();
+        let says = format!("of an Open that says {}", state::OWN_KEY);
+        assert!(e.to_string().contains(&says), "{e}");
+        // Without her key: of SP1's, as before.
+        let (a, first) = Holder::with_id(start(None), id, &ctx).unwrap();
+        assert_eq!(format(&a.to_bytes()), state::FORMAT);
+        let bounds = Bounds {
+            lock: 2000,
+            response_window: 24,
+        };
+        let mut h = Hub::with(&[2; 32], q.clone(), Some(bounds));
+        h.payout = Some(wallet_script(6));
+        h.step(Input::Message(sent(&first, Kind::Open)), &ctx)
+            .unwrap();
+        assert_eq!(h.base().unwrap().parts().recipe.setup, ctx.trust.setup);
+        assert_eq!(format(&h.to_bytes()), state::FORMAT);
+        let e = Hub::load(&as_format(&h.to_bytes(), state::OWN_KEY), &ctx)
+            .err()
+            .unwrap();
+        let says = format!("of an Open that says {}", state::FORMAT);
+        assert!(e.to_string().contains(&says), "{e}");
+    }
+
     #[test]
     fn each_party_is_paid_to_a_native_segwit_script() {
         let id = [3; 32];
         let q = Quote::from_base(&testing::base(&id));
         let keys = HolderKeys::derive(&[1; 32], &id);
         let mut open = wire::Open {
+            setup: None,
             party: PartyPubKeys {
                 payout_spk: wallet_script(5),
                 ..keys.party.public()
@@ -2068,6 +2227,7 @@ mod tests {
         let q = Quote::from_base(&testing::base(&id));
         let keys = HolderKeys::derive(&[1; 32], &id);
         let open = |value| wire::Open {
+            setup: None,
             party: keys.party.public(),
             claim_key: keys.claim_key(),
             deposit: OutPoint {
@@ -2117,6 +2277,7 @@ mod tests {
             fee: 700,
         };
         let open = wire::Open {
+            setup: None,
             party: keys.party.public(),
             claim_key: keys.claim_key(),
             deposit: OutPoint {
@@ -2236,6 +2397,7 @@ mod tests {
             script_pubkey: ScriptBuf::new_p2tr(SECP256K1, keys.claim_key(), None),
         };
         let open = wire::Open {
+            setup: None,
             party: keys.party.public(),
             claim_key: keys.claim_key(),
             deposit: OutPoint {
@@ -2324,6 +2486,7 @@ mod tests {
         };
         let (mut a, first) = Holder::with_id(
             Start {
+                setup: None,
                 seed: [1; 32],
                 quote: q.clone(),
                 checkpoint: q.chain.checkpoint.clone(),

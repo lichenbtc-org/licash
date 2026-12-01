@@ -63,6 +63,7 @@ use lichen_contract::{
     Terms, POST_CSV,
 };
 use lichen_wots::{WotsParams, WotsPublic, WotsSig};
+use std::sync::Arc;
 
 pub use lichen_babe::graph::link_args;
 
@@ -153,20 +154,33 @@ impl HubPub {
 }
 
 /// What the instances are garbled for: a genuine SP1 proof by Base's
-/// program (the hub's statement's), under SP1's public Groth16 setup, or,
-/// under mock trust, anyone's. A Base naming another setup (RISC Zero's, of
-/// an earlier release, or another SP1 release's) is refused: this build's
-/// key would not verify its proofs.
-pub fn kind(base: &Base, mock: bool) -> Result<Kind> {
+/// program (the hub's statement's), under SP1's public Groth16 setup or
+/// her own key (`own`, the one Base names), or, under mock trust, anyone's.
+/// A Base naming another setup (RISC Zero's, of an earlier release, or
+/// another SP1 release's) is refused: this build's key would not verify its
+/// proofs.
+pub fn kind(base: &Base, mock: bool, own: Option<&Arc<lichen_babe::sp1::Key>>) -> Result<Kind> {
     if mock {
+        ensure!(own.is_none(), "a key of her own under mock trust");
         return Ok(Kind::Mock);
     }
     let r = &base.parts().recipe;
-    ensure!(
-        r.setup == lichen_babe::sp1::setup_digest(),
-        "the contract's proofs verify under a Groth16 setup this build does not have"
-    );
-    Ok(Kind::Sp1(r.program))
+    match own {
+        None => {
+            ensure!(
+                r.setup == lichen_babe::sp1::setup_digest(),
+                "the contract's proofs verify under a Groth16 setup this build does not have"
+            );
+            Ok(Kind::Sp1(r.program))
+        }
+        Some(key) => {
+            ensure!(
+                r.setup == key.digest(),
+                "the contract's proofs verify under another Groth16 setup than her key's"
+            );
+            Ok(Kind::Sp1Own(r.program, key.clone()))
+        }
+    }
 }
 
 /// The statement's journal, fixed by Base.

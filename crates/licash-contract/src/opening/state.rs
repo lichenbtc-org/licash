@@ -18,14 +18,18 @@ pub const FORMAT: u16 = 8;
 const WHOLE_SATOSHIS: u16 = 6;
 /// The format of contracts opened under RISC Zero in millisatoshis.
 const RISC_ZERO: u16 = 7;
+/// 9: the same, of a contract whose proofs verify under her own key
+/// ([`wire::Open::setup`]), which a release before refuses by its format.
+/// A snapshot is of 9 exactly when its Open carries a key: one of SP1's is
+/// of 8, as before.
+pub const OWN_KEY: u16 = 9;
 
 /// Whether `state` (its first bytes are enough) is a snapshot of a contract
-/// proven with RISC Zero: one this release refuses, for the release before
-/// to play to its end.
+/// proven with RISC Zero in millisatoshis: one this release refuses, for
+/// the release before to play to its end. One of whole satoshis (formats 5
+/// and 6) is refused as the release before refuses it.
 pub fn risc_zero(state: &[u8]) -> bool {
-    state.len() >= 6
-        && state[..4] == MAGIC
-        && RISC_ZERO.contains(&u16::from_be_bytes([state[4], state[5]]))
+    state.len() >= 6 && state[..4] == MAGIC && u16::from_be_bytes([state[4], state[5]]) == RISC_ZERO
 }
 
 #[derive(Clone, Debug)]
@@ -35,10 +39,26 @@ pub struct Peek {
     pub base: Base,
     pub funding: Option<Transaction>,
 }
-fn begin(side: u8, phase: u8) -> Writer {
+/// The format of a snapshot whose Open is `open`.
+fn format_of(open: Option<&wire::Open>) -> u16 {
+    match open.is_some_and(|o| o.setup.is_some()) {
+        true => OWN_KEY,
+        false => FORMAT,
+    }
+}
+/// Refused unless a snapshot of `format` has an Open as that format says.
+fn keyed(format: u16, open: Option<&wire::Open>) -> Result<()> {
+    ensure!(
+        format_of(open) == format,
+        "opening state format {format} of an Open that says {}",
+        format_of(open)
+    );
+    Ok(())
+}
+fn begin(side: u8, phase: u8, format: u16) -> Writer {
     let mut w = Writer::default();
     w.bytes(&MAGIC);
-    w.u16(FORMAT);
+    w.u16(format);
     w.u8(DERIVATION);
     w.u8(side);
     w.u8(phase);
@@ -49,8 +69,8 @@ fn finish(mut w: Writer) -> Vec<u8> {
     w.bytes(&digest);
     w.0
 }
-/// A snapshot's body after its header, and its phase.
-fn read(bytes: &[u8], side: u8) -> Result<(Reader<'_>, u8)> {
+/// A snapshot's body after its header, its phase and its format.
+fn read(bytes: &[u8], side: u8) -> Result<(Reader<'_>, u8, u16)> {
     ensure!(bytes.len() >= 41, "state cut short");
     let (body, digest) = bytes.split_at(bytes.len() - 32);
     ensure!(
@@ -69,11 +89,18 @@ fn read(bytes: &[u8], side: u8) -> Result<(Reader<'_>, u8)> {
         "a contract opened under RISC Zero (opening state format {format}): \
          this release proves with SP1, recover it with the release before"
     );
-    ensure!(format == FORMAT, "unsupported opening state format");
+    ensure!(
+        format <= OWN_KEY,
+        "opening state format {format}, of a later release: update"
+    );
+    ensure!(
+        format == FORMAT || format == OWN_KEY,
+        "unsupported opening state format"
+    );
     ensure!(r.u8()? == DERIVATION, "another key derivation");
     ensure!(r.u8()? == side, "another opening side");
     let phase = r.u8()?;
-    Ok((r, phase))
+    Ok((r, phase, format))
 }
 fn put<T>(w: &mut Writer, value: Option<&T>, encode: impl FnOnce(&T) -> Vec<u8>) {
     w.u8(value.is_some() as u8);
@@ -120,7 +147,7 @@ fn stored_context(base: Option<&Base>, binding: bool, ctx: &Context) -> Context 
 
 impl Holder {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut w = begin(0, self.phase() as u8);
+        let mut w = begin(0, self.phase() as u8, format_of(Some(&self.open)));
         w.bytes(&self.id);
         w.quote(&self.quote);
         w.blob(&self.checkpoint.to_bytes());
@@ -141,7 +168,7 @@ impl Holder {
         finish(w)
     }
     pub fn load(bytes: &[u8], seed: &[u8; 32], ctx: &Context) -> Result<Self> {
-        let (mut r, phase) = read(bytes, 0)?;
+        let (mut r, phase, format) = read(bytes, 0)?;
         let phase = *Phase::ALL
             .get(phase as usize)
             .context("unknown holder phase")?;
@@ -149,6 +176,7 @@ impl Holder {
         let quote = r.quote()?;
         let checkpoint = Checkpoint::from_bytes(r.blob()?)?;
         let open = wire::Open::decode(r.blob()?)?;
+        keyed(format, Some(&open))?;
         let terms = get(&mut r, wire::Terms::decode)?;
         let commit = get(&mut r, wire::Commit::decode)?;
         let hmsg = r.hashes()?;
@@ -294,7 +322,7 @@ impl Holder {
 
 impl Hub {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut w = begin(1, self.phase() as u8);
+        let mut w = begin(1, self.phase() as u8, format_of(self.open.as_ref()));
         w.bytes(&self.secret);
         w.quote(&self.quote);
         put(&mut w, self.id.as_ref(), |id| id.to_vec());
@@ -331,7 +359,7 @@ impl Hub {
         finish(w)
     }
     pub fn load(bytes: &[u8], ctx: &Context) -> Result<Self> {
-        let (mut r, phase) = read(bytes, 1)?;
+        let (mut r, phase, format) = read(bytes, 1)?;
         let phase = *HubPhase::ALL
             .get(phase as usize)
             .context("unknown hub phase")?;
@@ -340,6 +368,7 @@ impl Hub {
         let mut h = Self::with(&secret, quote, None);
         h.id = get(&mut r, |b| Ok(b.try_into()?))?;
         h.open = get(&mut r, wire::Open::decode)?;
+        keyed(format, h.open.as_ref())?;
         h.base = get(&mut r, |b| Ok(Base::from_bytes(b)?))?;
         h.commit = get(&mut r, wire::Commit::decode)?;
         h.kept = get(&mut r, |b| Ok(wire::Choose::decode(b)?.kept))?;
@@ -524,14 +553,15 @@ impl Hub {
     }
     /// Cheap, untrusted metadata for routing only. Never authorizes funding.
     pub fn peek(bytes: &[u8]) -> Result<Peek> {
-        let (mut r, phase) = read(bytes, 1)?;
+        let (mut r, phase, format) = read(bytes, 1)?;
         let phase = *HubPhase::ALL
             .get(phase as usize)
             .context("unknown hub phase")?;
         r.take(32)?;
         r.quote()?;
         let id = get(&mut r, |b| Ok(b.try_into()?))?.context("no opening ID")?;
-        get(&mut r, wire::Open::decode)?.context("no Open")?;
+        let open = get(&mut r, wire::Open::decode)?.context("no Open")?;
+        keyed(format, Some(&open))?;
         let base = get(&mut r, |b| Ok(Base::from_bytes(b)?))?.context("no Base")?;
         get(&mut r, wire::Commit::decode)?;
         get(&mut r, wire::Choose::decode)?;
@@ -667,19 +697,20 @@ mod risc_zero {
             assert!(e.to_string().contains("opened under RISC Zero"), "{e}");
             assert!(e.to_string().contains("format 7"), "{e}");
         }
-        let e = Hub::peek(&as_format(HUB_FUNDED, FORMAT + 2))
+        let e = Hub::peek(&as_format(HUB_FUNDED, OWN_KEY + 1))
             .map(|_| ())
             .unwrap_err();
-        assert_eq!(e.to_string(), "unsupported opening state format");
+        assert_eq!(
+            e.to_string(),
+            "opening state format 10, of a later release: update"
+        );
     }
 
     /// Told by its header alone, for a wallet to list it as such.
     #[test]
     fn a_risc_zero_snapshot_is_told_by_its_header() {
-        for format in [5, 6] {
-            assert!(super::risc_zero(&as_format(HOLDER_FUNDED, format)[..6]));
-        }
-        for format in [FORMAT, 4, 8] {
+        assert!(super::risc_zero(&as_format(HOLDER_FUNDED, RISC_ZERO)[..6]));
+        for format in [FORMAT, OWN_KEY, 4, 5, WHOLE_SATOSHIS] {
             assert!(!super::risc_zero(&as_format(HOLDER_FUNDED, format)));
         }
         assert!(!super::risc_zero(b"LCOS"));

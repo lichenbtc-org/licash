@@ -24,7 +24,7 @@ use lichen_btc::{
 };
 use lichen_contract::PartyPubKeys;
 use lichen_wots::{WotsParams, WotsPublic};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use crate::{
     graph::{HolderPub, HubPub},
@@ -507,7 +507,16 @@ pub struct Open {
     /// Where the default returns her reserve and what the Hub keeps of it,
     /// which Base commits to ([`licash::base::Close`]).
     pub close: CloseOffer,
+    /// The Groth16 key of her own setup of SP1's circuit the contract's
+    /// proofs verify under, whose digest Base binds ([`Recipe::setup`]):
+    /// none for SP1's public one. Last on the wire, and only there (its
+    /// [`OWN_KEY_BYTES`]), so that an Open of SP1's key is as it was.
+    pub setup: Option<Arc<lichen_babe::sp1::Key>>,
 }
+
+/// The size of [`Open::setup`] on the wire: gnark's encoding of a key of
+/// SP1's circuit, which has no commitments.
+pub const OWN_KEY_BYTES: usize = 492;
 
 /// The Hub's deposit that swaps her reserve for notes, as she names it: the
 /// script the default pays her reserve to, and the fee the Hub keeps of it
@@ -549,6 +558,9 @@ message!(
         }
         w.blob(self.close.script.as_bytes());
         w.u64(self.close.fee);
+        if let Some(key) = &self.setup {
+            w.bytes(key.bytes());
+        }
     },
     {
         let party = r.party()?;
@@ -576,6 +588,20 @@ message!(
             script: ScriptBuf::from_bytes(r.blob()?.to_vec()),
             fee: r.u64()?,
         };
+        // Her own key, or none: SP1's is named by its absence alone.
+        let setup = match r.0.len() {
+            0 => None,
+            OWN_KEY_BYTES => {
+                let key = lichen_babe::sp1::Key::from_gnark(r.take(OWN_KEY_BYTES)?)?;
+                ensure!(mock == 0, "a key of her own under mock trust");
+                ensure!(
+                    key.digest() != lichen_babe::sp1::setup_digest(),
+                    "SP1's public key, named as her own"
+                );
+                Some(Arc::new(key))
+            }
+            n => anyhow::bail!("{n} bytes past her Open: not a key of SP1's circuit"),
+        };
         Self {
             party,
             claim_key,
@@ -586,6 +612,7 @@ message!(
             request_keys,
             funded: FundedNotes { ephemeral, outputs },
             close,
+            setup,
         }
     }
 );
@@ -791,7 +818,7 @@ message!(
 );
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     #[test]
     fn envelopes_are_whole_and_versioned() {
@@ -878,6 +905,7 @@ mod tests {
                 script: ScriptBuf::from_bytes(vec![0x51, 0x20, 7, 7]),
                 fee: 700,
             },
+            setup: None,
         };
         let encoded = open.encode();
         assert_eq!(Open::decode(&encoded).unwrap(), open);
@@ -894,5 +922,78 @@ mod tests {
         let mut empty = open.clone();
         empty.funded.outputs.clear();
         assert!(Open::decode(&empty.encode()).is_err());
+    }
+
+    /// A key of SP1's circuit other than SP1's: its first two input points
+    /// swapped (each in its group; no setup's, which tests need not).
+    pub(crate) fn own_key() -> Arc<lichen_babe::sp1::Key> {
+        let mut bytes = sp1_verifier::GROTH16_VK_BYTES.to_vec();
+        let (k0, k1) = (292, 324);
+        let first: Vec<u8> = bytes[k0..k1].to_vec();
+        bytes.copy_within(k1..k1 + 32, k0);
+        bytes[k1..k1 + 32].copy_from_slice(&first);
+        Arc::new(lichen_babe::sp1::Key::from_gnark(&bytes).unwrap())
+    }
+
+    /// Her own key rides last on her Open, whole or not at all: SP1's own
+    /// is named by its absence alone, and none rides under mock trust.
+    #[test]
+    fn an_open_carries_her_own_key_last_and_only_a_key_of_her_own() {
+        let keys = crate::keys::HolderKeys::derive(&[1; 32], &[2; 32]);
+        let output = licash::spend::Output::new(
+            licash::amount::Msat::sats(4),
+            licash::crypto::Point::from_projective(&licash::crypto::generator_mul(&4u64.into())),
+            [4; 32],
+        )
+        .unwrap();
+        let open = Open {
+            party: keys.party.public(),
+            claim_key: keys.claim_key(),
+            deposit: OutPoint::null(),
+            coin: TxOut {
+                value: lichen_btc::bitcoin::Amount::from_sat(1000),
+                script_pubkey: ScriptBuf::from_bytes(vec![0x51]),
+            },
+            wanted: Wanted {
+                request_height: 100,
+                close_height: 1000,
+                response_window: 24,
+            },
+            mock: false,
+            request_keys: [5; 32],
+            funded: FundedNotes {
+                ephemeral: output.blinded(),
+                outputs: vec![output],
+            },
+            close: CloseOffer {
+                script: ScriptBuf::from_bytes(vec![0x51]),
+                fee: 0,
+            },
+            setup: None,
+        };
+        let public = open.encode();
+        let own = Open {
+            setup: Some(own_key()),
+            ..open.clone()
+        };
+        let encoded = own.encode();
+        assert_eq!(encoded.len(), public.len() + OWN_KEY_BYTES);
+        assert_eq!(encoded[..public.len()], public[..]);
+        assert_eq!(Open::decode(&encoded).unwrap(), own);
+        assert_ne!(Open::decode(&encoded).unwrap(), open);
+        // A key cut short, or one byte more.
+        assert!(Open::decode(&encoded[..encoded.len() - 1]).is_err());
+        assert!(Open::decode(&[encoded.as_slice(), &[0]].concat()).is_err());
+        // SP1's own key, as hers.
+        let sp1 = [public.as_slice(), &sp1_verifier::GROTH16_VK_BYTES[..]].concat();
+        let e = Open::decode(&sp1).unwrap_err();
+        assert!(e.to_string().contains("SP1's public key"), "{e}");
+        // Under mock trust.
+        let mock = Open {
+            mock: true,
+            ..own.clone()
+        };
+        let e = Open::decode(&mock.encode()).unwrap_err();
+        assert!(e.to_string().contains("mock"), "{e}");
     }
 }

@@ -24,3 +24,7 @@ lichen-contract = { git = "https://github.com/lichenbtc-org/lichen", rev = "7c26
 licash-statement = { path = "../licash-statement" }
 rand_chacha = "0.3"
 rand_core = { version = "0.6", features = ["getrandom"] }
+
+[dev-dependencies]
+# SP1's Groth16 key, which tests make keys of their own from.
+sp1-verifier = { version = "=6.10.0", default-features = false, features = ["ark"] }
