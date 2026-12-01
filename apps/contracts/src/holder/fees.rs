@@ -283,7 +283,10 @@ mod tests {
         for (raised, what) in [
             (
                 Fees {
-                    spend: Fee { base: Msat::sats(11), ppm: 0 },
+                    spend: Fee {
+                        base: Msat::sats(11),
+                        ppm: 0,
+                    },
                     ..SANE
                 },
                 "payment's base",
@@ -300,7 +303,10 @@ mod tests {
             ),
             (
                 Fees {
-                    lock: Fee { base: Msat::sats(11), ppm: 0 },
+                    lock: Fee {
+                        base: Msat::sats(11),
+                        ppm: 0,
+                    },
                     ..SANE
                 },
                 "lock's base",
@@ -317,7 +323,10 @@ mod tests {
             ),
             (
                 Fees {
-                    refund: Fee { base: Msat::sats(11), ppm: 0 },
+                    refund: Fee {
+                        base: Msat::sats(11),
+                        ppm: 0,
+                    },
                     ..SANE
                 },
                 "refund's base",

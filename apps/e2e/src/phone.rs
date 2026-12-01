@@ -54,7 +54,11 @@ pub fn msat_amount(text: &str) -> u64 {
     };
     let digits: String = whole.chars().filter(char::is_ascii_digit).collect();
     let sat: u64 = digits.parse().unwrap_or(0);
-    let decimals: String = rest.chars().take_while(char::is_ascii_digit).take(3).collect();
+    let decimals: String = rest
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .take(3)
+        .collect();
     let thousandths: u64 = format!("{decimals:0<3}").parse().unwrap_or(0);
     sat.saturating_mul(1_000).saturating_add(thousandths)
 }

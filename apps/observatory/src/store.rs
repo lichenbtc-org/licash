@@ -12,8 +12,8 @@ use std::{
 };
 
 use anyhow::{bail, Context};
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use licash_wallet::Msat;
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Serialize;
 
 /// The schema this version writes. A file of a later one is refused. It is

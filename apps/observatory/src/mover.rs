@@ -1038,7 +1038,10 @@ mod tests {
     fn a_payout_may_cost_what_the_deposit_leaves_of_the_quote() {
         // 300 sat quoted, a deposit of 2,000 asking 2,100: 200 left.
         let quoted = Msat::sats(300);
-        assert_eq!(payout_allowance(quoted, 2_000, 2_100), Some(Msat::sats(200)));
+        assert_eq!(
+            payout_allowance(quoted, 2_000, 2_100),
+            Some(Msat::sats(200))
+        );
         assert_eq!(payout_allowance(quoted, 2_000, 2_300), Some(Msat::ZERO));
         assert_eq!(payout_allowance(quoted, 2_000, 2_301), None);
         assert_eq!(payout_allowance(quoted, 2_000, u64::MAX), None);
@@ -1046,7 +1049,10 @@ mod tests {
         assert_eq!(payout_allowance(quoted, 2_000, 1_999), None);
         // What is quoted to the msat counts to the msat.
         let quoted = Msat::from_msat(300_500);
-        assert_eq!(payout_allowance(quoted, 2_000, 2_100), Some(Msat::from_msat(200_500)));
+        assert_eq!(
+            payout_allowance(quoted, 2_000, 2_100),
+            Some(Msat::from_msat(200_500))
+        );
     }
 
     #[test]

@@ -1696,10 +1696,7 @@ fn status(data: &Path, json: bool, latest: u32, details: bool) -> anyhow::Result
             format!(
                 "{}, fee {}",
                 msat(s.amount),
-                licash_notify::msat_rate(
-                    i64::try_from(s.fee.msat()).unwrap_or(i64::MAX),
-                    s.amount
-                )
+                licash_notify::msat_rate(i64::try_from(s.fee.msat()).unwrap_or(i64::MAX), s.amount)
             )
         })
         .collect();

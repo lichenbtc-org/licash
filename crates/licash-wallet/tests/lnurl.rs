@@ -122,7 +122,10 @@ async fn a_lightning_address_is_paid_by_an_invoice_its_service_makes() {
     let made = invoice(Currency::Signet, 2_100_000, METADATA);
     let asking = format!("{CALLBACK}&amount=2100000");
     service.answer(&asking, 200, json!({ "pr": made, "routes": [] }));
-    assert_eq!(wallet.lnurl_invoice(&pay, Msat::sats(2_100)).await.unwrap(), made);
+    assert_eq!(
+        wallet.lnurl_invoice(&pay, Msat::sats(2_100)).await.unwrap(),
+        made
+    );
     assert_eq!(service.asked(), [ASKED.to_owned(), asking]);
     // Read as any invoice, to pay through a provider.
     assert_eq!(

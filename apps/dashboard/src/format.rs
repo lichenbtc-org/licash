@@ -42,7 +42,11 @@ pub fn amount(value: i64, unit: Unit) -> String {
                 format!("{sign}{} sat", grouped(sat))
             } else {
                 let decimals = format!("{rest:03}");
-                format!("{sign}{}.{} sat", grouped(sat), decimals.trim_end_matches('0'))
+                format!(
+                    "{sign}{}.{} sat",
+                    grouped(sat),
+                    decimals.trim_end_matches('0')
+                )
             }
         }
         Unit::Count => grouped(value),

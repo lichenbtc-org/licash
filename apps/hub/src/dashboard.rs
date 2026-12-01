@@ -10,8 +10,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
-use licash_contracts::hub::Summary;
 use licash::amount::Msat;
+use licash_contracts::hub::Summary;
 use licash_dashboard::{Probe, Report, Series, Unit};
 use licash_hub::{Event, ForwardRecord, Ledger, LockRecord, Notes, Notice, Settled};
 use rusqlite::Connection;

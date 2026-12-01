@@ -54,7 +54,10 @@ fn address(hex: &str) -> Address {
 /// What `file` holds and has pending, in whole sat.
 fn available(file: &Path) -> (u64, u64) {
     let (available, pending) = available_msat(file);
-    assert!(available % 1_000 == 0 && pending % 1_000 == 0, "{available} {pending}");
+    assert!(
+        available % 1_000 == 0 && pending % 1_000 == 0,
+        "{available} {pending}"
+    );
     (available / 1_000, pending / 1_000)
 }
 
@@ -732,10 +735,16 @@ fn notes_swap_between_hubs_through_a_provider() {
     let record = swaps.until(|r| r.stage == licash_swaps::Stage::Done);
     let (fee, paid) = (Msat::from_msat(1_200), Msat::from_msat(21_200));
     let amount = Msat::sats(20);
-    assert_eq!((record.amount, record.fee, record.paid), (amount, fee, paid));
+    assert_eq!(
+        (record.amount, record.fee, record.paid),
+        (amount, fee, paid)
+    );
     assert_eq!((swaps.held(&a), swaps.held(&b)), (21_200, 179_000));
     ok(wallet(&alice, &["resume"], None));
-    assert_eq!(available_msat(&alice), (100_000 - 21_200 - 1_000 + 20_000, 0));
+    assert_eq!(
+        available_msat(&alice),
+        (100_000 - 21_200 - 1_000 + 20_000, 0)
+    );
 
     // Beyond what the provider swaps: nothing is locked.
     failed(swap("151"), 1, "swaps 5 sat to");
@@ -1136,7 +1145,8 @@ fn a_payment_at_a_hub_holding_too_little_swaps_there_first_within_its_fees() {
     // fee of 1 and 1% (1.31), A's of 1 on the lock and B's, 3.31 in all.
     // Refused unless allowed, nothing locked.
     let (from, to, provider) = (a.url(), b.url(), swaps.url());
-    let swapping = format!("paying 30 sat at {to} swaps 31 sat from {from} through {provider} first");
+    let swapping =
+        format!("paying 30 sat at {to} swaps 31 sat from {from} through {provider} first");
     failed(
         pay("30", &[]),
         1,

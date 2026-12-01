@@ -543,7 +543,10 @@ pub fn code_hubs<T: Transport>(
         };
         let held = |b: &licash_wallet::Balance| at(&b.hub).then_some(b.available + b.pending);
         let held = (balance.iter().filter_map(held))
-            .fold(licash::amount::Msat::ZERO, licash::amount::Msat::saturating_add)
+            .fold(
+                licash::amount::Msat::ZERO,
+                licash::amount::Msat::saturating_add,
+            )
             .sat_floor();
         let live = contracts.iter().filter(|c| c.live(tip) && c.at(&urls));
         let caps: u64 = live.map(|c| u64::from(c.cap)).sum();
@@ -1074,11 +1077,7 @@ fn funded_notes<T: Transport>(
         "{funded} sat are {} notes at the hub, more than the {most} a claim names: fund {} \
          sat, say",
         outputs.len(),
-        fundable(
-            &sat_denominations(&quote.keyset),
-            most,
-            funded
-        )
+        fundable(&sat_denominations(&quote.keyset), most, funded)
     );
     Ok(licash_contract::wire::FundedNotes { ephemeral, outputs })
 }

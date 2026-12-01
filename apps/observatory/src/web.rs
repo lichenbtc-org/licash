@@ -1026,7 +1026,10 @@ fn hub_body(view: &View, hub: &HubView) -> String {
             terms.push(("Pay over Lightning", format::terms(&l.pay)));
             terms.push(("Largest Lightning payment", format::msat(l.max_pay)));
             terms.push(("Receive over Lightning", format::terms(&l.receive)));
-            terms.push(("Lightning received", span_msat(l.min_receive, l.max_receive)));
+            terms.push((
+                "Lightning received",
+                span_msat(l.min_receive, l.max_receive),
+            ));
         }
         None => terms.push(("Lightning", "Not offered".into())),
     }

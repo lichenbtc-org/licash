@@ -251,7 +251,12 @@ pub async fn open_paid(
     chain: Option<&str>,
     hub: &str,
     asked: Asked,
-    (provider, from, max_fee, fee_rate): (Provider, String, Option<licash_wallet::Msat>, Option<u64>),
+    (provider, from, max_fee, fee_rate): (
+        Provider,
+        String,
+        Option<licash_wallet::Msat>,
+        Option<u64>,
+    ),
     json: bool,
 ) -> anyhow::Result<()> {
     let node = node(chain)?;

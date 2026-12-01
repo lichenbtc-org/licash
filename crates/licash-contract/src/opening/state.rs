@@ -579,7 +579,10 @@ mod whole_satoshis {
             panic!("format {format} read")
         };
         let why = format!("{why:#}");
-        assert!(why.contains(&format!("format {format}, of notes in whole satoshis")), "{why}");
+        assert!(
+            why.contains(&format!("format {format}, of notes in whole satoshis")),
+            "{why}"
+        );
     }
 
     #[test]

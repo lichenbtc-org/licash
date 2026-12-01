@@ -190,10 +190,17 @@ async fn a_round_probes_every_url_and_keeps_the_terms() {
     assert_eq!(hub.health.uptime, Some(0.5));
     assert_eq!(hub.health.probes, 6);
     assert_eq!(hub.health.urls.len(), 2);
-    assert_eq!(hub.inbound, Msat::sats(250_000), "the provider moves into it");
+    assert_eq!(
+        hub.inbound,
+        Msat::sats(250_000),
+        "the provider moves into it"
+    );
     let provider = &view.providers[0];
     assert_eq!(provider.health.uptime, Some(1.0));
-    assert_eq!(provider.hubs, vec![(HUB_KEY.to_owned(), Msat::sats(250_000))]);
+    assert_eq!(
+        provider.hubs,
+        vec![(HUB_KEY.to_owned(), Msat::sats(250_000))]
+    );
 
     // Ranked: the provider first by uptime.
     assert_eq!(view.boards.uptime[0].id, PROVIDER_KEY);
@@ -298,7 +305,14 @@ async fn the_pages_show_what_was_seen() {
     let started = action(Kind::Hub, HUB_KEY, Outcome::Running, 2);
     let id = w.store.action_started(&started).unwrap();
     w.store
-        .action_ended(id, store::now(), Outcome::Done, Some(Msat::sats(2)), None, None)
+        .action_ended(
+            id,
+            store::now(),
+            Outcome::Done,
+            Some(Msat::sats(2)),
+            None,
+            None,
+        )
         .unwrap();
     let id = w.store.action_started(&started).unwrap();
     w.store
@@ -600,7 +614,14 @@ fn a_move_on_bitcoin_is_timed_by_its_swap_and_others_by_all_of_them() {
     let hub = action(Kind::Hub, HUB_KEY, Outcome::Running, 3);
     let id = store.action_started(&hub).unwrap();
     store
-        .action_ended(id, store::now(), Outcome::Done, Some(Msat::sats(3)), None, None)
+        .action_ended(
+            id,
+            store::now(),
+            Outcome::Done,
+            Some(Msat::sats(3)),
+            None,
+            None,
+        )
         .unwrap();
     let moves = store.actions_since(0).unwrap();
     let by = |kind: Kind| moves.iter().find(|a| a.kind == kind.key()).unwrap();

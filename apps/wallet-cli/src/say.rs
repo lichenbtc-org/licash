@@ -307,7 +307,10 @@ mod tests {
         assert_eq!(sat(msat(500)), "0.5 sat");
         assert_eq!(sat(msat(1_234_567_001)), "1,234,567.001 sat");
         assert_eq!(sat(Msat::sats(2_000)), "2,000 sat");
-        assert_eq!(plus(msat(10_000_000), msat(12_500)), "10,000 + 12.5 sat (0.13%)");
+        assert_eq!(
+            plus(msat(10_000_000), msat(12_500)),
+            "10,000 + 12.5 sat (0.13%)"
+        );
         assert_eq!(fee_of(msat(1), msat(1_000)), "0.001 sat (0.10%)");
         assert_eq!(fee_of(Msat::ZERO, msat(1_000)), "None");
         assert_eq!(between(msat(100), Msat::sats(4)), "0.1 to 4 sat");

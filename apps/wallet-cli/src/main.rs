@@ -1042,12 +1042,12 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         }
         Command::Balance { details } => {
             let balance = wallet.balance()?;
-            let rows = balance
-                .iter()
-                .map(|b| json!({
+            let rows = balance.iter().map(|b| {
+                json!({
                     "hub": b.hub, "available": say::json_sat(b.available),
                     "pending": say::json_sat(b.pending),
-                }));
+                })
+            });
             let total: Msat = balance.iter().map(|b| b.available).sum();
             let mut lines = vec![format!("balance  {}", say::sat(total))];
             let pending: Msat = balance.iter().map(|b| b.pending).sum();
@@ -1698,10 +1698,7 @@ pub(crate) fn accept_raise(e: licash_wallet::Error, json: bool) -> anyhow::Resul
     };
     let terminal = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
     if !json && terminal {
-        eprint!(
-            "{}. Pay {asked} in fees? [y/N] ",
-            say::terminal(&reason)
-        );
+        eprint!("{}. Pay {asked} in fees? [y/N] ", say::terminal(&reason));
         std::io::stderr().flush()?;
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer)?;
@@ -1897,7 +1894,9 @@ async fn discover(
             }
             Answer::Bridge(info) => {
                 let trusted = at_trusted(info);
-                let most = |m: Option<u64>| m.map_or("no limit".to_owned(), |m| say::sat(Msat::from_msat(m)));
+                let most = |m: Option<u64>| {
+                    m.map_or("no limit".to_owned(), |m| say::sat(Msat::from_msat(m)))
+                };
                 let address = if info.lightning_address.is_some() {
                     "  address"
                 } else {

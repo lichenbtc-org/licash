@@ -1565,7 +1565,11 @@ pub async fn donation_providers_with<T: Transport>(
     providers.sort_by(|a, b| {
         let key = |p: &DonationProvider| {
             let (stocked, donations) = (p.address.stocked, &p.address.donations);
-            (!stocked, donations.fee.due(Msat::sats(10_000)), donations.url.clone())
+            (
+                !stocked,
+                donations.fee.due(Msat::sats(10_000)),
+                donations.url.clone(),
+            )
         };
         key(a).cmp(&key(b))
     });

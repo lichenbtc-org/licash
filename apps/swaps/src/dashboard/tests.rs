@@ -91,12 +91,15 @@ fn now_card(report: &Report, title: &str) -> (Option<i64>, String) {
         .map(|c| (&c.title, &c.value))
         .find(|(t, _)| *t == title)
     {
-        Some((_, Value::Now {
-            value,
-            unit,
-            detail,
-            ..
-        })) => (value.map(|v| in_sat(*unit, v)), detail.clone()),
+        Some((
+            _,
+            Value::Now {
+                value,
+                unit,
+                detail,
+                ..
+            },
+        )) => (value.map(|v| in_sat(*unit, v)), detail.clone()),
         _ => panic!("no card {title} of a value now"),
     }
 }
@@ -626,7 +629,10 @@ fn a_wallet_file_of_whole_satoshis_is_not_read() {
     let dir = tempfile::tempdir().unwrap();
     drop(provider(dir.path()));
     let conn = Connection::open(dir.path().join("wallet.sqlite")).unwrap();
-    for (component, older) in [("provider", PROVIDER_VERSION - 1), ("wallet", WALLET_VERSION - 1)] {
+    for (component, older) in [
+        ("provider", PROVIDER_VERSION - 1),
+        ("wallet", WALLET_VERSION - 1),
+    ] {
         conn.execute(
             "UPDATE schema_versions SET version = ?1 WHERE component = ?2",
             params![older, component],

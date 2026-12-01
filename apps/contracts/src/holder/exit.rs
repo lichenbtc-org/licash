@@ -309,7 +309,10 @@ pub async fn drive<T: Transport, C: Chain>(
             (balance.iter())
                 .filter(|b| urls.contains(&b.hub))
                 .map(pick)
-                .fold(licash::amount::Msat::ZERO, licash::amount::Msat::saturating_add)
+                .fold(
+                    licash::amount::Msat::ZERO,
+                    licash::amount::Msat::saturating_add,
+                )
         };
         let others: Vec<Contract> = (live.iter())
             .filter(|o| o.id != c.id && o.at(&urls) && due[&o.id].1 > tip)

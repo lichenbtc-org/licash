@@ -1114,8 +1114,9 @@ async fn forced_closed_on_a_silent_hub(leaf: bool) -> Result<()> {
     // 3 000 sat of notes at the hub: 7 of them.
     let payment = pay(&hub, &at.join("seed"), &url, &wallet.address(), 3_000)?;
     wallet.receive(&payment)?;
-    let available =
-        |w: &Wallet<Http>| -> Result<u64> { Ok(sat(w.balance()?.iter().map(|b| b.available).sum())) };
+    let available = |w: &Wallet<Http>| -> Result<u64> {
+        Ok(sat(w.balance()?.iter().map(|b| b.available).sum()))
+    };
     ensure!(available(&wallet)? == 3_000);
 
     // Not before F is buried: nothing taken.
@@ -1575,8 +1576,9 @@ async fn a_holder_claims_the_notes_a_frozen_bridge_exported_her_on_a_silent_hub(
         (imported.amount, imported.locks, imported.locked) == (exported.amount, 2, exported.locked),
         "{imported:?}"
     );
-    let available =
-        |w: &Wallet<Http>| -> Result<u64> { Ok(sat(w.balance()?.iter().map(|b| b.available).sum())) };
+    let available = |w: &Wallet<Http>| -> Result<u64> {
+        Ok(sat(w.balance()?.iter().map(|b| b.available).sum()))
+    };
     ensure!(available(&wallet)? == 3_000);
 
     // Past the locks' expiry at any depth the hub takes, well before her
@@ -3683,12 +3685,16 @@ async fn a_force_close_claims_an_unsettled_locks_refund_once_expired_at_depth() 
         .map(|c| c.assert_height)
         .max())
     .context("no contract")?;
-    let refused = wallet.lock(&url, &bob, Msat::sats(1_000), hash, Some(late)).await;
+    let refused = wallet
+        .lock(&url, &bob, Msat::sats(1_000), hash, Some(late))
+        .await;
     ensure!(
         matches!(&refused, Err(licash_wallet::Error::Invalid(why)) if why.contains("unprotected")),
         "{refused:?}"
     );
-    let lock = wallet.lock(&url, &bob, Msat::sats(1_000), hash, Some(expiry)).await?;
+    let lock = wallet
+        .lock(&url, &bob, Msat::sats(1_000), hash, Some(expiry))
+        .await?;
     ensure!(lock.state == licash_wallet::LockState::Locked, "{lock:?}");
     let left = available(&wallet)?;
     ensure!(left == 4_096, "{left} left");
@@ -3843,7 +3849,9 @@ async fn uncertified_refund(
     let expiry = rt.height()? + 6;
     let bob = licash::address::OwnerKeys::from_seed(&[0xbb; 32])?.address();
     let hash = licash::spend::lock_hash(&[7; 32]);
-    let lost = wallet.lock(&url, &bob, Msat::sats(1_000), hash, Some(expiry)).await;
+    let lost = wallet
+        .lock(&url, &bob, Msat::sats(1_000), hash, Some(expiry))
+        .await;
     ensure!(
         matches!(&lost, Err(licash_wallet::Error::Pending { .. })),
         "{lost:?}"

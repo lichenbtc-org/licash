@@ -400,10 +400,13 @@ mod tests {
         let guard = Guard::open(dir.path());
         assert!(guard.paused());
         // Kept in millisatoshis, it reads.
-        keep(dir.path(), &Kept {
-            baseline: vec![of(4, 2)],
-            paused: None,
-        })
+        keep(
+            dir.path(),
+            &Kept {
+                baseline: vec![of(4, 2)],
+                paused: None,
+            },
+        )
         .unwrap();
         let kept = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
         assert!(kept.contains(r#""denom_msat": 4000"#), "{kept}");

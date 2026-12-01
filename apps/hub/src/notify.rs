@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
-use licash_hub::{Event, Hub, Ledger, Notice, Settled};
 use licash::amount::Msat;
+use licash_hub::{Event, Hub, Ledger, Notice, Settled};
 // Notes count millisatoshis, read as satoshis of up to three decimals.
 use licash_notify::{
     list, msat as sat, msat_rate, short, Item, Message, Outbox, Priority, Relay, Target, Timing,
@@ -474,7 +474,10 @@ mod tests {
             fee: Msat::from_msat(101),
         };
         let body = message(&event(&released)).body;
-        assert!(body.contains("• Amount: 1.5 sat\n• Income: 0.101 sat (6.7%)"), "{body}");
+        assert!(
+            body.contains("• Amount: 1.5 sat\n• Income: 0.101 sat (6.7%)"),
+            "{body}"
+        );
     }
 
     #[test]

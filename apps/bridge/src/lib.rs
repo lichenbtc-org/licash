@@ -436,7 +436,11 @@ impl<T: Transport> Bridge<T> {
             Ok((accounts.len(), owed, store::meta(c)?.frozen_at.is_some()))
         })?;
         let balance = self.wallet.balance().map_err(wallet_error)?;
-        let held = (balance.iter().map(|b| b.available + b.pending).sum::<Msat>()).msat();
+        let held = (balance
+            .iter()
+            .map(|b| b.available + b.pending)
+            .sum::<Msat>())
+        .msat();
         Ok(Status {
             accounts,
             owed,

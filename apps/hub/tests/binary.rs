@@ -604,7 +604,8 @@ fn own_lock(data: &Path, hash: [u8; 32]) -> String {
     let e = Ephemeral::random();
     let payee = OwnerKeys::from_seed(&[3; 32]).unwrap().address();
     let pay =
-        spend::Output::from_derivation(&e.derive(&payee, Msat::sats(4), Branch::Pay, 0).unwrap()).unwrap();
+        spend::Output::from_derivation(&e.derive(&payee, Msat::sats(4), Branch::Pay, 0).unwrap())
+            .unwrap();
     let keyset = *hub.info().keysets[0].id();
     let lock = hub.lock_own(&keyset, e.public(), vec![pay], terms).unwrap();
     hex::encode(lock.proposal.id().as_bytes())

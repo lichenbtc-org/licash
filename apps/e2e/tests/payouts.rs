@@ -5,8 +5,8 @@
 
 use anyhow::Context;
 use bitcoin::FeeRate;
-use licash_api::swaps::State;
 use licash::Msat;
+use licash_api::swaps::State;
 use licash_e2e::{until, Eco};
 use licash_nostr::{wallet::payout_providers, Route};
 use licash_wallet::{LockState, PayoutState};

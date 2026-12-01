@@ -3,17 +3,17 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
+use licash::amount::Msat;
 use licash_contracts::hub::Summary;
 use licash_dashboard::{
     grouped, Better, Card, Cell, Check, Column, Measure, Page, Panel, Ref, Report, Row, Table,
     Tone, Unit, Value,
 };
-use licash::amount::Msat;
 use licash_hub::{Notice, Settled};
 
 use super::{
-    flows, levels, lock_kinds, msat, of_sat, reason, set_name, Records, CONTRACT, DEPOSIT, HOLDERS, HUB, LOCK,
-    LOCKED, PAY, RECEIVE, RECENT, TRANSFER,
+    flows, levels, lock_kinds, msat, of_sat, reason, set_name, Records, CONTRACT, DEPOSIT, HOLDERS,
+    HUB, LOCK, LOCKED, PAY, RECEIVE, RECENT, TRANSFER,
 };
 
 const DAY: i64 = 86_400;
@@ -343,7 +343,12 @@ fn under_way(r: &Records, state: &Now) -> Table {
     for x in r.receipts.iter().flatten().filter(|x| x.state == "open") {
         rows.push((
             i64::MAX,
-            asked(x.created_at, RECEIVE, msat(Msat::from_msat(x.msat)), "invoice open"),
+            asked(
+                x.created_at,
+                RECEIVE,
+                msat(Msat::from_msat(x.msat)),
+                "invoice open",
+            ),
         ));
     }
     let deposits = r.deposits.iter().flatten();

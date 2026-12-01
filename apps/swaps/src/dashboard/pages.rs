@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use licash::amount::Msat;
 use licash_dashboard::{
     grouped, span, Better, Card, Cell, Check, Column, Measure, Page, Panel, Ref, Report, Row,
     Table, Tone, Unit, Value,
 };
-use licash::amount::Msat;
 use licash_swaps::Notice;
 
 use super::{flows, levels, short, Hub, Records, Swap, NEVER_CLAIMED};
@@ -211,7 +211,10 @@ fn recent(r: &Records) -> Table {
                     "taken".into(),
                     format!("{} → {}", short(from), short(to)),
                     Some(msat(*amount)),
-                    format!("fee {}", licash_dashboard::msat_fee(msat(*fee), msat(*amount))),
+                    format!(
+                        "fee {}",
+                        licash_dashboard::msat_fee(msat(*fee), msat(*amount))
+                    ),
                 ),
                 Some(Notice::Done { id, amount, fee }) => (
                     Tone::Good,

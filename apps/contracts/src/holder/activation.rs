@@ -376,7 +376,10 @@ pub(super) fn at_stake<T: Transport>(
         *at = at.saturating_add(claim.value);
     }
     // In the whole satoshis a claim of them is owed.
-    Ok(stake.into_iter().map(|(id, v)| (id, v.sat_floor())).collect())
+    Ok(stake
+        .into_iter()
+        .map(|(id, v)| (id, v.sat_floor()))
+        .collect())
 }
 
 /// The owed locks of `base`'s keyset, activated at depth by `tip`, whose
