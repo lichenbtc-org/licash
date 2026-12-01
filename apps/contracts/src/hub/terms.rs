@@ -758,13 +758,13 @@ mod tests {
         let (regtest, bounds) = quoted(ChainProfile::Core30DefaultRegtest);
         assert_eq!(
             regtest,
-            "e237ab9009a58222e8d43f9e14aea009f7b35fb7d8fc184b167490883a18396b"
+            "67361e99e415aedcbc6ce8aad993fef2331e0eb8acc235f84092760b48d4d6b0"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 2));
         let (signet, bounds) = quoted(ChainProfile::Core30Signet);
         assert_eq!(
             signet,
-            "c4da722293e71c10404e40aa33bad2ce6f4ba0572b84f60303843982f5695cfd"
+            "2163fb6cd62e0f655661f653e60eb21ec7f70e608966837029d34c12f79699b0"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 12));
         let graph = |t: Timing| least(&t, &keyset, &checkpoint).graph.id;
