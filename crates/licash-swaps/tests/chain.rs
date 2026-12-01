@@ -1,0 +1,481 @@
+//! Invoices paid in notes through a peer provider: a client at hub A asks
+//! provider T to pay the invoice of a receipt provider R took at hub B,
+//! where the client holds nothing and R takes no lock from A. T pays it as
+//! R's client, from its notes at B, a hub it trusts; R pays its receipt in
+//! notes; the payee's claim pays both locks back. No Lightning payment.
+
+#[allow(dead_code)]
+#[path = "../../licash-wallet/tests/net/mod.rs"]
+mod net;
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+use licash::spend::{lock_hash, ChainProfile};
+use licash_api::{
+    swaps::{self, LightningRequest, ReceiveRequest},
+    Fee, Hex, ReceiveState,
+};
+use licash_hub::Timing;
+use licash_lightning::fake::Fake;
+use licash_swaps::{Config, Provider, ReceiveTerms, Stage};
+use licash_wallet::{LockState, Response, Transport, Wallet};
+use net::{Net, TIMING};
+
+const A: &str = "http://a.test";
+const B: &str = "http://b.test";
+/// The provider the client pays through, at A and B.
+const T: &str = "http://t.test";
+/// The provider whose node made the invoice, at B.
+const R: &str = "http://r.test";
+const FEE: Fee = Fee { base: 1, ppm: 0 };
+const TIMED: Timing = Timing {
+    window: 144,
+    max_lag: 3600,
+    ..TIMING
+};
+const CONFIG: Config = Config {
+    fee: Fee { base: 1, ppm: 0 },
+    min: 5,
+    max: 150,
+    margin: 6,
+    confirm: 4,
+};
+const RECEIVES: ReceiveTerms = ReceiveTerms {
+    fee: Fee { base: 2, ppm: 0 },
+    min: 10,
+    max: 500,
+    max_open: 3,
+};
+const HELD: u64 = 3_000;
+
+fn terms(node: &Fake) -> swaps::Lightning {
+    swaps::Lightning {
+        node: node.pubkey(),
+        fee: Fee {
+            base: 2,
+            ppm: 10_000,
+        },
+        max: 2_000,
+        slack: 24,
+        notes: Vec::new(),
+    }
+}
+
+/// T, of `provider`: paying invoices through `node`, trusting B and A's
+/// notes up to 1,000, and paying through the peer at `peer`, if any.
+fn t_provider(
+    provider: Provider<Routes>,
+    node: &Arc<Fake>,
+    peer: Option<&str>,
+) -> Provider<Routes> {
+    let t = (provider.pay_lightning(node.clone(), terms(node)))
+        .unwrap()
+        .trust_hub(B, 0)
+        .trust_hub(A, 1_000);
+    match peer {
+        Some(peer) => t.chain_via(peer),
+        None => t,
+    }
+}
+
+type Served = Arc<Mutex<HashMap<&'static str, Arc<Provider<Routes>>>>>;
+
+/// Everyone's way to the hubs, and to the providers in process.
+#[derive(Clone)]
+struct Routes(Arc<Net>, Served);
+
+impl Transport for Routes {
+    fn request(
+        &self,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        let (net, served, url) = (self.0.clone(), self.1.clone(), url.to_owned());
+        // Boxed: a provider asked pays through its wallet, which asks
+        // another through this.
+        let answered: std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send>> =
+            Box::pin(async move {
+                let found = (served.lock().unwrap().iter()).find_map(|(at, p)| {
+                    url.strip_prefix(at)
+                        .map(|path| (path.to_owned(), p.clone()))
+                });
+                let Some((path, provider)) = found else {
+                    return net.serve(&url, body);
+                };
+                let answer = match (path.as_str(), body) {
+                    (swaps::SWAPS_INFO, None) => {
+                        let mut info = provider.info().unwrap();
+                        info.lightning = provider.lightning_now().await;
+                        Ok(serde_json::to_vec(&info).unwrap())
+                    }
+                    (swaps::LIGHTNING_QUOTE, Some(body)) => {
+                        let quote: swaps::LightningQuote = serde_json::from_slice(&body).unwrap();
+                        (provider.quote_invoice(&quote).await)
+                            .map(|answer| serde_json::to_vec(&answer).unwrap())
+                    }
+                    (swaps::LIGHTNING_SWAPS, Some(body)) => {
+                        let request: LightningRequest = serde_json::from_slice(&body).unwrap();
+                        (provider.take_invoice(&request).await)
+                            .map(|answer| serde_json::to_vec(&answer).unwrap())
+                    }
+                    _ => Err(licash_api::Problem::invalid("no such route")),
+                };
+                Ok(match answer {
+                    Ok(body) => Response { status: 200, body },
+                    Err(problem) => Response {
+                        status: problem.code.status(),
+                        body: serde_json::to_vec(&problem).unwrap(),
+                    },
+                })
+            });
+        answered
+    }
+}
+
+struct Eco {
+    net: Arc<Net>,
+    served: Served,
+    dir: tempfile::TempDir,
+    t_node: Arc<Fake>,
+    r_node: Arc<Fake>,
+    payee: Wallet<Routes>,
+    client: Wallet<Routes>,
+}
+
+impl Eco {
+    /// Hubs A and B; R at B, holding 3,000 there, taking receipts and
+    /// paying invoices through its node, trusting B; T at A and B, holding
+    /// 3,000 at B, paying invoices through its own node, trusting B and A's
+    /// notes up to 1,000, paying through R at `peer` if any; a client holding
+    /// 3,000 at A, a payee at B.
+    async fn new(peer: Option<&str>) -> Self {
+        let net = Net::new();
+        net.start_timed(A, FEE, TIMED);
+        net.start_timed(B, FEE, TIMED);
+        let served: Served = Arc::default();
+        let routes = Routes(net.clone(), served.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = |name: &str, seed: u8| {
+            Wallet::create(
+                &dir.path().join(name),
+                &[seed; 32],
+                ChainProfile::Core30DefaultRegtest,
+                routes.clone(),
+            )
+            .unwrap()
+        };
+        let (t, r, payee, client) = (
+            wallet("t.sqlite", 0x71),
+            wallet("r.sqlite", 0x72),
+            wallet("payee.sqlite", 0xd0),
+            wallet("client.sqlite", 0xc1),
+        );
+        for (w, hubs) in [
+            (&t, &[A, B][..]),
+            (&r, &[B]),
+            (&payee, &[B]),
+            (&client, &[A]),
+        ] {
+            for hub in hubs {
+                w.add_hub(hub).await.unwrap();
+            }
+        }
+        t.receive(&net.pay(B, &t.address(), HELD)).unwrap();
+        r.receive(&net.pay(B, &r.address(), HELD)).unwrap();
+        client
+            .receive(&net.pay(A, &client.address(), HELD))
+            .unwrap();
+        let (t_node, r_node) = (Arc::new(Fake::with_key(3)), Arc::new(Fake::with_key(4)));
+        let r = Provider::create(r, CONFIG)
+            .unwrap()
+            .pay_lightning(r_node.clone(), terms(&r_node))
+            .unwrap()
+            .take_receives(r_node.clone(), RECEIVES)
+            .unwrap()
+            .trust_hub(B, 0);
+        let t = t_provider(Provider::create(t, CONFIG).unwrap(), &t_node, peer);
+        served.lock().unwrap().insert(R, Arc::new(r));
+        served.lock().unwrap().insert(T, Arc::new(t));
+        let eco = Self {
+            net,
+            served,
+            dir,
+            t_node,
+            r_node,
+            payee,
+            client,
+        };
+        eco.sync_nodes();
+        eco
+    }
+
+    fn t(&self) -> Arc<Provider<Routes>> {
+        self.served.lock().unwrap()[T].clone()
+    }
+
+    fn r(&self) -> Arc<Provider<Routes>> {
+        self.served.lock().unwrap()[R].clone()
+    }
+
+    /// T stopped and opened again on its file, paying through `peer`.
+    fn reopen_t(&self, peer: Option<&str>) {
+        drop(self.served.lock().unwrap().remove(T));
+        let routes = Routes(self.net.clone(), self.served.clone());
+        let wallet = Wallet::open(&self.dir.path().join("t.sqlite"), routes).unwrap();
+        let t = t_provider(Provider::open(wallet, CONFIG).unwrap(), &self.t_node, peer);
+        self.served.lock().unwrap().insert(T, Arc::new(t));
+    }
+
+    /// R stopped and opened again on its file, trusting B if `trusting`.
+    fn reopen_r(&self, trusting: bool) {
+        drop(self.served.lock().unwrap().remove(R));
+        let routes = Routes(self.net.clone(), self.served.clone());
+        let wallet = Wallet::open(&self.dir.path().join("r.sqlite"), routes).unwrap();
+        let mut r = Provider::open(wallet, CONFIG)
+            .unwrap()
+            .pay_lightning(self.r_node.clone(), terms(&self.r_node))
+            .unwrap()
+            .take_receives(self.r_node.clone(), RECEIVES)
+            .unwrap();
+        if trusting {
+            r = r.trust_hub(B, 0);
+        }
+        self.served.lock().unwrap().insert(R, Arc::new(r));
+    }
+
+    fn sync_nodes(&self) {
+        let height = self.net.view(B).height();
+        self.t_node.tip(height, [0; 32]);
+        self.r_node.tip(height, [0; 32]);
+    }
+
+    /// Mine `blocks` on both hubs' chains, which the providers learn.
+    async fn mine(&self, blocks: u32) {
+        self.net.mine(A, blocks, None);
+        self.net.mine(B, blocks, None);
+        self.sync_nodes();
+        for p in [self.t(), self.r()] {
+            for hub in [A, B] {
+                let _ = p.wallet().add_hub(hub).await;
+            }
+        }
+    }
+
+    /// The payee's receipt at B of `amount` through R, under the preimage
+    /// `[seed; 32]`: its invoice and hash.
+    async fn receive(&self, amount: u64, seed: u8) -> (String, [u8; 32]) {
+        let hash = lock_hash(&[seed; 32]);
+        let request = ReceiveRequest {
+            hub: self.net.hub(B).info().address,
+            address: self.payee.address(),
+            amount,
+            hash: Hex(hash.to_vec()),
+            memo: None,
+            asks: None,
+            description_hash: None,
+        };
+        let receiving = self.r().receive(&request, None).await.unwrap();
+        (receiving.request, hash)
+    }
+
+    /// Both providers follow their receipts and payments: none pending.
+    async fn follow(&self) {
+        for p in [self.r(), self.t()] {
+            let pending = p.follow_receives().await.unwrap();
+            assert!(pending.is_empty(), "{pending:?}");
+            let pending = p.follow_invoices().await.unwrap();
+            assert!(pending.is_empty(), "{pending:?}");
+        }
+    }
+
+    /// The lock R tells the payee to claim.
+    fn payee_lock(&self, hash: &[u8; 32]) -> String {
+        let status = self.r().receive_status(hash).unwrap().unwrap();
+        assert_eq!(status.state, ReceiveState::Locked);
+        hex::encode(status.lock().unwrap().unwrap().as_bytes())
+    }
+}
+
+#[tokio::test]
+async fn a_client_pays_another_providers_receipt_in_notes_through_its_own() {
+    let eco = Eco::new(Some(R)).await;
+    assert!(eco.t().refresh_peers().await.is_empty());
+    let (invoice, hash) = eco.receive(100, 5).await;
+    // T names R's receipts' node, for R's blocks, the wallet's margin, its
+    // lead at B and the heights' slack.
+    let r_notes = eco.r().lightning_now().await.unwrap().notes;
+    let t_notes = eco.t().lightning_now().await.unwrap().notes;
+    assert_eq!(r_notes.len(), 1);
+    assert_eq!(t_notes.len(), 1);
+    let lead = r_notes[0].blocks - licash_swaps::RECEIVE_BLOCKS - 3;
+    assert_eq!(t_notes[0].node, eco.r_node.pubkey());
+    assert_eq!(t_notes[0].blocks, r_notes[0].blocks + 3 + lead + 3);
+    assert!(t_notes[0].hubs.is_empty());
+    // R takes no lock from A: the client pays through T.
+    let tip = eco.net.view(A).height();
+    let paid = eco.client.pay_invoice_via(R, A, &invoice, 100).await;
+    assert!(paid.is_err(), "{paid:?}");
+    let lock = eco
+        .client
+        .pay_invoice_via(T, A, &invoice, 100)
+        .await
+        .unwrap();
+    assert_eq!(lock.state, LockState::Locked);
+    assert_eq!(lock.expiry, tip + t_notes[0].blocks + 3);
+    assert_eq!(lock.amount, t_notes[0].pays(102_000));
+    // T locked to R at B, which took it over: no Lightning payment.
+    let t_locks = eco.t().wallet().locks().unwrap();
+    assert_eq!(t_locks.len(), 1);
+    assert_eq!((t_locks[0].hub.as_str(), t_locks[0].hash), (B, hash));
+    assert!(t_locks[0].expiry + lead + 3 <= lock.expiry);
+    assert!(eco.t_node.sent().is_empty() && eco.r_node.sent().is_empty());
+
+    // The payee's claim pays R, then T, then the client's lock is paid.
+    eco.follow().await;
+    let paying = eco.payee_lock(&hash);
+    eco.payee.claim(B, &paying, &[5; 32]).await.unwrap();
+    eco.follow().await;
+    eco.follow().await;
+    let t_record = eco.t().records(1).unwrap().remove(0);
+    assert_eq!(t_record.stage, Stage::Done);
+    let paid = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(paid.state, LockState::Paid([5; 32]));
+    assert!(eco.t_node.sent().is_empty() && eco.r_node.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_provider_not_chaining_names_no_peers_node() {
+    let eco = Eco::new(None).await;
+    assert!(eco.t().refresh_peers().await.is_empty());
+    let (invoice, _) = eco.receive(100, 6).await;
+    assert!(eco.t().lightning_now().await.unwrap().notes.is_empty());
+    // Paid over Lightning by T, as any other invoice.
+    let quote = swaps::LightningQuote {
+        from: eco.net.hub(A).info().address,
+        request: invoice,
+    };
+    let quoted = eco.t().quote_invoice(&quote).await.unwrap();
+    assert!(!quoted.notes);
+}
+
+#[tokio::test]
+async fn a_peer_declining_the_invoice_has_nothing_locked_by_the_client() {
+    let eco = Eco::new(Some(R)).await;
+    eco.t().refresh_peers().await;
+    let (invoice, _) = eco.receive(100, 7).await;
+    // R no longer trusts B, which T has not heard yet: it still names R's
+    // node, and R declines when asked.
+    eco.reopen_r(false);
+    assert!(eco.r().lightning_now().await.unwrap().notes.is_empty());
+    assert_eq!(eco.t().lightning_now().await.unwrap().notes.len(), 1);
+    let paid = eco.client.pay_invoice_via(T, A, &invoice, 100).await;
+    let Err(licash_wallet::Error::Refused { problem, .. }) = paid else {
+        panic!("{paid:?}");
+    };
+    assert!(problem.message.contains("would not pay"), "{problem:?}");
+    assert!(eco.client.locks().unwrap().is_empty());
+    assert!(eco.t().wallet().locks().unwrap().is_empty());
+    // Once T asks R again, it names its node no more.
+    eco.t().refresh_peers().await;
+    assert!(eco.t().lightning_now().await.unwrap().notes.is_empty());
+}
+
+#[tokio::test]
+async fn a_peer_unreachable_once_the_client_locked_fails_the_payment_locking_nothing() {
+    let eco = Eco::new(Some(R)).await;
+    eco.t().refresh_peers().await;
+    let (invoice, _) = eco.receive(100, 8).await;
+    let t_notes = eco.t().lightning_now().await.unwrap().notes;
+    let tip = eco.net.view(A).height();
+    let parsed: lightning_invoice::Bolt11Invoice = invoice.parse().unwrap();
+    let hash = *parsed.payment_hash().as_ref();
+    let lock = eco
+        .client
+        .lock(
+            A,
+            &eco.t().wallet().address(),
+            t_notes[0].pays(102_000),
+            hash,
+            Some(tip + t_notes[0].blocks + 3),
+        )
+        .await
+        .unwrap();
+    // R gone: T knows it still, but cannot pay it.
+    let r = eco.served.lock().unwrap().remove(R).unwrap();
+    let id =
+        licash::spend::ProposalId::from_bytes(hex::decode(&lock.id).unwrap().try_into().unwrap());
+    let request = LightningRequest::new(&eco.net.hub(A).info().address, &id, &invoice);
+    let answer = eco.t().take_invoice(&request).await.unwrap();
+    assert_eq!(answer.state, swaps::State::Failed);
+    assert!(eco.t().wallet().locks().unwrap().is_empty());
+    // Followed, nothing moves: never paid over Lightning either.
+    eco.served.lock().unwrap().insert(R, r);
+    eco.follow().await;
+    assert_eq!(eco.t().records(1).unwrap()[0].stage, Stage::Failed);
+    assert!(eco.t_node.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_receipt_never_claimed_refunds_the_peer_and_fails_the_payment() {
+    let eco = Eco::new(Some(R)).await;
+    eco.t().refresh_peers().await;
+    let (invoice, hash) = eco.receive(100, 9).await;
+    let lock = eco
+        .client
+        .pay_invoice_via(T, A, &invoice, 100)
+        .await
+        .unwrap();
+    eco.follow().await;
+    eco.payee_lock(&hash);
+    // The payee never claims: R's lock to it, then T's to R, expire.
+    let t_lock = eco.t().wallet().locks().unwrap().remove(0);
+    let blocks = t_lock.expiry - eco.net.view(B).height();
+    eco.mine(blocks + 6).await;
+    for _ in 0..4 {
+        let _ = eco.r().follow_receives().await;
+        let _ = eco.r().follow_invoices().await;
+        let _ = eco.t().follow_invoices().await;
+    }
+    assert_eq!(eco.t().records(1).unwrap()[0].stage, Stage::Failed);
+    let t_lock = eco.t().wallet().locks().unwrap().remove(0);
+    assert_eq!(t_lock.state, LockState::Refunded);
+    assert!(eco.t_node.sent().is_empty());
+    // The client's lock is refunded once expired, later.
+    let left = lock.expiry - eco.net.view(A).height();
+    eco.mine(left + 6).await;
+    let refunded = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(refunded.state, LockState::Refunded);
+}
+
+#[tokio::test]
+async fn a_peer_named_with_a_slash_paid_through_across_a_restart() {
+    // Named as the operator may write it: the wallet keeps it without.
+    let peer = "http://r.test/";
+    let eco = Eco::new(Some(peer)).await;
+    assert!(eco.t().refresh_peers().await.is_empty());
+    let (invoice, hash) = eco.receive(100, 10).await;
+    let lock = eco
+        .client
+        .pay_invoice_via(T, A, &invoice, 100)
+        .await
+        .unwrap();
+    assert_eq!(lock.state, LockState::Locked);
+    assert_eq!(eco.t().wallet().locks().unwrap().len(), 1);
+    // T stops before the payee claims, and follows on once opened again.
+    eco.reopen_t(Some(peer));
+    eco.t().refresh_peers().await;
+    eco.follow().await;
+    assert_eq!(eco.t().records(1).unwrap()[0].stage, Stage::Accepted);
+    let paying = eco.payee_lock(&hash);
+    eco.payee.claim(B, &paying, &[10; 32]).await.unwrap();
+    eco.reopen_t(None);
+    eco.follow().await;
+    eco.follow().await;
+    assert_eq!(eco.t().records(1).unwrap()[0].stage, Stage::Done);
+    let paid = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(paid.state, LockState::Paid([10; 32]));
+    assert!(eco.t_node.sent().is_empty() && eco.r_node.sent().is_empty());
+}

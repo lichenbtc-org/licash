@@ -198,7 +198,15 @@ impl<T: Transport> Provider<T> {
         let terms = &payer.terms;
         Some(swaps::Lightning {
             max: terms.max.min(most_paid(terms, local)),
-            notes: self.own_notes(terms).await,
+            notes: {
+                let mut notes = self.own_notes(terms).await;
+                for chained in self.chain_notes(terms) {
+                    if notes.iter().all(|n| n.node != chained.node) {
+                        notes.push(chained);
+                    }
+                }
+                notes
+            },
             ..terms.clone()
         })
     }
@@ -231,6 +239,18 @@ impl<T: Transport> Provider<T> {
             .map_err(|e| unavailable(format!("its Lightning node: {e}")))?;
         let msat = payable(&invoice, terms, &info).map_err(declined)?;
         if let Some(quoted) = self.quote_own(from, &invoice, &text, msat, terms) {
+            return quoted;
+        }
+        let own = Own {
+            key: [0; 32],
+            from,
+            invoice: &invoice,
+            text: &text,
+            msat,
+            terms,
+            info: &info,
+        };
+        if let Some(quoted) = self.quote_chain(&own).await {
             return quoted;
         }
         let hash = *invoice.payment_hash().as_ref();
@@ -314,6 +334,10 @@ impl<T: Transport> Provider<T> {
             info: &info,
         };
         if let Some(taken) = self.take_own(&own).await {
+            return taken;
+        }
+        // An invoice a peer pays in notes: paid through it, the same way.
+        if let Some(taken) = self.take_chain(&own).await {
             return taken;
         }
         // Its fee pays the routes: what the channels must pay, both.
@@ -530,6 +554,7 @@ impl<T: Transport> Provider<T> {
     /// and why; `node` if the node did not answer.
     pub async fn follow_invoices(&self) -> Result<Vec<(String, String)>, Error> {
         let mut pending = self.follow_own_invoices().await?;
+        pending.extend(self.follow_chained().await?);
         let Some(payer) = &self.lightning else {
             return Ok(pending);
         };
@@ -544,7 +569,7 @@ impl<T: Transport> Provider<T> {
             for row in rows {
                 let (id, state): ([u8; 32], String) = row?;
                 // Paid in notes, never by the node: followed apart.
-                if crate::own::by_id(c, &id)?.is_none() {
+                if crate::own::by_id(c, &id)?.is_none() && crate::chain::by_id(c, &id)?.is_none() {
                     open.push((id, state));
                 }
             }

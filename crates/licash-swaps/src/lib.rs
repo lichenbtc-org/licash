@@ -49,6 +49,7 @@
 //! client's, as an issuer's does. A hub that keeps the preimage anyway
 //! keeps what the provider locked there, and no contract recovers it.
 
+mod chain;
 mod deposits;
 mod donations;
 mod invoices;
@@ -545,6 +546,8 @@ pub struct Provider<T: Transport> {
     trusted: HashMap<String, u64>,
     /// What it pays over Lightning, and through which node, if it does.
     lightning: Option<invoices::Payer>,
+    /// The providers it pays invoices in notes through ([`chain`]).
+    peers: chain::Peers,
     /// Donations taken, if any ([`Provider::take_donations`]).
     donations: Option<donations::Receiver>,
     /// Receipts over Lightning taken, if any ([`Provider::take_receives`]).
@@ -728,6 +731,7 @@ impl<T: Transport> Provider<T> {
             issuer: issuer.map(Arc::new),
             intake: Mutex::default(),
             trusted: HashMap::new(),
+            peers: chain::Peers::default(),
             lightning: None,
             donations: None,
             receives: None,
