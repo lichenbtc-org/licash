@@ -116,7 +116,7 @@ stopped) holds all of them as of one moment. It is not all of `<data>`:
   costs the holder only its fees, so every holder who claims more than
   she is owed is paid all she claims, with the hub's reserve. The hub
   alerts at start for each contract whose instances are missing.
-- `header-chain/` and `hp-proofs/`: the header chain's receipts and the
+- `header-chain/` and `sp1-proofs/`: the header chain's receipts and the
   proofs of disputes under way. Without them the chain is proven again
   from its start ([The header chain](#the-header-chain)).
 - `payouts.json`, `notify.json` and `tor/state`.
@@ -185,7 +185,7 @@ Restoring on another host, while contracts may be in dispute:
    wallet race for its coins. Never start the hub from a snapshot of a
    live VM, nor keep one serving wallets beside it.
 2. Restore the newest copy into `<data>`, with the same Core wallet.
-3. On other hardware, delete `hp-proofs/bench.json`: it is the old
+3. On other hardware, delete `sp1-proofs/bench.json`: it is the old
    device's speed, matched by kind (`cuda` or `cpu`) alone, and the hub
    admits and proves by it (below).
 4. Take the contracts over, `licash-hub contracts-takeover` with the
@@ -634,15 +634,15 @@ maximum keeps its contracts and opens no new ones until some end.
 
 On regtest, contracts are under a mock proof authority: such a contract
 protects nothing. On signet and Mutinynet they are under the genuine programs
-kept in `r0/programs/` (new contracts under the newest, those opened before
-under theirs, each played to its end), a trial: RISC Zero's shared Groth16
+kept in `sp1/programs/` (new contracts under the newest, those opened before
+under theirs, each played to its end), a trial: SP1's public Groth16
 setup, the signets' headers checked by their work alone and not the
 network's signature of each block. The hub's terms on signet are its least:
 144 blocks (a day, on signet) for the wallet to answer a challenge and for
 each party's outputs to wait, 3 blocks deep, 12 blocks at least to respond to
 a request, 144 for the holder to contest a response and 48 for the hub to
-prove and assert it once contested (a proof takes hours on a CPU). A proof's
-cost follows the contract's blocks (7.2 k cycles each) in
+prove and assert it once contested (a proof takes half an hour on a CPU of
+48 GB). A proof's cost follows the contract's blocks in
 the graphs before id 11, so a contract's length is chosen in blocks, not in time;
 in id 11 on it does not (below).
 
@@ -650,8 +650,8 @@ The terms of Bitcoin's network are set for a hub whose downtime costs it
 what a claim asks, and that locks little in each contract. It has 144 blocks
 (a day) at least to respond to a request, time to bring back a hub that
 dropped or to start its standby, and 144 more to prove and assert a response
-once contested, time to rent machines when many holders exit at once
-(`LICASH_R0_WORKERS`, below). The holder has 288 blocks (two days) to challenge a
+once contested, time for its GPU to prove for many holders exiting at
+once (a proof in about 75 s, below). The holder has 288 blocks (two days) to challenge a
 false proof and 144 to contest a response, and the hub 144 (a day, where
 signet has 12) to answer a challenge, which may come at any block of those
 two days: a hub down when it comes has as long to be brought back as one
@@ -769,7 +769,7 @@ on chain that verifies asks the hub for the π2 and π3 of its proof
 over the assertion's txid, 96 bytes back) and leaves the assertion alone if
 they prove it with the chain's π1; if the hub shows none that do by halfway
 through her challenge window, she challenges as ever. On regtest the proof is the
-mock authority's; on signet the hub proves with `licash-r0` (docs/r0.md,
+mock authority's; on signet the hub proves with `licash-sp1` (docs/sp1.md,
 `LICASH_HP_PROVER` names another), as described below. It sweeps its outputs of each payout to its
 wallet; a payout's rest and the holder's reserve pay each party's wallet
 directly. A holder may close her contract early, and be paid her claim in
@@ -1006,7 +1006,7 @@ What it holds:
   such a ledger keeps the unlock of each spend the hub released, which
   the standby cites as the hub does, and one that does not is refused by
   name (start the hub of this release on its ledger, then copy it again).
-- `opening-instances/`, `header-chain/` and `hp-proofs/` (without
+- `opening-instances/`, `header-chain/` and `sp1-proofs/` (without
   `bench.json`), as any restore.
 - A Bitcoin Core wallet of its own, funded with the fee coins its answers
   need.
@@ -1018,8 +1018,7 @@ earlier release used).
 It serves no wallet, so a holder who exits while it alone answers is
 shown neither what it responded on nor its proof: the holder contests each
 response and challenges each assertion, and every claim it reduces costs
-it a proof and an answer to a challenge. Size its prover, or the machines
-it rents (`LICASH_R0_WORKERS`, below), for that.
+it a proof and an answer to a challenge. Size its prover for that.
 
 A live hub takes each step of a dispute at once, so the standby leaves it
 each one until halfway through its window: halfway to the deadline of a
@@ -1051,7 +1050,7 @@ opened since is not covered. A restore also drops the standby's
 notification cursors, and the image tells only of alerts and
 reorganizations (`LICASH_HUB_NOTIFY_KINDS=alert,reorg`), not of each
 start. Keep the finished files of `opening-instances/`, `header-chain/`
-and `hp-proofs/` synced beside it from the hub, before its replica and
+and `sp1-proofs/` synced beside it from the hub, before its replica and
 never deleting there, and stop once it acted; `deploy/hub/sync` does so
 ([deploy.md](deploy.md)). Never run Litestream on the standby itself.
 
@@ -1096,14 +1095,14 @@ without making one it committed to late; contested by more holders at once
 than it can prove for, it proves for the largest stakes and lets the others'
 timeouts pay them (a claim is decided on the poll after the one that first
 saw it, all of them known). It plans with its prover's speed, measured at
-startup (`licash-r0 probe <program>`, then `licash-r0 bench` once per device, kept in
-`<data>/hp-proofs/bench.json`: delete it to measure again, as after
+startup (`licash-sp1 probe <program>`, then `licash-sp1 bench` once per device, kept in
+`<data>/sp1-proofs/bench.json`: delete it to measure again, as after
 changing the GPU). The probe also executes the program contracts open
 under on the benchmark's input, which the image's own library made: a
 program built before a change of the format of notes, spends or Bases
 panics reading it, and leaves the prover not ready. Before it keeps or
 signs anything of a new opening, the hub executes the program the
-opening's Base names on an input of that Base (`licash-r0 hp-reads`), and
+opening's Base names on an input of that Base (`licash-sp1 hp-reads`), and
 refuses the opening with 503, and alerts, if the program can't read it: it
 could prove nothing of such a contract, and each claim of it would be paid
 all it asks. A hub of the mock authority has no prover and checks neither. So that no claim it could reduce is paid by a timeout,
@@ -1127,7 +1126,7 @@ proof the plan would make late, an assertion's deadline 6 blocks away
 unproven, the claims a round gave no response to, and more contracts open
 than proofs of the smallest one its prover makes in an assert window (the
 exits it can contest at once). Each proof's work is
-in `<data>/hp-proofs/<id>/`: its input, frozen once it first holds, the
+in `<data>/sp1-proofs/<id>/`: its input, frozen once it first holds, the
 prover's progress, carried on across restarts, its `prover.log` and
 `proof.json`. The proof is pinned in `hub.sqlite` before the assertion
 is signed.
@@ -1135,11 +1134,11 @@ is signed.
 ### The header chain
 
 A contract of graph id 11 on is decided on the hub's header chain, proven once
-(docs/r0.md, The header chain), so that its proof does not grow with its age:
+(docs/sp1.md, The header chain), so that its proof does not grow with its age:
 contracts of 6 to 24 months cost the hub what a new one does. The hub keeps
 the chain in `hub.sqlite` (the component `header_chain`: its start, every header
 after it, the receipts of the chain program) and the receipts' files in
-`<data>/header-chain/<chain program's image id>/`, beside it.
+`<data>/header-chain/<chain program's id>/`, beside it.
 
 - **Start.** At the first quote of a chained contract, 144 blocks below its
   checkpoint (a holder can name a block near the tip, which a reorg could take
@@ -1156,15 +1155,15 @@ after it, the receipts of the chain program) and the receipts' files in
   can run, for a day of blocks since the last receipt, or for the blocks a
   dispute asks for at once, which is made before another dispute's proof, as that
   one cannot start without it. A batch of the day is stopped for a dispute, and
-  proven again from the segments it kept. A receipt is kept only if the chain still
+  proven again whole after it. A receipt is kept only if the chain still
   commits it and its file is the one that was made (a digest is kept); the newest
   four are, and the newest that is 100 blocks below the tip, so that a reorg
   does not leave the chain to be proven again from its start. The prover is not
-  ready without the chain program installed (`r0/programs/<image id>.bin`).
+  ready without the chain program installed (`sp1/programs/<id>.elf`).
 - **A dispute** asks for the receipt through the last block of its exit (its
   request, publication, response and disclosure), takes the few headers after
   it that carry the work its contract asks, and opens what the judgment reads. Its
-  proof is frozen with that receipt (`<data>/hp-proofs/<id>/chain.receipt`) and
+  proof is frozen with that receipt (`<data>/sp1-proofs/<id>/chain.receipt`) and
   proves it alone. Behind by more than a day (the hub down for days), a
   dispute waits for the batches that catch up, which no admission has reserved
   for: keep the hub running, and its chain proven.
@@ -1179,53 +1178,34 @@ or to the zkVM's recursion) is a new chain, proven from its start, and its
 statement a new program; the receipts of the old chain are for the contracts
 opened under it.
 
-The image of apps/hub/Dockerfile (x86-64) has the prover: its CPU build,
-its CUDA build, which it proves on when the container has a GPU (`--gpus
-all`, or a Compose `deploy.resources.reservations.devices` entry with the
-NVIDIA runtime; drivers 550 or newer, Turing or newer, 6 GB of memory are
-enough), RISC Zero's Groth16 setup and the programs contracts open and
-opened under: the prover is not ready without the one they open under,
-and responds to no claim of a contract whose program it lacks (alerting
-the operator).
-On an RTX 2060 (measured, under the load of a shared machine) a chained
-contract's proof takes about 12 minutes whatever its age (the Groth16 wrap about
-1 of them, on the CPU), and a batch of the header chain of 1,500 headers about
-4.5 minutes. A contract of an earlier graph (id 10 and below) takes the same
-and about 1.6 minutes more for each 1,000 headers since its checkpoint (17 minutes
-with 3,015): one of signet's longest, 26,280 headers (half a year), about 55
-minutes, and two years of them (105,120) about 3 hours, so a hub proves only
-a few such in an assert window, where chained contracts of any length cost it
-12 minutes each. The programs before the compact filing's (graph id 8 and
-below) took three times the cycles of a header. On a CPU alone a proof takes
-hours, too slow for signet's window but for the smallest contracts. Give it
-10 GB of memory or more. ARM images have no prover: their hubs respond to no
-contested claim on signet.
+The image of apps/hub/Dockerfile (x86-64) has the prover, which proves on
+the GPU when the container has one (`--gpus all`, or a Compose
+`deploy.resources.reservations.devices` entry with the NVIDIA runtime;
+drivers 570 or newer, 24 GB of GPU memory), on the CPU otherwise, and
+all it needs with no network: SP1's public Groth16 setup, its GPU server and
+the programs contracts open and opened under. The prover is not ready
+without the one they open under, and responds to no claim of a contract
+whose program it lacks (alerting the operator).
 
-A hub proves faster with machines it rents while it needs them: with
-`LICASH_R0_WORKERS` in its environment (docs/r0.md, Other machines), each
-proof's segments are proved by those machines too, over SSH, and joined and
-wrapped by the hub. The image has `licash-r0-remote` and an SSH client; the
-hub's key and `known_hosts` are in `<data>/.ssh`, its home. A rented machine
-needs the image's `/usr/local/bin/licash-r0` and `licash-r0-cuda` and an
-NVIDIA driver. The variable is read as a proof starts: restart the hub to
-change it, and the proof under way carries on with the segments it kept. A
-machine that fails or stops answering costs the proof its job's time and no
-more, as the hub proves what is left; it learns the inputs of the disputes
-it proves (the notes and spends of a claim), and can forge nothing.
+On an RTX 3090 a dispute's proof takes about 75 s (73 s measured, and 13 s
+of its program's setup once a process), a chained contract's the same
+whatever its age, and a batch of the header chain about 2 s more than its
+setup. A contract of an earlier graph (id 10 and below) takes more for each
+header since its checkpoint. On the CPU a proof takes 48 GB of memory or
+more and about 25 minutes (17 minutes with 93 GB, measured on 32 threads):
+too slow for many disputes at once. ARM images have no prover: their hubs
+respond to no contested claim on signet.
 
-The hub does not measure those machines: its operator says what they are
-worth with `--contracts-proof-scale`, the time a proof takes with them over
-the time its own prover takes alone (0.25 for proofs four times as fast).
-The hub then opens contracts and responds to claims as a prover that fast
-would, and rents nothing while it is quiet. When the proofs it committed to
-are in time only at that speed, it alerts its operator, once, with how many
-and the block the first is due by: rent the machines then, name them in
-`LICASH_R0_WORKERS` and restart the hub. A response whose proof is not made
-in time pays the holder what the claim asks, as no response would have, and
-costs the hub its fees besides: scale by what can surely be rented within
-the assert window, and leave it at 1 (the hub's own prover alone) until
-that has been tried. The execution, the joins and the Groth16 wrap stay on
-the hub, a minute or two of each proof on a GPU that no machine shortens.
+The hub proves one proof at a time: two or four at once on one GPU took as
+long each. Its operator says how much faster than its benchmark its prover
+is with `--contracts-proof-scale` (1, by default), the time a proof takes
+over the time the benchmark says. The hub then opens contracts and responds
+to claims as a prover that fast would. When the proofs it committed to are
+in time only at that speed, it alerts its operator, once, with how many and
+the block the first is due by. A response whose proof is not made in time
+pays the holder what the claim asks, as no response would have, and costs
+the hub its fees besides: leave it at 1 until a faster prover has been
+tried. Proving on machines rented when a proof is due is not supported yet.
 
 The hub stops, with an error, when one of its loops stops: the chain's
 watch, the tweaks' index, the deposits' gateway, the watch over payments
@@ -1350,11 +1330,19 @@ Stop the hub, back up `<data>` (see the backups above), replace the binary and s
 again, except from a ledger of schema 4, 3, 2 or 1, whose hub is not replaced (below).
 Before starting it:
 
-- Install every program of `r0/programs/` (see `docs/r0.md`): a contract
+- Install every program of `sp1/programs/` (see `docs/sp1.md`): a contract
   keeps the program it opened under for as long as it lives, and a prover
   lacking one responds to none of its contested claims.
 - Expect no migration: a database or file of an earlier layout is refused
   by name, never read nor replaced.
+- This release proves with SP1, not RISC Zero (docs/sp1.md): its contracts
+  open under Base v7, and it reads no contract opened under RISC Zero. It
+  refuses to start on a contracts store (format 4 or earlier) holding a
+  contract that has not ended, saying so: run the release before until
+  they end (`--contracts-max-live 1` stops new openings), or start this one
+  from a new data directory, giving them up. Their proofs' work in
+  `<data>/hp-proofs/` is neither read nor removed: delete it once they
+  ended. The benchmark is measured again, in `<data>/sp1-proofs/`.
 - The first start of this release serving wallets binds `hub.sqlite` to
   `<data>` (the component `generation`, and the file `ledger-generation`):
   a ledger of a release before has neither, and serves as it did. Leave
@@ -1426,8 +1414,9 @@ under a sat too (1 to 500 msat) under a keyset with keys for them; its
 API names amounts in msat (`amount_msat`, `base_msat`), so wallets and
 providers of an earlier release are refused rather than read a thousand
 times off. Its contracts open with snapshots of format 7 under a rebuilt
-program (`docs/r0.md`); an opening of format 6 or before, under way at
-the upgrade, is refused. A ledger of schema 4 is refused at start, saying
+RISC Zero program (refused since by the release that proves with SP1,
+above); an opening of format 6 or before, under way at the upgrade, is
+refused. A ledger of schema 4 is refused at start, saying
 so, and left as it is, as from schema 3 (below): its contracts end under
 the hub that opened them, which keeps its binary, its programs and its
 URL, and a Docker hub that follows `main` must be pinned to its own
@@ -1477,8 +1466,8 @@ A hub of note format v3 reads a `hub.sqlite` of ledger schema 2 only, and
 its contracts run a rebuilt program, whose statement reads no proposal of
 more than 64 inputs or 128 outputs a branch. Nothing of a schema 1 ledger
 carries over: its contracts end under the hub that opened them, which
-keeps its binary, its programs (none of them is in `r0/programs/` any
-more) and its URL, where its holders' wallets reach it. A Docker hub that
+keeps its binary, its programs (none of them is kept in this checkout
+any more) and its URL, where its holders' wallets reach it. A Docker hub that
 follows `main` would take the new image and refuse its ledger: pin it to
 its own `sha-` tag first.
 

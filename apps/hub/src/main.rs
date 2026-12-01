@@ -172,11 +172,9 @@ struct Chain {
     /// contracts (it opens one only if its prover could prove an exit of
     /// every contract it holds at once, in an assert window) and as it
     /// responds to claims (only to those it can prove in time). Above 1 for
-    /// a prover slower than its benchmark; below 1 for a hub that proves
-    /// with machines it rents when it needs them (`LICASH_R0_WORKERS`),
-    /// which it is told to rent when proofs count on them: 0.25 for proofs
-    /// four times as fast with them. Nothing measures those machines: a
-    /// proof they do not make in time is a claim paid all it asks.
+    /// a prover slower than its benchmark, below 1 for one faster: it is
+    /// told when proofs count on it. Nothing measures that: a proof not
+    /// made in time is a claim paid all it asks.
     #[arg(
         long = "contracts-proof-scale",
         value_name = "FACTOR",

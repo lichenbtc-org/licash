@@ -17,18 +17,18 @@ litestream="$root/regtest/litestream-docker.sh"
 seconds="${LICASH_DEPLOY_TEST_SECONDS:-90}"
 
 hub="$work/hub" standby="$work/standby"
-mkdir -p "$hub/data/opening-instances" "$hub/data/hp-proofs" "$hub/data/header-chain" \
+mkdir -p "$hub/data/opening-instances" "$hub/data/sp1-proofs" "$hub/data/header-chain" \
     "$hub/replica" "$standby/data" "$standby/replica"
 # Finished files, and what is not: half written, a proof's work, the
 # bench.
-mkdir -p "$hub/data/hp-proofs/d1/stark-cpu-19" "$hub/data/header-chain/p1/batch-120" \
-    "$standby/data/hp-proofs/d1"
-echo "the hub's machine's" >"$hub/data/hp-proofs/bench.json"
-echo input >"$hub/data/hp-proofs/d1/input.bin"
-echo "made here" >"$hub/data/hp-proofs/d1/proof.json"
-echo "made there, before the hub's" >"$standby/data/hp-proofs/d1/proof.json"
-echo progress >"$hub/data/hp-proofs/d1/stark-cpu-19/joined"
-echo half >"$hub/data/hp-proofs/d1/input.part"
+mkdir -p "$hub/data/sp1-proofs/d1/work" "$hub/data/header-chain/p1/batch-120" \
+    "$standby/data/sp1-proofs/d1"
+echo "the hub's machine's" >"$hub/data/sp1-proofs/bench.json"
+echo input >"$hub/data/sp1-proofs/d1/input.bin"
+echo "made here" >"$hub/data/sp1-proofs/d1/proof.json"
+echo "made there, before the hub's" >"$standby/data/sp1-proofs/d1/proof.json"
+echo progress >"$hub/data/sp1-proofs/d1/work/joined"
+echo half >"$hub/data/sp1-proofs/d1/input.part"
 echo receipt >"$hub/data/header-chain/p1/receipt-10"
 echo half >"$hub/data/header-chain/p1/receipt-11.part"
 echo batch >"$hub/data/header-chain/p1/batch-120/batch.bin"
@@ -121,13 +121,13 @@ fail() {
     exit 1
 }
 sd="$standby/data"
-for f in hp-proofs/bench.json hp-proofs/d1/stark-cpu-19 hp-proofs/d1/input.part \
+for f in sp1-proofs/bench.json sp1-proofs/d1/work sp1-proofs/d1/input.part \
     header-chain/p1/receipt-11.part header-chain/p1/batch-120 opening-instances/.7.abc.new; do
     [[ ! -e "$sd/$f" ]] || fail "$f reached the standby"
 done
-[[ -e "$sd/hp-proofs/d1/input.bin" && -e "$sd/header-chain/p1/receipt-10" ]] ||
+[[ -e "$sd/sp1-proofs/d1/input.bin" && -e "$sd/header-chain/p1/receipt-10" ]] ||
     fail "a finished file did not reach the standby"
-[[ "$(cat "$sd/hp-proofs/d1/proof.json")" == "made here" ]] ||
+[[ "$(cat "$sd/sp1-proofs/d1/proof.json")" == "made here" ]] ||
     fail "the hub's proof did not replace the standby's"
 # A receipt the hub made again after a reorganization: the standby's
 # replaced too.
@@ -151,8 +151,8 @@ if ((EUID != 0)); then
 fi
 # Acted: its files are its own, the replica still sent.
 echo "300 ab" >"$sd/standby-acted"
-echo "made there, acting" >"$sd/hp-proofs/d1/proof.json"
-echo "made again here" >"$hub/data/hp-proofs/d1/proof.json"
+echo "made there, acting" >"$sd/sp1-proofs/d1/proof.json"
+echo "made again here" >"$hub/data/sp1-proofs/d1/proof.json"
 echo new >"$hub/data/opening-instances/new.bin"
 before=$(find "$standby/replica" -type f | wc -l)
 python3 -c 'import sqlite3, sys
@@ -161,7 +161,7 @@ with c:
     c.execute("insert into openings(i, v) values (?, ?)", (10**9, b"after"))' "$db"
 sleep 3
 "$root/deploy/hub/sync/standby-sync.sh"
-[[ "$(cat "$sd/hp-proofs/d1/proof.json")" == "made there, acting" ]] ||
+[[ "$(cat "$sd/sp1-proofs/d1/proof.json")" == "made there, acting" ]] ||
     fail "a file of a standby that acted was replaced"
 [[ ! -e "$sd/opening-instances/new.bin" ]] || fail "a standby that acted was sent files"
 (($(find "$standby/replica" -type f | wc -l) > before)) || fail "a standby that acted was sent no replica"

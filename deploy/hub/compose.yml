@@ -21,7 +21,7 @@ services:
     # Its node, on the host.
     extra_hosts:
       - host.docker.internal:host-gateway
-    # The GPU proves locally; rented ones join through LICASH_R0_WORKERS.
+    # The GPU proves (docs/sp1.md).
     deploy:
       resources:
         reservations:
@@ -66,8 +66,8 @@ services:
         target: /data/header-chain
         read_only: true
       - type: bind
-        source: ${LICASH_DATA:-./data}/hp-proofs
-        target: /data/hp-proofs
+        source: ${LICASH_DATA:-./data}/sp1-proofs
+        target: /data/sp1-proofs
         read_only: true
       - type: bind
         source: *replica

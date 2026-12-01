@@ -54,7 +54,7 @@ files() {
         return 0 # It acted: none.
     fi
     local d
-    for d in opening-instances header-chain hp-proofs; do
+    for d in opening-instances header-chain sp1-proofs; do
         [[ -d "$data/$d" ]] || continue
         local filter=()
         case $d in
@@ -63,7 +63,7 @@ files() {
         # <program>/receipt-<count>; not the batches under way.
         header-chain) filter=(--exclude='*.part' --include='/*/' --include='/*/receipt-*' --exclude='*') ;;
         # <id>/ as frozen and proven; not its work, nor the bench.
-        hp-proofs) filter=(--include='/*/' --include='/*/input.bin' --include='/*/chain.receipt'
+        sp1-proofs) filter=(--include='/*/' --include='/*/input.bin' --include='/*/chain.receipt'
             --include='/*/proof.json' --exclude='*') ;;
         esac
         copy -rltO --prune-empty-dirs "${filter[@]}" -e "$rsh" "$data/$d/" "$1/data/$d/" || return 1

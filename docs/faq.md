@@ -72,14 +72,14 @@ about 250 MB to the hub. Paper, Light clients.
 
 ### Who makes the proof, and how heavy is it?
 
-The hub, only in a dispute: minutes on a consumer GPU, hours on a CPU
-([measured](r0.md#measured)).
+The hub, only in a dispute: about 75 seconds on an RTX 3090, half an hour
+on a CPU with 48 GB of memory ([measured](sp1.md#measured)).
 
 ### Is there a trusted setup?
 
-Yes, for the Groth16 wrapper of the hub's proof: RISC Zero's public
-ceremonies, safe if any one contributor was honest
-([details](r0.md#setup-trust)).
+Yes, for the Groth16 wrapper of the hub's proof: SP1's public ceremony,
+safe if any one contributor in each of its phases was honest
+([details](sp1.md#setup-trust)).
 
 ## Status
 

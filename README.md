@@ -106,7 +106,7 @@ and a contract's recovery there is only as strong as that work.
 [Swap provider](apps/swaps/README.md) ·
 [NWC bridge](apps/bridge/README.md) ·
 [Observatory](apps/observatory/README.md) ·
-[Proving](r0/README.md) ·
+[Proving](docs/sp1.md) ·
 [Contracts on regtest](regtest/README.md)
 
 To build and test the library, run `cargo test --locked`. For the

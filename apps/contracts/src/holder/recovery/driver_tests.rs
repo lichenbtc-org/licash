@@ -1014,7 +1014,7 @@ fn a_request_the_hub_signed_under_another_graph_is_refused() {
 }
 
 /// What each transaction of a dispute weighs, as the chain would see it,
-/// from the graph's own builders: the table `docs/r0.md` quotes, and
+/// from the graph's own builders: the table `docs/sp1.md` quotes, and
 /// bounds that keep it from growing unnoticed. The publication's claim is
 /// not here (its size is its filing's), nor the hub's disclosure (1 024
 /// bytes of nulldata).
@@ -1106,7 +1106,7 @@ fn a_dispute_is_made_of_transactions_of_known_size() {
 /// and the hub's disclosure at its most (1 024 bytes). Fee inputs and
 /// payout sweeps are not counted; under a leaf carrier her commitment C,
 /// which her publication spends, is, and the hub's disclosure counts its
-/// fee coin, the envelope. `--nocapture` prints the tables `docs/r0.md`
+/// fee coin, the envelope. `--nocapture` prints the tables `docs/sp1.md`
 /// quotes.
 #[test]
 fn each_exit_weighs_its_transactions_and_its_largest_carrier() {

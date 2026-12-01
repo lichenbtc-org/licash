@@ -69,7 +69,7 @@ alone. The hub dials out to it, so the hub's machine opens no port either.
    data directory, the hub's key, and the standby's keys:
 
    ```sh
-   install -d -o 10001 -m 700 data data/opening-instances data/header-chain data/hp-proofs replica
+   install -d -o 10001 -m 700 data data/opening-instances data/header-chain data/sp1-proofs replica
    docker compose run --rm hub init
    docker compose run --rm hub standby-keys /data/standby.json
    scp data/standby.json licash@10.73.0.2:/srv/licash-standby/ && rm data/standby.json
@@ -92,25 +92,19 @@ alone. The hub dials out to it, so the hub's machine opens no port either.
 `deploy/test.sh` runs that feed on one machine, with Litestream's image:
 a ledger written as the hub writes it, fed and restored after every round.
 
-## Proving on rented GPUs
+## Proving
 
 A dispute's proof is due once a holder contests a response: within the
 assert window for the hub (144 blocks on mainnet), and within its second
 half for a standby, which leaves each step to a live hub until halfway.
-The hub's own GPU proves its usual load. For more at once, a mass exit,
-name rented machines in `LICASH_R0_WORKERS` (`licash-r0-remote
-root@gpu-1; ...`, [docs/r0.md](r0.md)): each needs `licash-r0` and
-`licash-r0-cuda` on its `PATH` (the hub's image has them), an NVIDIA
-driver and SSH, and holds no state. Its SSH key goes in `<data>/.ssh`.
-Rent them per hour or minute, as a proof is due: a worker that fails or
-times out has its jobs proved elsewhere or locally, so name more than one
-provider. Raise `LICASH_HUB_CONTRACTS_PROOF_SCALE` by what they add to
-the hub's own capacity; the hub plans which contracts it can prove in time
-by it, and is never told what was rented.
+The hub proves one at a time on its own GPU (an RTX 3090 makes one in
+about 75 s), or on its CPU with 48 GB of memory or more (25 minutes and
+up): [docs/sp1.md](sp1.md). It admits only the contracts whose exits it
+can prove in time, at once, by its benchmark.
 
-The standby has no GPU: name the workers in its `standby.env` too. A
-rented machine sees the address the standby connects from: rent from a
-provider that asks for no identity, and only once a proof is due.
+The standby proves as the hub does: give it a GPU, or the memory to prove
+on its CPU. Proving on machines rented when a proof is due is not
+supported yet.
 
 ## Watching it
 

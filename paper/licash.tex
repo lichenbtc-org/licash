@@ -271,7 +271,7 @@ Because a note is claimed with its hold key alone, any of her contracts with its
 \section{Security}
 \label{sec:security}
 
-We assume that the discrete logarithm problem is hard in secp256k1, and so is the one-more gap Diffie-Hellman problem~\cite{jkk,privacypass}, against an adversary with two further kinds of access to the hub. It may run the interactive Chaum-Pedersen protocol with the hub on points whose evaluation the hub has released to it. It may also obtain any number of evaluations sealed as in a grant (Section~\ref{sec:pay}) and choose afterwards which of them the hub opens, and only the opened ones count as evaluations. This second extension is specific to grants, and we do not reduce it to the plain problem (Property~1). Tagged hashes are random oracles, BIP340 signatures are unforgeable~\cite{bip340}, the hub's statement is proven by a knowledge-sound zkVM with a Groth16 wrapper~\cite{risc0,groth16} whose setup had at least one honest contributor, and BABE is sound~\cite{babe}. Bitcoin behaves as Section~\ref{sec:model} assumes. A contract's statement is fixed at opening, so a flaw found in any of these is answered by closing contracts and opening new ones under a corrected statement. The arguments below are sketches in the random oracle model, not full proofs. A holder or hub is \emph{honest} if it follows the protocol, keeps its records and acts on Bitcoin within its deadlines.
+We assume that the discrete logarithm problem is hard in secp256k1, and so is the one-more gap Diffie-Hellman problem~\cite{jkk,privacypass}, against an adversary with two further kinds of access to the hub. It may run the interactive Chaum-Pedersen protocol with the hub on points whose evaluation the hub has released to it. It may also obtain any number of evaluations sealed as in a grant (Section~\ref{sec:pay}) and choose afterwards which of them the hub opens, and only the opened ones count as evaluations. This second extension is specific to grants, and we do not reduce it to the plain problem (Property~1). Tagged hashes are random oracles, BIP340 signatures are unforgeable~\cite{bip340}, the hub's statement is proven by a knowledge-sound zkVM with a Groth16 wrapper~\cite{sp1,groth16} whose setup had at least one honest contributor, and BABE is sound~\cite{babe}. Bitcoin behaves as Section~\ref{sec:model} assumes. A contract's statement is fixed at opening, so a flaw found in any of these is answered by closing contracts and opening new ones under a corrected statement. The arguments below are sketches in the random oracle model, not full proofs. A holder or hub is \emph{honest} if it follows the protocol, keeps its records and acts on Bitcoin within its deadlines.
 
 \prop{1}{Issuance} An issuance proof that verifies, in any of its three forms, shows $C=k_dY$, and a coalition to whom the hub has released $\ell$ notes of denomination $d$ holds valid issuance proofs for at most $\ell$ identifiers of that denomination.
 
@@ -346,7 +346,7 @@ Licash gives ecash a recovery right that is individual and local, and places the
 
 \bibitem{bip340} P.~Wuille, J.~Nick and T.~Ruffing. BIP 340: Schnorr signatures for secp256k1, 2020.
 
-\bibitem{risc0} RISC Zero. Proof system overview. RISC Zero developer documentation. \url{https://dev.risczero.com/proof-system}
+\bibitem{sp1} Succinct. SP1: a zero-knowledge virtual machine for RISC-V programs. \url{https://github.com/succinctlabs/sp1}
 
 \bibitem{groth16} J.~Groth. On the size of pairing-based non-interactive arguments. EUROCRYPT 2016.
 
