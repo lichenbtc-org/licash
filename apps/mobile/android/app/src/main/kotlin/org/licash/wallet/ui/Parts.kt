@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -52,6 +53,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -404,9 +406,28 @@ fun Toggle(
             }
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = on, onCheckedChange = turn, modifier = Modifier.testTag("toggle $title"))
+        Switch(
+            checked = on,
+            onCheckedChange = turn,
+            modifier = Modifier.testTag("toggle $title"),
+            colors = switchColors(MaterialTheme.colorScheme),
+        )
     }
 }
+
+/**
+ * A switch's colors in `scheme`: off, its thumb and border drawn in
+ * [ColorScheme.onSurfaceVariant] rather than Material's `outline`, which
+ * this theme keeps for hairlines. Drawn in that, an off switch reads as
+ * one that cannot be turned.
+ */
+internal fun switchOffColor(scheme: ColorScheme): Color = scheme.onSurfaceVariant
+
+@Composable
+private fun switchColors(scheme: ColorScheme) = SwitchDefaults.colors(
+    uncheckedThumbColor = switchOffColor(scheme),
+    uncheckedBorderColor = switchOffColor(scheme),
+)
 
 /**
  * What a tap asked for, from the bottom of the screen: a title and a

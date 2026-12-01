@@ -96,7 +96,9 @@ type in `ui/Theme.kt`. Use them; do not restyle a screen on its own.
   its subject: a big amount (`Figures` on Home, `Heading` elsewhere), then
   `Group`s of rows, then its buttons.
 - **Rows.** `Entry` for something to open or a value (a chevron when it
-  opens), `Line` for a fact, `Toggle` for on or off. A glyph on a tile
+  opens), `Line` for a fact, `Toggle` for on or off (off, its switch is
+  drawn in `onSurfaceVariant`, never a hairline gray that reads as
+  disabled). A glyph on a tile
   only on a list's first page (Settings), and then on every row of it.
   A row that destroys is red text, no glyph.
 - **Fees** are a `Line` with `share = share(fee, of)` (`Format.kt`), the

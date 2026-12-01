@@ -18,7 +18,7 @@ private val Moss = Color(0xFF6FB7A8)
 private val Mist = Color(0xFFE7ECE9)
 private val Dim = Color(0xFF8A9590)
 
-private val dark = darkColorScheme(
+internal val DarkColors = darkColorScheme(
     primary = Lichen,
     onPrimary = Ink,
     secondary = Moss,
@@ -45,7 +45,7 @@ private val dark = darkColorScheme(
     error = Color(0xFFFF8A80),
 )
 
-private val light = lightColorScheme(
+internal val LightColors = lightColorScheme(
     primary = Color(0xFF3F7D20),
     onPrimary = Color.White,
     secondary = Color(0xFF2F7F70),
@@ -103,7 +103,7 @@ fun LicashTheme(content: @Composable () -> Unit) {
         labelLarge = base.labelLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
     )
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) dark else light,
+        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
         typography = typography,
         content = content,
     )
