@@ -79,6 +79,14 @@ pub struct Trust {
     /// what it answered her other request. A program that does reads the
     /// leaf envelopes too.
     pub two_claims: bool,
+    /// Whether its statement counts the hub's disclosure only within the
+    /// publication window after its response
+    /// ([`licash::recovery::disclose_by`]), which a contract of graph id
+    /// [`licash::recovery::DISCLOSE_BY_FROM`] on does: under one that
+    /// doesn't, the hub could void her refund disclosing until its assert
+    /// window ends, past what a party forcing a preimage out of it waits.
+    /// A program that does owes nothing to a claim signed twice too.
+    pub disclose_by: bool,
 }
 /// The chain program a mock statement reads the exit through: none runs,
 /// the hub makes each receipt's journal itself and a mock proof binds it.
@@ -97,6 +105,7 @@ impl Trust {
             own_claims: true,
             leaf: true,
             two_claims: true,
+            disclose_by: true,
         }
     }
 }
@@ -769,6 +778,12 @@ impl Holder {
             !licash::recovery::two_claims_void(s.quote.graph.id) || ctx.trust.two_claims,
             "a graph of id {} owes nothing to a claim whose E she signed twice, which the \
              program trusted doesn't decide",
+            s.quote.graph.id
+        );
+        ensure!(
+            !licash::recovery::disclose_by(s.quote.graph.id) || ctx.trust.disclose_by,
+            "a graph of id {} counts the hub's disclosure only within the publication window \
+             after its response, which the program trusted doesn't",
             s.quote.graph.id
         );
         let g = &s.quote.graph;
@@ -1860,6 +1875,7 @@ mod tests {
                 own_claims: false,
                 leaf: false,
                 two_claims: false,
+                disclose_by: false,
             },
         };
         // A program that decides the lean filing decides the compact too.
@@ -1940,6 +1956,7 @@ mod tests {
                 trust: Trust {
                     leaf: true,
                     two_claims,
+                    disclose_by: false,
                     ..own(Some([7; 32]), true).trust
                 },
                 ..own(Some([7; 32]), true)
@@ -1953,6 +1970,29 @@ mod tests {
         assert!(refusal(two, false).is_some());
         assert_eq!(refusal(two, true), None);
         assert_eq!(refusal(two - 1, false), None);
+        // A graph whose disclosure counts only within the publication
+        // window after the response is opened only under a program that
+        // counts it so.
+        let mut late = |graph, disclose_by| {
+            q.graph.id = graph;
+            let ctx = Context {
+                trust: Trust {
+                    leaf: true,
+                    two_claims: true,
+                    disclose_by,
+                    ..own(Some([7; 32]), true).trust
+                },
+                ..own(Some([7; 32]), true)
+            };
+            Holder::start(start(&q), &ctx)
+                .err()
+                .map(|e| e.to_string())
+                .filter(|e| e.contains("publication window"))
+        };
+        let by = licash::recovery::DISCLOSE_BY_FROM;
+        assert!(late(by, false).is_some());
+        assert_eq!(late(by, true), None);
+        assert_eq!(late(by - 1, false), None);
     }
 
     #[test]
@@ -2783,6 +2823,7 @@ mod tests {
                 own_claims: false,
                 leaf: false,
                 two_claims: false,
+                disclose_by: false,
             },
         };
         assert!(Holder::load(&a.to_bytes(), &[1; 32], &rotated).is_ok());
@@ -2806,6 +2847,7 @@ mod tests {
                     own_claims: false,
                     leaf: false,
                     two_claims: false,
+                    disclose_by: false,
                 }
             }
         )

@@ -2626,7 +2626,12 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         // The last tip her contest still confirms in before the terminal.
         let by = due.saturating_sub(1).saturating_sub(g.deadline_margin);
         if state.accepted.is_none() {
-            let may_wait = tip.saturating_add(1) < by;
+            // Nor once a disclosure in no block yet can no longer count: in
+            // a block past the publication window after the response, its
+            // statement counts none (`licash::recovery::disclose_by`).
+            let counts = !licash::recovery::disclose_by(g.id)
+                || tip < height.saturating_add(g.publication_window.into());
+            let may_wait = tip.saturating_add(1) < by && counts;
             match self.check_response(state, may_wait).await {
                 Ok(verdict) => state.accepted = verdict,
                 Err(e) => self.trouble(format!("her check of the hub's response failed: {e:#}")),
@@ -2695,7 +2700,9 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
     /// shows of the claim and the response's disclosure: the statement's
     /// own test ([`licash_hp::bears_out`]), so that none the hub could
     /// prove says otherwise. None if it cannot be told yet, and `may_wait`:
-    /// the disclosure its evidence needs not in a block.
+    /// the disclosure its evidence needs not in a block. One in a block
+    /// past the publication window after the response is none
+    /// ([`licash::recovery::disclosed_in_time`]).
     async fn check_response(&self, state: &State, may_wait: bool) -> Result<Option<bool>> {
         let response = state.response.as_ref().context("no response")?;
         let response_height = state.response_height.context("no response height")?;
@@ -2753,6 +2760,13 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         let disclosed =
             match first_spend(self.chain, slot, &out.script_pubkey, response_height..=tip).await? {
                 None => None,
+                // One past the publication window after the response is
+                // none to the statement.
+                Some((at, _))
+                    if !licash::recovery::disclosed_in_time(&parts.graph, response_height, at) =>
+                {
+                    None
+                }
                 Some((at, spend)) => {
                     let hash = self.chain.hash(at).await.map_err(|e| anyhow!(e))?;
                     let block = self.chain.block(&hash).await.map_err(|e| anyhow!(e))?;

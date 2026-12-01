@@ -5,7 +5,7 @@ use licash::base::{Base, ChainTerms, Fees, GraphTerms, Limits, Recipe};
 use licash::chain::Checkpoint;
 use licash::note::Keyset;
 use licash::recovery::{
-    CHAINED_FROM, COMPACT_FROM, LEAF_FROM, LEAN_FROM, PI1_ALONE_FROM, SIGNED_FROM,
+    CHAINED_FROM, COMPACT_FROM, DISCLOSE_BY_FROM, LEAF_FROM, LEAN_FROM, PI1_ALONE_FROM, SIGNED_FROM,
 };
 use licash::spend::ChainProfile;
 use licash_contract::graph::RETURNING;
@@ -565,9 +565,10 @@ impl Timing {
     fn graph_id(&self) -> u32 {
         match crate::trust(self.profile) {
             Ok(t) if t.chained.is_some() && t.own_claims && t.leaf && !self.nulldata => {
-                match !self.pair && t.two_claims {
-                    true => PI1_ALONE_FROM,
-                    false => LEAF_FROM,
+                match (!self.pair && t.two_claims, t.disclose_by) {
+                    (true, true) => DISCLOSE_BY_FROM,
+                    (true, false) => PI1_ALONE_FROM,
+                    (false, _) => LEAF_FROM,
                 }
             }
             Ok(t) if t.chained.is_some() && t.own_claims => SIGNED_FROM,
@@ -758,7 +759,7 @@ mod tests {
         let (regtest, bounds) = quoted(ChainProfile::Core30DefaultRegtest);
         assert_eq!(
             regtest,
-            "67361e99e415aedcbc6ce8aad993fef2331e0eb8acc235f84092760b48d4d6b0"
+            "3811ebc64fc5214e63aa563ca84606f86a981e15e420529b022980129942396d"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 2));
         let (signet, bounds) = quoted(ChainProfile::Core30Signet);
@@ -770,10 +771,11 @@ mod tests {
         let graph = |t: Timing| least(&t, &keyset, &checkpoint).graph.id;
         let signet = Timing::of(ChainProfile::Core30Signet, RANGE).unwrap();
         assert_eq!(graph(signet), licash::recovery::PI1_ALONE_FROM);
-        // Regtest quotes the graph its mock reads, leaf envelopes and
-        // π1 alone, and the signets' or the one before told to.
+        // Regtest quotes the graph its mock reads, leaf envelopes, π1
+        // alone and the disclosure within the publication window, and the
+        // signets' or the one before told to.
         let regtest = Timing::of(ChainProfile::Core30DefaultRegtest, RANGE).unwrap();
-        assert_eq!(graph(regtest), licash::recovery::PI1_ALONE_FROM);
+        assert_eq!(graph(regtest), licash::recovery::DISCLOSE_BY_FROM);
         assert_eq!(graph(regtest.with_pair()), licash::recovery::LEAF_FROM);
         assert_eq!(
             graph(regtest.with_nulldata()),

@@ -16,7 +16,7 @@ use crate::{
         granted_digest, plain_digest, Authorization, GrantHead, SignedProposal, Unlock,
         GRANT_HEAD_BYTES,
     },
-    base::Base,
+    base::{Base, GraphTerms},
     chain::{Activation, ActivationRef, Chain, Checkpoint, Inclusion},
     claim::{self, ActivationRecord, Branch, Item, Source, UnsignedClaim, MAX_ITEMS},
     crypto::{self, Point, ScalarBytes, Signature},
@@ -92,6 +92,15 @@ pub const LEAF_FROM: u32 = 15;
 /// [`LEAF_FROM`]'s.
 pub const PI1_ALONE_FROM: u32 = 16;
 
+/// The first graph id whose statement counts the Hub's disclosure only in
+/// a block at most `k` (the publication window) above its response's
+/// ([`disclosed_in_time`]): one disclosing later disclosed nothing. A
+/// party that forced its refund request out of a Hub keeping a preimage
+/// then knows `k` blocks after the response whether the preimage is on
+/// Bitcoin or the refund is its own, not only once the assert window
+/// ends; otherwise judged as [`PI1_ALONE_FROM`]'s.
+pub const DISCLOSE_BY_FROM: u32 = 17;
+
 /// Whether, in a contract of graph `id`, another claim of the same
 /// contract voids the notes it holds ([`OWN_CLAIMS_FROM`]).
 pub fn own_claims_void(id: u32) -> bool {
@@ -124,6 +133,20 @@ pub fn pair_on_chain(id: u32) -> bool {
 /// same ([`PI1_ALONE_FROM`] on; Lichen's `equiv_b` does as much of `b`).
 pub fn two_claims_void(id: u32) -> bool {
     id >= PI1_ALONE_FROM
+}
+
+/// Whether, in a contract of graph `id`, the Hub's disclosure counts only
+/// within the publication window after its response
+/// ([`DISCLOSE_BY_FROM`]).
+pub fn disclose_by(id: u32) -> bool {
+    id >= DISCLOSE_BY_FROM
+}
+
+/// Whether, in a contract of graph terms `graph`, the Hub's disclosure in
+/// block `disclosure` of its response in block `respond` counts: always
+/// before [`DISCLOSE_BY_FROM`], from it only within the publication window.
+pub fn disclosed_in_time(graph: &GraphTerms, respond: u32, disclosure: u32) -> bool {
+    !disclose_by(graph.id) || disclosure <= respond.saturating_add(graph.publication_window.into())
 }
 
 /// How a contract's filing is written, a function of its Base alone: the

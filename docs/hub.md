@@ -745,7 +745,14 @@ unlock, a preimage), and waits. Its disclosure is due before her wallet,
 finding none, contests the response (a block before the last she may, its
 margin aside), its fee rising as that nears and a larger fee coin funded
 when it pays too little, up to what a contest would put at stake; once
-contested, before the proof needs it deep enough. The operator is told
+contested, before the proof needs it deep enough. From graph 17 (regtest
+now; signet once its program is rebuilt) the statement counts a
+disclosure only in a block at most the publication window above the
+response's, so it is due by then too: a later one counts for nothing, so
+the hub posts none, proves nothing, and her contest wins her claim and its
+reserve, which the operator is told of once. A party waiting on a preimage
+thus learns within that window whether the hub disclosed it or owes the
+refund. The operator is told
 when it is in no block halfway there, and again past it. The holder, shown that evidence at
 `/v1/contracts/openings/{id}/evidence` under a signature of the contract's
 claim key (nobody else is), checks it herself, and leaves the response

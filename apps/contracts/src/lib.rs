@@ -374,6 +374,7 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
             own_claims: SIGNET_OWN_CLAIMS,
             leaf: SIGNET_LEAF,
             two_claims: SIGNET_TWO_CLAIMS,
+            disclose_by: SIGNET_DISCLOSE_BY,
         }),
         _ => bail!("contracts are not opened on {profile} yet"),
     }
@@ -438,6 +439,13 @@ pub const SIGNET_LEAF: bool = true;
 /// envelopes: set in the same change as the program that does. Hubs quote
 /// a graph of id [`licash::recovery::PI1_ALONE_FROM`] only when it is.
 pub const SIGNET_TWO_CLAIMS: bool = true;
+
+/// Whether [`SIGNET`] counts the hub's disclosure only within the
+/// publication window after its response ([`licash::recovery::disclose_by`]),
+/// as [`SIGNET_TWO_CLAIMS`] says of its rule: set in the same change as the
+/// program that does. Hubs quote a graph of id
+/// [`licash::recovery::DISCLOSE_BY_FROM`] only when it is.
+pub const SIGNET_DISCLOSE_BY: bool = false;
 
 /// The chain program (`r0/chain-guest`) whose receipts [`SIGNET`]'s statement
 /// verifies: the image id kept in `r0/hp-guest/chain.id`, which a build of it

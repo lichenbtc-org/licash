@@ -405,6 +405,29 @@ fn disclose(exit: &mut Exit, bytes: &[u8]) {
     exit.disclosure = Some(d);
 }
 
+/// The Hub discloses `bytes` spending the response's slot as `publish`
+/// carries them, in the block `after` blocks above the response's (one of
+/// [`carried_exit`]'s, the six on it made `after - 1`); six blocks on it.
+fn disclose_after(
+    exit: &mut Exit,
+    bytes: &[u8],
+    after: usize,
+    publish: fn(&Hash, &OutPoint, &[u8]) -> licash_statement::SlotSpend,
+) {
+    let respond = exit.headers.len() - 7;
+    exit.headers.truncate(respond + 1);
+    let gap = headers_on(&sha256d(&exit.headers[respond]), after - 1);
+    exit.headers.extend(gap);
+    let slot = OutPoint {
+        txid: sha256d(&bare_tx(&exit.respond.tx).unwrap()),
+        vout: SLOT_VOUT,
+    };
+    let d = publish(&sha256d(exit.headers.last().unwrap()), &slot, bytes);
+    exit.headers.push(d.header);
+    exit.headers.extend(headers_on(&sha256d(&d.header), 6));
+    exit.disclosure = Some(d);
+}
+
 fn input(base: &Base, exit: Exit, evidence: Vec<Evidence>) -> HubInput {
     HubInput {
         base: base.clone(),
@@ -1350,6 +1373,45 @@ mod chained {
         };
         assert_eq!(given.to_bytes(), before.to_bytes());
         assert_eq!(licash_hp::check_on(&given, &program()), Err(Refusal::Input));
+    }
+
+    /// From graph [`DISCLOSE_BY_FROM`] on, the statement counts the Hub's
+    /// disclosure only in a block at most the publication window above the
+    /// response's: one later disclosed nothing, and a response whose
+    /// evidence needs it is no response it proves. Before, it counts at any
+    /// height.
+    ///
+    /// [`DISCLOSE_BY_FROM`]: licash::recovery::DISCLOSE_BY_FROM
+    #[test]
+    fn a_disclosure_counts_within_the_publication_window_after_the_response() {
+        use licash::recovery::DISCLOSE_BY_FROM;
+        use licash_statement::testing::leaf_published;
+
+        let counted = |id: u32, after: usize| {
+            let (f, _) = stale_on(id);
+            let witness = signed_request(3, &f.e, f.b).1;
+            let mut x = carried_exit(&f.base, &witness, &f.bytes, 1, leaf_published);
+            disclose_after(&mut x, &[7; 40], after, leaf_published);
+            let read = licash_statement::read(&contract(&f.base), &x).unwrap();
+            let heights = read.heights;
+            assert_eq!(heights.disclosure, Some(heights.respond + after as u32));
+            let counted = licash_hp::disclosed_in_time(&f.base, &read);
+            assert!(counted.is_none() || counted == read.disclosed.as_deref());
+            counted.is_some()
+        };
+        let k = stale_on(DISCLOSE_BY_FROM)
+            .0
+            .base
+            .parts()
+            .graph
+            .publication_window as usize;
+        assert!(k > 1);
+        for after in [1, k] {
+            assert!(counted(DISCLOSE_BY_FROM, after), "{after}");
+        }
+        assert!(!counted(DISCLOSE_BY_FROM, k + 1));
+        assert!(!counted(DISCLOSE_BY_FROM, k + 6));
+        assert!(counted(DISCLOSE_BY_FROM - 1, k + 6));
     }
 
     /// Her request is block 1, her publication 2, the response 9, and six

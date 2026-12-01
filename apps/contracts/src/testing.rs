@@ -76,6 +76,13 @@ pub(crate) fn opened_pi1_alone() -> &'static Opened {
     static OPENED: OnceLock<Opened> = OnceLock::new();
     OPENED.get_or_init(|| build(licash::recovery::PI1_ALONE_FROM))
 }
+/// As [`opened_pi1_alone`], of a graph whose statement counts the hub's
+/// disclosure only within the publication window after its response
+/// ([`licash::recovery::DISCLOSE_BY_FROM`]).
+pub(crate) fn opened_disclose_by() -> &'static Opened {
+    static OPENED: OnceLock<Opened> = OnceLock::new();
+    OPENED.get_or_init(|| build(licash::recovery::DISCLOSE_BY_FROM))
+}
 fn sign(tx: &mut Transaction, prevouts: &[TxOut], inputs: &[usize], key: &Keypair) {
     for &i in inputs {
         let hash = SighashCache::new(&*tx)

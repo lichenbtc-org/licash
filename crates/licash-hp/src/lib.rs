@@ -668,10 +668,22 @@ pub fn check_with(
     verdict(
         &owed,
         read.b2,
-        read.disclosed.as_deref(),
+        disclosed_in_time(&input.base, &read),
         Format::of(&input.base).lean(),
     )?;
     licash_statement::holds(&contract(&input.base), &read, owed.owed).map_err(|_| Refusal::Owed)
+}
+
+/// What the exit `read` disclosed as the statement counts it: nothing,
+/// from [`recovery::DISCLOSE_BY_FROM`] on, if the disclosure's block is
+/// past the publication window after the response's
+/// ([`recovery::disclosed_in_time`]).
+pub fn disclosed_in_time<'a>(base: &Base, read: &'a Read) -> Option<&'a [u8]> {
+    let heights = &read.heights;
+    match heights.disclosure {
+        Some(at) if !recovery::disclosed_in_time(&base.parts().graph, heights.respond, at) => None,
+        _ => read.disclosed.as_deref(),
+    }
 }
 
 /// Whether a response of `b2` that disclosed `disclosed` bears out what the

@@ -91,6 +91,7 @@ fn stored_context(base: Option<&Base>, binding: bool, ctx: &Context) -> Context 
             own_claims: ctx.trust.own_claims,
             leaf: ctx.trust.leaf,
             two_claims: ctx.trust.two_claims,
+            disclose_by: ctx.trust.disclose_by,
         },
     }
 }

@@ -6071,6 +6071,86 @@ async fn a_hub_posts_again_with_more_fee_a_disclosure_no_block_takes() -> Result
     Ok(())
 }
 
+/// From graph [`licash::recovery::DISCLOSE_BY_FROM`] on, which regtest
+/// quotes, the hub's disclosure counts only in a block at most the
+/// publication window above its response's. Her stale claim, the hub's
+/// disclosure in the mempool paying too little for any block, and the hub
+/// away until that window has passed: she, finding none, contests its
+/// response; the hub, back, posts no disclosure that would count for
+/// nothing and tells its operator it cannot prove. It asserts nothing, and
+/// her timeout pays her all she claimed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bitcoind and a release build"]
+async fn a_disclosure_past_the_publication_window_after_the_response_counts_for_nothing(
+) -> Result<()> {
+    use bitcoin::OutPoint;
+    use licash_contracts::holder::recovery::{self, Stage};
+    use serde_json::{json, Value};
+
+    let s = stale_claim([44; 32]).await?;
+    let alerts = told(&s.openings);
+    let db = s.mine.join("wallet.sqlite");
+    let mut stuck = None;
+    for _ in 0..200 {
+        let round = s.openings.answer_requests().await?;
+        ensure!(round.failed == 0, "{round:?}");
+        let r = recovery::advance(&s.wallet, &s.chain, &db, s.rate).await?[0].clone();
+        ensure!(!matches!(r.stage, Stage::Lost | Stage::Done), "{r:?}");
+        let x = match r.request {
+            Some(request) => spending_in_mempool(&s.rt, OutPoint::new(request, 0))?
+                .map(|x| x.compute_txid())
+                .or(r.response),
+            None => None,
+        };
+        if let Some(xid) = x {
+            if let Some(d) = spending_in_mempool(&s.rt, OutPoint::new(xid, 2))? {
+                stuck = Some((xid, d));
+                break;
+            }
+        }
+        s.rt.mine(1)?;
+    }
+    let (xid, d) = stuck.context("the hub never disclosed")?;
+    let node = rpc_of(&s.rt, None)?;
+    let _: Value = node
+        .rpc(
+            "prioritisetransaction",
+            json!([d.compute_txid().to_string(), 0, -100_000_000]),
+        )
+        .await?;
+    // The response in a block, the hub away past the publication window
+    // (regtest's floor, 6) after it: she alone plays.
+    s.rt.mine(1)?;
+    // Its block's height.
+    let x_at = s.rt.confirmations(&xid)?.context("no response")?;
+    while s.rt.height()? <= x_at + 6 {
+        let r = recovery::advance(&s.wallet, &s.chain, &db, s.rate).await?[0].clone();
+        ensure!(!matches!(r.stage, Stage::Lost | Stage::Done), "{r:?}");
+        s.rt.mine(1)?;
+    }
+    ensure!(
+        s.rt.is_unspent(&OutPoint::new(xid, 2))?,
+        "disclosed in time"
+    );
+
+    let done = played(&s, |_| true).await?;
+    ensure!(done.response == Some(xid), "{done:?}");
+    ensure!(done.assertion.is_none(), "{done:?}");
+    ensure!(
+        done.timeout.is_some() && done.payout == done.timeout,
+        "not paid by her timeout: {done:?}"
+    );
+    ensure!(done.received >= Some(done.claimed), "{done:?}");
+    let alerted = alerts.lock().unwrap().clone();
+    ensure!(
+        alerted
+            .iter()
+            .any(|a| a.contains("within the publication window")),
+        "{alerted:?}"
+    );
+    Ok(())
+}
+
 /// Rounds of `s`'s hub, a block each, until its contract ends: then each
 /// fee coin it kept is spent in a block, those left swept to its wallet.
 /// How many were left in a block when it began.

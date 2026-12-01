@@ -1370,6 +1370,10 @@ impl Openings {
         if disclosures == Disclosures::empty() {
             return Ok(());
         }
+        if !disclosure_counts(o, x_at, Disclosed::Broadcast(tip)) {
+            self.uncounted(id, x_at);
+            return Ok(());
+        }
         let deadline = disclose_deadline(o, x_at)?;
         let ripe = self.ripe(o, slot, x_at, x_at, Some(deadline)).await?;
         if !self.ready(id, ripe, true, tip)? {
@@ -1986,8 +1990,13 @@ impl Openings {
                 .spend(slot, &x.output[SLOT as usize], x_at, tip)
                 .await?
             {
+                None if !disclosure_counts(o, x_at, Disclosed::Broadcast(tip)) => {
+                    self.uncounted(id, x_at);
+                    return Ok(Err(Played::Idle));
+                }
                 None => {
                     let deadline = contested_disclose_deadline(o, c_at);
+                    let deadline = disclose_bound(o, x_at).map_or(deadline, |b| deadline.min(b));
                     let by = (c_at, deadline, assert_stake(o, r, x)?);
                     let posted = self.disclose(id, hub, o, &disclosures, by, tip).await?;
                     return Ok(Err(if posted {
@@ -1995,6 +2004,10 @@ impl Openings {
                     } else {
                         Played::Idle
                     }));
+                }
+                Some((d_at, _)) if !disclosure_counts(o, x_at, Disclosed::Mined(d_at)) => {
+                    self.uncounted(id, x_at);
+                    return Ok(Err(Played::Idle));
                 }
                 Some((d_at, _)) if tip < d_at.saturating_add(depth) => {
                     return Ok(Err(Played::Idle))
@@ -3667,6 +3680,21 @@ impl Openings {
             .unwrap_or_else(PoisonError::into_inner)
             .insert((*id, what))
     }
+
+    /// Its disclosure for `id`, its response in a block at `x_at`, can no
+    /// longer count ([`disclosure_counts`]): nothing is posted or proven,
+    /// her contest wins her claim and its reserve. The operator is told,
+    /// once.
+    fn uncounted(&self, id: &[u8; 32], x_at: u32) {
+        if self.once(id, "disclosure uncounted") {
+            self.alert(&format!(
+                "contract {}: its disclosure is in no block within the publication window \
+                 after its response (block {x_at}), so its statement counts none: it can't \
+                 prove its response, and her contest wins her claim and its reserve",
+                crate::hex_id(id)
+            ));
+        }
+    }
 }
 
 /// A new taproot script of the wallet `wallet` names.
@@ -3969,13 +3997,30 @@ fn waits(o: &HubOpening, name: &str) -> Result<u32> {
 /// block at `x_at`: at tip `by - 1`, `by` the last tip her contest
 /// confirms in before `respond_timeout` (`answered` in
 /// `holder/recovery.rs`), so in a block by `by - 1`, broadcast by `by - 2`.
+/// From [`recovery::DISCLOSE_BY_FROM`] on, the statement's bound comes
+/// first: the last tip at which the disclosure, broadcast, still counts
+/// ([`disclose_bound`]).
 fn disclose_deadline(o: &HubOpening, x_at: u32) -> Result<u32> {
     let margin = o.base.parts().graph.deadline_margin;
-    Ok(x_at
+    let contest = x_at
         .saturating_add(waits(o, "respond_timeout")?)
         .saturating_sub(1)
         .saturating_sub(margin)
-        .saturating_sub(2))
+        .saturating_sub(2);
+    Ok(disclose_bound(o, x_at).map_or(contest, |bound| contest.min(bound)))
+}
+
+/// Of a contract whose statement counts the disclosure only within the
+/// publication window after the response ([`recovery::disclose_by`]), its
+/// response in a block at `x_at`: the last tip at which the disclosure,
+/// broadcast, can still be in a block that counts, `x_at + k` at the
+/// latest. None before that graph: it counts in any block.
+fn disclose_bound(o: &HubOpening, x_at: u32) -> Option<u32> {
+    let graph = &o.base.parts().graph;
+    recovery::disclose_by(graph.id).then(|| {
+        x_at.saturating_add(graph.publication_window.into())
+            .saturating_sub(1)
+    })
 }
 
 /// Her contest in a block at `c_at`, the last tip at which the hub's
@@ -3986,6 +4031,25 @@ fn contested_disclose_deadline(o: &HubOpening, c_at: u32) -> u32 {
     assert_deadline(o, c_at)
         .saturating_sub(depth)
         .saturating_sub(NEAR)
+}
+
+/// Whether the hub's disclosure, its response in a block at `x_at`, counts:
+/// broadcast at `tip` ([`disclose_bound`]), or in a block at `d_at`
+/// ([`recovery::disclosed_in_time`]), whichever is known.
+fn disclosure_counts(o: &HubOpening, x_at: u32, at: Disclosed) -> bool {
+    match at {
+        Disclosed::Broadcast(tip) => disclose_bound(o, x_at).is_none_or(|bound| tip <= bound),
+        Disclosed::Mined(d_at) => recovery::disclosed_in_time(&o.base.parts().graph, x_at, d_at),
+    }
+}
+
+/// When the hub's disclosure is, for [`disclosure_counts`].
+#[derive(Clone, Copy)]
+enum Disclosed {
+    /// To be broadcast at this tip.
+    Broadcast(u32),
+    /// In a block at this height.
+    Mined(u32),
 }
 
 /// What the hub's assertion missing its deadline costs it, her request
@@ -4140,6 +4204,41 @@ mod tests {
             contested_disclose_deadline(&o, 200) + depth + NEAR,
             assert_deadline(&o, 200)
         );
+        assert_eq!(disclose_bound(&o, 100), None);
+        assert!(disclosure_counts(&o, 100, Disclosed::Mined(100_000)));
+    }
+
+    /// From [`recovery::DISCLOSE_BY_FROM`] on, the disclosure counts only in
+    /// a block at most the publication window `k` above the response's: due
+    /// broadcast by `x_at + k - 1` before her contest's deadline, never
+    /// posted or proven on once later.
+    #[test]
+    fn a_disclosure_is_due_within_the_publication_window_from_its_graph_on() {
+        let ctx = licash_contract::opening::Context {
+            tip: 0,
+            trust: licash_contract::opening::Trust::mock(),
+        };
+        let o = Hub::load(&crate::testing::opened_disclose_by().hub, &ctx)
+            .unwrap()
+            .signed()
+            .unwrap();
+        let k = u32::from(o.base.parts().graph.publication_window);
+        assert!(k > 0);
+        assert_eq!(disclose_bound(&o, 100), Some(100 + k - 1));
+        let g = &o.base.parts().graph;
+        let contest = 100 + waits(&o, "respond_timeout").unwrap() - 1 - g.deadline_margin - 2;
+        assert_eq!(
+            disclose_deadline(&o, 100).unwrap(),
+            contest.min(100 + k - 1)
+        );
+        assert!(disclosure_counts(
+            &o,
+            100,
+            Disclosed::Broadcast(100 + k - 1)
+        ));
+        assert!(!disclosure_counts(&o, 100, Disclosed::Broadcast(100 + k)));
+        assert!(disclosure_counts(&o, 100, Disclosed::Mined(100 + k)));
+        assert!(!disclosure_counts(&o, 100, Disclosed::Mined(100 + k + 1)));
     }
 
     /// A coin of unknown state waits while its deadline is far, and is
