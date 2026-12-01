@@ -72,6 +72,10 @@ impl<T: Transport> Wallet<T> {
     fn renewable(&self, hub: i64) -> Result<Vec<Batch>, Error> {
         type Row = ([u8; 32], Vec<u8>, [u8; 33], i64);
         let rows: Vec<Row> = self.store.read(|c| {
+            // Its notes the wallet's, to hand it none.
+            if crate::exports::frozen_hub(c, hub)? {
+                return Ok(Vec::new());
+            }
             let mut stmt = c.prepare(
                 "SELECT n.keyset, n.proposal, n.y, n.denom FROM notes n
                  JOIN keysets k ON k.id = n.keyset

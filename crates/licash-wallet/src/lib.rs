@@ -42,6 +42,7 @@ mod cold;
 mod delivery;
 mod deposits;
 mod deposits_via;
+mod exports;
 mod imports;
 mod inquiry;
 mod journal;
@@ -99,6 +100,7 @@ pub use deposits::{
     Close, CloseDeposit, Deposit, DepositState, DepositTerms, CLOSE_ATTEMPTS, GAP as DEPOSIT_GAP,
 };
 pub use deposits_via::DepositOffer;
+pub use exports::{ExportedHub, Pairing};
 pub use imports::{Imported, ImportedSource, SealedNotes};
 pub use inquiry::Checked;
 pub use journal::{CoinSpan, Journal, NoteSpan};
@@ -2560,7 +2562,9 @@ impl<T: Transport> Wallet<T> {
         failed.map_or(Ok(unlinked), Err)
     }
 
-    /// [`Wallet::unlink`] at the hub `hub`, reached at `url`.
+    /// [`Wallet::unlink`] at the hub `hub`, reached at `url`. At a hub
+    /// frozen ([`Wallet::export_hub`]), only the unlinks and
+    /// renewals under way are finished: of notes the export left out.
     async fn unlink_at(&self, hub: i64, url: &str) -> Result<usize, Error> {
         let mut unlinked = self.unlink_linked(hub, url).await?;
         if self.renew(hub, url).await? {
@@ -2573,12 +2577,13 @@ impl<T: Transport> Wallet<T> {
     /// those asked before first, to ask the same again.
     async fn unlink_linked(&self, hub: i64, url: &str) -> Result<usize, Error> {
         let todo: Vec<[u8; 33]> = self.store.read(|c| {
-            let mut stmt = c.prepare(
+            let thawed = exports::thawed_sql(c, "k.hub")?;
+            let mut stmt = c.prepare(&format!(
                 "SELECT n.y FROM notes n JOIN keysets k ON k.id = n.keyset
                  WHERE k.hub = ?1 AND n.unlinked = 0 AND n.spent_by IS NULL
-                    AND n.gone_at IS NULL
-                 ORDER BY n.session IS NULL, n.added_at",
-            )?;
+                    AND n.gone_at IS NULL AND (n.session IS NOT NULL OR {thawed})
+                 ORDER BY n.session IS NULL, n.added_at"
+            ))?;
             let rows = stmt.query_map([hub], |r| r.get(0))?;
             Ok(rows.collect::<Result<_, _>>()?)
         })?;
@@ -2616,6 +2621,7 @@ impl<T: Transport> Wallet<T> {
                 let session = Session::start(&keyset, &held.note, &self.derivation(&held)?)?;
                 let text = serde_json::to_string(&session).map_err(invalid)?;
                 let started = self.store.write(|tx| {
+                    exports::frozen(tx, y)?;
                     Ok(tx.execute(
                         "UPDATE notes SET session = ?2
                          WHERE y = ?1 AND session IS NULL AND unlinked = 0 AND spent_by IS NULL",
@@ -2760,6 +2766,7 @@ impl Spender {
 /// taken if another payment took one meanwhile.
 fn take(tx: &Transaction<'_>, id: &ProposalId, by: Spender, ys: &[[u8; 33]]) -> Result<(), Error> {
     for y in ys {
+        exports::frozen(tx, y)?;
         let taken = tx.execute(
             "UPDATE notes SET spent_by = ?1, spent_kind = ?3
              WHERE y = ?2 AND spent_by IS NULL AND session IS NULL AND gone_at IS NULL",

@@ -578,11 +578,14 @@ impl<T: Transport> Wallet<T> {
         pays: Option<&dyn Fn(&LockClaim) -> bool>,
         uncertified: bool,
     ) -> Result<Vec<LockClaim>, Error> {
-        let mut stmt = c.prepare(
+        // The refunds of a hub frozen were exported with its notes.
+        let thawed = crate::exports::thawed_sql(c, "hub")?;
+        let mut stmt = c.prepare(&format!(
             "SELECT id, request, certificate, expiry_height FROM locks
              WHERE (certificate IS NOT NULL OR ?2) AND id NOT IN (SELECT id FROM lock_settlements)
-                AND abandoned IS NULL AND claimed_by IS NULL AND expiry_height <= ?1",
-        )?;
+                AND abandoned IS NULL AND claimed_by IS NULL AND expiry_height <= ?1
+                AND {thawed}"
+        ))?;
         let rows = stmt
             .query_map(params![tip, uncertified], |r| {
                 Ok((
@@ -1442,11 +1445,15 @@ fn claimable(c: &rusqlite::Connection, slots: &[ClaimSlot]) -> Result<Claimable,
     let mut keysets: Vec<[u8; 32]> = open.iter().map(|s| s.keyset).collect();
     keysets.sort_unstable();
     keysets.dedup();
-    let mut stmt = c.prepare(
+    // Of a hub frozen, they are another wallet's to claim
+    // ([`Wallet::export_hub`]): both claiming them would void them.
+    let thawed = crate::exports::thawed_sql(c, "hub")?;
+    let mut stmt = c.prepare(&format!(
         "SELECT y, denom FROM notes
          WHERE keyset = ?1 AND spent_by IS NULL AND session IS NULL AND gone_at IS NULL
-            AND denom >= 1000",
-    )?;
+            AND denom >= 1000
+            AND keyset IN (SELECT id FROM keysets WHERE {thawed})"
+    ))?;
     let mut all = Vec::new();
     for keyset in keysets {
         let rows = stmt.query_map([keyset], |r| {

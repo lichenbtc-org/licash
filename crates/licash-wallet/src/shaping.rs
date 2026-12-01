@@ -101,13 +101,18 @@ impl<T: Transport> Wallet<T> {
         // retried when the app is opened, not kept alive in the background.
         let since = now().saturating_sub(STALE);
         let pending: bool = self.store.read(|c| {
+            // An unlink under way at a hub frozen is finished; none starts.
+            let thawed = crate::exports::thawed_sql(c, "k.hub")?;
             Ok(c.query_row(
-                "SELECT EXISTS (SELECT 1 FROM sends s JOIN reach r ON r.hub = s.hub
-                 WHERE s.payee = ?1 AND s.done_at IS NULL AND s.abandoned IS NULL
-                 AND s.created_at > ?2)
-                 OR EXISTS (SELECT 1 FROM notes n JOIN keysets k ON k.id = n.keyset
-                 JOIN reach r ON r.hub = k.hub WHERE n.unlinked = 0
-                 AND n.spent_by IS NULL AND n.gone_at IS NULL AND n.added_at > ?2)",
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM sends s JOIN reach r ON r.hub = s.hub
+                     WHERE s.payee = ?1 AND s.done_at IS NULL AND s.abandoned IS NULL
+                     AND s.created_at > ?2)
+                     OR EXISTS (SELECT 1 FROM notes n JOIN keysets k ON k.id = n.keyset
+                     JOIN reach r ON r.hub = k.hub WHERE n.unlinked = 0
+                     AND n.spent_by IS NULL AND n.gone_at IS NULL AND n.added_at > ?2
+                     AND (n.session IS NOT NULL OR {thawed}))"
+                ),
                 params![self.address().to_bytes(), since],
                 |r| r.get(0),
             )?)
@@ -318,6 +323,10 @@ impl<T: Transport> Wallet<T> {
     ) -> Result<Option<Remint>, Error> {
         type Row = (Msat, [u8; 33], [u8; 32], bool, Option<i64>);
         let rows: Vec<Row> = self.store.read(|c| {
+            // Its notes exported, the hub is handed none to remake.
+            if crate::exports::frozen_hub(c, hub)? {
+                return Ok(Vec::new());
+            }
             let mut stmt = c.prepare(
                 "SELECT n.denom, n.y, n.keyset, n.unlinked = 1 AND n.session IS NULL, n.unlinked_at
                  FROM notes n JOIN keysets k ON k.id = n.keyset

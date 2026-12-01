@@ -310,7 +310,7 @@ fn export_key(shared: &[u8; 32], ephemeral: &Point, to: &[u8; 32], source: &[u8;
 }
 
 /// The point of the x-only key `x`, of even y.
-fn lifted(x: &[u8; 32]) -> Result<k256::ProjectivePoint, Error> {
+pub(crate) fn lifted(x: &[u8; 32]) -> Result<k256::ProjectivePoint, Error> {
     let mut bytes = [2u8; 33];
     bytes[1..].copy_from_slice(x);
     Point(bytes)
@@ -583,6 +583,17 @@ impl<T: Transport> Wallet<T> {
     /// locks, of format 2 with: read at once, the notes and the locks as
     /// they are together.
     pub fn export_notes(&self, source: &[u8; 32], to: &[u8; 32]) -> Result<SealedNotes, Error> {
+        self.seal_notes(source, to, None)
+    }
+
+    /// [`Wallet::export_notes`] of the notes and locks at the hub of id
+    /// `hub` only, if given, else of all.
+    pub(crate) fn seal_notes(
+        &self,
+        source: &[u8; 32],
+        to: &[u8; 32],
+        hub: Option<i64>,
+    ) -> Result<SealedNotes, Error> {
         let (keysets, notes, locks, amount, locked) = self.store.read(|c| {
             let mut keysets: BTreeMap<[u8; 32], (usize, Keyset)> = BTreeMap::new();
             let mut index = |c: &Connection, id: &[u8; 32]| -> Result<usize, Error> {
@@ -596,9 +607,10 @@ impl<T: Transport> Wallet<T> {
                 let mut stmt = c.prepare(
                     "SELECT y, keyset FROM notes
                      WHERE spent_by IS NULL AND session IS NULL AND gone_at IS NULL
+                        AND (?1 IS NULL OR keyset IN (SELECT id FROM keysets WHERE hub = ?1))
                      ORDER BY keyset, denom DESC, y",
                 )?;
-                let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                let rows = stmt.query_map([hub], |r| Ok((r.get(0)?, r.get(1)?)))?;
                 rows.collect::<Result<_, _>>()?
             };
             let mut at = Vec::with_capacity(rows.len());
@@ -633,9 +645,10 @@ impl<T: Transport> Wallet<T> {
                     "SELECT id, request, certificate FROM locks
                      WHERE id NOT IN (SELECT id FROM lock_settlements)
                         AND abandoned IS NULL AND claimed_by IS NULL
+                        AND (?1 IS NULL OR hub = ?1)
                      ORDER BY id",
                 )?;
-                let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+                let rows = stmt.query_map([hub], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
                 rows.collect::<Result<_, _>>()?
             };
             let (mut locks, mut locked) = (Vec::new(), Msat::ZERO);
