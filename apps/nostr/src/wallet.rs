@@ -16,9 +16,10 @@ use futures_util::{
     future::{join, join_all},
     stream::{self, StreamExt},
 };
+
 use licash_api::{Info, Payment};
 use licash_wallet::{
-    DepositOffer, DonationAddress, Error, HubId, LicashCode, Paid, PaymentCode, PaymentNote,
+    DepositOffer, DonationAddress, Error, HubId, LicashCode, Msat, Paid, PaymentCode, PaymentNote,
     PayoutQuote, PayoutState, ReceiveOffer, Received, SwapLimits, SwapQuote, SwapState, Transport,
     ViaQuote, Wallet,
 };
@@ -340,7 +341,7 @@ impl Announcements {
 pub struct CodePaid {
     pub paid: Paid,
     pub hub: String,
-    pub amount: u64,
+    pub amount: Msat,
 }
 
 /// Pay `amount`, or the amount the code asks, to the wallet of `code` in
@@ -353,7 +354,7 @@ pub struct CodePaid {
 pub async fn pay<T: Transport>(
     wallet: &Wallet<T>,
     code: &PaymentCode,
-    amount: Option<u64>,
+    amount: Option<Msat>,
     note: &PaymentNote,
 ) -> anyhow::Result<CodePaid> {
     let amount = asked(wallet, code, amount)?;
@@ -372,10 +373,10 @@ pub async fn pay<T: Transport>(
 pub struct Plan {
     /// The hub to pay at: one the code names.
     pub hub: String,
-    pub amount: u64,
+    pub amount: Msat,
     /// The hub's fee on the notes the payment spends: at most this once a
     /// swap brought more.
-    pub fee: u64,
+    pub fee: Msat,
     /// The swap bringing what the wallet lacks there first, if it does.
     pub swap: Option<PlannedSwap>,
     /// Whether the wallet trusts the hub, else only visited it
@@ -391,17 +392,16 @@ pub struct PlannedSwap {
     pub from: String,
     pub provider: SwapProvider,
     /// The fee of the hub swapped from on the swap's lock.
-    pub lock_fee: u64,
+    pub lock_fee: Msat,
 }
 
 impl Plan {
     /// Every fee it pays: the hub's on the payment, and on a swap the
     /// provider's and the lock's.
-    pub fn fees(&self) -> u64 {
-        let swap = self
-            .swap
-            .as_ref()
-            .map_or(0, |s| s.provider.quote.fee.saturating_add(s.lock_fee));
+    pub fn fees(&self) -> Msat {
+        let swap = self.swap.as_ref().map_or(Msat::ZERO, |s| {
+            s.provider.quote.fee.saturating_add(s.lock_fee)
+        });
         self.fee.saturating_add(swap)
     }
 }
@@ -422,7 +422,7 @@ impl Plan {
 pub async fn plan<T: Transport>(
     wallet: &Wallet<T>,
     code: &PaymentCode,
-    amount: Option<u64>,
+    amount: Option<Msat>,
     route: &Route,
 ) -> anyhow::Result<Plan> {
     let mut plans = plans(wallet, code, amount, route).await?;
@@ -435,7 +435,7 @@ pub async fn plan<T: Transport>(
 pub async fn plans<T: Transport>(
     wallet: &Wallet<T>,
     code: &PaymentCode,
-    amount: Option<u64>,
+    amount: Option<Msat>,
     route: &Route,
 ) -> anyhow::Result<Vec<Plan>> {
     let announced = Announcements::default();
@@ -449,10 +449,10 @@ pub async fn plans<T: Transport>(
 pub async fn plans_with<T: Transport>(
     wallet: &Wallet<T>,
     code: &PaymentCode,
-    amount: Option<u64>,
+    amount: Option<Msat>,
     route: &Route,
     announced: &Announcements,
-    limits: fn(u64) -> SwapLimits,
+    limits: fn(Msat) -> SwapLimits,
 ) -> anyhow::Result<Vec<Plan>> {
     let amount = asked(wallet, code, amount)?;
     let Some(licash) = &code.licash else {
@@ -479,7 +479,7 @@ pub async fn plans_with<T: Transport>(
     held.extend(wallet.visited_balance()?);
     let available = |hub: &str| {
         let held = held.iter().find(|b| b.hub == hub);
-        held.map_or(0, |b| b.available)
+        held.map_or(Msat::ZERO, |b| b.available)
     };
     // A swap tried, none found: said so, the wallet holding enough elsewhere.
     let mut unswapped = None;
@@ -503,7 +503,7 @@ pub async fn plans_with<T: Transport>(
         }
         let lacks = wallet.lacks(to, amount)?;
         // Held enough at a hub visited, a swap there brought before.
-        if lacks == 0 {
+        if lacks.is_zero() {
             return Ok(vec![Plan {
                 hub: to.clone(),
                 amount,
@@ -556,12 +556,15 @@ pub async fn plans_with<T: Transport>(
             // Left at a hub not trusted: not much more than needed.
             let plans: Vec<_> = plans
                 .filter(|p| {
-                    let swaps = p.swap.as_ref().map_or(0, |s| s.provider.quote.amount);
+                    let swaps = p
+                        .swap
+                        .as_ref()
+                        .map_or(Msat::ZERO, |s| s.provider.quote.amount);
                     let near = trusted || swaps <= lacks.saturating_mul(2);
                     if !near {
                         tracing::info!(
-                            swaps,
-                            lacks,
+                            %swaps,
+                            %lacks,
                             "skipped: brings too much to a hub not trusted"
                         );
                     }
@@ -571,7 +574,7 @@ pub async fn plans_with<T: Transport>(
             if !plans.is_empty() {
                 return Ok(plans);
             }
-            tracing::info!(%from, %to, lacks, "no swap: no provider found that it can pay");
+            tracing::info!(%from, %to, %lacks, "no swap: no provider found that it can pay");
             unswapped = Some((to.clone(), lacks));
         }
     }
@@ -590,9 +593,9 @@ async fn swap_plans<T: Transport>(
     announced: &Announcements,
     (relays, route): (&[String], &Route),
     (from, to): (&String, &String),
-    lacks: u64,
+    lacks: Msat,
     limits: SwapLimits,
-) -> anyhow::Result<Vec<(PlannedSwap, u64)>> {
+) -> anyhow::Result<Vec<(PlannedSwap, Msat)>> {
     let pair = (from.as_str(), to.as_str());
     let found = swap_providers_with(wallet, announced, relays, route, pair, lacks, limits).await;
     let found = match found {
@@ -665,7 +668,8 @@ async fn charges_as_planned<T: Transport>(wallet: &Wallet<T>, plan: &Plan) -> an
         None => wallet.send_fee(&plan.hub, plan.amount)?,
         Some(swap) => {
             let held = wallet.visited_balance()?;
-            let held = (held.into_iter().find(|b| b.hub == plan.hub)).map_or(0, |b| b.available);
+            let held =
+                (held.into_iter().find(|b| b.hub == plan.hub)).map_or(Msat::ZERO, |b| b.available);
             let swapped = swap.provider.quote.amount;
             info.fees.spending().at_most(held.saturating_add(swapped))
         }
@@ -728,7 +732,7 @@ pub async fn pay_planned<T: Transport>(
         let fee = wallet.send_fee(&plan.hub, amount)?;
         ensure!(
             fee <= plan.fee,
-            "nothing paid: the fee is {fee} sat now, not the {} quoted: quote again",
+            "nothing paid: the fee is {fee} now, not the {} quoted: quote again",
             plan.fee
         );
     }
@@ -764,8 +768,8 @@ fn under_way(hub: &str, reason: Option<&str>) -> anyhow::Error {
 fn asked<T: Transport>(
     wallet: &Wallet<T>,
     code: &PaymentCode,
-    amount: Option<u64>,
-) -> anyhow::Result<u64> {
+    amount: Option<Msat>,
+) -> anyhow::Result<Msat> {
     code.check(wallet.network())?;
     Ok(match (amount, code.amount) {
         (Some(amount), Some(asked)) if amount != asked => {
@@ -778,7 +782,7 @@ fn asked<T: Transport>(
 
 /// Why `code` cannot be paid `amount` in notes: where to pay it on
 /// Bitcoin, if it says.
-fn unpayable(code: &PaymentCode, amount: u64) -> anyhow::Error {
+fn unpayable(code: &PaymentCode, amount: Msat) -> anyhow::Error {
     let none = format!("no hub it names is one trusted holding {amount} and the fee");
     let onchain = match (&code.silent, &code.address) {
         (Some(silent), _) => Some(silent.to_string()),
@@ -792,10 +796,10 @@ fn unpayable(code: &PaymentCode, amount: u64) -> anyhow::Error {
 }
 
 /// Nothing paid: the wallet holds what `code` asks, `amount`, at another
-/// hub, and no swap provider found brings the `lacks` sat to `to`.
-fn unswapped_to(code: &PaymentCode, amount: u64, to: &str, lacks: u64) -> anyhow::Error {
+/// hub, and no swap provider found brings the `lacks` to `to`.
+fn unswapped_to(code: &PaymentCode, amount: Msat, to: &str, lacks: Msat) -> anyhow::Error {
     let none = unpayable(code, amount);
-    anyhow::anyhow!("{none}, and no swap provider found brings {lacks} sat to {to} now")
+    anyhow::anyhow!("{none}, and no swap provider found brings {lacks} to {to} now")
 }
 
 /// Pay `amount` to the wallet of `code` at `hub`, kept there for the
@@ -804,9 +808,9 @@ async fn send<T: Transport>(
     wallet: &Wallet<T>,
     code: &PaymentCode,
     hub: String,
-    amount: u64,
+    amount: Msat,
     note: &PaymentNote,
-    max_fee: Option<u64>,
+    max_fee: Option<Msat>,
 ) -> anyhow::Result<CodePaid> {
     let Some(licash) = &code.licash else {
         return Err(unpayable(code, amount));
@@ -1063,7 +1067,7 @@ pub async fn swap_providers<T: Transport>(
     relays: &[String],
     route: &Route,
     pair: (&str, &str),
-    amount: u64,
+    amount: Msat,
     limits: SwapLimits,
 ) -> anyhow::Result<Vec<SwapProvider>> {
     let announced = Announcements::default();
@@ -1078,7 +1082,7 @@ pub async fn swap_providers_with<T: Transport>(
     relays: &[String],
     route: &Route,
     (from, to): (&str, &str),
-    amount: u64,
+    amount: Msat,
     limits: SwapLimits,
 ) -> anyhow::Result<Vec<SwapProvider>> {
     let network = wallet.network().name();
@@ -1327,7 +1331,7 @@ pub async fn payout_providers<T: Transport>(
     route: &Route,
     pair: (&str, &str),
     amount: u64,
-    limits: (u64, FeeRate),
+    limits: (Msat, FeeRate),
 ) -> anyhow::Result<Vec<PayoutProvider>> {
     let announced = Announcements::default();
     payout_providers_with(wallet, &announced, relays, route, pair, amount, limits).await
@@ -1342,7 +1346,7 @@ pub async fn payout_providers_with<T: Transport>(
     route: &Route,
     (from, to): (&str, &str),
     amount: u64,
-    (max_fee, rate): (u64, FeeRate),
+    (max_fee, rate): (Msat, FeeRate),
 ) -> anyhow::Result<Vec<PayoutProvider>> {
     let network = wallet.network().name();
     let (used, failed) = standing(
@@ -1403,7 +1407,7 @@ pub async fn invoice_providers_with<T: Transport>(
     (relays, route): (&[String], &Route),
     from: &str,
     request: &str,
-    max_fee: u64,
+    max_fee: Msat,
 ) -> anyhow::Result<Vec<InvoiceProvider>> {
     let network = wallet.network().name();
     // One of several ways to pay, beside the hubs' gateways: a provider
@@ -1561,7 +1565,7 @@ pub async fn donation_providers_with<T: Transport>(
     providers.sort_by(|a, b| {
         let key = |p: &DonationProvider| {
             let (stocked, donations) = (p.address.stocked, &p.address.donations);
-            (!stocked, donations.fee.due(10_000), donations.url.clone())
+            (!stocked, donations.fee.due(Msat::sats(10_000)), donations.url.clone())
         };
         key(a).cmp(&key(b))
     });
