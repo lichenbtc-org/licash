@@ -605,6 +605,23 @@ impl<T: Transport> Provider<T> {
         }
     }
 
+    /// Payments through peers under way: recorded and not yet settled or
+    /// failed. An older provider would not follow them: its operator
+    /// waits for none before running one.
+    pub fn open_chained(&self) -> Result<u64, Error> {
+        self.store.read(|c| {
+            if !kept(c)? {
+                return Ok(0);
+            }
+            Ok(c.query_row(
+                "SELECT count(*) FROM provider_chained c JOIN provider_swaps s ON s.id = c.id
+                 WHERE s.state IN ('accepted', 'paid')",
+                [],
+                |r| r.get::<_, i64>(0),
+            )? as u64)
+        })
+    }
+
     /// Follow every payment through a peer under way. Those that could not
     /// move now, by id and why.
     pub(crate) async fn follow_chained(&self) -> Result<Vec<(String, String)>, Error> {

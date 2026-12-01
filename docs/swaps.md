@@ -298,7 +298,8 @@ of their own, made in the provider's file when first taken. An older
 provider would not know them, and could lose what it locked for them:
 before running one, drop `--trust-hub`, which takes no more, and wait for
 those under way to be settled or canceled (each logged as `receipt paid
-in notes` or `receipt canceled`).
+in notes` or `receipt canceled`; `status` counts those left under `in
+notes`).
 
 A provider may also pay in notes the receipts of another provider, its
 peer, at a hub the client holds nothing at: the client locks at its own
@@ -331,7 +332,8 @@ table of their own, recorded under the payee's node: an older provider
 alerts of them as started by another node and pays none over Lightning, but
 does not follow them either. Before running one, drop `--chain-via` and set
 `--chain-named-only`, which pays through no peer any more, and wait for those under way to be settled (each logged as
-`invoice paid through a peer`) or failed.
+`invoice paid through a peer`) or failed, until `status` shows none under
+`in notes` (`in_notes` in `status --json`).
 
 With `--deposits` (and `--chain`), it also takes deposits on Bitcoin for
 wallets, paid on in notes: hubs take new deposits only to return a

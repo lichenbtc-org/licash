@@ -332,6 +332,7 @@ async fn a_client_pays_another_providers_receipt_in_notes_through_its_own() {
     assert_eq!((t_locks[0].hub.as_str(), t_locks[0].hash), (B, hash));
     assert!(t_locks[0].expiry + lead + 3 <= lock.expiry);
     assert!(eco.t_node.sent().is_empty() && eco.r_node.sent().is_empty());
+    assert_eq!(eco.t().open_chained().unwrap(), 1);
 
     // The payee's claim pays R, then T, then the client's lock is paid.
     eco.follow().await;
@@ -341,6 +342,7 @@ async fn a_client_pays_another_providers_receipt_in_notes_through_its_own() {
     eco.follow().await;
     let t_record = eco.t().records(1).unwrap().remove(0);
     assert_eq!(t_record.stage, Stage::Done);
+    assert_eq!(eco.t().open_chained().unwrap(), 0);
     let paid = eco.client.follow_lock(&lock.id).await.unwrap();
     assert_eq!(paid.state, LockState::Paid([5; 32]));
     assert!(eco.t_node.sent().is_empty() && eco.r_node.sent().is_empty());

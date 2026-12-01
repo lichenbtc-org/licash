@@ -1567,6 +1567,8 @@ fn status(data: &Path, json: bool, latest: u32, details: bool) -> anyhow::Result
         .map(|c| c.value)
         .sum();
     let payouts = provider.open_payouts()?;
+    // What an older provider would not take on: drained before running one.
+    let (own, chained) = (provider.open_own_invoices()?, provider.open_chained()?);
     if json {
         let balance: Vec<_> = balance
             .iter()
@@ -1578,6 +1580,7 @@ fn status(data: &Path, json: bool, latest: u32, details: bool) -> anyhow::Result
             "stats": stats,
             "balance": balance,
             "onchain": {"total": onchain, "free": free, "open_payouts": payouts},
+            "in_notes": {"own": own, "chained": chained},
             "swaps": swaps,
         });
         println!("{status}");
@@ -1642,6 +1645,12 @@ fn status(data: &Path, json: bool, latest: u32, details: bool) -> anyhow::Result
                 sat(onchain),
                 sat(free)
             ),
+        ));
+    }
+    if own > 0 || chained > 0 {
+        rows.push((
+            "in notes".to_owned(),
+            format!("{own} own invoices, {chained} through peers under way"),
         ));
     }
     rows.push(("network".to_owned(), network.to_string()));
