@@ -730,6 +730,51 @@ pub async fn take_donations<T: Transport + 'static>(
     }
 }
 
+/// How often the peers a provider pays invoices in notes through are asked
+/// what they say of themselves, and looked for on Nostr.
+pub const PEERS_EVERY: Duration = Duration::from_secs(300);
+
+/// Ask the peers of `provider` what they say of themselves every
+/// [`PEERS_EVERY`], for good, first learning those announced on `announced`'s
+/// relays, reached through its route, for its wallet's network, if given
+/// ([`Provider::learn_peer`]).
+pub async fn follow_peers<T: Transport + 'static>(
+    provider: Arc<Provider<T>>,
+    announced: Option<(Vec<String>, Route)>,
+) {
+    let network = provider.wallet().network().name().to_owned();
+    let watch = match &announced {
+        Some((relays, route)) => {
+            match licash_nostr::watch::Watch::open(relays, route, Role::Swaps, &network).await {
+                Ok(watch) => Some(watch),
+                Err(e) => {
+                    tracing::warn!("looking for peers on Nostr: {e:#}");
+                    None
+                }
+            }
+        }
+        None => None,
+    };
+    loop {
+        if let Some(watch) = &watch {
+            match watch.found().await {
+                Ok(found) => {
+                    for found in found {
+                        for url in &found.announcement.urls {
+                            provider.learn_peer(url, &found.key);
+                        }
+                    }
+                }
+                Err(e) => tracing::debug!("looking for peers on Nostr: {e:#}"),
+            }
+        }
+        for (url, why) in provider.refresh_peers().await {
+            tracing::debug!(%url, why, "a peer not paid through now");
+        }
+        tokio::time::sleep(PEERS_EVERY).await;
+    }
+}
+
 /// Announce `provider` at `urls`, named `name`, on `relays` reached through
 /// `route`, for good, for its wallet's network.
 pub async fn announce<T: Transport + 'static>(

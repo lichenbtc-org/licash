@@ -495,6 +495,24 @@ struct LightningArgs {
     #[arg(long, env = "LICASH_SWAPS_LN_SLACK", default_value_t = 80,
           value_parser = clap::value_parser!(u32).range(i64::from(licash_swaps::MIN_SLACK)..))]
     ln_slack: u32,
+    /// Pay the invoices the swap provider at URL pays in notes (its own
+    /// receipts' at a hub it trusts) through it: as its client, from the
+    /// notes held at a hub of --trust-hub it takes locks at, no Lightning
+    /// payment made. Repeat it, or separate them with commas, for more.
+    /// Besides these, the providers announced on the relays of
+    /// --nostr-relay are paid through, unless --chain-named-only.
+    #[arg(
+        long,
+        value_name = "URL",
+        env = "LICASH_SWAPS_CHAIN_VIA",
+        value_delimiter = ',',
+        requires = "lnd"
+    )]
+    chain_via: Vec<String>,
+    /// Pay invoices in notes through the providers of --chain-via only,
+    /// none learned from their announcements.
+    #[arg(long, env = "LICASH_SWAPS_CHAIN_NAMED_ONLY", requires = "lnd")]
+    chain_named_only: bool,
 }
 
 impl LightningArgs {
@@ -1086,7 +1104,16 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             let payer = runtime.block_on(lightning.payer())?;
             let node = payer.as_ref().map(|(node, _)| node.clone());
             let provider = match payer {
-                Some((node, terms)) => provider.pay_lightning(node, terms)?,
+                Some((node, terms)) => {
+                    let mut provider = provider.pay_lightning(node, terms)?;
+                    for url in lightning.chain_via.iter().filter(|u| !u.is_empty()) {
+                        provider = provider.chain_via(url.clone());
+                    }
+                    if lightning.chain_named_only {
+                        provider = provider.chain_named_only();
+                    }
+                    provider
+                }
                 None => {
                     let open = provider.open_invoices()?;
                     anyhow::ensure!(
@@ -1352,6 +1379,12 @@ async fn serve(
             "the invoices' payer",
             licash_swaps_service::pay_invoices(provider.clone(), every),
         );
+        // Not critical: invoices are paid over Lightning without peers.
+        let announced = (announcing.as_ref()).map(|a| (a.relays.clone(), a.route.clone()));
+        tokio::spawn(licash_swaps_service::follow_peers(
+            provider.clone(),
+            announced,
+        ));
     }
     if let Some(terms) = provider.receive_terms() {
         tracing::info!(
