@@ -1,9 +1,10 @@
 use licash::{
     address::{Ephemeral, OwnerKeys},
+    amount::Msat,
     authorization::{Authorization, PreparedGrant, SignedProposal},
     claim::Branch,
     crypto::{schnorr_sign, tagged_hash, Signature},
-    note::{Derivation, Evidence, IssuerKeys, Keyset, Note},
+    note::{fewest_notes, Derivation, Evidence, IssuerKeys, Keyset, Note},
     source::Certificate,
     spend::{lock_hash, ChainProfile, Output, Proposal, ProposalId, TimedLock, TimedTerms},
     unlink::{Nonce, Session},
@@ -52,12 +53,15 @@ fn fixture() -> Fixture {
     let keyset = keys.keyset().unwrap();
     let owner = OwnerKeys::from_seed(&[1; 32]).unwrap();
     let d = Ephemeral::random()
-        .derive(&owner.address(), 8, Branch::Pay, 0)
+        .derive(&owner.address(), Msat::sats(8), Branch::Pay, 0)
         .unwrap();
     let input = (note(&keys, &keyset, &d), d);
     let e = Ephemeral::random();
     let outputs: Vec<_> = (0..2)
-        .map(|i| e.derive(&owner.address(), 4, Branch::Pay, i).unwrap())
+        .map(|i| {
+            e.derive(&owner.address(), Msat::sats(4), Branch::Pay, i)
+                .unwrap()
+        })
         .collect();
     let proposal = Proposal::new(
         &keyset,
@@ -87,7 +91,10 @@ fn bodies_carry_the_canonical_bytes_through_json() {
     let notes = vec![f.input.0.clone()];
 
     let fees = Fees {
-        spend: Fee { base: 1, ppm: 2 },
+        spend: Fee {
+            base: Msat::sats(1),
+            ppm: 2,
+        },
         ..Fees::default()
     };
     let info = json(&Info::new(
@@ -289,19 +296,25 @@ fn problems_and_their_statuses_are_the_wire_contract() {
     assert_eq!(licash_api::lock_id("ab").unwrap_err().code, Code::Invalid);
     assert_eq!(licash_api::lock_id("zz").unwrap_err().code, Code::Invalid);
     // Info and fees of a hub that predates locks.
-    let fees: Fees = serde_json::from_str(r#"{"spend":{"base":1,"ppm":0}}"#).unwrap();
+    let fees: Fees = serde_json::from_str(r#"{"spend":{"base_msat":1,"ppm":0}}"#).unwrap();
     assert_eq!((fees.lock, fees.refund), (Fee::default(), Fee::default()));
+    // A fee of a hub counting whole satoshis is not read as millisatoshis.
+    assert!(serde_json::from_str::<Fees>(r#"{"spend":{"base":1,"ppm":0}}"#).is_err());
     assert_eq!(format!("{:?}", Hex(vec![1, 2])), "Hex(2 bytes)");
 }
 
 #[test]
 fn fees_compare_and_combine_each_with_its_like() {
-    let fee = |base, ppm| Fee { base, ppm };
+    let fee = |base, ppm| Fee {
+        base: Msat::from_msat(base),
+        ppm,
+    };
+    let m = Msat::from_msat;
     let agreed = Fees {
         spend: fee(1, 100),
         lock: fee(1, 100),
         refund: fee(1, 100),
-        output_msat: 100,
+        output_msat: m(100),
     };
     assert!(!agreed.above(&agreed));
     assert!(!Fees::default().above(&agreed));
@@ -332,7 +345,7 @@ fn fees_compare_and_combine_each_with_its_like() {
             ..agreed
         },
         Fees {
-            output_msat: 101,
+            output_msat: m(101),
             ..Fees::default()
         },
     ] {
@@ -347,7 +360,7 @@ fn fees_compare_and_combine_each_with_its_like() {
         spend: fee(0, 500),
         lock: fee(3, 0),
         refund: fee(1, 100),
-        output_msat: 0,
+        output_msat: Msat::ZERO,
     };
     assert_eq!(
         agreed.least(&other),
@@ -355,7 +368,7 @@ fn fees_compare_and_combine_each_with_its_like() {
             spend: fee(0, 100),
             lock: fee(1, 0),
             refund: fee(1, 100),
-            output_msat: 0,
+            output_msat: Msat::ZERO,
         }
     );
     assert_eq!(
@@ -364,67 +377,81 @@ fn fees_compare_and_combine_each_with_its_like() {
             spend: fee(1, 500),
             lock: fee(3, 100),
             refund: fee(1, 100),
-            output_msat: 100,
+            output_msat: m(100),
         }
     );
 }
 
 #[test]
-fn a_fee_on_the_notes_made_rounds_to_the_nearest_sat_beside_the_fee_on_value() {
+fn a_fee_is_exact_in_millisatoshis_on_value_and_on_the_notes_made() {
+    let m = Msat::from_msat;
     let fees = Fees {
-        spend: Fee { base: 1, ppm: 100 },
-        lock: Fee { base: 2, ppm: 0 },
-        refund: Fee { base: 3, ppm: 0 },
-        output_msat: 100,
+        spend: Fee {
+            base: m(100),
+            ppm: 100,
+        },
+        lock: Fee {
+            base: m(200),
+            ppm: 0,
+        },
+        refund: Fee {
+            base: m(300),
+            ppm: 0,
+        },
+        output_msat: m(100),
     };
     let spend = fees.spending();
-    // 1, and 100 ppm of 10,000 rounded up, 1: the notes made add a tenth
-    // of a sat each, to the nearest sat.
-    assert_eq!(spend.due(10_000, 0), 2);
-    assert_eq!(spend.due(10_001, 4), 3);
-    assert_eq!(spend.due(10_000, 4), 2);
-    assert_eq!(spend.due(10_000, 5), 3);
-    assert_eq!(spend.due(10_000, 14), 3);
-    assert_eq!(spend.due(10_000, 15), 4);
+    // 100 msat, and 100 ppm of 10 sat, 1 msat: each note made adds 100.
+    assert_eq!(spend.due(Msat::sats(10), 0), m(101));
+    assert_eq!(spend.due(Msat::sats(10), 4), m(501));
+    // The part on value rounds up to the millisatoshi.
+    assert_eq!(spend.due(m(10_001), 0), m(102));
+    assert_eq!(spend.due(m(1), 0), m(101));
     // Each branch of a lock its own fee on value, the same on notes.
-    assert_eq!(fees.locking().due(0, 5), 3);
-    assert_eq!(fees.refunding().due(0, 5), 4);
+    assert_eq!(fees.locking().due(Msat::ZERO, 5), m(700));
+    assert_eq!(fees.refunding().due(Msat::ZERO, 5), m(800));
     // No part on the notes made is the fee on value alone.
     let plain = Fees {
-        output_msat: 0,
+        output_msat: Msat::ZERO,
         ..fees
     };
-    assert_eq!(plain.spending().due(10_001, 64), fees.spend.due(10_001));
+    assert_eq!(
+        plain.spending().due(m(10_001), 64),
+        fees.spend.due(m(10_001))
+    );
     assert_eq!(
         Fees {
-            output_msat: u64::MAX,
+            output_msat: Msat::MAX,
             ..fees
         }
         .spending()
-        .due(8, usize::MAX),
-        u64::MAX
+        .due(m(8), usize::MAX),
+        Msat::MAX
     );
 
     // Before the notes are known: as many as two parts of the value can
-    // take, each of every power of two it holds.
-    assert_eq!(spend.at_most(0), 1);
-    assert_eq!(spend.at_most(7), 1 + 1 + 1);
-    assert_eq!(spend.at_most(10_000), 1 + 1 + 3);
-    for value in 0..2_000u64 {
-        for payee in 0..=value {
-            let notes = (payee.count_ones() + (value - payee).count_ones()) as usize;
-            assert!(spend.due(value, notes) <= spend.at_most(value));
+    // take, each in its fewest notes.
+    assert_eq!(spend.at_most(Msat::ZERO), m(100));
+    // 4 msat is 4 notes, the most of any amount up to 7.
+    assert_eq!(spend.at_most(m(7)), m(101 + 2 * 4 * 100));
+    for value in (0..20_000u64).step_by(7) {
+        for payee in (0..=value).step_by(13) {
+            let notes = fewest_notes(m(payee)) + fewest_notes(m(value - payee));
+            assert!(spend.due(m(value), notes) <= spend.at_most(m(value)));
         }
     }
-    assert_eq!(plain.spending().at_most(10_001), fees.spend.due(10_001));
+    assert_eq!(
+        plain.spending().at_most(m(10_001)),
+        fees.spend.due(m(10_001))
+    );
 
-    // A hub that predates the fee on notes says none, and one that charges
-    // none says nothing an older wallet does not read.
-    let old: Fees = serde_json::from_str(r#"{"spend":{"base":1,"ppm":0}}"#).unwrap();
-    assert_eq!(old.output_msat, 0);
+    // One that charges none on notes says nothing of it.
+    let old: Fees = serde_json::from_str(r#"{"spend":{"base_msat":1,"ppm":0}}"#).unwrap();
+    assert_eq!(old.output_msat, Msat::ZERO);
     assert!(!serde_json::to_string(&plain).unwrap().contains("output"));
     let said = serde_json::to_string(&fees).unwrap();
     assert!(said.contains(r#""output_msat":100"#), "{said}");
+    assert!(said.contains(r#""base_msat":100"#), "{said}");
     assert_eq!(serde_json::from_str::<Fees>(&said).unwrap(), fees);
 }
 
@@ -451,7 +478,7 @@ fn lock_bodies_carry_a_lock_and_its_settlement() {
     // A lock of the fixture's outputs, refunding to a fresh output.
     let lock = || {
         let back = Ephemeral::random()
-            .derive(&f.owner.address(), 8, Branch::Refund, 0)
+            .derive(&f.owner.address(), Msat::sats(8), Branch::Refund, 0)
             .unwrap();
         let refund = vec![Output::from_derivation(&back).unwrap()];
         let proposal = Proposal::new(
@@ -566,19 +593,22 @@ fn swap_bodies_name_hubs_by_address_and_locks_by_id() {
     );
     let info = swaps::Info {
         address: provider.address(),
-        fee: Fee { base: 1, ppm: 1000 },
-        min: 100,
-        max: 50_000,
+        fee: Fee {
+            base: Msat::sats(1),
+            ppm: 1000,
+        },
+        min: Msat::sats(100),
+        max: Msat::sats(50_000),
         margin: 12,
         hubs: vec![
             Hub {
                 address: hub_a.address(),
-                max: 20_000,
+                max: Msat::sats(20_000),
                 margin: Some(40),
             },
             Hub {
                 address: hub_b.address(),
-                max: 0,
+                max: Msat::ZERO,
                 margin: None,
             },
         ],
@@ -592,7 +622,7 @@ fn swap_bodies_name_hubs_by_address_and_locks_by_id() {
     };
     assert_eq!(json(&info), info);
     let at_a = info.hub(&hub_a.address()).unwrap();
-    assert_eq!((at_a.max, info.margin_at(at_a)), (20_000, 40));
+    assert_eq!((at_a.max, info.margin_at(at_a)), (Msat::sats(20_000), 40));
     // A hub with no margin of its own, as an older provider lists it.
     assert_eq!(info.margin_at(info.hub(&hub_b.address()).unwrap()), 12);
     assert!(info.hub(&client.address()).is_none());
@@ -606,7 +636,7 @@ fn swap_bodies_name_hubs_by_address_and_locks_by_id() {
         &id,
         &hub_b.address(),
         &client.address(),
-        5000,
+        Msat::sats(5000),
     );
     assert_eq!(json(&request), request);
     assert_eq!(request.lock().unwrap(), id);
@@ -619,7 +649,7 @@ fn swap_bodies_name_hubs_by_address_and_locks_by_id() {
     let swap = Swap {
         id: Hex(id.as_bytes().to_vec()),
         state: State::Locked,
-        amount: 5000,
+        amount: Msat::sats(5000),
         lock: Some(Hex(vec![0xef; 32])),
         expiry: 140,
         reason: None,
@@ -650,7 +680,10 @@ fn payout_bodies_name_their_fields_on_the_wire() {
     use serde_json::json;
 
     let terms = Chain {
-        fee: Fee { base: 1, ppm: 2000 },
+        fee: Fee {
+            base: Msat::sats(1),
+            ppm: 2000,
+        },
         miner: 300,
         rate: 1500,
         min: 10_000,
@@ -660,10 +693,10 @@ fn payout_bodies_name_their_fields_on_the_wire() {
     assert_eq!(json(&terms), terms);
     assert_eq!(
         serde_json::to_value(terms).unwrap(),
-        json!({"fee": {"base": 1, "ppm": 2000}, "miner": 300, "rate": 1500,
+        json!({"fee": {"base_msat": 1_000, "ppm": 2000}, "miner": 300, "rate": 1500,
                "min": 10_000, "max": 1_000_000, "margin": 36})
     );
-    assert_eq!(terms.pays(100_000), 100_000 + 201 + 300);
+    assert_eq!(terms.pays(100_000), Msat::sats(100_000 + 201 + 300));
 
     let hub = OwnerKeys::from_seed(&[1; 32]).unwrap();
     let id = ProposalId::from_bytes([0xcd; 32]);
@@ -764,8 +797,8 @@ fn payout_bodies_name_their_fields_on_the_wire() {
     // A provider paying out nothing on Bitcoin says nothing of it, and an
     // old one's info reads as such.
     let info: swaps::Info = serde_json::from_value(json!({
-        "address": hub.address(), "fee": {"base": 0, "ppm": 0}, "min": 1,
-        "max": 2, "margin": 12, "hubs": []
+        "address": hub.address(), "fee": {"base_msat": 0, "ppm": 0}, "min_msat": 1,
+        "max_msat": 2, "margin": 12, "hubs": []
     }))
     .unwrap();
     assert_eq!(info.chain, None);
@@ -791,13 +824,13 @@ fn lightning_payment_bodies_name_their_fields_on_the_wire() {
     let paying = LightningSwap {
         id: Hex(id.as_bytes().to_vec()),
         state: State::Accepted,
-        amount: 10_001,
+        amount: Msat::sats(10_001),
         preimage: None,
         reason: None,
     };
     assert_eq!(
         serde_json::to_value(&paying).unwrap(),
-        json!({"id": "cd".repeat(32), "state": "accepted", "amount": 10_001})
+        json!({"id": "cd".repeat(32), "state": "accepted", "amount_msat": 10_001_000})
     );
     assert_eq!(json(&paying), paying);
     assert_eq!(paying.preimage().unwrap(), None);
@@ -824,19 +857,24 @@ fn lightning_payment_bodies_name_their_fields_on_the_wire() {
     // on them.
     let terms = Lightning {
         node: "02".repeat(33),
-        fee: Fee { base: 2, ppm: 5000 },
-        max: 100_000,
+        fee: Fee {
+            base: Msat::sats(2),
+            ppm: 5000,
+        },
+        max: Msat::sats(100_000),
         slack: 12,
         notes: Vec::new(),
     };
-    assert_eq!(terms.pays(10_000_000), 10_000 + 2 + 50);
-    assert_eq!(terms.pays(10_000_001), 10_001 + 2 + 51);
+    // Exact to the millisatoshi: the invoice's amount, 2 sat and 5,000 ppm.
+    let m = Msat::from_msat;
+    assert_eq!(terms.pays(m(10_000_000)), Msat::sats(10_000 + 2 + 50));
+    assert_eq!(terms.pays(m(10_000_001)), m(10_000_001 + 2_000 + 50_001));
 
     // A provider paying nothing over Lightning says nothing of it, and an
     // older one's info reads as such.
     let info: swaps::Info = serde_json::from_value(json!({
-        "address": hub.address(), "fee": {"base": 0, "ppm": 0}, "min": 1,
-        "max": 2, "margin": 12, "hubs": []
+        "address": hub.address(), "fee": {"base_msat": 0, "ppm": 0}, "min_msat": 1,
+        "max_msat": 2, "margin": 12, "hubs": []
     }))
     .unwrap();
     assert_eq!(info.lightning, None);
@@ -848,8 +886,8 @@ fn lightning_payment_bodies_name_their_fields_on_the_wire() {
     let value = serde_json::to_value(&offering).unwrap();
     assert_eq!(
         value["lightning"],
-        json!({"node": "02".repeat(33), "fee": {"base": 2, "ppm": 5000},
-               "max": 100_000, "slack": 12})
+        json!({"node": "02".repeat(33), "fee": {"base_msat": 2_000, "ppm": 5000},
+               "max_msat": 100_000_000, "slack": 12})
     );
     assert_eq!(json(&offering), offering);
 
@@ -893,8 +931,8 @@ fn a_provider_taking_donations_says_where_payers_reach_it() {
     let hub = OwnerKeys::from_seed(&[1; 32]).unwrap();
     // As a provider taking none answers: none.
     let info: swaps::Info = serde_json::from_value(json!({
-        "address": hub.address(), "fee": {"base": 0, "ppm": 0}, "min": 1,
-        "max": 2, "margin": 12, "hubs": []
+        "address": hub.address(), "fee": {"base_msat": 0, "ppm": 0}, "min_msat": 1,
+        "max_msat": 2, "margin": 12, "hubs": []
     }))
     .unwrap();
     assert_eq!(info.donations, None);
@@ -902,9 +940,12 @@ fn a_provider_taking_donations_says_where_payers_reach_it() {
     let donating = swaps::Info {
         donations: Some(swaps::Donations {
             url: "https://swaps.example".into(),
-            fee: Fee { base: 2, ppm: 5000 },
-            min: 100,
-            max: 1_000_000,
+            fee: Fee {
+                base: Msat::sats(2),
+                ppm: 5000,
+            },
+            min: Msat::sats(100),
+            max: Msat::sats(1_000_000),
             names: None,
         }),
         ..info
@@ -912,8 +953,8 @@ fn a_provider_taking_donations_says_where_payers_reach_it() {
     let value = serde_json::to_value(&donating).unwrap();
     assert_eq!(
         value["donations"],
-        json!({"url": "https://swaps.example", "fee": {"base": 2, "ppm": 5000},
-               "min": 100, "max": 1_000_000})
+        json!({"url": "https://swaps.example", "fee": {"base_msat": 2_000, "ppm": 5000},
+               "min_msat": 100_000, "max_msat": 1_000_000_000})
     );
     assert_eq!(json(&donating), donating);
     assert_eq!(
@@ -931,8 +972,9 @@ fn a_provider_says_the_domain_of_the_lightning_addresses_it_serves() {
     use licash_api::swaps;
     use serde_json::json;
 
-    let donations = json!({"url": "https://swaps.example", "fee": {"base": 2, "ppm": 5000},
-                           "min": 100, "max": 1_000_000});
+    let donations = json!({"url": "https://swaps.example",
+                           "fee": {"base_msat": 2_000, "ppm": 5000},
+                           "min_msat": 100_000, "max_msat": 1_000_000_000});
     // As a provider of an older version answers: none.
     let older: swaps::Donations = serde_json::from_value(donations.clone()).unwrap();
     assert_eq!(older.names, None);
@@ -974,16 +1016,19 @@ fn a_provider_says_the_receipts_over_lightning_it_takes() {
     let hub = OwnerKeys::from_seed(&[1; 32]).unwrap();
     // As an older provider answers: none.
     let info: swaps::Info = serde_json::from_value(json!({
-        "address": hub.address(), "fee": {"base": 0, "ppm": 0}, "min": 1,
-        "max": 2, "margin": 12, "hubs": []
+        "address": hub.address(), "fee": {"base_msat": 0, "ppm": 0}, "min_msat": 1,
+        "max_msat": 2, "margin": 12, "hubs": []
     }))
     .unwrap();
     assert_eq!(info.receive, None);
     assert!(!serde_json::to_string(&info).unwrap().contains("receive"));
     let receives = swaps::Receives {
-        fee: Fee { base: 2, ppm: 5000 },
-        min: 100,
-        max: 1_000_000,
+        fee: Fee {
+            base: Msat::sats(2),
+            ppm: 5000,
+        },
+        min: Msat::sats(100),
+        max: Msat::sats(1_000_000),
     };
     let receiving = swaps::Info {
         receive: Some(receives),
@@ -992,15 +1037,16 @@ fn a_provider_says_the_receipts_over_lightning_it_takes() {
     let value = serde_json::to_value(&receiving).unwrap();
     assert_eq!(
         value["receive"],
-        json!({"fee": {"base": 2, "ppm": 5000}, "min": 100, "max": 1_000_000})
+        json!({"fee": {"base_msat": 2_000, "ppm": 5000}, "min_msat": 100_000,
+               "max_msat": 1_000_000_000})
     );
     assert_eq!(json(&receiving), receiving);
     // The invoice asks the amount and the fee on it.
-    assert_eq!(receives.asks(1_000), 1_007);
+    assert_eq!(receives.asks(Msat::sats(1_000)), Msat::sats(1_007));
     let request = swaps::ReceiveRequest {
         hub: hub.address(),
         address: hub.address(),
-        amount: 1_000,
+        amount: Msat::sats(1_000),
         hash: Hex(vec![7; 32]),
         memo: None,
         asks: None,
@@ -1013,16 +1059,19 @@ fn a_provider_says_the_receipts_over_lightning_it_takes() {
     // naming the feature; committing to a description's hash, never with
     // a memo.
     assert_eq!(swaps::FEATURE_RECEIVE_EXACT, "receive-exact");
-    assert_eq!(request.asks_under(&receives).unwrap(), 1_007);
+    assert_eq!(request.asks_under(&receives).unwrap(), Msat::sats(1_007));
     let asking = |asks| swaps::ReceiveRequest {
         asks: Some(asks),
         ..request.clone()
     };
-    assert_eq!(asking(1_009).asks_under(&receives).unwrap(), 1_009);
-    assert!(asking(1_006).asks_under(&receives).is_err());
+    assert_eq!(
+        asking(Msat::sats(1_009)).asks_under(&receives).unwrap(),
+        Msat::sats(1_009)
+    );
+    assert!(asking(Msat::sats(1_006)).asks_under(&receives).is_err());
     let committing = swaps::ReceiveRequest {
         description_hash: Some(Hex(vec![9; 32])),
-        ..asking(1_009)
+        ..asking(Msat::sats(1_009))
     };
     assert_eq!(json(&committing), committing);
     assert_eq!(
@@ -1064,14 +1113,17 @@ fn a_provider_says_the_deposits_on_bitcoin_it_takes() {
     let hub = OwnerKeys::from_seed(&[1; 32]).unwrap();
     // As an older provider answers: none.
     let info: swaps::Info = serde_json::from_value(json!({
-        "address": hub.address(), "fee": {"base": 0, "ppm": 0}, "min": 1,
-        "max": 10, "margin": 12, "hubs": []
+        "address": hub.address(), "fee": {"base_msat": 0, "ppm": 0}, "min_msat": 1,
+        "max_msat": 10, "margin": 12, "hubs": []
     }))
     .unwrap();
     assert_eq!(info.deposits, None);
     assert!(!serde_json::to_string(&info).unwrap().contains("deposits"));
     let deposits = swaps::Deposits {
-        fee: Fee { base: 2, ppm: 5000 },
+        fee: Fee {
+            base: Msat::sats(2),
+            ppm: 5000,
+        },
         miner: 300,
         min: 10_000,
         max: 1_000_000,
@@ -1086,7 +1138,7 @@ fn a_provider_says_the_deposits_on_bitcoin_it_takes() {
     let value = serde_json::to_value(&taking).unwrap();
     assert_eq!(
         value["deposits"],
-        json!({"fee": {"base": 2, "ppm": 5000}, "miner": 300, "min": 10_000,
+        json!({"fee": {"base_msat": 2_000, "ppm": 5000}, "miner": 300, "min": 10_000,
                "max": 1_000_000, "depth": 3, "window": 12, "timeout": 400})
     );
     assert_eq!(json(&taking), taking);
@@ -1177,18 +1229,27 @@ fn an_exact_receipt_asks_its_total_and_commits_to_a_description_hash() {
     // Without, the same bytes as before: a hub's stored receipts stay its own.
     let wire = serde_json::to_value(&receive).unwrap();
     assert!(wire.get("msat").is_none() && wire.get("description_hash").is_none());
-    let fee = Fee { base: 1, ppm: 100 };
-    assert_eq!(receive.asks(1_000, &fee).unwrap(), 1_002_000);
+    let m = Msat::from_msat;
+    let fee = Fee {
+        base: Msat::sats(1),
+        ppm: 100,
+    };
+    assert_eq!(receive.asks(Msat::sats(1_000), &fee).unwrap(), m(1_001_100));
     assert_eq!(receive.checked_description_hash().unwrap(), None);
 
-    let exact = receive.clone().with_lnurl(Some(1_002_999), Some([9; 32]));
+    let exact = receive
+        .clone()
+        .with_lnurl(Some(m(1_002_999)), Some([9; 32]));
     assert_eq!(json(&exact), exact);
-    assert_eq!(exact.asks(1_000, &fee).unwrap(), 1_002_999);
+    assert_eq!(exact.asks(Msat::sats(1_000), &fee).unwrap(), m(1_002_999));
     assert_eq!(exact.checked_description_hash().unwrap(), Some([9; 32]));
     // Less than the notes and the fee, or more than a surplus beyond.
-    for msat in [1_001_999, 1_002_000 + MAX_RECEIVE_SURPLUS + 1] {
+    for msat in [m(1_001_099), m(1_001_100) + MAX_RECEIVE_SURPLUS + m(1)] {
         let asked = receive.clone().with_lnurl(Some(msat), None);
-        assert_eq!(asked.asks(1_000, &fee).unwrap_err().code, Code::Invalid);
+        assert_eq!(
+            asked.asks(Msat::sats(1_000), &fee).unwrap_err().code,
+            Code::Invalid
+        );
     }
     // A memo or a description hash, never both.
     let both = exact.with_memo(Some("Rent".into()));
@@ -1197,21 +1258,21 @@ fn an_exact_receipt_asks_its_total_and_commits_to_a_description_hash() {
         Code::Invalid
     );
 
-    // The most notes a total pays: what is left is under the surplus.
+    // The most notes a total pays: what is left is within a millisatoshi
+    // or so, the fee rounding up.
     for msat in [3_000, 21_000, 21_999, 1_002_000, 1_002_999, 100_000_000_123] {
-        let notes = receivable(msat, &fee).unwrap();
-        let least = (notes + fee.due(notes)) * 1000;
-        assert!(
-            least <= msat && msat - least <= MAX_RECEIVE_SURPLUS,
-            "{msat}"
-        );
-        let more = (notes + 1 + fee.due(notes + 1)) * 1000;
-        assert!(more > msat, "{msat}");
+        let total = m(msat);
+        let notes = receivable(total, &fee).unwrap();
+        let least = notes + fee.due(notes);
+        assert!(least <= total && total - least <= m(1), "{msat}");
+        let more = notes + m(1);
+        assert!(more + fee.due(more) > total, "{msat}");
     }
     // The fee takes it all.
-    assert_eq!(receivable(1_000, &fee), None);
-    assert_eq!(receivable(1_999, &fee), None);
-    assert_eq!(receivable(0, &fee), None);
+    assert_eq!(receivable(Msat::sats(1), &fee), None);
+    assert_eq!(receivable(m(999), &fee), None);
+    assert_eq!(receivable(Msat::ZERO, &fee), None);
+    assert_eq!(receivable(m(1_002), &fee), Some(m(1)));
 }
 
 #[test]
@@ -1288,7 +1349,7 @@ fn deposit_bodies_are_receipts_with_a_refund_key_and_a_payment() {
     assert_eq!(json(&found), found);
     let deposits = Deposits {
         fee: Fee {
-            base: 500,
+            base: Msat::sats(500),
             ppm: 1_000,
         },
         min: 10_000,
@@ -1315,7 +1376,7 @@ fn deposit_bodies_are_receipts_with_a_refund_key_and_a_payment() {
     );
     assert_eq!(json(&rooted), rooted);
     let short: Result<Deposits, _> = serde_json::from_value(
-        serde_json::json!({"fee": {"base": 0, "ppm": 0}, "min": 1, "max": 2, "depth": 1,
+        serde_json::json!({"fee": {"base_msat": 0, "ppm": 0}, "min": 1, "max": 2, "depth": 1,
                            "window": 1, "timeout": 1, "close_root": "0707"}),
     );
     assert!(short.is_err());
@@ -1420,7 +1481,10 @@ fn a_hub_proves_its_identity_and_nothing_else() {
     // What it does not sign may change.
     let mut changed = info.clone();
     changed.relays = vec!["wss://relay.example".into()];
-    changed.fees.spend = Fee { base: 5, ppm: 0 };
+    changed.fees.spend = Fee {
+        base: Msat::sats(5),
+        ppm: 0,
+    };
     assert_eq!(changed.proved(signet), Ok(true));
 }
 
@@ -1570,14 +1634,14 @@ fn a_deposit_paying_an_amount_exactly_locks_what_its_fee_leaves() {
         timeout: 288,
         close_root: None,
     };
-    let flat = deposits(1_000, 0);
+    let flat = deposits(Msat::sats(1_000), 0);
     assert_eq!(flat.paid_by(9_981_000), Some(9_980_000));
     assert_eq!(flat.paid_by(1_000), Some(0));
     assert_eq!(flat.paid_by(999), None);
-    let both = deposits(500, 1_000);
+    let both = deposits(Msat::sats(500), 1_000);
     assert_eq!(both.paid_by(100_600), Some(100_000));
     // Its fee rounded up: no amount comes to some, each gap a sat wide.
-    let rate = deposits(0, 10);
+    let rate = deposits(Msat::ZERO, 10);
     assert_eq!(rate.paid_by(100_001), Some(100_000));
     assert_eq!(rate.paid_by(100_002), None);
     assert_eq!(rate.paid_by(100_003), Some(100_001));
@@ -1587,7 +1651,10 @@ fn a_deposit_paying_an_amount_exactly_locks_what_its_fee_leaves() {
             None => assert!(pays > 2_000_000 || (0..=pays).all(|a| both.pays(a) != Some(pays))),
         }
     }
-    assert_eq!(deposits(0, 0).paid_by(u64::MAX), Some(u64::MAX));
+    // Fees count millisatoshis: no more satoshis than a u64 of them holds.
+    let most = u64::MAX / 1_000;
+    assert_eq!(deposits(Msat::ZERO, 0).paid_by(most), Some(most));
+    assert_eq!(deposits(Msat::ZERO, 0).paid_by(most + 1), None);
 }
 
 /// A payment fixed beforehand, a contract's reserve, locks the most notes
@@ -1604,15 +1671,15 @@ fn a_fixed_payment_locks_the_most_notes_it_covers() {
         timeout: 288,
         close_root: None,
     };
-    let flat = deposits(1_000, 0);
+    let flat = deposits(Msat::sats(1_000), 0);
     assert_eq!(flat.most_for(20_000), Some(19_000));
     assert_eq!(flat.most_for(1_000), Some(0));
     assert_eq!(flat.most_for(999), None);
     // Its fee rounded up leaves gaps that `paid_by` refuses, never this.
-    let rate = deposits(0, 10);
+    let rate = deposits(Msat::ZERO, 10);
     assert_eq!(rate.paid_by(100_002), None);
     assert_eq!(rate.most_for(100_002), Some(100_000));
-    let both = deposits(500, 1_000);
+    let both = deposits(Msat::sats(500), 1_000);
     for pays in [500, 501, 10_510, 20_000, 1_000_000] {
         let notes = both.most_for(pays).unwrap();
         assert!(both.pays(notes).unwrap() <= pays, "{pays}");
@@ -1622,7 +1689,10 @@ fn a_fixed_payment_locks_the_most_notes_it_covers() {
         }
     }
     assert_eq!(both.most_for(499), None);
-    assert_eq!(deposits(0, 0).most_for(u64::MAX), Some(u64::MAX));
+    assert_eq!(
+        deposits(Msat::ZERO, 0).most_for(u64::MAX),
+        Some(u64::MAX / 1_000)
+    );
 }
 
 /// A deposit that returns a contract's reserve says so, and the hub reads

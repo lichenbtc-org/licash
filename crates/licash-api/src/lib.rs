@@ -33,6 +33,7 @@ pub mod swaps;
 
 use licash::{
     address::Address,
+    amount::Msat,
     authorization::{Authorization, Grant, SignedProposal, Unlock},
     chain::Checkpoint,
     crypto::{schnorr_verify, tagged_hash, Point, Signature},
@@ -230,37 +231,61 @@ impl Hex {
     }
 }
 
-/// A fee: `base` plus `ppm` parts per million of the amount moved.
+/// A fee: `base` plus `ppm` parts per million of the amount moved, in
+/// millisatoshis, the unit of notes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fee {
-    pub base: u64,
+    #[serde(rename = "base_msat")]
+    pub base: Msat,
     pub ppm: u64,
 }
 
 impl Fee {
-    /// The fee on moving `amount`, rounded up, saturating.
-    pub fn due(&self, amount: u64) -> u64 {
-        let rate = (u128::from(amount) * u128::from(self.ppm)).div_ceil(1_000_000);
-        u64::try_from(rate).map_or(u64::MAX, |rate| rate.saturating_add(self.base))
+    /// The fee on moving `amount`, rounded up to the millisatoshi,
+    /// saturating.
+    pub fn due(&self, amount: Msat) -> Msat {
+        let rate = (u128::from(amount.msat()) * u128::from(self.ppm)).div_ceil(1_000_000);
+        u64::try_from(rate).map_or(Msat::MAX, |rate| {
+            Msat::from_msat(rate).saturating_add(self.base)
+        })
     }
 
     /// The most an amount moved may be for it and its fee to come to at
     /// most `total`: none if not even nothing does.
-    pub fn most_within(&self, total: u64) -> Option<u64> {
-        let with_fee = |amount: u64| amount.checked_add(self.due(amount));
-        // It and its fee only grow with it: the last at most `total`,
-        // found halving.
-        with_fee(0).filter(|paid| *paid <= total)?;
-        let (mut low, mut high) = (0, total);
-        while low < high {
-            let mid = low + (high - low).div_ceil(2);
-            match with_fee(mid) {
-                Some(paid) if paid <= total => low = mid,
-                _ => high = mid - 1,
-            }
-        }
-        Some(low)
+    pub fn most_within(&self, total: Msat) -> Option<Msat> {
+        let with_fee = |amount: u64| {
+            let amount = Msat::from_msat(amount);
+            amount.checked_add(self.due(amount)).map(Msat::msat)
+        };
+        last_within(total.msat(), with_fee).map(Msat::from_msat)
     }
+
+    /// The fee on moving `sat` whole satoshis on Bitcoin, rounded up to
+    /// the satoshi: none past a `u64` of millisatoshis.
+    pub fn due_sat(&self, sat: u64) -> Option<u64> {
+        Some(self.due(Msat::from_sat(sat)?).sat_ceil())
+    }
+
+    /// [`Fee::most_within`] in whole satoshis, its fee as [`Fee::due_sat`].
+    pub fn most_sat_within(&self, total: u64) -> Option<u64> {
+        let with_fee = |sat: u64| sat.checked_add(self.due_sat(sat)?);
+        last_within(total, with_fee)
+    }
+}
+
+/// The largest amount whose `paid`, which only grows with it, is at most
+/// `total`, found halving: none if not even nothing's is.
+fn last_within(total: u64, paid: impl Fn(u64) -> Option<u64>) -> Option<u64> {
+    paid(0).filter(|paid| *paid <= total)?;
+    let (mut low, mut high) = (0, total);
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        match paid(mid) {
+            Some(paid) if paid <= total => low = mid,
+            _ => high = mid - 1,
+        }
+    }
+    Some(low)
 }
 
 /// What a hub charges, in outputs to [`Info::address`]: a spend's fee in
@@ -273,15 +298,14 @@ pub struct Fees {
     pub lock: Fee,
     /// In a lock's refund branch.
     pub refund: Fee,
-    /// Charged besides, in thousandths of a sat, for each note a spend or
-    /// a branch of a lock makes for others than the hub ([`NoteFee`]).
-    /// None from a hub that predates it.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub output_msat: u64,
+    /// Charged besides for each note a spend or a branch of a lock makes
+    /// for others than the hub ([`NoteFee`]).
+    #[serde(skip_serializing_if = "no_msat")]
+    pub output_msat: Msat,
 }
 
-fn is_zero(n: &u64) -> bool {
-    *n == 0
+fn no_msat(amount: &Msat) -> bool {
+    amount.is_zero()
 }
 
 impl Fees {
@@ -320,25 +344,28 @@ impl Fees {
     fn parts(&self) -> [u64; 7] {
         let (s, l, r) = (self.spend, self.lock, self.refund);
         [
-            s.base,
+            s.base.msat(),
             s.ppm,
-            l.base,
+            l.base.msat(),
             l.ppm,
-            r.base,
+            r.base.msat(),
             r.ppm,
-            self.output_msat,
+            self.output_msat.msat(),
         ]
     }
 
     fn each(&self, other: &Fees, pick: fn(u64, u64) -> u64) -> Fees {
         let (a, b) = (self.parts(), other.parts());
         let p: [u64; 7] = std::array::from_fn(|i| pick(a[i], b[i]));
-        let fee = |base, ppm| Fee { base, ppm };
+        let fee = |base, ppm| Fee {
+            base: Msat::from_msat(base),
+            ppm,
+        };
         Fees {
             spend: fee(p[0], p[1]),
             lock: fee(p[2], p[3]),
             refund: fee(p[4], p[5]),
-            output_msat: p[6],
+            output_msat: Msat::from_msat(p[6]),
         }
     }
 
@@ -351,31 +378,30 @@ impl Fees {
 }
 
 /// What a spend, or one branch of a lock, owes its hub: `fee` on the value
-/// of the notes it spends, and `output_msat` thousandths of a sat for each
-/// note it makes for others than the hub. The hub's own notes, which pay
-/// it, are not charged for.
+/// of the notes it spends, and `output_msat` for each note it makes for
+/// others than the hub. The hub's own notes, which pay it, are not charged
+/// for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NoteFee {
     pub fee: Fee,
-    pub output_msat: u64,
+    pub output_msat: Msat,
 }
 
 impl NoteFee {
     /// The fee on spending notes worth `value` for `outputs` notes made
-    /// for others than the hub: the part on the notes made rounded to the
-    /// nearest sat, saturating.
-    pub fn due(&self, value: u64, outputs: usize) -> u64 {
-        let made = (u128::from(self.output_msat) * outputs as u128 + 500) / 1000;
-        u64::try_from(made).map_or(u64::MAX, |made| self.fee.due(value).saturating_add(made))
+    /// for others than the hub, saturating.
+    pub fn due(&self, value: Msat, outputs: usize) -> Msat {
+        let made = self.output_msat.saturating_mul(outputs as u64);
+        self.fee.due(value).saturating_add(made)
     }
 
     /// The most a spend of notes worth `value` owes, however it parts them
-    /// between a payee and change, each in the fewest notes of any power
-    /// of two: what an estimate made before the notes are known counts,
-    /// not to fall short. A keyset with no note that large makes more.
-    pub fn at_most(&self, value: u64) -> u64 {
-        let bits = (u64::BITS - value.leading_zeros()) as usize;
-        self.due(value, 2 * bits)
+    /// between a payee and change, each in the fewest notes
+    /// ([`licash::note::most_notes`]): what an estimate made before the
+    /// notes are known counts, not to fall short. A keyset with no note
+    /// that large makes more.
+    pub fn at_most(&self, value: Msat) -> Msat {
+        self.due(value, 2 * licash::note::most_notes(value))
     }
 }
 
@@ -809,14 +835,14 @@ fn notes(keyset: &Keyset, notes: &[Hex]) -> Result<Vec<Note>, Problem> {
         .collect()
 }
 
-/// A hub's Lightning gateway: what it charges, in satoshis, the smallest
-/// unit, and the amounts it takes.
+/// A hub's Lightning gateway: what it charges, in millisatoshis, and the
+/// amounts it takes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lightning {
     /// Its node's public key, in hex.
     pub node: String,
-    /// On top of an invoice's amount, in whole satoshis rounded up, in a
-    /// lock that pays the hub only: routing fees included.
+    /// On top of an invoice's amount, in a lock that pays the hub only:
+    /// routing fees included.
     pub pay: Fee,
     /// On top of the notes a receipt pays, in the invoice's amount.
     pub receive: Fee,
@@ -824,17 +850,19 @@ pub struct Lightning {
     /// the invoice's final CLTV delta, and 3, above the tip.
     pub pay_slack: u32,
     /// The most an invoice paid for a lock may ask.
-    pub max_pay: u64,
+    #[serde(rename = "max_pay_msat")]
+    pub max_pay: Msat,
     /// The notes a receipt pays: at least and at most.
-    pub min_receive: u64,
-    pub max_receive: u64,
+    #[serde(rename = "min_receive_msat")]
+    pub min_receive: Msat,
+    #[serde(rename = "max_receive_msat")]
+    pub max_receive: Msat,
 }
 
 impl Lightning {
-    /// What a lock paying an invoice of `msat` must pay the hub.
-    pub fn pay_lock(&self, msat: u64) -> u64 {
-        let sat = msat.div_ceil(1000);
-        sat.saturating_add(self.pay.due(sat))
+    /// What a lock paying an invoice of `amount` must pay the hub.
+    pub fn pay_lock(&self, amount: Msat) -> Msat {
+        amount.saturating_add(self.pay.due(amount))
     }
 }
 
@@ -885,7 +913,8 @@ pub enum PayState {
 /// derived it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockOutput {
-    pub denomination: u64,
+    #[serde(rename = "denomination_msat")]
+    pub denomination: Msat,
     pub blinded: Hex,
     pub commitment: Hex,
 }
@@ -920,17 +949,18 @@ pub fn memo(text: &str) -> Result<String, Problem> {
 pub const FEATURE_LNURL: &str = "lnurl";
 
 /// The most a [`Receive::msat`] may ask beyond what a receipt's outputs
-/// and the hub's fee on them come to, in millisatoshis: under 2 sat, all
-/// a payee choosing whole notes for a total in millisatoshis needs.
-pub const MAX_RECEIVE_SURPLUS: u64 = 1_999;
+/// and the hub's fee on them come to: under 2 sat, more than a payee
+/// choosing notes for a total needs, since its fee rounds up to the
+/// millisatoshi.
+pub const MAX_RECEIVE_SURPLUS: Msat = Msat::from_msat(1_999);
 
-/// The most notes, in satoshis, an invoice asking exactly `msat` pays at a
-/// hub charging `fee` on what it receives ([`Receive::msat`]): none if the
+/// The most notes an invoice asking exactly `amount` pays at a hub
+/// charging `fee` on what it receives ([`Receive::msat`]): none if the
 /// fee takes it all.
-pub fn receivable(msat: u64, fee: &Fee) -> Option<u64> {
-    let notes = fee.most_within(msat / 1000).filter(|notes| *notes > 0)?;
-    let least = (notes + fee.due(notes)) * 1000;
-    (msat - least <= MAX_RECEIVE_SURPLUS).then_some(notes)
+pub fn receivable(amount: Msat, fee: &Fee) -> Option<Msat> {
+    let notes = fee.most_within(amount).filter(|notes| !notes.is_zero())?;
+    let least = notes + fee.due(notes);
+    (amount - least <= MAX_RECEIVE_SURPLUS).then_some(notes)
 }
 
 /// Ask for an invoice whose payment locks the hub's own notes to
@@ -951,7 +981,7 @@ pub struct Receive {
     /// them, at most [`MAX_RECEIVE_SURPLUS`] more, which is the hub's.
     /// Without, the invoice asks exactly those.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub msat: Option<u64>,
+    pub msat: Option<Msat>,
     /// The SHA-256 hash of a description given elsewhere (LNURL-pay's
     /// metadata, a Nostr zap request), which the invoice commits to
     /// instead of saying a memo, at a hub naming [`FEATURE_LNURL`].
@@ -987,7 +1017,7 @@ impl Receive {
 
     /// The same, its invoice asking `msat` and committing to
     /// `description_hash`, if given ([`FEATURE_LNURL`]).
-    pub fn with_lnurl(self, msat: Option<u64>, description_hash: Option<[u8; 32]>) -> Self {
+    pub fn with_lnurl(self, msat: Option<Msat>, description_hash: Option<[u8; 32]>) -> Self {
         Self {
             msat,
             description_hash: description_hash.map(|h| Hex(h.to_vec())),
@@ -995,21 +1025,20 @@ impl Receive {
         }
     }
 
-    /// What its invoice asks, in millisatoshis, for outputs worth `amount`
-    /// at a hub charging `fee` on them: its [`Receive::msat`], refused
-    /// unless it is within [`MAX_RECEIVE_SURPLUS`] above those, or exactly
-    /// those without one.
-    pub fn asks(&self, amount: u64, fee: &Fee) -> Result<u64, Problem> {
+    /// What its invoice asks for outputs worth `amount` at a hub charging
+    /// `fee` on them: its [`Receive::msat`], refused unless it is within
+    /// [`MAX_RECEIVE_SURPLUS`] above those, or exactly those without one.
+    pub fn asks(&self, amount: Msat, fee: &Fee) -> Result<Msat, Problem> {
         let least = amount
             .checked_add(fee.due(amount))
-            .and_then(|sat| sat.checked_mul(1000))
             .ok_or_else(|| Problem::invalid("the amount overflows"))?;
         match self.msat {
             None => Ok(least),
             Some(msat) if msat >= least && msat - least <= MAX_RECEIVE_SURPLUS => Ok(msat),
             Some(_) => Err(Problem::invalid(format!(
-                "an invoice of {least} to {} msat for these notes",
-                least + MAX_RECEIVE_SURPLUS
+                "an invoice of {} to {} msat for these notes",
+                least.msat(),
+                least.saturating_add(MAX_RECEIVE_SURPLUS).msat()
             ))),
         }
     }
@@ -1337,9 +1366,9 @@ pub fn rate(ppm: u32, cap: u32, blocks: u32, year_blocks: u32) -> u64 {
 /// confirmed, locks the hub's own notes to their payer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Deposits {
-    /// On top of the notes a deposit locks.
+    /// On top of the notes a deposit locks, rounded up to the satoshi.
     pub fee: Fee,
-    /// The notes a deposit locks: at least and at most.
+    /// The notes a deposit locks, in whole satoshis: at least and at most.
     pub min: u64,
     pub max: u64,
     /// Confirmations its payment needs.
@@ -1385,9 +1414,10 @@ impl<'de> Deserialize<'de> for XOnly {
 }
 
 impl Deposits {
-    /// What a deposit of notes worth `amount` pays on Bitcoin.
+    /// What a deposit of notes worth `amount` sat pays on Bitcoin, its fee
+    /// rounded up to the satoshi.
     pub fn pays(&self, amount: u64) -> Option<u64> {
-        amount.checked_add(self.fee.due(amount))
+        amount.checked_add(self.fee.due_sat(amount)?)
     }
 
     /// The notes a deposit paying exactly `pays` on Bitcoin locks, its fee
@@ -1403,7 +1433,7 @@ impl Deposits {
     /// reserve, locks, the rest of it the hub's. None if not even none are
     /// covered.
     pub fn most_for(&self, pays: u64) -> Option<u64> {
-        self.fee.most_within(pays)
+        self.fee.most_sat_within(pays)
     }
 }
 

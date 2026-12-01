@@ -49,7 +49,7 @@
 //! [`Problem`]; [`crate::Code::Declined`] when the provider takes no such
 //! swap.
 
-use licash::{address::Address, spend::ProposalId};
+use licash::{address::Address, amount::Msat, spend::ProposalId};
 use serde::{Deserialize, Serialize};
 
 use crate::{Fee, Funding, Hex, Problem};
@@ -213,8 +213,10 @@ pub struct Info {
     /// Its fee on the amount swapped, which the client's lock pays on top.
     pub fee: Fee,
     /// The least and the most it swaps.
-    pub min: u64,
-    pub max: u64,
+    #[serde(rename = "min_msat")]
+    pub min: Msat,
+    #[serde(rename = "max_msat")]
+    pub max: Msat,
     /// Its lock expires this many blocks before the client's, at least, at
     /// every hub: the most of [`Hub::margin`].
     pub margin: u32,
@@ -265,7 +267,8 @@ impl Info {
 pub struct Hub {
     pub address: Address,
     /// The most it locks to a client there now.
-    pub max: u64,
+    #[serde(rename = "max_msat")]
+    pub max: Msat,
     /// Its lock there expires this many blocks before the client's, at
     /// least; [`Info::margin`] if not given. A provider that is not the
     /// hub learns the preimage from it only by forcing it out on Bitcoin,
@@ -280,13 +283,14 @@ pub struct Hub {
 pub struct Chain {
     /// Its fee on a coin's value, which the client's lock pays on top.
     pub fee: Fee,
-    /// What the client's lock pays on top for the miners of the coin.
+    /// What the client's lock pays on top for the miners of the coin, in
+    /// satoshis.
     pub miner: u64,
     /// The fee rate it judges a claim confirms at soon, in sat per 1000
     /// virtual bytes: a hint, which a client budgets its claim at at least,
     /// within the fee it allows.
     pub rate: u64,
-    /// The least and the most a coin it locks is worth.
+    /// The least and the most a coin it locks is worth, in satoshis.
     pub min: u64,
     pub max: u64,
     /// The coin's timeout is this many blocks before the client's lock
@@ -295,12 +299,14 @@ pub struct Chain {
 }
 
 impl Chain {
-    /// What a lock pays to have a coin worth `value` locked on chain: the
-    /// value, the provider's fee and the miners'.
-    pub fn pays(&self, value: u64) -> u64 {
+    /// What a lock pays to have a coin worth `value` sat locked on chain:
+    /// the value, the provider's fee and the miners'.
+    pub fn pays(&self, value: u64) -> Msat {
+        let value = Msat::from_sat(value).unwrap_or(Msat::MAX);
+        let miner = Msat::from_sat(self.miner).unwrap_or(Msat::MAX);
         value
             .saturating_add(self.fee.due(value))
-            .saturating_add(self.miner)
+            .saturating_add(miner)
     }
 }
 
@@ -313,10 +319,12 @@ pub struct Donations {
     pub url: String,
     /// Its fee on each donation, taken from it.
     pub fee: Fee,
-    /// The least and the most donated at once, in satoshis: at most what
-    /// it holds at the payee's hub, too.
-    pub min: u64,
-    pub max: u64,
+    /// The least and the most donated at once: at most what it holds at
+    /// the payee's hub, too.
+    #[serde(rename = "min_msat")]
+    pub min: Msat,
+    #[serde(rename = "max_msat")]
+    pub max: Msat,
     /// The domain of the Lightning Addresses of donations it serves
     /// ([`NAMES`]), `host` or `host:port`, if it serves them: unknown to a
     /// provider of an older version.
@@ -335,14 +343,16 @@ pub struct Donations {
 pub struct Receives {
     /// Its fee on the amount, which the invoice asks on top.
     pub fee: Fee,
-    /// The least and the most received at once, in satoshis.
-    pub min: u64,
-    pub max: u64,
+    /// The least and the most received at once.
+    #[serde(rename = "min_msat")]
+    pub min: Msat,
+    #[serde(rename = "max_msat")]
+    pub max: Msat,
 }
 
 impl Receives {
-    /// What the invoice of a receipt of `amount` asks, in satoshis.
-    pub fn asks(&self, amount: u64) -> u64 {
+    /// What the invoice of a receipt of `amount` asks.
+    pub fn asks(&self, amount: Msat) -> Msat {
         amount.saturating_add(self.fee.due(amount))
     }
 }
@@ -364,16 +374,17 @@ pub const FEATURE_LIGHTNING_QUOTE: &str = "lightning-quote";
 pub struct ReceiveRequest {
     pub hub: Address,
     pub address: Address,
-    pub amount: u64,
+    #[serde(rename = "amount_msat")]
+    pub amount: Msat,
     pub hash: Hex,
     /// As [`crate::memo`] makes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
-    /// What the invoice asks, in satoshis, of a provider naming
+    /// What the invoice asks, of a provider naming
     /// [`FEATURE_RECEIVE_EXACT`]: at least `amount` and its fee, the rest
     /// the provider's. Without, it asks exactly those ([`Receives::asks`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asks: Option<u64>,
+    #[serde(default, rename = "asks_msat", skip_serializing_if = "Option::is_none")]
+    pub asks: Option<Msat>,
     /// The SHA-256 hash of a description given elsewhere, which the
     /// invoice commits to instead of a memo, of a provider naming
     /// [`FEATURE_RECEIVE_EXACT`].
@@ -399,13 +410,13 @@ impl ReceiveRequest {
 
     /// What its invoice asks under `terms`: refused if less than the amount
     /// and the fee.
-    pub fn asks_under(&self, terms: &Receives) -> Result<u64, Problem> {
+    pub fn asks_under(&self, terms: &Receives) -> Result<Msat, Problem> {
         let least = terms.asks(self.amount);
         match self.asks {
             None => Ok(least),
             Some(asks) if asks >= least => Ok(asks),
             Some(asks) => Err(Problem::invalid(format!(
-                "an invoice asking {asks} sat, less than {least} with the fee"
+                "an invoice asking {asks}, less than {least} with the fee"
             ))),
         }
     }
@@ -435,9 +446,11 @@ impl ReceiveRequest {
 /// to one address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Deposits {
-    /// Its fee on the amount, which the coin pays on top.
+    /// Its fee on the amount, which the coin pays on top, rounded up to
+    /// the satoshi.
     pub fee: Fee,
-    /// What the coin pays on top for the miners of the provider's claim.
+    /// What the coin pays on top for the miners of the provider's claim,
+    /// in satoshis.
     pub miner: u64,
     /// The least and the most locked to the wallet, in satoshis.
     pub min: u64,
@@ -451,18 +464,18 @@ pub struct Deposits {
 }
 
 impl Deposits {
-    /// What the coin of a deposit locking `amount` pays: the amount, the
-    /// provider's fee and its claim's miners.
+    /// What the coin of a deposit locking `amount` sat pays: the amount,
+    /// the provider's fee and its claim's miners.
     pub fn pays(&self, amount: u64) -> u64 {
         amount
-            .saturating_add(self.fee.due(amount))
+            .saturating_add(self.fee.due_sat(amount).unwrap_or(u64::MAX))
             .saturating_add(self.miner)
     }
 }
 
 /// Ask a provider for a deposit on Bitcoin, whose coin it pays on as a lock
-/// of `amount` to `address` at hub `hub`, under `hash`, the wallet's. The
-/// coin's payer takes it back with `refund`, an x-only key, after its
+/// of `amount` sat to `address` at hub `hub`, under `hash`, the wallet's.
+/// The coin's payer takes it back with `refund`, an x-only key, after its
 /// timeout. Answered with [`crate::Depositing`]: pay exactly its amount to
 /// its address, under the provider's key `claim`, by `fund_by`. The same
 /// request again answers the same terms.
@@ -493,11 +506,12 @@ pub struct Lightning {
     /// too, over a circular route through a channel peer, which takes a
     /// hop more of timelock.
     pub node: String,
-    /// Its fee on an invoice's amount, in whole satoshis rounded up,
-    /// routing fees included, which the client's lock pays on top.
+    /// Its fee on an invoice's amount, routing fees included, which the
+    /// client's lock pays on top.
     pub fee: Fee,
-    /// The most an invoice it pays may ask, in satoshis.
-    pub max: u64,
+    /// The most an invoice it pays may ask.
+    #[serde(rename = "max_msat")]
+    pub max: Msat,
     /// The client's lock expires at least this many blocks plus the
     /// invoice's final CLTV delta, and 3, above the tip: its routes'
     /// timelock ends this many blocks before the lock expires. The
@@ -542,11 +556,10 @@ impl Notes {
 }
 
 impl Lightning {
-    /// What a lock pays to have an invoice of `msat` paid: its amount in
-    /// whole satoshis and the provider's fee.
-    pub fn pays(&self, msat: u64) -> u64 {
-        let sat = msat.div_ceil(1000);
-        sat.saturating_add(self.fee.due(sat))
+    /// What a lock pays to have an invoice of `amount` paid: its amount
+    /// and the provider's fee.
+    pub fn pays(&self, amount: Msat) -> Msat {
+        amount.saturating_add(self.fee.due(amount))
     }
 }
 
@@ -577,7 +590,8 @@ pub struct Request {
     pub lock: Hex,
     pub to: Address,
     pub address: Address,
-    pub amount: u64,
+    #[serde(rename = "amount_msat")]
+    pub amount: Msat,
 }
 
 impl Request {
@@ -586,7 +600,7 @@ impl Request {
         lock: &ProposalId,
         to: &Address,
         address: &Address,
-        amount: u64,
+        amount: Msat,
     ) -> Self {
         Self {
             from: *from,
@@ -608,7 +622,8 @@ pub struct Swap {
     /// The client's lock at `from`.
     pub id: Hex,
     pub state: State,
-    pub amount: u64,
+    #[serde(rename = "amount_msat")]
+    pub amount: Msat,
     /// The provider's lock at `to`, once made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock: Option<Hex>,
@@ -781,8 +796,9 @@ pub struct LightningSwap {
     /// The client's lock at `from`.
     pub id: Hex,
     pub state: State,
-    /// The invoice's amount, in satoshis rounded up.
-    pub amount: u64,
+    /// The invoice's amount.
+    #[serde(rename = "amount_msat")]
+    pub amount: Msat,
     /// The preimage the payment bought, once paid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preimage: Option<Hex>,
