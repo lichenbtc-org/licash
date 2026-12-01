@@ -98,8 +98,9 @@ async fn a_deposit_paid_on_bitcoin_is_received_and_its_coins_claimed() -> anyhow
     let balance: u64 = alice.balance()?.iter().map(|b| b.available).sum();
     ensure!(balance == 20_000, "a balance of {balance}");
 
-    // The preimage the wallet claimed with lets the provider claim the
-    // coin, which Core takes into its mempool, then a block.
+    // Its notes received, the wallet signs the provider's claim of the
+    // coin by its key path, which Core takes into its mempool, then a
+    // block: a signature alone, none of the deposit's script or hash.
     let prevout = json!([{ "txid": funding.txid.to_string(), "vout": funding.vout }]);
     let claim = until("the provider's claim", 120, || async {
         let spending = eco.core("gettxspendingprevout", json!([prevout])).await?;
@@ -116,6 +117,11 @@ async fn a_deposit_paid_on_bitcoin_is_received_and_its_coins_claimed() -> anyhow
         .core("getrawtransaction", json!([claim, 1, block]))
         .await?;
     ensure!(tx["confirmations"].as_u64() >= Some(1), "{tx}");
+    let witness = tx["vin"][0]["txinwitness"]
+        .as_array()
+        .context("a witness")?;
+    ensure!(witness.len() == 1, "not by the key path: {tx}");
+    ensure!(witness[0].as_str().map(str::len) == Some(128), "{tx}");
     let refund = alice.refund_deposit(
         &deposit.hash,
         funding,

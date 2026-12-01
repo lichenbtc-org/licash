@@ -111,12 +111,19 @@ async fn notes_are_paid_out_to_a_bitcoin_address_through_the_provider() -> anyho
         .core("getrawtransaction", json!([claim.to_string(), 1, block]))
         .await?;
     assert_eq!(tx["vin"][0]["txid"], funding.txid.to_string());
+    // By the coin's key path, signed with the provider told the preimage:
+    // a signature alone, none of the lock's script, hash or preimage.
+    let witness = tx["vin"][0]["txinwitness"]
+        .as_array()
+        .context("a witness")?;
+    assert_eq!(witness.len(), 1, "{tx}");
+    assert_eq!(witness[0].as_str().map(str::len), Some(128), "{tx}");
     let outputs = tx["vout"].as_array().context("outputs")?;
     assert_eq!(outputs.len(), 1);
     assert_eq!(outputs[0]["scriptPubKey"]["address"], payee.as_str());
     assert_eq!(outputs[0]["value"].as_f64(), Some(10_000.0 / 1e8));
 
-    // The provider read the preimage from the claim and claimed the lock.
+    // The provider, told the preimage, claimed the lock.
     until("the provider paid", 120, || async {
         Ok((eco.payout_state(&lock).await?.state == State::Done).then_some(()))
     })
@@ -147,7 +154,14 @@ async fn notes_are_paid_out_to_a_bitcoin_address_through_the_provider() -> anyho
         .unwrap_err();
     assert!(matches!(e, licash_wallet::Error::Invalid(_)), "{e}");
     assert_eq!(alice.payouts()?.len(), 1);
-    // Paid out through before: found first from now on.
+    // Paid out through before: found first from now on, once the provider
+    // found its change again (told the preimage, it is done before any
+    // claim confirms, its wallet's scan perhaps not caught up).
+    until("the provider's change found", 120, || async {
+        let max = eco.swaps_info().await?.chain.map_or(0, |c| c.max);
+        Ok((max >= 10_000).then_some(()))
+    })
+    .await?;
     let found = payout_providers(
         &alice,
         &relays,
