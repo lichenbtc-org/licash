@@ -400,7 +400,7 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 /// sign by Lichen's `lichen-payout`, the hub's `b′` strictly: a word beyond
 /// the payout's outputs is no response it proves.
 pub const SIGNET: [u8; 32] =
-    hex!("0088d05e63439bc405cd54efa5be5e7abb829ae61b119cd13c74face08f6c4d0");
+    hex!("004ea3084a5dc7ed3503c873de35aefbc8e26be3d7eeff0abe941af6de9531d8");
 
 /// Whether [`SIGNET`] decides the compact filing: true only for a program
 /// built from a tree whose `licash::recovery` reads it, and set in the
@@ -455,7 +455,7 @@ pub const SIGNET_DISCLOSE_BY: bool = false;
 /// (`sp1/build-guest.sh chain`). The hub proves the header chain with it,
 /// and keeps the program in `sp1/programs/` as it keeps the statements.
 pub const CHAIN: [u8; 32] =
-    hex!("1c8fc9499275336f5ba7737c864c6f2c895d630218c48e2e2c0c5432ea4cf437");
+    hex!("a5b2475ff8139211b055f917a85a7d258119072c67508c05698b8d658876363c");
 
 /// The programs signet's (and Mutinynet's) contracts opened under before
 /// [`SIGNET`], newest first: no contract opens under them, and those that
@@ -572,7 +572,7 @@ mod tests {
     fn the_hub_statement_image_is_pinned() {
         assert_eq!(
             SIGNET,
-            hex!("0088d05e63439bc405cd54efa5be5e7abb829ae61b119cd13c74face08f6c4d0"),
+            hex!("004ea3084a5dc7ed3503c873de35aefbc8e26be3d7eeff0abe941af6de9531d8"),
             "keep every funded contract's pinned guest available when changing opening trust"
         );
         // Emptied at the note format v3, v4 and v5, and at the move to SP1

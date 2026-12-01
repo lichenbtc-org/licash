@@ -2267,7 +2267,7 @@ dependencies = [
 [[package]]
 name = "lichen-payout"
 version = "0.4.5"
-source = "git+https://github.com/lichenbtc-org/lichen?rev=7ca892127bfcf83ff220062d24086eab540d0d4e#7ca892127bfcf83ff220062d24086eab540d0d4e"
+source = "git+https://github.com/lichenbtc-org/lichen?rev=7c26c6cedae1bd0d18cf594a8bca7952b8f8e7e0#7c26c6cedae1bd0d18cf594a8bca7952b8f8e7e0"
 
 [[package]]
 name = "linux-raw-sys"

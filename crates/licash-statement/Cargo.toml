@@ -19,4 +19,4 @@ testing = []
 
 [dependencies]
 sha2 = { version = "0.10", default-features = false }
-lichen-payout = { git = "https://github.com/lichenbtc-org/lichen", rev = "7ca892127bfcf83ff220062d24086eab540d0d4e" }
+lichen-payout = { git = "https://github.com/lichenbtc-org/lichen", rev = "7c26c6cedae1bd0d18cf594a8bca7952b8f8e7e0" }
