@@ -21,6 +21,10 @@
 # Its prover, and the programs contracts open under.
 !sp1/host
 !sp1/programs
+# licash-setup, which checks a holder's own Groth16 setup (its gnark laid
+# out by its prepare.sh, not copied).
+!sp1/setup
+sp1/setup/gnark
 !regtest/Cargo.toml
 !apps
 **/target

@@ -23,7 +23,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # (sp1/programs).
 FROM rust:1-trixie AS prover-amd64
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends clang libclang-dev protobuf-compiler golang-go \
+    && apt-get install -y --no-install-recommends clang libclang-dev protobuf-compiler golang-go patch \
     && rm -rf /var/lib/apt/lists/*
 # Before the sources: no change of theirs fetches these again.
 # SP1's Groth16 setup, as its SDK would download it (6.2 GB, 8.4 GB
@@ -56,6 +56,15 @@ RUN mkdir -p /opt/sp1/share/licash-sp1/.sp1/bin \
     && echo "4043fe250c471515e144f4ae722b7ea3afd9bdc257609d3bcd9fea6247f74537  /opt/sp1/share/licash-sp1/.sp1/bin/sp1-gpu-server" | sha256sum -c -
 COPY --from=nvidia/cuda:12.8.1-runtime-ubuntu24.04@sha256:ebef3c171eeef0298e4eb2e4be843105edf3b8b0ac45e0b43acee358e8046867 \
     /usr/local/cuda/lib64/libcudart.so.12* /opt/sp1/lib/licash-sp1/
+# licash-setup, which checks the transcript of a holder's own Groth16
+# setup of SP1's circuit (docs/sp1.md, "A setup of her own"): built from
+# the gnark fork SP1 links, at its pinned hash, before the other sources.
+COPY sp1/setup /src/sp1/setup
+RUN --mount=type=cache,id=licash-setup-go,target=/root/go/pkg/mod,sharing=locked \
+    mkdir -p /opt/sp1/bin && cd /src/sp1/setup \
+    && GOTOOLCHAIN=local ./prepare.sh \
+    && GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath -o /opt/sp1/bin/licash-setup . \
+    && rm -rf gnark
 ENV CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true
 WORKDIR /src
 COPY . .

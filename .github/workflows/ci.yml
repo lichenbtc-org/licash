@@ -132,6 +132,27 @@ jobs:
           persist-credentials: false
       - run: docker build -q deploy/hub/sync
       - run: deploy/test.sh
+  # licash-setup: a Groth16 setup of SP1's circuit of one's own (small
+  # circuits here; SP1's own takes hours and tens of GB).
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: sp1/setup
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: sp1/setup/go.mod
+          cache-dependency-path: sp1/setup/go.sum
+      - name: The gnark fork SP1 links, at its pinned hash, with our patch
+        run: ./prepare.sh
+      - run: test -z "$(gofmt -l main.go setup_test.go)"
+      - run: go vet ./...
+      - run: go test ./...
   chain:
     runs-on: ubuntu-latest
     timeout-minutes: 20
