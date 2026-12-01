@@ -738,8 +738,14 @@ pub async fn take_donations<T: Transport + 'static>(
 /// what they say of themselves, and looked for on Nostr.
 pub const PEERS_EVERY: Duration = Duration::from_secs(300);
 
+/// How soon the peers are asked again first when one did not answer as it
+/// should, twice as long each time after until [`PEERS_EVERY`]: one
+/// starting as the provider does, say, is paid through soon after it does.
+pub const PEERS_RETRY: Duration = Duration::from_secs(30);
+
 /// Ask the peers of `provider` what they say of themselves every
-/// [`PEERS_EVERY`], for good, first learning those announced on `announced`'s
+/// [`PEERS_EVERY`] ([`PEERS_RETRY`] after one did not answer), for good,
+/// first learning those announced on `announced`'s
 /// relays, reached through its route, for its wallet's network, if given
 /// ([`Provider::learn_peer`]).
 pub async fn follow_peers<T: Transport + 'static>(
@@ -759,6 +765,7 @@ pub async fn follow_peers<T: Transport + 'static>(
         }
         None => None,
     };
+    let mut retry = PEERS_RETRY;
     loop {
         if let Some(watch) = &watch {
             match watch.found().await {
@@ -772,10 +779,19 @@ pub async fn follow_peers<T: Transport + 'static>(
                 Err(e) => tracing::debug!("looking for peers on Nostr: {e:#}"),
             }
         }
-        for (url, why) in provider.refresh_peers().await {
-            tracing::debug!(%url, why, "a peer not paid through now");
+        let failed = provider.refresh_peers().await;
+        for (url, why) in &failed {
+            tracing::info!(%url, why, "a peer not paid through now");
         }
-        tokio::time::sleep(PEERS_EVERY).await;
+        let wait = match failed.is_empty() {
+            true => PEERS_EVERY,
+            false => retry,
+        };
+        retry = match failed.is_empty() {
+            true => PEERS_RETRY,
+            false => (retry * 2).min(PEERS_EVERY),
+        };
+        tokio::time::sleep(wait).await;
     }
 }
 
