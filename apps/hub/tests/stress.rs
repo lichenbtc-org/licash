@@ -324,8 +324,8 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         }
         times.extend(t);
         failed += f;
-        fees = fees + wallet.sends()?.iter().map(|s| s.fee).sum::<Msat>();
-        held = held + available(&wallet)?;
+        fees += wallet.sends()?.iter().map(|s| s.fee).sum::<Msat>();
+        held += available(&wallet)?;
     }
     times.sort();
     let payments = times.len();
