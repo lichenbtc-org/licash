@@ -152,6 +152,8 @@ fn paths<T: Transport + 'static, C: Chain + Send + 'static>(
             swaps::DEPOSIT_STATE,
             get(deposit_state::<T, C>).post(deposit_funded::<T, C>),
         )
+        .route(swaps::DEPOSIT_COSIGN, post(cosign_deposit::<T, C>))
+        .route(swaps::DEPOSIT_SWEEP, post(deposit_swept::<T, C>))
         .with_state(Arc::new(served))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
 }
@@ -516,6 +518,50 @@ async fn deposit_funded<T: Transport + 'static, C: Chain>(
             tracing::debug!(code = ?p.code, message = %p.message, "deposit's coin refused");
         })?;
     Ok(Json(status))
+}
+
+/// The provider's claim of a deposit's coin by the key path for its wallet
+/// to sign ([`Provider::cosign_deposit`]).
+async fn cosign_deposit<T: Transport + 'static, C: Chain>(
+    State(served): Shared<T, C>,
+    Path(hash): Path<String>,
+    body: Result<Json<licash_api::CosignStart>, JsonRejection>,
+) -> Answer<licash_api::CosignOffer> {
+    let hash = licash_api::hash_of(&hash)?;
+    let Json(ask) = body?;
+    let Some(chain) = &served.chain else {
+        return Err(Problem::new(Code::Declined, "no deposits on Bitcoin").into());
+    };
+    let offer = served
+        .provider
+        .cosign_deposit(&hash, &ask, chain.as_ref())
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "deposit's claim not offered");
+        })?;
+    Ok(Json(offer))
+}
+
+/// A deposit's claim by the key path, signed by its wallet
+/// ([`Provider::deposit_swept`]).
+async fn deposit_swept<T: Transport + 'static, C: Chain>(
+    State(served): Shared<T, C>,
+    Path(hash): Path<String>,
+    body: Result<Json<licash_api::Cosigned>, JsonRejection>,
+) -> Answer<Value> {
+    let hash = licash_api::hash_of(&hash)?;
+    let Json(ask) = body?;
+    let Some(chain) = &served.chain else {
+        return Err(Problem::new(Code::Declined, "no deposits on Bitcoin").into());
+    };
+    served
+        .provider
+        .deposit_swept(&hash, &ask, chain.as_ref())
+        .await
+        .inspect_err(|p| {
+            tracing::debug!(code = ?p.code, message = %p.message, "deposit's claim refused");
+        })?;
+    Ok(Json(json!({})))
 }
 
 /// Take the swaps of `provider` on every `every`, and alert of the hubs it

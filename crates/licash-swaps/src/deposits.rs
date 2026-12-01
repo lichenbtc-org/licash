@@ -30,6 +30,7 @@
 use std::{
     collections::HashSet,
     sync::{Mutex, PoisonError},
+    time::Duration,
 };
 
 use bitcoin::{
@@ -42,9 +43,10 @@ use bitcoin::{
 use licash::address::Address;
 use licash_api::{
     swaps::{DepositRequest, Deposits},
-    Depositing, Fee, Funding, Hex, Locks, Problem, ReceiveState, ReceiveStatus,
+    Code, CosignOffer, CosignPart, CosignStart, Cosigned, Depositing, Fee, Funding, Hex, Locks,
+    Problem, ReceiveState, ReceiveStatus,
 };
-use licash_onchain::{deadline, deposit::Htlc};
+use licash_onchain::{cosign, deadline, deposit::Htlc};
 use licash_wallet::{checked_block, first_spend, LockState, Transport};
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -223,6 +225,8 @@ pub struct Deposit {
     pub state: DepositState,
     pub reason: Option<String>,
     pub created_at: i64,
+    /// When it last changed: when it was paid on, while not claimed yet.
+    updated_at: i64,
 }
 
 impl Deposit {
@@ -245,6 +249,12 @@ impl Deposit {
 
     fn claim_secret(&self) -> Result<SecretKey, Error> {
         SecretKey::from_slice(&self.claim_key).map_err(|e| Error::Setup(e.to_string()))
+    }
+
+    /// Its coin, and what it pays, once told of.
+    fn coin(&self) -> Option<(OutPoint, Amount)> {
+        let (outpoint, _) = self.funding?;
+        Some((outpoint, Amount::from_sat(self.pays)))
     }
 
     fn claim_public(&self) -> Result<[u8; 32], Error> {
@@ -285,7 +295,7 @@ impl Deposit {
 
 const DEPOSITS: &str = "SELECT hash, hub, address, amount, pays, refund, claim_key, timeout,
     fund_by, funding_txid, funding_vout, funding_height, expiry, lock, preimage, sweep_tx, state,
-    reason, created_at FROM provider_deposits";
+    reason, created_at, updated_at FROM provider_deposits";
 
 fn deposit_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Deposit> {
     let txid: Option<[u8; 32]> = r.get(9)?;
@@ -316,6 +326,7 @@ fn deposit_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Deposit> {
         state: DepositState::of(&r.get::<_, String>(16)?),
         reason: r.get(17)?,
         created_at: r.get(18)?,
+        updated_at: r.get(19)?,
     })
 }
 
@@ -357,6 +368,10 @@ pub(crate) struct Taker {
     terms: DepositTerms,
     /// What the operator was alerted of, once each.
     alerted: Mutex<HashSet<String>>,
+    /// How long a deposit paid on waits for its wallet's claim by the
+    /// coin's key path ([`Provider::cosign_deposit`]) before the provider
+    /// claims by the script ([`Provider::wait_for_cosigned_sweeps`]).
+    grace: Duration,
 }
 
 fn random_key() -> [u8; 32] {
@@ -399,8 +414,22 @@ impl<T: Transport> Provider<T> {
         self.deposits = Some(Taker {
             terms,
             alerted: Mutex::default(),
+            grace: Duration::ZERO,
         });
         Ok(self)
+    }
+
+    /// Have each deposit paid on wait `grace` for its wallet to sign the
+    /// claim of its coin by the key path with the provider
+    /// ([`Provider::cosign_deposit`]) before the provider claims it by the
+    /// script, alone: once a claim by the script is out, the lighter one by
+    /// the key path at the same rate does not replace it. None waits by
+    /// default; nothing if it takes no deposits.
+    pub fn wait_for_cosigned_sweeps(mut self, grace: Duration) -> Self {
+        if let Some(taker) = &mut self.deposits {
+            taker.grace = grace;
+        }
+        self
     }
 
     /// The deposits it takes, as its info tells wallets: none if it takes
@@ -1048,7 +1077,8 @@ impl<T: Transport> Provider<T> {
         let htlc = deposit.htlc()?;
         let script = htlc.script_pubkey();
         if let Some((at, spend)) = first_spend(chain, outpoint, &script, height..=tip).await? {
-            if !htlc.claimed_by(&spend, outpoint) {
+            // By the key path, only the provider's: signed with its key.
+            if !htlc.claimed_by(&spend, outpoint) && !htlc.spent_by_key(&spend, outpoint) {
                 let why = "its payer took the coin back after the lock was claimed";
                 return self.lost_deposit(taker, hash, why);
             }
@@ -1059,11 +1089,15 @@ impl<T: Transport> Provider<T> {
             return Ok(());
         }
         let left = deposit.timeout.saturating_sub(tip);
+        // Its wallet may sign a claim by the key path yet, lighter: waited
+        // for a little, while there are blocks enough.
+        let since = u64::try_from(now().saturating_sub(deposit.updated_at)).unwrap_or(0);
+        if deposit.sweep.is_none() && since < taker.grace.as_secs() && left > taker.terms.sweep {
+            tracing::debug!(hash = %name, "waiting for the deposit's claim by its key path");
+            return Ok(());
+        }
         let rate = self.deadline_rate(chain, left).await;
-        let to = match &deposit.sweep {
-            Some(old) => old.output[0].script_pubkey.clone(),
-            None => self.wallet.fallback_address()?.script_pubkey(),
-        };
+        let to = self.sweep_to(deposit)?;
         let secret = deposit.claim_secret()?;
         let value = Amount::from_sat(deposit.pays);
         let build = |rate| {
@@ -1097,6 +1131,15 @@ impl<T: Transport> Provider<T> {
             self.alert_deposit(taker, format!("unclaimed {name}"), &message)?;
         }
         Ok(())
+    }
+
+    /// Where the deposit's coin is claimed to: where it was claimed to
+    /// before, or the provider's wallet's fallback address.
+    fn sweep_to(&self, deposit: &Deposit) -> Result<bitcoin::ScriptBuf, Error> {
+        Ok(match &deposit.sweep {
+            Some(old) => old.output[0].script_pubkey.clone(),
+            None => self.wallet.fallback_address()?.script_pubkey(),
+        })
     }
 
     fn lost_deposit(&self, taker: &Taker, hash: &[u8; 32], why: &str) -> Result<(), Error> {
@@ -1140,5 +1183,124 @@ impl<T: Transport> Provider<T> {
             )?;
             Ok(())
         })
+    }
+}
+
+/// Deposits' coins claimed by their key path, signed with their wallets.
+impl<T: Transport> Provider<T> {
+    /// The provider's claim of the coin of the deposit under `hash` by the
+    /// key path, unsigned, and its part of the claim's signature, last, of
+    /// the wallet's nonce `ask` ([`cosign`]): for the wallet to finish, once
+    /// its notes are received, and hand back ([`Provider::deposit_swept`]).
+    /// At the rate the blocks left call for, or the least rate that takes
+    /// the place of a claim made before. Of a coin told of, its deposit
+    /// under way; nothing is recorded. The claim pays the provider alone,
+    /// so it is signed for anyone asking.
+    pub async fn cosign_deposit(
+        &self,
+        hash: &[u8; 32],
+        ask: &CosignStart,
+        chain: &impl Chain,
+    ) -> Result<CosignOffer, Problem> {
+        let nonce = ask.nonce()?;
+        let deposit = self.cosigned_deposit(hash)?;
+        let (outpoint, value) = deposit
+            .coin()
+            .ok_or_else(|| declined("its coin is not told of"))?;
+        let htlc = deposit.htlc().map_err(unavailable)?;
+        let tip = chain.height().await.map_err(unavailable)?;
+        let left = deposit.timeout.saturating_sub(tip);
+        if left == 0 {
+            return Err(declined("its coin timed out"));
+        }
+        let rate = self.deadline_rate(chain, left).await;
+        let to = self.sweep_to(&deposit).map_err(unavailable)?;
+        let build = |rate| htlc.key_claim_capped(outpoint, value, to.clone(), rate);
+        let tx = deadline::remake(deposit.sweep.as_ref(), value, rate, build)
+            .map_err(|e| Problem::invalid(e.to_string()))?
+            .ok_or_else(|| declined("its claim is out already"))?;
+        let secret = deposit.claim_secret().map_err(unavailable)?;
+        let (nonce, partial) = cosign::sign_last(&htlc, &tx, outpoint, value, &secret, &nonce)
+            .map_err(|e| Problem::invalid(e.to_string()))?;
+        Ok(CosignOffer {
+            tx: Hex(serialize(&tx)),
+            part: CosignPart::new(nonce, partial),
+        })
+    }
+
+    /// Keep `ask`, the claim of the coin of the deposit under `hash` by the
+    /// key path, signed whole ([`Provider::cosign_deposit`]), as the
+    /// provider's, and broadcast it: if its signature is of the coin's
+    /// output key over the claim, the claim pays the provider where it
+    /// claims to, and it takes the place of any claim made before (a higher
+    /// fee and a higher rate). Of a deposit under way.
+    pub async fn deposit_swept(
+        &self,
+        hash: &[u8; 32],
+        ask: &Cosigned,
+        chain: &impl Chain,
+    ) -> Result<(), Problem> {
+        let signed: Transaction = deserialize(&ask.tx.0)
+            .map_err(|e| Problem::invalid(format!("not a transaction: {e}")))?;
+        let Some(_hold) = Hold::take(&self.busy, *hash) else {
+            return Err(unavailable("the deposit is busy: ask again"));
+        };
+        let deposit = self.cosigned_deposit(hash)?;
+        let (outpoint, value) = deposit
+            .coin()
+            .ok_or_else(|| declined("its coin is not told of"))?;
+        let htlc = deposit.htlc().map_err(unavailable)?;
+        let signature: [u8; 64] = match signed.input.first().map(|i| i.witness.to_vec()) {
+            Some(items) if items.len() == 1 => items[0]
+                .as_slice()
+                .try_into()
+                .map_err(|_| Problem::invalid("not a signature of the default hash type"))?,
+            _ => return Err(Problem::invalid("not a claim by the key path")),
+        };
+        let mut unsigned = signed.clone();
+        unsigned.input[0].witness = bitcoin::Witness::new();
+        let tx = htlc
+            .with_key_signature(unsigned, outpoint, value, &signature)
+            .map_err(|e| Problem::invalid(e.to_string()))?;
+        let to = self.sweep_to(&deposit).map_err(unavailable)?;
+        if tx.output.len() != 1 || tx.output[0].script_pubkey != to {
+            return Err(Problem::invalid("not a claim paying the provider"));
+        }
+        if let Some(old) = &deposit.sweep {
+            if !deadline::takes_place(old, &tx, value) {
+                return Err(declined("its claim is out already"));
+            }
+        }
+        let name = hex::encode(hash);
+        self.store
+            .write(|t| {
+                t.execute(
+                    "UPDATE provider_deposits SET sweep_tx = ?2, updated_at = ?3 WHERE hash = ?1",
+                    params![hash, serialize(&tx), now()],
+                )?;
+                Ok(())
+            })
+            .map_err(unavailable)?;
+        tracing::info!(hash = %name, txid = %tx.compute_txid(), "claiming a deposit's coin by its key path");
+        if let Err(e) = chain.broadcast(&tx).await {
+            tracing::debug!(hash = %name, "claim not broadcast: {e}");
+        }
+        Ok(())
+    }
+
+    /// The deposit under `hash` to claim by the key path: under way, its
+    /// coin not claimed yet as far as the provider knows.
+    fn cosigned_deposit(&self, hash: &[u8; 32]) -> Result<Deposit, Problem> {
+        if self.deposits.is_none() {
+            return Err(declined("the provider takes no deposits"));
+        }
+        let deposit = self
+            .deposit_record(hash)
+            .map_err(unavailable)?
+            .ok_or_else(|| Problem::new(Code::UnknownLock, "no deposit under this hash"))?;
+        match deposit.state {
+            DepositState::Open | DepositState::Locked | DepositState::Paid => Ok(deposit),
+            _ => Err(declined("the deposit is over")),
+        }
     }
 }

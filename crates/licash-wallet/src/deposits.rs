@@ -50,7 +50,10 @@ use licash::{
     spend::{lock_hash, ProposalId},
 };
 use licash_api::{CloseTerms, Code, DepositStatus, Depositing, Hex, Info, Receive, ReceiveState};
-use licash_onchain::deposit::{close_claim_key, Htlc, CLOSE_WAIT};
+use licash_onchain::{
+    cosign,
+    deposit::{close_claim_key, Htlc, CLOSE_WAIT},
+};
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension, Row};
 
@@ -272,6 +275,27 @@ pub(crate) fn close_htlc(root: &XOnlyPublicKey, hash: &[u8; 32], refund: &XOnlyP
         wait: Some(CLOSE_WAIT),
         sized: false,
     }
+}
+
+/// The output a deposit of `hash` is paid to, as its terms were kept: its
+/// claimer's `claim` key, the wallet's `refund` key and `timeout`, waiting
+/// after its payment if its request (`body`) is a close's.
+fn kept_htlc(
+    hash: &[u8; 32],
+    refund: &SecretKey,
+    claim: &[u8; 32],
+    timeout: u32,
+    body: &str,
+) -> Result<Htlc, Error> {
+    Ok(Htlc {
+        hash: *hash,
+        claim: XOnlyPublicKey::from_slice(claim).map_err(invalid)?,
+        refund: x_only(refund),
+        timeout,
+        // A close deposit waits after its payment, and names no height.
+        wait: closes(body).then_some(CLOSE_WAIT),
+        sized: false,
+    })
 }
 
 /// Whether a deposit's stored request (`body`) is of one that returns a
@@ -1082,7 +1106,115 @@ impl<T: Transport> Wallet<T> {
             Ok(())
         })?;
         tracing::info!(hash = %hex::encode(hash), %url, amount, "deposit received");
+        let cosigns = self.hubs()?.into_iter().any(|(u, info)| {
+            u == url
+                && info
+                    .features
+                    .iter()
+                    .any(|f| f == licash_api::FEATURE_COSIGN)
+        });
+        if cosigns {
+            let paths = (
+                licash_api::deposit_cosign(&key),
+                licash_api::deposit_sweep(&key),
+            );
+            self.cosign_deposit_claim(hash, &url, paths).await;
+        }
         Ok(())
+    }
+
+    /// Sign, with its claimer at `server` (its hub, or the provider it was
+    /// asked of), the claimer's claim of the coin of the deposit of `hash`
+    /// by the coin's key path, and hand it back: a signature alone on
+    /// Bitcoin, none of the coin's script, hash or preimage. Once its notes
+    /// are received only, recorded: the coin is its claimer's then, and the
+    /// claim of it alone is signed, whatever it pays to. Asked once, at
+    /// `paths` (the start, then the claim signed whole), as the claimer
+    /// names [`licash_api::FEATURE_COSIGN`]; any failure leaves the claimer
+    /// its claim by the script, as before.
+    pub(crate) async fn cosign_deposit_claim(
+        &self,
+        hash: &[u8; 32],
+        server: &str,
+        (start, sweep): (String, String),
+    ) {
+        match self
+            .cosign_deposit_claim_at(hash, server, (&start, &sweep))
+            .await
+        {
+            Ok(true) => tracing::info!(
+                hash = %hex::encode(hash), %server,
+                "deposit's coin claimed by its key path, signed with its claimer"
+            ),
+            Ok(false) => {}
+            Err(e) => tracing::info!(
+                hash = %hex::encode(hash), %server,
+                "deposit's coin left to its claimer's claim by the script: {e}"
+            ),
+        }
+    }
+
+    async fn cosign_deposit_claim_at(
+        &self,
+        hash: &[u8; 32],
+        server: &str,
+        (start, sweep): (&str, &str),
+    ) -> Result<bool, Error> {
+        type Kept = ([u8; 32], [u8; 32], u32, String, i64, [u8; 32], u32, bool);
+        let kept: Option<Kept> = self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT d.refund_key, t.claim_key, t.timeout_height, d.body, d.pays, f.txid,
+                    f.vout, d.done_at IS NOT NULL
+                 FROM deposits d JOIN deposit_terms t ON t.hash = d.hash
+                    JOIN deposit_fundings f ON f.hash = d.hash
+                 WHERE d.hash = ?1",
+                [hash],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                    ))
+                },
+            )
+            .optional()?)
+        })?;
+        let Some((refund, claim, timeout, body, pays, txid, vout, received)) = kept else {
+            return Ok(false);
+        };
+        // Its notes received, recorded: never before.
+        if !received {
+            return Ok(false);
+        }
+        let refund = SecretKey::from_slice(&refund).map_err(invalid)?;
+        let htlc = kept_htlc(hash, &refund, &claim, timeout, &body)?;
+        let funding = OutPoint::new(Txid::from_byte_array(txid), vout);
+        let value = Amount::from_sat(u64::try_from(pays).map_err(invalid)?);
+        let (started, nonce) = cosign::start(&htlc, &refund).map_err(invalid)?;
+        let offer: licash_api::CosignOffer = self
+            .post(server, start, &licash_api::CosignStart::new(nonce))
+            .await?;
+        let theirs = |p: licash_api::Problem| unavailable(server, p.message);
+        let tx: Transaction = bitcoin::consensus::deserialize(&offer.tx.0)
+            .map_err(|e| unavailable(server, format!("not a transaction: {e}")))?;
+        let (nonce, partial) = (
+            offer.part.nonce().map_err(theirs)?,
+            offer.part.partial().map_err(theirs)?,
+        );
+        let signed = started
+            .finish(&tx, funding, value, &nonce, &partial)
+            .map_err(|e| unavailable(server, e.to_string()))?;
+        let signed = licash_api::Cosigned {
+            tx: Hex(bitcoin::consensus::serialize(&signed)),
+        };
+        self.post::<serde_json::Value>(server, sweep, &signed)
+            .await?;
+        Ok(true)
     }
 }
 
@@ -1225,15 +1357,7 @@ impl<T: Transport> Wallet<T> {
             ));
         };
         let secret = SecretKey::from_slice(&refund_key).map_err(invalid)?;
-        let htlc = Htlc {
-            hash,
-            claim: XOnlyPublicKey::from_slice(&claim).map_err(invalid)?,
-            refund: x_only(&secret),
-            timeout,
-            // A close deposit waits after its payment, and names no height.
-            wait: closes(&body).then_some(CLOSE_WAIT),
-            sized: false,
-        };
+        let htlc = kept_htlc(&hash, &secret, &claim, timeout, &body)?;
         let tx = htlc
             .refund_tx(funding, value, to, rate, &secret)
             .map_err(invalid)?;

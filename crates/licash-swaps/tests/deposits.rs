@@ -153,6 +153,12 @@ impl Eco {
     /// Hub A, a provider holding 3,000 there taking deposits on `terms`,
     /// and a payee at A.
     async fn new(terms: DepositTerms) -> Self {
+        Self::waiting_for_cosigns(terms, std::time::Duration::ZERO).await
+    }
+
+    /// As [`Eco::new`], each deposit paid on waiting `grace` for its claim
+    /// by the key path.
+    async fn waiting_for_cosigns(terms: DepositTerms, grace: std::time::Duration) -> Self {
         let net = Net::new();
         net.start(A, FEE);
         let dir = tempfile::tempdir().unwrap();
@@ -170,7 +176,8 @@ impl Eco {
         let provider = Provider::create(wallet, Config::default())
             .unwrap()
             .take_deposits(terms)
-            .unwrap();
+            .unwrap()
+            .wait_for_cosigned_sweeps(grace);
         let provider = Arc::new(provider);
         let payee = Wallet::create(
             &dir.path().join("payee.sqlite"),
@@ -740,6 +747,19 @@ impl Client {
                 let request: DepositRequest = serde_json::from_slice(&body).unwrap();
                 Ok(json(&provider.deposit(&request, None, &self.pool).await?))
             }
+            (path, Some(body)) if path.ends_with("/cosign") || path.ends_with("/sweep") => {
+                let (rest, what) = path[swaps::DEPOSITS.len() + 1..].split_once('/').unwrap();
+                let hash = licash_api::hash_of(rest)?;
+                if what == "cosign" {
+                    let ask = serde_json::from_slice(&body).unwrap();
+                    return Ok(json(
+                        &provider.cosign_deposit(&hash, &ask, &self.pool).await?,
+                    ));
+                }
+                let ask = serde_json::from_slice(&body).unwrap();
+                provider.deposit_swept(&hash, &ask, &self.pool).await?;
+                Ok(json(&serde_json::json!({})))
+            }
             (path, body) => {
                 let hash = licash_api::hash_of(&path[swaps::DEPOSITS.len() + 1..])?;
                 if let Some(body) = body {
@@ -975,4 +995,173 @@ impl Transport for Lying {
             this.client.request(&url, body).await
         }
     }
+}
+
+/// A claim by the key path: a signature alone in its witness.
+fn by_key(tx: &Transaction) -> bool {
+    let witness: Vec<&[u8]> = tx.input[0].witness.iter().collect();
+    matches!(witness.as_slice(), [signature] if signature.len() == 64)
+}
+
+impl Eco {
+    /// The claim of the deposit `hash`'s coin by the key path the provider
+    /// offers, signed by its wallet (of [`REFUND`]) as it is offered, and
+    /// as `tamper` changes it after.
+    async fn cosigned(&self, hash: &[u8; 32], tamper: impl Fn(&mut Transaction)) -> Transaction {
+        let deposit = self.provider.deposit_record(hash).unwrap().unwrap();
+        let htlc = deposit.htlc().unwrap();
+        let (outpoint, _) = deposit.funding.unwrap();
+        let secret = SecretKey::from_slice(&REFUND).unwrap();
+        let (started, nonce) = licash_onchain::cosign::start(&htlc, &secret).unwrap();
+        let ask = licash_api::CosignStart::new(nonce);
+        let offer = self
+            .provider
+            .cosign_deposit(hash, &ask, &self.pool)
+            .await
+            .unwrap();
+        let tx: Transaction = bitcoin::consensus::deserialize(&offer.tx.0).unwrap();
+        let (nonce, partial) = (offer.part.nonce().unwrap(), offer.part.partial().unwrap());
+        let value = Amount::from_sat(deposit.pays);
+        let mut signed = started
+            .finish(&tx, outpoint, value, &nonce, &partial)
+            .unwrap();
+        tamper(&mut signed);
+        signed
+    }
+
+    async fn hand_back(&self, hash: &[u8; 32], tx: &Transaction) -> Result<(), Problem> {
+        let ask = licash_api::Cosigned {
+            tx: Hex(bitcoin::consensus::serialize(tx)),
+        };
+        self.provider.deposit_swept(hash, &ask, &self.pool).await
+    }
+}
+
+/// A wallet whose provider cosigns signs the provider's claim of the
+/// deposit's coin by the key path once it received its notes: on Bitcoin
+/// a signature alone, paying the provider, which takes it as its claim.
+#[tokio::test]
+async fn a_deposits_coin_claimed_by_its_key_path_shows_nothing_of_its_terms() {
+    let eco = Eco::new(TERMS).await;
+    let features = eco.provider.info().unwrap().features;
+    assert!(
+        features.iter().any(|f| f == swaps::FEATURE_COSIGN),
+        "{features:?}"
+    );
+    let wallet = eco.client(0x61).await;
+    let deposit = wallet.deposit_through(PROVIDER, A, 1_000).await.unwrap();
+    let terms = deposit.terms.clone().unwrap();
+    let hash: [u8; 32] = hex::decode(&deposit.hash).unwrap().try_into().unwrap();
+    eco.pay_to(&terms.address, terms.pays);
+    eco.mine(TERMS.depth - 1).await;
+    let (followed, pending) = wallet.follow_deposits_through(&eco.pool).await.unwrap();
+    assert!(pending.is_empty(), "{pending:?}");
+    assert_eq!(followed[0].state, licash_wallet::DepositState::Received);
+    // Handed back as soon as the notes were received, the provider not
+    // told of the preimage yet.
+    assert_eq!(eco.state(&hash), DepositState::Locked);
+    let claim = eco.pool.waiting();
+    assert_eq!(claim.len(), 1);
+    assert!(by_key(&claim[0]), "{claim:?}");
+    let fallback = eco.provider.wallet().fallback_address().unwrap();
+    assert_eq!(claim[0].output[0].script_pubkey, fallback.script_pubkey());
+    let shown = bitcoin::consensus::serialize(&claim[0]);
+    assert!(!shown.windows(32).any(|w| w == hash.as_slice()));
+    let record = eco.provider.deposit_record(&hash).unwrap().unwrap();
+    assert_eq!(record.sweep.as_ref(), Some(&claim[0]));
+    // Paid on, its claim stands: broadcast again, the same.
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Paid);
+    assert_eq!(eco.pool.waiting(), claim);
+    eco.pool.mine();
+    eco.mine(1).await;
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Swept);
+    assert!(eco.alerts().is_empty());
+}
+
+/// The provider keeps a claim by the key path handed back only signed
+/// whole of the coin's output key over the claim it offered, paying it:
+/// one changed after is refused, nothing recorded.
+#[tokio::test]
+async fn a_provider_keeps_a_claim_by_the_key_path_only_signed_whole_and_paying_it() {
+    let eco = Eco::new(TERMS).await;
+    let hash = eco.funded(1_000, 5).await;
+    let elsewhere = eco.payee_script();
+    let redirected = eco
+        .cosigned(&hash, |tx| tx.output[0].script_pubkey = elsewhere.clone())
+        .await;
+    let refused = eco.hand_back(&hash, &redirected).await.unwrap_err();
+    assert_eq!(refused.code, Code::Invalid);
+    let unsigned = eco
+        .cosigned(&hash, |tx| tx.input[0].witness = bitcoin::Witness::new())
+        .await;
+    assert_eq!(
+        eco.hand_back(&hash, &unsigned).await.unwrap_err().code,
+        Code::Invalid
+    );
+    assert_eq!(
+        eco.provider.deposit_record(&hash).unwrap().unwrap().sweep,
+        None
+    );
+    assert!(eco.pool.waiting().is_empty());
+    let signed = eco.cosigned(&hash, |_| {}).await;
+    eco.hand_back(&hash, &signed).await.unwrap();
+    assert_eq!(eco.pool.waiting(), vec![signed.clone()]);
+    // Handed back again, the same: no higher fee, refused.
+    let again = eco.hand_back(&hash, &signed).await.unwrap_err();
+    assert_eq!(again.code, Code::Declined);
+    let unknown = eco.hand_back(&[9; 32], &signed).await.unwrap_err();
+    assert_eq!(unknown.code, Code::UnknownLock);
+    // Paid on and claimed by the key path: swept.
+    let lock = eco.lock(&hash);
+    eco.payee.claim(A, &lock, &[5; 32]).await.unwrap();
+    eco.follow().await;
+    assert_eq!(eco.pool.waiting(), vec![signed]);
+    eco.pool.mine();
+    eco.mine(1).await;
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Swept);
+}
+
+/// Once its claim by the script is out, the provider offers no claim by
+/// the key path at a rate no higher: same-rate, it would not replace it.
+#[tokio::test]
+async fn a_claim_by_the_script_out_first_is_left_to_confirm() {
+    let eco = Eco::new(TERMS).await;
+    let hash = eco.funded(1_000, 5).await;
+    let lock = eco.lock(&hash);
+    eco.payee.claim(A, &lock, &[5; 32]).await.unwrap();
+    eco.follow().await;
+    let claim = eco.pool.waiting();
+    assert!(!by_key(&claim[0]));
+    let deposit = eco.provider.deposit_record(&hash).unwrap().unwrap();
+    let secret = SecretKey::from_slice(&REFUND).unwrap();
+    let (_, nonce) = licash_onchain::cosign::start(&deposit.htlc().unwrap(), &secret).unwrap();
+    let declined = eco
+        .provider
+        .cosign_deposit(&hash, &licash_api::CosignStart::new(nonce), &eco.pool)
+        .await
+        .unwrap_err();
+    assert_eq!(declined.code, Code::Declined);
+    assert_eq!(eco.pool.waiting(), claim);
+}
+
+/// A provider waiting for its deposits' claims by the key path claims
+/// none by the script for a while once paid on: the wallet's, handed back
+/// meanwhile, is its claim.
+#[tokio::test]
+async fn a_deposit_paid_on_waits_a_little_for_its_claim_by_the_key_path() {
+    let grace = std::time::Duration::from_secs(3_600);
+    let eco = Eco::waiting_for_cosigns(TERMS, grace).await;
+    let hash = eco.funded(1_000, 5).await;
+    let lock = eco.lock(&hash);
+    eco.payee.claim(A, &lock, &[5; 32]).await.unwrap();
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Paid);
+    assert!(eco.pool.waiting().is_empty());
+    let signed = eco.cosigned(&hash, |_| {}).await;
+    eco.hand_back(&hash, &signed).await.unwrap();
+    eco.follow().await;
+    assert_eq!(eco.pool.waiting(), vec![signed]);
 }

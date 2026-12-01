@@ -428,6 +428,16 @@ impl<T: Transport> Wallet<T> {
             Ok(())
         })?;
         tracing::info!(hash = %hex::encode(hash), %url, %provider, amount, "deposit received");
+        let cosigns =
+            |info: &swaps::Info| Ok(info.features.iter().any(|f| f == swaps::FEATURE_COSIGN));
+        match self.quoted_terms(provider, cosigns).await {
+            Ok((_, true)) => {
+                let paths = (swaps::deposit_cosign(hash), swaps::deposit_sweep(hash));
+                self.cosign_deposit_claim(hash, provider, paths).await;
+            }
+            Ok((_, false)) => {}
+            Err(e) => tracing::info!(%provider, "no terms to cosign a deposit's claim: {e}"),
+        }
         Ok(())
     }
 
