@@ -1628,6 +1628,7 @@ mod tests {
             folded: None,
             funded: 0,
             funded_received: false,
+            risc_zero: false,
         };
         let mut other = contract(5, 320, Fate::Live);
         other.hub = "http://other.example".into();

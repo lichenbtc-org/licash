@@ -19,6 +19,15 @@ const WHOLE_SATOSHIS: u16 = 6;
 /// The format of contracts opened under RISC Zero in millisatoshis.
 const RISC_ZERO: u16 = 7;
 
+/// Whether `state` (its first bytes are enough) is a snapshot of a contract
+/// proven with RISC Zero: one this release refuses, for the release before
+/// to play to its end.
+pub fn risc_zero(state: &[u8]) -> bool {
+    state.len() >= 6
+        && state[..4] == MAGIC
+        && RISC_ZERO.contains(&u16::from_be_bytes([state[4], state[5]]))
+}
+
 #[derive(Clone, Debug)]
 pub struct Peek {
     pub phase: HubPhase,
@@ -662,5 +671,18 @@ mod risc_zero {
             .map(|_| ())
             .unwrap_err();
         assert_eq!(e.to_string(), "unsupported opening state format");
+    }
+
+    /// Told by its header alone, for a wallet to list it as such.
+    #[test]
+    fn a_risc_zero_snapshot_is_told_by_its_header() {
+        for format in [5, 6] {
+            assert!(super::risc_zero(&as_format(HOLDER_FUNDED, format)[..6]));
+        }
+        for format in [FORMAT, 4, 8] {
+            assert!(!super::risc_zero(&as_format(HOLDER_FUNDED, format)));
+        }
+        assert!(!super::risc_zero(b"LCOS"));
+        assert!(!super::risc_zero(b"LCOP\x00\x05"));
     }
 }

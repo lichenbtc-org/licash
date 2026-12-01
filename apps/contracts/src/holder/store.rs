@@ -238,6 +238,9 @@ pub struct Contract {
     pub funded: u64,
     /// Whether her wallet received those notes.
     pub funded_received: bool,
+    /// Opened under RISC Zero, by a release before: this one neither reads
+    /// nor plays it, the release before does to its end.
+    pub risc_zero: bool,
 }
 
 impl Contract {
@@ -768,7 +771,8 @@ impl Store {
                     (SELECT txid FROM contract_folds WHERE contract_folds.id = contracts.id),
                     (SELECT amount FROM contract_funded WHERE contract_funded.id = contracts.id),
                     (SELECT received_at IS NOT NULL FROM contract_funded
-                     WHERE contract_funded.id = contracts.id)
+                     WHERE contract_funded.id = contracts.id),
+                    CAST(substr(state, 1, 6) AS BLOB)
              FROM contracts ORDER BY created_at DESC, id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -789,7 +793,11 @@ impl Store {
                 r.get::<_, Option<String>>(12)?,
                 r.get::<_, i64>(13)?,
                 (r.get::<_, u32>(14)?, r.get::<_, Option<Vec<u8>>>(15)?),
-                (r.get::<_, Option<i64>>(16)?, r.get::<_, Option<bool>>(17)?),
+                (
+                    r.get::<_, Option<i64>>(16)?,
+                    r.get::<_, Option<bool>>(17)?,
+                    r.get::<_, Option<Vec<u8>>>(18)?,
+                ),
             ))
         })?;
         let mut all = Vec::new();
@@ -807,7 +815,7 @@ impl Store {
                 abandoned,
                 created_at,
                 (since, folded),
-                (funded, received),
+                (funded, received, header),
             ) = row?;
             let phase = *Phase::ALL
                 .get(usize::from(phase))
@@ -831,6 +839,7 @@ impl Store {
                 folded: folded.map(|t| deserialize(&t)).transpose()?,
                 funded: funded.map_or(0, |f| f as u64),
                 funded_received: received.unwrap_or(false),
+                risc_zero: header.is_some_and(|h| licash_contract::opening::risc_zero(&h)),
             });
         }
         Ok(all)
@@ -1157,6 +1166,17 @@ mod tests {
         assert_eq!(store.state(&[1; 32]).unwrap(), (b"funded".to_vec(), 200));
         let second = all.iter().find(|c| c.id == [2; 32]).unwrap();
         assert_eq!((second.phase, second.fate), (Phase::Started, None));
+        assert!(!first.risc_zero && !second.risc_zero);
+        // Of no state yet (as a seeded one), not one either.
+        store.save(&[2; 32], Phase::Started, None, b"").unwrap();
+        assert!(!store.list().unwrap().iter().any(|c| c.risc_zero));
+        // One a release before opened under RISC Zero, told by its state's
+        // header.
+        store
+            .save(&[2; 32], Phase::Funded, Some(f), b"LCOS\x00\x06rest")
+            .unwrap();
+        let all = store.list().unwrap();
+        assert!(all.iter().find(|c| c.id == [2; 32]).unwrap().risc_zero);
     }
 
     #[test]

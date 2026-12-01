@@ -718,6 +718,11 @@ fn confirmations(at: Option<u32>, tip: u32) -> u32 {
     at.map_or(0, |at| tip.saturating_sub(at) + 1)
 }
 
+/// Why a contract opened under RISC Zero, not yet closed, protects nothing
+/// in this app.
+const RISC_ZERO: &str = "opened under RISC Zero, which this release does not recover: \
+                         recover it with the release before";
+
 /// Where `c` stands at `tip`.
 fn state(c: &holder::Contract, tip: u32) -> ContractState {
     if let Some(reason) = &c.abandoned {
@@ -727,6 +732,11 @@ fn state(c: &holder::Contract, tip: u32) -> ContractState {
     }
     if c.folded.is_some() {
         return ContractState::Closed;
+    }
+    if c.risc_zero && !(c.fate == Some(Fate::Live) && tip >= c.close_height) {
+        return ContractState::Failed {
+            reason: RISC_ZERO.into(),
+        };
     }
     match c.fate {
         Some(Fate::Dead) => ContractState::Failed {
@@ -807,6 +817,7 @@ mod tests {
             folded: None,
             funded: 0,
             funded_received: false,
+            risc_zero: false,
         }
     }
 
@@ -829,6 +840,12 @@ mod tests {
         refused.abandoned = Some("refused".into());
         let reason = "refused".to_owned();
         assert_eq!(state(&refused, 300), ContractState::Failed { reason });
+        // Opened under RISC Zero: protecting nothing here until it closes.
+        let mut old = contract(4, Phase::Funded, Some(Fate::Live));
+        old.risc_zero = true;
+        let reason = RISC_ZERO.to_owned();
+        assert_eq!(state(&old, 359), ContractState::Failed { reason });
+        assert_eq!(state(&old, 500), ContractState::Closed);
     }
 
     #[test]

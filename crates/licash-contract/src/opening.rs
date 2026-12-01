@@ -34,7 +34,7 @@ mod fate;
 mod state;
 pub use fate::{Fate, Funding, Spent};
 pub use graph::journal;
-pub use state::Peek;
+pub use state::{risc_zero, Peek};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Trust {

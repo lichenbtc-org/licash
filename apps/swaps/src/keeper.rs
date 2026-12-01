@@ -1370,6 +1370,7 @@ mod tests {
                 folded: None,
                 funded: 0,
                 funded_received: false,
+                risc_zero: false,
             },
             deadlines: Some(Deadlines::new(Some(request_by), DAY, LEAD)),
             recovering: false,

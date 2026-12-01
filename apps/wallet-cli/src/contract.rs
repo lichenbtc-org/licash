@@ -649,12 +649,20 @@ fn state(c: &Contract) -> String {
     if let Some(fold) = c.folded {
         return format!("closed early ({fold})");
     }
-    match (&c.abandoned, c.fate) {
+    let state = match (&c.abandoned, c.fate) {
         (Some(why), _) => format!("given up ({why})"),
         (None, Some(fate)) => format!("{fate:?}").to_lowercase(),
         (None, None) => format!("opening ({:?})", c.phase).to_lowercase(),
+    };
+    match c.risc_zero {
+        true => format!("{state}, {RISC_ZERO}"),
+        false => state,
     }
 }
+
+/// What a contract opened under RISC Zero is to this release.
+const RISC_ZERO: &str =
+    "opened under RISC Zero, which this release does not recover: use the release before";
 
 fn contract_line(c: &Contract) -> String {
     let mock = if c.mock {
@@ -699,6 +707,7 @@ fn contract_json(c: &Contract) -> serde_json::Value {
         "price": c.price,
         "funded": c.funded,
         "funded_received": c.funded_received,
+        "risc_zero": c.risc_zero,
         "funding": c.funding.map(|t| t.to_string()),
         "abandoned": c.abandoned,
         "folded": c.folded.map(|t| t.to_string()),
@@ -967,6 +976,35 @@ mod tests {
 
     /// A hub's range priced past what a u64 holds: shown at the most,
     /// never overflowed.
+    #[test]
+    fn a_contract_opened_under_risc_zero_says_which_release_recovers_it() {
+        let mut c = Contract {
+            id: [1; 32],
+            hub: "http://hub.example".into(),
+            phase: licash_contracts::holder::Phase::Funded,
+            mock: false,
+            deposit: bitcoin::OutPoint::null(),
+            value: 60_000,
+            price: 23_000,
+            cap: 4_096,
+            assert_height: 360,
+            close_height: 500,
+            since: 200,
+            funding: None,
+            fate: Some(licash_contracts::holder::Fate::Live),
+            abandoned: None,
+            created_at: 0,
+            folded: None,
+            funded: 0,
+            funded_received: false,
+            risc_zero: false,
+        };
+        assert_eq!(state(&c), "live");
+        c.risc_zero = true;
+        assert_eq!(state(&c), format!("live, {RISC_ZERO}"));
+        assert_eq!(contract_json(&c)["risc_zero"], true);
+    }
+
     #[test]
     fn terms_priced_past_a_u64_are_shown_at_the_most() {
         let mut offered = offered();
