@@ -1651,6 +1651,101 @@ async fn a_holder_claims_the_notes_a_frozen_bridge_exported_her_on_a_silent_hub(
     Ok(())
 }
 
+/// The notes a wallet without contracts (a phone) held at the hub,
+/// exported to her wallet with a contract there (a laptop) by its pairing
+/// code, are claimed with her own once she forces it closed on the silent
+/// hub; the phone, its hub frozen, pays nothing there meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bitcoind and a release build"]
+async fn a_holder_claims_the_notes_her_phone_exported_her_on_a_silent_hub() -> Result<()> {
+    use bitcoin::FeeRate;
+    use licash_contracts::holder::recovery::{self, Stage};
+
+    let rt = Regtest::start_standard()?;
+    let dir = tempfile::tempdir()?;
+    let at = dir.path().join("hub");
+    let (url, source, hub) = hub_serving(&rt, &at, None).await?;
+    let chain = Node(source.clone());
+    let mine = dir.path().join("wallet");
+    std::fs::create_dir(&mine)?;
+    let file = mine.join("wallet.sqlite");
+    let regtest = ChainProfile::Core30DefaultRegtest;
+    let wallet = Wallet::create(&file, &[9; 32], regtest, Http::new(None)?)?;
+    wallet.add_hub(&url).await?;
+    wallet.watch_silent(None, rt.height()?)?;
+    for sats in [COIN, COIN] {
+        let to = wallet.fallback_address()?.script_pubkey();
+        rt.fund(&to, Amount::from_sat(sats))?;
+    }
+    rt.mine(1)?;
+    ensure!(scan(&wallet, &chain).await? == 2 * COIN);
+    let opened = holder::open(&wallet, &chain, &file, &url, ask()).await?;
+    let rate = FeeRate::from_sat_per_vb(2).context("a rate")?;
+    let payment = pay(&hub, &at.join("seed"), &url, &wallet.address(), 3_000)?;
+    wallet.receive(&payment)?;
+
+    // Her phone at the hub, no contract of its own, holding 2 000 sat:
+    // exported to her laptop's pairing, imported apart from her balance.
+    let phoned = dir.path().join("phone");
+    std::fs::create_dir(&phoned)?;
+    let phone = Wallet::create(
+        &phoned.join("wallet.sqlite"),
+        &[11; 32],
+        regtest,
+        Http::new(None)?,
+    )?;
+    phone.add_hub(&url).await?;
+    phone.receive(&pay(&hub, &at.join("seed"), &url, &phone.address(), 2_000)?)?;
+    let code = wallet.pairing()?.code();
+    let exported = phone.export_hub(&url, &licash_wallet::Pairing::parse(&code)?)?;
+    ensure!(
+        exported.amount == Msat::sats(2_000) && exported.locks == 0,
+        "{exported:?}"
+    );
+    let imported = wallet.import_notes(&exported.sealed)?;
+    ensure!(
+        (imported.amount, imported.unknown) == (Msat::sats(2_000), 0),
+        "{imported:?}"
+    );
+    let available =
+        |w: &Wallet<Http>| -> Result<Msat> { Ok(w.balance()?.iter().map(|b| b.available).sum()) };
+    ensure!(available(&wallet)? == Msat::sats(3_000));
+    let bob = licash::address::OwnerKeys::from_seed(&[0xbb; 32])?.address();
+    let refused = phone.send(&url, &bob, Msat::sats(100)).await;
+    ensure!(
+        matches!(&refused, Err(licash_wallet::Error::Invalid(m)) if m.contains("exported")),
+        "{refused:?}"
+    );
+
+    // Her F buried, as deep as the bridge's case mines, well before her
+    // contract closes. Her notes first, then the phone's, within the cap:
+    // published at once.
+    let buried = rt.height()? + 18;
+    rt.mine_to_height(buried)?;
+    let closes = (holder::list(&file)?.iter().map(|c| c.assert_height).min()).context("none")?;
+    ensure!(buried < closes, "{closes}");
+    holder::resume(&wallet, &chain, &file).await?;
+    empty(&rt, &wallet, &chain).await?;
+    let forced = recovery::force_close(&wallet, &chain, &file, &opened.id, rate).await?;
+    ensure!(
+        forced.stage == Stage::Published && forced.error.is_none(),
+        "{forced:?}"
+    );
+    ensure!(
+        forced.claimed == 3_000 + 2_000 + opened.funded && forced.notes > exported.notes,
+        "{forced:?}"
+    );
+    let sources = wallet.imported_notes()?;
+    ensure!(
+        sources.len() == 1 && sources[0].claimed == exported.notes && sources[0].void == 0,
+        "{sources:?}"
+    );
+    // Claimed, not discarded: the phone stays frozen.
+    ensure!(wallet.discard_imported(&sources[0].source).is_err());
+    ensure!(phone.exported_hubs()?.len() == 1);
+    Ok(())
+}
+
 async fn empty(rt: &Regtest, wallet: &Wallet<Http>, chain: &Node) -> Result<()> {
     if scan(wallet, chain).await? > 0 {
         let away =
