@@ -149,7 +149,10 @@ impl<T: Transport> Wallet<T> {
     /// Opportunistically maintain notes at each trusted hub, at most one
     /// remint per hub. Inputs rest after unlinking, attempts rest after
     /// being recorded, and fees fit both their authority and a rolling
-    /// 1%-of-current-note-value daily budget (at least 1 sat). Unknown
+    /// 1%-of-current-note-value daily budget (at least 1 sat). A paid
+    /// remint must also cost less than the surplus notes it removes are
+    /// worth ([`pays_for_itself`]), so dust sent to force one never
+    /// earns its sender more than it sent. Unknown
     /// unlink times begin a rest, never request a remint. Call after
     /// resuming pending work and unlinking, from the application's loop.
     pub async fn maintain_notes(&self) -> Result<usize, Error> {
@@ -384,6 +387,17 @@ impl<T: Transport> Wallet<T> {
             if score >= best_score {
                 continue;
             }
+            if !matches!(mode, Mode::Manual { .. }) {
+                let spent = rows
+                    .iter()
+                    .filter(|r| plan.selection.inputs.contains(&r.1))
+                    .map(|r| r.0)
+                    .collect();
+                let removed = before_score.0.saturating_sub(score.0);
+                if !pays_for_itself(plan.selection.fee, removed, spent) {
+                    continue;
+                }
+            }
             best_score = score;
             let quote = OptimizationQuote {
                 hub: url.to_owned(),
@@ -475,6 +489,24 @@ impl<T: Transport> Wallet<T> {
 
 fn rested(at: i64, since: i64, rest: i64) -> bool {
     since > 0 && at >= since && at.saturating_sub(since) >= rest
+}
+
+/// Whether an automatic remint pays for itself: free, or costing less
+/// than the `removed` notes past the healthy count are worth, valued as
+/// the smallest of the notes it spends (`spent`). Whoever makes notes pile
+/// up, a hub sending a wallet dust say, so never earns more in fees than
+/// it sent. No fee schedule or denomination is assumed. A remint removing
+/// none, such as splitting a large note, is automatic only when free.
+fn pays_for_itself(fee: u64, removed: usize, mut spent: Vec<u64>) -> bool {
+    if fee == 0 {
+        return true;
+    }
+    spent.sort_unstable();
+    let worth = spent
+        .iter()
+        .take(removed)
+        .fold(0u64, |sum, &d| sum.saturating_add(d));
+    fee < worth
 }
 
 fn within_daily_budget(value: u64, used: u64, fee: u64) -> bool {
@@ -719,6 +751,25 @@ mod tests {
         assert!(within_daily_budget(200, 1, 1));
         assert!(!within_daily_budget(200, 2, 1));
         assert!(!within_daily_budget(200, u64::MAX, 1));
+    }
+
+    #[test]
+    fn an_automatic_remint_costs_less_than_the_surplus_notes_it_removes() {
+        // Free work always pays for itself, even removing nothing.
+        assert!(pays_for_itself(0, 0, vec![]));
+        assert!(pays_for_itself(0, 0, vec![65_536]));
+        // Removing nothing, it is worth nothing: no paid split.
+        assert!(!pays_for_itself(1, 0, vec![65_536]));
+        // Ten 1 sat notes removed are worth 10 sat, not the large note.
+        let spent = [vec![65_536], vec![1; 12]].concat();
+        assert!(pays_for_itself(9, 10, spent.clone()));
+        assert!(!pays_for_itself(10, 10, spent.clone()));
+        // The smallest notes spent are what it is worth, whatever order.
+        assert!(pays_for_itself(4, 2, vec![8, 2, 4, 3]));
+        assert!(!pays_for_itself(5, 2, vec![8, 2, 4, 3]));
+        // More removed than spent counts only what was spent.
+        assert!(!pays_for_itself(3, 5, vec![1, 2]));
+        assert!(!pays_for_itself(u64::MAX, 2, vec![u64::MAX, u64::MAX]));
     }
 
     #[test]

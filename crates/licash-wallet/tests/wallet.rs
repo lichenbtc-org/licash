@@ -1077,12 +1077,20 @@ fn rested_notes(party: &Party) {
         .unwrap();
 }
 
+/// 128 sat in two notes and thirty of 1 sat: eight past the healthy 24.
+async fn with_dust(net: &Arc<Net>, party: &Party) {
+    party.receive(&net.pay(HUB, &party.address(), 128)).unwrap();
+    for _ in 0..30 {
+        party.receive(&net.pay(HUB, &party.address(), 1)).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn automatic_note_maintenance_waits_after_unlinking_and_records_its_fee() {
     let net = charging(Fee { base: 1, ppm: 0 });
     let alice = party(&net, 1).await;
-    alice.receive(&net.pay(HUB, &alice.address(), 128)).unwrap();
-    assert_eq!(alice.unlink().await.unwrap(), 2);
+    with_dust(&net, &alice).await;
+    assert_eq!(alice.unlink().await.unwrap(), 32);
     assert_eq!(alice.maintain_notes().await.unwrap(), 0);
     assert!(alice.sends().unwrap().is_empty());
     rested_notes(&alice);
@@ -1092,7 +1100,7 @@ async fn automatic_note_maintenance_waits_after_unlinking_and_records_its_fee() 
     assert_eq!((sends[0].amount, sends[0].fee), (0, 1));
     assert_eq!(sends[0].payee, alice.address());
     assert_eq!(sends[0].state, State::Done);
-    assert_eq!(available(&alice), (127, 0));
+    assert_eq!(available(&alice), (157, 0));
     assert_eq!(alice.maintain_notes().await.unwrap(), 0);
 }
 
@@ -1101,7 +1109,7 @@ async fn note_work_is_reported_while_resting_and_not_once_healthy_or_unaffordabl
     let net = charging(Fee { base: 1, ppm: 0 });
     let alice = party(&net, 1).await;
     assert!(!alice.note_maintenance_needed().unwrap());
-    alice.receive(&net.pay(HUB, &alice.address(), 128)).unwrap();
+    with_dust(&net, &alice).await;
     // Linked notes: the next round unlinks them.
     assert!(alice.note_maintenance_needed().unwrap());
     alice.unlink().await.unwrap();
@@ -1117,10 +1125,109 @@ async fn note_work_is_reported_while_resting_and_not_once_healthy_or_unaffordabl
     // background job alive.
     let bob = party(&net, 2).await;
     bob.set_renew_limit(0);
-    bob.receive(&net.pay(HUB, &bob.address(), 128)).unwrap();
+    with_dust(&net, &bob).await;
     bob.unlink().await.unwrap();
     assert!(!bob.note_maintenance_needed().unwrap());
     assert!(bob.sends().unwrap().is_empty());
+
+    // Large notes alone, split, remove no surplus: never paid for
+    // automatically, nor a reason to keep a background job alive.
+    let carol = party(&net, 3).await;
+    carol.receive(&net.pay(HUB, &carol.address(), 128)).unwrap();
+    carol.unlink().await.unwrap();
+    rested_notes(&carol);
+    assert!(!carol.note_maintenance_needed().unwrap());
+    assert_eq!(carol.maintain_notes().await.unwrap(), 0);
+    assert!(carol.sends().unwrap().is_empty());
+    assert!(carol.optimization_quote(HUB).unwrap().is_some());
+
+    // Free, it is split all the same.
+    let free = charging(Fee { base: 0, ppm: 0 });
+    let dave = party(&free, 4).await;
+    dave.receive(&free.pay(HUB, &dave.address(), 128)).unwrap();
+    dave.unlink().await.unwrap();
+    rested_notes(&dave);
+    assert!(dave.note_maintenance_needed().unwrap());
+    assert_eq!(dave.maintain_notes().await.unwrap(), 1);
+    assert_eq!((dave.sends().unwrap()[0].fee, available(&dave).0), (0, 128));
+}
+
+/// A hub sending dust to force paid remints, rests and the daily budget
+/// out of the way: under its usual fees, a high fee the wallet's limit
+/// allows, and the most a contract opens under unasked, never earns more
+/// than it sent. The wallet ends with more than it began with.
+#[tokio::test]
+async fn a_hub_sending_dust_never_earns_more_in_remint_fees_than_it_sent() {
+    const SANE: licash_api::Fees = licash_api::Fees {
+        spend: Fee {
+            base: 10,
+            ppm: 10_000,
+        },
+        lock: Fee {
+            base: 10,
+            ppm: 10_000,
+        },
+        refund: Fee {
+            base: 10,
+            ppm: 10_000,
+        },
+        output_msat: 1_000,
+    };
+    // (spend fee, per-note msat, renew limit, ceilings, must remint)
+    let setups = [
+        (Fee { base: 1, ppm: 100 }, 100, None, None, true),
+        (
+            Fee {
+                base: 0,
+                ppm: 10_000,
+            },
+            0,
+            Some(u32::MAX),
+            None,
+            false,
+        ),
+        (SANE.spend, SANE.output_msat, None, Some(SANE), false),
+    ];
+    for (fee, output_msat, limit, ceilings, must_remint) in setups {
+        let net = Net::new();
+        net.start_per_note(HUB, fee, output_msat);
+        let alice = party(&net, 1).await;
+        if let Some(limit) = limit {
+            alice.set_renew_limit(limit);
+        }
+        alice.set_fee_ceilings(HUB, ceilings).unwrap();
+        // Twenty notes of 64 sat, the largest the keyset makes.
+        alice
+            .receive(&net.pay(HUB, &alice.address(), 1_280))
+            .unwrap();
+        alice.unlink().await.unwrap();
+        let start = available(&alice).0;
+        let db = rusqlite::Connection::open(alice._dir.path().join("w.sqlite")).unwrap();
+        let mut sent = 0;
+        // Below the healthy count, just past it, then well past it.
+        for dust in [3, 9, 30] {
+            for _ in 0..dust {
+                alice.receive(&net.pay(HUB, &alice.address(), 1)).unwrap();
+            }
+            sent += dust;
+            alice.unlink().await.unwrap();
+            rested_notes(&alice);
+            db.execute(
+                "UPDATE sends SET created_at = 1, done_at = 1 WHERE amount = 0",
+                [],
+            )
+            .unwrap();
+            alice.maintain_notes().await.unwrap();
+            // What the wallet holds is what it began with, and the dust,
+            // less the fees: those stay below the dust.
+            let fees = start + sent - available(&alice).0;
+            assert!(fees < sent, "{fee:?}: paid {fees} for {sent} sat of dust");
+        }
+        // Not vacuous: dust worth more than its merging is merged.
+        if must_remint {
+            assert!(!alice.sends().unwrap().is_empty(), "{fee:?}");
+        }
+    }
 }
 
 #[tokio::test]
