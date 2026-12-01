@@ -6,6 +6,7 @@ import org.junit.Test
 import org.licash.core.Bridge
 import org.licash.core.BridgeApp
 import org.licash.core.BudgetPeriod
+import org.licash.core.FoundBridge
 import org.licash.core.ImportedNotes
 import org.licash.core.TopUpRules
 
@@ -59,6 +60,17 @@ class BridgesTest {
             "2 notes worth 50 sat imported, and 1 stuck payments worth 30 sat, claimable once expired",
             importedWords(ImportedNotes("ab", 2u, 50uL, 0u, 0u, 1u, 30uL)),
         )
+    }
+
+    @Test
+    fun a_bridge_found_says_its_hub_whether_used_and_what_it_holds_at_most() {
+        fun found(trusted: Boolean, max: ULong?) =
+            FoundBridge("https://bridge.example", null, "https://hub.example.org", trusted, max, null, true)
+        assertEquals(
+            "At hub.example.org, a hub you use · holds 100,000 sat at most",
+            foundWords(found(true, 100_000uL)),
+        )
+        assertEquals("At hub.example.org, a hub you don't use", foundWords(found(false, null)))
     }
 
     @Test

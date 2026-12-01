@@ -39,6 +39,7 @@ import org.licash.core.BridgeAccount
 import org.licash.core.BridgeApp
 import org.licash.core.BudgetPeriod
 import org.licash.core.ConnectedApp
+import org.licash.core.FoundBridge
 import org.licash.core.ImportSource
 import org.licash.core.ImportedNotes
 import org.licash.core.State
@@ -124,8 +125,9 @@ internal fun importedWords(imported: ImportedNotes): String {
 }
 
 /**
- * Connected apps: the bridges added, each opening its account; one added
- * by its address and pairing code; and the notes imported of frozen ones.
+ * Connected apps: the bridges added, each opening its account; one found
+ * on Nostr, or added by its address and pairing code; and the notes
+ * imported of frozen ones.
  */
 @Composable
 internal fun BridgesPage(engine: Engine) {
@@ -154,8 +156,90 @@ internal fun BridgesPage(engine: Engine) {
         }
     }
     error?.let { Problem(it) }
+    Group("Find a bridge") { FindBridges(engine) { open = it; load() } }
     Group("Add a bridge") { AddBridge(engine) { open = it; load() } }
     Group("Notes imported") { ImportedPage(engine) }
+}
+
+/** A bridge found on Nostr, in words: where it holds and how much at most. */
+internal fun foundWords(found: FoundBridge): String {
+    val at = "At ${name(found.hub)}" + if (found.trustedHub) ", a hub you use" else ", a hub you don't use"
+    val holds = found.maxBalance?.let { "holds ${sat(it)} at most" }
+    return listOfNotNull(at, holds).joinToString(" · ")
+}
+
+/**
+ * The bridges announced on Nostr that keep an account for anyone, not
+ * added yet, looked for once asked: those at hubs used first. A tap shows
+ * one, and adds it once the owner says so, opening its page.
+ */
+@Composable
+private fun FindBridges(engine: Engine, added: (Bridge) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var found by remember { mutableStateOf<List<FoundBridge>?>(null) }
+    var looking by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    // The one picked, in its sheet, until it is added; `adding` while it is.
+    var picked by remember { mutableStateOf<FoundBridge?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var addError by remember { mutableStateOf<String?>(null) }
+    val feel = rememberFeel()
+    val lookWait = rememberWait(looking)
+    val addWait = rememberWait(adding)
+    fun look() {
+        looking = true
+        error = null
+        scope.launch {
+            engine.findBridges().onSuccess { found = it }.onFailure { error = explain(it) }
+            looking = false
+        }
+    }
+    found?.forEachIndexed { i, f ->
+        if (i > 0) Divider()
+        Entry(f.name ?: name(f.url), Modifier.testTag("found-bridge"), sub = foundWords(f), onClick = { picked = f })
+    }
+    if (found?.isEmpty() == true) Entry("None found", tag = "no-bridge-found")
+    error?.let { Problem(it) }
+    TextButton(enabled = !looking, onClick = ::look, modifier = Modifier.testTag("find-bridges")) {
+        Text(if (looking) "Looking…" else if (found == null) "Find bridges" else "Look again")
+    }
+    Waited(lookWait, Modifier.padding(start = 12.dp))
+    picked?.let { f ->
+        Sheet(f.name ?: name(f.url), dismiss = { picked = null; addError = null }, dismissable = !adding) {
+            Text(
+                f.url,
+                modifier = Modifier.padding(bottom = 8.dp).testTag("found-bridge-url"),
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Line("Hub", name(f.hub) + if (f.trustedHub) "" else " (not yours)")
+            f.maxBalance?.let { Line("Holds at most", sat(it)) }
+            f.maxPayment?.let { Line("Pays at most", sat(it)) }
+            Say(BRIDGES_MEANS)
+            BigButton(
+                if (adding) "Adding…" else "Add bridge",
+                Modifier.fillMaxWidth().testTag("add-found-bridge"),
+                busy = adding,
+            ) {
+                adding = true
+                addError = null
+                scope.launch {
+                    engine.addBridge(f.url, null, false)
+                        .onSuccess {
+                            picked = null
+                            found = found?.filter { it.url != f.url }
+                            feel.confirm()
+                            added(it)
+                        }
+                        .onFailure { addError = explain(it); feel.reject() }
+                    adding = false
+                }
+            }
+            Waited(addWait)
+            addError?.let { Problem(it) }
+        }
+    }
 }
 
 /** A bridge added by its address, and its operator's pairing code if it keeps only its owner's. */

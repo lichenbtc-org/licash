@@ -694,6 +694,7 @@ async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     found_hubs(phone).await?;
     cashed_out(eco, phone).await?;
     visited(eco, phone).await?;
+    found_bridges(eco, phone).await?;
     bridged(eco, phone).await?;
     contracted(eco, phone).await?;
     stats(phone).await?;
@@ -709,6 +710,25 @@ async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     logs(phone).await?;
     guided_again(phone).await?;
     restored(phone, hub, &silent.to_string()).await
+}
+
+/// The open bridge announced on the stack's relay, found from Connected
+/// apps at the URL it answers at, to add from its sheet. Not added: the
+/// bridge for its owner alone is, below.
+async fn found_bridges(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
+    phone.tap("Settings").await?;
+    phone.tap_id("bridges").await?;
+    let find = phone.scroll_to_id("find-bridges").await?;
+    phone.tap_view(&find).await?;
+    phone.by_id("found-bridge", 120).await?;
+    phone.tap_id("found-bridge").await?;
+    phone.tagged("found-bridge-url", eco.bridge(), 10).await?;
+    phone.by_id("add-found-bridge", 10).await?;
+    phone.back().await?;
+    phone.gone("add-found-bridge", 10).await?;
+    phone.tap("Back").await?;
+    phone.back_to("receive").await?;
+    Ok(())
 }
 
 /// An account at the bridge at hub 1 kept for its owner alone, added with

@@ -60,6 +60,7 @@ import org.licash.core.ExportedNotes
 import org.licash.core.ExtraCode
 import org.licash.core.FeesRaised
 import org.licash.core.FolderFile
+import org.licash.core.FoundBridge
 import org.licash.core.Holding
 import org.licash.core.Hub
 import org.licash.core.HubsFound
@@ -1620,6 +1621,15 @@ class Engine(context: Context) {
 
     /** The NWC bridges added, each an account apps pay and are paid through. */
     suspend fun bridges(): Result<List<Bridge>> = io { local { it.bridges() } }
+
+    /**
+     * The bridges announced on the relays its hubs name and on the default
+     * ones that keep an account for anyone, not added yet: those at its
+     * hubs first.
+     */
+    suspend fun findBridges(): Result<List<FoundBridge>> = io {
+        local { it.findBridges(defaultRelays(it.network(), it.tor())) }
+    }
 
     /** Add the bridge at `url`, with the pairing code its operator gave if it keeps only its owner's. */
     suspend fun addBridge(url: String, pairing: String?, allowHttp: Boolean): Result<Bridge> =
