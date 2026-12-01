@@ -1307,6 +1307,55 @@ async fn a_payout_is_declined_held_too_long_or_worth_too_little_for_its_fees() {
     assert_eq!(least(&eco), 10 * NO_SHOW_VSIZE);
 }
 
+/// A client's lock expiring as soon as a payout allows asks the rate of a
+/// coin near its deadline, several times the chain's: that one payout's
+/// alone, not the least told to all.
+#[tokio::test]
+async fn a_short_lock_raises_no_ones_least_but_its_own() {
+    let eco = Eco::new(STOCK, TERMS).await;
+    eco.limit(PayoutLimits {
+        fee_share: 5,
+        ..UNBOUNDED
+    });
+    let least = |eco: &Eco| eco.provider().info().unwrap().chain.unwrap().min;
+    assert_eq!(least(&eco), 5 * NO_SHOW_VSIZE);
+    let from = eco.net.hub(A).info().address;
+    let provider = eco.provider().wallet().address();
+    // Timed out 36 blocks earlier, with as little room as there may be.
+    let tip = eco.pool.view.height();
+    let preimage = [7; 32];
+    let soon = eco
+        .client
+        .lock(
+            A,
+            &provider,
+            2_500,
+            lock_hash(&preimage),
+            Some(tip + 36 + 1 + 18),
+        )
+        .await
+        .unwrap();
+    let id =
+        licash::spend::ProposalId::from_bytes(hex::decode(&soon.id).unwrap().try_into().unwrap());
+    let request = ChainRequest::new(&from, &id, [2; 32], 2_000);
+    let request = ChainRequest {
+        claim: licash_api::Hex(
+            bitcoin::secp256k1::SecretKey::from_slice(&[3; 32])
+                .unwrap()
+                .x_only_public_key(&bitcoin::secp256k1::Secp256k1::new())
+                .0
+                .serialize()
+                .to_vec(),
+        ),
+        ..request
+    };
+    match eco.provider().take_payout(&request, &eco.pool).await {
+        Err(problem) => assert!(problem.message.contains("coins of"), "{problem:?}"),
+        Ok(swap) => panic!("{swap:?}"),
+    }
+    assert_eq!(least(&eco), 5 * NO_SHOW_VSIZE);
+}
+
 #[tokio::test]
 async fn a_provider_without_coins_on_chain_pays_nothing_out() {
     let eco = Eco::new(0, TERMS).await;

@@ -519,8 +519,9 @@ pub struct Provider<T: Transport> {
     /// What payouts whose clients never claim may cost it, if bounded
     /// ([`Provider::limit_payouts`]).
     payout_limits: Option<payouts::PayoutLimits>,
-    /// The rate it last paid a payout's coin at, by which
-    /// [`payouts::PayoutLimits::fee_share`] bounds the least it pays out.
+    /// The chain's rate when it last took a payout, before any rise to the
+    /// payout's deadline, by which [`payouts::PayoutLimits::fee_share`]
+    /// bounds the least it pays out.
     payout_rate: Mutex<Option<bitcoin::FeeRate>>,
     /// The swaps whose hub the operator was told keeps the preimage.
     withheld: Mutex<HashSet<[u8; 32]>>,

@@ -335,10 +335,14 @@ impl<T: Transport> Provider<T> {
             return Err(declined("no fee estimate now"));
         };
         if let Some(limits) = limits {
+            // Told to the next: the chain's rate, not this lock's own risen
+            // to its deadline, which one client's short lock would set for
+            // all.
             *self
                 .payout_rate
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner) = Some(rate);
+                .unwrap_or_else(PoisonError::into_inner) =
+                Some(estimate.unwrap_or(self.floor()).max(self.floor()));
             let least = limits.least(terms.min, rate);
             if request.value < least {
                 return Err(declined(format!("coins of {least} to {} now", terms.max)));
