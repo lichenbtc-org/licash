@@ -1197,7 +1197,7 @@ impl<T: Transport> Wallet<T> {
         let value = Amount::from_sat(u64::try_from(pays).map_err(invalid)?);
         let (started, nonce) = cosign::start(&htlc, &refund).map_err(invalid)?;
         let offer: licash_api::CosignOffer = self
-            .post(server, start, &licash_api::CosignStart::new(nonce))
+            .post_again(server, start, &licash_api::CosignStart::new(nonce))
             .await?;
         let theirs = |p: licash_api::Problem| unavailable(server, p.message);
         let tx: Transaction = bitcoin::consensus::deserialize(&offer.tx.0)
@@ -1212,7 +1212,7 @@ impl<T: Transport> Wallet<T> {
         let signed = licash_api::Cosigned {
             tx: Hex(bitcoin::consensus::serialize(&signed)),
         };
-        self.post::<serde_json::Value>(server, sweep, &signed)
+        self.post_again::<serde_json::Value>(server, sweep, &signed)
             .await?;
         Ok(true)
     }

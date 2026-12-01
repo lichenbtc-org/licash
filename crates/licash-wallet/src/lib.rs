@@ -1309,6 +1309,29 @@ impl<T: Transport> Wallet<T> {
         self.exchange(hub, path, Some(body)).await
     }
 
+    /// [`Wallet::post`], asked again after a pause of 1, then 2 seconds
+    /// while the server is unavailable: busy with the same swap in its own
+    /// round, say, which it answers to ask again. Only for asks that do the
+    /// same however often made.
+    async fn post_again<A: DeserializeOwned>(
+        &self,
+        hub: &str,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<A, Error> {
+        let body = serde_json::to_vec(body).map_err(invalid)?;
+        for pause in [1, 2] {
+            match self.exchange(hub, path, Some(body.clone())).await {
+                Err(Error::Unavailable { reason, .. }) => {
+                    tracing::debug!(%hub, path, "asking again: {reason}");
+                    tokio::time::sleep(std::time::Duration::from_secs(pause)).await;
+                }
+                answered => return answered,
+            }
+        }
+        self.exchange(hub, path, Some(body)).await
+    }
+
     async fn exchange<A: DeserializeOwned>(
         &self,
         hub: &str,

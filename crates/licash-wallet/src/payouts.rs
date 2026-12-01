@@ -1165,8 +1165,8 @@ impl<T: Transport> Wallet<T> {
     /// script of `funding` worth `value`, just made, with the wallet, by
     /// the coin's key path, telling it the preimage: kept, to broadcast in
     /// its place ([`Wallet::payout_claims`]), a signature alone on Bitcoin,
-    /// none of the coin's script, hash or preimage. Asked once, of a
-    /// provider naming [`swaps::FEATURE_COSIGN`], before anything is
+    /// none of the coin's script, hash or preimage. Asked once (again while
+    /// it is busy), of a provider naming [`swaps::FEATURE_COSIGN`], before anything is
     /// broadcast: same-txid claims differing in their witness alone do not
     /// replace one another once one is out. Whether it signed; any error
     /// leaves the claim by the script, told the provider the preimage
@@ -1198,7 +1198,7 @@ impl<T: Transport> Wallet<T> {
             nonce: licash_api::Hex(nonce.to_vec()),
         };
         let path = swaps::chain_swap_cosign(&id);
-        let part: licash_api::CosignPart = self.post(provider, &path, &ask).await?;
+        let part: licash_api::CosignPart = self.post_again(provider, &path, &ask).await?;
         let theirs = |p: licash_api::Problem| unavailable(provider, p.message);
         let (nonce, partial) = (
             part.nonce().map_err(theirs)?,
