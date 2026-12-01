@@ -16,9 +16,11 @@ use licash_store::Kind;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// The format of the rows: a machine's stored bytes, of
-/// `licash_contract`'s format 3. Older rows are retained, not reinterpreted:
-/// no exit of theirs is played.
-pub(super) const FORMAT: i64 = 4;
+/// `licash_contract`'s format 7 (contracts proven with SP1). Older rows are
+/// retained, not reinterpreted: no exit of theirs is played, so a hub with a
+/// live one does not start ([`Store::unreadable_signed`]). Format 4 was of
+/// contracts proven with RISC Zero.
+pub(super) const FORMAT: i64 = 5;
 
 /// The component the openings' tables are, and its version.
 const COMPONENT: &str = "openings";
@@ -591,11 +593,13 @@ impl Store {
         coins.map(|coins| outpoints(&coins)).transpose()
     }
 
-    /// The signed openings not given up stored in another format, which
-    /// this build neither reads nor plays.
+    /// The signed openings not given up nor ended stored in another format,
+    /// which this build neither reads nor plays: the hub's coins in them are
+    /// defended by the release that stored them alone.
     pub fn unreadable_signed(&self) -> Result<Vec<([u8; 32], i64)>> {
         let mut stmt = self.0.prepare(
             "SELECT id, format FROM openings WHERE irrevocable = 1 AND abandoned = 0 AND format != ?1
+               AND id NOT IN (SELECT id FROM opening_ended)
              ORDER BY created_at, rowid",
         )?;
         let rows = stmt.query_map([FORMAT], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -1061,6 +1065,12 @@ mod tests {
             .row(&[2; 32])
             .err()
             .is_some_and(|e| e.to_string().contains(&format!("format {}", FORMAT - 1))));
+        // Ended, it holds nothing of the hub's to play.
+        store.0.execute(
+            "INSERT INTO opening_ended (id, height, created_at) VALUES (?1, 9, 0)",
+            params![[2u8; 32]],
+        )?;
+        assert_eq!(store.unreadable_signed()?, vec![]);
         Ok(())
     }
 }

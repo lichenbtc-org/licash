@@ -1,6 +1,6 @@
-//! The hub's prover of its statement: `licash-r0` (`LICASH_HP_PROVER`
+//! The hub's prover of its statement: `licash-sp1` (`LICASH_HP_PROVER`
 //! names another), one proof at a time, on the GPU if the container has
-//! one, else on the CPU (r0/host).
+//! one, else on the CPU (sp1/host).
 //!
 //! The hub commits to a proof when it responds to a claim: its assertion
 //! must confirm before her `respond_timeout`, `w_a` blocks after the
@@ -13,14 +13,15 @@
 //!
 //! Its speed is measured, not assumed: at startup the prover is probed
 //! (its device, its Groth16 setup, its memory) and, once per device,
-//! benchmarked (`licash-r0 bench`, kept in `hp-proofs/bench.json`). Until
+//! benchmarked (`licash-sp1 bench`, kept in `sp1-proofs/bench.json`). Until
 //! then, or if anything is missing, the hub is not ready to prove, and
 //! responds to no claim: its operator is alerted.
 //!
-//! Each proof's work is in `hp-proofs/<id>/`: its input, frozen once it
+//! Each proof's work is in `sp1-proofs/<id>/`: its input, frozen once it
 //! first holds (the journal depends on Base alone, so a proof of it holds
-//! for the contract whatever blocks followed), the prover's own work,
-//! carried on across restarts, its log, and `proof.json`.
+//! for the contract whatever blocks followed), its log, and `proof.json`.
+//! A proof stopped is made again whole. (RISC Zero's prover kept its work
+//! in `hp-proofs/`, which this one neither reads nor clears.)
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,30 +34,33 @@ use licash::recovery::{Evidence, COMPACT_FROM};
 use licash::spend::ChainProfile;
 
 /// Cycles the statement takes for each header of an input, and for each
-/// other byte (its filing, evidence and transactions): measured with
-/// `licash-r0 hp-exec` on the statement's test inputs, 15 headers and
-/// 33.6 kB (67.7 M cycles), then 3,000 headers more (151.6 M). Of the
-/// programs before the compact filing's, which hash each header in
-/// software and more than once.
+/// other byte (its filing, evidence and transactions). "Cycles" are SP1's
+/// gas, its model of what proving a run costs, as `licash-sp1 hp-exec`
+/// says them and its benchmark measures them ([`Speed`]). Of the programs
+/// before the compact filing's, which hash each header in software and
+/// more than once (measured under RISC Zero, 28 k a header).
 pub(super) const HEADER_CYCLES: u64 = 28_000;
 /// Of the program that decides the compact filing, which hashes each
 /// header once, on the zkVM's accelerator: 3,000 headers more took 28.2 M
-/// cycles on 73.0 M (9.4 k each), 10 k with a margin of its own.
+/// cycles on 73.0 M under RISC Zero (9.4 k each), 10 k with a margin of
+/// its own.
 pub(super) const COMPACT_HEADER_CYCLES: u64 = 10_000;
-/// Of the program of note format v5, whose notes are 32 bytes less for
-/// the same work: the benchmark's answered input (`r0/host/bench.bin`), 15
-/// headers and 26.1 kB more of which 2.0 kB of a spend's body cited by its
-/// signatures, took 50.7 M cycles (51.7 M under the program of v4, of its
-/// like 3.6 kB longer); the statement's input of funded notes, 20.7 kB,
-/// 40.6 M; and of 32 notes each cited from a spend of one output, 34.4 kB
-/// of which 7.8 kB of bodies, 56.1 M. Read 5% over, 5% under and 1% over.
-pub(super) const BYTE_CYCLES: u64 = 2_200;
+/// Of SP1's program: the benchmark's answered input (`sp1/host/bench.bin`),
+/// 15 headers and 26.1 kB more of which 2.0 kB of a spend's body cited by
+/// its signatures, took 65.3 M; the statement's input of funded notes,
+/// 20.7 kB, 76.2 M (40.6 M under RISC Zero); and of 32 notes each cited
+/// from a spend of one output, 34.5 kB of which 7.8 kB of bodies, 70.6 M.
+/// What a byte costs is mostly the notes it names, each hashed to the
+/// curve, whose field arithmetic SP1 does not accelerate (RISC Zero did):
+/// the funded notes name the most a byte. Set by them: read 3% under, the
+/// others 55% and 52% over.
+pub(super) const BYTE_CYCLES: u64 = 4_200;
 
 /// Cycles each byte of a spend's body costs where the spend is cited by
 /// its owners' signatures ([`Evidence::Signed`]): hashed to its id and read
 /// at the inputs relied on alone. 32 spends of the largest bodies took
-/// 10.7 M cycles more than as many of the least, for 534.6 kB more of
-/// bodies (20 a byte): 40 with a margin.
+/// 13.5 M more than as many of the least, for 470 kB more of bodies (29 a
+/// byte): 40 with a margin.
 pub(super) const BODY_BYTE_CYCLES: u64 = 40;
 
 /// The bytes of `evidence`'s spends cited by their signatures that are
@@ -77,10 +81,11 @@ pub(super) fn body_bytes(evidence: &[Evidence]) -> u64 {
 /// measured with a handful), the receipt's journal, and its resolution.
 pub(super) const OPENING_CYCLES: u64 = 1_000_000;
 
-/// What resolving the receipt a statement verifies costs: a recursion proof,
-/// as a join is, which each segment's seconds count ([`Speed`]): one more
-/// segment's cycles (2^18, a GPU's).
-pub(super) const RESOLVE_CYCLES: u64 = 262_144;
+/// What verifying the chain's proof a statement or a batch verifies costs:
+/// a recursion proof more, which a unit's seconds count ([`Speed`]). A
+/// batch verifying the one before took 1.7 s more on an RTX 3090 than one
+/// verifying none, 1.3 units' time (5.4 M): 6 M.
+pub(super) const RESOLVE_CYCLES: u64 = 6_000_000;
 
 /// The headers after the chain's receipt that a chained statement reads
 /// itself, at most: the blocks that carry the work asked on the last one,
@@ -88,8 +93,9 @@ pub(super) const RESOLVE_CYCLES: u64 = 262_144;
 /// (`terms::MAX_EXTRA_WORK`), and a few.
 pub(super) const TAIL_HEADERS: u64 = 160;
 
-/// Cycles each header costs the chain program, measured with `chain-exec`: 12.5 k
-/// on 1,504 headers, 14 k with a margin.
+/// Cycles each header costs the chain program, measured with `chain-exec`
+/// under RISC Zero: 12.5 k on 1,504 headers, 14 k with a margin. (SP1's
+/// took 0.3 M for a batch of 4.)
 pub(super) const CHAIN_HEADER_CYCLES: u64 = 14_000;
 
 /// The cycles of a batch of `blocks` headers of the chain: its headers, and
@@ -393,7 +399,7 @@ impl Prover {
         spacing: f64,
         chain: Option<(Arc<HubChain>, [u8; 32])>,
     ) -> Self {
-        let command = std::env::var("LICASH_HP_PROVER").unwrap_or_else(|_| "licash-r0".into());
+        let command = std::env::var("LICASH_HP_PROVER").unwrap_or_else(|_| "licash-sp1".into());
         Self::start_with(data, command, program, before, spacing, chain)
     }
 
@@ -410,7 +416,7 @@ impl Prover {
             None => (None, None),
         };
         let inner = Arc::new(Inner {
-            dir: data.join("hp-proofs"),
+            dir: data.join("sp1-proofs"),
             command,
             program,
             before: before.to_vec(),
@@ -775,9 +781,8 @@ impl State {
         (count > 0).then(|| {
             format!(
                 "{count} of the {} proofs the hub committed to are made in time only by the \
-                 machines it counts on beside its own prover (--contracts-proof-scale {}): rent \
-                 them now and name them in LICASH_R0_WORKERS (docs/hub.md); the first is due \
-                 by block {first}",
+                 prover's being faster than its benchmark (--contracts-proof-scale {}): make it \
+                 so now (docs/hub.md); the first is due by block {first}",
                 alone.len(),
                 self.scale.unwrap_or(1.0)
             )
@@ -866,10 +871,13 @@ impl Inner {
     fn command(&self) -> Command {
         let mut cmd = Command::new(&self.command);
         cmd.stdin(Stdio::null());
-        // Stopped, or the hub gone, the prover leaves nothing proving: its
-        // GPU build and its workers on this machine stop with it
-        // (r0/host).
-        cmd.env("LICASH_R0_WITH_PARENT", "1");
+        // Stopped, or the hub gone, the prover leaves nothing proving: it
+        // leads a process group of its own, with the GPU server it starts,
+        // which is killed whole ([`stop`]) and kills itself if the hub ends
+        // (sp1/host).
+        cmd.env("LICASH_SP1_WITH_PARENT", "1");
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         cmd
     }
 
@@ -953,7 +961,7 @@ impl Inner {
             .stderr(log)
             .status()?;
         if !status.success() {
-            bail!("its benchmark failed ({status}): see hp-proofs/bench.log");
+            bail!("its benchmark failed ({status}): see sp1-proofs/bench.log");
         }
         let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&kept)?)?;
         Speed::from_json(&v).context("its benchmark's report")
@@ -1052,7 +1060,7 @@ impl Inner {
                         job.retry = Some(Instant::now() + RETRY);
                         drop(s);
                         let message = format!(
-                            "contract {}: the prover failed, trying again (see hp-proofs/{}/prover.log): {e:#}",
+                            "contract {}: the prover failed, trying again (see sp1-proofs/{}/prover.log): {e:#}",
                             crate::hex_id(&id),
                             crate::hex_id(&id)
                         );
@@ -1067,8 +1075,8 @@ impl Inner {
     }
 
     /// The next batch of the header chain, if one is due and the prover is
-    /// free of disputes: proven, or stopped (to carry on from the segments it
-    /// kept) the moment a dispute's proof can run. Whether it ran.
+    /// free of disputes: proven, or stopped (to be proven again whole) the
+    /// moment a dispute's proof can run. Whether it ran.
     fn background(&self) -> bool {
         let (Some(chain), Some(program)) = (&self.chain, self.chain_program) else {
             return false;
@@ -1127,8 +1135,7 @@ impl Inner {
                     s.cancel || (!pending.demanded && self.next(&s).is_some())
                 };
                 if dispute {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    stop(&mut child);
                     tracing::info!("a batch of the header chain stopped for a dispute's proof");
                     return Ok(false);
                 }
@@ -1188,14 +1195,26 @@ impl Inner {
                 return Ok(true);
             }
             if self.state().cancel {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop(&mut child);
                 tracing::info!(id = %crate::hex_id(id), "a proof no longer needed: stopped");
                 return Ok(false);
             }
             std::thread::sleep(Duration::from_secs(1));
         }
     }
+}
+
+/// Stop a prover [`Inner::command`] ran: its process group, which holds the
+/// GPU server it started (that SP1's client would otherwise leave running,
+/// proving, once the prover is killed).
+fn stop(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        use rustix::process::{kill_process_group, Pid, Signal};
+        let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[cfg(test)]
@@ -1254,41 +1273,41 @@ mod tests {
             tail: 100.0,
         };
         assert_eq!(speed.seconds(500_001), MARGIN * (3.0 * 3.0 + 100.0));
-        // The benchmark's answered input, 27,309 bytes of which 15 headers
-        // and 2,044 of a body, under the program of note format v5: 50.7 M
-        // measured, read 5% over.
+        // The benchmark's answered input, 27,337 bytes of which 15 headers
+        // and 2,044 of a body, under SP1's program: 65.3 M measured, read
+        // 55% over, as every byte is read at the funded notes' cost.
         let read = |bytes: u64| {
             cycles_with_bodies(COMPACT_HEADER_CYCLES, 15, bytes - 15 * 80, 2_044) as f64
         };
-        let estimated = read(27_309) / 50_667_588.0;
-        assert!((1.0..1.06).contains(&estimated), "{estimated}");
-        // The statement's answered input of funded notes, 20,714 bytes, the
-        // same body: 40.6 M, read 5% under.
-        let estimated = read(20_714) / 40_620_898.0;
+        let estimated = read(27_337) / 65_306_416.0;
+        assert!((1.0..1.6).contains(&estimated), "{estimated}");
+        // The statement's answered input of funded notes, 20,744 bytes, the
+        // same body: 76.2 M, read 3% under.
+        let estimated = read(20_744) / 76_186_082.0;
         assert!((0.94..1.0).contains(&estimated), "{estimated}");
     }
 
     /// The bodies of spends cited by their signatures are hashed, not read:
     /// the statement's input of 32 notes each cited from a spend of the
-    /// largest body, 504,486 bytes of which 477,824 of bodies, took 65.4 M
-    /// cycles, and of each cited from a spend of the least, 34,438 bytes of
-    /// which 7,776, 56.1 M. Read over, never under; as bytes like others,
-    /// 17 times over.
+    /// largest body, 504,517 bytes of which 477,824 of bodies, took 84.1 M
+    /// under SP1, and of each cited from a spend of the least, 34,469 bytes
+    /// of which 7,776, 70.6 M. Read over, never under; as bytes like
+    /// others, 22 times over.
     #[test]
     fn a_spends_body_cited_by_signatures_costs_its_hashing() {
         let read = |bytes: u64, bodies: u64| {
             cycles_with_bodies(COMPACT_HEADER_CYCLES, 15, bytes - 15 * 80, bodies) as f64
         };
         for (bytes, bodies, measured) in [
-            (504_486, 477_824, 65_425_267.0),
-            (34_438, 7_776, 56_071_660.0),
+            (504_517, 477_824, 84_063_832.0),
+            (34_469, 7_776, 70_578_132.0),
         ] {
             let estimated = read(bytes, bodies);
-            assert!((1.0..1.4).contains(&(estimated / measured)), "{estimated}");
+            assert!((1.0..1.6).contains(&(estimated / measured)), "{estimated}");
         }
-        assert!(read(504_486, 0) > 15.0 * 65_425_267.0);
+        assert!(read(504_517, 0) > 22.0 * 84_063_832.0);
         // Bodies are at most the bytes they are of.
-        assert_eq!(read(34_438, 10_000_000), read(34_438, 34_438 - 15 * 80));
+        assert_eq!(read(34_469, 10_000_000), read(34_469, 34_469 - 15 * 80));
         // An input that does not read counts all its bytes as others'.
         let mut bytes = Vec::new();
         bytes.extend(3u32.to_be_bytes());
@@ -1303,14 +1322,14 @@ mod tests {
 
     /// The largest proof a contract of the hub citing spends by their
     /// signatures commits it to ([`licash::recovery::SIGNED_FROM`]) is a
-    /// chained one's, and bounds the most evidence a claim may need: 65.4 M
+    /// chained one's, and bounds the most evidence a claim may need: 84.1 M
     /// measured with every spend's body the largest.
     #[test]
     fn a_contract_citing_by_signatures_bounds_its_worst_evidence() {
         use licash::recovery::{BOUND_BASE_FROM, SIGNED_FROM};
         let worst = |graph| worst_cycles(105_120, 64_000, 4_000, graph);
         assert_eq!(worst(SIGNED_FROM), worst(BOUND_BASE_FROM));
-        assert!(worst(SIGNED_FROM) > 65_425_267);
+        assert!(worst(SIGNED_FROM) > 84_063_832);
         assert_eq!(
             worst(SIGNED_FROM),
             worst_cycles(1, 64_000, 4_000, SIGNED_FROM)

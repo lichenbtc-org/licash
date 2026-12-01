@@ -29,7 +29,7 @@
 //!
 //! Openings under the mock authority (anyone "proves" anything) are for
 //! regtest only, and say so; on signet they are under the genuine programs
-//! kept in `r0/programs/`: [`trust`].
+//! kept in `sp1/programs/`: [`trust`].
 //!
 //! The `node` feature, on by default, adds the hub's side and a node or an
 //! Esplora API as the holder's chain: a wallet bringing its own chain, as
@@ -353,7 +353,7 @@ impl Frame {
 
 /// Who a party of an opening on `profile` trusts for proofs: the mock
 /// authority on regtest, labeled as such; on signet and Mutinynet the
-/// genuine programs [`SIGNET`], under RISC Zero's shared Groth16 setup.
+/// genuine programs [`SIGNET`], under SP1's public Groth16 setup.
 /// None elsewhere yet.
 ///
 /// The signets' are a trial: their headers are checked by their work alone,
@@ -382,9 +382,10 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 }
 
 /// The genuine program contracts open under on signet and Mutinynet, as built by
-/// `r0/build-guest.sh` with the toolchains it pins, from the commit
-/// `docs/r0.md` names. Each program contracts opened under is kept as
-/// `r0/programs/<image id>.bin`: the contracts opened under one are
+/// `sp1/build-guest.sh` in the image it pins, from the commit
+/// `docs/sp1.md` names: its verifying key's hash, as SP1's Groth16 proofs
+/// bind it. Each program contracts opened under is kept as
+/// `sp1/programs/<id>.elf`: the contracts opened under one are
 /// proven with it alone, so none named here or in [`SIGNET_BEFORE`] is
 /// to go while this build reads their Bases. A contract keeps its program
 /// when this one changes. Its notes are of the note format v6, of
@@ -399,7 +400,7 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 /// sign by Lichen's `lichen-payout`, the hub's `b′` strictly: a word beyond
 /// the payout's outputs is no response it proves.
 pub const SIGNET: [u8; 32] =
-    hex!("9bdbd731dd60d2e879755eaec4ddb1db14d07f0ed9fba587082308188aa18e70");
+    hex!("0088d05e63439bc405cd54efa5be5e7abb829ae61b119cd13c74face08f6c4d0");
 
 /// Whether [`SIGNET`] decides the compact filing: true only for a program
 /// built from a tree whose `licash::recovery` reads it, and set in the
@@ -448,21 +449,22 @@ pub const SIGNET_TWO_CLAIMS: bool = true;
 /// [`licash::recovery::DISCLOSE_BY_FROM`] only when it is.
 pub const SIGNET_DISCLOSE_BY: bool = false;
 
-/// The chain program (`r0/chain-guest`) whose receipts [`SIGNET`]'s statement
-/// verifies: the image id kept in `r0/hp-guest/chain.id`, which a build of it
-/// must give (`r0/build-guest.sh chain`). The hub proves the header chain with
-/// it, and keeps the program in `r0/programs/` as it keeps the statements.
+/// The chain program (`sp1/chain-guest`) whose proofs [`SIGNET`]'s statement
+/// verifies: the id kept in `sp1/hp-guest/chain.id` (its verifying key's
+/// eight words, each little-endian), which a build of it must give
+/// (`sp1/build-guest.sh chain`). The hub proves the header chain with it,
+/// and keeps the program in `sp1/programs/` as it keeps the statements.
 pub const CHAIN: [u8; 32] =
-    hex!("67ace32269c9edb8882aefa75f81b974b506d74a1b11bcff1879197a4c61e77e");
+    hex!("1c8fc9499275336f5ba7737c864c6f2c895d630218c48e2e2c0c5432ea4cf437");
 
 /// The programs signet's (and Mutinynet's) contracts opened under before
-/// [`SIGNET`], newest first, played still if of a Base this build reads:
-/// none since the note format v6, of millisatoshis. Every earlier Base
-/// embeds a keyset of whole satoshis, which this build does not read, so
-/// the programs of those contracts (`3862a008…`, `c6bedce4…`, `c04dadde…`
-/// and `1808247519df…`, of the note format v5, and those before them) are
-/// played by the release before alone, whose hubs and wallets serve them
-/// to their end.
+/// [`SIGNET`], newest first: no contract opens under them, and those that
+/// did are played still if of a Base this build reads. None: the trial was
+/// reset when contracts moved from RISC Zero to SP1 (Base v7), and this
+/// build reads no Base of a contract proven with RISC Zero. Those contracts
+/// (of `9bdbd731dd60…`, `3862a008eae4…` and the programs before them, kept
+/// in `r0/programs/` up to the commit that moved) are played by the release
+/// before alone.
 pub const SIGNET_BEFORE: [[u8; 32]; 0] = [];
 
 /// The programs contracts on `profile` opened under before the one they
@@ -570,12 +572,13 @@ mod tests {
     fn the_hub_statement_image_is_pinned() {
         assert_eq!(
             SIGNET,
-            hex!("9bdbd731dd60d2e879755eaec4ddb1db14d07f0ed9fba587082308188aa18e70"),
+            hex!("0088d05e63439bc405cd54efa5be5e7abb829ae61b119cd13c74face08f6c4d0"),
             "keep every funded contract's pinned guest available when changing opening trust"
         );
-        // Emptied at the note format v3, v4, v5 and v6, whose builds read no earlier
-        // Base: otherwise a program contracts opened under is never to go.
-        assert!(SIGNET_BEFORE.is_empty());
+        // Emptied at the note format v3, v4 and v5, and at the move to SP1
+        // (Base v7), whose builds read no earlier Base: otherwise a program
+        // contracts opened under is never to go.
+        assert_eq!(SIGNET_BEFORE, [] as [[u8; 32]; 0]);
     }
 
     #[test]
@@ -623,21 +626,21 @@ mod tests {
     /// the program of that id alone, kept as the statements are.
     #[test]
     fn the_chain_program_is_the_one_the_statements_are_built_with() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../r0");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sp1");
         let kept = std::fs::read_to_string(root.join("hp-guest/chain.id")).unwrap();
-        assert_eq!(kept.trim().len(), 64, "an image id");
+        assert_eq!(kept.trim().len(), 64, "a program id");
         if SIGNET_CHAINED {
             assert_eq!(hex::encode(CHAIN), kept.trim());
-            let program = root.join(format!("programs/{}.bin", kept.trim()));
+            let program = root.join(format!("programs/{}.elf", kept.trim()));
             assert!(std::fs::metadata(&program).is_ok_and(|m| m.len() > 0));
         }
     }
 
     #[test]
-    fn the_programs_contracts_open_under_are_kept_by_image_id() {
-        let kept = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../r0/programs");
+    fn the_programs_contracts_open_under_are_kept_by_id() {
+        let kept = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sp1/programs");
         for id in std::iter::once(&SIGNET).chain(&SIGNET_BEFORE) {
-            let program = kept.join(format!("{}.bin", hex::encode(id)));
+            let program = kept.join(format!("{}.elf", hex::encode(id)));
             let size = std::fs::metadata(&program).map_or(0, |m| m.len());
             assert!(size > 0, "{} is not kept", program.display());
         }
@@ -657,19 +660,20 @@ mod tests {
     }
 
     #[test]
-    fn signet_proofs_answer_risc_zeros_key_for_the_hub_statement() {
+    fn signet_proofs_answer_sp1s_key_for_the_hub_statement() {
         use lichen_babe::statement::Kind;
         let journal = [5; 68];
         let trusted = trust(ChainProfile::Core30Signet).unwrap();
-        let statement = Kind::Risc0(trusted.program);
-        let pinned = Kind::Risc0(SIGNET);
+        assert_eq!(trusted.setup, lichen_babe::sp1::setup_digest());
+        let statement = Kind::Sp1(trusted.program);
+        let pinned = Kind::Sp1(SIGNET);
         assert_eq!(
             statement.public_inputs(&journal),
             pinned.public_inputs(&journal)
         );
         assert_eq!(statement.verifying_key(), pinned.verifying_key());
         assert_ne!(statement.verifying_key(), Kind::Mock.verifying_key());
-        let another = Kind::Risc0([9; 32]);
+        let another = Kind::Sp1([9; 32]);
         assert_ne!(
             statement.public_inputs(&journal),
             another.public_inputs(&journal)

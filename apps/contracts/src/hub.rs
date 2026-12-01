@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use anyhow::{ensure, Context as _, Result};
+use anyhow::{bail, ensure, Context as _, Result};
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
 use axum::http::StatusCode;
@@ -407,13 +407,7 @@ impl Openings {
             Err(e) => tracing::warn!("the contracts' wallet, {wallet}: {e:#}"),
         }
         let store = Store::open(data)?;
-        for (id, format) in store.unreadable_signed()? {
-            tracing::warn!(
-                id = %crate::hex_id(&id),
-                format,
-                "a signed contract stored in a format this build doesn't read: its exit isn't played"
-            );
-        }
+        refuse_unreadable(&store, data)?;
         // The chain program's headers are the hub's, kept from the first
         // contract's checkpoint.
         let mut chain_told = None;
@@ -1466,6 +1460,27 @@ async fn sign_fold(
     Ok(bitcoin::consensus::serialize(&fold))
 }
 
+/// Refuse to run on `data` while `store` holds a live contract this build
+/// can't play, whose every claim would be paid all it asks: the operator
+/// runs the release that stored it until it ends, or gives it up by
+/// starting from another directory.
+fn refuse_unreadable(store: &Store, data: &Path) -> Result<()> {
+    let unreadable = store.unreadable_signed()?;
+    let Some((_, format)) = unreadable.first() else {
+        return Ok(());
+    };
+    let ids: Vec<_> = unreadable.iter().map(|(id, _)| crate::hex_id(id)).collect();
+    bail!(
+        "{} signed contracts live in {} are stored by an earlier release (format {format}; up \
+         to 4, proven with RISC Zero), which this release neither reads nor defends ({}): run \
+         the release before until they end, or start this one from a new data directory, \
+         giving them up",
+        ids.len(),
+        data.display(),
+        ids.join(", ")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2109,6 +2124,31 @@ mod tests {
         };
         assert_eq!(quoted.status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
         assert!(quoted.reason.contains("under way"), "{}", quoted.reason);
+    }
+
+    /// Upgraded from a release whose contracts were proven with RISC Zero,
+    /// the hub starts only once none of them is live: it plays none.
+    #[test]
+    fn a_hub_with_a_live_contract_of_an_earlier_format_does_not_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = crate::testing::hub_data(dir.path());
+        let store = Store::open(&data).unwrap();
+        // Under way, never signed: nothing of the hub's in it.
+        store
+            .insert(&[1; 32], 0, true, &deposit(1), &[0; 32], funded())
+            .unwrap();
+        store
+            .insert(&[2; 32], 0, true, &deposit(2), &[0; 32], funded())
+            .unwrap();
+        store.save(&[2; 32], 0, true, &[0; 32], funded()).unwrap();
+        let db = rusqlite::Connection::open(dir.path().join("hub.sqlite")).unwrap();
+        db.execute("UPDATE openings SET format = 4", []).unwrap();
+        let why = refuse_unreadable(&store, &data).unwrap_err().to_string();
+        assert!(why.contains(&crate::hex_id(&[2; 32])), "{why}");
+        assert!(!why.contains(&crate::hex_id(&[1; 32])), "{why}");
+        // Given up, it no longer holds the hub back (nor ended: the store).
+        db.execute("UPDATE openings SET abandoned = 1", []).unwrap();
+        assert!(refuse_unreadable(&store, &data).is_ok());
     }
 
     #[test]
