@@ -36,6 +36,11 @@ use tower_http::trace::TraceLayer;
 /// The largest request body: a swap request is far smaller.
 pub const BODY_LIMIT: usize = 64 * 1024;
 
+/// How long a deposit paid on waits for its wallet to sign the claim of
+/// its coin by the key path before the provider claims by the script: the
+/// wallet asks once it received its notes, over Tor maybe.
+pub const COSIGN_GRACE: Duration = Duration::from_secs(30);
+
 /// `ok` while the service serves: never shed.
 pub const HEALTH: &str = licash_serve::HEALTH;
 

@@ -916,11 +916,6 @@ enum Command {
     },
 }
 
-/// How long a deposit paid on waits for its wallet to sign the claim of
-/// its coin by the key path before the provider claims by the script: the
-/// wallet asks once it received its notes, over Tor maybe.
-const COSIGN_GRACE: Duration = Duration::from_secs(30);
-
 fn main() -> ExitCode {
     let cli = Cli::parse();
     logging(cli.log);
@@ -1026,7 +1021,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             let provider = match (deposits.terms(), &source) {
                 (Some(terms), Some(_)) => provider
                     .take_deposits(terms)?
-                    .wait_for_cosigned_sweeps(COSIGN_GRACE),
+                    .wait_for_cosigned_sweeps(licash_swaps_service::COSIGN_GRACE),
                 (Some(_), None) => anyhow::bail!("--deposits needs --chain"),
                 (None, _) => {
                     let open = provider.open_deposits()?;
