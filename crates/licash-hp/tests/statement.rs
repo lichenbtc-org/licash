@@ -128,7 +128,7 @@ fn base_with(keyset: Keyset, nonce: u8, id: u32, checkpoint: Checkpoint) -> Base
 }
 
 fn derive(root: u64, hold: &HoldRoot, denom: u64, shared: u8, index: u32) -> Derivation {
-    Derivation::derive(denom, point(root), hold.public(), &[shared; 32], index).unwrap()
+    Derivation::derive(licash::amount::Msat::sats(denom), point(root), hold.public(), &[shared; 32], index).unwrap()
 }
 fn owner(root: u64, shared: u8, index: u32) -> Scalar {
     Scalar::from(root)

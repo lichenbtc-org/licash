@@ -331,7 +331,8 @@ fn offer(
 }
 
 /// The outputs she funds her part with: notes the keyset issues, at most
-/// as many as one claim can hold, worth exactly her part.
+/// as many as one claim can hold, worth exactly her part, `units` whole
+/// satoshis.
 fn check_funded(
     outputs: &[licash::spend::Output],
     keyset: &licash::note::Keyset,
@@ -344,7 +345,7 @@ fn check_funded(
         "{} funded outputs, not 1 to {most}",
         outputs.len()
     );
-    let mut worth = 0u64;
+    let mut worth = licash::amount::Msat::ZERO;
     for output in outputs {
         keyset
             .key(output.denomination())
@@ -354,8 +355,8 @@ fn check_funded(
             .context("funded outputs overflow")?;
     }
     ensure!(
-        worth == u64::from(units),
-        "funded outputs worth {worth}, not her part of {units}"
+        licash::amount::Msat::from_sat(u64::from(units)) == Some(worth),
+        "funded outputs worth {worth}, not her part of {units} sat"
     );
     Ok(())
 }
@@ -1635,7 +1636,7 @@ pub mod testing {
         let output = |n: u64| {
             let point = licash::crypto::generator_mul(&n.into());
             licash::spend::Output::new(
-                n,
+                licash::amount::Msat::sats(n),
                 licash::crypto::Point::from_projective(&point),
                 [n as u8; 32],
             )
@@ -2126,7 +2127,7 @@ mod tests {
         let output = |n: u64| {
             let point = licash::crypto::generator_mul(&n.into());
             licash::spend::Output::new(
-                n,
+                licash::amount::Msat::sats(n),
                 licash::crypto::Point::from_projective(&point),
                 [n as u8; 32],
             )

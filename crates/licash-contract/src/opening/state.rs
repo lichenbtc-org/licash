@@ -8,12 +8,13 @@ use crate::wire::{Reader, Writer};
 use lichen_btc::bitcoin::hashes::sha256;
 
 const MAGIC: [u8; 4] = *b"LCOS";
-/// 6: her consent carries her deposit's signature, which she gives first
-/// (wire version 3), and her F may be signed by her alone. 5, before, is
-/// read still: a contract's snapshot is stored once and never written
-/// again.
-pub const FORMAT: u16 = 6;
-const LEGACY: u16 = 5;
+/// 7: its keyset and notes count millisatoshis. 6 (her consent carries her
+/// deposit's signature, which she gives first, and her F may be signed by
+/// her alone) and 5 before it counted whole satoshis: they are refused, to
+/// be played by the release that wrote them until the contract closes.
+pub const FORMAT: u16 = 7;
+/// The last format of whole satoshis.
+const WHOLE_SATOSHIS: u16 = 6;
 
 #[derive(Clone, Debug)]
 pub struct Peek {
@@ -36,8 +37,8 @@ fn finish(mut w: Writer) -> Vec<u8> {
     w.bytes(&digest);
     w.0
 }
-/// A snapshot's body after its header, its phase, and its format.
-fn read(bytes: &[u8], side: u8) -> Result<(Reader<'_>, u8, u16)> {
+/// A snapshot's body after its header, and its phase.
+fn read(bytes: &[u8], side: u8) -> Result<(Reader<'_>, u8)> {
     ensure!(bytes.len() >= 41, "state cut short");
     let (body, digest) = bytes.split_at(bytes.len() - 32);
     ensure!(
@@ -48,20 +49,14 @@ fn read(bytes: &[u8], side: u8) -> Result<(Reader<'_>, u8, u16)> {
     ensure!(r.array::<4>()? == MAGIC, "not opening state");
     let format = r.u16()?;
     ensure!(
-        matches!(format, FORMAT | LEGACY),
-        "unsupported opening state format"
+        format > WHOLE_SATOSHIS,
+        "opening state of format {format}, of notes in whole satoshis: the release that wrote it plays it until the contract closes"
     );
+    ensure!(format == FORMAT, "unsupported opening state format");
     ensure!(r.u8()? == DERIVATION, "another key derivation");
     ensure!(r.u8()? == side, "another opening side");
     let phase = r.u8()?;
-    Ok((r, phase, format))
-}
-/// Her consent's decoder, as `format` wrote it.
-fn consent(format: u16) -> fn(&[u8]) -> Result<wire::Consent> {
-    match format {
-        LEGACY => wire::Consent::decode_legacy,
-        _ => wire::Consent::decode,
-    }
+    Ok((r, phase))
 }
 fn put<T>(w: &mut Writer, value: Option<&T>, encode: impl FnOnce(&T) -> Vec<u8>) {
     w.u8(value.is_some() as u8);
@@ -123,7 +118,7 @@ impl Holder {
         finish(w)
     }
     pub fn load(bytes: &[u8], seed: &[u8; 32], ctx: &Context) -> Result<Self> {
-        let (mut r, phase, format) = read(bytes, 0)?;
+        let (mut r, phase) = read(bytes, 0)?;
         let phase = *Phase::ALL
             .get(phase as usize)
             .context("unknown holder phase")?;
@@ -136,17 +131,14 @@ impl Holder {
         let hmsg = r.hashes()?;
         let kept = get(&mut r, |b| Ok(wire::Choose::decode(b)?.kept))?;
         let offer = get(&mut r, wire::Offer::decode)?;
-        let consent = get(&mut r, consent(format))?;
+        let consent = get(&mut r, wire::Consent::decode)?;
         let signed = get(&mut r, tx)?;
         let funded = get(&mut r, tx)?;
-        let signed_at = match format {
-            LEGACY => None,
-            _ => get(&mut r, |b| {
-                Ok(u32::from_be_bytes(
-                    b.try_into().context("a height is 4 bytes")?,
-                ))
-            })?,
-        };
+        let signed_at = get(&mut r, |b| {
+            Ok(u32::from_be_bytes(
+                b.try_into().context("a height is 4 bytes")?,
+            ))
+        })?;
         r.end()?;
         let h = Self {
             id,
@@ -316,7 +308,7 @@ impl Hub {
         finish(w)
     }
     pub fn load(bytes: &[u8], ctx: &Context) -> Result<Self> {
-        let (mut r, phase, format) = read(bytes, 1)?;
+        let (mut r, phase) = read(bytes, 1)?;
         let phase = *HubPhase::ALL
             .get(phase as usize)
             .context("unknown hub phase")?;
@@ -353,7 +345,7 @@ impl Hub {
             Ok((tx, prevouts))
         })?;
         h.offer = get(&mut r, wire::Offer::decode)?;
-        h.consent = get(&mut r, consent(format))?;
+        h.consent = get(&mut r, wire::Consent::decode)?;
         h.signed = get(&mut r, tx)?;
         h.funded = get(&mut r, tx)?;
         r.end()?;
@@ -509,7 +501,7 @@ impl Hub {
     }
     /// Cheap, untrusted metadata for routing only. Never authorizes funding.
     pub fn peek(bytes: &[u8]) -> Result<Peek> {
-        let (mut r, phase, format) = read(bytes, 1)?;
+        let (mut r, phase) = read(bytes, 1)?;
         let phase = *HubPhase::ALL
             .get(phase as usize)
             .context("unknown hub phase")?;
@@ -535,7 +527,7 @@ impl Hub {
             Ok(tx)
         })?;
         get(&mut r, wire::Offer::decode)?;
-        get(&mut r, consent(format))?;
+        get(&mut r, wire::Consent::decode)?;
         let signed = get(&mut r, tx)?;
         let funded = get(&mut r, tx)?;
         r.end()?;
@@ -548,20 +540,23 @@ impl Hub {
     }
 }
 
-/// Snapshots written by FORMAT 5, the format of every opening stored
-/// before her deposit was signed first: of the unit opening's hub and
-/// holder ([`super::tests`]), captured as that format wrote them. Each is
-/// read as it was then: live contracts are never written again.
+/// Snapshots written by FORMAT 5, of the unit opening's hub and holder
+/// ([`super::tests`]), as that format wrote them: of notes in whole
+/// satoshis, refused, as those of format 6 are, never misread.
 #[cfg(test)]
-mod format5 {
+mod whole_satoshis {
     use super::*;
 
-    const HOLDER_CONSENTED: &[u8] = include_bytes!("../../tests/data/format5/holder-consented.bin");
-    const HOLDER_SIGNING: &[u8] = include_bytes!("../../tests/data/format5/holder-signing.bin");
-    const HOLDER_FUNDED: &[u8] = include_bytes!("../../tests/data/format5/holder-funded.bin");
-    const HUB_CONSENTED: &[u8] = include_bytes!("../../tests/data/format5/hub-consented.bin");
-    const HUB_SIGNED: &[u8] = include_bytes!("../../tests/data/format5/hub-signed.bin");
-    const HUB_FUNDED: &[u8] = include_bytes!("../../tests/data/format5/hub-funded.bin");
+    const HOLDERS: [&[u8]; 3] = [
+        include_bytes!("../../tests/data/format5/holder-consented.bin"),
+        include_bytes!("../../tests/data/format5/holder-signing.bin"),
+        include_bytes!("../../tests/data/format5/holder-funded.bin"),
+    ];
+    const HUBS: [&[u8]; 3] = [
+        include_bytes!("../../tests/data/format5/hub-consented.bin"),
+        include_bytes!("../../tests/data/format5/hub-signed.bin"),
+        include_bytes!("../../tests/data/format5/hub-funded.bin"),
+    ];
 
     fn ctx() -> Context {
         Context {
@@ -570,132 +565,38 @@ mod format5 {
         }
     }
 
-    fn holder(bytes: &[u8]) -> Holder {
-        Holder::load(bytes, &[1; 32], &ctx()).unwrap()
+    /// `bytes` as written by `format`, its checksum made again.
+    fn of_format(bytes: &[u8], format: u16) -> Vec<u8> {
+        let mut body = bytes[..bytes.len() - 32].to_vec();
+        body[4..6].copy_from_slice(&format.to_be_bytes());
+        let digest = sha256::Hash::hash(&body).to_byte_array();
+        body.extend_from_slice(&digest);
+        body
     }
 
-    #[test]
-    fn a_funded_contract_is_read_and_played_by_either_side() {
-        let a = holder(HOLDER_FUNDED);
-        assert_eq!(a.phase(), Phase::Funded);
-        assert!(a.wholly_funded() && a.signed_at().is_none());
-        let h = Hub::load(HUB_FUNDED, &ctx()).unwrap();
-        assert_eq!(h.phase(), HubPhase::Funded);
-        assert_eq!(Hub::peek(HUB_FUNDED).unwrap().phase, HubPhase::Funded);
-        let (ao, ho) = (a.signed().unwrap(), h.signed().unwrap());
-        assert_eq!(ao.funding, ho.funding);
-        assert!(ho.default_close().is_ok());
-        assert!(!a.abandonable() && !h.abandonable());
-    }
-
-    /// The hub signed F: it is irrevocable, and her app finishes it,
-    /// signing her deposit and broadcasting F herself.
-    #[test]
-    fn an_opening_the_hub_signed_finishes_as_it_began() {
-        let h = Hub::load(HUB_SIGNED, &ctx()).unwrap();
-        assert_eq!(h.phase(), HubPhase::Signed);
-        assert!(!h.abandonable());
-        let a = holder(HOLDER_SIGNING);
-        assert_eq!(a.phase(), Phase::Signing);
-        let sign = a.pending().unwrap();
-        assert!(
-            matches!(&sign[..], [Out::Sign { inputs, .. }] if inputs.len() == 1),
-            "{sign:?}"
-        );
-    }
-
-    #[test]
-    fn an_opening_short_of_signatures_is_read() {
-        assert_eq!(holder(HOLDER_CONSENTED).phase(), Phase::Consented);
-        let h = Hub::load(HUB_CONSENTED, &ctx()).unwrap();
-        assert_eq!(h.phase(), HubPhase::Consented);
-    }
-
-    fn sent(out: &[Out], kind: Kind) -> Input {
-        let bytes = out
-            .iter()
-            .find_map(|o| match o {
-                Out::Send(b) if Kind::peek(b) == Some(kind) => Some(b.clone()),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("no {kind:?} in {out:?}"));
-        Input::Message(bytes)
-    }
-
-    /// Her app, upgraded at Consented, signs her deposit first, as now:
-    /// her consent so signed is all it sends.
-    fn sign_first(a: &mut Holder) -> Vec<Out> {
-        let key = HolderKeys::derive(&[1; 32], &a.id()).party.funding;
-        let Ok(
-            [Out::Sign {
-                mut funding,
-                prevouts,
-                ..
-            }],
-        ) = <[Out; 1]>::try_from(a.pending().unwrap())
-        else {
-            panic!("not signing");
+    fn refused<T>(loaded: Result<T>, format: u16) {
+        let Err(why) = loaded else {
+            panic!("format {format} read")
         };
-        super::super::tests::sign_deposit(&mut funding, 0, &prevouts, &key);
-        let out = a.step(Input::Signed(funding), &ctx()).unwrap();
-        assert_eq!(a.phase(), Phase::Funded);
-        assert!(!a.wholly_funded());
-        out
+        let why = format!("{why:#}");
+        assert!(why.contains(&format!("format {format}, of notes in whole satoshis")), "{why}");
     }
 
-    /// A hub that consented under format 5 holds no signature of her
-    /// deposit: it signs nothing until she sends her consent again, signed.
     #[test]
-    fn a_hub_consented_before_signs_only_once_her_deposit_is() {
-        let mut h = Hub::load(HUB_CONSENTED, &ctx()).unwrap();
-        assert!(h.pending().unwrap().is_empty());
-        let mut a = holder(HOLDER_CONSENTED);
-        let consent = sign_first(&mut a);
-        let sign = h.step(sent(&consent, Kind::Consent), &ctx()).unwrap();
-        assert!(matches!(&sign[..], [Out::Sign { inputs, .. }] if inputs == &[1]));
-        let h = Hub::load(&h.to_bytes(), &ctx()).unwrap();
-        assert_eq!(h.pending().unwrap().len(), 1);
-    }
-
-    /// The hub signed first under format 5 while her app had not yet heard
-    /// it: upgraded, she signs first, and the two meet on the whole F.
-    #[test]
-    fn a_hub_that_signed_first_meets_her_signing_first() {
-        let mut h = Hub::load(HUB_SIGNED, &ctx()).unwrap();
-        let mut a = holder(HOLDER_CONSENTED);
-        let consent = sign_first(&mut a);
-        let signed = h.step(sent(&consent, Kind::Consent), &ctx()).unwrap();
-        a.step(sent(&signed, Kind::Signed), &ctx()).unwrap();
-        assert!(a.wholly_funded());
-        let a = holder(&a.to_bytes());
-        h.step(sent(&a.pending().unwrap(), Kind::Funded), &ctx())
-            .unwrap();
-        assert_eq!(h.phase(), HubPhase::Funded);
-        assert_eq!(a.signed().unwrap().funding, h.signed().unwrap().funding);
-    }
-
-    /// Both sides at signing under format 5 finish the old way: her
-    /// deposit signed into the hub's F, which she sends it whole.
-    #[test]
-    fn an_opening_signed_by_the_hub_first_is_finished_by_her() {
-        let mut h = Hub::load(HUB_SIGNED, &ctx()).unwrap();
-        let mut a = holder(HOLDER_SIGNING);
-        let key = HolderKeys::derive(&[1; 32], &a.id()).party.funding;
-        let Ok(
-            [Out::Sign {
-                mut funding,
-                prevouts,
-                ..
-            }],
-        ) = <[Out; 1]>::try_from(a.pending().unwrap())
-        else {
-            panic!("not signing");
-        };
-        super::super::tests::sign_deposit(&mut funding, 0, &prevouts, &key);
-        let funded = a.step(Input::Signed(funding), &ctx()).unwrap();
-        assert!(a.wholly_funded());
-        h.step(sent(&funded, Kind::Funded), &ctx()).unwrap();
-        assert_eq!(h.phase(), HubPhase::Funded);
-        assert_eq!(a.signed().unwrap().funding, h.signed().unwrap().funding);
+    fn openings_of_whole_satoshis_are_refused_by_either_side() {
+        for format in [5, WHOLE_SATOSHIS] {
+            for bytes in HOLDERS {
+                let bytes = of_format(bytes, format);
+                refused(Holder::load(&bytes, &[1; 32], &ctx()), format);
+            }
+            for bytes in HUBS {
+                let bytes = of_format(bytes, format);
+                refused(Hub::load(&bytes, &ctx()), format);
+                refused(Hub::peek(&bytes), format);
+            }
+        }
+        // As stored, of format 5.
+        assert_eq!(HUBS[0][4..6], 5u16.to_be_bytes());
+        refused(Hub::peek(HUBS[2]), 5);
     }
 }

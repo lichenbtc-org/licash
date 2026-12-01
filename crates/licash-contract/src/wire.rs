@@ -736,9 +736,7 @@ message!(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Consent {
     pub sigs: HashMap<String, Vec<u8>>,
-    /// Her deposit input's witness in F: empty until she signed it, and
-    /// in a consent stored under snapshot format 5, before she signed
-    /// first ([`Consent::decode_legacy`]).
+    /// Her deposit input's witness in F: empty until she signed it.
     pub deposit: Witness,
 }
 message!(
@@ -757,18 +755,6 @@ message!(
         }
     }
 );
-impl Consent {
-    /// A consent as snapshot format 5 stored it: her signatures alone.
-    pub fn decode_legacy(bytes: &[u8]) -> Result<Self> {
-        let mut r = Reader(bytes);
-        let sigs = r.sigs()?;
-        r.end()?;
-        Ok(Self {
-            sigs,
-            deposit: Witness::new(),
-        })
-    }
-}
 /// F with the hub's inputs signed and hers not, sent by the hub under
 /// version 2 only: an opening it signed then finishes as it began.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -864,7 +850,7 @@ mod tests {
         let output = |n: u64| {
             let point = licash::crypto::generator_mul(&n.into());
             licash::spend::Output::new(
-                n,
+                licash::amount::Msat::sats(n),
                 licash::crypto::Point::from_projective(&point),
                 [n as u8; 32],
             )
