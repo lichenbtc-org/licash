@@ -94,6 +94,9 @@ internal fun unprotectedWay(way: Way, contracts: List<Contract>): Boolean =
     (way == Way.CODE || way == Way.LIGHTNING || way == Way.DONATIONS) && !hasVault(contracts)
 
 /** The ways Receive shows a tab of, in its order: the rest are under More. */
+/** Whether `way` pays one identity of the wallet's, chosen: its own or an extra code. */
+internal fun picksIdentity(way: Way) = way == Way.CODE || way == Way.LIGHTNING
+
 internal val TABS = listOf(Way.CODE to "Licash", Way.LIGHTNING to "Lightning", Way.BITCOIN to "Onchain")
 
 /** The bare address Receive shows on Bitcoin, for `amount` if any, as a QR code holds it best. */
@@ -274,6 +277,8 @@ fun Receive(engine: Engine, back: () -> Unit) {
     val lightning = way == Way.LIGHTNING
     // An invoice, made by a hub: for an amount, paid once.
     var invoice by remember { mutableStateOf<LightningInvoice?>(null) }
+    // The identity the invoice shown pays: 0 for the wallet's own.
+    var invoiceCode by remember { mutableStateOf(0) }
     val request = invoice?.request?.takeIf { lightning }
     var silentAddress by remember { mutableStateOf<String?>(null) }
     val silent = silentAddress?.takeIf { way == Way.SILENT }
@@ -326,20 +331,29 @@ fun Receive(engine: Engine, back: () -> Unit) {
     // An invoice is what an amount asks for, unless another way was.
     val invoicing = (chosen?.takeIf { it in ways } ?: picked(1, takesLightning)) == Way.LIGHTNING
     val memoed = memo?.takeIf { lightning }
-    LaunchedEffect(lightning, amount, memoed) {
+    LaunchedEffect(lightning, amount, memoed, codeIndex) {
         invoice = null
         val asked = amount?.takeIf { lightning } ?: return@LaunchedEffect
         error = null
-        engine.askInvoiceFor(asked.toULong(), memoed)
-            .onSuccess { invoice = it }
-            .onFailure { error = explain(it) }
+        val index = codeIndex
+        val made = if (index == 0) {
+            engine.askInvoiceFor(asked.toULong(), memoed)
+        } else {
+            engine.askCodeInvoiceFor(index.toUInt(), asked.toULong(), memoed)
+        }
+        made.onSuccess {
+            invoiceCode = index
+            invoice = it
+        }.onFailure { error = explain(it) }
     }
     // Followed while shown: its notes taken once it is paid.
     LaunchedEffect(invoice?.hash) {
         val hash = invoice?.hash ?: return@LaunchedEffect
         while (true) {
             delay(FOLLOW_MS)
-            val followed = engine.followInvoice(hash).getOrNull() ?: continue
+            val index = invoiceCode
+            val following = if (index == 0) engine.followInvoice(hash) else engine.followCodeInvoice(index.toUInt(), hash)
+            val followed = following.getOrNull() ?: continue
             invoice = followed
             when (followed.state) {
                 State.DONE -> {
@@ -446,8 +460,8 @@ fun Receive(engine: Engine, back: () -> Unit) {
     }
     if (choosing) {
         Sheet("More ways", dismiss = { choosing = false }) {
-            // Which identity the Licash code is of.
-            if (way == Way.CODE) {
+            // Which identity the Licash code or the invoice pays.
+            if (picksIdentity(way)) {
                 Entry("Identity", value = codeName(codeIndex.toUInt(), codes), tag = "which-code") {
                     choosing = false
                     pickingCode = true

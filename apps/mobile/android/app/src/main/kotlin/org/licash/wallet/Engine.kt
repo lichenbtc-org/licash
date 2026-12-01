@@ -1861,6 +1861,26 @@ class Engine(context: Context) {
     }
 
     /**
+     * [askInvoiceFor], paying the extra code `index`: the provider and the
+     * payer see that identity's address, never the wallet's own. Its notes
+     * are taken by that identity, and moved to the wallet as what it
+     * collects is.
+     */
+    suspend fun askCodeInvoiceFor(index: UInt, amount: ULong, memo: String? = null): Result<LightningInvoice> = io {
+        val asked = local { it.askCodeInvoiceFor(index, amount, memo) }
+        prefs.askedAt = System.currentTimeMillis() / 1000
+        refresh()
+        asked
+    }
+
+    /** [followInvoice], of an invoice paying the extra code `index` ([askCodeInvoiceFor]). */
+    suspend fun followCodeInvoice(index: UInt, hash: String): Result<LightningInvoice> = io {
+        val followed = local { it.followCodeInvoice(index, hash) }
+        if (followed.state != State.PENDING) refresh()
+        followed
+    }
+
+    /**
      * What paying `amount` to the Bitcoin address `address` costs through a
      * swap provider, from notes at `hub` or the hub holding the most: all
      * the notes there pay out if `amount` is null.
