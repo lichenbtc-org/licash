@@ -11,6 +11,7 @@ use std::{
 
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use licash::amount::Msat;
 use licash::spend::ChainProfile;
 use licash_chain_client::Source;
 use licash_contracts::hub::Openings;
@@ -572,38 +573,60 @@ struct Announcing {
     name: Option<String>,
 }
 
-/// The fee a hub charges on everything unless told otherwise: a sat and a
-/// hundredth of a percent of what moves.
-const FEE: Fee = Fee { base: 1, ppm: 100 };
+/// The fee a hub charges on everything unless told otherwise: a tenth of
+/// a sat and a hundredth of a percent of what moves.
+const FEE: Fee = Fee {
+    base: Msat::from_msat(100),
+    ppm: 100,
+};
 
 /// And, on a spend or a branch of a lock, a tenth of a sat for each note
 /// made for others than the hub.
 const OUTPUT_FEE_MSAT: u64 = 100;
 
+/// An amount given in satoshis, with up to three decimals for the
+/// millisatoshis below one: `0.1` is 100 msat.
+#[derive(Clone, Copy)]
+struct Sat(Msat);
+
+impl std::str::FromStr for Sat {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        s.parse().map(Sat)
+    }
+}
+
+impl std::fmt::Display for Sat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let shown = self.0.to_string();
+        f.write_str(shown.trim_end_matches(" sat"))
+    }
+}
+
 /// What the hub charges and the locks it admits.
 #[derive(Args)]
 struct PolicyArgs {
-    /// The fee on each spend, in the smallest unit.
-    #[arg(long, env = "LICASH_HUB_SPEND_FEE_BASE", default_value_t = FEE.base)]
-    spend_fee_base: u64,
+    /// The fee on each spend, in satoshis, of up to three decimals.
+    #[arg(long, env = "LICASH_HUB_SPEND_FEE_BASE", default_value_t = Sat(FEE.base))]
+    spend_fee_base: Sat,
     /// The fee on each spend, in parts per million of its inputs.
     #[arg(long, env = "LICASH_HUB_SPEND_FEE_PPM", default_value_t = FEE.ppm, value_parser = ppm())]
     spend_fee_ppm: u64,
-    /// The fee in a lock's pay branch, in the smallest unit.
-    #[arg(long, env = "LICASH_HUB_LOCK_FEE_BASE", default_value_t = FEE.base)]
-    lock_fee_base: u64,
+    /// The fee in a lock's pay branch, in satoshis, of up to three decimals.
+    #[arg(long, env = "LICASH_HUB_LOCK_FEE_BASE", default_value_t = Sat(FEE.base))]
+    lock_fee_base: Sat,
     /// The fee in a lock's pay branch, in parts per million of its inputs.
     #[arg(long, env = "LICASH_HUB_LOCK_FEE_PPM", default_value_t = FEE.ppm, value_parser = ppm())]
     lock_fee_ppm: u64,
-    /// The fee in a lock's refund branch, in the smallest unit.
-    #[arg(long, env = "LICASH_HUB_REFUND_FEE_BASE", default_value_t = FEE.base)]
-    refund_fee_base: u64,
+    /// The fee in a lock's refund branch, in satoshis, of up to three decimals.
+    #[arg(long, env = "LICASH_HUB_REFUND_FEE_BASE", default_value_t = Sat(FEE.base))]
+    refund_fee_base: Sat,
     /// The fee in a lock's refund branch, in parts per million of its inputs.
     #[arg(long, env = "LICASH_HUB_REFUND_FEE_PPM", default_value_t = FEE.ppm, value_parser = ppm())]
     refund_fee_ppm: u64,
     /// The fee on each note a spend, or a branch of a lock, makes for
-    /// others than the hub, in thousandths of the smallest unit: the sum
-    /// is rounded to the nearest unit.
+    /// others than the hub, in millisatoshis.
     #[arg(long, env = "LICASH_HUB_OUTPUT_FEE_MSAT", default_value_t = OUTPUT_FEE_MSAT)]
     output_fee_msat: u64,
     /// A lock's expiry, depth and reaction fit within this many blocks of
@@ -640,7 +663,8 @@ struct DepositArgs {
     #[arg(long, value_name = "ADDRESS", env = "LICASH_HUB_DEPOSIT_SWEEP_ADDRESS")]
     deposit_sweep_address: Option<String>,
     /// The fee on each deposit, in satoshis, paid on top of its notes.
-    #[arg(long, env = "LICASH_HUB_DEPOSIT_FEE_BASE", default_value_t = deposits().fee.base)]
+    #[arg(long, env = "LICASH_HUB_DEPOSIT_FEE_BASE",
+          default_value_t = deposits().fee.base.sat_ceil())]
     deposit_fee_base: u64,
     /// The fee on each deposit, in parts per million of its notes.
     #[arg(long, env = "LICASH_HUB_DEPOSIT_FEE_PPM", default_value_t = deposits().fee.ppm,
@@ -706,7 +730,7 @@ impl DepositArgs {
             .context("--deposit-min-fee-rate: too high")?;
         Ok(Some(deposit::Config {
             fee: Fee {
-                base: self.deposit_fee_base,
+                base: Msat::sats(self.deposit_fee_base),
                 ppm: self.deposit_fee_ppm,
             },
             min: self.deposit_min,
@@ -729,12 +753,12 @@ fn ppm() -> clap::builder::RangedU64ValueParser<u64> {
 
 impl PolicyArgs {
     fn policy(&self) -> Policy {
-        let fee = |base, ppm| Fee { base, ppm };
+        let fee = |base: Sat, ppm| Fee { base: base.0, ppm };
         Policy {
             spend: fee(self.spend_fee_base, self.spend_fee_ppm),
             lock: fee(self.lock_fee_base, self.lock_fee_ppm),
             refund: fee(self.refund_fee_base, self.refund_fee_ppm),
-            output_msat: self.output_fee_msat,
+            output_msat: Msat::from_msat(self.output_fee_msat),
             timing: Timing {
                 window: self.lock_window,
                 reaction: self.lock_reaction,
@@ -1580,14 +1604,14 @@ fn check_backed(hub: &Hub, data: &Path, allow: bool) -> anyhow::Result<()> {
             if backed.contains(terms.hash()) {
                 return None;
             }
-            let amount: u64 = lock
+            let amount: Msat = lock
                 .proposal
                 .outputs()
                 .iter()
                 .map(|o| o.denomination())
                 .sum();
             Some(format!(
-                "lock {} under hash {}, {amount} sat, expiring at {}",
+                "lock {} under hash {}, {amount}, expiring at {}",
                 hex::encode(lock.proposal.id().as_bytes()),
                 hex::encode(terms.hash()),
                 terms.expiry()
@@ -1661,7 +1685,7 @@ async fn serve(
         spend = %said(policy.spend),
         lock = %said(policy.lock),
         refund = %said(policy.refund),
-        output_msat = policy.output_msat,
+        output_msat = policy.output_msat.msat(),
         "charging fees"
     );
     tracing::info!("serving at {}", listener.local_addr()?);
@@ -1896,7 +1920,7 @@ fn resume_payouts(data: &Path) -> anyhow::Result<()> {
     }
     for e in &now.baseline {
         println!(
-            "known: {} notes of {} sat of keyset {} retired beyond those issued",
+            "known: {} notes of {} of keyset {} retired beyond those issued",
             e.notes, e.denom, e.keyset
         );
     }
@@ -1998,7 +2022,7 @@ fn status(db: &Path, json: bool, details: bool) -> anyhow::Result<()> {
     // What it earned first, then what it did.
     let n = |v: u64| licash_dashboard::grouped(v as i64);
     let mut rows = vec![
-        ("income", format!("{} sat", n(stats.income))),
+        ("income", licash_notify::msat(stats.income)),
         ("payments", format!("{} released", n(stats.released))),
         ("locks", format!("{} open", n(stats.open_locks))),
     ];

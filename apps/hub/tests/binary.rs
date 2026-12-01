@@ -14,6 +14,7 @@ use std::{
 
 use licash::{
     address::{Ephemeral, OwnerKeys},
+    amount::Msat,
     claim::Branch,
     spend::{self, ChainProfile, TimedTerms},
 };
@@ -144,7 +145,7 @@ fn a_hub_is_created_run_watched_and_stopped() {
                 "--listen",
                 &listen,
                 "--spend-fee-base",
-                "3",
+                "3.5",
                 "--mailbox-relay",
                 "wss://one.example,ws://two.example",
             ],
@@ -160,13 +161,16 @@ fn a_hub_is_created_run_watched_and_stopped() {
     let info = get(port, licash_api::INFO).unwrap();
     let body = info.split("\r\n\r\n").nth(1).unwrap();
     let info: licash_api::Info = serde_json::from_str(body).unwrap();
-    assert_eq!(info.fees.spend.base, 3);
-    // What it is not told, it charges as by default: a sat and 100 ppm,
-    // and a tenth of a sat for each note made for others.
-    let usual = licash_api::Fee { base: 1, ppm: 100 };
+    assert_eq!(info.fees.spend.base, Msat::from_msat(3_500));
+    // What it is not told, it charges as by default: a tenth of a sat and
+    // 100 ppm, and a tenth of a sat for each note made for others.
+    let usual = licash_api::Fee {
+        base: Msat::from_msat(100),
+        ppm: 100,
+    };
     assert_eq!(info.fees.spend.ppm, usual.ppm);
     assert_eq!((info.fees.lock, info.fees.refund), (usual, usual));
-    assert_eq!(info.fees.output_msat, 100);
+    assert_eq!(info.fees.output_msat, Msat::from_msat(100));
     assert_eq!(info.keysets().unwrap().len(), 1);
     assert_eq!(info.relays, ["wss://one.example", "ws://two.example"]);
 
@@ -600,7 +604,7 @@ fn own_lock(data: &Path, hash: [u8; 32]) -> String {
     let e = Ephemeral::random();
     let payee = OwnerKeys::from_seed(&[3; 32]).unwrap().address();
     let pay =
-        spend::Output::from_derivation(&e.derive(&payee, 4, Branch::Pay, 0).unwrap()).unwrap();
+        spend::Output::from_derivation(&e.derive(&payee, Msat::sats(4), Branch::Pay, 0).unwrap()).unwrap();
     let keyset = *hub.info().keysets[0].id();
     let lock = hub.lock_own(&keyset, e.public(), vec![pay], terms).unwrap();
     hex::encode(lock.proposal.id().as_bytes())

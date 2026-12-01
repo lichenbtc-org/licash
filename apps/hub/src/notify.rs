@@ -8,8 +8,10 @@ use std::{
 };
 
 use licash_hub::{Event, Hub, Ledger, Notice, Settled};
+use licash::amount::Msat;
+// Notes count millisatoshis, read as satoshis of up to three decimals.
 use licash_notify::{
-    list, sat, sat_rate, short, Item, Message, Outbox, Priority, Relay, Target, Timing,
+    list, msat as sat, msat_rate, short, Item, Message, Outbox, Priority, Relay, Target, Timing,
 };
 
 /// The kinds of the hub's events.
@@ -291,8 +293,8 @@ pub fn message(event: &Event) -> Message {
 }
 
 /// The hub's `fee` of `amount`, and its rate.
-fn income(fee: u64, amount: u64) -> String {
-    sat_rate(i64::try_from(fee).unwrap_or(i64::MAX), amount)
+fn income(fee: Msat, amount: Msat) -> String {
+    msat_rate(i64::try_from(fee.msat()).unwrap_or(i64::MAX), amount)
 }
 
 pub fn halted() -> Message {
@@ -329,8 +331,8 @@ mod tests {
             Notice::Started { boot: "b0".into() },
             Notice::Released {
                 proposal: "p1".into(),
-                amount: 10,
-                fee: 1,
+                amount: Msat::sats(10),
+                fee: Msat::sats(1),
             },
             Notice::DoubleSpend {
                 proposal: "p2".into(),
@@ -338,15 +340,15 @@ mod tests {
             },
             Notice::Locked {
                 proposal: "p3".into(),
-                amount: 8,
-                fee: 1,
+                amount: Msat::sats(8),
+                fee: Msat::sats(1),
                 expiry: 900,
                 own: false,
             },
             Notice::Settled {
                 proposal: "p3".into(),
-                amount: 8,
-                fee: 1,
+                amount: Msat::sats(8),
+                fee: Msat::sats(1),
                 branch: Settled::Refund,
             },
             Notice::Activated {
@@ -357,7 +359,7 @@ mod tests {
             Notice::Reorg { height: 800 },
             Notice::Forwarded {
                 proposal: "p".into(),
-                amount: 4,
+                amount: Msat::sats(4),
                 failed: Some("no route".into()),
             },
             Notice::Alert {
@@ -399,16 +401,16 @@ mod tests {
         // Each own variant reads as its own message too.
         let own = Notice::Locked {
             proposal: "p4".into(),
-            amount: 2,
-            fee: 0,
+            amount: Msat::sats(2),
+            fee: Msat::sats(0),
             expiry: 7,
             own: true,
         };
         assert_eq!(message(&event(&own)).title, "Own lock admitted");
         let paid = Notice::Settled {
             proposal: "p4".into(),
-            amount: 2,
-            fee: 0,
+            amount: Msat::sats(2),
+            fee: Msat::sats(0),
             branch: Settled::Pay,
         };
         assert_eq!(message(&event(&paid)).title, "Lock paid");
@@ -444,8 +446,8 @@ mod tests {
     fn amounts_read_in_sat_with_commas() {
         let released = Notice::Released {
             proposal: "p".into(),
-            amount: 1_234_567,
-            fee: 1_235,
+            amount: Msat::sats(1_234_567),
+            fee: Msat::sats(1_235),
         };
         let body = message(&event(&released)).body;
         assert!(
@@ -454,7 +456,7 @@ mod tests {
         );
         let failed = Notice::Forwarded {
             proposal: "p".into(),
-            amount: 50_000,
+            amount: Msat::sats(50_000),
             failed: Some("no route".into()),
         };
         let body = message(&event(&failed)).body;
@@ -462,6 +464,17 @@ mod tests {
             body.contains("50,000 sat") && body.contains("no route"),
             "{body}"
         );
+    }
+
+    #[test]
+    fn amounts_of_millisatoshis_read_to_the_millisatoshi() {
+        let released = Notice::Released {
+            proposal: "p".into(),
+            amount: Msat::from_msat(1_500),
+            fee: Msat::from_msat(101),
+        };
+        let body = message(&event(&released)).body;
+        assert!(body.contains("• Amount: 1.5 sat\n• Income: 0.101 sat (6.7%)"), "{body}");
     }
 
     #[test]

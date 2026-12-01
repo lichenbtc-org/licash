@@ -14,6 +14,7 @@ use axum::{
 use http_body_util::BodyExt;
 use licash::{
     address::{Address, Ephemeral, OwnerKeys},
+    amount::Msat,
     authorization::{Authorization, SignedProposal},
     claim::Branch,
     note::{Derivation, Evidence, IssuerKeys, Keyset, Note},
@@ -42,7 +43,10 @@ struct Service {
 
 fn service(fee: u64) -> Service {
     service_with(Policy {
-        spend: Fee { base: fee, ppm: 0 },
+        spend: Fee {
+            base: Msat::sats(fee),
+            ppm: 0,
+        },
         ..Policy::default()
     })
 }
@@ -116,7 +120,9 @@ impl Service {
     }
 }
 
+/// A note of `denom` sat.
 fn mint_under(keys: &IssuerKeys, keyset: &Keyset, to: &OwnerKeys, denom: u64) -> Coin {
+    let denom = Msat::sats(denom);
     let d = Ephemeral::random()
         .derive(&to.address(), denom, Branch::Pay, 0)
         .unwrap();
@@ -162,7 +168,7 @@ fn spend_with(
     let outputs: Vec<_> = outputs
         .iter()
         .enumerate()
-        .map(|(i, (to, denom))| e.derive(to, *denom, Branch::Pay, i).unwrap())
+        .map(|(i, (to, denom))| e.derive(to, Msat::sats(*denom), Branch::Pay, i).unwrap())
         .collect();
     let proposal = Proposal::new(
         keyset,
@@ -216,7 +222,11 @@ async fn a_wallet_spends_and_unlinks_through_the_api() {
     assert_eq!((status, &body[..]), (StatusCode::OK, &b"ok"[..]));
     let info = service.info().await;
     assert_eq!(info.keysets().unwrap(), vec![service.keyset.clone()]);
-    assert_eq!(info.fees.spend, licash_api::Fee { base: 2, ppm: 0 });
+    let fee = licash_api::Fee {
+        base: Msat::sats(2),
+        ppm: 0,
+    };
+    assert_eq!(info.fees.spend, fee);
     let keyset = &service.keyset;
     let (alice, bob) = (owner(1), owner(2));
     let coin = service.mint(&alice, 8);
@@ -575,7 +585,7 @@ fn locking(
     let derive = |outputs: &[(Address, u64)], branch| -> Vec<Derivation> {
         (0..)
             .zip(outputs)
-            .map(|(i, (to, denom))| e.derive(to, *denom, branch, i).unwrap())
+            .map(|(i, (to, denom))| e.derive(to, Msat::sats(*denom), branch, i).unwrap())
             .collect()
     };
     let (pay, refund) = (derive(pay, Branch::Pay), derive(refund, Branch::Refund));
@@ -612,7 +622,10 @@ fn terms(locks: &Locks, expiry: u32, depth: u32) -> TimedTerms {
 #[tokio::test]
 async fn a_lock_is_paid_or_refunded_through_the_api() {
     let service = service_with(Policy {
-        lock: Fee { base: 1, ppm: 0 },
+        lock: Fee {
+            base: Msat::sats(1),
+            ppm: 0,
+        },
         timing: licash_hub::Timing {
             window: 20,
             reaction: 2,
@@ -639,7 +652,11 @@ async fn a_lock_is_paid_or_refunded_through_the_api() {
     });
     let _notifying = tokio::spawn(notifier.run(service.hub.clone()));
     let info = service.info().await;
-    assert_eq!(info.fees.lock, licash_api::Fee { base: 1, ppm: 0 });
+    let fee = licash_api::Fee {
+        base: Msat::sats(1),
+        ppm: 0,
+    };
+    assert_eq!(info.fees.lock, fee);
     assert!(info.locks.is_none());
     let mut chain = chain::Chain::new();
     service.follow(&mut chain, 3);

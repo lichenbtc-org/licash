@@ -5,6 +5,7 @@ use std::path::Path;
 
 use licash::{
     address::{Address, Ephemeral, OwnerKeys},
+    amount::Msat,
     authorization::{Authorization, SignedProposal},
     claim::Branch,
     note::{Derivation, Evidence, IssuerKeys, Keyset, Note},
@@ -15,14 +16,14 @@ use licash_api::Payment;
 use licash_hub::Hub;
 
 /// Notes of `amount` paid to `to` at `hub`, of the seed at `seed` and its
-/// largest denomination `2^max_pow`, served at `url`: its spend fee paid
-/// on top.
+/// largest denomination `2^max_pow` sat, served at `url`: its spend fee
+/// paid on top.
 pub fn pay(
     hub: &Hub,
     (seed, max_pow): (&Path, u32),
     url: &str,
     to: &Address,
-    amount: u64,
+    amount: Msat,
 ) -> Payment {
     let text = std::fs::read_to_string(seed).unwrap();
     let mut seed = [0; 32];
@@ -30,21 +31,19 @@ pub fn pay(
     let keys = IssuerKeys::from_seed(&seed, 0, max_pow).unwrap();
     let keyset = keys.keyset().unwrap();
     let info = hub.info();
-    let mut total = amount;
-    while amount + info.policy.spend.due(total) != total {
-        total = amount + info.policy.spend.due(total);
-    }
+    let made = split(&keyset, amount).len();
+    let total = amount + info.policy.fees().spending().due(amount, made);
     let payer = OwnerKeys::from_seed(&[0xfa; 32]).unwrap();
-    let inputs: Vec<(Note, Derivation)> = split(total, max_pow)
+    let inputs: Vec<(Note, Derivation)> = split(&keyset, total)
         .into_iter()
         .map(|denom| mint(&keys, &keyset, &payer.address(), denom))
         .collect();
     let notes: Vec<Note> = inputs.iter().map(|(note, _)| note.clone()).collect();
     let ephemeral = Ephemeral::random();
-    let to_hub = split(total - amount, max_pow)
+    let to_hub = split(&keyset, total.saturating_sub(amount))
         .into_iter()
         .map(|d| (d, &info.address));
-    let outputs = split(amount, max_pow)
+    let outputs = split(&keyset, amount)
         .into_iter()
         .map(|d| (d, to))
         .chain(to_hub)
@@ -66,18 +65,19 @@ pub fn pay(
     Payment::new(url, &signed, &notes, &unlock)
 }
 
-fn split(mut amount: u64, max_pow: u32) -> Vec<u64> {
+/// `amount` in the fewest notes of `keyset`'s denominations, largest first.
+fn split(keyset: &Keyset, mut amount: Msat) -> Vec<Msat> {
     let mut denoms = Vec::new();
-    for pow in (0..=max_pow).rev() {
-        while amount >= 1 << pow {
-            denoms.push(1 << pow);
-            amount -= 1 << pow;
+    for d in keyset.denominations().rev() {
+        while amount >= d {
+            denoms.push(d);
+            amount = amount.saturating_sub(d);
         }
     }
     denoms
 }
 
-fn mint(keys: &IssuerKeys, keyset: &Keyset, to: &Address, denom: u64) -> (Note, Derivation) {
+fn mint(keys: &IssuerKeys, keyset: &Keyset, to: &Address, denom: Msat) -> (Note, Derivation) {
     let d = Ephemeral::random()
         .derive(to, denom, Branch::Pay, 0)
         .unwrap();

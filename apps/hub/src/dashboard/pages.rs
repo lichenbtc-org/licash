@@ -8,10 +8,11 @@ use licash_dashboard::{
     grouped, Better, Card, Cell, Check, Column, Measure, Page, Panel, Ref, Report, Row, Table,
     Tone, Unit, Value,
 };
+use licash::amount::Msat;
 use licash_hub::{Notice, Settled};
 
 use super::{
-    flows, levels, lock_kinds, reason, set_name, Records, CONTRACT, DEPOSIT, HOLDERS, HUB, LOCK,
+    flows, levels, lock_kinds, msat, of_sat, reason, set_name, Records, CONTRACT, DEPOSIT, HOLDERS, HUB, LOCK,
     LOCKED, PAY, RECEIVE, RECENT, TRANSFER,
 };
 
@@ -24,6 +25,7 @@ const CLOSING: i64 = 1_008;
 /// What is true of the hub now, beside its series.
 struct Now {
     tip: Option<i64>,
+    /// In millisatoshis.
     holders: i64,
     /// Signed and not closed as far as the chain scanned: an approximation,
     /// as F may never have confirmed.
@@ -37,7 +39,7 @@ impl Now {
             let notes = r.notes.movements.iter();
             let moved = notes.filter(|m| (if m.hub { HUB } else { HOLDERS }) == label);
             moved
-                .map(|m| (if m.issued { 1 } else { -1 }) * m.denom as i64)
+                .map(|m| (if m.issued { 1 } else { -1 }) * msat(m.denom))
                 .sum()
         };
         let tip = r.tip.map(i64::from);
@@ -139,7 +141,7 @@ fn collateral(state: &Now) -> Card {
 }
 
 fn protected(state: &Now) -> Card {
-    let (protected, holders) = (state.protected(), state.holders.max(0));
+    let (protected, holders) = (state.protected(), state.holders.max(0) / 1_000);
     let detail = match holders {
         _ if protected == 0 => "no contract live".to_owned(),
         0 => "of no notes outstanding".to_owned(),
@@ -317,21 +319,22 @@ fn under_way(r: &Records, state: &Now) -> Table {
                 vec![
                     Cell::Time(lock.created_at as i64),
                     Cell::Text(kind.into()),
-                    Cell::Sat(lock.amount as i64),
+                    Cell::Msat(msat(lock.amount)),
                     left.map_or(Cell::Empty, Cell::Blocks),
                     Cell::Text(what.into()),
                 ],
             ),
         ));
     }
-    let asked = |at: i64, kind: &str, amount: u64, what: &str| {
+    // In millisatoshis.
+    let asked = |at: i64, kind: &str, amount: i64, what: &str| {
         Row::new(
             None,
             Tone::Muted,
             vec![
                 Cell::Time(at),
                 Cell::Text(kind.into()),
-                Cell::Sat(amount as i64),
+                Cell::Msat(amount),
                 Cell::Empty,
                 Cell::Text(what.into()),
             ],
@@ -340,7 +343,7 @@ fn under_way(r: &Records, state: &Now) -> Table {
     for x in r.receipts.iter().flatten().filter(|x| x.state == "open") {
         rows.push((
             i64::MAX,
-            asked(x.created_at, RECEIVE, x.msat / 1000, "invoice open"),
+            asked(x.created_at, RECEIVE, msat(Msat::from_msat(x.msat)), "invoice open"),
         ));
     }
     let deposits = r.deposits.iter().flatten();
@@ -349,7 +352,7 @@ fn under_way(r: &Records, state: &Now) -> Table {
             true => "confirmed, to lock",
             false => "awaiting payment",
         };
-        rows.push((i64::MAX, asked(x.created_at, DEPOSIT, x.pays, what)));
+        rows.push((i64::MAX, asked(x.created_at, DEPOSIT, of_sat(x.pays), what)));
     }
     rows.sort_by_key(|(left, row)| (*left, std::cmp::Reverse(time(row))));
     Table::now(
@@ -379,7 +382,7 @@ fn failures(series: &licash_dashboard::Series) -> Table {
                 Tone::Bad,
                 vec![
                     Cell::Time(f.at),
-                    Cell::Sat(f.value),
+                    Cell::Msat(f.value),
                     Cell::Text(reason.clone()),
                 ],
             )
@@ -500,7 +503,7 @@ fn privacy(r: &Records) -> Page {
         .collect::<HashSet<_>>()
         .len()
         > 1;
-    let mut sets: BTreeMap<(u32, u64), (i64, i64)> = BTreeMap::new();
+    let mut sets: BTreeMap<(u32, Msat), (i64, i64)> = BTreeMap::new();
     for m in &r.notes.movements {
         sets.entry((m.keyset, m.denom)).or_default().0 += if m.issued { 1 } else { -1 };
     }
@@ -584,7 +587,8 @@ fn recent(r: &Records) -> Table {
         kind.unwrap_or(LOCK)
     };
     let mut rows: Vec<Row> = Vec::new();
-    let mut push = |at: i64, tone, kind, event: &str, amount: Option<u64>, detail: String| {
+    // In millisatoshis.
+    let mut push = |at: i64, tone, kind, event: &str, amount: Option<i64>, detail: String| {
         rows.push(Row::new(
             Some(at),
             tone,
@@ -592,7 +596,7 @@ fn recent(r: &Records) -> Table {
                 Cell::Time(at),
                 Cell::Text(noun(kind).into()),
                 Cell::Text(event.into()),
-                amount.map_or(Cell::Empty, |a| Cell::Sat(a as i64)),
+                amount.map_or(Cell::Empty, Cell::Msat),
                 Cell::Text(detail),
             ],
         ));
@@ -609,7 +613,7 @@ fn recent(r: &Records) -> Table {
                     Tone::Good,
                     TRANSFER,
                     "released",
-                    Some(amount),
+                    Some(msat(amount)),
                     fees_of(fee, amount),
                 );
             }
@@ -627,7 +631,7 @@ fn recent(r: &Records) -> Table {
                     _ => "awaiting its preimage",
                 };
                 let detail = format!("{what}, expires at block {expiry}");
-                push(at, Tone::Normal, kind, "locked", Some(amount), detail);
+                push(at, Tone::Normal, kind, "locked", Some(msat(amount)), detail);
             }
             Some(Notice::Settled {
                 proposal,
@@ -647,7 +651,7 @@ fn recent(r: &Records) -> Table {
                     tone,
                     kind(&proposal),
                     event,
-                    Some(amount),
+                    Some(msat(amount)),
                     fees_of(fee, amount),
                 );
             }
@@ -660,7 +664,7 @@ fn recent(r: &Records) -> Table {
                     None => (Tone::Good, "paid", String::new()),
                     Some(why) => (Tone::Bad, "failed", reason(&why)),
                 };
-                push(at, tone, kind(&proposal), event, Some(amount), why);
+                push(at, tone, kind(&proposal), event, Some(msat(amount)), why);
             }
             Some(Notice::Activated {
                 proposal,
@@ -696,7 +700,7 @@ fn recent(r: &Records) -> Table {
         }
     }
     for x in r.receipts.iter().flatten() {
-        let amount = Some(x.msat / 1000);
+        let amount = Some(msat(Msat::from_msat(x.msat)));
         push(
             x.created_at,
             Tone::Normal,
@@ -724,7 +728,7 @@ fn recent(r: &Records) -> Table {
             Tone::Normal,
             kind,
             "asked",
-            Some(x.pays),
+            Some(of_sat(x.pays)),
             "address".into(),
         );
         if x.state == "canceled" && x.lock.is_none() {
@@ -735,7 +739,7 @@ fn recent(r: &Records) -> Table {
                     Tone::Muted,
                     kind,
                     "unpaid",
-                    Some(x.pays),
+                    Some(of_sat(x.pays)),
                     "address expired".into(),
                 ),
                 true => push(
@@ -743,7 +747,7 @@ fn recent(r: &Records) -> Table {
                     Tone::Bad,
                     kind,
                     "canceled",
-                    Some(x.pays),
+                    Some(of_sat(x.pays)),
                     "paid, never locked".into(),
                 ),
             }
@@ -762,7 +766,7 @@ fn recent(r: &Records) -> Table {
             (false, false, _) => "under way".to_owned(),
         };
         let mock = if o.mock { ", mock" } else { "" };
-        let (at, cap) = (o.created_at as i64, t.map(|t| t.cap));
+        let (at, cap) = (o.created_at as i64, t.map(|t| of_sat(t.cap)));
         push(
             at,
             Tone::Normal,
@@ -800,12 +804,12 @@ fn noun(kind: &str) -> &str {
 }
 
 /// The hub's fee, if any.
-fn fees_of(fee: u64, inputs: u64) -> String {
-    match fee {
-        0 => String::new(),
-        fee => format!(
+fn fees_of(fee: Msat, inputs: Msat) -> String {
+    match fee.is_zero() {
+        true => String::new(),
+        false => format!(
             "fee {} of input",
-            licash_dashboard::fee(fee as i64, inputs as i64)
+            licash_dashboard::msat_fee(msat(fee), msat(inputs))
         ),
     }
 }

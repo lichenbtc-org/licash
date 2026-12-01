@@ -25,6 +25,7 @@ use bitcoin::{
     Txid, Witness,
 };
 use http_body_util::BodyExt;
+use licash::amount::Msat;
 use licash::spend::ChainProfile;
 use licash_api::{Code, DepositStatus, Fee, Hex, Info, Problem, ReceiveState};
 use licash_chain_client::Source;
@@ -55,7 +56,10 @@ fn sweep_to() -> ScriptBuf {
 
 fn config() -> deposit::Config {
     deposit::Config {
-        fee: Fee { base: 100, ppm: 0 },
+        fee: Fee {
+            base: Msat::sats(100),
+            ppm: 0,
+        },
         min: 1_000,
         max: 4_000,
         depth: 2,
@@ -258,8 +262,11 @@ fn bytes(hash: &str) -> [u8; 32] {
     bytes
 }
 
+/// In sat: what deposits pay is whole.
 fn available(wallet: &Wallet<Local>) -> u64 {
-    wallet.balance().unwrap().iter().map(|b| b.available).sum()
+    let available: Msat = wallet.balance().unwrap().iter().map(|b| b.available).sum();
+    assert!(available.is_whole_sat(), "{available}");
+    available.sat_floor()
 }
 
 fn alerts(hub: &Hub) -> Vec<String> {
@@ -310,7 +317,7 @@ fn swap_record(net: &Net, hash: [u8; 32], state: &str, lock: Option<licash::spen
     licash_store::component(
         &mut db,
         "provider",
-        2,
+        3,
         "CREATE TABLE provider_swaps (hash BLOB PRIMARY KEY, state TEXT, lock BLOB) STRICT;
          CREATE TABLE provider_donations (hash BLOB PRIMARY KEY) STRICT;",
     )
@@ -558,7 +565,7 @@ async fn short_deposit_lock(claimed_paid: bool) {
         rusqlite::params![id.as_bytes(), hash],
     )
     .unwrap();
-    let expected = DepositState::Canceled(format!("its lock pays {amount} of 3000"));
+    let expected = DepositState::Canceled(format!("its lock pays {amount} of 3000 sat"));
     if claimed_paid {
         drop(alice);
         let alice = Wallet::open(
@@ -655,7 +662,14 @@ async fn a_deposit_paid_at_depth_is_received_and_its_coins_claimed() {
     let deposits = net.info().await.deposits.unwrap();
     assert_eq!(
         (deposits.fee, deposits.min, deposits.max),
-        (Fee { base: 100, ppm: 0 }, 1_000, 4_000)
+        (
+            Fee {
+                base: Msat::sats(100),
+                ppm: 0
+            },
+            1_000,
+            4_000
+        )
     );
     assert_eq!(
         (deposits.depth, deposits.window, deposits.timeout),
@@ -1885,8 +1899,8 @@ async fn a_silent_payment_coin_is_deposited_whole_and_alone_or_not_at_all() {
     assert_eq!(scan().await.found.len(), 1);
     let small = alice.deposit_silent(HUB, coin(1_000), rate).await;
     let (needed, held) = insufficient(small.unwrap_err());
-    assert_eq!(held, 1_000);
-    assert!(needed > 1_100, "{needed}");
+    assert_eq!(held, Msat::sats(1_000));
+    assert!(needed > Msat::sats(1_100), "{needed}");
     assert!(alice.deposits().unwrap().is_empty());
 
     // Enough in another coin: it alone deposited, whole, never joined with
@@ -2128,8 +2142,8 @@ async fn a_deposit_whose_notes_its_hub_keeps_is_owed_and_claimed_again_inside_th
     keeping.store(false, Ordering::SeqCst);
     let received = alice.follow_deposit(&deposit.hash).await.unwrap();
     assert_eq!(received.state, DepositState::Received, "{received:?}");
-    let held: u64 = alice.balance().unwrap().iter().map(|b| b.available).sum();
-    assert_eq!(held, 3_000);
+    let held: Msat = alice.balance().unwrap().iter().map(|b| b.available).sum();
+    assert_eq!(held, Msat::sats(3_000));
 }
 
 /// The coin a contract's opening spends, in the tests of close deposits.

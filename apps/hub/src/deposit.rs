@@ -27,6 +27,7 @@ use bitcoin::{
     secp256k1::{SecretKey, XOnlyPublicKey},
     Amount, Block, BlockHash, FeeRate, OutPoint, ScriptBuf, Transaction, Txid,
 };
+use licash::amount::Msat;
 use licash::spend::{ChainProfile, ProposalId, TimedTerms};
 use licash_api::{
     Code, CosignOffer, CosignPart, CosignStart, Cosigned, Deposit, DepositStatus, Depositing,
@@ -87,7 +88,7 @@ impl Config {
     pub fn new(sweep_to: ScriptBuf) -> Self {
         Self {
             fee: Fee {
-                base: 1_000,
+                base: Msat::sats(1_000),
                 ppm: 0,
             },
             min: 10_000,
@@ -959,15 +960,20 @@ impl Gateway {
         }
         let amount = outputs
             .iter()
-            .try_fold(0u64, |sum, o| sum.checked_add(o.denomination()))
+            .try_fold(Msat::ZERO, |sum, o| sum.checked_add(o.denomination()))
             .ok_or_else(|| Failure(Problem::invalid("the outputs overflow")))?;
+        // Coins on Bitcoin pay whole satoshis, and so are notes of them.
+        if !amount.is_whole_sat() {
+            return Err(refused("deposits are of whole satoshis"));
+        }
+        let amount = amount.sat_floor();
         let c = &self.config;
         if outputs.is_empty() || amount < c.min || amount > c.max {
             return Err(refused("outside the amounts the hub takes in deposits"));
         }
         let pays = match &body.close {
-            None => amount
-                .checked_add(c.fee.due(amount))
+            None => (c.fee.due_sat(amount))
+                .and_then(|fee| amount.checked_add(fee))
                 .filter(|pays| Amount::from_sat(*pays) <= Amount::MAX_MONEY)
                 .ok_or_else(|| Failure(Problem::invalid("the amount overflows")))?,
             // The reserve exactly, the notes the most it covers: the rest

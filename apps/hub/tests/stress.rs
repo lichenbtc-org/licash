@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context, Result};
+use licash::amount::Msat;
 use licash::spend::ChainProfile;
 use licash_hub::{Hub, Policy};
 use licash_hub_service::Services;
@@ -23,8 +24,8 @@ use licash_wallet::Wallet;
 
 /// The largest note the hub's keyset makes: 2^16 sat.
 const NOTE_POW: u32 = 16;
-/// What each payment pays, in sat.
-const AMOUNT: u64 = 100;
+/// What each payment pays.
+const AMOUNT: Msat = Msat::sats(100);
 
 /// A hub service on a port of its own, of `dir`: its URL and the hub.
 async fn hub(dir: &Path) -> Result<(String, Arc<Hub>)> {
@@ -96,7 +97,7 @@ fn pay(
     seed: &Path,
     url: &str,
     to: &licash::address::Address,
-    amount: u64,
+    amount: Msat,
 ) -> Result<licash_api::Payment> {
     use licash::address::{Ephemeral, OwnerKeys};
     use licash::authorization::{Authorization, SignedProposal};
@@ -105,24 +106,24 @@ fn pay(
     use licash::spend::{Output, Proposal};
     use licash::unlink::Nonce;
 
-    let split = |mut amount: u64| {
-        let mut denoms = Vec::new();
-        while amount > 0 {
-            let d = 1u64 << (63 - amount.leading_zeros());
-            denoms.push(d);
-            amount -= d;
-        }
-        denoms
-    };
     let mut bytes = [0; 32];
     hex::decode_to_slice(std::fs::read_to_string(seed)?.trim(), &mut bytes)?;
     let keys = IssuerKeys::from_seed(&bytes, 0, NOTE_POW)?;
     let keyset = keys.keyset()?;
+    // Largest first: of the keyset's denominations, the fewest notes.
+    let split = |mut amount: Msat| {
+        let mut denoms = Vec::new();
+        for d in keyset.denominations().rev() {
+            while amount >= d {
+                denoms.push(d);
+                amount = amount.saturating_sub(d);
+            }
+        }
+        denoms
+    };
     let info = hub.info();
-    let mut total = amount;
-    while amount + info.policy.spend.due(total) != total {
-        total = amount + info.policy.spend.due(total);
-    }
+    let made = split(amount).len();
+    let total = amount + info.policy.fees().spending().due(amount, made);
     let payer = OwnerKeys::from_seed(&[0xfa; 32])?;
     let mut inputs = Vec::new();
     for denom in split(total) {
@@ -144,7 +145,7 @@ fn pay(
     }
     let notes: Vec<Note> = inputs.iter().map(|(note, _)| note.clone()).collect();
     let ephemeral = Ephemeral::random();
-    let to_hub = split(total - amount)
+    let to_hub = split(total.saturating_sub(amount))
         .into_iter()
         .map(|d| (d, &info.address));
     let outputs = split(amount)
@@ -171,7 +172,7 @@ fn pay(
     Ok(licash_api::Payment::new(url, &signed, &notes, &unlock))
 }
 
-fn available(wallet: &Wallet<Http>) -> Result<u64> {
+fn available(wallet: &Wallet<Http>) -> Result<Msat> {
     Ok(wallet.balance()?.iter().map(|b| b.available).sum())
 }
 
@@ -236,7 +237,7 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         None => tempfile::tempdir()?,
     };
     let (url, hub) = hub(dir.path()).await?;
-    let fee = hub.info().policy.spend.due(AMOUNT);
+    let fee = hub.info().policy.fees().spending().due(AMOUNT, 2);
     // The wallets' files in memory where it can be: theirs are on other
     // devices, their syncs not queued with the hub's on its disk.
     let shm = Path::new("/dev/shm");
@@ -257,7 +258,7 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         )?;
         wallet.add_hub(&url).await?;
         // Some over, for a change note's fee.
-        let funds = sends as u64 * (AMOUNT + fee) * 2;
+        let funds = (AMOUNT + fee).saturating_mul(sends as u64 * 2);
         let payment = pay(
             &hub,
             &dir.path().join("seed"),
@@ -268,7 +269,7 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         wallet.receive(&payment)?;
         parties.push(wallet);
     }
-    let paid_in: u64 = parties.iter().map(available).sum::<Result<u64>>()?;
+    let paid_in: Msat = parties.iter().map(available).sum::<Result<Msat>>()?;
 
     let (senders, inboxes): (Vec<_>, Vec<_>) = (0..wallets)
         .map(|_| tokio::sync::mpsc::unbounded_channel::<licash_api::Payment>())
@@ -314,7 +315,7 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         .map(|(after, before)| after.saturating_sub(before));
     // What is left in each inbox, now every payment is made.
     let mut times = Vec::new();
-    let (mut failed, mut received, mut fees, mut held) = (0, 0, 0, 0);
+    let (mut failed, mut received, mut fees, mut held) = (0, 0, Msat::ZERO, Msat::ZERO);
     for (wallet, mut inbox, t, f, r) in done {
         received += r;
         while let Ok(p) = inbox.try_recv() {
@@ -323,8 +324,8 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         }
         times.extend(t);
         failed += f;
-        fees += wallet.sends()?.iter().map(|s| s.fee).sum::<u64>();
-        held += available(&wallet)?;
+        fees = fees + wallet.sends()?.iter().map(|s| s.fee).sum::<Msat>();
+        held = held + available(&wallet)?;
     }
     times.sort();
     let payments = times.len();

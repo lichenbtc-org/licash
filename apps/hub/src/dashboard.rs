@@ -11,7 +11,8 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result};
 use licash_contracts::hub::Summary;
-use licash_dashboard::{grouped, Probe, Report, Series, Unit};
+use licash::amount::Msat;
+use licash_dashboard::{Probe, Report, Series, Unit};
 use licash_hub::{Event, ForwardRecord, Ledger, LockRecord, Notes, Notice, Settled};
 use rusqlite::Connection;
 
@@ -182,17 +183,28 @@ fn reason(why: &str) -> String {
     }
 }
 
-/// The sat an invoice asks for, if it reads as one.
-fn invoice_sat(request: &str) -> Option<u64> {
+/// The millisatoshis an invoice asks for, if it reads as one.
+fn invoice_msat(request: &str) -> Option<u64> {
     let invoice: lightning_invoice::Bolt11Invoice = request.parse().ok()?;
-    Some(invoice.amount_milli_satoshis()?.div_ceil(1000))
+    invoice.amount_milli_satoshis()
 }
 
-/// The series of what the hub's records say happened.
+/// `amount` as the dashboard counts millisatoshis.
+fn msat(amount: Msat) -> i64 {
+    i64::try_from(amount.msat()).unwrap_or(i64::MAX)
+}
+
+/// `sat`, of Bitcoin or of the records of an earlier release, as the
+/// dashboard counts millisatoshis.
+fn of_sat(sat: u64) -> i64 {
+    msat(Msat::from_sat(sat).unwrap_or(Msat::MAX))
+}
+
+/// The series of what the hub's records say happened, of millisatoshis.
 fn flows(r: &Records) -> Vec<Series> {
-    let mut volume = Series::flow("volume", "Volume", Unit::Sat);
-    let mut fees = Series::flow("fees", "Fees", Unit::Sat);
-    let mut failures = Series::flow("failures", "Failed payments", Unit::Sat);
+    let mut volume = Series::flow("volume", "Volume", Unit::Msat);
+    let mut fees = Series::flow("fees", "Fees", Unit::Msat);
+    let mut failures = Series::flow("failures", "Failed payments", Unit::Msat);
     let mut unpaid = Series::flow("unpaid", "Asked for, never paid", Unit::Count);
     let mut openings = Series::flow("openings", "Openings", Unit::Count);
     for kind in [TRANSFER, LOCK, PAY, RECEIVE, DEPOSIT] {
@@ -204,8 +216,8 @@ fn flows(r: &Records) -> Vec<Series> {
         let at = e.at as i64;
         match e.notice() {
             Some(Notice::Released { amount, fee, .. }) => {
-                volume.add(at, TRANSFER, amount as i64);
-                fees.add(at, TRANSFER, fee as i64);
+                volume.add(at, TRANSFER, msat(amount));
+                fees.add(at, TRANSFER, msat(fee));
             }
             Some(Notice::Settled {
                 proposal,
@@ -220,10 +232,10 @@ fn flows(r: &Records) -> Vec<Series> {
                     continue;
                 }
                 match branch {
-                    Settled::Pay => volume.add(at, LOCK, amount as i64),
-                    Settled::Refund => failures.add(at, "lock refunded", amount as i64),
+                    Settled::Pay => volume.add(at, LOCK, msat(amount)),
+                    Settled::Refund => failures.add(at, "lock refunded", msat(amount)),
                 }
-                fees.add(at, LOCK, fee as i64);
+                fees.add(at, LOCK, msat(fee));
             }
             Some(Notice::DoubleSpend { .. }) => failures.add(at, "double spend", 0),
             _ => {}
@@ -235,27 +247,30 @@ fn flows(r: &Records) -> Vec<Series> {
         };
         match f.state.as_str() {
             "paid" => {
-                volume.add(at, PAY, f.amount as i64);
+                volume.add(at, PAY, msat(f.amount));
                 // Gross: the routing fee the node paid is not recorded.
-                if let Some(sat) = invoice_sat(&f.request) {
-                    fees.add(at, PAY, f.amount.saturating_sub(sat) as i64);
+                if let Some(asked) = invoice_msat(&f.request) {
+                    let fee = f.amount.saturating_sub(Msat::from_msat(asked));
+                    fees.add(at, PAY, msat(fee));
                 }
             }
             "failed" => {
                 let why = reason(f.reason.as_deref().unwrap_or("unknown"));
-                failures.add(at, &why, f.amount as i64);
+                failures.add(at, &why, msat(f.amount));
             }
             _ => {}
         }
     }
+    // Of notes in whole satoshis, as an earlier release's gateway counted.
     for x in r.receipts.iter().flatten() {
         let at = x.done_at.unwrap_or(x.created_at);
         match (x.state.as_str(), x.lock) {
             ("settled", _) => {
-                volume.add(at, RECEIVE, (x.msat / 1000) as i64);
-                fees.add(at, RECEIVE, (x.msat / 1000).saturating_sub(x.amount) as i64);
+                let paid = Msat::from_msat(x.msat);
+                volume.add(at, RECEIVE, msat(paid));
+                fees.add(at, RECEIVE, msat(paid).saturating_sub(of_sat(x.amount)));
             }
-            ("canceled", Some(_)) => failures.add(at, "receipt canceled", x.amount as i64),
+            ("canceled", Some(_)) => failures.add(at, "receipt canceled", of_sat(x.amount)),
             ("canceled", None) => unpaid.add(at, "invoices", 1),
             _ => {}
         }
@@ -264,10 +279,10 @@ fn flows(r: &Records) -> Vec<Series> {
         let at = x.done_at.unwrap_or(x.created_at);
         match (x.state.as_str(), x.confirmed) {
             ("settled", _) => {
-                volume.add(at, DEPOSIT, x.pays as i64);
-                fees.add(at, DEPOSIT, x.pays.saturating_sub(x.amount) as i64);
+                volume.add(at, DEPOSIT, of_sat(x.pays));
+                fees.add(at, DEPOSIT, of_sat(x.pays.saturating_sub(x.amount)));
             }
-            ("canceled", true) => failures.add(at, "deposit canceled", x.pays as i64),
+            ("canceled", true) => failures.add(at, "deposit canceled", of_sat(x.pays)),
             ("canceled", false) => unpaid.add(at, "deposit addresses", 1),
             _ => {}
         }
@@ -276,7 +291,7 @@ fn flows(r: &Records) -> Vec<Series> {
         if o.signed {
             openings.add(o.created_at as i64, "signed", 1);
             if let Some(terms) = &o.terms {
-                fees.add(o.created_at as i64, CONTRACT, terms.fee as i64);
+                fees.add(o.created_at as i64, CONTRACT, of_sat(terms.fee));
             }
         } else if o.abandoned {
             openings.add(o.updated_at as i64, "given up", 1);
@@ -287,23 +302,24 @@ fn flows(r: &Records) -> Vec<Series> {
 
 /// An anonymity set's name: its denomination, and its keyset if the hub
 /// issued under `many`.
-fn set_name(many: bool, keyset: u32, denom: u64) -> String {
+fn set_name(many: bool, keyset: u32, denom: Msat) -> String {
+    let denom = licash_dashboard::amount(msat(denom), Unit::Msat);
     match many {
-        false => format!("{} sat", grouped(denom as i64)),
-        true => format!("k{keyset} {} sat", grouped(denom as i64)),
+        false => denom,
+        true => format!("k{keyset} {denom}"),
     }
 }
 
 /// The series of levels the hub's records moved: its notes outstanding,
 /// by value and by denomination.
 fn levels(r: &Records) -> Vec<Series> {
-    let mut ecash = Series::level("ecash", "Notes outstanding", Unit::Sat);
+    let mut ecash = Series::level("ecash", "Notes outstanding", Unit::Msat);
     let mut notes = Series::level("notes", "Notes outstanding by denomination", Unit::Count);
     for label in [HOLDERS, HUB, LOCKED] {
         ecash.label(label);
     }
     let keysets: HashSet<u32> = r.notes.movements.iter().map(|m| m.keyset).collect();
-    let mut sets: Vec<(u32, u64)> = r
+    let mut sets: Vec<(u32, Msat)> = r
         .notes
         .movements
         .iter()
@@ -312,23 +328,23 @@ fn levels(r: &Records) -> Vec<Series> {
         .into_iter()
         .collect();
     sets.sort();
-    let name = |keyset: u32, denom: u64| set_name(keysets.len() > 1, keyset, denom);
+    let name = |keyset: u32, denom: Msat| set_name(keysets.len() > 1, keyset, denom);
     for (keyset, denom) in &sets {
         notes.label(&name(*keyset, *denom));
     }
     for m in &r.notes.movements {
         let sign = if m.issued { 1 } else { -1 };
         let holder = if m.hub { HUB } else { HOLDERS };
-        ecash.add(m.at as i64, holder, sign * m.denom as i64);
+        ecash.add(m.at as i64, holder, sign * msat(m.denom));
         notes.add(m.at as i64, &name(m.keyset, m.denom), sign);
     }
     // A lock's inputs are retired when it is admitted, its branch issued
     // when it settles: in between, its value is behind it. An own lock's
     // inputs were never notes.
     for lock in r.locks.iter().filter(|l| !l.own) {
-        ecash.add(lock.created_at as i64, LOCKED, lock.amount as i64);
+        ecash.add(lock.created_at as i64, LOCKED, msat(lock.amount));
         if let Some(at) = lock.settled_at {
-            ecash.add(at as i64, LOCKED, -(lock.amount as i64));
+            ecash.add(at as i64, LOCKED, -msat(lock.amount));
         }
     }
     vec![ecash, notes]
@@ -353,9 +369,10 @@ mod tests {
             "insufficient balance"
         );
         assert_eq!(reason("invoice expired"), "invoice expired");
-        assert_eq!(set_name(false, 0, 1_048_576), "1,048,576 sat");
-        assert_eq!(set_name(true, 2, 64), "k2 64 sat");
-        assert_eq!(invoice_sat("not an invoice"), None);
+        assert_eq!(set_name(false, 0, Msat::sats(1_048_576)), "1,048,576 sat");
+        assert_eq!(set_name(true, 2, Msat::sats(64)), "k2 64 sat");
+        assert_eq!(set_name(false, 0, Msat::from_msat(500)), "0.5 sat");
+        assert_eq!(invoice_msat("not an invoice"), None);
     }
 
     fn event(seq: u64, at: u64, notice: Notice) -> Event {
@@ -373,6 +390,8 @@ mod tests {
         let text = |c: &Cell| match c {
             Cell::Text(s) => s.clone(),
             Cell::Sat(v) | Cell::Int(v) | Cell::Time(v) | Cell::Blocks(v) => v.to_string(),
+            Cell::Msat(v) if v % 1_000 == 0 => (v / 1_000).to_string(),
+            Cell::Msat(v) => (*v as f64 / 1_000.0).to_string(),
             Cell::Empty => String::new(),
         };
         row.cells.iter().skip(1).map(text).collect()
@@ -421,8 +440,8 @@ mod tests {
                 NOW - 500,
                 Notice::Released {
                     proposal: proposal([9; 32]),
-                    amount: 1_000,
-                    fee: 1,
+                    amount: Msat::sats(1_000),
+                    fee: Msat::sats(1),
                 },
             ),
             event(
@@ -430,8 +449,8 @@ mod tests {
                 NOW - 400,
                 Notice::Locked {
                     proposal: proposal(pay),
-                    amount: 22,
-                    fee: 0,
+                    amount: Msat::sats(22),
+                    fee: Msat::sats(0),
                     expiry: 900,
                     own: false,
                 },
@@ -442,7 +461,7 @@ mod tests {
                 NOW - 300,
                 Notice::Forwarded {
                     proposal: proposal(pay),
-                    amount: 22,
+                    amount: Msat::sats(22),
                     failed: None,
                 },
             ),
@@ -451,8 +470,8 @@ mod tests {
                 NOW - 300,
                 Notice::Settled {
                     proposal: proposal(pay),
-                    amount: 22,
-                    fee: 2,
+                    amount: Msat::sats(22),
+                    fee: Msat::sats(2),
                     branch: Settled::Pay,
                 },
             ),
@@ -461,8 +480,8 @@ mod tests {
                 NOW - 200,
                 Notice::Locked {
                     proposal: proposal(plain),
-                    amount: 50,
-                    fee: 1,
+                    amount: Msat::sats(50),
+                    fee: Msat::sats(1),
                     expiry: 950,
                     own: false,
                 },
@@ -473,8 +492,8 @@ mod tests {
                 NOW - 200,
                 Notice::Settled {
                     proposal: proposal(plain),
-                    amount: 50,
-                    fee: 1,
+                    amount: Msat::sats(50),
+                    fee: Msat::sats(1),
                     branch: Settled::Refund,
                 },
             ),
@@ -501,7 +520,7 @@ mod tests {
             forwards: vec![ForwardRecord {
                 lock: pay,
                 request: "lnbc".into(),
-                amount: 22,
+                amount: Msat::sats(22),
                 expiry: 900,
                 state: "paid".into(),
                 reason: None,

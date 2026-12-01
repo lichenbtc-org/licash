@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
 use bitcoin::Amount;
+use licash::amount::Msat;
 use licash::recovery::Format;
 use licash::spend::ChainProfile;
 use licash_chain_client::Source;
@@ -959,8 +960,14 @@ async fn a_wallet_opens_a_contract_of_terms_it_chose_on_a_small_coin() -> Result
 /// least contract size and some.
 const NOTE_POW: u32 = 16;
 
-/// A payment of `amount` to `to` at `hub`, of seed file `seed`, its fee
-/// paid, from notes its keys made for someone outside any wallet.
+/// `amount` in sat, of whole satoshis as these tests pay and claim.
+fn sat(amount: Msat) -> u64 {
+    assert!(amount.is_whole_sat(), "{amount}");
+    amount.sat_floor()
+}
+
+/// A payment of `amount` sat to `to` at `hub`, of seed file `seed`, its
+/// fee paid, from notes its keys made for someone outside any wallet.
 fn pay(
     hub: &Hub,
     seed: &Path,
@@ -987,25 +994,26 @@ fn pay_at(
     use licash::spend::{Output, Proposal};
     use licash::unlink::Nonce;
 
-    let split = |mut amount: u64| {
-        let mut denoms = Vec::new();
-        while amount > 0 {
-            let d = 1u64 << (63 - amount.leading_zeros());
-            denoms.push(d);
-            amount -= d;
-        }
-        denoms
-    };
     let text = std::fs::read_to_string(seed)?;
     let mut bytes = [0; 32];
     hex::decode_to_slice(text.trim(), &mut bytes)?;
     let keys = IssuerKeys::from_seed(&bytes, 0, pow)?;
     let keyset = keys.keyset()?;
+    // Largest first: of the keyset's denominations, the fewest notes.
+    let split = |mut amount: Msat| {
+        let mut denoms = Vec::new();
+        for d in keyset.denominations().rev() {
+            while amount >= d {
+                denoms.push(d);
+                amount = amount.saturating_sub(d);
+            }
+        }
+        denoms
+    };
+    let amount = Msat::sats(amount);
     let info = hub.info();
-    let mut total = amount;
-    while amount + info.policy.spend.due(total) != total {
-        total = amount + info.policy.spend.due(total);
-    }
+    let made = split(amount).len();
+    let total = amount + info.policy.fees().spending().due(amount, made);
     let payer = OwnerKeys::from_seed(&[0xfa; 32])?;
     let mut inputs = Vec::new();
     for denom in split(total) {
@@ -1027,7 +1035,7 @@ fn pay_at(
     }
     let notes: Vec<Note> = inputs.iter().map(|(note, _)| note.clone()).collect();
     let ephemeral = Ephemeral::random();
-    let to_hub = split(total - amount)
+    let to_hub = split(total.saturating_sub(amount))
         .into_iter()
         .map(|d| (d, &info.address));
     let outputs = split(amount)
@@ -1107,7 +1115,7 @@ async fn forced_closed_on_a_silent_hub(leaf: bool) -> Result<()> {
     let payment = pay(&hub, &at.join("seed"), &url, &wallet.address(), 3_000)?;
     wallet.receive(&payment)?;
     let available =
-        |w: &Wallet<Http>| -> Result<u64> { Ok(w.balance()?.iter().map(|b| b.available).sum()) };
+        |w: &Wallet<Http>| -> Result<u64> { Ok(sat(w.balance()?.iter().map(|b| b.available).sum())) };
     ensure!(available(&wallet)? == 3_000);
 
     // Not before F is buried: nothing taken.
@@ -1513,7 +1521,7 @@ async fn a_holder_claims_the_notes_a_frozen_bridge_exported_her_on_a_silent_hub(
         .lock(
             &url,
             &bob,
-            300,
+            Msat::sats(300),
             licash::spend::lock_hash(&[7; 32]),
             Some(expiry),
         )
@@ -1524,7 +1532,7 @@ async fn a_holder_claims_the_notes_a_frozen_bridge_exported_her_on_a_silent_hub(
         .lock(
             &url,
             &bob,
-            200,
+            Msat::sats(200),
             licash::spend::lock_hash(&[8; 32]),
             Some(expiry),
         )
@@ -1550,14 +1558,14 @@ async fn a_holder_claims_the_notes_a_frozen_bridge_exported_her_on_a_silent_hub(
         open: false,
         max_balance: None,
         max_payment: None,
-        receive_fee: licash_api::Fee { base: 0, ppm: 0 },
+        receive_fee: licash_api::Fee::default(),
         lightning_address: None,
     };
     let mut to = [0; 32];
     hex::decode_to_slice(wallet.bridge_key(&info)?, &mut to)?;
     let exported = bridge.export(&to).await?;
     // All it held, but what the hub charges to lock and refund, if any.
-    let held = exported.amount + exported.locked;
+    let held = sat(exported.amount + exported.locked);
     ensure!(
         exported.locks == 2 && held > 1_900 && held <= 2_000 && bridge.status()?.frozen,
         "{exported:?}"
@@ -1568,7 +1576,7 @@ async fn a_holder_claims_the_notes_a_frozen_bridge_exported_her_on_a_silent_hub(
         "{imported:?}"
     );
     let available =
-        |w: &Wallet<Http>| -> Result<u64> { Ok(w.balance()?.iter().map(|b| b.available).sum()) };
+        |w: &Wallet<Http>| -> Result<u64> { Ok(sat(w.balance()?.iter().map(|b| b.available).sum())) };
     ensure!(available(&wallet)? == 3_000);
 
     // Past the locks' expiry at any depth the hub takes, well before her
@@ -3023,7 +3031,7 @@ async fn holder_wallet_over<T: licash_wallet::Transport>(
 }
 
 fn available<T: licash_wallet::Transport>(wallet: &Wallet<T>) -> Result<u64> {
-    Ok(wallet.balance()?.iter().map(|b| b.available).sum())
+    Ok(sat(wallet.balance()?.iter().map(|b| b.available).sum()))
 }
 
 /// What each contract in `mine` protecting notes at `tip` would claim of
@@ -3359,7 +3367,7 @@ async fn stale_copy<T: licash_wallet::Transport>(
     copy_dir(&mine, &stale)?;
     let wallet = Wallet::open(&mine.join("wallet.sqlite"), Http::new(None)?)?;
     let bob = licash::address::OwnerKeys::from_seed(&[0xbb; 32])?.address();
-    wallet.send(&url, &bob, 32_768).await?;
+    wallet.send(&url, &bob, Msat::sats(32_768)).await?;
     let left = available(&wallet)?;
     ensure!(left < 131_072, "{left} left");
     drop(wallet);
@@ -3675,12 +3683,12 @@ async fn a_force_close_claims_an_unsettled_locks_refund_once_expired_at_depth() 
         .map(|c| c.assert_height)
         .max())
     .context("no contract")?;
-    let refused = wallet.lock(&url, &bob, 1_000, hash, Some(late)).await;
+    let refused = wallet.lock(&url, &bob, Msat::sats(1_000), hash, Some(late)).await;
     ensure!(
         matches!(&refused, Err(licash_wallet::Error::Invalid(why)) if why.contains("unprotected")),
         "{refused:?}"
     );
-    let lock = wallet.lock(&url, &bob, 1_000, hash, Some(expiry)).await?;
+    let lock = wallet.lock(&url, &bob, Msat::sats(1_000), hash, Some(expiry)).await?;
     ensure!(lock.state == licash_wallet::LockState::Locked, "{lock:?}");
     let left = available(&wallet)?;
     ensure!(left == 4_096, "{left} left");
@@ -3835,7 +3843,7 @@ async fn uncertified_refund(
     let expiry = rt.height()? + 6;
     let bob = licash::address::OwnerKeys::from_seed(&[0xbb; 32])?.address();
     let hash = licash::spend::lock_hash(&[7; 32]);
-    let lost = wallet.lock(&url, &bob, 1_000, hash, Some(expiry)).await;
+    let lost = wallet.lock(&url, &bob, Msat::sats(1_000), hash, Some(expiry)).await;
     ensure!(
         matches!(&lost, Err(licash_wallet::Error::Pending { .. })),
         "{lost:?}"
@@ -4026,7 +4034,7 @@ async fn a_force_close_claims_the_notes_of_a_payment_its_hub_never_released() ->
 
     // A payment to Bob signed, its release lost.
     let bob = licash::address::OwnerKeys::from_seed(&[0xbb; 32])?.address();
-    let lost = wallet.send(&url, &bob, 1_000).await;
+    let lost = wallet.send(&url, &bob, Msat::sats(1_000)).await;
     ensure!(
         matches!(&lost, Err(licash_wallet::Error::Pending { .. })),
         "{lost:?}"
@@ -4157,7 +4165,7 @@ async fn a_force_close_claims_a_lock_paying_her_once_activated_at_depth() -> Res
     let lock = (alice.lock(
         &url,
         &bob.address(),
-        1_000,
+        Msat::sats(1_000),
         licash::spend::lock_hash(&preimage),
         Some(expiry),
     ))
@@ -4311,7 +4319,7 @@ async fn an_activation_whose_block_leaves_the_chain_is_found_again_and_claimed()
     let lock = (alice.lock(
         &url,
         &bob.address(),
-        1_000,
+        Msat::sats(1_000),
         licash::spend::lock_hash(&preimage),
         Some(expiry),
     ))
@@ -7356,7 +7364,7 @@ async fn a_holder_funds_part_of_her_contract_and_is_issued_its_notes_once_f_is_b
         }
     }
     ensure!(received, "her funded notes never came");
-    let held: u64 = wallet.balance()?.iter().map(|b| b.available).sum();
+    let held = sat(wallet.balance()?.iter().map(|b| b.available).sum());
     ensure!(held == u64::from(funded), "{held}");
     // Not owed to her: her claim names them as funded notes already.
     ensure!(
@@ -7374,7 +7382,7 @@ async fn a_holder_funds_part_of_her_contract_and_is_issued_its_notes_once_f_is_b
     let lock = hub.locked(&licash::spend::ProposalId::from_bytes(issued.lock))?;
     ensure!(lock.settled == Some(licash_hub::Settled::Pay));
     holder::resume(&wallet, &chain, &mine.join("wallet.sqlite")).await?;
-    let held: u64 = wallet.balance()?.iter().map(|b| b.available).sum();
+    let held = sat(wallet.balance()?.iter().map(|b| b.available).sum());
     ensure!(held == u64::from(funded), "{held}");
     Ok(())
 }

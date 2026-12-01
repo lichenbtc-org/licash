@@ -222,7 +222,7 @@ fn judge(before: Option<Kept>, excess: &[Excess]) -> (Kept, Option<String>) {
 fn listed(excess: &[Excess]) -> String {
     let each = excess
         .iter()
-        .map(|e| format!("{} of {} sat of keyset {}", e.notes, e.denom, e.keyset));
+        .map(|e| format!("{} of {} of keyset {}", e.notes, e.denom, e.keyset));
     each.collect::<Vec<_>>().join(", ")
 }
 
@@ -278,10 +278,11 @@ pub fn resume(data: &Path) -> Result<(Option<String>, Kept)> {
 mod tests {
     use super::*;
 
+    /// Of `denom` sat.
     fn of(denom: u64, notes: u64) -> Excess {
         Excess {
             keyset: 0,
-            denom,
+            denom: licash::Msat::sats(denom),
             notes,
         }
     }
@@ -386,6 +387,27 @@ mod tests {
         std::fs::write(dir.path().join(FILE), b"{").unwrap();
         assert_eq!(guard.check().len(), 1);
         assert!(guard.paused());
+    }
+
+    #[test]
+    fn a_baseline_of_whole_satoshis_does_not_read_and_pauses() {
+        let dir = tempfile::tempdir().unwrap();
+        let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
+        Hub::init(&seed, &db, 6).unwrap();
+        // As an earlier release kept it: its denomination in sat.
+        let earlier = r#"{"baseline":[{"keyset":0,"denom":4,"notes":2}],"paused":null}"#;
+        std::fs::write(dir.path().join(FILE), earlier).unwrap();
+        let guard = Guard::open(dir.path());
+        assert!(guard.paused());
+        // Kept in millisatoshis, it reads.
+        keep(dir.path(), &Kept {
+            baseline: vec![of(4, 2)],
+            paused: None,
+        })
+        .unwrap();
+        let kept = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert!(kept.contains(r#""denom_msat": 4000"#), "{kept}");
+        assert!(!Guard::open(dir.path()).paused());
     }
 
     #[test]

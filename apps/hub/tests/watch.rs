@@ -176,7 +176,7 @@ impl Setup {
         let keyset = self.hub.info().keysets[0].clone();
         let payee = OwnerKeys::from_seed(&[1; 32]).unwrap().address();
         let e = Ephemeral::random();
-        let d = e.derive(&payee, 4, Branch::Pay, 0).unwrap();
+        let d = e.derive(&payee, licash::Msat::sats(4), Branch::Pay, 0).unwrap();
         let pay = vec![Output::from_derivation(&d).unwrap()];
         let checkpoint = self.hub.checkpoint().unwrap().commitment();
         let terms = TimedTerms::new(
