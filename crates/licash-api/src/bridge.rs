@@ -5,9 +5,11 @@
 //! An account is a key: each request but [`INFO`] is a [`Signed`] body
 //! by it, POSTed. A wallet derives the key from its seed for each bridge,
 //! so that one wallet's accounts at two bridges are not linked by it.
-//! Amounts are in millisatoshis, as NIP-47 has them; Licash notes are
-//! whole satoshis.
+//! Amounts are in millisatoshis, as NIP-47 has them and Licash notes
+//! are counted. Those of notes are named `_msat` on the wire, as they
+//! were in whole satoshis before.
 
+use licash::amount::Msat;
 use serde::{Deserialize, Serialize};
 
 use crate::{Code, Fee, Hex, Problem};
@@ -66,7 +68,7 @@ pub struct Info {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_payment: Option<u64>,
     /// Its hub's fee on receiving, which a payment to an account pays
-    /// out of its amount, in satoshis.
+    /// out of its amount.
     pub receive_fee: Fee,
     /// The domain of its Lightning Addresses, if it serves them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -290,14 +292,15 @@ pub struct Activity {
 }
 
 /// Notes paid into the signing key's account at the bridge's hub, of
-/// `amount` sat: without `payment`, where to pay them, the deposit
+/// `amount`: without `payment`, where to pay them, the deposit
 /// admitted within the bridge's limits; with it, the payment of them, to
 /// the code answered, its note saying [`deposit_note`] of the signing key.
 /// Credited once, what it pays the bridge, whoever sends it: the same
 /// payment again answers the same deposit.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Deposit {
-    pub amount: u64,
+    #[serde(rename = "amount_msat")]
+    pub amount: Msat,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payment: Option<crate::Payment>,
 }
@@ -317,7 +320,7 @@ pub struct Deposited {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Credited {
     pub id: String,
-    pub amount: u64,
+    pub amount: Msat,
 }
 
 /// What the note of a [`Deposit`]'s payment says, for the account of
@@ -327,13 +330,14 @@ pub fn deposit_note(key: &str) -> String {
     format!("licash bridge deposit {key}")
 }
 
-/// Pay `amount` sat of notes out of the signing key's account to `code`,
+/// Pay `amount` of notes out of the signing key's account to `code`,
 /// a Licash code at the bridge's hub, once: under `id`, 32 bytes in hex
 /// that the payer picks, the same again answering the same payout.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Payout {
     pub id: String,
-    pub amount: u64,
+    #[serde(rename = "amount_msat")]
+    pub amount: Msat,
     pub code: String,
 }
 
@@ -343,9 +347,9 @@ pub struct Payout {
 pub struct PaidOut {
     pub id: String,
     pub state: State,
-    pub amount: u64,
+    pub amount: Msat,
     /// What the bridge's hub took on top, once made.
-    pub fee: u64,
+    pub fee: Msat,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payment: Option<crate::Payment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -380,18 +384,19 @@ pub struct Withdraw {
 }
 
 /// The notes of a frozen bridge, sealed to a wallet's key there
-/// ([`EXPORT`]): what they are worth, in sat; and the locks of its
+/// ([`EXPORT`]): what they are worth; and the locks of its
 /// payments under way whose refunds it seals with them, and what those
 /// are worth, none from a bridge sealing no lock.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exported {
     pub export: Hex,
     pub notes: u64,
-    pub amount: u64,
+    #[serde(rename = "amount_msat")]
+    pub amount: Msat,
     #[serde(default)]
     pub locks: u64,
-    #[serde(default)]
-    pub locked: u64,
+    #[serde(default, rename = "locked_msat")]
+    pub locked: Msat,
 }
 
 /// A payment out of an account, as it stands.
