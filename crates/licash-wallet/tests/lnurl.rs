@@ -122,13 +122,19 @@ async fn a_lightning_address_is_paid_by_an_invoice_its_service_makes() {
     let made = invoice(Currency::Signet, 2_100_000, METADATA);
     let asking = format!("{CALLBACK}&amount=2100000");
     service.answer(&asking, 200, json!({ "pr": made, "routes": [] }));
-    assert_eq!(wallet.lnurl_invoice(&pay, 2_100).await.unwrap(), made);
+    assert_eq!(wallet.lnurl_invoice(&pay, Msat::sats(2_100)).await.unwrap(), made);
     assert_eq!(service.asked(), [ASKED.to_owned(), asking]);
     // Read as any invoice, to pay through a provider.
     assert_eq!(
         wallet.read_invoice(&made).unwrap().amount,
         Msat::sats(2_100)
     );
+    // A part of a sat, asked to the msat.
+    let sub_sat = invoice(Currency::Signet, 2_100_500, METADATA);
+    let asking = format!("{CALLBACK}&amount=2100500");
+    service.answer(&asking, 200, json!({ "pr": sub_sat, "routes": [] }));
+    let amount = Msat::from_msat(2_100_500);
+    assert_eq!(wallet.lnurl_invoice(&pay, amount).await.unwrap(), sub_sat);
 }
 
 #[tokio::test]
@@ -146,7 +152,7 @@ async fn an_invoice_not_for_what_was_shown_or_asked_is_refused() {
         200,
         answers(invoice(Currency::Signet, 2_000_000, METADATA)),
     );
-    let why = invalid(wallet.lnurl_invoice(&pay, 2_100).await);
+    let why = invalid(wallet.lnurl_invoice(&pay, Msat::sats(2_100)).await);
     assert!(why.contains("not the 2100000 asked"), "{why}");
     // For something else than shown: the service could swap what is paid for.
     service.answer(
@@ -154,7 +160,7 @@ async fn an_invoice_not_for_what_was_shown_or_asked_is_refused() {
         200,
         answers(invoice(Currency::Signet, 2_100_000, "[]")),
     );
-    let why = invalid(wallet.lnurl_invoice(&pay, 2_100).await);
+    let why = invalid(wallet.lnurl_invoice(&pay, Msat::sats(2_100)).await);
     assert!(why.contains("not for what it showed"), "{why}");
     // Of another network.
     service.answer(
@@ -162,7 +168,7 @@ async fn an_invoice_not_for_what_was_shown_or_asked_is_refused() {
         200,
         answers(invoice(Currency::Bitcoin, 2_100_000, METADATA)),
     );
-    let why = invalid(wallet.lnurl_invoice(&pay, 2_100).await);
+    let why = invalid(wallet.lnurl_invoice(&pay, Msat::sats(2_100)).await);
     assert!(why.contains("another network"), "{why}");
     // Refused, in LNURL's words.
     service.answer(
@@ -170,12 +176,12 @@ async fn an_invoice_not_for_what_was_shown_or_asked_is_refused() {
         200,
         json!({ "status": "ERROR", "reason": "no route" }),
     );
-    let why = invalid(wallet.lnurl_invoice(&pay, 2_100).await);
+    let why = invalid(wallet.lnurl_invoice(&pay, Msat::sats(2_100)).await);
     assert_eq!(why, "pay.example refused: no route");
     // More or less than it takes: not asked at all.
     let before = service.asked().len();
-    invalid(wallet.lnurl_invoice(&pay, 1_000_001).await);
-    invalid(wallet.lnurl_invoice(&pay, 0).await);
+    invalid(wallet.lnurl_invoice(&pay, Msat::sats(1_000_001)).await);
+    invalid(wallet.lnurl_invoice(&pay, Msat::sats(0)).await);
     assert_eq!(service.asked().len(), before);
 }
 

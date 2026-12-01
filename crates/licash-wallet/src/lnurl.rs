@@ -13,7 +13,7 @@ use bitcoin::hashes::{sha256, Hash};
 use lightning_invoice::Bolt11InvoiceDescriptionRef;
 use serde::Deserialize;
 
-use crate::{Error, Transport, Wallet};
+use crate::{Error, Msat, Transport, Wallet};
 use licash::spend::ChainProfile;
 
 /// What an LNURL-pay service takes, as it answered: in millisatoshis.
@@ -179,19 +179,17 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
-    /// An invoice of `sat` from the service of `pay`, checked: of the
-    /// wallet's network, unexpired, asking exactly `sat`, and committing
+    /// An invoice of `amount` from the service of `pay`, checked: of the
+    /// wallet's network, unexpired, asking exactly `amount`, and committing
     /// to the metadata it showed. The invoice, as text.
-    pub async fn lnurl_invoice(&self, pay: &PayRequest, sat: u64) -> Result<String, Error> {
-        let msat = sat
-            .checked_mul(1000)
-            .ok_or_else(|| Error::Invalid("too much".into()))?;
+    pub async fn lnurl_invoice(&self, pay: &PayRequest, amount: Msat) -> Result<String, Error> {
+        let msat = amount.msat();
         if !(pay.min_msat..=pay.max_msat).contains(&msat) {
             return Err(Error::Invalid(format!(
-                "{} takes {} to {} sat",
+                "{} takes {} to {}",
                 pay.payee,
-                pay.min_sat(),
-                pay.max_sat()
+                Msat::from_msat(pay.min_msat),
+                Msat::from_msat(pay.max_msat)
             )));
         }
         let joint = if pay.callback.contains('?') { '&' } else { '?' };
