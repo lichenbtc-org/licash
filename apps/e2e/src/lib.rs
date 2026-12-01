@@ -35,15 +35,22 @@ pub mod phone;
 /// Satoshis in each channel, half pushed to its other end.
 const CHANNEL: u64 = 6_000_000;
 
-/// The Lightning nodes: the outside one and the swap provider's. Hubs run
-/// none: wallets pay and are paid over Lightning through the provider.
+/// The Lightning nodes: the outside one, the swap provider's (swaps3's
+/// too) and swaps2's. Hubs run none: wallets pay and are paid over
+/// Lightning through the providers.
 pub const OUTSIDE: &str = "outside-ln";
 pub const SWAPS_LN: &str = "swaps-ln";
-pub const NODES: [&str; 2] = [OUTSIDE, SWAPS_LN];
+pub const SWAPS2_LN: &str = "swaps2-ln";
+pub const NODES: [&str; 3] = [OUTSIDE, SWAPS_LN, SWAPS2_LN];
 
 /// The channels, by their nodes in [`NODES`], the first opening each: the
-/// provider's to the outside node.
-const CHANNELS: [(usize, usize); 1] = [(1, 0)];
+/// providers' to the outside node.
+const CHANNELS: [(usize, usize); 2] = [(1, 0), (2, 0)];
+
+/// The providers trusting hub2, announced nowhere: swaps2 pays its own
+/// receipts' invoices in notes at hub2, swaps3 pays them through swaps2.
+pub const SWAPS2: &str = "swaps2";
+pub const SWAPS3: &str = "swaps3";
 
 /// The least the provider's wallet funds of a contract at a hub at once
 /// when it holds too little there ([`Eco::stock_at`]): few contracts, few
@@ -71,6 +78,8 @@ pub struct Eco {
     relay: String,
     /// The swap provider's URL, as published on this host.
     swaps: String,
+    /// The trusting providers' URLs, by service ([`SWAPS2`], [`SWAPS3`]).
+    trusting: Vec<(&'static str, String)>,
     /// The NWC bridge's URL, as published on this host.
     bridge: String,
     /// The owner-only NWC bridge's URL, as published on this host.
@@ -125,6 +134,7 @@ impl Eco {
             hubs: Vec::new(),
             relay: String::new(),
             swaps: String::new(),
+            trusting: Vec::new(),
             bridge: String::new(),
             bridge2: String::new(),
             gotify: String::new(),
@@ -134,6 +144,10 @@ impl Eco {
         eco.core = format!("http://{}", eco.port("bitcoind", 18443).await?);
         eco.relay = format!("ws://{}", eco.port("relay", 8080).await?);
         eco.swaps = format!("http://{}", eco.port("swaps", 8340).await?);
+        for service in [SWAPS2, SWAPS3] {
+            let url = format!("http://{}", eco.port(service, 8340).await?);
+            eco.trusting.push((service, url));
+        }
         eco.bridge = format!("http://{}", eco.port("bridge", 8090).await?);
         eco.bridge2 = format!("http://{}", eco.port("bridge2", 8090).await?);
         eco.gotify = format!("http://{}", eco.port("gotify", 80).await?);
@@ -494,6 +508,14 @@ impl Eco {
         &self.swaps
     }
 
+    /// The URL of the provider of the service `service` ([`SWAPS2`],
+    /// [`SWAPS3`]) as published on this host, or the swap provider's.
+    pub fn provider(&self, service: &str) -> &str {
+        (self.trusting.iter())
+            .find(|(s, _)| *s == service)
+            .map_or(&self.swaps, |(_, url)| url)
+    }
+
     /// The NWC bridge's URL, as published on this host.
     pub fn bridge(&self) -> &str {
         &self.bridge
@@ -543,8 +565,17 @@ impl Eco {
     /// Where the invoice the provider pays for the client's lock `id`, in
     /// hex, stands.
     pub async fn lightning_payment(&self, id: &str) -> anyhow::Result<swaps::LightningSwap> {
+        self.lightning_payment_at("swaps", id).await
+    }
+
+    /// [`Eco::lightning_payment`], of the provider of the service `service`.
+    pub async fn lightning_payment_at(
+        &self,
+        service: &str,
+        id: &str,
+    ) -> anyhow::Result<swaps::LightningSwap> {
         let id = licash_api::lock_id(id).map_err(|p| anyhow::anyhow!(p.message))?;
-        let url = format!("{}{}", self.swaps, swaps::lightning_swap_state(&id));
+        let url = format!("{}{}", self.provider(service), swaps::lightning_swap_state(&id));
         let response = self.http.get(url).send().await?.error_for_status()?;
         Ok(response.json().await?)
     }
@@ -596,8 +627,14 @@ impl Eco {
 
     /// The most the provider locks at `hub` now, in whole sat.
     pub async fn stocked_at(&self, hub: &str) -> anyhow::Result<u64> {
+        self.stocked_by("swaps", hub).await
+    }
+
+    /// The most the provider of the service `service` locks at `hub` now,
+    /// in whole sat.
+    pub async fn stocked_by(&self, service: &str, hub: &str) -> anyhow::Result<u64> {
         let at = self.info(hub).await?.address;
-        let info = self.swaps_info().await?;
+        let info = self.swaps_info_at(self.provider(service)).await?;
         Ok(info.hub(&at).map_or(0, |hub| hub.max.sat_floor()))
     }
 
@@ -610,7 +647,12 @@ impl Eco {
     /// there if it is not yet as a provider stocks: a contract it funds
     /// with a coin of its own, its part issued back to it as notes.
     pub async fn stock_at(&self, hub: &str, amount: u64) -> anyhow::Result<()> {
-        if self.stocked_at(hub).await? >= amount {
+        self.stock_by("swaps", hub, amount).await
+    }
+
+    /// [`Eco::stock_at`], of the provider of the service `service`.
+    pub async fn stock_by(&self, service: &str, hub: &str, amount: u64) -> anyhow::Result<()> {
+        if self.stocked_by(service, hub).await? >= amount {
             return Ok(());
         }
         let n = (self.hubs.iter().position(|h| h == hub)).context("a hub of the stack")? + 1;
@@ -618,7 +660,7 @@ impl Eco {
         // come generously.
         let inside = format!("http://hub{n}:8338");
         let part = (amount + amount / 100 + 100).max(RESTOCK);
-        let address = self.exec("swaps", &["licash-swaps", "address"]).await?;
+        let address = self.exec(service, &["licash-swaps", "address"]).await?;
         let address = String::from_utf8(address)?.trim().to_owned();
         let from = (self.height().await? + 1).to_string();
         let txid = self.send_to(&address, part + CONTRACT_PRICE).await?;
@@ -630,7 +672,7 @@ impl Eco {
             all.extend(args.iter().map(|a| a.to_string()));
             async move {
                 let all: Vec<&str> = all.iter().map(String::as_str).collect();
-                self.exec("swaps", &all).await
+                self.exec(service, &all).await
             }
         };
         // The service finds the coin itself, as it watches its wallet's
@@ -672,7 +714,7 @@ impl Eco {
             if let Err(e) = wallet(&["contracts", "--chain", INSIDE_CHAIN]).await {
                 eprintln!("the provider's contracts not carried on: {e:#}");
             }
-            Ok((self.stocked_at(hub).await? >= amount).then_some(()))
+            Ok((self.stocked_by(service, hub).await? >= amount).then_some(()))
         })
         .await
     }

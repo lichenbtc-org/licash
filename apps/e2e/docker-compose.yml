@@ -2,7 +2,9 @@
 # opening contracts, an outside LND node that pays and is paid, a swap
 # provider between the hubs paying and paid over Lightning through an LND
 # node of its own and taking deposits on Bitcoin (hubs do neither), a
-# Nostr relay the hubs and the provider announce themselves on, and a
+# Nostr relay the hubs and the provider announce themselves on, two
+# providers more trusting hub2 (swaps2, paying its own receipts in notes,
+# and swaps3, paying them through swaps2), announced nowhere, and a
 # Gotify server their operators are notified on. `run.sh` brings it up, runs the tests and
 # removes it.
 # Every port is published on 127.0.0.1 only: the hubs', the provider's and
@@ -92,6 +94,12 @@ services:
     <<: *lnd
     volumes:
       - swaps-ln:/root/.lnd
+
+  # The trusting provider's (swaps2), with a channel to the outside one.
+  swaps2-ln:
+    <<: *lnd
+    volumes:
+      - swaps2-ln:/root/.lnd
 
   hub1:
     <<: *hub
@@ -207,6 +215,89 @@ services:
       hub2:
         condition: service_healthy
 
+  # A provider whose operator trusts hub2, at hub2 alone, taking receipts
+  # over Lightning through a node of its own: a receipt's invoice paid by a
+  # lock at hub2 is paid in notes, no Lightning payment made. Announced on
+  # no relay (wallets name it), so wallets find one provider still.
+  swaps2:
+    image: licash-swaps:e2e
+    build:
+      context: ../..
+      dockerfile: apps/swaps/Dockerfile
+    user: "0:0"
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        [ -f /data/wallet.sqlite ] || licash-swaps init;
+        until licash-wallet add-hub http://hub2:8338 >/dev/null; do sleep 1; done;
+        exec licash-swaps run --step 1 --fee-base 1 --fee-ppm 5000 --max 200000
+        --name swaps2 --no-contracts --lnd https://swaps2-ln:8080 --receive
+        --trust-hub http://hub2:8338=0
+    environment:
+      LICASH_SWAPS_LND_MACAROON: /lnd/data/chain/bitcoin/regtest/admin.macaroon
+      LICASH_SWAPS_LND_CERT: /lnd/tls.cert
+      LICASH_SWAPS_CHAIN: http://licash:licash@bitcoind:18443
+      LICASH_SWAPS_LOG: json
+      LICASH_SWAPS_NETWORK: regtest
+      RUST_LOG: info
+    ports:
+      - "127.0.0.1::8340"
+    volumes:
+      - swaps2:/data
+      - swaps2-ln:/lnd:ro
+    depends_on:
+      bitcoind:
+        condition: service_healthy
+      swaps2-ln:
+        condition: service_healthy
+      hub2:
+        condition: service_healthy
+
+  # A provider at both hubs trusting hub2, paying invoices through the
+  # swap provider's node, and swaps2's receipts in notes through swaps2 (a
+  # client's lock at hub1 paying its own at hub2 to swaps2). It takes up
+  # to 100,000 sat of hub1's notes with no contract there. Announced on
+  # no relay.
+  swaps3:
+    image: licash-swaps:e2e
+    build:
+      context: ../..
+      dockerfile: apps/swaps/Dockerfile
+    user: "0:0"
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        [ -f /data/wallet.sqlite ] || licash-swaps init;
+        for hub in http://hub1:8338 http://hub2:8338; do
+        until licash-wallet add-hub $$hub >/dev/null; do sleep 1; done; done;
+        exec licash-swaps run --step 1 --fee-base 1 --fee-ppm 5000 --max 200000
+        --name swaps3 --no-contracts --lnd https://swaps-ln:8080
+        --trust-hub http://hub2:8338=0,http://hub1:8338=100000
+        --chain-via http://swaps2:8340
+    environment:
+      LICASH_SWAPS_LND_MACAROON: /lnd/data/chain/bitcoin/regtest/admin.macaroon
+      LICASH_SWAPS_LND_CERT: /lnd/tls.cert
+      LICASH_SWAPS_CHAIN: http://licash:licash@bitcoind:18443
+      LICASH_SWAPS_LOG: json
+      LICASH_SWAPS_NETWORK: regtest
+      RUST_LOG: info
+    ports:
+      - "127.0.0.1::8340"
+    volumes:
+      - swaps3:/data
+      - swaps-ln:/lnd:ro
+    depends_on:
+      bitcoind:
+        condition: service_healthy
+      swaps-ln:
+        condition: service_healthy
+      swaps2:
+        condition: service_healthy
+      hub1:
+        condition: service_healthy
+      hub2:
+        condition: service_healthy
+
   # An NWC bridge open to anyone at hub2, paying and paid over Lightning
   # through the swap provider, its accounts' Lightning Addresses at the URL
   # published on the host, which it announces on the relay.
@@ -304,3 +395,6 @@ volumes:
   bridge:
   bridge2:
   swaps-ln:
+  swaps2:
+  swaps2-ln:
+  swaps3:

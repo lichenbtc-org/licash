@@ -4,7 +4,7 @@
 
 use licash::Msat;
 use licash_api::swaps::State;
-use licash_e2e::{received, until, Eco, Wallet, OUTSIDE, SWAPS_LN};
+use licash_e2e::{received, until, Eco, Wallet, OUTSIDE, SWAPS2, SWAPS2_LN, SWAPS3, SWAPS_LN};
 use licash_wallet::{InvoiceState, Lock, LockState};
 
 /// What `wallet` paid its hubs on its payments to itself, which make the
@@ -341,5 +341,119 @@ async fn a_provider_has_a_wallet_paid_over_lightning_at_a_hub() -> anyhow::Resul
     assert_eq!(status["state"], "settled", "{status}");
     let (state, _) = eco.invoice_state(SWAPS_LN, &invoice.hash).await?;
     assert_eq!(state, "SETTLED");
+    Ok(())
+}
+
+/// The preimage `lock` was paid with.
+fn paid_with(lock: &Lock) -> [u8; 32] {
+    match lock.state {
+        LockState::Paid(preimage) => preimage,
+        _ => panic!("{lock:?} not paid"),
+    }
+}
+
+/// Rose's invoice at hub2 through swaps2, which trusts hub2 and so pays
+/// its own receipts there in notes: swaps2 stocked, and its info naming
+/// its node's invoices paid in notes at hub2.
+async fn trusted_receipt(eco: &Eco, rose: &Wallet) -> anyhow::Result<licash_wallet::Invoice> {
+    let hub2 = eco.hub(2);
+    eco.stock_by(SWAPS2, hub2, 20_000).await?;
+    rose.add_hub(hub2).await?;
+    let info = eco.swaps_info_at(eco.provider(SWAPS2)).await?;
+    let node = eco.lncli(SWAPS2_LN, &["getinfo"]).await?;
+    let lightning = info.lightning.expect("swaps2 pays invoices");
+    let notes = (lightning.notes.iter())
+        .find(|n| n.node == node["identity_pubkey"])
+        .expect("its receipts paid in notes");
+    assert!(notes.hubs.contains(&eco.info(hub2).await?.address));
+    let invoice = rose
+        .invoice_through(eco.provider(SWAPS2), hub2, Msat::sats(5_000), Some("Tea"))
+        .await?;
+    let request = invoice.request.as_deref().expect("an invoice");
+    let decoded = eco.lncli(OUTSIDE, &["decodepayreq", request]).await?;
+    assert_eq!(decoded["destination"], node["identity_pubkey"]);
+    Ok(invoice)
+}
+
+#[tokio::test]
+#[ignore = "needs the stack of apps/e2e/run.sh"]
+async fn a_provider_trusting_a_hub_pays_its_own_receipt_there_in_notes() -> anyhow::Result<()> {
+    let eco = Eco::up().await?;
+    let hub2 = eco.hub(2);
+    let (rose, ivy) = (eco.wallet("rose-trusted")?, eco.wallet("ivy")?);
+    eco.pay_in(&ivy, hub2, 30_000).await?;
+    let invoice = trusted_receipt(&eco, &rose).await?;
+    let request = invoice.request.as_deref().expect("an invoice");
+
+    // Ivy, at hub2 too, pays it through swaps2: her lock pays Rose's
+    // receipt, no Lightning payment made.
+    let lock = ivy
+        .pay_invoice_via(eco.provider(SWAPS2), hub2, request, Msat::sats(1_000))
+        .await?;
+    assert_eq!(
+        received(&rose, &invoice.hash).await?,
+        InvoiceState::Received
+    );
+    assert_eq!(available_at(&rose, hub2), Msat::sats(5_000));
+    let lock = settled(&ivy, &lock).await?;
+    assert!(matches!(lock.state, LockState::Paid(_)), "{lock:?}");
+    let payment = eco.lightning_payment_at(SWAPS2, &lock.id).await?;
+    assert_eq!(payment.state, State::Done);
+    // Its node's hold invoice was canceled, never paid by an HTLC.
+    let (state, _) = eco.invoice_state(SWAPS2_LN, &invoice.hash).await?;
+    assert_eq!(state, "CANCELED");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs the stack of apps/e2e/run.sh"]
+async fn a_provider_pays_a_peers_receipt_in_notes_for_a_lock_at_another_hub(
+) -> anyhow::Result<()> {
+    let eco = Eco::up().await?;
+    let (hub1, hub2) = (eco.hub(1), eco.hub(2));
+    let (rose, jude) = (eco.wallet("rose-chained")?, eco.wallet("jude")?);
+    eco.pay_in(&jude, hub1, 30_000).await?;
+    let invoice = trusted_receipt(&eco, &rose).await?;
+    let request = invoice.request.as_deref().expect("an invoice");
+    // swaps3 pays from its notes at hub2, which it trusts.
+    eco.stock_by(SWAPS3, hub2, 20_000).await?;
+    // Asking swaps2 anew as it starts, stocked now: it asks every 5
+    // minutes otherwise.
+    eco.restart(SWAPS3).await?;
+    let swaps3 = eco.provider(SWAPS3);
+    let node = eco.lncli(SWAPS2_LN, &["getinfo"]).await?;
+    let chained = until("swaps3 naming swaps2's node", 120, || async {
+        let Ok(info) = eco.swaps_info_at(swaps3).await else {
+            return Ok(None);
+        };
+        let notes = info.lightning.map(|l| l.notes).unwrap_or_default();
+        Ok(notes.into_iter().find(|n| n.node == node["identity_pubkey"]))
+    })
+    .await?;
+    // Through a peer: no payee's hub of its own.
+    assert!(chained.hubs.is_empty());
+
+    // Jude, at hub1 alone, where swaps2 takes nothing, pays it through
+    // swaps3, which locks to swaps2 at hub2: no Lightning payment made.
+    let refused = jude
+        .pay_invoice_via(eco.provider(SWAPS2), hub1, request, Msat::sats(1_000))
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+    let lock = jude.pay_invoice_via(swaps3, hub1, request, Msat::sats(1_000)).await?;
+    assert_eq!(
+        received(&rose, &invoice.hash).await?,
+        InvoiceState::Received
+    );
+    assert_eq!(available_at(&rose, hub2), Msat::sats(5_000));
+    let lock = settled(&jude, &lock).await?;
+    assert!(matches!(lock.state, LockState::Paid(_)), "{lock:?}");
+    let done = until("swaps3's payment done", 180, || async {
+        let payment = eco.lightning_payment_at(SWAPS3, &lock.id).await?;
+        Ok((payment.state == State::Done).then_some(payment))
+    })
+    .await?;
+    assert_eq!(done.preimage()?, Some(paid_with(&lock)));
+    let (state, _) = eco.invoice_state(SWAPS2_LN, &invoice.hash).await?;
+    assert_eq!(state, "CANCELED");
     Ok(())
 }
