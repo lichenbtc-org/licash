@@ -47,6 +47,34 @@ pub fn denominations(max_pow: u32) -> Result<Vec<Msat>, Error> {
     let whole = (0..=max_pow).map(|power| Msat::sats(1u64 << power));
     Ok(sub.chain(whole).collect())
 }
+
+/// The fewest notes `amount` is made in, of [`SUB_SAT`] and every power of
+/// two of satoshis: what an estimate made before the notes are known
+/// counts. A keyset with no note that large makes more.
+pub fn fewest_notes(amount: Msat) -> usize {
+    let mut left = amount.sub_sat().msat();
+    let mut notes = amount.sat_floor().count_ones() as usize;
+    for denom in SUB_SAT.iter().rev() {
+        notes += (left / denom) as usize;
+        left %= denom;
+    }
+    notes
+}
+
+/// The most [`fewest_notes`] of any amount up to `value`, or more.
+pub fn most_notes(value: Msat) -> usize {
+    let sats = value.sat_floor();
+    if sats == 0 {
+        return (0..=value.msat())
+            .map(|m| fewest_notes(Msat::from_msat(m)))
+            .max()
+            .unwrap_or(0);
+    }
+    // Every power of two to the largest, and the most below a satoshi:
+    // 999 msat is 15 notes.
+    (u64::BITS - sats.leading_zeros()) as usize + fewest_notes(Msat::from_msat(999))
+}
+
 pub const PUBLIC_FIELDS_BYTES: usize = 8 + 32 + 32;
 pub const MESSAGE_BYTES: usize = TAG.len() + PUBLIC_FIELDS_BYTES;
 

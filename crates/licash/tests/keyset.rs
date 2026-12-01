@@ -185,3 +185,24 @@ fn seeded_issuer_keys_are_deterministic_and_independent_per_index_and_size() {
     assert!(keyset.key(Msat::sats(16)).is_err());
     assert!(IssuerKeys::from_seed(&[5; 32], 0, 64).is_err());
 }
+
+#[test]
+fn an_amount_takes_its_fewest_notes_of_every_denomination() {
+    use licash::note::{fewest_notes, most_notes};
+    let m = Msat::from_msat;
+    assert_eq!(fewest_notes(Msat::ZERO), 0);
+    assert_eq!(fewest_notes(m(999)), 15);
+    assert_eq!(fewest_notes(m(1_000)), 1);
+    assert_eq!(fewest_notes(m(1_501)), 3);
+    assert_eq!(fewest_notes(Msat::sats(7)), 3);
+    assert_eq!(most_notes(m(4)), 4);
+    assert_eq!(most_notes(m(10)), 5);
+    // Every amount up to it takes at most as many.
+    for value in [0, 1, 9, 499, 999, 1_000, 2_500, 7_999, 1_000_000] {
+        let most = most_notes(m(value));
+        let step = (value / 500).max(1);
+        for x in (0..=value).step_by(step as usize) {
+            assert!(fewest_notes(m(x)) <= most, "{x} of {value}");
+        }
+    }
+}
