@@ -909,6 +909,7 @@ fn a_phone_pays_an_invoice_through_a_provider_when_no_hub_pays_it() {
         },
         max: 2_000,
         slack: licash_swaps::MIN_SLACK,
+        notes: Vec::new(),
     };
     let swaps = Swaps::start_paying(&hubs, 0x52, TERMS, (node.clone(), lightning));
     let phone = hubs.phone(1_000);
@@ -993,6 +994,7 @@ fn an_invoice_under_way_is_out_of_the_balance_from_the_start() {
         },
         max: 2_000,
         slack: licash_swaps::MIN_SLACK,
+        notes: Vec::new(),
     };
     let _swaps = Swaps::start_paying(&hubs, 0x52, TERMS, (node.clone(), lightning));
     let phone = hubs.phone(1_000);
@@ -1030,6 +1032,7 @@ fn a_provider_asking_more_than_usual_is_offered_and_paid_if_agreed() {
         fee: Fee { base: 500, ppm: 0 },
         max: 2_000,
         slack: licash_swaps::MIN_SLACK,
+        notes: Vec::new(),
     };
     let swaps = Swaps::start_paying(&hubs, 0x52, TERMS, (node.clone(), lightning));
     let phone = hubs.phone(1_000);
@@ -1065,6 +1068,7 @@ fn an_invoice_is_paid_through_the_next_provider_if_one_fails_before_locking() {
         },
         max: 2_000,
         slack: licash_swaps::MIN_SLACK,
+        notes: Vec::new(),
     };
     let (one, two) = (Arc::new(Fake::new()), Arc::new(Fake::new()));
     one.tip(3, [0; 32]);

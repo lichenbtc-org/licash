@@ -67,6 +67,11 @@ pub const CHAIN_SWAP_COSIGN: &str = "/v1/swaps/chain/{id}/cosign";
 pub const LIGHTNING_SWAPS: &str = "/v1/swaps/lightning";
 /// The path of [`lightning_swap_state`], as a route.
 pub const LIGHTNING_SWAP_STATE: &str = "/v1/swaps/lightning/{id}";
+/// Where a wallet asks, locking nothing, whether the provider would pay an
+/// invoice for its lock at a hub ([`LightningQuote`]), at a provider naming
+/// [`FEATURE_LIGHTNING_QUOTE`]: answered [`LightningQuoted`], or declined
+/// as the payment itself would be.
+pub const LIGHTNING_QUOTE: &str = "/v1/swaps/lightning-quote";
 
 /// Where a wallet asks a provider for an invoice paying it in notes
 /// ([`ReceiveRequest`], [`Info::receive`]).
@@ -348,6 +353,9 @@ impl Receives {
 /// LNURL-pay wants.
 pub const FEATURE_RECEIVE_EXACT: &str = "receive-exact";
 
+/// The [`Info::features`] of a provider answering [`LIGHTNING_QUOTE`].
+pub const FEATURE_LIGHTNING_QUOTE: &str = "lightning-quote";
+
 /// Ask a provider for an invoice whose payment it pays on as a lock of
 /// `amount` to `address` at hub `hub`, under `hash`, the wallet's: the
 /// invoice says `memo`, if given, to its payer. The same request again
@@ -498,6 +506,39 @@ pub struct Lightning {
     /// these blocks are its time to, its node's and the hub's downtime
     /// included, as a routing node's CLTV delta.
     pub slack: u32,
+    /// The nodes whose invoices it pays in notes, no Lightning hop, on
+    /// terms of their own: none if empty. A wallet paying such an invoice
+    /// through another provider may be declined.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Notes>,
+}
+
+/// Invoices of a node a provider pays in notes ([`Lightning::notes`]): of
+/// any amount its node asks, for [`Notes::fee`], whatever its channels
+/// pay, for a lock expiring [`Notes::blocks`] blocks above the tip, and 3,
+/// at least.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notes {
+    /// The node's public key, in hex.
+    pub node: String,
+    /// Its fee on an invoice's amount, in whole satoshis rounded up.
+    pub fee: Fee,
+    /// The blocks the client's lock outlives the tip by, at least: the
+    /// provider pays the invoice's payee by a lock of its own expiring
+    /// earlier, which leaves the payee time to claim.
+    pub blocks: u32,
+    /// The hubs of the payees it pays in notes: a payee at another is paid
+    /// over Lightning, or not at all through this provider.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hubs: Vec<Address>,
+}
+
+impl Notes {
+    /// What a lock pays to have an invoice of `msat` paid in notes.
+    pub fn pays(&self, msat: u64) -> u64 {
+        let sat = msat.div_ceil(1000);
+        sat.saturating_add(self.fee.due(sat))
+    }
 }
 
 impl Lightning {
@@ -507,6 +548,24 @@ impl Lightning {
         let sat = msat.div_ceil(1000);
         sat.saturating_add(self.fee.due(sat))
     }
+}
+
+/// Whether the provider would pay `request`, a BOLT11 invoice, for a lock
+/// at hub `from` ([`LIGHTNING_QUOTE`]): nothing is locked or recorded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LightningQuote {
+    pub from: Address,
+    pub request: String,
+}
+
+/// A provider's answer to a [`LightningQuote`]: it would pay the invoice
+/// for a lock paying `amount`, its `fee` in it, in notes if `notes`
+/// ([`Lightning::notes`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LightningQuoted {
+    pub amount: u64,
+    pub fee: u64,
+    pub notes: bool,
 }
 
 /// Swap the client's `lock` at hub `from`, which pays the provider, for a

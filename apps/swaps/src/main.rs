@@ -530,6 +530,7 @@ impl LightningArgs {
             },
             max: self.ln_max,
             slack: self.ln_slack,
+            notes: Vec::new(),
         };
         Ok(Some((node, terms)))
     }

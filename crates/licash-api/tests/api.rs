@@ -827,6 +827,7 @@ fn lightning_payment_bodies_name_their_fields_on_the_wire() {
         fee: Fee { base: 2, ppm: 5000 },
         max: 100_000,
         slack: 12,
+        notes: Vec::new(),
     };
     assert_eq!(terms.pays(10_000_000), 10_000 + 2 + 50);
     assert_eq!(terms.pays(10_000_001), 10_001 + 2 + 51);
@@ -851,6 +852,37 @@ fn lightning_payment_bodies_name_their_fields_on_the_wire() {
                "max": 100_000, "slack": 12})
     );
     assert_eq!(json(&offering), offering);
+
+    // The nodes it pays in notes, named only if any: an older wallet reads
+    // the rest as before.
+    let notes = swaps::Notes {
+        node: "03".repeat(33),
+        fee: Fee { base: 2, ppm: 5000 },
+        blocks: 65,
+        hubs: vec![hub.address()],
+    };
+    assert_eq!(notes.pays(10_000_000), terms.pays(10_000_000));
+    let paying = Lightning {
+        notes: vec![notes],
+        ..terms
+    };
+    let value = serde_json::to_value(&paying).unwrap();
+    assert_eq!(
+        value["notes"],
+        json!([{"node": "03".repeat(33), "fee": {"base": 2, "ppm": 5000}, "blocks": 65,
+                "hubs": [hub.address()]}])
+    );
+    assert_eq!(json(&paying), paying);
+    assert_eq!(swaps::LIGHTNING_QUOTE, "/v1/swaps/lightning-quote");
+    let quoted = swaps::LightningQuoted {
+        amount: 10_052,
+        fee: 52,
+        notes: true,
+    };
+    assert_eq!(
+        serde_json::to_value(&quoted).unwrap(),
+        json!({"amount": 10_052, "fee": 52, "notes": true})
+    );
 }
 
 #[test]

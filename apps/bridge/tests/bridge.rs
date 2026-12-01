@@ -144,6 +144,7 @@ async fn provider_over(
         fee: Fee { base: 2, ppm: 0 },
         max: 50_000,
         slack: 24,
+        notes: Vec::new(),
     };
     Provider::create(wallet, swaps)
         .unwrap()
