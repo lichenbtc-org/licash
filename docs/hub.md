@@ -334,7 +334,20 @@ deposits ([swaps](swaps.md)). A plain deposit, which returns no reserve,
 asked of an earlier release is still answered and followed to the end, but a
 new one is refused (`forward`), even at a hub opening no contracts. The
 preimage a deposit's payer claims its notes with lets the hub claim the
-coins to the sweep address. Unclaimed
+coins to the sweep address. Its info names the `cosign` feature: a wallet
+that received its notes asks for the hub's claim of the coin by its taproot
+key path (`POST /v1/deposit/{refund}/cosign`, MuSig2 of the hub's claim key
+and the wallet's refund key), signs it and hands it back
+(`POST /v1/deposit/{refund}/sweep`), and the hub broadcasts it: one
+signature on Bitcoin, none of the deposit's script, hash or preimage. The
+hub settles the deposit from its lock as it signs, and keeps the claim only
+signed over the one it offered, paying the sweep address, and taking the
+place of any claim made before. It waits 30 seconds after a deposit settles
+before claiming it by the script, none once its timeout is within
+`--deposit-sweep-blocks`; a claim by the script out first is left to
+confirm, and one made again at a higher rate is by the script. A hub
+downgraded to a release before alerts a key-path claim of its own as the
+coins lost, though they reached the sweep address. Unclaimed
 deposits return to their payer after a timeout. `--deposit-*` flags set
 the fee, amounts and timing (a deposit's lock lasts 36 blocks by
 default, room for the payer to activate it on Bitcoin should the hub keep

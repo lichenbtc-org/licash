@@ -108,6 +108,29 @@ the coin on chain pays, and a provider upgraded with payouts open reads
 the claims of the coins it made unsized, or takes them back, by the script
 it recorded each paying.
 
+A provider naming the `cosign` feature in its info claims coins by their
+taproot key path, the coin's two keys signing together (MuSig2): on Bitcoin
+a claim then shows a single signature, like any taproot spend, none of the
+HTLC's script, hash or preimage. A wallet paid out tells the provider the
+preimage directly (`POST /v1/swaps/chain/ID/cosign`) with its claim and a
+nonce of its own; the provider records its lock paid, then signs last, and
+the wallet broadcasts the claim by the key path in place of the one by the
+script. A wallet whose deposit's notes are received asks the provider for
+its claim of the coin by the key path (`POST /v1/swaps/deposit/HASH/cosign`),
+signs it and hands it back (`POST /v1/swaps/deposit/HASH/sweep`); the
+provider keeps it only signed over the claim it offered, paying it, and
+taking the place of any claim made before, and broadcasts it. Its service
+waits 30 seconds after a deposit is paid on before claiming it by the
+script. Any failure leaves the claim by the script, as before: the key path
+is one attempt, retried by nothing. A claim by the script out already is
+left to confirm, the one by the key path being lighter and so no
+replacement at the same rate; one made again at a higher rate as the
+timeout nears is by the script. Nothing is stored in a new format but the
+wallet's claims by the key path, in tables of their own: a provider or
+wallet downgraded to a release before reads a key-path spend of its coin as
+someone else's (a payout refunded, a deposit's coin lost), though the coins
+went where they should.
+
 A wallet pays for a coin to open a recovery contract with as any payout, to
 its own address (see `open-contract --with-notes` in the wallet's reference),
 then opens the contract on it. Lightning pays for such a coin in two steps:

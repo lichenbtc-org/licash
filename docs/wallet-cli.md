@@ -202,7 +202,11 @@ left, at the higher of its hub's height and the chain's as the wallet knows
 it. A deposit never received is taken back after its timeout with `refund
 <hash> --to <address> --chain <url>`. Its preimage and refund key are drawn
 at random, not from the seed: pay it only from this wallet's file, and
-resume within the blocks after.
+resume within the blocks after. Once its notes are received, a wallet whose
+provider (or hub) names the `cosign` feature signs the provider's claim of
+the coin by its taproot key path with it, so the claim shows on Bitcoin as
+a single signature, none of the deposit's script or hash; should that
+fail, the provider claims by the script, as before.
 
 Deposits asked of a hub itself under earlier releases are still listed,
 taken on by `resume` and refunded as above. Their refund keys derive from
@@ -283,11 +287,15 @@ top of the amount (the claim's fee, the provider's and the hub's). Without
 the relays its hubs name) that pays the amount out within `--max-fee`: one
 it paid out through before, else the cheapest.
 `payouts --chain <url>` takes the payouts under way on and broadcasts their
-claims: run it until the payout is done. A claim still in no block fewer
+claims: run it until the payout is done. Of a provider naming the `cosign`
+feature, the wallet tells it the preimage directly and the two sign the
+claim together by the coin's taproot key path before anything is
+broadcast: on Bitcoin a single signature, none of the lock's script, hash
+or preimage (the claim by the script otherwise). A claim still in no block fewer
 than 12 blocks before the provider may take its coin back is made again at
-twice its fee, doubling every 3 blocks (16 times at most), the address paid
-that much less: the preimage is out by then, and the provider's refund would
-lose the whole amount.
+twice its fee, by the script, doubling every 3 blocks (16 times at most), the
+address paid that much less: the preimage is out by then, and the provider's
+refund would lose the whole amount.
 
 `cold set <key> --threshold <sat>` withdraws to cold storage, an external
 wallet named by the extended public key of its account: a `zpub` (`vpub`

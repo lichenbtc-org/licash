@@ -350,6 +350,13 @@ a hub it names if the app trusts none. An amount no provider pays out offers
 about the most one does instead (its largest coin less the claim's fee, and
 no more than the notes there pay), with a button to send that.
 
+Payouts and moves on Bitcoin claim their coins by the taproot key path when
+the provider (or hub) names the `cosign` feature: the app and the provider
+sign the claim together (for a payout, the app telling it the preimage
+directly), so the
+claim shows on Bitcoin as a single signature, none of the swap's script,
+hash or preimage. Should that fail, the claim is by the script, as before.
+
 A Lightning Address (`name@domain`) or an LNURL-pay code (`lnurl1…`, with
 or without `lightning:`) is paid as an invoice its payee's service makes: the
 app asks the service what it takes (over HTTPS, or HTTP to an onion service,
