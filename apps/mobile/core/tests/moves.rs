@@ -1186,6 +1186,56 @@ fn a_phone_is_paid_over_lightning_through_a_provider_when_no_hub_takes_it() {
     drop(swaps);
 }
 
+#[test]
+fn a_phone_is_paid_over_lightning_at_an_extra_code_through_a_provider() {
+    let hubs = Hubs::start();
+    let phone = hubs.phone(1_000);
+    let code = phone.add_code("Shop".into()).unwrap();
+    let node = Arc::new(Fake::new());
+    node.tip(3, [0; 32]);
+    let terms = licash_swaps::ReceiveTerms::default();
+    let swaps = Swaps::start_receiving(&hubs, 0x56, TERMS, (node.clone(), terms));
+    for _ in 0..50 {
+        phone.refresh_providers().unwrap();
+        if phone.provider_takes_lightning().unwrap() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(phone.ask_code_invoice_for(9, 500, None).is_err());
+    let before = held(&hubs, &phone, 1);
+    let invoice = phone
+        .ask_code_invoice_for(code.index, 500, Some("Lunch".into()))
+        .unwrap();
+    assert_eq!((invoice.amount, invoice.asks), (495, Some(500)));
+    let hash: [u8; 32] = hex::decode(&invoice.hash).unwrap().try_into().unwrap();
+    let cltv = node.held_cltv(hash).unwrap() as u32;
+    node.pay_held(hash, 3 + cltv);
+    let mut followed = None;
+    for _ in 0..50 {
+        let now = phone
+            .follow_code_invoice(code.index, invoice.hash.clone())
+            .unwrap();
+        let done = now.state == State::Done;
+        followed = Some(now);
+        if done {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let followed = followed.unwrap();
+    assert_eq!(followed.state, State::Done, "{followed:?}");
+    // The code's, not the wallet's own, until it is collected.
+    assert!(phone.follow_invoice(invoice.hash.clone()).is_err());
+    assert_eq!(held(&hubs, &phone, 1), before);
+    let at = phone.codes().unwrap().remove(0);
+    assert_eq!((at.received, at.payments), (495, 1));
+    phone.collect().unwrap();
+    let after = held(&hubs, &phone, 1);
+    assert!(after > before && after < before + 495, "{before} {after}");
+    drop(swaps);
+}
+
 /// Bitcoin as no light client tells it: the wallets here have no coins.
 struct NoBlocks;
 

@@ -252,12 +252,14 @@ impl Wallet {
     /// Lightning at a hub trusted for least, or for a little more if it
     /// pays its own invoices there in notes ([`receiving_through`]), for an
     /// invoice paying the wallet `amount`, or, `invoiced`, asking the payer
-    /// `amount`, its fee in it: None if no provider takes it.
+    /// `amount`, its fee in it: None if no provider takes it. Paying extra
+    /// code `code`, if given, whose address alone the provider learns.
     pub(super) fn provider_invoice(
         &self,
         amount: u64,
         invoiced: bool,
         memo: Option<&str>,
+        code: Option<u32>,
     ) -> Result<Option<Result<licash_wallet::Invoice, licash_wallet::Error>>, LicashError> {
         // Its fee, whether paid in notes, what it pays the wallet, at which
         // hub, through which.
@@ -279,8 +281,16 @@ impl Wallet {
             return Ok(None);
         };
         let (_, _, paid, hub, provider) = offers.swap_remove(best);
-        let asked = self.wallet.invoice_through(&provider, &hub, paid, memo);
-        Ok(Some(self.operation(asked)))
+        let asked = match code {
+            Some(index) => {
+                let asked = self
+                    .wallet
+                    .invoice_at_code(index, &provider, &hub, paid, memo);
+                self.operation(asked)
+            }
+            None => self.operation(self.wallet.invoice_through(&provider, &hub, paid, memo)),
+        };
+        Ok(Some(asked))
     }
 }
 

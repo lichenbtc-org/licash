@@ -740,8 +740,8 @@ impl Wallet {
     ) -> Result<LightningInvoice, LicashError> {
         let _timed = crate::log::timed("ask_invoice");
         let memo = said(memo)?;
-        match self.provider_invoice(amount, false, memo.as_deref())? {
-            Some(asked) => self.invoice_now(asked),
+        match self.provider_invoice(amount, false, memo.as_deref(), None)? {
+            Some(asked) => self.invoice_now(asked, None),
             None => Err(LicashError::invalid(format!(
                 "no swap provider takes {amount} sat over Lightning at a hub you trust now"
             ))),
@@ -759,13 +759,52 @@ impl Wallet {
     ) -> Result<LightningInvoice, LicashError> {
         let _timed = crate::log::timed("ask_invoice_for");
         let memo = said(memo)?;
-        match self.provider_invoice(invoiced, true, memo.as_deref())? {
-            Some(asked) => self.invoice_now(asked),
+        match self.provider_invoice(invoiced, true, memo.as_deref(), None)? {
+            Some(asked) => self.invoice_now(asked, None),
             None => Err(LicashError::invalid(format!(
                 "no swap provider takes an invoice of {invoiced} sat over Lightning at a hub \
                  you trust now"
             ))),
         }
+    }
+
+    /// [`Wallet::ask_invoice_for`], paying extra code `index` instead of
+    /// the wallet's own: the provider and the payer's invoice show that
+    /// code's address alone, as its payment code does. Its notes are taken
+    /// by that code, and paid on to the wallet as what it collects is.
+    /// Followed by [`Wallet::follow_code_invoice`].
+    pub fn ask_code_invoice_for(
+        &self,
+        index: u32,
+        invoiced: u64,
+        memo: Option<String>,
+    ) -> Result<LightningInvoice, LicashError> {
+        let _timed = crate::log::timed("ask_code_invoice_for");
+        let memo = said(memo)?;
+        match self.provider_invoice(invoiced, true, memo.as_deref(), Some(index))? {
+            Some(asked) => self.invoice_now(asked, Some(index)),
+            None => Err(LicashError::invalid(format!(
+                "no swap provider takes an invoice of {invoiced} sat over Lightning at a hub \
+                 you trust now"
+            ))),
+        }
+    }
+
+    /// [`Wallet::follow_invoice`], of an invoice paying extra code `index`
+    /// ([`Wallet::ask_code_invoice_for`]).
+    pub fn follow_code_invoice(
+        &self,
+        index: u32,
+        hash: String,
+    ) -> Result<LightningInvoice, LicashError> {
+        let _timed = crate::log::timed("follow_code_invoice");
+        let lane = Lane::Of(licash::crypto::tagged_hash(
+            "licash/mobile/invoice",
+            &[hash.as_bytes()],
+        ));
+        let followed =
+            (self.runtime).block_on(in_lane(lane, self.wallet.follow_code_invoice(index, &hash)));
+        self.invoice_now(followed, Some(index))
     }
 
     /// Take on the invoice of `hash`, as [`Wallet::ask_invoice`] asked for
@@ -781,7 +820,7 @@ impl Wallet {
         let followed = self
             .runtime
             .block_on(in_lane(lane, self.wallet.follow_invoice(&hash)));
-        self.invoice_now(followed)
+        self.invoice_now(followed, None)
     }
 
     /// What the wallet holds at each hub it trusts.
@@ -1974,16 +2013,22 @@ impl Wallet {
 }
 
 impl Wallet {
-    /// Where an invoice taken on stands: as kept, with why, while its hub
-    /// is yet to answer, which it is asked again until it does.
+    /// Where an invoice taken on stands, of extra code `code` if given: as
+    /// kept, with why, while its hub is yet to answer, which it is asked
+    /// again until it does.
     fn invoice_now(
         &self,
         followed: Result<licash_wallet::Invoice, licash_wallet::Error>,
+        code: Option<u32>,
     ) -> Result<LightningInvoice, LicashError> {
         match followed {
             Ok(invoice) => Ok(lightning_invoice(&invoice, None)),
             Err(licash_wallet::Error::Pending { id, reason }) => {
-                let mut invoices = self.wallet.invoices()?.into_iter();
+                let invoices = match code {
+                    Some(index) => self.wallet.code_invoices(index)?,
+                    None => self.wallet.invoices()?,
+                };
+                let mut invoices = invoices.into_iter();
                 match invoices.find(|i| i.hash == id) {
                     Some(invoice) => Ok(lightning_invoice(&invoice, Some(reason))),
                     None => Err(LicashError::Pending { reason }),
