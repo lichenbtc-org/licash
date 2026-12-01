@@ -55,32 +55,51 @@ pub fn remake<E>(
     rate: FeeRate,
     build: impl Fn(FeeRate) -> Result<Transaction, E>,
 ) -> Result<Option<Transaction>, E> {
-    let fee = |tx: &Transaction| {
-        let paid = tx.output.iter().map(|o| o.value).sum();
-        value.checked_sub(paid).unwrap_or(Amount::ZERO)
-    };
-    let mut tx = build(rate)?;
     let Some(old) = old else {
-        return Ok(Some(tx));
+        return build(rate).map(Some);
     };
-    // More fee, and more per weight: `fee / weight` above the old one's.
-    let outbids = |tx: &Transaction| {
-        let per = |tx: &Transaction, of: &Transaction| {
-            u128::from(fee(tx).to_sat()) * u128::from(of.weight().to_wu())
-        };
-        fee(tx) > fee(old) && per(tx, old) > per(old, tx)
-    };
-    if !outbids(&tx) {
+    // Paying `rate` already: a heavier spend at that rate, its fee rounded
+    // up, would seem to pay a hair more.
+    if rate
+        .fee_wu(old.weight())
+        .is_some_and(|due| fee(old, value) >= due)
+    {
         return Ok(None);
     }
-    if !replaces(fee(&tx), tx.vsize() as u64, fee(old)) {
-        let least = fee(old).to_sat().saturating_add(tx.vsize() as u64);
+    let mut tx = build(rate)?;
+    if !outbids(old, &tx, value) {
+        return Ok(None);
+    }
+    if !replaces(fee(&tx, value), tx.vsize() as u64, fee(old, value)) {
+        let least = fee(old, value).to_sat().saturating_add(tx.vsize() as u64);
         let per_kwu = least
             .saturating_mul(1_000)
             .div_ceil(tx.weight().to_wu().max(1));
         tx = build(FeeRate::from_sat_per_kwu(per_kwu))?;
     }
-    Ok((replaces(fee(&tx), tx.vsize() as u64, fee(old)) && outbids(&tx)).then_some(tx))
+    Ok(takes_place(old, &tx, value).then_some(tx))
+}
+
+/// Whether `new` may take the place of `old`, two spends of a coin worth
+/// `value`, as [`remake`] makes them: a higher fee and a higher fee rate,
+/// by the relay's increment ([`replaces`]).
+pub fn takes_place(old: &Transaction, new: &Transaction, value: Amount) -> bool {
+    outbids(old, new, value) && replaces(fee(new, value), new.vsize() as u64, fee(old, value))
+}
+
+/// What `tx`, a spend of a coin worth `value`, leaves its miners.
+fn fee(tx: &Transaction, value: Amount) -> Amount {
+    let paid = tx.output.iter().map(|o| o.value).sum();
+    value.checked_sub(paid).unwrap_or(Amount::ZERO)
+}
+
+/// Whether `tx` pays more fee than `old`, and more per weight: `fee /
+/// weight` above the old one's.
+fn outbids(old: &Transaction, tx: &Transaction, value: Amount) -> bool {
+    let per = |tx: &Transaction, of: &Transaction| {
+        u128::from(fee(tx, value).to_sat()) * u128::from(of.weight().to_wu())
+    };
+    fee(tx, value) > fee(old, value) && per(tx, old) > per(old, tx)
 }
 
 #[cfg(test)]
@@ -162,6 +181,42 @@ mod tests {
         let heavy = spend(TWO).unwrap();
         let cheaper = FeeRate::from_sat_per_vb_u32(2);
         assert_eq!(remake(Some(&heavy), value, cheaper, light).unwrap(), None);
+    }
+
+    /// A spend paying the rate already stays, whatever a heavier one at
+    /// that rate pays once its fee is rounded up: a rate of an odd number
+    /// of satoshis per 1,000 weight units, say.
+    #[test]
+    fn a_spend_paying_the_rate_is_kept_at_that_rate() {
+        let value = Amount::from_sat(10_000);
+        let fee = |tx: &Transaction| 10_000 - tx.output[0].value.to_sat();
+        for per_kwu in 250..1_250 {
+            let rate = FeeRate::from_sat_per_kwu(per_kwu);
+            let first = light(rate).unwrap();
+            assert!(fee(&first) >= rate.fee_wu(first.weight()).unwrap().to_sat());
+            assert_eq!(
+                remake(Some(&first), value, rate, spend).unwrap(),
+                None,
+                "{rate}"
+            );
+            assert!(takes_place(
+                &first,
+                &spend(FeeRate::from_sat_per_vb_u32(8)).unwrap(),
+                value
+            ));
+            assert!(!takes_place(&first, &first, value));
+        }
+    }
+
+    /// Of a spend paying no less than `rate` would, `takes_place` agrees
+    /// with [`remake`].
+    #[test]
+    fn a_spend_takes_the_place_of_another_as_remade() {
+        let value = Amount::from_sat(10_000);
+        let first = spend(ONE).unwrap();
+        let next = remake(Some(&first), value, TWO, spend).unwrap().unwrap();
+        assert!(takes_place(&first, &next, value));
+        assert!(!takes_place(&next, &first, value));
     }
 
     const TWO: FeeRate = FeeRate::from_sat_per_vb_u32(2);
