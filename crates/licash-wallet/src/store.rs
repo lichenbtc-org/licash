@@ -11,6 +11,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
+use licash::amount::Msat;
 use licash_store::Kind;
 use rusqlite::{Connection, Transaction};
 
@@ -18,12 +19,17 @@ use crate::Error;
 
 pub(crate) use licash_store::now;
 
-/// The component the wallet's tables are, and its version. 6 holds notes
-/// of the note format v5 (a message without a nonce); a file of 5 holds
-/// v4 notes, one of 4 v3 notes and grants, one of 3 v2 notes, which this
-/// version cannot spend.
+/// The component the wallet's tables are, and its version. 7 holds notes
+/// of the note format v6, its amounts of notes in millisatoshis; a file of
+/// 6 holds v5 notes (a message without a nonce) counted in whole
+/// satoshis, one of 5 v4 notes, one of 4 v3 notes and grants, one of 3 v2
+/// notes, which this version cannot spend.
 const COMPONENT: &str = "wallet";
-const VERSION: i64 = 6;
+const VERSION: i64 = 7;
+
+// Amounts of notes (denominations, payments, locks, fees of a hub or a
+// provider) are millisatoshis; amounts on Bitcoin (a deposit, a payout's
+// coin and budget) whole satoshis, as each table says.
 
 /// A stage of an operation is a table of its own where its columns are
 /// known together (the terms of a deposit, the claim of a payout, a lock's
@@ -31,6 +37,7 @@ const VERSION: i64 = 6;
 /// none that it was not. One optional value written alone is a nullable
 /// column.
 const SCHEMA: &str = "
+-- Amounts in millisatoshis unless said to be in satoshis.
 CREATE TABLE meta (
     one INTEGER PRIMARY KEY CHECK (one = 1),
     -- The owner's seed, unless the application keeps it elsewhere.
@@ -208,6 +215,7 @@ CREATE TABLE deposits (
     hub INTEGER NOT NULL REFERENCES hubs (id),
     preimage BLOB NOT NULL CHECK (length(preimage) = 32),
     refund_key BLOB NOT NULL,
+    -- In satoshis, as `pays`: amounts on Bitcoin.
     amount INTEGER NOT NULL CHECK (amount >= 0),
     -- What its payment is to be, as asked: the hub's terms are held to it.
     pays INTEGER NOT NULL CHECK (pays >= 0),
@@ -267,8 +275,8 @@ CREATE TABLE receipts (
 -- provider (in locks, under that hash) is made at from_hub. The provider
 -- locks a coin on chain under the same hash, which the wallet claims
 -- paying `script` (`address`, as shown) exactly `amount`, its fee the rest
--- of the coin, `budget` at most. `fee` is the provider's, its miners'
--- included. `blind` is the secret the payee's scan key of a silent payment
+-- of the coin, `budget` at most, both in satoshis. `fee` is the
+-- provider's, its miners' included, in millisatoshis. `blind` is the secret the payee's scan key of a silent payment
 -- address is blinded by before the provider is asked its share of it.
 CREATE TABLE payouts (
     hash BLOB PRIMARY KEY CHECK (length(hash) = 32),
@@ -295,7 +303,7 @@ CREATE TABLE payout_terms (
     timeout_height INTEGER NOT NULL,
     share BLOB CHECK (share IS NULL OR length(share) = 33)
 ) STRICT;
--- The coin once found where the provider says, worth `value`, and the
+-- The coin once found where the provider says, worth `value` satoshis, and the
 -- claim once made, broadcast until it confirms: the preimage is public from
 -- revealed_at on. scanned_height is the last block looked in for the coin's
 -- spend, spent_height the block of the claim.
@@ -386,6 +394,7 @@ CREATE TABLE silent_blocks (
 CREATE TABLE silent_coins (
     txid BLOB NOT NULL,
     vout INTEGER NOT NULL,
+    -- In satoshis, as every coin's.
     value INTEGER NOT NULL CHECK (value >= 0),
     output BLOB NOT NULL,
     tweak BLOB NOT NULL,
@@ -427,6 +436,7 @@ CREATE TABLE cold_coins (
     txid BLOB NOT NULL,
     vout INTEGER NOT NULL,
     idx INTEGER NOT NULL,
+    -- In satoshis.
     value INTEGER NOT NULL CHECK (value >= 0),
     height INTEGER NOT NULL,
     spent_height INTEGER,
@@ -567,7 +577,29 @@ fn suffixed(path: &Path, suffix: &str) -> std::path::PathBuf {
     name.into()
 }
 
-/// A u64 as SQLite's i64: an error beyond it, not a lesser amount.
-pub(crate) fn sql(value: u64) -> Result<i64, Error> {
-    Ok(licash_store::sat(value)?)
+/// A u64, or the millisatoshis of an [`Msat`], as SQLite's i64: an error
+/// beyond it, not a lesser amount.
+pub(crate) fn sql(value: impl Into<Stored>) -> Result<i64, Error> {
+    Ok(licash_store::sat(value.into().0)?)
+}
+
+/// What [`sql`] stores: a count, satoshis on Bitcoin, or millisatoshis of
+/// notes.
+pub(crate) struct Stored(u64);
+
+impl From<u64> for Stored {
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+
+impl From<Msat> for Stored {
+    fn from(value: Msat) -> Self {
+        Self(value.msat())
+    }
+}
+
+/// Millisatoshis read back from SQLite, as [`sql`] stored them.
+pub(crate) fn msat(value: i64) -> Msat {
+    Msat::from_msat(value as u64)
 }

@@ -9,7 +9,10 @@
 //! its own lock in turn. If the provider never locks, the wallet's lock is
 //! refunded once expired, as [`Wallet::resume`] follows it.
 
-use licash::spend::{lock_hash, ProposalId};
+use licash::{
+    amount::Msat,
+    spend::{lock_hash, ProposalId},
+};
 use licash_api::{
     swaps::{self, State as Theirs},
     Code, Info,
@@ -44,8 +47,8 @@ pub const SWAP_ROOM: u32 = 6;
 /// its provider asks more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SwapLimits {
-    /// The provider's fee at most, in sat.
-    pub fee: u64,
+    /// The provider's fee at most.
+    pub fee: Msat,
     /// The provider's margin at most at the hub swapped to, in blocks: how
     /// much longer than [`SWAP_WINDOW`] the wallet's notes stay locked if it
     /// never locks.
@@ -58,9 +61,9 @@ impl SwapLimits {
     /// there, at a hub of the usual response window of 144 blocks: its lock
     /// outlasts that window, and the refund request that forces the
     /// preimage out of the hub.
-    pub fn usual(amount: u64) -> Self {
+    pub fn usual(amount: Msat) -> Self {
         let fee = licash_api::Fee {
-            base: 100,
+            base: Msat::sats(100),
             ppm: 10_000,
         };
         Self {
@@ -76,9 +79,9 @@ pub struct SwapQuote {
     /// What it said of itself.
     pub info: swaps::Info,
     /// What it swaps: at least what was asked.
-    pub amount: u64,
+    pub amount: Msat,
     /// Its fee on the amount, which the wallet's lock pays on top.
-    pub fee: u64,
+    pub fee: Msat,
     /// Blocks its lock at the hub swapped to expires before the wallet's,
     /// at least.
     pub margin: u32,
@@ -94,9 +97,9 @@ pub struct Swap {
     pub from: String,
     pub to: String,
     /// What the wallet gets at `to`.
-    pub amount: u64,
+    pub amount: Msat,
     /// The provider's fee, which the wallet's lock pays on top.
-    pub fee: u64,
+    pub fee: Msat,
     /// The wallet's lock to the provider at `from`, once made.
     pub lock: Option<String>,
     /// The provider's lock to the wallet at `to`, once made.
@@ -124,7 +127,7 @@ struct Record {
     preimage: [u8; 32],
     from: (i64, String),
     to: String,
-    amount: u64,
+    amount: Msat,
     theirs: Option<[u8; 32]>,
     open: bool,
 }
@@ -141,7 +144,7 @@ impl<T: Transport> Wallet<T> {
         provider: &str,
         from: &str,
         to: &str,
-        amount: u64,
+        amount: Msat,
         limits: SwapLimits,
     ) -> Result<Swap, Error> {
         self.swap_within(provider, from, to, amount, limits, None)
@@ -156,9 +159,9 @@ impl<T: Transport> Wallet<T> {
         provider: &str,
         from: &str,
         to: &str,
-        amount: u64,
+        amount: Msat,
         limits: SwapLimits,
-        costs: Option<u64>,
+        costs: Option<Msat>,
     ) -> Result<Swap, Error> {
         // Boxed: a swap's future is deep, and nested in its callers'.
         Box::pin(self.swapping(provider, from, to, amount, limits, costs)).await
@@ -169,13 +172,13 @@ impl<T: Transport> Wallet<T> {
         provider: &str,
         from: &str,
         to: &str,
-        amount: u64,
+        amount: Msat,
         limits: SwapLimits,
-        costs: Option<u64>,
+        costs: Option<Msat>,
     ) -> Result<Swap, Error> {
         let provider = hub_url(provider)?;
         let (from, to) = (hub_url(from)?, hub_url(to)?);
-        if amount == 0 {
+        if amount.is_zero() {
             return Err(Error::Invalid("nothing to swap".into()));
         }
         let (from_hub, to_hub) = (self.hub(&from)?.0, self.hub(&to)?.0);
@@ -254,7 +257,7 @@ impl<T: Transport> Wallet<T> {
                 return Err(e);
             }
         };
-        tracing::info!(hash = %hex::encode(hash), %provider, %from, %to, amount, fee, "swapping");
+        tracing::info!(hash = %hex::encode(hash), %provider, %from, %to, %amount, %fee, "swapping");
         match self.send_lock(&from, &prepared).await {
             Ok(_) | Err(Error::Pending { .. }) => {}
             Err(e) => {
@@ -478,7 +481,7 @@ impl<T: Transport> Wallet<T> {
                         preimage: r.get(1)?,
                         from: (r.get(2)?, r.get(3)?),
                         to: r.get(4)?,
-                        amount: r.get::<_, i64>(5)? as u64,
+                        amount: crate::store::msat(r.get::<_, i64>(5)?),
                         theirs: r.get(6)?,
                         open: r.get(7)?,
                     })
@@ -500,12 +503,12 @@ impl<T: Transport> Wallet<T> {
         provider: &str,
         from: &str,
         to: &str,
-        amount: u64,
+        amount: Msat,
         limits: SwapLimits,
     ) -> Result<SwapQuote, Error> {
         let provider = hub_url(provider)?;
         let (from, to) = (hub_url(from)?, hub_url(to)?);
-        if amount == 0 {
+        if amount.is_zero() {
             return Err(Error::Invalid("nothing to swap".into()));
         }
         let ((from_hub, from_info), (to_hub, to_info)) = (self.hub(&from)?, self.hub(&to)?);
@@ -636,7 +639,7 @@ impl<T: Transport> Wallet<T> {
 /// What a swap costs on the terms its provider offers.
 struct Terms {
     /// The provider's fee.
-    fee: u64,
+    fee: Msat,
     /// Blocks its lock at `to` expires before the wallet's, at least.
     margin: u32,
     /// The expiry of the wallet's lock at `from`.
@@ -652,10 +655,10 @@ fn terms(
     offer: &swaps::Info,
     (from, from_info): (&str, &Info),
     (to, to_info): (&str, &Info),
-    amount: u64,
+    amount: Msat,
     limits: SwapLimits,
 ) -> Result<Terms, Error> {
-    if amount == 0 {
+    if amount.is_zero() {
         return Err(Error::Invalid("nothing to swap".into()));
     }
     let (Some(_), Some(at_to)) = (offer.hub(&from_info.address), offer.hub(&to_info.address))
@@ -684,7 +687,7 @@ fn terms(
             agreed: limits.fee,
             asked: fee,
             reason: format!(
-                "provider {provider} asks {fee} sat to swap {amount}, more than {}",
+                "provider {provider} asks {fee} to swap {amount}, more than {}",
                 limits.fee
             ),
         });
@@ -743,8 +746,8 @@ fn swap_of(r: &Row<'_>) -> rusqlite::Result<Swap> {
         provider: r.get(1)?,
         from: r.get(2)?,
         to: r.get(3)?,
-        amount: r.get::<_, i64>(4)? as u64,
-        fee: r.get::<_, i64>(5)? as u64,
+        amount: crate::store::msat(r.get::<_, i64>(4)?),
+        fee: crate::store::msat(r.get::<_, i64>(5)?),
         lock: r.get::<_, Option<[u8; 32]>>(6)?.map(hex::encode),
         theirs: r.get::<_, Option<[u8; 32]>>(7)?.map(hex::encode),
         state,

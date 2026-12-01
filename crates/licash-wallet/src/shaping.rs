@@ -1,9 +1,15 @@
 //! A common note distribution for every wallet client: within a note
 //! budget, use the smallest possible largest denomination. No contract's
 //! cap or wallet identity is encoded in the distribution.
+//!
+//! Notes below a satoshi are made in the fewest notes, never split into
+//! for room: what is below a satoshi of any amount takes at most
+//! [`SUB_SAT_ROOM`] of them, which the note budget leaves aside. Past that,
+//! they count as any note, so that reminting merges them.
 
 use licash::{
     address::{Address, Ephemeral},
+    amount::Msat,
     claim::Branch,
     crypto::tagged_hash,
     note::Keyset,
@@ -14,18 +20,37 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::coins::{self, Selection, MAX_INPUTS};
 use crate::{
-    denominated_outputs, denominations, hub_url, invalid, now, sql, take, Error, Transport, Wallet,
+    denominated_outputs, denominations, hub_url, invalid, msat, now, sql, take, Error, Transport,
+    Wallet,
 };
 
 const DAY: i64 = 24 * 60 * 60;
 const STALE: i64 = 7 * DAY;
+
+/// The most notes below a satoshi the note budget leaves aside: the most
+/// the fewest notes of any amount below a satoshi take (999 msat).
+pub(crate) const SUB_SAT_ROOM: usize = 15;
+
+/// The notes of `denoms` the note budget counts: every note of a satoshi
+/// or more, and those below past [`SUB_SAT_ROOM`].
+fn counted(denoms: impl IntoIterator<Item = Msat>) -> usize {
+    let (mut whole, mut below) = (0usize, 0usize);
+    for denom in denoms {
+        if denom.is_whole_sat() {
+            whole += 1;
+        } else {
+            below += 1;
+        }
+    }
+    whole + below.saturating_sub(SUB_SAT_ROOM)
+}
 
 impl crate::Sent {
     /// Whether this operation rearranges `owner`'s notes, rather than
     /// paying an amount away. Ordinary sends reject zero amounts and
     /// renewals always leave a positive amount.
     pub fn is_optimization(&self, owner: &Address) -> bool {
-        self.amount == 0 && self.payee == *owner
+        self.amount.is_zero() && self.payee == *owner
     }
 }
 
@@ -35,8 +60,8 @@ impl crate::Sent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OptimizationQuote {
     pub hub: String,
-    pub value: u64,
-    pub fee: u64,
+    pub value: Msat,
+    pub fee: Msat,
     pub notes_before: usize,
     pub notes_after: usize,
 }
@@ -54,7 +79,7 @@ enum Mode {
     /// Read-only scheduling: automatic authority, ignoring temporary waits.
     Future,
     Manual {
-        max_fee: u64,
+        max_fee: Msat,
     },
 }
 
@@ -113,7 +138,8 @@ impl<T: Transport> Wallet<T> {
                         |r| r.get(0),
                     )?)
                 })?;
-                if within_daily_budget(value.try_into().map_err(invalid)?, 0, remint.quote.fee) {
+                let value = Msat::from_msat(value.try_into().map_err(invalid)?);
+                if within_daily_budget(value, Msat::ZERO, remint.quote.fee) {
                     return Ok(true);
                 }
             }
@@ -129,11 +155,11 @@ impl<T: Transport> Wallet<T> {
         let (hub, info) = self.hub(&url)?;
         self.agreed_fees(hub, &url, &info)?;
         Ok(self
-            .remint_plan(hub, &url, &info, Mode::Manual { max_fee: u64::MAX }, now())?
+            .remint_plan(hub, &url, &info, Mode::Manual { max_fee: Msat::MAX }, now())?
             .map(|remint| remint.quote))
     }
 
-    /// Explicitly optimize notes at `url`, paying at most `max_fee` sat.
+    /// Explicitly optimize notes at `url`, paying at most `max_fee`.
     /// This bypasses automatic rest and daily-budget guards, but never
     /// contract ceilings or the unlinked-input rule. A fee refusal is not
     /// retried at a higher price. None if no improvement is available or
@@ -141,7 +167,7 @@ impl<T: Transport> Wallet<T> {
     pub async fn optimize_notes(
         &self,
         url: &str,
-        max_fee: u64,
+        max_fee: Msat,
     ) -> Result<Option<Optimization>, Error> {
         self.optimize_at(url, Mode::Manual { max_fee }).await
     }
@@ -203,7 +229,7 @@ impl<T: Transport> Wallet<T> {
         if let Mode::Manual { max_fee } = mode {
             if remint.quote.fee > max_fee {
                 return Err(Error::Invalid(format!(
-                    "optimizing costs {} sat, more than the limit of {max_fee}",
+                    "optimizing costs {}, more than the limit of {max_fee}",
                     remint.quote.fee
                 )));
             }
@@ -258,7 +284,7 @@ impl<T: Transport> Wallet<T> {
             Ok(false) | Err(Error::NoteTaken) => return Ok(None),
             Err(e) => return Err(e),
         }
-        tracing::info!(%url, fee = remint.quote.fee, before = remint.quote.notes_before,
+        tracing::info!(%url, fee = %remint.quote.fee, before = remint.quote.notes_before,
             after = remint.quote.notes_after, "optimizing notes");
         if let Err(e) = self.advance(&id).await {
             if matches!(&e, Error::Refused { problem, .. } if problem.code == licash_api::Code::Fee)
@@ -290,7 +316,7 @@ impl<T: Transport> Wallet<T> {
         mode: Mode,
         at: i64,
     ) -> Result<Option<Remint>, Error> {
-        type Row = (u64, [u8; 33], [u8; 32], bool, Option<i64>);
+        type Row = (Msat, [u8; 33], [u8; 32], bool, Option<i64>);
         let rows: Vec<Row> = self.store.read(|c| {
             let mut stmt = c.prepare(
                 "SELECT n.denom, n.y, n.keyset, n.unlinked = 1 AND n.session IS NULL, n.unlinked_at
@@ -300,7 +326,7 @@ impl<T: Transport> Wallet<T> {
             )?;
             let rows = stmt.query_map([hub], |r| {
                 Ok((
-                    r.get::<_, i64>(0)? as u64,
+                    msat(r.get::<_, i64>(0)?),
                     r.get(1)?,
                     r.get(2)?,
                     r.get(3)?,
@@ -314,7 +340,8 @@ impl<T: Transport> Wallet<T> {
         };
         let noise = self.shape_noise("licash/shaping/target", &first.1);
         let target = 18 + (noise % 7) as usize;
-        let pressure = rows.len() >= 28 + (noise % 5) as usize;
+        let held = counted(rows.iter().map(|r| r.0));
+        let pressure = held >= 28 + (noise % 5) as usize;
         let rest = match mode {
             Mode::Automatic => self.shape_rest(&first.1, pressure),
             Mode::Manual { .. } | Mode::Future => 0,
@@ -330,7 +357,7 @@ impl<T: Transport> Wallet<T> {
         let mut best: Option<Remint> = None;
         // The healthy band is fixed. A newly drawn target must not turn
         // yesterday's healthy 24-note layout into recurring paid work.
-        let before_score = (rows.len().saturating_sub(24), first.0);
+        let before_score = (held.saturating_sub(24), first.0);
         let mut best_score = before_score;
         for keyset in self.keysets(hub)? {
             let denoms: Vec<_> = keyset.denominations().collect();
@@ -357,7 +384,7 @@ impl<T: Transport> Wallet<T> {
                 .map(|&(d, y, _)| (d, y))
                 .collect();
             let spending = info.fees.spending();
-            let Ok(ordinary) = coins::select(&eligible, 0, &spending, |v| {
+            let Ok(ordinary) = coins::select(&eligible, Msat::ZERO, &spending, |v| {
                 coins::split(v, denoms.iter().copied()).map_or(0, |n| n.len())
             }) else {
                 continue;
@@ -367,7 +394,9 @@ impl<T: Transport> Wallet<T> {
                 ordinary,
                 &spending,
                 &denoms,
-                target.saturating_sub(rows.len() - notes.len()),
+                target.saturating_sub(counted(
+                    rows.iter().filter(|r| &r.2 != keyset.id()).map(|r| r.0),
+                )),
                 willing,
             ) else {
                 continue;
@@ -376,14 +405,14 @@ impl<T: Transport> Wallet<T> {
                 continue;
             }
             let after = rows.len() - plan.selection.inputs.len() + plan.change.len();
-            let largest = rows
+            let kept = rows
                 .iter()
                 .filter(|r| !plan.selection.inputs.contains(&r.1))
                 .map(|r| r.0)
-                .chain(plan.change.iter().copied())
-                .max()
-                .unwrap_or(0);
-            let score = (after.saturating_sub(24), largest);
+                .chain(plan.change.iter().copied());
+            let largest = kept.clone().max().unwrap_or(Msat::ZERO);
+            let counted_after = counted(kept);
+            let score = (counted_after.saturating_sub(24), largest);
             if score >= best_score {
                 continue;
             }
@@ -410,7 +439,7 @@ impl<T: Transport> Wallet<T> {
                 keyset,
                 plan,
                 quote,
-                short_rest: pressure && after < 28,
+                short_rest: pressure && counted_after < 28,
             });
         }
         Ok(best)
@@ -469,6 +498,7 @@ impl<T: Transport> Wallet<T> {
                 "negative note-maintenance accounting".into(),
             ));
         };
+        let (used, value) = (Msat::from_msat(used), Msat::from_msat(value));
         Ok(within_daily_budget(value, used, remint.quote.fee))
     }
 
@@ -497,21 +527,21 @@ fn rested(at: i64, since: i64, rest: i64) -> bool {
 /// up, a hub sending a wallet dust say, so never earns more in fees than
 /// it sent. No fee schedule or denomination is assumed. A remint removing
 /// none, such as splitting a large note, is automatic only when free.
-fn pays_for_itself(fee: u64, removed: usize, mut spent: Vec<u64>) -> bool {
-    if fee == 0 {
+fn pays_for_itself(fee: Msat, removed: usize, mut spent: Vec<Msat>) -> bool {
+    if fee.is_zero() {
         return true;
     }
     spent.sort_unstable();
     let worth = spent
         .iter()
         .take(removed)
-        .fold(0u64, |sum, &d| sum.saturating_add(d));
+        .fold(Msat::ZERO, |sum, &d| sum.saturating_add(d));
     fee < worth
 }
 
-fn within_daily_budget(value: u64, used: u64, fee: u64) -> bool {
-    used.checked_add(fee)
-        .is_some_and(|total| total <= (value / 100).max(1))
+fn within_daily_budget(value: Msat, used: Msat, fee: Msat) -> bool {
+    let budget = Msat::from_msat(value.msat() / 100).max(Msat::sats(1));
+    used.checked_add(fee).is_some_and(|total| total <= budget)
 }
 
 impl<T: Transport> Wallet<T> {
@@ -520,7 +550,7 @@ impl<T: Transport> Wallet<T> {
     pub(crate) fn payment_plan(
         &self,
         hub: i64,
-        amount: u64,
+        amount: Msat,
         fees: &licash_api::Fees,
     ) -> Result<(Keyset, Plan<[u8; 33]>), Error> {
         let (keyset, ordinary) = self.select(hub, amount, &fees.spending())?;
@@ -533,7 +563,7 @@ impl<T: Transport> Wallet<T> {
             )?;
             let rows = stmt.query_map([hub], |r| {
                 Ok((
-                    r.get::<_, i64>(0)? as u64,
+                    msat(r.get::<_, i64>(0)?),
                     r.get::<_, [u8; 33]>(1)?,
                     r.get::<_, bool>(2)?,
                     r.get::<_, [u8; 32]>(3)?,
@@ -545,7 +575,11 @@ impl<T: Transport> Wallet<T> {
         // stable between quoting and paying, not predictable by a hub.
         let target =
             18 + (self.shape_noise("licash/shaping/target", &ordinary.inputs[0]) % 7) as usize;
-        let others = rows.iter().filter(|row| &row.3 != keyset.id()).count();
+        let others = counted(
+            (rows.iter())
+                .filter(|row| &row.3 != keyset.id())
+                .map(|row| row.0),
+        );
         let notes: Vec<_> = rows
             .into_iter()
             .filter(|row| &row.3 == keyset.id())
@@ -574,7 +608,7 @@ impl<T: Transport> Wallet<T> {
 /// Fee calculation and output construction use this same plan.
 pub(crate) struct Plan<T> {
     pub selection: Selection<T>,
-    pub change: Vec<u64>,
+    pub change: Vec<Msat>,
 }
 
 /// Improve an ordinary payment without making linked notes additional
@@ -582,12 +616,12 @@ pub(crate) struct Plan<T> {
 /// ordinary selection when no candidate improves the wallet's shape or
 /// the automatic fee allowance refuses it.
 fn payment<T: Copy + Eq>(
-    notes: &[(u64, T, bool)],
+    notes: &[(Msat, T, bool)],
     ordinary: Selection<T>,
     fee: &NoteFee,
-    denoms: &[u64],
+    denoms: &[Msat],
     target: usize,
-    willing: impl Fn(u64, u64) -> bool,
+    willing: impl Fn(Msat, Msat) -> bool,
 ) -> Option<Plan<T>> {
     let minimum = |value| coins::split(value, denoms.iter().copied());
     let mut best = Plan {
@@ -603,15 +637,15 @@ fn payment<T: Copy + Eq>(
     // more merely to fill unused note slots with an unchanged largest
     // denomination.
     let score = |plan: &Plan<T>| {
-        let (count, largest) = notes
-            .iter()
+        let kept = (notes.iter())
             .filter(|(_, id, _)| !plan.selection.inputs.contains(id))
-            .fold((plan.change.len(), 0), |(count, largest), &(d, _, _)| {
-                (count + 1, largest.max(d))
-            });
+            .map(|&(d, _, _)| d)
+            .chain(plan.change.iter().copied());
+        let largest = kept.clone().max().unwrap_or(Msat::ZERO);
+        let count = counted(kept);
         (
             count.saturating_sub(target),
-            largest.max(plan.change.first().copied().unwrap_or(0)),
+            largest,
             plan.selection.fee,
             count.abs_diff(target),
         )
@@ -625,10 +659,11 @@ fn payment<T: Copy + Eq>(
     extras.sort_by_key(|&(d, _)| d);
     let mut extras = extras.into_iter();
     loop {
-        let retained = notes
-            .iter()
-            .filter(|(_, id, _)| !chosen.contains(id))
-            .count();
+        let retained = counted(
+            (notes.iter())
+                .filter(|(_, id, _)| !chosen.contains(id))
+                .map(|&(d, _, _)| d),
+        );
         let room = target.saturating_sub(retained);
         let change = |value| distribution(value, denoms, room).or_else(|| minimum(value));
         let settled = coins::settle(total, amount, paid_notes, fee, |value| {
@@ -669,12 +704,29 @@ fn payment<T: Copy + Eq>(
     Some(best)
 }
 
+/// Make `value` of `denoms`, a keyset's, largest first: what is below a
+/// satoshi in the fewest notes below one, which the budget leaves aside
+/// ([`SUB_SAT_ROOM`]), and the whole satoshis [`spread`] in at most
+/// `target` notes of a satoshi or more. None if the budget or the
+/// denominations cannot represent the value.
+fn distribution(value: Msat, denoms: &[Msat], target: usize) -> Option<Vec<Msat>> {
+    let (whole, below): (Vec<Msat>, Vec<Msat>) = denoms.iter().partition(|d| d.is_whole_sat());
+    let rest = coins::split(value.sub_sat(), below.into_iter())?;
+    let sats: Vec<u64> = whole.iter().map(|d| d.sat_floor()).collect();
+    let mut notes: Vec<Msat> = spread(value.sat_floor(), &sats, target)?
+        .into_iter()
+        .map(Msat::sats)
+        .collect();
+    notes.extend(rest);
+    Some(notes)
+}
+
 /// Make `value` in at most `target` notes of `denoms`, minimizing the
 /// largest denomination, then splitting the largest notes while room
 /// remains. `denoms` must be increasing and positive, each dividing the
 /// next, as a keyset's powers of two do. Missing denominations are fine.
 /// None if the budget or the denominations cannot represent the value.
-fn distribution(value: u64, denoms: &[u64], target: usize) -> Option<Vec<u64>> {
+fn spread(value: u64, denoms: &[u64], target: usize) -> Option<Vec<u64>> {
     if value == 0 {
         return Some(Vec::new());
     }
@@ -724,13 +776,27 @@ mod tests {
     use super::*;
     use licash_api::Fee;
 
-    fn denoms() -> Vec<u64> {
-        (0..16).map(|power| 1 << power).collect()
+    use licash::note::fewest_notes;
+
+    fn sat(n: u64) -> Msat {
+        Msat::sats(n)
+    }
+
+    /// Every power of two of satoshis to 2^15, and the notes below one.
+    fn denoms() -> Vec<Msat> {
+        licash::note::denominations(15).unwrap()
+    }
+
+    fn sum(notes: &[Msat]) -> Msat {
+        notes.iter().copied().sum()
     }
 
     const FREE: NoteFee = NoteFee {
-        fee: Fee { base: 0, ppm: 0 },
-        output_msat: 0,
+        fee: Fee {
+            base: Msat::ZERO,
+            ppm: 0,
+        },
+        output_msat: Msat::ZERO,
     };
 
     #[test]
@@ -745,12 +811,17 @@ mod tests {
 
     #[test]
     fn the_daily_budget_is_one_percent_with_a_one_sat_floor() {
-        assert!(within_daily_budget(0, 0, 0));
-        assert!(within_daily_budget(99, 0, 1));
-        assert!(!within_daily_budget(99, 0, 2));
-        assert!(within_daily_budget(200, 1, 1));
-        assert!(!within_daily_budget(200, 2, 1));
-        assert!(!within_daily_budget(200, u64::MAX, 1));
+        let budget = |value, used, fee| within_daily_budget(sat(value), sat(used), sat(fee));
+        assert!(budget(0, 0, 0));
+        assert!(budget(99, 0, 1));
+        assert!(!budget(99, 0, 2));
+        assert!(budget(200, 1, 1));
+        assert!(!budget(200, 2, 1));
+        assert!(!within_daily_budget(sat(200), Msat::MAX, sat(1)));
+        // To the millisatoshi past the floor.
+        let m = Msat::from_msat;
+        assert!(within_daily_budget(sat(150), m(1_000), m(500)));
+        assert!(!within_daily_budget(sat(150), m(1_000), m(501)));
     }
 
     #[test]
@@ -774,13 +845,13 @@ mod tests {
 
     #[test]
     fn consolidation_adds_only_unlinked_extras() {
-        let mut notes = vec![(64, 0, false)];
-        notes.extend((1..=40).map(|id| (1, id, id > 20)));
+        let mut notes = vec![(sat(64), 0, false)];
+        notes.extend((1..=40).map(|id| (sat(1), id, id > 20)));
         let ordinary = coins::select(
             &notes.iter().map(|&(d, id, _)| (d, id)).collect::<Vec<_>>(),
-            8,
+            sat(8),
             &FREE,
-            |v| v.count_ones() as usize,
+            fewest_notes,
         )
         .unwrap();
         let plan = payment(&notes, ordinary, &FREE, &denoms(), 24, |_, _| true).unwrap();
@@ -789,19 +860,23 @@ mod tests {
         let retained = notes.len() - plan.selection.inputs.len();
         assert!(retained + plan.change.len() <= 24);
         assert_eq!(
-            plan.change.iter().sum::<u64>() + plan.selection.amount + plan.selection.fee,
+            sum(&plan.change) + plan.selection.amount + plan.selection.fee,
             plan.selection.total
         );
     }
 
     #[test]
     fn ordinary_payment_availability_is_preserved_when_extras_are_linked() {
-        let notes = [(64, 'a', false), (32, 'b', false), (16, 'c', false)];
+        let notes = [
+            (sat(64), 'a', false),
+            (sat(32), 'b', false),
+            (sat(16), 'c', false),
+        ];
         let ordinary = coins::select(
             &notes.iter().map(|&(d, id, _)| (d, id)).collect::<Vec<_>>(),
-            8,
+            sat(8),
             &FREE,
-            |v| v.count_ones() as usize,
+            fewest_notes,
         )
         .unwrap();
         let plan = payment(&notes, ordinary, &FREE, &denoms(), 24, |_, _| true).unwrap();
@@ -811,12 +886,14 @@ mod tests {
     #[test]
     fn shaping_pays_for_its_exact_outputs_and_obeys_automatic_fee_authority() {
         let fee = NoteFee {
-            fee: Fee { base: 1, ppm: 100 },
-            output_msat: 100,
+            fee: Fee {
+                base: sat(1),
+                ppm: 100,
+            },
+            output_msat: Msat::from_msat(100),
         };
-        let notes = [(64, 'a', true)];
-        let ordinary =
-            || coins::select(&[(64, 'a')], 10, &fee, |v| v.count_ones() as usize).unwrap();
+        let notes = [(sat(64), 'a', true)];
+        let ordinary = || coins::select(&[(sat(64), 'a')], sat(10), &fee, fewest_notes).unwrap();
         let before = ordinary();
         let original_fee = before.fee;
         let original_change = coins::split(before.change(), denoms().into_iter()).unwrap();
@@ -828,22 +905,22 @@ mod tests {
         assert!(shaped.selection.fee > original_fee);
         assert!(shaped.change.len() <= 24);
         assert!(shaped.change[0] < original_change[0]);
-        let due = fee.due(64, 10u64.count_ones() as usize + shaped.change.len());
+        let due = fee.due(sat(64), fewest_notes(sat(10)) + shaped.change.len());
         assert!(shaped.selection.fee >= due);
         assert_eq!(
-            shaped.change.iter().sum::<u64>() + shaped.selection.amount + shaped.selection.fee,
-            64
+            sum(&shaped.change) + shaped.selection.amount + shaped.selection.fee,
+            sat(64)
         );
     }
 
     #[test]
     fn shaping_never_exceeds_the_input_limit_even_when_the_target_is_unreachable() {
-        let notes: Vec<_> = (0..100).map(|id| (1, id, true)).collect();
+        let notes: Vec<_> = (0..100).map(|id| (sat(1), id, true)).collect();
         let ordinary = coins::select(
             &notes.iter().map(|&(d, id, _)| (d, id)).collect::<Vec<_>>(),
-            1,
+            sat(1),
             &FREE,
-            |v| v.count_ones() as usize,
+            fewest_notes,
         )
         .unwrap();
         let plan = payment(&notes, ordinary, &FREE, &denoms(), 24, |_, _| true).unwrap();
@@ -855,18 +932,18 @@ mod tests {
     fn a_distribution_favors_small_notes_with_receiving_room() {
         let denoms: Vec<_> = (0..32).map(|power| 1u64 << power).collect();
         for (value, largest) in [(64, 4), (1_000, 64), (1_000_000, 65_536)] {
-            let notes = distribution(value, &denoms, 24).unwrap();
+            let notes = spread(value, &denoms, 24).unwrap();
             assert_eq!(notes.len(), 24);
             assert_eq!(notes.iter().sum::<u64>(), value);
             assert_eq!(notes[0], largest);
             assert!(notes.windows(2).all(|pair| pair[0] >= pair[1]));
         }
-        assert_eq!(distribution(3, &denoms, 24), Some(vec![1, 1, 1]));
-        assert_eq!(distribution(0, &[], 0), Some(vec![]));
-        assert_eq!(distribution(1, &denoms, 0), None);
-        assert_eq!(distribution(3, &[2, 4], 24), None);
-        assert_eq!(distribution(1, &[], 24), None);
-        assert_eq!(distribution(u64::MAX, &[1, 2, 4], 24), None);
+        assert_eq!(spread(3, &denoms, 24), Some(vec![1, 1, 1]));
+        assert_eq!(spread(0, &[], 0), Some(vec![]));
+        assert_eq!(spread(1, &denoms, 0), None);
+        assert_eq!(spread(3, &[2, 4], 24), None);
+        assert_eq!(spread(1, &[], 24), None);
+        assert_eq!(spread(u64::MAX, &[1, 2, 4], 24), None);
     }
 
     #[test]
@@ -896,7 +973,7 @@ mod tests {
                 }
                 for target in 1..=24 {
                     let smallest = minima.iter().find(|(_, count)| *count <= target);
-                    match (distribution(value, &denoms, target), smallest) {
+                    match (spread(value, &denoms, target), smallest) {
                         (None, None) => {}
                         (Some(notes), Some(&(largest, _))) => {
                             assert_eq!(notes[0], largest, "{value}, {target}, {denoms:?}");

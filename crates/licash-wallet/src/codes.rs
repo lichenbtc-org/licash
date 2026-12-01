@@ -26,6 +26,7 @@ use std::{
 
 use licash::{
     address::{Address, OwnerKeys},
+    amount::Msat,
     crypto::tagged_hash,
     spend::ChainProfile,
 };
@@ -472,9 +473,12 @@ fn sweep_delay(seed: &[u8; 32], id: &str) -> i64 {
 
 /// The most of `available` notes at the hub at `url` the wallet of `T` can
 /// pay, its hub's fee on top: none if it cannot pay anything.
-fn sweepable<T: Transport>(wallet: &Wallet<T>, url: &str, available: u64) -> Option<u64> {
-    let fits = |amount: u64| matches!(wallet.send_fee(url, amount), Ok(fee) if amount.saturating_add(fee) <= available);
-    let (mut low, mut high) = (0u64, available);
+fn sweepable<T: Transport>(wallet: &Wallet<T>, url: &str, available: Msat) -> Option<Msat> {
+    let fits = |amount: u64| {
+        let amount = Msat::from_msat(amount);
+        matches!(wallet.send_fee(url, amount), Ok(fee) if amount.saturating_add(fee) <= available)
+    };
+    let (mut low, mut high) = (0u64, available.msat());
     while low < high {
         let mid = low + (high - low).div_ceil(2);
         if fits(mid) {
@@ -483,7 +487,7 @@ fn sweepable<T: Transport>(wallet: &Wallet<T>, url: &str, available: u64) -> Opt
             high = mid - 1;
         }
     }
-    (low > 0).then_some(low)
+    (low > 0).then_some(Msat::from_msat(low))
 }
 
 /// `label` as kept: its words one space apart, at most [`MAX_LABEL`]
@@ -605,15 +609,15 @@ mod tests {
         let got = |id: &str, hub: &str, at| Received {
             id: id.into(),
             hub: hub.into(),
-            amount: 10,
+            amount: Msat::sats(10),
             received_at: at,
         };
         let sent = |payee: &Address, at, state| Sent {
             id: "s".into(),
             hub: hub.into(),
             payee: *payee,
-            amount: 5,
-            fee: 1,
+            amount: Msat::sats(5),
+            fee: Msat::sats(1),
             state,
             created_at: at,
         };

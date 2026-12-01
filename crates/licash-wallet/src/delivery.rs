@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use crate::PaymentNote;
-use licash::{crypto::Point, spend::ProposalId};
+use licash::{amount::Msat, crypto::Point, spend::ProposalId};
 use licash_api::{
     inbox::{
         self, Acknowledge, Acknowledged, Acknowledgment, Acks, AskAcks, Feed, Keep, Kept, Take,
@@ -191,7 +191,12 @@ impl<T: Transport> Wallet<T> {
     /// whether the hub keeps it. [`Wallet::due`] then names it to mail to
     /// the mailbox the code names, if any, unless the payee says it has it
     /// within [`ACK_WITHIN`], or at once if the hub does not keep it.
-    pub async fn pay_code(&self, url: &str, code: &LicashCode, amount: u64) -> Result<Paid, Error> {
+    pub async fn pay_code(
+        &self,
+        url: &str,
+        code: &LicashCode,
+        amount: Msat,
+    ) -> Result<Paid, Error> {
         self.send_with(url, &code.address, amount, Some(code.mailbox), None, None)
             .await
     }
@@ -206,7 +211,7 @@ impl<T: Transport> Wallet<T> {
         &self,
         url: &str,
         code: &LicashCode,
-        amount: u64,
+        amount: Msat,
         note: &PaymentNote,
     ) -> Result<Paid, Error> {
         self.pay_code_within(url, code, amount, note, None).await
@@ -219,9 +224,9 @@ impl<T: Transport> Wallet<T> {
         &self,
         url: &str,
         code: &LicashCode,
-        amount: u64,
+        amount: Msat,
         note: &PaymentNote,
-        max_fee: Option<u64>,
+        max_fee: Option<Msat>,
     ) -> Result<Paid, Error> {
         let url = crate::hub_url(url)?;
         let note = self.note_for(&url, note).await?;
@@ -240,7 +245,7 @@ impl<T: Transport> Wallet<T> {
         &self,
         url: &str,
         code: &LicashCode,
-        amount: u64,
+        amount: Msat,
         key: [u8; 32],
     ) -> Result<Paid, Error> {
         self.pay_code_keyed_within(url, code, amount, key, None)
@@ -253,12 +258,12 @@ impl<T: Transport> Wallet<T> {
         &self,
         url: &str,
         code: &LicashCode,
-        amount: u64,
+        amount: Msat,
         key: [u8; 32],
-        max_fee: Option<u64>,
+        max_fee: Option<Msat>,
     ) -> Result<Paid, Error> {
         let url = crate::hub_url(url)?;
-        if amount == 0 {
+        if amount.is_zero() {
             return Err(Error::Invalid("nothing to pay".into()));
         }
         if let Some(sent) = self.sent_by_key(&key)? {

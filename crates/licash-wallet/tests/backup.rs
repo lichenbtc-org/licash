@@ -1,5 +1,6 @@
 #[allow(dead_code)]
 mod net;
+use licash_wallet::Msat;
 
 use licash::spend::ChainProfile;
 use licash_api::Fee;
@@ -9,7 +10,13 @@ use net::{Link, Net, HUB};
 #[tokio::test]
 async fn a_live_wal_snapshot_keeps_identity_notes_and_irrevocable_reservations() {
     let net = Net::new();
-    net.start(HUB, Fee { base: 2, ppm: 0 });
+    net.start(
+        HUB,
+        Fee {
+            base: Msat::sats(2),
+            ppm: 0,
+        },
+    );
     let dir = tempfile::tempdir().unwrap();
     let wallet = Wallet::create(
         &dir.path().join("wallet.sqlite"),
@@ -38,8 +45,8 @@ async fn a_live_wal_snapshot_keeps_identity_notes_and_irrevocable_reservations()
     let restored = Wallet::open(&to, Link(net)).unwrap();
     assert_eq!(restored.address(), wallet.address());
     assert_eq!(restored.backup_seed().unwrap(), [7; 32]);
-    assert_eq!(restored.balance().unwrap()[0].available, 4);
-    assert_eq!(wallet.balance().unwrap()[0].available, 100);
+    assert_eq!(restored.balance().unwrap()[0].available, Msat::sats(4));
+    assert_eq!(wallet.balance().unwrap()[0].available, Msat::sats(100));
     assert_eq!(restored.claimed_notes(&[1; 32], &keyset).unwrap().len(), 2);
 }
 

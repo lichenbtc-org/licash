@@ -3,6 +3,7 @@
 
 #[allow(dead_code)]
 mod net;
+use licash_wallet::Msat;
 
 use std::{
     collections::HashMap,
@@ -31,7 +32,10 @@ use net::{Fault, Link, Net, View, TIMING};
 
 const A: &str = "http://a.test";
 const PROVIDER: &str = "http://payouts.test";
-const FEE: Fee = Fee { base: 1, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(1),
+    ppm: 0,
+};
 /// Locks of up to 141 blocks, room for a payout's coin to time out first.
 const TIMED: Timing = Timing {
     window: 144,
@@ -39,7 +43,7 @@ const TIMED: Timing = Timing {
 };
 const TERMS: swaps::Chain = swaps::Chain {
     fee: Fee {
-        base: 1,
+        base: Msat::sats(1),
         ppm: 10_000,
     },
     miner: 10,
@@ -60,7 +64,7 @@ async fn a_payout_whose_lock_cannot_be_prepared_keeps_its_failed_history_line() 
     let before = eco.held();
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 2_700, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 2_700, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let error = eco.client.payout(&quote).await.unwrap_err();
@@ -82,14 +86,14 @@ async fn a_payout_whose_lock_cannot_be_prepared_keeps_its_failed_history_line() 
 #[tokio::test]
 async fn a_payout_whose_signed_lock_fee_passes_its_ceiling_locks_nothing() {
     let eco = Eco::with_fee(Fee {
-        base: 0,
+        base: Msat::sats(0),
         ppm: 100_000,
     })
     .await;
     let before = eco.held();
     let estimated = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 1_000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 1_000, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let quote = eco
@@ -118,7 +122,7 @@ async fn a_payout_whose_signed_lock_fee_passes_its_ceiling_locks_nothing() {
     // Within a ceiling the signed fee fits: paid out, under its ticket.
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 1_000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 1_000, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let payout = eco.client.payout(&quote).await.unwrap();
@@ -140,7 +144,7 @@ async fn a_payout_whose_lock_was_never_sent_goes_on_once_reopened() {
     let eco = Eco::new().await;
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 500, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 500, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     // Sent, then sent again before the provider is asked: both lost.
@@ -170,7 +174,7 @@ async fn a_quote_pays_out_once() {
     let eco = Eco::new().await;
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 500, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 500, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     eco.client.payout(&quote).await.unwrap();
@@ -190,7 +194,7 @@ async fn a_quotes_expiry_bounds_its_lock() {
     let eco = Eco::new().await;
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 500, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 500, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     eco.mine(2);
@@ -205,7 +209,7 @@ async fn a_quotes_expiry_bounds_its_lock() {
     );
     let stale = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 500, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 500, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     eco.mine_to(stale.expiry);
@@ -223,7 +227,7 @@ async fn a_quote_expires_as_soon_as_a_payout_can_be_made() {
     let height = eco.view.height();
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 500, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 500, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     // The hub admits locks expiring 141 blocks on.
@@ -302,12 +306,12 @@ impl Desk {
         swaps::Info {
             address: self.wallet.address(),
             fee: TERMS.fee,
-            min: 1,
-            max: 0,
+            min: Msat::sats(1),
+            max: Msat::sats(0),
             margin: 6,
             hubs: vec![swaps::Hub {
                 address: self.net.hub(A).info().address,
-                max: 0,
+                max: Msat::sats(0),
                 margin: None,
             }],
             nostr: None,
@@ -572,7 +576,7 @@ impl Eco {
     async fn pay_out(&self, amount: u64) -> Payout {
         let quote = self
             .client
-            .payout_quote(PROVIDER, A, PAYEE, amount, MAX_FEE, ONE_SAT)
+            .payout_quote(PROVIDER, A, PAYEE, amount, Msat::sats(MAX_FEE), ONE_SAT)
             .await
             .unwrap();
         let payout = self.client.payout(&quote).await.unwrap();
@@ -604,12 +608,12 @@ impl Eco {
         self.mine(height - tip);
     }
 
-    fn held(&self) -> u64 {
+    fn held(&self) -> Msat {
         let balance = self.client.balance().unwrap();
         balance
             .iter()
             .find(|b| b.hub == A)
-            .map_or(0, |b| b.available)
+            .map_or(Msat::ZERO, |b| b.available)
     }
 
     fn timeout(&self) -> u32 {
@@ -716,11 +720,11 @@ async fn a_payout_pays_the_address_exactly_and_the_provider_its_lock() {
     let eco = Eco::new().await;
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 1000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 1000, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let value = quote.value();
-    assert_eq!(quote.fee, TERMS.pays(value) - value);
+    assert_eq!(quote.fee, TERMS.pays(value) - Msat::sats(value));
     assert_eq!(quote.lock_fee, FEE.base);
     let payout = eco.pay_out(1000).await;
     assert_eq!(payout.state, PayoutState::Open);
@@ -762,8 +766,8 @@ async fn a_payout_pays_the_address_exactly_and_the_provider_its_lock() {
         .await
         .unwrap();
     assert!(matches!(lock.state, LockState::Paid(_)), "{lock:?}");
-    let total = value + quote.fee;
-    assert_eq!(eco.held(), 3000 - total - FEE.base);
+    let total = Msat::sats(value) + quote.fee;
+    assert_eq!(eco.held(), Msat::sats(3000) - total - FEE.base);
     assert_eq!(eco.client.payouts().unwrap(), vec![done]);
 }
 
@@ -776,7 +780,7 @@ async fn following_payouts_settles_the_lock_of_one_done() {
     let eco = Eco::new().await;
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 1000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 1000, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let payout = eco.pay_out(1000).await;
@@ -786,13 +790,16 @@ async fn following_payouts_settles_the_lock_of_one_done() {
     eco.net.confirm(A, claims.clone());
     assert_eq!(eco.follow(&payout).await.unwrap().state, PayoutState::Done);
     eco.desk.settle(&claims[0], coin).await;
-    let total = quote.value() + quote.fee;
-    assert!(eco.held() < 3000 - total - FEE.base, "its change pending");
+    let total = Msat::sats(quote.value()) + quote.fee;
+    assert!(
+        eco.held() < Msat::sats(3000) - total - FEE.base,
+        "its change pending"
+    );
     let (_, waiting) = eco.client.follow_payouts(&eco.view).await.unwrap();
     assert!(waiting.is_empty(), "{waiting:?}");
     let locks = eco.client.locks().unwrap();
     assert!(matches!(locks[0].state, LockState::Paid(_)), "{locks:?}");
-    assert_eq!(eco.held(), 3000 - total - FEE.base);
+    assert_eq!(eco.held(), Msat::sats(3000) - total - FEE.base);
     // Settled, it is not asked of again.
     let asked = || eco.client.transport().2.load(Ordering::Relaxed);
     let before = asked();
@@ -806,7 +813,7 @@ async fn a_payout_asks_its_hub_what_it_says_of_itself_once_to_lock() {
     let asked = || eco.client.transport().2.load(Ordering::Relaxed);
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 1000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 1000, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let before = asked();
@@ -838,7 +845,7 @@ async fn a_coin_never_locked_reveals_nothing_and_the_lock_is_refunded() {
     let payout = eco.settled(&payout).await;
     failed(&payout, "its lock was refunded");
     assert!(eco.client.payout_claims().unwrap().is_empty());
-    assert_eq!(eco.held(), 3000 - FEE.base);
+    assert_eq!(eco.held(), Msat::sats(3000) - FEE.base);
     // A coin locked late is not claimed.
     eco.desk.fund(None, None);
     assert_eq!(eco.settled(&payout).await, payout);
@@ -1117,7 +1124,7 @@ async fn a_provider_declining_fails_the_payout_before_any_coin() {
     let lock = eco.client.locks().unwrap().remove(0);
     eco.mine_to(lock.expiry + 1);
     eco.client.resume().await.unwrap();
-    assert_eq!(eco.held(), 3000 - FEE.base);
+    assert_eq!(eco.held(), Msat::sats(3000) - FEE.base);
 }
 
 #[tokio::test]
@@ -1132,7 +1139,7 @@ async fn the_most_a_provider_pays_out_is_its_largest_coin_less_the_claims_fee() 
     assert!(most < TERMS.max, "{most}");
     let quote = |amount| {
         eco.client
-            .payout_quote(PROVIDER, A, PAYEE, amount, MAX_FEE, ONE_SAT)
+            .payout_quote(PROVIDER, A, PAYEE, amount, Msat::sats(MAX_FEE), ONE_SAT)
     };
     assert_eq!(quote(most).await.unwrap().value(), TERMS.max);
     match quote(most + 1).await {
@@ -1170,7 +1177,7 @@ async fn the_least_a_provider_pays_out_is_its_smallest_coin_less_the_claims_fee(
     assert!(least < terms.min, "{least}");
     let quote = |amount| {
         eco.client
-            .payout_quote(PROVIDER, A, PAYEE, amount, MAX_FEE, ONE_SAT)
+            .payout_quote(PROVIDER, A, PAYEE, amount, Msat::sats(MAX_FEE), ONE_SAT)
     };
     assert_eq!(quote(least).await.unwrap().value(), terms.min);
     match quote(least - 1).await {
@@ -1203,7 +1210,7 @@ async fn a_quote_reads_the_terms_kept_and_a_payout_asks_again() {
     eco.client.keep_terms(licash_wallet::TERMS_FRESH);
     let quote = || {
         eco.client
-            .payout_quote(PROVIDER, A, PAYEE, 1000, MAX_FEE, ONE_SAT)
+            .payout_quote(PROVIDER, A, PAYEE, 1000, Msat::sats(MAX_FEE), ONE_SAT)
     };
     let usual = quote().await.unwrap();
     // It pays out nothing now: quoted as kept all the same.
@@ -1233,7 +1240,7 @@ async fn a_quote_the_terms_kept_refuse_asks_again() {
     eco.client.provider_info(PROVIDER).await.unwrap();
     let quote = || {
         eco.client
-            .payout_quote(PROVIDER, A, PAYEE, 1000, MAX_FEE, ONE_SAT)
+            .payout_quote(PROVIDER, A, PAYEE, 1000, Msat::sats(MAX_FEE), ONE_SAT)
     };
     match quote().await {
         Err(Error::Invalid(reason)) => assert!(reason.contains("pays nothing out"), "{reason}"),
@@ -1246,7 +1253,7 @@ async fn a_quote_the_terms_kept_refuse_asks_again() {
 #[tokio::test]
 async fn a_payout_is_refused_beyond_its_terms_before_any_lock() {
     let eco = Eco::new().await;
-    let quote = |to: &'static str, amount: u64, max_fee: u64| {
+    let quote = |to: &'static str, amount: u64, max_fee: Msat| {
         let client = &eco.client;
         async move {
             client
@@ -1260,30 +1267,36 @@ async fn a_payout_is_refused_beyond_its_terms_before_any_lock() {
         }
         other => panic!("{other:?}"),
     };
-    let costs = quote(PAYEE, 1000, MAX_FEE).await.unwrap().costs();
+    let costs = quote(PAYEE, 1000, Msat::sats(MAX_FEE))
+        .await
+        .unwrap()
+        .costs();
     refused(
-        quote(PAYEE, 1000, costs - 1).await,
-        &format!("asks {costs} sat"),
+        quote(PAYEE, 1000, costs - Msat::sats(1)).await,
+        &format!("asks {costs}"),
     );
     refused(
-        quote(PAYEE, 100, MAX_FEE).await,
+        quote(PAYEE, 100, Msat::sats(MAX_FEE)).await,
         "too little to pay on Bitcoin",
     );
     refused(
-        quote(PAYEE, 4800, MAX_FEE).await,
+        quote(PAYEE, 4800, Msat::sats(MAX_FEE)).await,
         "pays out coins of 500 to 5000",
     );
     let mainnet = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
-    refused(quote(mainnet, 1000, MAX_FEE).await, "not on");
-    refused(quote("bitcoin", 1000, MAX_FEE).await, "not an address");
+    refused(quote(mainnet, 1000, Msat::sats(MAX_FEE)).await, "not on");
+    refused(
+        quote("bitcoin", 1000, Msat::sats(MAX_FEE)).await,
+        "not an address",
+    );
     // A rate judged higher than the provider's budgets the claim higher.
     let rate = FeeRate::from_sat_per_vb_u32(2);
     let dearer = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 1000, MAX_FEE, rate)
+        .payout_quote(PROVIDER, A, PAYEE, 1000, Msat::sats(MAX_FEE), rate)
         .await
         .unwrap();
-    let usual = quote(PAYEE, 1000, MAX_FEE).await.unwrap();
+    let usual = quote(PAYEE, 1000, Msat::sats(MAX_FEE)).await.unwrap();
     assert_eq!(dearer.budget, 2 * usual.budget);
     // A provider naming a rate of its own makes the claim no dearer than
     // allowed.
@@ -1292,10 +1305,13 @@ async fn a_payout_is_refused_beyond_its_terms_before_any_lock() {
         max: 100_000,
         ..TERMS
     });
-    refused(quote(PAYEE, 1000, MAX_FEE).await, "more than 2000");
+    refused(
+        quote(PAYEE, 1000, Msat::sats(MAX_FEE)).await,
+        "more than 2000",
+    );
     *eco.desk.terms.lock().unwrap() = None;
     refused(
-        quote(PAYEE, 1000, MAX_FEE).await,
+        quote(PAYEE, 1000, Msat::sats(MAX_FEE)).await,
         "pays nothing out on Bitcoin",
     );
     // Asked again when paid: quoted before, refused now.
@@ -1361,7 +1377,7 @@ async fn a_payout_pays_a_silent_payment_address_its_payee_finds() {
     assert!(to.starts_with("tsp1"), "{to}");
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, &to, 1000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, &to, 1000, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let payout = eco.client.payout(&quote).await.unwrap();
@@ -1403,7 +1419,7 @@ async fn a_payout_to_a_silent_payment_address_of_a_false_share_claims_nothing() 
         .to_string();
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, &to, 1000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, &to, 1000, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let payout = eco.client.payout(&quote).await.unwrap();
@@ -1454,7 +1470,7 @@ async fn notes_past_the_threshold_are_withdrawn_to_cold_storage_never_to_an_addr
             &due.from,
             &due.to,
             due.amount,
-            due.max_fee,
+            Msat::sats(due.max_fee),
             ONE_SAT,
         )
         .await

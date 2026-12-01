@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use licash::{
+    amount::Msat,
     inquiry,
     note::{Keyset, Note},
     recovery::{voids_note, Evidence},
@@ -54,9 +55,9 @@ pub(crate) struct Shown {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Checked {
     /// The value of the notes dropped, shown spent.
-    pub dropped: u64,
+    pub dropped: Msat,
     /// The value of the change of those spends the wallet found and took.
-    pub recovered: u64,
+    pub recovered: Msat,
 }
 
 impl<T: Transport> Wallet<T> {
@@ -278,9 +279,9 @@ impl<T: Transport> Wallet<T> {
 
     /// Drop the notes `spent` that the hub at `url` proved so, still held:
     /// their value.
-    pub(crate) fn drop_spent(&self, url: &str, spent: &[[u8; 33]]) -> Result<u64, Error> {
+    pub(crate) fn drop_spent(&self, url: &str, spent: &[[u8; 33]]) -> Result<Msat, Error> {
         let dropped = self.store.write(|tx| {
-            let mut dropped = 0;
+            let mut dropped = Msat::ZERO;
             for y in spent {
                 let denom: Option<i64> = tx
                     .query_row(
@@ -291,7 +292,7 @@ impl<T: Transport> Wallet<T> {
                         |r| r.get(0),
                     )
                     .optional()?;
-                dropped += denom.map_or(0, |d| d as u64);
+                dropped += denom.map_or(Msat::ZERO, crate::store::msat);
             }
             Ok(dropped)
         })?;

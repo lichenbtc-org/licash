@@ -22,6 +22,7 @@ use bitcoin::{
     key::{CompressedPublicKey, Secp256k1},
     Address, NetworkKind, OutPoint, ScriptBuf, Txid,
 };
+use licash::amount::Msat;
 use rusqlite::{params, OptionalExtension};
 
 use crate::{payouts::checked_block, sql, Blocks, Error, PayoutState, Transport, Wallet};
@@ -69,7 +70,9 @@ impl FromStr for ColdScript {
 }
 
 /// When to withdraw: once the notes held exceed `threshold`, all but
-/// `keep`, the provider's fees at most `max_fee_percent` of the amount.
+/// `keep`, the provider's fees at most `max_fee_percent` of the amount. In
+/// whole satoshis, as Bitcoin pays them: notes are counted in them rounded
+/// down.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColdRules {
     pub threshold: u64,
@@ -378,13 +381,13 @@ impl<T: Transport> Wallet<T> {
             return Ok(None);
         }
         let balance = self.balance()?;
-        let total: u64 = balance.iter().map(|b| b.available).sum();
+        let total: Msat = balance.iter().map(|b| b.available).sum();
         let Some(richest) = balance.iter().max_by_key(|b| b.available) else {
             return Ok(None);
         };
         Ok(cold
             .rules
-            .due(total, richest.available)
+            .due(total.sat_floor(), richest.available.sat_floor())
             .map(|(amount, max_fee)| ColdWithdrawal {
                 from: richest.hub.clone(),
                 to: cold.next,

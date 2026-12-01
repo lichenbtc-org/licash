@@ -22,7 +22,10 @@
 //! used: a wallet's file of an older version holds hub invoices alone,
 //! followed as they were.
 
-use licash::spend::{lock_hash, ProposalId};
+use licash::{
+    amount::Msat,
+    spend::{lock_hash, ProposalId},
+};
 use licash_api::{
     swaps::{self, LightningRequest, LightningSwap, ReceiveRequest},
     Pay, PayState, Paying, Receive, ReceiveState, ReceiveStatus, Receiving,
@@ -52,7 +55,7 @@ pub struct Invoice {
     pub hash: String,
     pub hub: String,
     /// What it pays the wallet; the invoice asks the hub's fee on top.
-    pub amount: u64,
+    pub amount: Msat,
     /// The BOLT11 invoice to hand the payer, once the hub made it.
     pub request: Option<String>,
     pub state: InvoiceState,
@@ -86,8 +89,8 @@ pub enum InvoiceState {
 pub struct Payable {
     /// The BOLT11 invoice, to pay with [`Wallet::pay_invoice_via`].
     pub request: String,
-    /// What it asks, in sat: rounded up from millisatoshis.
-    pub amount: u64,
+    /// What it asks, to the millisatoshi.
+    pub amount: Msat,
     /// What it says it pays for, if it says.
     pub description: Option<String>,
     /// When it expires, in seconds since the Unix epoch.
@@ -120,7 +123,7 @@ impl Payable {
         });
         Self {
             request: invoice.to_string(),
-            amount: msat.div_ceil(1000),
+            amount: Msat::from_msat(msat),
             description: described(invoice),
             expires_at,
         }
@@ -334,8 +337,8 @@ fn via_terms(
     (url, info): (&str, &licash_api::Info),
     invoice: &Bolt11Invoice,
     msat: u64,
-    max_fee: u64,
-) -> Result<(u64, u64, u32), Error> {
+    max_fee: Msat,
+) -> Result<(Msat, Msat, u32), Error> {
     let refuse = |why: String| Err(Error::Invalid(format!("provider {provider} {why}")));
     let Some(terms) = offer.lightning.as_ref() else {
         return refuse("pays no Lightning invoices".into());
@@ -348,18 +351,19 @@ fn via_terms(
         return refuse("names a hub's address as its own".into());
     }
     // In notes, of any amount its node asked, whatever its channels pay.
+    let msat = Msat::from_msat(msat);
     let notes = paid_in_notes(terms, invoice);
-    if notes.is_none() && msat > terms.max.saturating_mul(1000) {
-        return refuse(format!("pays invoices of at most {} sat", terms.max));
+    if notes.is_none() && msat > terms.max {
+        return refuse(format!("pays invoices of at most {}", terms.max));
     }
     let amount = notes.map_or_else(|| terms.pays(msat), |n| n.pays(msat));
-    let fee = amount - msat.div_ceil(1000);
+    let fee = amount - msat;
     if fee > max_fee {
         return Err(Error::FeeRose {
             who: provider.into(),
             agreed: max_fee,
             asked: fee,
-            reason: format!("provider {provider} asks a fee of {fee} sat, more than {max_fee}"),
+            reason: format!("provider {provider} asks a fee of {fee}, more than {max_fee}"),
         });
     }
     let expiry = via_expiry(url, info, terms, invoice)?;
@@ -381,12 +385,12 @@ pub fn refund_blocks(info: &licash_api::Info, expiry: u32) -> u32 {
 pub struct ViaQuote {
     /// What the provider said of itself, with what it pays over Lightning.
     pub info: swaps::Info,
-    /// What the invoice asks, in sat rounded up.
-    pub amount: u64,
+    /// What the invoice asks.
+    pub amount: Msat,
     /// The provider's fee, routing fees included: the lock pays it on top.
-    pub fee: u64,
+    pub fee: Msat,
     /// The hub's fee on the wallet's lock, as it charges now.
-    pub lock_fee: u64,
+    pub lock_fee: Msat,
     /// The height the lock would expire at: should the payment fail, its
     /// notes return once it is that deep.
     pub expiry: u32,
@@ -396,7 +400,7 @@ pub struct ViaQuote {
 
 impl ViaQuote {
     /// What paying it costs on top of what the invoice asks.
-    pub fn costs(&self) -> u64 {
+    pub fn costs(&self) -> Msat {
         self.fee.saturating_add(self.lock_fee)
     }
 }
@@ -415,7 +419,7 @@ impl<T: Transport> Wallet<T> {
         provider: &str,
         url: &str,
         request: &str,
-        max_fee: u64,
+        max_fee: Msat,
     ) -> Result<ViaQuote, Error> {
         let provider = hub_url(provider)?;
         let url = hub_url(url)?;
@@ -429,7 +433,7 @@ impl<T: Transport> Wallet<T> {
         let (_, selection) = self.select(hub, locked, &fees.locking())?;
         Ok(ViaQuote {
             info: offer,
-            amount: msat.div_ceil(1000),
+            amount: Msat::from_msat(msat),
             fee,
             lock_fee: selection.fee,
             expiry,
@@ -452,7 +456,7 @@ impl<T: Transport> Wallet<T> {
         provider: &str,
         url: &str,
         request: &str,
-        max_fee: u64,
+        max_fee: Msat,
     ) -> Result<Lock, Error> {
         self.pay_invoice_via_within(provider, url, request, max_fee, None)
             .await
@@ -468,8 +472,8 @@ impl<T: Transport> Wallet<T> {
         provider: &str,
         url: &str,
         request: &str,
-        max_fee: u64,
-        costs: Option<u64>,
+        max_fee: Msat,
+        costs: Option<Msat>,
     ) -> Result<Lock, Error> {
         // Boxed: a lock's future is deep, and nested in its callers'.
         Box::pin(self.paying_via(provider, url, request, max_fee, (costs, None))).await
@@ -544,8 +548,8 @@ impl<T: Transport> Wallet<T> {
         provider: &str,
         url: &str,
         request: &str,
-        max_fee: u64,
-        (costs, latest): (Option<u64>, Option<u32>),
+        max_fee: Msat,
+        (costs, latest): (Option<Msat>, Option<u32>),
     ) -> Result<Lock, Error> {
         let provider = hub_url(provider)?;
         let url = hub_url(url)?;
@@ -580,7 +584,7 @@ impl<T: Transport> Wallet<T> {
                 }
                 self.quote_provider(&provider, &offer, (&info, amount), &invoice, &request)
                     .await?;
-                tracing::info!(%url, %provider, msat, amount, expiry, "paying an invoice through a provider");
+                tracing::info!(%url, %provider, msat, %amount, expiry, "paying an invoice through a provider");
                 let at = (url.as_str(), hub, &info);
                 let pays = Pays::Via {
                     provider: &provider,
@@ -597,7 +601,7 @@ impl<T: Transport> Wallet<T> {
                         agreed,
                         asked,
                         reason: format!(
-                            "provider {provider} and hub {url} ask {asked} sat to pay the invoice, more than {agreed}"
+                            "provider {provider} and hub {url} ask {asked} to pay the invoice, more than {agreed}"
                         ),
                     });
                 }
@@ -731,12 +735,13 @@ impl<T: Transport> Wallet<T> {
 }
 
 /// The component of the providers of invoices ([`Wallet::invoice_through`]),
-/// and its version.
+/// and its version: 2 in millisatoshis, in a wallet of schema 7 only; 1 in
+/// satoshis, in one of before, which this version never opens.
 const VIA_COMPONENT: &str = "invoice_providers";
-const VIA_VERSION: i64 = 1;
+const VIA_VERSION: i64 = 2;
 const VIA_SCHEMA: &str = "
 -- The swap provider asked for an invoice in place of its hub, by the
--- invoice's hash: `asks`, what its invoice asks exactly, in sat.
+-- invoice's hash: `asks`, what its invoice asks exactly, in millisatoshis.
 CREATE TABLE invoice_providers (
     hash BLOB PRIMARY KEY REFERENCES invoices (hash),
     provider TEXT NOT NULL,
@@ -746,7 +751,7 @@ CREATE TABLE invoice_providers (
 
 /// The provider asked for the invoice of `hash`, and what it asks, if one
 /// was: none in a file whose wallet never asked one.
-fn via(c: &rusqlite::Connection, hash: &[u8; 32]) -> Result<Option<(String, u64)>, Error> {
+fn via(c: &rusqlite::Connection, hash: &[u8; 32]) -> Result<Option<(String, Msat)>, Error> {
     let kept = licash_store::component_version(c, VIA_COMPONENT)
         .map_err(|e| Error::Setup(e.to_string()))?;
     if kept.is_none() {
@@ -755,7 +760,7 @@ fn via(c: &rusqlite::Connection, hash: &[u8; 32]) -> Result<Option<(String, u64)
     Ok(c.query_row(
         "SELECT provider, asks FROM invoice_providers WHERE hash = ?1",
         [hash],
-        |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)),
+        |r| Ok((r.get(0)?, crate::store::msat(r.get::<_, i64>(1)?))),
     )
     .optional()?)
 }
@@ -767,7 +772,7 @@ pub struct ReceiveOffer {
     pub info: swaps::Info,
     pub terms: swaps::Receives,
     /// The most it takes there now: its terms, and what it holds there.
-    pub max: u64,
+    pub max: Msat,
     /// Whether it pays its own invoices to the wallet there in notes
     /// ([`swaps::Notes::hubs`]): a payer through it then locks for hours,
     /// not days, and needs none of its channels.
@@ -791,7 +796,7 @@ impl<T: Transport> Wallet<T> {
             })?;
             let max = match info.hub(&hub_info.address) {
                 Some(at) => terms.max.min(at.max),
-                None => 0,
+                None => Msat::ZERO,
             };
             if max < terms.min {
                 return Err(Error::Invalid(format!(
@@ -821,7 +826,7 @@ impl<T: Transport> Wallet<T> {
         &self,
         provider: &str,
         url: &str,
-        amount: u64,
+        amount: Msat,
         memo: Option<&str>,
     ) -> Result<Invoice, Error> {
         self.invoice_via(provider, url, Some(amount), memo, None)
@@ -829,9 +834,8 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// An invoice from the provider at `provider` asking exactly `msat`,
-    /// in whole satoshis, paying this wallet the most whole notes at the
-    /// hub at `url` the provider's fee leaves of it, the provider keeping
-    /// the under a satoshi's worth of fee beyond. Committing to
+    /// paying this wallet the most the provider's fee leaves of it at the
+    /// hub at `url`. Committing to
     /// `description_hash`, if given, as LNURL-pay and Nostr zaps want, or
     /// else saying `memo`, if given ([`Wallet::invoice_through`]). Refused
     /// of a provider not naming [`swaps::FEATURE_RECEIVE_EXACT`], and
@@ -849,11 +853,6 @@ impl<T: Transport> Wallet<T> {
                 "a memo or a description hash, not both".into(),
             ));
         }
-        if !msat.is_multiple_of(1000) {
-            return Err(Error::Invalid(format!(
-                "a provider's invoices ask whole satoshis, not {msat} msat"
-            )));
-        }
         let exact = Exact {
             msat,
             description_hash,
@@ -868,7 +867,7 @@ impl<T: Transport> Wallet<T> {
         &self,
         provider: &str,
         url: &str,
-        amount: Option<u64>,
+        amount: Option<Msat>,
         memo: Option<&str>,
         exact: Option<Exact>,
     ) -> Result<Invoice, Error> {
@@ -890,13 +889,11 @@ impl<T: Transport> Wallet<T> {
                         "provider {provider} makes no invoices of an exact amount"
                     )));
                 }
-                let asks = exact.msat / 1000;
+                let asks = Msat::from_msat(exact.msat);
                 let amount = (offer.terms.fee.most_within(asks))
-                    .filter(|notes| *notes > 0)
+                    .filter(|notes| !notes.is_zero())
                     .ok_or_else(|| {
-                        Error::Invalid(format!(
-                            "provider {provider} takes all of {asks} sat in fees"
-                        ))
+                        Error::Invalid(format!("provider {provider} takes all of {asks} in fees"))
                     })?;
                 (amount, asks)
             }
@@ -936,7 +933,7 @@ impl<T: Transport> Wallet<T> {
             )?;
             Ok(())
         })?;
-        tracing::info!(hash = %hex::encode(hash), %url, %provider, amount, "asking a provider for an invoice");
+        tracing::info!(hash = %hex::encode(hash), %url, %provider, %amount, "asking a provider for an invoice");
         self.advance_invoice(&hash).await
     }
 }
@@ -1012,7 +1009,7 @@ impl<T: Transport> Wallet<T> {
                 .advance_invoice_via(
                     hash,
                     (&url, &provider),
-                    (preimage, amount as u64, asks),
+                    (preimage, crate::store::msat(amount), asks),
                     &body,
                     request,
                 )
@@ -1033,7 +1030,7 @@ impl<T: Transport> Wallet<T> {
             };
             let invoice = decode(&receiving.request).map_err(|e| unavailable(&url, e))?;
             let of: [u8; 32] = *invoice.payment_hash().as_ref();
-            let least = (amount as u64).saturating_mul(1000);
+            let least = crate::store::msat(amount).msat();
             if of != *hash
                 || invoice
                     .amount_milli_satoshis()
@@ -1053,7 +1050,7 @@ impl<T: Transport> Wallet<T> {
             // Never handed out: its payer, an LNURL service, would refuse it.
             if body
                 .msat
-                .is_some_and(|msat| invoice.amount_milli_satoshis() != Some(msat))
+                .is_some_and(|msat| invoice.amount_milli_satoshis() != Some(msat.msat()))
             {
                 return self.cancel_invoice(hash, "its hub's invoice asks another amount");
             }
@@ -1089,7 +1086,7 @@ impl<T: Transport> Wallet<T> {
             )?;
             Ok(())
         })?;
-        let (lock, least) = (hex::encode(lock.as_bytes()), amount as u64);
+        let (lock, least) = (hex::encode(lock.as_bytes()), crate::store::msat(amount));
         let claimed = match protected {
             true => self.claim_protected(&url, &lock, &preimage, least).await,
             false => self.claim_paying(&url, &lock, &preimage, least).await,
@@ -1110,7 +1107,7 @@ impl<T: Transport> Wallet<T> {
             )?;
             Ok(())
         })?;
-        tracing::info!(hash = %hex::encode(hash), %url, amount, "invoice paid");
+        tracing::info!(hash = %hex::encode(hash), %url, %least, "invoice paid");
         Ok(())
     }
 
@@ -1120,7 +1117,7 @@ impl<T: Transport> Wallet<T> {
         &self,
         hash: &[u8; 32],
         (url, provider): (&str, &str),
-        (preimage, amount, asks): ([u8; 32], u64, u64),
+        (preimage, amount, asks): ([u8; 32], Msat, Msat),
         body: &str,
         request: Option<String>,
     ) -> Result<(), Error> {
@@ -1139,7 +1136,7 @@ impl<T: Transport> Wallet<T> {
             let invoice = decode(&receiving.request).map_err(|e| unavailable(provider, e))?;
             let of: [u8; 32] = *invoice.payment_hash().as_ref();
             // Exactly as offered: the payer pays no more than it was told.
-            if of != *hash || invoice.amount_milli_satoshis() != Some(asks.saturating_mul(1000)) {
+            if of != *hash || invoice.amount_milli_satoshis() != Some(asks.msat()) {
                 return self
                     .cancel_invoice(hash, "its provider answered an invoice of another payment");
             }
@@ -1203,7 +1200,7 @@ impl<T: Transport> Wallet<T> {
             )?;
             Ok(())
         })?;
-        tracing::info!(hash = %hex::encode(hash), %url, %provider, amount, "invoice paid");
+        tracing::info!(hash = %hex::encode(hash), %url, %provider, %amount, "invoice paid");
         Ok(())
     }
 
@@ -1264,7 +1261,7 @@ fn invoice_of(r: &Row<'_>) -> rusqlite::Result<Invoice> {
     Ok(Invoice {
         hash: hex::encode(r.get::<_, [u8; 32]>(0)?),
         hub: r.get(1)?,
-        amount: r.get::<_, i64>(2)? as u64,
+        amount: crate::store::msat(r.get::<_, i64>(2)?),
         request: r.get(3)?,
         state,
         created_at: r.get(6)?,

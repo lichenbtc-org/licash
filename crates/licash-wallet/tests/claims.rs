@@ -3,6 +3,7 @@
 
 #[allow(dead_code)]
 mod net;
+use licash_wallet::Msat;
 
 use std::sync::Arc;
 
@@ -11,7 +12,10 @@ use licash_api::Fee;
 use licash_wallet::{ClaimNote, ClaimSlot, Error, Wallet};
 use net::{Link, Net, HUB};
 
-const FEE: Fee = Fee { base: 2, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(2),
+    ppm: 0,
+};
 const ID: [u8; 32] = [7; 32];
 
 struct Party {
@@ -51,7 +55,7 @@ fn network() -> Arc<Net> {
     net
 }
 
-fn available(wallet: &Wallet<Link>) -> u64 {
+fn available(wallet: &Wallet<Link>) -> Msat {
     wallet.balance().unwrap().iter().map(|b| b.available).sum()
 }
 
@@ -65,7 +69,7 @@ fn slot(p: &Party, id: [u8; 32], cap: u64, max: usize) -> ClaimSlot {
     }
 }
 
-fn denominations(notes: &[ClaimNote]) -> Vec<u64> {
+fn denominations(notes: &[ClaimNote]) -> Vec<Msat> {
     notes
         .iter()
         .map(|n| n.note.message().denomination())
@@ -78,28 +82,34 @@ async fn a_claim_takes_the_notes_recovering_its_cap_out_of_every_payment() {
     // 64 + 32 + 4, then 4.
     let p = party(&net, 1, &[100, 4]).await;
     let w = &p.wallet;
-    assert_eq!(available(w), 104);
+    assert_eq!(available(w), Msat::sats(104));
 
     // A contract alone recovers its whole cap: of 64 + 4 + 4, 2 sat lost,
     // rather than 68 of 64 + 4 (or 26 lost of 64 + 32).
     let slots = [slot(&p, ID, 70, 32)];
     assert_eq!(w.recoverable(&slots, 0, None).unwrap()[&ID], 70);
     let claimed = w.claim_notes(&ID, &slots).unwrap();
-    assert_eq!(denominations(&claimed), [64, 4, 4]);
-    assert_eq!(available(w), 32);
+    assert_eq!(
+        denominations(&claimed),
+        [Msat::sats(64), Msat::sats(4), Msat::sats(4)]
+    );
+    assert_eq!(available(w), Msat::sats(32));
     let again = w.claimed_notes(&ID, &p.keyset).unwrap();
-    assert_eq!(denominations(&again), [64, 4, 4]);
+    assert_eq!(
+        denominations(&again),
+        [Msat::sats(64), Msat::sats(4), Msat::sats(4)]
+    );
 
     // No payment takes them.
     let to = party(&net, 2, &[]).await.wallet.address();
     assert!(matches!(
-        w.send(HUB, &to, 40).await,
+        w.send(HUB, &to, Msat::sats(40)).await,
         Err(Error::Insufficient { .. })
     ));
-    w.send(HUB, &to, 30).await.unwrap();
+    w.send(HUB, &to, Msat::sats(30)).await.unwrap();
     assert_eq!(
         denominations(&w.claimed_notes(&ID, &p.keyset).unwrap()),
-        [64, 4, 4]
+        [Msat::sats(64), Msat::sats(4), Msat::sats(4)]
     );
 }
 
@@ -116,16 +126,16 @@ async fn contracts_at_a_hub_recover_the_most_together_each_claiming_its_share() 
     let recoverable = w.recoverable(&slots, 0, None).unwrap();
     assert_eq!((recoverable[&ID], recoverable[&other]), (68, 36));
     // Reading it took nothing.
-    assert_eq!(available(w), 104);
+    assert_eq!(available(w), Msat::sats(104));
 
     let mine = w.claim_notes(&ID, &slots).unwrap();
-    assert_eq!(denominations(&mine), [64, 4]);
+    assert_eq!(denominations(&mine), [Msat::sats(64), Msat::sats(4)]);
     // Its recovery took its notes: it holds none back from the other.
     let recoverable = w.recoverable(&slots, 0, None).unwrap();
     assert_eq!((recoverable[&ID], recoverable[&other]), (0, 36));
     let theirs = w.claim_notes(&other, &slots).unwrap();
-    assert_eq!(denominations(&theirs), [32, 4]);
-    assert_eq!(available(w), 0);
+    assert_eq!(denominations(&theirs), [Msat::sats(32), Msat::sats(4)]);
+    assert_eq!(available(w), Msat::sats(0));
     // A recovery claims in a slot of its own only.
     assert!(matches!(
         w.claim_notes(&[9; 32], &slots),
@@ -166,7 +176,7 @@ async fn a_claim_takes_as_many_notes_as_it_may_hold() {
         .wallet
         .claim_notes(&ID, &[slot(&p, ID, 1_000, 2)])
         .unwrap();
-    assert_eq!(denominations(&claimed), [64, 32]);
+    assert_eq!(denominations(&claimed), [Msat::sats(64), Msat::sats(32)]);
 }
 
 #[tokio::test]
@@ -180,13 +190,19 @@ async fn coverage_previews_whole_notes_once_without_reserving_them() {
         (recoverable[&ID], recoverable[&other])
     };
     assert_eq!(shares(&p.wallet), (68, 36));
-    assert_eq!(available(&p.wallet), 104);
+    assert_eq!(available(&p.wallet), Msat::sats(104));
     assert!(p.wallet.claimed_notes(&ID, &p.keyset).unwrap().is_empty());
     let first = p.wallet.claim_notes(&ID, &slots).unwrap();
-    assert_eq!(denominations(&first).iter().sum::<u64>(), 68);
+    assert_eq!(
+        denominations(&first).iter().copied().sum::<Msat>(),
+        Msat::sats(68)
+    );
     assert_eq!(shares(&p.wallet), (0, 36));
     let second = p.wallet.claim_notes(&other, &slots).unwrap();
-    assert_eq!(denominations(&second).iter().sum::<u64>(), 36);
+    assert_eq!(
+        denominations(&second).iter().copied().sum::<Msat>(),
+        Msat::sats(36)
+    );
 }
 
 #[tokio::test]
@@ -214,15 +230,15 @@ async fn coverage_excludes_notes_reserved_by_payments_unlinks_or_another_copy() 
     let p = party(&net, 1, &[100, 4]).await;
     let db = rusqlite::Connection::open(p._dir.path().join("w.sqlite")).unwrap();
     db.execute(
-        "UPDATE notes SET session = 'unlink-in-progress' WHERE denom = 64",
+        "UPDATE notes SET session = 'unlink-in-progress' WHERE denom = 64000",
         [],
     )
     .unwrap();
-    db.execute("UPDATE notes SET gone_at = 1 WHERE denom = 32", [])
+    db.execute("UPDATE notes SET gone_at = 1 WHERE denom = 32000", [])
         .unwrap();
     db.execute(
         "UPDATE notes SET spent_by = ?1, spent_kind = 'send'
-         WHERE y IN (SELECT y FROM notes WHERE denom = 4 LIMIT 1)",
+         WHERE y IN (SELECT y FROM notes WHERE denom = 4000 LIMIT 1)",
         [&ID[..]],
     )
     .unwrap();
@@ -230,7 +246,7 @@ async fn coverage_excludes_notes_reserved_by_payments_unlinks_or_another_copy() 
     assert_eq!(p.wallet.recoverable(&slots, 0, None).unwrap()[&[8; 32]], 4);
     assert_eq!(
         denominations(&p.wallet.claim_notes(&[8; 32], &slots).unwrap()),
-        [4]
+        [Msat::sats(4)]
     );
 }
 
@@ -241,13 +257,13 @@ async fn a_recovery_claims_once_and_its_notes_come_back_when_given_up() {
     let w = &p.wallet;
     let slots = [slot(&p, ID, 1_000, 32), slot(&p, [8; 32], 1_000, 32)];
     w.claim_notes(&ID, &slots).unwrap();
-    assert_eq!(available(w), 0);
+    assert_eq!(available(w), Msat::sats(0));
     assert!(matches!(w.claim_notes(&ID, &slots), Err(Error::Invalid(_))));
     // Another contract's recovery finds none left.
     assert!(w.claim_notes(&[8; 32], &slots).unwrap().is_empty());
 
     assert_eq!(w.unclaim_notes(&ID).unwrap(), 3);
-    assert_eq!(available(w), 100);
+    assert_eq!(available(w), Msat::sats(100));
     assert!(w.claimed_notes(&ID, &p.keyset).unwrap().is_empty());
 }
 
@@ -265,7 +281,7 @@ async fn a_claim_of_a_keyset_the_wallet_never_had_is_refused() {
         ),
         Err(Error::Invalid(_))
     ));
-    assert_eq!(available(&p.wallet), 100);
+    assert_eq!(available(&p.wallet), Msat::sats(100));
 }
 
 #[tokio::test]
@@ -307,8 +323,8 @@ async fn funded_outputs_are_derived_again_as_her_notes_and_no_one_elses() {
     let other = party(&net, 2, &[]).await;
     let keyset = net.hub(HUB).info().keysets[0].clone();
     let (ephemeral, outputs) = p.wallet.funded_outputs(&keyset, 1_000).unwrap();
-    let worth: u64 = outputs.iter().map(|o| o.denomination()).sum();
-    assert_eq!(worth, 1_000);
+    let worth: Msat = outputs.iter().map(|o| o.denomination()).sum();
+    assert_eq!(worth, Msat::sats(1_000));
     assert!(outputs
         .windows(2)
         .all(|w| w[0].denomination() >= w[1].denomination()));
@@ -324,4 +340,22 @@ async fn funded_outputs_are_derived_again_as_her_notes_and_no_one_elses() {
     let mut swapped = outputs.clone();
     swapped.swap(0, 1);
     assert!(p.wallet.funded_notes(&ephemeral, &swapped).is_err());
+}
+
+#[tokio::test]
+async fn notes_below_a_satoshi_are_never_claimed_alone() {
+    let net = network();
+    let p = party(&net, 1, &[100]).await;
+    for msat in [500, 500, 100] {
+        let paid = net.pay_msat(HUB, &p.wallet.address(), Msat::from_msat(msat));
+        p.wallet.receive(&paid).unwrap();
+    }
+    assert_eq!(available(&p.wallet), Msat::from_msat(101_100));
+    // A claim is in whole satoshis, of the notes of a satoshi or more:
+    // what is below one stays the wallet's.
+    let slots = [slot(&p, ID, 1_000, 32)];
+    assert_eq!(p.wallet.recoverable(&slots, 0, None).unwrap()[&ID], 100);
+    let claimed = p.wallet.claim_notes(&ID, &slots).unwrap();
+    assert!(denominations(&claimed).iter().all(|d| d.is_whole_sat()));
+    assert_eq!(available(&p.wallet), Msat::from_msat(1_100));
 }

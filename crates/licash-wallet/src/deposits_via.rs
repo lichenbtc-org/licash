@@ -16,7 +16,7 @@
 //! this wallet's file, and its notes claimed within the blocks after.
 
 use bitcoin::{bip158::BlockFilter, hashes::Hash, secp256k1::XOnlyPublicKey, OutPoint, Txid};
-use licash::spend::lock_hash;
+use licash::{amount::Msat, spend::lock_hash};
 use licash_api::{
     swaps::{self, DepositRequest},
     Code, Depositing, Funding, Hex, ReceiveState, ReceiveStatus,
@@ -104,7 +104,7 @@ impl<T: Transport> Wallet<T> {
                 Error::Invalid(format!("provider {provider} takes no deposits on Bitcoin"))
             })?;
             let max = match info.hub(&hub_info.address) {
-                Some(at) => terms.max.min(at.max),
+                Some(at) => terms.max.min(at.max.sat_floor()),
                 None => 0,
             };
             if max < terms.min {
@@ -185,7 +185,7 @@ impl<T: Transport> Wallet<T> {
             )?;
             Ok(())
         })?;
-        tracing::info!(hash = %hex::encode(hash), %url, %provider, amount, "asking a provider for a deposit");
+        tracing::info!(hash = %hex::encode(hash), %url, %provider, %amount, "asking a provider for a deposit");
         self.advance_deposit(&hash).await
     }
 
@@ -346,7 +346,7 @@ impl<T: Transport> Wallet<T> {
             self.store
                 .write(|tx| keep_terms(tx, hash, &htlc, &terms, network))?;
             let (address, pays) = (&terms.address, terms.amount);
-            tracing::info!(hash = %hex::encode(hash), %provider, %address, pays, "deposit terms");
+            tracing::info!(hash = %hex::encode(hash), %provider, %address, %pays, "deposit terms");
         }
         type Told = (Option<[u8; 32]>, Option<u32>, Option<u32>, bool);
         let (txid, vout, height, locked): Told = self.store.read(|c| {
@@ -408,9 +408,10 @@ impl<T: Transport> Wallet<T> {
         // As a hub's deposit: the preimage revealed only while the wallet
         // can still activate the lock, should the hub keep the notes.
         let lock = hex::encode(lock.as_bytes());
+        let least = Msat::from_sat(amount).unwrap_or(Msat::MAX);
         let claimed = match self.tip()? {
-            Some(_) => self.claim_protected(url, &lock, &preimage, amount).await,
-            None => self.claim_paying(url, &lock, &preimage, amount).await,
+            Some(_) => self.claim_protected(url, &lock, &preimage, least).await,
+            None => self.claim_paying(url, &lock, &preimage, least).await,
         };
         match claimed {
             Ok(_) | Err(Error::AlreadyReceived) => {}
@@ -427,7 +428,7 @@ impl<T: Transport> Wallet<T> {
             )?;
             Ok(())
         })?;
-        tracing::info!(hash = %hex::encode(hash), %url, %provider, amount, "deposit received");
+        tracing::info!(hash = %hex::encode(hash), %url, %provider, %amount, "deposit received");
         let cosigns =
             |info: &swaps::Info| Ok(info.features.iter().any(|f| f == swaps::FEATURE_COSIGN));
         match self.quoted_terms(provider, cosigns).await {

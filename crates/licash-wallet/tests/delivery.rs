@@ -4,6 +4,7 @@
 
 #[allow(dead_code)]
 mod net;
+use licash_wallet::Msat;
 
 use std::sync::Arc;
 
@@ -32,7 +33,13 @@ fn wallet(net: &Arc<Net>, dir: &tempfile::TempDir, seed: u8) -> Wallet<Link> {
 /// mailbox on its relays.
 async fn pair(conduct: Conduct) -> Pair {
     let net = Net::new();
-    net.start(HUB, Fee { base: 1, ppm: 0 });
+    net.start(
+        HUB,
+        Fee {
+            base: Msat::sats(1),
+            ppm: 0,
+        },
+    );
     net.conduct(HUB, conduct);
     *net.relays.lock().unwrap() = vec!["wss://relay.example".into()];
     let dir = tempfile::tempdir().unwrap();
@@ -62,7 +69,7 @@ fn later(dir: &tempfile::TempDir, seed: u8, by: i64) {
     .unwrap();
 }
 
-fn held(wallet: &Wallet<Link>) -> u64 {
+fn held(wallet: &Wallet<Link>) -> Msat {
     wallet.balance().unwrap().iter().map(|b| b.available).sum()
 }
 
@@ -75,7 +82,7 @@ async fn a_payment_to_a_code_is_collected_at_its_hub_and_never_mailed() {
         bob,
         code,
     } = pair(Conduct::Keeps).await;
-    let paid = alice.pay_code(HUB, &code, 8).await.unwrap();
+    let paid = alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
     assert!(paid.kept);
     let Some(Delivery::Kept { mail_at }) = alice.delivery(&paid.id).unwrap() else {
         panic!("{:?}", alice.delivery(&paid.id));
@@ -94,8 +101,8 @@ async fn a_payment_to_a_code_is_collected_at_its_hub_and_never_mailed() {
     assert_eq!(collected.served, 1);
     assert_eq!(collected.received.len(), 1);
     assert_eq!(collected.received[0].id, paid.id);
-    assert_eq!(collected.received[0].amount, 8);
-    assert_eq!(held(&bob), 8);
+    assert_eq!(collected.received[0].amount, Msat::sats(8));
+    assert_eq!(held(&bob), Msat::sats(8));
     assert_eq!(net.kept(HUB), (1, 1), "Bob told his ack");
     // Once: the inbox is looked through from where it was.
     let again = bob.collect_inbox().await.unwrap();
@@ -119,7 +126,7 @@ async fn a_payment_not_collected_within_the_hour_is_mailed_again_until_it_is() {
         code,
         ..
     } = pair(Conduct::Keeps).await;
-    let paid = alice.pay_code(HUB, &code, 8).await.unwrap();
+    let paid = alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
     later(&dir, 1, ACK_WITHIN + 1);
     let due = alice.due().await.unwrap();
     assert_eq!(due.len(), 1);
@@ -147,7 +154,7 @@ async fn a_payment_not_collected_within_the_hour_is_mailed_again_until_it_is() {
     assert!(alice.due().await.unwrap().is_empty(), "mailed once");
 
     // Bob, who takes it from his mailbox, has it once.
-    assert_eq!(bob.receive(&due[0].payment).unwrap().amount, 8);
+    assert_eq!(bob.receive(&due[0].payment).unwrap().amount, Msat::sats(8));
     let collected = bob.collect_inbox().await.unwrap();
     assert!(collected.received.is_empty() && collected.failed.is_empty());
 }
@@ -161,7 +168,7 @@ async fn a_hub_keeping_no_payments_has_them_mailed_at_once() {
         code,
         ..
     } = pair(Conduct::None).await;
-    let paid = alice.pay_code(HUB, &code, 8).await.unwrap();
+    let paid = alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
     assert!(!paid.kept);
     let due = alice.due().await.unwrap();
     assert_eq!(due.len(), 1);
@@ -182,14 +189,14 @@ async fn a_hub_withholding_a_payment_only_delays_it_by_the_hour() {
         code,
         ..
     } = pair(Conduct::Withholds).await;
-    let paid = alice.pay_code(HUB, &code, 8).await.unwrap();
+    let paid = alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
     assert!(paid.kept, "as the hub says");
     assert!(bob.collect_inbox().await.unwrap().received.is_empty());
     assert!(alice.due().await.unwrap().is_empty());
     later(&dir, 1, ACK_WITHIN + 1);
     let due = alice.due().await.unwrap();
     assert_eq!(due.len(), 1);
-    assert_eq!(bob.receive(&due[0].payment).unwrap().amount, 8);
+    assert_eq!(bob.receive(&due[0].payment).unwrap().amount, Msat::sats(8));
 }
 
 #[tokio::test]
@@ -197,7 +204,7 @@ async fn an_ack_the_hub_makes_up_is_not_the_payees() {
     let Pair {
         dir, alice, code, ..
     } = pair(Conduct::Forges).await;
-    let paid = alice.pay_code(HUB, &code, 8).await.unwrap();
+    let paid = alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
     assert!(alice.due().await.unwrap().is_empty());
     assert!(matches!(
         alice.delivery(&paid.id).unwrap(),
@@ -212,7 +219,7 @@ async fn a_hub_not_answering_for_acks_does_not_have_payments_mailed_early() {
     let Pair {
         net, alice, code, ..
     } = pair(Conduct::Keeps).await;
-    let paid = alice.pay_code(HUB, &code, 8).await.unwrap();
+    let paid = alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
     net.fail(inbox::ACKS, Fault::Lost);
     assert!(alice.due().await.unwrap().is_empty());
     assert!(matches!(
@@ -235,7 +242,7 @@ async fn entries_others_put_in_the_way_do_not_hold_the_inbox() {
     net.pay_kept(HUB, &bob.address(), 8, &bob.address());
     let collected = bob.collect_inbox().await.unwrap();
     assert_eq!(collected.received.len(), 1);
-    assert_eq!(collected.received[0].amount, 8);
+    assert_eq!(collected.received[0].amount, Msat::sats(8));
     assert_eq!(net.kept(HUB), (3, 1));
     assert!(bob.collect_inbox().await.unwrap().received.is_empty());
 }
@@ -247,7 +254,7 @@ async fn an_inbox_that_never_moves_on_fails_rather_than_holding_the_wallet() {
     // Its first page taken, the same entries again after it: refused.
     let collected = bob.collect_inbox().await.unwrap();
     assert_eq!(collected.received.len(), 1);
-    assert_eq!(collected.received[0].amount, 8);
+    assert_eq!(collected.received[0].amount, Msat::sats(8));
     assert_eq!(collected.failed.len(), 1);
     assert!(
         collected.failed[0].1.contains("out of order"),
@@ -257,7 +264,7 @@ async fn an_inbox_that_never_moves_on_fails_rather_than_holding_the_wallet() {
     let collected = bob.collect_inbox().await.unwrap();
     assert!(collected.received.is_empty());
     assert_eq!(collected.failed.len(), 1);
-    assert_eq!(held(&bob), 8);
+    assert_eq!(held(&bob), Msat::sats(8));
 }
 
 #[tokio::test]
@@ -300,7 +307,7 @@ async fn an_inbox_not_looked_through_is_looked_through_again_from_where_it_was()
     let collected = bob.collect_inbox().await.unwrap();
     assert!(collected.received.is_empty() && collected.failed.is_empty());
     assert_eq!(net.kept(HUB), (2, 2));
-    assert_eq!(held(&bob), 12);
+    assert_eq!(held(&bob), Msat::sats(12));
 }
 
 #[tokio::test]
@@ -313,7 +320,7 @@ async fn a_payment_whose_release_went_unanswered_is_kept_once_resumed() {
         ..
     } = pair(Conduct::Keeps).await;
     net.fail(licash_api::RELEASE, Fault::Dropped);
-    let id = match alice.pay_code(HUB, &code, 8).await {
+    let id = match alice.pay_code(HUB, &code, Msat::sats(8)).await {
         Err(Error::Pending { id, .. }) => id,
         other => panic!("{other:?}"),
     };
@@ -343,7 +350,7 @@ async fn a_payment_to_a_code_naming_no_mailbox_is_handed_over_unless_collected()
         mut code,
     } = pair(Conduct::Keeps).await;
     code.mailbox = None;
-    let paid = alice.pay_code(HUB, &code, 8).await.unwrap();
+    let paid = alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
     assert!(paid.kept);
     later(&dir, 1, ACK_WITHIN + 1);
     assert!(alice.due().await.unwrap().is_empty(), "nowhere to mail it");
@@ -356,7 +363,7 @@ async fn a_payment_to_a_code_naming_no_mailbox_is_handed_over_unless_collected()
 
     // At a hub keeping none, at once.
     net.conduct(HUB, Conduct::None);
-    let paid = alice.pay_code(HUB, &code, 4).await.unwrap();
+    let paid = alice.pay_code(HUB, &code, Msat::sats(4)).await.unwrap();
     assert!(!paid.kept);
     assert_eq!(alice.delivery(&paid.id).unwrap(), Some(Delivery::HandOver));
 }
@@ -366,7 +373,7 @@ async fn a_payment_neither_collected_nor_mailed_in_the_days_kept_is_given_up() {
     let Pair {
         dir, alice, code, ..
     } = pair(Conduct::Keeps).await;
-    let paid = alice.pay_code(HUB, &code, 8).await.unwrap();
+    let paid = alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
     later(&dir, 1, inbox::KEPT_FOR + 1);
     assert!(alice.due().await.unwrap().is_empty());
     assert_eq!(alice.delivery(&paid.id).unwrap(), Some(Delivery::GivenUp));
@@ -380,7 +387,10 @@ async fn a_payment_sent_plainly_is_neither_kept_nor_mailed() {
     let Pair {
         net, alice, bob, ..
     } = pair(Conduct::Keeps).await;
-    let paid = alice.send(HUB, &bob.address(), 8).await.unwrap();
+    let paid = alice
+        .send(HUB, &bob.address(), Msat::sats(8))
+        .await
+        .unwrap();
     assert!(!paid.kept);
     assert_eq!(alice.delivery(&paid.id).unwrap(), None);
     assert!(alice.due().await.unwrap().is_empty());
@@ -398,23 +408,26 @@ async fn a_payment_under_a_key_is_made_once_and_found_by_it() {
     } = pair(Conduct::Keeps).await;
     let key = [7; 32];
     assert!(alice.sent_by_key(&key).unwrap().is_none());
-    let paid = alice.pay_code_keyed(HUB, &code, 8, key).await.unwrap();
+    let paid = alice
+        .pay_code_keyed(HUB, &code, Msat::sats(8), key)
+        .await
+        .unwrap();
     assert!(paid.kept);
     let sent = alice.sent_by_key(&key).unwrap().unwrap();
     assert_eq!(
         (sent.id.as_str(), sent.amount, sent.state),
-        (paid.id.as_str(), 8, State::Done)
+        (paid.id.as_str(), Msat::sats(8), State::Done)
     );
     // Never again under it.
-    let again = alice.pay_code_keyed(HUB, &code, 8, key).await;
+    let again = alice.pay_code_keyed(HUB, &code, Msat::sats(8), key).await;
     assert!(
         matches!(&again, Err(Error::Invalid(why)) if why.contains(&paid.id)),
         "{again:?}"
     );
     assert_eq!(alice.sends().unwrap().len(), 1);
-    assert_eq!(held(&alice), 50 - 8 - 1);
+    assert_eq!(held(&alice), Msat::sats(50 - 8 - 1));
     // Unkeyed payments, and other keys, are none of it.
-    alice.pay_code(HUB, &code, 4).await.unwrap();
+    alice.pay_code(HUB, &code, Msat::sats(4)).await.unwrap();
     assert!(alice.sent_by_key(&[8; 32]).unwrap().is_none());
     assert_eq!(alice.sent_by_key(&key).unwrap().unwrap().id, paid.id);
     assert_eq!(bob.collect_inbox().await.unwrap().received.len(), 2);
@@ -428,7 +441,7 @@ async fn a_payment_under_a_key_left_unanswered_is_found_by_it_and_resumed() {
     } = pair(Conduct::Keeps).await;
     let key = [7; 32];
     net.fail(licash_api::RELEASE, Fault::Dropped);
-    let id = match alice.pay_code_keyed(HUB, &code, 8, key).await {
+    let id = match alice.pay_code_keyed(HUB, &code, Msat::sats(8), key).await {
         Err(Error::Pending { id, .. }) => id,
         other => panic!("{other:?}"),
     };
@@ -439,7 +452,10 @@ async fn a_payment_under_a_key_left_unanswered_is_found_by_it_and_resumed() {
         "{sent:?}"
     );
     // Not paid again under it while under way.
-    assert!(alice.pay_code_keyed(HUB, &code, 8, key).await.is_err());
+    assert!(alice
+        .pay_code_keyed(HUB, &code, Msat::sats(8), key)
+        .await
+        .is_err());
     let resumed = alice.resume().await.unwrap();
     assert_eq!(resumed.paid.len(), 1);
     assert_eq!(alice.sent_by_key(&key).unwrap().unwrap().state, State::Done);
@@ -449,19 +465,28 @@ async fn a_payment_under_a_key_left_unanswered_is_found_by_it_and_resumed() {
 #[tokio::test]
 async fn a_payment_under_a_key_refused_for_its_fee_is_given_up_not_made_again() {
     let net = Net::new();
-    net.start(HUB, Fee { base: 1, ppm: 0 });
+    net.start(
+        HUB,
+        Fee {
+            base: Msat::sats(1),
+            ppm: 0,
+        },
+    );
     net.conduct(HUB, Conduct::Keeps);
     let dir = tempfile::tempdir().unwrap();
     let (alice, bob) = (wallet(&net, &dir, 1), wallet(&net, &dir, 2));
     // Alice agreed to fees the hub no longer charges.
-    *net.stale.lock().unwrap() = Some(Fee { base: 0, ppm: 0 });
+    *net.stale.lock().unwrap() = Some(Fee {
+        base: Msat::sats(0),
+        ppm: 0,
+    });
     alice.add_hub(HUB).await.unwrap();
     *net.stale.lock().unwrap() = None;
     bob.add_hub(HUB).await.unwrap();
     alice.receive(&net.pay(HUB, &alice.address(), 50)).unwrap();
     let code = bob.payment_code(&[HUB.into()]).unwrap().licash.unwrap();
     let key = [7; 32];
-    let refused = alice.pay_code_keyed(HUB, &code, 8, key).await;
+    let refused = alice.pay_code_keyed(HUB, &code, Msat::sats(8), key).await;
     assert!(
         matches!(&refused, Err(Error::Refused { problem, .. }) if problem.code == licash_api::Code::Fee),
         "{refused:?}"
@@ -469,10 +494,13 @@ async fn a_payment_under_a_key_refused_for_its_fee_is_given_up_not_made_again() 
     // Given up, its notes freed: one payment under the key, ever.
     let sent = alice.sent_by_key(&key).unwrap().unwrap();
     assert!(matches!(sent.state, State::Abandoned(_)), "{sent:?}");
-    assert_eq!(held(&alice), 50);
-    assert!(alice.pay_code_keyed(HUB, &code, 8, key).await.is_err());
+    assert_eq!(held(&alice), Msat::sats(50));
+    assert!(alice
+        .pay_code_keyed(HUB, &code, Msat::sats(8), key)
+        .await
+        .is_err());
     assert_eq!(alice.sends().unwrap().len(), 1);
     // Unkeyed, the payment is made at the new fees.
-    alice.pay_code(HUB, &code, 8).await.unwrap();
-    assert_eq!(held(&alice), 50 - 8 - 1);
+    alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
+    assert_eq!(held(&alice), Msat::sats(50 - 8 - 1));
 }

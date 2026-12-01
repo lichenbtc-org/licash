@@ -1,6 +1,7 @@
 //! Paying a Lightning Address or an LNURL-pay code: what its service
 //! takes, then an invoice of it, checked before it is paid.
 
+use licash_wallet::Msat;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -124,7 +125,10 @@ async fn a_lightning_address_is_paid_by_an_invoice_its_service_makes() {
     assert_eq!(wallet.lnurl_invoice(&pay, 2_100).await.unwrap(), made);
     assert_eq!(service.asked(), [ASKED.to_owned(), asking]);
     // Read as any invoice, to pay through a provider.
-    assert_eq!(wallet.read_invoice(&made).unwrap().amount, 2_100);
+    assert_eq!(
+        wallet.read_invoice(&made).unwrap().amount,
+        Msat::sats(2_100)
+    );
 }
 
 #[tokio::test]

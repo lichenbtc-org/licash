@@ -1495,10 +1495,10 @@ impl<T: Transport> Wallet<T> {
                 held.value
                     .checked_sub(fee)
                     .filter(|back| *back >= dust)
-                    .ok_or(Error::Insufficient {
-                        needed: fee.saturating_add(dust),
-                        available: held.value,
-                    })?,
+                    .ok_or(Error::insufficient_sats(
+                        fee.saturating_add(dust),
+                        held.value,
+                    ))?,
             );
             let cancel = sign(&[held], &[secret], vec![output])?;
             let new = cancel.compute_txid().to_byte_array();
@@ -1663,10 +1663,7 @@ impl<T: Transport> Wallet<T> {
             let back = (held.checked_sub(pays))
                 .and_then(|left| left.checked_sub(fee))
                 .filter(|back| *back >= dust)
-                .ok_or(Error::Insufficient {
-                    needed,
-                    available: held,
-                })?;
+                .ok_or(Error::insufficient_sats(needed, held))?;
             outputs[at] = output(back);
             let tx = sign(&inputs, &secrets, outputs)?;
             let new = tx.compute_txid().to_byte_array();
@@ -1939,10 +1936,7 @@ impl<T: Transport> Wallet<T> {
             }
         }
         if amount < min {
-            return Err(Error::Insufficient {
-                needed: least,
-                available: total,
-            });
+            return Err(Error::insufficient_sats(least, total));
         }
         // All of it, or not at all: none left as change.
         let pays = pays(amount).unwrap_or(u64::MAX);
@@ -1987,7 +1981,7 @@ impl<T: Transport> Wallet<T> {
             Coins::Whole(coin),
         )?;
         let amount = deposit.amount;
-        tracing::info!(hash = %deposit.hash, amount, txid = %tx.compute_txid(), "silent payment coins deposited");
+        tracing::info!(hash = %deposit.hash, %amount, txid = %tx.compute_txid(), "silent payment coins deposited");
         Ok((deposit, tx))
     }
 }
@@ -2187,10 +2181,10 @@ fn plan(held: &[Held], to: &ScriptBuf, amount: Option<u64>, rate: FeeRate) -> Re
         let pay = available
             .checked_sub(fee)
             .filter(|pay| !held.is_empty() && *pay >= dust)
-            .ok_or(Error::Insufficient {
-                needed: fee.saturating_add(dust),
+            .ok_or(Error::insufficient_sats(
+                fee.saturating_add(dust),
                 available,
-            })?;
+            ))?;
         return Ok(Plan {
             inputs: held.to_vec(),
             pay,
@@ -2219,10 +2213,10 @@ fn plan(held: &[Held], to: &ScriptBuf, amount: Option<u64>, rate: FeeRate) -> Re
             });
         }
     }
-    Err(Error::Insufficient {
-        needed: amount.saturating_add(fee(held.len().max(1), &[out(amount, to)], rate)),
-        available: total(held.len()),
-    })
+    Err(Error::insufficient_sats(
+        amount.saturating_add(fee(held.len().max(1), &[out(amount, to)], rate)),
+        total(held.len()),
+    ))
 }
 
 /// The key-path signature of input `index` of `tx`, spending `held` with

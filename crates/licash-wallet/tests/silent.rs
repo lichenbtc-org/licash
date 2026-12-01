@@ -5,6 +5,7 @@
 
 #[allow(dead_code)]
 mod net;
+use licash_wallet::Msat;
 
 use std::{
     collections::HashMap,
@@ -428,7 +429,13 @@ struct Setup {
 /// blocks, from the first.
 async fn setup() -> Setup {
     let net = Net::new();
-    net.start(HUB, Fee { base: 0, ppm: 0 });
+    net.start(
+        HUB,
+        Fee {
+            base: Msat::sats(0),
+            ppm: 0,
+        },
+    );
     let chain = Chain::new();
     chain.lock().unwrap().mine_empty(2);
     let hub = Arc::new(Indexer {
@@ -465,7 +472,13 @@ impl Setup {
     /// A second hub trusted, at [`OTHER`], serving the tweaks of blocks from
     /// `first` on as `view` tells.
     async fn other(&self, first: u32, view: View) {
-        self.hub.net.start(OTHER, Fee { base: 0, ppm: 0 });
+        self.hub.net.start(
+            OTHER,
+            Fee {
+                base: Msat::sats(0),
+                ppm: 0,
+            },
+        );
         let view = View {
             first: Some(first),
             ..view
@@ -657,7 +670,7 @@ async fn payments_are_found_and_spent_with_change_found_again() {
         .iter()
         .all(|c| c.spending == Some(txid)));
     match s.wallet.spend_silent(elsewhere(), Some(1_000), rate()) {
-        Err(Error::Insufficient { available: 0, .. }) => {}
+        Err(Error::Insufficient { available, .. }) if available.is_zero() => {}
         other => panic!("{other:?}"),
     }
 
@@ -779,7 +792,7 @@ async fn amounts_too_small_or_too_large_are_refused() {
     let s = setup().await;
     s.wallet.watch_silent(HUB, 1).unwrap();
     match s.wallet.spend_silent(elsewhere(), None, rate()) {
-        Err(Error::Insufficient { available: 0, .. }) => {}
+        Err(Error::Insufficient { available, .. }) if available.is_zero() => {}
         other => panic!("{other:?}"),
     }
     let paying = s.pay(&[s.address()], &[10_000]);
@@ -790,9 +803,7 @@ async fn amounts_too_small_or_too_large_are_refused() {
         other => panic!("{other:?}"),
     }
     match s.wallet.spend_silent(elsewhere(), Some(10_000), rate()) {
-        Err(Error::Insufficient {
-            available: 10_000, ..
-        }) => {}
+        Err(Error::Insufficient { available, .. }) if available == Msat::sats(10_000) => {}
         other => panic!("{other:?}"),
     }
     // Change too small to keep goes to the fee.

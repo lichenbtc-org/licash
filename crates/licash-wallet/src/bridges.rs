@@ -7,7 +7,7 @@
 //! after a restore, a bridge answers the account it kept. A bridge holds
 //! its accounts' sats itself: custodial, as little as the rules keep there.
 
-use licash::crypto::tagged_hash;
+use licash::{amount::Msat, crypto::tagged_hash};
 use licash_api::bridge::{
     self, Account, Connect, Connected, Connection, Deposit, Deposited, Empty, Exported, Info,
     PaidOut, Payout, Register, Revoke, Signed, State, Username,
@@ -19,14 +19,17 @@ use crate::{
     Code, Error, LicashCode, LockState, PaymentNote, Problem, Response, Transport, Wallet,
 };
 
+/// The bridges' tables, and their version: 2 in millisatoshis, in a
+/// wallet of schema 7 only; 1 in satoshis, in one of before, which this
+/// version never opens.
 const COMPONENT: &str = "bridges";
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 /// No foreign keys, indexes or triggers, as the codes' tables.
 const SCHEMA: &str = "
 -- The bridges added, by URL: the Nostr key each answers as, which the
 -- wallet's key there derives from, what it last said of itself as JSON,
--- and its top-up rules in sat, if any.
+-- and its top-up rules in millisatoshis, if any.
 CREATE TABLE bridges (
     url TEXT PRIMARY KEY,
     nostr BLOB NOT NULL,
@@ -37,7 +40,8 @@ CREATE TABLE bridges (
     max_fee INTEGER,
     created_at INTEGER NOT NULL
 ) STRICT;
--- The top-ups paid, recorded before paying: what the daily limit counts.
+-- The top-ups paid, recorded before paying: what the daily limit counts,
+-- their amounts in millisatoshis.
 -- Each is the payment of notes under the key `hash`, `lock` naming it once
 -- the bridge credited it; or, of an earlier release, the lock `lock`
 -- paying the bridge's invoice of payment hash `hash`.
@@ -54,24 +58,24 @@ CREATE TABLE bridge_top_ups (
 const DAY: i64 = 86_400;
 
 /// When to top up a bridge account, by [`Wallet::top_up_bridges`]: once it
-/// holds less than `below` sat, up to `up_to`, at most `daily` sat in any
-/// day, each payment's fee at most `max_fee` sat if given.
+/// holds less than `below`, up to `up_to`, at most `daily` in any day, each
+/// payment's fee at most `max_fee` if given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BridgeRules {
-    pub below: u64,
-    pub up_to: u64,
-    pub daily: u64,
-    pub max_fee: Option<u64>,
+    pub below: Msat,
+    pub up_to: Msat,
+    pub daily: Msat,
+    pub max_fee: Option<Msat>,
 }
 
 impl BridgeRules {
     fn check(&self) -> Result<(), Error> {
-        if self.up_to == 0 || self.below > self.up_to {
+        if self.up_to.is_zero() || self.below > self.up_to {
             return Err(Error::Invalid(
                 "top-up rules topping up to more than 0 sat, from below that".into(),
             ));
         }
-        if self.daily == 0 {
+        if self.daily.is_zero() {
             return Err(Error::Invalid(
                 "top-up rules of a daily limit above 0 sat".into(),
             ));
@@ -91,16 +95,16 @@ pub struct AddedBridge {
 }
 
 /// A top-up paid ([`Wallet::top_up_bridge`]): the payment of its notes,
-/// by its id in hex, and what the bridge credited, in msat, once it said:
+/// by its id in hex, and what the bridge credited once it said:
 /// told again before the next top-up of it if not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BridgeTopUp {
     pub url: String,
     pub id: String,
-    pub amount: u64,
+    pub amount: Msat,
     /// The hub's fee on the payment, on top.
-    pub fee: u64,
-    pub credited: Option<u64>,
+    pub fee: Msat,
+    pub credited: Option<Msat>,
 }
 
 /// A bridge's URL as the wallet keys it: http or https, no trailing slash.
@@ -190,10 +194,10 @@ fn added((url, _, info, rules, created_at): Row) -> Result<AddedBridge, Error> {
     let info = serde_json::from_str(&info).map_err(crate::invalid)?;
     let rules = match rules {
         [Some(below), Some(up_to), Some(daily), max_fee] => Some(BridgeRules {
-            below: below as u64,
-            up_to: up_to as u64,
-            daily: daily as u64,
-            max_fee: max_fee.map(|f| f as u64),
+            below: crate::store::msat(below),
+            up_to: crate::store::msat(up_to),
+            daily: crate::store::msat(daily),
+            max_fee: max_fee.map(crate::store::msat),
         }),
         _ => None,
     };
@@ -218,8 +222,8 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     ))
 }
 
-fn sql(sat: u64) -> Result<i64, Error> {
-    i64::try_from(sat).map_err(|_| Error::Invalid("an amount out of range".into()))
+fn sql(amount: Msat) -> Result<i64, Error> {
+    i64::try_from(amount.msat()).map_err(|_| Error::Invalid("an amount out of range".into()))
 }
 
 impl<T: Transport> Wallet<T> {
@@ -472,15 +476,15 @@ impl<T: Transport> Wallet<T> {
             .await
     }
 
-    /// Pay the bridge at `url` `amount` sat into the wallet's account
-    /// there, in notes at its hub, the hub's fee at most `max_fee` sat on
-    /// top if given. Top-ups paid but not credited yet are told the bridge
+    /// Pay the bridge at `url` `amount` into the wallet's account there,
+    /// in notes at its hub, the hub's fee at most `max_fee` on top if
+    /// given. Top-ups paid but not credited yet are told the bridge
     /// first.
     pub async fn top_up_bridge(
         &self,
         url: &str,
-        amount: u64,
-        max_fee: Option<u64>,
+        amount: Msat,
+        max_fee: Option<Msat>,
     ) -> Result<BridgeTopUp, Error> {
         let added = self.bridge(url)?;
         self.tell_deposits(&added).await?;
@@ -493,11 +497,11 @@ impl<T: Transport> Wallet<T> {
     async fn top_up(
         &self,
         added: &AddedBridge,
-        amount: u64,
-        max_fee: Option<u64>,
+        amount: Msat,
+        max_fee: Option<Msat>,
         recent: Option<usize>,
     ) -> Result<BridgeTopUp, Error> {
-        if amount == 0 {
+        if amount.is_zero() {
             return Err(Error::Invalid("a top-up of more than 0 sat".into()));
         }
         let url = &added.url;
@@ -516,7 +520,7 @@ impl<T: Transport> Wallet<T> {
         // reach it at another URL.
         let hub = (self.hub_to_pay(&code, amount)?).ok_or_else(|| {
             Error::Invalid(format!(
-                "a top-up of {amount} sat in notes at the bridge's hub, {}: the wallet uses it \
+                "a top-up of {amount} in notes at the bridge's hub, {}: the wallet uses it \
                  and holds that much there, its fee on top",
                 to.hub
             ))
@@ -583,7 +587,7 @@ impl<T: Transport> Wallet<T> {
                 return Err(e);
             }
         };
-        let fee = self.sent_by_key(&send)?.map_or(0, |sent| sent.fee);
+        let fee = self.sent_by_key(&send)?.map_or(Msat::ZERO, |sent| sent.fee);
         let credited = self.tell_deposit(added, &send, amount).await?;
         Ok(BridgeTopUp {
             url: url.clone(),
@@ -595,14 +599,14 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// Tell the bridge `added` of the top-up paid under `send`, of
-    /// `amount` sat: what it credited, recorded, or none if it did not
+    /// `amount`: what it credited, recorded, or none if it did not
     /// answer, to tell again.
     async fn tell_deposit(
         &self,
         added: &AddedBridge,
         send: &[u8; 32],
-        amount: u64,
-    ) -> Result<Option<u64>, Error> {
+        amount: Msat,
+    ) -> Result<Option<Msat>, Error> {
         let sent = self.sent_by_key(send)?;
         let Some(sent) = sent.filter(|sent| sent.state == crate::State::Done) else {
             return Ok(None);
@@ -657,16 +661,17 @@ impl<T: Transport> Wallet<T> {
                 .sent_by_key(&send)?
                 .is_some_and(|sent| sent.state == crate::State::Done);
             if done {
-                self.tell_deposit(added, &send, amount as u64).await?;
+                self.tell_deposit(added, &send, crate::store::msat(amount))
+                    .await?;
             }
         }
         Ok(())
     }
 
-    /// Have the bridge at `url` pay `amount` sat out of the wallet's
+    /// Have the bridge at `url` pay `amount` out of the wallet's
     /// account there, in notes at its hub, its hub's fee on top out of the
     /// account too: what the wallet took of it, once paid.
-    pub async fn withdraw_bridge(&self, url: &str, amount: u64) -> Result<PaidOut, Error> {
+    pub async fn withdraw_bridge(&self, url: &str, amount: Msat) -> Result<PaidOut, Error> {
         let added = self.bridge(url)?;
         // At the hubs the wallet uses, the bridge's first should the wallet
         // reach it at the URL the bridge does: the bridge pays at its own.
@@ -695,13 +700,13 @@ impl<T: Transport> Wallet<T> {
         Ok(paid)
     }
 
-    /// What the rules of the bridge `added` top it up by now, in sat, and
+    /// What the rules of the bridge `added` top it up by now, and
     /// how many top-ups of the last day they counted: none if no rules, or
     /// above them, or a top-up of the last day is under way or not
     /// credited yet. Each counts unless it was given up before it was
     /// paid: its send, or the wallet's lock paying it in an earlier
     /// release, followed first if under way.
-    async fn bridge_due(&self, added: &AddedBridge) -> Result<Option<(u64, usize)>, Error> {
+    async fn bridge_due(&self, added: &AddedBridge) -> Result<Option<(Msat, usize)>, Error> {
         let Some(rules) = added.rules else {
             return Ok(None);
         };
@@ -719,7 +724,7 @@ impl<T: Transport> Wallet<T> {
         })?;
         let account = self.bridge_account(&added.url).await?;
         let locks = self.locks()?;
-        let mut spent = 0u64;
+        let mut spent = Msat::ZERO;
         for (hash, amount, told) in &recent {
             let hash: [u8; 32] = hash.as_slice().try_into().map_err(crate::invalid)?;
             if let Some(sent) = self.sent_by_key(&hash)? {
@@ -729,7 +734,7 @@ impl<T: Transport> Wallet<T> {
                     _ if told.is_none() => return Ok(None),
                     _ => {}
                 }
-                spent = spent.saturating_add(*amount as u64);
+                spent = spent.saturating_add(crate::store::msat(*amount));
                 continue;
             }
             let lock = locks.iter().find(|l| l.hash == hash).cloned();
@@ -756,19 +761,19 @@ impl<T: Transport> Wallet<T> {
                 // sent: counted.
                 None => {}
             }
-            spent = spent.saturating_add(*amount as u64);
+            spent = spent.saturating_add(crate::store::msat(*amount));
         }
         // Payments under way are as good as spent.
-        let balance = account.balance / 1000;
+        let balance = Msat::from_msat(account.balance);
         if balance >= rules.below {
             return Ok(None);
         }
         let mut amount = rules.up_to - balance;
         amount = amount.min(rules.daily.saturating_sub(spent));
         if let Some(max) = added.info.max_balance {
-            amount = amount.min((max / 1000).saturating_sub(balance));
+            amount = amount.min(Msat::from_msat(max).saturating_sub(balance));
         }
-        Ok((amount > 0).then_some((amount, recent.len())))
+        Ok((!amount.is_zero()).then_some((amount, recent.len())))
     }
 
     /// Top up each bridge whose rules say so ([`BridgeRules`]), as

@@ -39,6 +39,7 @@ use chacha20poly1305::{
     ChaCha20Poly1305, Key, Nonce,
 };
 use licash::{
+    amount::Msat,
     crypto::{random_scalar, tagged_hash, x_only_pub, Point, ScalarBytes},
     note::{Keyset, Message},
     source::Certificate,
@@ -52,12 +53,16 @@ use crate::{
     held, Error, Transport, Wallet,
 };
 
+/// The imports' tables, and their version: 2 in millisatoshis, in a
+/// wallet of schema 7 only; 1 in satoshis, in one of before, which this
+/// version never opens.
 const COMPONENT: &str = "imports";
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 /// No foreign keys, indexes or triggers, as the codes' tables.
 const SCHEMA: &str = "
--- A note of another wallet, by its point: its keyset, denomination, its
+-- A note of another wallet, by its point: its keyset, denomination (in
+-- millisatoshis, as every amount here), its
 -- coordinates (ClaimNote::to_bytes), its hold key sealed under a key of
 -- this wallet's seed, and the Nostr key of the bridge it came from. The
 -- recovery claiming it, once taken, and why it was dropped from one, if
@@ -116,11 +121,11 @@ const REFUND: i64 = 1;
 pub struct SealedNotes {
     pub sealed: Vec<u8>,
     pub notes: usize,
-    /// What they are worth, in sat.
-    pub amount: u64,
-    /// The locks whose refunds it holds, and what those are worth in sat.
+    /// What they are worth.
+    pub amount: Msat,
+    /// The locks whose refunds it holds, and what those are worth.
     pub locks: usize,
-    pub locked: u64,
+    pub locked: Msat,
 }
 
 /// What an import added ([`Wallet::import_notes`]).
@@ -128,13 +133,12 @@ pub struct SealedNotes {
 pub struct Imported {
     /// The Nostr key of the bridge they came from, in hex.
     pub source: String,
-    /// The notes new to the wallet, and what they are worth in sat.
+    /// The notes new to the wallet, and what they are worth.
     pub added: usize,
-    pub amount: u64,
-    /// The locks' refunds new to the wallet, and what they are worth in
-    /// sat.
+    pub amount: Msat,
+    /// The locks' refunds new to the wallet, and what they are worth.
     pub locks: usize,
-    pub locked: u64,
+    pub locked: Msat,
     /// The notes and locks imported before.
     pub known: usize,
     /// Those of a keyset the wallet never held, which none of its
@@ -147,11 +151,11 @@ pub struct Imported {
 pub struct ImportedSource {
     pub source: String,
     pub notes: usize,
-    /// What they are worth in sat, those dropped from a claim aside.
-    pub amount: u64,
-    /// The locks' refunds, and what they are worth in sat.
+    /// What they are worth, those dropped from a claim aside.
+    pub amount: Msat,
+    /// The locks' refunds, and what they are worth.
     pub locks: usize,
-    pub locked: u64,
+    pub locked: Msat,
     /// The notes and locks a recovery claims.
     pub claimed: usize,
     /// Those dropped from a claim that would not be owed whole with them.
@@ -601,7 +605,7 @@ impl<T: Transport> Wallet<T> {
             for (_, id) in &rows {
                 at.push(index(c, id)?);
             }
-            let (mut notes, mut amount) = (Vec::with_capacity(rows.len()), 0u64);
+            let (mut notes, mut amount) = (Vec::with_capacity(rows.len()), Msat::ZERO);
             for ((y, id), at) in rows.iter().zip(at) {
                 let held = held(c, &keysets[id].1, y)?;
                 let derivation = self.derivation(&held)?;
@@ -634,7 +638,7 @@ impl<T: Transport> Wallet<T> {
                 let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
                 rows.collect::<Result<_, _>>()?
             };
-            let (mut locks, mut locked) = (Vec::new(), 0u64);
+            let (mut locks, mut locked) = (Vec::new(), Msat::ZERO);
             for (id, request, certificate) in &rows {
                 let refund = (serde_json::from_str::<licash_api::Lock>(request))
                     .map_err(crate::invalid)
@@ -797,7 +801,7 @@ impl<T: Transport> Wallet<T> {
         let root = self.keys.bridges;
         let (added, amount, known, new_locks, locked) = self.store.write(|t| {
             writable(t)?;
-            let (mut added, mut amount, mut known) = (0, 0u64, 0);
+            let (mut added, mut amount, mut known) = (0, Msat::ZERO, 0);
             for (y, keyset, denom, note, key) in &rows {
                 let own: bool = t.query_row(
                     "SELECT EXISTS (SELECT 1 FROM notes WHERE y = ?1)",
@@ -821,7 +825,7 @@ impl<T: Transport> Wallet<T> {
                     params![
                         y.as_slice(),
                         keyset,
-                        i64::try_from(*denom).map_err(crate::invalid)?,
+                        i64::try_from(denom.msat()).map_err(crate::invalid)?,
                         note,
                         sealed,
                         source,
@@ -835,7 +839,7 @@ impl<T: Transport> Wallet<T> {
                     known += 1;
                 }
             }
-            let (mut new_locks, mut locked) = (0, 0u64);
+            let (mut new_locks, mut locked) = (0, Msat::ZERO);
             if !locks.is_empty() {
                 locks_writable(t)?;
             }
@@ -865,7 +869,7 @@ impl<T: Transport> Wallet<T> {
                         id,
                         REFUND,
                         keyset,
-                        i64::try_from(claim.value).map_err(crate::invalid)?,
+                        i64::try_from(claim.value.msat()).map_err(crate::invalid)?,
                         i64::try_from(claim.keys.len()).map_err(crate::invalid)?,
                         owed,
                         sealed,
@@ -883,7 +887,7 @@ impl<T: Transport> Wallet<T> {
             Ok((added, amount, known, new_locks, locked))
         })?;
         tracing::info!(
-            source = %hex::encode(source), added, amount, locks = new_locks, locked, known, unknown,
+            source = %hex::encode(source), added, %amount, locks = new_locks, %locked, known, unknown,
             "notes imported"
         );
         Ok(Imported {
@@ -904,9 +908,9 @@ impl<T: Transport> Wallet<T> {
             let empty = |source: &[u8]| ImportedSource {
                 source: hex::encode(source),
                 notes: 0,
-                amount: 0,
+                amount: Msat::ZERO,
                 locks: 0,
-                locked: 0,
+                locked: Msat::ZERO,
                 claimed: 0,
                 void: 0,
             };
@@ -930,7 +934,7 @@ impl<T: Transport> Wallet<T> {
                     let (source, notes, amount, claimed, void) = row?;
                     let at = by.entry(source.clone()).or_insert_with(|| empty(&source));
                     at.notes = notes as usize;
-                    at.amount = amount as u64;
+                    at.amount = crate::store::msat(amount);
                     at.claimed += claimed as usize;
                     at.void = void as usize;
                 }
@@ -952,7 +956,7 @@ impl<T: Transport> Wallet<T> {
                     let (source, locks, locked, claimed) = row?;
                     let at = by.entry(source.clone()).or_insert_with(|| empty(&source));
                     at.locks = locks as usize;
-                    at.locked = locked as u64;
+                    at.locked = crate::store::msat(locked);
                     at.claimed += claimed as usize;
                 }
             }
@@ -1041,7 +1045,9 @@ impl<T: Transport> Wallet<T> {
                         continue;
                     }
                 };
-                if claim.value > cap || claim.keys.len() > max {
+                // As a lock of its own fits ([`crate::claims`]).
+                let value = claim.value.sat_ceil();
+                if value > cap || claim.keys.len() > max {
                     continue;
                 }
                 if points.iter().any(|y| held.contains(y)) || overlaps(t, &points)? {
@@ -1059,7 +1065,7 @@ impl<T: Transport> Wallet<T> {
                 if took != 1 {
                     return Err(Error::NoteTaken);
                 }
-                cap -= claim.value;
+                cap -= value;
                 max -= claim.keys.len();
                 held.extend(points);
                 taken.push(claim);
@@ -1130,10 +1136,14 @@ impl<T: Transport> Wallet<T> {
                 let mut stmt = t.prepare(
                     "SELECT y, denom, note FROM imported_notes
                      WHERE keyset = ?1 AND claimed_by IS NULL AND void IS NULL
+                        AND denom >= 1000
                      ORDER BY denom DESC, y",
                 )?;
+                // In satoshis, as a claim's cap: none below one, as of
+                // the wallet's own ([`crate::claims`]).
                 let rows = stmt.query_map([keyset.id()], |r| {
-                    Ok((r.get(0)?, r.get::<_, i64>(1)? as u64, r.get(2)?))
+                    let denom = crate::store::msat(r.get::<_, i64>(1)?);
+                    Ok((r.get(0)?, denom.sat_floor(), r.get(2)?))
                 })?;
                 rows.collect::<Result<_, _>>()?
             };

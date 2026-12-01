@@ -1,6 +1,7 @@
 //! Hubs in process, behind URLs, with requests that fail on demand, each
 //! following a regtest chain of its own.
 
+use licash_wallet::Msat;
 mod chain;
 mod inbox;
 
@@ -167,7 +168,7 @@ impl Net {
             spend: fee,
             lock: fee,
             refund: fee,
-            output_msat,
+            output_msat: Msat::from_msat(output_msat),
             timing,
         };
         let hub = Arc::new(Hub::open(&seed, &db, policy).unwrap());
@@ -512,13 +513,17 @@ impl Transport for Link {
     }
 }
 
-/// `amount` in powers of two the keysets issue, largest first.
-pub fn split(mut amount: u64) -> Vec<u64> {
+/// `amount` in the fewest notes the keysets issue, largest first.
+pub fn split(mut amount: Msat) -> Vec<Msat> {
     let mut denoms = Vec::new();
-    for pow in (0..=MAX_POW).rev() {
-        while amount >= 1 << pow {
-            denoms.push(1 << pow);
-            amount -= 1 << pow;
+    for denom in licash::note::denominations(MAX_POW)
+        .unwrap()
+        .into_iter()
+        .rev()
+    {
+        while amount >= denom {
+            denoms.push(denom);
+            amount -= denom;
         }
     }
     denoms
@@ -528,6 +533,11 @@ impl Net {
     /// A payment of `amount` to `to` at the hub at `url`, its fee paid, from
     /// notes its keys made for someone outside any wallet.
     pub fn pay(&self, url: &str, to: &Address, amount: u64) -> Payment {
+        self.pay_msat(url, to, Msat::sats(amount))
+    }
+
+    /// [`Net::pay`] to the millisatoshi.
+    pub fn pay_msat(&self, url: &str, to: &Address, amount: Msat) -> Payment {
         self.pay_with(url, to, amount).0
     }
 
@@ -556,7 +566,7 @@ impl Net {
     /// it by: the payee's, or another's.
     #[allow(dead_code)]
     pub fn pay_kept(&self, url: &str, to: &Address, amount: u64, tagged: &Address) -> Payment {
-        let (payment, ephemeral) = self.pay_with(url, to, amount);
+        let (payment, ephemeral) = self.pay_with(url, to, Msat::sats(amount));
         let hub = self.hub(url);
         let (signed, _, _) = payment.decode(|id| hub.keyset(id)).unwrap();
         let id = signed.proposal().id();
@@ -583,7 +593,7 @@ impl Net {
         let (payment, ephemeral) = self.pay_with(
             url,
             &OwnerKeys::from_seed(&[0xfb; 32]).unwrap().address(),
-            2,
+            Msat::sats(2),
         );
         let shared = ephemeral.shared(tagged).unwrap();
         let keep = licash_api::inbox::Keep {
@@ -609,7 +619,7 @@ impl Net {
     }
 
     /// [`Net::pay`], and the ephemeral key it was made with.
-    fn pay_with(&self, url: &str, to: &Address, amount: u64) -> (Payment, Ephemeral) {
+    fn pay_with(&self, url: &str, to: &Address, amount: Msat) -> (Payment, Ephemeral) {
         let hub = self.hub(url);
         let (keys, keyset) = self.issuer(url);
         let info = hub.info();
@@ -658,7 +668,7 @@ impl Net {
 }
 
 /// A note of `denom` to `to`, as issued before the hub's ledger began.
-fn mint(keys: &IssuerKeys, keyset: &Keyset, to: &Address, denom: u64) -> (Note, Derivation) {
+fn mint(keys: &IssuerKeys, keyset: &Keyset, to: &Address, denom: Msat) -> (Note, Derivation) {
     let d = Ephemeral::random()
         .derive(to, denom, Branch::Pay, 0)
         .unwrap();

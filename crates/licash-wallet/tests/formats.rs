@@ -6,6 +6,7 @@
 
 #[allow(dead_code)]
 mod net;
+use licash_wallet::Msat;
 
 use std::path::PathBuf;
 
@@ -49,14 +50,20 @@ fn stored_formats_still_read() {
     assert_eq!(session.request().keyset(), keysets[0].id());
     let note = std::fs::read_to_string(fixture("note.hex")).unwrap();
     let note = Note::from_bytes(&keysets[0], &hex::decode(note.trim()).unwrap()).unwrap();
-    assert_eq!(note.message().denomination(), 8);
+    assert_eq!(note.message().denomination(), Msat::sats(8));
 }
 
 #[tokio::test]
 #[ignore = "writes the fixtures: only for a new format, with a migration or at a reset"]
 async fn write_fixtures() {
     let net = Net::new();
-    net.start(HUB, Fee { base: 2, ppm: 0 });
+    net.start(
+        HUB,
+        Fee {
+            base: Msat::sats(2),
+            ppm: 0,
+        },
+    );
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("w.sqlite");
     let wallet = Wallet::create(
@@ -73,7 +80,7 @@ async fn write_fixtures() {
     net.fail(licash_api::UNLINK, Fault::Lost);
     assert!(wallet.unlink().await.is_err());
     net.fail(licash_api::RELEASE, Fault::Lost);
-    let sent = wallet.send(HUB, &wallet.address(), 1).await;
+    let sent = wallet.send(HUB, &wallet.address(), Msat::sats(1)).await;
     assert!(matches!(sent, Err(Error::Pending { .. })), "{sent:?}");
 
     let db = rusqlite::Connection::open(&path).unwrap();
@@ -88,7 +95,7 @@ async fn write_fixtures() {
         ),
         (
             "note.hex",
-            text("SELECT hex(note) FROM notes WHERE denom = 8").to_lowercase(),
+            text("SELECT hex(note) FROM notes WHERE denom = 8000").to_lowercase(),
         ),
     ];
     std::fs::create_dir_all(fixture("")).unwrap();

@@ -2,7 +2,7 @@
 //! notes or on Bitcoin, one or the other.
 //!
 //! A code to pay in notes is `licash:<code>[?amount=<sat>]`, its amount in
-//! satoshis. A code to pay on Bitcoin is a BIP321 URI,
+//! satoshis with up to three decimals, to the millisatoshi. A code to pay on Bitcoin is a BIP321 URI,
 //! `bitcoin:<address>?sp=<silent payment address>`, which any wallet pays:
 //! at the silent payment address if it pays them, else at the address, the
 //! wallet's fallback address. A Licash code is bech32m (BIP350), at most
@@ -43,7 +43,7 @@ use bitcoin::{
     secp256k1::{Secp256k1, SecretKey},
     Amount, Denomination, NetworkKind,
 };
-use licash::{address::Address, crypto::tagged_hash, spend::ChainProfile};
+use licash::{address::Address, amount::Msat, crypto::tagged_hash, spend::ChainProfile};
 use licash_onchain::silent::SpAddress;
 
 use crate::{Error, Transport, Wallet};
@@ -85,8 +85,9 @@ impl HubId {
 pub struct PaymentCode {
     /// An address on Bitcoin, as in any BIP21 URI.
     pub address: Option<bitcoin::Address<NetworkUnchecked>>,
-    /// In satoshis.
-    pub amount: Option<u64>,
+    /// To the millisatoshi in notes; on Bitcoin, in whole satoshis, an
+    /// amount below one written rounded up.
+    pub amount: Option<Msat>,
     /// A silent payment address (BIP352).
     pub silent: Option<SpAddress>,
     /// The wallet to pay in notes: a code with it is written as a
@@ -134,13 +135,28 @@ fn network_kind(network: ChainProfile) -> NetworkKind {
     }
 }
 
-/// `sat`, an amount a code asks: refused past all the bitcoin there is,
-/// as no payment's and no figure the apps can show.
-fn bitcoins(sat: u64) -> Result<u64, Error> {
-    if sat > Amount::MAX_MONEY.to_sat() {
+/// `value`, an amount in satoshis of up to three decimals a code asks:
+/// refused past all the bitcoin there is, however many digits it has.
+fn satoshis(value: &str) -> Result<Msat, Error> {
+    let whole = value.split('.').next().unwrap_or(value);
+    let digits = !whole.is_empty() && whole.bytes().all(|b| b.is_ascii_digit());
+    if digits
+        && whole
+            .parse()
+            .map_or(true, |sat: u64| sat > Amount::MAX_MONEY.to_sat())
+    {
         return Err(invalid("an amount past all the bitcoin there is"));
     }
-    Ok(sat)
+    bitcoins(value.parse().map_err(invalid)?)
+}
+
+/// `amount`, an amount a code asks: refused past all the bitcoin there is,
+/// as no payment's and no figure the apps can show.
+fn bitcoins(amount: Msat) -> Result<Msat, Error> {
+    if amount.sat_ceil() > Amount::MAX_MONEY.to_sat() {
+        return Err(invalid("an amount past all the bitcoin there is"));
+    }
+    Ok(amount)
 }
 
 fn invalid(why: impl fmt::Display) -> Error {
@@ -408,7 +424,9 @@ impl fmt::Display for PaymentCode {
         if let Some(licash) = &self.licash {
             write!(f, "licash:{licash}")?;
             if let Some(amount) = self.amount {
-                write!(f, "?amount={amount}")?;
+                // In satoshis, without the unit: `1.5` for 1,500 msat.
+                let sat = amount.to_string();
+                write!(f, "?amount={}", sat.trim_end_matches(" sat"))?;
             }
             return Ok(());
         }
@@ -423,7 +441,8 @@ impl fmt::Display for PaymentCode {
             written
         };
         if let Some(amount) = self.amount {
-            let btc = Amount::from_sat(amount).to_string_in(Denomination::Bitcoin);
+            let sat = Amount::from_sat(amount.sat_ceil());
+            let btc = sat.to_string_in(Denomination::Bitcoin);
             param(f, "amount", &btc)?;
         }
         if let Some(silent) = &self.silent {
@@ -462,7 +481,7 @@ impl FromStr for PaymentCode {
                     "amount" if code.amount.is_some() => {
                         return Err(invalid(format!("{key} twice")))
                     }
-                    "amount" => code.amount = Some(bitcoins(value.parse().map_err(invalid)?)?),
+                    "amount" => code.amount = Some(satoshis(value)?),
                     _ if key.starts_with("req-") => {
                         return Err(invalid(format!("it requires {key}")));
                     }
@@ -494,7 +513,9 @@ impl FromStr for PaymentCode {
                 "amount" if code.amount.is_some() => return Err(twice()),
                 "amount" => {
                     let amount = Amount::from_str_in(value, Denomination::Bitcoin);
-                    code.amount = Some(bitcoins(amount.map_err(invalid)?.to_sat())?);
+                    let sat = amount.map_err(invalid)?.to_sat();
+                    let amount = Msat::from_sat(sat).ok_or_else(|| invalid("too large"))?;
+                    code.amount = Some(bitcoins(amount)?);
                 }
                 "sp" if code.silent.is_some() => return Err(twice()),
                 "sp" => code.silent = Some(value.parse().map_err(invalid)?),
@@ -749,7 +770,7 @@ impl<T: Transport> Wallet<T> {
     /// The hub to pay `amount` at to the payee of `code`: the first it
     /// names that this wallet trusts and holds that much at, the hub's fee
     /// on top, if any.
-    pub fn hub_to_pay(&self, code: &LicashCode, amount: u64) -> Result<Option<String>, Error> {
+    pub fn hub_to_pay(&self, code: &LicashCode, amount: Msat) -> Result<Option<String>, Error> {
         if code.network != self.network {
             return Err(Error::Invalid(format!(
                 "a payment code of {}, not {}",

@@ -37,7 +37,10 @@ use bitcoin::{
     secp256k1::{PublicKey, SecretKey, XOnlyPublicKey},
     Amount, Block, FeeRate, OutPoint, ScriptBuf, Transaction, Txid, Witness,
 };
-use licash::spend::{lock_hash, ChainProfile, ProposalId};
+use licash::{
+    amount::Msat,
+    spend::{lock_hash, ChainProfile, ProposalId},
+};
 use licash_api::{
     swaps::{self, State as Theirs},
     Info,
@@ -164,7 +167,7 @@ pub struct PayoutQuote {
     pub address: String,
     /// The most the payout may cost on top of the amount, the hub's lock
     /// fee as signed included.
-    pub max_fee: u64,
+    pub max_fee: Msat,
     /// The rate the claim was budgeted for.
     pub rate: FeeRate,
     /// The height the wallet's lock expires at, at the latest: how long
@@ -172,15 +175,15 @@ pub struct PayoutQuote {
     pub expiry: u32,
     /// What the provider said of itself, with what it pays out.
     pub info: swaps::Info,
-    /// What the payee gets.
+    /// What the payee gets, in satoshis.
     pub amount: u64,
-    /// The claim's fee: the coin is worth the amount and this.
+    /// The claim's fee, in satoshis: the coin is worth the amount and this.
     pub budget: u64,
     /// The provider's fee, its coin's miners included.
-    pub fee: u64,
+    pub fee: Msat,
     /// The hub's fee on the wallet's lock, as it charges now: on what is
     /// locked, in as many notes as it may take.
-    pub lock_fee: u64,
+    pub lock_fee: Msat,
     preimage: Preimage,
 }
 
@@ -209,15 +212,24 @@ impl PayoutQuote {
     }
 
     /// What the payout costs on top of the amount.
-    pub fn costs(&self) -> u64 {
+    pub fn costs(&self) -> Msat {
         self.signed_costs(self.lock_fee)
     }
 
     /// What it costs on top of the amount, its lock's fee `lock_fee`.
-    fn signed_costs(&self, lock_fee: u64) -> u64 {
-        self.budget
+    fn signed_costs(&self, lock_fee: Msat) -> Msat {
+        Msat::from_sat(self.budget)
+            .unwrap_or(Msat::MAX)
             .saturating_add(self.fee)
             .saturating_add(lock_fee)
+    }
+
+    /// What the wallet's lock pays: the coin's value and the provider's
+    /// fee.
+    fn locks(&self) -> Msat {
+        Msat::from_sat(self.value())
+            .unwrap_or(Msat::MAX)
+            .saturating_add(self.fee)
     }
 }
 
@@ -231,12 +243,12 @@ pub struct Payout {
     pub from: String,
     /// The payee's address.
     pub address: String,
-    /// What the payee gets.
+    /// What the payee gets, in satoshis.
     pub amount: u64,
-    /// The claim's fee.
+    /// The claim's fee, in satoshis.
     pub budget: u64,
     /// The provider's fee, which the wallet's lock pays on top.
-    pub fee: u64,
+    pub fee: Msat,
     /// The wallet's lock to the provider at `from`, once made.
     pub lock: Option<String>,
     /// The provider's coin, once found.
@@ -369,7 +381,7 @@ impl<T: Transport> Wallet<T> {
         from: &str,
         to: &str,
         amount: u64,
-        max_fee: u64,
+        max_fee: Msat,
         rate: FeeRate,
     ) -> Result<PayoutQuote, Error> {
         let provider = hub_url(provider)?;
@@ -520,7 +532,7 @@ impl<T: Transport> Wallet<T> {
             )?;
             Ok(())
         };
-        let total = quote.value().saturating_add(quote.fee);
+        let total = quote.locks();
         let at = (from.as_str(), from_hub, &from_info);
         // Its lock prepared first, then the payout, its lock and its notes
         // taken at once: no follower ever sees the payout without its lock.
@@ -543,7 +555,7 @@ impl<T: Transport> Wallet<T> {
                     agreed: quote.max_fee,
                     asked,
                     reason: format!(
-                        "provider {provider} and hub {from} ask {asked} sat to pay out {amount}, more than {}",
+                        "provider {provider} and hub {from} ask {asked} to pay out {amount} sat, more than {}",
                         quote.max_fee
                     ),
                 })
@@ -567,8 +579,8 @@ impl<T: Transport> Wallet<T> {
             }
         };
         tracing::info!(
-            hash = %hex::encode(hash), %provider, %from, %address, amount,
-            budget = quote.budget, fee = quote.fee, "paying out"
+            hash = %hex::encode(hash), %provider, %from, %address, %amount,
+            budget = quote.budget, fee = %quote.fee, "paying out"
         );
         match self.send_lock(from, &prepared).await {
             Ok(_) | Err(Error::Pending { .. }) => {}
@@ -1522,7 +1534,7 @@ struct Terms<'a> {
     script: &'a ScriptBuf,
     address: &'a str,
     amount: u64,
-    max_fee: u64,
+    max_fee: Msat,
     rate: FeeRate,
     /// The latest the wallet's lock may expire at, if bounded.
     expiry: Option<u32>,
@@ -1572,8 +1584,10 @@ impl Terms<'_> {
                 chain.min, chain.max
             ));
         }
-        let fee = chain.pays(value) - value;
-        let lock_fee = from_info.fees.locking().at_most(value.saturating_add(fee));
+        let coin =
+            Msat::from_sat(value).ok_or_else(|| Error::Invalid("a coin too large".into()))?;
+        let fee = chain.pays(value).saturating_sub(coin);
+        let lock_fee = from_info.fees.locking().at_most(coin.saturating_add(fee));
         let quote = PayoutQuote {
             ticket: hex::encode(lock_hash(&preimage.0)),
             provider: provider.into(),
@@ -1595,7 +1609,7 @@ impl Terms<'_> {
                 agreed: self.max_fee,
                 asked: quote.costs(),
                 reason: format!(
-                    "provider {provider} asks {} sat to pay out {}, more than {}",
+                    "provider {provider} asks {} to pay out {} sat, more than {}",
                     quote.costs(),
                     self.amount,
                     self.max_fee
@@ -1782,7 +1796,7 @@ fn payout_of(r: &Row<'_>) -> rusqlite::Result<Payout> {
         address: r.get(3)?,
         amount: r.get::<_, i64>(4)? as u64,
         budget: r.get::<_, i64>(5)? as u64,
-        fee: r.get::<_, i64>(6)? as u64,
+        fee: crate::store::msat(r.get::<_, i64>(6)?),
         lock: r.get::<_, Option<[u8; 32]>>(7)?.map(hex::encode),
         funding,
         claim,

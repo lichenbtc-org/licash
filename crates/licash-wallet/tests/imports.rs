@@ -3,6 +3,7 @@
 
 #[allow(dead_code)]
 mod net;
+use licash_wallet::Msat;
 
 use std::sync::Arc;
 
@@ -15,7 +16,10 @@ use licash_api::{bridge::Info, Fee};
 use licash_wallet::{ClaimNote, ClaimSlot, Error, LockClaim, LockState, Wallet};
 use net::{Fault, Link, Net, HUB};
 
-const FEE: Fee = Fee { base: 2, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(2),
+    ppm: 0,
+};
 const ID: [u8; 32] = [7; 32];
 /// The Nostr key of the bridge exporting.
 const SOURCE: [u8; 32] = [0x42; 32];
@@ -49,7 +53,7 @@ async fn party(net: &Arc<Net>, seed: u8, amounts: &[u64]) -> Party {
     }
 }
 
-fn available(wallet: &Wallet<Link>) -> u64 {
+fn available(wallet: &Wallet<Link>) -> Msat {
     wallet.balance().unwrap().iter().map(|b| b.available).sum()
 }
 
@@ -61,7 +65,7 @@ fn key_at_bridge(wallet: &Wallet<Link>) -> [u8; 32] {
         "nostr": hex::encode(SOURCE),
         "relays": [],
         "open": false,
-        "receive_fee": { "base": 1, "ppm": 0 },
+        "receive_fee": { "base_msat": 1000, "ppm": 0 },
     }))
     .unwrap();
     let mut key = [0; 32];
@@ -69,7 +73,7 @@ fn key_at_bridge(wallet: &Wallet<Link>) -> [u8; 32] {
     key
 }
 
-fn denominations(notes: &[ClaimNote]) -> Vec<u64> {
+fn denominations(notes: &[ClaimNote]) -> Vec<Msat> {
     notes
         .iter()
         .map(|n| n.note.message().denomination())
@@ -104,9 +108,12 @@ async fn a_bridge_s_notes_fill_what_her_own_leave_of_a_claim() {
         .wallet
         .export_notes(&SOURCE, &key_at_bridge(w))
         .unwrap();
-    assert_eq!((sealed.notes, sealed.amount), (3, 100));
+    assert_eq!((sealed.notes, sealed.amount), (3, Msat::sats(100)));
     // Of no lock: of the format builds reading no locks read.
-    assert_eq!((sealed.sealed[0], sealed.locks, sealed.locked), (1, 0, 0));
+    assert_eq!(
+        (sealed.sealed[0], sealed.locks, sealed.locked),
+        (1, 0, Msat::sats(0))
+    );
     // Sealed to her key there: no other wallet opens it, nor a copy cut.
     let other = party(&net, 2, &[]).await;
     let refused = other.wallet.import_notes(&sealed.sealed);
@@ -122,29 +129,29 @@ async fn a_bridge_s_notes_fill_what_her_own_leave_of_a_claim() {
     let imported = w.import_notes(&sealed.sealed).unwrap();
     assert_eq!(
         (imported.added, imported.amount, imported.unknown),
-        (3, 100, 0)
+        (3, Msat::sats(100), 0)
     );
     assert_eq!(imported.source, hex::encode(SOURCE));
     let again = w.import_notes(&sealed.sealed).unwrap();
     assert_eq!((again.added, again.known), (0, 3));
     // Not hers to spend: her balance, and what she shows protected, are
     // her own notes'.
-    assert_eq!(available(w), 4);
+    assert_eq!(available(w), Msat::sats(4));
     let slots = [slot(&her, ID, 50)];
     assert_eq!(w.recoverable(&slots, 0, None).unwrap()[&ID], 4);
 
     // Hers first, then the imported cover what is left of the cap.
     let own = w.claim_notes(&ID, &slots).unwrap();
-    assert_eq!(denominations(&own), [4]);
+    assert_eq!(denominations(&own), [Msat::sats(4)]);
     let filled = w.claim_imported(&ID, &her.keyset, 46, 31).unwrap();
-    assert_eq!(denominations(&filled), [64]);
+    assert_eq!(denominations(&filled), [Msat::sats(64)]);
     assert!(w
         .claim_imported(&ID, &her.keyset, 46, 31)
         .unwrap()
         .is_empty());
     assert!(matches!(w.claim_notes(&ID, &slots), Err(Error::Invalid(_))));
     let claimed = w.claimed_notes(&ID, &her.keyset).unwrap();
-    assert_eq!(denominations(&claimed), [4, 64]);
+    assert_eq!(denominations(&claimed), [Msat::sats(4), Msat::sats(64)]);
     // Each authorized by its own hold key: the bridge's, of its note.
     let keys = w.hold_keys(&claimed).unwrap();
     let theirs = bridge.wallet.hold_keys(&claimed[1..]).unwrap();
@@ -155,22 +162,22 @@ async fn a_bridge_s_notes_fill_what_her_own_leave_of_a_claim() {
     }
     // Another contract takes what is left, not the same.
     let more = w.claim_imported(&[8; 32], &her.keyset, 1_000, 32).unwrap();
-    assert_eq!(denominations(&more), [32, 4]);
+    assert_eq!(denominations(&more), [Msat::sats(32), Msat::sats(4)]);
 
     // Kept while claimed; given back with her own; dropped for good from
     // a claim not owed whole with them.
     assert!(w.discard_imported(&hex::encode(SOURCE)).is_err());
     assert_eq!(w.unclaim_notes(&ID).unwrap(), 2);
-    assert_eq!(available(w), 4);
+    assert_eq!(available(w), Msat::sats(4));
     let dropped = w.void_imported(&[8; 32], "not owed").unwrap();
     assert_eq!(dropped.len(), 2);
     let listed = &w.imported_notes().unwrap()[0];
     assert_eq!(
         (listed.notes, listed.amount, listed.claimed, listed.void),
-        (3, 64, 0, 2)
+        (3, Msat::sats(64), 0, 2)
     );
     let last = w.claim_imported(&[9; 32], &her.keyset, 1_000, 32).unwrap();
-    assert_eq!(denominations(&last), [64]);
+    assert_eq!(denominations(&last), [Msat::sats(64)]);
     assert_eq!(w.unclaim_notes(&[9; 32]).unwrap(), 1);
     assert_eq!(w.discard_imported(&hex::encode(SOURCE)).unwrap(), 3);
     assert!(w.imported_notes().unwrap().is_empty());
@@ -200,7 +207,7 @@ async fn a_bridge_s_unsettled_locks_are_exported_and_claimed_once_owed() {
         .lock(
             HUB,
             &payee.wallet.address(),
-            10,
+            Msat::sats(10),
             lock_hash(&[7; 32]),
             Some(8),
         )
@@ -211,7 +218,7 @@ async fn a_bridge_s_unsettled_locks_are_exported_and_claimed_once_owed() {
         .lock(
             HUB,
             &payee.wallet.address(),
-            2,
+            Msat::sats(2),
             lock_hash(&[8; 32]),
             Some(8),
         )
@@ -246,7 +253,7 @@ async fn a_bridge_s_unsettled_locks_are_exported_and_claimed_once_owed() {
     let listed = &w.imported_notes().unwrap()[0];
     assert_eq!((listed.locks, listed.locked), (2, sealed.locked));
     // Not hers: her balance is her own notes'.
-    assert_eq!(available(w), 4);
+    assert_eq!(available(w), Msat::sats(4));
 
     // Short of their expiry at depth: owed nothing yet.
     assert!(w
@@ -260,7 +267,7 @@ async fn a_bridge_s_unsettled_locks_are_exported_and_claimed_once_owed() {
     let smallest = b_claims.iter().map(|l| l.value).min().unwrap();
     b.unclaim_notes(&[1; 32]).unwrap();
     let one = w
-        .claim_imported_locks(&ID, &her.keyset, 100, smallest, 32)
+        .claim_imported_locks(&ID, &her.keyset, 100, smallest.sat_ceil(), 32)
         .unwrap();
     assert_eq!(one.len(), 1);
     assert_eq!(one[0].value, smallest);

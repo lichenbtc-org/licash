@@ -4,6 +4,7 @@
 
 #[allow(dead_code)]
 mod net;
+use licash_wallet::Msat;
 
 use bitcoin::{
     bech32::{
@@ -74,7 +75,7 @@ fn codes_read_back_as_written_in_text_and_for_qr_codes() {
         };
         let code = PaymentCode {
             address: None,
-            amount: Some(500),
+            amount: Some(Msat::sats(500)),
             silent: None,
             licash: Some(licash(network, 2)),
         };
@@ -133,7 +134,7 @@ fn bip21_uris_and_bare_addresses_are_read() {
     let deposit =
         "bitcoin:bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080?amount=0.00021&label=Licash";
     let code: PaymentCode = deposit.parse().unwrap();
-    assert_eq!(code.amount, Some(21_000));
+    assert_eq!(code.amount, Some(Msat::sats(21_000)));
     let address = code.address.clone().unwrap();
     assert!(address.is_valid_for_network(bitcoin::Network::Regtest));
     assert_eq!((code.silent, code.licash.clone()), (None, None));
@@ -165,13 +166,23 @@ fn bip21_uris_and_bare_addresses_are_read() {
     let code: PaymentCode = format!("LICASH:{licash}?Amount=21&label=x")
         .parse()
         .unwrap();
-    assert_eq!((code.licash, code.amount), (Some(licash.clone()), Some(21)));
-    refused(&format!("licash:{licash}?amount=0.1"), "");
+    assert_eq!(
+        (code.licash, code.amount),
+        (Some(licash.clone()), Some(Msat::sats(21)))
+    );
+    // To the millisatoshi: three decimals, and no more.
+    let tenth: PaymentCode = format!("licash:{licash}?amount=0.1").parse().unwrap();
+    assert_eq!(tenth.amount, Some(Msat::from_msat(100)));
+    assert_eq!(tenth.to_string(), format!("licash:{licash}?amount=0.1"));
+    let least: PaymentCode = format!("licash:{licash}?amount=0.001").parse().unwrap();
+    assert_eq!(least.amount, Some(Msat::from_msat(1)));
+    refused(&format!("licash:{licash}?amount=0.0001"), "");
+    refused(&format!("licash:{licash}?amount=-1"), "");
     // Up to all the bitcoin there is, and no more.
     let all: PaymentCode = format!("licash:{licash}?amount=2100000000000000")
         .parse()
         .unwrap();
-    assert_eq!(all.amount, Some(2_100_000_000_000_000));
+    assert_eq!(all.amount, Some(Msat::sats(2_100_000_000_000_000)));
     refused(
         &format!("licash:{licash}?amount=2100000000000001"),
         "all the bitcoin",
@@ -379,8 +390,20 @@ fn wallet(net: &std::sync::Arc<Net>, dir: &tempfile::TempDir, seed: u8) -> Walle
 #[tokio::test]
 async fn payers_pay_at_a_hub_the_code_names_that_they_trust_and_hold_enough_at() {
     let net = Net::new();
-    net.start(HUB, Fee { base: 0, ppm: 0 });
-    net.start(HUB2, Fee { base: 1, ppm: 0 });
+    net.start(
+        HUB,
+        Fee {
+            base: Msat::sats(0),
+            ppm: 0,
+        },
+    );
+    net.start(
+        HUB2,
+        Fee {
+            base: Msat::sats(1),
+            ppm: 0,
+        },
+    );
     *net.relays.lock().unwrap() = vec!["wss://relay.example".into()];
     let dir = tempfile::tempdir().unwrap();
     let (alice, bob, carol) = (
@@ -436,14 +459,20 @@ async fn payers_pay_at_a_hub_the_code_names_that_they_trust_and_hold_enough_at()
 
     // Bob pays at the hub he trusts and holds enough at, its fee on top;
     // Carol, trusting none, pays on Bitcoin.
-    assert_eq!(bob.hub_to_pay(&licash, 49).unwrap().as_deref(), Some(HUB2));
-    assert_eq!(bob.hub_to_pay(&licash, 50).unwrap(), None);
-    assert_eq!(carol.hub_to_pay(&licash, 1).unwrap(), None);
+    assert_eq!(
+        bob.hub_to_pay(&licash, Msat::sats(49)).unwrap().as_deref(),
+        Some(HUB2)
+    );
+    assert_eq!(bob.hub_to_pay(&licash, Msat::sats(50)).unwrap(), None);
+    assert_eq!(carol.hub_to_pay(&licash, Msat::sats(1)).unwrap(), None);
     let signet = LicashCode {
         network: ChainProfile::Core30Signet,
         ..licash.clone()
     };
-    assert!(matches!(bob.hub_to_pay(&signet, 1), Err(Error::Invalid(_))));
+    assert!(matches!(
+        bob.hub_to_pay(&signet, Msat::sats(1)),
+        Err(Error::Invalid(_))
+    ));
 
     // No relays named: no mailbox.
     net.relays.lock().unwrap().clear();
@@ -462,7 +491,13 @@ async fn a_wallet_names_its_few_preferred_hubs_in_its_code() {
     let alice = wallet(&net, &dir, 1);
     let mut ids = Vec::new();
     for url in &urls {
-        net.start(url, Fee { base: 0, ppm: 0 });
+        net.start(
+            url,
+            Fee {
+                base: Msat::sats(0),
+                ppm: 0,
+            },
+        );
         ids.push(HubId::of(&alice.add_hub(url).await.unwrap().address));
     }
     // The first named, preferred first; the last, the others in reverse.
@@ -484,40 +519,70 @@ async fn a_payer_knows_what_a_hub_charges_and_how_much_more_it_needs_there() {
     net.start(
         HUB,
         Fee {
-            base: 1,
+            base: Msat::sats(1),
             ppm: 100_000,
         },
     );
-    net.start(HUB2, Fee { base: 0, ppm: 0 });
+    net.start(
+        HUB2,
+        Fee {
+            base: Msat::sats(0),
+            ppm: 0,
+        },
+    );
     let dir = tempfile::tempdir().unwrap();
     let bob = wallet(&net, &dir, 2);
     bob.add_hub(HUB).await.unwrap();
     bob.add_hub(HUB2).await.unwrap();
     bob.receive(&net.pay(HUB, &bob.address(), 50)).unwrap();
-    // Paying 40 spends 48 of the notes of 32, 16 and 2, its fee 1 + 5; a
-    // lock of 40 as much.
-    assert_eq!(bob.lacks(HUB, 40).unwrap(), 0);
-    assert_eq!(bob.send_fee(HUB, 40).unwrap(), 6);
-    assert_eq!(bob.lock_fee(HUB, 40).unwrap(), 6);
-    // Paying 50 spends 57 held, its fee 1 + 6: 7 more.
-    assert_eq!(bob.lacks(HUB, 50).unwrap(), 7);
-    let short = bob.send_fee(HUB, 50);
+    // Paying 40 spends 48 of the notes of 32, 16 and 2, its fee 1 + 4.8,
+    // to the millisatoshi; a lock of 40 as much.
+    assert_eq!(bob.lacks(HUB, Msat::sats(40)).unwrap(), Msat::sats(0));
+    assert_eq!(
+        bob.send_fee(HUB, Msat::sats(40)).unwrap(),
+        Msat::from_msat(5_800)
+    );
+    assert_eq!(
+        bob.lock_fee(HUB, Msat::sats(40)).unwrap(),
+        Msat::from_msat(5_800)
+    );
+    // Paying 50 spends 56.667 held, its fee 1 + 5.667: 6.667 more.
+    assert_eq!(
+        bob.lacks(HUB, Msat::sats(50)).unwrap(),
+        Msat::from_msat(6_667)
+    );
+    let short = bob.send_fee(HUB, Msat::sats(50));
     assert!(
         matches!(short, Err(Error::Insufficient { .. })),
         "{short:?}"
     );
-    assert_eq!(bob.lacks(&format!("{HUB}/"), 50).unwrap(), 7);
+    assert_eq!(
+        bob.lacks(&format!("{HUB}/"), Msat::sats(50)).unwrap(),
+        Msat::from_msat(6_667)
+    );
     // Holding none, and free there.
-    assert_eq!(bob.lacks(HUB2, 30).unwrap(), 30);
-    let unknown = bob.lacks("http://other.test", 1);
+    assert_eq!(bob.lacks(HUB2, Msat::sats(30)).unwrap(), Msat::sats(30));
+    let unknown = bob.lacks("http://other.test", Msat::sats(1));
     assert!(matches!(unknown, Err(Error::UnknownHub(_))), "{unknown:?}");
 }
 
 #[tokio::test]
 async fn a_wallet_code_says_where_it_reaches_its_hubs() {
     let net = Net::new();
-    net.start(HUB, Fee { base: 0, ppm: 0 });
-    net.start(HUB2, Fee { base: 0, ppm: 0 });
+    net.start(
+        HUB,
+        Fee {
+            base: Msat::sats(0),
+            ppm: 0,
+        },
+    );
+    net.start(
+        HUB2,
+        Fee {
+            base: Msat::sats(0),
+            ppm: 0,
+        },
+    );
     let dir = tempfile::tempdir().unwrap();
     let alice = wallet(&net, &dir, 1);
     let info = alice.add_hub(HUB).await.unwrap();
@@ -570,8 +635,20 @@ fn the_name_of_a_codes_lightning_address_is_its_own_however_written() {
 #[tokio::test]
 async fn a_code_given_out_for_donations_stays_while_it_pays_the_wallet() {
     let net = Net::new();
-    net.start(HUB, Fee { base: 0, ppm: 0 });
-    net.start(HUB2, Fee { base: 0, ppm: 0 });
+    net.start(
+        HUB,
+        Fee {
+            base: Msat::sats(0),
+            ppm: 0,
+        },
+    );
+    net.start(
+        HUB2,
+        Fee {
+            base: Msat::sats(0),
+            ppm: 0,
+        },
+    );
     let dir = tempfile::tempdir().unwrap();
     let (alice, bob) = (wallet(&net, &dir, 1), wallet(&net, &dir, 2));
     let trusted = |w: &Wallet<Link>| -> Vec<String> {

@@ -103,6 +103,8 @@ pub use imports::{Imported, ImportedSource, SealedNotes};
 pub use inquiry::Checked;
 pub use journal::{CoinSpan, Journal, NoteSpan};
 pub use lane::{current_lane, in_background, in_background_now, in_lane, Background, Lane};
+/// Amounts of notes, in millisatoshis.
+pub use licash::amount::Msat;
 pub use lightning::{
     refund_blocks, Invoice, InvoiceState, Payable, ReceiveOffer, ViaQuote, ROUTE_BLOCKS,
 };
@@ -118,7 +120,7 @@ pub use silent::{
     least_deposited, least_deposited_through, Blocks, Payee, Scanned, SilentCoin, SilentSpend,
     SilentTweaks,
 };
-use store::{now, sql, Owner, Store};
+use store::{msat, now, sql, Owner, Store};
 pub use swaps::{Swap, SwapLimits, SwapQuote, SwapState, SWAP_ROOM, SWAP_WINDOW, TERMS_FRESH};
 
 /// The default relative limit for automatic renewal without contract
@@ -214,19 +216,19 @@ pub enum Error {
     #[error("no payment {0}")]
     UnknownPayment(String),
     #[error("{needed} needed, {available} available in one payment")]
-    Insufficient { needed: u64, available: u64 },
+    Insufficient { needed: Msat, available: Msat },
     /// More than the wallet agreed to pay there
     /// ([`Wallet::set_fee_ceilings`]): its owner's to approve.
     #[error("hub {hub} charges more than agreed: approve its fees to pay there")]
     FeesRaised { hub: String },
-    /// A swap provider, or a hub's gateway, `who`, asks `asked` sat in
+    /// A swap provider, or a hub's gateway, `who`, asks `asked` in
     /// fees where the quote agreed to at most `agreed`: nothing was
     /// locked. Its owner's to accept, asking for a quote again.
     #[error("{reason}")]
     FeeRose {
         who: String,
-        agreed: u64,
-        asked: u64,
+        agreed: Msat,
+        asked: Msat,
         reason: String,
     },
     /// Another payment took a note meanwhile: nothing was paid.
@@ -247,6 +249,17 @@ pub enum Error {
     /// is not the one asked for: retry later.
     #[error("chain source failed: {0}")]
     Chain(String),
+}
+
+impl Error {
+    /// [`Error::Insufficient`] of coins on Bitcoin, worth whole satoshis.
+    pub(crate) fn insufficient_sats(needed: u64, available: u64) -> Self {
+        let sats = |sat| Msat::from_sat(sat).unwrap_or(Msat::MAX);
+        Self::Insufficient {
+            needed: sats(needed),
+            available: sats(available),
+        }
+    }
 }
 
 /// `run` on each of `items`, at most `most` under way at once: what each
@@ -353,16 +366,16 @@ enum Keep {
 pub struct Balance {
     pub hub: String,
     /// Spendable now.
-    pub available: u64,
+    pub available: Msat,
     /// Held by payments and locks under way.
-    pub pending: u64,
+    pub pending: Msat,
 }
 
 /// How many notes of one denomination the wallet can spend at one hub.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notes {
     pub hub: String,
-    pub denomination: u64,
+    pub denomination: Msat,
     pub count: u64,
 }
 
@@ -372,8 +385,8 @@ pub struct Sent {
     pub id: String,
     pub hub: String,
     pub payee: Address,
-    pub amount: u64,
-    pub fee: u64,
+    pub amount: Msat,
+    pub fee: Msat,
     pub state: State,
     pub created_at: i64,
 }
@@ -416,7 +429,7 @@ struct Opened {
 pub struct Received {
     pub id: String,
     pub hub: String,
-    pub amount: u64,
+    pub amount: Msat,
     pub received_at: i64,
 }
 
@@ -435,9 +448,9 @@ pub struct OperationNotes {
 #[non_exhaustive]
 pub struct Part {
     pub to: PartTo,
-    pub amount: u64,
+    pub amount: Msat,
     /// The amounts of the notes made for it, the largest first.
-    pub notes: Vec<u64>,
+    pub notes: Vec<Msat>,
 }
 
 /// Whom a [`Part`] pays.
@@ -459,7 +472,7 @@ pub struct NoteRecord {
     /// Its identifier, the same at its hub once unlinked: in hex.
     pub id: String,
     pub hub: String,
-    pub amount: u64,
+    pub amount: Msat,
     /// The payment, lock or receipt that made it, in hex.
     pub made_by: String,
     /// The payment or lock that spends it, from when it chose it, in hex.
@@ -944,8 +957,8 @@ impl<T: Transport> Wallet<T> {
             let rows = stmt.query_map([trusted], |r| {
                 Ok(Balance {
                     hub: r.get(0)?,
-                    available: r.get::<_, i64>(1)? as u64,
-                    pending: r.get::<_, i64>(2)? as u64,
+                    available: msat(r.get::<_, i64>(1)?),
+                    pending: msat(r.get::<_, i64>(2)?),
                 })
             })?;
             Ok(rows.collect::<Result<_, _>>()?)
@@ -968,7 +981,7 @@ impl<T: Transport> Wallet<T> {
             let rows = stmt.query_map([], |r| {
                 Ok(Notes {
                     hub: r.get(0)?,
-                    denomination: r.get::<_, i64>(1)? as u64,
+                    denomination: msat(r.get::<_, i64>(1)?),
                     count: r.get::<_, i64>(2)? as u64,
                 })
             })?;
@@ -980,13 +993,13 @@ impl<T: Transport> Wallet<T> {
     /// `amount` there spends now, as it charges on all they hold: refused
     /// as [`Error::Insufficient`] if it holds not that much in notes it
     /// can spend together.
-    pub fn send_fee(&self, url: &str, amount: u64) -> Result<u64, Error> {
+    pub fn send_fee(&self, url: &str, amount: Msat) -> Result<Msat, Error> {
         let (hub, info) = self.hub(&hub_url(url)?)?;
         Ok(self.payment_plan(hub, amount, &info.fees)?.1.selection.fee)
     }
 
     /// [`Wallet::send_fee`] of a lock of `amount` to another than the hub.
-    pub fn lock_fee(&self, url: &str, amount: u64) -> Result<u64, Error> {
+    pub fn lock_fee(&self, url: &str, amount: Msat) -> Result<Msat, Error> {
         let (hub, info) = self.hub(&hub_url(url)?)?;
         Ok(self.select(hub, amount, &info.fees.locking())?.1.fee)
     }
@@ -994,18 +1007,18 @@ impl<T: Transport> Wallet<T> {
     /// What more the wallet needs at the hub at `url`, added, to pay
     /// `amount` there, the hub's fee on what it spends on top: none if it
     /// holds that much in notes it can spend together.
-    pub fn lacks(&self, url: &str, amount: u64) -> Result<u64, Error> {
+    pub fn lacks(&self, url: &str, amount: Msat) -> Result<Msat, Error> {
         let (hub, info) = self.hub(&hub_url(url)?)?;
         let fee = info.fees.spending();
         let available = match self.select(hub, amount, &fee) {
-            Ok(_) => return Ok(0),
+            Ok(_) => return Ok(Msat::ZERO),
             Err(Error::Insufficient { available, .. }) => available,
             Err(e) => return Err(e),
         };
         // The fee grows with what is spent: more until it is covered. The
-        // notes made are counted as every power of two makes them.
-        let made = |value: u64| value.count_ones() as usize;
-        let mut more = 0u64;
+        // notes made are counted as every denomination makes them.
+        let made = licash::note::fewest_notes;
+        let mut more = Msat::ZERO;
         for _ in 0..64 {
             let held = available.saturating_add(more);
             match coins::settle(held, amount, made(amount), &fee, made) {
@@ -1377,7 +1390,7 @@ impl<T: Transport> Wallet<T> {
     /// Pay `amount` to `payee` through the hub at `url`, the hub's fee on
     /// top. A hub that refuses the fee it advertised is asked again for its
     /// fees, and paid them, once.
-    pub async fn send(&self, url: &str, payee: &Address, amount: u64) -> Result<Paid, Error> {
+    pub async fn send(&self, url: &str, payee: &Address, amount: Msat) -> Result<Paid, Error> {
         self.send_with(url, payee, amount, None, None, None).await
     }
 
@@ -1390,13 +1403,13 @@ impl<T: Transport> Wallet<T> {
         &self,
         url: &str,
         payee: &Address,
-        amount: u64,
+        amount: Msat,
         delivered: Option<Option<[u8; 32]>>,
         note: Option<&PaymentNote>,
-        max_fee: Option<u64>,
+        max_fee: Option<Msat>,
     ) -> Result<Paid, Error> {
         let url = hub_url(url)?;
-        if amount == 0 {
+        if amount.is_zero() {
             return Err(Error::Invalid("nothing to pay".into()));
         }
         let once = || self.send_once(&url, payee, amount, delivered, None, note, max_fee);
@@ -1421,11 +1434,11 @@ impl<T: Transport> Wallet<T> {
         &self,
         url: &str,
         payee: &Address,
-        amount: u64,
+        amount: Msat,
         delivered: Option<Option<[u8; 32]>>,
         key: Option<[u8; 32]>,
         note: Option<&PaymentNote>,
-        max_fee: Option<u64>,
+        max_fee: Option<Msat>,
     ) -> Result<Paid, Error> {
         let (hub, info) = self.hub(url)?;
         let noted = delivered.is_some() && self.notes_on()?;
@@ -1438,7 +1451,7 @@ impl<T: Transport> Wallet<T> {
                 who: url.to_owned(),
                 agreed,
                 asked,
-                reason: format!("hub {url} asks {asked} sat to pay {amount}, more than {agreed}"),
+                reason: format!("hub {url} asks {asked} to pay {amount}, more than {agreed}"),
             });
         }
         let inputs = self.notes_of(&keyset, &selection.inputs)?;
@@ -1488,7 +1501,7 @@ impl<T: Transport> Wallet<T> {
             take(tx, &id, Spender::Send, &selection.inputs)
         })?;
         let key = hex::encode(id.as_bytes());
-        tracing::info!(id = %key, %url, amount, fee = selection.fee, "sending");
+        tracing::info!(id = %key, %url, %amount, fee = %selection.fee, "sending");
         self.advance(&id).await
     }
 
@@ -1503,12 +1516,12 @@ impl<T: Transport> Wallet<T> {
     fn select(
         &self,
         hub: i64,
-        amount: u64,
+        amount: Msat,
         fee: &licash_api::NoteFee,
     ) -> Result<(Keyset, coins::Selection<[u8; 33]>), Error> {
         let mut short = Error::Insufficient {
             needed: amount.saturating_add(fee.due(amount, 0)),
-            available: 0,
+            available: Msat::ZERO,
         };
         let mut keysets = self.keysets(hub)?;
         let notes = self.store.read(|c| {
@@ -1529,16 +1542,17 @@ impl<T: Transport> Wallet<T> {
             notes
                 .iter()
                 .filter(|(_, id, _)| id == keyset.id())
-                .map(|&(y, _, denom)| (denom as u64, y))
+                .map(|&(y, _, denom)| (msat(denom), y))
                 .collect::<Vec<_>>()
         };
-        keysets.sort_by_cached_key(|k| Reverse(of(k).iter().map(|n| n.0).sum::<u64>()));
+        keysets.sort_by_cached_key(|k| Reverse(of(k).iter().map(|n| n.0).sum::<Msat>()));
         for keyset in keysets {
             let held = of(&keyset);
             match coins::select(&held, amount, fee, |value| made(&keyset, value)) {
                 Ok(selection) => return Ok((keyset, selection)),
                 Err(needed) => {
-                    if let Error::Insufficient { available: 0, .. } = short {
+                    if matches!(short, Error::Insufficient { available, .. } if available.is_zero())
+                    {
                         let available = held.iter().take(MAX_INPUTS).map(|n| n.0).sum();
                         short = Error::Insufficient { needed, available };
                     }
@@ -2171,8 +2185,8 @@ impl<T: Transport> Wallet<T> {
                     id: hex::encode(id),
                     hub,
                     payee: Address::from_bytes(&payee)?,
-                    amount: amount as u64,
-                    fee: fee as u64,
+                    amount: msat(amount),
+                    fee: msat(fee),
                     state,
                     created_at,
                 })
@@ -2220,7 +2234,7 @@ impl<T: Transport> Wallet<T> {
         Ok(Received {
             id: hex::encode(pid.as_bytes()),
             hub: opened.url,
-            amount: amount as u64,
+            amount: msat(amount),
             received_at,
         })
     }
@@ -2293,7 +2307,7 @@ impl<T: Transport> Wallet<T> {
         let (pid, ephemeral) = (proposal.id(), proposal.ephemeral());
         let received_at = now();
         let amount = self.store.write(|tx| {
-            let mut amount = 0u64;
+            let mut amount = Msat::ZERO;
             for (r, note) in ours {
                 if insert_note(tx, keyset, note, &pid, &ephemeral, r.branch, r.position)? {
                     // A hub's keyset may say any denominations: their sum
@@ -2303,7 +2317,7 @@ impl<T: Transport> Wallet<T> {
                         .ok_or_else(|| Error::Invalid("a payment's amount overflows".into()))?;
                 }
             }
-            if amount == 0 {
+            if amount.is_zero() {
                 return Err(Error::AlreadyReceived);
             }
             tx.execute(
@@ -2318,7 +2332,7 @@ impl<T: Transport> Wallet<T> {
         }
         let amount = amount?;
         let id = hex::encode(pid.as_bytes());
-        tracing::info!(%id, amount, "received");
+        tracing::info!(%id, %amount, "received");
         Ok(Received {
             id,
             hub: url,
@@ -2344,7 +2358,7 @@ impl<T: Transport> Wallet<T> {
                     Ok(NoteRecord {
                         id: hex::encode(r.get::<_, Vec<u8>>(0)?),
                         hub: r.get(1)?,
-                        amount: r.get::<_, i64>(2)? as u64,
+                        amount: msat(r.get::<_, i64>(2)?),
                         made_by: hex::encode(r.get::<_, Vec<u8>>(3)?),
                         spent_by: r.get::<_, Option<Vec<u8>>>(4)?.map(hex::encode),
                         unlinked: match r.get::<_, i64>(5)? {
@@ -2387,16 +2401,16 @@ impl<T: Transport> Wallet<T> {
                 return Ok(Vec::new());
             };
             let keyset = Keyset::from_bytes(&keyset)?;
-            let sum = |column: &str| -> rusqlite::Result<u64> {
+            let sum = |column: &str| -> rusqlite::Result<Msat> {
                 let sql = format!("SELECT COALESCE(SUM(denom), 0) FROM notes WHERE {column} = ?1");
-                Ok(c.query_row(&sql, [id], |r| r.get::<_, i64>(0))? as u64)
+                Ok(msat(c.query_row(&sql, [id], |r| r.get::<_, i64>(0))?))
             };
             let spent = sum("spent_by")?;
             let row = |r: &rusqlite::Row| -> rusqlite::Result<_> {
                 Ok((
                     r.get::<_, Vec<u8>>(0)?,
-                    r.get::<_, i64>(1)? as u64,
-                    r.get::<_, i64>(2)? as u64,
+                    msat(r.get::<_, i64>(1)?),
+                    msat(r.get::<_, i64>(2)?),
                     r.get::<_, Option<String>>(3)?,
                     r.get::<_, Option<String>>(4)?,
                 ))
@@ -2468,7 +2482,7 @@ impl<T: Transport> Wallet<T> {
             };
             Ok(shares
                 .into_iter()
-                .filter(|(_, amount)| *amount > 0)
+                .filter(|(_, amount)| !amount.is_zero())
                 .map(|(to, amount)| Part {
                     notes: match (&to, &change) {
                         (PartTo::Kept, Some(change)) => change.clone(),
@@ -2493,7 +2507,7 @@ impl<T: Transport> Wallet<T> {
                 Ok(Received {
                     id: hex::encode(r.get::<_, [u8; 32]>(0)?),
                     hub: r.get(1)?,
-                    amount: r.get::<_, i64>(2)? as u64,
+                    amount: msat(r.get::<_, i64>(2)?),
                     received_at: r.get(3)?,
                 })
             })?;
@@ -2766,14 +2780,14 @@ pub fn pay_outputs(
     keyset: &Keyset,
     ephemeral: &Ephemeral,
     to: &Address,
-    amount: u64,
+    amount: Msat,
 ) -> Result<Vec<Output>, Error> {
     outputs(keyset, ephemeral, Branch::Pay, &[(to, amount)])
 }
 
 /// How many notes [`outputs`] makes of `value` under `keyset`: what a fee
 /// on the notes made counts.
-fn made(keyset: &Keyset, value: u64) -> usize {
+fn made(keyset: &Keyset, value: Msat) -> usize {
     coins::split(value, keyset.denominations()).map_or(0, |notes| notes.len())
 }
 
@@ -2784,7 +2798,7 @@ fn outputs(
     keyset: &Keyset,
     ephemeral: &Ephemeral,
     branch: Branch,
-    parts: &[(&Address, u64)],
+    parts: &[(&Address, Msat)],
 ) -> Result<Vec<Output>, Error> {
     let parts = parts
         .iter()
@@ -2794,7 +2808,7 @@ fn outputs(
 }
 
 /// The minimum-note representation of `value`, or why it cannot be made.
-fn denominations(keyset: &Keyset, value: u64) -> Result<Vec<u64>, Error> {
+fn denominations(keyset: &Keyset, value: Msat) -> Result<Vec<Msat>, Error> {
     coins::split(value, keyset.denominations())
         .ok_or_else(|| Error::Invalid(format!("the keyset cannot make {value}")))
 }
@@ -2804,7 +2818,7 @@ fn denominations(keyset: &Keyset, value: u64) -> Result<Vec<u64>, Error> {
 fn denominated_outputs(
     ephemeral: &Ephemeral,
     branch: Branch,
-    parts: &[(&Address, Vec<u64>)],
+    parts: &[(&Address, Vec<Msat>)],
 ) -> Result<Vec<Output>, Error> {
     let mut outputs = Vec::new();
     for (to, denoms) in parts {

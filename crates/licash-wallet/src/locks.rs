@@ -13,6 +13,7 @@
 
 use licash::{
     address::{Address, Ephemeral},
+    amount::Msat,
     authorization::Authorization,
     claim::Branch,
     note::{Keyset, Note},
@@ -66,9 +67,9 @@ pub struct Lock {
     pub payee: Address,
     pub hash: [u8; 32],
     /// Paid to the payee.
-    pub amount: u64,
+    pub amount: Msat,
     /// Paid to the hub on top, in the pay branch.
-    pub fee: u64,
+    pub fee: Msat,
     /// The height from which, at its depth, the lock is refunded unpaid.
     pub expiry: u32,
     pub state: LockState,
@@ -82,7 +83,7 @@ pub struct Lock {
     /// What it cost this wallet once settled: the notes it spent less those
     /// its branch returned, what it paid included; for a refund, the hub's
     /// refund fee.
-    pub cost: Option<u64>,
+    pub cost: Option<Msat>,
     pub created_at: i64,
 }
 
@@ -115,7 +116,7 @@ pub struct Incoming {
     pub id: String,
     pub hub: String,
     /// What its pay branch pays this wallet.
-    pub amount: u64,
+    pub amount: Msat,
     pub hash: [u8; 32],
     pub expiry: u32,
     /// The height its hub scanned to.
@@ -157,8 +158,8 @@ pub(crate) struct PreparedLock {
     payee: Vec<u8>,
     hash: [u8; 32],
     expiry: u32,
-    amount: u64,
-    pub(crate) fee: u64,
+    amount: Msat,
+    pub(crate) fee: Msat,
     request: String,
     via: Option<Via>,
     inputs: Vec<[u8; 33]>,
@@ -230,12 +231,12 @@ impl<T: Transport> Wallet<T> {
         &self,
         url: &str,
         payee: &Address,
-        amount: u64,
+        amount: Msat,
         hash: [u8; 32],
         expiry: Option<u32>,
     ) -> Result<Lock, Error> {
         let url = hub_url(url)?;
-        if amount == 0 {
+        if amount.is_zero() {
             return Err(Error::Invalid("nothing to lock".into()));
         }
         let (hub, info) = self.refresh(&url).await?;
@@ -257,7 +258,7 @@ impl<T: Transport> Wallet<T> {
         &self,
         (url, hub, info): (&str, i64, &Info),
         payee: &Address,
-        amount: u64,
+        amount: Msat,
         hash: [u8; 32],
         expiry: Option<u32>,
         pays: Pays<'_>,
@@ -277,7 +278,7 @@ impl<T: Transport> Wallet<T> {
     ) -> Result<Lock, Error> {
         let id = prepared.id;
         let (amount, fee, expiry) = (prepared.amount, prepared.fee, prepared.expiry);
-        tracing::info!(id = %hex::encode(id.as_bytes()), %url, amount, fee, expiry, "locking");
+        tracing::info!(id = %hex::encode(id.as_bytes()), %url, %amount, %fee, expiry, "locking");
         self.advance_lock(&id, Some(prepared.height)).await
     }
 
@@ -287,12 +288,12 @@ impl<T: Transport> Wallet<T> {
         &self,
         (url, hub, info): (&str, i64, &Info),
         payee: &Address,
-        amount: u64,
+        amount: Msat,
         hash: [u8; 32],
         expiry: Option<u32>,
         pays: Pays<'_>,
     ) -> Result<PreparedLock, Error> {
-        if amount == 0 {
+        if amount.is_zero() {
             return Err(Error::Invalid("nothing to lock".into()));
         }
         let fees = self.agreed_fees(hub, url, info)?;
@@ -340,26 +341,28 @@ impl<T: Transport> Wallet<T> {
             let (keyset, inputs) = match self.exact(hub, amount)? {
                 Some(exact) => exact,
                 None => {
-                    tracing::info!(%url, amount, "making exact notes to lock");
+                    tracing::info!(%url, %amount, "making exact notes to lock");
                     self.send(url, &self.address(), amount).await?;
                     self.exact(hub, amount)?.ok_or(Error::Insufficient {
                         needed: amount,
-                        available: 0,
+                        available: Msat::ZERO,
                     })?
                 }
             };
-            (keyset, inputs, amount, 0)
+            (keyset, inputs, amount, Msat::ZERO)
         } else {
             let (keyset, selection) = self.select(hub, amount, &fees.locking())?;
             (keyset, selection.inputs, selection.total, selection.fee)
         };
         // The refund branch returns all but its fee, which counts its notes.
         let refunding = fees.refunding();
-        let refund_fee = coins::settle(total, 0, 0, &refunding, |value| made(&keyset, value))
-            .map_err(|needed| Error::Insufficient {
-                needed,
-                available: total,
-            })?;
+        let refund_fee = coins::settle(total, Msat::ZERO, 0, &refunding, |value| {
+            made(&keyset, value)
+        })
+        .map_err(|needed| Error::Insufficient {
+            needed,
+            available: total,
+        })?;
         let notes = self.notes_of(&keyset, &inputs)?;
         let me = self.address();
         let ephemeral = Ephemeral::random();
@@ -408,7 +411,7 @@ impl<T: Transport> Wallet<T> {
     /// Notes of one keyset of `hub` worth `amount` exactly, the largest
     /// first: exact whenever any are, as each denomination divides the
     /// larger ones.
-    pub(crate) fn exact(&self, hub: i64, amount: u64) -> Result<Option<Chosen>, Error> {
+    pub(crate) fn exact(&self, hub: i64, amount: Msat) -> Result<Option<Chosen>, Error> {
         for keyset in self.keysets(hub)? {
             let held = self.store.read(|c| {
                 let mut stmt = c.prepare(
@@ -416,7 +419,10 @@ impl<T: Transport> Wallet<T> {
                      AND spent_by IS NULL AND session IS NULL AND gone_at IS NULL",
                 )?;
                 let rows = stmt.query_map([keyset.id()], |r| {
-                    Ok((r.get::<_, i64>(0)? as u64, r.get::<_, [u8; 33]>(1)?))
+                    Ok((
+                        crate::store::msat(r.get::<_, i64>(0)?),
+                        r.get::<_, [u8; 33]>(1)?,
+                    ))
                 })?;
                 Ok(rows.collect::<Result<Vec<_>, _>>()?)
             })?;
@@ -664,9 +670,9 @@ impl<T: Transport> Wallet<T> {
         let received = self.owner.scan_key().receive(proposal)?;
         let amount = (received.iter().filter(|r| r.branch == Branch::Pay))
             .map(|r| outputs[r.position as usize].denomination())
-            .try_fold(0u64, u64::checked_add)
+            .try_fold(Msat::ZERO, Msat::checked_add)
             .ok_or_else(|| Error::Invalid("a lock paying more than any amount".into()))?;
-        if amount == 0 {
+        if amount.is_zero() {
             return Err(Error::PaysNothing);
         }
         let terms = proposal.lock().expect("a lock").terms();
@@ -731,7 +737,7 @@ impl<T: Transport> Wallet<T> {
         url: &str,
         id: &str,
         preimage: &[u8; 32],
-        least: u64,
+        least: Msat,
     ) -> Result<Received, Error> {
         self.claim_with(url, id, preimage, Reveal::Margin, Some(least), 0)
             .await
@@ -745,7 +751,7 @@ impl<T: Transport> Wallet<T> {
         url: &str,
         id: &str,
         preimage: &[u8; 32],
-        least: u64,
+        least: Msat,
     ) -> Result<Received, Error> {
         self.claim_with(url, id, preimage, Reveal::Protected, Some(least), 0)
             .await
@@ -786,7 +792,7 @@ impl<T: Transport> Wallet<T> {
         id: &str,
         preimage: &[u8; 32],
         reveal: Reveal,
-        least: Option<u64>,
+        least: Option<Msat>,
         seen: u32,
     ) -> Result<Received, Error> {
         let url = hub_url(url)?;
@@ -806,7 +812,7 @@ impl<T: Transport> Wallet<T> {
             let amount = ours
                 .iter()
                 .filter(|r| r.branch == Branch::Pay)
-                .try_fold(0u64, |sum, r| {
+                .try_fold(Msat::ZERO, |sum, r| {
                     sum.checked_add(proposal.outputs()[r.position as usize].denomination())
                 })
                 .ok_or_else(|| Error::Invalid("its lock's amount overflows".into()))?;
@@ -989,7 +995,9 @@ fn lock_of(r: &Row<'_>) -> rusqlite::Result<Result<Lock, Error>> {
         .zip(r.get(16)?)
         .map(|(provider, invoice)| Via { provider, invoice });
     let cost = match state {
-        LockState::Paid(_) | LockState::Refunded => spent.map(|s| s.saturating_sub(kept) as u64),
+        LockState::Paid(_) | LockState::Refunded => {
+            spent.map(|s| crate::store::msat(s.saturating_sub(kept)))
+        }
         _ => None,
     };
     let Ok(payee) = Address::from_bytes(&payee) else {
@@ -1000,8 +1008,8 @@ fn lock_of(r: &Row<'_>) -> rusqlite::Result<Result<Lock, Error>> {
         hub: r.get(1)?,
         payee,
         hash: r.get(3)?,
-        amount: amount as u64,
-        fee: fee as u64,
+        amount: crate::store::msat(amount),
+        fee: crate::store::msat(fee),
         expiry: r.get(6)?,
         state,
         invoice: r.get(13)?,

@@ -45,6 +45,7 @@ use bitcoin::{
 };
 use licash::{
     address::Ephemeral,
+    amount::Msat,
     claim::Branch,
     crypto::{scalar_from_hash, tagged_hash, Point},
     spend::{lock_hash, ProposalId},
@@ -352,7 +353,7 @@ impl<T: Transport> Wallet<T> {
         let origin = Origin::Number(number);
         let asked = self.draw_deposit(&url, &info, (amount, pays), origin, None)?;
         self.store.write(|tx| asked.keep(tx, hub))?;
-        tracing::info!(hash = %hex::encode(asked.hash), %url, amount, "asking for a deposit");
+        tracing::info!(hash = %hex::encode(asked.hash), %url, %amount, "asking for a deposit");
         self.advance_deposit(&asked.hash).await
     }
 
@@ -491,7 +492,7 @@ impl<T: Transport> Wallet<T> {
         };
         let asked = self.draw_deposit(&url, info, (amount, pays), origin, close)?;
         let hash = asked.hash;
-        tracing::info!(hash = %hex::encode(hash), %url, amount, "asking for a deposit");
+        tracing::info!(hash = %hex::encode(hash), %url, %amount, "asking for a deposit");
         let terms: Depositing = self.post(&url, licash_api::DEPOSIT, &asked.body).await?;
         let htlc = self
             .check_terms(
@@ -508,7 +509,7 @@ impl<T: Transport> Wallet<T> {
             asked.keep(tx, hub)?;
             keep_terms(tx, &hash, &htlc, &terms, network)
         })?;
-        tracing::info!(hash = %hex::encode(hash), %url, address = %terms.address, pays = terms.amount, "deposit terms");
+        tracing::info!(hash = %hex::encode(hash), %url, address = %terms.address, pays = %terms.amount, "deposit terms");
         self.deposit_record(&hash)
     }
 
@@ -565,10 +566,12 @@ impl<T: Transport> Wallet<T> {
             _ => return Err(invalid("a contract's close is of a coin, no other deposit")),
         };
         let me = self.address();
+        let notes = Msat::from_sat(amount)
+            .ok_or_else(|| Error::Invalid(format!("a deposit of {amount} sat is too large")))?;
         let (keyset, outputs) = keysets
             .iter()
             .find_map(|k| {
-                let outputs = crate::outputs(k, &ephemeral, Branch::Pay, &[(&me, amount)]);
+                let outputs = crate::outputs(k, &ephemeral, Branch::Pay, &[(&me, notes)]);
                 Some((k, outputs.ok()?))
             })
             .ok_or_else(|| Error::Invalid(format!("hub {url} has no keyset making {amount}")))?;
@@ -813,10 +816,13 @@ impl<T: Transport> Wallet<T> {
         };
         let (_, ephemeral, hash) = request.receive.terms().map_err(invalid)?;
         let outputs = request.receive.outputs().map_err(invalid)?;
-        let amount = outputs
-            .iter()
-            .try_fold(0u64, |sum, o| sum.checked_add(o.denomination()))
+        let notes = Msat::checked_sum(outputs.iter().map(|o| o.denomination()))
             .ok_or_else(|| wrong("of outputs overflowing"))?;
+        // A deposit's notes are worth its whole satoshis.
+        if !notes.is_whole_sat() {
+            return Err(wrong("of notes worth less than a satoshi more"));
+        }
+        let amount = notes.sat_floor();
         let pays = terms.amount;
         let refund = x_only(&refund_key);
         let (preimage, htlc) = match (origin, &request.close, root) {
@@ -866,7 +872,7 @@ impl<T: Transport> Wallet<T> {
             found.keep(tx, hub)?;
             keep_terms(tx, &hash, &htlc, &terms, network)
         })?;
-        tracing::info!(hash = %hex::encode(hash), %url, amount, "deposit found");
+        tracing::info!(hash = %hex::encode(hash), %url, %amount, "deposit found");
         Ok(hash)
     }
 }
@@ -1039,7 +1045,7 @@ impl<T: Transport> Wallet<T> {
             self.store
                 .write(|tx| keep_terms(tx, hash, &htlc, &terms, network))?;
             let (address, pays) = (&terms.address, terms.amount);
-            tracing::info!(hash = %hex::encode(hash), %url, %address, pays, "deposit terms");
+            tracing::info!(hash = %hex::encode(hash), %url, %address, %pays, "deposit terms");
         }
         let status: DepositStatus = self.get(&url, &licash_api::deposit_state(&key)).await?;
         if let Some(funding) = &status.funding {
@@ -1084,7 +1090,8 @@ impl<T: Transport> Wallet<T> {
         // wallet can still activate the lock, should the hub keep them.
         // A wallet that does not know the chain's height of itself could
         // not tell, and trusts its hub with them as with any notes.
-        let (lock, least) = (hex::encode(lock.as_bytes()), amount as u64);
+        let least = Msat::from_sat(amount as u64).unwrap_or(Msat::MAX);
+        let lock = hex::encode(lock.as_bytes());
         let claimed = match self.tip()? {
             Some(_) => self.claim_protected(&url, &lock, &preimage, least).await,
             None => self.claim_paying(&url, &lock, &preimage, least).await,
@@ -1105,7 +1112,7 @@ impl<T: Transport> Wallet<T> {
             )?;
             Ok(())
         })?;
-        tracing::info!(hash = %hex::encode(hash), %url, amount, "deposit received");
+        tracing::info!(hash = %hex::encode(hash), %url, %amount, "deposit received");
         let cosigns = self.hubs()?.into_iter().any(|(u, info)| {
             u == url
                 && info

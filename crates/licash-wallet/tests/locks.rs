@@ -1,5 +1,6 @@
 #[allow(dead_code)]
 mod net;
+use licash_wallet::Msat;
 
 use std::sync::Arc;
 
@@ -9,7 +10,10 @@ use licash_api::{Code, Fee};
 use licash_wallet::{ClaimSlot, Error, LockState, PartTo, Wallet};
 use net::{Fault, Link, LockLie, Net, HUB};
 
-const FEE: Fee = Fee { base: 2, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(2),
+    ppm: 0,
+};
 const PREIMAGE: [u8; 32] = [7; 32];
 
 struct Party {
@@ -46,7 +50,7 @@ async fn parties() -> (Arc<Net>, Party, Party) {
     (net, alice, bob)
 }
 
-fn available(wallet: &Wallet<Link>) -> (u64, u64) {
+fn available(wallet: &Wallet<Link>) -> (Msat, Msat) {
     let balance = wallet.balance().unwrap();
     (balance[0].available, balance[0].pending)
 }
@@ -59,16 +63,16 @@ fn hash() -> [u8; 32] {
 async fn a_lock_pays_its_payee_on_the_preimage_and_returns_the_change() {
     let (net, alice, bob) = parties().await;
     let lock = alice
-        .lock(HUB, &bob.address(), 10, hash(), None)
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
         .await
         .unwrap();
     // The latest expiry the hub admits at height 3: its window of 20, less
     // the depth of 1 and its reaction of 2.
     assert_eq!(
         (lock.amount, lock.fee, lock.expiry, &lock.state),
-        (10, 2, 20, &LockState::Locked)
+        (Msat::sats(10), Msat::sats(2), 20, &LockState::Locked)
     );
-    assert_eq!(available(&alice), (0, 64));
+    assert_eq!(available(&alice), (Msat::sats(0), Msat::sats(64)));
     assert_eq!(
         alice.follow_lock(&lock.id).await.unwrap().state,
         LockState::Locked
@@ -77,16 +81,16 @@ async fn a_lock_pays_its_payee_on_the_preimage_and_returns_the_change() {
     let received = bob.claim(HUB, &lock.id, &PREIMAGE).await.unwrap();
     assert_eq!(
         (received.id.as_str(), received.amount),
-        (lock.id.as_str(), 10)
+        (lock.id.as_str(), Msat::sats(10))
     );
-    assert_eq!(available(&bob), (10, 0));
+    assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
     assert!(matches!(
         bob.claim(HUB, &lock.id, &PREIMAGE).await,
         Err(Error::AlreadyReceived)
     ));
     let paid = alice.follow_lock(&lock.id).await.unwrap();
     assert_eq!(paid.state, LockState::Paid(PREIMAGE));
-    assert_eq!(available(&alice), (52, 0));
+    assert_eq!(available(&alice), (Msat::sats(52), Msat::sats(0)));
     assert_eq!(alice.locks().unwrap()[0].state, LockState::Paid(PREIMAGE));
 
     // Paid, it stays so past its expiry.
@@ -95,15 +99,19 @@ async fn a_lock_pays_its_payee_on_the_preimage_and_returns_the_change() {
         alice.follow_lock(&lock.id).await.unwrap().state,
         LockState::Paid(PREIMAGE)
     );
-    let payment = bob.send(HUB, &alice.address(), 8).await.unwrap().payment;
-    assert_eq!(alice.receive(&payment).unwrap().amount, 8);
+    let payment = bob
+        .send(HUB, &alice.address(), Msat::sats(8))
+        .await
+        .unwrap()
+        .payment;
+    assert_eq!(alice.receive(&payment).unwrap().amount, Msat::sats(8));
 }
 
 #[tokio::test]
 async fn a_lock_unpaid_is_refunded_once_expired_at_depth() {
     let (net, alice, bob) = parties().await;
     let lock = alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(8))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
         .await
         .unwrap();
     net.mine(HUB, 5, None);
@@ -119,7 +127,7 @@ async fn a_lock_unpaid_is_refunded_once_expired_at_depth() {
     net.mine(HUB, 1, None);
     let refunded = alice.resume().await.unwrap();
     assert_eq!(refunded.locks[0].state, LockState::Refunded);
-    assert_eq!(available(&alice), (62, 0));
+    assert_eq!(available(&alice), (Msat::sats(62), Msat::sats(0)));
     assert!(matches!(
         bob.claim(HUB, &lock.id, &PREIMAGE).await,
         Err(Error::Invalid(why)) if why.contains("refunded")
@@ -134,7 +142,7 @@ async fn a_lock_unpaid_is_refunded_once_expired_at_depth() {
 async fn a_recovery_claims_an_unsettled_locks_refund_once_expired_at_depth() {
     let (net, alice, bob) = parties().await;
     let lock = alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(8))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
         .await
         .unwrap();
     let keyset = *net.hub(HUB).info().keysets[0].id();
@@ -160,7 +168,7 @@ async fn a_recovery_claims_an_unsettled_locks_refund_once_expired_at_depth() {
         &hex::decode(&lock.id).unwrap()[..]
     );
     // All but the hub's refund fee, its output not hers.
-    assert_eq!(refund.value, 62);
+    assert_eq!(refund.value, Msat::sats(62));
     assert_eq!(refund.keys.len(), refund.items.len());
     assert!(refund.items.iter().all(|i| matches!(
         i,
@@ -187,7 +195,7 @@ async fn a_recovery_claims_an_unsettled_locks_refund_once_expired_at_depth() {
         alice.follow_lock(&lock.id).await.unwrap().state,
         LockState::Refunded
     );
-    assert_eq!(available(&alice), (62, 0));
+    assert_eq!(available(&alice), (Msat::sats(62), Msat::sats(0)));
 }
 
 /// What a recovery would recover of the notes leaves out what the refunds
@@ -197,7 +205,7 @@ async fn a_recovery_claims_an_unsettled_locks_refund_once_expired_at_depth() {
 async fn a_refund_owed_takes_its_part_of_a_recoverys_cap_before_notes() {
     let (net, alice, bob) = parties().await;
     alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(8))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
         .await
         .unwrap();
     alice.receive(&net.pay(HUB, &alice.address(), 32)).unwrap();
@@ -224,9 +232,9 @@ async fn a_refund_owed_takes_its_part_of_a_recoverys_cap_before_notes() {
     let (notes, refunds) = alice
         .claim_with_locks(&first, &alone, 100, None, false)
         .unwrap();
-    let face: u64 = notes.iter().map(|n| n.note.message().denomination()).sum();
-    assert_eq!((refunds.len(), refunds[0].value), (1, 62));
-    assert_eq!(face.min(70 - 62), 8);
+    let face: Msat = notes.iter().map(|n| n.note.message().denomination()).sum();
+    assert_eq!((refunds.len(), refunds[0].value), (1, Msat::sats(62)));
+    assert_eq!(face.min(Msat::sats(70 - 62)), Msat::sats(8));
     // Taken: none left to the others, nor the first anymore.
     let each = recoverable(&both, 100);
     assert_eq!((each[&first], each[&second]), (0, 0));
@@ -241,7 +249,7 @@ async fn a_refund_owed_takes_its_part_of_a_recoverys_cap_before_notes() {
 async fn a_preimage_is_revealed_only_against_what_proves_its_lock_on_bitcoin() {
     let (net, alice, bob) = parties().await;
     let lock = alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(20))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(20))
         .await
         .unwrap();
     let lies = [
@@ -264,7 +272,7 @@ async fn a_preimage_is_revealed_only_against_what_proves_its_lock_on_bitcoin() {
     }
     // Proven, revealed and paid.
     let received = bob.claim(HUB, &lock.id, &PREIMAGE).await.unwrap();
-    assert_eq!(received.amount, 10);
+    assert_eq!(received.amount, Msat::sats(10));
 }
 
 /// A lock paying the wallet that its hub never issued, its preimage
@@ -278,7 +286,7 @@ async fn a_recovery_claims_an_owed_locks_pay_once_activated_at_depth() {
 
     let (net, alice, bob) = parties().await;
     let lock = alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(20))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(20))
         .await
         .unwrap();
     // Her settle never reaches the hub.
@@ -353,7 +361,10 @@ async fn a_recovery_claims_an_owed_locks_pay_once_activated_at_depth() {
         .unwrap();
     assert_eq!(pays.len(), 1);
     let pay = &pays[0];
-    assert_eq!((pay.id, pay.branch, pay.value), (o.id, Branch::Pay, 10));
+    assert_eq!(
+        (pay.id, pay.branch, pay.value),
+        (o.id, Branch::Pay, Msat::sats(10))
+    );
     assert_eq!(pay.keys.len(), pay.items.len());
     assert!(pay.items.iter().all(|i| matches!(
         i,
@@ -408,28 +419,34 @@ async fn a_lock_expires_at_depth_before_her_contracts_at_its_hub_close() {
     // Depth 1 here: a lock of expiry 9 is owed its refund from block 10.
     alice.guard_locks(horizon(Ok(Some(10))));
     let lock = alice
-        .lock(HUB, &bob.address(), 1, hash(), None)
+        .lock(HUB, &bob.address(), Msat::sats(1), hash(), None)
         .await
         .unwrap();
     assert_eq!(lock.expiry, 9);
     refused(
-        alice.lock(HUB, &bob.address(), 1, hash(), Some(10)).await,
+        alice
+            .lock(HUB, &bob.address(), Msat::sats(1), hash(), Some(10))
+            .await,
         "unprotected",
     );
     alice.guard_locks(horizon(Ok(Some(0))));
     refused(
-        alice.lock(HUB, &bob.address(), 1, hash(), None).await,
+        alice
+            .lock(HUB, &bob.address(), Msat::sats(1), hash(), None)
+            .await,
         "unprotected",
     );
     alice.guard_locks(horizon(Err("no store".into())));
     refused(
-        alice.lock(HUB, &bob.address(), 1, hash(), None).await,
+        alice
+            .lock(HUB, &bob.address(), Msat::sats(1), hash(), None)
+            .await,
         "protection is unknown",
     );
     // No contract there: as ever.
     alice.guard_locks(horizon(Ok(None)));
     let lock = alice
-        .lock(HUB, &bob.address(), 1, hash(), Some(20))
+        .lock(HUB, &bob.address(), Msat::sats(1), hash(), Some(20))
         .await
         .unwrap();
     assert_eq!(lock.expiry, 20);
@@ -452,14 +469,16 @@ async fn a_lock_is_not_made_at_a_hub_charging_more_than_agreed() {
     ] {
         alice.set_fee_ceilings(HUB, Some(agreed)).unwrap();
         assert!(matches!(
-            alice.lock(HUB, &bob.address(), 10, hash(), Some(8)).await,
+            alice
+                .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
+                .await,
             Err(Error::FeesRaised { .. })
         ));
         assert!(alice.locks().unwrap().is_empty());
     }
     alice.set_fee_ceilings(HUB, Some(charged)).unwrap();
     alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(8))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
         .await
         .unwrap();
 }
@@ -474,42 +493,46 @@ async fn each_branch_of_a_lock_pays_for_the_notes_it_makes() {
     alice.receive(&net.pay(HUB, &alice.address(), 64)).unwrap();
 
     // Paid: 10 in two notes and a change of 48 in two, 6 to the hub.
-    assert_eq!(alice.lock_fee(HUB, 10).unwrap(), 6);
+    assert_eq!(alice.lock_fee(HUB, Msat::sats(10)).unwrap(), Msat::sats(6));
     let lock = alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(8))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
         .await
         .unwrap();
-    assert_eq!(lock.fee, 6);
+    assert_eq!(lock.fee, Msat::sats(6));
     let received = bob.claim(HUB, &lock.id, &PREIMAGE).await.unwrap();
-    assert_eq!(received.amount, 10);
+    assert_eq!(received.amount, Msat::sats(10));
     let paid = alice.follow_lock(&lock.id).await.unwrap();
     assert_eq!(paid.state, LockState::Paid(PREIMAGE));
-    assert_eq!(available(&alice), (48, 0));
+    assert_eq!(available(&alice), (Msat::sats(48), Msat::sats(0)));
 
     // Refunded: 48 back as 42 in three notes, 6 to the hub with its 2 and
     // one sat that would take a note more.
     let lock = alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(8))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
         .await
         .unwrap();
     net.mine(HUB, 6, None);
     let refunded = alice.resume().await.unwrap();
     assert_eq!(refunded.locks[0].state, LockState::Refunded);
-    assert_eq!(available(&alice), (42, 0));
-    assert_eq!(lock.amount, 10);
+    assert_eq!(available(&alice), (Msat::sats(42), Msat::sats(0)));
+    assert_eq!(lock.amount, Msat::sats(10));
 }
 
 #[tokio::test]
 async fn a_locks_parts_are_what_it_pays_until_refunded_then_the_refund() {
     let (net, alice, bob) = parties().await;
     let lock = alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(8))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
         .await
         .unwrap();
     let parts = |alice: &Party| {
         let parts = alice.operation_parts(&lock.id).unwrap();
         for part in &parts {
-            assert_eq!(part.notes.iter().sum::<u64>(), part.amount, "{part:?}");
+            assert_eq!(
+                part.notes.iter().copied().sum::<Msat>(),
+                part.amount,
+                "{part:?}"
+            );
         }
         parts
             .into_iter()
@@ -518,9 +541,9 @@ async fn a_locks_parts_are_what_it_pays_until_refunded_then_the_refund() {
     };
     // Its one note of 64: 10 to Bob if paid, its fee of 2, 52 back.
     let pays = vec![
-        (PartTo::Payee(bob.address()), 10),
-        (PartTo::Hub, 2),
-        (PartTo::Kept, 52),
+        (PartTo::Payee(bob.address()), Msat::sats(10)),
+        (PartTo::Hub, Msat::sats(2)),
+        (PartTo::Kept, Msat::sats(52)),
     ];
     assert_eq!(parts(&alice), pays);
     net.mine(HUB, 6, None);
@@ -529,7 +552,10 @@ async fn a_locks_parts_are_what_it_pays_until_refunded_then_the_refund() {
         LockState::Refunded
     );
     // Refunded: the hub's refund fee, and the rest back.
-    assert_eq!(parts(&alice), [(PartTo::Hub, 2), (PartTo::Kept, 62)]);
+    assert_eq!(
+        parts(&alice),
+        [(PartTo::Hub, Msat::sats(2)), (PartTo::Kept, Msat::sats(62))]
+    );
 }
 
 /// A hub behind the blocks the wallet looked in itself, or saying it is,
@@ -539,7 +565,7 @@ async fn a_locks_parts_are_what_it_pays_until_refunded_then_the_refund() {
 async fn a_claim_counts_the_blocks_left_at_the_wallets_own_height_too() {
     let (net, alice, bob) = parties().await;
     let lock = alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(12))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(12))
         .await
         .unwrap();
     // Bob looked in every block up to the lock's margin; his hub says it
@@ -559,7 +585,7 @@ async fn a_claim_counts_the_blocks_left_at_the_wallets_own_height_too() {
 async fn a_claim_reveals_the_preimage_only_well_before_expiry() {
     let (net, alice, bob) = parties().await;
     let late = alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(6))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(6))
         .await
         .unwrap();
     let refused = bob.claim(HUB, &late.id, &PREIMAGE).await;
@@ -572,7 +598,7 @@ async fn a_claim_reveals_the_preimage_only_well_before_expiry() {
 
     alice.receive(&net.pay(HUB, &alice.address(), 8)).unwrap();
     let lock = alice
-        .lock(HUB, &bob.address(), 4, hash(), None)
+        .lock(HUB, &bob.address(), Msat::sats(4), hash(), None)
         .await
         .unwrap();
     assert!(matches!(
@@ -584,7 +610,10 @@ async fn a_claim_reveals_the_preimage_only_well_before_expiry() {
         carol.claim(HUB, &lock.id, &PREIMAGE).await,
         Err(Error::PaysNothing)
     ));
-    assert_eq!(bob.claim(HUB, &lock.id, &PREIMAGE).await.unwrap().amount, 4);
+    assert_eq!(
+        bob.claim(HUB, &lock.id, &PREIMAGE).await.unwrap().amount,
+        Msat::sats(4)
+    );
 }
 
 /// The notes a settled lock issues, shown with their evidence cut short
@@ -604,7 +633,7 @@ async fn a_locks_issuances_with_missing_or_false_evidence_are_never_taken() {
             }
         };
         let paid = alice
-            .lock(HUB, &bob.address(), 10, hash(), None)
+            .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
             .await
             .unwrap();
         tamper(licash_api::SETTLE);
@@ -618,12 +647,12 @@ async fn a_locks_issuances_with_missing_or_false_evidence_are_never_taken() {
             assert_eq!(bob.notes().unwrap(), []);
             assert_eq!(
                 bob.claim(HUB, &paid.id, &PREIMAGE).await.unwrap().amount,
-                10
+                Msat::sats(10)
             );
         } else {
-            assert_eq!(claimed.unwrap().amount, 10);
+            assert_eq!(claimed.unwrap().amount, Msat::sats(10));
         }
-        assert_eq!(available(&bob), (10, 0));
+        assert_eq!(available(&bob), (Msat::sats(10), Msat::sats(0)));
         // Her change, of the same issuances.
         tamper(licash_api::SETTLE);
         let followed = alice.follow_lock(&paid.id).await;
@@ -633,15 +662,15 @@ async fn a_locks_issuances_with_missing_or_false_evidence_are_never_taken() {
                 "{followed:?}"
             );
             assert_eq!(alice.locks().unwrap()[0].state, LockState::Locked);
-            assert_eq!(available(&alice), (0, 64));
+            assert_eq!(available(&alice), (Msat::sats(0), Msat::sats(64)));
         }
         let followed = alice.follow_lock(&paid.id).await.unwrap();
         assert_eq!(followed.state, LockState::Paid(PREIMAGE));
-        assert_eq!(available(&alice), (52, 0));
+        assert_eq!(available(&alice), (Msat::sats(52), Msat::sats(0)));
 
         // A refund, of a lock never paid.
         let refunded = alice
-            .lock(HUB, &bob.address(), 10, hash(), Some(8))
+            .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
             .await
             .unwrap();
         net.mine(HUB, 6, None);
@@ -655,11 +684,11 @@ async fn a_locks_issuances_with_missing_or_false_evidence_are_never_taken() {
             let lock = alice.locks().unwrap();
             let lock = lock.iter().find(|l| l.id == refunded.id).unwrap();
             assert_eq!(lock.state, LockState::Locked);
-            assert_eq!(available(&alice), (20, 32));
+            assert_eq!(available(&alice), (Msat::sats(20), Msat::sats(32)));
         }
         let followed = alice.follow_lock(&refunded.id).await.unwrap();
         assert_eq!(followed.state, LockState::Refunded);
-        assert_eq!(available(&alice), (50, 0));
+        assert_eq!(available(&alice), (Msat::sats(50), Msat::sats(0)));
     }
 }
 
@@ -667,12 +696,14 @@ async fn a_locks_issuances_with_missing_or_false_evidence_are_never_taken() {
 async fn a_lock_its_hub_refuses_is_given_up() {
     let (net, alice, bob) = parties().await;
     net.fail(licash_api::LOCK, Fault::Refused(Code::Timing));
-    let refused = alice.lock(HUB, &bob.address(), 10, hash(), None).await;
+    let refused = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
+        .await;
     assert!(
         matches!(&refused, Err(Error::Refused { problem, .. }) if problem.code == Code::Timing),
         "{refused:?}"
     );
-    assert_eq!(available(&alice), (64, 0));
+    assert_eq!(available(&alice), (Msat::sats(64), Msat::sats(0)));
     let lock = &alice.locks().unwrap()[0];
     assert!(matches!(&lock.state, LockState::Abandoned(_)));
     assert!(matches!(
@@ -680,7 +711,9 @@ async fn a_lock_its_hub_refuses_is_given_up() {
         Err(Error::Abandoned { .. })
     ));
     // Out of the hub's window.
-    let refused = alice.lock(HUB, &bob.address(), 10, hash(), Some(40)).await;
+    let refused = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(40))
+        .await;
     assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
 }
 
@@ -689,7 +722,9 @@ async fn a_lock_whose_answer_is_lost_is_taken_on_by_resume() {
     let (net, alice, bob) = parties().await;
     for fault in [Fault::Lost, Fault::Dropped] {
         net.fail(licash_api::LOCK, fault);
-        let Err(Error::Pending { id, .. }) = alice.lock(HUB, &bob.address(), 4, hash(), None).await
+        let Err(Error::Pending { id, .. }) = alice
+            .lock(HUB, &bob.address(), Msat::sats(4), hash(), None)
+            .await
         else {
             panic!("not pending");
         };
@@ -701,24 +736,33 @@ async fn a_lock_whose_answer_is_lost_is_taken_on_by_resume() {
             (resumed.locks[0].id.as_str(), &resumed.locks[0].state),
             (id.as_str(), &LockState::Locked)
         );
-        assert_eq!(bob.claim(HUB, &id, &PREIMAGE).await.unwrap().amount, 4);
+        assert_eq!(
+            bob.claim(HUB, &id, &PREIMAGE).await.unwrap().amount,
+            Msat::sats(4)
+        );
         assert_eq!(
             alice.follow_lock(&id).await.unwrap().state,
             LockState::Paid(PREIMAGE)
         );
     }
-    assert_eq!(available(&alice), (64 - 2 * (4 + 2), 0));
+    assert_eq!(
+        available(&alice),
+        (Msat::sats(64 - 2 * (4 + 2)), Msat::sats(0))
+    );
 }
 
 #[tokio::test]
 async fn a_lock_to_its_hub_spends_exact_notes_and_pays_the_hub_only() {
     let (net, alice, _) = parties().await;
     let hub = alice.hubs().unwrap()[0].1.address;
-    let lock = alice.lock(HUB, &hub, 10, hash(), None).await.unwrap();
-    assert_eq!((lock.amount, lock.fee), (10, 0));
+    let lock = alice
+        .lock(HUB, &hub, Msat::sats(10), hash(), None)
+        .await
+        .unwrap();
+    assert_eq!((lock.amount, lock.fee), (Msat::sats(10), Msat::sats(0)));
     // A payment to itself made the notes: 10, its fee of 2 and the change.
     assert_eq!(alice.sends().unwrap().len(), 1);
-    assert_eq!(available(&alice), (52, 10));
+    assert_eq!(available(&alice), (Msat::sats(52), Msat::sats(10)));
     // The hub settles a lock paying it only whenever it learns the
     // preimage, past the lock's expiry too.
     net.mine(HUB, 30, None);
@@ -728,14 +772,14 @@ async fn a_lock_to_its_hub_spends_exact_notes_and_pays_the_hub_only() {
         alice.follow_lock(&lock.id).await.unwrap().state,
         LockState::Paid(PREIMAGE)
     );
-    assert_eq!(available(&alice), (52, 0));
+    assert_eq!(available(&alice), (Msat::sats(52), Msat::sats(0)));
 }
 
 #[tokio::test]
 async fn an_activation_on_bitcoin_pays_the_lock() {
     let (net, alice, bob) = parties().await;
     let lock = alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(8))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
         .await
         .unwrap();
     net.mine(HUB, 1, Some(PREIMAGE));
@@ -744,11 +788,11 @@ async fn an_activation_on_bitcoin_pays_the_lock() {
         alice.follow_lock(&lock.id).await.unwrap().state,
         LockState::Paid(PREIMAGE)
     );
-    assert_eq!(available(&alice), (52, 0));
+    assert_eq!(available(&alice), (Msat::sats(52), Msat::sats(0)));
     // Paid, the lock is claimed past its expiry too.
     assert_eq!(
         bob.claim(HUB, &lock.id, &PREIMAGE).await.unwrap().amount,
-        10
+        Msat::sats(10)
     );
 }
 
@@ -756,7 +800,7 @@ async fn an_activation_on_bitcoin_pays_the_lock() {
 async fn a_preimage_revealed_past_expiry_does_not_pay_the_lock() {
     let (net, alice, bob) = parties().await;
     let lock = alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(8))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
         .await
         .unwrap();
     net.mine(HUB, 6, None);
@@ -767,14 +811,14 @@ async fn a_preimage_revealed_past_expiry_does_not_pay_the_lock() {
         alice.follow_lock(&lock.id).await.unwrap().state,
         LockState::Refunded
     );
-    assert_eq!(available(&alice), (62, 0));
+    assert_eq!(available(&alice), (Msat::sats(62), Msat::sats(0)));
 }
 
 #[tokio::test]
 async fn a_payee_sees_what_a_lock_pays_it_before_revealing_anything() {
     let (net, alice, bob) = parties().await;
     let lock = alice
-        .lock(HUB, &bob.address(), 10, hash(), Some(12))
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(12))
         .await
         .unwrap();
     let incoming = bob.incoming(HUB, &lock.id).await.unwrap();
@@ -785,11 +829,14 @@ async fn a_payee_sees_what_a_lock_pays_it_before_revealing_anything() {
             incoming.expiry,
             incoming.height
         ),
-        (10, hash(), 12, 3)
+        (Msat::sats(10), hash(), 12, 3)
     );
     assert_eq!((incoming.settled, incoming.preimage), (None, None));
     // It pays Alice her change, and Carol nothing.
-    assert_eq!(alice.incoming(HUB, &lock.id).await.unwrap().amount, 52);
+    assert_eq!(
+        alice.incoming(HUB, &lock.id).await.unwrap().amount,
+        Msat::sats(52)
+    );
     let carol = party(&net, 3).await;
     assert!(matches!(
         carol.incoming(HUB, &lock.id).await,
@@ -817,7 +864,9 @@ async fn a_payee_sees_what_a_lock_pays_it_before_revealing_anything() {
 async fn a_recovery_claims_the_refund_of_a_lock_its_hub_never_certified() {
     let (net, alice, bob) = parties().await;
     net.fail(licash_api::LOCK, Fault::Lost);
-    let Err(Error::Pending { id, .. }) = alice.lock(HUB, &bob.address(), 10, hash(), Some(8)).await
+    let Err(Error::Pending { id, .. }) = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), Some(8))
+        .await
     else {
         panic!("not pending");
     };
@@ -846,7 +895,7 @@ async fn a_recovery_claims_the_refund_of_a_lock_its_hub_never_certified() {
     let refund = &refunds[0];
     assert_eq!(hex::encode(refund.id.as_bytes()), id);
     assert!(matches!(&refund.source, Source::OwnInputs { inputs, .. } if inputs.len() == 1));
-    assert_eq!(refund.value, 62);
+    assert_eq!(refund.value, Msat::sats(62));
     // Its items' keys, and its input's.
     assert_eq!(refund.keys.len(), refund.items.len() + 1);
     let input = refund.source.inputs()[0];
@@ -874,7 +923,8 @@ async fn a_recovery_claims_the_refund_of_a_lock_its_hub_never_certified() {
 async fn a_recovery_takes_the_notes_of_a_payment_its_hub_never_signed() {
     let (net, alice, bob) = parties().await;
     net.fail(licash_api::OFFER, Fault::Lost);
-    let Err(Error::Pending { id, .. }) = alice.send(HUB, &bob.address(), 10).await else {
+    let Err(Error::Pending { id, .. }) = alice.send(HUB, &bob.address(), Msat::sats(10)).await
+    else {
         panic!("not pending");
     };
     let keyset = *net.hub(HUB).info().keysets[0].id();
@@ -891,7 +941,7 @@ async fn a_recovery_takes_the_notes_of_a_payment_its_hub_never_signed() {
         .unwrap();
     assert!(locks.is_empty());
     assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].note.message().denomination(), 64);
+    assert_eq!(notes[0].note.message().denomination(), Msat::sats(64));
     let send = alice.sends().unwrap();
     let send = send.iter().find(|s| s.id == id).unwrap();
     assert!(
@@ -908,7 +958,9 @@ async fn a_recovery_takes_the_notes_of_a_payment_its_hub_never_signed() {
 async fn a_lock_its_hub_refused_but_served_is_taken_on_again_once_shown() {
     let (net, alice, bob) = parties().await;
     net.fail(licash_api::LOCK, Fault::Belied(Code::Timing));
-    let refused = alice.lock(HUB, &bob.address(), 10, hash(), None).await;
+    let refused = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
+        .await;
     assert!(
         matches!(&refused, Err(Error::Refused { .. })),
         "{refused:?}"
@@ -918,21 +970,24 @@ async fn a_lock_its_hub_refused_but_served_is_taken_on_again_once_shown() {
         &alice.locks().unwrap()[0].state,
         LockState::Abandoned(_)
     ));
-    assert_eq!(available(&alice), (64, 0));
+    assert_eq!(available(&alice), (Msat::sats(64), Msat::sats(0)));
     // Asked of its hub: spent by her own lock, which she takes on again.
     let checked = alice.check().await.unwrap();
-    assert_eq!(checked.dropped, 0);
+    assert_eq!(checked.dropped, Msat::sats(0));
     assert_eq!(alice.locks().unwrap()[0].state, LockState::Requested);
-    assert_eq!(available(&alice).0, 0);
+    assert_eq!(available(&alice).0, Msat::sats(0));
     let resumed = alice.resume().await.unwrap();
     assert_eq!(resumed.locks.len(), 1);
     assert_eq!(resumed.locks[0].state, LockState::Locked);
-    assert_eq!(bob.claim(HUB, &id, &PREIMAGE).await.unwrap().amount, 10);
+    assert_eq!(
+        bob.claim(HUB, &id, &PREIMAGE).await.unwrap().amount,
+        Msat::sats(10)
+    );
     assert_eq!(
         alice.follow_lock(&id).await.unwrap().state,
         LockState::Paid(PREIMAGE)
     );
-    assert_eq!(available(&alice), (52, 0));
+    assert_eq!(available(&alice), (Msat::sats(52), Msat::sats(0)));
 }
 
 /// A lock its hub refused as spending notes spent, while serving it: the
@@ -941,22 +996,27 @@ async fn a_lock_its_hub_refused_but_served_is_taken_on_again_once_shown() {
 async fn a_lock_its_hub_refused_as_spent_by_itself_is_kept() {
     let (net, alice, bob) = parties().await;
     net.fail(licash_api::LOCK, Fault::Belied(Code::Spent));
-    let refused = alice.lock(HUB, &bob.address(), 10, hash(), None).await;
+    let refused = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
+        .await;
     assert!(
         matches!(&refused, Err(Error::Pending { .. })),
         "{refused:?}"
     );
     let id = alice.locks().unwrap()[0].id.clone();
     assert_eq!(alice.locks().unwrap()[0].state, LockState::Requested);
-    assert_eq!(available(&alice).0, 0);
+    assert_eq!(available(&alice).0, Msat::sats(0));
     let resumed = alice.resume().await.unwrap();
     assert_eq!(resumed.locks[0].state, LockState::Locked);
-    assert_eq!(bob.claim(HUB, &id, &PREIMAGE).await.unwrap().amount, 10);
+    assert_eq!(
+        bob.claim(HUB, &id, &PREIMAGE).await.unwrap().amount,
+        Msat::sats(10)
+    );
     assert_eq!(
         alice.follow_lock(&id).await.unwrap().state,
         LockState::Paid(PREIMAGE)
     );
-    assert_eq!(available(&alice), (52, 0));
+    assert_eq!(available(&alice), (Msat::sats(52), Msat::sats(0)));
 }
 
 /// A lock its hub refused while serving it, its notes then spent again by
@@ -966,28 +1026,33 @@ async fn a_lock_its_hub_refused_as_spent_by_itself_is_kept() {
 async fn a_payment_refused_as_spent_by_a_lock_given_up_hands_its_notes_to_it() {
     let (net, alice, bob) = parties().await;
     net.fail(licash_api::LOCK, Fault::Belied(Code::Timing));
-    let refused = alice.lock(HUB, &bob.address(), 10, hash(), None).await;
+    let refused = alice
+        .lock(HUB, &bob.address(), Msat::sats(10), hash(), None)
+        .await;
     assert!(
         matches!(&refused, Err(Error::Refused { .. })),
         "{refused:?}"
     );
     let id = alice.locks().unwrap()[0].id.clone();
-    assert_eq!(available(&alice), (64, 0));
-    let sent = alice.send(HUB, &bob.address(), 5).await;
+    assert_eq!(available(&alice), (Msat::sats(64), Msat::sats(0)));
+    let sent = alice.send(HUB, &bob.address(), Msat::sats(5)).await;
     assert!(matches!(&sent, Err(Error::Refused { .. })), "{sent:?}");
     assert_eq!(alice.locks().unwrap()[0].state, LockState::Requested);
-    assert_eq!(available(&alice).0, 0);
+    assert_eq!(available(&alice).0, Msat::sats(0));
     let inputs = alice.operation_notes(&id).unwrap().spent;
     assert_eq!(inputs.len(), 1);
     assert!(!inputs[0].gone, "{:?}", inputs[0]);
     let resumed = alice.resume().await.unwrap();
     assert_eq!(resumed.locks[0].state, LockState::Locked);
-    assert_eq!(bob.claim(HUB, &id, &PREIMAGE).await.unwrap().amount, 10);
+    assert_eq!(
+        bob.claim(HUB, &id, &PREIMAGE).await.unwrap().amount,
+        Msat::sats(10)
+    );
     assert_eq!(
         alice.follow_lock(&id).await.unwrap().state,
         LockState::Paid(PREIMAGE)
     );
-    assert_eq!(available(&alice), (52, 0));
+    assert_eq!(available(&alice), (Msat::sats(52), Msat::sats(0)));
 }
 
 /// A payment signed whose release its hub never answered: a force close
@@ -999,7 +1064,8 @@ async fn a_payment_refused_as_spent_by_a_lock_given_up_hands_its_notes_to_it() {
 async fn a_recovery_claims_a_signed_payment_its_hub_never_released() {
     let (net, alice, bob) = parties().await;
     net.fail(licash_api::RELEASE, Fault::Lost);
-    let Err(Error::Pending { id, .. }) = alice.send(HUB, &bob.address(), 10).await else {
+    let Err(Error::Pending { id, .. }) = alice.send(HUB, &bob.address(), Msat::sats(10)).await
+    else {
         panic!("not pending");
     };
     let state = |alice: &Wallet<Link>| {
@@ -1024,13 +1090,13 @@ async fn a_recovery_claims_a_signed_payment_its_hub_never_released() {
         .claim_with_locks(&first, &[slot(first)], 100, None, true)
         .unwrap();
     assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].note.message().denomination(), 64);
+    assert_eq!(notes[0].note.message().denomination(), Msat::sats(64));
     assert_eq!(locks.len(), 1);
     let send = &locks[0];
     assert_eq!(hex::encode(send.id.as_bytes()), id);
     let input = notes[0].note.message().identifier().unwrap();
     assert!(matches!(&send.source, Source::Plain { inputs, .. } if *inputs == vec![input]));
-    assert_eq!(send.value, 0);
+    assert_eq!(send.value, Msat::sats(0));
     assert!(!send.items.is_empty() && send.keys.len() == send.items.len());
     assert!(send.items.iter().all(|i| matches!(
         i,
@@ -1047,7 +1113,7 @@ async fn a_recovery_claims_a_signed_payment_its_hub_never_released() {
     // Given back: the payment's again, and finished.
     alice.unclaim_notes(&first).unwrap();
     assert!(alice.claimed_locks(&first, &keyset).unwrap().is_empty());
-    assert_eq!(available(&alice).0, 0);
+    assert_eq!(available(&alice).0, Msat::sats(0));
     assert_eq!(state(&alice), licash_wallet::State::Signed);
     let (notes, _) = alice
         .claim_with_locks(&first, &[slot(first)], 100, None, true)
@@ -1056,17 +1122,17 @@ async fn a_recovery_claims_a_signed_payment_its_hub_never_released() {
     // Finished while claimed: its change the recovery's.
     alice.resume().await.unwrap();
     assert_eq!(state(&alice), licash_wallet::State::Done);
-    assert_eq!(available(&alice).0, 0);
+    assert_eq!(available(&alice).0, Msat::sats(0));
     let claimed = alice.claimed_notes(&first, &keyset).unwrap();
     assert_eq!(
         claimed
             .iter()
             .map(|n| n.note.message().denomination())
-            .sum::<u64>(),
-        52
+            .sum::<Msat>(),
+        Msat::sats(52)
     );
     assert!(alice.claimed_locks(&first, &keyset).unwrap().is_empty());
     // Given back: its change free, its notes spent.
     alice.unclaim_notes(&first).unwrap();
-    assert_eq!(available(&alice), (52, 0));
+    assert_eq!(available(&alice), (Msat::sats(52), Msat::sats(0)));
 }

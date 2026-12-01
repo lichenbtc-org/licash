@@ -4,6 +4,7 @@
 
 #[allow(dead_code)]
 mod net;
+use licash_wallet::Msat;
 
 use std::sync::Arc;
 
@@ -29,7 +30,13 @@ struct Pair {
 /// Alice, holding 100 at a hub keeping payments, and Bob, both of it.
 async fn pair() -> Pair {
     let net = Net::new();
-    net.start(HUB, Fee { base: 1, ppm: 0 });
+    net.start(
+        HUB,
+        Fee {
+            base: Msat::sats(1),
+            ppm: 0,
+        },
+    );
     net.conduct(HUB, Conduct::Keeps);
     *net.relays.lock().unwrap() = vec!["wss://relay.example".into()];
     let dir = tempfile::tempdir().unwrap();
@@ -50,7 +57,7 @@ fn code(wallet: &Wallet<Link>, index: u32) -> LicashCode {
     code.licash.unwrap()
 }
 
-fn held(wallet: &Wallet<Link>) -> u64 {
+fn held(wallet: &Wallet<Link>) -> Msat {
     wallet.balance().unwrap().iter().map(|b| b.available).sum()
 }
 
@@ -93,7 +100,10 @@ async fn what_an_extra_code_is_paid_is_collected_and_paid_on_to_the_wallet_less_
         text: Some("for the pizza".into()),
         from: None,
     };
-    let paid = alice.pay_code_saying(HUB, &to, 40, &note).await.unwrap();
+    let paid = alice
+        .pay_code_saying(HUB, &to, Msat::sats(40), &note)
+        .await
+        .unwrap();
     assert!(paid.kept);
 
     // Collected at the code first, paid on to the wallet's own code, then
@@ -103,7 +113,10 @@ async fn what_an_extra_code_is_paid_is_collected_and_paid_on_to_the_wallet_less_
     assert!(collected.failed.is_empty(), "{:?}", collected.failed);
     assert_eq!(collected.received.len(), 1);
     let (index, received) = &collected.received[0];
-    assert_eq!((*index, received.amount, &received.id), (1, 40, &paid.id));
+    assert_eq!(
+        (*index, received.amount, &received.id),
+        (1, Msat::sats(40), &paid.id)
+    );
     assert_eq!(collected.swept.len(), 1);
     let swept = &collected.swept[0].1;
     assert_eq!(inboxed.received.len(), 1);
@@ -116,9 +129,9 @@ async fn what_an_extra_code_is_paid_is_collected_and_paid_on_to_the_wallet_less_
     assert_eq!(at.notes.get(&paid.id), Some(&note));
     assert_eq!(at.swept.len(), 1);
     let fee = at.swept[0].fee;
-    assert!(fee > 0, "the hub's fee");
-    assert_eq!(at.swept[0].amount + fee, 40);
-    assert_eq!(held(&bob), 40 - fee);
+    assert!(fee > Msat::sats(0), "the hub's fee");
+    assert_eq!(at.swept[0].amount + fee, Msat::sats(40));
+    assert_eq!(held(&bob), Msat::sats(40) - fee);
 
     // Nothing more to collect or pay on.
     let again = bob.collect_inbox().await.unwrap();
@@ -139,7 +152,10 @@ async fn a_note_shares_an_extra_code_proved_by_its_keys_not_the_wallets_own() {
         text: None,
         from: Some(from.clone()),
     };
-    let paid = alice.pay_code_saying(HUB, &bobs, 8, &note).await.unwrap();
+    let paid = alice
+        .pay_code_saying(HUB, &bobs, Msat::sats(8), &note)
+        .await
+        .unwrap();
     bob.collect_inbox().await.unwrap();
     let said = bob.payment_note(&paid.id).unwrap().expect("who paid");
     assert_eq!(said.from, Some(from));
@@ -153,7 +169,7 @@ async fn a_code_whose_file_is_gone_has_it_made_again_and_looks_through_its_inbox
     } = pair().await;
     bob.add_code("Bob online").await.unwrap();
     let to = code(&bob, 1);
-    let paid = alice.pay_code(HUB, &to, 20).await.unwrap();
+    let paid = alice.pay_code(HUB, &to, Msat::sats(20)).await.unwrap();
     std::fs::remove_dir_all(dir.path().join("bob.sqlite.codes")).unwrap();
     assert!(bob.code_activity().unwrap()[0].received.is_empty());
     // Made again, its hubs added, their inboxes looked through from the
@@ -200,7 +216,10 @@ async fn each_payment_is_taken_and_paid_on_in_a_lane_of_its_own_and_feeds_in_non
     );
 
     for index in [1, 2] {
-        alice.pay_code(HUB, &code(&bob, index), 30).await.unwrap();
+        alice
+            .pay_code(HUB, &code(&bob, index), Msat::sats(30))
+            .await
+            .unwrap();
     }
     asked();
     // Within an operation: its feeds still in none.
@@ -260,12 +279,21 @@ async fn each_payment_is_taken_and_paid_on_in_a_lane_of_its_own_and_feeds_in_non
 #[tokio::test]
 async fn a_hub_raising_its_fee_past_what_was_approved_is_paid_nothing() {
     let net = Net::new();
-    net.start(HUB, Fee { base: 3, ppm: 0 });
+    net.start(
+        HUB,
+        Fee {
+            base: Msat::sats(3),
+            ppm: 0,
+        },
+    );
     net.conduct(HUB, Conduct::Keeps);
     let dir = tempfile::tempdir().unwrap();
     let (alice, bob) = (wallet(&net, &dir, "alice", 1), wallet(&net, &dir, "bob", 2));
     // Free as Alice added it, then 3 a spend.
-    *net.stale.lock().unwrap() = Some(Fee { base: 0, ppm: 0 });
+    *net.stale.lock().unwrap() = Some(Fee {
+        base: Msat::sats(0),
+        ppm: 0,
+    });
     alice.add_hub(HUB).await.unwrap();
     *net.stale.lock().unwrap() = None;
     bob.add_hub(HUB).await.unwrap();
@@ -273,15 +301,25 @@ async fn a_hub_raising_its_fee_past_what_was_approved_is_paid_nothing() {
     let to = bob.payment_code(&[HUB.into()]).unwrap().licash.unwrap();
     let blank = PaymentNote::default();
 
-    let refused = alice.pay_code_within(HUB, &to, 20, &blank, Some(2)).await;
+    let refused = alice
+        .pay_code_within(HUB, &to, Msat::sats(20), &blank, Some(Msat::sats(2)))
+        .await;
     match refused {
-        Err(Error::FeeRose { agreed, asked, .. }) => assert_eq!((agreed, asked), (2, 3)),
+        Err(Error::FeeRose { agreed, asked, .. }) => {
+            assert_eq!((agreed, asked), (Msat::sats(2), Msat::sats(3)))
+        }
         other => panic!("{other:?}"),
     }
-    assert_eq!(held(&alice), 100, "nothing paid");
-    assert!(alice.sends().unwrap().iter().all(|s| s.fee == 0));
+    assert_eq!(held(&alice), Msat::sats(100), "nothing paid");
+    assert!(alice
+        .sends()
+        .unwrap()
+        .iter()
+        .all(|s| s.fee == Msat::sats(0)));
 
-    let paid = alice.pay_code_within(HUB, &to, 20, &blank, Some(3)).await;
+    let paid = alice
+        .pay_code_within(HUB, &to, Msat::sats(20), &blank, Some(Msat::sats(3)))
+        .await;
     assert!(paid.unwrap().kept);
-    assert_eq!(held(&alice), 77);
+    assert_eq!(held(&alice), Msat::sats(77));
 }

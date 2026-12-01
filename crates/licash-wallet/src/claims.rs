@@ -35,12 +35,19 @@
 //! should its hub show it released. Finished while taken, its notes are
 //! the payment's again and its outputs to the wallet the recovery's;
 //! given back unfinished, its notes are the payment's again.
+//!
+//! A claim is for whole satoshis, as is its cap, of its notes' value in
+//! millisatoshis ([`licash::claim`]). Notes below a satoshi, which would
+//! use up its count for less than one, are never claimed of themselves:
+//! only as the inputs of a payment claimed whole, or the outputs of a lock
+//! branch. Those, each counted to the satoshi above, fit within a cap.
 
 use std::cmp::Reverse;
 use std::collections::{hash_map::Entry, BTreeSet, HashMap};
 
 use licash::{
     address::Ephemeral,
+    amount::Msat,
     authorization::SignedProposal,
     chain::{Activation, Checkpoint},
     claim::{ActivationRecord, Branch, Item, Source},
@@ -82,7 +89,7 @@ pub struct LockClaim {
     /// of a refund on them.
     pub keys: Vec<(Message, ScalarBytes)>,
     /// What its items are worth.
-    pub value: u64,
+    pub value: Msat,
     /// Its activation, of a pay branch.
     pub activation: Option<(ActivationRecord, ActivationWitness)>,
 }
@@ -138,7 +145,7 @@ impl Refund {
                 }
             }
         };
-        let (mut items, mut keys, mut value) = (Vec::new(), Vec::new(), 0u64);
+        let (mut items, mut keys, mut value) = (Vec::new(), Vec::new(), Msat::ZERO);
         for output in &self.outputs {
             keys.push((output.message.clone(), output.hold_key));
             items.push(Item::Pending {
@@ -310,8 +317,8 @@ impl ClaimNote {
 }
 
 /// A contract whose recovery may claim the wallet's notes: its id, the
-/// keyset (of its hub) whose notes it claims, the most it recovers, and
-/// the most notes its claim holds.
+/// keyset (of its hub) whose notes it claims, the most it recovers in
+/// satoshis, and the most notes its claim holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClaimSlot {
     pub id: [u8; 32],
@@ -322,8 +329,8 @@ pub struct ClaimSlot {
 
 impl ClaimSlot {
     /// What each of `slots` (those to be served first on a tie first)
-    /// recovers of `notes`, each its keyset's id and its denomination, as
-    /// [`Wallet::recoverable`] shares them out.
+    /// recovers of `notes`, each its keyset's id and its denomination in
+    /// whole satoshis, as [`Wallet::recoverable`] shares them out.
     pub fn recoverable(slots: &[ClaimSlot], notes: &[([u8; 32], u64)]) -> Vec<u64> {
         let plan = allocate(notes, slots);
         slots
@@ -355,7 +362,7 @@ pub struct FundedNote {
 }
 
 impl<T: Transport> Wallet<T> {
-    /// Outputs worth `amount` under `keyset`, paying this wallet, for her
+    /// Outputs worth `amount` sat under `keyset`, paying this wallet, for her
     /// to fund a contract with: the ephemeral key they are derived with,
     /// which their issuance carries, and them, the largest first.
     pub fn funded_outputs(
@@ -364,6 +371,8 @@ impl<T: Transport> Wallet<T> {
         amount: u64,
     ) -> Result<(Point, Vec<Output>), Error> {
         let ephemeral = Ephemeral::random();
+        let amount = Msat::from_sat(amount)
+            .ok_or_else(|| Error::Invalid(format!("{amount} sat is too large to fund")))?;
         let outputs = crate::pay_outputs(keyset, &ephemeral, &self.address(), amount)?;
         Ok((ephemeral.public(), outputs))
     }
@@ -402,11 +411,11 @@ impl<T: Transport> Wallet<T> {
     /// [`Wallet::funded_outputs`] made them with `ephemeral`: received
     /// once, held for good, spent or not.
     pub fn funded_held(&self, ephemeral: &Point, outputs: &[Output]) -> Result<Vec<bool>, Error> {
-        let held: Vec<(u32, u64)> = self.store.read(|c| {
+        let held: Vec<(u32, Msat)> = self.store.read(|c| {
             let mut stmt =
                 c.prepare("SELECT position, denom FROM notes WHERE ephemeral = ?1 AND branch = 0")?;
             let rows = stmt.query_map([ephemeral.0.as_slice()], |r| {
-                Ok((r.get::<_, u32>(0)?, r.get::<_, i64>(1)? as u64))
+                Ok((r.get::<_, u32>(0)?, crate::store::msat(r.get::<_, i64>(1)?)))
             })?;
             Ok::<_, Error>(rows.collect::<rusqlite::Result<_>>()?)
         })?;
@@ -526,8 +535,11 @@ impl<T: Transport> Wallet<T> {
             };
             let mut locks = locks;
             if uncertified {
-                let held: u64 = notes.iter().map(|n| n.note.message().denomination()).sum();
-                let left = (cap.saturating_sub(held), max.saturating_sub(notes.len()));
+                let held: Msat = notes.iter().map(|n| n.note.message().denomination()).sum();
+                let left = (
+                    cap.saturating_sub(held.sat_ceil()),
+                    max.saturating_sub(notes.len()),
+                );
                 let (inputs, sends) = self.take_sends(t, &keyset, id, left)?;
                 notes.extend(inputs);
                 locks.extend(sends);
@@ -794,8 +806,9 @@ impl<T: Transport> Wallet<T> {
 
     /// Take for the recovery of contract `id` the payments under `keyset`
     /// signed and not finished, the oldest first, each whose notes are all
-    /// still its own and fit in what is `left` of its cap and its count:
-    /// their notes, and their outputs to the wallet as fallbacks.
+    /// still its own and fit in what is `left` of its cap and its count,
+    /// counted to the satoshi above: their notes, those below a satoshi
+    /// included, and their outputs to the wallet as fallbacks.
     fn take_sends(
         &self,
         t: &rusqlite::Transaction<'_>,
@@ -820,7 +833,8 @@ impl<T: Transport> Wallet<T> {
             let inputs = (ys.iter())
                 .map(|y| claim_note(t, keyset, y))
                 .collect::<Result<Vec<_>, _>>()?;
-            let value: u64 = inputs.iter().map(|n| n.note.message().denomination()).sum();
+            let value: Msat = inputs.iter().map(|n| n.note.message().denomination()).sum();
+            let value = value.sat_ceil();
             let count = inputs.len() + fallback.as_ref().map_or(0, |f| f.keys.len());
             if value > cap || count > max {
                 continue;
@@ -903,7 +917,7 @@ impl<T: Transport> Wallet<T> {
             source: Source::Plain { id, inputs },
             witness: SourceWitness::Signed { signed, notes },
             keys,
-            value: 0,
+            value: Msat::ZERO,
             activation: None,
         });
         Ok(Some((ys, fallback)))
@@ -924,7 +938,7 @@ impl<T: Transport> Wallet<T> {
             ));
         }
         let signatures = signatures.iter().map(|s| Signature(*s)).collect();
-        let (mut items, mut keys, mut value) = (Vec::new(), Vec::new(), 0u64);
+        let (mut items, mut keys, mut value) = (Vec::new(), Vec::new(), Msat::ZERO);
         let received = self.owner.scan_key().receive(&proposal)?;
         for r in received.iter().filter(|r| r.branch == Branch::Pay) {
             let message = r.derivation.message().clone();
@@ -1207,13 +1221,15 @@ pub(crate) fn keyset_in(c: &rusqlite::Connection, id: &[u8; 32]) -> Result<Keyse
 pub type SlotPays<'a> = dyn Fn(&[u8; 32], &LockClaim) -> bool + 'a;
 
 /// Of `due`, the largest first, those `slot` claims, each as fits what is
-/// left of its cap and its count, and what is left of both.
+/// left of its cap and its count, its value counted to the satoshi above,
+/// and what is left of both.
 fn fit(slot: &ClaimSlot, due: Vec<LockClaim>) -> (u64, usize, Vec<LockClaim>) {
     let (mut cap, mut max) = (slot.cap, slot.max);
     let mut locks = Vec::new();
     for lock in due {
-        if lock.value <= cap && lock.keys.len() <= max {
-            cap -= lock.value;
+        let value = lock.value.sat_ceil();
+        if value <= cap && lock.keys.len() <= max {
+            cap -= value;
             max -= lock.keys.len();
             locks.push(lock);
         }
@@ -1410,8 +1426,8 @@ pub(crate) fn claim_note(
 }
 
 /// Of some slots, those whose recovery took no notes yet, and the notes
-/// they may claim: as their points and, beside, as their keysets' ids and
-/// denominations, the largest first.
+/// they may claim, of a satoshi or more: as their points and, beside, as
+/// their keysets' ids and denominations in satoshis, the largest first.
 type Claimable = (Vec<ClaimSlot>, Vec<[u8; 33]>, Vec<([u8; 32], u64)>);
 
 /// [`Claimable`] of `slots`: the wallet's spendable notes of their
@@ -1428,12 +1444,14 @@ fn claimable(c: &rusqlite::Connection, slots: &[ClaimSlot]) -> Result<Claimable,
     keysets.dedup();
     let mut stmt = c.prepare(
         "SELECT y, denom FROM notes
-         WHERE keyset = ?1 AND spent_by IS NULL AND session IS NULL AND gone_at IS NULL",
+         WHERE keyset = ?1 AND spent_by IS NULL AND session IS NULL AND gone_at IS NULL
+            AND denom >= 1000",
     )?;
     let mut all = Vec::new();
     for keyset in keysets {
         let rows = stmt.query_map([keyset], |r| {
-            Ok((r.get::<_, [u8; 33]>(0)?, r.get::<_, i64>(1)? as u64))
+            let denom = crate::store::msat(r.get::<_, i64>(1)?);
+            Ok((r.get::<_, [u8; 33]>(0)?, denom.sat_floor()))
         })?;
         for row in rows {
             let (y, denom) = row?;

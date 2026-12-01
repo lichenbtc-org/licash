@@ -13,6 +13,7 @@
 
 use licash::{
     address::Ephemeral,
+    amount::Msat,
     claim::Branch,
     note::Keyset,
     spend::{Proposal, ProposalId},
@@ -27,7 +28,7 @@ use crate::{
 };
 
 /// Notes renewed together, of one keyset: `(y, denomination)` each.
-type Batch = (Keyset, Vec<([u8; 33], u64)>);
+type Batch = (Keyset, Vec<([u8; 33], Msat)>);
 
 /// How a renewal taken on ended for now.
 enum Renewed {
@@ -91,7 +92,10 @@ impl<T: Transport> Wallet<T> {
                 continue;
             };
             for batch in payment.chunks(MAX_INPUTS) {
-                let notes = batch.iter().map(|r| (r.2, r.3 as u64)).collect();
+                let notes = batch
+                    .iter()
+                    .map(|r| (r.2, crate::store::msat(r.3)))
+                    .collect();
                 batches.push((keyset.clone(), notes));
             }
         }
@@ -107,23 +111,25 @@ impl<T: Transport> Wallet<T> {
         hub: i64,
         url: &str,
         keyset: &Keyset,
-        batch: &[([u8; 33], u64)],
+        batch: &[([u8; 33], Msat)],
     ) -> Result<bool, Error> {
         let ys: Vec<[u8; 33]> = batch.iter().map(|n| n.0).collect();
-        let total = batch.iter().fold(0u64, |sum, n| sum.saturating_add(n.1));
+        let total = batch
+            .iter()
+            .fold(Msat::ZERO, |sum, n| sum.saturating_add(n.1));
         for asked in [false, true] {
             let info = self.hub(url)?.1;
             let (fee, refused) = self.renewal_price(hub, keyset, total, &info);
             let limit = self.renew_limit();
             if let Some(why) = refused {
-                tracing::info!(%url, total, fee, limit, "notes stay linked: {why}");
+                tracing::info!(%url, %total, %fee, limit, "notes stay linked: {why}");
                 return Ok(false);
             }
             let Some(id) = self.start_renewal(hub, keyset, &ys, total, fee, &info)? else {
                 return Ok(false);
             };
             let key = hex::encode(id.as_bytes());
-            tracing::info!(id = %key, %url, total, fee, "renewing notes their hub no longer unlinks");
+            tracing::info!(id = %key, %url, %total, %fee, "renewing notes their hub no longer unlinks");
             match self.advance_renewal(url, &id, &ys).await? {
                 Renewed::Done => return Ok(true),
                 Renewed::Fee if !asked => {}
@@ -141,7 +147,9 @@ impl<T: Transport> Wallet<T> {
     /// renewal. Refused notes alone do not justify endless periodic work.
     pub(crate) fn renewal_needed(&self, hub: i64, info: &Info) -> Result<bool, Error> {
         Ok(self.renewable(hub)?.iter().any(|(keyset, batch)| {
-            let total = batch.iter().fold(0u64, |sum, n| sum.saturating_add(n.1));
+            let total = batch
+                .iter()
+                .fold(Msat::ZERO, |sum, n| sum.saturating_add(n.1));
             self.renewal_price(hub, keyset, total, info).1.is_none()
         }))
     }
@@ -150,10 +158,10 @@ impl<T: Transport> Wallet<T> {
         &self,
         hub: i64,
         keyset: &Keyset,
-        total: u64,
+        total: Msat,
         info: &Info,
-    ) -> (u64, Option<&'static str>) {
-        let fee = coins::settle(total, 0, 0, &info.fees.spending(), |value| {
+    ) -> (Msat, Option<&'static str>) {
+        let fee = coins::settle(total, Msat::ZERO, 0, &info.fees.spending(), |value| {
             made(keyset, value)
         })
         .unwrap_or_else(|due| due);
@@ -177,8 +185,8 @@ impl<T: Transport> Wallet<T> {
         hub: i64,
         keyset: &Keyset,
         ys: &[[u8; 33]],
-        total: u64,
-        fee: u64,
+        total: Msat,
+        fee: Msat,
         info: &Info,
     ) -> Result<Option<ProposalId>, Error> {
         let inputs = self.notes_of(keyset, ys)?;
@@ -290,20 +298,21 @@ impl<T: Transport> Wallet<T> {
 
 /// Whether `fee` on renewing notes worth `total` is at most `ppm` parts
 /// per million of it, leaving some.
-fn within(fee: u64, total: u64, ppm: u32) -> bool {
+fn within(fee: Msat, total: Msat, ppm: u32) -> bool {
+    let (fee, total) = (fee.msat(), total.msat());
     fee < total && u128::from(fee) * 1_000_000 <= u128::from(total) * u128::from(ppm)
 }
 
 /// Without contract ceilings, a renewal may pay within the amount-based
 /// limit or a modest advertised spending schedule. A zero limit still
 /// permits only a free renewal, and some value must always remain.
-pub(crate) fn allowed(fee: u64, total: u64, ppm: u32, fees: &Fees) -> bool {
+pub(crate) fn allowed(fee: Msat, total: Msat, ppm: u32, fees: &Fees) -> bool {
     within(fee, total, ppm)
         || (fee < total
             && ppm > 0
-            && fees.spend.base <= 1
+            && fees.spend.base <= Msat::sats(1)
             && fees.spend.ppm <= u64::from(ppm)
-            && fees.output_msat <= 100)
+            && fees.output_msat <= Msat::from_msat(100))
 }
 
 #[cfg(test)]
@@ -312,51 +321,69 @@ mod tests {
 
     use super::*;
 
+    fn sat(n: u64) -> Msat {
+        Msat::sats(n)
+    }
+
     #[test]
     fn a_modest_schedule_allows_small_renewals_but_zero_means_free_only() {
         let fees = Fees {
-            spend: Fee { base: 1, ppm: 100 },
-            output_msat: 100,
+            spend: Fee {
+                base: sat(1),
+                ppm: 100,
+            },
+            output_msat: Msat::from_msat(100),
             ..Fees::default()
         };
-        assert!(allowed(2, 64, 1_000, &fees));
-        assert!(!allowed(2, 64, 0, &fees));
-        assert!(!allowed(2, 2, 1_000, &fees));
-        assert!(!allowed(0, 0, 1_000, &fees));
+        assert!(allowed(sat(2), sat(64), 1_000, &fees));
+        assert!(!allowed(sat(2), sat(64), 0, &fees));
+        assert!(!allowed(sat(2), sat(2), 1_000, &fees));
+        assert!(!allowed(sat(0), sat(0), 1_000, &fees));
         for expensive in [
             Fees {
-                spend: Fee { base: 2, ppm: 100 },
+                spend: Fee {
+                    base: sat(2),
+                    ppm: 100,
+                },
                 ..fees
             },
             Fees {
                 spend: Fee {
-                    base: 1,
+                    base: sat(1),
                     ppm: 1_001,
                 },
                 ..fees
             },
             Fees {
-                output_msat: 101,
+                output_msat: Msat::from_msat(101),
                 ..fees
             },
         ] {
-            assert!(!allowed(2, 64, 1_000, &expensive));
+            assert!(!allowed(sat(2), sat(64), 1_000, &expensive));
             // Expensive schedules may still pass the amount-based limit.
-            assert!(allowed(2, 10_000, 1_000, &expensive));
+            assert!(allowed(sat(2), sat(10_000), 1_000, &expensive));
         }
-        assert!(allowed(0, 64, 0, &fees));
+        assert!(allowed(sat(0), sat(64), 0, &fees));
     }
 
     #[test]
     fn a_renewal_costs_at_most_its_limit_and_leaves_some() {
-        assert!(within(0, 1, 0));
-        assert!(!within(1, 1_000_000, 0));
-        assert!(within(1, 10_000, 100));
-        assert!(!within(1, 9_999, 100));
-        assert!(within(100, 1_000_000, 100));
-        assert!(!within(101, 1_000_000, 100));
-        assert!(!within(5, 5, 1_000_000));
-        assert!(within(u64::MAX - 1, u64::MAX, u32::MAX));
-        assert!(!within(0, 0, u32::MAX));
+        assert!(within(Msat::from_msat(0), Msat::from_msat(1), 0));
+        assert!(!within(Msat::from_msat(1), Msat::from_msat(1_000_000), 0));
+        assert!(within(Msat::from_msat(1), Msat::from_msat(10_000), 100));
+        assert!(!within(Msat::from_msat(1), Msat::from_msat(9_999), 100));
+        assert!(within(
+            Msat::from_msat(100),
+            Msat::from_msat(1_000_000),
+            100
+        ));
+        assert!(!within(
+            Msat::from_msat(101),
+            Msat::from_msat(1_000_000),
+            100
+        ));
+        assert!(!within(Msat::from_msat(5), Msat::from_msat(5), 1_000_000));
+        assert!(within(Msat::from_msat(u64::MAX - 1), Msat::MAX, u32::MAX));
+        assert!(!within(Msat::from_msat(0), Msat::from_msat(0), u32::MAX));
     }
 }
