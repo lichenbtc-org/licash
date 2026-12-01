@@ -3,3 +3,5 @@ target/
 tmp/
 # Locally built guests (r0/build-guest.sh).
 r0/guests/
+# Locally built SP1 guests (sp1/build-guest.sh).
+sp1/guests/

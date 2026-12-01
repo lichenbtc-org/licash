@@ -1,5 +1,5 @@
 # What Bitcoin shows of a recovery's exit on Lichen's hub-proves graph,
-# read in the Hub's guest (r0/hp-guest, through licash-hp) and natively.
+# read in the Hub's guest (sp1/hp-guest, through licash-hp) and natively.
 # no_std, on sha2 and Lichen's lichen-payout (no_std, of no dependencies:
 # the one definition of what a signed word means) alone, so the guest
 # builds it.

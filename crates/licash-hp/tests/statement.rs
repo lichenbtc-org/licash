@@ -487,7 +487,7 @@ fn cite(spent: Evidence) -> Evidence {
     licash::recovery::by_signature(&signed, unlock, &all).unwrap()
 }
 
-/// The inputs r0/host measures the guest on (`licash-r0 hp-exec`),
+/// The inputs sp1/host measures the guest on (`licash-sp1 hp-exec`),
 /// written to `LICASH_HP_INPUTS` if set: the 32-item claim the Hub
 /// answers with a 16-note spend, the same claim unanswered, its like of
 /// notes she funded her part of the contract with, and its like of a
@@ -540,7 +540,7 @@ fn export_inputs() {
 }
 
 /// With `LICASH_HP_INPUTS` set, the statement's input of the most evidence
-/// a claim may need (`worst.bin`, docs/r0.md): each of her 32 settled notes
+/// a claim may need (`worst.bin`, docs/sp1.md): each of her 32 settled notes
 /// spent in a spend of its own of the most inputs and outputs a proposal
 /// may have, 63 other notes with it, each cited as the Hub cites it, by her
 /// signature alone; and `worst-alone.bin`, each spent alone to one output,
@@ -1733,8 +1733,8 @@ mod chained {
     }
 
     /// The inputs the chain program and the statement's guest run on, for
-    /// `licash-r0 chain-prove` and `hp-prove` (`LICASH_HP_INPUTS`, and the
-    /// chain program's image id from `LICASH_CHAIN_ID` or r0/hp-guest/chain.id):
+    /// `licash-sp1 chain-prove` and `hp-prove` (`LICASH_HP_INPUTS`, and the
+    /// chain program's id from `LICASH_CHAIN_ID` or sp1/hp-guest/chain.id):
     /// the chain proven in two batches, `batch-1.bin` and `batch-2.bin`, then
     /// the answered claim on it, `answered-chained.bin`.
     #[test]
@@ -1744,7 +1744,7 @@ mod chained {
             return;
         };
         let hex = std::env::var("LICASH_CHAIN_ID").unwrap_or_else(|_| {
-            let kept = format!("{}/../../r0/hp-guest/chain.id", env!("CARGO_MANIFEST_DIR"));
+            let kept = format!("{}/../../sp1/hp-guest/chain.id", env!("CARGO_MANIFEST_DIR"));
             std::fs::read_to_string(kept).unwrap()
         });
         let hex = hex.trim();
@@ -1752,7 +1752,7 @@ mod chained {
         for (i, byte) in chain.iter_mut().enumerate() {
             *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
         }
-        // On `LICASH_HP_GRAPH` if set, one chained (r0/host's programs before).
+        // On `LICASH_HP_GRAPH` if set, one chained (sp1/host's programs before).
         // Of a graph whose claims are void signed twice, her claim in a
         // leaf's envelope, owed nothing by her other signature on `E`.
         let on = std::env::var("LICASH_HP_GRAPH").map_or(ON, |n| n.parse().unwrap());

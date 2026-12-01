@@ -1,0 +1,40 @@
+# The guests' host, `licash-sp1`: executes inputs (cycle counts), proves
+# them (the statement's in Groth16 under SP1's public key, the chain's
+# compressed), and tells the hub what this machine proves with. A workspace
+# of its own: the prover is heavy.
+[package]
+name = "licash-sp1"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+
+[workspace]
+resolver = "3"
+
+[features]
+# Proving on a GPU through the pinned `sp1-gpu-server` (docs/sp1.md); the
+# build runs on the CPU still where it finds none.
+cuda = ["sp1-sdk/cuda"]
+
+[dependencies]
+licash = { path = "../../crates/licash" }
+licash-chain = { path = "../../crates/licash-chain" }
+licash-hp = { path = "../../crates/licash-hp" }
+licash-statement = { path = "../../crates/licash-statement" }
+# The Groth16 wrap in-process (gnark through Go's FFI, Go to build): no
+# docker, no download at proving time.
+sp1-sdk = { version = "=6.10.0", features = ["native-gnark"] }
+sp1-verifier = { version = "=6.10.0", features = ["ark"] }
+ark-bn254 = "0.5"
+ark-groth16 = "0.5"
+anyhow = "1"
+hex = "0.4"
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+# Signals: this process with its parent, and its process group with it.
+rustix = { version = "1.1", default-features = false, features = ["process", "std"] }
+
+[profile.release]
+debug = 1

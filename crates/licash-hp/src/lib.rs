@@ -25,7 +25,7 @@
 //!
 //! The holder garbles for this journal at opening (BABE with the roles
 //! swapped); the Hub evaluates [`check`] natively to decide its response
-//! (the same chain, the same evidence), and proves it in `r0/hp-guest`
+//! (the same chain, the same evidence), and proves it in `sp1/hp-guest`
 //! only when it contests the claim, for the assertion that follows its
 //! response.
 

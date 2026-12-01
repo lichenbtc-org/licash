@@ -1,0 +1,24 @@
+# The Hub's statement program: `licash_hp::check` in SP1's zkVM, built with
+# sp1/build-guest.sh hp. The holder garbles for its Groth16 proof under
+# SP1's public key at opening (BABE with the roles swapped); the Hub proves
+# only if she challenges its assertion.
+[package]
+name = "licash-hp-guest"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+licash-hp = { path = "../../crates/licash-hp" }
+sp1-zkvm = { version = "=6.10.0", features = ["verify"] }
+sha2 = "0.10"
+
+# SP1's accelerated crypto: the chain's and the statement's SHA-256, and
+# the notes' and holds' signatures (crates/licash/src/ec.rs too).
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.9-sp1-6.10.0" }
+crypto-bigint = { git = "https://github.com/sp1-patches/RustCrypto-bigint", tag = "patch-0.5.5-sp1-6.10.0" }
+secp256k1 = { git = "https://github.com/sp1-patches/rust-secp256k1", tag = "patch-0.29.1-sp1-6.10.0" }

@@ -1,6 +1,6 @@
 # The Hub's statement on Lichen's hub-proves exit: what Bitcoin shows of
 # the exit (licash-statement) and what the claim it carries is owed
-# (licash::recovery::owed). The guest r0/hp-guest proves it; the Hub
+# (licash::recovery::owed). The guest sp1/hp-guest proves it; the Hub
 # evaluates it natively to decide its response.
 [package]
 name = "licash-hp"

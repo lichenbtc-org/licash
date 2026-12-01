@@ -1,0 +1,23 @@
+# The chain program: a batch of the hub's header chain (`licash_chain::extend`)
+# in SP1's zkVM, built with sp1/build-guest.sh chain. Its compressed proofs
+# are what the statements of chained contracts verify.
+[package]
+name = "licash-chain-guest"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+licash-chain = { path = "../../crates/licash-chain" }
+sp1-zkvm = { version = "=6.10.0", features = ["verify"] }
+sha2 = "0.10"
+
+# SP1's accelerated crypto: the chain's and the statement's SHA-256, and
+# the notes' and holds' signatures (crates/licash/src/ec.rs too).
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.9-sp1-6.10.0" }
+crypto-bigint = { git = "https://github.com/sp1-patches/RustCrypto-bigint", tag = "patch-0.5.5-sp1-6.10.0" }
+secp256k1 = { git = "https://github.com/sp1-patches/rust-secp256k1", tag = "patch-0.29.1-sp1-6.10.0" }

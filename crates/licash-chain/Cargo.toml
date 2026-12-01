@@ -1,4 +1,4 @@
-# The hub's header chain proven once: the chain program (r0/chain-guest runs
+# The hub's header chain proven once: the chain program (sp1/chain-guest runs
 # `licash_chain::extend`) and what the hub does to keep and open the chain.
 # Its own crate, so that the program's image id changes with this alone.
 [package]

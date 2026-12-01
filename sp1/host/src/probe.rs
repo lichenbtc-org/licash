@@ -1,0 +1,323 @@
+//! What this machine proves with: its device, the programs kept, the
+//! Groth16 setup, and the memory it may use. The hub reads it at startup
+//! (`licash-sp1 probe`), to tell its operator what is missing before a
+//! contract needs a proof.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+/// The memory a proof takes, with some room: 46 GB measured on the CPU
+/// with one worker of each kind ([`frugal`]), 30 to 44 GB on a GPU's host.
+pub const MIN_MEMORY: u64 = 48_000_000_000;
+
+/// Below this much memory, the CPU proves with one worker of each kind:
+/// SP1's default took 93 GB on 32 threads, one of each 46 GB, half again
+/// as long.
+pub const FRUGAL_BELOW: u64 = 100_000_000_000;
+
+/// The SP1 release's GPU server (`sp1_gpu_server_v6.10.0_x86_64.tar.gz`,
+/// sha256 20ee4b96…1bdb): any other is refused. The SDK starts it from
+/// `$HOME/.sp1/bin`, and downloads another if it is missing or of another
+/// version, which a hub never lets it do.
+pub const GPU_SERVER_SHA256: &str =
+    "4043fe250c471515e144f4ae722b7ea3afd9bdc257609d3bcd9fea6247f74537";
+
+/// Where the installed programs and Groth16 setup are:
+/// `LICASH_SP1_SHARE`, else `../share/licash-sp1` beside this program.
+pub fn share() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LICASH_SP1_SHARE") {
+        return dir.into();
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    let bin = exe.parent().unwrap_or(Path::new("."));
+    bin.join("../share/licash-sp1")
+}
+
+/// The Groth16 setup's directory, as SP1 names it: that of its circuit's
+/// version under `<share>/groth16`, unless `SP1_GROTH16_CIRCUIT_PATH` names
+/// another. Set for the SDK ([`use_share`]), which downloads a setup it
+/// doesn't find complete there.
+pub fn groth16_dir() -> PathBuf {
+    let base = std::env::var_os("SP1_GROTH16_CIRCUIT_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| share().join("groth16"));
+    base.join(sp1_sdk::SP1_CIRCUIT_VERSION.trim())
+}
+
+/// Point the SDK at the installed Groth16 setup, and at the installed GPU
+/// server if there is one (`<share>/.sp1/bin/sp1-gpu-server`: the SDK
+/// starts the one under `$HOME`, which is set to the share for it), and
+/// choose its workers for this machine's memory: once, before it is used.
+pub fn use_share() {
+    if std::env::var_os("SP1_GROTH16_CIRCUIT_PATH").is_none() {
+        std::env::set_var("SP1_GROTH16_CIRCUIT_PATH", share().join("groth16"));
+    }
+    if share().join(GPU_SERVER).exists() {
+        std::env::set_var("HOME", share());
+    }
+    if device() == Device::Cpu && memory().is_some_and(|m| m < FRUGAL_BELOW) {
+        frugal();
+    }
+}
+
+/// One worker of each kind, of those the operator has not set.
+fn frugal() {
+    for kind in ["CORE", "RECURSION_PROVER", "SPLICING"] {
+        let workers = format!("SP1_WORKER_NUM_{kind}_WORKERS");
+        let buffer = format!("SP1_WORKER_{kind}_BUFFER_SIZE");
+        for name in [workers, buffer] {
+            if std::env::var_os(&name).is_none() {
+                std::env::set_var(name, "1");
+            }
+        }
+    }
+}
+
+/// The ELF `program` names: a path to one, else a program id kept
+/// installed or in this checkout's `sp1/programs`. None: the checkout's
+/// own build, `sp1/guests/hp.elf`.
+pub fn program(program: Option<&str>) -> Result<Vec<u8>> {
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let path = match program {
+        None => checkout.join("guests/hp.elf"),
+        Some(p) if is_id(p) => {
+            let installed = share().join(format!("programs/{p}.elf"));
+            match installed.exists() {
+                true => installed,
+                false => checkout.join(format!("programs/{p}.elf")),
+            }
+        }
+        Some(p) => PathBuf::from(p),
+    };
+    std::fs::read(&path).with_context(|| format!("no program at {}", path.display()))
+}
+
+/// Whether `p` is a program id rather than a path: 64 hex digits.
+pub fn is_id(p: &str) -> bool {
+    p.len() == 64 && p.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+/// With `LICASH_SP1_WITH_PARENT` set, as the hub sets it, this process
+/// leads a process group of its own and does not outlive the process that
+/// ran it, nor does SP1's GPU server it starts: told its parent ended, it
+/// kills its group (the hub stops a proof by killing that group too). On
+/// Linux alone.
+pub fn with_parent() {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("LICASH_SP1_WITH_PARENT").is_some() {
+        use rustix::process::{set_parent_process_death_signal, setsid, Signal};
+        // The hub runs it as a group's leader already; elsewhere, a session
+        // of its own, so that its group is not its caller's.
+        let _ = setsid();
+        if let Err(e) = set_parent_process_death_signal(Some(Signal::TERM)) {
+            eprintln!("LICASH_SP1_WITH_PARENT: {e}");
+        }
+        tokio::spawn(async {
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    .expect("a handler of SIGTERM");
+            term.recv().await;
+            kill_group();
+        });
+    }
+}
+
+/// This process and those of its group: the GPU server, mid-proof.
+fn kill_group() {
+    let _ = rustix::process::kill_current_process_group(rustix::process::Signal::KILL);
+    std::process::exit(137);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Device {
+    Cpu,
+    Cuda,
+}
+
+impl Device {
+    pub fn name(self) -> &'static str {
+        match self {
+            Device::Cpu => "cpu",
+            Device::Cuda => "cuda",
+        }
+    }
+}
+
+/// The device this build proves on: the GPU if built for one and the
+/// driver lists one (`LICASH_SP1_DEVICE=cpu` keeps it off), else the CPU.
+pub fn device() -> Device {
+    if !cfg!(feature = "cuda") || std::env::var("LICASH_SP1_DEVICE").as_deref() == Ok("cpu") {
+        return Device::Cpu;
+    }
+    let listed = Command::new("nvidia-smi")
+        .arg("-L")
+        .output()
+        .is_ok_and(|o| o.status.success() && o.stdout.starts_with(b"GPU "));
+    match listed {
+        true => Device::Cuda,
+        false => Device::Cpu,
+    }
+}
+
+/// Where the SDK finds its GPU server, under `$HOME`.
+const GPU_SERVER: &str = ".sp1/bin/sp1-gpu-server";
+
+/// The GPU server the SDK starts: `$HOME/.sp1/bin/sp1-gpu-server`, the
+/// installed one if there is one ([`use_share`]).
+pub fn gpu_server() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    home.join(GPU_SERVER)
+}
+
+/// That the GPU server is the pinned one.
+pub fn check_gpu_server() -> Result<()> {
+    let path = gpu_server();
+    let bytes = std::fs::read(&path)
+        .with_context(|| format!("no GPU server at {} (docs/sp1.md)", path.display()))?;
+    let sum = hex::encode(Sha256::digest(&bytes));
+    anyhow::ensure!(
+        sum == GPU_SERVER_SHA256,
+        "the GPU server at {} is not SP1 6.10.0's (sha256 {sum})",
+        path.display()
+    );
+    Ok(())
+}
+
+/// The memory this process may use, in bytes: the least of the machine's
+/// and its control group's limit (a container's).
+pub fn memory() -> Option<u64> {
+    let total = std::fs::read_to_string("/proc/meminfo").ok().and_then(|m| {
+        let line = m.lines().find(|l| l.starts_with("MemTotal:"))?;
+        let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kb * 1024)
+    });
+    let limit = [
+        "/sys/fs/cgroup/memory.max",
+        "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+    ]
+    .iter()
+    .find_map(|p| std::fs::read_to_string(p).ok()?.trim().parse::<u64>().ok());
+    match (total, limit) {
+        (Some(t), Some(l)) => Some(t.min(l)),
+        (t, l) => t.or(l),
+    }
+}
+
+/// The ids of the programs installed.
+fn programs() -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir(share().join("programs")) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> = dir
+        .filter_map(|e| {
+            let name = e.ok()?.file_name().into_string().ok()?;
+            Some(name.strip_suffix(".elf")?.to_owned())
+        })
+        .filter(|id| is_id(id))
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// What keeps the Groth16 setup from proving: none if it is complete and
+/// SP1's public one (the key every proof's verifier holds).
+fn groth16_problem() -> Option<String> {
+    let dir = groth16_dir();
+    if !dir.join(".complete").exists() {
+        return Some(format!(
+            "no Groth16 setup at {} (docs/sp1.md)",
+            dir.display()
+        ));
+    }
+    match std::fs::read(dir.join("groth16_vk.bin")) {
+        Ok(vk) if vk == *sp1_verifier::GROTH16_VK_BYTES => None,
+        Ok(_) => Some(format!(
+            "the Groth16 setup at {} is not SP1's public one",
+            dir.display()
+        )),
+        Err(e) => Some(format!("the Groth16 setup at {}: {e}", dir.display())),
+    }
+}
+
+/// The probe's report: `device` ("cuda" or "cpu"), `programs` (ids),
+/// `memory` (bytes, if known) and `problems`, what keeps it from proving:
+/// none when ready. With `program`, installed, a problem too if it doesn't
+/// prove the benchmark's input, made by this build's library, as the
+/// library does: built before a change of format, it would prove nothing of
+/// a contract opened under it.
+pub async fn probe(program: Option<&str>) -> Value {
+    let device = device();
+    let mut problems = Vec::new();
+    problems.extend(groth16_problem());
+    if device == Device::Cuda {
+        if let Err(e) = check_gpu_server() {
+            problems.push(format!("{e:#}"));
+        }
+    }
+    let programs = programs();
+    if programs.is_empty() {
+        problems.push(format!(
+            "no programs in {}",
+            share().join("programs").display()
+        ));
+    }
+    if let Some(program) = program.filter(|p| programs.iter().any(|q| q == p)) {
+        if let Err(e) = crate::reads::proves_bench(program).await {
+            problems.push(format!(
+                "the program {program} does not prove the statement this build makes \
+                 ({e:#}): install the program of this build (docs/sp1.md)"
+            ));
+        }
+    }
+    let memory = memory();
+    if memory.is_some_and(|m| m < MIN_MEMORY) {
+        problems.push(format!(
+            "{} MB of memory, short of the {} MB a proof takes",
+            memory.unwrap_or(0) / 1_000_000,
+            MIN_MEMORY / 1_000_000
+        ));
+    }
+    json!({
+        "device": device.name(),
+        "programs": programs,
+        "memory": memory,
+        "problems": problems,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_is_a_path_or_a_kept_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.elf");
+        std::fs::write(&path, b"elf").unwrap();
+        assert_eq!(program(Some(path.to_str().unwrap())).unwrap(), b"elf");
+        let unknown = "00".repeat(32);
+        assert!(program(Some(&unknown)).is_err());
+        assert!(is_id(&unknown) && !is_id("00") && !is_id(&"0g".repeat(32)));
+    }
+
+    #[test]
+    fn the_memory_is_known_on_linux() {
+        assert!(memory().is_some_and(|m| m > 0));
+    }
+
+    #[test]
+    fn the_groth16_setup_is_found_where_sp1_names_its_version() {
+        let dir = groth16_dir();
+        assert!(
+            dir.ends_with(sp1_sdk::SP1_CIRCUIT_VERSION.trim()),
+            "{}",
+            dir.display()
+        );
+    }
+}

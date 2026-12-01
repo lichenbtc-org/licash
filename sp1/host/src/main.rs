@@ -1,0 +1,148 @@
+//! licash-sp1: executes and proves the Hub's statement program
+//! (`sp1/hp-guest`, `licash_hp::check`) and the chain program
+//! (`sp1/chain-guest`) in SP1's zkVM.
+//!
+//!   licash-sp1 vkey <elf>                 a program's ids: as a statement, then as the chain
+//!   licash-sp1 hp-exec <input.bin> [program] [--assume <proof>]..
+//!                                         execute an input; prints journal and cycles
+//!   licash-sp1 hp-prove <input.bin> <work-dir> [program] [--assume <proof>]..
+//!                                         prove in Groth16 under SP1's public key, verify
+//!                                         and export to work-dir/proof.json
+//!   licash-sp1 chain-exec <batch.bin> [program] [--assume <proof>]
+//!   licash-sp1 chain-prove <batch.bin> <work-dir> [program] [--assume <proof>]
+//!                                         a batch's compressed proof, kept as work-dir/receipt
+//!   licash-sp1 probe [program]            what this machine proves with, as JSON; with a
+//!                                         program, whether it proves the benchmark's input
+//!   licash-sp1 hp-reads <base.bin> [program]
+//!                                         whether a program reads a statement's input of a Base
+//!   licash-sp1 bench <out.json> [program] how fast it proves, as JSON
+//!
+//! A program is an ELF's path, or an id kept in the programs directory
+//! ([`probe::share`]) or the checkout's `sp1/programs`; by default the
+//! checkout's `sp1/guests/hp.elf` (built by sp1/build-guest.sh).
+//!
+//! The export is JSON: the statement's id, the journal and the 256-byte
+//! Groth16 seal (`lichen_babe::sp1`), all hex.
+//!
+//! Built with the `cuda` feature, it proves on the GPU when the driver
+//! lists one, through SP1's pinned GPU server, and on the CPU otherwise.
+//! With `LICASH_SP1_WITH_PARENT` set, as the hub sets it, the prover and
+//! its GPU server do not outlive the process that ran it.
+
+mod bench;
+mod chain;
+mod hp;
+mod probe;
+mod reads;
+mod zkvm;
+
+use anyhow::{bail, ensure, Context, Result};
+use sp1_sdk::prelude::*;
+
+/// `args` as `count` positionals, then at most one program, then any
+/// number of `--assume <proof>`: the proofs of the chain program the
+/// guest verifies.
+fn with_assumptions<'a>(
+    args: &[&'a str],
+    count: usize,
+) -> Result<(Vec<&'a str>, Option<&'a str>, Vec<String>)> {
+    let mut positional = Vec::new();
+    let mut assume = Vec::new();
+    let mut rest = args.iter().copied();
+    while let Some(arg) = rest.next() {
+        match arg {
+            "--assume" => assume.push(rest.next().context("--assume needs a proof")?.to_string()),
+            _ => positional.push(arg),
+        }
+    }
+    ensure!(
+        positional.len() == count || positional.len() == count + 1,
+        "usage: <{count} arguments> [program] [--assume <proof>]..."
+    );
+    let program = positional.get(count).copied();
+    positional.truncate(count);
+    Ok((positional, program, assume))
+}
+
+fn main() -> Result<()> {
+    // The environment the SDK reads, set before any thread is.
+    probe::use_share();
+    tokio::runtime::Runtime::new()?.block_on(run())
+}
+
+async fn run() -> Result<()> {
+    probe::with_parent();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        // The ids the programs kept in sp1/programs are named by.
+        ["vkey", elf] => {
+            let client = zkvm::light().await;
+            let pk = client.setup(zkvm::elf(std::fs::read(elf)?)).await?;
+            println!("{}", hex::encode(zkvm::statement_id(pk.verifying_key())));
+            println!("{}", hex::encode(zkvm::chain_id(pk.verifying_key())));
+            Ok(())
+        }
+        ["hp-exec", rest @ ..] => {
+            let (input, program, assume) = with_assumptions(rest, 1)?;
+            hp::exec(input[0], program, &assume).await
+        }
+        ["hp-prove", rest @ ..] => {
+            let (args, program, assume) = with_assumptions(rest, 2)?;
+            hp::prove(args[0], args[1].as_ref(), program, &assume).await
+        }
+        ["chain-exec", rest @ ..] => {
+            let (args, program, assume) = with_assumptions(rest, 1)?;
+            chain::exec(args[0], program, &assume).await
+        }
+        // A batch of the chain program (`licash_chain::Batch::to_bytes`):
+        // its compressed proof, kept as <work-dir>/receipt, which the next
+        // batch and the statements of chained contracts verify. No Groth16:
+        // nothing outside the zkVM reads it.
+        ["chain-prove", rest @ ..] => {
+            let (args, program, assume) = with_assumptions(rest, 2)?;
+            chain::prove(args[0], args[1].as_ref(), program, &assume).await
+        }
+        ["bench", out, program @ ..] if program.len() <= 1 => {
+            bench::bench(out.as_ref(), program.first().copied()).await
+        }
+        ["hp-reads", base, program @ ..] if program.len() <= 1 => {
+            reads::reads(base, program.first().copied()).await
+        }
+        ["probe", program @ ..] if program.len() <= 1 => {
+            let report = probe::probe(program.first().copied()).await;
+            println!("{}", serde_json::to_string(&report)?);
+            Ok(())
+        }
+        _ => bail!("usage: licash-sp1 vkey <elf> | hp-exec <input.bin> [program] [--assume <proof>].. | hp-prove <input.bin> <work-dir> [program] [--assume <proof>].. | chain-exec <batch.bin> [program] [--assume <proof>] | chain-prove <batch.bin> <work-dir> [program] [--assume <proof>] | hp-reads <base.bin> [program] | probe [program] | bench <out.json> [program]"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_takes_a_program_and_the_proofs_its_guest_verifies() {
+        let args = |a: &[&'static str]| with_assumptions(a, 2);
+        assert_eq!(
+            args(&["in", "work"]).unwrap(),
+            (vec!["in", "work"], None, vec![])
+        );
+        assert_eq!(
+            args(&["in", "work", "id", "--assume", "a", "--assume", "b"]).unwrap(),
+            (vec!["in", "work"], Some("id"), vec!["a".into(), "b".into()])
+        );
+        assert_eq!(
+            args(&["in", "work", "--assume", "a"]).unwrap().2,
+            vec!["a".to_string()]
+        );
+        for bad in [
+            &["in"][..],
+            &["a", "b", "c", "d"],
+            &["in", "work", "--assume"],
+        ] {
+            assert!(args(bad).is_err(), "{bad:?}");
+        }
+    }
+}
