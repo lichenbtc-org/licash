@@ -85,8 +85,15 @@ pub enum LicashError {
     /// Under way, and finished by [`Wallet::resume`].
     #[error("{reason}")]
     Pending { reason: String },
-    #[error("{needed} sat needed, {available} sat available")]
-    Insufficient { needed: u64, available: u64 },
+    #[error(
+        "{} needed, {} available",
+        licash_wallet::Msat::from_msat(*needed_msat),
+        licash_wallet::Msat::from_msat(*available_msat)
+    )]
+    Insufficient {
+        needed_msat: u64,
+        available_msat: u64,
+    },
     /// A hub at an onion address, and the wallet opened without Tor.
     #[error("an onion hub is reached through Tor: turn it on")]
     NeedsTor,
@@ -100,14 +107,14 @@ pub enum LicashError {
     /// [`Wallet::approve_fees`]).
     #[error("hub {hub} charges more than agreed: approve its fees to pay there")]
     FeesRaised { hub: String },
-    /// A swap provider, or a hub's gateway, at `who`, asks `asked` sat in
-    /// fees where the quote said `agreed`: nothing was paid. Quote again,
-    /// and pay at the new fee only once the user accepts it.
+    /// A swap provider, or a hub's gateway, at `who`, asks `asked_msat`
+    /// in fees where the quote said `agreed_msat`: nothing was paid. Quote
+    /// again, and pay at the new fee only once the user accepts it.
     #[error("{reason}")]
     FeeRose {
         who: String,
-        agreed: u64,
-        asked: u64,
+        agreed_msat: u64,
+        asked_msat: u64,
         reason: String,
     },
     /// The wallet's own storage failed.
@@ -127,7 +134,10 @@ impl From<licash_wallet::Error> for LicashError {
         match e {
             E::Unavailable { .. } => Self::Unavailable { reason },
             E::Pending { .. } | E::NoteTaken => Self::Pending { reason },
-            E::Insufficient { needed, available } => Self::Insufficient { needed, available },
+            E::Insufficient { needed, available } => Self::Insufficient {
+                needed_msat: needed.msat(),
+                available_msat: available.msat(),
+            },
             E::UnknownHub(url) => Self::UnknownHub { url },
             E::FeesRaised { hub } => Self::FeesRaised { hub },
             E::NoteUnkept { hub } => Self::NoteUnkept { hub },
@@ -135,8 +145,8 @@ impl From<licash_wallet::Error> for LicashError {
                 who, agreed, asked, ..
             } => Self::FeeRose {
                 who,
-                agreed,
-                asked,
+                agreed_msat: agreed.msat(),
+                asked_msat: asked.msat(),
                 reason,
             },
             E::Setup(_) | E::Storage(_) => Self::Failed { reason },
@@ -172,7 +182,7 @@ impl LicashError {
 pub struct Hub {
     pub url: String,
     /// Its fee on a payment: `base` plus `ppm` millionths of it.
-    pub fee_base: u64,
+    pub fee_base_msat: u64,
     pub fee_ppm: u64,
     /// And, on a payment or a lock, for each note it makes for others
     /// than the hub, in thousandths of a sat.
@@ -309,13 +319,40 @@ impl ContractRange {
     }
 }
 
-/// The fee a swap of `amount` sat usually costs at most, in sat: 1% and
-/// 100 sat ([`licash_wallet::SwapLimits::usual`]). Payments asked by the
-/// owner may cost more, once she sees it said so; those the wallet makes by
-/// itself never do.
+/// The fee a swap of `amount_msat` usually costs at most, in msat: 1%
+/// and 100 sat ([`licash_wallet::SwapLimits::usual`]). Payments asked by
+/// the owner may cost more, once she sees it said so; those the wallet
+/// makes by itself never do.
 #[uniffi::export]
-pub fn usual_fee(amount: u64) -> u64 {
-    licash_wallet::SwapLimits::usual(amount).fee
+pub fn usual_fee_msat(amount_msat: u64) -> u64 {
+    licash_wallet::SwapLimits::usual(msat(amount_msat))
+        .fee
+        .msat()
+}
+
+/// `msat` as the wallet counts notes.
+pub(crate) const fn msat(msat: u64) -> licash_wallet::Msat {
+    licash_wallet::Msat::from_msat(msat)
+}
+
+/// `sat` on Bitcoin in msat, as the app is told amounts that mix notes
+/// and coins.
+pub(crate) const fn onchain_msat(sat: u64) -> u64 {
+    sat.saturating_mul(1_000)
+}
+
+/// `sat` on Bitcoin as an amount of notes.
+pub(crate) const fn onchain(sat: u64) -> licash_wallet::Msat {
+    msat(onchain_msat(sat))
+}
+
+/// Refused for holding `held` at a hub, which pays nothing of what was
+/// asked.
+pub(crate) fn insufficient(held: licash_wallet::Msat) -> LicashError {
+    LicashError::Insufficient {
+        needed_msat: held.msat().saturating_add(1),
+        available_msat: held.msat(),
+    }
 }
 
 /// What opening a contract within `range` protecting up to `cap` sat over
@@ -427,10 +464,10 @@ fn sat32(sat: u64) -> u32 {
     u32::try_from(sat).unwrap_or(u32::MAX)
 }
 
-/// A fee, in sat: `base` plus `ppm` millionths of what it is on.
+/// A fee: `base_msat` plus `ppm` millionths of what it is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Rate {
-    pub base: u64,
+    pub base_msat: u64,
     pub ppm: u64,
 }
 
@@ -463,8 +500,8 @@ pub struct FeesRaised {
 pub struct NoteOptimization {
     pub id: Option<String>,
     pub hub: String,
-    pub value: u64,
-    pub fee: u64,
+    pub value_msat: u64,
+    pub fee_msat: u64,
     pub notes_before: u64,
     pub notes_after: u64,
 }
@@ -504,15 +541,15 @@ pub fn default_relays(network: Network, tor: bool) -> Vec<String> {
     licash_nostr::default_relays(network.profile().name(), tor)
 }
 
-/// What the wallet holds, in sat.
+/// What the wallet holds: in notes in msat, on Bitcoin in sat.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record)]
 pub struct Balance {
     /// In notes, to pay with.
-    pub notes: u64,
+    pub notes_msat: u64,
     /// In notes under way: change of a payment not finished, what it pays
     /// others out of the balance from the start; and what moves between
     /// hubs or pays out on Bitcoin, until done.
-    pub notes_pending: u64,
+    pub notes_pending_msat: u64,
     /// Paid on Bitcoin, confirmed, to move to notes but `kept`.
     pub onchain: u64,
     /// Paid on Bitcoin and being moved to notes.
@@ -524,10 +561,10 @@ pub struct Balance {
     /// On Bitcoin, in the funding of contracts being opened: what comes
     /// back to the wallet once it confirms, their price paid.
     pub opening: u64,
-    /// Of `notes`, what contracts protect: what their recoveries would
-    /// claim now, each up to its cap. The rest, and `notes_pending`, is on
-    /// credit.
-    pub covered: u64,
+    /// Of `notes_msat`, what contracts protect: what their recoveries
+    /// would claim now, each up to its cap. The rest, and
+    /// `notes_pending_msat`, is on credit.
+    pub covered_msat: u64,
 }
 
 /// A recovery contract with a hub, as the wallet keeps it.
@@ -541,12 +578,13 @@ pub struct Contract {
     pub mock: bool,
     /// The most of the notes at its hub it protects, in sat.
     pub cap: u64,
-    /// Of the notes at its hub now, what it protects, in sat: what its
+    /// Of the notes at its hub now, what it protects, in msat of whole sat
+    /// (claims on Bitcoin pay whole sat): what its
     /// recovery would claim, up to its cap, sharing them with the live
     /// contracts there (those whose deadlines come first served first on
     /// a tie); none of one under recovery, or of a holder program this
-    /// app does not trust. Together, [`Balance::covered`] at its hub.
-    pub covers: u64,
+    /// app does not trust. Together, [`Balance::covered_msat`] at its hub.
+    pub covers_msat: u64,
     /// What opening it cost, in sat, from the coin it was paid from.
     pub price: u64,
     /// What she funded of it herself, in sat, paid from that coin beside
@@ -734,21 +772,21 @@ pub struct DepositCoin {
     pub value: u64,
 }
 
-/// What the wallet holds at one hub it trusts, in sat.
+/// What the wallet holds at one hub it trusts, in msat.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Holding {
     pub hub: String,
     /// To pay with.
-    pub available: u64,
+    pub available_msat: u64,
     /// Held by payments under way.
-    pub pending: u64,
+    pub pending_msat: u64,
 }
 
 /// How many notes of one denomination the wallet can pay with at a hub.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Notes {
     pub hub: String,
-    pub denomination: u64,
+    pub denomination_msat: u64,
     pub count: u64,
 }
 
@@ -758,8 +796,8 @@ pub struct Notes {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct InvoiceQuote {
     pub hub: String,
-    pub amount: u64,
-    pub fee: u64,
+    pub amount_msat: u64,
+    pub fee_msat: u64,
     pub description: Option<String>,
     pub provider: ViaProvider,
 }
@@ -780,11 +818,11 @@ pub struct DonationAddress {
     pub provider: String,
     pub name: Option<String>,
     /// Its fee on each donation: `base` plus `ppm` millionths of it.
-    pub fee_base: u64,
+    pub fee_base_msat: u64,
     pub fee_ppm: u64,
-    /// The least and the most donated at once, in satoshis.
-    pub min: u64,
-    pub max: u64,
+    /// The least and the most donated at once.
+    pub min_msat: u64,
+    pub max_msat: u64,
     /// Whether it holds enough to take a donation now: if not, payers are
     /// refused until it does.
     pub stocked: bool,
@@ -803,26 +841,28 @@ pub struct ViaProvider {
     /// The parts of the quote's fee: the provider's, routing included,
     /// and the hub's on the lock, which [`crate::Wallet::pay_invoice_via`]
     /// pays at most, the first alone and both together.
-    pub fee: u64,
-    pub lock_fee: u64,
+    pub fee_msat: u64,
+    pub lock_fee_msat: u64,
     /// Blocks until a failed payment's notes return, as its lock expires.
     pub refund_blocks: u32,
 }
 
 /// Notes paid out to `address`, on Bitcoin, through a swap provider: what
-/// the address gets, `amount`, from notes at `hub`, and `fee`, all it costs
-/// on top: the miners of the claim of the provider's coin, the provider's
-/// fee, its coin's miners in it, and the hub's ([`Wallet::payout_quote`]).
+/// the address gets, `amount` sat, from notes at `hub`, and `fee_msat`, all
+/// it costs on top: the miners of the claim of the provider's coin, the
+/// provider's fee, its coin's miners in it, and the hub's
+/// ([`Wallet::payout_quote`]).
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct PayoutQuote {
     pub address: String,
     pub amount: u64,
-    pub fee: u64,
-    /// The parts of `fee`, as quoted: the provider's (its coin's miners
-    /// in it), the claim's miners and the hub's on the wallet's lock.
-    pub provider_fee: u64,
+    pub fee_msat: u64,
+    /// The parts of `fee_msat`, as quoted: the provider's (its coin's
+    /// miners in it), the claim's miners, in sat as Bitcoin pays them, and
+    /// the hub's on the wallet's lock.
+    pub provider_fee_msat: u64,
     pub claim_fee: u64,
-    pub lock_fee: u64,
+    pub lock_fee_msat: u64,
     pub hub: String,
     /// The provider, by its URL, and the name it announced, if any.
     pub provider: String,
@@ -839,9 +879,9 @@ pub struct PayoutQuote {
 pub struct MoveQuote {
     pub from: String,
     pub to: String,
-    pub amount: u64,
-    pub fee: u64,
-    pub lock_fee: u64,
+    pub amount_msat: u64,
+    pub fee_msat: u64,
+    pub lock_fee_msat: u64,
     /// Blocks past the usual the notes stay locked at `from` should the
     /// provider never lock to the wallet at `to`.
     pub margin: u32,
@@ -857,13 +897,14 @@ pub struct MoveQuote {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct PayQuote {
     pub hub: String,
-    pub amount: u64,
-    pub fee: u64,
+    pub amount_msat: u64,
+    pub fee_msat: u64,
     pub swap_from: Option<String>,
-    pub swapped: u64,
-    /// The swap provider's fee in `fee`, if a swap brings `swapped` first:
-    /// one above the usual ([`usual_fee`]) is said so.
-    pub swap_fee: u64,
+    pub swapped_msat: u64,
+    /// The swap provider's fee in `fee_msat`, if a swap brings
+    /// `swapped_msat` first: one above the usual ([`usual_fee_msat`]) is
+    /// said so.
+    pub swap_fee_msat: u64,
     /// Whether the wallet trusts `hub`, else only visited it, the payee's
     /// hub proving it is the one their code names: what the swap brings
     /// past the payment stays there, apart ([`Wallet::visited`]).
@@ -900,7 +941,7 @@ pub struct Code {
 pub enum Scanned {
     /// A payment code: to pay, `amount` if it says.
     Code {
-        amount: Option<u64>,
+        amount_msat: Option<u64>,
         /// Whether it names a hub the wallet trusts, to pay in notes.
         notes: bool,
     },
@@ -908,11 +949,11 @@ pub enum Scanned {
     /// reach its hubs: to pay in notes at one, visited, proving it is the
     /// one named, if the owner agrees ([`Wallet::pay_quote`]); `amount` if
     /// it says.
-    Visit { amount: Option<u64> },
+    Visit { amount_msat: Option<u64> },
     /// An address on Bitcoin, a silent payment address, or a `bitcoin:`
     /// code naming either (the silent payment address first, as
     /// `address`): to pay out to from notes, through a swap provider
-    /// ([`Wallet::payout_quote`]), `amount` if it says.
+    /// ([`Wallet::payout_quote`]), `amount` sat if it says.
     Bitcoin {
         address: String,
         amount: Option<u64>,
@@ -921,7 +962,7 @@ pub enum Scanned {
     Payment,
     /// A Lightning invoice, to pay through a hub: what it asks.
     Invoice {
-        amount: u64,
+        amount_msat: u64,
         description: Option<String>,
     },
     /// An LNURL-pay code or a Lightning Address, naming `payee`: what it
@@ -937,9 +978,9 @@ pub enum Scanned {
 pub struct LnurlPay {
     /// The Lightning Address, or the service's host.
     pub payee: String,
-    /// The least and the most it takes, in whole sat.
-    pub min: u64,
-    pub max: u64,
+    /// The least and the most it takes.
+    pub min_msat: u64,
+    pub max_msat: u64,
     /// What it says is paid for, if it says.
     pub description: Option<String>,
     /// Where its invoices are asked for, and the metadata they commit to.
@@ -950,8 +991,8 @@ pub struct LnurlPay {
 impl LnurlPay {
     fn of(pay: licash_wallet::LnurlPayRequest) -> Self {
         LnurlPay {
-            min: pay.min_sat(),
-            max: pay.max_sat(),
+            min_msat: pay.min_msat,
+            max_msat: pay.max_msat,
             payee: pay.payee,
             description: pay.description,
             callback: pay.callback,
@@ -962,8 +1003,8 @@ impl LnurlPay {
     fn request(&self) -> licash_wallet::LnurlPayRequest {
         licash_wallet::LnurlPayRequest {
             callback: self.callback.clone(),
-            min_msat: self.min * 1000,
-            max_msat: self.max * 1000,
+            min_msat: self.min_msat,
+            max_msat: self.max_msat,
             metadata: self.metadata.clone(),
             description: self.description.clone(),
             payee: self.payee.clone(),
@@ -979,11 +1020,11 @@ pub struct LightningInvoice {
     pub hash: String,
     pub hub: String,
     /// What it pays the wallet, in notes.
-    pub amount: u64,
+    pub amount_msat: u64,
     /// The BOLT11 invoice to hand the payer, once its hub made it, and
-    /// what it asks of them: `amount` and the hub's fee.
+    /// what it asks of them: `amount_msat` and the hub's fee.
     pub request: Option<String>,
-    pub asks: Option<u64>,
+    pub asks_msat: Option<u64>,
     /// Done once its notes are taken.
     pub state: State,
     /// Why it was canceled, or why it waits on its hub, if it does.
@@ -1007,9 +1048,9 @@ pub struct NotesOf {
 pub struct NotesPaid {
     pub to: PaidTo,
     pub hub: String,
-    pub amount: u64,
+    pub amount_msat: u64,
     /// The amounts of the notes made for it, the largest first.
-    pub notes: Vec<u64>,
+    pub notes_msat: Vec<u64>,
 }
 
 /// Whom a part of a payment pays.
@@ -1031,7 +1072,7 @@ pub struct NoteLine {
     /// Its identifier at its hub, in hex: the same once unlinked.
     pub id: String,
     pub hub: String,
-    pub amount: u64,
+    pub amount_msat: u64,
     /// The payment, lock or receipt that made it, in hex.
     pub made_by: String,
     /// Made by a payment of the wallet to itself, for notes of the
@@ -1062,7 +1103,7 @@ pub enum Linking {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Paid {
     pub id: String,
-    pub amount: u64,
+    pub amount_msat: u64,
     pub hub: String,
     /// Kept at its hub for the payee to collect there: not yet collected.
     pub kept: bool,
@@ -1080,9 +1121,9 @@ pub struct Activity {
     pub id: String,
     pub kind: Kind,
     pub state: State,
-    /// In sat, fees aside.
-    pub amount: u64,
-    pub fee: u64,
+    /// Fees aside, in msat whether in notes or on Bitcoin.
+    pub amount_msat: u64,
+    pub fee_msat: u64,
     /// The hub, or why it failed.
     pub detail: String,
     /// When, in seconds since 1970, if known.
@@ -1115,9 +1156,9 @@ pub struct ExtraCode {
     pub code: Option<Code>,
     /// What it was paid, in how many payments, and the fees of paying it
     /// on to the wallet.
-    pub received: u64,
+    pub received_msat: u64,
     pub payments: u32,
-    pub fees: u64,
+    pub fees_msat: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -1206,7 +1247,7 @@ pub enum Details {
     Invoice {
         hub: String,
         invoice: Option<String>,
-        asks: Option<u64>,
+        asks_msat: Option<u64>,
         failure: Option<String>,
     },
     /// Notes moved from hub `from` to hub `to` through `provider`: the
@@ -1223,8 +1264,8 @@ pub enum Details {
         lock: Option<String>,
         theirs: Option<String>,
         failure: Option<String>,
-        provider_fee: u64,
-        lock_fee: u64,
+        provider_fee_msat: u64,
+        lock_fee_msat: u64,
         expiry: Option<u32>,
     },
     /// Notes at `hub` paid out to `address`, on Bitcoin, through
@@ -1242,9 +1283,9 @@ pub enum Details {
         claim: Option<String>,
         failure: Option<String>,
         progress: PayoutSteps,
-        provider_fee: u64,
+        provider_fee_msat: u64,
         claim_fee: u64,
-        lock_fee: u64,
+        lock_fee_msat: u64,
     },
     /// A recovery contract opened at `hub`, by its `funding`'s id once
     /// signed: none while it is being opened, or if given up before.

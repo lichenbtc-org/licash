@@ -27,6 +27,7 @@ use axum::{
 };
 use licash::{
     address::Address,
+    amount::Msat,
     spend::{lock_hash, ChainProfile},
 };
 use licash_api::{swaps, Code, Fee, Payment, Problem};
@@ -64,11 +65,11 @@ const SOURCE_WINDOW: u32 = 46;
 /// claim its client's lock and 4 to get a refund request confirmed.
 const TERMS: Config = Config {
     fee: Fee {
-        base: 1,
+        base: Msat::sats(1),
         ppm: 10_000,
     },
-    min: 5,
-    max: 5_000,
+    min: Msat::sats(5),
+    max: Msat::sats(5_000),
     margin: 6,
     confirm: 4,
 };
@@ -104,12 +105,15 @@ impl Hubs {
             let seed = dir.path().join(format!("{name}.seed"));
             let db = dir.path().join(format!("{name}.sqlite"));
             Hub::init(&seed, &db, MAX_POW).unwrap();
-            let fee = Fee { base: 1, ppm: 0 };
+            let fee = Fee {
+                base: Msat::sats(1),
+                ppm: 0,
+            };
             let policy = Policy {
                 spend: fee,
                 lock: fee,
                 refund: fee,
-                output_msat: 0,
+                output_msat: Msat::ZERO,
                 timing: Timing { window, ..TIMING },
             };
             let hub = Arc::new(Hub::open(&seed, &db, policy).unwrap());
@@ -184,14 +188,15 @@ impl Hubs {
         phone
     }
 
-    /// Notes of `amount` paid to `to` at hub `i`, minted as its issuer.
+    /// Notes of `amount` sat paid to `to` at hub `i`, minted as its
+    /// issuer.
     fn pay(&self, i: usize, to: &Address, amount: u64) -> Payment {
         let served = &self.hubs[i];
         mint::paid(
             (&served.hub, &served.seed, &served.url),
             MAX_POW,
             to,
-            amount,
+            Msat::sats(amount),
         )
     }
 }
@@ -405,8 +410,8 @@ impl Drop for Swaps {
     }
 }
 
-/// The offers of moving `amount` from the first hub to the second, once
-/// `count` providers are found, within 10 seconds.
+/// The offers of moving `amount` msat from the first hub to the second,
+/// once `count` providers are found, within 10 seconds.
 fn offers(hubs: &Hubs, phone: &Wallet, amount: Option<u64>, count: usize) -> Vec<MoveQuote> {
     let mut last = None;
     for _ in 0..50 {
@@ -419,14 +424,14 @@ fn offers(hubs: &Hubs, phone: &Wallet, amount: Option<u64>, count: usize) -> Vec
     panic!("{last:?}");
 }
 
-/// What the phone holds available at hub `i`.
+/// What the phone holds available at hub `i`, in msat.
 fn held(hubs: &Hubs, phone: &Wallet, i: usize) -> u64 {
     let url = hubs.url(i);
     let holdings = phone.holdings().unwrap();
     holdings
         .iter()
         .find(|h| h.hub == url)
-        .map_or(0, |h| h.available)
+        .map_or(0, |h| h.available_msat)
 }
 
 /// What the phone holds at hub `i` once nothing is pending there: its
@@ -436,8 +441,8 @@ fn settled(hubs: &Hubs, phone: &Wallet, i: usize) -> u64 {
     for _ in 0..50 {
         let holdings = phone.holdings().unwrap();
         let holding = holdings.iter().find(|h| h.hub == url);
-        if holding.is_none_or(|h| h.pending == 0) {
-            return holding.map_or(0, |h| h.available);
+        if holding.is_none_or(|h| h.pending_msat == 0) {
+            return holding.map_or(0, |h| h.available_msat);
         }
         phone.resume().unwrap();
         std::thread::sleep(Duration::from_millis(200));
@@ -469,12 +474,12 @@ fn a_phone_moves_its_notes_to_another_of_its_hubs_through_a_provider() {
     let hubs = Hubs::start();
     let phone = hubs.phone(1_000);
     let swaps = Swaps::start(&hubs, 0x51, TERMS);
-    let quoted = offers(&hubs, &phone, Some(300), 1);
+    let quoted = offers(&hubs, &phone, Some(300_000), 1);
     // The provider's 1 and 1%, and the first hub's 1 on the lock.
     let offer = &quoted[0];
     assert_eq!(
-        (offer.amount, offer.lock_fee, offer.fee),
-        (300, 1, 5),
+        (offer.amount_msat, offer.lock_fee_msat, offer.fee_msat),
+        (300_000, 1_000, 5_000),
         "{offer:?}"
     );
     assert_eq!((&offer.from, &offer.to), (&hubs.url(0), &hubs.url(1)));
@@ -485,10 +490,13 @@ fn a_phone_moves_its_notes_to_another_of_its_hubs_through_a_provider() {
     assert_eq!(offer.provider_name.as_deref(), Some("provider 81"));
 
     let moved = phone.move_notes(quoted.clone()).unwrap();
-    assert_eq!((moved.kind, moved.amount, moved.fee), (Kind::Swap, 300, 5));
+    assert_eq!(
+        (moved.kind, moved.amount_msat, moved.fee_msat),
+        (Kind::Swap, 300_000, 5_000)
+    );
     until_moved(&phone, &moved.id);
-    assert_eq!(held(&hubs, &phone, 1), 300);
-    assert_eq!(settled(&hubs, &phone, 0), 1_000 - 305);
+    assert_eq!(held(&hubs, &phone, 1), 300_000);
+    assert_eq!(settled(&hubs, &phone, 0), 1_000_000 - 305_000);
     match phone.details(Kind::Swap, moved.id.clone()).unwrap() {
         Details::Swap {
             from,
@@ -497,8 +505,8 @@ fn a_phone_moves_its_notes_to_another_of_its_hubs_through_a_provider() {
             lock,
             theirs,
             failure,
-            provider_fee,
-            lock_fee,
+            provider_fee_msat,
+            lock_fee_msat,
             expiry,
         } => {
             assert_eq!(
@@ -509,7 +517,7 @@ fn a_phone_moves_its_notes_to_another_of_its_hubs_through_a_provider() {
             // Its lock's expiry, when its notes would come back.
             assert!(expiry.is_some_and(|e| e > 0), "{expiry:?}");
             // Its fee's parts as recorded: the provider's 4, the hub's 1.
-            assert_eq!((provider_fee, lock_fee), (4, 1));
+            assert_eq!((provider_fee_msat, lock_fee_msat), (4_000, 1_000));
         }
         other => panic!("{other:?}"),
     }
@@ -521,22 +529,29 @@ fn a_phone_moves_its_notes_to_another_of_its_hubs_through_a_provider() {
         notes
             .iter()
             .filter(|n| n.hub == url)
-            .map(|n| n.amount)
+            .map(|n| n.amount_msat)
             .sum()
     };
     assert_eq!(at(&notes.spent, 1), 0, "{notes:?}");
-    assert_eq!(at(&notes.made, 1), 300, "{notes:?}");
-    assert_eq!(at(&notes.spent, 0), 305 + at(&notes.made, 0), "{notes:?}");
+    assert_eq!(at(&notes.made, 1), 300_000, "{notes:?}");
+    assert_eq!(
+        at(&notes.spent, 0),
+        305_000 + at(&notes.made, 0),
+        "{notes:?}"
+    );
 
     // All that is left at the first hub, fitted to the fees.
     let left = held(&hubs, &phone, 0);
     let all = offers(&hubs, &phone, None, 1);
-    let spends = all[0].amount + all[0].fee;
-    assert!(spends <= left && spends + 5 >= left, "{all:?} of {left}");
+    let spends = all[0].amount_msat + all[0].fee_msat;
+    assert!(
+        spends <= left && spends + 5_000 >= left,
+        "{all:?} of {left}"
+    );
     let moved = phone.move_notes(all.clone()).unwrap();
     until_moved(&phone, &moved.id);
     assert_eq!(settled(&hubs, &phone, 0), left - spends);
-    assert_eq!(held(&hubs, &phone, 1), 300 + all[0].amount);
+    assert_eq!(held(&hubs, &phone, 1), 300_000 + all[0].amount_msat);
     let history = phone.history().unwrap();
     assert_eq!(history.iter().filter(|a| a.kind == Kind::Swap).count(), 2);
 
@@ -555,10 +570,15 @@ fn a_phone_moves_its_notes_to_another_of_its_hubs_through_a_provider() {
         .filter(|e| (e.flow, e.way) == (Flow::Moved, Way::Licash))
         .collect();
     assert_eq!(moves.len(), 2, "{:?}", stats.events);
-    let first = moves.iter().find(|e| e.amount == 300).unwrap();
+    let first = moves.iter().find(|e| e.amount_msat == 300_000).unwrap();
     assert_eq!(
-        (first.fee, first.hub_fee, first.provider_fee, first.state),
-        (5, Some(1), Some(4), State::Done)
+        (
+            first.fee_msat,
+            first.hub_fee_msat,
+            first.provider_fee_msat,
+            first.state
+        ),
+        (5_000, Some(1_000), Some(4_000), State::Done)
     );
     assert!(first.took.is_some());
     let received: Vec<_> = stats
@@ -567,7 +587,7 @@ fn a_phone_moves_its_notes_to_another_of_its_hubs_through_a_provider() {
         .filter(|e| e.flow == Flow::Received)
         .collect();
     assert_eq!(received.len(), 1, "{received:?}");
-    assert_eq!(received[0].amount, 1_000);
+    assert_eq!(received[0].amount_msat, 1_000_000);
 
     // Between two hubs only.
     assert!(phone.move_offers(hubs.url(0), hubs.url(0), None).is_err());
@@ -580,7 +600,7 @@ fn a_code_at_a_hub_holding_nothing_is_paid_through_a_swap_whatever_its_fee() {
     // A fee of 200 and 1%: far above the usual 1% and 100 sat on 50.
     let dear = Config {
         fee: Fee {
-            base: 200,
+            base: Msat::sats(200),
             ppm: 10_000,
         },
         ..TERMS
@@ -590,7 +610,7 @@ fn a_code_at_a_hub_holding_nothing_is_paid_through_a_swap_whatever_its_fee() {
     let dir = hubs.dir.path().join("bob").display().to_string();
     let bob = Wallet::create(dir, Network::Regtest, 0, None).unwrap();
     bob.add_hub(hubs.url(1)).unwrap();
-    let asked = bob.payment_code(Some(50)).unwrap().qr;
+    let asked = bob.payment_code(Some(50_000)).unwrap().qr;
 
     // Quoted with the swap bringing it there first, its fee said.
     // Its announcement may take a moment to come.
@@ -606,7 +626,7 @@ fn a_code_at_a_hub_holding_nothing_is_paid_through_a_swap_whatever_its_fee() {
     assert_eq!(quote.swap_from.as_deref(), Some(hubs.url(0).as_str()));
     assert_eq!(quote.hub, hubs.url(1));
     assert!(
-        quote.swap_fee > licash_mobile::usual_fee(quote.swapped),
+        quote.swap_fee_msat > licash_mobile::usual_fee_msat(quote.swapped_msat),
         "{quote:?}"
     );
     // Paid once the swap is done, the owner agreeing.
@@ -620,7 +640,7 @@ fn a_code_at_a_hub_holding_nothing_is_paid_through_a_swap_whatever_its_fee() {
         paid = phone.pay(asked.clone(), None, None, None);
     }
     let paid = paid.unwrap();
-    assert_eq!((paid.amount, &paid.hub), (50, &hubs.url(1)));
+    assert_eq!((paid.amount_msat, &paid.hub), (50_000, &hubs.url(1)));
 }
 
 #[test]
@@ -630,14 +650,14 @@ fn a_move_tries_the_next_provider_costing_no_more_if_one_fails_before_locking() 
     let first = Swaps::start(&hubs, 0x51, TERMS);
     let dearer = Config {
         fee: Fee {
-            base: 50,
+            base: Msat::sats(50),
             ppm: 10_000,
         },
         ..TERMS
     };
     let pricier = Swaps::start(&hubs, 0x52, dearer);
     let same = Swaps::start(&hubs, 0x53, TERMS);
-    let found = offers(&hubs, &phone, Some(300), 3);
+    let found = offers(&hubs, &phone, Some(300_000), 3);
     let by = |swaps: &Swaps| {
         found
             .iter()
@@ -646,7 +666,7 @@ fn a_move_tries_the_next_provider_costing_no_more_if_one_fails_before_locking() 
             .clone()
     };
     let chosen = vec![by(&first), by(&pricier), by(&same)];
-    assert!(chosen[1].fee > chosen[0].fee && chosen[2].fee == chosen[0].fee);
+    assert!(chosen[1].fee_msat > chosen[0].fee_msat && chosen[2].fee_msat == chosen[0].fee_msat);
 
     // The first unreachable: nothing locked to it, so the next costing
     // no more is tried; the dearer one never.
@@ -658,7 +678,7 @@ fn a_move_tries_the_next_provider_costing_no_more_if_one_fails_before_locking() 
         other => panic!("{other:?}"),
     }
     assert_eq!((first.swaps(), pricier.swaps(), same.swaps()), (0, 0, 1));
-    assert_eq!(held(&hubs, &phone, 1), 300);
+    assert_eq!(held(&hubs, &phone, 1), 300_000);
 
     // None costing no more reachable: refused, nothing moved or locked.
     same.down.store(true, Ordering::SeqCst);
@@ -676,7 +696,7 @@ fn a_move_is_never_tried_again_once_its_notes_were_locked() {
     let phone = hubs.phone(1_000);
     let first = Swaps::start(&hubs, 0x51, TERMS);
     let next = Swaps::start(&hubs, 0x53, TERMS);
-    let found = offers(&hubs, &phone, Some(300), 2);
+    let found = offers(&hubs, &phone, Some(300_000), 2);
     let by = |swaps: &Swaps| {
         found
             .iter()
@@ -701,7 +721,7 @@ fn a_move_is_never_tried_again_once_its_notes_were_locked() {
     }
     // Its notes stay locked until the lock expires: none at the other hub.
     assert_eq!(held(&hubs, &phone, 1), 0);
-    assert!(held(&hubs, &phone, 0) < 1_000 - 300);
+    assert!(held(&hubs, &phone, 0) < 1_000_000 - 300_000);
 }
 
 /// The quote of paying `request` through a provider, once one is found,
@@ -716,7 +736,7 @@ fn a_phone_finds_its_static_donation_address_at_a_provider_taking_them() {
     // No provider, then one taking no donations: no address.
     assert_eq!(phone.donation_address().unwrap(), None);
     let swapping = Swaps::start(&hubs, 0x51, TERMS);
-    offers(&hubs, &phone, Some(300), 1);
+    offers(&hubs, &phone, Some(300_000), 1);
     assert_eq!(phone.donation_address().unwrap(), None);
 
     let terms = licash_swaps::DonationTerms::default();
@@ -734,8 +754,18 @@ fn a_phone_finds_its_static_donation_address_at_a_provider_taking_them() {
     assert_eq!(address.name.as_deref(), Some("provider 83"));
     let terms = licash_swaps::DonationTerms::default();
     assert_eq!(
-        (address.fee_base, address.fee_ppm, address.min, address.max),
-        (terms.fee.base, terms.fee.ppm, terms.min, terms.max)
+        (
+            address.fee_base_msat,
+            address.fee_ppm,
+            address.min_msat,
+            address.max_msat
+        ),
+        (
+            terms.fee.base.msat(),
+            terms.fee.ppm,
+            terms.min.msat(),
+            terms.max.msat()
+        )
     );
     // It holds 3,000 at the second hub.
     assert!(address.stocked, "{address:?}");
@@ -757,13 +787,16 @@ fn a_phone_finds_its_static_donation_address_at_a_provider_taking_them() {
     assert!(phone.keep_donation_address("LNURL1OTHER".into()).is_err());
     phone.keep_donation_address(address.lnurl.clone()).unwrap();
     let free = licash_swaps::DonationTerms {
-        fee: Fee { base: 0, ppm: 0 },
+        fee: Fee {
+            base: Msat::ZERO,
+            ppm: 0,
+        },
         ..terms
     };
     let cheaper = Swaps::start_donating(&hubs, 0x54, TERMS, (Arc::new(Fake::new()), free));
     // Found: each of the three swaps too.
     phone.refresh_providers().unwrap();
-    offers(&hubs, &phone, Some(300), 3);
+    offers(&hubs, &phone, Some(300_000), 3);
     assert_eq!(phone.donation_address().unwrap(), Some(address.clone()));
     drop(phone);
     let dir = hubs.dir.path().join("phone").display().to_string();
@@ -807,7 +840,7 @@ fn a_phone_shows_its_lightning_address_once_registered_and_resolved() {
     // Paid as any Lightning Address: an invoice committing to what it says.
     let pay = phone.lnurl_pay(address.clone()).unwrap();
     assert!(pay.metadata.contains(&address), "{}", pay.metadata);
-    let invoice = phone.lnurl_invoice(pay.clone(), pay.min).unwrap();
+    let invoice = phone.lnurl_invoice(pay.clone(), pay.min_msat).unwrap();
     assert!(invoice.starts_with("lnbcrt"), "{invoice}");
     // Shown from then on, the QR code's LNURL as before; again once opened.
     let shown = phone.donation_address().unwrap().unwrap();
@@ -904,10 +937,10 @@ fn a_phone_pays_an_invoice_through_a_provider_when_no_hub_pays_it() {
     let lightning = swaps::Lightning {
         node: node.pubkey(),
         fee: Fee {
-            base: 2,
+            base: Msat::sats(2),
             ppm: 10_000,
         },
-        max: 2_000,
+        max: Msat::sats(2_000),
         slack: licash_swaps::MIN_SLACK,
         notes: Vec::new(),
     };
@@ -920,11 +953,14 @@ fn a_phone_pays_an_invoice_through_a_provider_when_no_hub_pays_it() {
     // fee of 3 and the hub's 1 on the lock, from notes at the first hub.
     let quote = via_quote(&phone, &request);
     let provider = quote.provider.clone();
-    assert_eq!((quote.hub.clone(), quote.amount), (hubs.url(0), 100));
+    assert_eq!(
+        (quote.hub.clone(), quote.amount_msat),
+        (hubs.url(0), 100_000)
+    );
     assert_eq!(provider.url, swaps.url());
     assert_eq!(provider.name.as_deref(), Some("provider 82"));
-    assert_eq!((provider.fee, provider.lock_fee), (3, 1));
-    assert_eq!(quote.fee, provider.fee + provider.lock_fee);
+    assert_eq!((provider.fee_msat, provider.lock_fee_msat), (3_000, 1_000));
+    assert_eq!(quote.fee_msat, provider.fee_msat + provider.lock_fee_msat);
     assert!(provider.refund_blocks > 6 + 18, "{provider:?}");
     let offers = phone.invoice_offers(request.clone()).unwrap();
     assert_eq!(offers, vec![quote.clone()]);
@@ -934,13 +970,13 @@ fn a_phone_pays_an_invoice_through_a_provider_when_no_hub_pays_it() {
             request.clone(),
             quote.hub.clone(),
             provider.url.clone(),
-            provider.fee,
-            provider.lock_fee,
+            provider.fee_msat,
+            provider.lock_fee_msat,
         )
         .unwrap();
     assert_eq!(
-        (paying.kind, paying.state, paying.amount),
-        (Kind::Lightning, State::Pending, 100)
+        (paying.kind, paying.state, paying.amount_msat),
+        (Kind::Lightning, State::Pending, 100_000)
     );
     // Paid by the provider's node, which claims the lock with the preimage.
     let mut paid = None;
@@ -954,7 +990,11 @@ fn a_phone_pays_an_invoice_through_a_provider_when_no_hub_pays_it() {
         std::thread::sleep(Duration::from_millis(200));
     }
     let paid = paid.unwrap();
-    assert_eq!((paid.state, paid.amount), (State::Done, 100), "{paid:?}");
+    assert_eq!(
+        (paid.state, paid.amount_msat),
+        (State::Done, 100_000),
+        "{paid:?}"
+    );
     assert_eq!(node.sent().len(), 1);
     match phone.details(Kind::Lightning, paid.id.clone()).unwrap() {
         Details::Lightning {
@@ -976,7 +1016,7 @@ fn a_phone_pays_an_invoice_through_a_provider_when_no_hub_pays_it() {
         other => panic!("{other:?}"),
     }
     // Paid through the provider: not again through it, nor anyone else.
-    let (fee, lock_fee) = (provider.fee, provider.lock_fee);
+    let (fee, lock_fee) = (provider.fee_msat, provider.lock_fee_msat);
     let again = phone.pay_invoice_via(request, quote.hub, provider.url, fee, lock_fee);
     assert_eq!(again.unwrap().id, paid.id);
 }
@@ -989,10 +1029,10 @@ fn an_invoice_under_way_is_out_of_the_balance_from_the_start() {
     let lightning = swaps::Lightning {
         node: node.pubkey(),
         fee: Fee {
-            base: 2,
+            base: Msat::sats(2),
             ppm: 10_000,
         },
-        max: 2_000,
+        max: Msat::sats(2_000),
         slack: licash_swaps::MIN_SLACK,
         notes: Vec::new(),
     };
@@ -1000,9 +1040,9 @@ fn an_invoice_under_way_is_out_of_the_balance_from_the_start() {
     let phone = hubs.phone(1_000);
     let total = |phone: &Wallet| {
         let b = phone.balance().unwrap();
-        b.notes + b.notes_pending
+        b.notes_msat + b.notes_pending_msat
     };
-    assert_eq!(total(&phone), 1_000);
+    assert_eq!(total(&phone), 1_000_000);
     // In flight at the provider's node until resolved.
     let request = node.invoice(100_000, lock_hash(&[7; 32]), 6, Outcome::Hang);
     let quote = via_quote(&phone, &request);
@@ -1012,13 +1052,13 @@ fn an_invoice_under_way_is_out_of_the_balance_from_the_start() {
             request,
             quote.hub.clone(),
             provider.url,
-            provider.fee,
-            provider.lock_fee,
+            provider.fee_msat,
+            provider.lock_fee_msat,
         )
         .unwrap();
     assert_eq!(paying.state, State::Pending);
     // The 100 and its fees of 4 gone at once, the change alone pending.
-    assert_eq!(total(&phone), 1_000 - 104);
+    assert_eq!(total(&phone), 1_000_000 - 104_000);
 }
 
 #[test]
@@ -1029,8 +1069,11 @@ fn a_provider_asking_more_than_usual_is_offered_and_paid_if_agreed() {
     // A fee of 500 on 100 sat: far above the usual 1% and 100 sat.
     let lightning = swaps::Lightning {
         node: node.pubkey(),
-        fee: Fee { base: 500, ppm: 0 },
-        max: 2_000,
+        fee: Fee {
+            base: Msat::sats(500),
+            ppm: 0,
+        },
+        max: Msat::sats(2_000),
         slack: licash_swaps::MIN_SLACK,
         notes: Vec::new(),
     };
@@ -1043,18 +1086,21 @@ fn a_provider_asking_more_than_usual_is_offered_and_paid_if_agreed() {
     let quote = via_quote(&phone, &request);
     let provider = quote.provider.clone();
     assert_eq!(provider.url, swaps.url());
-    assert_eq!(provider.fee, 500);
-    assert!(provider.fee > licash_mobile::usual_fee(quote.amount));
+    assert_eq!(provider.fee_msat, 500_000);
+    assert!(provider.fee_msat > licash_mobile::usual_fee_msat(quote.amount_msat));
     let paying = phone
         .pay_invoice_via(
             request,
             quote.hub,
             provider.url,
-            provider.fee,
-            provider.lock_fee,
+            provider.fee_msat,
+            provider.lock_fee_msat,
         )
         .unwrap();
-    assert_eq!((paying.kind, paying.amount), (Kind::Lightning, 100));
+    assert_eq!(
+        (paying.kind, paying.amount_msat),
+        (Kind::Lightning, 100_000)
+    );
 }
 
 #[test]
@@ -1063,10 +1109,10 @@ fn an_invoice_is_paid_through_the_next_provider_if_one_fails_before_locking() {
     let lightning = |node: &Fake| swaps::Lightning {
         node: node.pubkey(),
         fee: Fee {
-            base: 2,
+            base: Msat::sats(2),
             ppm: 10_000,
         },
-        max: 2_000,
+        max: Msat::sats(2_000),
         slack: licash_swaps::MIN_SLACK,
         notes: Vec::new(),
     };
@@ -1097,7 +1143,7 @@ fn an_invoice_is_paid_through_the_next_provider_if_one_fails_before_locking() {
     first.down.store(true, Ordering::SeqCst);
     let (provider, fees) = (
         &chosen.provider,
-        (chosen.provider.fee, chosen.provider.lock_fee),
+        (chosen.provider.fee_msat, chosen.provider.lock_fee_msat),
     );
     let paying = phone.pay_invoice_via(
         request.clone(),
@@ -1124,7 +1170,7 @@ fn a_phone_is_paid_over_lightning_through_a_provider_when_no_hub_takes_it() {
     let phone = hubs.phone(1_000);
     // No hub of the phone's has a gateway, nor a provider: none made.
     assert!(!phone.provider_takes_lightning().unwrap());
-    assert!(phone.ask_invoice_for(500, None).is_err());
+    assert!(phone.ask_invoice_for(500_000, None).is_err());
     let node = Arc::new(Fake::new());
     node.tip(3, [0; 32]);
     let terms = licash_swaps::ReceiveTerms::default();
@@ -1140,13 +1186,15 @@ fn a_phone_is_paid_over_lightning_through_a_provider_when_no_hub_takes_it() {
     }
     assert!(takes);
     // At the second hub, where it holds 3,000: the payer asked 500, the
-    // provider's 2 and 0.5% in it.
+    // provider's 2 and 0.5% of what it pays in it, to the msat.
     let before = held(&hubs, &phone, 1);
-    let invoice = phone.ask_invoice_for(500, Some("Lunch".into())).unwrap();
+    let invoice = phone
+        .ask_invoice_for(500_000, Some("Lunch".into()))
+        .unwrap();
     assert_eq!(invoice.hub, hubs.url(1));
     assert_eq!(
-        (invoice.amount, invoice.asks),
-        (495, Some(500)),
+        (invoice.amount_msat, invoice.asks_msat),
+        (495_522, Some(500_000)),
         "{invoice:?}"
     );
     assert_eq!(invoice.state, State::Pending);
@@ -1166,7 +1214,7 @@ fn a_phone_is_paid_over_lightning_through_a_provider_when_no_hub_takes_it() {
     }
     let followed = followed.unwrap();
     assert_eq!(followed.state, State::Done, "{followed:?}");
-    assert_eq!(held(&hubs, &phone, 1), before + 495);
+    assert_eq!(held(&hubs, &phone, 1), before + 495_522);
     for _ in 0..50 {
         if node.held(hash).unwrap().0 == licash_lightning::HeldState::Settled {
             break;
@@ -1436,48 +1484,49 @@ fn a_phone_tops_up_a_bridge_connects_apps_and_takes_its_notes_back_to_claim() {
 
     // By hand, in notes at its hub: credited whole, the hub's fee on top.
     let before = held(&hubs, &alice, 1);
-    let topped = alice.top_up_bridge(url.clone(), 300, None).unwrap();
-    assert_eq!((topped.credits, topped.error), (300, None));
-    assert_eq!(alice.bridge_account(url.clone()).unwrap().balance, 300);
-    assert_eq!(held(&hubs, &alice, 1), before - 301);
+    let topped = alice.top_up_bridge(url.clone(), 300_000, None).unwrap();
+    assert_eq!((topped.credits_msat, topped.error), (300_000, None));
+    let balance = |alice: &Wallet| alice.bridge_account(url.clone()).unwrap().balance_msat;
+    assert_eq!(balance(&alice), 300_000);
+    assert_eq!(held(&hubs, &alice, 1), before - 301_000);
 
     // By the rules: below 1000, up to 1000, 500 a day, 300 of it spent.
     let wrong = licash_mobile::TopUpRules {
-        below: 2_000,
-        up_to: 1_000,
-        daily: 500,
-        max_fee: None,
+        below_msat: 2_000_000,
+        up_to_msat: 1_000_000,
+        daily_msat: 500_000,
+        max_fee_msat: None,
     };
     assert!(alice.set_bridge_rules(url.clone(), Some(wrong)).is_err());
     let rules = licash_mobile::TopUpRules {
-        below: 1_000,
+        below_msat: 1_000_000,
         ..wrong
     };
     alice.set_bridge_rules(url.clone(), Some(rules)).unwrap();
     assert_eq!(alice.bridges().unwrap()[0].rules, Some(rules));
     let done = alice.top_up_bridges().unwrap();
     assert_eq!(done.len(), 1, "{done:?}");
-    assert_eq!((done[0].credits, &done[0].error), (200, &None));
-    assert_eq!(alice.bridge_account(url.clone()).unwrap().balance, 500);
+    assert_eq!((done[0].credits_msat, &done[0].error), (200_000, &None));
+    assert_eq!(balance(&alice), 500_000);
     assert!(alice.top_up_bridges().unwrap().is_empty());
     alice.set_bridge_rules(url.clone(), None).unwrap();
 
     // Back in notes, the hub's fee out of the account.
     let before = held(&hubs, &alice, 1);
     assert_eq!(
-        alice.withdraw_bridge(url.clone(), 100).unwrap(),
+        alice.withdraw_bridge(url.clone(), 100_000).unwrap(),
         State::Done
     );
-    assert_eq!(held(&hubs, &alice, 1), before + 100);
-    assert_eq!(alice.bridge_account(url.clone()).unwrap().balance, 399);
+    assert_eq!(held(&hubs, &alice, 1), before + 100_000);
+    assert_eq!(balance(&alice), 399_000);
 
     // An app, paying at most 100 a week; revoked.
     let terms = licash_mobile::AppTerms {
         name: "  Zapper ".into(),
         pay: true,
         receive: false,
-        max_payment: None,
-        budget: Some(100),
+        max_payment_msat: None,
+        budget_msat: Some(100_000),
         period: licash_mobile::BudgetPeriod::Weekly,
         expires_at: None,
     };
@@ -1498,8 +1547,8 @@ fn a_phone_tops_up_a_bridge_connects_apps_and_takes_its_notes_back_to_claim() {
         ("Zapper", true, false)
     );
     assert_eq!(
-        (app.budget, app.period),
-        (Some(100), Some(licash_mobile::BudgetPeriod::Weekly))
+        (app.budget_msat, app.period),
+        (Some(100_000), Some(licash_mobile::BudgetPeriod::Weekly))
     );
     assert!(
         alice
@@ -1520,15 +1569,15 @@ fn a_phone_tops_up_a_bridge_connects_apps_and_takes_its_notes_back_to_claim() {
     // Frozen for good, its notes the phone's to claim; nothing paid out
     // from then on, until discarded and unfrozen.
     let exported = alice.export_bridge(url.clone()).unwrap();
-    assert!(exported.imported.amount >= 399, "{exported:?}");
+    assert!(exported.imported.amount_msat >= 399_000, "{exported:?}");
     let imported = alice.imported_notes().unwrap();
     assert_eq!(imported.len(), 1);
-    assert_eq!(imported[0].amount, exported.imported.amount);
+    assert_eq!(imported[0].amount_msat, exported.imported.amount_msat);
     assert_eq!((imported[0].claimed, imported[0].dropped), (0, 0));
     let again = alice.import_notes(exported.export.clone()).unwrap();
     assert_eq!(again.known, exported.imported.added);
     assert!(invalid(alice.import_notes("zz".into())).contains("export"));
-    assert!(alice.top_up_bridge(url.clone(), 10, None).is_err());
+    assert!(alice.top_up_bridge(url.clone(), 10_000, None).is_err());
     let source = exported.imported.source.clone();
     assert_eq!(
         alice.discard_imported(source).unwrap(),

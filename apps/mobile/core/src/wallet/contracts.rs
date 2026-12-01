@@ -465,7 +465,7 @@ impl Wallet {
             transfer,
             mock: c.mock,
             cap: u64::from(c.cap),
-            covers,
+            covers_msat: crate::onchain_msat(covers),
             price: c.price,
             funded: c.funded,
             funded_received: c.funded_received,
@@ -623,7 +623,7 @@ fn best(hubs: &[Offering], coin: u64) -> Vec<&str> {
     offers.into_iter().map(|(hub, ..)| hub).collect()
 }
 
-/// Of `balance`, the precisely claimable `covered`, and what contracts
+/// Of `balance`, the precisely claimable `covered` sat, and what contracts
 /// being opened hold of the coins `reserved`
 /// for transactions, by their ids: its `covered`, and its `opening` rather
 /// than `moving`.
@@ -633,7 +633,7 @@ fn contracted(
     covered: u64,
     reserved: &[(Txid, u64)],
 ) {
-    balance.covered += covered;
+    balance.covered_msat += crate::onchain_msat(covered);
     for c in contracts.iter().filter(|c| c.abandoned.is_none()) {
         let Some(funding) = c.funding else { continue };
         for (_, value) in reserved.iter().filter(|(by, _)| *by == funding) {
@@ -690,8 +690,8 @@ fn activity(c: &holder::Contract) -> Activity {
         id: hex(&c.id),
         kind: Kind::Contract,
         state,
-        amount: c.price,
-        fee: 0,
+        amount_msat: crate::onchain_msat(c.price),
+        fee_msat: 0,
         detail,
         at: Some(c.created_at),
         memo: None,
@@ -893,8 +893,8 @@ mod tests {
         let line = |fate| activity(&contract(3, Phase::Funded, fate));
         let confirming = line(None);
         assert_eq!(
-            (confirming.kind, confirming.state, confirming.amount),
-            (Kind::Contract, State::Pending, 23_000)
+            (confirming.kind, confirming.state, confirming.amount_msat),
+            (Kind::Contract, State::Pending, 23_000_000)
         );
         assert_eq!(
             (confirming.id, confirming.detail),
@@ -918,9 +918,9 @@ mod tests {
         let covered = |claimable| {
             let mut balance = Balance::default();
             contracted(&mut balance, &contracts, claimable, &[]);
-            balance.covered
+            balance.covered_msat
         };
-        assert_eq!(covered(68), 68);
+        assert_eq!(covered(68), 68_000);
         assert_eq!(covered(0), 0);
     }
 
@@ -938,11 +938,11 @@ mod tests {
         };
         let all = [&contracts[..], &[other]].concat();
         let mut balance = Balance {
-            covered: 2,
+            covered_msat: 2_000,
             ..Balance::default()
         };
         contracted(&mut balance, &all, 68, &[]);
-        assert_eq!(balance.covered, 70);
+        assert_eq!(balance.covered_msat, 70_000);
         assert_eq!(balance.opening, 0);
     }
 
@@ -956,10 +956,10 @@ mod tests {
         let covered = |contracts: &[holder::Contract]| {
             let mut balance = Balance::default();
             contracted(&mut balance, contracts, 68, &[]);
-            balance.covered
+            balance.covered_msat
         };
-        assert_eq!(covered(std::slice::from_ref(&genuine)), 68);
-        assert_eq!(covered(&[genuine, mock]), 68);
+        assert_eq!(covered(std::slice::from_ref(&genuine)), 68_000);
+        assert_eq!(covered(&[genuine, mock]), 68_000);
     }
 
     #[test]

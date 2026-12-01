@@ -26,22 +26,24 @@ use super::{backup::failed, Wallet};
 use crate::{Balance, LicashError};
 
 const COMPONENT: &str = "stats";
-const VERSION: i64 = 1;
+/// 2 counts notes in msat. No wallet file holds a 1, which counted them in
+/// sat: those files, of the wallet's schema before 7, are refused whole.
+const VERSION: i64 = 2;
 
 /// No foreign keys, indexes or triggers: nothing an earlier build writing the
 /// wallet's tables could ever trip over.
 const SCHEMA: &str = "
 -- What the wallet held at `at`, seconds since 1970: a `Balance`, as of its
--- last change or the day's first look.
+-- last change or the day's first look. Notes in msat, Bitcoin in sat.
 CREATE TABLE balance_samples (
     at INTEGER PRIMARY KEY,
-    notes INTEGER NOT NULL,
-    notes_pending INTEGER NOT NULL,
+    notes_msat INTEGER NOT NULL,
+    notes_pending_msat INTEGER NOT NULL,
     onchain INTEGER NOT NULL,
     moving INTEGER NOT NULL,
     kept INTEGER NOT NULL,
     opening INTEGER NOT NULL,
-    covered INTEGER NOT NULL
+    covered_msat INTEGER NOT NULL
 ) STRICT;
 ";
 
@@ -103,17 +105,18 @@ fn now() -> i64 {
 fn values(b: &Balance) -> Result<[i64; 7]> {
     let one = |v: u64| i64::try_from(v).context("a balance beyond what is stored");
     Ok([
-        one(b.notes)?,
-        one(b.notes_pending)?,
+        one(b.notes_msat)?,
+        one(b.notes_pending_msat)?,
         one(b.onchain)?,
         one(b.moving)?,
         one(b.kept)?,
         one(b.opening)?,
-        one(b.covered)?,
+        one(b.covered_msat)?,
     ])
 }
 
-const COLUMNS: &str = "notes, notes_pending, onchain, moving, kept, opening, covered";
+const COLUMNS: &str =
+    "notes_msat, notes_pending_msat, onchain, moving, kept, opening, covered_msat";
 
 fn last(c: &Connection) -> rusqlite::Result<Option<(i64, [i64; 7])>> {
     c.query_row(
@@ -185,8 +188,10 @@ pub(super) fn record(path: &Path, balance: &Balance, at: i64) -> Result<Wrote> {
         }
         if at - was < COALESCE {
             tx.execute(
-                "UPDATE balance_samples SET (notes, notes_pending, onchain, moving, kept, \
-                 opening, covered) = (?2, ?3, ?4, ?5, ?6, ?7, ?8) WHERE at = ?1",
+                &format!(
+                    "UPDATE balance_samples SET ({COLUMNS}) = (?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+                     WHERE at = ?1"
+                ),
                 params![was, new[0], new[1], new[2], new[3], new[4], new[5], new[6]],
             )?;
             return Ok(Wrote::Replaced);
@@ -213,13 +218,13 @@ pub(super) fn read(path: &Path) -> Result<Option<Vec<BalanceSample>>> {
         Ok(BalanceSample {
             at: r.get(0)?,
             balance: Balance {
-                notes: n(1)?,
-                notes_pending: n(2)?,
+                notes_msat: n(1)?,
+                notes_pending_msat: n(2)?,
                 onchain: n(3)?,
                 moving: n(4)?,
                 kept: n(5)?,
                 opening: n(6)?,
-                covered: n(7)?,
+                covered_msat: n(7)?,
             },
         })
     })?;
@@ -239,10 +244,10 @@ mod tests {
         dir.join("wallet.sqlite")
     }
 
-    fn held(notes: u64, covered: u64) -> Balance {
+    fn held(notes_msat: u64, covered_msat: u64) -> Balance {
         Balance {
-            notes,
-            covered,
+            notes_msat,
+            covered_msat,
             ..Balance::default()
         }
     }
@@ -252,7 +257,7 @@ mod tests {
             .unwrap()
             .unwrap_or_default()
             .iter()
-            .map(|s| (s.at, s.balance.notes, s.balance.covered))
+            .map(|s| (s.at, s.balance.notes_msat, s.balance.covered_msat))
             .collect()
     }
 
@@ -364,8 +369,8 @@ mod tests {
         assert!(wallet.balance_samples().is_err());
         // A version row with no table: an error, nothing made or dropped.
         db.execute(
-            "UPDATE schema_versions SET version = 1 WHERE component = 'stats'",
-            [],
+            "UPDATE schema_versions SET version = ?1 WHERE component = 'stats'",
+            [VERSION],
         )
         .unwrap();
         db.execute("DROP TABLE balance_samples", []).unwrap();

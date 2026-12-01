@@ -6,10 +6,10 @@ use std::sync::PoisonError;
 
 use licash_nostr::wallet::{hub_relays, swap_providers_with, SwapProvider};
 use licash_transport::Http;
-use licash_wallet::{Swap, SwapLimits, SwapQuote, SwapState};
+use licash_wallet::{Msat, Swap, SwapLimits, SwapQuote, SwapState};
 
 use super::Wallet;
-use crate::{Activity, Details, Kind, LicashError, MoveQuote, State};
+use crate::{insufficient, Activity, Details, Kind, LicashError, MoveQuote, State};
 
 /// Rounds of asking a provider again to fit a move of all the notes at a
 /// hub to what its lock spends there.
@@ -18,30 +18,28 @@ const FIT_ROUNDS: usize = 4;
 /// Moves between the wallet's hubs.
 #[uniffi::export]
 impl Wallet {
-    /// What moving `amount` of the notes at hub `from` to hub `to`, both
+    /// What moving `amount_msat` of the notes at hub `from` to hub `to`, both
     /// trusted, costs through each swap provider announced on the relays
     /// the hubs name, in the order it prefers them (those it moved through
     /// before, then the cheapest): of all the notes at `from`, what reaches
-    /// `to` once the fees are paid if `amount` is none. Those that cannot
+    /// `to` once the fees are paid if `amount_msat` is none. Those that cannot
     /// are left out; refused if none can.
     pub fn move_offers(
         &self,
         from: String,
         to: String,
-        amount: Option<u64>,
+        amount_msat: Option<u64>,
     ) -> Result<Vec<MoveQuote>, LicashError> {
         let _timed = crate::log::timed("move_offers");
+        let amount = amount_msat.map(crate::msat);
         if from == to {
             return Err(LicashError::invalid("a move is between two hubs"));
         }
         self.held(&to)?;
         let held = self.held(&from)?;
         let first = amount.unwrap_or_else(|| held.saturating_sub(SwapLimits::usual(held).fee));
-        if first == 0 {
-            return Err(LicashError::Insufficient {
-                needed: held + 1,
-                available: held,
-            });
+        if first.is_zero() {
+            return Err(insufficient(held));
         }
         let relays = hub_relays(&self.wallet)?;
         if relays.is_empty() {
@@ -71,7 +69,7 @@ impl Wallet {
         }
         match offers.is_empty() {
             true => Err(LicashError::invalid(format!(
-                "no swap provider found moves {first} sat from {from} to {to} now"
+                "no swap provider found moves {first} from {from} to {to} now"
             ))),
             false => Ok(offers),
         }
@@ -88,12 +86,12 @@ impl Wallet {
             return Err(LicashError::invalid("no move offer to take"));
         };
         let _one_at_a_time = self.moving.lock().unwrap_or_else(PoisonError::into_inner);
-        let most = chosen.fee;
+        let most = chosen.fee_msat;
         let mut last = None;
-        for offer in offers.iter().filter(|o| o.fee <= most) {
+        for offer in offers.iter().filter(|o| o.fee_msat <= most) {
             let before: Vec<String> = self.wallet.swaps()?.into_iter().map(|s| s.hash).collect();
             let limits = SwapLimits {
-                fee: offer.fee.saturating_sub(offer.lock_fee),
+                fee: crate::msat(offer.fee_msat.saturating_sub(offer.lock_fee_msat)),
                 margin: offer.margin,
             };
             // Held to what was confirmed in all, the hub's lock fee too.
@@ -101,9 +99,9 @@ impl Wallet {
                 &offer.provider,
                 &offer.from,
                 &offer.to,
-                offer.amount,
+                crate::msat(offer.amount_msat),
                 limits,
-                Some(most),
+                Some(crate::msat(most)),
             );
             match self.operation(moving) {
                 Ok(swap) => return Ok(activity(&swap, self.swap_lock_fee(&swap)?)),
@@ -143,8 +141,8 @@ impl Wallet {
     fn move_offer(
         &self,
         (from, to): (&str, &str),
-        held: u64,
-        amount: Option<u64>,
+        held: Msat,
+        amount: Option<Msat>,
         provider: SwapProvider,
     ) -> Result<MoveQuote, LicashError> {
         let url = provider.url;
@@ -158,9 +156,9 @@ impl Wallet {
         Ok(MoveQuote {
             from: from.to_owned(),
             to: to.to_owned(),
-            amount: quote.amount,
-            fee: quote.fee.saturating_add(lock_fee),
-            lock_fee,
+            amount_msat: quote.amount.msat(),
+            fee_msat: quote.fee.saturating_add(lock_fee).msat(),
+            lock_fee_msat: lock_fee.msat(),
             margin: quote.margin,
             provider: url,
             provider_name: provider.name,
@@ -174,7 +172,7 @@ impl Wallet {
         &self,
         provider: &str,
         (from, to): (&str, &str),
-        held: u64,
+        held: Msat,
         mut quote: SwapQuote,
     ) -> Result<SwapQuote, LicashError> {
         let mut best: Option<SwapQuote> = None;
@@ -191,13 +189,13 @@ impl Wallet {
                 }
                 Err(licash_wallet::Error::Insufficient { needed, available }) => {
                     short = Some(licash_wallet::Error::Insufficient { needed, available });
-                    let over = needed.saturating_sub(available).max(1);
+                    let over = needed.saturating_sub(available).max(Msat::from_msat(1));
                     quote.amount.saturating_sub(over)
                 }
                 Err(e) => return Err(e.into()),
             };
             let fitting = best.as_ref().is_some_and(|b| b.amount >= amount);
-            if amount == quote.amount || amount == 0 || fitting {
+            if amount == quote.amount || amount.is_zero() || fitting {
                 break;
             }
             let asked =
@@ -206,7 +204,7 @@ impl Wallet {
             quote = match self.operation(asked) {
                 Ok(quote) => quote,
                 Err(e) if best.is_some() => {
-                    tracing::debug!(amount, %e, "moving all: no more");
+                    tracing::debug!(%amount, %e, "moving all: no more");
                     break;
                 }
                 Err(e) => return Err(e.into()),
@@ -215,20 +213,20 @@ impl Wallet {
         match (best, short) {
             (Some(best), _) => Ok(best),
             (None, Some(short)) => Err(short.into()),
-            (None, None) => Err(LicashError::Insufficient {
-                needed: held + 1,
-                available: held,
-            }),
+            (None, None) => Err(insufficient(held)),
         }
     }
 
     /// The hub's fee on the lock of `swap`, once made.
-    fn swap_lock_fee(&self, swap: &Swap) -> Result<u64, LicashError> {
+    fn swap_lock_fee(&self, swap: &Swap) -> Result<Msat, LicashError> {
         let Some(id) = &swap.lock else {
-            return Ok(0);
+            return Ok(Msat::ZERO);
         };
         let locks = self.wallet.locks()?;
-        Ok(locks.iter().find(|l| &l.id == id).map_or(0, |l| l.fee))
+        Ok(locks
+            .iter()
+            .find(|l| &l.id == id)
+            .map_or(Msat::ZERO, |l| l.fee))
     }
 }
 
@@ -242,7 +240,7 @@ pub(super) fn activities(
             .lock
             .as_ref()
             .and_then(|id| locks.iter().find(|l| &l.id == id));
-        lock.map_or(0, |l| l.fee)
+        lock.map_or(Msat::ZERO, |l| l.fee)
     };
     Ok(wallet
         .swaps()?
@@ -265,7 +263,7 @@ pub(super) fn details(
     };
     let locks = wallet.locks()?;
     let lock = (swap.lock.as_ref()).and_then(|id| locks.iter().find(|l| &l.id == id));
-    let lock_fee = lock.map_or(0, |l| l.fee);
+    let lock_fee = lock.map_or(Msat::ZERO, |l| l.fee);
     Ok(Details::Swap {
         from: swap.from,
         to: swap.to,
@@ -273,8 +271,8 @@ pub(super) fn details(
         lock: swap.lock,
         theirs: swap.theirs,
         failure,
-        provider_fee: swap.fee,
-        lock_fee,
+        provider_fee_msat: swap.fee.msat(),
+        lock_fee_msat: lock_fee.msat(),
         expiry: lock.map(|l| l.expiry),
     })
 }
@@ -282,22 +280,22 @@ pub(super) fn details(
 /// The line of the history of `swap`: what reaches the other hub, and
 /// what it costs on top, `lock_fee` the hub's; nothing once it failed, its
 /// notes back once its lock expires.
-fn activity(swap: &Swap, lock_fee: u64) -> Activity {
+fn activity(swap: &Swap, lock_fee: Msat) -> Activity {
     let (state, detail) = match &swap.state {
         SwapState::Done => (State::Done, swap.to.clone()),
         SwapState::Failed(why) => (State::Failed, why.clone()),
         _ => (State::Pending, swap.to.clone()),
     };
     let fee = match state {
-        State::Failed => 0,
+        State::Failed => Msat::ZERO,
         _ => swap.fee.saturating_add(lock_fee),
     };
     Activity {
         id: swap.hash.clone(),
         kind: Kind::Swap,
         state,
-        amount: swap.amount,
-        fee,
+        amount_msat: swap.amount.msat(),
+        fee_msat: fee.msat(),
         detail,
         at: Some(swap.created_at),
         memo: None,

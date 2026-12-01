@@ -190,8 +190,8 @@ impl CashOut for Discovered<'_> {
         tokio::task::block_in_place(|| {
             let offers = wallet.payout_offers(address.to_owned(), None, Some(hub.to_owned()))?;
             let cheapest = (offers.into_iter())
-                .filter(|o| o.fee <= o.amount / 100 + exit::FLOOR)
-                .min_by_key(|o| o.fee)
+                .filter(|o| o.fee_msat <= crate::onchain_msat(o.amount / 100 + exit::FLOOR))
+                .min_by_key(|o| o.fee_msat)
                 .ok_or_else(|| LicashError::Unavailable {
                     reason: "no provider pays out within 1% and 1000 sat".into(),
                 })?;

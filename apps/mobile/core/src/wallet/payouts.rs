@@ -6,7 +6,7 @@ use std::sync::Arc;
 use bitcoin::FeeRate;
 use licash_nostr::wallet::{hub_relays, payout_providers_with};
 use licash_transport::Http;
-use licash_wallet::{payout_depth, LockState, Payout, PayoutProgress, PayoutState};
+use licash_wallet::{payout_depth, LockState, Msat, Payout, PayoutProgress, PayoutState};
 
 use super::Wallet;
 use crate::{
@@ -28,19 +28,21 @@ pub(super) fn claim_rate() -> FeeRate {
 
 /// What a payout of `amount` may cost on top to be quoted at all: 5% and
 /// 5000 sat. The user sees what it costs before paying.
-pub(super) fn max_fee(amount: u64) -> u64 {
-    amount / 20 + 5_000
+pub(super) fn max_fee(amount: u64) -> Msat {
+    crate::onchain(amount / 20 + 5_000)
 }
 
-/// A first guess at what `held` pays out, fees aside: 2% and 2000 less.
-fn all_but_fees(held: u64) -> u64 {
+/// A first guess at what `held` pays out, in whole sat, fees aside: 2% and
+/// 2000 less.
+fn all_but_fees(held: Msat) -> u64 {
+    let held = held.sat_floor();
     held.saturating_sub(held / 50 + 2_000)
 }
 
 /// What the lock of a payout quoted pays its provider: the coin's value
 /// and the provider's fee.
-fn locked(quote: &licash_wallet::PayoutQuote) -> u64 {
-    quote.value().saturating_add(quote.fee)
+fn locked(quote: &licash_wallet::PayoutQuote) -> Msat {
+    crate::onchain(quote.value()).saturating_add(quote.fee)
 }
 
 /// Payouts on Bitcoin.
@@ -171,7 +173,7 @@ struct Asked {
     address: String,
     amount: Option<u64>,
     hub: String,
-    held: u64,
+    held: Msat,
     /// What the providers were asked to pay out first.
     first: u64,
 }
@@ -194,7 +196,7 @@ impl Wallet {
             &quote.hub,
             &quote.address,
             quote.amount,
-            quote.fee,
+            crate::msat(quote.fee_msat),
             claim_rate(),
         );
         Ok(self.operation(ask)?)
@@ -222,10 +224,7 @@ impl Wallet {
         let held = self.held(&hub)?;
         let first = amount.unwrap_or_else(|| all_but_fees(held));
         if first == 0 {
-            return Err(LicashError::Insufficient {
-                needed: held + 1,
-                available: held,
-            });
+            return Err(crate::insufficient(held));
         }
         let relays = hub_relays(&self.wallet)?;
         if relays.is_empty() {
@@ -280,17 +279,17 @@ impl Wallet {
         let fee = quote.costs();
         if fee > quote.max_fee {
             return Err(LicashError::invalid(format!(
-                "payout costs {fee} sat, more than {}",
+                "payout costs {fee}, more than {}",
                 quote.max_fee
             )));
         }
         Ok(PayoutQuote {
             address: asked.address.clone(),
             amount: quote.amount,
-            fee,
-            provider_fee: quote.fee,
+            fee_msat: fee.msat(),
+            provider_fee_msat: quote.fee.msat(),
             claim_fee: quote.budget,
-            lock_fee: quote.lock_fee,
+            lock_fee_msat: quote.lock_fee.msat(),
             hub: hub.clone(),
             provider: provider.url,
             provider_name: provider.name,
@@ -334,7 +333,7 @@ impl Wallet {
     }
 
     /// What the wallet holds at `hub` to pay with.
-    pub(super) fn held(&self, hub: &str) -> Result<u64, LicashError> {
+    pub(super) fn held(&self, hub: &str) -> Result<Msat, LicashError> {
         let balance = self.wallet.balance()?.into_iter();
         let held = balance.filter(|b| b.hub == hub).map(|b| b.available);
         held.max()
@@ -347,7 +346,7 @@ impl Wallet {
     fn fit(
         &self,
         provider: &str,
-        (hub, held): (&str, u64),
+        (hub, held): (&str, Msat),
         address: &str,
         mut quote: licash_wallet::PayoutQuote,
     ) -> Result<licash_wallet::PayoutQuote, LicashError> {
@@ -357,7 +356,8 @@ impl Wallet {
             let amount = match self.wallet.lock_fee(hub, locked(&quote)) {
                 Ok(lock_fee) => {
                     let spends = locked(&quote).saturating_add(lock_fee);
-                    let room = held.saturating_sub(spends);
+                    // On Bitcoin, in whole sat.
+                    let room = held.saturating_sub(spends).sat_floor();
                     if best.as_ref().is_none_or(|b| b.amount < quote.amount) {
                         best = Some(quote.clone());
                     }
@@ -365,7 +365,7 @@ impl Wallet {
                 }
                 Err(licash_wallet::Error::Insufficient { needed, available }) => {
                     short = Some(licash_wallet::Error::Insufficient { needed, available });
-                    let over = needed.saturating_sub(available).max(1);
+                    let over = needed.saturating_sub(available).sat_ceil().max(1);
                     quote.amount.saturating_sub(over)
                 }
                 Err(e) => return Err(e.into()),
@@ -396,10 +396,7 @@ impl Wallet {
         match (best, short) {
             (Some(best), _) => Ok(best),
             (None, Some(short)) => Err(short.into()),
-            (None, None) => Err(LicashError::Insufficient {
-                needed: held + 1,
-                available: held,
-            }),
+            (None, None) => Err(crate::insufficient(held)),
         }
     }
 
@@ -411,7 +408,7 @@ impl Wallet {
         asked: Option<u64>,
         record: &dyn Fn(&str) -> Result<(), LicashError>,
     ) -> Result<Activity, LicashError> {
-        let most = quote.fee;
+        let most = quote.fee_msat;
         let mut tried = vec![quote.provider.clone()];
         let mut last = match self.try_pay_out(&quote, record)? {
             Ok(paying) => return Ok(paying),
@@ -429,7 +426,7 @@ impl Wallet {
         // over whatever failed after.
         let rose = matches!(last, LicashError::FeeRose { .. });
         for offer in others {
-            if offer.fee > most || tried.contains(&offer.provider) {
+            if offer.fee_msat > most || tried.contains(&offer.provider) {
                 continue;
             }
             tried.push(offer.provider.clone());
@@ -481,12 +478,15 @@ impl Wallet {
     }
 
     /// The hub's fee on the lock of `payout`, once made.
-    fn lock_fee(&self, payout: &Payout) -> Result<u64, LicashError> {
+    fn lock_fee(&self, payout: &Payout) -> Result<Msat, LicashError> {
         let Some(id) = &payout.lock else {
-            return Ok(0);
+            return Ok(Msat::ZERO);
         };
         let locks = self.wallet.locks()?;
-        Ok(locks.iter().find(|l| &l.id == id).map_or(0, |l| l.fee))
+        Ok(locks
+            .iter()
+            .find(|l| &l.id == id)
+            .map_or(Msat::ZERO, |l| l.fee))
     }
 }
 
@@ -500,7 +500,7 @@ pub(super) fn activities(
             .lock
             .as_ref()
             .and_then(|id| locks.iter().find(|l| &l.id == id));
-        lock.map_or(0, |l| l.fee)
+        lock.map_or(Msat::ZERO, |l| l.fee)
     };
     Ok(wallet
         .payouts()?
@@ -526,7 +526,7 @@ pub(super) fn details(
     let lock = payout.lock.as_ref();
     let lock_fee = lock
         .and_then(|id| locks.iter().find(|l| &l.id == id))
-        .map_or(0, |l| l.fee);
+        .map_or(Msat::ZERO, |l| l.fee);
     Ok(Details::Payout {
         hub: payout.from,
         provider: payout.provider,
@@ -535,9 +535,9 @@ pub(super) fn details(
         claim: payout.claim.map(|t| t.to_string()),
         failure,
         progress: steps(wallet.payout_progress(hash)?, tip),
-        provider_fee: payout.fee,
+        provider_fee_msat: payout.fee.msat(),
         claim_fee: payout.budget,
-        lock_fee,
+        lock_fee_msat: lock_fee.msat(),
     })
 }
 
@@ -575,22 +575,21 @@ fn steps(progress: PayoutProgress, tip: u32) -> PayoutSteps {
 /// The line of the history of `payout`: what the address gets, and what
 /// it costs on top, `lock_fee` the hub's; nothing once it failed, its
 /// notes back once its lock expires.
-fn activity(payout: &Payout, lock_fee: u64) -> Activity {
-    let fee = payout
-        .budget
+fn activity(payout: &Payout, lock_fee: Msat) -> Activity {
+    let fee = crate::onchain(payout.budget)
         .saturating_add(payout.fee)
         .saturating_add(lock_fee);
     let (state, detail, fee) = match &payout.state {
         PayoutState::Done => (State::Done, payout.address.clone(), fee),
-        PayoutState::Failed(why) => (State::Failed, why.clone(), 0),
+        PayoutState::Failed(why) => (State::Failed, why.clone(), Msat::ZERO),
         _ => (State::Pending, payout.address.clone(), fee),
     };
     Activity {
         id: payout.hash.clone(),
         kind: Kind::Payout,
         state,
-        amount: payout.amount,
-        fee,
+        amount_msat: crate::onchain_msat(payout.amount),
+        fee_msat: fee.msat(),
         detail,
         at: Some(payout.created_at),
         memo: None,

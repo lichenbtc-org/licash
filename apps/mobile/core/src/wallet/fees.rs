@@ -37,7 +37,7 @@ impl Wallet {
             spend: fee(charged.spend),
             lock: fee(charged.lock),
             refund: fee(charged.refund),
-            output_msat: charged.output_msat,
+            output_msat: crate::msat(charged.output_msat),
         };
         let hub = hub.trim().trim_end_matches('/');
         if self.wallet.hub_urls(hub)?.is_empty() {
@@ -72,20 +72,20 @@ impl Wallet {
 
 fn shown(fees: &licash_api::Fees) -> Fees {
     let rate = |fee: licash_api::Fee| Rate {
-        base: fee.base,
+        base_msat: fee.base.msat(),
         ppm: fee.ppm,
     };
     Fees {
         spend: rate(fees.spend),
         lock: rate(fees.lock),
         refund: rate(fees.refund),
-        output_msat: fees.output_msat,
+        output_msat: fees.output_msat.msat(),
     }
 }
 
 fn fee(rate: Rate) -> licash_api::Fee {
     licash_api::Fee {
-        base: rate.base,
+        base: crate::msat(rate.base_msat),
         ppm: rate.ppm,
     }
 }

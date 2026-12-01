@@ -23,15 +23,16 @@ impl Wallet {
             .map(|q| shown(q, None)))
     }
 
-    /// Optimize within `max_fee` sat, bypassing automatic rest and the
+    /// Optimize within `max_fee_msat`, bypassing automatic rest and the
     /// daily budget, but never contract ceilings. None if no improvement
     /// is available or another optimization is pending.
     pub fn optimize_notes(
         &self,
         hub: String,
-        max_fee: u64,
+        max_fee_msat: u64,
     ) -> Result<Option<NoteOptimization>, LicashError> {
         self.agree_fees();
+        let max_fee = crate::msat(max_fee_msat);
         let optimized = self.operation(self.wallet.optimize_notes(&hub, max_fee))?;
         Ok(optimized.map(|done| shown(done.quote, Some(done.id))))
     }
@@ -50,8 +51,8 @@ fn shown(quote: licash_wallet::OptimizationQuote, id: Option<String>) -> NoteOpt
     NoteOptimization {
         id,
         hub: quote.hub,
-        value: quote.value,
-        fee: quote.fee,
+        value_msat: quote.value.msat(),
+        fee_msat: quote.fee.msat(),
         notes_before: quote.notes_before as u64,
         notes_after: quote.notes_after as u64,
     }

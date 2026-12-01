@@ -16,10 +16,10 @@ use std::{
 };
 
 use bitcoin::Txid;
-use licash_wallet::{Journal, LockState};
+use licash_wallet::{Journal, LockState, Msat};
 
 use super::Wallet;
-use crate::{Activity, ChainSource, Kind, LicashError, State};
+use crate::{onchain_msat, Activity, ChainSource, Kind, LicashError, State};
 
 /// How a payment was made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -66,19 +66,19 @@ pub struct StatEvent {
     /// Seconds from its beginning to its end, for what the wallet carries
     /// out itself and that was done: none for what waits for another.
     pub took: Option<u64>,
-    /// In sat, fees aside: what was paid or received, the notes reminted,
-    /// or what a contract protects at most.
-    pub amount: u64,
-    /// What it cost the wallet, in sat, once settled: none while under way
-    /// and for what failed, but a Lightning payment refunded, which kept the
-    /// cost of its refund.
-    pub fee: u64,
-    /// Of `fee`, the hub's, as recorded: none if not told apart.
-    pub hub_fee: Option<u64>,
-    /// Of `fee`, what a swap provider took, its miners' fee included.
-    pub provider_fee: Option<u64>,
-    /// Of `fee`, the claim's on Bitcoin, as budgeted.
-    pub network_fee: Option<u64>,
+    /// In msat, on Bitcoin too, fees aside: what was paid or received, the
+    /// notes reminted, or what a contract protects at most.
+    pub amount_msat: u64,
+    /// What it cost the wallet, in msat, once settled: none while under
+    /// way and for what failed, but a Lightning payment refunded, which
+    /// kept the cost of its refund.
+    pub fee_msat: u64,
+    /// Of `fee_msat`, the hub's, as recorded: none if not told apart.
+    pub hub_fee_msat: Option<u64>,
+    /// Of `fee_msat`, what a swap provider took, its miners' fee included.
+    pub provider_fee_msat: Option<u64>,
+    /// Of `fee_msat`, the claim's on Bitcoin, as budgeted.
+    pub network_fee_msat: Option<u64>,
 }
 
 /// Notes that finished unlinking.
@@ -88,7 +88,7 @@ pub struct Unlink {
     pub at: i64,
     /// Seconds from when the notes came.
     pub waited: u64,
-    pub amount: u64,
+    pub amount_msat: u64,
 }
 
 /// All of it.
@@ -98,22 +98,22 @@ pub struct Stats {
     pub unlinks: Vec<Unlink>,
 }
 
-/// What the wallet held at a time, in sat.
+/// What the wallet held at a time, in msat.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct BalancePoint {
     pub at: i64,
     /// In notes, at every hub, under way included.
-    pub licash: u64,
+    pub licash_msat: u64,
     /// In coins on Bitcoin.
-    pub bitcoin: u64,
-    /// Of `licash`, at each hub, by URL.
+    pub bitcoin_msat: u64,
+    /// Of `licash_msat`, at each hub, by URL.
     pub hubs: Vec<HubAmount>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct HubAmount {
     pub hub: String,
-    pub amount: u64,
+    pub amount_msat: u64,
 }
 
 /// What is known of the operations the history's lines come from.
@@ -125,7 +125,7 @@ struct Records {
     deposits: HashMap<String, licash_wallet::Deposit>,
     /// Transactions of the wallet's own coins: spending a coin of its own.
     spends: HashSet<Txid>,
-    /// Contracts, by id: what each protects and costs.
+    /// Contracts, by id: what each protects and costs, in sat.
     contracts: HashMap<String, (u64, u64)>,
     /// The ids of the receipts that are no payment to the wallet: the
     /// notes a swap brought it, and the notes a contract's hub issued it
@@ -208,7 +208,7 @@ impl Wallet {
                 Some(Unlink {
                     at,
                     waited: at.saturating_sub(n.added_at).max(0) as u64,
-                    amount: n.amount,
+                    amount_msat: n.amount.msat(),
                 })
             })
             .collect();
@@ -258,7 +258,7 @@ impl Wallet {
         Ok(instants
             .into_iter()
             .map(|at| {
-                let mut hubs: BTreeMap<&str, u64> = BTreeMap::new();
+                let mut hubs: BTreeMap<&str, Msat> = BTreeMap::new();
                 for n in &journal.notes {
                     let held = n.added_at <= at
                         && n.spent_at.is_none_or(|s| s > at)
@@ -267,20 +267,20 @@ impl Wallet {
                         *hubs.entry(&n.hub).or_default() += n.amount;
                     }
                 }
-                let bitcoin = coins
+                let bitcoin: u64 = coins
                     .iter()
                     .filter(|(_, from, until)| *from <= at && until.is_none_or(|u| u > at))
                     .map(|(value, ..)| value)
                     .sum();
                 BalancePoint {
                     at,
-                    licash: hubs.values().sum(),
-                    bitcoin,
+                    licash_msat: hubs.values().copied().sum::<Msat>().msat(),
+                    bitcoin_msat: onchain_msat(bitcoin),
                     hubs: hubs
                         .into_iter()
                         .map(|(hub, amount)| HubAmount {
                             hub: hub.to_owned(),
-                            amount,
+                            amount_msat: amount.msat(),
                         })
                         .collect(),
                 }
@@ -319,7 +319,11 @@ impl Wallet {
                 licash_wallet::State::Abandoned(_) => State::Failed,
                 _ => State::Pending,
             };
-            let fee = if state == State::Done { sent.fee } else { 0 };
+            let fee = if state == State::Done {
+                sent.fee.msat()
+            } else {
+                0
+            };
             events.push(StatEvent {
                 took: took(state, sent.created_at, records.journal.ended.get(&sent.id)),
                 id: sent.id,
@@ -327,11 +331,11 @@ impl Wallet {
                 way: Way::Licash,
                 state,
                 at: Some(sent.created_at),
-                amount: sent.amount,
-                fee,
-                hub_fee: Some(fee),
-                provider_fee: None,
-                network_fee: None,
+                amount_msat: sent.amount.msat(),
+                fee_msat: fee,
+                hub_fee_msat: Some(fee),
+                provider_fee_msat: None,
+                network_fee_msat: None,
             });
         }
         Ok(events)
@@ -358,11 +362,11 @@ impl Wallet {
                 state: State::Done,
                 at: self.block_time(chain, coin.height),
                 took: None,
-                amount: coin.value,
-                fee: 0,
-                hub_fee: None,
-                provider_fee: None,
-                network_fee: None,
+                amount_msat: onchain_msat(coin.value),
+                fee_msat: 0,
+                hub_fee_msat: None,
+                provider_fee_msat: None,
+                network_fee_msat: None,
             });
         }
         Ok(events)
@@ -374,8 +378,8 @@ impl Wallet {
 /// part, back as notes. Of `funded`, each contract whose notes were
 /// received, as its hub, what she funded and when it began. Nothing the
 /// wallet keeps says which receipt it is, so each contract takes the
-/// earliest after it began that is of its hub and of exactly its amount,
-/// none twice.
+/// earliest after it began that is of its hub and of exactly its amount
+/// (in sat), none twice.
 pub(super) fn issued_receipts<'a>(
     history: &[Activity],
     funded: impl IntoIterator<Item = (&'a str, u64, i64)>,
@@ -386,7 +390,8 @@ pub(super) fn issued_receipts<'a>(
         let found = history
             .iter()
             .filter(|a| a.kind == Kind::Received && a.state == State::Done)
-            .filter(|a| a.amount == amount && a.detail.trim_end_matches('/') == hub)
+            .filter(|a| a.amount_msat == onchain_msat(amount))
+            .filter(|a| a.detail.trim_end_matches('/') == hub)
             .filter(|a| a.at.is_some_and(|at| at >= began))
             .filter(|a| !taken.contains(&a.id))
             .min_by_key(|a| a.at);
@@ -410,7 +415,7 @@ fn took(state: State, began: i64, ended: Option<&i64>) -> Option<u64> {
 fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
     let ended = records.journal.ended.get(&line.id);
     let settled = match (line.state, line.kind) {
-        (State::Done, _) | (State::Failed, Kind::Lightning) => line.fee,
+        (State::Done, _) | (State::Failed, Kind::Lightning) => line.fee_msat,
         _ => 0,
     };
     let mut event = StatEvent {
@@ -420,11 +425,11 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
         state: line.state,
         at: line.at,
         took: None,
-        amount: line.amount,
-        fee: settled,
-        hub_fee: None,
-        provider_fee: None,
-        network_fee: None,
+        amount_msat: line.amount_msat,
+        fee_msat: settled,
+        hub_fee_msat: None,
+        provider_fee_msat: None,
+        network_fee_msat: None,
     };
     let driven = |event: &mut StatEvent| {
         if let Some(at) = line.at {
@@ -434,12 +439,12 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
     match line.kind {
         Kind::Onchain | Kind::Closed => return None,
         Kind::Sent => {
-            event.hub_fee = Some(settled);
+            event.hub_fee_msat = Some(settled);
             driven(&mut event);
         }
         Kind::Optimized => {
             event.flow = Flow::Optimized;
-            event.hub_fee = Some(settled);
+            event.hub_fee_msat = Some(settled);
             driven(&mut event);
         }
         // Her own coin's, back as notes: no payment.
@@ -454,16 +459,16 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
             event.way = Way::Lightning;
             driven(&mut event);
             let lock = records.locks.get(&line.id);
-            match lock.and_then(|l| l.via.as_ref().map(|_| l.fee)) {
+            match lock.and_then(|l| l.via.as_ref().map(|_| l.fee.msat())) {
                 // Through a provider: the hub's fee on the lock, and the
                 // provider's the rest.
                 Some(hub) => {
                     let hub = hub.min(settled);
-                    event.hub_fee = Some(hub);
-                    event.provider_fee = Some(settled - hub);
+                    event.hub_fee_msat = Some(hub);
+                    event.provider_fee_msat = Some(settled - hub);
                 }
                 // Through the hub's gateway, all of it is the hub's.
-                None => event.hub_fee = Some(settled),
+                None => event.hub_fee_msat = Some(settled),
             }
             if matches!(lock.map(|l| &l.state), Some(LockState::Refunded)) {
                 event.took = None;
@@ -475,9 +480,9 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
             if let Some(p) = records.payouts.get(&line.id) {
                 if line.state == State::Done {
                     let hub = lock_fee(records, p.lock.as_ref());
-                    event.hub_fee = Some(hub);
-                    event.provider_fee = Some(p.fee);
-                    event.network_fee = Some(p.budget);
+                    event.hub_fee_msat = Some(hub);
+                    event.provider_fee_msat = Some(p.fee.msat());
+                    event.network_fee_msat = Some(onchain_msat(p.budget));
                 }
             }
         }
@@ -486,8 +491,8 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
             driven(&mut event);
             if let Some(s) = records.swaps.get(&line.id) {
                 if line.state == State::Done {
-                    event.hub_fee = Some(lock_fee(records, s.lock.as_ref()));
-                    event.provider_fee = Some(s.fee);
+                    event.hub_fee_msat = Some(lock_fee(records, s.lock.as_ref()));
+                    event.provider_fee_msat = Some(s.fee.msat());
                 }
             }
         }
@@ -501,7 +506,7 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
                 .is_some_and(|(paid, _)| records.spends.contains(&paid.txid));
             event.flow = if own { Flow::Moved } else { Flow::Received };
             event.way = Way::Bitcoin;
-            event.hub_fee = Some(settled);
+            event.hub_fee_msat = Some(settled);
         }
         Kind::Contract => {
             event.flow = Flow::Protection;
@@ -509,16 +514,21 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
             // Its price is all that is known: the hub's fee and her
             // reserve, which comes back, are not told apart.
             let (cap, price) = records.contracts.get(&line.id).copied()?;
-            event.amount = cap;
-            event.fee = if line.state == State::Done { price } else { 0 };
+            event.amount_msat = onchain_msat(cap);
+            event.fee_msat = match line.state {
+                State::Done => onchain_msat(price),
+                _ => 0,
+            };
         }
     }
     Some(event)
 }
 
-/// What the hub's lock fee of the operation with lock `id` was, if known.
+/// What the hub's lock fee of the operation with lock `id` was, in msat,
+/// if known.
 fn lock_fee(records: &Records, id: Option<&String>) -> u64 {
-    id.and_then(|id| records.locks.get(id)).map_or(0, |l| l.fee)
+    id.and_then(|id| records.locks.get(id))
+        .map_or(0, |l| l.fee.msat())
 }
 
 #[cfg(test)]
@@ -526,13 +536,20 @@ mod tests {
     use super::*;
     use crate::{Contract, ContractState};
 
-    fn line(id: &str, kind: Kind, state: State, amount: u64, fee: u64, at: i64) -> Activity {
+    fn line(
+        id: &str,
+        kind: Kind,
+        state: State,
+        amount_msat: u64,
+        fee_msat: u64,
+        at: i64,
+    ) -> Activity {
         Activity {
             id: id.into(),
             kind,
             state,
-            amount,
-            fee,
+            amount_msat,
+            fee_msat,
             detail: "http://hub".into(),
             at: Some(at),
             memo: None,
@@ -548,7 +565,7 @@ mod tests {
             state: ContractState::Protecting,
             mock: false,
             cap: 1_000,
-            covers: 0,
+            covers_msat: 0,
             price: 50,
             funded,
             funded_received: true,
@@ -578,11 +595,13 @@ mod tests {
     #[test]
     fn a_contracts_funded_notes_are_the_earliest_receipt_of_their_amount_after_it_began() {
         let history = vec![
-            line("late", Kind::Received, State::Done, 700, 0, 300),
-            line("early", Kind::Received, State::Done, 700, 0, 200),
-            line("before", Kind::Received, State::Done, 700, 0, 50),
-            line("other", Kind::Received, State::Done, 701, 0, 150),
-            line("sent", Kind::Sent, State::Done, 700, 1, 160),
+            // In msat, of contracts funding whole sat.
+            line("late", Kind::Received, State::Done, 700_000, 0, 300),
+            line("early", Kind::Received, State::Done, 700_000, 0, 200),
+            line("before", Kind::Received, State::Done, 700_000, 0, 50),
+            line("other", Kind::Received, State::Done, 701_000, 0, 150),
+            line("a_msat_off", Kind::Received, State::Done, 700_001, 0, 140),
+            line("sent", Kind::Sent, State::Done, 700_000, 1, 160),
         ];
         let funded = |c: &[Contract]| {
             let received: Vec<_> = c.iter().filter(|c| c.funded_received).cloned().collect();
@@ -620,17 +639,17 @@ mod tests {
         let records = records();
         let at =
             |kind, state, fee| line_event(&line("x", kind, state, 100, fee, 10), &records).unwrap();
-        assert_eq!(at(Kind::Sent, State::Done, 3).fee, 3);
-        assert_eq!(at(Kind::Sent, State::Done, 3).hub_fee, Some(3));
+        assert_eq!(at(Kind::Sent, State::Done, 3).fee_msat, 3);
+        assert_eq!(at(Kind::Sent, State::Done, 3).hub_fee_msat, Some(3));
         // Never paid, or not yet.
-        assert_eq!(at(Kind::Sent, State::Failed, 3).fee, 0);
-        assert_eq!(at(Kind::Sent, State::Pending, 3).fee, 0);
-        assert_eq!(at(Kind::Moved, State::Failed, 100).fee, 0);
+        assert_eq!(at(Kind::Sent, State::Failed, 3).fee_msat, 0);
+        assert_eq!(at(Kind::Sent, State::Pending, 3).fee_msat, 0);
+        assert_eq!(at(Kind::Moved, State::Failed, 100).fee_msat, 0);
         // A refunded Lightning payment kept the cost of its refund.
-        assert_eq!(at(Kind::Lightning, State::Failed, 1).fee, 1);
-        assert_eq!(at(Kind::Lightning, State::Pending, 2).fee, 0);
+        assert_eq!(at(Kind::Lightning, State::Failed, 1).fee_msat, 1);
+        assert_eq!(at(Kind::Lightning, State::Pending, 2).fee_msat, 0);
         // What is paid to the wallet costs it nothing here.
-        assert_eq!(at(Kind::Received, State::Done, 0).fee, 0);
+        assert_eq!(at(Kind::Received, State::Done, 0).fee_msat, 0);
         // A coin is the journal's, not the history's.
         assert!(line_event(&line("c", Kind::Onchain, State::Done, 5, 0, 1), &records).is_none());
     }

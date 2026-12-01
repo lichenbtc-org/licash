@@ -1199,8 +1199,8 @@ mod tests {
         let original = wallet(&dir.path().join("original"));
         let phrase = original.backup_phrase().unwrap();
         let path = wallet_file(&original.dir);
-        let held = |notes| crate::Balance {
-            notes,
+        let held = |notes_msat| crate::Balance {
+            notes_msat,
             ..crate::Balance::default()
         };
         let at = 1_800_000_000_000;
@@ -1231,7 +1231,7 @@ mod tests {
         let kept = samples::read(&wallet_file(&restored.dir)).unwrap().unwrap();
         assert_eq!(
             kept.iter()
-                .map(|s| (s.at, s.balance.notes))
+                .map(|s| (s.at, s.balance.notes_msat))
                 .collect::<Vec<_>>(),
             vec![(100, 10), (5_000, 20)]
         );

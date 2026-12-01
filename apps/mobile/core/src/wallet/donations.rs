@@ -264,10 +264,10 @@ impl Wallet {
                     address: pin.marked(),
                     provider: p.url.clone(),
                     name: p.name.clone(),
-                    fee_base: p.address.donations.fee.base,
+                    fee_base_msat: p.address.donations.fee.base.msat(),
                     fee_ppm: p.address.donations.fee.ppm,
-                    min: p.address.donations.min,
-                    max: p.address.donations.max,
+                    min_msat: p.address.donations.min.msat(),
+                    max_msat: p.address.donations.max.msat(),
                     stocked: p.address.stocked,
                     reachable: true,
                 };
@@ -279,10 +279,10 @@ impl Wallet {
                     address: pin.marked(),
                     provider: pin.url.clone(),
                     name: pin.name.clone(),
-                    fee_base: pin.donations.fee.base,
+                    fee_base_msat: pin.donations.fee.base.msat(),
                     fee_ppm: pin.donations.fee.ppm,
-                    min: pin.donations.min,
-                    max: pin.donations.max,
+                    min_msat: pin.donations.min.msat(),
+                    max_msat: pin.donations.max.msat(),
                     stocked: false,
                     reachable: false,
                 };
@@ -443,6 +443,7 @@ impl Wallet {
 mod tests {
     use licash::address::OwnerKeys;
     use licash_api::{swaps, Fee};
+    use licash_wallet::Msat;
 
     use super::*;
 
@@ -452,11 +453,11 @@ mod tests {
         Donations {
             url: url.into(),
             fee: Fee {
-                base: 2,
+                base: Msat::sats(2),
                 ppm: 5_000,
             },
-            min: 100,
-            max: 1_000_000,
+            min: Msat::sats(100),
+            max: Msat::sats(1_000_000),
             names: None,
         }
     }
@@ -469,9 +470,9 @@ mod tests {
             stocked,
             info: swaps::Info {
                 address: owner.address(),
-                fee: Fee { base: 0, ppm: 0 },
-                min: 1,
-                max: 2,
+                fee: Fee::default(),
+                min: Msat::sats(1),
+                max: Msat::sats(2),
                 margin: 6,
                 hubs: Vec::new(),
                 nostr: None,

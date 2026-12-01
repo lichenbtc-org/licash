@@ -13,15 +13,17 @@ use licash_nostr::{
     Route,
 };
 use licash_transport::Http;
-use licash_wallet::{in_lane, DepositState, Lane, PartTo, PaymentCode, PaymentNote, Unlinking};
+use licash_wallet::{
+    in_lane, DepositState, Lane, Msat, PartTo, PaymentCode, PaymentNote, Unlinking,
+};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    chain::Chain, Activity, Balance, ChainError, ChainSource, Code, ContractTerms, Details,
-    FoundHub, Holding, Hub, HubsFound, InvoiceQuote, Kind, LicashError, LightningInvoice, Linking,
-    Network, NoteLine, Notes, NotesOf, NotesPaid, Onchain, Paid, PaidTo, PayOffer, PayQuote, Range,
-    Rate, Scan, Scanned, State, TorClient,
+    chain::Chain, msat, onchain_msat, Activity, Balance, ChainError, ChainSource, Code,
+    ContractTerms, Details, FoundHub, Holding, Hub, HubsFound, InvoiceQuote, Kind, LicashError,
+    LightningInvoice, Linking, Network, NoteLine, Notes, NotesOf, NotesPaid, Onchain, Paid, PaidTo,
+    PayOffer, PayQuote, Range, Rate, Scan, Scanned, State, TorClient,
 };
 
 /// The rate deposits are paid at, in sat/vB: above what nodes relay.
@@ -149,8 +151,8 @@ struct Kept {
 fn holding(b: licash_wallet::Balance) -> Holding {
     Holding {
         hub: b.hub,
-        available: b.available,
-        pending: b.pending,
+        available_msat: b.available.msat(),
+        pending_msat: b.pending.msat(),
     }
 }
 
@@ -247,7 +249,7 @@ impl Wallet {
 
     /// The wallet's code, `amount` if given: in notes, else on Bitcoin if
     /// `onchain`.
-    fn code(&self, amount: Option<u64>, onchain: bool) -> Result<Code, LicashError> {
+    fn code(&self, amount: Option<Msat>, onchain: bool) -> Result<Code, LicashError> {
         let mut code = match onchain {
             // Payers pay a silent payment address rather than the
             // fallback: only if a hub's tweaks find those payments.
@@ -258,7 +260,7 @@ impl Wallet {
             }
             false => self.wallet.payment_code(&self.code_hubs()?)?,
         };
-        code.amount = amount.filter(|a| *a > 0);
+        code.amount = amount.filter(|a| !a.is_zero());
         Ok(Code {
             text: code.to_string(),
             qr: code.qr(),
@@ -581,13 +583,13 @@ impl Wallet {
         let mut balance = Balance::default();
         let held = self.wallet.balance()?;
         for at in &held {
-            balance.notes += at.available;
-            balance.notes_pending += at.pending;
+            balance.notes_msat += at.available.msat();
+            balance.notes_pending_msat += at.pending.msat();
         }
         // Of the notes payments under way hold, what they pay out is gone
         // from the start: their change alone is pending.
         let out = self.paying_out()?;
-        balance.notes_pending = balance.notes_pending.saturating_sub(out);
+        balance.notes_pending_msat = balance.notes_pending_msat.saturating_sub(out.msat());
         let mut reserved = Vec::new();
         let aside = self.set_aside()?;
         let mut kept_aside = 0;
@@ -619,19 +621,21 @@ impl Wallet {
         Ok(self.wallet.fallback_address()?.to_string())
     }
 
-    /// The code to be paid at in notes, `amount` if given, at the few hubs
-    /// it prefers of those trusted. Nothing on Bitcoin: that is
+    /// The code to be paid at in notes, `amount_msat` if given, at the few
+    /// hubs it prefers of those trusted. Nothing on Bitcoin: that is
     /// [`Wallet::bitcoin_code`].
-    pub fn payment_code(&self, amount: Option<u64>) -> Result<Code, LicashError> {
-        self.code(amount, false)
+    pub fn payment_code(&self, amount_msat: Option<u64>) -> Result<Code, LicashError> {
+        self.code(amount_msat.map(msat), false)
     }
 
-    /// The code to be paid at on Bitcoin, `amount` if given: an address
+    /// The code to be paid at on Bitcoin, `amount` sat if given: an address
     /// any wallet pays, handed out and watched from then on, the next once
     /// it is paid, and the wallet's silent payment address while a hub's
     /// tweaks find payments to it.
     pub fn bitcoin_code(&self, amount: Option<u64>) -> Result<Code, LicashError> {
-        self.code(amount, true)
+        let amount =
+            amount.map(|a| Msat::from_sat(a).ok_or_else(|| LicashError::invalid("too much")));
+        self.code(amount.transpose()?, true)
     }
 
     /// The wallet's silent payment address alone, for wallets paying
@@ -658,7 +662,7 @@ impl Wallet {
                 .is_some_and(|licash| trusted.any(|id| licash.hubs.contains(&id)));
             if notes {
                 return Ok(Scanned::Code {
-                    amount: code.amount,
+                    amount_msat: code.amount.map(Msat::msat),
                     notes,
                 });
             }
@@ -666,7 +670,7 @@ impl Wallet {
         match self.wallet.read_invoice(text) {
             Ok(invoice) => {
                 return Ok(Scanned::Invoice {
-                    amount: invoice.amount,
+                    amount_msat: invoice.amount.msat(),
                     description: invoice.description,
                 })
             }
@@ -685,7 +689,7 @@ impl Wallet {
                 .is_some_and(|l| !l.locations.is_empty())
             {
                 return Ok(Scanned::Visit {
-                    amount: code.amount,
+                    amount_msat: code.amount.map(Msat::msat),
                 });
             }
             // Its silent payment address first: paid out to as any, of
@@ -696,13 +700,14 @@ impl Wallet {
                 .as_ref()
                 .map(|a| a.assume_checked_ref().to_string());
             if let Some(address) = silent.or(address) {
+                // On Bitcoin, in whole sat: a fraction asked is paid whole.
                 return Ok(Scanned::Bitcoin {
                     address,
-                    amount: code.amount,
+                    amount: code.amount.map(Msat::sat_ceil),
                 });
             }
             return Ok(Scanned::Code {
-                amount: code.amount,
+                amount_msat: code.amount.map(Msat::msat),
                 notes: false,
             });
         }
@@ -729,40 +734,42 @@ impl Wallet {
 
     /// Ask the swap provider announced that has the wallet paid over
     /// Lightning at a hub trusted for least for an invoice paying the
-    /// wallet `amount` in notes, its fee on top for the payer. Followed by
+    /// wallet `amount_msat` in notes, its fee on top for the payer. Followed by
     /// [`Wallet::follow_invoice`] while shown, and by [`Wallet::resume`]:
     /// its notes are taken once it is paid. Saying `memo` to its payer, if
     /// given: which the provider reads too.
     pub fn ask_invoice(
         &self,
-        amount: u64,
+        amount_msat: u64,
         memo: Option<String>,
     ) -> Result<LightningInvoice, LicashError> {
         let _timed = crate::log::timed("ask_invoice");
         let memo = said(memo)?;
+        let amount = msat(amount_msat);
         match self.provider_invoice(amount, false, memo.as_deref(), None)? {
             Some(asked) => self.invoice_now(asked, None),
             None => Err(LicashError::invalid(format!(
-                "no swap provider takes {amount} sat over Lightning at a hub you trust now"
+                "no swap provider takes {amount} over Lightning at a hub you trust now"
             ))),
         }
     }
 
-    /// [`Wallet::ask_invoice`], for an invoice asking the payer `invoiced`,
-    /// the provider's fee in it, as a shop asks a price: the wallet gets
-    /// that less the fee. A sat short, rarely, where no amount and its fee
-    /// rounded up come to it exactly.
+    /// [`Wallet::ask_invoice`], for an invoice asking the payer
+    /// `invoiced_msat`, the provider's fee in it, as a shop asks a price:
+    /// the wallet gets that less the fee. A msat short, rarely, where no
+    /// amount and its fee rounded up come to it exactly.
     pub fn ask_invoice_for(
         &self,
-        invoiced: u64,
+        invoiced_msat: u64,
         memo: Option<String>,
     ) -> Result<LightningInvoice, LicashError> {
         let _timed = crate::log::timed("ask_invoice_for");
         let memo = said(memo)?;
+        let invoiced = msat(invoiced_msat);
         match self.provider_invoice(invoiced, true, memo.as_deref(), None)? {
             Some(asked) => self.invoice_now(asked, None),
             None => Err(LicashError::invalid(format!(
-                "no swap provider takes an invoice of {invoiced} sat over Lightning at a hub \
+                "no swap provider takes an invoice of {invoiced} over Lightning at a hub \
                  you trust now"
             ))),
         }
@@ -833,7 +840,7 @@ impl Wallet {
     /// hub ([`Wallet::add_hub`]). Hubs holding nothing are left out.
     pub fn visited(&self) -> Result<Vec<Holding>, LicashError> {
         let held = self.wallet.visited_balance()?.into_iter();
-        let held = held.filter(|b| b.available > 0 || b.pending > 0);
+        let held = held.filter(|b| !b.available.is_zero() || !b.pending.is_zero());
         Ok(held.map(holding).collect())
     }
 
@@ -843,25 +850,31 @@ impl Wallet {
         Ok(notes
             .map(|n| Notes {
                 hub: n.hub,
-                denomination: n.denomination,
+                denomination_msat: n.denomination.msat(),
                 count: n.count,
             })
             .collect())
     }
 
-    /// What paying `amount`, or what it asks, to the payment code `code`
-    /// costs at a hub it names that the wallet trusts and holds enough at:
-    /// the fee [`Wallet::pay`] pays there as things stand. None if no such
-    /// hub, a swap or a visit needed: [`Wallet::pay_quote`] tells, over
-    /// the network. Asks nothing of the network.
-    pub fn pay_fee(&self, code: String, amount: Option<u64>) -> Result<Option<u64>, LicashError> {
+    /// What paying `amount_msat`, or what it asks, to the payment code
+    /// `code` costs at a hub it names that the wallet trusts and holds
+    /// enough at, in msat: the fee [`Wallet::pay`] pays there as things
+    /// stand. None if no such hub, a swap or a visit needed:
+    /// [`Wallet::pay_quote`] tells, over the network. Asks nothing of the
+    /// network.
+    pub fn pay_fee(
+        &self,
+        code: String,
+        amount_msat: Option<u64>,
+    ) -> Result<Option<u64>, LicashError> {
         let code: PaymentCode = code.trim().parse().map_err(LicashError::invalid)?;
         code.check(self.wallet.network())?;
+        let amount = amount_msat.map(msat);
         let (Some(licash), Some(amount)) = (&code.licash, amount.or(code.amount)) else {
             return Ok(None);
         };
         match self.wallet.hub_to_pay(licash, amount)? {
-            Some(hub) => Ok(Some(self.wallet.send_fee(&hub, amount)?)),
+            Some(hub) => Ok(Some(self.wallet.send_fee(&hub, amount)?.msat())),
             None => Ok(None),
         }
     }
@@ -871,9 +884,13 @@ impl Wallet {
     /// trusts, else once a swap from another brings what it lacks there,
     /// else so at a hub the code says where to reach, visited, proving it
     /// is the one the code names. [`Wallet::pay`] pays it so.
-    pub fn pay_quote(&self, code: String, amount: Option<u64>) -> Result<PayQuote, LicashError> {
+    pub fn pay_quote(
+        &self,
+        code: String,
+        amount_msat: Option<u64>,
+    ) -> Result<PayQuote, LicashError> {
         let _timed = crate::log::timed("pay_quote");
-        let (text, mut plans) = self.plans(&code, amount)?;
+        let (text, mut plans) = self.plans(&code, amount_msat.map(msat))?;
         let plan = plans.remove(0);
         let quote = quoted(&plan);
         *self.planned.lock().unwrap_or_else(PoisonError::into_inner) = Some((text, plan));
@@ -887,10 +904,10 @@ impl Wallet {
     pub fn pay_offers(
         &self,
         code: String,
-        amount: Option<u64>,
+        amount_msat: Option<u64>,
     ) -> Result<Vec<PayOffer>, LicashError> {
         let _timed = crate::log::timed("pay_offers");
-        let (_, plans) = self.plans(&code, amount)?;
+        let (_, plans) = self.plans(&code, amount_msat.map(msat))?;
         Ok(plans
             .iter()
             .map(|plan| {
@@ -910,10 +927,10 @@ impl Wallet {
     pub fn choose_pay_offer(
         &self,
         code: String,
-        amount: Option<u64>,
+        amount_msat: Option<u64>,
         provider: String,
     ) -> Result<PayQuote, LicashError> {
-        let (text, plans) = self.plans(&code, amount)?;
+        let (text, plans) = self.plans(&code, amount_msat.map(msat))?;
         let through = |plan: &licash_nostr::wallet::Plan| {
             let swap = plan.swap.as_ref();
             swap.is_some_and(|s| s.provider.url == provider)
@@ -939,13 +956,13 @@ impl Wallet {
     pub fn pay(
         &self,
         code: String,
-        amount: Option<u64>,
+        amount_msat: Option<u64>,
         note: Option<String>,
         share: Option<u32>,
     ) -> Result<Paid, LicashError> {
         let _timed = crate::log::timed("pay");
         let note = self.outgoing_note(note, share)?;
-        self.paying(code, amount, &note, true)
+        self.paying(code, amount_msat.map(msat), &note, true)
     }
 
     /// [`Wallet::pay`], answered once its hub released the payment, kept
@@ -957,13 +974,13 @@ impl Wallet {
     pub fn pay_now(
         self: Arc<Self>,
         code: String,
-        amount: Option<u64>,
+        amount_msat: Option<u64>,
         note: Option<String>,
         share: Option<u32>,
     ) -> Result<Paid, LicashError> {
         let _timed = crate::log::timed("pay_now");
         let note = self.outgoing_note(note, share)?;
-        let paid = self.paying(code, amount, &note, false)?;
+        let paid = self.paying(code, amount_msat.map(msat), &note, false)?;
         let after = std::thread::Builder::new()
             .name("licash-paid".into())
             .spawn(move || {
@@ -1118,7 +1135,7 @@ impl Wallet {
     fn paying(
         &self,
         code: String,
-        amount: Option<u64>,
+        amount: Option<Msat>,
         note: &PaymentNote,
         now: bool,
     ) -> Result<Paid, LicashError> {
@@ -1167,7 +1184,7 @@ impl Wallet {
         };
         Ok(Paid {
             id: paid.paid.id,
-            amount: paid.amount,
+            amount_msat: paid.amount.msat(),
             hub: paid.hub,
             kept,
             delivered: matches!(mailed, Some(Ok(_))),
@@ -1344,8 +1361,8 @@ impl Wallet {
                 id: sent.id,
                 kind,
                 state,
-                amount: sent.amount,
-                fee: sent.fee,
+                amount_msat: sent.amount.msat(),
+                fee_msat: sent.fee.msat(),
                 detail,
                 at: Some(sent.created_at),
                 memo,
@@ -1413,8 +1430,8 @@ impl Wallet {
                 id: coin.outpoint.to_string(),
                 kind,
                 state,
-                amount: coin.value,
-                fee: 0,
+                amount_msat: onchain_msat(coin.value),
+                fee_msat: 0,
                 detail,
                 // Its block's: until learned, with those under way first.
                 at: times.get(&coin.height).copied(),
@@ -1492,8 +1509,8 @@ impl Wallet {
                     paid.push(NotesPaid {
                         to,
                         hub: hub.clone(),
-                        amount: part.amount,
-                        notes: part.notes,
+                        amount_msat: part.amount.msat(),
+                        notes_msat: part.notes.iter().map(|n| n.msat()).collect(),
                     });
                 }
             }
@@ -1516,7 +1533,7 @@ impl Wallet {
             },
             id: n.id,
             hub: n.hub,
-            amount: n.amount,
+            amount_msat: n.amount.msat(),
             made_by: n.made_by,
             spent_by: n.spent_by,
             gone: n.gone,
@@ -1598,7 +1615,7 @@ impl Wallet {
                 Ok(Details::Invoice {
                     hub: invoice.hub,
                     invoice: invoice.request,
-                    asks: invoice.asks,
+                    asks_msat: invoice.asks_msat,
                     failure: invoice.reason,
                 })
             }
@@ -1776,8 +1793,8 @@ impl Wallet {
                     false => Kind::Onchain,
                 },
                 state: State::Pending,
-                amount: value,
-                fee: 0,
+                amount_msat: onchain_msat(value),
+                fee_msat: 0,
                 detail: match returning.get(&outpoint.txid) {
                     Some(hub) => hub.clone(),
                     None => "waiting for a block".into(),
@@ -1817,7 +1834,7 @@ impl Wallet {
     fn plans(
         &self,
         code: &str,
-        amount: Option<u64>,
+        amount: Option<Msat>,
     ) -> Result<(String, Vec<licash_nostr::wallet::Plan>), LicashError> {
         let text = code.trim().to_owned();
         let code: PaymentCode = text.parse().map_err(LicashError::invalid)?;
@@ -1825,7 +1842,7 @@ impl Wallet {
         // The owner sees what a swap costs before paying: of any fee, one
         // above the usual said so. How long notes may stay locked, as usual.
         let agreed = |lacks| licash_wallet::SwapLimits {
-            fee: u64::MAX,
+            fee: Msat::MAX,
             ..licash_wallet::SwapLimits::usual(lacks)
         };
         let (route, announced) = (&self.route, &self.announced);
@@ -1862,7 +1879,7 @@ impl Wallet {
     /// payment that failed, its notes coming back once refunded, pays
     /// nothing; nor do moves between the wallet's hubs, nor payouts, which
     /// may be to the wallet itself.
-    fn paying_out(&self) -> Result<u64, LicashError> {
+    fn paying_out(&self) -> Result<Msat, LicashError> {
         let me = self.wallet.address();
         let sends = self.wallet.sends()?.into_iter().filter(|s| {
             let under_way = matches!(
@@ -1871,7 +1888,7 @@ impl Wallet {
             );
             under_way && s.payee != me
         });
-        let sent: u64 = sends.map(|s| s.amount.saturating_add(s.fee)).sum();
+        let sent: Msat = sends.map(|s| s.amount.saturating_add(s.fee)).sum();
         let locks = self.wallet.locks()?.into_iter().filter(|l| {
             let under_way = matches!(
                 l.state,
@@ -1880,7 +1897,7 @@ impl Wallet {
             let invoice = l.invoice.is_some() || l.via.is_some();
             under_way && invoice && l.failure.is_none()
         });
-        let locked: u64 = locks.map(|l| l.amount.saturating_add(l.fee)).sum();
+        let locked: Msat = locks.map(|l| l.amount.saturating_add(l.fee)).sum();
         Ok(sent.saturating_add(locked))
     }
 
@@ -1968,8 +1985,8 @@ impl Wallet {
             .filter(|c| c.spending.is_none() && !keep.contains(&c.outpoint))
             .max_by_key(|c| c.value)
             .ok_or(LicashError::Insufficient {
-                needed: least,
-                available: 0,
+                needed_msat: onchain_msat(least),
+                available_msat: 0,
             })?;
         providers.sort_by_key(|(_, p)| p.offer.terms.pays(coin.value).saturating_sub(coin.value));
         let mut moved = None;
@@ -2126,7 +2143,7 @@ impl Wallet {
     /// holding notes, none enough to pay `amount` or what it asks and the
     /// fee: what is needed and held at the one holding most. Holding none,
     /// paying it says where to pay on Bitcoin instead.
-    fn enough(&self, code: &PaymentCode, amount: Option<u64>) -> Result<(), LicashError> {
+    fn enough(&self, code: &PaymentCode, amount: Option<Msat>) -> Result<(), LicashError> {
         code.check(self.wallet.network())?;
         let (Some(licash), Some(amount)) = (&code.licash, amount.or(code.amount)) else {
             return Ok(());
@@ -2137,7 +2154,7 @@ impl Wallet {
             return Ok(());
         }
         let held = self.wallet.balance()?;
-        let mut most: Option<(u64, u64)> = None;
+        let mut most: Option<(Msat, Msat)> = None;
         for (url, info) in self.wallet.hubs()? {
             if !licash
                 .hubs
@@ -2148,16 +2165,17 @@ impl Wallet {
             let available = held
                 .iter()
                 .find(|b| b.hub == url)
-                .map_or(0, |b| b.available);
+                .map_or(Msat::ZERO, |b| b.available);
             let needed = amount.saturating_add(info.fees.spending().at_most(amount));
             if most.is_none_or(|(_, a)| available > a) {
                 most = Some((needed, available));
             }
         }
         match most {
-            Some((needed, available)) if available > 0 => {
-                Err(LicashError::Insufficient { needed, available })
-            }
+            Some((needed, available)) if !available.is_zero() => Err(LicashError::Insufficient {
+                needed_msat: needed.msat(),
+                available_msat: available.msat(),
+            }),
             _ => Ok(()),
         }
     }
@@ -2224,9 +2242,9 @@ impl Wallet {
 fn hub(url: &str, info: &licash_api::Info) -> Hub {
     Hub {
         url: url.to_owned(),
-        fee_base: info.fees.spend.base,
+        fee_base_msat: info.fees.spend.base.msat(),
         fee_ppm: info.fees.spend.ppm,
-        fee_output_msat: info.fees.output_msat,
+        fee_output_msat: info.fees.output_msat.msat(),
         deposits: info.deposits.as_ref().map(|d| Range {
             min: d.min,
             max: d.max,
@@ -2253,7 +2271,7 @@ fn hub(url: &str, info: &licash_api::Info) -> Hub {
 
 fn rate(fee: licash_api::Fee) -> Rate {
     Rate {
-        base: fee.base,
+        base_msat: fee.base.msat(),
         ppm: fee.ppm,
     }
 }
@@ -2281,8 +2299,8 @@ fn received_activity(received: &licash_wallet::Received, note: Option<&PaymentNo
         id: received.id.clone(),
         kind: Kind::Received,
         state: State::Done,
-        amount: received.amount,
-        fee: 0,
+        amount_msat: received.amount.msat(),
+        fee_msat: 0,
         detail: received.hub.clone(),
         at: Some(received.received_at),
         memo: note.and_then(|n| n.text.clone()),
@@ -2311,9 +2329,9 @@ fn lightning_activity(lock: &licash_wallet::Lock, invoice: &str) -> Activity {
         LockState::Refunded => (
             State::Failed,
             lock.failure.clone().unwrap_or_else(|| "refunded".into()),
-            lock.cost.unwrap_or(0),
+            lock.cost.unwrap_or_default(),
         ),
-        LockState::Abandoned(why) => (State::Failed, why.clone(), 0),
+        LockState::Abandoned(why) => (State::Failed, why.clone(), Msat::ZERO),
         LockState::Locked if lock.via.is_some() && lock.failure.is_some() => (
             State::Pending,
             format!(
@@ -2329,8 +2347,8 @@ fn lightning_activity(lock: &licash_wallet::Lock, invoice: &str) -> Activity {
         id: lock.id.clone(),
         kind: Kind::Lightning,
         state,
-        amount: asked,
-        fee,
+        amount_msat: asked.msat(),
+        fee_msat: fee.msat(),
         detail,
         at: Some(lock.created_at),
         memo: payable.and_then(|p| p.description),
@@ -2356,8 +2374,8 @@ fn lightning_invoice(
     LightningInvoice {
         hash: invoice.hash.clone(),
         hub: invoice.hub.clone(),
-        amount: invoice.amount,
-        asks: asks.and_then(Result::ok).map(|p| p.amount),
+        amount_msat: invoice.amount.msat(),
+        asks_msat: asks.and_then(Result::ok).map(|p| p.amount.msat()),
         request,
         state,
         reason,
@@ -2372,8 +2390,8 @@ fn invoice_activity(invoice: &licash_wallet::Invoice) -> Activity {
         id: shown.hash,
         kind: Kind::Invoice,
         state: shown.state,
-        amount: shown.amount,
-        fee: 0,
+        amount_msat: shown.amount_msat,
+        fee_msat: 0,
         detail: shown.reason.unwrap_or(shown.hub),
         at: Some(invoice.received_at.unwrap_or(invoice.created_at)),
         memo: invoice.memo.clone(),
@@ -2413,8 +2431,8 @@ fn moved_activity(deposit: &licash_wallet::Deposit) -> Activity {
         id: deposit.hash.clone(),
         kind: Kind::Moved,
         state,
-        amount: deposit.amount,
-        fee: pays.saturating_sub(deposit.amount),
+        amount_msat: onchain_msat(deposit.amount),
+        fee_msat: onchain_msat(pays.saturating_sub(deposit.amount)),
         detail,
         at: Some(deposit.created_at),
         memo: None,
@@ -2427,21 +2445,25 @@ fn moved_activity(deposit: &licash_wallet::Deposit) -> Activity {
 fn quoted(plan: &licash_nostr::wallet::Plan) -> PayQuote {
     PayQuote {
         hub: plan.hub.clone(),
-        amount: plan.amount,
-        fee: plan.fees(),
+        amount_msat: plan.amount.msat(),
+        fee_msat: plan.fees().msat(),
         swap_from: plan.swap.as_ref().map(|s| s.from.clone()),
-        swapped: plan.swap.as_ref().map_or(0, |s| s.provider.quote.amount),
-        swap_fee: plan.swap.as_ref().map_or(0, |s| s.provider.quote.fee),
+        swapped_msat: (plan.swap.as_ref()).map_or(0, |s| s.provider.quote.amount.msat()),
+        swap_fee_msat: (plan.swap.as_ref()).map_or(0, |s| s.provider.quote.fee.msat()),
         trusted: plan.trusted,
     }
 }
 
 /// The most an amount may be for it and `fee` on it to come to `total` at
 /// most: none if the fee alone is more.
-fn before_fee(fee: &licash_api::Fee, total: u64) -> u64 {
-    let fits = |n: u64| n.checked_add(fee.due(n)).is_some_and(|t| t <= total);
+fn before_fee(fee: &licash_api::Fee, total: Msat) -> Msat {
+    let total = total.msat();
+    let fits = |n: u64| {
+        let n = Msat::from_msat(n);
+        n.checked_add(fee.due(n)).is_some_and(|t| t.msat() <= total)
+    };
     if !fits(0) {
-        return 0;
+        return Msat::ZERO;
     }
     // It and its fee only grow with it: the last that fits, found halving.
     let (mut low, mut high) = (0, total);
@@ -2453,7 +2475,7 @@ fn before_fee(fee: &licash_api::Fee, total: u64) -> u64 {
             high = mid - 1;
         }
     }
-    low
+    Msat::from_msat(low)
 }
 
 #[cfg(test)]
@@ -2461,7 +2483,7 @@ mod tests {
     use bitcoin::hashes::Hash as _;
     use bitcoin::{OutPoint, Txid};
     use licash_api::Fee;
-    use licash_wallet::{Deposit, DepositState};
+    use licash_wallet::{Deposit, DepositState, Msat};
 
     use super::{before_fee, seen_paid};
 
@@ -2545,32 +2567,47 @@ mod tests {
     }
 
     #[test]
-    fn an_amount_and_its_fee_come_to_the_total_or_a_sat_short() {
-        let base = Fee { base: 3, ppm: 0 };
-        assert_eq!(before_fee(&base, 503), 500);
-        assert_eq!(before_fee(&base, 3), 0);
-        assert_eq!(before_fee(&base, 2), 0);
-        let rate = Fee { base: 0, ppm: 10 };
-        assert_eq!(before_fee(&rate, 100_001), 100_000);
-        // No amount and its fee, rounded up, come to 100,002: a sat short.
-        assert_eq!(before_fee(&rate, 100_002), 100_000);
-        assert_eq!(before_fee(&rate, 100_003), 100_001);
+    fn an_amount_and_its_fee_come_to_the_total_or_a_msat_short() {
+        let m = Msat::from_msat;
+        let base = Fee {
+            base: Msat::sats(3),
+            ppm: 0,
+        };
+        assert_eq!(before_fee(&base, Msat::sats(503)), Msat::sats(500));
+        assert_eq!(before_fee(&base, m(500_500)), m(497_500), "to the msat");
+        assert_eq!(before_fee(&base, Msat::sats(3)), Msat::ZERO);
+        assert_eq!(before_fee(&base, Msat::sats(2)), Msat::ZERO);
+        let rate = Fee {
+            base: Msat::ZERO,
+            ppm: 10,
+        };
+        assert_eq!(before_fee(&rate, m(100_001)), m(100_000));
+        // No amount and its fee, rounded up, come to 100,002: a msat short.
+        assert_eq!(before_fee(&rate, m(100_002)), m(100_000));
+        assert_eq!(before_fee(&rate, m(100_003)), m(100_001));
         let half = Fee {
-            base: 1,
+            base: m(1),
             ppm: 1_000_000,
         };
-        assert_eq!(before_fee(&half, 11), 5);
-        assert_eq!(before_fee(&Fee::default(), u64::MAX), u64::MAX);
+        assert_eq!(before_fee(&half, m(11)), m(5));
+        assert_eq!(before_fee(&Fee::default(), Msat::MAX), Msat::MAX);
         let both = Fee {
-            base: 1_000,
+            base: m(1_000),
             ppm: 2_500,
         };
         for total in [0, 999, 1_000, 1_001, 50_000, 1_000_000, 21_000_000_000] {
+            let total = m(total);
             let n = before_fee(&both, total);
             let came = n + both.due(n);
-            assert!(came <= total || n == 0, "{total}: {n}");
-            assert!(n == 0 || total - came <= 1, "{total}: {n} came to {came}");
-            assert!((n + 1) + both.due(n + 1) > total, "{total}: {n}");
+            assert!(came <= total || n.is_zero(), "{total}: {n}");
+            assert!(
+                n.is_zero() || (total - came).msat() <= 1,
+                "{total}: {n} came to {came}"
+            );
+            assert!(
+                m(n.msat() + 1) + both.due(m(n.msat() + 1)) > total,
+                "{total}: {n}"
+            );
         }
     }
 }

@@ -13,7 +13,7 @@ use licash_nostr::wallet::{
     deposit_providers_with, hub_relays, invoice_providers_with, receive_providers_with,
     DepositProvider, ReceiveProvider,
 };
-use licash_wallet::Payable;
+use licash_wallet::{Msat, Payable};
 
 use super::Wallet;
 use crate::{Activity, InvoiceQuote, LicashError, LnurlPay, ViaProvider};
@@ -30,13 +30,13 @@ impl Wallet {
         Ok(LnurlPay::of(self.runtime.block_on(asked)?))
     }
 
-    /// An invoice of `amount` from the service of `pay`, checked to ask
-    /// exactly that, of the wallet's network, for what it showed: to pay
-    /// as any ([`Wallet::invoice_quote`]).
-    pub fn lnurl_invoice(&self, pay: LnurlPay, amount: u64) -> Result<String, LicashError> {
+    /// An invoice of `amount_msat` from the service of `pay`, checked to
+    /// ask exactly that, of the wallet's network, for what it showed: to
+    /// pay as any ([`Wallet::invoice_quote`]).
+    pub fn lnurl_invoice(&self, pay: LnurlPay, amount_msat: u64) -> Result<String, LicashError> {
         let _timed = crate::log::timed("lnurl_invoice");
         let pay = pay.request();
-        let asked = self.wallet.lnurl_invoice(&pay, amount);
+        let asked = self.wallet.lnurl_invoice(&pay, crate::msat(amount_msat));
         Ok(self.runtime.block_on(asked)?)
     }
 }
@@ -54,7 +54,7 @@ impl Wallet {
         let invoice = self.wallet.read_invoice(&text)?;
         let mut offers = self.provider_offers(&invoice)?;
         let failed = self.failed_lately();
-        offers.sort_by_key(|o| (failed.contains(&o.provider.url), o.fee));
+        offers.sort_by_key(|o| (failed.contains(&o.provider.url), o.fee_msat));
         if offers.is_empty() {
             return Err(LicashError::invalid(super::NO_PAYER));
         }
@@ -62,8 +62,8 @@ impl Wallet {
     }
 
     /// Pay the Lightning invoice `text` through the swap provider at
-    /// `provider`, from notes at `hub`, its fee at most `max_fee` and the
-    /// hub's on the lock at most `lock_fee` more in all, as
+    /// `provider`, from notes at `hub`, its fee at most `max_fee_msat` and
+    /// the hub's on the lock at most `lock_fee_msat` more in all, as
     /// [`Wallet::invoice_offers`] quoted them ([`crate::ViaProvider`]):
     /// under way until [`Wallet::resume`] finds its lock paid, or refunded
     /// once expired if the payment failed. Should it fail before any lock
@@ -75,12 +75,13 @@ impl Wallet {
         text: String,
         hub: String,
         provider: String,
-        max_fee: u64,
-        lock_fee: u64,
+        max_fee_msat: u64,
+        lock_fee_msat: u64,
     ) -> Result<Activity, LicashError> {
         let _timed = crate::log::timed("pay_invoice_via");
         let invoice = self.wallet.read_invoice(&text)?;
-        let most = max_fee.saturating_add(lock_fee);
+        let max_fee = crate::msat(max_fee_msat);
+        let most = max_fee.saturating_add(crate::msat(lock_fee_msat));
         let locked = || -> Result<Vec<String>, LicashError> {
             Ok(self.wallet.locks()?.into_iter().map(|l| l.id).collect())
         };
@@ -103,9 +104,14 @@ impl Wallet {
         let others = self.invoice_offers(text).unwrap_or_default();
         let others = others
             .into_iter()
-            .filter(|o| o.fee <= most && (o.provider.url != provider || o.hub != hub));
+            .filter(|o| o.fee_msat <= most.msat())
+            .filter(|o| o.provider.url != provider || o.hub != hub);
         for other in others {
-            match pay(&other.provider.url, &other.hub, other.provider.fee) {
+            match pay(
+                &other.provider.url,
+                &other.hub,
+                crate::msat(other.provider.fee_msat),
+            ) {
                 Ok(lock) => return Ok(super::lightning_activity(&lock, &invoice.request)),
                 Err(again) if locked()? != before => return Err(again.into()),
                 Err(again) => {
@@ -147,13 +153,13 @@ impl Wallet {
     /// that pays it, from each hub trusted holding at least what it asks:
     /// none if no hub names relays, or none answers. Whatever their fees:
     /// the owner sees each before paying, one above the usual
-    /// ([`crate::usual_fee`]) said so, and pays no more than she agreed.
+    /// ([`crate::usual_fee_msat`]) said so, and pays no more than she agreed.
     fn provider_offers(&self, invoice: &Payable) -> Result<Vec<InvoiceQuote>, LicashError> {
         let relays = hub_relays(&self.wallet)?;
         if relays.is_empty() {
             return Ok(Vec::new());
         }
-        let max_fee = u64::MAX;
+        let max_fee = Msat::MAX;
         let mut offers = Vec::new();
         for balance in self.wallet.balance()? {
             if balance.available <= invoice.amount {
@@ -176,14 +182,14 @@ impl Wallet {
             };
             offers.extend(found.into_iter().map(|p| InvoiceQuote {
                 hub: balance.hub.clone(),
-                amount: invoice.amount,
-                fee: p.quote.costs(),
+                amount_msat: invoice.amount.msat(),
+                fee_msat: p.quote.costs().msat(),
                 description: invoice.description.clone(),
                 provider: ViaProvider {
                     url: p.url,
                     name: p.name,
-                    fee: p.quote.fee,
-                    lock_fee: p.quote.lock_fee,
+                    fee_msat: p.quote.fee.msat(),
+                    lock_fee_msat: p.quote.lock_fee.msat(),
                     refund_blocks: p.quote.refund_blocks,
                 },
             }));
@@ -256,21 +262,21 @@ impl Wallet {
     /// code `code`, if given, whose address alone the provider learns.
     pub(super) fn provider_invoice(
         &self,
-        amount: u64,
+        amount: Msat,
         invoiced: bool,
         memo: Option<&str>,
         code: Option<u32>,
     ) -> Result<Option<Result<licash_wallet::Invoice, licash_wallet::Error>>, LicashError> {
         // Its fee, whether paid in notes, what it pays the wallet, at which
         // hub, through which.
-        let mut offers: Vec<(u64, bool, u64, String, String)> = Vec::new();
+        let mut offers: Vec<(Msat, bool, Msat, String, String)> = Vec::new();
         for (hub, provider) in self.receive_offers()? {
             let (terms, max) = (&provider.offer.terms, provider.offer.max);
             let paid = match invoiced {
                 true => super::before_fee(&terms.fee, amount),
                 false => amount,
             };
-            if paid == 0 || !(terms.min..=max).contains(&paid) {
+            if paid.is_zero() || !(terms.min..=max).contains(&paid) {
                 continue;
             }
             let fee = terms.fee.due(paid);

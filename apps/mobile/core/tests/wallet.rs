@@ -25,6 +25,7 @@ use bitcoin::{
     transaction, Amount, Block, BlockHash, CompressedPublicKey, OutPoint, ScriptBuf, Sequence,
     Transaction, TxIn, TxOut, Txid, Witness,
 };
+use licash::amount::Msat;
 use licash_api::Fee;
 use licash_chain_client::Source;
 use licash_hub::{Hub, Policy, Timing};
@@ -98,12 +99,15 @@ impl Net {
         let dir = tempfile::tempdir().unwrap();
         let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
         Hub::init(&seed, &db, MAX_POW).unwrap();
-        let fee = Fee { base: 1, ppm: 0 };
+        let fee = Fee {
+            base: Msat::sats(1),
+            ppm: 0,
+        };
         let policy = Policy {
             spend: fee,
             lock: fee,
             refund: fee,
-            output_msat: 0,
+            output_msat: Msat::ZERO,
             timing: TIMING,
         };
         let hub = Arc::new(Hub::open(&seed, &db, policy).unwrap());
@@ -112,7 +116,10 @@ impl Net {
         let backend = esplora::backend(chain);
         let source: Source = esplora::serve(backend.clone()).parse().unwrap();
         let config = deposit::Config {
-            fee: Fee { base: 100, ppm: 0 },
+            fee: Fee {
+                base: Msat::sats(100),
+                ppm: 0,
+            },
             min: 1_000,
             max: 4_000,
             depth: 2,
@@ -489,8 +496,9 @@ fn invalid(result: Result<impl std::fmt::Debug, LicashError>) -> String {
     }
 }
 
+/// What `wallet` holds in notes, in msat.
 fn notes(wallet: &Wallet) -> u64 {
-    wallet.balance().unwrap().notes
+    wallet.balance().unwrap().notes_msat
 }
 
 #[test]
@@ -544,7 +552,7 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     let bob = net.wallet("bob", net.height());
     let hubs = alice.hubs().unwrap();
     assert_eq!(hubs.len(), 1);
-    assert_eq!((hubs[0].fee_base, hubs[0].fee_ppm), (1, 0));
+    assert_eq!((hubs[0].fee_base_msat, hubs[0].fee_ppm), (1_000, 0));
     assert_eq!(
         hubs[0].deposits,
         Some(Range {
@@ -586,7 +594,10 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     assert_eq!(alice.balance().unwrap(), onchain);
     let history = alice.history().unwrap();
     assert_eq!(history.len(), 1);
-    assert_eq!((history[0].kind, history[0].amount), (Kind::Onchain, 3_000));
+    assert_eq!(
+        (history[0].kind, history[0].amount_msat),
+        (Kind::Onchain, 3_000_000)
+    );
     // Nothing new: nothing fetched.
     assert_eq!(scan(&alice, &light), (0, 0));
     assert_eq!(light.fetched(), [0; 0]);
@@ -595,14 +606,16 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     // under way until the deposit confirms at depth.
     let moving = alice.move_to_licash(light.clone()).unwrap();
     assert_eq!((moving.kind, moving.state), (Kind::Moved, State::Pending));
-    assert_eq!(moving.fee, 100);
+    assert_eq!(moving.fee_msat, 100_000);
     let sent = net.sent();
     assert_eq!(
         (sent.len(), sent[0].input.len(), sent[0].output.len()),
         (1, 1, 1)
     );
-    assert_eq!(sent[0].output[0].value.to_sat(), moving.amount + 100);
-    let fee = 3_000 - moving.amount - 100;
+    let moved = moving.amount_msat / 1_000;
+    assert_eq!(moving.amount_msat % 1_000, 0);
+    assert_eq!(sent[0].output[0].value.to_sat(), moved + 100);
+    let fee = 3_000 - moved - 100;
     assert_eq!(fee, 2 * sent[0].vsize() as u64);
     let moving_balance = Balance {
         moving: 3_000,
@@ -616,7 +629,7 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     alice.resume().unwrap();
     assert_eq!(scan(&alice, &light), (0, 0));
     let held = Balance {
-        notes: moving.amount,
+        notes_msat: moving.amount_msat,
         ..Balance::default()
     };
     assert_eq!(alice.balance().unwrap(), held);
@@ -638,39 +651,43 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     let held = notes(&alice);
     let open = bob.payment_code(None).unwrap();
     match alice.pay(open.text, Some(held + 1), None, None) {
-        Err(LicashError::Insufficient { needed, available }) => {
-            assert_eq!((needed, available), (held + 2, held));
+        Err(LicashError::Insufficient {
+            needed_msat,
+            available_msat,
+        }) => {
+            // The msat over and the hub's 1 sat on it.
+            assert_eq!((needed_msat, available_msat), (held + 1_001, held));
         }
         other => panic!("{other:?}"),
     }
     assert_eq!(notes(&alice), held);
 
     // Bob asks for 500 with a code naming his mailbox: she pays it there.
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
     let scanned = alice.scanned(asked.qr.clone()).unwrap();
     let wanted = Scanned::Code {
-        amount: Some(500),
+        amount_msat: Some(500_000),
         notes: true,
     };
     assert_eq!(scanned, wanted);
     let paid = alice.pay(asked.qr, None, None, None).unwrap();
     assert!(paid.delivered, "{paid:?}");
-    assert_eq!((paid.amount, &paid.hub), (500, &hubs[0].url));
+    assert_eq!((paid.amount_msat, &paid.hub), (500_000, &hubs[0].url));
     assert_eq!((paid.handover, paid.undelivered), (None, None));
-    assert_eq!(notes(&alice), moving.amount - 501);
+    assert_eq!(notes(&alice), moving.amount_msat - 501_000);
     let got = bob.collect().unwrap();
     assert_eq!(got.len(), 1);
-    assert_eq!((got[0].kind, got[0].amount), (Kind::Received, 500));
+    assert_eq!((got[0].kind, got[0].amount_msat), (Kind::Received, 500_000));
     // Each payment is taken once.
     assert!(bob.collect().unwrap().is_empty());
-    assert_eq!(notes(&bob), 500);
+    assert_eq!(notes(&bob), 500_000);
     let history = alice.history().unwrap();
     let sent = Activity {
         id: paid.id.clone(),
         kind: Kind::Sent,
         state: State::Done,
-        amount: 500,
-        fee: 1,
+        amount_msat: 500_000,
+        fee_msat: 1_000,
         detail: hubs[0].url.clone(),
         at: history[0].at,
         memo: None,
@@ -681,7 +698,7 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     // That hub keeps no payments, so no note with one: refused, nothing
     // paid, to pay without it if the user chooses.
     let refused = alice.pay(
-        bob.payment_code(Some(5)).unwrap().qr,
+        bob.payment_code(Some(5_000)).unwrap().qr,
         None,
         Some("hi".into()),
         None,
@@ -690,13 +707,13 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
         matches!(&refused, Err(LicashError::NoteUnkept { hub }) if *hub == hubs[0].url),
         "{refused:?}"
     );
-    assert_eq!(notes(&alice), moving.amount - 501);
+    assert_eq!(notes(&alice), moving.amount_msat - 501_000);
 
     // The mailbox's relay down: a payment to hand over, which Bob takes
     // once, and someone else not at all.
     net.relay.as_ref().unwrap().shutdown();
     let code = bob.payment_code(None).unwrap();
-    let paid = alice.pay(code.text, Some(100), None, None).unwrap();
+    let paid = alice.pay(code.text, Some(100_000), None, None).unwrap();
     assert!(!paid.delivered && paid.undelivered.is_some(), "{paid:?}");
     let handover = paid.handover.unwrap();
     assert_eq!(bob.scanned(handover.clone()).unwrap(), Scanned::Payment);
@@ -710,10 +727,13 @@ fn a_phone_paid_on_bitcoin_moves_it_to_notes_and_pays_in_them() {
     assert!(refused.contains("pays this wallet nothing"), "{refused}");
     assert_eq!(carol.hubs().unwrap().len(), 1);
     let received = bob.receive(handover.clone(), false).unwrap();
-    assert_eq!((received.kind, received.amount), (Kind::Received, 100));
+    assert_eq!(
+        (received.kind, received.amount_msat),
+        (Kind::Received, 100_000)
+    );
     assert!(invalid(bob.receive(handover, false)).contains("received already"));
-    assert_eq!(notes(&bob), 600);
-    assert_eq!(notes(&alice), moving.amount - 602);
+    assert_eq!(notes(&bob), 600_000);
+    assert_eq!(notes(&alice), moving.amount_msat - 602_000);
 }
 
 #[test]
@@ -771,9 +791,12 @@ fn a_phone_refuses_what_it_cannot_do_and_retries_an_uncertain_broadcast() {
 
     // Nothing paid on Bitcoin yet: too little to move.
     match alice.move_to_licash(light.clone()) {
-        Err(LicashError::Insufficient { needed, available }) => {
-            assert_eq!(available, 0);
-            assert!(needed > 1_100, "{needed}");
+        Err(LicashError::Insufficient {
+            needed_msat,
+            available_msat,
+        }) => {
+            assert_eq!(available_msat, 0);
+            assert!(needed_msat > 1_100_000, "{needed_msat}");
         }
         other => panic!("{other:?}"),
     }
@@ -783,20 +806,23 @@ fn a_phone_refuses_what_it_cannot_do_and_retries_an_uncertain_broadcast() {
     let elsewhere = Wallet::create(net.dir("mainnet"), Network::Bitcoin, 0, None).unwrap();
     let mainnet = elsewhere.payment_code(None).unwrap();
     assert!(invalid(alice.scanned(mainnet.text.clone())).contains("not on"));
-    assert!(invalid(alice.pay(mainnet.text, Some(10), None, None)).contains("not on"));
-    assert!(!invalid(alice.pay("garbage".into(), Some(10), None, None)).is_empty());
+    assert!(invalid(alice.pay(mainnet.text, Some(10_000), None, None)).contains("not on"));
+    assert!(!invalid(alice.pay("garbage".into(), Some(10_000), None, None)).is_empty());
     let bob = net.wallet("bob", 0);
-    let asking = bob.payment_code(Some(500)).unwrap();
+    let asking = bob.payment_code(Some(500_000)).unwrap();
     assert!(
-        invalid(alice.pay(asking.text.clone(), Some(400), None, None))
-            .contains("asks for 500, not 400")
+        invalid(alice.pay(asking.text.clone(), Some(400_500), None, None))
+            .contains("asks for 500 sat, not 400.5 sat")
     );
     let open = bob.payment_code(None).unwrap();
     assert!(invalid(alice.pay(open.text.clone(), None, None, None)).contains("does not say"));
     // No notes to pay with, and no Bitcoin address to fall back to: a
     // code pays in notes only.
-    let unfunded = invalid(alice.pay(open.text, Some(10), None, None));
-    assert!(unfunded.contains("holding 10 and the fee"), "{unfunded}");
+    let unfunded = invalid(alice.pay(open.text, Some(10_000), None, None));
+    assert!(
+        unfunded.contains("holding 10 sat and the fee"),
+        "{unfunded}"
+    );
     assert!(!unfunded.contains("on Bitcoin"), "{unfunded}");
     assert!(invalid(alice.receive("{}".into(), false)).contains("not a payment"));
     assert!(alice.history().unwrap().is_empty());
@@ -857,7 +883,7 @@ fn a_move_accepted_before_an_error_is_kept_and_rebroadcast_after_restart() {
     alice.resume().unwrap();
     scan(&alice, &light);
     assert_eq!(alice.balance().unwrap().moving, 0);
-    assert!(alice.balance().unwrap().notes > 0);
+    assert!(alice.balance().unwrap().notes_msat > 0);
 }
 
 #[test]
@@ -1010,8 +1036,8 @@ fn a_phone_sees_payments_to_its_fallback_address_on_their_way() {
     assert_eq!(incoming.len(), 1);
     let on_its_way = &incoming[0];
     assert_eq!(
-        (on_its_way.kind, on_its_way.state, on_its_way.amount),
-        (Kind::Onchain, State::Pending, 3_000)
+        (on_its_way.kind, on_its_way.state, on_its_way.amount_msat),
+        (Kind::Onchain, State::Pending, 3_000_000)
     );
     assert!(on_its_way
         .id
@@ -1136,7 +1162,7 @@ fn a_phone_pays_out_to_bitcoin_addresses_and_codes_of_hubs_it_does_not_trust() {
     let code = bob.payment_code(None).unwrap();
     assert_eq!(
         alice.scanned(code.qr.clone()).unwrap(),
-        Scanned::Visit { amount: None }
+        Scanned::Visit { amount_msat: None }
     );
     let onchain = bob.bitcoin_code(None).unwrap();
     let silent = onchain.silent.clone().unwrap();
@@ -1198,7 +1224,10 @@ fn a_phone_finds_the_hubs_announced_on_its_hubs_relays_but_those_it_uses() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].name.as_deref(), Some("another"));
     assert_eq!(found[0].hub.url, other.url);
-    assert_eq!((found[0].hub.fee_base, found[0].hub.fee_ppm), (1, 0));
+    assert_eq!(
+        (found[0].hub.fee_base_msat, found[0].hub.fee_ppm),
+        (1_000, 0)
+    );
     // Not added by finding it.
     assert_eq!(alice.hubs().unwrap().len(), 1);
 
@@ -1294,30 +1323,31 @@ fn a_phone_pays_a_code_as_quoted() {
     let held = notes(&alice);
     let bob = net.wallet("bob", net.height());
     let hub = bob.hubs().unwrap()[0].url.clone();
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
 
     // At the hub she trusts, holding enough there: no swap.
     let quote = alice.pay_quote(asked.qr.clone(), None).unwrap();
     let wanted = PayQuote {
         hub: hub.clone(),
-        amount: 500,
-        fee: 1,
+        amount_msat: 500_000,
+        fee_msat: 1_000,
         swap_from: None,
-        swapped: 0,
-        swap_fee: 0,
+        swapped_msat: 0,
+        swap_fee_msat: 0,
         trusted: true,
     };
     assert_eq!(quote, wanted);
     let paid = alice.pay(asked.qr.clone(), None, None, None).unwrap();
-    assert_eq!((paid.amount, &paid.hub), (500, &hub));
-    assert_eq!(notes(&alice), held - 501);
+    assert_eq!((paid.amount_msat, &paid.hub), (500_000, &hub));
+    assert_eq!(notes(&alice), held - 501_000);
 
-    // Quoted for another amount than paid: paid as without a quote.
+    // Quoted for another amount than paid: paid as without a quote. Of a
+    // fraction of a sat too.
     let open = bob.payment_code(None).unwrap();
-    alice.pay_quote(open.qr.clone(), Some(100)).unwrap();
-    let paid = alice.pay(open.qr, Some(200), None, None).unwrap();
-    assert_eq!(paid.amount, 200);
-    assert_eq!(notes(&alice), held - 501 - 201);
+    alice.pay_quote(open.qr.clone(), Some(100_000)).unwrap();
+    let paid = alice.pay(open.qr, Some(200_500), None, None).unwrap();
+    assert_eq!(paid.amount_msat, 200_500);
+    assert_eq!(notes(&alice), held - 501_000 - 201_500);
 }
 
 #[test]
@@ -1328,13 +1358,13 @@ fn a_phone_knows_what_paying_a_code_costs_without_the_network_and_pays_no_more()
     let held = notes(&alice);
     let bob = net.wallet("bob", net.height());
     let open = bob.payment_code(None).unwrap();
-    for amount in [500, 1_234, held / 3] {
+    for amount in [500_000, 1_234_567, held / 3] {
         let fee = alice
             .pay_fee(open.qr.clone(), Some(amount))
             .unwrap()
             .unwrap();
         let quote = alice.pay_quote(open.qr.clone(), Some(amount)).unwrap();
-        assert_eq!(quote.fee, fee, "paying {amount}");
+        assert_eq!(quote.fee_msat, fee, "paying {amount}");
         let before = notes(&alice);
         alice
             .pay(open.qr.clone(), Some(amount), None, None)
@@ -1343,7 +1373,7 @@ fn a_phone_knows_what_paying_a_code_costs_without_the_network_and_pays_no_more()
     }
     // More than held there: told over the network, by a quote.
     assert_eq!(alice.pay_fee(open.qr.clone(), Some(held)).unwrap(), None);
-    assert!(alice.pay_fee("garbage".into(), Some(10)).is_err());
+    assert!(alice.pay_fee("garbage".into(), Some(10_000)).is_err());
 }
 
 #[test]
@@ -1354,14 +1384,14 @@ fn a_phone_paying_now_answers_once_paid_and_mails_it_and_unlinks_after() {
     let held = notes(&alice);
     let bob = net.wallet("bob", net.height());
     let hub = bob.hubs().unwrap()[0].url.clone();
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
 
     // Answered once paid: neither delivered yet nor to hand over.
     let paid = alice.clone().pay_now(asked.qr, None, None, None).unwrap();
-    assert_eq!((paid.amount, &paid.hub), (500, &hub));
+    assert_eq!((paid.amount_msat, &paid.hub), (500_000, &hub));
     assert!(!paid.delivered, "{paid:?}");
     assert_eq!((&paid.handover, &paid.undelivered), (&None, &None));
-    assert_eq!(notes(&alice), held - 501);
+    assert_eq!(notes(&alice), held - 501_000);
 
     // In Bob's mailbox right after, and Alice's change unlinked.
     let waited = std::time::Instant::now();
@@ -1373,8 +1403,8 @@ fn a_phone_paying_now_answers_once_paid_and_mails_it_and_unlinks_after() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
     assert_eq!(got.len(), 1, "{got:?}");
-    assert_eq!((got[0].kind, got[0].amount), (Kind::Received, 500));
-    assert_eq!(notes(&bob), 500);
+    assert_eq!((got[0].kind, got[0].amount_msat), (Kind::Received, 500_000));
+    assert_eq!(notes(&bob), 500_000);
     let unlinked = |alice: &Wallet| {
         let sent = alice.notes_of(Kind::Sent, paid.id.clone()).unwrap();
         !sent.made.is_empty() && sent.made.iter().all(|n| n.linking == Linking::Unlinked)
@@ -1400,14 +1430,14 @@ fn a_phone_collecting_now_answers_once_taken_and_unlinks_after() {
     let light = Light::new(&net);
     let alice = funded(&net, &light, "alice");
     let bob = net.wallet("bob", net.height());
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
     let paid = alice.pay(asked.qr, None, None, None).unwrap();
     assert!(paid.delivered, "{paid:?}");
 
     let got = bob.clone().collect_now().unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
-    assert_eq!((got[0].kind, got[0].amount), (Kind::Received, 500));
-    assert_eq!(notes(&bob), 500);
+    assert_eq!((got[0].kind, got[0].amount_msat), (Kind::Received, 500_000));
+    assert_eq!(notes(&bob), 500_000);
     // Its notes unlinked right after.
     let unlinked = |bob: &Wallet| {
         let taken = bob.notes_of(Kind::Received, got[0].id.clone()).unwrap();
@@ -1420,7 +1450,7 @@ fn a_phone_collecting_now_answers_once_taken_and_unlinks_after() {
     assert!(unlinked(&bob));
     // Each payment is taken once.
     assert!(bob.clone().collect_now().unwrap().is_empty());
-    assert_eq!(notes(&bob), 500);
+    assert_eq!(notes(&bob), 500_000);
 }
 
 #[test]
@@ -1429,7 +1459,7 @@ fn a_phone_waiting_for_mail_wakes_as_its_relays_push_a_payment() {
     let light = Light::new(&net);
     let alice = funded(&net, &light, "alice");
     let bob = net.wallet("bob", net.height());
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
     // Not looked in yet: nothing pushes.
     assert!(!bob.wait_for_mail(0));
     assert!(bob.clone().collect_now().unwrap().is_empty());
@@ -1445,7 +1475,7 @@ fn a_phone_waiting_for_mail_wakes_as_its_relays_push_a_payment() {
     assert!(waiting.join().unwrap());
     let got = bob.clone().collect_now().unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
-    assert_eq!((got[0].kind, got[0].amount), (Kind::Received, 500));
+    assert_eq!((got[0].kind, got[0].amount_msat), (Kind::Received, 500_000));
 }
 
 #[test]
@@ -1457,7 +1487,7 @@ fn a_phone_keeps_contacts_by_name_one_to_each_wallet() {
     assert!(alice.contacts().unwrap().is_empty());
 
     // Bob's code asking 500: kept asking nothing, paid in notes.
-    let asking = bob.payment_code(Some(500)).unwrap();
+    let asking = bob.payment_code(Some(500_000)).unwrap();
     let kept = alice.save_contact(" Bob ".into(), asking.text).unwrap();
     assert_eq!(kept.name, "Bob");
     let code: PaymentCode = kept.code.parse().unwrap();
@@ -1466,7 +1496,7 @@ fn a_phone_keeps_contacts_by_name_one_to_each_wallet() {
     assert!(matches!(
         alice.scanned(kept.code.clone()).unwrap(),
         Scanned::Code {
-            amount: None,
+            amount_msat: None,
             notes: true
         }
     ));
@@ -1529,7 +1559,7 @@ fn a_phone_shows_the_notes_each_line_of_its_history_spent_and_made() {
     let moved = history.iter().find(|a| a.kind == Kind::Moved).unwrap();
     let got = alice.notes_of(Kind::Moved, moved.id.clone()).unwrap();
     assert!(got.spent.is_empty(), "{got:?}");
-    assert_eq!(got.made.iter().map(|n| n.amount).sum::<u64>(), held);
+    assert_eq!(got.made.iter().map(|n| n.amount_msat).sum::<u64>(), held);
     // Taken, then unlinked from the move.
     assert!(
         got.made.iter().all(|n| n.linking == Linking::Unlinked),
@@ -1541,12 +1571,12 @@ fn a_phone_shows_the_notes_each_line_of_its_history_spent_and_made() {
         .all(|n| !n.made_by_itself && n.spent_by.is_none()));
 
     let bob = net.wallet("bob", net.height());
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
     let paid = alice.pay(asked.qr, None, None, None).unwrap();
     let sent = alice.notes_of(Kind::Sent, paid.id.clone()).unwrap();
-    let spent: u64 = sent.spent.iter().map(|n| n.amount).sum();
-    let change: u64 = sent.made.iter().map(|n| n.amount).sum();
-    assert_eq!(spent, 501 + change, "{sent:?}");
+    let spent: u64 = sent.spent.iter().map(|n| n.amount_msat).sum();
+    let change: u64 = sent.made.iter().map(|n| n.amount_msat).sum();
+    assert_eq!(spent, 501_000 + change, "{sent:?}");
     assert!(sent
         .spent
         .iter()
@@ -1586,27 +1616,31 @@ fn a_phone_shows_whom_the_notes_a_payment_spent_paid_and_what_it_kept() {
     assert!(got.paid.is_empty(), "{got:?}");
 
     let bob = net.wallet("bob", net.height());
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
     let paid = alice.pay(asked.qr, None, None, None).unwrap();
     let sent = alice.notes_of(Kind::Sent, paid.id.clone()).unwrap();
-    let spent: u64 = sent.spent.iter().map(|n| n.amount).sum();
-    let parts: Vec<_> = sent.paid.iter().map(|p| (p.to, p.amount)).collect();
+    let spent: u64 = sent.spent.iter().map(|n| n.amount_msat).sum();
+    let parts: Vec<_> = sent.paid.iter().map(|p| (p.to, p.amount_msat)).collect();
     assert_eq!(
         parts,
         [
-            (PaidTo::Payee, 500),
-            (PaidTo::Hub, 1),
-            (PaidTo::Kept, spent - 501)
+            (PaidTo::Payee, 500_000),
+            (PaidTo::Hub, 1_000),
+            (PaidTo::Kept, spent - 501_000)
         ],
         "{sent:?}"
     );
     assert!(sent.paid.iter().all(|p| p.hub == paid.hub));
     for part in &sent.paid {
-        assert_eq!(part.notes.iter().sum::<u64>(), part.amount, "{part:?}");
+        assert_eq!(
+            part.notes_msat.iter().sum::<u64>(),
+            part.amount_msat,
+            "{part:?}"
+        );
     }
     // What it kept is its change, note for note.
-    let made: Vec<u64> = sent.made.iter().map(|n| n.amount).collect();
-    assert_eq!(sent.paid[2].notes, made);
+    let made: Vec<u64> = sent.made.iter().map(|n| n.amount_msat).collect();
+    assert_eq!(sent.paid[2].notes_msat, made);
 }
 
 #[test]
@@ -1617,18 +1651,18 @@ fn a_phone_offers_the_ways_it_could_pay_to_choose_from() {
     let held = notes(&alice);
     let bob = net.wallet("bob", net.height());
     let hub = bob.hubs().unwrap()[0].url.clone();
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
 
     // Holding enough at the payee's hub: one way, through no provider,
     // the one quoted.
     let offers = alice.pay_offers(asked.qr.clone(), None).unwrap();
     let quote = PayQuote {
         hub: hub.clone(),
-        amount: 500,
-        fee: 1,
+        amount_msat: 500_000,
+        fee_msat: 1_000,
         swap_from: None,
-        swapped: 0,
-        swap_fee: 0,
+        swapped_msat: 0,
+        swap_fee_msat: 0,
         trusted: true,
     };
     let direct = PayOffer {
@@ -1658,7 +1692,7 @@ fn a_phone_paying_while_its_hub_is_down_sends_the_payment_to_the_mailbox_once_ma
     let alice = funded(&net, &light, "alice");
     let held = notes(&alice);
     let bob = net.wallet("bob", net.height());
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
 
     // Its hub down: under way, and still so when resumed.
     net.down.store(true, Ordering::SeqCst);
@@ -1670,13 +1704,13 @@ fn a_phone_paying_while_its_hub_is_down_sends_the_payment_to_the_mailbox_once_ma
     // Back up: made when resumed, and sent to Bob's mailbox, once.
     net.down.store(false, Ordering::SeqCst);
     alice.resume().unwrap();
-    assert_eq!(notes(&alice), held - 501);
+    assert_eq!(notes(&alice), held - 501_000);
     let got = bob.collect().unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
-    assert_eq!((got[0].kind, got[0].amount), (Kind::Received, 500));
+    assert_eq!((got[0].kind, got[0].amount_msat), (Kind::Received, 500_000));
     alice.resume().unwrap();
     assert!(bob.collect().unwrap().is_empty());
-    assert_eq!(notes(&bob), 500);
+    assert_eq!(notes(&bob), 500_000);
     assert_eq!(alice.on_their_way().unwrap(), 0);
 
     // Paid with its hub up: sent at once, nothing kept to send later.
@@ -1684,7 +1718,7 @@ fn a_phone_paying_while_its_hub_is_down_sends_the_payment_to_the_mailbox_once_ma
     assert!(paid.delivered, "{paid:?}");
     alice.resume().unwrap();
     assert_eq!(bob.collect().unwrap().len(), 1);
-    assert_eq!(notes(&bob), 1_000);
+    assert_eq!(notes(&bob), 1_000_000);
 }
 
 #[test]
@@ -1695,22 +1729,22 @@ fn a_phone_paying_a_code_at_a_hub_keeping_it_is_done_once_released_and_collected
     let held = notes(&alice);
     let bob = net.wallet("bob", net.height());
     let hub = bob.hubs().unwrap()[0].url.clone();
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
 
     // Kept at the hub for Bob: nothing mailed, nothing to hand over.
     let paid = alice.pay(asked.qr.clone(), None, None, None).unwrap();
-    assert_eq!((paid.amount, &paid.hub), (500, &hub));
+    assert_eq!((paid.amount_msat, &paid.hub), (500_000, &hub));
     assert!(paid.kept && !paid.delivered, "{paid:?}");
     assert_eq!((&paid.handover, &paid.undelivered), (&None, &None));
-    assert_eq!(notes(&alice), held - 501);
+    assert_eq!(notes(&alice), held - 501_000);
     assert_eq!(alice.on_their_way().unwrap(), 1);
 
     // Bob collects it there, once, and tells Alice so through the hub.
     let got = bob.collect().unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
-    assert_eq!((got[0].kind, got[0].amount), (Kind::Received, 500));
+    assert_eq!((got[0].kind, got[0].amount_msat), (Kind::Received, 500_000));
     assert!(bob.collect().unwrap().is_empty());
-    assert_eq!(notes(&bob), 500);
+    assert_eq!(notes(&bob), 500_000);
     alice.resume().unwrap();
     assert_eq!(alice.on_their_way().unwrap(), 0);
 
@@ -1719,7 +1753,7 @@ fn a_phone_paying_a_code_at_a_hub_keeping_it_is_done_once_released_and_collected
     assert!(paid.kept && paid.handover.is_none(), "{paid:?}");
     let got = bob.clone().collect_now().unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
-    assert_eq!(notes(&bob), 1_000);
+    assert_eq!(notes(&bob), 1_000_000);
 }
 
 #[test]
@@ -1728,7 +1762,7 @@ fn a_phone_tells_whom_it_pays_a_note_and_learns_who_paid_it() {
     let light = Light::new(&net);
     let alice = funded(&net, &light, "alice");
     let bob = net.wallet("bob", net.height());
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
 
     let note = Some("  for the  pizza ".into());
     let paid = alice.pay(asked.qr.clone(), None, note, Some(0)).unwrap();
@@ -1772,7 +1806,7 @@ fn a_phone_names_the_contacts_its_payments_went_to_and_came_from() {
     let light = Light::new(&net);
     let alice = funded(&net, &light, "alice");
     let bob = net.wallet("bob", net.height());
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
     let paid = alice.pay(asked.qr.clone(), None, None, Some(0)).unwrap();
     let got = bob.collect().unwrap();
     let sent = alice.history().unwrap();
@@ -1815,7 +1849,7 @@ fn a_phone_is_paid_at_an_extra_code_apart_from_its_own_and_shows_each_payment() 
     let shown = made.code.clone().expect("a code at its hubs");
     let own = bob.payment_code(None).unwrap();
     assert_ne!(shown.text, own.text);
-    let asked = bob.extra_code(1, Some(500)).unwrap();
+    let asked = bob.extra_code(1, Some(500_000)).unwrap();
 
     // Alice pays it, telling who pays: an extra code of her own.
     let alices = alice.add_code("Alice online".into()).unwrap();
@@ -1829,14 +1863,14 @@ fn a_phone_is_paid_at_an_extra_code_apart_from_its_own_and_shows_each_payment() 
     assert_eq!(got.len(), 1, "{got:#?}");
     let line = &got[0];
     assert_eq!(
-        (line.id.as_str(), line.amount, line.kind),
-        (paid.id.as_str(), 500, Kind::Received)
+        (line.id.as_str(), line.amount_msat, line.kind),
+        (paid.id.as_str(), 500_000, Kind::Received)
     );
     assert_eq!(line.code.as_deref(), Some("Bob online"));
     assert_eq!(line.memo.as_deref(), Some("for the pizza"));
     assert_eq!(line.from, alices.code.map(|c| c.text));
-    assert!(line.fee > 0 && line.state == State::Done, "{line:?}");
-    assert_eq!(notes(&bob), 500 - line.fee);
+    assert!(line.fee_msat > 0 && line.state == State::Done, "{line:?}");
+    assert_eq!(notes(&bob), 500_000 - line.fee_msat);
     let history = bob.history().unwrap();
     assert_eq!(history, got, "the payment on not shown itself");
     assert!(matches!(
@@ -1845,8 +1879,12 @@ fn a_phone_is_paid_at_an_extra_code_apart_from_its_own_and_shows_each_payment() 
     ));
     let codes = bob.codes().unwrap();
     assert_eq!(
-        (codes[0].received, codes[0].payments, codes[0].fees),
-        (500, 1, line.fee)
+        (
+            codes[0].received_msat,
+            codes[0].payments,
+            codes[0].fees_msat
+        ),
+        (500_000, 1, line.fee_msat)
     );
     assert!(bob.collect().unwrap().is_empty());
 }
@@ -1857,7 +1895,7 @@ fn a_phone_paying_a_code_naming_no_mailbox_hands_it_over_though_its_hub_keeps_it
     let light = Light::new(&net);
     let alice = funded(&net, &light, "alice");
     let bob = net.wallet("bob", net.height());
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
     // Bob's code, its mailbox left out.
     let mut code: PaymentCode = asked.text.parse().unwrap();
     code.licash.as_mut().unwrap().mailbox = None;
@@ -1868,7 +1906,7 @@ fn a_phone_paying_a_code_naming_no_mailbox_hands_it_over_though_its_hub_keeps_it
     // Collected at the hub, or handed over: taken once.
     assert_eq!(bob.collect().unwrap().len(), 1);
     assert!(invalid(bob.receive(handover, false)).contains("received already"));
-    assert_eq!(notes(&bob), 500);
+    assert_eq!(notes(&bob), 500_000);
     // Handed again, the same payment.
     assert_eq!(alice.handover(paid.id.clone()).unwrap(), handed);
 }
@@ -1879,15 +1917,18 @@ fn a_phone_paying_a_code_with_a_mailbox_can_hand_the_payment_over_too_at_once() 
     let light = Light::new(&net);
     let alice = funded(&net, &light, "alice");
     let bob = net.wallet("bob", net.height());
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
     let paid = alice.clone().pay_now(asked.qr, None, None, None).unwrap();
     // Handed over another way as well (phones tapped), as soon as paid: taken once.
     let payment = alice.handover(paid.id.clone()).unwrap();
     let taken = bob.receive(payment.clone(), false).unwrap();
-    assert_eq!((taken.id.as_str(), taken.amount), (paid.id.as_str(), 500));
+    assert_eq!(
+        (taken.id.as_str(), taken.amount_msat),
+        (paid.id.as_str(), 500_000)
+    );
     bob.collect().unwrap();
     assert!(invalid(bob.receive(payment, false)).contains("received already"));
-    assert_eq!(notes(&bob), 500);
+    assert_eq!(notes(&bob), 500_000);
 }
 
 #[test]
@@ -1897,15 +1938,15 @@ fn a_phone_takes_a_payment_handed_over_to_one_of_its_extra_codes() {
     let alice = funded(&net, &light, "alice");
     let bob = net.wallet("bob", net.height());
     bob.add_code("Bob online".into()).unwrap();
-    let asked = bob.extra_code(1, Some(500)).unwrap();
+    let asked = bob.extra_code(1, Some(500_000)).unwrap();
     let paid = alice.pay(asked.qr, None, None, None).unwrap();
     let handover = paid.handover.expect("no mailbox at an extra code");
 
     // Handed over before collected: taken at the code, its line the code's.
     let taken = bob.receive(handover.clone(), false).unwrap();
     assert_eq!(
-        (taken.id.as_str(), taken.amount, taken.kind),
-        (paid.id.as_str(), 500, Kind::Received)
+        (taken.id.as_str(), taken.amount_msat, taken.kind),
+        (paid.id.as_str(), 500_000, Kind::Received)
     );
     assert_eq!(taken.code.as_deref(), Some("Bob online"));
     assert!(invalid(bob.receive(handover, false)).contains("received already"));
@@ -1917,8 +1958,8 @@ fn a_phone_takes_a_payment_handed_over_to_one_of_its_extra_codes() {
         .into_iter()
         .find(|a| a.id == paid.id)
         .unwrap();
-    assert!(line.state == State::Done && line.fee > 0, "{line:?}");
-    assert_eq!(notes(&bob), 500 - line.fee);
+    assert!(line.state == State::Done && line.fee_msat > 0, "{line:?}");
+    assert_eq!(notes(&bob), 500_000 - line.fee_msat);
 }
 
 /// HTTP to a hub, losing every request that posts.
@@ -2015,7 +2056,7 @@ fn a_move_whose_payment_is_in_a_block_is_moving_until_its_notes_arrive() {
     net.confirm_sent();
     assert_eq!(scan(&alice, &light).1, 0);
     let confirmed = Balance {
-        moving: moving.amount,
+        moving: moving.amount_msat / 1_000,
         ..Balance::default()
     };
     assert_eq!(alice.balance().unwrap(), confirmed);
@@ -2026,7 +2067,7 @@ fn a_move_whose_payment_is_in_a_block_is_moving_until_its_notes_arrive() {
     net.round();
     alice.resume().unwrap();
     let held = Balance {
-        notes: moving.amount,
+        notes_msat: moving.amount_msat,
         ..Balance::default()
     };
     assert_eq!(alice.balance().unwrap(), held);
@@ -2089,7 +2130,7 @@ fn a_phone_shows_what_a_move_cost_and_how_deep_its_payment_is() {
     assert_eq!(alice.details(Kind::Onchain, id).unwrap(), coin);
     let paid = |confirmations, height| Onchain {
         txid: txid.clone(),
-        fee: Some(3_000 - moving.amount - 100),
+        fee: Some(3_000 - moving.amount_msat / 1_000 - 100),
         height,
         confirmations,
     };
@@ -2107,7 +2148,7 @@ fn a_phone_shows_what_a_move_cost_and_how_deep_its_payment_is() {
             refund,
         } => {
             assert_eq!((hub, hash), (url.clone(), moving.id.clone()));
-            assert_eq!(pays, Some(moving.amount + 100));
+            assert_eq!(pays, Some(moving.amount_msat / 1_000 + 100));
             let address: bitcoin::Address<bitcoin::address::NetworkUnchecked> =
                 address.unwrap().parse().unwrap();
             let script = address.assume_checked().script_pubkey();
@@ -2155,7 +2196,7 @@ fn a_phone_whose_hub_opens_no_contracts_has_none_and_keeps_no_file_for_them() {
     assert!(alice.contracts().unwrap().is_empty());
     assert!(alice.resume_contracts(light.clone()).unwrap().is_empty());
     let balance = alice.balance().unwrap();
-    assert_eq!((balance.covered, balance.opening), (0, 0));
+    assert_eq!((balance.covered_msat, balance.opening), (0, 0));
     // Asked anyway: refused, and nothing kept.
     let quoted = invalid(alice.contract_quote(hub.url.clone()));
     assert!(quoted.contains("opens no contracts"), "{quoted}");
@@ -2211,7 +2252,10 @@ fn a_phone_pays_a_hub_charging_more_than_its_contract_opened_under_once_approved
     let hub = alice.hubs().unwrap().remove(0);
     // No contract: no hub is held to anything, and nothing is made.
     assert!(alice.fees_raised().unwrap().is_empty());
-    let one = Rate { base: 1, ppm: 0 };
+    let one = Rate {
+        base_msat: 1_000,
+        ppm: 0,
+    };
     let charged = Fees {
         spend: one,
         lock: one,
@@ -2226,11 +2270,14 @@ fn a_phone_pays_a_hub_charging_more_than_its_contract_opened_under_once_approved
     drop(alice);
 
     // Her contract there opened while a payment was free.
-    let free = r#"{"spend":{"base":0,"ppm":0},"lock":{"base":1,"ppm":0},"refund":{"base":1,"ppm":0},"output_msat":0}"#;
+    let free = r#"{"spend":{"base_msat":0,"ppm":0},"lock":{"base_msat":1000,"ppm":0},"refund":{"base_msat":1000,"ppm":0},"output_msat":0}"#;
     contract_under(&dir, &hub.url, free);
     let alice = Wallet::open(dir.clone(), None).unwrap();
     let agreed = Fees {
-        spend: Rate { base: 0, ppm: 0 },
+        spend: Rate {
+            base_msat: 0,
+            ppm: 0,
+        },
         ..charged
     };
     let raised = vec![FeesRaised {
@@ -2239,7 +2286,7 @@ fn a_phone_pays_a_hub_charging_more_than_its_contract_opened_under_once_approved
         agreed,
     }];
     assert_eq!(alice.fees_raised().unwrap(), raised);
-    let asked = bob.payment_code(Some(500)).unwrap();
+    let asked = bob.payment_code(Some(500_000)).unwrap();
     let refused = alice.pay(asked.qr.clone(), None, None, None).unwrap_err();
     assert!(
         matches!(&refused, LicashError::FeesRaised { hub: at } if *at == hub.url),
@@ -2252,13 +2299,16 @@ fn a_phone_pays_a_hub_charging_more_than_its_contract_opened_under_once_approved
     alice.approve_fees(hub.url.clone(), charged).unwrap();
     assert!(alice.fees_raised().unwrap().is_empty());
     let paid = alice.pay(asked.qr, None, None, None).unwrap();
-    assert_eq!(paid.amount, 500);
-    assert_eq!(notes(&alice), held - 501);
+    assert_eq!(paid.amount_msat, 500_000);
+    assert_eq!(notes(&alice), held - 501_000);
     drop(alice);
     let alice = Wallet::open(dir.clone(), None).unwrap();
     assert!(alice.fees_raised().unwrap().is_empty());
-    let asked = bob.payment_code(Some(100)).unwrap();
-    assert_eq!(alice.pay(asked.qr, None, None, None).unwrap().amount, 100);
+    let asked = bob.payment_code(Some(100_000)).unwrap();
+    assert_eq!(
+        alice.pay(asked.qr, None, None, None).unwrap().amount_msat,
+        100_000
+    );
     drop(alice);
 
     // Her contracts unreadable: what they agreed unknown, a hub charging
@@ -2281,9 +2331,18 @@ fn a_phone_pays_a_hub_charging_more_than_its_contract_opened_under_once_approved
     version(kept + 1);
     let alice = Wallet::open(dir.clone(), None).unwrap();
     let nothing = Fees {
-        spend: Rate { base: 0, ppm: 0 },
-        lock: Rate { base: 0, ppm: 0 },
-        refund: Rate { base: 0, ppm: 0 },
+        spend: Rate {
+            base_msat: 0,
+            ppm: 0,
+        },
+        lock: Rate {
+            base_msat: 0,
+            ppm: 0,
+        },
+        refund: Rate {
+            base_msat: 0,
+            ppm: 0,
+        },
         output_msat: 0,
     };
     let raised = vec![FeesRaised {
@@ -2292,7 +2351,7 @@ fn a_phone_pays_a_hub_charging_more_than_its_contract_opened_under_once_approved
         agreed: nothing,
     }];
     assert_eq!(alice.fees_raised().unwrap(), raised);
-    let asked = bob.payment_code(Some(100)).unwrap();
+    let asked = bob.payment_code(Some(100_000)).unwrap();
     let refused = alice.pay(asked.qr.clone(), None, None, None).unwrap_err();
     assert!(
         matches!(refused, LicashError::FeesRaised { .. }),
@@ -2302,7 +2361,10 @@ fn a_phone_pays_a_hub_charging_more_than_its_contract_opened_under_once_approved
     // Readable again: paid.
     version(kept);
     let alice = Wallet::open(dir, None).unwrap();
-    assert_eq!(alice.pay(asked.qr, None, None, None).unwrap().amount, 100);
+    assert_eq!(
+        alice.pay(asked.qr, None, None, None).unwrap().amount_msat,
+        100_000
+    );
 }
 
 #[test]
@@ -2342,35 +2404,39 @@ fn a_phone_previews_and_optimizes_notes_and_shows_the_fee_in_its_history() {
     let light = Light::new(&net);
     let bob = funded(&net, &light, "bob");
     let alice = net.wallet("alice", net.height());
-    let code = alice.payment_code(Some(64)).unwrap();
+    let code = alice.payment_code(Some(64_000)).unwrap();
     let paid = bob.pay(code.qr, None, None, None).unwrap();
     alice.receive(paid.handover.unwrap(), false).unwrap();
     alice.resume().unwrap();
-    assert_eq!(notes(&alice), 64);
+    assert_eq!(notes(&alice), 64_000);
     assert_eq!(alice.maintain_notes().unwrap(), 0);
     let hub = alice.hubs().unwrap()[0].url.clone();
     let quote = alice.optimization_quote(hub.clone()).unwrap().unwrap();
-    assert_eq!((quote.id, quote.fee, quote.notes_before), (None, 1, 1));
+    assert_eq!(
+        (quote.id, quote.fee_msat, quote.notes_before),
+        (None, 1_000, 1)
+    );
     assert!((18..=24).contains(&quote.notes_after));
-    assert!(invalid(alice.optimize_notes(hub.clone(), 0)).contains("more than the limit"));
-    let done = alice.optimize_notes(hub.clone(), 1).unwrap().unwrap();
+    assert!(invalid(alice.optimize_notes(hub.clone(), 999)).contains("more than the limit"));
+    let done = alice.optimize_notes(hub.clone(), 1_000).unwrap().unwrap();
     assert_eq!(done.notes_after, quote.notes_after);
-    assert_eq!(notes(&alice), 63);
+    assert_eq!(notes(&alice), 63_000);
     let id = done.id.unwrap();
     let history = alice.history().unwrap();
     let optimized = history.iter().find(|a| a.kind == Kind::Optimized).unwrap();
     assert_eq!(optimized.id, id);
     assert_eq!(
-        (optimized.state, optimized.amount, optimized.fee),
-        (State::Done, 0, 1)
+        (optimized.state, optimized.amount_msat, optimized.fee_msat),
+        (State::Done, 0, 1_000)
     );
     assert_eq!(
         alice.details(Kind::Optimized, id.clone()).unwrap(),
         Details::Notes { hub }
     );
     let changed = alice.notes_of(Kind::Optimized, id).unwrap();
-    assert_eq!(changed.spent.iter().map(|n| n.amount).sum::<u64>(), 64);
-    assert_eq!(changed.made.iter().map(|n| n.amount).sum::<u64>(), 63);
+    let sum = |notes: &[licash_mobile::NoteLine]| notes.iter().map(|n| n.amount_msat).sum::<u64>();
+    assert_eq!(sum(&changed.spent), 64_000);
+    assert_eq!(sum(&changed.made), 63_000);
     assert_eq!(alice.maintain_notes().unwrap(), 0);
 }
 
@@ -2464,7 +2530,7 @@ fn a_phone_takes_back_the_coins_of_a_move_whose_notes_it_never_claimed() {
     let moving = alice.move_to_licash(light.clone()).unwrap();
     let sent = net.sent();
     let funding = OutPoint::new(sent[0].compute_txid(), 0);
-    let pays = moving.amount + 100;
+    let pays = moving.amount_msat / 1_000 + 100;
     assert_eq!(sent[0].output[0].value.to_sat(), pays);
     let timeout = match alice.details(Kind::Moved, moving.id.clone()).unwrap() {
         Details::Moved { timeout, .. } => timeout.unwrap(),
@@ -2479,7 +2545,7 @@ fn a_phone_takes_back_the_coins_of_a_move_whose_notes_it_never_claimed() {
         net.round();
     }
     alice.resume().unwrap();
-    assert_eq!(alice.balance().unwrap().notes, 0);
+    assert_eq!(alice.balance().unwrap().notes_msat, 0);
     let refunds = |net: &Net| -> Vec<Transaction> {
         let sent = net.sent().into_iter();
         let spending = sent.filter(|t| t.input.iter().any(|i| i.previous_output == funding));
@@ -2530,7 +2596,7 @@ fn moved_unclaimed(net: &Net, light: &Arc<Light>, alice: &Wallet) -> (OutPoint, 
     let moving = alice.move_to_licash(light.clone()).unwrap();
     let sent = net.sent();
     let funding = OutPoint::new(sent[0].compute_txid(), 0);
-    let pays = moving.amount + 100;
+    let pays = moving.amount_msat / 1_000 + 100;
     assert_eq!(sent[0].output[0].value.to_sat(), pays);
     let timeout = match alice.details(Kind::Moved, moving.id.clone()).unwrap() {
         Details::Moved { timeout, .. } => timeout.unwrap(),
@@ -2561,7 +2627,7 @@ fn a_phone_takes_back_the_coins_of_a_move_its_hub_never_locked_to_it_as_far_as_i
     // Moving, paid in a block: no longer her coin, not yet her notes.
     scan(&alice, &light);
     let balance = alice.balance().unwrap();
-    assert_eq!((balance.onchain, balance.notes), (0, 0));
+    assert_eq!((balance.onchain, balance.notes_msat), (0, 0));
     assert_eq!(balance.moving, pays - 100);
 
     // Still open as far as she knows, no lock to her ever seen: not
@@ -2705,10 +2771,10 @@ fn a_phone_counts_what_it_did_and_what_it_cost_and_replays_its_balance() {
     let hub = alice.holdings().unwrap()[0].hub.clone();
     // A payment in notes, its change to optimize.
     let bob = net.wallet("bob", net.height());
-    let code = bob.payment_code(Some(200)).unwrap();
+    let code = bob.payment_code(Some(200_000)).unwrap();
     let paid = alice.pay(code.qr, None, None, None).unwrap();
     alice.resume().unwrap();
-    let done = alice.optimize_notes(hub, 1).unwrap().unwrap();
+    let done = alice.optimize_notes(hub, 1_000).unwrap().unwrap();
 
     let stats = alice.stats(light.clone()).unwrap();
     let of = |flow: Flow, way: Way| {
@@ -2722,34 +2788,48 @@ fn a_phone_counts_what_it_did_and_what_it_cost_and_replays_its_balance() {
     let came = of(Flow::Received, Way::Bitcoin);
     assert_eq!(came.len(), 1, "{:?}", stats.events);
     assert_eq!(
-        (came[0].amount, came[0].fee, came[0].state),
-        (3_000, 0, State::Done)
+        (came[0].amount_msat, came[0].fee_msat, came[0].state),
+        (3_000_000, 0, State::Done)
     );
     assert!(came[0].at.is_some());
     let moved = of(Flow::Moved, Way::Bitcoin);
     assert_eq!(moved.len(), 1, "{:?}", stats.events);
     let history = alice.history().unwrap();
     let line = history.iter().find(|a| a.kind == Kind::Moved).unwrap();
-    assert_eq!((moved[0].amount, moved[0].fee), (line.amount, line.fee));
-    assert_eq!(moved[0].hub_fee, Some(line.fee));
+    assert_eq!(
+        (moved[0].amount_msat, moved[0].fee_msat),
+        (line.amount_msat, line.fee_msat)
+    );
+    assert_eq!(moved[0].hub_fee_msat, Some(line.fee_msat));
 
     // The payment in notes, the hub's fee on it.
     let sent = of(Flow::Sent, Way::Licash);
-    assert_eq!((sent.len(), sent[0].amount), (1, 200), "{:?}", stats.events);
-    assert_eq!((sent[0].id.as_str(), sent[0].fee), (paid.id.as_str(), 1));
+    assert_eq!(
+        (sent.len(), sent[0].amount_msat),
+        (1, 200_000),
+        "{:?}",
+        stats.events
+    );
+    assert_eq!(
+        (sent[0].id.as_str(), sent[0].fee_msat),
+        (paid.id.as_str(), 1_000)
+    );
 
     // The optimization, its fee its own.
     let optimized = of(Flow::Optimized, Way::Licash);
     assert_eq!(optimized.len(), 1);
     assert_eq!(optimized[0].id, done.id.unwrap());
-    assert_eq!((optimized[0].amount, optimized[0].fee), (0, 1));
+    assert_eq!(
+        (optimized[0].amount_msat, optimized[0].fee_msat),
+        (0, 1_000)
+    );
 
     // Fees add up to the history's.
-    let total: u64 = stats.events.iter().map(|e| e.fee).sum();
+    let total: u64 = stats.events.iter().map(|e| e.fee_msat).sum();
     let shown: u64 = history
         .iter()
         .filter(|a| a.state == State::Done)
-        .map(|a| a.fee)
+        .map(|a| a.fee_msat)
         .sum();
     assert_eq!(total, shown, "{:?}", stats.events);
 
@@ -2759,17 +2839,20 @@ fn a_phone_counts_what_it_did_and_what_it_cost_and_replays_its_balance() {
     let [point] = &alice.balance_over(vec![now], light.clone()).unwrap()[..] else {
         panic!("one point");
     };
-    assert_eq!(point.licash, balance.notes + balance.notes_pending);
-    assert_eq!(point.bitcoin, balance.onchain);
     assert_eq!(
-        point.hubs.iter().map(|h| h.amount).sum::<u64>(),
-        point.licash
+        point.licash_msat,
+        balance.notes_msat + balance.notes_pending_msat
+    );
+    assert_eq!(point.bitcoin_msat, balance.onchain * 1_000);
+    assert_eq!(
+        point.hubs.iter().map(|h| h.amount_msat).sum::<u64>(),
+        point.licash_msat
     );
     // And before anything, nothing.
     let [before] = &alice.balance_over(vec![0], light.clone()).unwrap()[..] else {
         panic!("one point");
     };
-    assert_eq!((before.licash, before.bitcoin), (0, 0));
+    assert_eq!((before.licash_msat, before.bitcoin_msat), (0, 0));
 }
 
 /// A swap provider on a local port taking deposits on Bitcoin for notes at
@@ -2801,7 +2884,7 @@ impl Depositing {
             (&net.hub, &seed, &net.url),
             MAX_POW,
             &wallet.address(),
-            3_000,
+            Msat::sats(3_000),
         );
         let (hub, chain) = (net.url.clone(), net.source.clone());
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -2815,14 +2898,20 @@ impl Depositing {
                 wallet.add_hub(&hub).await.unwrap();
                 wallet.receive(&stocked).unwrap();
                 let config = licash_swaps::Config {
-                    fee: Fee { base: 1, ppm: 0 },
-                    min: 5,
-                    max: 5_000,
+                    fee: Fee {
+                        base: Msat::sats(1),
+                        ppm: 0,
+                    },
+                    min: Msat::sats(5),
+                    max: Msat::sats(5_000),
                     margin: 6,
                     confirm: 4,
                 };
                 let terms = licash_swaps::DepositTerms {
-                    fee: Fee { base: 1, ppm: 0 },
+                    fee: Fee {
+                        base: Msat::sats(1),
+                        ppm: 0,
+                    },
                     miner: 200,
                     min: 100,
                     max: 5_000,
@@ -2939,13 +3028,14 @@ fn a_phone_moves_a_coin_to_notes_through_a_provider_announced_before_its_hub() {
     // and 200 for its claim's miners, not the hub's 100.
     let moving = alice.move_to_licash(light.clone()).unwrap();
     assert_eq!((moving.kind, moving.state), (Kind::Moved, State::Pending));
-    assert_eq!(moving.fee, 201);
+    assert_eq!(moving.fee_msat, 201_000);
     let sent = net.sent();
     assert_eq!((sent.len(), sent[0].output.len()), (1, 1));
     let paid = OutPoint::new(sent[0].compute_txid(), 0);
-    assert_eq!(sent[0].output[0].value.to_sat(), moving.amount + 201);
+    let amount = moving.amount_msat / 1_000;
+    assert_eq!(sent[0].output[0].value.to_sat(), amount + 201);
     assert_eq!(
-        3_000 - moving.amount - 201,
+        3_000 - amount - 201,
         2 * sent[0].vsize() as u64,
         "the coin, whole"
     );
@@ -2962,7 +3052,7 @@ fn a_phone_moves_a_coin_to_notes_through_a_provider_announced_before_its_hub() {
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    assert_eq!(notes(&alice), moving.amount);
+    assert_eq!(notes(&alice), moving.amount_msat);
     let history = alice.history().unwrap();
     let moved = history.iter().find(|a| a.id == moving.id).unwrap();
     assert_eq!(moved.state, State::Done, "{history:#?}");

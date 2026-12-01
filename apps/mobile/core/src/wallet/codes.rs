@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use licash_wallet::CodeActivity;
+use licash_wallet::{CodeActivity, Msat};
 
 use super::Wallet;
 use crate::{Activity, Code, ExtraCode, Kind, LicashError, State};
@@ -31,10 +31,11 @@ impl Wallet {
         code.ok_or_else(|| LicashError::failed("an extra address made, then gone"))
     }
 
-    /// Extra code `index`, asking `amount` if given, at the wallet's hubs.
-    pub fn extra_code(&self, index: u32, amount: Option<u64>) -> Result<Code, LicashError> {
+    /// Extra code `index`, asking `amount_msat` if given, at the wallet's
+    /// hubs.
+    pub fn extra_code(&self, index: u32, amount_msat: Option<u64>) -> Result<Code, LicashError> {
         let mut code = self.wallet.extra_code(index, &self.code_hubs()?)?;
-        code.amount = amount.filter(|a| *a > 0);
+        code.amount = amount_msat.filter(|a| *a > 0).map(crate::msat);
         Ok(Code {
             text: code.to_string(),
             qr: code.qr(),
@@ -55,9 +56,9 @@ impl Wallet {
             label: at.code.label.clone(),
             created_at: at.code.created_at,
             code,
-            received: at.received.iter().map(|r| r.amount).sum(),
+            received_msat: at.received.iter().map(|r| r.amount.msat()).sum(),
             payments: u32::try_from(at.received.len()).unwrap_or(u32::MAX),
-            fees: at.swept.iter().map(|s| s.fee).sum(),
+            fees_msat: at.swept.iter().map(|s| s.fee.msat()).sum(),
         })
     }
 
@@ -91,15 +92,15 @@ fn lines(at: &CodeActivity) -> Vec<Activity> {
         let done = sweep.state == licash_wallet::State::Done;
         let last = group.len().saturating_sub(1);
         for (i, r) in group.into_iter().enumerate() {
-            let fee = if i == last { sweep.fee } else { 0 };
+            let fee = if i == last { sweep.fee } else { Msat::ZERO };
             lines.push(line(at, r, fee, done));
         }
     }
-    lines.extend(taken.map(|r| line(at, r, 0, false)));
+    lines.extend(taken.map(|r| line(at, r, Msat::ZERO, false)));
     lines
 }
 
-fn line(at: &CodeActivity, received: &licash_wallet::Received, fee: u64, done: bool) -> Activity {
+fn line(at: &CodeActivity, received: &licash_wallet::Received, fee: Msat, done: bool) -> Activity {
     let note = at.notes.get(&received.id);
     let from = note.and_then(|n| n.from.clone()).map(|licash| {
         licash_wallet::PaymentCode {
@@ -114,8 +115,8 @@ fn line(at: &CodeActivity, received: &licash_wallet::Received, fee: u64, done: b
         id: received.id.clone(),
         kind: Kind::Received,
         state: if done { State::Done } else { State::Pending },
-        amount: received.amount,
-        fee,
+        amount_msat: received.amount.msat(),
+        fee_msat: fee.msat(),
         detail: received.hub.clone(),
         at: Some(received.received_at),
         memo: note.and_then(|n| n.text.clone()),

@@ -5,8 +5,7 @@
 //! bridge exported, for the phone's recoveries to claim should its hub
 //! stop cooperating ([`licash_wallet::Wallet::import_notes`]).
 //!
-//! Bridges count in millisatoshis; what this shows is in satoshis, whole
-//! ones down.
+//! Bridges count in millisatoshis, as notes do, and so does this.
 
 use licash_api::bridge::{self, Budget, Connect, Direction, Permission};
 use licash_wallet::{AddedBridge, BridgeRules};
@@ -24,8 +23,8 @@ pub struct Bridge {
     /// Whether anyone may keep an account there, or only its owner.
     pub open: bool,
     /// The most an account may hold, and one payment be, if bounded.
-    pub max_balance: Option<u64>,
-    pub max_payment: Option<u64>,
+    pub max_balance_msat: Option<u64>,
+    pub max_payment_msat: Option<u64>,
     /// Whether it serves Lightning Addresses ([`Wallet::bridge_address`]).
     pub addresses: bool,
     pub rules: Option<TopUpRules>,
@@ -55,22 +54,22 @@ pub struct FoundBridge {
 }
 
 /// When to top up a bridge account, each round: once it holds less than
-/// `below`, up to `up_to`, at most `daily` in any day, each top-up's
-/// hub fee at most `max_fee` if given.
+/// `below_msat`, up to `up_to_msat`, at most `daily_msat` in any day, each
+/// top-up's hub fee at most `max_fee_msat` if given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct TopUpRules {
-    pub below: u64,
-    pub up_to: u64,
-    pub daily: u64,
-    pub max_fee: Option<u64>,
+    pub below_msat: u64,
+    pub up_to_msat: u64,
+    pub daily_msat: u64,
+    pub max_fee_msat: Option<u64>,
 }
 
 /// The wallet's account at a bridge ([`Wallet::bridge_account`]).
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct BridgeAccount {
-    pub balance: u64,
+    pub balance_msat: u64,
     /// Held for payments under way.
-    pub reserved: u64,
+    pub reserved_msat: u64,
     pub apps: Vec<BridgeApp>,
     /// Its payments and invoices, newest first.
     pub activity: Vec<BridgeLine>,
@@ -85,11 +84,11 @@ pub struct BridgeApp {
     pub name: String,
     pub pay: bool,
     pub receive: bool,
-    pub max_payment: Option<u64>,
+    pub max_payment_msat: Option<u64>,
     /// What it may pay each `period`, and paid in this one.
-    pub budget: Option<u64>,
+    pub budget_msat: Option<u64>,
     pub period: Option<BudgetPeriod>,
-    pub spent: u64,
+    pub spent_msat: u64,
     pub expires_at: Option<i64>,
     pub revoked: bool,
     pub created_at: i64,
@@ -111,8 +110,8 @@ pub struct AppTerms {
     pub name: String,
     pub pay: bool,
     pub receive: bool,
-    pub max_payment: Option<u64>,
-    pub budget: Option<u64>,
+    pub max_payment_msat: Option<u64>,
+    pub budget_msat: Option<u64>,
     pub period: BudgetPeriod,
     pub expires_at: Option<i64>,
 }
@@ -129,8 +128,8 @@ pub struct ConnectedApp {
 pub struct BridgeLine {
     pub incoming: bool,
     pub state: State,
-    pub amount: u64,
-    pub fee: u64,
+    pub amount_msat: u64,
+    pub fee_msat: u64,
     /// The key of the app that made it, if one did.
     pub app: Option<String>,
     pub description: Option<String>,
@@ -144,7 +143,7 @@ pub struct BridgeLine {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct BridgeTopUp {
     pub url: String,
-    pub credits: u64,
+    pub credits_msat: u64,
     pub error: Option<String>,
 }
 
@@ -154,17 +153,17 @@ pub struct ImportedNotes {
     /// The Nostr key of the bridge, in hex.
     pub source: String,
     pub added: u32,
-    pub amount: u64,
+    pub amount_msat: u64,
     /// Imported before.
     pub known: u32,
     /// Of a keyset the wallet never held, left out.
     pub unknown: u32,
     /// The refunds of the bridge's payments stuck, new, and what they are
-    /// worth in sat: claimed once expired on Bitcoin.
+    /// worth: claimed once expired on Bitcoin.
     #[uniffi(default = 0)]
     pub locks: u32,
     #[uniffi(default = 0)]
-    pub locked: u64,
+    pub locked_msat: u64,
 }
 
 /// A bridge's export ([`Wallet::export_bridge`]): imported, and the
@@ -180,16 +179,16 @@ pub struct ExportedNotes {
 pub struct ImportSource {
     pub source: String,
     pub notes: u32,
-    pub amount: u64,
+    pub amount_msat: u64,
     /// Claimed by a recovery (notes and locks), and dropped from one for
     /// good.
     pub claimed: u32,
     pub dropped: u32,
-    /// The refunds of its payments stuck, and what they are worth in sat.
+    /// The refunds of its payments stuck, and what they are worth.
     #[uniffi(default = 0)]
     pub locks: u32,
     #[uniffi(default = 0)]
-    pub locked: u64,
+    pub locked_msat: u64,
 }
 
 #[uniffi::export]
@@ -265,10 +264,10 @@ impl Wallet {
         rules: Option<TopUpRules>,
     ) -> Result<(), LicashError> {
         let rules = rules.map(|r| BridgeRules {
-            below: r.below,
-            up_to: r.up_to,
-            daily: r.daily,
-            max_fee: r.max_fee,
+            below: crate::msat(r.below_msat),
+            up_to: crate::msat(r.up_to_msat),
+            daily: crate::msat(r.daily_msat),
+            max_fee: r.max_fee_msat.map(crate::msat),
         });
         Ok(self.wallet.set_bridge_rules(&url, rules)?)
     }
@@ -295,8 +294,8 @@ impl Wallet {
         let connect = Connect {
             name,
             permissions,
-            max_payment: terms.max_payment.map(msat_of).transpose()?,
-            budget: (terms.budget.map(msat_of).transpose()?).map(|amount| Budget {
+            max_payment: terms.max_payment_msat,
+            budget: terms.budget_msat.map(|amount| Budget {
                 amount,
                 period: period_of(terms.period),
             }),
@@ -328,25 +327,27 @@ impl Wallet {
         Ok(account_of(account))
     }
 
-    /// Top the account at the bridge at `url` up by `amount`, in notes at
-    /// its hub, the hub's fee at most `max_fee` on top if given: credited
-    /// whole.
+    /// Top the account at the bridge at `url` up by `amount_msat`, in notes
+    /// at its hub, the hub's fee at most `max_fee_msat` on top if given:
+    /// credited whole.
     pub fn top_up_bridge(
         &self,
         url: String,
-        amount: u64,
-        max_fee: Option<u64>,
+        amount_msat: u64,
+        max_fee_msat: Option<u64>,
     ) -> Result<BridgeTopUp, LicashError> {
         let _timed = crate::log::timed("top_up_bridge");
+        let (amount, max_fee) = (crate::msat(amount_msat), max_fee_msat.map(crate::msat));
         let topped = self.operation(self.wallet.top_up_bridge(&url, amount, max_fee))?;
         Ok(top_up_of(topped))
     }
 
-    /// Have the bridge at `url` pay `amount` of the account back to the
-    /// wallet in notes at its hub, the hub's fee on top out of the
+    /// Have the bridge at `url` pay `amount_msat` of the account back to
+    /// the wallet in notes at its hub, the hub's fee on top out of the
     /// account: where its payment stands.
-    pub fn withdraw_bridge(&self, url: String, amount: u64) -> Result<State, LicashError> {
+    pub fn withdraw_bridge(&self, url: String, amount_msat: u64) -> Result<State, LicashError> {
         let _timed = crate::log::timed("withdraw_bridge");
+        let amount = crate::msat(amount_msat);
         let paid = self.operation(self.wallet.withdraw_bridge(&url, amount))?;
         Ok(state_of(paid.state))
     }
@@ -364,7 +365,7 @@ impl Wallet {
                 Ok(topped) => top_up_of(topped),
                 Err(e) => BridgeTopUp {
                     url,
-                    credits: 0,
+                    credits_msat: 0,
                     error: Some(e.to_string()),
                 },
             })
@@ -398,11 +399,11 @@ impl Wallet {
             .map(|s| ImportSource {
                 source: s.source,
                 notes: count(s.notes),
-                amount: s.amount,
+                amount_msat: s.amount.msat(),
                 claimed: count(s.claimed),
                 dropped: count(s.void),
                 locks: count(s.locks),
-                locked: s.locked,
+                locked_msat: s.locked.msat(),
             })
             .collect())
     }
@@ -418,11 +419,6 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-fn msat_of(sat: u64) -> Result<u64, LicashError> {
-    sat.checked_mul(1000)
-        .ok_or_else(|| LicashError::invalid("an amount out of range"))
-}
-
 fn shown(added: &AddedBridge) -> Bridge {
     let info = &added.info;
     Bridge {
@@ -430,14 +426,14 @@ fn shown(added: &AddedBridge) -> Bridge {
         name: info.name.clone(),
         hub: info.hub.clone(),
         open: info.open,
-        max_balance: info.max_balance.map(|m| m / 1000),
-        max_payment: info.max_payment.map(|m| m / 1000),
+        max_balance_msat: info.max_balance,
+        max_payment_msat: info.max_payment,
         addresses: info.lightning_address.is_some(),
         rules: added.rules.map(|r| TopUpRules {
-            below: r.below,
-            up_to: r.up_to,
-            daily: r.daily,
-            max_fee: r.max_fee,
+            below_msat: r.below.msat(),
+            up_to_msat: r.up_to.msat(),
+            daily_msat: r.daily.msat(),
+            max_fee_msat: r.max_fee.map(|m| m.msat()),
         }),
         created_at: added.created_at,
     }
@@ -445,15 +441,15 @@ fn shown(added: &AddedBridge) -> Bridge {
 
 fn account_of(account: bridge::Account) -> BridgeAccount {
     BridgeAccount {
-        balance: account.balance / 1000,
-        reserved: account.reserved / 1000,
+        balance_msat: account.balance,
+        reserved_msat: account.reserved,
         apps: account.connections.into_iter().map(app_of).collect(),
         activity: (account.activity.into_iter())
             .map(|a| BridgeLine {
                 incoming: a.direction == Direction::Incoming,
                 state: state_of(a.state),
-                amount: a.amount / 1000,
-                fee: a.fee / 1000,
+                amount_msat: a.amount,
+                fee_msat: a.fee,
                 app: a.connection,
                 description: a.description,
                 created_at: a.created_at,
@@ -468,8 +464,8 @@ fn app_of(c: bridge::Connection) -> BridgeApp {
     BridgeApp {
         pay: c.permissions.contains(&Permission::Pay),
         receive: c.permissions.contains(&Permission::Receive),
-        max_payment: c.max_payment.map(|m| m / 1000),
-        budget: c.budget.as_ref().map(|b| b.amount / 1000),
+        max_payment_msat: c.max_payment,
+        budget_msat: c.budget.as_ref().map(|b| b.amount),
         period: c.budget.as_ref().map(|b| match b.period {
             bridge::Period::Daily => BudgetPeriod::Daily,
             bridge::Period::Weekly => BudgetPeriod::Weekly,
@@ -477,7 +473,7 @@ fn app_of(c: bridge::Connection) -> BridgeApp {
             bridge::Period::Yearly => BudgetPeriod::Yearly,
             bridge::Period::Never => BudgetPeriod::Never,
         }),
-        spent: c.spent / 1000,
+        spent_msat: c.spent,
         key: c.key,
         name: c.name,
         expires_at: c.expires_at,
@@ -508,18 +504,18 @@ fn imported_of(imported: licash_wallet::Imported) -> ImportedNotes {
     ImportedNotes {
         source: imported.source,
         added: count(imported.added),
-        amount: imported.amount,
+        amount_msat: imported.amount.msat(),
         known: count(imported.known),
         unknown: count(imported.unknown),
         locks: count(imported.locks),
-        locked: imported.locked,
+        locked_msat: imported.locked.msat(),
     }
 }
 
 fn top_up_of(topped: licash_wallet::BridgeTopUp) -> BridgeTopUp {
     BridgeTopUp {
         url: topped.url,
-        credits: topped.amount,
+        credits_msat: topped.amount.msat(),
         error: None,
     }
 }

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use licash_wallet::{ColdRules, ColdScript};
+use licash_wallet::{ColdRules, ColdScript, Msat};
 
 use super::{Chain, Wallet};
 use crate::{ChainSource, LicashError};
@@ -141,10 +141,11 @@ impl Wallet {
     /// Pay `due` out, if quoted within its fee limit: the payout's hash.
     fn withdraw(&self, due: &licash_wallet::ColdWithdrawal) -> Result<String, LicashError> {
         let quote = self.payout_quote(due.to.clone(), Some(due.amount), Some(due.from.clone()))?;
-        if quote.fee > due.max_fee {
+        let fee = crate::msat(quote.fee_msat);
+        if Msat::from_sat(due.max_fee).is_none_or(|max| fee > max) {
             return Err(LicashError::invalid(format!(
-                "its fees, {} sat, exceed the limit of {} sat",
-                quote.fee, due.max_fee
+                "its fees, {fee}, exceed the limit of {} sat",
+                due.max_fee
             )));
         }
         Ok(self.pay_out(quote)?.id)
