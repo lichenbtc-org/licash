@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use licash::note::Note;
+use licash::{amount::Msat, note::Note};
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +19,7 @@ pub struct Movement {
     pub at: u64,
     /// The keyset's index.
     pub keyset: u32,
-    pub denom: u64,
+    pub denom: Msat,
     /// Issued, else retired.
     pub issued: bool,
     /// A note paid to the hub: its income.
@@ -32,7 +32,7 @@ pub struct Movement {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockRecord {
     pub id: [u8; 32],
-    pub amount: u64,
+    pub amount: Msat,
     /// Of notes the hub issued itself, backed by what the caller holds.
     pub own: bool,
     pub expiry: u32,
@@ -50,7 +50,7 @@ pub struct ForwardRecord {
     /// The request it paid, such as a BOLT 11 invoice.
     pub request: String,
     /// The lock's amount.
-    pub amount: u64,
+    pub amount: Msat,
     pub expiry: u32,
     /// `pending`, `paid` or `failed`.
     pub state: String,
@@ -66,13 +66,13 @@ pub struct ForwardRecord {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unlinks {
     pub keyset: u32,
-    pub denom: u64,
+    pub denom: Msat,
     pub answered: u64,
     pub retired: u64,
 }
 
 impl Unlinks {
-    fn none(keyset: u32, denom: u64) -> Self {
+    fn none(keyset: u32, denom: Msat) -> Self {
         Self {
             keyset,
             denom,
@@ -96,7 +96,7 @@ pub struct Notes {
 pub struct Excess {
     /// The keyset's index.
     pub keyset: u32,
-    pub denom: u64,
+    pub denom: Msat,
     pub notes: u64,
 }
 
@@ -110,7 +110,7 @@ impl Notes {
     /// such notes show only once more of a denomination were retired than
     /// holders ever held of it.
     pub fn excess(&self) -> Vec<Excess> {
-        let mut retired: BTreeMap<(u32, u64), i64> = BTreeMap::new();
+        let mut retired: BTreeMap<(u32, Msat), i64> = BTreeMap::new();
         for m in self.movements.iter().filter(|m| !m.hub) {
             *retired.entry((m.keyset, m.denom)).or_default() += if m.issued { -1 } else { 1 };
         }
@@ -184,7 +184,7 @@ impl Ledger {
             }
         }
         let mut movements = Vec::new();
-        let mut sets: HashMap<(u32, u64), Unlinks> = HashMap::new();
+        let mut sets: HashMap<(u32, Msat), Unlinks> = HashMap::new();
         {
             let mut stmt = tx.prepare(
                 "SELECT i.keyset, i.denom, i.proposal, i.position, i.answered IS NOT NULL,
@@ -197,7 +197,7 @@ impl Ledger {
             let mut rows = stmt.query([])?;
             while let Some(r) = rows.next()? {
                 let keyset = index(&r.get::<_, Vec<u8>>(0)?)?;
-                let denom = r.get::<_, i64>(1)? as u64;
+                let denom = Msat::from_msat(r.get::<_, i64>(1)? as u64);
                 if r.get::<_, bool>(4)? {
                     sets.entry((keyset, denom))
                         .or_insert_with(|| Unlinks::none(keyset, denom))
@@ -264,7 +264,7 @@ impl Ledger {
                 r.get::<_, Vec<u8>>(0)?,
                 LockRecord {
                     id: [0; 32],
-                    amount: r.get::<_, i64>(1)? as u64,
+                    amount: Msat::from_msat(r.get::<_, i64>(1)? as u64),
                     own: r.get::<_, i64>(2)? != 0,
                     expiry: r.get::<_, i64>(3)? as u32,
                     created_at: r.get::<_, i64>(4)? as u64,
@@ -296,7 +296,7 @@ impl Ledger {
                 ForwardRecord {
                     lock: [0; 32],
                     request: r.get(1)?,
-                    amount: r.get::<_, i64>(2)? as u64,
+                    amount: Msat::from_msat(r.get::<_, i64>(2)? as u64),
                     expiry: r.get::<_, i64>(3)? as u32,
                     state: r.get(4)?,
                     reason: r.get(5)?,

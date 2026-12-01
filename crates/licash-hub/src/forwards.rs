@@ -15,7 +15,10 @@
 //! the forward's lock rather than an HTLC. No node pays it: the preimage
 //! the payee reveals to claim the own lock pays it.
 
-use licash::spend::{lock_hash, ProposalId};
+use licash::{
+    amount::Msat,
+    spend::{lock_hash, ProposalId},
+};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::{
@@ -37,7 +40,7 @@ pub struct Forward {
     /// The node paying it, as it names itself.
     pub node: String,
     /// What the lock pays the hub.
-    pub amount: u64,
+    pub amount: Msat,
     /// The lock's expiry: the payment must be resolved well before it.
     pub expiry: u32,
     pub state: Forwarded,
@@ -69,11 +72,11 @@ impl Hub {
         hash: &[u8; 32],
         request: &str,
         node: &str,
-        least: u64,
+        least: Msat,
     ) -> Result<Forward, Error> {
         let new = self.new_forward(id, hash, request, node, least)?;
         let forward = self.store.write(|tx| record(tx, &new))?;
-        tracing::info!(proposal = %hex::encode(id.as_bytes()), amount = new.amount, "forwarding");
+        tracing::info!(proposal = %hex::encode(id.as_bytes()), amount = %new.amount, "forwarding");
         Ok(forward)
     }
 
@@ -89,7 +92,7 @@ impl Hub {
         node: &str,
         reason: &str,
     ) -> Result<(), Error> {
-        let new = self.new_forward(id, hash, request, node, 0)?;
+        let new = self.new_forward(id, hash, request, node, Msat::ZERO)?;
         self.refund_failed(id, reason, new.amount, Some(&new))?;
         tracing::warn!(proposal = %hex::encode(id.as_bytes()), reason, "forward refused");
         Ok(())
@@ -103,7 +106,7 @@ impl Hub {
         hash: &[u8; 32],
         request: &'a str,
         node: &'a str,
-        least: u64,
+        least: Msat,
     ) -> Result<New<'a>, Error> {
         let lock = self.locked(id)?;
         if lock.own {
@@ -206,7 +209,7 @@ impl Hub {
     /// seconds, pay the hub, of those pending or paid: at least what left
     /// the hub outside its ledger since, or may yet. Those paid inside
     /// the hub ([`LOCAL`]) left nothing.
-    pub fn forwarded_since(&self, since: i64) -> Result<u64, Error> {
+    pub fn forwarded_since(&self, since: i64) -> Result<Msat, Error> {
         self.store.read(|c| {
             // Summed here, not by SQL: its sum of values near `i64::MAX`
             // overflows, an error where the amount only saturates.
@@ -216,7 +219,7 @@ impl Hub {
             )?;
             let rows = stmt.query_map(params![LOCAL, since], |r| r.get::<_, i64>(0))?;
             let amounts = rows.collect::<Result<Vec<_>, _>>()?;
-            Ok(total(amounts))
+            Ok(Msat::from_msat(total(amounts)))
         })
     }
 
@@ -239,7 +242,7 @@ pub(crate) struct New<'a> {
     expiry: u32,
     request: &'a str,
     node: &'a str,
-    amount: u64,
+    amount: Msat,
     /// The tip the hub's scan last reached, checked in the transaction
     /// that records it.
     synced: Option<crate::locks::SyncedTip>,
@@ -289,7 +292,7 @@ pub(crate) fn record(tx: &rusqlite::Transaction<'_>, new: &New<'_>) -> Result<Fo
             new.hash,
             new.request,
             new.node,
-            sql(new.amount)?,
+            sql(new.amount.msat())?,
             now()
         ],
     )?;
@@ -327,7 +330,7 @@ pub(crate) fn paid(
             tx,
             &Notice::Forwarded {
                 proposal: hex::encode(id.as_bytes()),
-                amount: amount as u64,
+                amount: Msat::from_msat(amount as u64),
                 failed: None,
             },
         ),
@@ -341,7 +344,7 @@ pub(crate) fn fail(
     tx: &rusqlite::Transaction<'_>,
     id: &ProposalId,
     reason: &str,
-    amount: u64,
+    amount: Msat,
 ) -> Result<(), Error> {
     let updated = tx.execute(
         "UPDATE forwards SET state = 'failed', reason = ?2, resolved_at = ?3
@@ -387,7 +390,7 @@ fn forward(r: &Row<'_>) -> rusqlite::Result<Forward> {
         hash: r.get(1)?,
         request: r.get(2)?,
         node: r.get(3)?,
-        amount: r.get::<_, i64>(4)? as u64,
+        amount: Msat::from_msat(r.get::<_, i64>(4)? as u64),
         expiry: r.get(5)?,
         state,
         created_at: r.get(9)?,

@@ -1,6 +1,7 @@
 //! Timed locks: admission, settlement, refunds and the scan that decides
 //! between them, on self-mined regtest blocks.
 
+use licash::amount::Msat;
 use std::path::PathBuf;
 
 use bitcoin::{
@@ -46,7 +47,10 @@ fn files() -> Files {
 
 fn policy() -> Policy {
     Policy {
-        lock: Fee { base: 1, ppm: 0 },
+        lock: Fee {
+            base: Msat::sats(1),
+            ppm: 0,
+        },
         timing: Timing {
             window: 50,
             reaction: 2,
@@ -79,7 +83,7 @@ fn owner(seed: u8) -> OwnerKeys {
 fn mint(files: &Files, to: &OwnerKeys, denom: u64) -> (Note, Derivation) {
     let (keys, keyset) = issuer(files);
     let d = Ephemeral::random()
-        .derive(&to.address(), denom, Branch::Pay, 0)
+        .derive(&to.address(), Msat::sats(denom), Branch::Pay, 0)
         .unwrap();
     let output = Output::from_derivation(&d).unwrap();
     let note = Nonce::new(&keyset, &output)
@@ -244,7 +248,7 @@ fn locking(
     let derive = |outputs: &[(Address, u64)], branch| -> Vec<Derivation> {
         (0..)
             .zip(outputs)
-            .map(|(i, (to, denom))| e.derive(to, *denom, branch, i).unwrap())
+            .map(|(i, (to, denom))| e.derive(to, Msat::sats(*denom), branch, i).unwrap())
             .collect()
     };
     let (pay, refund) = (derive(pay, Branch::Pay), derive(refund, Branch::Refund));
@@ -331,8 +335,8 @@ fn a_lock_is_certified_once_and_paid_on_its_preimage() {
         notes
             .iter()
             .map(|n| n.message().denomination())
-            .sum::<u64>(),
-        3
+            .sum::<Msat>(),
+        Msat::sats(3)
     );
     // Settled again, the same issuances; never refunded.
     let replayed = hub.settle(&l.id(), &SECRET).unwrap();
@@ -353,15 +357,15 @@ fn a_lock_is_certified_once_and_paid_on_its_preimage() {
     let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
     assert_eq!((stats.locks, stats.open_locks, stats.spent), (1, 0, 1));
     // Three outputs to Bob and the hub; the refund branch stays reserved.
-    assert_eq!((stats.issued, stats.income), (3, 1));
+    assert_eq!((stats.issued, stats.income), (3, Msat::sats(1)));
     assert_eq!(kinds(&hub), ["started", "locked", "settled"]);
     let settled = hub.events(0, 10).unwrap()[2].notice();
     assert_eq!(
         settled,
         Some(Notice::Settled {
             proposal: hex::encode(l.id().as_bytes()),
-            amount: 4,
-            fee: 1,
+            amount: Msat::sats(4),
+            fee: Msat::sats(1),
             branch: Settled::Pay
         })
     );
@@ -370,7 +374,10 @@ fn a_lock_is_certified_once_and_paid_on_its_preimage() {
 #[test]
 fn each_branch_pays_its_own_fee() {
     let (files, hub, chain) = setup(Policy {
-        refund: Fee { base: 1, ppm: 0 },
+        refund: Fee {
+            base: Msat::sats(1),
+            ppm: 0,
+        },
         ..policy()
     });
     let expiry = chain.height() + 5;
@@ -379,7 +386,10 @@ fn each_branch_pays_its_own_fee() {
     let l = standard(&files, &hub, terms(&hub, expiry, 1));
     assert_eq!(
         refused(hub.lock(&l.signed, &l.notes)),
-        Refusal::Fee { due: 1, paid: 0 }
+        Refusal::Fee {
+            due: Msat::sats(1),
+            paid: Msat::sats(0)
+        }
     );
     // The refund branch's fee, but none in the pay branch.
     let pay = [(bob, 4)];
@@ -391,7 +401,10 @@ fn each_branch_pays_its_own_fee() {
     );
     assert_eq!(
         refused(hub.lock(&l.signed, &l.notes)),
-        Refusal::Fee { due: 1, paid: 0 }
+        Refusal::Fee {
+            due: Msat::sats(1),
+            paid: Msat::sats(0)
+        }
     );
     // Both.
     let pay = [(owner(2).address(), 2), (owner(2).address(), 1), (me, 1)];
@@ -399,14 +412,14 @@ fn each_branch_pays_its_own_fee() {
     let l = locking(&files, &pay, &refund, terms(&hub, expiry, 1));
     hub.lock(&l.signed, &l.notes).unwrap();
     let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
-    assert_eq!((stats.locks, stats.income), (1, 0));
+    assert_eq!((stats.locks, stats.income), (1, Msat::ZERO));
 }
 
 #[test]
 fn each_branch_pays_for_the_notes_it_makes_for_others_than_the_hub() {
     // 1 in the pay branch, and a sat a note in either.
     let (files, hub, chain) = setup(Policy {
-        output_msat: 1_000,
+        output_msat: Msat::sats(1),
         ..policy()
     });
     let expiry = chain.height() + 5;
@@ -415,7 +428,10 @@ fn each_branch_pays_for_the_notes_it_makes_for_others_than_the_hub() {
     let l = standard(&files, &hub, terms(&hub, expiry, 1));
     assert_eq!(
         refused(hub.lock(&l.signed, &l.notes)),
-        Refusal::Fee { due: 3, paid: 1 }
+        Refusal::Fee {
+            due: Msat::sats(3),
+            paid: Msat::sats(1)
+        }
     );
     // One note for Bob paid for, but three for the payer in the refund
     // branch, which pays 1.
@@ -428,7 +444,10 @@ fn each_branch_pays_for_the_notes_it_makes_for_others_than_the_hub() {
     );
     assert_eq!(
         refused(hub.lock(&l.signed, &l.notes)),
-        Refusal::Fee { due: 3, paid: 1 }
+        Refusal::Fee {
+            due: Msat::sats(3),
+            paid: Msat::sats(1)
+        }
     );
     // Each branch pays for its own notes.
     let l = locking(
@@ -457,13 +476,16 @@ fn a_refund_waits_for_the_expiry_at_depth_and_excludes_payment() {
     chain.mine(&hub, 1);
     let refunded = hub.refund(&l.id()).unwrap();
     let notes = opened(&keyset, &refunded, &l.refund);
-    assert_eq!(notes[0].message().denomination(), 4);
+    assert_eq!(notes[0].message().denomination(), Msat::sats(4));
     let again = hub.refund(&l.id()).unwrap();
     assert_eq!(again[0].to_bytes(), refunded[0].to_bytes());
     assert_eq!(refused(hub.settle(&l.id(), &SECRET)), Refusal::Settled);
     assert_eq!(hub.locked(&l.id()).unwrap().settled, Some(Settled::Refund));
     let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
-    assert_eq!((stats.issued, stats.income, stats.open_locks), (1, 0, 0));
+    assert_eq!(
+        (stats.issued, stats.income, stats.open_locks),
+        (1, Msat::ZERO, 0)
+    );
 }
 
 #[test]
@@ -526,7 +548,7 @@ fn a_hub_rewound_below_its_synced_tip_admits_no_lock_and_pays_no_third_party() {
     chain.reorg(&hub, chain.height());
     let hash = lock_hash(&SECRET);
     assert_eq!(
-        refused(hub.forward(&own.id(), &hash, "lnbcrt1", "node", 4)),
+        refused(hub.forward(&own.id(), &hash, "lnbcrt1", "node", Msat::sats(4))),
         Refusal::Unsynced
     );
     chain.mine(&hub, 1);
@@ -602,7 +624,7 @@ fn the_hub_as_payee_settles_after_the_expiry() {
     chain.mine(&hub, expiry - chain.height());
     hub.settle(&l.id(), &SECRET).unwrap();
     let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
-    assert_eq!(stats.income, 4);
+    assert_eq!(stats.income, Msat::sats(4));
 }
 
 #[test]
@@ -695,7 +717,7 @@ fn own_locks_are_live_until_settled_or_refundable() {
     let expiry = chain.height() + 5;
     let lock = |hash: [u8; 32]| {
         let e = Ephemeral::random();
-        let d = e.derive(&alice, 2, Branch::Pay, 0).unwrap();
+        let d = e.derive(&alice, Msat::sats(2), Branch::Pay, 0).unwrap();
         let checkpoint = hub.checkpoint().unwrap().commitment();
         let terms = TimedTerms::new(
             ChainProfile::Core30DefaultRegtest,
@@ -743,7 +765,7 @@ fn own_locks_pay_the_payee_and_refund_nothing() {
     let pay: Vec<Derivation> = [4, 1]
         .iter()
         .enumerate()
-        .map(|(i, d)| e.derive(&alice, *d, Branch::Pay, i).unwrap())
+        .map(|(i, d)| e.derive(&alice, Msat::sats(*d), Branch::Pay, i).unwrap())
         .collect();
     let outputs: Vec<Output> = pay
         .iter()
@@ -789,8 +811,8 @@ fn own_locks_pay_the_payee_and_refund_nothing() {
         notes
             .iter()
             .map(|n| n.message().denomination())
-            .sum::<u64>(),
-        5
+            .sum::<Msat>(),
+        Msat::sats(5)
     );
 
     // Another expires: the hub refunds itself and issues nothing.
@@ -805,7 +827,7 @@ fn own_locks_pay_the_payee_and_refund_nothing() {
     )
     .unwrap();
     let e = Ephemeral::random();
-    let d = e.derive(&alice, 2, Branch::Pay, 0).unwrap();
+    let d = e.derive(&alice, Msat::sats(2), Branch::Pay, 0).unwrap();
     let lock = hub
         .lock_own(
             keyset.id(),
@@ -823,7 +845,7 @@ fn own_locks_pay_the_payee_and_refund_nothing() {
     // Alice's two outputs; the hub's own inputs are only spent.
     assert_eq!(
         (stats.locks, stats.issued, stats.spent, stats.income),
-        (2, 2, 3, 0)
+        (2, 2, 3, Msat::ZERO)
     );
     let own: Vec<_> = hub
         .events(0, 10)
@@ -834,7 +856,7 @@ fn own_locks_pay_the_payee_and_refund_nothing() {
             _ => None,
         })
         .collect();
-    assert_eq!(own, [(true, 0), (true, 0)]);
+    assert_eq!(own, [(true, Msat::ZERO), (true, Msat::ZERO)]);
 }
 
 #[test]
@@ -878,7 +900,7 @@ fn a_lock_reserves_its_outputs_which_unlink_once_issued() {
     let session = Session::start(&keyset, &note, &l.pay[0]).unwrap();
     let answer = hub.unlink(session.request()).unwrap();
     let fresh = session.finish(&keyset, &answer).unwrap();
-    assert_eq!(fresh.message().denomination(), 2);
+    assert_eq!(fresh.message().denomination(), Msat::sats(2));
     // The refund branch was reserved, never issued: a note of it from
     // the keys alone does not unlink.
     let (keys, _) = issuer(&files);
@@ -988,7 +1010,7 @@ fn locks_settlements_and_refunds_replay_after_a_restart() {
     hub.lock(&back.signed, &back.notes).unwrap();
     let alice = owner(3).address();
     let e = Ephemeral::random();
-    let d = e.derive(&alice, 2, Branch::Pay, 0).unwrap();
+    let d = e.derive(&alice, Msat::sats(2), Branch::Pay, 0).unwrap();
     let own = vec![Output::from_derivation(&d).unwrap()];
     let own_terms = || {
         let checkpoint = hub.checkpoint().unwrap().commitment();
@@ -1012,7 +1034,10 @@ fn locks_settlements_and_refunds_replay_after_a_restart() {
     // Restarted under a dearer policy, behind the chain.
     drop(hub);
     let dearer = Policy {
-        lock: Fee { base: 5, ppm: 0 },
+        lock: Fee {
+            base: Msat::sats(5),
+            ppm: 0,
+        },
         ..policy()
     };
     let hub = Hub::open(&files.seed, &files.db, dearer).unwrap();
@@ -1079,23 +1104,46 @@ fn a_forward_settles_its_lock_on_the_preimage_it_bought() {
     let l = to_hub(&files, &hub, terms(&hub, expiry, 1));
     hub.lock(&l.signed, &l.notes).unwrap();
     assert!(matches!(
-        refused(hub.forward(&l.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 5)),
-        Refusal::Fee { due: 5, paid: 4 }
+        refused(hub.forward(&l.id(), &lock_hash(&SECRET), "lnbcrt1", "node", Msat::sats(5))),
+        Refusal::Fee { due, paid } if due == Msat::sats(5) && paid == Msat::sats(4)
     ));
     let forward = hub
-        .forward(&l.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 4)
+        .forward(
+            &l.id(),
+            &lock_hash(&SECRET),
+            "lnbcrt1",
+            "node",
+            Msat::sats(4),
+        )
         .unwrap();
     assert_eq!(
         (forward.hash, forward.amount, forward.expiry, &forward.state),
-        (lock_hash(&SECRET), 4, expiry, &Forwarded::Pending)
+        (
+            lock_hash(&SECRET),
+            Msat::sats(4),
+            expiry,
+            &Forwarded::Pending
+        )
     );
     assert_eq!(
-        hub.forward(&l.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 4)
-            .unwrap(),
+        hub.forward(
+            &l.id(),
+            &lock_hash(&SECRET),
+            "lnbcrt1",
+            "node",
+            Msat::sats(4)
+        )
+        .unwrap(),
         forward
     );
     assert!(matches!(
-        refused(hub.forward(&l.id(), &lock_hash(&SECRET), "lnbcrt2", "node", 4)),
+        refused(hub.forward(
+            &l.id(),
+            &lock_hash(&SECRET),
+            "lnbcrt2",
+            "node",
+            Msat::sats(4)
+        )),
         Refusal::Forward(_)
     ));
     assert_eq!(hub.forwards().unwrap(), vec![forward]);
@@ -1103,7 +1151,13 @@ fn a_forward_settles_its_lock_on_the_preimage_it_bought() {
     let other = to_hub(&files, &hub, terms(&hub, expiry, 1));
     hub.lock(&other.signed, &other.notes).unwrap();
     assert!(matches!(
-        refused(hub.forward(&other.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 4)),
+        refused(hub.forward(
+            &other.id(),
+            &lock_hash(&SECRET),
+            "lnbcrt1",
+            "node",
+            Msat::sats(4)
+        )),
         Refusal::Forward(_)
     ));
 
@@ -1131,17 +1185,26 @@ fn a_forward_settles_its_lock_on_the_preimage_it_bought() {
         refused(hub.forward_failed(&l.id(), "late")),
         Refusal::Settled
     );
-    assert_eq!(Ledger::open(&files.db).unwrap().stats().unwrap().income, 4);
+    assert_eq!(
+        Ledger::open(&files.db).unwrap().stats().unwrap().income,
+        Msat::sats(4)
+    );
     let forwarded = hub.events(0, 100).unwrap();
     let forwarded: Vec<_> = forwarded.iter().filter_map(|e| e.notice()).collect();
     assert!(forwarded.contains(&Notice::Forwarded {
         proposal: hex::encode(l.id().as_bytes()),
-        amount: 4,
+        amount: Msat::sats(4),
         failed: None,
     }));
     // Expired, the other lock is forwarded no more.
     assert_eq!(
-        refused(hub.forward(&other.id(), &lock_hash(&SECRET), "lnbcrt3", "node", 4)),
+        refused(hub.forward(
+            &other.id(),
+            &lock_hash(&SECRET),
+            "lnbcrt3",
+            "node",
+            Msat::sats(4)
+        )),
         Refusal::LockExpired
     );
 }
@@ -1152,8 +1215,14 @@ fn a_failed_forward_refunds_its_lock_at_once() {
     let (_, keyset) = issuer(&files);
     let l = to_hub(&files, &hub, terms(&hub, chain.height() + 5, 1));
     hub.lock(&l.signed, &l.notes).unwrap();
-    hub.forward(&l.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 4)
-        .unwrap();
+    hub.forward(
+        &l.id(),
+        &lock_hash(&SECRET),
+        "lnbcrt1",
+        "node",
+        Msat::sats(4),
+    )
+    .unwrap();
     hub.forward_failed(&l.id(), "no route").unwrap();
     hub.forward_failed(&l.id(), "no route").unwrap();
     assert_eq!(
@@ -1165,7 +1234,13 @@ fn a_failed_forward_refunds_its_lock_at_once() {
     assert_eq!(opened(&keyset, &refunded, &l.refund).len(), 1);
     // Neither made again nor paid: paid after all, the hub alerts.
     assert!(matches!(
-        refused(hub.forward(&l.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 4)),
+        refused(hub.forward(
+            &l.id(),
+            &lock_hash(&SECRET),
+            "lnbcrt1",
+            "node",
+            Msat::sats(4)
+        )),
         Refusal::Forward(_)
     ));
     assert!(!kinds(&hub).contains(&"alert".to_owned()));
@@ -1181,8 +1256,14 @@ fn a_failed_forward_refunds_its_lock_at_once() {
     // A failed payment leaves its hash free.
     let again = to_hub(&files, &hub, terms(&hub, chain.height() + 5, 1));
     hub.lock(&again.signed, &again.notes).unwrap();
-    hub.forward(&again.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 4)
-        .unwrap();
+    hub.forward(
+        &again.id(),
+        &lock_hash(&SECRET),
+        "lnbcrt1",
+        "node",
+        Msat::sats(4),
+    )
+    .unwrap();
     assert!(kinds(&hub).contains(&"forwarded".to_owned()));
 }
 
@@ -1205,8 +1286,14 @@ fn a_refused_forward_is_recorded_failed_with_its_refund_never_pending() {
     // Refused again, or forwarded after all: as a failed forward.
     for again in [
         hub.forward_refused(&l.id(), &lock_hash(&SECRET), "lnbcrt1", "node", "too much"),
-        hub.forward(&l.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 0)
-            .map(drop),
+        hub.forward(
+            &l.id(),
+            &lock_hash(&SECRET),
+            "lnbcrt1",
+            "node",
+            Msat::sats(0),
+        )
+        .map(drop),
     ] {
         assert!(matches!(refused(again), Refusal::Forward(_)));
     }
@@ -1229,7 +1316,13 @@ fn only_a_lock_paying_the_hub_alone_is_forwarded() {
     let l = standard(&files, &hub, terms(&hub, chain.height() + 5, 1));
     hub.lock(&l.signed, &l.notes).unwrap();
     assert!(matches!(
-        refused(hub.forward(&l.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 1)),
+        refused(hub.forward(
+            &l.id(),
+            &lock_hash(&SECRET),
+            "lnbcrt1",
+            "node",
+            Msat::sats(1)
+        )),
         Refusal::Forward(_)
     ));
     assert_eq!(
@@ -1238,12 +1331,14 @@ fn only_a_lock_paying_the_hub_alone_is_forwarded() {
             &lock_hash(&SECRET),
             "lnbcrt1",
             "node",
-            1
+            Msat::sats(1)
         )),
         Refusal::UnknownLock
     );
     let e = Ephemeral::random();
-    let d = e.derive(&owner(3).address(), 4, Branch::Pay, 0).unwrap();
+    let d = e
+        .derive(&owner(3).address(), Msat::sats(4), Branch::Pay, 0)
+        .unwrap();
     let own = hub
         .lock_own(
             keyset.id(),
@@ -1263,7 +1358,7 @@ fn only_a_lock_paying_the_hub_alone_is_forwarded() {
     );
     assert!(hub.own_lock_of(&[0; 32]).unwrap().is_none());
     assert!(matches!(
-        refused(hub.forward(&id, &lock_hash(&SECRET), "lnbcrt1", "node", 1)),
+        refused(hub.forward(&id, &lock_hash(&SECRET), "lnbcrt1", "node", Msat::sats(1))),
         Refusal::Forward(_)
     ));
 }
@@ -1274,11 +1369,17 @@ fn a_forward_is_paid_by_its_lock_settled_from_elsewhere() {
     let l = to_hub(&files, &hub, terms(&hub, chain.height() + 5, 1));
     hub.lock(&l.signed, &l.notes).unwrap();
     assert!(matches!(
-        refused(hub.forward(&l.id(), &[8; 32], "lnbcrt1", "node", 4)),
+        refused(hub.forward(&l.id(), &[8; 32], "lnbcrt1", "node", Msat::sats(4))),
         Refusal::Forward(_)
     ));
-    hub.forward(&l.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 4)
-        .unwrap();
+    hub.forward(
+        &l.id(),
+        &lock_hash(&SECRET),
+        "lnbcrt1",
+        "node",
+        Msat::sats(4),
+    )
+    .unwrap();
     hub.settle(&l.id(), &SECRET).unwrap();
     assert_eq!(
         hub.forward_of(&l.id()).unwrap().unwrap().state,
@@ -1290,7 +1391,13 @@ fn a_forward_is_paid_by_its_lock_settled_from_elsewhere() {
         Refusal::Settled
     );
     assert_eq!(
-        refused(hub.forward(&l.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 4)),
+        refused(hub.forward(
+            &l.id(),
+            &lock_hash(&SECRET),
+            "lnbcrt1",
+            "node",
+            Msat::sats(4)
+        )),
         Refusal::Settled
     );
     hub.forward_paid(&l.id(), &SECRET).unwrap();
@@ -1334,14 +1441,22 @@ fn the_ledger_reads_back_locks_forwards_and_the_notes_they_moved() {
     // Forwarded, failed and so refunded: the payer's 4.
     let failed = to_hub(&files, &hub, terms(&hub, expiry, 1));
     hub.lock(&failed.signed, &failed.notes).unwrap();
-    hub.forward(&failed.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 4)
-        .unwrap();
+    hub.forward(
+        &failed.id(),
+        &lock_hash(&SECRET),
+        "lnbcrt1",
+        "node",
+        Msat::sats(4),
+    )
+    .unwrap();
     hub.forward_failed(&failed.id(), "no route").unwrap();
     let open = standard(&files, &hub, terms(&hub, expiry, 1));
     hub.lock(&open.signed, &open.notes).unwrap();
     // The hub's own lock, paid: Alice's 2, of inputs that were never notes.
     let e = Ephemeral::random();
-    let d = e.derive(&owner(3).address(), 2, Branch::Pay, 0).unwrap();
+    let d = e
+        .derive(&owner(3).address(), Msat::sats(2), Branch::Pay, 0)
+        .unwrap();
     let own = hub
         .lock_own(
             keyset.id(),
@@ -1365,10 +1480,22 @@ fn the_ledger_reads_back_locks_forwards_and_the_notes_they_moved() {
     assert_eq!(
         locks,
         [
-            (*paid.id().as_bytes(), 4, false, Some(true), true),
-            (*failed.id().as_bytes(), 4, false, Some(false), true),
-            (*open.id().as_bytes(), 4, false, None, false),
-            (*own.as_bytes(), 2, true, Some(true), true),
+            (
+                *paid.id().as_bytes(),
+                Msat::sats(4),
+                false,
+                Some(true),
+                true
+            ),
+            (
+                *failed.id().as_bytes(),
+                Msat::sats(4),
+                false,
+                Some(false),
+                true
+            ),
+            (*open.id().as_bytes(), Msat::sats(4), false, None, false),
+            (*own.as_bytes(), Msat::sats(2), true, Some(true), true),
         ]
     );
     let forwards = ledger.forwards().unwrap();
@@ -1387,7 +1514,7 @@ fn the_ledger_reads_back_locks_forwards_and_the_notes_they_moved() {
         (
             *failed.id().as_bytes(),
             "lnbcrt1",
-            4,
+            Msat::sats(4),
             expiry,
             "failed",
             Some("no route")
@@ -1396,7 +1523,7 @@ fn the_ledger_reads_back_locks_forwards_and_the_notes_they_moved() {
     assert!(forward.resolved_at >= Some(forward.created_at));
 
     let notes = ledger.notes().unwrap();
-    let value = |issued: bool, hub: bool| -> u64 {
+    let value = |issued: bool, hub: bool| -> Msat {
         notes
             .movements
             .iter()
@@ -1405,9 +1532,15 @@ fn the_ledger_reads_back_locks_forwards_and_the_notes_they_moved() {
             .sum()
     };
     // Bob's 3, the hub's 1, the refund of 4 and Alice's 2.
-    assert_eq!((value(true, false), value(true, true)), (10, 1));
+    assert_eq!(
+        (value(true, false), value(true, true)),
+        (Msat::sats(10), Msat::sats(1))
+    );
     // Each payer's 4, but none of the own lock's inputs.
-    assert_eq!((value(false, false), value(false, true)), (12, 0));
+    assert_eq!(
+        (value(false, false), value(false, true)),
+        (Msat::sats(12), Msat::ZERO)
+    );
     assert!(notes.unlinks.is_empty());
 }
 
@@ -1424,7 +1557,9 @@ fn the_ledger_counts_the_notes_it_retired_beyond_those_it_issued() {
     let expiry = chain.height() + 5;
     // Its own lock, paid: Alice's 4, issued by the ledger.
     let e = Ephemeral::random();
-    let d = e.derive(&owner(3).address(), 4, Branch::Pay, 0).unwrap();
+    let d = e
+        .derive(&owner(3).address(), Msat::sats(4), Branch::Pay, 0)
+        .unwrap();
     let own = hub
         .lock_own(
             keyset.id(),
@@ -1443,7 +1578,7 @@ fn the_ledger_counts_the_notes_it_retired_beyond_those_it_issued() {
     hub.lock(&forged.signed, &forged.notes).unwrap();
     let one = Excess {
         keyset: 0,
-        denom: 4,
+        denom: Msat::sats(4),
         notes: 1,
     };
     assert_eq!(excess(), []);
@@ -1457,8 +1592,14 @@ fn the_ledger_counts_the_notes_it_retired_beyond_those_it_issued() {
     // holder's, and hides nothing.
     let paying = to_hub(&files, &hub, terms(&hub, expiry, 1));
     hub.lock(&paying.signed, &paying.notes).unwrap();
-    hub.forward(&paying.id(), &lock_hash(&SECRET), "lnbcrt1", "node", 4)
-        .unwrap();
+    hub.forward(
+        &paying.id(),
+        &lock_hash(&SECRET),
+        "lnbcrt1",
+        "node",
+        Msat::sats(4),
+    )
+    .unwrap();
     hub.forward_paid(&paying.id(), &SECRET).unwrap();
     assert_eq!(excess(), [Excess { notes: 2, ..one }]);
 }
@@ -1476,23 +1617,23 @@ fn the_forwards_since_a_time_sum_what_is_paid_or_under_way() {
         let terms = TimedTerms::new(profile, checkpoint, expiry, 1, lock_hash(&secret)).unwrap();
         let l = to_hub(&files, &hub, terms);
         hub.lock(&l.signed, &l.notes).unwrap();
-        hub.forward(&l.id(), &lock_hash(&secret), "lnbcrt1", node, 4)
+        hub.forward(&l.id(), &lock_hash(&secret), "lnbcrt1", node, Msat::sats(4))
             .unwrap();
         l.id()
     };
-    assert_eq!(hub.forwarded_since(0).unwrap(), 0);
+    assert_eq!(hub.forwarded_since(0).unwrap(), Msat::ZERO);
     let paid = forwarded([1; 32], "node");
     let failed = forwarded([2; 32], "node");
     forwarded([4; 32], licash_hub::LOCAL);
     let last = forwarded([3; 32], "node");
-    assert_eq!(hub.forwarded_since(0).unwrap(), 12);
+    assert_eq!(hub.forwarded_since(0).unwrap(), Msat::sats(12));
     hub.forward_paid(&paid, &[1; 32]).unwrap();
     hub.forward_failed(&failed, "no route").unwrap();
-    assert_eq!(hub.forwarded_since(0).unwrap(), 8);
+    assert_eq!(hub.forwarded_since(0).unwrap(), Msat::sats(8));
     // From the second the last was recorded in, none since the next.
     let at = hub.forward_of(&last).unwrap().unwrap().created_at;
-    assert!(hub.forwarded_since(at).unwrap() >= 4);
-    assert_eq!(hub.forwarded_since(at + 1).unwrap(), 0);
+    assert!(hub.forwarded_since(at).unwrap() >= Msat::sats(4));
+    assert_eq!(hub.forwarded_since(at + 1).unwrap(), Msat::ZERO);
 }
 
 #[test]
@@ -1509,11 +1650,11 @@ fn a_lock_a_claim_showed_is_never_served_nor_another_of_its_input() {
             Output::from_derivation(&e.derive(&to, denom, branch, i).unwrap()).unwrap()
         };
         let pay = vec![
-            output(owner(2).address(), 2, Branch::Pay, 0),
-            output(owner(2).address(), 1, Branch::Pay, 1),
-            output(hub.info().address, 1, Branch::Pay, 2),
+            output(owner(2).address(), Msat::sats(2), Branch::Pay, 0),
+            output(owner(2).address(), Msat::sats(1), Branch::Pay, 1),
+            output(hub.info().address, Msat::sats(1), Branch::Pay, 2),
         ];
-        let refund = vec![output(payer.address(), 4, Branch::Refund, 0)];
+        let refund = vec![output(payer.address(), Msat::sats(4), Branch::Refund, 0)];
         let lock = TimedLock::new(terms(&hub, chain.height() + 6, 1), refund).unwrap();
         let proposal = Proposal::new(&keyset, &l.notes, e.public(), pay, Some(lock)).unwrap();
         let owners = [l

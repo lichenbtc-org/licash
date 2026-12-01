@@ -23,13 +23,14 @@ use crate::Error;
 
 pub(crate) use licash_store::now;
 
-/// The component the ledger's tables are, and its version. 4 issues notes
-/// of the note format v5 (a message without a nonce), each blinded point
-/// once whatever its keyset; a ledger of 3 holds v4 notes, one of 2 v3
-/// notes and grants, one of 1 v2 notes, keysets and proofs: each is
-/// refused rather than read under the other rule.
+/// The component the ledger's tables are, and its version. 5 issues notes
+/// of the note format v6, denominations and amounts in millisatoshis; a
+/// ledger of 4 holds v5 notes (a message without a nonce) counted in whole
+/// satoshis, one of 3 v4 notes, one of 2 v3 notes and grants, one of 1 v2
+/// notes, keysets and proofs: each is refused rather than read under the
+/// other rule.
 pub(crate) const COMPONENT: &str = "ledger";
-pub(crate) const VERSION: i64 = 4;
+pub(crate) const VERSION: i64 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (
@@ -107,6 +108,7 @@ CREATE TABLE locks (
     proposal BLOB NOT NULL,
     signed BLOB NOT NULL,
     certificate BLOB NOT NULL,
+    -- In millisatoshis, as every amount and denomination here.
     amount INTEGER NOT NULL CHECK (amount >= 0),
     own INTEGER NOT NULL CHECK (own IN (0, 1)),
     preimage BLOB,

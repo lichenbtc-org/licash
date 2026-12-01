@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use bitcoin::{block::Header, consensus::deserialize, hashes::Hash, Block};
 use licash::{
     address::{Ephemeral, REFUND_INDEX},
+    amount::Msat,
     authorization::{Authorization, SignedProposal},
     chain::{activation_secret, Checkpoint},
     claim::Branch,
@@ -410,7 +411,7 @@ impl Hub {
         let (certificate, new) = locked?;
         if new {
             let expiry = timed.terms().expiry();
-            tracing::info!(proposal = %hex::encode(id.as_bytes()), amount = charge.amount, expiry, "locked");
+            tracing::info!(proposal = %hex::encode(id.as_bytes()), amount = %charge.amount, expiry, "locked");
         }
         Ok(certificate)
     }
@@ -462,7 +463,7 @@ impl Hub {
         }
         let amount = pay
             .iter()
-            .fold(0u64, |sum, o| sum.saturating_add(o.denomination()));
+            .fold(Msat::ZERO, |sum, o| sum.saturating_add(o.denomination()));
         let expiry = terms.expiry();
         let lock = TimedLock::new(terms.clone(), refund)?;
         let proposal = Proposal::new(keyset, &notes, ephemeral, pay.clone(), Some(lock))?;
@@ -491,14 +492,14 @@ impl Hub {
                 &Notice::Locked {
                     proposal,
                     amount,
-                    fee: 0,
+                    fee: Msat::ZERO,
                     expiry,
                     own: true,
                 },
             )?;
             Ok(self.row(tx, &id)?.ok_or(Error::Halted)?.lock)
         })?;
-        tracing::info!(proposal = %hex::encode(id.as_bytes()), amount, expiry, "locked own notes");
+        tracing::info!(proposal = %hex::encode(id.as_bytes()), amount = %amount, expiry, "locked own notes");
         Ok(lock)
     }
 
@@ -597,7 +598,7 @@ impl Hub {
         &self,
         id: &ProposalId,
         reason: &str,
-        amount: u64,
+        amount: Msat,
         new: Option<&forwards::New<'_>>,
     ) -> Result<(), Error> {
         self.refund_as(id, Some((reason, amount, new))).map(drop)
@@ -606,7 +607,7 @@ impl Hub {
     fn refund_as(
         &self,
         id: &ProposalId,
-        failed: Option<(&str, u64, Option<&forwards::New<'_>>)>,
+        failed: Option<(&str, Msat, Option<&forwards::New<'_>>)>,
     ) -> Result<Vec<MintResponse>, Error> {
         let Row {
             lock,
@@ -655,7 +656,7 @@ impl Hub {
             let proposal = hex::encode(id.as_bytes());
             let (amount, fee) = (
                 lock_amount(tx, id)?,
-                if lock.own { 0 } else { charge.refund },
+                if lock.own { Msat::ZERO } else { charge.refund },
             );
             notify(
                 tx,
@@ -792,7 +793,7 @@ impl Hub {
         tx: &Transaction<'_>,
         signed: &SignedProposal,
         certificate: &Certificate,
-        amount: u64,
+        amount: Msat,
         decide_by: u32,
         own: bool,
     ) -> Result<(), Error> {
@@ -814,7 +815,7 @@ impl Hub {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
                     params![
                         proposal.keyset_id(),
-                        sql(output.denomination())?,
+                        sql(output.denomination().msat())?,
                         &output.blinded().0,
                         output.unlink_commitment(),
                         id.as_bytes(),
@@ -847,7 +848,7 @@ impl Hub {
                 proposal.commitment_bytes(),
                 signed.to_bytes(),
                 certificate.to_bytes(),
-                sql(amount)?,
+                sql(amount.msat())?,
                 own,
                 preimage,
             ],
@@ -935,7 +936,7 @@ impl Hub {
                    AND boot IS NULL",
                 params![
                     keyset.id(),
-                    sql(output.denomination())?,
+                    sql(output.denomination().msat())?,
                     &output.blinded().0,
                     id.as_bytes(),
                     self.boot,
@@ -952,7 +953,7 @@ impl Hub {
                 params![
                     id.as_bytes(),
                     position,
-                    sql(note.message().denomination())?,
+                    sql(note.message().denomination().msat())?,
                     note.to_bytes()
                 ],
             )?;
@@ -989,13 +990,13 @@ impl Hub {
         let amount = proposal
             .inputs()
             .iter()
-            .fold(0u64, |sum, m| sum.saturating_add(m.denomination()));
+            .fold(Msat::ZERO, |sum, m| sum.saturating_add(m.denomination()));
         let received = self.secrets()?.owner.scan_key().receive(proposal)?;
         let value = |branch: Branch| {
             received
                 .iter()
                 .filter(|r| r.branch == branch)
-                .fold(0u64, |sum, r| {
+                .fold(Msat::ZERO, |sum, r| {
                     sum.saturating_add(r.derivation.message().denomination())
                 })
         };
@@ -1010,10 +1011,10 @@ impl Hub {
 
 /// A lock's amount and the hub's outputs in it.
 pub(crate) struct Charge {
-    amount: u64,
+    amount: Msat,
     /// The value of the hub's outputs in each branch.
-    pub(crate) pay: u64,
-    refund: u64,
+    pub(crate) pay: Msat,
+    refund: Msat,
     received: Vec<licash::address::Received>,
 }
 
@@ -1124,10 +1125,11 @@ fn activated(c: &Connection, terms: &TimedTerms, anchor: u32) -> Result<bool, Er
     .is_some())
 }
 
-fn lock_amount(c: &Connection, id: &ProposalId) -> Result<u64, Error> {
-    Ok(c.query_row(
+fn lock_amount(c: &Connection, id: &ProposalId) -> Result<Msat, Error> {
+    let msat = c.query_row(
         "SELECT amount FROM locks WHERE id = ?1",
         [id.as_bytes()],
         |r| r.get::<_, i64>(0),
-    )? as u64)
+    )?;
+    Ok(Msat::from_msat(msat as u64))
 }

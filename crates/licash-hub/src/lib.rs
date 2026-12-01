@@ -45,6 +45,7 @@ use std::{
 
 use licash::{
     address::{Address, OwnerKeys},
+    amount::Msat,
     authorization::{Grant, PreparedGrant, SignedProposal, Unlock},
     chain::Checkpoint,
     crypto::{scalar_from_hash, schnorr_sign, tagged_hash, Point, ScalarBytes, Signature},
@@ -64,9 +65,10 @@ pub use forwards::{Forward, Forwarded, LOCAL};
 pub use locks::{Lock, Settled, Timing};
 pub use records::{Excess, ForwardRecord, LockRecord, Movement, Notes, Unlinks};
 
-/// The largest denomination exponent a hub issues: its ledger keeps
-/// denominations as SQLite integers.
-pub const MAX_POW: u32 = 62;
+/// The largest denomination exponent a hub issues, 2^51 sat: its ledger
+/// keeps denominations as SQLite integers of millisatoshis, and a keyset
+/// holds at most 64 keys, the 6 below a satoshi included.
+pub const MAX_POW: u32 = 51;
 
 /// The most grants a hub process makes for one note not spent: a payer
 /// abandoning a spend and trying again needs a few; anyone holding a note
@@ -167,7 +169,7 @@ pub enum Refusal {
     )]
     TooLarge,
     #[error("fee {paid} below {due}")]
-    Fee { due: u64, paid: u64 },
+    Fee { due: Msat, paid: Msat },
     #[error("no offer for this proposal")]
     UnknownOffer,
     /// Or not to the capability the request carries.
@@ -225,9 +227,9 @@ pub struct Policy {
     pub lock: Fee,
     /// In a lock's refund branch.
     pub refund: Fee,
-    /// Charged besides, in thousandths of a sat, for each note a spend or
-    /// a branch of a lock makes for others than the hub.
-    pub output_msat: u64,
+    /// Charged besides for each note a spend or a branch of a lock makes
+    /// for others than the hub.
+    pub output_msat: Msat,
     pub timing: Timing,
 }
 
@@ -262,8 +264,8 @@ pub enum Notice {
     /// A spend was released: `amount` moved, `fee` of it to the hub.
     Released {
         proposal: String,
-        amount: u64,
-        fee: u64,
+        amount: Msat,
+        fee: Msat,
     },
     /// The owners of inputs another spend retired signed `proposal`. Once
     /// per proposal.
@@ -272,16 +274,16 @@ pub enum Notice {
     /// hub if it pays; `own` if the hub locked notes it issued itself.
     Locked {
         proposal: String,
-        amount: u64,
-        fee: u64,
+        amount: Msat,
+        fee: Msat,
         expiry: u32,
         own: bool,
     },
     /// A lock was paid or refunded, `fee` of it to the hub.
     Settled {
         proposal: String,
-        amount: u64,
-        fee: u64,
+        amount: Msat,
+        fee: Msat,
         branch: Settled,
     },
     /// The preimage of a lock was published on Bitcoin at `height`, in
@@ -299,7 +301,7 @@ pub enum Notice {
     /// `failed`, and why: the lock is refunded.
     Forwarded {
         proposal: String,
-        amount: u64,
+        amount: Msat,
         failed: Option<String>,
     },
     /// Something the operator must look at, from a service on the hub.
@@ -353,7 +355,7 @@ pub struct Stats {
     pub issued: u64,
     pub unlinked: u64,
     /// The value of the notes paid to the hub.
-    pub income: u64,
+    pub income: Msat,
     /// The last event's `seq`.
     pub events: u64,
 }
@@ -397,7 +399,7 @@ impl Ledger {
             spent: count("SELECT count(*) FROM spent")?,
             issued: count("SELECT count(*) FROM issued WHERE boot IS NOT NULL")?,
             unlinked: count("SELECT count(*) FROM issued WHERE answered IS NOT NULL")?,
-            income: count("SELECT coalesce(sum(denom), 0) FROM income")?,
+            income: Msat::from_msat(count("SELECT coalesce(sum(denom), 0) FROM income")?),
             events: count(LAST_EVENT)?,
         })
     }
@@ -1285,7 +1287,7 @@ impl Hub {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO NOTHING",
                     params![
                         keyset.id(),
-                        sql(output.denomination())?,
+                        sql(output.denomination().msat())?,
                         &output.blinded().0,
                         output.unlink_commitment(),
                         id.as_bytes(),
@@ -1303,7 +1305,7 @@ impl Hub {
                     params![
                         id.as_bytes(),
                         position,
-                        sql(note.message().denomination())?,
+                        sql(note.message().denomination().msat())?,
                         note.to_bytes()
                     ],
                 )?;
@@ -1333,7 +1335,7 @@ impl Hub {
             })?;
         }
         if released? {
-            tracing::info!(proposal = %hex::encode(id.as_bytes()), amount, fee, "released");
+            tracing::info!(proposal = %hex::encode(id.as_bytes()), amount = %amount, fee = %fee, "released");
             // Its notes spent: offered no more, not counted.
             for counted in [&self.offers, &self.held_offers] {
                 let mut offers = counted.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1380,13 +1382,13 @@ impl Hub {
     pub fn unlink(&self, request: &Request) -> Result<Answer, Error> {
         let (keys, keyset) = self.keys(request.keyset())?;
         keyset.key(request.denomination())?;
-        let denom = sql(request.denomination())?;
+        let denom = sql(request.denomination().msat())?;
         let blinded = request.blinded();
         let output_hash = tagged_hash(
             "licash-hub/issued",
             &[
                 keyset.id(),
-                &request.denomination().to_be_bytes(),
+                &request.denomination().msat().to_be_bytes(),
                 &blinded.0,
             ],
         );
@@ -1439,13 +1441,13 @@ impl Hub {
 
     /// The amount `proposal`, no lock, moves, the part of it paid to the
     /// hub, and how many notes it makes for others.
-    fn charge(&self, proposal: &Proposal) -> Result<(u64, u64, usize), Error> {
+    fn charge(&self, proposal: &Proposal) -> Result<(Msat, Msat, usize), Error> {
         let amount = proposal
             .inputs()
             .iter()
-            .fold(0u64, |sum, m| sum.saturating_add(m.denomination()));
+            .fold(Msat::ZERO, |sum, m| sum.saturating_add(m.denomination()));
         let received = self.secrets()?.owner.scan_key().receive(proposal)?;
-        let fee = received.iter().fold(0u64, |sum, r| {
+        let fee = received.iter().fold(Msat::ZERO, |sum, r| {
             sum.saturating_add(r.derivation.message().denomination())
         });
         let made = proposal.outputs().len().saturating_sub(received.len());

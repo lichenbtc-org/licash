@@ -1,3 +1,4 @@
+use licash::amount::Msat;
 use std::path::{Path, PathBuf};
 
 use licash::{
@@ -38,7 +39,10 @@ fn open(files: &Files, policy: Policy) -> Hub {
 
 fn fee(base: u64, ppm: u64) -> Policy {
     Policy {
-        spend: Fee { base, ppm },
+        spend: Fee {
+            base: Msat::sats(base),
+            ppm,
+        },
         ..Policy::default()
     }
 }
@@ -67,6 +71,10 @@ fn mint(files: &Files, to: &OwnerKeys, denom: u64) -> Coin {
 }
 
 fn mint_under(keys: &IssuerKeys, keyset: &Keyset, to: &OwnerKeys, denom: u64) -> Coin {
+    mint_msat(keys, keyset, to, Msat::sats(denom))
+}
+
+fn mint_msat(keys: &IssuerKeys, keyset: &Keyset, to: &OwnerKeys, denom: Msat) -> Coin {
     let d = Ephemeral::random()
         .derive(&to.address(), denom, Branch::Pay, 0)
         .unwrap();
@@ -107,6 +115,14 @@ struct Spend {
 
 impl Spend {
     fn new(keyset: &Keyset, inputs: &[Coin], outputs: &[(Address, u64)]) -> Self {
+        let outputs: Vec<_> = outputs
+            .iter()
+            .map(|(to, sat)| (*to, Msat::sats(*sat)))
+            .collect();
+        Self::msat(keyset, inputs, &outputs)
+    }
+
+    fn msat(keyset: &Keyset, inputs: &[Coin], outputs: &[(Address, Msat)]) -> Self {
         let e = Ephemeral::random();
         let outputs: Vec<Derivation> = outputs
             .iter()
@@ -195,6 +211,7 @@ fn refused(result: Result<impl Sized, Error>) -> Refusal {
     }
 }
 
+#[track_caller]
 fn setup_error(result: Result<impl Sized, Error>) -> String {
     match result {
         Err(Error::Setup(why)) => why,
@@ -241,7 +258,7 @@ fn init_never_replaces_a_seed_or_ledger_and_open_needs_both_matching() {
     setup_error(Hub::init(&a.seed, &other_db, MAX_POW));
     assert!(!other_db.exists());
     assert_eq!(std::fs::read(&a.seed).unwrap(), seed);
-    setup_error(Hub::init(&other_seed, &other_db, 63));
+    setup_error(Hub::init(&other_seed, &other_db, licash_hub::MAX_POW + 1));
     assert!(!other_seed.exists() && !other_db.exists());
 
     setup_error(Hub::open(&other_seed, &a.db, Policy::default()));
@@ -257,25 +274,30 @@ fn init_never_replaces_a_seed_or_ledger_and_open_needs_both_matching() {
     drop(hub);
     sql(&a.db)
         .execute(
-            "UPDATE schema_versions SET version = 5 WHERE component = 'ledger'",
+            "UPDATE schema_versions SET version = 6 WHERE component = 'ledger'",
             [],
         )
         .unwrap();
     let why = setup_error(Hub::open(&a.seed, &a.db, Policy::default()));
-    assert!(why.contains("schema 5"), "{why}");
-    // A ledger of the release before holds notes of the note format v4:
-    // refused by its schema, and told what to do with it.
-    sql(&a.db)
-        .execute(
-            "UPDATE schema_versions SET version = 3 WHERE component = 'ledger'",
-            [],
-        )
-        .unwrap();
-    let why = setup_error(Hub::open(&a.seed, &a.db, Policy::default()));
-    assert!(
-        why.contains("schema 3") && why.contains("earlier release") && why.contains("init"),
-        "{why}"
-    );
+    assert!(why.contains("schema 6"), "{why}");
+    // A ledger of the release before holds notes of the note format v5,
+    // counted in whole satoshis: refused by its schema, left as it is, and
+    // told what to do with it.
+    for version in [4, 3] {
+        sql(&a.db)
+            .execute(
+                "UPDATE schema_versions SET version = ?1 WHERE component = 'ledger'",
+                [version],
+            )
+            .unwrap();
+        let why = setup_error(Hub::open(&a.seed, &a.db, Policy::default()));
+        assert!(
+            why.contains(&format!("schema {version}"))
+                && why.contains("earlier release")
+                && why.contains("init"),
+            "{why}"
+        );
+    }
     // One of the release before that holds notes of the note format v2:
     // refused by its schema, not taken for another hub's seed.
     sql(&a.db)
@@ -362,21 +384,26 @@ fn a_hub_claims_each_deposit_with_a_key_of_its_own_seed() {
 
 #[test]
 fn fees_round_up_and_saturate() {
-    let fee = Fee { base: 3, ppm: 1 };
-    assert_eq!(fee.due(0), 3);
-    assert_eq!(fee.due(1), 4);
-    assert_eq!(fee.due(1_000_000), 4);
-    assert_eq!(fee.due(1_000_001), 5);
-    assert_eq!(Fee { base: 0, ppm: 0 }.due(u64::MAX), 0);
+    // Rounded up to the millisatoshi.
+    let m = Msat::from_msat;
+    let fee = Fee {
+        base: Msat::sats(3),
+        ppm: 1,
+    };
+    assert_eq!(fee.due(Msat::ZERO), Msat::sats(3));
+    assert_eq!(fee.due(m(1)), m(3_001));
+    assert_eq!(fee.due(m(1_000_000)), m(3_001));
+    assert_eq!(fee.due(m(1_000_001)), m(3_002));
+    assert_eq!(Fee::default().due(Msat::MAX), Msat::ZERO);
     assert_eq!(
         Fee {
-            base: 1,
+            base: Msat::sats(1),
             ppm: 2_000_000
         }
-        .due(u64::MAX),
-        u64::MAX
+        .due(Msat::MAX),
+        Msat::MAX
     );
-    assert_eq!(Policy::default().spend.due(8), 0);
+    assert_eq!(Policy::default().spend.due(Msat::sats(8)), Msat::ZERO);
 }
 
 #[test]
@@ -418,8 +445,8 @@ fn a_spend_is_offered_once_released_once_and_pays_the_hub() {
     let proposal = hex::encode(spend.proposal.id().as_bytes());
     assert!(matches!(&notices(&hub)[..], [
         Notice::Started { .. },
-        Notice::Released { proposal: p, amount: 8, fee: 1 },
-    ] if *p == proposal));
+        Notice::Released { proposal: p, amount, fee },
+    ] if *p == proposal && *amount == Msat::sats(8) && *fee == Msat::sats(1)));
     let events = hub.events(1, 10).unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].seq, 2);
@@ -430,7 +457,7 @@ fn a_spend_is_offered_once_released_once_and_pays_the_hub() {
             Ok((r.get(0)?, r.get(1)?))
         })
         .unwrap();
-    assert_eq!(income, (1, 1));
+    assert_eq!(income, (1, 1_000));
 }
 
 /// A claim of `coins`, as a holder files it in a contract at the hub.
@@ -818,12 +845,21 @@ fn spends_pay_the_policy_fee_in_outputs_to_the_hub() {
     let hub = open(&files, fee(1, 0));
     assert_eq!(
         refused(unpaid.offer(&hub)),
-        Refusal::Fee { due: 1, paid: 0 }
+        Refusal::Fee {
+            due: Msat::sats(1),
+            paid: Msat::sats(0)
+        }
     );
     drop(hub);
     // 8 at 250,000 ppm is 2, plus a base of 1.
     let hub = open(&files, fee(1, 250_000));
-    assert_eq!(refused(paid.offer(&hub)), Refusal::Fee { due: 3, paid: 2 });
+    assert_eq!(
+        refused(paid.offer(&hub)),
+        Refusal::Fee {
+            due: Msat::sats(3),
+            paid: Msat::sats(2)
+        }
+    );
     drop(hub);
     let hub = open(&files, fee(0, 250_000));
     paid.offer(&hub).unwrap();
@@ -849,20 +885,92 @@ fn a_spend_pays_for_the_notes_it_makes_for_others_than_the_hub() {
     let two = spend(&[(bob.address(), 4), (bob.address(), 2), (address, 2)]);
     let one = spend(&[(bob.address(), 4), (address, 2), (address, 1), (address, 1)]);
     let per_note = |output_msat| Policy {
-        output_msat,
+        output_msat: Msat::from_msat(output_msat),
         ..fee(1, 0)
     };
-    // 0.6 sat a note, to the nearest sat: 2 for three notes, 1 for two,
-    // beside the base of 1. The hub's own notes cost nothing.
-    let hub = open(&files, per_note(600));
-    assert_eq!(hub.advertise().unwrap().fees.output_msat, 600);
-    assert_eq!(refused(three.offer(&hub)), Refusal::Fee { due: 3, paid: 1 });
+    // Half a sat a note, exactly: 1.5 for three notes, 1 for two, beside
+    // the base of 1. The hub's own notes cost nothing.
+    let hub = open(&files, per_note(500));
+    assert_eq!(
+        hub.advertise().unwrap().fees.output_msat,
+        Msat::from_msat(500)
+    );
+    assert_eq!(
+        refused(three.offer(&hub)),
+        Refusal::Fee {
+            due: Msat::from_msat(2_500),
+            paid: Msat::sats(1)
+        }
+    );
     two.offer(&hub).unwrap();
     one.offer(&hub).unwrap();
     drop(hub);
-    // A tenth of a sat a note is nothing on three notes.
-    let hub = open(&files, per_note(100));
+    // A millisatoshi a note is not rounded away.
+    let hub = open(&files, per_note(1));
+    assert_eq!(
+        refused(three.offer(&hub)),
+        Refusal::Fee {
+            due: Msat::from_msat(1_003),
+            paid: Msat::sats(1)
+        }
+    );
+    drop(hub);
+    let hub = open(&files, per_note(0));
     three.offer(&hub).unwrap();
+}
+
+/// Notes below a satoshi: the hub issues them, and a spend into them pays
+/// its fee to the millisatoshi.
+#[test]
+fn a_spend_into_notes_below_a_satoshi_pays_its_fee_to_the_millisatoshi() {
+    let m = Msat::from_msat;
+    let files = files();
+    let policy = Policy {
+        spend: Fee {
+            base: m(100),
+            ppm: 0,
+        },
+        output_msat: m(10),
+        ..Policy::default()
+    };
+    let hub = open(&files, policy);
+    let (keys, keyset) = issuer(&files);
+    let below: Vec<_> = keyset
+        .denominations()
+        .take_while(|d| !d.is_whole_sat())
+        .collect();
+    assert_eq!(below, [1, 5, 10, 50, 100, 500].map(m));
+    let (alice, bob) = (owner(1), owner(2));
+    let address = hub.info().address;
+    let to = |who: Address, msat: &[u64]| -> Vec<_> { msat.iter().map(|n| (who, m(*n))).collect() };
+    // Six notes for Bob: 160 due, 145 paid.
+    let coin = mint_msat(&keys, &keyset, &alice, Msat::sats(1));
+    let short = [
+        to(bob.address(), &[500, 100, 100, 100, 50, 5]),
+        to(address, &[100, 10, 10, 10, 10, 5]),
+    ]
+    .concat();
+    let short = Spend::msat(&keyset, std::slice::from_ref(&coin), &short);
+    assert_eq!(
+        refused(short.offer(&hub)),
+        Refusal::Fee {
+            due: m(160),
+            paid: m(145)
+        }
+    );
+    // Five: 150 due, and paid.
+    let paid = [
+        to(bob.address(), &[500, 100, 100, 100, 50]),
+        to(address, &[100, 50]),
+    ]
+    .concat();
+    let paid = Spend::msat(&keyset, std::slice::from_ref(&coin), &paid);
+    let notes = paid.complete(&hub, &keyset);
+    let values: Vec<_> = notes.iter().map(|n| n.message().denomination()).collect();
+    assert_eq!(values, [500, 100, 100, 100, 50, 100, 50].map(m));
+    drop(hub);
+    let stats = Ledger::open(&files.db).unwrap().stats().unwrap();
+    assert_eq!(stats.income, m(150));
 }
 
 #[test]
@@ -1213,8 +1321,12 @@ fn only_the_hubs_own_offers_release_and_only_untimed_spends_are_served() {
     .unwrap();
     let coin = mint(&files, &alice, 8);
     let e = Ephemeral::random();
-    let pay = e.derive(&bob.address(), 8, Branch::Pay, 0).unwrap();
-    let refund = e.derive(&alice.address(), 8, Branch::Refund, 0).unwrap();
+    let pay = e
+        .derive(&bob.address(), Msat::sats(8), Branch::Pay, 0)
+        .unwrap();
+    let refund = e
+        .derive(&alice.address(), Msat::sats(8), Branch::Refund, 0)
+        .unwrap();
     let timed = Proposal::new(
         &keyset,
         std::slice::from_ref(&coin.note),
@@ -1504,11 +1616,14 @@ fn only_outputs_derived_for_the_hub_at_their_position_pay_its_fee() {
     .unwrap();
     assert_eq!(
         refused(hub.offer(&moved, std::slice::from_ref(&coin.note))),
-        Refusal::Fee { due: 2, paid: 0 }
+        Refusal::Fee {
+            due: Msat::sats(2),
+            paid: Msat::sats(0)
+        }
     );
     // Nor is one under another unlink commitment.
     let mut outputs = spend.proposal.outputs().to_vec();
-    outputs[0] = Output::new(2, outputs[0].blinded(), [9; 32]).unwrap();
+    outputs[0] = Output::new(Msat::sats(2), outputs[0].blinded(), [9; 32]).unwrap();
     let recommitted = Proposal::new(
         &keyset,
         std::slice::from_ref(&coin.note),
@@ -1519,7 +1634,10 @@ fn only_outputs_derived_for_the_hub_at_their_position_pay_its_fee() {
     .unwrap();
     assert_eq!(
         refused(hub.offer(&recommitted, std::slice::from_ref(&coin.note))),
-        Refusal::Fee { due: 2, paid: 0 }
+        Refusal::Fee {
+            due: Msat::sats(2),
+            paid: Msat::sats(0)
+        }
     );
     spend.offer(&hub).unwrap();
 }
@@ -1546,7 +1664,7 @@ fn the_largest_denomination_is_spent_and_unlinked() {
     let answer = hub.unlink(session.request()).unwrap();
     session.finish(&keyset, &answer).unwrap();
     assert!(
-        matches!(notices(&hub).last(), Some(Notice::Released { amount, .. }) if *amount == top)
+        matches!(notices(&hub).last(), Some(Notice::Released { amount, .. }) if *amount == Msat::sats(top))
     );
     setup_error(Hub::init(
         &dir.path().join("s"),
@@ -1607,7 +1725,7 @@ fn the_ledger_reads_beside_the_running_hub_and_writes_nothing() {
         spent: 1,
         issued: 3,
         unlinked: 1,
-        income: 2,
+        income: Msat::sats(2),
         events: 2,
     };
     assert_eq!(ledger.stats().unwrap(), stats);
@@ -1687,7 +1805,7 @@ fn the_ledger_reads_back_the_notes_it_moved_and_the_unlinks_it_answered() {
     assert!(movements.iter().all(|m| m.keyset == 0));
     assert!(movements.windows(2).all(|w| w[0].at <= w[1].at));
     let moved = |issued: bool| {
-        let mut moved: Vec<(u64, bool, bool)> = movements
+        let mut moved: Vec<(Msat, bool, bool)> = movements
             .iter()
             .filter(|m| m.issued == issued)
             .map(|m| (m.denom, m.hub, m.unlinked))
@@ -1699,22 +1817,25 @@ fn the_ledger_reads_back_the_notes_it_moved_and_the_unlinks_it_answered() {
     assert_eq!(
         moved(true),
         [
-            (1, false, false),
-            (1, false, false),
-            (1, true, false),
-            (1, true, false),
-            (2, false, false),
-            (2, false, false),
-            (4, false, false),
+            (Msat::sats(1), false, false),
+            (Msat::sats(1), false, false),
+            (Msat::sats(1), true, false),
+            (Msat::sats(1), true, false),
+            (Msat::sats(2), false, false),
+            (Msat::sats(2), false, false),
+            (Msat::sats(4), false, false),
         ]
     );
     // The note issued before the ledger began, and Bob's unlinked 4.
-    assert_eq!(moved(false), [(4, false, true), (8, false, false)]);
+    assert_eq!(
+        moved(false),
+        [(Msat::sats(4), false, true), (Msat::sats(8), false, false)]
+    );
     assert_eq!(
         unlinks,
         [Unlinks {
             keyset: 0,
-            denom: 4,
+            denom: Msat::sats(4),
             answered: 1,
             retired: 1
         }]
@@ -1968,7 +2089,7 @@ fn the_ledger_is_a_component_of_a_hub_file_and_its_rows_hold_to_their_states() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     // Rows by themselves: what each refers to is not under test.
     db.pragma_update(None, "foreign_keys", false).unwrap();
 
@@ -2127,7 +2248,7 @@ fn a_note_a_claim_gives_up_by_a_lock_alone_is_retired_and_its_lock_cited() {
         .map(|c| c.note.message().identifier().unwrap())
         .collect();
     let denom = inputs[1].note.message().denomination();
-    let early = Spend::new(&keyset, &inputs[1..], &[(bob.address(), denom)]);
+    let early = Spend::new(&keyset, &inputs[1..], &[(bob.address(), denom.sat_floor())]);
     let grant = early.offer(&hub).unwrap();
     let lock = shown_lock(&keyset, &inputs);
     let refund = mint(&files, &alice, 8);
@@ -2149,7 +2270,7 @@ fn a_note_a_claim_gives_up_by_a_lock_alone_is_retired_and_its_lock_cited() {
         Refusal::Spent
     );
     let denom = inputs[0].note.message().denomination();
-    let late = Spend::new(&keyset, &inputs[..1], &[(bob.address(), denom)]);
+    let late = Spend::new(&keyset, &inputs[..1], &[(bob.address(), denom.sat_floor())]);
     assert_eq!(refused(late.offer(&hub)), Refusal::Spent);
     assert_eq!(
         refused(hub.fold_claimable(&[3; 32], &ys[..1])),
