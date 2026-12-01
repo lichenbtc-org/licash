@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use licash::{
     address::{Address, Ephemeral},
+    amount::Msat,
     crypto::{random_scalar, ScalarBytes},
     spend::{ProposalId, TimedTerms},
 };
@@ -250,7 +251,7 @@ pub(crate) enum Issued {
 /// the client's `hash` until `expiry`, its notes derived from `ephemeral`.
 pub(crate) struct Issue {
     pub(crate) address: Address,
-    pub(crate) amount: u64,
+    pub(crate) amount: Msat,
     pub(crate) hash: [u8; 32],
     pub(crate) expiry: u32,
     pub(crate) ephemeral: [u8; 32],

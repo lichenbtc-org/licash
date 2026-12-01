@@ -1,6 +1,7 @@
 //! Lightning invoices paid through a provider in process, for its clients'
 //! locks at hub A, from an in-memory Lightning node.
 
+use licash::amount::Msat;
 #[allow(dead_code)]
 #[path = "../../licash-wallet/tests/net/mod.rs"]
 mod net;
@@ -23,16 +24,22 @@ use net::{Link, Net, TIMING};
 
 const A: &str = "http://a.test";
 const PROVIDER: &str = "http://swaps.test";
-const FEE: Fee = Fee { base: 1, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(1),
+    ppm: 0,
+};
 /// Locks of up to 141 blocks: room for an invoice's routes and the slack.
 const TIMED: Timing = Timing {
     window: 144,
     ..TIMING
 };
 const CONFIG: Config = Config {
-    fee: Fee { base: 1, ppm: 0 },
-    min: 5,
-    max: 150,
+    fee: Fee {
+        base: Msat::sats(1),
+        ppm: 0,
+    },
+    min: Msat::sats(5),
+    max: Msat::sats(150),
     margin: 6,
     confirm: 4,
 };
@@ -45,10 +52,10 @@ fn terms(node: &Fake) -> swaps::Lightning {
     swaps::Lightning {
         node: node.pubkey(),
         fee: Fee {
-            base: 2,
+            base: Msat::sats(2),
             ppm: 10_000,
         },
-        max: 2_000,
+        max: Msat::sats(2_000),
         slack: 24,
         notes: Vec::new(),
     }
@@ -149,7 +156,7 @@ impl Eco {
     ) -> (String, Lock) {
         let hash = lock_hash(&preimage);
         let request = self.node.invoice(sat * 1000, hash, DELTA, outcome);
-        let pays = terms(&self.node).pays(sat * 1000);
+        let pays = terms(&self.node).pays(Msat::sats(sat));
         let address = self.provider().wallet().address();
         let lock = self
             .client
@@ -176,12 +183,12 @@ impl Eco {
     }
 
     /// What the provider holds at A.
-    fn provider_held(&self) -> u64 {
+    fn provider_held(&self) -> Msat {
         let balance = self.provider().wallet().balance().unwrap();
         balance
             .iter()
             .find(|b| b.hub == A)
-            .map_or(0, |b| b.available)
+            .map_or(Msat::ZERO, |b| b.available)
     }
 
     fn alerts(&self) -> Vec<String> {
@@ -219,7 +226,10 @@ async fn an_invoice_paid_pays_the_provider_the_clients_lock() {
         .await;
     let asked = eco.request(&lock, &request);
     let answer = eco.provider().take_invoice(&asked).await.unwrap();
-    assert_eq!((answer.state, answer.amount), (State::Accepted, 1_000));
+    assert_eq!(
+        (answer.state, answer.amount),
+        (State::Accepted, Msat::sats(1_000))
+    );
     assert_eq!(answer.preimage, None);
     // Along routes ending the slack before the lock expires, for at most
     // the provider's fee.
@@ -229,14 +239,17 @@ async fn an_invoice_paid_pays_the_provider_the_clients_lock() {
     assert_eq!(sent[0].fee_limit, 2 + 10);
     let record = eco.provider().records(1).unwrap().remove(0);
     assert_eq!(record.to, "lightning:regtest");
-    assert_eq!((record.amount, record.fee, record.paid), (1_000, 12, 1_012));
+    assert_eq!(
+        (record.amount, record.fee, record.paid),
+        (Msat::sats(1_000), Msat::sats(12), Msat::sats(1_012))
+    );
     assert_eq!(record.expiry, expiry - 24);
     assert_eq!(eco.provider().open_invoices().unwrap(), 1);
 
     // Paid: the preimage claims the client's lock.
     eco.follow().await;
     assert_eq!(eco.stage(), Stage::Done);
-    assert_eq!(eco.provider_held(), 1_012);
+    assert_eq!(eco.provider_held(), Msat::sats(1_012));
     let id = lock_id(&lock);
     let answer = eco.provider().invoice(&id).unwrap().unwrap();
     assert_eq!(answer.state, State::Done);
@@ -246,7 +259,7 @@ async fn an_invoice_paid_pays_the_provider_the_clients_lock() {
     let lock = eco.client.follow_lock(&lock.id).await.unwrap();
     assert_eq!(lock.state, LockState::Paid(preimage));
     let stats = eco.provider().stats().unwrap();
-    assert_eq!((stats.done, stats.earned), (1, 12));
+    assert_eq!((stats.done, stats.earned), (1, Msat::sats(12)));
     assert_eq!(eco.provider().open_invoices().unwrap(), 0);
 
     // The same request again, its invoice written otherwise, answers where
@@ -291,7 +304,7 @@ async fn a_failed_payment_leaves_the_lock_to_be_refunded_once_expired() {
     eco.mine(expiry - eco.height() + 1);
     let lock = eco.client.follow_lock(&lock.id).await.unwrap();
     assert_eq!(lock.state, LockState::Refunded);
-    assert_eq!(eco.provider_held(), 0);
+    assert_eq!(eco.provider_held(), Msat::sats(0));
 }
 
 #[tokio::test]
@@ -357,7 +370,7 @@ async fn an_invoice_of_the_providers_own_node_is_paid_like_any_other() {
     // Another user of the same node asks for it: a held invoice of the node.
     let own = eco.node.hold(hash, 100_000, 40, 3600, None).await.unwrap();
     let address = eco.provider().wallet().address();
-    let pays = terms(&eco.node).pays(100_000);
+    let pays = terms(&eco.node).pays(Msat::from_msat(100_000));
     let lock = eco
         .client
         .lock(A, &address, pays, hash, Some(tip + 100))
@@ -368,7 +381,10 @@ async fn an_invoice_of_the_providers_own_node_is_paid_like_any_other() {
         .take_invoice(&eco.request(&lock, &own))
         .await
         .unwrap();
-    assert_eq!((answer.state, answer.amount), (State::Accepted, 100));
+    assert_eq!(
+        (answer.state, answer.amount),
+        (State::Accepted, Msat::sats(100))
+    );
     // The node was asked to pay it, itself included as the payee.
     let sent = eco.node.sent();
     assert_eq!(sent.len(), 1);
@@ -400,7 +416,7 @@ async fn invoices_the_provider_does_not_pay_for_a_lock_are_declined() {
     let address = eco.provider().wallet().address();
     let short = eco
         .client
-        .lock(A, &address, 200, hash, Some(tip + 100))
+        .lock(A, &address, Msat::sats(200), hash, Some(tip + 100))
         .await
         .unwrap();
     let problem = eco
@@ -430,7 +446,7 @@ async fn invoices_the_provider_does_not_pay_for_a_lock_are_declined() {
         .unwrap_err();
     declined(problem, "most");
     let hash = lock_hash(&[8; 32]);
-    let pays = terms(&eco.node).pays(100_000);
+    let pays = terms(&eco.node).pays(Msat::from_msat(100_000));
     let lock = eco
         .client
         .lock(A, &address, pays, hash, Some(tip + 100))
@@ -605,7 +621,7 @@ async fn an_invoice_of_the_providers_own_node_is_locked_for_a_circular_route() {
         .unwrap();
     let tip = net.view(A).height();
     let lock = client
-        .pay_invoice_via(PROVIDER, A, &own, 100)
+        .pay_invoice_via(PROVIDER, A, &own, Msat::sats(100))
         .await
         .unwrap();
     // Later than any other route's, up to the latest the hub admits.
@@ -628,14 +644,14 @@ async fn a_wallet_pays_an_invoice_through_a_provider_once() {
     );
     let tip = net.view(A).height();
     let lock = client
-        .pay_invoice_via(PROVIDER, A, &request, 100)
+        .pay_invoice_via(PROVIDER, A, &request, Msat::sats(100))
         .await
         .unwrap();
     // To the provider, the invoice and its fee, expiring once its routes
     // and its slack end, and a hop more.
     assert_eq!(lock.state, LockState::Locked);
     assert_eq!(lock.payee, provider.wallet().address());
-    assert_eq!(lock.amount, terms(&node).pays(1_000_000));
+    assert_eq!(lock.amount, terms(&node).pays(Msat::from_msat(1_000_000)));
     assert_eq!(lock.expiry, tip + 24 + DELTA as u32 + 3 + ROUTE_BLOCKS);
     assert_eq!(lock.invoice, None);
     assert_eq!(node.sent().len(), 1);
@@ -645,7 +661,7 @@ async fn a_wallet_pays_an_invoice_through_a_provider_once() {
     assert_eq!(paid.state, LockState::Paid(preimage));
     // Asked again: the same lock, paid, and nothing more locked or paid.
     let again = client
-        .pay_invoice_via(PROVIDER, A, &request, 100)
+        .pay_invoice_via(PROVIDER, A, &request, Msat::sats(100))
         .await
         .unwrap();
     assert_eq!(
@@ -669,7 +685,7 @@ async fn a_payment_unread_holds_back_none_of_the_others() {
         Outcome::Pay(preimage),
     );
     let lock = client
-        .pay_invoice_via(PROVIDER, A, &request, 100)
+        .pay_invoice_via(PROVIDER, A, &request, Msat::sats(100))
         .await
         .unwrap();
     // A paid one, followed first, its lock unreadable.
@@ -695,14 +711,14 @@ async fn a_payment_a_provider_gave_up_leaves_one_lock_to_expire() {
     let failed = Outcome::Fail("FAILURE_REASON_NO_ROUTE".into());
     let request = node.invoice(500_000, lock_hash(&[3; 32]), DELTA, failed);
     let lock = client
-        .pay_invoice_via(PROVIDER, A, &request, 100)
+        .pay_invoice_via(PROVIDER, A, &request, Msat::sats(100))
         .await
         .unwrap();
     assert_eq!((lock.state, lock.failure), (LockState::Locked, None));
     provider.follow_invoices().await.unwrap();
     // Asked again: the provider says it failed, which the lock records.
     let again = client
-        .pay_invoice_via(PROVIDER, A, &request, 100)
+        .pay_invoice_via(PROVIDER, A, &request, Msat::sats(100))
         .await
         .unwrap();
     assert_eq!((&again.id, &again.state), (&lock.id, &LockState::Locked));
@@ -715,18 +731,26 @@ async fn a_wallet_locks_nothing_for_a_provider_asking_too_much() {
     let (_net, _dir, node, _provider, client) = via().await;
     let request = node.invoice(1_000_000, lock_hash(&[4; 32]), DELTA, Outcome::Hang);
     // Its fee is 2 sat and 1%: 12.
-    match client.pay_invoice_via(PROVIDER, A, &request, 11).await {
+    match client
+        .pay_invoice_via(PROVIDER, A, &request, Msat::sats(11))
+        .await
+    {
         Err(Error::FeeRose {
-            agreed: 11,
-            asked: 12,
+            agreed,
+            asked,
             reason,
             ..
-        }) => assert!(reason.contains("fee of 12 sat"), "{reason}"),
+        }) if agreed == Msat::sats(11) && asked == Msat::sats(12) => {
+            assert!(reason.contains("fee of 12 sat"), "{reason}")
+        }
         other => panic!("{other:?}"),
     }
     // Nor for an invoice whose final delta outlasts the hub's locks.
     let long = node.invoice(1_000_000, lock_hash(&[5; 32]), 200, Outcome::Hang);
-    match client.pay_invoice_via(PROVIDER, A, &long, 100).await {
+    match client
+        .pay_invoice_via(PROVIDER, A, &long, Msat::sats(100))
+        .await
+    {
         Err(Error::Invalid(why)) => assert!(why.contains("outlast"), "{why}"),
         other => panic!("{other:?}"),
     }
@@ -742,24 +766,32 @@ async fn a_wallet_locks_nothing_for_a_lock_fee_past_what_was_quoted_in_all() {
     let (_net, _dir, node, _provider, client) = via().await;
     let request = node.invoice(1_000_000, lock_hash(&[6; 32]), DELTA, Outcome::Hang);
     let quote = client
-        .invoice_quote_via(PROVIDER, A, &request, 100)
+        .invoice_quote_via(PROVIDER, A, &request, Msat::sats(100))
         .await
         .unwrap();
-    assert!(quote.lock_fee > 0, "{quote:?}");
+    assert!(quote.lock_fee > Msat::sats(0), "{quote:?}");
     let all = quote.costs();
     let refused = client
-        .pay_invoice_via_within(PROVIDER, A, &request, 100, Some(all - 1))
+        .pay_invoice_via_within(
+            PROVIDER,
+            A,
+            &request,
+            Msat::sats(100),
+            Some(all - Msat::sats(1)),
+        )
         .await;
     match refused {
-        Err(Error::FeeRose { agreed, asked, .. }) => assert_eq!((agreed, asked), (all - 1, all)),
+        Err(Error::FeeRose { agreed, asked, .. }) => {
+            assert_eq!((agreed, asked), (all - Msat::sats(1), all))
+        }
         other => panic!("{other:?}"),
     }
     assert!(client.locks().unwrap().is_empty());
     assert!(node.sent().is_empty());
-    assert_eq!(client.balance().unwrap()[0].available, HELD);
+    assert_eq!(client.balance().unwrap()[0].available, Msat::sats(HELD));
 
     let lock = client
-        .pay_invoice_via_within(PROVIDER, A, &request, 100, Some(all))
+        .pay_invoice_via_within(PROVIDER, A, &request, Msat::sats(100), Some(all))
         .await
         .unwrap();
     assert_eq!(lock.fee, quote.lock_fee);
@@ -781,11 +813,11 @@ async fn a_payment_the_provider_never_heard_of_is_asked_for_again() {
     );
     let tip = net.view(A).height();
     let quote = client
-        .invoice_quote_via(PROVIDER, A, &request, 100)
+        .invoice_quote_via(PROVIDER, A, &request, Msat::sats(100))
         .await
         .unwrap();
     let lock = client
-        .pay_invoice_via(PROVIDER, A, &request, 100)
+        .pay_invoice_via(PROVIDER, A, &request, Msat::sats(100))
         .await
         .unwrap();
     // As quoted: the invoice and the provider's fee locked, expiring then,
@@ -816,11 +848,13 @@ async fn the_provider_pays_no_more_than_its_channels_do() {
     let eco = Eco::new().await;
     // As the operator set it, while the channels pay more.
     assert_eq!(eco.provider().lightning_now().await, Some(terms(&eco.node)));
-    // 988 and the fee of 2 and 1% on it pay 1,000, all the channels hold.
+    // 988.118 and the fee of 2 and 1% on it pay 1,000, all the channels
+    // hold, to the millisatoshi.
     eco.node.channels(1_000, 0);
     let now = eco.provider().lightning_now().await.unwrap();
-    assert_eq!(now.max, 988);
-    assert_eq!(now.pays(988_000), 1_000);
+    assert_eq!(now.max, Msat::from_msat(988_118));
+    assert_eq!(now.pays(Msat::from_msat(988_118)), Msat::sats(1_000));
+    assert!(now.pays(Msat::from_msat(988_119)) > Msat::sats(1_000));
     assert_eq!(
         eco.provider().info().unwrap().lightning,
         Some(terms(&eco.node))
@@ -850,7 +884,10 @@ async fn the_provider_pays_no_more_than_its_channels_do() {
 
     // A node not answering pays nothing, as far as clients are told.
     eco.node.down(true);
-    assert_eq!(eco.provider().lightning_now().await.unwrap().max, 0);
+    assert_eq!(
+        eco.provider().lightning_now().await.unwrap().max,
+        Msat::sats(0)
+    );
 }
 
 #[tokio::test]
@@ -868,7 +905,7 @@ async fn an_invoice_under_way_for_one_lock_is_not_paid_for_another() {
     // Another lock of the client's, under the same hash, for the same
     // invoice: declined before the node is asked to pay it again.
     let address = eco.provider().wallet().address();
-    let pays = terms(&eco.node).pays(500_000);
+    let pays = terms(&eco.node).pays(Msat::from_msat(500_000));
     let second = eco
         .client
         .lock(A, &address, pays, lock_hash(&preimage), Some(expiry))

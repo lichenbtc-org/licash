@@ -5,6 +5,7 @@
 //! wallet's claim shows; nothing locked for a coin never told of, and the
 //! coin left to its payer once the lock is refunded.
 
+use licash::amount::Msat;
 #[allow(dead_code)]
 #[path = "../../licash-wallet/tests/net/mod.rs"]
 mod net;
@@ -25,9 +26,15 @@ use licash_wallet::{Blocks, Response, Transport, Wallet};
 use net::{Fault, Link, Net, View};
 
 const A: &str = "http://a.test";
-const FEE: Fee = Fee { base: 1, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(1),
+    ppm: 0,
+};
 const TERMS: DepositTerms = DepositTerms {
-    fee: Fee { base: 1, ppm: 0 },
+    fee: Fee {
+        base: Msat::sats(1),
+        ppm: 0,
+    },
     miner: 200,
     min: 100,
     max: 5_000,
@@ -252,12 +259,12 @@ impl Eco {
         self.provider.deposit_record(hash).unwrap().unwrap().state
     }
 
-    fn held(&self) -> u64 {
+    fn held(&self) -> Msat {
         let balance = self.provider.wallet().balance().unwrap();
         balance
             .iter()
             .find(|b| b.hub == A)
-            .map_or(0, |b| b.available)
+            .map_or(Msat::ZERO, |b| b.available)
     }
 
     fn alerts(&self) -> Vec<String> {
@@ -346,7 +353,7 @@ async fn a_deposit_told_of_is_locked_to_the_wallet_and_its_coin_claimed_once_it_
     // Nothing is locked, nor set aside, until its coin is told of.
     eco.follow().await;
     assert_eq!(eco.state(&hash), DepositState::Open);
-    assert_eq!(eco.held(), HELD);
+    assert_eq!(eco.held(), Msat::sats(HELD));
     let funding = eco.pay(&hash, terms.amount);
     // Not deep enough yet.
     let shallow = eco
@@ -367,7 +374,7 @@ async fn a_deposit_told_of_is_locked_to_the_wallet_and_its_coin_claimed_once_it_
     // Within A's window, long before the coin times out.
     let expiry = deposit.expiry.unwrap();
     assert!(expiry <= told_at + 20 && expiry + LEAD + TERMS.sweep <= terms.timeout);
-    assert!(eco.held() < HELD - 1_000, "{}", eco.held());
+    assert!(eco.held() < Msat::sats(HELD - 1_000), "{}", eco.held());
     // Told again, the same.
     let again = eco
         .provider
@@ -379,7 +386,7 @@ async fn a_deposit_told_of_is_locked_to_the_wallet_and_its_coin_claimed_once_it_
     // the coin.
     let lock = eco.lock(&hash);
     let received = eco.payee.claim(A, &lock, &[5; 32]).await.unwrap();
-    assert_eq!(received.amount, 1_000);
+    assert_eq!(received.amount, Msat::sats(1_000));
     eco.follow().await;
     assert_eq!(eco.state(&hash), DepositState::Paid);
     let status = eco.provider.deposit_status(&hash).unwrap().unwrap();
@@ -416,7 +423,7 @@ async fn a_coin_never_told_of_locks_nothing_and_the_deposit_is_given_up() {
     eco.follow().await;
     assert_eq!(eco.state(&hash), DepositState::Canceled);
     assert!(eco.provider.wallet().locks().unwrap().is_empty());
-    assert_eq!(eco.held(), HELD);
+    assert_eq!(eco.held(), Msat::sats(HELD));
     // Its terms are not answered again.
     let again = eco
         .provider
@@ -602,7 +609,7 @@ async fn a_lock_never_claimed_is_refunded_and_the_coin_left_to_its_payer() {
     assert_eq!(status.state, ReceiveState::Canceled);
     assert!(eco.pool.waiting().is_empty());
     // The provider holds what it held, but the hub's fees.
-    assert!(eco.held() >= HELD - 2, "{}", eco.held());
+    assert!(eco.held() >= Msat::sats(HELD - 2), "{}", eco.held());
 }
 
 #[tokio::test]
@@ -881,7 +888,7 @@ async fn a_wallet_deposits_on_bitcoin_through_a_provider_and_claims_its_notes() 
     let balance = wallet.balance().unwrap();
     assert_eq!(
         balance.iter().find(|b| b.hub == A).unwrap().available,
-        1_000
+        Msat::sats(1_000)
     );
     // The provider claims the coin by its key path, signed with the wallet
     // once it received its notes, and is paid on with the preimage the

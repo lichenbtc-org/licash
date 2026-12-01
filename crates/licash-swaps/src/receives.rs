@@ -27,7 +27,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use licash::address::Address;
+use licash::{address::Address, amount::Msat};
 use licash_api::{
     swaps::{ReceiveRequest, Receives},
     Fee, Problem, ReceiveState, ReceiveStatus, Receiving,
@@ -55,13 +55,14 @@ pub const RECEIVE_EXPIRY: u64 = 600;
 /// given up: the wallet never had it.
 const UNMADE_AFTER: i64 = 60;
 
-/// The component the receipts' tables are, and its version.
+/// The component the receipts' tables are, and its version: 3 in
+/// millisatoshis, in a wallet of schema 7 only.
 pub(crate) const COMPONENT: &str = "provider_receives";
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 const SCHEMA: &str = "
 -- Receipts over Lightning for wallets (`crate::receives`). Each is a held
--- invoice of the provider's node under the wallet's `hash`, asking `sat`,
+-- invoice of the provider's node under the wallet's `hash`, asking `asks`,
 -- recorded before the node makes it, then its `request`. Once paid, the
 -- provider locks `amount` to `address` at hub `hub` (its URL) expiring at
 -- `expiry`, recorded before it locks, then its `lock`. The wallet's claim
@@ -69,12 +70,13 @@ const SCHEMA: &str = "
 -- paid, or the lock not certified yet), locked, paid (the preimage known,
 -- not settled yet), settled, canceled or lost (paid on and not settled).
 -- `source` is where it was asked from, as the service tells it, if known.
+-- Amounts are in millisatoshis.
 CREATE TABLE provider_receives (
     hash BLOB PRIMARY KEY CHECK (length(hash) = 32),
     hub TEXT NOT NULL,
     address BLOB NOT NULL,
     amount INTEGER NOT NULL CHECK (amount > 0),
-    sat INTEGER NOT NULL CHECK (sat >= amount),
+    asks INTEGER NOT NULL CHECK (asks >= amount),
     memo TEXT,
     request TEXT,
     expiry INTEGER,
@@ -99,9 +101,9 @@ pub struct ReceiveTerms {
     /// Its fee on the amount, asked on top: the hub's fee on the lock
     /// comes out of it.
     pub fee: Fee,
-    /// The least and the most received at once, in satoshis.
-    pub min: u64,
-    pub max: u64,
+    /// The least and the most received at once.
+    pub min: Msat,
+    pub max: Msat,
     /// The most receipts under way at once.
     pub max_open: u64,
 }
@@ -110,11 +112,11 @@ impl Default for ReceiveTerms {
     fn default() -> Self {
         Self {
             fee: Fee {
-                base: 2,
+                base: Msat::sats(2),
                 ppm: 5_000,
             },
-            min: 100,
-            max: 1_000_000,
+            min: Msat::sats(100),
+            max: Msat::sats(1_000_000),
             max_open: 100,
         }
     }
@@ -163,9 +165,9 @@ pub struct Receipt {
     pub hub: String,
     pub address: Vec<u8>,
     /// What it locks to the wallet.
-    pub amount: u64,
+    pub amount: Msat,
     /// What its invoice asks: `amount` and the provider's fee.
-    pub sat: u64,
+    pub asks: Msat,
     pub memo: Option<String>,
     pub request: Option<String>,
     /// Its lock's expiry, recorded before locking.
@@ -205,7 +207,7 @@ impl Receipt {
     }
 }
 
-const RECEIPTS: &str = "SELECT hash, hub, address, amount, sat, memo, request, expiry, lock,
+const RECEIPTS: &str = "SELECT hash, hub, address, amount, asks, memo, request, expiry, lock,
     preimage, state, reason, created_at FROM provider_receives";
 
 fn receipt_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Receipt> {
@@ -213,8 +215,8 @@ fn receipt_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Receipt> {
         hash: r.get(0)?,
         hub: r.get(1)?,
         address: r.get(2)?,
-        amount: r.get::<_, i64>(3)? as u64,
-        sat: r.get::<_, i64>(4)? as u64,
+        amount: store::msat(r.get(3)?),
+        asks: store::msat(r.get(4)?),
         memo: r.get(5)?,
         request: r.get(6)?,
         expiry: r.get(7)?,
@@ -248,16 +250,16 @@ pub(crate) fn holds_hash(c: &Connection, hash: &[u8; 32]) -> Result<bool, Error>
 /// file of `c`: those whose expiry is recorded, once their payment was
 /// held ([`Provider::accepted_receipt`]). An unpaid receipt sets nothing
 /// aside, as anyone may ask for one for free.
-pub(crate) fn reserved(c: &Connection, url: &str) -> Result<u64, Error> {
+pub(crate) fn reserved(c: &Connection, url: &str) -> Result<Msat, Error> {
     if !kept(c)? {
-        return Ok(0);
+        return Ok(Msat::ZERO);
     }
     Ok(c.query_row(
         "SELECT coalesce(sum(amount), 0) FROM provider_receives
          WHERE hub = ?1 AND state = 'open' AND lock IS NULL AND expiry IS NOT NULL",
         [url],
-        |r| r.get::<_, i64>(0),
-    )? as u64)
+        |r| r.get(0).map(store::msat),
+    )?)
 }
 
 /// What a provider takes receipts on, and through which node.
@@ -283,9 +285,9 @@ impl<T: Transport> Provider<T> {
                 "a hub providing swaps takes receipts through its own gateway".into(),
             ));
         }
-        if terms.min == 0 || terms.min > terms.max || terms.max_open == 0 {
+        if terms.min.is_zero() || terms.min > terms.max || terms.max_open == 0 {
             return Err(Error::Setup(
-                "receipts of at least 1 sat, at most the largest, and some under way at once"
+                "receipts of more than nothing, at most the largest, and some under way at once"
                     .into(),
             ));
         }
@@ -372,13 +374,13 @@ impl<T: Transport> Provider<T> {
             min: terms.min,
             max: terms.max,
         };
-        let sat = request.asks_under(&offered)?;
+        let asks = request.asks_under(&offered)?;
         if let Some(receipt) = self.receipt(&hash).map_err(unavailable)? {
-            return self.receipt_again(&receipt, request, sat, committed);
+            return self.receipt_again(&receipt, request, asks, committed);
         }
         if !(terms.min..=terms.max).contains(&request.amount) {
             return Err(Problem::invalid(format!(
-                "receipts of {} to {} sat",
+                "receipts of {} to {}",
                 terms.min, terms.max
             )));
         }
@@ -406,7 +408,7 @@ impl<T: Transport> Provider<T> {
                 .map_err(unavailable)?
                 .into_iter()
                 .find(|s| s.url == url)
-                .map_or(0, |s| s.free);
+                .map_or(Msat::ZERO, |s| s.free);
             if free < request.amount {
                 return Err(declined("the provider holds too little at this hub now"));
             }
@@ -448,15 +450,15 @@ impl<T: Transport> Provider<T> {
                         }
                     }
                     tx.execute(
-                        "INSERT INTO provider_receives (hash, hub, address, amount, sat, memo,
+                        "INSERT INTO provider_receives (hash, hub, address, amount, asks, memo,
                             state, source, created_at, updated_at)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'open', ?7, ?8, ?8)",
                         params![
                             hash,
                             url,
                             request.address.to_bytes(),
-                            store::sat(request.amount)?,
-                            store::sat(sat)?,
+                            store::sql_msat(request.amount)?,
+                            store::sql_msat(asks)?,
                             memo,
                             source,
                             at
@@ -477,7 +479,7 @@ impl<T: Transport> Provider<T> {
             .node
             .hold(
                 hash,
-                sat.saturating_mul(1000),
+                asks.msat(),
                 cltv,
                 RECEIVE_EXPIRY,
                 committed
@@ -503,19 +505,19 @@ impl<T: Transport> Provider<T> {
                 Ok(())
             })
             .map_err(unavailable)?;
-        tracing::info!(hash = %hex::encode(hash), %url, amount = request.amount, sat, cltv, "receipt invoice made");
+        tracing::info!(hash = %hex::encode(hash), %url, amount = %request.amount, %asks, cltv, "receipt invoice made");
         Ok(Receiving {
             request: request_text,
         })
     }
 
     /// The receipt `receipt` asked for again: its invoice, if the same,
-    /// asking `sat` and committing to `committed`.
+    /// asking `asks` and committing to `committed`.
     fn receipt_again(
         &self,
         receipt: &Receipt,
         request: &ReceiveRequest,
-        sat: u64,
+        asks: Msat,
         committed: Option<[u8; 32]>,
     ) -> Result<Receiving, Problem> {
         let hubs = self.wallet.hubs().map_err(unavailable)?;
@@ -527,7 +529,7 @@ impl<T: Transport> Provider<T> {
             && receipt.address == request.address.to_bytes()
             && receipt.amount == request.amount
             // Its fee as it was then, unless the wallet named what it asks.
-            && request.asks.is_none_or(|_| receipt.sat == sat)
+            && request.asks.is_none_or(|_| receipt.asks == asks)
             && receipt.memo == request.memo
             && receipt.request.as_deref().is_none_or(|r| commits(r) == committed);
         if !same {
@@ -734,7 +736,7 @@ impl<T: Transport> Provider<T> {
                         .stock()?
                         .into_iter()
                         .find(|s| s.url == receipt.hub)
-                        .map_or(0, |s| s.free);
+                        .map_or(Msat::ZERO, |s| s.free);
                     if free >= receipt.amount {
                         self.store.write(|tx| {
                             tx.execute(
@@ -1020,7 +1022,7 @@ impl<T: Transport> Provider<T> {
                 _ => return Err(Error::Lightning(e)),
             }
         }
-        tracing::info!(hash = %hex::encode(hash), amount = receipt.amount, sat = receipt.sat, "receipt settled");
+        tracing::info!(hash = %hex::encode(hash), amount = %receipt.amount, asks = %receipt.asks, "receipt settled");
         self.finish_receipt(hash, ReceiptState::Settled, "paid")
     }
 

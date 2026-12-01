@@ -66,7 +66,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use licash::{address::Address, route::Hop, spend::ProposalId};
+use licash::{address::Address, amount::Msat, route::Hop, spend::ProposalId};
 use licash_api::{
     swaps::{self, Hub, Request, State},
     Code, Fee, Locks, Problem,
@@ -128,8 +128,8 @@ pub struct Config {
     /// Its fee on the amount swapped, which the client pays on top.
     pub fee: Fee,
     /// The least and the most it swaps at once.
-    pub min: u64,
-    pub max: u64,
+    pub min: Msat,
+    pub max: Msat,
     /// Blocks to claim the client's lock once the provider holds the
     /// preimage.
     pub margin: u32,
@@ -143,9 +143,12 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            fee: Fee { base: 0, ppm: 2000 },
-            min: 1_000,
-            max: 1_000_000,
+            fee: Fee {
+                base: Msat::ZERO,
+                ppm: 2000,
+            },
+            min: Msat::sats(1_000),
+            max: Msat::sats(1_000_000),
             margin: 12,
             confirm: Self::default_confirm(),
         }
@@ -261,10 +264,11 @@ pub struct Record {
     pub hash: String,
     pub from: String,
     pub to: String,
-    pub amount: u64,
-    pub fee: u64,
+    /// For a payout, its coin's value.
+    pub amount: Msat,
+    pub fee: Msat,
     /// What the client's lock pays the provider.
-    pub paid: u64,
+    pub paid: Msat,
     /// The provider's lock at `to`, once recorded, and its expiry.
     pub lock: Option<String>,
     pub expiry: u32,
@@ -283,7 +287,7 @@ pub struct Outcome {
     /// refund fee once refunded; none into the provider's own hub. Unknown
     /// while the lock is unsettled, and for a payout, whose miner fees go
     /// unrecorded. The wallet's unlinking is not counted against a swap.
-    pub hub_fee: Option<u64>,
+    pub hub_fee: Option<Msat>,
 }
 
 /// What the operator is told of.
@@ -294,22 +298,22 @@ pub enum Notice {
     /// A swap of `amount` from hub `from` to hub `to` was taken, for `fee`.
     Accepted {
         id: String,
-        amount: u64,
-        fee: u64,
+        amount: Msat,
+        fee: Msat,
         from: String,
         to: String,
     },
     /// Both locks paid: the provider earned `fee`.
-    Done { id: String, amount: u64, fee: u64 },
+    Done { id: String, amount: Msat, fee: Msat },
     /// The client never claimed: the provider's lock was refunded.
-    Refunded { id: String, amount: u64 },
+    Refunded { id: String, amount: Msat },
     /// The provider did not lock, and why.
     Failed { id: String, reason: String },
     /// The provider paid `amount` at hub `to` but did not claim the
     /// client's lock: lost.
     Lost {
         id: String,
-        amount: u64,
+        amount: Msat,
         reason: String,
     },
     /// Something the operator should look at.
@@ -358,9 +362,9 @@ pub struct Stats {
     pub failed: u64,
     pub lost: u64,
     /// The fees of the swaps done.
-    pub earned: u64,
+    pub earned: Msat,
     /// What the swaps lost cost.
-    pub lost_amount: u64,
+    pub lost_amount: Msat,
     /// The last event's `seq`.
     pub events: u64,
 }
@@ -372,9 +376,10 @@ struct Row {
     from: String,
     to: String,
     address: Vec<u8>,
-    amount: u64,
-    fee: u64,
-    paid: u64,
+    /// For a payout, its coin's value: whole satoshis, in millisatoshis.
+    amount: Msat,
+    fee: Msat,
+    paid: Msat,
     /// The client's lock's expiry at `from`.
     expiry_from: u32,
     expiry: u32,
@@ -437,9 +442,9 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         from: r.get(2)?,
         to: r.get(3)?,
         address: r.get(4)?,
-        amount: r.get::<_, i64>(5)? as u64,
-        fee: r.get::<_, i64>(6)? as u64,
-        paid: r.get::<_, i64>(7)? as u64,
+        amount: store::msat(r.get(5)?),
+        fee: store::msat(r.get(6)?),
+        paid: store::msat(r.get(7)?),
         expiry: r.get(8)?,
         lock: r.get(9)?,
         preimage: r.get(10)?,
@@ -458,7 +463,7 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
 struct Stock {
     url: String,
     address: Address,
-    free: u64,
+    free: Msat,
     /// [`Config::lead`] there.
     lead: Option<u32>,
 }
@@ -794,7 +799,7 @@ impl<T: Transport> Provider<T> {
                     max: if s.lead.is_some() {
                         s.free.min(self.config.max)
                     } else {
-                        0
+                        Msat::ZERO
                     },
                     margin: s.lead,
                 })
@@ -848,7 +853,7 @@ impl<T: Transport> Provider<T> {
             let available = balance
                 .iter()
                 .find(|b| b.hub == url)
-                .map_or(0, |b| b.available);
+                .map_or(Msat::ZERO, |b| b.available);
             let free = available
                 .saturating_sub(self.reserved(&url)?)
                 .saturating_sub(info.fees.locking().at_most(available));
@@ -866,7 +871,7 @@ impl<T: Transport> Provider<T> {
     /// The most the provider can lock at the hub its wallet names `url`
     /// now, as it says in its info ([`Provider::info`] before its limits):
     /// none if that hub locks nothing, or the wallet knows no such hub.
-    pub fn free(&self, url: &str) -> Result<Option<u64>, Error> {
+    pub fn free(&self, url: &str) -> Result<Option<Msat>, Error> {
         let stock = self.stock()?.into_iter().find(|s| s.url == url);
         Ok(stock.map(|s| s.free))
     }
@@ -874,24 +879,24 @@ impl<T: Transport> Provider<T> {
     /// The hubs of an issuing provider, its own first.
     fn issuing(&self, issuer: &Issuer) -> Result<Vec<Hub>, Error> {
         let own = issuer.info().map_err(Error::Hub)?;
-        let (mut room, mut hubs) = (0, Vec::new());
+        let (mut room, mut hubs) = (Msat::ZERO, Vec::new());
         for (url, info) in self.wallet.hubs()? {
             if info.address == own.address {
                 continue;
             }
             if self.source(issuer, &url)?.is_some() {
-                room = room.max(self.room(&url)?.unwrap_or(u64::MAX));
+                room = room.max(self.room(&url)?.unwrap_or(Msat::MAX));
             }
             hubs.push(Hub {
                 address: info.address,
-                max: 0,
+                max: Msat::ZERO,
                 margin: None,
             });
         }
         let lead = own.locks.as_ref().and_then(|l| self.config.own_lead(l));
         let max = match lead {
             Some(_) => room.min(self.config.max),
-            None => 0,
+            None => Msat::ZERO,
         };
         hubs.insert(
             0,
@@ -904,8 +909,9 @@ impl<T: Transport> Provider<T> {
         Ok(hubs)
     }
 
-    /// The most of hub `url`'s notes the issuing provider may hold, if it
-    /// takes swaps from there, and every URL its wallet knows that hub by:
+    /// The most of hub `url`'s notes the issuing provider may hold, in
+    /// satoshis, if it takes swaps from there, and every URL its wallet
+    /// knows that hub by:
     /// a cap may name any of them, as may the swaps recorded from there.
     fn source(&self, issuer: &Issuer, url: &str) -> Result<Option<(u64, Vec<String>)>, Error> {
         let urls = self.wallet.hub_urls(url)?;
@@ -915,7 +921,8 @@ impl<T: Transport> Provider<T> {
 
     /// Limit what the provider may come to hold at each hub, through the
     /// swaps and payouts it takes there, to `limits`, by the hub's URL as
-    /// its wallet knows it ([`Wallet::hubs`]): none at a hub not named.
+    /// its wallet knows it ([`Wallet::hubs`]), in satoshis: none at a hub
+    /// not named.
     /// None lifts the limit. As the contracts protecting its notes at each
     /// hub allow: what a hub holds back is lost unless a contract recovers
     /// it. Not limited until limited, which a provider required to be
@@ -973,7 +980,7 @@ impl<T: Transport> Provider<T> {
     /// URL its wallet knows it by, and is owed there by the clients of the
     /// swaps and payouts it took from there: what it would lose if the hub
     /// held them back.
-    pub fn exposure(&self, url: &str) -> Result<u64, Error> {
+    pub fn exposure(&self, url: &str) -> Result<Msat, Error> {
         self.held(&self.wallet.hub_urls(url)?)
     }
 
@@ -981,7 +988,7 @@ impl<T: Transport> Provider<T> {
     /// take: within its issuer's cap of that hub's notes, if it issues, and
     /// within [`Provider::limit_intake`], beside what it holds and is owed
     /// there already. None if neither limits it.
-    fn room(&self, url: &str) -> Result<Option<u64>, Error> {
+    fn room(&self, url: &str) -> Result<Option<Msat>, Error> {
         let urls = self.wallet.hub_urls(url)?;
         let mut most = (self.issuer.as_ref())
             .map(|issuer| urls.iter().find_map(|u| issuer.cap_of(u)).unwrap_or(0));
@@ -993,7 +1000,10 @@ impl<T: Transport> Provider<T> {
         }
         drop(intake);
         match most {
-            Some(most) => Ok(Some(most.saturating_sub(self.held(&urls)?))),
+            Some(most) => {
+                let most = Msat::from_sat(most).unwrap_or(Msat::MAX);
+                Ok(Some(most.saturating_sub(self.held(&urls)?)))
+            }
             None => Ok(None),
         }
     }
@@ -1002,7 +1012,7 @@ impl<T: Transport> Provider<T> {
     /// at `from` ([`Provider::room`]): declined if not. Called while
     /// [`Provider::taking`] is held, as what it holds and is owed there
     /// cannot grow between the check and the record.
-    fn admit(&self, from: &str, paid: u64) -> Result<(), Problem> {
+    fn admit(&self, from: &str, paid: Msat) -> Result<(), Problem> {
         match self.room(from).map_err(unavailable)? {
             Some(room) if paid > room => {
                 let who = if self.issuer.is_some() {
@@ -1021,7 +1031,7 @@ impl<T: Transport> Provider<T> {
     /// What the provider holds of the notes of the hub at `urls`, and is
     /// owed there by the clients of the swaps and payouts under way it took
     /// from there.
-    fn held(&self, urls: &[String]) -> Result<u64, Error> {
+    fn held(&self, urls: &[String]) -> Result<Msat, Error> {
         let listed = serde_json::to_string(urls).map_err(|e| Error::Setup(e.to_string()))?;
         // Owed first: a swap claimed between the reads is counted twice,
         // never not at all.
@@ -1031,15 +1041,15 @@ impl<T: Transport> Provider<T> {
                  WHERE state IN ('accepted', 'locked', 'paid')
                     AND from_url IN (SELECT value FROM json_each(?1))",
                 [listed],
-                |r| r.get::<_, i64>(0),
-            )? as u64)
+                |r| r.get(0).map(store::msat),
+            )?)
         })?;
         let holds = self
             .wallet
             .balance()?
             .iter()
             .filter(|b| urls.contains(&b.hub))
-            .fold(0u64, |sum, b| {
+            .fold(Msat::ZERO, |sum, b| {
                 sum.saturating_add(b.available.saturating_add(b.pending))
             });
         Ok(holds.saturating_add(owed))
@@ -1092,22 +1102,22 @@ impl<T: Transport> Provider<T> {
         self.alert(&format!(
             "No payouts on Bitcoin for now: the provider's coins pay out {} at most, \
              less than the {} it pays out at least. Send coins to its wallet.",
-            sat(terms.max),
-            sat(terms.min)
+            sat(Msat::from_sat(terms.max).unwrap_or(Msat::MAX)),
+            sat(Msat::from_sat(terms.min).unwrap_or(Msat::MAX))
         ))?;
         Ok(true)
     }
 
     /// What the swaps accepted, the receipts paid and the deposits told
     /// of, not locked yet, will lock at `url`.
-    fn reserved(&self, url: &str) -> Result<u64, Error> {
+    fn reserved(&self, url: &str) -> Result<Msat, Error> {
         self.store.read(|c| {
             let swaps = c.query_row(
                 "SELECT coalesce(sum(amount), 0) FROM provider_swaps
                  WHERE to_url = ?1 AND state = 'accepted'",
                 [url],
-                |r| r.get::<_, i64>(0),
-            )? as u64;
+                |r| r.get(0).map(store::msat),
+            )?;
             Ok(swaps
                 .saturating_add(receives::reserved(c, url)?)
                 .saturating_add(deposits::reserved(c, url)?))
@@ -1226,7 +1236,7 @@ impl<T: Transport> Provider<T> {
             expiry,
         };
         self.record(request, &key, &terms, &to_info, own_address.is_some())?;
-        tracing::info!(id = %hex::encode(key), %from, %to, amount = request.amount, fee, expiry, "swap accepted");
+        tracing::info!(id = %hex::encode(key), %from, %to, amount = %request.amount, %fee, expiry, "swap accepted");
         self.lock(&key).await.map_err(unavailable)?;
         Ok(self
             .row(&key)
@@ -1259,8 +1269,8 @@ struct Terms<'a> {
     from: &'a str,
     to: &'a str,
     hash: [u8; 32],
-    fee: u64,
-    paid: u64,
+    fee: Msat,
+    paid: Msat,
     expiry_from: u32,
     expiry: u32,
 }
@@ -1287,7 +1297,7 @@ impl<T: Transport> Provider<T> {
             let available = balance
                 .iter()
                 .find(|b| b.hub == terms.to)
-                .map_or(0, |b| b.available);
+                .map_or(Msat::ZERO, |b| b.available);
             let reserved = self.reserved(terms.to).map_err(unavailable)?;
             let needed = reserved
                 .saturating_add(request.amount)
@@ -1322,9 +1332,9 @@ impl<T: Transport> Provider<T> {
                     terms.from,
                     terms.to,
                     request.address.to_bytes(),
-                    store::sat(request.amount)?,
-                    store::sat(terms.fee)?,
-                    store::sat(terms.paid)?,
+                    store::sql_msat(request.amount)?,
+                    store::sql_msat(terms.fee)?,
+                    store::sql_msat(terms.paid)?,
                     terms.expiry_from,
                     terms.expiry,
                     at,
@@ -1788,7 +1798,7 @@ impl<T: Transport> Provider<T> {
         let key = hex::encode(id);
         match self.wallet.claim_revealed(&row.from, &key, &preimage).await {
             Ok(_) | Err(licash_wallet::Error::AlreadyReceived) => {
-                tracing::info!(id = %key, amount = row.amount, fee = row.fee, "swap done");
+                tracing::info!(id = %key, amount = %row.amount, fee = %row.fee, "swap done");
                 let notice = Notice::Done {
                     id: key,
                     amount: row.amount,
@@ -1798,7 +1808,7 @@ impl<T: Transport> Provider<T> {
             }
             Err(e) if refused_for_good(&e) => {
                 let reason = format!("the client's lock was not claimed: {e}");
-                tracing::error!(id = %key, amount = row.amount, reason, "swap lost");
+                tracing::error!(id = %key, amount = %row.amount, reason, "swap lost");
                 let notice = Notice::Lost {
                     id: key,
                     amount: row.amount,
@@ -1888,7 +1898,7 @@ impl<T: Transport> Provider<T> {
         };
         let hub_fee = match (row.chain, row.own, row.lock) {
             (true, ..) | (false, false, None) => None,
-            (false, true, _) => Some(0),
+            (false, true, _) => Some(Msat::ZERO),
             (false, false, Some(lock)) => {
                 match self.wallet.lock_record(&ProposalId::from_bytes(lock)) {
                     Ok(lock) => match lock.state {
@@ -1932,8 +1942,8 @@ impl<T: Transport> Provider<T> {
                 Ok((
                     Stage::parse(&r.get::<_, String>(0)?)?,
                     r.get::<_, i64>(1)? as u64,
-                    r.get::<_, i64>(2)? as u64,
-                    r.get::<_, i64>(3)? as u64,
+                    store::msat(r.get(2)?),
+                    store::msat(r.get(3)?),
                 ))
             })?;
             for row in rows {
@@ -1999,15 +2009,19 @@ impl<T: Transport> Provider<T> {
     }
 }
 
-/// `amount` sat as an operator reads it: `12,345 sat`.
-fn sat(amount: u64) -> String {
-    let digits = amount.to_string();
+/// `amount` as an operator reads it: `12,345 sat`, `0.5 sat`.
+fn sat(amount: Msat) -> String {
+    let digits = amount.sat_floor().to_string();
     let mut grouped = String::with_capacity(digits.len() + digits.len() / 3 + 4);
     for (i, digit) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
             grouped.push(',');
         }
         grouped.push(digit);
+    }
+    let below = amount.sub_sat().msat();
+    if below > 0 {
+        grouped += format!(".{below:03}").trim_end_matches('0');
     }
     grouped + " sat"
 }
@@ -2018,10 +2032,12 @@ mod tests {
 
     #[test]
     fn amounts_read_with_commas_between_thousands() {
-        assert_eq!(sat(0), "0 sat");
-        assert_eq!(sat(999), "999 sat");
-        assert_eq!(sat(1_000), "1,000 sat");
-        assert_eq!(sat(1_234_567), "1,234,567 sat");
+        assert_eq!(sat(Msat::ZERO), "0 sat");
+        assert_eq!(sat(Msat::sats(999)), "999 sat");
+        assert_eq!(sat(Msat::sats(1_000)), "1,000 sat");
+        assert_eq!(sat(Msat::sats(1_234_567)), "1,234,567 sat");
+        assert_eq!(sat(Msat::from_msat(1_234_500)), "1,234.5 sat");
+        assert_eq!(sat(Msat::from_msat(7)), "0.007 sat");
     }
 
     #[test]

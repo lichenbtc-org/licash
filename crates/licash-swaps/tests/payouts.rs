@@ -2,6 +2,7 @@
 //! clients' claims on the hub's own chain, which a mempool here holds until
 //! the tests mine it.
 
+use licash::amount::Msat;
 #[allow(dead_code)]
 #[path = "../../licash-wallet/tests/net/mod.rs"]
 mod net;
@@ -27,22 +28,28 @@ use net::{Link, Net, View, TIMING};
 
 const A: &str = "http://a.test";
 const PROVIDER: &str = "http://swaps.test";
-const FEE: Fee = Fee { base: 1, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(1),
+    ppm: 0,
+};
 /// Locks of up to 141 blocks, room for a payout's coin to time out first.
 const TIMED: Timing = Timing {
     window: 144,
     ..TIMING
 };
 const CONFIG: Config = Config {
-    fee: Fee { base: 1, ppm: 0 },
-    min: 5,
-    max: 150,
+    fee: Fee {
+        base: Msat::sats(1),
+        ppm: 0,
+    },
+    min: Msat::sats(5),
+    max: Msat::sats(150),
     margin: 6,
     confirm: 4,
 };
 const TERMS: swaps::Chain = swaps::Chain {
     fee: Fee {
-        base: 1,
+        base: Msat::sats(1),
         ppm: 10_000,
     },
     miner: 200,
@@ -381,7 +388,7 @@ impl Eco {
     async fn pay_out(&self, amount: u64) -> Payout {
         let quote = self
             .client
-            .payout_quote(PROVIDER, A, PAYEE, amount, MAX_FEE, ONE_SAT)
+            .payout_quote(PROVIDER, A, PAYEE, amount, Msat::sats(MAX_FEE), ONE_SAT)
             .await
             .unwrap();
         let payout = self.client.payout(&quote).await.unwrap();
@@ -417,12 +424,12 @@ impl Eco {
     }
 
     /// What the provider holds at A.
-    fn provider_held(&self) -> u64 {
+    fn provider_held(&self) -> Msat {
         let balance = self.provider().wallet().balance().unwrap();
         balance
             .iter()
             .find(|b| b.hub == A)
-            .map_or(0, |b| b.available)
+            .map_or(Msat::ZERO, |b| b.available)
     }
 
     /// What the provider's coins on chain pay.
@@ -472,8 +479,8 @@ async fn a_payout_claimed_by_the_script_pays_the_provider_its_lock() {
     eco.follow().await;
     let record = eco.provider().records(1).unwrap().remove(0);
     assert_eq!(record.stage, Stage::Done);
-    assert_eq!(record.amount, value);
-    assert_eq!(record.fee, TERMS.pays(value) - value);
+    assert_eq!(record.amount, Msat::sats(value));
+    assert_eq!(record.fee, TERMS.pays(value) - Msat::sats(value));
     assert_eq!(eco.provider_held(), record.paid);
     let stats = eco.provider().stats().unwrap();
     assert_eq!((stats.done, stats.earned), (1, record.fee));
@@ -554,7 +561,7 @@ async fn a_coin_never_claimed_is_taken_back_once_timed_out() {
     eco.mine_to(lock.expiry + 1);
     eco.client.resume().await.unwrap();
     let left = eco.client.balance().unwrap()[0].available;
-    assert_eq!(left, HELD - FEE.base);
+    assert_eq!(left, Msat::sats(HELD) - FEE.base);
 }
 
 /// A claim by the script, its provider not cosigning, mined past the
@@ -587,7 +594,7 @@ async fn a_claim_mined_late_still_pays_the_provider_inside_the_claim_margin() {
     eco.pool.mine();
     eco.follow().await;
     assert_eq!(eco.stage(), Stage::Done);
-    assert!(eco.provider_held() > 1_000);
+    assert!(eco.provider_held() > Msat::sats(1_000));
 }
 
 fn rate(vb: u32) -> FeeRate {
@@ -800,7 +807,7 @@ async fn claimed_in_blocks_replacing_those_looked_through(legacy: bool) {
     eco.mine_to(coin_at + 4);
     eco.follow().await;
     assert_eq!(eco.stage(), Stage::Done);
-    assert!(eco.provider_held() > 1_000);
+    assert!(eco.provider_held() > Msat::sats(1_000));
 }
 
 #[tokio::test]
@@ -927,7 +934,7 @@ async fn a_coin_made_unsized_before_an_upgrade_is_followed_to_its_claim() {
     assert_eq!(leaf.script, legacy.claim_script().as_script());
     eco.follow().await;
     assert_eq!(eco.stage(), Stage::Done);
-    assert!(eco.provider_held() > 1_000);
+    assert!(eco.provider_held() > Msat::sats(1_000));
     assert_eq!(eco.client_follows(&payout).await.state, PayoutState::Done);
 }
 
@@ -1094,7 +1101,7 @@ async fn a_claim_mined_in_place_of_a_refund_still_pays_the_provider() {
     assert_eq!(refunds_undone(&eco), 1);
     eco.follow().await;
     assert_eq!(eco.stage(), Stage::Done);
-    assert!(eco.provider_held() > 1_000);
+    assert!(eco.provider_held() > Msat::sats(1_000));
 }
 
 #[tokio::test]
@@ -1138,7 +1145,7 @@ async fn a_payout_is_declined_beyond_the_providers_terms() {
         .lock(
             A,
             &provider,
-            1_300,
+            Msat::sats(1_300),
             lock_hash(&preimage),
             Some(tip + 36 + 18),
         )
@@ -1184,7 +1191,7 @@ async fn a_payout_is_declined_beyond_the_providers_terms() {
     let payout = eco.pay_out(1_000).await;
     let lock = payout.lock.unwrap();
     let id = licash::spend::ProposalId::from_bytes(hex::decode(&lock).unwrap().try_into().unwrap());
-    let notes = swaps::Request::new(&from, &id, &from, &provider, 1_000);
+    let notes = swaps::Request::new(&from, &id, &from, &provider, Msat::sats(1_000));
     match eco.provider().take(&notes).await {
         Err(problem) => assert!(problem.message.contains("another swap"), "{problem:?}"),
         Ok(swap) => panic!("{swap:?}"),
@@ -1197,7 +1204,7 @@ async fn a_payout_takes_notes_at_a_hub_only_within_the_providers_limit_there() {
     let provider = eco.provider();
     let payout = eco.pay_out(1_000).await;
     let paid = provider.records(1).unwrap()[0].paid;
-    assert!(paid > payout.amount + payout.budget, "{paid}");
+    assert!(paid > Msat::sats(payout.amount + payout.budget), "{paid}");
     // What its client's lock pays it counts as held at A, before and after
     // it is claimed.
     assert_eq!(provider.exposure(A).unwrap(), paid);
@@ -1211,12 +1218,12 @@ async fn a_payout_takes_notes_at_a_hub_only_within_the_providers_limit_there() {
     assert_eq!(provider.exposure(A).unwrap(), paid);
 
     // Limited to that much of A's notes: no payout taken from there.
-    provider.limit_intake(Some(HashMap::from([(A.to_owned(), paid + 1)])));
+    provider.limit_intake(Some(HashMap::from([(A.to_owned(), paid.sat_floor() + 1)])));
     let more = eco.net.pay(A, &eco.client.address(), HELD);
     eco.client.receive(&more).unwrap();
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 1_000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 1_000, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let declined = eco.client.payout(&quote).await.unwrap();
@@ -1256,7 +1263,7 @@ async fn payouts_never_claimed_are_bounded_at_once_and_by_their_hub() {
     assert!(eco.provider().info().unwrap().chain.is_none());
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 500, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 500, Msat::sats(MAX_FEE), ONE_SAT)
         .await;
     assert!(
         matches!(&quote, Err(Error::Invalid(why)) if why.contains("pays nothing out")),
@@ -1277,7 +1284,7 @@ async fn payouts_never_claimed_are_bounded_at_once_and_by_their_hub() {
     assert!(eco.provider().info().unwrap().chain.is_some());
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 500, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 500, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let declined = eco.client.payout(&quote).await;
@@ -1298,7 +1305,7 @@ async fn a_payout_is_declined_held_too_long_or_worth_too_little_for_its_fees() {
     });
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 1_000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 1_000, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let declined = format!("{:?}", eco.client.payout(&quote).await);
@@ -1314,7 +1321,7 @@ async fn a_payout_is_declined_held_too_long_or_worth_too_little_for_its_fees() {
     assert_eq!(least(&eco), 5 * NO_SHOW_VSIZE);
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 1_000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 1_000, Msat::sats(MAX_FEE), ONE_SAT)
         .await;
     assert!(
         matches!(&quote, Err(Error::Invalid(why)) if why.contains("coins of 1600")),
@@ -1325,7 +1332,7 @@ async fn a_payout_is_declined_held_too_long_or_worth_too_little_for_its_fees() {
     eco.pool.estimate(Some(rate(2)));
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 2_000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 2_000, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let declined = format!("{:?}", eco.client.payout(&quote).await);
@@ -1388,7 +1395,7 @@ async fn a_provider_without_coins_on_chain_pays_nothing_out() {
     assert_eq!(eco.provider().info().unwrap().chain.unwrap().max, 0);
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, PAYEE, 1_000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, PAYEE, 1_000, Msat::sats(MAX_FEE), ONE_SAT)
         .await;
     assert!(matches!(quote, Err(Error::Invalid(_))), "{quote:?}");
     // Nor once its coins are all spent.
@@ -1452,7 +1459,7 @@ async fn a_payout_to_a_silent_payment_address_pays_what_its_payee_finds() {
     let to = payee.address().to_string();
     let quote = eco
         .client
-        .payout_quote(PROVIDER, A, &to, 1_000, MAX_FEE, ONE_SAT)
+        .payout_quote(PROVIDER, A, &to, 1_000, Msat::sats(MAX_FEE), ONE_SAT)
         .await
         .unwrap();
     let payout = eco.client.payout(&quote).await.unwrap();

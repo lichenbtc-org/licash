@@ -3,6 +3,7 @@
 //! to the wallet, settled with the preimage its claim shows; canceled
 //! while nothing was locked, or once the lock is refunded.
 
+use licash::amount::Msat;
 #[allow(dead_code)]
 #[path = "../../licash-wallet/tests/net/mod.rs"]
 mod net;
@@ -26,11 +27,17 @@ use lightning_invoice::Bolt11Invoice;
 use net::{Fault, Link, Net};
 
 const A: &str = "http://a.test";
-const FEE: Fee = Fee { base: 1, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(1),
+    ppm: 0,
+};
 const TERMS: ReceiveTerms = ReceiveTerms {
-    fee: Fee { base: 2, ppm: 0 },
-    min: 10,
-    max: 500,
+    fee: Fee {
+        base: Msat::sats(2),
+        ppm: 0,
+    },
+    min: Msat::sats(10),
+    max: Msat::sats(500),
     max_open: 3,
 };
 /// What the provider holds at A to start with.
@@ -140,7 +147,7 @@ impl Eco {
         ReceiveRequest {
             hub: self.hub_address(),
             address: self.payee.address(),
-            amount,
+            amount: Msat::sats(amount),
             hash: Hex(lock_hash(&[seed; 32]).to_vec()),
             memo: None,
             asks: None,
@@ -172,12 +179,12 @@ impl Eco {
         self.provider().receipt(hash).unwrap().unwrap().state
     }
 
-    fn held(&self) -> u64 {
+    fn held(&self) -> Msat {
         let balance = self.provider().wallet().balance().unwrap();
         balance
             .iter()
             .find(|b| b.hub == A)
-            .map_or(0, |b| b.available)
+            .map_or(Msat::ZERO, |b| b.available)
     }
 
     fn alerts(&self) -> Vec<String> {
@@ -209,7 +216,7 @@ async fn a_receipt_paid_is_locked_to_the_wallet_and_settled_once_it_claims() {
     let receive = eco.provider().info().unwrap().receive.unwrap();
     assert_eq!(
         (receive.fee, receive.min, receive.max),
-        (TERMS.fee, 10, 500)
+        (TERMS.fee, Msat::sats(10), Msat::sats(500))
     );
     let (invoice, hash) = eco.receive(100, 5).await;
     // The amount and the provider's fee, under the payee's hash, held long
@@ -230,7 +237,7 @@ async fn a_receipt_paid_is_locked_to_the_wallet_and_settled_once_it_claims() {
     // Nothing is locked until its invoice is paid.
     eco.follow().await;
     assert_eq!(eco.state(&hash), ReceiptState::Open);
-    assert_eq!(eco.held(), HELD);
+    assert_eq!(eco.held(), Msat::sats(HELD));
     let status = eco.provider().receive_status(&hash).unwrap().unwrap();
     assert_eq!((status.state, status.lock), (ReceiveState::Open, None));
     let paid_at = eco.height();
@@ -242,11 +249,11 @@ async fn a_receipt_paid_is_locked_to_the_wallet_and_settled_once_it_claims() {
     let receipt = eco.provider().receipt(&hash).unwrap().unwrap();
     assert_eq!(receipt.expiry, Some(paid_at + RECEIVE_BLOCKS + 3));
     // The amount locked, and the hub's fee on it.
-    assert!(eco.held() < HELD - 100, "{}", eco.held());
+    assert!(eco.held() < Msat::sats(HELD - 100), "{}", eco.held());
     // The payee claims, showing the provider the preimage, which settles.
     let lock = eco.lock(&hash);
     let received = eco.payee.claim(A, &lock, &[5; 32]).await.unwrap();
-    assert_eq!(received.amount, 100);
+    assert_eq!(received.amount, Msat::sats(100));
     eco.follow().await;
     assert_eq!(eco.state(&hash), ReceiptState::Settled);
     assert_eq!(eco.node.held(hash), Some((HeldState::Settled, 102_000)));
@@ -296,7 +303,7 @@ async fn a_receipt_never_claimed_is_refunded_then_canceled() {
     let status = eco.provider().receive_status(&hash).unwrap().unwrap();
     assert_eq!(status.state, ReceiveState::Canceled);
     // The provider holds what it held, but the hub's fees.
-    assert!(eco.held() >= HELD - 2, "{}", eco.held());
+    assert!(eco.held() >= Msat::sats(HELD - 2), "{}", eco.held());
 }
 
 #[tokio::test]
@@ -309,7 +316,7 @@ async fn a_payment_expiring_too_soon_to_lock_is_failed_back_unlocked() {
     assert_eq!(eco.state(&hash), ReceiptState::Canceled);
     assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Canceled);
     assert!(eco.provider().wallet().locks().unwrap().is_empty());
-    assert_eq!(eco.held(), HELD);
+    assert_eq!(eco.held(), Msat::sats(HELD));
 }
 
 #[tokio::test]
@@ -544,7 +551,7 @@ async fn a_hash_of_a_donation_is_no_receipts() {
         .unwrap()
         .to_string();
     let donation: Bolt11Invoice = provider
-        .donate(&code, 100_000, None)
+        .donate(&code, Msat::from_msat(100_000), None)
         .await
         .unwrap()
         .parse()
@@ -553,7 +560,7 @@ async fn a_hash_of_a_donation_is_no_receipts() {
     let request = ReceiveRequest {
         hub: eco.hub_address(),
         address: eco.payee.address(),
-        amount: 100,
+        amount: Msat::sats(100),
         hash: Hex(hash.to_vec()),
         memo: None,
         asks: None,
@@ -700,9 +707,12 @@ async fn a_wallet_at_a_hub_without_a_gateway_is_paid_through_a_provider() {
     let eco = Eco::new().await;
     let (wallet, _) = eco.client(0x61).await;
     let offer = wallet.receive_offer(PROVIDER, A).await.unwrap();
-    assert_eq!((offer.terms.min, offer.max), (10, 500));
+    assert_eq!(
+        (offer.terms.min, offer.max),
+        (Msat::sats(10), Msat::sats(500))
+    );
     let invoice = wallet
-        .invoice_through(PROVIDER, A, 100, Some("Lunch"))
+        .invoice_through(PROVIDER, A, Msat::sats(100), Some("Lunch"))
         .await
         .unwrap();
     assert_eq!(invoice.state, InvoiceState::Open);
@@ -722,7 +732,7 @@ async fn a_wallet_at_a_hub_without_a_gateway_is_paid_through_a_provider() {
     assert_eq!(paid.state, InvoiceState::Received, "{paid:?}");
     assert!(paid.lock.is_some());
     let balance = wallet.balance().unwrap();
-    assert_eq!(balance[0].available, 100);
+    assert_eq!(balance[0].available, Msat::sats(100));
     eco.follow().await;
     assert_eq!(eco.state(&hash), ReceiptState::Settled);
     assert_eq!(eco.node.held(hash), Some((HeldState::Settled, 102_000)));
@@ -803,7 +813,9 @@ async fn an_invoice_asked_of_a_provider_is_resumed_and_checked_as_offered() {
     let eco = Eco::new().await;
     let (wallet, client) = eco.client(0x62).await;
     // Beyond what it takes: refused, nothing asked.
-    let refused = wallet.invoice_through(PROVIDER, A, 501, None).await;
+    let refused = wallet
+        .invoice_through(PROVIDER, A, Msat::sats(501), None)
+        .await;
     assert!(refused.is_err());
     assert_eq!(eco.provider().open_receives().unwrap(), 0);
     // The provider answering an invoice of another payment: dropped,
@@ -815,7 +827,7 @@ async fn an_invoice_asked_of_a_provider_is_resumed_and_checked_as_offered() {
         .unwrap();
     *client.lie.lock().unwrap() = Some(other);
     let lied = wallet
-        .invoice_through(PROVIDER, A, 100, None)
+        .invoice_through(PROVIDER, A, Msat::sats(100), None)
         .await
         .unwrap();
     assert!(
@@ -826,7 +838,9 @@ async fn an_invoice_asked_of_a_provider_is_resumed_and_checked_as_offered() {
     // Its request lost: pending, made on resuming.
     let before = eco.provider().open_receives().unwrap();
     client.lose.store(true, Ordering::Relaxed);
-    let pending = wallet.invoice_through(PROVIDER, A, 50, None).await;
+    let pending = wallet
+        .invoice_through(PROVIDER, A, Msat::sats(50), None)
+        .await;
     assert!(
         matches!(pending, Err(licash_wallet::Error::Pending { .. })),
         "{pending:?}"
@@ -834,7 +848,10 @@ async fn an_invoice_asked_of_a_provider_is_resumed_and_checked_as_offered() {
     assert_eq!(eco.provider().open_receives().unwrap(), before);
     wallet.resume().await.unwrap();
     let invoices = wallet.invoices().unwrap();
-    let resumed = invoices.iter().find(|i| i.amount == 50).unwrap();
+    let resumed = invoices
+        .iter()
+        .find(|i| i.amount == Msat::sats(50))
+        .unwrap();
     assert!(resumed.request.is_some(), "{resumed:?}");
     assert_eq!(resumed.state, InvoiceState::Open);
     assert_eq!(eco.provider().open_receives().unwrap(), before + 1);
@@ -850,16 +867,21 @@ async fn an_invoice_of_an_exact_amount_is_asked_of_a_provider_naming_it() {
         .features
         .iter()
         .any(|f| f == swaps::FEATURE_RECEIVE_EXACT));
-    // Whole satoshis only, and a memo or a description hash.
-    let sub_sat = wallet
-        .invoice_exact_through(PROVIDER, A, 105_500, None, None)
-        .await;
-    assert!(sub_sat.is_err(), "{sub_sat:?}");
+    // A memo or a description hash, not both.
     let both = wallet
         .invoice_exact_through(PROVIDER, A, 105_000, Some("Lunch"), Some([5; 32]))
         .await;
     assert!(both.is_err(), "{both:?}");
     assert_eq!(eco.provider().open_receives().unwrap(), 0);
+    // To the millisatoshi: 105.5 sat asked, 103.5 sat paid.
+    let sub_sat = wallet
+        .invoice_exact_through(PROVIDER, A, 105_500, None, None)
+        .await
+        .unwrap();
+    assert_eq!(sub_sat.amount, Msat::from_msat(103_500));
+    let request: Bolt11Invoice = sub_sat.request.unwrap().parse().unwrap();
+    assert_eq!(request.amount_milli_satoshis(), Some(105_500));
+    assert_eq!(eco.provider().open_receives().unwrap(), 1);
     // Asking exactly 105 sat, committing to the hash: 103 sat paid, the
     // provider's fee of 2 the rest.
     let invoice = wallet
@@ -868,7 +890,7 @@ async fn an_invoice_of_an_exact_amount_is_asked_of_a_provider_naming_it() {
         .unwrap();
     assert_eq!(
         (invoice.state.clone(), invoice.amount),
-        (InvoiceState::Open, 103)
+        (InvoiceState::Open, Msat::sats(103))
     );
     let request: Bolt11Invoice = invoice.request.clone().unwrap().parse().unwrap();
     assert_eq!(request.amount_milli_satoshis(), Some(105_000));
@@ -883,7 +905,7 @@ async fn an_invoice_of_an_exact_amount_is_asked_of_a_provider_naming_it() {
     eco.follow().await;
     let paid = wallet.follow_invoice(&invoice.hash).await.unwrap();
     assert_eq!(paid.state, InvoiceState::Received, "{paid:?}");
-    assert_eq!(wallet.balance().unwrap()[0].available, 103);
+    assert_eq!(wallet.balance().unwrap()[0].available, Msat::sats(103));
     eco.follow().await;
     assert_eq!(eco.node.held(hash), Some((HeldState::Settled, 105_000)));
 }
@@ -895,7 +917,7 @@ async fn a_provider_makes_an_invoice_asking_what_the_wallet_names_once() {
     let refused = |r: Result<Receiving, Problem>| r.unwrap_err().code;
     // Less than the amount and its fee, or a hash with a memo: refused.
     let short = ReceiveRequest {
-        asks: Some(101),
+        asks: Some(Msat::sats(101)),
         ..eco.request(100, 7)
     };
     assert_eq!(refused(provider.receive(&short, None).await), Code::Invalid);
@@ -906,7 +928,7 @@ async fn a_provider_makes_an_invoice_asking_what_the_wallet_names_once() {
     };
     assert_eq!(refused(provider.receive(&both, None).await), Code::Invalid);
     let exact = ReceiveRequest {
-        asks: Some(104),
+        asks: Some(Msat::sats(104)),
         description_hash: Some(Hex(vec![5; 32])),
         ..eco.request(100, 7)
     };
@@ -920,7 +942,7 @@ async fn a_provider_makes_an_invoice_asking_what_the_wallet_names_once() {
         made.request
     );
     let other = ReceiveRequest {
-        asks: Some(105),
+        asks: Some(Msat::sats(105)),
         ..exact.clone()
     };
     assert_eq!(

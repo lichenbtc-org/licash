@@ -43,7 +43,10 @@ use bitcoin::{
     secp256k1::{PublicKey, Secp256k1, SecretKey, XOnlyPublicKey},
     Amount, BlockHash, FeeRate, OutPoint, ScriptBuf, Transaction,
 };
-use licash::spend::{ChainProfile, ProposalId};
+use licash::{
+    amount::Msat,
+    spend::{ChainProfile, ProposalId},
+};
 use licash_api::{
     swaps::{self, ChainRequest, ChainSwap},
     Funding, Hex, Problem,
@@ -360,7 +363,7 @@ impl<T: Transport> Provider<T> {
         let taken = Taken {
             from,
             value: request.value,
-            fee: due - request.value,
+            fee: due.saturating_sub(sats(request.value)),
             paid: incoming.amount,
             expiry_from: incoming.expiry,
         };
@@ -395,7 +398,7 @@ impl<T: Transport> Provider<T> {
         let (true, true, true, Some(coin)) = (
             row.chain,
             from == Some(request.from),
-            row.amount == request.value,
+            row.amount == sats(request.value),
             coin,
         ) else {
             return Err(declined("another swap of this lock"));
@@ -513,7 +516,7 @@ impl<T: Transport> Provider<T> {
         let to = format!("bitcoin:{}", licash_onchain::network(self.wallet.network()));
         let notice = Notice::Accepted {
             id: hex::encode(id),
-            amount: taken.value,
+            amount: sats(taken.value),
             fee: taken.fee,
             from: taken.from.to_owned(),
             to: to.clone(),
@@ -534,9 +537,9 @@ impl<T: Transport> Provider<T> {
                     taken.from,
                     to,
                     script.as_bytes(),
-                    crate::store::sat(taken.value)?,
-                    crate::store::sat(taken.fee)?,
-                    crate::store::sat(taken.paid)?,
+                    crate::store::sql_msat(sats(taken.value))?,
+                    crate::store::sql_msat(taken.fee)?,
+                    crate::store::sql_msat(taken.paid)?,
                     taken.expiry_from,
                     htlc.timeout,
                     at
@@ -557,7 +560,7 @@ impl<T: Transport> Provider<T> {
             Err(e) => return Err(unavailable(e)),
         }
         tracing::info!(
-            id = %hex::encode(id), from = taken.from, value = taken.value, fee = taken.fee,
+            id = %hex::encode(id), from = taken.from, value = taken.value, fee = %taken.fee,
             timeout = htlc.timeout, "payout accepted"
         );
         let paid = self
@@ -605,9 +608,10 @@ impl<T: Transport> Provider<T> {
 /// What the provider checked of a client's lock for a payout.
 struct Taken<'a> {
     from: &'a str,
+    /// The coin's value, in satoshis.
     value: u64,
-    fee: u64,
-    paid: u64,
+    fee: Msat,
+    paid: Msat,
     expiry_from: u32,
 }
 
@@ -662,7 +666,7 @@ impl<T: Transport> Provider<T> {
         Ok(Some(ChainSwap {
             id: Hex(id.to_vec()),
             state: row.stage.state(),
-            value: row.amount,
+            value: row.amount.sat_floor(),
             refund: Hex(coin.htlc.refund.serialize().to_vec()),
             timeout: coin.htlc.timeout,
             funding,
@@ -873,7 +877,7 @@ impl<T: Transport> Provider<T> {
                 let script = coin.htlc.script_pubkey();
                 let spends = self.wallet.silent_spends_paying(&script)?;
                 match spends.first() {
-                    Some(spend) => self.set_funding(id, &spend.tx, &script, row.amount),
+                    Some(spend) => self.set_funding(id, &spend.tx, &script, row.amount.sat_floor()),
                     None => self.fail(id, &row, "stopped before paying the coin"),
                 }
             }
@@ -1238,6 +1242,12 @@ fn first_to_scan(scanned: Option<u32>, funding: u32) -> u32 {
 /// replaced the block, whatever the wallet last saw.
 fn confirmations(tip: u32, at: u32) -> u32 {
     tip.saturating_add(1).saturating_sub(at)
+}
+
+/// A coin's `value` in satoshis, as a payout's row records it: in
+/// millisatoshis, as every amount there.
+fn sats(value: u64) -> Msat {
+    Msat::from_sat(value).unwrap_or(Msat::MAX)
 }
 
 #[cfg(test)]

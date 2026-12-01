@@ -40,7 +40,7 @@ use bitcoin::{
     secp256k1::SecretKey,
     Amount, OutPoint, Transaction, Txid, XOnlyPublicKey,
 };
-use licash::address::Address;
+use licash::{address::Address, amount::Msat};
 use licash_api::{
     swaps::{DepositRequest, Deposits},
     Code, CosignOffer, CosignPart, CosignStart, Cosigned, Depositing, Fee, Funding, Hex, Locks,
@@ -134,7 +134,7 @@ impl Default for DepositTerms {
     fn default() -> Self {
         Self {
             fee: Fee {
-                base: 0,
+                base: Msat::ZERO,
                 ppm: 5_000,
             },
             miner: 500,
@@ -351,16 +351,17 @@ pub(crate) fn holds_hash(c: &Connection, hash: &[u8; 32]) -> Result<bool, Error>
 /// What deposits told of and not locked yet will lock at hub `url`, in the
 /// file of `c`: those whose expiry is recorded. A coin not told of sets
 /// nothing aside, as anyone may ask for a deposit for free.
-pub(crate) fn reserved(c: &Connection, url: &str) -> Result<u64, Error> {
+pub(crate) fn reserved(c: &Connection, url: &str) -> Result<Msat, Error> {
     if !kept(c)? {
-        return Ok(0);
+        return Ok(Msat::ZERO);
     }
-    Ok(c.query_row(
+    let sat = c.query_row(
         "SELECT coalesce(sum(amount), 0) FROM provider_deposits
          WHERE hub = ?1 AND state = 'open' AND lock IS NULL AND expiry IS NOT NULL",
         [url],
         |r| r.get::<_, i64>(0),
-    )? as u64)
+    )? as u64;
+    Ok(Msat::from_sat(sat).unwrap_or(Msat::MAX))
 }
 
 /// The deposits a provider takes.
@@ -551,8 +552,8 @@ impl<T: Transport> Provider<T> {
                 .map_err(unavailable)?
                 .into_iter()
                 .find(|s| s.url == url)
-                .map_or(0, |s| s.free);
-            if free < request.amount {
+                .map_or(Msat::ZERO, |s| s.free);
+            if free < Msat::from_sat(request.amount).unwrap_or(Msat::MAX) {
                 return Err(declined("the provider holds too little at this hub now"));
             }
             let taken = self
@@ -847,8 +848,8 @@ impl<T: Transport> Provider<T> {
                         .stock()?
                         .into_iter()
                         .find(|s| s.url == deposit.hub)
-                        .map_or(0, |s| s.free);
-                    if free >= deposit.amount {
+                        .map_or(Msat::ZERO, |s| s.free);
+                    if Msat::from_sat(deposit.amount).is_some_and(|amount| free >= amount) {
                         self.store.write(|tx| {
                             tx.execute(
                                 "UPDATE provider_deposits SET expiry = ?2, updated_at = ?3
@@ -858,7 +859,7 @@ impl<T: Transport> Provider<T> {
                             Ok(())
                         })?;
                     }
-                    free >= deposit.amount
+                    Msat::from_sat(deposit.amount).is_some_and(|amount| free >= amount)
                 };
                 if !enough {
                     let why = "the provider holds too little at its hub now";
@@ -981,11 +982,13 @@ impl<T: Transport> Provider<T> {
     async fn lock_deposit(&self, deposit: &Deposit, expiry: u32) -> Result<(), Error> {
         let hash = &deposit.hash;
         let address = Address::from_bytes(&deposit.address).map_err(licash_wallet::Error::from)?;
+        // Past all the millisatoshis there are, no lock is made.
+        let amount = Msat::from_sat(deposit.amount).unwrap_or(Msat::MAX);
         let mut tries = 0;
         let locked = loop {
             let locked = self
                 .wallet
-                .lock(&deposit.hub, &address, deposit.amount, *hash, Some(expiry))
+                .lock(&deposit.hub, &address, amount, *hash, Some(expiry))
                 .await;
             match locked {
                 Err(licash_wallet::Error::NoteTaken) if tries < 3 => tries += 1,

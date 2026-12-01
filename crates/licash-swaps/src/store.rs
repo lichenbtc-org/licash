@@ -11,6 +11,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
+use licash::amount::Msat;
 use licash_store::Kind;
 use rusqlite::{Connection, Transaction};
 
@@ -23,9 +24,22 @@ pub(crate) fn sat(value: u64) -> Result<i64, crate::Error> {
     Ok(licash_store::sat(value)?)
 }
 
-/// The component the provider's tables are, and its version.
+/// Millisatoshis as a database integer, as [`sat`].
+pub(crate) fn sql_msat(value: Msat) -> Result<i64, crate::Error> {
+    sat(value.msat())
+}
+
+/// Millisatoshis read back, as [`sql_msat`] stored them: the columns
+/// hold none below zero.
+pub(crate) fn msat(value: i64) -> Msat {
+    Msat::from_msat(value as u64)
+}
+
+/// The component the provider's tables are, and its version. 3 counts
+/// every amount in millisatoshis; 2 counted whole satoshis, in a wallet
+/// of schema 6 or before, which this version refuses.
 pub(crate) const COMPONENT: &str = "provider";
-pub(crate) const VERSION: i64 = 2;
+pub(crate) const VERSION: i64 = 3;
 
 const SCHEMA: &str = "
 -- The provider's identity.
@@ -36,6 +50,8 @@ CREATE TABLE provider_meta (
     created_at INTEGER NOT NULL
 ) STRICT;
 
+-- Amounts are in millisatoshis.
+--
 -- Swaps by the client's lock at `from_url`, which pays the provider `paid`
 -- under `hash` until `expiry_from_height`: recorded before the provider's lock of
 -- `amount` to the client's `address` at `to_url` is made, then that lock,
@@ -48,11 +64,11 @@ CREATE TABLE provider_meta (
 -- notes it issues itself (`licash_hub::Hub::lock_own`) rather than notes
 -- its wallet holds there (it has an `issues` row); `chain`, a payout: its
 -- `to_url` is `bitcoin:<network>`, `address` the output script of the
--- provider's coin, `amount` its value and `expiry_height` its timeout, a block
+-- provider's coin, `amount` its value (whole satoshis) and `expiry_height` its timeout, a block
 -- height (it has a `payouts` row); or `lightning`, an invoice paid from the
 -- provider's node: its `to_url` is `lightning:<network>`, `address` the
--- invoice's payee, a public key, `amount` the invoice's satoshis, rounded
--- up, and `expiry_height` the height its routes' timelock ends by at the latest
+-- invoice's payee, a public key, `amount` the invoice's, and
+-- `expiry_height` the height its routes' timelock ends by at the latest
 -- (it has an `invoices` row).
 CREATE TABLE provider_swaps (
     id BLOB PRIMARY KEY,
@@ -130,7 +146,7 @@ CREATE TABLE provider_payout_scans (
 
 -- Donations taken over Lightning (`crate::donations`). Each is a held
 -- invoice of the provider's node under `hash`, whose `preimage` the provider
--- chose, asking `sat`, recorded before the node makes it, then its
+-- chose, asking `asks`, recorded before the node makes it, then its
 -- `request`. Once paid, the provider pays `amount` to the wallet of the
 -- Licash code `code` under the key `hash` (`licash_wallet::Wallet::
 -- pay_code_keyed`), then settles. `state` is open, owed (settled before that
@@ -141,7 +157,7 @@ CREATE TABLE provider_donations (
     hash BLOB PRIMARY KEY CHECK (length(hash) = 32),
     preimage BLOB NOT NULL CHECK (length(preimage) = 32),
     code TEXT NOT NULL,
-    sat INTEGER NOT NULL CHECK (sat >= 0),
+    asks INTEGER NOT NULL CHECK (asks >= amount),
     amount INTEGER NOT NULL CHECK (amount >= 0),
     request TEXT,
     state TEXT NOT NULL CHECK (state IN ('open', 'owed', 'settled', 'canceled', 'lost')),

@@ -26,7 +26,10 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use licash::spend::{lock_hash, ProposalId};
+use licash::{
+    amount::Msat,
+    spend::{lock_hash, ProposalId},
+};
 use licash_api::{
     swaps::{self, LightningRequest, LightningSwap},
     Hex, Problem,
@@ -98,26 +101,28 @@ struct Taken<'a> {
     payee: [u8; 33],
     request: &'a str,
     node: &'a str,
-    sat: u64,
-    fee: u64,
-    paid: u64,
+    /// What the invoice asks.
+    amount: Msat,
+    fee: Msat,
+    paid: Msat,
     expiry_from: u32,
     /// The height its routes' timelock ends by at the latest.
     deadline: u32,
 }
 
-/// The msat `invoice` asks, if the provider pays it on `terms` through the
+/// What `invoice` asks, if the provider pays it on `terms` through the
 /// node of `info`.
 fn payable(
     invoice: &Bolt11Invoice,
     terms: &swaps::Lightning,
     info: &NodeInfo,
-) -> Result<u64, &'static str> {
-    let msat = invoice
+) -> Result<Msat, &'static str> {
+    let amount = invoice
         .amount_milli_satoshis()
         .filter(|msat| *msat > 0)
+        .map(Msat::from_msat)
         .ok_or("an invoice without an amount")?;
-    if msat > terms.max.saturating_mul(1000) {
+    if amount > terms.max {
         return Err("above the most the provider pays");
     }
     if unpayable(invoice) {
@@ -132,24 +137,25 @@ fn payable(
     // An invoice of the provider's own node is paid like any other: the
     // node routes it in a circle through a channel peer (allow_self_payment),
     // as a user paying another user of the same node needs.
-    Ok(msat)
+    Ok(amount)
 }
 
-/// The most an invoice may ask, in sat, for the provider to pay it on
-/// `terms` from `local` sat in its channels: what it asks and the routing
-/// fees its fee allows, both. All its channels together, an upper bound:
-/// reserves and routes may leave less.
-fn most_paid(terms: &swaps::Lightning, local: u64) -> u64 {
-    let (mut fits, mut over) = (0, local.saturating_add(1));
+/// The most an invoice may ask for the provider to pay it on `terms` from
+/// `local` sat in its channels: what it asks and the routing fees its fee
+/// allows, both. All its channels together, an upper bound: reserves and
+/// routes may leave less.
+fn most_paid(terms: &swaps::Lightning, local: u64) -> Msat {
+    let local = Msat::from_sat(local).unwrap_or(Msat::MAX);
+    let (mut fits, mut over) = (0, local.msat().saturating_add(1));
     while over - fits > 1 {
         let mid = fits + (over - fits) / 2;
-        if terms.pays(mid.saturating_mul(1000)) <= local {
+        if terms.pays(Msat::from_msat(mid)) <= local {
             fits = mid;
         } else {
             over = mid;
         }
     }
-    fits
+    Msat::from_msat(fits)
 }
 
 /// Invoices taken.
@@ -321,7 +327,7 @@ impl<T: Transport> Provider<T> {
             .info()
             .await
             .map_err(|e| unavailable(format!("its Lightning node: {e}")))?;
-        let msat = payable(&invoice, terms, &info).map_err(declined)?;
+        let amount = payable(&invoice, terms, &info).map_err(declined)?;
         // One of its own receipts' invoices: paid by the lock in notes,
         // whatever its channels pay.
         let own = Own {
@@ -329,7 +335,7 @@ impl<T: Transport> Provider<T> {
             from,
             invoice: &invoice,
             text: &text,
-            msat,
+            msat: amount,
             terms,
             info: &info,
         };
@@ -344,10 +350,9 @@ impl<T: Transport> Provider<T> {
         let local = (payer.node.liquidity().await)
             .map_err(|e| unavailable(format!("its Lightning node: {e}")))?
             .local;
-        if terms.pays(msat) > local {
+        if amount > most_paid(terms, local) {
             return Err(declined("above what the provider's channels pay now"));
         }
-        let sat = msat.div_ceil(1000);
         let Some(_hold) = Hold::take(&self.busy, key) else {
             return Err(unavailable("the payment is under way"));
         };
@@ -360,7 +365,7 @@ impl<T: Transport> Provider<T> {
         if incoming.hash != hash {
             return Err(declined("the lock is not under the invoice's hash"));
         }
-        let due = terms.pays(msat);
+        let due = terms.pays(amount);
         if incoming.amount < due {
             return Err(declined(format!(
                 "the lock pays {}, the invoice and the fee {due}",
@@ -388,15 +393,15 @@ impl<T: Transport> Provider<T> {
             payee: invoice.get_payee_pub_key().serialize(),
             request: &text,
             node: &info.pubkey,
-            sat,
-            fee: due - sat,
+            amount,
+            fee: due - amount,
             paid: incoming.amount,
             expiry_from: incoming.expiry,
             deadline: tip.saturating_add(limit),
         };
         self.record_invoice(&key, &taken)?;
         tracing::info!(
-            id = %hex::encode(key), from, sat, fee = taken.fee, limit, "invoice accepted"
+            id = %hex::encode(key), from, %amount, fee = %taken.fee, limit, "invoice accepted"
         );
         self.start(payer, &key, text.clone(), taken.fee, limit)
             .await;
@@ -441,7 +446,7 @@ impl<T: Transport> Provider<T> {
         );
         let notice = Notice::Accepted {
             id: hex::encode(id),
-            amount: taken.sat,
+            amount: taken.amount,
             fee: taken.fee,
             from: taken.from.to_owned(),
             to: to.clone(),
@@ -464,9 +469,9 @@ impl<T: Transport> Provider<T> {
                     taken.from,
                     to,
                     taken.payee.as_slice(),
-                    crate::store::sat(taken.sat)?,
-                    crate::store::sat(taken.fee)?,
-                    crate::store::sat(taken.paid)?,
+                    crate::store::sql_msat(taken.amount)?,
+                    crate::store::sql_msat(taken.fee)?,
+                    crate::store::sql_msat(taken.paid)?,
                     taken.expiry_from,
                     taken.deadline,
                     at
@@ -489,18 +494,12 @@ impl<T: Transport> Provider<T> {
     }
 
     /// Have the node start paying `request` for the payment `id`, along
-    /// routes whose timelock ends within `limit` blocks, for at most
-    /// `fee_limit` of routing fees. Not started, it is followed and asked
-    /// for again.
-    async fn start(
-        &self,
-        payer: &Payer,
-        id: &[u8; 32],
-        request: String,
-        fee_limit: u64,
-        limit: u32,
-    ) {
+    /// routes whose timelock ends within `limit` blocks, for at most `fee`
+    /// of routing fees, in whole satoshis as the node takes them, rounded
+    /// down. Not started, it is followed and asked for again.
+    async fn start(&self, payer: &Payer, id: &[u8; 32], request: String, fee: Msat, limit: u32) {
         let name = hex::encode(id);
+        let fee_limit = fee.sat_floor();
         match payer.node.pay(request, fee_limit, limit, PAY_TIMEOUT).await {
             Ok(()) => tracing::info!(id = %name, limit, fee_limit, "payment started"),
             Err(e) => tracing::warn!(id = %name, error = %e, "cannot start a payment"),

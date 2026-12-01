@@ -1,6 +1,7 @@
 //! Swaps between two hubs in process, through a provider whose clients
 //! reach it as they reach the hubs.
 
+use licash::amount::Msat;
 #[allow(dead_code)]
 #[path = "../../licash-wallet/tests/net/mod.rs"]
 mod net;
@@ -26,14 +27,17 @@ use net::{Fault, Link, Net};
 const A: &str = "http://a.test";
 const B: &str = "http://b.test";
 const PROVIDER: &str = "http://swaps.test";
-const FEE: Fee = Fee { base: 1, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(1),
+    ppm: 0,
+};
 const CONFIG: Config = Config {
     fee: Fee {
-        base: 1,
+        base: Msat::sats(1),
         ppm: 10_000,
     },
-    min: 5,
-    max: 150,
+    min: Msat::sats(5),
+    max: Msat::sats(150),
     margin: 6,
     confirm: 4,
 };
@@ -140,7 +144,7 @@ fn the_provider_keeps_its_tables_in_its_wallets_file_once() {
         .unwrap();
     assert_eq!(
         versions,
-        [("provider".to_owned(), 2), ("wallet".to_owned(), 6)]
+        [("provider".to_owned(), 3), ("wallet".to_owned(), 7)]
     );
     let wallet = Wallet::open(&path, Link(Net::new())).unwrap();
     let again = Provider::create(wallet, Config::default()).err().unwrap();
@@ -148,6 +152,33 @@ fn the_provider_keeps_its_tables_in_its_wallets_file_once() {
     // Opened again, it is the same provider: its Nostr key stays.
     let wallet = Wallet::open(&path, Link(Net::new())).unwrap();
     assert!(Provider::open(wallet, Config::default()).is_ok());
+}
+
+#[test]
+fn a_provider_counting_whole_satoshis_is_refused_and_left_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wallet.sqlite");
+    drop(bare_provider(&path));
+    // Its amounts in whole satoshis, as version 2 kept them.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE schema_versions SET version = 2 WHERE component = 'provider'",
+        [],
+    )
+    .unwrap();
+    let wallet = Wallet::open(&path, Link(Net::new())).unwrap();
+    let refused = Provider::open(wallet, Config::default()).err().unwrap();
+    assert!(refused.to_string().contains("swaps schema 2"), "{refused}");
+    let held = licash_swaps::holds_hash(&path, &[1; 32]).unwrap_err();
+    assert!(held.to_string().contains("swaps schema 2"), "{held}");
+    let version: i64 = db
+        .query_row(
+            "SELECT version FROM schema_versions WHERE component = 'provider'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, 2);
 }
 
 #[test]
@@ -439,17 +470,17 @@ impl Eco {
 }
 
 /// What `wallet` holds available at the hub at `url`.
-fn held<T: Transport>(wallet: &Wallet<T>, url: &str) -> u64 {
+fn held<T: Transport>(wallet: &Wallet<T>, url: &str) -> Msat {
     let balance = wallet.balance().unwrap();
     balance
         .iter()
         .find(|b| b.hub == url)
-        .map_or(0, |b| b.available)
+        .map_or(Msat::ZERO, |b| b.available)
 }
 
 /// The swap's own fee, and the hubs' fee for a lock.
-fn costs(amount: u64) -> (u64, u64) {
-    (CONFIG.fee.due(amount), FEE.base)
+fn costs(amount: u64) -> (Msat, Msat) {
+    (CONFIG.fee.due(Msat::sats(amount)), FEE.base)
 }
 
 impl Eco {
@@ -463,7 +494,13 @@ impl Eco {
         self.desk.fail(swaps::SWAPS, Fault::Lost);
         let e = self
             .client
-            .swap(PROVIDER, A, B, amount, SwapLimits::usual(amount))
+            .swap(
+                PROVIDER,
+                A,
+                B,
+                Msat::sats(amount),
+                SwapLimits::usual(Msat::sats(amount)),
+            )
             .await
             .unwrap_err();
         assert!(matches!(e, Error::Pending { .. }), "{e}");
@@ -507,8 +544,8 @@ async fn a_swap_moves_notes_from_one_hub_to_another_for_the_providers_fee() {
     let info = provider.info().unwrap();
     // What it holds at B less the lock fee on it, up to its most; nothing
     // at A.
-    assert_eq!(info.hub(&eco.address(B)).unwrap().max, 150);
-    assert_eq!(info.hub(&eco.address(A)).unwrap().max, 0);
+    assert_eq!(info.hub(&eco.address(B)).unwrap().max, Msat::sats(150));
+    assert_eq!(info.hub(&eco.address(A)).unwrap().max, Msat::sats(0));
     assert_eq!(info.address, provider.wallet().address());
     // By how much the client's lock outlives the provider's at each hub,
     // and at every hub, for a client that reads only that.
@@ -518,13 +555,22 @@ async fn a_swap_moves_notes_from_one_hub_to_another_for_the_providers_fee() {
 
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
-    assert_eq!((swap.amount, swap.fee, swap.from.as_str()), (20, fee, A));
+    assert_eq!(
+        (swap.amount, swap.fee, swap.from.as_str()),
+        (Msat::sats(20), fee, A)
+    );
     assert!(swap.lock.is_some() && swap.theirs.is_some());
-    assert_eq!(held(&eco.client, B), 20);
+    assert_eq!(held(&eco.client, B), Msat::sats(20));
     assert_eq!(provider.records(10).unwrap()[0].stage, Stage::Locked);
 
     // The provider follows its lock to the preimage, and claims with it.
@@ -532,23 +578,29 @@ async fn a_swap_moves_notes_from_one_hub_to_another_for_the_providers_fee() {
     let record = &provider.records(10).unwrap()[0];
     assert_eq!(
         (record.stage, record.amount, record.fee, record.paid),
-        (Stage::Done, 20, fee, 20 + fee)
+        (Stage::Done, Msat::sats(20), fee, Msat::sats(20) + fee)
     );
-    assert_eq!(held(provider.wallet(), A), 20 + fee);
-    assert_eq!(held(provider.wallet(), B), 200 - 20 - lock_fee);
+    assert_eq!(held(provider.wallet(), A), Msat::sats(20) + fee);
+    assert_eq!(
+        held(provider.wallet(), B),
+        Msat::sats(200) - Msat::sats(20) - lock_fee
+    );
     // Its record, and what its lock paid hub B.
     let outcome = provider.outcome(&record.id).unwrap().unwrap();
     assert_eq!((&outcome.record, outcome.hub_fee), (record, Some(lock_fee)));
     assert_eq!(provider.outcome(&"00".repeat(32)).unwrap(), None);
     assert_eq!(provider.outcome("not hex").unwrap(), None);
     eco.client.resume().await.unwrap();
-    assert_eq!(held(&eco.client, A), 100 - 20 - fee - lock_fee);
+    assert_eq!(
+        held(&eco.client, A),
+        Msat::sats(100) - Msat::sats(20) - fee - lock_fee
+    );
 
     assert_eq!(eco.kinds(), ["accepted", "done"]);
     let events = provider.events(0, 10).unwrap();
     assert!(matches!(
         events[1].notice(),
-        Some(Notice::Done { amount: 20, fee: f, .. }) if f == fee
+        Some(Notice::Done { amount, fee: f, .. }) if amount == Msat::sats(20) && f == fee
     ));
     let stats = provider.stats().unwrap();
     assert_eq!((stats.done, stats.earned, stats.open), (1, fee, 0));
@@ -559,6 +611,32 @@ async fn a_swap_moves_notes_from_one_hub_to_another_for_the_providers_fee() {
     );
     let theirs = provider.swap(&lock_id(swap.lock.as_ref().unwrap()));
     assert_eq!(theirs.unwrap().unwrap().state, swaps::State::Done);
+}
+
+#[tokio::test]
+async fn a_swap_below_a_satoshi_moves_to_the_millisatoshi() {
+    let eco = Eco::new(200).await;
+    let amount = Msat::from_msat(20_500);
+    // 1 sat and 1% of 20.5 sat.
+    let fee = CONFIG.fee.due(amount);
+    assert_eq!(fee, Msat::from_msat(1_205));
+    let swap = eco
+        .client
+        .swap(PROVIDER, A, B, amount, SwapLimits::usual(amount))
+        .await
+        .unwrap();
+    assert_eq!(swap.state, SwapState::Done);
+    assert_eq!((swap.amount, swap.fee), (amount, fee));
+    assert_eq!(held(&eco.client, B), amount);
+    let provider = eco.provider();
+    assert!(provider.step().await.unwrap().is_empty());
+    let record = &provider.records(10).unwrap()[0];
+    assert_eq!(
+        (record.stage, record.amount, record.fee, record.paid),
+        (Stage::Done, amount, fee, amount + fee)
+    );
+    assert_eq!(held(provider.wallet(), A), amount + fee);
+    assert_eq!(provider.stats().unwrap().earned, fee);
 }
 
 /// A client's way, counting the times it asks each hub what it says of
@@ -590,7 +668,13 @@ async fn a_swap_asks_its_hubs_what_they_say_of_themselves_only_where_it_needs_th
     let client = Client(eco.net.clone(), eco.desk.clone());
     let counting = Wallet::open(&path, Counting(client, asked.clone())).unwrap();
     let swap = counting
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
@@ -630,7 +714,13 @@ async fn a_concurrent_follower_never_fails_a_swap_being_made() {
         // Taken on by the follower at the same time, it may be pending.
         match eco
             .client
-            .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+            .swap(
+                PROVIDER,
+                A,
+                B,
+                Msat::sats(20),
+                SwapLimits::usual(Msat::sats(20)),
+            )
             .await
         {
             Ok(swap) => assert!(!matches!(swap.state, SwapState::Failed(_)), "{swap:?}"),
@@ -652,19 +742,31 @@ async fn a_client_locks_nothing_for_a_swap_the_provider_would_decline() {
     for (from, to, amount) in [(A, B, 4), (A, B, 60), (B, A, 10), (A, A, 10)] {
         let e = eco
             .client
-            .swap(PROVIDER, from, to, amount, SwapLimits::usual(amount))
+            .swap(
+                PROVIDER,
+                from,
+                to,
+                Msat::sats(amount),
+                SwapLimits::usual(Msat::sats(amount)),
+            )
             .await
             .unwrap_err();
         assert!(matches!(e, Error::Invalid(_)), "{e}");
     }
     assert!(matches!(
         eco.client
-            .swap(PROVIDER, A, "http://c.test", 10, SwapLimits::usual(10))
+            .swap(
+                PROVIDER,
+                A,
+                "http://c.test",
+                Msat::sats(10),
+                SwapLimits::usual(Msat::sats(10))
+            )
             .await,
         Err(Error::UnknownHub(_))
     ));
     assert!(eco.client.swaps().unwrap().is_empty());
-    assert_eq!(held(&eco.client, A), 100);
+    assert_eq!(held(&eco.client, A), Msat::sats(100));
 }
 
 /// A swap whose lock, as the hub's fee on it signs it, costs more than was
@@ -673,14 +775,23 @@ async fn a_client_locks_nothing_for_a_swap_the_provider_would_decline() {
 #[tokio::test]
 async fn a_client_locks_nothing_for_a_swap_whose_lock_fee_passes_what_was_quoted_in_all() {
     let eco = Eco::new(60).await;
-    let limits = SwapLimits::usual(20);
+    let limits = SwapLimits::usual(Msat::sats(20));
     let (fee, _) = costs(20);
-    let lock_fee = eco.client.lock_fee(A, 20 + fee).unwrap();
-    assert!(lock_fee > 0);
+    let lock_fee = eco.client.lock_fee(A, Msat::sats(20) + fee).unwrap();
+    assert!(lock_fee > Msat::sats(0));
     let all = fee + lock_fee;
-    let refused = (eco.client).swap_within(PROVIDER, A, B, 20, limits, Some(all - 1));
+    let refused = (eco.client).swap_within(
+        PROVIDER,
+        A,
+        B,
+        Msat::sats(20),
+        limits,
+        Some(all - Msat::sats(1)),
+    );
     match refused.await {
-        Err(Error::FeeRose { agreed, asked, .. }) => assert_eq!((agreed, asked), (all - 1, all)),
+        Err(Error::FeeRose { agreed, asked, .. }) => {
+            assert_eq!((agreed, asked), (all - Msat::sats(1), all))
+        }
         other => panic!("{other:?}"),
     }
     let swaps = eco.client.swaps().unwrap();
@@ -689,10 +800,10 @@ async fn a_client_locks_nothing_for_a_swap_whose_lock_fee_passes_what_was_quoted
         "{swaps:?}"
     );
     assert!(eco.client.locks().unwrap().is_empty());
-    assert_eq!(held(&eco.client, A), 100);
+    assert_eq!(held(&eco.client, A), Msat::sats(100));
     assert!(eco.provider().records(10).unwrap().is_empty());
 
-    let swap = (eco.client).swap_within(PROVIDER, A, B, 20, limits, Some(all));
+    let swap = (eco.client).swap_within(PROVIDER, A, B, Msat::sats(20), limits, Some(all));
     assert_eq!(swap.await.unwrap().fee, fee);
     assert_eq!(eco.client.locks().unwrap()[0].fee, lock_fee);
 }
@@ -702,7 +813,7 @@ async fn a_client_locks_nothing_for_a_swap_costing_more_than_it_allows() {
     let eco = Eco::new(60).await;
     let (fee, _) = costs(20);
     let cheaper = SwapLimits {
-        fee: fee - 1,
+        fee: fee - Msat::sats(1),
         margin: LEAD_B,
     };
     let sooner = SwapLimits {
@@ -710,7 +821,10 @@ async fn a_client_locks_nothing_for_a_swap_costing_more_than_it_allows() {
         margin: LEAD_B - 1,
     };
     for (limits, says) in [(cheaper, "more than"), (sooner, "locked")] {
-        let e = eco.client.swap(PROVIDER, A, B, 20, limits).await;
+        let e = eco
+            .client
+            .swap(PROVIDER, A, B, Msat::sats(20), limits)
+            .await;
         match e {
             Err(Error::Invalid(why) | Error::FeeRose { reason: why, .. }) => {
                 assert!(why.contains(says), "{why}")
@@ -719,7 +833,7 @@ async fn a_client_locks_nothing_for_a_swap_costing_more_than_it_allows() {
         }
     }
     assert!(eco.client.swaps().unwrap().is_empty());
-    assert_eq!(held(&eco.client, A), 100);
+    assert_eq!(held(&eco.client, A), Msat::sats(100));
     assert!(eco.provider().records(10).unwrap().is_empty());
 
     // At its limits exactly: swapped.
@@ -727,7 +841,11 @@ async fn a_client_locks_nothing_for_a_swap_costing_more_than_it_allows() {
         fee,
         margin: LEAD_B,
     };
-    let swap = eco.client.swap(PROVIDER, A, B, 20, exact).await.unwrap();
+    let swap = eco
+        .client
+        .swap(PROVIDER, A, B, Msat::sats(20), exact)
+        .await
+        .unwrap();
     assert_eq!((swap.state, swap.fee), (SwapState::Done, fee));
 }
 
@@ -737,10 +855,15 @@ async fn a_client_asks_what_a_swap_costs_and_what_it_would_refuse() {
     let quote =
         |from, to, amount, limits| eco.client.swap_quote(PROVIDER, from, to, amount, limits);
     let (fee, lock_fee) = costs(20);
-    let quoted = quote(A, B, 20, SwapLimits::usual(20)).await.unwrap();
-    assert_eq!((quoted.amount, quoted.fee), (20, fee));
+    let quoted = quote(A, B, Msat::sats(20), SwapLimits::usual(Msat::sats(20)))
+        .await
+        .unwrap();
+    assert_eq!((quoted.amount, quoted.fee), (Msat::sats(20), fee));
     // A's fee on the lock that swap makes, of what the client holds now.
-    assert_eq!(eco.client.lock_fee(A, 20 + fee).unwrap(), lock_fee);
+    assert_eq!(
+        eco.client.lock_fee(A, Msat::sats(20) + fee).unwrap(),
+        lock_fee
+    );
     // Its margin at B, the hub swapped to.
     assert_eq!(
         (quoted.info.min, quoted.margin, quoted.info.margin),
@@ -748,20 +871,25 @@ async fn a_client_asks_what_a_swap_costs_and_what_it_would_refuse() {
     );
     assert!(quoted.info.hub(&eco.address(B)).is_some());
     // Below its least: its least.
-    let least = quote(A, B, 1, SwapLimits::usual(1)).await.unwrap();
-    assert_eq!((least.amount, least.fee), (CONFIG.min, costs(CONFIG.min).0));
+    let least = quote(A, B, Msat::sats(1), SwapLimits::usual(Msat::sats(1)))
+        .await
+        .unwrap();
+    assert_eq!(
+        (least.amount, least.fee),
+        (CONFIG.min, CONFIG.fee.due(CONFIG.min))
+    );
 
     // What a swap refuses: beyond what it holds at B, the other way, at
     // one hub, nothing, and more than allowed.
     let cheaper = SwapLimits {
-        fee: fee - 1,
+        fee: fee - Msat::sats(1),
         margin: LEAD_B,
     };
     let sooner = SwapLimits {
         fee,
         margin: LEAD_B - 1,
     };
-    let usual = SwapLimits::usual(10);
+    let usual = SwapLimits::usual(Msat::sats(10));
     for (from, to, amount, limits) in [
         (A, B, 60, usual),
         (B, A, 10, usual),
@@ -770,17 +898,19 @@ async fn a_client_asks_what_a_swap_costs_and_what_it_would_refuse() {
         (A, B, 20, cheaper),
         (A, B, 20, sooner),
     ] {
-        let e = quote(from, to, amount, limits).await.unwrap_err();
+        let e = quote(from, to, Msat::sats(amount), limits)
+            .await
+            .unwrap_err();
         assert!(
             matches!(e, Error::Invalid(_) | Error::FeeRose { .. }),
             "{e}"
         );
     }
-    let unknown = quote(A, "http://c.test", 10, usual).await;
+    let unknown = quote(A, "http://c.test", Msat::sats(10), usual).await;
     assert!(matches!(unknown, Err(Error::UnknownHub(_))), "{unknown:?}");
     // Asking locked and recorded nothing.
     assert!(eco.client.swaps().unwrap().is_empty());
-    assert_eq!(held(&eco.client, A), 100);
+    assert_eq!(held(&eco.client, A), Msat::sats(100));
     assert!(eco.provider().records(10).unwrap().is_empty());
 }
 
@@ -795,10 +925,12 @@ async fn the_provider_declines_locks_that_do_not_pay_it_or_leave_it_no_room() {
     let to = provider.wallet().address();
     let (fee, _) = costs(20);
 
-    let short = eco.client.lock(A, &to, 20, lock_hash(&[1; 32]), Some(20));
+    let short = eco
+        .client
+        .lock(A, &to, Msat::sats(20), lock_hash(&[1; 32]), Some(20));
     let short = lock_id(&short.await.unwrap().id);
     let declined = provider
-        .take(&Request::new(&a, &short, &b, &me, 20))
+        .take(&Request::new(&a, &short, &b, &me, Msat::sats(20)))
         .await
         .unwrap_err();
     assert_eq!(declined.code, Code::Declined);
@@ -810,16 +942,20 @@ async fn the_provider_declines_locks_that_do_not_pay_it_or_leave_it_no_room() {
         (a, a, me, 20, Code::Declined),
         (a, b, b, 20, Code::Invalid),
     ] {
-        let request = Request::new(&from, &short, &to, &payee, amount);
+        let request = Request::new(&from, &short, &to, &payee, Msat::sats(amount));
         assert_eq!(provider.take(&request).await.unwrap_err().code, code);
     }
 
     // Expiring at 38: the provider's lock would expire at 6, within 6 blocks.
-    let soon = eco
-        .client
-        .lock(A, &to, 20 + fee, lock_hash(&[2; 32]), Some(LEAD_B + 6));
+    let soon = eco.client.lock(
+        A,
+        &to,
+        Msat::sats(20) + fee,
+        lock_hash(&[2; 32]),
+        Some(LEAD_B + 6),
+    );
     let soon = lock_id(&soon.await.unwrap().id);
-    let request = Request::new(&a, &soon, &b, &me, 20);
+    let request = Request::new(&a, &soon, &b, &me, Msat::sats(20));
     let declined = provider.take(&request).await.unwrap_err();
     assert!(declined.message.contains("too soon"), "{declined:?}");
     // Refunded once expired at depth.
@@ -829,19 +965,23 @@ async fn the_provider_declines_locks_that_do_not_pay_it_or_leave_it_no_room() {
     assert!(declined.message.contains("settled"), "{declined:?}");
 
     // More than it holds at B.
-    let big = eco
-        .client
-        .lock(A, &to, 40 + costs(40).0, lock_hash(&[3; 32]), None);
+    let big = eco.client.lock(
+        A,
+        &to,
+        Msat::sats(40) + costs(40).0,
+        lock_hash(&[3; 32]),
+        None,
+    );
     let big = lock_id(&big.await.unwrap().id);
     let declined = provider
-        .take(&Request::new(&a, &big, &b, &me, 40))
+        .take(&Request::new(&a, &big, &b, &me, Msat::sats(40)))
         .await
         .unwrap_err();
     assert!(declined.message.contains("too little"), "{declined:?}");
 
     assert!(provider.records(10).unwrap().is_empty());
     assert!(eco.kinds().is_empty());
-    assert_eq!(held(provider.wallet(), B), 30);
+    assert_eq!(held(provider.wallet(), B), Msat::sats(30));
 }
 
 #[tokio::test]
@@ -849,21 +989,30 @@ async fn a_swap_asked_again_answers_where_it_stands_and_a_hash_serves_once() {
     let eco = Eco::new(200).await;
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     let provider = eco.provider();
     let (a, b, me) = (eco.address(A), eco.address(B), eco.client.address());
     let id = lock_id(swap.lock.as_ref().unwrap());
-    let request = Request::new(&a, &id, &b, &me, 20);
+    let request = Request::new(&a, &id, &b, &me, Msat::sats(20));
     let again = provider.take(&request).await.unwrap();
-    assert_eq!((again.state, again.amount), (swaps::State::Locked, 20));
+    assert_eq!(
+        (again.state, again.amount),
+        (swaps::State::Locked, Msat::sats(20))
+    );
     assert_eq!(
         hex::encode(&again.lock.unwrap().0),
         swap.theirs.clone().unwrap()
     );
     let other = Request {
-        amount: 21,
+        amount: Msat::sats(21),
         ..request.clone()
     };
     let declined = provider.take(&other).await.unwrap_err();
@@ -871,10 +1020,12 @@ async fn a_swap_asked_again_answers_where_it_stands_and_a_hash_serves_once() {
 
     // Another lock under the hash the client revealed.
     let to = provider.wallet().address();
-    let reuse = eco.client.lock(A, &to, 30, hash_of(&swap), None);
+    let reuse = eco
+        .client
+        .lock(A, &to, Msat::sats(30), hash_of(&swap), None);
     let reuse = lock_id(&reuse.await.unwrap().id);
     let declined = provider
-        .take(&Request::new(&a, &reuse, &b, &me, 20))
+        .take(&Request::new(&a, &reuse, &b, &me, Msat::sats(20)))
         .await
         .unwrap_err();
     assert!(declined.message.contains("hash"), "{declined:?}");
@@ -892,17 +1043,17 @@ async fn a_hash_a_donation_holds_backs_no_swap() {
     rusqlite::Connection::open(eco.dir.path().join("provider.sqlite"))
         .unwrap()
         .execute(
-            "INSERT INTO provider_donations (hash, preimage, code, sat, amount, state,
+            "INSERT INTO provider_donations (hash, preimage, code, asks, amount, state,
                 created_at, updated_at)
-             VALUES (?1, ?2, 'code', 100, 99, 'open', 0, 0)",
+             VALUES (?1, ?2, 'code', 100000, 99000, 'open', 0, 0)",
             rusqlite::params![hash, [7u8; 32]],
         )
         .unwrap();
     let to = provider.wallet().address();
-    let lock = eco.client.lock(A, &to, 30, hash, None);
+    let lock = eco.client.lock(A, &to, Msat::sats(30), hash, None);
     let lock = lock_id(&lock.await.unwrap().id);
     let declined = provider
-        .take(&Request::new(&a, &lock, &b, &me, 20))
+        .take(&Request::new(&a, &lock, &b, &me, Msat::sats(20)))
         .await
         .unwrap_err();
     assert!(declined.message.contains("hash"), "{declined:?}");
@@ -924,7 +1075,7 @@ async fn a_client_whose_provider_never_locks_is_refunded_once_its_lock_expired()
         "{resumed:?}"
     );
     assert_eq!(resumed.swaps[0].hash, swap.hash);
-    assert_eq!(held(&eco.client, A), 100 - FEE.base);
+    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base);
     assert!(eco.provider().records(10).unwrap().is_empty());
 }
 
@@ -941,11 +1092,11 @@ async fn a_swap_its_provider_could_not_lock_fails_and_the_client_is_refunded() {
     let provider = eco.provider();
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Failed);
     assert_eq!(eco.kinds(), ["accepted", "failed"]);
-    assert_eq!(held(provider.wallet(), B), 200);
+    assert_eq!(held(provider.wallet(), B), Msat::sats(200));
     assert!(provider.step().await.unwrap().is_empty());
     eco.mine(44);
     eco.client.resume().await.unwrap();
-    assert_eq!(held(&eco.client, A), 100 - FEE.base);
+    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base);
     assert_eq!(provider.stats().unwrap().failed, 1);
 }
 
@@ -956,7 +1107,13 @@ async fn a_lock_its_client_never_claims_returns_to_the_provider() {
     eco.net.fail(licash_api::SETTLE, Fault::Lost);
     let e = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap_err();
     assert!(matches!(e, Error::Pending { .. }), "{e}");
@@ -971,7 +1128,7 @@ async fn a_lock_its_client_never_claims_returns_to_the_provider() {
     eco.mine(1);
     assert!(provider.step().await.unwrap().is_empty());
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Refunded);
-    assert_eq!(held(provider.wallet(), B), 200 - FEE.base);
+    assert_eq!(held(provider.wallet(), B), Msat::sats(200) - FEE.base);
     assert_eq!(eco.kinds(), ["accepted", "refunded"]);
     // Its lock's refund fee at B, all it cost.
     let id = &provider.records(1).unwrap()[0].id;
@@ -986,8 +1143,8 @@ async fn a_lock_its_client_never_claims_returns_to_the_provider() {
         matches!(&resumed.swaps[0].state, SwapState::Failed(why) if why.contains("refunded")),
         "{resumed:?}"
     );
-    assert_eq!(held(&eco.client, A), 100 - FEE.base);
-    assert_eq!(held(&eco.client, B), 0);
+    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base);
+    assert_eq!(held(&eco.client, B), Msat::sats(0));
 }
 
 #[tokio::test]
@@ -997,7 +1154,13 @@ async fn a_lock_its_hub_holds_is_followed_on_though_a_later_step_is_refused() {
     eco.net.fail(licash_api::SETTLE, Fault::Lost);
     let e = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap_err();
     assert!(matches!(e, Error::Pending { .. }), "{e}");
@@ -1021,7 +1184,7 @@ async fn a_lock_its_hub_holds_is_followed_on_though_a_later_step_is_refused() {
     assert_eq!(resumed.swaps[0].state, SwapState::Done, "{resumed:?}");
     assert!(provider.step().await.unwrap().is_empty());
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Done);
-    assert_eq!(held(provider.wallet(), A), 20 + costs(20).0);
+    assert_eq!(held(provider.wallet(), A), Msat::sats(20) + costs(20).0);
 }
 
 #[tokio::test]
@@ -1043,13 +1206,16 @@ async fn a_provider_restarted_takes_its_swaps_on() {
     assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Locked);
     let done = eco.client.follow_swap(&swap.hash).await.unwrap();
     assert_eq!(done.state, SwapState::Done);
-    assert_eq!(held(&eco.client, B), 20);
+    assert_eq!(held(&eco.client, B), Msat::sats(20));
 
     // Stopped before it saw the preimage: it claims once started again.
     eco.restart();
     assert!(eco.provider().step().await.unwrap().is_empty());
     assert_eq!(eco.provider().records(1).unwrap()[0].stage, Stage::Done);
-    assert_eq!(held(eco.provider().wallet(), A), 20 + costs(20).0);
+    assert_eq!(
+        held(eco.provider().wallet(), A),
+        Msat::sats(20) + costs(20).0
+    );
     assert_eq!(eco.kinds(), ["accepted", "done"]);
 }
 
@@ -1058,7 +1224,13 @@ async fn a_provider_that_claims_too_late_loses_the_swap() {
     let eco = Eco::new(200).await;
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
@@ -1074,14 +1246,17 @@ async fn a_provider_that_claims_too_late_loses_the_swap() {
     );
     assert_eq!(eco.kinds(), ["accepted", "lost"]);
     let stats = provider.stats().unwrap();
-    assert_eq!((stats.lost, stats.lost_amount, stats.earned), (1, 20, 0));
+    assert_eq!(
+        (stats.lost, stats.lost_amount, stats.earned),
+        (1, Msat::sats(20), Msat::sats(0))
+    );
     // Its lock at B paid, and its fee with it.
     let outcome = provider.outcome(&record.id).unwrap().unwrap();
     assert_eq!(outcome.hub_fee, Some(costs(20).1));
     // The client keeps both.
     eco.client.resume().await.unwrap();
-    assert_eq!(held(&eco.client, A), 100 - FEE.base);
-    assert_eq!(held(&eco.client, B), 20);
+    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base);
+    assert_eq!(held(&eco.client, B), Msat::sats(20));
 }
 
 #[tokio::test]
@@ -1089,7 +1264,13 @@ async fn a_provider_claims_the_clients_lock_in_its_last_blocks_the_preimage_out_
     let eco = Eco::new(200).await;
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
@@ -1100,7 +1281,7 @@ async fn a_provider_claims_the_clients_lock_in_its_last_blocks_the_preimage_out_
     let provider = eco.provider();
     assert!(provider.step().await.unwrap().is_empty());
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Done);
-    assert_eq!(held(provider.wallet(), A), 20 + costs(20).0);
+    assert_eq!(held(provider.wallet(), A), Msat::sats(20) + costs(20).0);
     assert_eq!(eco.kinds(), ["accepted", "done"]);
 }
 
@@ -1115,22 +1296,28 @@ async fn a_client_reveals_nothing_for_a_lock_that_does_not_pay_it_the_swap() {
         let hash = hash_of(&swap);
         let (lock, why) = match lie {
             0 => (
-                payer.lock(B, &me, 19, hash, Some(14)).await,
-                "pays 19 of 20",
+                payer.lock(B, &me, Msat::sats(19), hash, Some(14)).await,
+                "pays 19 sat of 20 sat",
             ),
             1 => (
-                payer.lock(B, &me, 20, lock_hash(&[9; 32]), Some(14)).await,
+                payer
+                    .lock(B, &me, Msat::sats(20), lock_hash(&[9; 32]), Some(14))
+                    .await,
                 "another hash",
             ),
             2 => (
-                payer.lock(B, &payer.address(), 20, hash, Some(14)).await,
+                payer
+                    .lock(B, &payer.address(), Msat::sats(20), hash, Some(14))
+                    .await,
                 "nothing",
             ),
             // The swap, but expiring too soon to claim: a provider's lock is
             // claimed only with the blocks left that a claim needs.
             3 => {
                 let height = eco.net.view(B).height();
-                let lock = payer.lock(B, &me, 20, hash, Some(height + 2)).await;
+                let lock = payer
+                    .lock(B, &me, Msat::sats(20), hash, Some(height + 2))
+                    .await;
                 (lock, "too late to claim")
             }
             _ => (Err(Error::PaysNothing), "does not hold"),
@@ -1152,7 +1339,7 @@ async fn a_client_reveals_nothing_for_a_lock_that_does_not_pay_it_the_swap() {
             .all(|l| l.state == licash_wallet::LockState::Locked));
         eco.mine(44);
         eco.client.resume().await.unwrap();
-        assert_eq!(held(&eco.client, A), 100 - FEE.base);
+        assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base);
     }
 }
 
@@ -1167,7 +1354,7 @@ async fn a_client_reveals_nothing_for_a_lock_its_hub_says_is_not_expired_yet() {
     let swap = eco.pending(20).await;
     let height = eco.net.view(B).height();
     let me = eco.client.address();
-    let lock = payer.lock(B, &me, 20, hash_of(&swap), Some(height + 8));
+    let lock = payer.lock(B, &me, Msat::sats(20), hash_of(&swap), Some(height + 8));
     let lock = lock.await.unwrap();
     // A is 6 blocks on, B behind it: 3 blocks are left as A sees it.
     eco.net.mine(A, 6, None);
@@ -1183,7 +1370,7 @@ async fn a_client_reveals_nothing_for_a_lock_its_hub_says_is_not_expired_yet() {
         .all(|l| l.state == licash_wallet::LockState::Locked));
     eco.mine(44);
     eco.client.resume().await.unwrap();
-    assert_eq!(held(&eco.client, A), 100 - FEE.base);
+    assert_eq!(held(&eco.client, A), Msat::sats(100) - FEE.base);
 }
 
 #[tokio::test]
@@ -1202,7 +1389,13 @@ async fn the_operator_is_alerted_once_of_each_hub_the_provider_cannot_swap_to() 
     // Paid at A, it swaps to A again; it holds too little at B now.
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 25, SwapLimits::usual(25))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(25),
+            SwapLimits::usual(Msat::sats(25)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
@@ -1225,14 +1418,26 @@ async fn no_swap_is_made_to_a_hub_whose_window_the_lock_paying_the_provider_cann
     let provider = eco.provider();
     let info = provider.info().unwrap();
     let at_b = info.hub(&eco.address(B)).unwrap();
-    assert_eq!((at_b.max, at_b.margin), (150, Some(LEAD_B)));
+    assert_eq!((at_b.max, at_b.margin), (Msat::sats(150), Some(LEAD_B)));
     let quoted = eco
         .client
-        .swap_quote(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap_quote(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await;
     let swapped = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await;
     for e in [quoted.unwrap_err(), swapped.unwrap_err()] {
         assert!(
@@ -1241,17 +1446,21 @@ async fn no_swap_is_made_to_a_hub_whose_window_the_lock_paying_the_provider_cann
         );
     }
     assert!(eco.client.swaps().unwrap().is_empty());
-    assert_eq!(held(&eco.client, A), 100);
+    assert_eq!(held(&eco.client, A), Msat::sats(100));
 
     // A client that locks anyway, as late as A admits, is declined.
     let (a, b, me) = (eco.address(A), eco.address(B), eco.client.address());
     let to = provider.wallet().address();
-    let lock = eco
-        .client
-        .lock(A, &to, 20 + costs(20).0, lock_hash(&[4; 32]), None);
+    let lock = eco.client.lock(
+        A,
+        &to,
+        Msat::sats(20) + costs(20).0,
+        lock_hash(&[4; 32]),
+        None,
+    );
     let lock = lock_id(&lock.await.unwrap().id);
     let declined = provider
-        .take(&Request::new(&a, &lock, &b, &me, 20))
+        .take(&Request::new(&a, &lock, &b, &me, Msat::sats(20)))
         .await
         .unwrap_err();
     assert_eq!(declined.code, Code::Declined);
@@ -1317,12 +1526,18 @@ async fn a_provider_locks_nowhere_its_operator_would_hear_of_a_kept_preimage_too
     let info = provider.info().unwrap();
     for url in [A, B] {
         let hub = info.hub(&eco.address(url)).unwrap();
-        assert_eq!((hub.max, hub.margin), (0, None));
+        assert_eq!((hub.max, hub.margin), (Msat::sats(0), None));
     }
     assert_eq!(info.margin, CONFIG.margin);
     let e = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await;
     assert!(
         matches!(&e, Err(Error::Invalid(why)) if why.contains("to 0")),
@@ -1331,12 +1546,16 @@ async fn a_provider_locks_nowhere_its_operator_would_hear_of_a_kept_preimage_too
 
     let (a, b, me) = (eco.address(A), eco.address(B), eco.client.address());
     let to = provider.wallet().address();
-    let lock = eco
-        .client
-        .lock(A, &to, 20 + costs(20).0, lock_hash(&[5; 32]), None);
+    let lock = eco.client.lock(
+        A,
+        &to,
+        Msat::sats(20) + costs(20).0,
+        lock_hash(&[5; 32]),
+        None,
+    );
     let lock = lock_id(&lock.await.unwrap().id);
     let declined = provider
-        .take(&Request::new(&a, &lock, &b, &me, 20))
+        .take(&Request::new(&a, &lock, &b, &me, Msat::sats(20)))
         .await
         .unwrap_err();
     assert_eq!(declined.code, Code::Declined);
@@ -1351,7 +1570,13 @@ async fn the_operator_is_alerted_once_of_a_hub_that_neither_pays_nor_refunds_its
     eco.net.fail(licash_api::SETTLE, Fault::Lost);
     let e = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap_err();
     assert!(matches!(e, Error::Pending { .. }), "{e}");
@@ -1425,7 +1650,9 @@ impl Eco {
         let address = licash::address::Address::from_bytes(&address).unwrap();
         let hub = self.net.hub(B);
         let keyset = hub.info().keysets.remove(0);
-        let pay = licash_wallet::pay_outputs(&keyset, &ephemeral, &address, amount).unwrap();
+        let pay =
+            licash_wallet::pay_outputs(&keyset, &ephemeral, &address, Msat::from_msat(amount))
+                .unwrap();
         let checkpoint = hub.checkpoint().unwrap();
         let terms = TimedTerms::new(
             checkpoint.profile(),
@@ -1463,17 +1690,26 @@ async fn a_hub_swaps_into_itself_notes_it_issues_from_a_hub_of_the_same_window()
         let hub = info.hub(&eco.address(url)).unwrap();
         (hub.max, hub.margin)
     };
-    assert_eq!((at(B), at(A)), ((100, Some(OWN_LEAD)), (0, None)));
+    assert_eq!(
+        (at(B), at(A)),
+        ((Msat::sats(100), Some(OWN_LEAD)), (Msat::ZERO, None))
+    );
     assert_eq!(info.margin, OWN_LEAD);
     assert_ne!(info.address, eco.address(B));
 
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
-    assert_eq!(held(&eco.client, B), 20);
+    assert_eq!(held(&eco.client, B), Msat::sats(20));
     let record = provider.records(1).unwrap().remove(0);
     assert_eq!(record.stage, Stage::Locked);
     let lock = record.lock.unwrap();
@@ -1487,16 +1723,22 @@ async fn a_hub_swaps_into_itself_notes_it_issues_from_a_hub_of_the_same_window()
     // What the client's lock pays at A counts against the cap, owed or
     // held.
     let left = || provider.info().unwrap().hub(&eco.address(B)).unwrap().max;
-    assert_eq!(left(), 100 - 20 - fee);
+    assert_eq!(left(), Msat::sats(100) - Msat::sats(20) - fee);
 
     assert!(provider.step().await.unwrap().is_empty());
     let record = &provider.records(1).unwrap()[0];
-    assert_eq!((record.stage, record.paid), (Stage::Done, 20 + fee));
-    assert_eq!(held(provider.wallet(), A), 20 + fee);
-    assert_eq!(left(), 100 - 20 - fee);
+    assert_eq!(
+        (record.stage, record.paid),
+        (Stage::Done, Msat::sats(20) + fee)
+    );
+    assert_eq!(held(provider.wallet(), A), Msat::sats(20) + fee);
+    assert_eq!(left(), Msat::sats(100) - Msat::sats(20) - fee);
     assert_eq!(eco.kinds(), ["accepted", "done"]);
     eco.client.resume().await.unwrap();
-    assert_eq!(held(&eco.client, A), 100 - 20 - fee - lock_fee);
+    assert_eq!(
+        held(&eco.client, A),
+        Msat::sats(100) - Msat::sats(20) - fee - lock_fee
+    );
     assert_eq!(
         eco.client.follow_swap(&swap.hash).await.unwrap().state,
         SwapState::Done
@@ -1510,17 +1752,29 @@ async fn a_hub_takes_swaps_into_itself_only_from_the_hubs_it_caps() {
     let fee = costs(20).0;
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
     // Owed 21 of A's notes, 9 under its cap: a client locks nothing for
     // more.
     let left = provider.info().unwrap().hub(&eco.address(B)).unwrap().max;
-    assert_eq!(left, 30 - 20 - fee);
+    assert_eq!(left, Msat::sats(30) - Msat::sats(20) - fee);
     let e = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap_err();
     assert!(matches!(e, Error::Invalid(_)), "{e}");
@@ -1529,22 +1783,24 @@ async fn a_hub_takes_swaps_into_itself_only_from_the_hubs_it_caps() {
     // One that locks anyway is declined.
     let (a, b, me) = (eco.address(A), eco.address(B), eco.client.address());
     let to = provider.wallet().address();
-    let lock = eco.client.lock(A, &to, 20 + fee, lock_hash(&[6; 32]), None);
+    let lock = eco
+        .client
+        .lock(A, &to, Msat::sats(20) + fee, lock_hash(&[6; 32]), None);
     let lock = lock_id(&lock.await.unwrap().id);
     let take = |request: Request| {
         let provider = provider.clone();
         async move { provider.take(&request).await.unwrap_err() }
     };
-    let declined = take(Request::new(&a, &lock, &b, &me, 20)).await;
+    let declined = take(Request::new(&a, &lock, &b, &me, Msat::sats(20))).await;
     assert_eq!(declined.code, Code::Declined);
     assert!(declined.message.contains("no more"), "{declined:?}");
     // Nor does B swap out of itself, or into another hub.
-    let declined = take(Request::new(&b, &lock, &a, &me, 20)).await;
+    let declined = take(Request::new(&b, &lock, &a, &me, Msat::sats(20))).await;
     assert!(
         declined.message.contains("between these hubs"),
         "{declined:?}"
     );
-    let invalid = take(Request::new(&a, &lock, &b, &b, 20)).await;
+    let invalid = take(Request::new(&a, &lock, &b, &b, Msat::sats(20))).await;
     assert_eq!(invalid.code, Code::Invalid);
 
     // Nor from a hub it holds no cap for.
@@ -1555,9 +1811,18 @@ async fn a_hub_takes_swaps_into_itself_only_from_the_hubs_it_caps() {
     eco.client
         .receive(&eco.net.pay(C, &eco.client.address(), 100))
         .unwrap();
-    let lock = eco.client.lock(C, &to, 20 + fee, lock_hash(&[7; 32]), None);
+    let lock = eco
+        .client
+        .lock(C, &to, Msat::sats(20) + fee, lock_hash(&[7; 32]), None);
     let lock = lock_id(&lock.await.unwrap().id);
-    let declined = take(Request::new(&eco.address(C), &lock, &b, &me, 20)).await;
+    let declined = take(Request::new(
+        &eco.address(C),
+        &lock,
+        &b,
+        &me,
+        Msat::sats(20),
+    ))
+    .await;
     assert!(
         declined.message.contains("no swaps from hub"),
         "{declined:?}"
@@ -1572,7 +1837,13 @@ async fn a_hub_caps_a_hub_it_swaps_from_at_every_url_its_wallet_knows_it_by() {
     let fee = costs(20).0;
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
@@ -1587,7 +1858,7 @@ async fn a_hub_caps_a_hub_it_swaps_from_at_every_url_its_wallet_knows_it_by() {
         info.hub(&eco.address(B)).unwrap().max
     };
     // Its cap, naming the old URL or the new, counts what is owed.
-    assert_eq!(left(&eco), 30 - 20 - fee);
+    assert_eq!(left(&eco), Msat::sats(30) - Msat::sats(20) - fee);
     eco.stop();
     let path = eco.dir.path().join("provider.sqlite");
     let wallet = Wallet::open(&path, Link(eco.net.clone())).unwrap();
@@ -1595,14 +1866,16 @@ async fn a_hub_caps_a_hub_it_swaps_from_at_every_url_its_wallet_knows_it_by() {
     let provider = Provider::open_issuing(wallet, CONFIG, issuer).unwrap();
     let provider = Arc::new(provider);
     *eco.desk.provider.lock().unwrap() = Some(provider.clone());
-    assert_eq!(left(&eco), 30 - 20 - fee);
+    assert_eq!(left(&eco), Msat::sats(30) - Msat::sats(20) - fee);
     // One that locks for more anyway is declined.
     let (a, b, me) = (eco.address(A), eco.address(B), eco.client.address());
     let to = provider.wallet().address();
-    let lock = eco.client.lock(A, &to, 20 + fee, lock_hash(&[6; 32]), None);
+    let lock = eco
+        .client
+        .lock(A, &to, Msat::sats(20) + fee, lock_hash(&[6; 32]), None);
     let lock = lock_id(&lock.await.unwrap().id);
     let declined = provider
-        .take(&Request::new(&a, &lock, &b, &me, 20))
+        .take(&Request::new(&a, &lock, &b, &me, Msat::sats(20)))
         .await
         .unwrap_err();
     assert!(declined.message.contains("no more"), "{declined:?}");
@@ -1629,23 +1902,31 @@ async fn a_provider_takes_notes_at_each_hub_only_within_its_limit_there() {
     provider.limit_intake(limits(&[(A, 30)]));
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
     // Owed 21 of A's notes, then holding them: counted once.
-    assert_eq!(provider.exposure(A).unwrap(), 20 + fee);
+    assert_eq!(provider.exposure(A).unwrap(), Msat::sats(20) + fee);
     assert!(provider.step().await.unwrap().is_empty());
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Done);
-    assert_eq!(provider.exposure(A).unwrap(), 20 + fee);
+    assert_eq!(provider.exposure(A).unwrap(), Msat::sats(20) + fee);
     assert_eq!(provider.exposure(B).unwrap(), held(provider.wallet(), B));
 
     // A swap bringing it 21 more, 9 under its limit, is declined.
     let (a, b, me) = (eco.address(A), eco.address(B), eco.client.address());
     let to = provider.wallet().address();
-    let lock = eco.client.lock(A, &to, 20 + fee, lock_hash(&[6; 32]), None);
+    let lock = eco
+        .client
+        .lock(A, &to, Msat::sats(20) + fee, lock_hash(&[6; 32]), None);
     let lock = lock_id(&lock.await.unwrap().id);
-    let request = Request::new(&a, &lock, &b, &me, 20);
+    let request = Request::new(&a, &lock, &b, &me, Msat::sats(20));
     let declined = provider.take(&request).await.unwrap_err();
     assert_eq!(declined.code, Code::Declined);
     let no_more = "the provider takes no more of hub http://a.test's notes now";
@@ -1666,17 +1947,23 @@ async fn a_provider_takes_notes_at_each_hub_only_within_its_limit_there() {
     assert_eq!(provider.wallet().hub_urls(A).unwrap(), [SECURE_A, A]);
     provider.limit_intake(limits(&[(SECURE_A, 30)]));
     assert_eq!(provider.intake(), limits(&[(SECURE_A, 30)]));
-    assert_eq!(provider.exposure(A).unwrap(), 20 + fee);
-    assert_eq!(provider.exposure(SECURE_A).unwrap(), 20 + fee);
+    assert_eq!(provider.exposure(A).unwrap(), Msat::sats(20) + fee);
+    assert_eq!(provider.exposure(SECURE_A).unwrap(), Msat::sats(20) + fee);
     let declined = provider.take(&request).await.unwrap_err();
     assert!(declined.message.contains("takes no more"), "{declined:?}");
     assert_eq!(provider.records(10).unwrap().len(), 1);
 
     // Within it, or the limit lifted: taken.
-    provider.limit_intake(limits(&[(SECURE_A, 30 + 20 + fee)]));
+    provider.limit_intake(limits(&[(
+        SECURE_A,
+        30 + (Msat::sats(20) + fee).sat_ceil(),
+    )]));
     provider.take(&request).await.unwrap();
     assert_eq!(provider.records(10).unwrap().len(), 2);
-    assert_eq!(provider.exposure(A).unwrap(), 2 * (20 + fee));
+    assert_eq!(
+        provider.exposure(A).unwrap(),
+        (Msat::sats(20) + fee).saturating_mul(2)
+    );
     provider.limit_intake(None);
     assert_eq!(provider.intake(), None);
 }
@@ -1686,18 +1973,24 @@ async fn a_hub_takes_another_hubs_notes_within_its_cap_and_its_limit_both() {
     let eco = Eco::issuing(30, no_guard()).await;
     let provider = eco.provider();
     let left = || provider.info().unwrap().hub(&eco.address(B)).unwrap().max;
-    assert_eq!(left(), 30);
+    assert_eq!(left(), Msat::sats(30));
     // The lesser of its cap and its limit, none at a hub not named.
     provider.limit_intake(limits(&[(A, 10)]));
-    assert_eq!(left(), 10);
+    assert_eq!(left(), Msat::sats(10));
     provider.limit_intake(limits(&[(A, 1_000)]));
-    assert_eq!(left(), 30);
+    assert_eq!(left(), Msat::sats(30));
     provider.limit_intake(limits(&[]));
-    assert_eq!(left(), 0);
+    assert_eq!(left(), Msat::sats(0));
     // A client locks nothing for more.
     let e = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap_err();
     assert!(matches!(e, Error::Invalid(_)), "{e}");
@@ -1708,10 +2001,12 @@ async fn a_hub_takes_another_hubs_notes_within_its_cap_and_its_limit_both() {
     let fee = costs(20).0;
     let (a, b, me) = (eco.address(A), eco.address(B), eco.client.address());
     let to = provider.wallet().address();
-    let lock = eco.client.lock(A, &to, 20 + fee, lock_hash(&[6; 32]), None);
+    let lock = eco
+        .client
+        .lock(A, &to, Msat::sats(20) + fee, lock_hash(&[6; 32]), None);
     let lock = lock_id(&lock.await.unwrap().id);
     let declined = provider
-        .take(&Request::new(&a, &lock, &b, &me, 20))
+        .take(&Request::new(&a, &lock, &b, &me, Msat::sats(20)))
         .await
         .unwrap_err();
     assert_eq!(declined.code, Code::Declined);
@@ -1734,7 +2029,13 @@ async fn a_hub_restarted_adopts_the_lock_it_made_and_never_locks_again() {
         eco.client.receive(&note).unwrap();
         let e = eco
             .client
-            .swap(PROVIDER, A, B, 10, SwapLimits::usual(10))
+            .swap(
+                PROVIDER,
+                A,
+                B,
+                Msat::sats(10),
+                SwapLimits::usual(Msat::sats(10)),
+            )
             .await
             .unwrap_err();
         assert!(
@@ -1807,7 +2108,7 @@ async fn a_hub_restarted_adopts_the_lock_it_made_and_never_locks_again() {
     let resumed = eco.client.resume().await.unwrap();
     let done = resumed.swaps.iter().filter(|s| s.state == SwapState::Done);
     assert_eq!(done.count(), 1, "{resumed:?}");
-    assert_eq!(held(&eco.client, B), 10);
+    assert_eq!(held(&eco.client, B), Msat::sats(10));
     // Reached at another URL once started again, B still takes it on.
     drop(provider);
     eco.stop();
@@ -1821,7 +2122,7 @@ async fn a_hub_restarted_adopts_the_lock_it_made_and_never_locks_again() {
     let records = provider.records(10).unwrap();
     let second = records.iter().find(|r| r.id == ids[1]).unwrap();
     assert_eq!(second.stage, Stage::Done);
-    assert_eq!(held(provider.wallet(), A), 10 + costs(10).0);
+    assert_eq!(held(provider.wallet(), A), Msat::sats(10) + costs(10).0);
 }
 
 #[tokio::test]
@@ -1829,7 +2130,13 @@ async fn a_hub_locks_no_hash_another_of_its_services_holds() {
     let eco = Eco::issuing(100, Box::new(|_| Ok(true))).await;
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await;
     let failed = match swap {
         Ok(swap) => swap.state,
@@ -1863,7 +2170,13 @@ async fn a_canceled_take_keeps_its_turn_until_the_blocking_lock_is_recorded() {
         let eco = eco.clone();
         tokio::spawn(async move {
             eco.client
-                .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+                .swap(
+                    PROVIDER,
+                    A,
+                    B,
+                    Msat::sats(20),
+                    SwapLimits::usual(Msat::sats(20)),
+                )
                 .await
         })
     };
@@ -1902,7 +2215,13 @@ async fn canceling_while_waiting_for_the_turn_creates_no_own_lock() {
         let eco = eco.clone();
         tokio::spawn(async move {
             eco.client
-                .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+                .swap(
+                    PROVIDER,
+                    A,
+                    B,
+                    Msat::sats(20),
+                    SwapLimits::usual(Msat::sats(20)),
+                )
                 .await
         })
     };
@@ -1951,7 +2270,13 @@ async fn a_hub_locks_its_own_off_the_async_runtime() {
     });
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
@@ -1965,14 +2290,20 @@ async fn a_hubs_own_lock_its_client_never_claims_is_refunded() {
     eco.net.fail(licash_api::SETTLE, Fault::Lost);
     let e = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap_err();
     assert!(matches!(e, Error::Pending { .. }), "{e}");
     let provider = eco.provider();
     let expiry = provider.records(1).unwrap()[0].expiry;
     let left = || provider.info().unwrap().hub(&eco.address(B)).unwrap().max;
-    assert_eq!(left(), 100 - 20 - costs(20).0);
+    assert_eq!(left(), Msat::sats(100) - Msat::sats(20) - costs(20).0);
     // Refunded once expired at depth 1.
     eco.mine(expiry - 3);
     assert!(provider.step().await.unwrap().is_empty());
@@ -1982,7 +2313,7 @@ async fn a_hubs_own_lock_its_client_never_claims_is_refunded() {
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Refunded);
     assert_eq!(eco.kinds(), ["accepted", "refunded"]);
     // Owed nothing at A any more.
-    assert_eq!(left(), 100);
+    assert_eq!(left(), Msat::sats(100));
 }
 
 #[tokio::test]
@@ -1990,7 +2321,13 @@ async fn the_operator_is_alerted_once_of_a_claim_late_at_the_hub_swapped_from() 
     let eco = Eco::issuing(100, no_guard()).await;
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
@@ -2027,7 +2364,13 @@ async fn the_operator_is_alerted_of_a_late_claim_though_the_hub_swapped_from_lag
     let eco = Eco::issuing(100, no_guard()).await;
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     let provider = eco.provider();
@@ -2052,9 +2395,9 @@ async fn a_hubs_own_lock_activated_too_late_is_refunded_and_the_clients_lock_lef
         eco.client.receive(&note).unwrap();
         let lock = eco
             .client
-            .lock(A, &to, 20 + fee, lock_hash(&preimage), None);
+            .lock(A, &to, Msat::sats(20) + fee, lock_hash(&preimage), None);
         let lock = lock_id(&lock.await.unwrap().id);
-        let request = Request::new(&a, &lock, &b, &me, 20);
+        let request = Request::new(&a, &lock, &b, &me, Msat::sats(20));
         let taken = provider.take(&request).await.unwrap();
         assert_eq!(taken.state, swaps::State::Locked);
     }
@@ -2069,10 +2412,10 @@ async fn a_hubs_own_lock_activated_too_late_is_refunded_and_the_clients_lock_lef
     assert!(provider.step().await.unwrap().is_empty());
     let first = record([5; 32]);
     assert_eq!(first.stage, Stage::Done);
-    assert_eq!(held(provider.wallet(), A), 20 + fee);
+    assert_eq!(held(provider.wallet(), A), Msat::sats(20) + fee);
     let lock = first.lock.unwrap();
     eco.client.claim(B, &lock, &[5; 32]).await.unwrap();
-    assert_eq!(held(&eco.client, B), 20);
+    assert_eq!(held(&eco.client, B), Msat::sats(20));
 
     // The second activated once expired: the hub pays nothing, refunds,
     // and claims nothing at A.
@@ -2082,10 +2425,10 @@ async fn a_hubs_own_lock_activated_too_late_is_refunded_and_the_clients_lock_lef
     eco.net.mine(B, 1, Some([6; 32]));
     assert!(provider.step().await.unwrap().is_empty());
     assert_eq!(record([6; 32]).stage, Stage::Refunded);
-    assert_eq!(held(provider.wallet(), A), 20 + fee);
+    assert_eq!(held(provider.wallet(), A), Msat::sats(20) + fee);
     let late = eco.client.claim(B, &second.lock.unwrap(), &[6; 32]).await;
     assert!(late.is_err(), "{late:?}");
-    assert_eq!(held(&eco.client, B), 20);
+    assert_eq!(held(&eco.client, B), Msat::sats(20));
 }
 
 #[tokio::test]
@@ -2093,7 +2436,13 @@ async fn a_hub_claims_the_lock_backing_its_own_until_the_hub_swapped_from_refuse
     let eco = Eco::issuing(100, no_guard()).await;
     let swap = eco
         .client
-        .swap(PROVIDER, A, B, 20, SwapLimits::usual(20))
+        .swap(
+            PROVIDER,
+            A,
+            B,
+            Msat::sats(20),
+            SwapLimits::usual(Msat::sats(20)),
+        )
         .await
         .unwrap();
     assert_eq!(swap.state, SwapState::Done);
@@ -2104,5 +2453,5 @@ async fn a_hub_claims_the_lock_backing_its_own_until_the_hub_swapped_from_refuse
     eco.mine(expiry - 2 - 3);
     assert!(provider.step().await.unwrap().is_empty());
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Done);
-    assert_eq!(held(provider.wallet(), A), 20 + costs(20).0);
+    assert_eq!(held(provider.wallet(), A), Msat::sats(20) + costs(20).0);
 }

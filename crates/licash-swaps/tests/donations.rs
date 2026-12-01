@@ -2,6 +2,7 @@
 //! invoice of the provider's node, paid on to the wallet of a Licash code
 //! in notes at its hub, then settled; canceled while nothing was paid.
 
+use licash::amount::Msat;
 #[allow(dead_code)]
 #[path = "../../licash-wallet/tests/net/mod.rs"]
 mod net;
@@ -21,11 +22,17 @@ use net::{Conduct, Fault, Link, Net};
 
 const A: &str = "http://a.test";
 /// The hub's fee on each payment.
-const FEE: Fee = Fee { base: 1, ppm: 0 };
+const FEE: Fee = Fee {
+    base: Msat::sats(1),
+    ppm: 0,
+};
 const TERMS: DonationTerms = DonationTerms {
-    fee: Fee { base: 2, ppm: 0 },
-    min: 10,
-    max: 2_000,
+    fee: Fee {
+        base: Msat::sats(2),
+        ppm: 0,
+    },
+    min: Msat::sats(10),
+    max: Msat::sats(2_000),
     max_open: 3,
 };
 /// What the provider holds at A to start with.
@@ -134,7 +141,7 @@ impl Eco {
     async fn donate(&self, sat: u64) -> (Bolt11Invoice, [u8; 32]) {
         let request = self
             .provider()
-            .donate(&self.code, sat * 1000, None)
+            .donate(&self.code, Msat::sats(sat), None)
             .await
             .unwrap();
         let invoice: Bolt11Invoice = request.parse().unwrap();
@@ -156,16 +163,16 @@ impl Eco {
         self.provider().donation(hash).unwrap().unwrap().state
     }
 
-    fn held(&self) -> u64 {
+    fn held(&self) -> Msat {
         let balance = self.provider().wallet().balance().unwrap();
         balance
             .iter()
             .find(|b| b.hub == A)
-            .map_or(0, |b| b.available)
+            .map_or(Msat::ZERO, |b| b.available)
     }
 
     /// What the payee collects at its hub now.
-    async fn collected(&self) -> u64 {
+    async fn collected(&self) -> Msat {
         let inboxed = self.payee.collect_inbox().await.unwrap();
         inboxed.received.iter().map(|r| r.amount).sum()
     }
@@ -204,11 +211,11 @@ async fn a_donation_paid_is_settled_once_its_payee_is_paid() {
             donations.min,
             donations.max
         ),
-        (URL, TERMS.fee, 10, 2_000)
+        (URL, TERMS.fee, Msat::sats(10), Msat::sats(2_000))
     );
     assert_eq!(
         eco.provider().donation_range(&eco.code).unwrap(),
-        (10, 1_000)
+        (Msat::sats(10), Msat::sats(1_000))
     );
     let (invoice, hash) = eco.donate(100).await;
     // An invoice of the node, committing to the metadata LNURL-pay serves.
@@ -226,23 +233,23 @@ async fn a_donation_paid_is_settled_once_its_payee_is_paid() {
     eco.follow().await;
     assert_eq!(eco.state(&hash), DonationState::Open);
     assert_eq!(eco.provider().open_donations().unwrap(), 1);
-    assert_eq!(eco.held(), HELD);
+    assert_eq!(eco.held(), Msat::sats(HELD));
     eco.pay(hash, 40);
     eco.follow().await;
     assert_eq!(eco.node.held(hash), Some((HeldState::Settled, 100_000)));
     let donation = eco.provider().donation(&hash).unwrap().unwrap();
     assert_eq!(
         (donation.state, donation.amount),
-        (DonationState::Settled, 98)
+        (DonationState::Settled, Msat::sats(98))
     );
     assert_eq!(eco.provider().open_donations().unwrap(), 0);
     // The payee collects it, the hub's fee paid of the provider's.
-    assert_eq!(eco.held(), HELD - 98 - 1);
-    assert_eq!(eco.collected().await, 98);
+    assert_eq!(eco.held(), Msat::sats(HELD - 98 - 1));
+    assert_eq!(eco.collected().await, Msat::sats(98));
     // Followed again, never paid again.
     eco.follow().await;
     assert_eq!(eco.provider().wallet().sends().unwrap().len(), 1);
-    assert_eq!(eco.held(), HELD - 98 - 1);
+    assert_eq!(eco.held(), Msat::sats(HELD - 98 - 1));
 }
 
 #[tokio::test]
@@ -250,27 +257,49 @@ async fn donations_are_asked_within_the_terms_and_what_the_provider_holds() {
     let eco = Eco::new().await;
     let provider = eco.provider();
     let refused = |r: Result<String, licash_api::Problem>| r.unwrap_err().code;
+    // Below a satoshi, too: a donation of 100.5 sat.
+    let request = provider.donate(&eco.code, Msat::from_msat(100_500), None);
+    let invoice: Bolt11Invoice = request.await.unwrap().parse().unwrap();
+    assert_eq!(invoice.amount_milli_satoshis(), Some(100_500));
+    let hash = invoice.payment_hash().to_byte_array();
+    let donation = provider.donation(&hash).unwrap().unwrap();
     assert_eq!(
-        refused(provider.donate(&eco.code, 100_500, None).await),
-        Code::Invalid
+        (donation.asks, donation.amount),
+        (Msat::from_msat(100_500), Msat::from_msat(98_500))
     );
     assert_eq!(
-        refused(provider.donate(&eco.code, 9_000, None).await),
+        refused(
+            provider
+                .donate(&eco.code, Msat::from_msat(9_000), None)
+                .await
+        ),
         Code::Invalid
     );
     // More than the provider holds at the code's hub.
     assert_eq!(
-        refused(provider.donate(&eco.code, 1_001_000, None).await),
+        refused(
+            provider
+                .donate(&eco.code, Msat::from_msat(1_001_000), None)
+                .await
+        ),
         Code::Invalid
     );
     assert_eq!(
-        refused(provider.donate("licash1nonsense", 100_000, None).await),
+        refused(
+            provider
+                .donate("licash1nonsense", Msat::from_msat(100_000), None)
+                .await
+        ),
         Code::Invalid
     );
     let mut foreign: licash_wallet::LicashCode = eco.code.parse().unwrap();
     foreign.network = ChainProfile::Core30Signet;
     assert_eq!(
-        refused(provider.donate(&foreign.to_string(), 100_000, None).await),
+        refused(
+            provider
+                .donate(&foreign.to_string(), Msat::from_msat(100_000), None)
+                .await
+        ),
         Code::Invalid
     );
     assert!(provider.donation_range(&foreign.to_string()).is_err());
@@ -283,7 +312,10 @@ async fn donations_are_asked_within_the_terms_and_what_the_provider_holds() {
     )
     .unwrap();
     let free = DonationTerms {
-        fee: Fee { base: 0, ppm: 0 },
+        fee: Fee {
+            base: Msat::ZERO,
+            ppm: 0,
+        },
         ..TERMS
     };
     let provider = Provider::open(wallet, Config::default())
@@ -291,7 +323,7 @@ async fn donations_are_asked_within_the_terms_and_what_the_provider_holds() {
         .take_donations(cheap.node.clone(), free, URL)
         .unwrap();
     let refused = provider
-        .donate(&cheap.code, 100_000, None)
+        .donate(&cheap.code, Msat::from_msat(100_000), None)
         .await
         .unwrap_err();
     assert_eq!(refused.code, Code::Declined, "{refused:?}");
@@ -312,7 +344,7 @@ async fn donations_are_asked_within_the_terms_and_what_the_provider_holds() {
     .unwrap();
     let none = Provider::create(wallet, Config::default()).unwrap();
     assert_eq!(
-        none.donate(&eco.code, 100_000, None)
+        none.donate(&eco.code, Msat::from_msat(100_000), None)
             .await
             .unwrap_err()
             .code,
@@ -341,8 +373,8 @@ async fn a_donation_unpaid_or_never_made_an_invoice_of_is_canceled() {
     let unmade = [0x77; 32];
     let db = rusqlite::Connection::open(eco.dir.path().join("wallet.sqlite")).unwrap();
     db.execute(
-        "INSERT INTO provider_donations (hash, preimage, code, sat, amount, state, created_at, updated_at)
-         VALUES (?1, ?2, ?3, 100, 98, 'open', unixepoch(), unixepoch())",
+        "INSERT INTO provider_donations (hash, preimage, code, asks, amount, state, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 100000, 98000, 'open', unixepoch(), unixepoch())",
         rusqlite::params![unmade, [0x78u8; 32], eco.code],
     )
     .unwrap();
@@ -355,14 +387,14 @@ async fn a_donation_unpaid_or_never_made_an_invoice_of_is_canceled() {
     eco.node.down(true);
     assert_eq!(
         eco.provider()
-            .donate(&eco.code, 100_000, None)
+            .donate(&eco.code, Msat::from_msat(100_000), None)
             .await
             .unwrap_err()
             .code,
         Code::Unavailable
     );
     eco.node.down(false);
-    assert_eq!(eco.held(), HELD);
+    assert_eq!(eco.held(), Msat::sats(HELD));
     assert!(eco.provider().wallet().sends().unwrap().is_empty());
 }
 
@@ -381,7 +413,7 @@ async fn a_donation_paid_too_close_to_its_expiry_is_canceled_unpaid() {
         .sent_by_key(&hash)
         .unwrap()
         .is_none());
-    assert_eq!(eco.held(), HELD);
+    assert_eq!(eco.held(), Msat::sats(HELD));
 }
 
 #[tokio::test]
@@ -405,11 +437,11 @@ async fn a_payment_never_offered_by_the_deadline_is_given_up_and_the_donation_ca
     let sent = eco.provider().wallet().sent_by_key(&hash).unwrap().unwrap();
     assert!(matches!(sent.state, State::Abandoned(_)), "{sent:?}");
     // Its notes freed, and never paid again under it.
-    assert_eq!(eco.held(), HELD);
+    assert_eq!(eco.held(), Msat::sats(HELD));
     eco.provider().step().await.unwrap();
     eco.follow().await;
     assert_eq!(eco.provider().wallet().sends().unwrap().len(), 1);
-    assert_eq!(eco.collected().await, 0);
+    assert_eq!(eco.collected().await, Msat::sats(0));
 }
 
 /// A late payment the wallet fails to give up, unsigned all the same: its
@@ -438,7 +470,7 @@ async fn a_late_payment_not_given_up_leaves_the_donation_open() {
     eco.follow().await;
     assert_eq!(eco.state(&hash), DonationState::Canceled);
     assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Canceled);
-    assert_eq!(eco.collected().await, 0);
+    assert_eq!(eco.collected().await, Msat::sats(0));
 }
 
 #[tokio::test]
@@ -466,7 +498,7 @@ async fn a_payment_signed_by_the_deadline_is_settled_and_followed_until_released
     eco.follow().await;
     assert_eq!(eco.state(&hash), DonationState::Settled);
     assert_eq!(eco.provider().wallet().sends().unwrap().len(), 1);
-    assert_eq!(eco.collected().await, 98);
+    assert_eq!(eco.collected().await, Msat::sats(98));
     assert!(eco.alerts().is_empty());
 }
 
@@ -497,7 +529,7 @@ async fn open_donations_are_capped() {
     }
     let refused = eco
         .provider()
-        .donate(&eco.code, 20_000, None)
+        .donate(&eco.code, Msat::from_msat(20_000), None)
         .await
         .unwrap_err();
     assert_eq!(refused.code, Code::Unavailable, "{refused:?}");
@@ -518,7 +550,10 @@ async fn donations_asked_and_not_paid_from_one_source_are_bounded() {
         ..TERMS
     });
     let (one, other) = (b"ip 192.0.2.1".as_slice(), b"ip 192.0.2.2".as_slice());
-    let ask = |source: Option<&'static [u8]>| eco.provider().donate(&eco.code, 20_000, source);
+    let ask = |source: Option<&'static [u8]>| {
+        eco.provider()
+            .donate(&eco.code, Msat::from_msat(20_000), source)
+    };
     let mut asked = Vec::new();
     for _ in 0..licash_swaps::PER_SOURCE {
         asked.push(ask(Some(one)).await.unwrap());
@@ -586,7 +621,7 @@ async fn a_wallet_finds_its_static_donation_address_at_a_provider_taking_them() 
     assert_eq!(address.lnurl, address.lnurl.to_uppercase());
     assert_eq!(
         (address.donations.fee, address.donations.min),
-        (TERMS.fee, 10)
+        (TERMS.fee, Msat::sats(10))
     );
     // It holds 1,000 at the code's hub.
     assert!(info.hubs[0].max >= TERMS.min, "{info:?}");
@@ -594,12 +629,12 @@ async fn a_wallet_finds_its_static_donation_address_at_a_provider_taking_them() 
     // The provider's very URL serves it.
     assert_eq!(
         eco.provider().donation_range(&eco.code).unwrap(),
-        (10, 1_000)
+        (Msat::sats(10), Msat::sats(1_000))
     );
 
     // Holding too little at the code's hubs: payers refused for now.
     let mut empty = info.clone();
-    empty.hubs[0].max = 0;
+    empty.hubs[0].max = Msat::sats(0);
     let address = donation(payee(empty)).await.unwrap();
     assert!(!address.stocked);
     // Swapping at none of the payee's hubs, or taking no donations: none.
@@ -650,7 +685,7 @@ async fn a_lightning_address_of_donations_is_a_codes_own_name() {
     );
     let request = eco
         .provider()
-        .donate_committing(&named, 100_000, &metadata, None)
+        .donate_committing(&named, Msat::from_msat(100_000), &metadata, None)
         .await
         .unwrap();
     let invoice: Bolt11Invoice = request.parse().unwrap();

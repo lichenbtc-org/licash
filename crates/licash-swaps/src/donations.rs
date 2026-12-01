@@ -32,7 +32,7 @@ use std::{
 };
 
 use bitcoin::hashes::{sha256, Hash};
-use licash::spend::lock_hash;
+use licash::{amount::Msat, spend::lock_hash};
 use licash_api::{Fee, Problem};
 use licash_lightning::{Description, HeldState, Node};
 use licash_wallet::{LicashCode, Sent, State, Transport};
@@ -70,9 +70,9 @@ pub struct DonationTerms {
     /// Its fee on each donation, taken from it: the hub's fee on paying
     /// the payee comes out of it.
     pub fee: Fee,
-    /// The least and the most donated at once, in satoshis.
-    pub min: u64,
-    pub max: u64,
+    /// The least and the most donated at once.
+    pub min: Msat,
+    pub max: Msat,
     /// The most donations whose invoices are open at once.
     pub max_open: u64,
 }
@@ -81,11 +81,11 @@ impl Default for DonationTerms {
     fn default() -> Self {
         Self {
             fee: Fee {
-                base: 2,
+                base: Msat::sats(2),
                 ppm: 5_000,
             },
-            min: 100,
-            max: 1_000_000,
+            min: Msat::sats(100),
+            max: Msat::sats(1_000_000),
             max_open: 100,
         }
     }
@@ -132,10 +132,10 @@ impl DonationState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Donation {
     pub hash: [u8; 32],
-    /// What its invoice asks, in satoshis.
-    pub sat: u64,
-    /// What it pays the payee: `sat`, the provider's fee taken.
-    pub amount: u64,
+    /// What its invoice asks.
+    pub asks: Msat,
+    /// What it pays the payee: `asks`, the provider's fee taken.
+    pub amount: Msat,
     /// The payee's code.
     pub code: String,
     /// Its invoice, once made.
@@ -179,14 +179,14 @@ impl<T: Transport> Provider<T> {
                 "donations at {url}: an http(s):// URL, payers reach the provider at"
             )));
         }
-        if terms.min == 0 || terms.min > terms.max || terms.max_open == 0 {
+        if terms.min.is_zero() || terms.min > terms.max || terms.max_open == 0 {
             return Err(Error::Setup(
-                "donations of at least 1 sat, at most the largest, and some open at once".into(),
+                "donations of more than nothing, at most the largest, and some open at once".into(),
             ));
         }
         if terms.fee.due(terms.min) >= terms.min {
             return Err(Error::Setup(format!(
-                "the donation fee takes all of the least donation of {} sat",
+                "the donation fee takes all of the least donation of {}",
                 terms.min
             )));
         }
@@ -219,9 +219,9 @@ impl<T: Transport> Provider<T> {
             })
     }
 
-    /// What a donation to the wallet of `code` may be, in satoshis: the
-    /// provider's terms, up to the most it holds at a hub the code names.
-    pub fn donation_range(&self, code: &str) -> Result<(u64, u64), Problem> {
+    /// What a donation to the wallet of `code` may be: the provider's
+    /// terms, up to the most it holds at a hub the code names.
+    pub fn donation_range(&self, code: &str) -> Result<(Msat, Msat), Problem> {
         let receiver = self.receiver()?;
         let code = self.payee(code)?;
         let held = self.wallet.balance().map_err(unavailable)?;
@@ -232,7 +232,7 @@ impl<T: Transport> Provider<T> {
             .filter_map(|(url, _)| held.iter().find(|b| &b.hub == url))
             .map(|b| b.available)
             .max()
-            .unwrap_or(0);
+            .unwrap_or(Msat::ZERO);
         let max = receiver.terms.max.min(most);
         if max < receiver.terms.min {
             return Err(declined(
@@ -242,17 +242,17 @@ impl<T: Transport> Provider<T> {
         Ok((receiver.terms.min, max))
     }
 
-    /// A donation of `msat` to the wallet of `code`: the invoice the payer
+    /// A donation of `amount` to the wallet of `code`: the invoice the payer
     /// pays, recorded before the node makes it, committing to [`METADATA`].
     /// Unavailable past `max_open` open, or past [`crate::PER_SOURCE`] asked
     /// and not paid from `source`, if known.
     pub async fn donate(
         &self,
         code: &str,
-        msat: u64,
+        amount: Msat,
         source: Option<&[u8]>,
     ) -> Result<String, Problem> {
-        self.donate_committing(code, msat, METADATA, source).await
+        self.donate_committing(code, amount, METADATA, source).await
     }
 
     /// A donation as [`Provider::donate`] makes it, committing to
@@ -261,24 +261,20 @@ impl<T: Transport> Provider<T> {
     pub async fn donate_committing(
         &self,
         code: &str,
-        msat: u64,
+        asks: Msat,
         metadata: &str,
         source: Option<&[u8]>,
     ) -> Result<String, Problem> {
         let receiver = self.receiver()?;
-        if !msat.is_multiple_of(1000) {
-            return Err(Problem::invalid("donations are of whole satoshis"));
-        }
-        let sat = msat / 1000;
         let (min, max) = self.donation_range(code)?;
-        if !(min..=max).contains(&sat) {
+        if !(min..=max).contains(&asks) {
             return Err(Problem::invalid(format!(
-                "a donation of {sat} sat: from {min} to {max} sat"
+                "a donation of {asks}: from {min} to {max}"
             )));
         }
         let payee = self.payee(code)?;
-        let fee = receiver.terms.fee.due(sat);
-        let amount = sat.saturating_sub(fee);
+        let fee = receiver.terms.fee.due(asks);
+        let amount = asks.saturating_sub(fee);
         self.payable(&payee, amount, fee)?;
         let mut preimage = [0; 32];
         OsRng.fill_bytes(&mut preimage);
@@ -311,9 +307,9 @@ impl<T: Transport> Provider<T> {
                 }
                 tx.execute(
                     "INSERT INTO provider_donations
-                        (hash, preimage, code, sat, amount, state, source, created_at, updated_at)
+                        (hash, preimage, code, asks, amount, state, source, created_at, updated_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, 'open', ?6, ?7, ?7)",
-                    params![hash, preimage, code, sql(sat)?, sql(amount)?, source, at],
+                    params![hash, preimage, code, sql(asks)?, sql(amount)?, source, at],
                 )?;
                 Ok(None)
             })
@@ -324,7 +320,7 @@ impl<T: Transport> Provider<T> {
             .node
             .hold(
                 hash,
-                msat,
+                asks.msat(),
                 INVOICE_CLTV,
                 INVOICE_EXPIRY,
                 Some(Description::Hash(description)),
@@ -348,7 +344,7 @@ impl<T: Transport> Provider<T> {
                 Ok(())
             })
             .map_err(unavailable)?;
-        tracing::info!(hash = %hex::encode(hash), sat, amount, "donation invoice made");
+        tracing::info!(hash = %hex::encode(hash), %asks, %amount, "donation invoice made");
         Ok(request)
     }
 
@@ -369,14 +365,14 @@ impl<T: Transport> Provider<T> {
     pub fn donation(&self, hash: &[u8; 32]) -> Result<Option<Donation>, Error> {
         self.store.read(|c| {
             Ok(c.query_row(
-                "SELECT hash, sat, amount, code, request, state, reason, created_at
+                "SELECT hash, asks, amount, code, request, state, reason, created_at
                  FROM provider_donations WHERE hash = ?1",
                 [hash],
                 |r| {
                     Ok(Donation {
                         hash: r.get(0)?,
-                        sat: r.get::<_, i64>(1)? as u64,
-                        amount: r.get::<_, i64>(2)? as u64,
+                        asks: crate::store::msat(r.get(1)?),
+                        amount: crate::store::msat(r.get(2)?),
                         code: r.get(3)?,
                         request: r.get(4)?,
                         state: DonationState::of(&r.get::<_, String>(5)?),
@@ -527,7 +523,7 @@ impl<T: Transport> Provider<T> {
                 return self.cancel(receiver, hash, "too late to pay").await;
             }
             let payee = self.payee(&donation.code).map_err(problem)?;
-            let fee = donation.sat - donation.amount;
+            let fee = donation.asks.saturating_sub(donation.amount);
             let url = match self.payable(&payee, donation.amount, fee) {
                 Ok(url) => url,
                 Err(why) => return self.cancel(receiver, hash, &why.message).await,
@@ -590,8 +586,8 @@ impl<T: Transport> Provider<T> {
     /// The hub to pay `amount` at to the payee of `code`: refused if the
     /// provider holds too little at its hubs, or if the hub's fee on it is
     /// more than the provider's, `fee`.
-    fn payable(&self, code: &LicashCode, amount: u64, fee: u64) -> Result<String, Problem> {
-        if amount == 0 {
+    fn payable(&self, code: &LicashCode, amount: Msat, fee: Msat) -> Result<String, Problem> {
+        if amount.is_zero() {
             return Err(Problem::invalid(
                 "the donation pays nothing once the fee is taken",
             ));
@@ -604,7 +600,7 @@ impl<T: Transport> Provider<T> {
         let hub_fee = self.wallet.send_fee(&url, amount).map_err(crate::refused)?;
         if hub_fee > fee {
             return Err(declined(format!(
-                "the hub's fee of {hub_fee} sat is more than the provider's of {fee} sat"
+                "the hub's fee of {hub_fee} is more than the provider's of {fee}"
             )));
         }
         Ok(url)
@@ -655,7 +651,7 @@ impl<T: Transport> Provider<T> {
                 _ => return Err(Error::Lightning(e)),
             }
         }
-        tracing::info!(hash = %hex::encode(hash), sat = donation.sat, "donation settled");
+        tracing::info!(hash = %hex::encode(hash), asks = %donation.asks, "donation settled");
         let why = match to {
             DonationState::Owed => "settled before its payment was released",
             _ => "paid",
@@ -716,8 +712,8 @@ impl<T: Transport> Provider<T> {
     }
 }
 
-fn sql(amount: u64) -> Result<i64, Error> {
-    crate::store::sat(amount)
+fn sql(amount: Msat) -> Result<i64, Error> {
+    crate::store::sql_msat(amount)
 }
 
 /// A problem with what the provider recorded, as an error of its own.
