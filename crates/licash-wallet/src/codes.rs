@@ -32,8 +32,8 @@ use licash::{
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::{
-    hub_url, in_lane, now, Error, Lane, Paid, PaymentCode, PaymentNote, Received, Sent, Transport,
-    Wallet,
+    hub_url, in_lane, now, Error, Invoice, Lane, Paid, PaymentCode, PaymentNote, Received, Sent,
+    Transport, Wallet,
 };
 
 /// The most characters of a code's label.
@@ -213,6 +213,7 @@ impl<T: Transport> Wallet<T> {
         hubs: &[(String, licash_api::Info)],
         collected: &mut CodesCollected,
     ) -> Result<(), Error> {
+        let _alone = self.code_wallets.lock().await;
         let wallet = self.code_wallet(index)?;
         // Its payments to this wallet under way, first: their notes held
         // until done. In a lane of their own, as each payment on.
@@ -270,6 +271,64 @@ impl<T: Transport> Wallet<T> {
             }
         }
         Ok(())
+    }
+
+    /// Ask the provider at `provider` for an invoice paying extra code
+    /// `index` `amount` at the hub at `url`, as [`Wallet::invoice_through`]
+    /// asks one for this wallet: the provider learns that code's address,
+    /// never this wallet's. Its notes are claimed by that code's wallet,
+    /// once paid ([`Wallet::follow_code_invoice`], or as
+    /// [`Wallet::collect_codes`] looks), and paid on to this wallet as
+    /// what it collects is.
+    pub async fn invoice_at_code(
+        &self,
+        index: u32,
+        provider: &str,
+        url: &str,
+        amount: u64,
+        memo: Option<&str>,
+    ) -> Result<Invoice, Error> {
+        if !self.codes()?.iter().any(|c| c.index == index) {
+            return Err(Error::Invalid(format!("no extra code {index}")));
+        }
+        let url = hub_url(url)?;
+        // A hub of this wallet's, trusted here.
+        self.hub(&url)?;
+        let _alone = self.code_wallets.lock().await;
+        let wallet = self.code_wallet(index)?;
+        if !wallet.hubs()?.iter().any(|(u, _)| *u == url) {
+            wallet.add_hub(&url).await?;
+        }
+        wallet.invoice_through(provider, &url, amount, memo).await
+    }
+
+    /// Take the invoice of `hash` asked for extra code `index` on
+    /// ([`Wallet::invoice_at_code`]), as [`Wallet::follow_invoice`] does
+    /// this wallet's: where it stands. While that code's wallet is in use,
+    /// as it is collected, where it stood last.
+    pub async fn follow_code_invoice(&self, index: u32, hash: &str) -> Result<Invoice, Error> {
+        if !self.codes()?.iter().any(|c| c.index == index) {
+            return Err(Error::Invalid(format!("no extra code {index}")));
+        }
+        let Ok(_alone) = self.code_wallets.try_lock() else {
+            let hash = hash.to_ascii_lowercase();
+            let invoices = self.code_invoices(index)?;
+            return (invoices.into_iter().find(|i| i.hash == hash))
+                .ok_or(Error::UnknownPayment(hash));
+        };
+        self.code_wallet(index)?.follow_invoice(hash).await
+    }
+
+    /// The invoices asked for extra code `index`
+    /// ([`Wallet::invoice_at_code`]), newest first.
+    pub fn code_invoices(&self, index: u32) -> Result<Vec<Invoice>, Error> {
+        if !self.codes()?.iter().any(|c| c.index == index) {
+            return Err(Error::Invalid(format!("no extra code {index}")));
+        }
+        if !self.code_file(index).exists() {
+            return Ok(Vec::new());
+        }
+        self.code_wallet(index)?.invoices()
     }
 
     /// What happened at each extra code: the payments taken there, what

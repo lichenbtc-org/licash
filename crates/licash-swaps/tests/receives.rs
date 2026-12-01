@@ -729,6 +729,76 @@ async fn a_wallet_at_a_hub_without_a_gateway_is_paid_through_a_provider() {
 }
 
 #[tokio::test]
+async fn an_invoice_at_an_extra_code_shows_the_provider_that_codes_address_only() {
+    let eco = Eco::new().await;
+    let (wallet, _) = eco.client(0x63).await;
+    let code = wallet.add_code("Shop").await.unwrap();
+    let missing = wallet.invoice_at_code(9, PROVIDER, A, 100, None).await;
+    assert!(missing.is_err(), "{missing:?}");
+    let invoice = wallet
+        .invoice_at_code(code.index, PROVIDER, A, 100, Some("Lunch"))
+        .await
+        .unwrap();
+    assert_eq!(invoice.state, InvoiceState::Open);
+    // Not this wallet's: its code's, whose wallet follows it.
+    assert!(wallet.invoices().unwrap().is_empty());
+    let request: Bolt11Invoice = invoice.request.clone().unwrap().parse().unwrap();
+    let hash: [u8; 32] = request.payment_hash().to_byte_array();
+    let receipt = eco.provider().receipt(&hash).unwrap().unwrap();
+    assert_eq!(receipt.address, code.address.to_bytes().to_vec());
+    assert_ne!(receipt.address, wallet.address().to_bytes().to_vec());
+    eco.pay(hash, CLTV);
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), ReceiptState::Locked);
+    let paid = wallet
+        .follow_code_invoice(code.index, &invoice.hash)
+        .await
+        .unwrap();
+    assert_eq!(paid.state, InvoiceState::Received, "{paid:?}");
+    assert!(wallet.balance().unwrap().iter().all(|b| b.available == 0));
+    // Paid on to this wallet as what the code collects, less the hub's fee.
+    let inboxed = wallet.collect_inbox().await.unwrap();
+    assert!(
+        inboxed.codes.failed.is_empty(),
+        "{:?}",
+        inboxed.codes.failed
+    );
+    assert_eq!(inboxed.codes.swept.len(), 1);
+    let activity = wallet.code_activity().unwrap();
+    // Shown as the code's, as any payment to it.
+    assert_eq!(activity[0].received.len(), 1);
+    assert_eq!(activity[0].received[0].amount, 100);
+    let held: u64 = wallet.balance().unwrap().iter().map(|b| b.available).sum();
+    assert!(held > 90 && held < 100, "{held}");
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), ReceiptState::Settled);
+}
+
+#[tokio::test]
+async fn an_invoice_at_an_extra_code_is_claimed_as_its_code_is_collected() {
+    let eco = Eco::new().await;
+    let (wallet, _) = eco.client(0x64).await;
+    let code = wallet.add_code("Tips").await.unwrap();
+    let invoice = wallet
+        .invoice_at_code(code.index, PROVIDER, A, 100, None)
+        .await
+        .unwrap();
+    let request: Bolt11Invoice = invoice.request.unwrap().parse().unwrap();
+    let hash: [u8; 32] = request.payment_hash().to_byte_array();
+    eco.pay(hash, CLTV);
+    eco.follow().await;
+    // Never followed by hand: claimed and paid on as the code is collected.
+    wallet.collect_inbox().await.unwrap();
+    let followed = wallet
+        .follow_code_invoice(code.index, &invoice.hash)
+        .await
+        .unwrap();
+    assert_eq!(followed.state, InvoiceState::Received, "{followed:?}");
+    let held: u64 = wallet.balance().unwrap().iter().map(|b| b.available).sum();
+    assert!(held > 90 && held < 100, "{held}");
+}
+
+#[tokio::test]
 async fn an_invoice_asked_of_a_provider_is_resumed_and_checked_as_offered() {
     let eco = Eco::new().await;
     let (wallet, client) = eco.client(0x62).await;

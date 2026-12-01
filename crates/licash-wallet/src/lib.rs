@@ -567,6 +567,10 @@ pub struct Wallet<T> {
     /// Whether the wallet's extra codes are being collected
     /// ([`Wallet::collect_codes`]): once at a time.
     collecting_codes: std::sync::atomic::AtomicBool,
+    /// Held while an extra code's wallet is used, each opened anew: one
+    /// caller at a time, its invoices never advanced by two
+    /// ([`Wallet::invoice_at_code`]).
+    code_wallets: tokio::sync::Mutex<()>,
     /// The invoices being advanced, each by one caller at a time
     /// ([`Wallet::advance_invoice`]): by hash.
     advancing: Mutex<HashMap<[u8; 32], std::sync::Arc<tokio::sync::Mutex<()>>>>,
@@ -648,6 +652,7 @@ impl<T: Transport> Wallet<T> {
             horizon: Mutex::default(),
             told_tip: AtomicU32::new(0),
             collecting_codes: Default::default(),
+            code_wallets: Default::default(),
             advancing: Mutex::default(),
             terms: Mutex::default(),
             terms_for: std::sync::atomic::AtomicU64::new(0),
@@ -691,6 +696,7 @@ impl<T: Transport> Wallet<T> {
             horizon: Mutex::default(),
             told_tip: AtomicU32::new(0),
             collecting_codes: Default::default(),
+            code_wallets: Default::default(),
             advancing: Mutex::default(),
             terms: Mutex::default(),
             terms_for: std::sync::atomic::AtomicU64::new(0),
