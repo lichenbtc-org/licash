@@ -8,6 +8,7 @@ use bitcoin::FeeRate;
 use licash_api::swaps::State;
 use licash_contracts::holder::paid::PART;
 use licash_contracts::holder::{self, paid, Ask, Fate, Node};
+use licash::Msat;
 use licash_e2e::{until, Eco};
 use licash_nostr::{wallet::payout_providers, Route};
 use licash_wallet::{LockState, PayoutState};
@@ -87,7 +88,7 @@ async fn a_wallet_with_no_coin_pays_for_a_contract_with_notes() -> anyhow::Resul
         &Route::Direct,
         pair,
         coin.value,
-        (5_000, rate),
+        (Msat::sats(5_000), rate),
     );
     let found = found
         .await?

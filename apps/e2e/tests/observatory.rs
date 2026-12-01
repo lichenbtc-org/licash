@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use licash::Msat;
 use licash_e2e::{until, Eco};
 use licash_nostr::Route;
 use licash_observatory::{
@@ -80,8 +81,8 @@ async fn the_observatory_moves_its_balance_between_hubs_and_records_each_move() 
     let shown = Arc::new(Mutex::new(None));
     let moving = Moving {
         store: store.clone(),
-        monthly: 100_000,
-        amount: AMOUNT,
+        monthly: Msat::sats(100_000),
+        amount: Msat::sats(AMOUNT),
         fresh: 600_000,
         shown: shown.clone(),
         chain: Some(eco.chain().parse()?),
@@ -117,7 +118,7 @@ async fn the_observatory_moves_its_balance_between_hubs_and_records_each_move() 
             "{kind:?}: quoted {quoted}, cost {cost}, {} ms",
             made.ended.unwrap() - made.started
         );
-        assert!(cost < AMOUNT, "{kind:?} cost {cost}");
+        assert!(cost < Msat::sats(AMOUNT), "{kind:?} cost {cost}");
         assert!(made.ended.unwrap() >= made.started);
         // A move on Bitcoin is timed by its swap, the provider's coin out,
         // not by the blocks waited for after it.
@@ -135,10 +136,10 @@ async fn the_observatory_moves_its_balance_between_hubs_and_records_each_move() 
     assert_ne!(swap.source, swap.target);
 
     let budget = shown.lock().unwrap().clone().unwrap();
-    let spent: u64 = actions.iter().filter_map(|a| a.cost).sum();
+    let spent: Msat = actions.iter().filter_map(|a| a.cost).sum();
     assert_eq!(budget.spent, spent);
-    assert!(spent > 0, "fees are paid");
-    // What was spent is what the wallet holds less, all of it.
-    assert_eq!(budget.balance, Some(FUNDS - spent));
+    assert!(!spent.is_zero(), "fees are paid");
+    // What was spent is what the wallet holds less, all of it, to the msat.
+    assert_eq!(budget.balance, Some(Msat::sats(FUNDS) - spent));
     Ok(())
 }

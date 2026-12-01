@@ -4,6 +4,7 @@
 //! payee alone.
 
 use anyhow::{ensure, Context};
+use licash::Msat;
 use licash_e2e::{until, Eco};
 use licash_nostr::{mailbox, Route};
 use licash_wallet::PaymentCode;
@@ -24,10 +25,12 @@ async fn a_payment_code_is_paid_through_the_payees_mailbox() -> anyhow::Result<(
     code.check(alice.network())?;
     let licash = code.licash.context("a Licash code")?;
     let to = licash.mailbox.context("a mailbox")?;
-    ensure!(alice.hub_to_pay(&licash, 2_000)?.as_deref() == Some(hub));
+    // A part of a sat too, in notes of under one.
+    let amount = Msat::from_msat(2_000_500);
+    ensure!(alice.hub_to_pay(&licash, amount)?.as_deref() == Some(hub));
 
     // Alice pays and sends it; the relay keeps it for Bob alone.
-    let paid = alice.send(hub, &licash.address, 2_000).await?;
+    let paid = alice.send(hub, &licash.address, amount).await?;
     let content = serde_json::to_string(&paid.payment)?;
     let sent = mailbox::send(&to, &content, &info.relays, &Route::Direct).await?;
     ensure!(sent == 1, "taken by {sent} relays");
@@ -40,6 +43,6 @@ async fn a_payment_code_is_paid_through_the_payees_mailbox() -> anyhow::Result<(
     .await?;
     ensure!(mail.len() == 1 && mail[0].content == content, "{mail:?}");
     let received = bob.receive(&serde_json::from_str(&mail[0].content)?)?;
-    ensure!(received.amount == 2_000, "received {}", received.amount);
+    ensure!(received.amount == amount, "received {}", received.amount);
     Ok(())
 }

@@ -6,6 +6,7 @@
 use anyhow::Context;
 use bitcoin::FeeRate;
 use licash_api::swaps::State;
+use licash::Msat;
 use licash_e2e::{until, Eco};
 use licash_nostr::{wallet::payout_providers, Route};
 use licash_wallet::{LockState, PayoutState};
@@ -58,7 +59,7 @@ async fn notes_are_paid_out_to_a_bitcoin_address_through_the_provider() -> anyho
         &Route::Direct,
         (hub1, &payee),
         10_000,
-        (3_000, rate),
+        (Msat::sats(3_000), rate),
     )
     .await?;
     assert_eq!(found.len(), 1, "{found:?}");
@@ -67,7 +68,7 @@ async fn notes_are_paid_out_to_a_bitcoin_address_through_the_provider() -> anyho
         (eco.swaps(), false)
     );
     let quote = alice
-        .payout_quote(eco.swaps(), hub1, &payee, 10_000, 3_000, rate)
+        .payout_quote(eco.swaps(), hub1, &payee, 10_000, Msat::sats(3_000), rate)
         .await?;
     // As asked, each under a ticket of its own.
     let asked =
@@ -149,7 +150,7 @@ async fn notes_are_paid_out_to_a_bitcoin_address_through_the_provider() -> anyho
     // Beyond what it pays out: Alice locks nothing.
     let max = eco.swaps_info().await?.chain.unwrap().max;
     let e = alice
-        .payout_quote(eco.swaps(), hub1, &payee, max, 3_000, rate)
+        .payout_quote(eco.swaps(), hub1, &payee, max, Msat::sats(3_000), rate)
         .await
         .unwrap_err();
     assert!(matches!(e, licash_wallet::Error::Invalid(_)), "{e}");
@@ -168,7 +169,7 @@ async fn notes_are_paid_out_to_a_bitcoin_address_through_the_provider() -> anyho
         &Route::Direct,
         (hub1, &payee),
         10_000,
-        (3_000, rate),
+        (Msat::sats(3_000), rate),
     )
     .await?;
     assert!(found[0].known, "{found:?}");
@@ -193,7 +194,7 @@ async fn notes_are_paid_out_to_a_silent_payment_address() -> anyhow::Result<()> 
     let to = bob.silent_keys().address().to_string();
     let rate = FeeRate::from_sat_per_vb_u32(1);
     let quote = alice
-        .payout_quote(eco.swaps(), hub1, &to, 10_000, 3_000, rate)
+        .payout_quote(eco.swaps(), hub1, &to, 10_000, Msat::sats(3_000), rate)
         .await?;
     let payout = alice.payout(&quote).await?;
     assert_eq!(payout.address, to);

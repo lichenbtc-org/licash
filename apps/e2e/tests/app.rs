@@ -7,8 +7,9 @@
 use std::{path::PathBuf, time::Duration};
 
 use anyhow::{ensure, Context};
+use licash::Msat;
 use licash_e2e::{
-    phone::{amount, Phone, View},
+    phone::{amount, msat_amount, Phone, View},
     until, Eco, OUTSIDE,
 };
 use licash_nostr::{wallet, Route};
@@ -233,14 +234,16 @@ async fn separate_code(phone: &Phone, bob: &licash_e2e::Wallet) -> anyhow::Resul
     phone.home(30).await?;
 
     let before = phone.balance().await?;
+    let before_msat = phone.balance_msat().await?;
     let code: PaymentCode = shown.parse()?;
-    let paid = wallet::pay(bob, &code, Some(2_000), &PaymentNote::default()).await?;
+    let paid = wallet::pay(bob, &code, Some(Msat::sats(2_000)), &PaymentNote::default()).await?;
     ensure!(paid.paid.kept, "not kept at the hub: {paid:?}");
-    let now = changed(phone, before, 90).await?;
+    changed(phone, before, 90).await?;
+    // Less the hub's fee, to the msat: under a sat of it may be taken.
+    let moved = phone.balance_msat().await? - before_msat;
     ensure!(
-        (1_900..2_000).contains(&(now - before)),
-        "{} moved in of 2000 paid to a separate code",
-        now - before
+        (1_900_000..2_000_000).contains(&moved),
+        "{moved} msat moved in of 2000 sat paid to a separate code"
     );
     let lines = history(phone).await?;
     ensure!(
@@ -274,7 +277,7 @@ async fn contact(phone: &Phone, bob: &licash_e2e::Wallet) -> anyhow::Result<()> 
     phone.tagged("contact", "To Bob", 10).await?;
     phone.tap_id("done").await?;
     ensure!(
-        collected(bob, 60).await? == 1_000,
+        collected(bob, 60).await? == Msat::sats(1_000),
         "Bob got other than 1000"
     );
     changed(phone, before, 30).await?;
@@ -288,16 +291,20 @@ async fn contact(phone: &Phone, bob: &licash_e2e::Wallet) -> anyhow::Result<()> 
 async fn lightning(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     let before = phone.balance().await?;
     // What the wallet gets of an invoice asking 4000: the most that fits
-    // with the provider's fee on it, paid in notes it holds at a hub.
+    // with the provider's fee on it, to the msat, paid in notes it holds
+    // at a hub.
     eco.stock_at(eco.hub(1), 4_000).await?;
+    let before_msat = phone.balance_msat().await?;
     let provider = eco.swaps_info().await?;
     let receive = provider
         .receive
         .context("the provider takes no payments")?
         .fee;
-    let gets = (0..=4_000u64)
+    let asked = Msat::sats(4_000);
+    let gets = (0..=asked.msat())
         .rev()
-        .find(|n| n + receive.due(*n) <= 4_000)
+        .map(Msat::from_msat)
+        .find(|n| *n + receive.due(*n) <= asked)
         .context("no amount fits 4000 with its fee")?;
     phone.tap_id("receive").await?;
     phone.tap_id("set-amount").await?;
@@ -319,15 +326,16 @@ async fn lightning(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         "{shown} shown for an invoice"
     );
     let paying = eco.pay(OUTSIDE, &request);
-    let says = format!("Received {},{:03} sat", gets / 1_000, gets % 1_000);
+    let says = format!("Received {} sat", in_sat(gets));
     phone.tagged("received", &says, 120).await?;
     ensure!(paying.await??, "the node outside did not pay {request}");
     phone.tap("Back").await?;
     phone.home(30).await?;
-    let now = changed(phone, before, 30).await?;
+    changed(phone, before, 30).await?;
+    let now = phone.balance_msat().await?;
     ensure!(
-        now == before + gets,
-        "{now} held after {gets} of 4000 over Lightning"
+        now == before_msat + gets.msat(),
+        "{now} msat held after {gets} of 4000 over Lightning"
     );
     opened(phone, "Received over Lightning").await?;
     phone.tagged("state", "In your balance", 10).await?;
@@ -343,7 +351,7 @@ async fn lightning(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
 /// preimage. The confirm screen names the provider and how long the sats
 /// would wait should it not pay; the history, who paid it.
 async fn paid_through_provider(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
-    let before = phone.balance().await?;
+    let before = phone.balance_msat().await?;
     let (request, hash) = eco.invoice(OUTSIDE, 2_000).await?;
     phone.link(&format!("lightning:{request}")).await?;
     phone.tagged("paying", "2,000 sat", 120).await?;
@@ -380,12 +388,13 @@ async fn paid_through_provider(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.back_to("receive").await?;
     // Less what it asked and fees of a few sat, once the lock's change is
     // back in the balance.
+    // In msat: fees of under a sat may be paid.
     let after = until("the balance less the payment", 60, || async {
-        let now = phone.balance().await?;
-        Ok((now < before - 2_000 && now > before - 2_100).then_some(now))
+        let now = phone.balance_msat().await?;
+        Ok((now < before - 2_000_000 && now > before - 2_100_000).then_some(now))
     })
     .await?;
-    eprintln!("{after} held after paying 2000 through the provider from {before}");
+    eprintln!("{after} msat held after paying 2000 sat through the provider from {before}");
     // Claimed by the provider with the preimage: paid, through it.
     opened(phone, "Paid over Lightning").await?;
     phone.tagged("state", "Paid", 180).await?;
@@ -414,7 +423,7 @@ async fn donated(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.by_id("way-donations", 120).await?;
     phone.tap_id("way-donations").await?;
     phone.tagged("way", "Donation address", 30).await?;
-    let range = format!("{} sat to {} sat", digits(terms.min), digits(terms.max));
+    let range = format!("{} sat to {} sat", in_sat(terms.min), in_sat(terms.max));
     phone.tagged("asking", &range, 10).await?;
     phone.wait("Paid to you in notes by swaps", 10).await?;
     // In upper case, as a QR code holds it best: the app's very code, at
@@ -454,6 +463,7 @@ async fn donated(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
 
     phone.launch().await?;
     phone.home(60).await?;
+    let donated = Msat::sats(donated);
     let gets = donated - terms.fee.due(donated);
     // Resuming can also charge a note optimization fee. Check the
     // donation itself in Activity, where it is separate from that fee.
@@ -465,11 +475,22 @@ async fn donated(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     .await?;
     opened(phone, "Received").await?;
     phone
-        .tagged("amount", &format!("+{} sat", digits(gets)), 10)
+        .tagged("amount", &format!("+{} sat", in_sat(gets)), 10)
         .await?;
     phone.tagged("state", "Received", 10).await?;
     phone.back().await?;
     phone.back_to("receive").await
+}
+
+/// `12,345.5`, as the app writes an amount in notes: its whole sat
+/// thousands apart, its thousandths of a sat after a point, trailing zeros
+/// dropped.
+fn in_sat(amount: Msat) -> String {
+    let whole = digits(amount.sat_floor());
+    match amount.sub_sat().msat() {
+        0 => whole,
+        rest => format!("{whole}.{}", format!("{rest:03}").trim_end_matches('0')),
+    }
 }
 
 /// `12,345`, as the app writes amounts.
@@ -487,11 +508,11 @@ fn digits(amount: u64) -> String {
 
 /// Collect Bob's mailbox, for up to `secs`, until it holds payments: their
 /// sum.
-async fn collected(bob: &licash_e2e::Wallet, secs: u64) -> anyhow::Result<u64> {
+async fn collected(bob: &licash_e2e::Wallet, secs: u64) -> anyhow::Result<Msat> {
     until("a payment in Bob's mailbox", secs, || async {
         let collected = wallet::collect(bob, &Route::Direct).await?;
-        let sum: u64 = collected.received.iter().map(|r| r.amount).sum();
-        Ok((sum > 0).then_some(sum))
+        let sum: Msat = collected.received.iter().map(|r| r.amount).sum();
+        Ok((!sum.is_zero()).then_some(sum))
     })
     .await
 }
@@ -561,7 +582,8 @@ async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     opened(phone, "From onchain").await?;
     phone.tagged("state", "In your balance", 10).await?;
     let fee = phone.by_id("fee-provider", 10).await?;
-    let sat: u64 = fee.text.trim_end_matches(" sat").replace(',', "").parse()?;
+    // In whole sat, its decimals left out.
+    let sat = amount(&fee.text);
     ensure!(
         (600..=650).contains(&sat),
         "a provider fee of {:?}",
@@ -590,6 +612,7 @@ async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     move_in(eco, phone).await?;
     settle(eco, phone, 2).await?;
     let held = phone.balance().await?;
+    let held_msat = phone.balance_msat().await?;
     ensure!(
         (18_500..19_500).contains(&(held - moved)),
         "{} moved in",
@@ -614,17 +637,14 @@ async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     let fee = until("the fee of 5000", 10, || async {
         let views = phone.views().await?;
         let fee = views.into_iter().find(|v| v.id == "fee");
+        // In sat to the msat.
         Ok(fee.and_then(|v| match v.text.as_str() {
             "None" => Some(0),
-            text => text
-                .strip_suffix(" sat")?
-                .replace(',', "")
-                .parse::<u64>()
-                .ok(),
+            text => text.ends_with(" sat").then(|| msat_amount(text)),
         }))
     })
     .await?;
-    eprintln!("paying 5000, fee: {fee}");
+    eprintln!("paying 5000, fee: {fee} msat");
     // Whom it pays, no contact yet: the start of his code.
     let text = bobs.to_string();
     let body = text.strip_prefix("licash:").unwrap_or(&text);
@@ -641,7 +661,7 @@ async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.tagged("contact", "To Bob", 10).await?;
     phone.tap_id("done").await?;
     ensure!(
-        collected(&bob, 60).await? == 5_000,
+        collected(&bob, 60).await? == Msat::sats(5_000),
         "Bob got other than 5000"
     );
     let notes = bob.payment_notes()?;
@@ -651,14 +671,16 @@ async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
             .any(|n| n.text.as_deref() == Some("for the pizza") && n.from.is_none()),
         "Bob read no note: {notes:?}"
     );
-    let after = changed(phone, held, 30).await?;
-    // At most what was shown: the wallet pays no more than it quoted, the
-    // notes it makes counted.
+    changed(phone, held, 30).await?;
+    let after = phone.balance_msat().await?;
+    // At most what was shown, to the msat: the wallet pays no more than it
+    // quoted, the notes it makes counted.
     ensure!(
-        (5_000..=5_000 + fee).contains(&(held - after)),
-        "{} spent paying 5000",
-        held - after
+        (5_000_000..=5_000_000 + fee).contains(&(held_msat - after)),
+        "{} msat spent paying 5000",
+        held_msat - after
     );
+    let after = phone.balance().await?;
 
     // Bob pays its code back, kept at the hub for the app, which takes it
     // there by itself: nothing mailed.
@@ -668,7 +690,7 @@ async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         text: Some("thanks".into()),
         from: bobs.licash.clone(),
     };
-    let paid = wallet::pay(&bob, &code, Some(3_000), &thanks).await?;
+    let paid = wallet::pay(&bob, &code, Some(Msat::sats(3_000)), &thanks).await?;
     ensure!(paid.paid.kept, "not kept at the hub: {paid:?}");
     let now = changed(phone, after, 90).await?;
     ensure!(now == after + 3_000, "{now} held after 3000 received");
@@ -1026,7 +1048,7 @@ async fn asked(phone: &Phone, text: &str, secs: u64) -> anyhow::Result<()> {
 async fn refused(eco: &Eco, phone: &Phone, bobs: &PaymentCode) -> anyhow::Result<()> {
     let held = phone.balance().await?;
     let mut asking = bobs.clone();
-    asking.amount = Some(10_000_000);
+    asking.amount = Some(Msat::sats(10_000_000));
     phone.link(&asking.to_string()).await?;
     phone.tap_id("confirm").await?;
     asked(phone, "Not enough", 60).await?;
@@ -1076,7 +1098,7 @@ async fn visited(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     dave.add_hub(eco.hub(2)).await?;
     let mut daves = dave.payment_code(&[eco.hub(2).to_owned()])?;
     // Less than the provider swaps at least: some is left there.
-    daves.amount = Some(800);
+    daves.amount = Some(Msat::sats(800));
     phone.link(&daves.to_string()).await?;
     // Its amount asked: straight to what it costs.
     asked(phone, "Their hub is not one of yours", 30).await?;
@@ -1089,7 +1111,7 @@ async fn visited(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.tagged("result", "Sent", 180).await?;
     phone.tap_id("done").await?;
     ensure!(
-        collected(&dave, 60).await? == 800,
+        collected(&dave, 60).await? == Msat::sats(800),
         "Dave got other than 800"
     );
     // More than the 800 gone: waited for as such, not for any change, the
@@ -1667,9 +1689,11 @@ async fn hub_down(
     bobs: &PaymentCode,
 ) -> anyhow::Result<()> {
     let held = phone.balance().await?;
-    let fee = eco.info(eco.hub(1)).await?.fees.spending().at_most(held);
+    let fee = (eco.info(eco.hub(1)).await?.fees.spending())
+        .at_most(Msat::sats(held))
+        .sat_ceil();
     let mut asking = bobs.clone();
-    asking.amount = Some(1_000);
+    asking.amount = Some(Msat::sats(1_000));
     eco.stop("hub1").await?;
     let told = async {
         phone.link(&asking.to_string()).await?;
@@ -1696,7 +1720,7 @@ async fn hub_down(
 
     // Back up: finished and sent on within a few rounds of the app.
     ensure!(
-        collected(bob, 180).await? == 1_000,
+        collected(bob, 180).await? == Msat::sats(1_000),
         "Bob got other than 1000"
     );
     // Resuming can also charge a note optimization fee, a few sat.

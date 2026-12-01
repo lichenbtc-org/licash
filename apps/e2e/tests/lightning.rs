@@ -2,13 +2,14 @@
 //! and paid through its own node, on the stack of `apps/e2e/run.sh`, which
 //! runs these. Hubs run no Lightning node.
 
+use licash::Msat;
 use licash_api::swaps::State;
 use licash_e2e::{received, until, Eco, Wallet, OUTSIDE, SWAPS_LN};
 use licash_wallet::{InvoiceState, Lock, LockState};
 
 /// What `wallet` paid its hubs on its payments to itself, which make the
 /// exact notes a lock to a hub locks.
-fn exact_fees(wallet: &Wallet) -> u64 {
+fn exact_fees(wallet: &Wallet) -> Msat {
     let me = wallet.address();
     let sends = wallet.sends().unwrap();
     sends.iter().filter(|s| s.payee == me).map(|s| s.fee).sum()
@@ -29,12 +30,12 @@ async fn settled(wallet: &Wallet, lock: &Lock) -> anyhow::Result<Lock> {
 }
 
 /// What `wallet` can spend at `hub`.
-fn available_at(wallet: &Wallet, hub: &str) -> u64 {
+fn available_at(wallet: &Wallet, hub: &str) -> Msat {
     let balance = wallet.balance().unwrap();
     balance
         .iter()
         .find(|b| b.hub == hub)
-        .map_or(0, |b| b.available)
+        .map_or(Msat::ZERO, |b| b.available)
 }
 
 /// Follow the provider's payment for the client's lock `id` until it
@@ -62,7 +63,7 @@ async fn a_provider_pays_an_outside_invoice_for_a_lock_at_a_hub() -> anyhow::Res
     let hub1 = eco.hub(1);
     let hal = eco.wallet("hal")?;
     eco.pay_in(&hal, hub1, 30_000).await?;
-    assert_eq!(available_at(&hal, hub1), 30_000);
+    assert_eq!(available_at(&hal, hub1), Msat::sats(30_000));
 
     // Hal locks notes at hub1 to the provider, which pays the outside
     // node's invoice from its own. No contract with the hub or the
@@ -74,11 +75,11 @@ async fn a_provider_pays_an_outside_invoice_for_a_lock_at_a_hub() -> anyhow::Res
         .as_ref()
         .expect("the provider pays invoices");
     let lock = hal
-        .pay_invoice_via(eco.swaps(), hub1, &request, 1_000)
+        .pay_invoice_via(eco.swaps(), hub1, &request, Msat::sats(1_000))
         .await?;
     assert_eq!(lock.payee, offer.address);
     assert_eq!(hex::encode(lock.hash), hash);
-    assert_eq!(lock.amount, terms.pays(10_000 * 1000));
+    assert_eq!(lock.amount, terms.pays(Msat::sats(10_000)));
 
     // The invoice's preimage settles it, and the provider claims Hal's
     // lock with it.
@@ -88,7 +89,7 @@ async fn a_provider_pays_an_outside_invoice_for_a_lock_at_a_hub() -> anyhow::Res
     assert_eq!(lock.state, LockState::Paid(hex_32(&preimage)));
     let payment = paid_as(&eco, &lock.id, State::Done).await?;
     assert_eq!(payment.preimage()?, Some(hex_32(&preimage)));
-    assert_eq!(payment.amount, 10_000);
+    assert_eq!(payment.amount, Msat::sats(10_000));
 
     // Its routes ended at least its slack of 80 blocks before Hal's lock
     // expires.
@@ -102,14 +103,20 @@ async fn a_provider_pays_an_outside_invoice_for_a_lock_at_a_hub() -> anyhow::Res
     // Hal paid the lock, and hub1 its fee for the exact notes it spent.
     let cost = lock.cost.expect("a settled lock's cost");
     assert!(cost >= lock.amount, "{lock:?}");
-    assert_eq!(available_at(&hal, hub1), 30_000 - cost - exact_fees(&hal));
+    assert_eq!(
+        available_at(&hal, hub1),
+        Msat::sats(30_000) - cost - exact_fees(&hal)
+    );
 
     // The same invoice asked again answers the same lock, locking nothing.
     let again = hal
-        .pay_invoice_via(eco.swaps(), hub1, &request, 1_000)
+        .pay_invoice_via(eco.swaps(), hub1, &request, Msat::sats(1_000))
         .await?;
     assert_eq!(again.id, lock.id);
-    assert_eq!(available_at(&hal, hub1), 30_000 - cost - exact_fees(&hal));
+    assert_eq!(
+        available_at(&hal, hub1),
+        Msat::sats(30_000) - cost - exact_fees(&hal)
+    );
     Ok(())
 }
 
@@ -123,7 +130,7 @@ async fn a_payment_the_provider_fails_returns_once_its_lock_expires() -> anyhow:
 
     let (request, hash, _) = eco.hold_invoice(OUTSIDE, 5_000).await?;
     let lock = jack
-        .pay_invoice_via(eco.swaps(), hub1, &request, 1_000)
+        .pay_invoice_via(eco.swaps(), hub1, &request, Msat::sats(1_000))
         .await?;
     until("the outside node holds the payment", 60, || async {
         let (state, _) = eco.invoice_state(OUTSIDE, &hash).await?;
@@ -152,7 +159,7 @@ async fn a_payment_the_provider_fails_returns_once_its_lock_expires() -> anyhow:
     let refund_fee = lock.cost.expect("a refunded lock's cost");
     assert_eq!(
         available_at(&jack, hub1),
-        20_000 - refund_fee - exact_fees(&jack)
+        Msat::sats(20_000) - refund_fee - exact_fees(&jack)
     );
     Ok(())
 }
@@ -168,7 +175,7 @@ async fn a_provider_restarted_mid_payment_claims_its_lock() -> anyhow::Result<()
     // The outside node holds the payment while the provider restarts.
     let (request, hash, preimage) = eco.hold_invoice(OUTSIDE, 6_000).await?;
     let lock = kate
-        .pay_invoice_via(eco.swaps(), hub1, &request, 1_000)
+        .pay_invoice_via(eco.swaps(), hub1, &request, Msat::sats(1_000))
         .await?;
     until("the outside node holds the payment", 60, || async {
         let (state, _) = eco.invoice_state(OUTSIDE, &hash).await?;
@@ -249,20 +256,28 @@ async fn a_static_lnurl_takes_donations_for_a_wallet_offline() -> anyhow::Result
     let paying = eco.pay(OUTSIDE, pr);
     let got = until("the donation collected", 180, || async {
         let inboxed = quinn.collect_inbox().await?;
-        let got: u64 = inboxed.received.iter().map(|r| r.amount).sum();
-        Ok((got > 0).then_some(got))
+        let got: Msat = inboxed.received.iter().map(|r| r.amount).sum();
+        Ok((!got.is_zero()).then_some(got))
     })
     .await?;
     // Less the provider's default fee of 2 sat and 5,000 ppm.
-    assert_eq!(got, 5_000 - 2 - 25);
+    assert_eq!(got, Msat::sats(5_000 - 2 - 25));
     assert!(paying.await??, "the outside node's payment failed");
     assert_eq!(available_at(&quinn, hub2), got);
 
     // A second donation to the same LNURL: another invoice.
     let again = eco.get_json(&format!("{callback}?amount=5000000")).await?;
     assert_ne!(again["pr"], invoice["pr"]);
-    // Refused as LNURL says, not in whole satoshis.
-    let refused = eco.get_json(&format!("{callback}?amount=5000500")).await?;
+    // In millisatoshis, as LNURL says them: a part of a sat asked
+    // exactly, paid on in notes of under one.
+    let part = eco.get_json(&format!("{callback}?amount=5000500")).await?;
+    let pr = part["pr"].as_str().expect("an invoice");
+    let decoded = eco.lncli(OUTSIDE, &["decodepayreq", pr]).await?;
+    assert_eq!(decoded["num_msat"], "5000500");
+    // Not past what LNURL says it takes.
+    let refused = eco
+        .get_json(&format!("{callback}?amount={}", max + 1))
+        .await?;
     assert_eq!(refused["status"], "ERROR", "{refused}");
     Ok(())
 }
@@ -281,11 +296,14 @@ async fn a_provider_has_a_wallet_paid_over_lightning_at_a_hub() -> anyhow::Resul
     // The provider's node makes the invoice under Rose's hash, asking the
     // amount and its fee exactly.
     let invoice = rose
-        .invoice_through(eco.swaps(), hub2, 5_000, Some("Tea"))
+        .invoice_through(eco.swaps(), hub2, Msat::sats(5_000), Some("Tea"))
         .await?;
     let request = invoice.request.as_deref().expect("an invoice");
     let decoded = eco.lncli(OUTSIDE, &["decodepayreq", request]).await?;
-    assert_eq!(decoded["num_satoshis"], terms.asks(5_000).to_string());
+    assert_eq!(
+        decoded["num_msat"],
+        terms.asks(Msat::sats(5_000)).msat().to_string()
+    );
     assert_eq!(decoded["payment_hash"], invoice.hash);
     assert_eq!(decoded["description"], "Tea");
     let node = eco.lncli(SWAPS_LN, &["getinfo"]).await?;
@@ -311,7 +329,7 @@ async fn a_provider_has_a_wallet_paid_over_lightning_at_a_hub() -> anyhow::Resul
         received(&rose, &invoice.hash).await?,
         InvoiceState::Received
     );
-    assert_eq!(available_at(&rose, hub2), 5_000);
+    assert_eq!(available_at(&rose, hub2), Msat::sats(5_000));
     assert!(paying.await??, "the outside node's payment failed");
     let status = eco
         .get_json(&format!(

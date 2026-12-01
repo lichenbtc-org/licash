@@ -2,7 +2,7 @@
 //! they discover on Nostr, on the stack of `apps/e2e/run.sh`, which runs
 //! these. Hubs provide no swaps.
 
-use licash::spend::lock_hash;
+use licash::{spend::lock_hash, Msat};
 use licash_api::{
     swaps::{Request, State, Swap},
     Info,
@@ -20,12 +20,12 @@ const STOCK: u64 = 60_000;
 /// 144, 1 to read the preimage, its margin of 12 to claim with it, and 1.
 const LEAD: u32 = 36 + 144 + 1 + 12 + 1;
 
-fn held(wallet: &Wallet, hub: &str) -> u64 {
+fn held(wallet: &Wallet, hub: &str) -> Msat {
     let balance = wallet.balance().unwrap();
     balance
         .iter()
         .find(|b| b.hub == hub)
-        .map_or(0, |b| b.available)
+        .map_or(Msat::ZERO, |b| b.available)
 }
 
 /// Wait for the swap of the client's lock `id` at the provider at
@@ -54,7 +54,7 @@ async fn wallets_swap_between_hubs_through_a_provider_found_on_nostr() -> anyhow
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].announcement.urls, [eco.swaps()]);
     assert!(found[0].named_by(info.nostr.as_deref()));
-    assert_eq!((info.fee.base, info.fee.ppm), (1, 5000));
+    assert_eq!((info.fee.base, info.fee.ppm), (Msat::sats(1), 5000));
     let address = eco.info(hub2).await?.address;
     assert_ne!(info.address, address);
     // Its lock at hub 2 outlives hub 2's window and its margins.
@@ -65,13 +65,14 @@ async fn wallets_swap_between_hubs_through_a_provider_found_on_nostr() -> anyhow
     eco.pay_in(&alice, hub1, 60_000).await?;
     eco.stock(STOCK).await?;
     alice.add_hub(hub2).await?;
+    let amount = Msat::sats(10_000);
     let swap = alice
-        .swap(eco.swaps(), hub1, hub2, 10_000, SwapLimits::usual(10_000))
+        .swap(eco.swaps(), hub1, hub2, amount, SwapLimits::usual(amount))
         .await?;
     assert_eq!(swap.state, SwapState::Done, "{swap:?}");
     // 1 + 5000 ppm of 10 000.
-    assert_eq!(swap.fee, 51);
-    assert_eq!(held(&alice, hub2), 10_000);
+    assert_eq!(swap.fee, Msat::sats(51));
+    assert_eq!(held(&alice, hub2), amount);
 
     // The provider claims Alice's lock with the preimage she revealed to
     // claim its own.
@@ -80,8 +81,18 @@ async fn wallets_swap_between_hubs_through_a_provider_found_on_nostr() -> anyhow
     alice.resume().await?;
     let ours = alice.locks()?.into_iter().find(|l| l.id == id).unwrap();
     assert!(matches!(ours.state, LockState::Paid(_)), "{ours:?}");
-    assert_eq!(ours.amount, 10_051);
+    assert_eq!(ours.amount, Msat::sats(10_051));
     assert_eq!(alice.swaps()?.len(), 1);
+
+    // A part of a sat moves too, its fee to the msat: 1 sat + 5000 ppm of
+    // 1,000.5 sat, rounded up.
+    let amount = Msat::from_msat(1_000_500);
+    let swap = alice
+        .swap(eco.swaps(), hub1, hub2, amount, SwapLimits::usual(amount))
+        .await?;
+    assert_eq!(swap.state, SwapState::Done, "{swap:?}");
+    assert_eq!(swap.fee, Msat::from_msat(6_003));
+    assert_eq!(held(&alice, hub2), Msat::sats(10_000) + amount);
     Ok(())
 }
 
@@ -96,7 +107,7 @@ async fn ask(
     expiry: u32,
 ) -> anyhow::Result<(Lock, Swap)> {
     let info = eco.swaps_info().await?;
-    let amount = 5_000;
+    let amount = Msat::sats(5_000);
     let total = amount + info.fee.due(amount);
     let lock = bob
         .lock(
@@ -149,7 +160,7 @@ async fn a_provider_restarted_takes_its_swaps_on_and_unclaimed_locks_return() ->
     eco.restart("swaps").await?;
     let lock = hex::encode(&theirs.lock.unwrap().0);
     let received = bob.claim(hub2, &lock, &preimages[0]).await?;
-    assert_eq!(received.amount, 5_000);
+    assert_eq!(received.amount, Msat::sats(5_000));
     reaches(&eco, eco.swaps(), &claimed.id, State::Done).await?;
 
     // Unclaimed, the provider's second lock returns to it once expired at
@@ -165,8 +176,8 @@ async fn a_provider_restarted_takes_its_swaps_on_and_unclaimed_locks_return() ->
         Ok(lock.ok().filter(|l| l.state == LockState::Refunded))
     })
     .await?;
-    assert_eq!(refunded.amount, 5_026);
-    assert_eq!(held(&bob, hub2), 5_000);
+    assert_eq!(refunded.amount, Msat::sats(5_026));
+    assert_eq!(held(&bob, hub2), Msat::sats(5_000));
 
     // The operator sees both, in its status and its events.
     let status = eco

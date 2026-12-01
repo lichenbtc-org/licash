@@ -6,6 +6,7 @@
 
 use anyhow::{bail, ensure, Context};
 use bitcoin::{consensus::encode::serialize_hex, Amount, FeeRate, OutPoint, ScriptBuf, Txid};
+use licash::Msat;
 use licash_e2e::{until, Eco, Wallet};
 use licash_wallet::{Deposit, DepositState};
 use serde_json::json;
@@ -95,8 +96,8 @@ async fn a_deposit_paid_on_bitcoin_is_received_and_its_coins_claimed() -> anyhow
         received.funding.map(|(o, _)| o) == Some(funding),
         "{received:?}"
     );
-    let balance: u64 = alice.balance()?.iter().map(|b| b.available).sum();
-    ensure!(balance == 20_000, "a balance of {balance}");
+    let balance: Msat = alice.balance()?.iter().map(|b| b.available).sum();
+    ensure!(balance == Msat::sats(20_000), "a balance of {balance}");
 
     // Its notes received, the wallet signs the provider's claim of the
     // coin by its key path, which Core takes into its mempool, then a
@@ -158,8 +159,8 @@ async fn a_deposit_paid_wrong_returns_to_its_payer_after_its_timeout() -> anyhow
         |s| matches!(s, DepositState::Canceled(_)),
     )
     .await?;
-    let balance: u64 = alice.balance()?.iter().map(|b| b.available).sum();
-    ensure!(balance == 0, "a balance of {balance}");
+    let balance: Msat = alice.balance()?.iter().map(|b| b.available).sum();
+    ensure!(balance.is_zero(), "a balance of {balance}");
 
     // Its refund is not final before the timeout: Core refuses it.
     let to = eco.miner_address("bech32m").await?;

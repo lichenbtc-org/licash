@@ -3,6 +3,7 @@
 //! Address there from outside, on the stack of `apps/e2e/run.sh`, which
 //! runs these.
 
+use licash::Msat;
 use licash_e2e::{until, Eco, Wallet, OUTSIDE};
 use licash_nostr::{discover, Role, Route};
 
@@ -39,17 +40,21 @@ async fn a_wallet_finds_an_open_bridge_tops_it_up_and_is_paid_at_its_address() -
     assert!(announced.named_by(info["nostr"].as_str()), "{announced:?}");
     assert_eq!(info["open"], true, "{info}");
 
-    // Topped up in notes at the bridge's hub, hub2: credited whole.
+    // Topped up in notes at the bridge's hub, hub2: credited whole, to
+    // the msat, a part of a sat in a note of its own.
     let wallet = eco.wallet("bridged")?;
     let hub = eco.hub(2);
     wallet.add_hub(hub).await?;
     eco.pay_in(&wallet, hub, 5_000).await?;
     let (_, account) = wallet.add_bridge(bridge, None, true).await?;
     assert_eq!(account.balance, 0);
-    let topped = wallet.top_up_bridge(bridge, 1_000, Some(50)).await?;
-    assert_eq!(topped.credited, Some(1_000_000));
+    let amount = Msat::from_msat(1_000_500);
+    let topped = wallet
+        .top_up_bridge(bridge, amount, Some(Msat::sats(50)))
+        .await?;
+    assert_eq!(topped.credited, Some(amount));
     let topped = credited(&wallet, bridge, 0).await?;
-    assert_eq!(topped, 1_000_000);
+    assert_eq!(topped, 1_000_500);
 
     // Paid at its Lightning Address, from outside, through the provider,
     // which pays the bridge in notes it holds at hub2.

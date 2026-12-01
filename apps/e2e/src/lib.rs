@@ -253,14 +253,14 @@ impl Eco {
         Ok(response.json().await?)
     }
 
-    /// `wallet`, paid `amount` in notes at `hub` from outside over
+    /// `wallet`, paid `amount` sat in notes at `hub` from outside over
     /// Lightning, through the swap provider: its fee on top, the provider
     /// stocked there first.
     pub async fn pay_in(&self, wallet: &Wallet, hub: &str, amount: u64) -> anyhow::Result<()> {
         self.stock_at(hub, amount).await?;
         wallet.add_hub(hub).await?;
         let invoice = wallet
-            .invoice_through(&self.swaps, hub, amount, None)
+            .invoice_through(&self.swaps, hub, licash::Msat::sats(amount), None)
             .await?;
         let paying = self.pay(OUTSIDE, invoice.request.as_deref().context("a request")?);
         let state = received(wallet, &invoice.hash).await?;
@@ -594,11 +594,11 @@ impl Eco {
         self.stocked_at(self.hub(2)).await
     }
 
-    /// The most the provider locks at `hub` now.
+    /// The most the provider locks at `hub` now, in whole sat.
     pub async fn stocked_at(&self, hub: &str) -> anyhow::Result<u64> {
         let at = self.info(hub).await?.address;
         let info = self.swaps_info().await?;
-        Ok(info.hub(&at).map_or(0, |hub| hub.max))
+        Ok(info.hub(&at).map_or(0, |hub| hub.max.sat_floor()))
     }
 
     /// The provider able to lock `amount` at hub 2 ([`Eco::stock_at`]).

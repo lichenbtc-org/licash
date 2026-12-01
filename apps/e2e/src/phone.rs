@@ -35,10 +35,28 @@ impl View {
     }
 }
 
-/// The digits of `text`, as a number: an amount as the app shows it.
+/// The whole sat of `text`, an amount as the app shows it: its digits up
+/// to a decimal point, the thousandths of a sat after it left out.
 pub fn amount(text: &str) -> u64 {
-    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
-    digits.parse().unwrap_or(0)
+    msat_amount(text) / 1_000
+}
+
+/// `text`, an amount as the app shows it, in msat: its digits in sat,
+/// and up to three decimals after a point that follows one.
+pub fn msat_amount(text: &str) -> u64 {
+    let point = text
+        .char_indices()
+        .find(|&(i, c)| c == '.' && text[..i].ends_with(|p: char| p.is_ascii_digit()))
+        .map(|(i, _)| i);
+    let (whole, rest) = match point {
+        Some(i) => (&text[..i], &text[i + 1..]),
+        None => (text, ""),
+    };
+    let digits: String = whole.chars().filter(char::is_ascii_digit).collect();
+    let sat: u64 = digits.parse().unwrap_or(0);
+    let decimals: String = rest.chars().take_while(char::is_ascii_digit).take(3).collect();
+    let thousandths: u64 = format!("{decimals:0<3}").parse().unwrap_or(0);
+    sat.saturating_mul(1_000).saturating_add(thousandths)
 }
 
 /// The port of a URL or an address, after its last colon.
@@ -549,9 +567,14 @@ impl Phone {
         Ok(String::from_utf8_lossy(&out).into_owned())
     }
 
-    /// The balance Home shows, in sat.
+    /// The balance Home shows, in whole sat.
     pub async fn balance(&self) -> anyhow::Result<u64> {
         Ok(amount(&self.by_id("balance", 30).await?.text))
+    }
+
+    /// The balance Home shows, in msat, its decimals of a sat too.
+    pub async fn balance_msat(&self) -> anyhow::Result<u64> {
+        Ok(msat_amount(&self.by_id("balance", 30).await?.text))
     }
 
     /// Wait up to `secs` for Home to show a balance within `sat`.
@@ -726,12 +749,24 @@ mod tests {
             ("balance", 48_778)
         );
         assert_eq!(views[0].center(), (282, 466));
+        assert_eq!(msat_amount(&views[0].text), 48_778_000);
         assert_eq!(views[1].text, "QR code");
         assert_eq!(views[2].text, "A & B \"x\"");
         assert_eq!(
             views.iter().map(|v| v.focused).collect::<Vec<_>>(),
             [false, false, true]
         );
+    }
+
+    #[test]
+    fn an_amount_shown_in_parts_of_a_sat_is_read_to_the_msat() {
+        assert_eq!(msat_amount("12,345.5 sat"), 12_345_500);
+        assert_eq!(amount("12,345.5 sat"), 12_345);
+        assert_eq!(msat_amount("0.001 sat"), 1);
+        assert_eq!(msat_amount("Pay 50,012.25 sat from notes"), 50_012_250);
+        // A point after words is a sentence's, not a decimal one.
+        assert_eq!(msat_amount("Under way. 1,000 sat"), 1_000_000);
+        assert_eq!(msat_amount("none"), 0);
     }
 
     #[test]
