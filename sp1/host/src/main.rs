@@ -11,6 +11,8 @@
 //!   licash-sp1 chain-exec <batch.bin> [program] [--assume <proof>]
 //!   licash-sp1 chain-prove <batch.bin> <work-dir> [program] [--assume <proof>]
 //!                                         a batch's compressed proof, kept as work-dir/receipt
+//!   licash-sp1 chain-verify <batch.bin> <receipt> [program]
+//!                                         that a receipt is the batch's, proving nothing
 //!   licash-sp1 probe [program]            what this machine proves with, as JSON; with a
 //!                                         program, whether it proves the benchmark's input
 //!   licash-sp1 hp-reads <base.bin> [program]
@@ -120,6 +122,10 @@ async fn run(args: Vec<String>) -> Result<()> {
         ["chain-prove", rest @ ..] => {
             let (args, program, assume) = with_assumptions(rest, 2)?;
             chain::prove(args[0], args[1].as_ref(), program, &assume).await
+        }
+        // A batch's receipt another machine made: verified, on no device.
+        ["chain-verify", batch, receipt, program @ ..] if program.len() <= 1 => {
+            chain::verify(batch, receipt.as_ref(), program.first().copied()).await
         }
         ["bench", out, program @ ..] if program.len() <= 1 => {
             bench::bench(out.as_ref(), program.first().copied()).await

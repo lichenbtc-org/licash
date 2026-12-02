@@ -90,6 +90,22 @@ pub async fn prove(
     Ok(())
 }
 
+/// That the receipt at `receipt` is the batch at `path`'s, proven with
+/// `program`: what a hub checks of one a machine it does not trust made.
+/// Proves nothing, on no device: light enough for any hub.
+pub async fn verify(path: &str, receipt: &Path, program: Option<&str>) -> Result<()> {
+    let bytes = read(path)?;
+    let elf = probe::program(program)?;
+    let expected = expected(&bytes)?;
+    let client = zkvm::light().await;
+    let pk = zkvm::setup(&client, elf, program, zkvm::chain_id).await?;
+    let proof = SP1ProofWithPublicValues::load(receipt)
+        .with_context(|| format!("the receipt {}", receipt.display()))?;
+    check(&client, &proof, pk.verifying_key(), &expected)?;
+    println!("chain: verified: {}", receipt.display());
+    Ok(())
+}
+
 /// That `proof` is a compressed proof of `vk`'s program with the journal
 /// `expected`.
 fn check(
