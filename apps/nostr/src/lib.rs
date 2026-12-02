@@ -31,7 +31,7 @@ use std::{collections::HashMap, future::Future, net::SocketAddr, time::Duration}
 use anyhow::{ensure, Context};
 use nostr_sdk::prelude::{
     Client, ClientBuilder, Event, EventBuilder, Filter, FinalizeEvent, Keys, Kind, Proxy,
-    PublicKey, Relay, RelayUrl, SecretKey, SignerAuthenticator, Tag, Timestamp,
+    PublicKey, Relay, RelayLimits, RelayUrl, SecretKey, SignerAuthenticator, Tag, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -270,7 +270,14 @@ async fn client(relays: &[String], route: &Route, auth: Option<Keys>) -> anyhow:
         .filter(|relay| !direct || !onion(relay))
         .collect();
     ensure!(!relays.is_empty(), "no Nostr relay reachable without Tor");
-    let mut builder = route.builder();
+    // A gift wrap is a mailbox's payment, far smaller: one larger is
+    // dropped as it arrives, never held.
+    let mut limits = RelayLimits::default();
+    let wraps = u32::try_from(mailbox::MAX_WRAP).expect("a gift wrap's size fits");
+    limits.events = limits
+        .events
+        .set_max_size_per_kind(Kind::GiftWrap, Some(wraps));
+    let mut builder = route.builder().relay_limits(limits);
     if let Some(keys) = auth {
         builder = builder.authenticator(SignerAuthenticator::new(keys));
     }

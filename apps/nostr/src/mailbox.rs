@@ -41,8 +41,15 @@ const MAX_PUSHED: usize = MAX_MAIL;
 /// if a relay still holds it, then dealt with as before.
 const MAX_DONE: usize = 8 * 1024;
 
-/// The largest gift wrap opened: a payment is far smaller.
-const MAX_WRAP: usize = 512 * 1024;
+/// The largest gift wrap opened, in bytes of its content, and taken from a
+/// relay at all, of its JSON: a payment is far smaller.
+pub(crate) const MAX_WRAP: usize = 512 * 1024;
+
+/// The most bytes of gift wraps (of their JSON) a look takes from all its
+/// relays together, and kept of those pushed between looks, and of those
+/// returned again: [`MAX_MAIL`] each as large as [`MAX_WRAP`] is 256 MB a
+/// relay. Past them, the relays answering are said [`Mailbox::full`].
+const MAX_HELD: usize = 64 * 1024 * 1024;
 
 /// The largest event relays commonly take, in bytes of its JSON (the
 /// default of strfry and of nostr-sdk's relay). A payment wrapped larger
@@ -156,6 +163,8 @@ pub struct Mailbox {
 struct Pushed {
     /// The gift wraps pushed since the last look.
     events: BTreeSet<Event>,
+    /// Their bytes, [`MAX_HELD`] at most.
+    bytes: usize,
     /// The relays asked to push new mail: for good, asked again as each
     /// reconnects.
     relays: HashSet<RelayUrl>,
@@ -164,13 +173,39 @@ struct Pushed {
 }
 
 impl Pushed {
-    /// `event`, pushed: [`MAX_PUSHED`] kept at most, the relays asked for
-    /// all the mail next instead.
+    /// `event`, pushed: [`MAX_PUSHED`] kept at most, of [`MAX_HELD`] bytes,
+    /// the relays asked for all the mail next instead.
     fn take(&mut self, event: Event) {
-        if self.events.len() < MAX_PUSHED {
-            self.events.insert(event);
+        let bytes = self.bytes + size(&event);
+        if self.events.len() < MAX_PUSHED && bytes <= MAX_HELD {
+            if self.events.insert(event) {
+                self.bytes = bytes;
+            }
         } else {
             self.asked = None;
+        }
+    }
+
+    /// Those pushed since the last look, from then on none.
+    fn drain(&mut self) -> BTreeSet<Event> {
+        self.bytes = 0;
+        std::mem::take(&mut self.events)
+    }
+}
+
+/// The bytes left of what a look takes from its relays together.
+struct Budget(Mutex<usize>);
+
+impl Budget {
+    /// Whether `bytes` more fit, then taken.
+    fn take(&self, bytes: usize) -> bool {
+        let mut left = lock(&self.0);
+        match left.checked_sub(bytes) {
+            Some(less) => {
+                *left = less;
+                true
+            }
+            None => false,
         }
     }
 }
@@ -275,7 +310,7 @@ impl Mailbox {
             self.ask(relays).await?
         };
         // Each once, whatever relays hold it.
-        events.append(&mut self.pushed().events);
+        events.append(&mut self.pushed().drain());
         let mut returned = lock(&self.returned);
         events.append(&mut returned);
         let mut done = lock(&self.done);
@@ -300,8 +335,21 @@ impl Mailbox {
     }
 
     /// All the mail on `relays`, as [`Mailbox::fetch`] asks for it, each
-    /// relay asked first to push the new mail from then on.
-    async fn ask(&self, mut relays: Vec<(RelayUrl, Relay)>) -> anyhow::Result<BTreeSet<Event>> {
+    /// relay asked first to push the new mail from then on: [`MAX_MAIL`]
+    /// gift wraps of each at most, of [`MAX_HELD`] bytes from all.
+    async fn ask(&self, relays: Vec<(RelayUrl, Relay)>) -> anyhow::Result<BTreeSet<Event>> {
+        self.ask_within(relays, MAX_HELD).await
+    }
+
+    /// [`Mailbox::ask`], taking `held` bytes at most, each relay's answer
+    /// read as it comes: past them, or past [`MAX_MAIL`] of one, it is
+    /// said full.
+    async fn ask_within(
+        &self,
+        mut relays: Vec<(RelayUrl, Relay)>,
+        held: usize,
+    ) -> anyhow::Result<BTreeSet<Event>> {
+        let budget = Arc::new(Budget(Mutex::new(held)));
         let to = self.keys.public_key();
         let all = Filter::new()
             .kind(Kind::GiftWrap)
@@ -321,6 +369,7 @@ impl Mailbox {
         }
         let fetched = ask_each(relays, &self.route, MIN_GRACE, |relay| {
             let (all, new, pushed) = (all.clone(), new.clone(), self.pushed.clone());
+            let budget = budget.clone();
             async move {
                 let url = relay.url().clone();
                 let pushing = lock(&pushed).relays.contains(&url);
@@ -329,16 +378,29 @@ impl Mailbox {
                     relay.subscribe(new).await?;
                     lock(&pushed).relays.insert(url.clone());
                 }
-                Ok((url, relay.fetch_events(all).timeout(timeout).await?))
+                let mut answer = relay.stream_events(all).timeout(timeout).await?;
+                let mut events = BTreeSet::new();
+                while let Some(event) = answer.next().await {
+                    let event = event?;
+                    if events.len() >= MAX_MAIL || !budget.take(size(&event)) {
+                        return Ok((url, events, true));
+                    }
+                    events.insert(event);
+                }
+                let full = events.len() >= MAX_MAIL;
+                Ok((url, events, full))
             }
         })
         .await?;
         self.pushed().asked = Some(asked);
         *lock(&self.full) = (fetched.iter())
-            .filter(|(_, events)| events.len() >= MAX_MAIL)
-            .map(|(url, _)| url.to_string())
+            .filter(|(_, _, full)| *full)
+            .map(|(url, _, _)| url.to_string())
             .collect();
-        Ok(fetched.into_iter().flat_map(|(_, events)| events).collect())
+        Ok(fetched
+            .into_iter()
+            .flat_map(|(_, events, _)| events)
+            .collect())
     }
 
     /// The relays whose answer to the last look asking them was all it
@@ -368,14 +430,26 @@ impl Mailbox {
     }
 }
 
-/// The newest [`MAX_MAIL`] of `returned`: anyone may gift wrap to a
-/// mailbox a payment that is never taken. One forgotten is returned
-/// again only as the relays still hold it, not done with.
+/// The newest [`MAX_MAIL`] of `returned`, of [`MAX_HELD`] bytes at most:
+/// anyone may gift wrap to a mailbox a payment that is never taken. One
+/// forgotten is returned again only as the relays still hold it, not done
+/// with.
 fn keep_newest(returned: &mut BTreeSet<Event>) {
     // Newest first, as nostr orders events.
-    while returned.len() > MAX_MAIL {
+    let mut bytes = 0;
+    let kept = returned.iter().take(MAX_MAIL).take_while(|event| {
+        bytes += size(event);
+        bytes <= MAX_HELD
+    });
+    let kept = kept.count();
+    while returned.len() > kept {
         returned.pop_last();
     }
+}
+
+/// The bytes of `event`, as a relay sends it.
+fn size(event: &Event) -> usize {
+    event.as_json().len()
 }
 
 fn connected(relay: &Relay) -> bool {
@@ -444,6 +518,76 @@ mod tests {
         assert_eq!(returned.len(), MAX_MAIL);
         let oldest = returned.iter().map(|e| e.created_at.as_secs()).min();
         assert_eq!(oldest, Some(1_003));
+    }
+
+    /// Gift wraps of some 400 KB each, more of them than [`MAX_HELD`]
+    /// bytes: the oldest first.
+    fn large_wraps() -> Vec<Event> {
+        let keys = Keys::generate();
+        let content = "a".repeat(400 * 1024);
+        (0..MAX_HELD / (400 * 1024) + 5)
+            .map(|n| {
+                EventBuilder::new(Kind::GiftWrap, content.as_str())
+                    .custom_created_at(nostr_sdk::prelude::Timestamp::from(1_000 + n as u64))
+                    .finalize(&keys)
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    /// Fewer than [`MAX_MAIL`] gift wraps, large, are kept so many bytes
+    /// at most, whether pushed or returned again: the newest of those
+    /// returned.
+    #[test]
+    fn large_mail_is_held_so_many_bytes_at_most() {
+        let wraps = large_wraps();
+        let fit = MAX_HELD / size(&wraps[0]);
+        assert!(fit < wraps.len() && wraps.len() < MAX_MAIL);
+        let mut pushed = Pushed {
+            asked: Some(Instant::now()),
+            ..Pushed::default()
+        };
+        for wrap in &wraps {
+            pushed.take(wrap.clone());
+        }
+        assert_eq!(pushed.events.len(), fit);
+        assert!(pushed.bytes <= MAX_HELD);
+        assert!(pushed.asked.is_none(), "the relays asked for all next");
+        assert_eq!(pushed.drain().len(), fit);
+        assert_eq!((pushed.events.len(), pushed.bytes), (0, 0));
+
+        let mut returned: BTreeSet<Event> = wraps.iter().cloned().collect();
+        keep_newest(&mut returned);
+        assert_eq!(returned.len(), fit);
+        let oldest = returned.iter().map(|e| e.created_at.as_secs()).min();
+        assert_eq!(oldest, Some(1_000 + (wraps.len() - fit) as u64));
+    }
+
+    /// A look takes so many bytes from its relays together at most, each
+    /// relay's answer read as it comes: the relay answering past them is
+    /// said full.
+    #[tokio::test]
+    async fn a_look_takes_so_many_bytes_from_its_relays_at_most() {
+        let relay = MockRelay::run().await.unwrap();
+        let relays = [relay.url().await.to_string()];
+        let secret = [1; 32];
+        let to = keys(&secret).unwrap().public_key().to_bytes();
+        for paid in 0..4 {
+            let content = format!(r#"{{"paid":{paid}}}"#);
+            send(&to, &content, &relays, &Route::Direct).await.unwrap();
+        }
+        let kept = Mailbox::open(&secret, &relays, &Route::Direct)
+            .await
+            .unwrap();
+        let all = kept.fetch().await.unwrap();
+        assert_eq!(all.len(), 4);
+        assert!(kept.full().is_empty());
+        let one = size(lock(&kept.returned).first().unwrap());
+        let connected: Vec<_> = kept.client.relays().await.into_iter().collect();
+        let taken = kept.ask_within(connected, one * 5 / 2).await.unwrap();
+        assert_eq!(taken.len(), 2);
+        assert_eq!(kept.full(), relays);
+        kept.close().await;
     }
 
     #[test]
