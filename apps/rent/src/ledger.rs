@@ -41,6 +41,16 @@ CREATE TABLE avoided (
 ) STRICT;
 ";
 
+/// The machines that did their work: preferred once one failed.
+const PROVEN_DDL: &str = "
+CREATE TABLE proven (
+    market TEXT NOT NULL,
+    host TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (market, host)
+) STRICT;
+";
+
 /// A rental of the ledger.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -84,6 +94,7 @@ impl Ledger {
             licash_store::create(path, Kind::Rentals)?
         };
         licash_store::component(&mut conn, "rentals", 1, DDL)?;
+        licash_store::component(&mut conn, "proven", 1, PROVEN_DDL)?;
         Ok(Self { conn })
     }
 
@@ -182,6 +193,29 @@ impl Ledger {
             .prepare("SELECT host FROM avoided WHERE market = ?1 AND until > ?2")?;
         let hosts = stmt
             .query_map(params![market, now], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(hosts)
+    }
+
+    /// The machine `host` of `market` did its work, at `at`.
+    pub fn proven(&mut self, market: &str, host: &str, at: i64) -> Result<(), Error> {
+        licash_store::write(&mut self.conn, |tx| {
+            tx.execute(
+                "INSERT INTO proven (market, host, at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (market, host) DO UPDATE SET at = excluded.at",
+                params![market, host, at],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The machines of `market` that did their work.
+    pub fn proven_hosts(&self, market: &str) -> Result<HashSet<String>, Error> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT host FROM proven WHERE market = ?1")?;
+        let hosts = stmt
+            .query_map(params![market], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
         Ok(hosts)
     }

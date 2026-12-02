@@ -11,7 +11,10 @@
 //! telling is found, one asked of no avail is closed, one this process
 //! does not hold (left by an earlier run) or that went down is released,
 //! a release that failed is tried again, and the leases of those held are
-//! extended. Only what the ledger names is ever released.
+//! extended. Only what the ledger names is ever released. After a machine
+//! failed, those that did their work before ([`Fleet::proven`]) are rented
+//! first for a while; [`Fleet::preflight`] tells, without renting, whether
+//! any market could rent now.
 //!
 //! What the operator is to hear of is in [`Fleet::problems`]: a rent that
 //! failed in every market, a release that keeps failing, a market not
@@ -97,6 +100,12 @@ pub struct Problem {
     pub what: String,
 }
 
+/// After a machine failed, for so long, the machines that did their work
+/// before are rented first, cheaper or not: one that fails on purpose (a
+/// host stalling the hub's proofs) is not to be met again and again by
+/// listing itself cheapest.
+const WARY: i64 = 6 * 3600;
+
 /// Offers tried at most for one rent.
 const TRIES: usize = 6;
 /// How long a release may keep failing before the operator hears of it.
@@ -132,6 +141,8 @@ pub struct Fleet {
     turn: tokio::sync::Mutex<()>,
     /// Between two looks at a market for a rental (a test's is short).
     poll: Duration,
+    /// When a machine last failed ([`Fleet::fail`]).
+    failed_at: Mutex<Option<i64>>,
 }
 
 fn now() -> i64 {
@@ -159,6 +170,7 @@ impl Fleet {
             unlisted: Mutex::new(BTreeMap::new()),
             turn: tokio::sync::Mutex::new(()),
             poll: Duration::from_secs(5),
+            failed_at: Mutex::new(None),
         })
     }
 
@@ -258,6 +270,19 @@ impl Fleet {
             }
         }
         offers.sort_by(|a, b| a.1.usd_hour.total_cmp(&b.1.usd_hour));
+        let failed = *self.failed_at.lock().unwrap_or_else(|e| e.into_inner());
+        if failed.is_some_and(|at| now() - at < WARY) {
+            let mut proven = HashSet::new();
+            for market in &self.markets {
+                for host in self.ledger().proven_hosts(market.name())? {
+                    proven.insert((market.name().to_string(), host));
+                }
+            }
+            // Stable: the cheapest first among each.
+            offers.sort_by_key(|(i, o)| {
+                !proven.contains(&(self.markets[*i].name().to_string(), o.host.clone()))
+            });
+        }
 
         let mut skipped: HashSet<usize> = HashSet::new();
         let mut funded: HashSet<usize> = HashSet::new();
@@ -500,8 +525,65 @@ impl Fleet {
         Ok(())
     }
 
+    /// The machine `m` did its work: preferred after another fails.
+    pub fn proven(&self, m: &Machine) {
+        if let Err(e) = self.ledger().proven(&m.market, &m.host, now()) {
+            warn!(tag = m.tag, "proven: {e}");
+        }
+    }
+
+    /// Whether a machine could be rented now, as far as the markets tell
+    /// without renting: a problem while none can (its key refused, no
+    /// offer fitting, a balance under a lease of the cheapest), none while
+    /// one can. One market failing while another can is no problem.
+    pub async fn preflight(&self) {
+        let mut why = Vec::new();
+        for market in &self.markets {
+            let name = market.name();
+            let offers = match market.offers(&self.policy.need).await {
+                Ok(offers) => offers,
+                Err(e) => {
+                    why.push(format!("{name}: {e}"));
+                    continue;
+                }
+            };
+            let avoided = self.ledger().avoided(name, now()).unwrap_or_default();
+            let cheapest = offers
+                .iter()
+                .filter(|o| !avoided.contains(&o.host))
+                .map(|o| o.usd_hour)
+                .min_by(f64::total_cmp);
+            let Some(cheapest) = cheapest else {
+                why.push(format!("{name}: no offer fits"));
+                continue;
+            };
+            let need = cheapest * f64::from(self.policy.lease_hours.max(1));
+            match market.balance().await {
+                Ok(b) if b >= need => {
+                    self.problem("preflight", None);
+                    return;
+                }
+                Ok(b) => why.push(format!(
+                    "{name}: a balance of {b:.2} USD, under a lease's {need:.2}"
+                )),
+                Err(e) => why.push(format!("{name}: balance: {e}")),
+            }
+        }
+        let what = match why.is_empty() {
+            true => "no market configured".to_string(),
+            false => why.join("; "),
+        };
+        self.problem(
+            "preflight",
+            Some(format!(
+                "no machine could be rented if a proof needed one: {what}"
+            )),
+        );
+    }
+
     /// Let go of a machine that failed, and avoid it.
     pub async fn fail(&self, m: &Machine, why: &str) {
+        *self.failed_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(now());
         let until = now() + self.policy.avoid_for.as_secs() as i64;
         let avoided = self.ledger().avoid(&m.market, &m.host, until, why);
         if let Err(e) = avoided {
@@ -1469,6 +1551,60 @@ mod tests {
     }
 
     /// A port that says `greeting` to whoever connects.
+    #[tokio::test]
+    async fn after_a_failure_machines_that_did_their_work_come_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vast, _) = market(
+            "vast",
+            true,
+            vec![offer("1", 0.2), offer("2", 0.3), offer("3", 0.4)],
+        );
+        let f = fleet(dir.path(), vec![vast], policy(3));
+        let cheapest = f.rent(&[]).await.unwrap();
+        assert_eq!(cheapest.host, "h1");
+        let second = f.rent(&[]).await.unwrap();
+        assert_eq!(second.host, "h2");
+        // h3 did its work once; h2 failed.
+        f.ledger().proven("vast", "h3", now()).unwrap();
+        f.release(&cheapest.tag, "idle").await.unwrap();
+        f.fail(&second, "stalled").await;
+        // h1 is cheaper, h3 proven: h3 first.
+        let next = f.rent(&[]).await.unwrap();
+        assert_eq!(next.host, "h3");
+        // Not wary without a failure: the cheapest.
+        let dir = tempfile::tempdir().unwrap();
+        let (vast, _) = market("vast", true, vec![offer("1", 0.2), offer("3", 0.4)]);
+        let f = fleet(dir.path(), vec![vast], policy(3));
+        f.ledger().proven("vast", "h3", now()).unwrap();
+        assert_eq!(f.rent(&[]).await.unwrap().host, "h1");
+    }
+
+    #[tokio::test]
+    async fn preflight_is_a_problem_only_while_no_market_could_rent() {
+        let dir = tempfile::tempdir().unwrap();
+        let (clore, cb) = market("clore", false, vec![offer("1", 0.3)]);
+        let (vast, vb) = market("vast", true, vec![offer("5", 0.2)]);
+        let f = fleet(dir.path(), vec![clore, vast], policy(2));
+        f.preflight().await;
+        assert!(f.problems().is_empty());
+        // One down, the other funded: no problem.
+        cb.lock().unwrap().offers_down = true;
+        f.preflight().await;
+        assert!(f.problems().is_empty());
+        // The other broke too: a problem, naming both.
+        vb.lock().unwrap().balance = 0.1;
+        f.preflight().await;
+        let problems = f.problems();
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].key, "preflight");
+        assert!(
+            problems[0].what.contains("clore: ") && problems[0].what.contains("vast: a balance")
+        );
+        vb.lock().unwrap().balance = 10.0;
+        f.preflight().await;
+        assert!(f.problems().is_empty());
+    }
+
     #[tokio::test]
     async fn an_old_labelled_rental_unknown_to_the_ledger_is_told_of_never_released() {
         let dir = tempfile::tempdir().unwrap();
