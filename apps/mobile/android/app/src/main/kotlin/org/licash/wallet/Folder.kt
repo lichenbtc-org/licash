@@ -115,6 +115,20 @@ internal class Folder private constructor(
 }
 
 /**
+ * The file `name` in `dir`, if `name`, as a folder's provider tells it, is
+ * one plain file name: not empty, `.` or `..`, nor of a separator or a NUL,
+ * and the file it names directly in `dir`. Else null: a provider naming a
+ * file `../x` must not have it written outside `dir`.
+ */
+internal fun fileIn(dir: File, name: String): File? {
+    if (name.isEmpty() || name == "." || name == ".." || name.any { it == '/' || it == '\\' || it == '\u0000' }) {
+        return null
+    }
+    val file = File(dir, name)
+    return file.takeIf { it.canonicalFile.parentFile == dir.canonicalFile }
+}
+
+/**
  * `input` copied `to`, if it holds at most `most` bytes: else, or failing,
  * nothing of it kept, and false. Never more than `most` bytes written,
  * whatever the stream holds.

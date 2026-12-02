@@ -6,7 +6,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -43,6 +45,15 @@ class FolderTest {
         assertFalse(copyAtMost(endless, to, 1_000_000))
         assertFalse(to.exists())
         assertTrue("read $read", read <= 1_000_000 + DEFAULT_BUFFER_SIZE)
+    }
+
+    @Test fun onlyAPlainFileNameIsCopiedInAndNoPathOut() {
+        val dir = scratch()
+        assertEquals(File(dir, "a.lcb").canonicalFile, fileIn(dir, "a.lcb")?.canonicalFile)
+        assertEquals(File(dir, "..a.lcb").canonicalFile, fileIn(dir, "..a.lcb")?.canonicalFile)
+        for (name in listOf("", ".", "..", "../a.lcb", "../../a.lcb", "x/a.lcb", "/tmp/a.lcb", "x\\a.lcb", "a\u0000.lcb")) {
+            assertNull(name, fileIn(dir, name))
+        }
     }
 
     @Test fun aStreamFailingPartwayLeavesNothing() {

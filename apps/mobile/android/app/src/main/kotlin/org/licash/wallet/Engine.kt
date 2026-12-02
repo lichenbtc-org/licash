@@ -1489,7 +1489,13 @@ class Engine(context: Context) {
                 val most = backupFileMost().toLong()
                 for (c in folder.children()) {
                     if (c.dir || !c.name.endsWith(".lcb")) continue
-                    if (!folder.read(c, File(copy, c.name), most)) AppLog.warn("${c.name} passed over: too large for a backup")
+                    // Only a plain file name, its copy kept in `copy`.
+                    val to = fileIn(copy, c.name)
+                    if (to == null) {
+                        AppLog.warn("a file passed over: not a plain file name")
+                        continue
+                    }
+                    if (!folder.read(c, to, most)) AppLog.warn("${c.name} passed over: too large for a backup")
                 }
                 found = findBackup(phrase, prefs.network, copy.path)
             }
