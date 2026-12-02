@@ -26,7 +26,7 @@ if [[ "$regtest" != true || -z "$datadir" || ! -d "$datadir" ]]; then
 fi
 
 # The same version is used in CI. Override only to test another version.
-image="${LICASH_BITCOIN_IMAGE:-bitcoin/bitcoin:30.0}"
+image="${LICASH_BITCOIN_IMAGE:-bitcoin/bitcoin:32.1}"
 name="licash-regtest-$$"
 user="$(id -u):$(id -g)"
 # In rootless Docker the container's root is the invoking host user. A

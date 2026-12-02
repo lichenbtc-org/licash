@@ -9,7 +9,7 @@ export TMPDIR="$root/tmp/regtest"
 export LICHEN_BITCOIND="${LICHEN_BITCOIND:-$root/regtest/bitcoind-docker.sh}"
 
 if [[ "$LICHEN_BITCOIND" == "$root/regtest/bitcoind-docker.sh" ]]; then
-    image="${LICASH_BITCOIN_IMAGE:-bitcoin/bitcoin:30.0}"
+    image="${LICASH_BITCOIN_IMAGE:-bitcoin/bitcoin:32.1}"
     docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
     docker image inspect "$image" --format 'Bitcoin image: {{.Id}}'
 fi

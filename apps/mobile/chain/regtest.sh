@@ -7,8 +7,8 @@
 # so runs do not collide with each other or with anything else on the host.
 set -eu
 
-# Bitcoin Core 30.0, by digest.
-IMAGE=${LICASH_BITCOIN_IMAGE:-bitcoin/bitcoin@sha256:68b927b6a2d3b019ce7655f3fd0eb9a4c7011310886ebc7890e5246c16df5ec6}
+# Bitcoin Core 32.1, by digest.
+IMAGE=${LICASH_BITCOIN_IMAGE:-bitcoin/bitcoin:32.1@sha256:d2454aaf2ff4ce1ebbc49f4aa05ed044c907b849a80a3f4c0ad23e488e50bbe0}
 
 here=$(cd "$(dirname "$0")" && pwd)
 name="licash-chain-$$"

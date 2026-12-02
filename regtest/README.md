@@ -14,7 +14,7 @@ them closed.
 
 ## Prerequisites
 
-Rust and Docker. Each node runs in its own throwaway `bitcoin/bitcoin:30.0` container with a
+Rust and Docker. Each node runs in its own throwaway `bitcoin/bitcoin:32.1` container with a
 fresh datadir under `tmp/`. `LICHEN_BITCOIND` selects another `bitcoind`
 binary and `LICASH_BITCOIN_IMAGE` another image.
 
