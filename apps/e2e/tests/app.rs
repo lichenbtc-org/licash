@@ -929,7 +929,11 @@ async fn guided_again(phone: &Phone) -> anyhow::Result<()> {
     phone.tap_id("tour-skip").await?;
     phone.tap_id("guide-start").await?;
     phone.tagged("funding-title", "Fill your vault", 30).await?;
-    phone.by_id("funding-address", 30).await?;
+    // Holding notes: the vault paid from them first, sending bitcoin to its
+    // address folded under it.
+    phone.by_id("use-balance", 30).await?;
+    phone.tap_id("funding-send").await?;
+    phone.scroll_to_id("funding-address").await?;
     // Under its steps, always in sight: of a wallet in use, it ends the guide.
     phone.wait("Hide guide", 10).await?;
     phone.tap_id("funding-hide").await?;
