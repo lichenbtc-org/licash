@@ -373,12 +373,22 @@ jobs:
         with:
           name: e2e-logs
           path: apps/target/e2e/
+  # The app's tests (apps/e2e/tests/app.rs), each from a fresh app on a
+  # runner of its own: one after another they take over half an hour.
   app-e2e:
     needs: [android-emulator, stack-images]
     runs-on: ubuntu-latest
-    # Some 5 minutes boot the emulator and bring the stack up; the test,
-    # whole, takes over 35.
-    timeout-minutes: 80
+    # Some 5 minutes boot the emulator and bring the stack up; a test takes
+    # some 15 to 20.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+          - the_app_is_paid_and_pays_on_bitcoin_and_in_licash
+          - the_app_outlasts_its_hub_and_pays_at_other_hubs_and_bridges
+          - the_app_protects_its_notes_and_comes_back_from_its_backup
+    name: app-e2e (${{ matrix.test }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -408,14 +418,14 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: The app on an emulator, on the regtest ecosystem
-        timeout-minutes: 90
+        timeout-minutes: 50
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           LICASH_E2E_APP: ${{ runner.temp }}/app/app-debug.apk
           LICASH_E2E_BUILT: 1
           # The test stopped before the job is, so that the stack's logs
           # are kept below, and what it said as it went is in the job's.
-          LICASH_E2E_TIMEOUT: 55m
+          LICASH_E2E_TIMEOUT: 40m
         with:
           api-level: 34
           arch: x86_64
@@ -426,11 +436,11 @@ jobs:
           # As the test is run locally: typed through a hardware keyboard,
           # with no on-screen keyboard covering the buttons it taps.
           enable-hw-keyboard: true
-          script: apps/e2e/run.sh the_app_is --nocapture
+          script: apps/e2e/run.sh ${{ matrix.test }} --exact --nocapture
       - if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: app-e2e-logs
+          name: app-e2e-logs-${{ matrix.test }}
           path: apps/target/e2e/
   # The contract's crates (regtest/), and the contracts on Bitcoin Core
   # (regtest/run.sh) built once, in release, for the regtest shards below.
