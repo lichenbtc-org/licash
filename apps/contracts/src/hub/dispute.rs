@@ -1815,8 +1815,14 @@ impl Openings {
             None => lichen_babe::statement::mock_prove(&journal),
             Some(prover) => {
                 let seal = prover.proof(id, &program)?;
-                let proof = match seal {
-                    Some(seal) => lichen_babe::statement::proof_from_seal(&seal)?,
+                let proof = match seal.map(|seal| lichen_babe::statement::proof_from_seal(&seal)) {
+                    Some(Ok(proof)) => proof,
+                    // A seal that is no proof (a machine rented may send
+                    // anything): made again, as one that does not verify.
+                    Some(Err(e)) => {
+                        prover.reject(id, &format!("its seal is no proof: {e:#}"))?;
+                        return Ok(Err(Played::Idle));
+                    }
                     None => {
                         commit(
                             tip,
