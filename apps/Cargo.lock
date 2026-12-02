@@ -4079,6 +4079,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "futures-util",
+ "licash-api",
  "licash-tor",
  "licash-wallet",
  "reqwest",

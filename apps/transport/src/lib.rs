@@ -222,6 +222,41 @@ fn onion_host(url: &str) -> bool {
     host.to_ascii_lowercase().ends_with(".onion")
 }
 
+/// The most redirects followed for one request.
+const MAX_REDIRECTS: usize = 5;
+
+/// The redirects followed directly: at most [`MAX_REDIRECTS`], each to
+/// where a request may be sent first ([`redirect_to`]). A redirect answered
+/// otherwise fails the request.
+fn redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            return attempt.error(format!("more than {MAX_REDIRECTS} redirects"));
+        }
+        match redirect_to(attempt.url()) {
+            Ok(()) => attempt.follow(),
+            Err(why) => attempt.error(why),
+        }
+    })
+}
+
+/// Whether a redirect may lead to `url`: over HTTPS, or HTTP to an onion
+/// service, and to a host that may be public, so that a server cannot
+/// send a wallet over plain HTTP, or to this machine or its network.
+fn redirect_to(url: &reqwest::Url) -> Result<(), String> {
+    let host = url.host_str().unwrap_or_default();
+    let onion = host.to_ascii_lowercase().ends_with(".onion");
+    if !(url.scheme() == "https" || (url.scheme() == "http" && onion)) {
+        return Err(format!(
+            "a redirect to {url}: neither HTTPS nor an onion service"
+        ));
+    }
+    if !licash_api::host::public_host(host) {
+        return Err(format!("a redirect to {url}: not a public host"));
+    }
+    Ok(())
+}
+
 enum Route {
     Direct(reqwest::Client),
     #[cfg(feature = "tor")]
@@ -236,6 +271,7 @@ impl Http {
         let mut client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(30))
             .timeout(Duration::from_secs(90))
+            .redirect(redirects())
             .user_agent(concat!("licash/", env!("CARGO_PKG_VERSION")));
         client = match proxy {
             Some(proxy) => client.proxy(reqwest::Proxy::all(proxy).context("the proxy URL")?),
@@ -487,6 +523,65 @@ mod tests {
             seen[0]
         );
         assert!(!seen[1].contains("x-forwarded-for"), "{}", seen[1]);
+    }
+
+    /// A redirect leads only where a request may be sent first: over
+    /// HTTPS, or HTTP to an onion service, and to a public host.
+    #[test]
+    fn a_redirect_leads_only_to_https_or_onion_services_and_public_hosts() {
+        let onion = v3();
+        for to in [
+            "https://hub.example/v1".to_owned(),
+            format!("http://{onion}/lnurlp/alice"),
+            "https://1.1.1.1/".into(),
+        ] {
+            let url = reqwest::Url::parse(&to).unwrap();
+            assert_eq!(redirect_to(&url), Ok(()), "{to}");
+        }
+        for to in [
+            "http://hub.example/v1",
+            "https://127.0.0.1/",
+            "https://0x7f.1/",
+            "https://[::1]:8080/",
+            "https://169.254.169.254/latest/meta-data",
+            "https://localhost/",
+            "https://router/",
+            "ftp://hub.example/",
+        ] {
+            let url = reqwest::Url::parse(to).unwrap();
+            assert!(redirect_to(&url).is_err(), "{to}");
+        }
+    }
+
+    /// A server redirecting a request to this machine fails it: the
+    /// redirect is not followed.
+    #[tokio::test]
+    async fn a_redirect_to_this_machine_is_not_followed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let to = url.clone();
+        let served = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0];
+            while !head.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).await.unwrap();
+                head.push(byte[0]);
+            }
+            let answer = format!(
+                "HTTP/1.1 302 Found\r\nlocation: {to}again\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            // Asked again, the redirect followed: a second request.
+            tokio::time::timeout(Duration::from_millis(500), listener.accept())
+                .await
+                .is_ok()
+        });
+        let http = Http::new(None).unwrap();
+        let asked = http.request(&url, None).await;
+        assert!(asked.is_err(), "{:?}", asked.map(|r| r.status));
+        assert!(!served.await.unwrap(), "the redirect was followed");
     }
 
     fn v3() -> String {

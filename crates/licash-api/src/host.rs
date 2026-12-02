@@ -1,0 +1,123 @@
+//! Whether a host a URL names is on the public Internet: what a service
+//! announced by anyone, or a redirect any server answers, may lead a
+//! wallet or an observatory to, and not to this machine or its network.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// Whether `host`, as a parsed URL names it (a domain, an IPv4 address in
+/// dotted form, or an IPv6 one in brackets: `url::Url::host_str`), may be
+/// public: not an address of this machine, a private network, a link, or
+/// one reserved, nor `localhost` or a name only a local network resolves
+/// (one of a single label, or under `.localhost`, `.local`, `.internal`,
+/// `.lan` or `.home.arpa`). A public name may still resolve to a private
+/// address: only a resolver of the caller's own would tell.
+pub fn public_host(host: &str) -> bool {
+    if let Some(v6) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        return v6.parse().is_ok_and(|ip| public_ip(IpAddr::V6(ip)));
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return public_ip(ip);
+    }
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    const LOCAL: [&str; 5] = [".localhost", ".local", ".internal", ".lan", ".home.arpa"];
+    !(name.is_empty()
+        || !name.contains('.')
+        || name == "localhost"
+        || LOCAL.iter().any(|suffix| name.ends_with(suffix)))
+}
+
+/// Whether `ip` may be reached on the public Internet.
+pub fn public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => public_v4(ip),
+        IpAddr::V6(ip) => public_v6(ip),
+    }
+}
+
+fn public_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !(ip.is_unspecified()
+        || ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || ip.is_multicast()
+        // This network, shared address space, IETF protocol assignments,
+        // benchmarking, reserved.
+        || a == 0
+        || (a == 100 && b & 0xc0 == 64)
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 198 && b & 0xfe == 18)
+        || a >= 240)
+}
+
+fn public_v6(ip: Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return public_v4(v4);
+    }
+    let s = ip.segments();
+    // NAT64: the IPv4 address it embeds.
+    if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        let [a, b] = s[6].to_be_bytes();
+        let [c, d] = s[7].to_be_bytes();
+        return public_v4(Ipv4Addr::new(a, b, c, d));
+    }
+    !(ip.is_unspecified()
+        || ip.is_loopback()
+        || ip.is_multicast()
+        // Unique local, link-local and site-local, documentation.
+        || s[0] & 0xfe00 == 0xfc00
+        || s[0] & 0xffc0 == 0xfe80
+        || s[0] & 0xffc0 == 0xfec0
+        || (s[0] == 0x2001 && s[1] == 0x0db8))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosts_of_this_machine_or_its_networks_are_not_public() {
+        for host in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "255.255.255.255",
+            "[::1]",
+            "[::]",
+            "[fd00::1]",
+            "[fe80::1]",
+            "[::ffff:127.0.0.1]",
+            "[64:ff9b::a00:1]",
+            "localhost",
+            "LOCALHOST.",
+            "hub.localhost",
+            "printer.local",
+            "metadata.google.internal",
+            "router",
+            "nas.home.arpa",
+            "",
+        ] {
+            assert!(!public_host(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn public_names_and_addresses_are() {
+        for host in [
+            "hub.example.com",
+            "1.1.1.1",
+            "8.8.8.8",
+            "[2606:4700:4700::1111]",
+            "[::ffff:1.1.1.1]",
+            "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion",
+        ] {
+            assert!(public_host(host), "{host}");
+        }
+    }
+}

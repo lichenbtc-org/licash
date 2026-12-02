@@ -28,6 +28,7 @@
 //! Swap providers serve the API of [`swaps`].
 
 pub mod bridge;
+pub mod host;
 pub mod inbox;
 pub mod swaps;
 
