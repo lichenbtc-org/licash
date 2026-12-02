@@ -162,9 +162,14 @@ impl Eco {
     /// notes up to 1,000, paying through R at `peer` if any; a client holding
     /// 3,000 at A, a payee at B.
     async fn new(peer: Option<&str>) -> Self {
+        Self::charging(peer, FEE).await
+    }
+
+    /// [`Eco::new`], both hubs charging `fee`.
+    async fn charging(peer: Option<&str>, fee: Fee) -> Self {
         let net = Net::new();
-        net.start_timed(A, FEE, TIMED);
-        net.start_timed(B, FEE, TIMED);
+        net.start_timed(A, fee, TIMED);
+        net.start_timed(B, fee, TIMED);
         let served: Served = Arc::default();
         let routes = Routes(net.clone(), served.clone());
         let dir = tempfile::tempdir().unwrap();
@@ -359,6 +364,49 @@ async fn a_client_pays_another_providers_receipt_in_notes_through_its_own() {
     let paid = eco.client.follow_lock(&lock.id).await.unwrap();
     assert_eq!(paid.state, LockState::Paid([5; 32]));
     assert!(eco.t_node.sent().is_empty() && eco.r_node.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_provider_charges_the_hubs_fee_on_its_largest_note_through_a_peer() {
+    // The hubs charge 10% on all the notes a lock spends, change too: T
+    // locking a dozen sat to R from its largest note at B, 64 sat, pays B
+    // 6.4 sat of it, which its fee covers.
+    let fee = Fee {
+        base: Msat::sats(1),
+        ppm: 100_000,
+    };
+    let eco = Eco::charging(Some(R), fee).await;
+    assert!(eco.t().refresh_peers().await.is_empty());
+    let largest = (eco.t().wallet().notes().unwrap().into_iter())
+        .filter(|n| n.hub == B)
+        .map(|n| n.denomination)
+        .max()
+        .unwrap();
+    assert_eq!(largest, Msat::sats(64));
+    let (invoice, hash) = eco.receive(10, 11).await;
+    let r_notes = eco.r().lightning_now().await.unwrap().notes;
+    let t_notes = eco.t().lightning_now().await.unwrap().notes;
+    let (r_fee, t_fee) = (r_notes[0].fee, t_notes[0].fee);
+    let own = terms(&eco.t_node).fee;
+    assert_eq!(t_fee.ppm, r_fee.ppm + own.ppm + fee.ppm + 1);
+    let charged = fee.base + Msat::from_msat(6_400) + Msat::sats(1);
+    assert_eq!(t_fee.base, r_fee.base + own.base + charged);
+    let lock = eco
+        .client
+        .pay_invoice_via(T, A, &invoice, Msat::sats(100))
+        .await
+        .unwrap();
+    assert_eq!(lock.state, LockState::Locked);
+    let t_locks = eco.t().wallet().locks().unwrap();
+    assert_eq!(t_locks.len(), 1);
+    assert_eq!((t_locks[0].hub.as_str(), t_locks[0].hash), (B, hash));
+    eco.follow().await;
+    let paying = eco.payee_lock(&hash);
+    eco.payee.claim(B, &paying, &[11; 32]).await.unwrap();
+    eco.follow().await;
+    eco.follow().await;
+    let paid = eco.client.follow_lock(&lock.id).await.unwrap();
+    assert_eq!(paid.state, LockState::Paid([11; 32]));
 }
 
 #[tokio::test]

@@ -314,7 +314,9 @@ peer pays its receipt in notes, and the payee's claim shows the preimage,
 which claims the provider's lock, then the client's. No Lightning payment
 is made, by either node. Its info names the peer's receipts' node under
 `lightning.notes`, with no hubs, the fee covering the peer's, its own
-Lightning fee and the hub's lock fee, and the blocks the peer's entry
+Lightning fee and the hub's lock fee (on its largest note there too, as
+the hub charges on all the notes a lock spends, change included), and
+the blocks the peer's entry
 names, the wallet's 3, the provider's lead at that hub and 3 more (about
 124 by default). Asked to quote or pay such an invoice, it asks the peer
 first; a peer that declines locks nothing at the provider, and the client

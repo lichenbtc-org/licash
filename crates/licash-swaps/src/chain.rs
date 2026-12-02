@@ -152,14 +152,22 @@ pub(crate) struct Route {
 /// What a lock pays the provider to have an invoice paid through a peer,
 /// on the peer's fee `peer`, the provider's own `own` and the fee of the
 /// hub it locks at, `hub`: each, and a little more (a sat) for rounding
-/// and the hub's fee on the notes the lock makes. The payment checks what the hub
-/// and the peer ask in fact.
-fn chained_fee(peer: Fee, own: Fee, hub: &licash_api::Fees) -> Fee {
+/// and the hub's fee on the notes the lock makes. The hub charges on all
+/// the notes a lock spends, change too, and the wallet spends its largest
+/// first, until they pay: never more than the payment and `largest`, the
+/// provider's largest note there, whose part is charged besides. The
+/// payment checks what the hub and the peer ask in fact.
+fn chained_fee(peer: Fee, own: Fee, hub: &licash_api::Fees, largest: Msat) -> Fee {
     let notes = hub.output_msat.saturating_mul(64);
+    let change = Fee {
+        base: Msat::ZERO,
+        ppm: hub.lock.ppm,
+    };
     Fee {
         base: (peer.base.saturating_add(own.base))
             .saturating_add(hub.lock.base)
             .saturating_add(notes)
+            .saturating_add(change.due(largest))
             .saturating_add(Msat::sats(1)),
         ppm: (peer.ppm.saturating_add(own.ppm))
             .saturating_add(hub.lock.ppm)
@@ -264,6 +272,7 @@ impl<T: Transport> Provider<T> {
         }
         let hubs = self.wallet.hubs()?;
         let stock = self.stock()?;
+        let held = self.wallet.notes()?;
         for (peer, info) in &known {
             // Its own payees' only: no chain of more than two.
             let Some(notes) = payees(info).find(|n| n.node == node) else {
@@ -287,6 +296,10 @@ impl<T: Transport> Provider<T> {
                 if best.as_ref().is_some_and(|(most, _)| *most >= free) {
                     continue;
                 }
+                let largest = (held.iter().filter(|n| n.hub == *url))
+                    .map(|n| n.denomination)
+                    .max()
+                    .unwrap_or(Msat::ZERO);
                 let blocks = (notes.blocks.saturating_add(WALLET_MARGIN))
                     .saturating_add(lead)
                     .saturating_add(TIP_SLACK);
@@ -297,7 +310,7 @@ impl<T: Transport> Provider<T> {
                     lead,
                     terms: swaps::Notes {
                         node: node.to_owned(),
-                        fee: chained_fee(notes.fee, terms.fee, &at.fees),
+                        fee: chained_fee(notes.fee, terms.fee, &at.fees, largest),
                         blocks,
                         hubs: Vec::new(),
                     },
