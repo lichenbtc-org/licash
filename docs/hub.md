@@ -448,7 +448,10 @@ to receive HTTP headers, without limiting a valid response's duration.
 
 With `--nostr-relay URL --announce-url URL` (and `--chain`), the hub
 announces itself on Nostr relays for wallets to discover, under a key
-derived from its seed that `/v1/info` names. `/v1/info` also names the
+derived from its seed that `/v1/info` names. Outside regtest, wallets and
+observatories skip an announced URL of a host that is not public (a
+loopback, private or link-local address, `localhost`, or a local-only
+name). `/v1/info` also names the
 relays of its wallets' mailboxes, where payers send them payments: those
 of `--nostr-relay` unless `--mailbox-relay` names others.
 

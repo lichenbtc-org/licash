@@ -169,7 +169,8 @@ pub struct Announcement {
 
 impl Announcement {
     /// Fails unless it names 1 to 4 URLs, each `http[s]://` and at most 256
-    /// bytes long: clients skip the others.
+    /// bytes long: clients skip the others, and those of a host not public
+    /// but on regtest ([`reachable_by_anyone`]).
     pub fn check(&self) -> anyhow::Result<()> {
         ensure!(
             (1..=MAX_URLS).contains(&self.urls.len()),
@@ -556,7 +557,9 @@ fn read(event: &Event, role: Role, network: &str) -> Option<Found> {
     if announcement.network != network {
         return None;
     }
-    announcement.urls.retain(|url| usable(url));
+    announcement
+        .urls
+        .retain(|url| usable(url) && reachable_by_anyone(url, network));
     announcement.urls.truncate(MAX_URLS);
     if announcement.urls.is_empty() {
         return None;
@@ -573,6 +576,18 @@ fn usable(url: &str) -> bool {
     url.len() <= MAX_URL
         && (url.starts_with("https://") || url.starts_with("http://"))
         && !url.chars().any(char::is_whitespace)
+}
+
+/// Whether the announced `url`, of `network`, is of a host that may be
+/// public ([`licash_api::host::public_host`]), but on regtest, where
+/// services run on the machine itself: anyone announces, and no
+/// announcement may lead a wallet or an observatory to this machine or
+/// its network.
+fn reachable_by_anyone(url: &str, network: &str) -> bool {
+    let Ok(parsed) = nostr::types::url::Url::parse(url) else {
+        return false;
+    };
+    network == "regtest" || licash_api::host::public_host(parsed.host_str().unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -613,6 +628,54 @@ mod tests {
         assert!(at(60).is_some(), "a clock a little off");
         assert!(at(MAX_AHEAD.as_secs() + 60).is_none());
         assert!(at(365 * 24 * 3600).is_none());
+    }
+
+    /// An announcement's URLs of this machine or its network are left out,
+    /// and one naming no other is not read, but on regtest, where services
+    /// run on the machine itself.
+    #[test]
+    fn announced_urls_of_local_hosts_are_left_out_but_on_regtest() {
+        let announcer = Announcer {
+            client: Client::default(),
+            keys: keys(&[4; 32]).unwrap(),
+            role: Role::Hub,
+        };
+        let local = [
+            "http://127.0.0.1:8338",
+            "http://0x7f.1/",
+            "https://[::1]/",
+            "http://169.254.169.254/latest",
+            "http://localhost:3000",
+            "http://hub.internal",
+            "http://192.168.1.10",
+        ];
+        let urls = |extra: &[&str]| -> Vec<String> {
+            local[..3]
+                .iter()
+                .chain(extra)
+                .map(|u| u.to_string())
+                .collect()
+        };
+        let read_on = |urls: Vec<String>, network: &str| {
+            let announcement = Announcement {
+                urls,
+                network: network.into(),
+                name: None,
+            };
+            let event = announcer.event(&announcement, Timestamp::now()).unwrap();
+            read(&event, Role::Hub, network).map(|f| f.announcement.urls)
+        };
+        let public = "http://hub.example";
+        assert_eq!(
+            read_on(urls(&[public]), "signet"),
+            Some(vec![public.to_owned()])
+        );
+        assert_eq!(read_on(urls(&[]), "signet"), None);
+        assert_eq!(read_on(urls(&[]), "regtest"), Some(urls(&[])));
+        for url in local {
+            assert!(!reachable_by_anyone(url, "bitcoin"), "{url}");
+            assert!(reachable_by_anyone(url, "regtest"), "{url}");
+        }
     }
 
     #[test]
