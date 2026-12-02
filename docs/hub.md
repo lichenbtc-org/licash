@@ -453,7 +453,8 @@ observatories skip an announced URL of a host that is not public (a
 loopback, private or link-local address, `localhost`, or a local-only
 name). `/v1/info` also names the
 relays of its wallets' mailboxes, where payers send them payments: those
-of `--nostr-relay` unless `--mailbox-relay` names others.
+of `--nostr-relay` unless `--mailbox-relay` names others. Wallets read the
+first 8 of them only.
 
 With `--contracts` (and `--chain` naming a Bitcoin Core node's JSON-RPC,
 with a wallet), the hub opens recovery contracts with its wallets: each

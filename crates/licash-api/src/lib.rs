@@ -47,6 +47,16 @@ use licash::{
 use serde::{Deserialize, Serialize};
 
 pub const INFO: &str = "/v1/info";
+
+/// The most mailbox relays of a hub read from its info ([`Info::relays`]).
+pub const MAX_RELAYS: usize = 8;
+
+/// The first [`MAX_RELAYS`] relays of a hub's info.
+fn first_relays<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let mut relays = Vec::<String>::deserialize(d)?;
+    relays.truncate(MAX_RELAYS);
+    Ok(relays)
+}
 pub const OFFER: &str = "/v1/offer";
 pub const RELEASE: &str = "/v1/release";
 pub const UNLINK: &str = "/v1/unlink";
@@ -461,8 +471,14 @@ pub struct Info {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tweaks: Option<u32>,
     /// Nostr relays its wallets' mailboxes are on: where payers send the
-    /// payments of notes at this hub (NIP-17).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// payments of notes at this hub (NIP-17). The first [`MAX_RELAYS`]
+    /// only are read, so that a hub cannot have its wallets, or payers to
+    /// them, reach any number of relays.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "first_relays"
+    )]
     pub relays: Vec<String>,
     /// None unless the hub opens recovery contracts.
     #[serde(default, skip_serializing_if = "Option::is_none")]

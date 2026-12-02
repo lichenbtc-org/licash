@@ -1758,6 +1758,33 @@ fn a_later_versions_codes_states_and_features_read_as_unknown_or_ignored() {
     assert_eq!(read.features, ["prepay"]);
 }
 
+/// A hub's info is read with its first [`licash_api::MAX_RELAYS`] mailbox
+/// relays only: a hub naming more has its wallets and their payers reach
+/// no more than so many. Its identity does not cover them.
+#[test]
+fn a_hubs_info_names_so_many_mailbox_relays_at_most() {
+    let owner = OwnerKeys::from_seed(&[1; 32]).unwrap();
+    let mut info = Info::new(&[], owner.address(), Fees::default(), None);
+    let all: Vec<String> = (0..100)
+        .map(|i| format!("wss://relay{i}.example"))
+        .collect();
+    info.relays = all.clone();
+    let read: Info = serde_json::from_str(&serde_json::to_string(&info).unwrap()).unwrap();
+    assert_eq!(read.relays, all[..licash_api::MAX_RELAYS]);
+    let network = ChainProfile::Core30DefaultRegtest;
+    assert_eq!(
+        read.identity(network).unwrap(),
+        info.identity(network).unwrap()
+    );
+    // As many as that, or none: read as they are.
+    info.relays.truncate(licash_api::MAX_RELAYS);
+    let read: Info = serde_json::from_str(&serde_json::to_string(&info).unwrap()).unwrap();
+    assert_eq!(read.relays, info.relays);
+    info.relays.clear();
+    let read: Info = serde_json::from_str(&serde_json::to_string(&info).unwrap()).unwrap();
+    assert!(read.relays.is_empty());
+}
+
 #[test]
 fn a_contracts_interest_counts_the_year_its_hub_says() {
     // Bitcoin's year (144 blocks a day) is left out of the info, as hubs
