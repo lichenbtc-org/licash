@@ -825,6 +825,15 @@ fn run_bounded(
     mut command: std::process::Command,
     limits: Limits,
 ) -> Result<Result<std::process::ExitStatus>> {
+    // Go's collector does not see the bound: told three quarters of it (the
+    // rest for what is not its heap), it collects harder near it rather
+    // than crash at it. The operator's own `GOMEMLIMIT` stands.
+    if std::env::var_os("GOMEMLIMIT").is_none() {
+        command.env(
+            "GOMEMLIMIT",
+            format!("{}MiB", (limits.memory / 4 * 3) >> 20),
+        );
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
@@ -894,6 +903,28 @@ mod tests {
         std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
         std::fs::set_permissions(&path, perms).unwrap();
         path.to_str().unwrap().into()
+    }
+
+    /// A check is told to collect its heap within three quarters of its
+    /// memory, unless the hub's operator says otherwise.
+    #[test]
+    fn a_check_is_told_its_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = dir.path().join("said");
+        let path = dir.path().join("say.sh");
+        let script = format!("#!/bin/sh\necho \"$GOMEMLIMIT\" > {}\n", said.display());
+        std::fs::write(&path, script).unwrap();
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        std::fs::set_permissions(&path, perms).unwrap();
+        let limits = Limits {
+            memory: 64 << 30,
+            time: Duration::from_secs(60),
+        };
+        let status = run_bounded(std::process::Command::new(&path), limits);
+        assert!(status.unwrap().unwrap().success());
+        let expected = std::env::var("GOMEMLIMIT").unwrap_or_else(|_| "49152MiB".into());
+        assert_eq!(std::fs::read_to_string(said).unwrap().trim(), expected);
     }
 
     fn setups(dir: &Path, verifier: &str, installer: &str) -> Arc<Setups> {
