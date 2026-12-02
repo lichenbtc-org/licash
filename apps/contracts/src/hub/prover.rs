@@ -1812,6 +1812,9 @@ impl Inner {
                         true => self.alert(&message),
                         false => tracing::error!("{message}"),
                     }
+                    // A machine's failure may be its own (its memory, its
+                    // GPU): let go of, the job tried again on another.
+                    self.lose(slot, &format!("its proof failed: {e:#}"));
                 }
             }
             self.wake.notify_all();
@@ -3149,6 +3152,52 @@ esac
         assert!(p.0.state().machines.is_empty());
         // Its job is due again: another machine is wanted.
         until("wanted again", || p.wanted().rent == 1);
+    }
+
+    /// A proof failing on a machine lets the machine go, the job tried
+    /// again on another; one failure is no alert while renting.
+    #[test]
+    fn a_proof_failing_on_a_machine_lets_it_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = fake(
+            dir.path(),
+            r#"echo '{"device":"cpu","programs":[],"problems":["no GPU"]}'"#,
+        );
+        let reports: Arc<Mutex<Vec<Report>>> = Arc::default();
+        let kept = reports.clone();
+        let pool = Pool {
+            machines: 1,
+            lead: 600.0,
+            speed: Some(Speed {
+                device: "cuda".into(),
+                segment_cycles: 1_000_000,
+                segment: 100.0,
+                tail: 0.0,
+            }),
+            why: String::new(),
+        };
+        p.rent_with(pool, Arc::new(move |r| kept.lock().unwrap().push(r)))
+            .unwrap();
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = told.clone();
+        p.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
+        until("probed", || readiness(&p).is_some());
+        p.freeze(&[1; 32], b"input", None).unwrap();
+        p.commit(&[1; 32], [7; 32], 110, 100, 1_000_000, true, false, 100);
+        let slot = p.renting(Instant::now());
+        let machine = dir.path().join("machine");
+        std::fs::create_dir_all(&machine).unwrap();
+        assert!(p.up(slot, remote::test_machine(&machine, "echo oom >&2; exit 1")));
+        until("let go of", || {
+            reports.lock().unwrap().contains(&Report::Stopped(slot))
+        });
+        assert!(reports
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| matches!(r, Report::Lost(s, why) if *s == slot && why.contains("failed"))));
+        assert!(told.lock().unwrap().is_empty(), "{told:?}");
+        assert_eq!(p.0.state().jobs[&[1; 32]].failures, 1);
     }
 
     /// A machine idle and not needed is let go of; a booting one released
