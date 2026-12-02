@@ -254,6 +254,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps
+          # android-emulator's too, which builds one of its two targets.
+          shared-key: android
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -272,19 +274,64 @@ jobs:
       - name: Wallet core, its Kotlin bindings and the light client's AAR
         working-directory: apps/mobile/android
         run: ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME ./native.sh
-      # Release unsigned: only publish-app holds the signing key.
+      # Release unsigned: only publish-app holds the signing key. The debug
+      # app the emulator runs is android-emulator's.
       - name: App, and its unit tests
         working-directory: apps/mobile/android
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: app-debug
-          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 3
+        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-release-unsigned
           path: apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 3
+  # The debug app for the emulator alone (x86_64), for app-e2e: half the
+  # android job's work, so the app's tests start sooner.
+  android-emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master, toolchain stable
+        with:
+          toolchain: stable
+          targets: x86_64-linux-android
+      # The android job's, saved by it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps
+          shared-key: android
+          save-if: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/mobile/chain/go.mod
+          cache-dependency-path: apps/mobile/chain/go.sum
+      - name: Official neutrino, and gomobile at the version go.mod pins
+        working-directory: apps/mobile/chain
+        run: |
+          upstream/materialize.sh
+          version=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
+          go install golang.org/x/mobile/cmd/gomobile@$version golang.org/x/mobile/cmd/gobind@$version
+          gomobile init
+      - name: Android compile SDK
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1"'
+      - name: Wallet core for the emulator, its Kotlin bindings and the light client's AAR
+        working-directory: apps/mobile/android
+        run: ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME ABIS=x86_64 ./native.sh
+      - name: Debug app
+        working-directory: apps/mobile/android
+        run: ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-debug
+          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 3
   e2e:
@@ -321,7 +368,7 @@ jobs:
           name: e2e-logs
           path: apps/target/e2e/
   app-e2e:
-    needs: [android, stack-images]
+    needs: [android-emulator, stack-images]
     runs-on: ubuntu-latest
     # Some 5 minutes boot the emulator and bring the stack up; the test,
     # whole, takes over 35.
@@ -466,7 +513,7 @@ jobs:
   # Each platform's images on a runner of its architecture where there is
   # one, pushed by digest only: images-tag names them.
   images:
-    needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, e2e, app-e2e, regtest-build, regtest]
+    needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     strategy:
       matrix:
@@ -617,7 +664,7 @@ jobs:
 
   # The app signed, on the main-build prerelease, replaced on each push.
   publish-app:
-    needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, e2e, app-e2e, regtest-build, regtest]
+    needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
