@@ -168,23 +168,44 @@ pub struct Announcement {
 }
 
 impl Announcement {
-    /// Fails unless it names 1 to 4 URLs, each `http[s]://` and at most 256
-    /// bytes long: clients skip the others, and those of a host not public
-    /// but on regtest (`reachable_by_anyone`).
+    /// Fails unless it names 1 to 4 URLs, each at most 256 bytes long and
+    /// `https://`, or `http://` of an onion service, but on regtest
+    /// ([`private`]): clients skip the others, and those of a host not
+    /// public but on regtest (`reachable_by_anyone`).
     pub fn check(&self) -> anyhow::Result<()> {
-        ensure!(
-            (1..=MAX_URLS).contains(&self.urls.len()),
-            "an announcement names 1 to {MAX_URLS} URLs"
-        );
-        for url in &self.urls {
-            ensure!(
-                usable(url),
-                "{url}: not an http:// or https:// URL of at most {MAX_URL} bytes"
-            );
-        }
-        Ok(())
+        check_urls(&self.urls, Some(&self.network))
     }
 }
+
+/// Fails unless `urls` may be announced on some network, as a service
+/// starting checks them before it knows its own: as
+/// [`Announcement::check`], but an `http://` URL in clear is refused only
+/// of a public host, on regtest a local one being the service's.
+pub fn check_announced(urls: &[String]) -> anyhow::Result<()> {
+    check_urls(urls, None)
+}
+
+/// [`Announcement::check`] on `network`, if known.
+fn check_urls(urls: &[String], network: Option<&str>) -> anyhow::Result<()> {
+    ensure!(
+        (1..=MAX_URLS).contains(&urls.len()),
+        "an announcement names 1 to {MAX_URLS} URLs"
+    );
+    for url in urls {
+        ensure!(
+            usable(url),
+            "{url}: not an http:// or https:// URL of at most {MAX_URL} bytes"
+        );
+        ensure!(
+            private(url, network),
+            "{url}: not https://, nor http:// of an onion service: in clear, \
+             anyone on the way reads what wallets send"
+        );
+    }
+    Ok(())
+}
+
+impl Announcement {}
 
 /// An announcement found on the relays.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -564,9 +585,9 @@ fn read(event: &Event, role: Role, network: &str) -> Option<Found> {
     if announcement.network != network {
         return None;
     }
-    announcement
-        .urls
-        .retain(|url| usable(url) && reachable_by_anyone(url, network));
+    announcement.urls.retain(|url| {
+        usable(url) && private(url, Some(network)) && reachable_by_anyone(url, network)
+    });
     announcement.urls.truncate(MAX_URLS);
     if announcement.urls.is_empty() {
         return None;
@@ -583,6 +604,30 @@ fn usable(url: &str) -> bool {
     url.len() <= MAX_URL
         && (url.starts_with("https://") || url.starts_with("http://"))
         && !url.chars().any(char::is_whitespace)
+}
+
+/// Whether the announced `url`, of `network`, keeps what passes between a
+/// client and its service between them, and is theirs: `https://`, or
+/// `http://` of an onion service, whose address is its key. But on
+/// regtest, whose services run on the machine itself. In clear, anyone on
+/// the way would read the notes and payments a client sends, and could
+/// answer for the service.
+/// Of an unknown network, one in clear is refused only of a public host.
+fn private(url: &str, network: Option<&str>) -> bool {
+    let Ok(parsed) = nostr::types::url::Url::parse(url) else {
+        return false;
+    };
+    let host = parsed.host_str().unwrap_or_default();
+    let onion = host
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+        .ends_with(".onion");
+    let secure = parsed.scheme() == "https" || (parsed.scheme() == "http" && onion);
+    secure
+        || match network {
+            Some(network) => network == "regtest",
+            None => !licash_api::host::public_host(host),
+        }
 }
 
 /// Whether the announced `url`, of `network`, is of a host that may be
@@ -672,7 +717,7 @@ mod tests {
             let event = announcer.event(&announcement, Timestamp::now()).unwrap();
             read(&event, Role::Hub, network).map(|f| f.announcement.urls)
         };
-        let public = "http://hub.example";
+        let public = "https://hub.example";
         assert_eq!(
             read_on(urls(&[public]), "signet"),
             Some(vec![public.to_owned()])
@@ -683,6 +728,56 @@ mod tests {
             assert!(!reachable_by_anyone(url, "bitcoin"), "{url}");
             assert!(reachable_by_anyone(url, "regtest"), "{url}");
         }
+    }
+
+    /// An announcement's URLs in clear are left out, and refused to be
+    /// announced, but those of onion services and on regtest.
+    #[test]
+    fn announced_urls_in_clear_are_left_out_but_of_onion_services_or_on_regtest() {
+        let announcer = Announcer {
+            client: Client::default(),
+            keys: keys(&[5; 32]).unwrap(),
+            role: Role::Hub,
+        };
+        let onion = "http://gnostr2jnapk72mnagq3cuykfon73temzp77hcbncn4silgt77boruid.onion:8338";
+        let urls = [
+            "https://hub.example",
+            "http://hub.example",
+            onion,
+            "http://a.onion:pass@hub.example/",
+            "ftp://hub.example",
+        ];
+        let announcement = |network: &str, urls: &[&str]| Announcement {
+            urls: urls.iter().map(|u| u.to_string()).collect(),
+            network: network.into(),
+            name: None,
+        };
+        let read_on = |network: &str| {
+            let event = announcer
+                .event(&announcement(network, &urls[..4]), Timestamp::now())
+                .unwrap();
+            read(&event, Role::Hub, network).map(|f| f.announcement.urls)
+        };
+        for network in ["bitcoin", "signet"] {
+            assert_eq!(read_on(network), Some(vec![urls[0].into(), onion.into()]));
+            assert!(announcement(network, &[urls[0], onion]).check().is_ok());
+            for url in &urls[1..] {
+                if *url != onion {
+                    let refused = announcement(network, &[url]).check().unwrap_err();
+                    assert!(format!("{refused}").starts_with(url), "{refused}");
+                }
+            }
+        }
+        assert_eq!(read_on("regtest").map(|u| u.len()), Some(4));
+        assert!(announcement("regtest", &urls[..4]).check().is_ok());
+        assert!(announcement("regtest", &["http://127.0.0.1:8338"])
+            .check()
+            .is_ok());
+        // Its network not known yet: in clear, of a local host only.
+        let starting = |url: &str| check_announced(&[url.to_owned()]).is_ok();
+        assert!(starting(urls[0]) && starting(onion));
+        assert!(starting("http://127.0.0.1:8338") && starting("http://hub:8338"));
+        assert!(!starting(urls[1]) && !starting(urls[3]));
     }
 
     #[test]

@@ -829,12 +829,7 @@ impl AnnounceArgs {
 
 /// Whether wallets can use the announced `urls`.
 fn check(urls: &[String]) -> anyhow::Result<()> {
-    let announcement = licash_nostr::Announcement {
-        urls: urls.to_vec(),
-        network: String::new(),
-        name: None,
-    };
-    announcement.check()
+    licash_nostr::check_announced(urls)
 }
 
 /// Announce through `tor`, unless through --proxy, and at `onion`'s URL

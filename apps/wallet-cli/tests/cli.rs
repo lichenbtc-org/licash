@@ -599,7 +599,7 @@ fn hubs_announced_on_nostr_are_discovered_where_they_answer_as_the_announcer() {
     // another network.
     announce([3; 32], &[&hub.url()], "regtest");
     announce([4; 32], &["http://127.0.0.1:1"], "regtest");
-    announce([5; 32], &[&hub.url()], "bitcoin");
+    announce([5; 32], &["https://hub.example"], "bitcoin");
 
     let dir = tempfile::tempdir().unwrap();
     let nowhere = dir.path().join("none.sqlite");

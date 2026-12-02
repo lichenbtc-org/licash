@@ -27,7 +27,7 @@ use licash_hub_service::{
     watch::watch,
     Services,
 };
-use licash_nostr::{Announcement, Route};
+use licash_nostr::Route;
 
 /// The image of the prover machines rented run, of this build's revision
 /// (`LICASH_REVISION` at build time, as CI publishes the image, tagged
@@ -668,12 +668,7 @@ impl AnnounceArgs {
 
 /// Whether wallets can use the announced `urls`.
 fn check(urls: &[String]) -> anyhow::Result<()> {
-    let announcement = Announcement {
-        urls: urls.to_vec(),
-        network: String::new(),
-        name: None,
-    };
-    announcement.check()
+    licash_nostr::check_announced(urls)
 }
 
 /// Announce through `tor`, and at `onion`'s URL too, if the service

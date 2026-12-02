@@ -475,6 +475,8 @@ lead again.
 
 With `--nostr-relay URL --announce-url URL`, the provider announces itself on
 Nostr relays for wallets to discover, under the key `/v1/swaps/info` names.
+Outside regtest, an announced URL is `https://`, or `http://` of an onion
+service, as for the hub; wallets skip any other.
 With `--tor`, it reaches hubs and relays, onion services included, through a
 Tor client of its own, which keeps its state in `<data>/tor`; `--proxy
 socks5h://...` goes through a Tor daemon instead. With `--onion`, it also
