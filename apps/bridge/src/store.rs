@@ -13,7 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use crate::Error;
 
 pub(crate) const COMPONENT: &str = "bridge";
-pub(crate) const VERSION: i64 = 1;
+pub(crate) const VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 -- The bridge itself: one row.
@@ -74,6 +74,15 @@ CREATE TABLE bridge_payments (
     settled_at INTEGER
 );
 CREATE INDEX bridge_payments_pending ON bridge_payments (state) WHERE state = 'pending';
+-- What an attempt of a payment cost, kept once it failed and the payment
+-- was started again: its connection's budget still counts it.
+CREATE TABLE bridge_attempts (
+    hash BLOB NOT NULL REFERENCES bridge_payments (hash),
+    connection BLOB REFERENCES bridge_connections (key),
+    started_at INTEGER NOT NULL,
+    cost INTEGER NOT NULL CHECK (cost > 0)
+);
+CREATE INDEX bridge_attempts_connection ON bridge_attempts (connection, started_at);
 -- An invoice paying into an account `credits` once paid.
 CREATE TABLE bridge_invoices (
     hash BLOB PRIMARY KEY CHECK (length(hash) = 32),
@@ -402,11 +411,14 @@ pub(crate) fn insert_link(tx: &Transaction<'_>, link: &Link) -> Result<(), Error
 }
 
 /// What the connection of `key` paid since `since`: what its payments
-/// under way hold, and what those decided cost.
+/// under way hold, what those decided cost, and what each earlier attempt
+/// of a payment started again cost.
 pub(crate) fn spent(c: &Connection, key: &[u8; 32], since: i64) -> Result<u64, Error> {
     let spent: i64 = c.query_row(
-        "SELECT COALESCE(SUM(reserved), 0) FROM bridge_payments
-         WHERE connection = ?1 AND started_at >= ?2",
+        "SELECT (SELECT COALESCE(SUM(reserved), 0) FROM bridge_payments
+                 WHERE connection = ?1 AND started_at >= ?2)
+              + (SELECT COALESCE(SUM(cost), 0) FROM bridge_attempts
+                 WHERE connection = ?1 AND started_at >= ?2)",
         params![key, since],
         |r| r.get(0),
     )?;
@@ -511,8 +523,15 @@ pub(crate) fn payments_of(c: &Connection, account: i64, limit: u32) -> Result<Ve
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Record `payment`, under way, or start it again after it failed.
+/// Record `payment`, under way, or start it again after it failed, what
+/// the failed attempt cost kept apart ([`spent`]).
 pub(crate) fn put_payment(tx: &Transaction<'_>, payment: &Payment) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO bridge_attempts (hash, connection, started_at, cost)
+         SELECT hash, connection, started_at, reserved FROM bridge_payments
+         WHERE hash = ?1 AND state = 'failed' AND reserved > 0",
+        [&payment.hash],
+    )?;
     tx.execute(
         "INSERT INTO bridge_payments (hash, account, connection, invoice, amount, reserved,
             state, preimage, failure, started_at, created_at, settled_at)

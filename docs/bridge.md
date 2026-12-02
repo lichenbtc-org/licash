@@ -128,7 +128,9 @@ bridge answers `pay_invoice`, `make_invoice`, `lookup_invoice`,
 `list_transactions`, `get_balance` and `get_info`, encrypted with NIP-44
 or NIP-04 as the request was, and publishes its info event hourly. A
 payment reserves its amount and the most fee first; what it did not spend
-returns once settled. Revoking a connection ends it for good. An account
+returns once settled. A failed payment may still cost a fee (its lock's
+refund): paid again, its connection's budget counts each attempt's cost.
+Revoking a connection ends it for good. An account
 makes at most 256 connections, revoked ones counted, as each is kept,
 and has at most 256 invoices pending at once, 64 of its Lightning
 address's (or top-ups) unpaid, counting those being made.

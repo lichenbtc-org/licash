@@ -641,6 +641,58 @@ async fn nwc_pays_within_its_connections_budget_in_either_cipher() {
     assert_eq!(refused.error.unwrap().code, ErrorCode::Unauthorized);
 }
 
+/// A payment started again once it failed: its connection's budget still
+/// counts what the failed attempt cost, as its account paid it.
+#[tokio::test]
+async fn a_failed_attempt_still_counts_toward_its_connections_budget() {
+    let net = Net::new(false).await;
+    let owner = net.owner(50_000).await;
+    let budget = Budget {
+        amount: 30_000,
+        period: Period::Daily,
+    };
+    let connected = net
+        .bridge
+        .connect(&owner, &connect(&[Permission::Pay], Some(budget)))
+        .unwrap();
+    let uri = NostrWalletConnectUri::parse(&connected.uri).unwrap();
+    let mut client = [0u8; 32];
+    hex::decode_to_slice(&connected.connection.key, &mut client).unwrap();
+    let preimage = [5; 32];
+    let request = net
+        .node
+        .invoice(20_000, lock_hash(&preimage), 18, Outcome::Pay(preimage));
+    // An attempt of it by this connection, failed at a cost of 5 sat.
+    let db = rusqlite::Connection::open(net.dir.path().join("bridge.sqlite")).unwrap();
+    db.execute(
+        "INSERT INTO bridge_payments (hash, account, connection, invoice, amount, reserved,
+            state, failure, started_at, created_at, settled_at)
+         VALUES (?1, 1, ?2, ?3, 20000, 5000, 'failed', 'no route', ?4, ?4, ?4)",
+        rusqlite::params![lock_hash(&preimage), client, request, licash_store::now()],
+    )
+    .unwrap();
+    let spent = |net: &Net| net.bridge.account(&owner).unwrap().connections[0].spent;
+    assert_eq!(spent(&net), 5_000);
+    let pay = |invoice: String| {
+        nip47::Request::pay_invoice(PayInvoiceRequest {
+            id: None,
+            invoice,
+            amount: None,
+        })
+    };
+    let paid = ask(&net, &uri, pay(request), Nip47Ciphers::NIP44V2).await;
+    assert!(
+        matches!(paid.result, Some(ResponseResult::PayInvoice(_))),
+        "{paid:?}"
+    );
+    // The failed attempt's 5 sat, and this one's 22.
+    assert_eq!(spent(&net), 27_000);
+    // 6 sat with fees: beyond the 3 left.
+    let other = net.node.invoice(4_000, [8; 32], 18, Outcome::Hang);
+    let refused = ask(&net, &uri, pay(other), Nip47Ciphers::NIP44V2).await;
+    assert_eq!(refused.error.unwrap().code, ErrorCode::QuotaExceeded);
+}
+
 #[tokio::test]
 async fn a_receiving_connection_makes_invoices_and_pays_none() {
     let net = Net::new(false).await;
