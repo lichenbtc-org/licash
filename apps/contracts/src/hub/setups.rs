@@ -101,6 +101,8 @@ impl Limits {
 struct Busy {
     uploading: HashSet<([u8; 32], Part)>,
     verifying: Option<[u8; 32]>,
+    /// The parts admitted and not kept or refused yet ([`Promised`]).
+    promised: Vec<([u8; 32], Part)>,
 }
 
 /// The hub's setups: see the module.
@@ -115,6 +117,18 @@ pub(super) struct Setups {
     limits: Limits,
     busy: Mutex<Busy>,
     wake: Condvar,
+    /// Held through an admission, so that those at once count the setups
+    /// pending, the room left and the coins bound as each other leaves
+    /// them.
+    admitting: Mutex<()>,
+    /// The bytes free on the disk of a directory.
+    free: fn(&Path) -> std::io::Result<u64>,
+}
+
+/// The bytes free on the disk of `dir`.
+fn free_on(dir: &Path) -> std::io::Result<u64> {
+    let free = rustix::fs::statvfs(dir)?;
+    Ok(free.f_bavail.saturating_mul(free.f_frsize))
 }
 
 fn hex(digest: &[u8; 32]) -> String {
@@ -226,6 +240,8 @@ impl Setups {
             limits,
             busy: Mutex::default(),
             wake: Condvar::new(),
+            admitting: Mutex::default(),
+            free: free_on,
         }))
     }
 
@@ -330,7 +346,10 @@ impl Setups {
     /// uploaded, of a size it may be, by `outpoint`, a coin of the chain
     /// `coin` says (unspent, confirmed, P2TR, worth `fee` sat at least)
     /// whose key signed for it, which signed for no other setup; and
-    /// unless the hub has room for it. Bound to the coin from then on.
+    /// unless the hub has room for it, beside the room promised to the
+    /// parts admitted before it and not kept yet. Bound to the coin from
+    /// then on, its room promised until the [`Promised`] is dropped: once
+    /// it is kept or refused.
     #[allow(clippy::too_many_arguments)]
     pub fn admit(
         &self,
@@ -341,7 +360,7 @@ impl Setups {
         coin: Option<&TxOut>,
         signature: &[u8],
         fee: u64,
-    ) -> Result<(), Refused> {
+    ) -> Result<Promised<'_>, Refused> {
         Self::sized(part, length)?;
         let coin = coin.ok_or_else(|| {
             Refused::bad(format!(
@@ -358,6 +377,10 @@ impl Setups {
                 "{outpoint}: no P2TR coin whose key signed for this setup"
             )));
         }
+        let _admitting = self
+            .admitting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         match self.status(digest) {
             Status::Absent => {
                 if self.pending().map_err(Refused::unavailable)? >= MAX_PENDING {
@@ -374,15 +397,32 @@ impl Setups {
                 )))
             }
         }
-        let free = rustix::fs::statvfs(&self.dir).map_err(Refused::unavailable)?;
-        let free = free.f_bavail.saturating_mul(free.f_frsize);
-        if free < part.sizes().end().saturating_add(DISK_SPARE) {
+        let free = (self.free)(&self.dir).map_err(Refused::unavailable)?;
+        let room = free.saturating_sub(self.promised());
+        if room < part.sizes().end().saturating_add(DISK_SPARE) {
             return Err(Refused::unavailable("the hub has no room for a setup now"));
         }
         self.bind(digest, outpoint).map_err(|e| match e {
             Bound::Other(why) => Refused::bad(why),
             Bound::Failed(e) => Refused::unavailable(e),
-        })
+        })?;
+        let key = (*digest, part);
+        self.busy().promised.push(key);
+        Ok(Promised { setups: self, key })
+    }
+
+    /// The bytes promised to the parts admitted and not kept yet: each at
+    /// most of its size, less what of it is written already.
+    fn promised(&self) -> u64 {
+        let promised = self.busy().promised.clone();
+        promised
+            .iter()
+            .map(|(digest, part)| {
+                let written = self.dir_of(digest).join(format!("{}.part", part.name()));
+                let written = std::fs::metadata(written).map_or(0, |m| m.len());
+                part.sizes().end().saturating_sub(written)
+            })
+            .sum()
     }
 
     /// The setups taken and not checked yet.
@@ -784,6 +824,23 @@ enum Checked {
     Unstarted(anyhow::Error),
 }
 
+/// The room promised to a part admitted ([`Setups::admit`]), in
+/// [`Busy::promised`] until dropped: kept until its upload ends.
+#[must_use = "the room of a part admitted is promised until it is dropped"]
+pub(super) struct Promised<'a> {
+    setups: &'a Setups,
+    key: ([u8; 32], Part),
+}
+
+impl Drop for Promised<'_> {
+    fn drop(&mut self) {
+        let mut busy = self.setups.busy();
+        if let Some(at) = busy.promised.iter().position(|k| *k == self.key) {
+            busy.promised.swap_remove(at);
+        }
+    }
+}
+
 /// An upload under way of a part, in [`Busy::uploading`] until dropped:
 /// its `.part` unlinked first unless kept, so that one cut short (its
 /// time up) holds nothing back, its writer writing to no file of the next.
@@ -1126,16 +1183,18 @@ mod tests {
         let (d, e) = ([7; 32], [8; 32]);
         let len = Some(*Part::Phase1.sizes().start());
         let c = coin(&keypair, FEE);
-        s.admit(
-            &d,
-            Part::Phase1,
-            len,
-            &o,
-            Some(&c),
-            &sign(&keypair, &d, &o),
-            FEE,
-        )
-        .unwrap();
+        drop(
+            s.admit(
+                &d,
+                Part::Phase1,
+                len,
+                &o,
+                Some(&c),
+                &sign(&keypair, &d, &o),
+                FEE,
+            )
+            .unwrap(),
+        );
         // Another, holding a part.
         std::fs::create_dir_all(s.dir_of(&e)).unwrap();
         std::fs::write(s.dir_of(&e).join(Part::Phase1.file()), b"x").unwrap();
@@ -1165,16 +1224,18 @@ mod tests {
         s.round().unwrap();
         assert_eq!(s.pending().unwrap(), 0);
         // Its coin uploads it again, and signs for no other.
-        s.admit(
-            &d,
-            Part::Phase1,
-            len,
-            &o,
-            Some(&c),
-            &sign(&keypair, &d, &o),
-            FEE,
-        )
-        .unwrap();
+        drop(
+            s.admit(
+                &d,
+                Part::Phase1,
+                len,
+                &o,
+                Some(&c),
+                &sign(&keypair, &d, &o),
+                FEE,
+            )
+            .unwrap(),
+        );
         let other = s.admit(
             &e,
             Part::Phase1,
@@ -1185,6 +1246,75 @@ mod tests {
             FEE,
         );
         assert!(other.err().unwrap().reason.contains("another setup"));
+    }
+
+    /// Admissions at once take no more than the places among the setups
+    /// pending, bind a coin to one setup only, and take no room promised
+    /// to a part admitted before and not kept yet.
+    #[test]
+    fn admissions_at_once_take_no_more_than_the_places_and_the_room() {
+        let secp = Secp256k1::new();
+        let keypair = Keypair::from_seckey_slice(&secp, &[3; 32]).unwrap();
+        let c = coin(&keypair, FEE);
+        let len = Some(*Part::Phase1.sizes().start());
+        let outpoint = |i: u8| OutPoint::new(bitcoin::Txid::from_byte_array([i; 32]), 0);
+        // `n` admissions at once, of setups 10, 11, ..., the coin of each
+        // `coin_of` it: the setups admitted.
+        let at_once = |s: &Arc<Setups>, n: u8, coin_of: fn(u8) -> u8| -> Vec<[u8; 32]> {
+            let start = std::sync::Barrier::new(n.into());
+            std::thread::scope(|scope| {
+                let admitting: Vec<_> = (0..n)
+                    .map(|i| {
+                        let (d, o) = ([10 + i; 32], outpoint(coin_of(i)));
+                        let (s, start, c) = (s.clone(), &start, &c);
+                        scope.spawn(move || {
+                            let sig = sign(&keypair, &d, &o);
+                            start.wait();
+                            let admitted = s.admit(&d, Part::Phase1, len, &o, Some(c), &sig, FEE);
+                            admitted.is_ok().then_some(d)
+                        })
+                    })
+                    .collect();
+                let admitted = admitting.into_iter().map(|t| t.join().unwrap());
+                admitted.flatten().collect()
+            })
+        };
+        let roomy = |dir: &Path| {
+            let mut s = setups(dir, "false", "false");
+            Arc::get_mut(&mut s).unwrap().free = |_| Ok(u64::MAX);
+            s
+        };
+        // As many as there are places, of setups of coins of their own.
+        let tmp = tempfile::tempdir().unwrap();
+        let s = roomy(tmp.path());
+        assert_eq!(at_once(&s, 8, |i| i + 1).len(), MAX_PENDING);
+        assert_eq!(s.pending().unwrap(), MAX_PENDING);
+        // One, of setups of one coin.
+        let tmp = tempfile::tempdir().unwrap();
+        let s = roomy(tmp.path());
+        let admitted = at_once(&s, 8, |_| 1);
+        assert_eq!(admitted.len(), 1);
+        assert_eq!(s.pending().unwrap(), 1);
+        let by_coin =
+            std::fs::read_to_string(s.dir.join("coins").join(format!("{}:0", outpoint(1).txid)));
+        assert_eq!(by_coin.unwrap(), hex(&admitted[0]));
+        // Room for two parts of the first phase: a part of the second
+        // waits for one of them to be kept or refused.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = setups(tmp.path(), "false", "false");
+        Arc::get_mut(&mut s).unwrap().free = |_| Ok(DISK_SPARE + 2 * Part::Phase1.sizes().end());
+        let (d, e) = ([7; 32], [8; 32]);
+        let (o, p) = (outpoint(1), outpoint(2));
+        let admit = |d: &[u8; 32], part: Part, o: &OutPoint| {
+            let len = Some(*part.sizes().start());
+            s.admit(d, part, len, o, Some(&c), &sign(&keypair, d, o), FEE)
+        };
+        let first = admit(&d, Part::Phase1, &o).unwrap();
+        let _second = admit(&e, Part::Phase1, &p).unwrap();
+        let refused = admit(&d, Part::Phase2, &o).err().unwrap();
+        assert!(refused.reason.contains("no room"), "{}", refused.reason);
+        drop(first);
+        drop(admit(&d, Part::Phase2, &o).unwrap());
     }
 
     /// An upload cut short (its request's time up) leaves no part behind

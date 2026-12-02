@@ -727,7 +727,8 @@ impl Openings {
         setups::Setups::sized(part, length)?;
         let coin = self.confirmed_coin(outpoint).await;
         let coin = coin.map_err(Refused::unavailable)?;
-        setups.admit(
+        // Its room promised until it is kept or refused.
+        let _promised = setups.admit(
             &digest,
             part,
             length,
