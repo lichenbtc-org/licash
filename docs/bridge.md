@@ -59,7 +59,9 @@ With `--open` anyone registers an account with their wallet's key: a
 provider's bridge. Limits bound it:
 
 - `--max-balance` sat any account holds, counting its invoices still open
-  or being made, and its payments under way, which may come back to it;
+  or being made, and its payments under way, which may come back to it; a
+  deposit in notes counts what its payment pays, not what was asked, and
+  past it is refused untaken, to be handed over again once there is room;
 - `--max-payment` sat any one payment pays;
 - `--max-accounts` accounts in all;
 - `--registrations-per-hour` new accounts in any hour (60 by default).

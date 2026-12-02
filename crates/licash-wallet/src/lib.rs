@@ -2214,6 +2214,23 @@ impl<T: Transport> Wallet<T> {
         )
     }
 
+    /// What taking `payment` would pay this wallet, and its id, as
+    /// [`Wallet::receive`] would take it, taking nothing: so that a payee
+    /// may refuse it untaken, its payer free to hand it over again.
+    pub fn preview_payment(&self, payment: &Payment) -> Result<(String, Msat), Error> {
+        let opened = self.open_payment(payment)?;
+        if opened.ours.is_empty() {
+            return Err(Error::PaysNothing);
+        }
+        let amount = (opened.ours.iter())
+            .try_fold(Msat::ZERO, |sum, (_, note)| {
+                sum.checked_add(note.message().denomination())
+            })
+            .ok_or_else(|| Error::Invalid("a payment's amount overflows".into()))?;
+        let id = hex::encode(opened.signed.proposal().id().as_bytes());
+        Ok((id, amount))
+    }
+
     /// [`Wallet::receive`], or what it took of `payment` if it did already:
     /// the same receipt however often it is given, its note kept if it
     /// came with one now.

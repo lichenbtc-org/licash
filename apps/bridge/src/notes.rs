@@ -225,6 +225,27 @@ impl<T: Transport> Bridge<T> {
             drop(self.admit_credit(account, msat(deposit.amount)?)?);
             return Ok(deposited);
         };
+        // Within the cap on what an account holds, what it pays counted as
+        // being made until credited, unless credited already: past the cap
+        // it is refused untaken, and may be handed over again once room
+        // is left. Taken by an earlier deposit and credited to none, it is
+        // admitted alike.
+        let (paying, amount) = self.wallet.preview_payment(payment).map_err(wallet_error)?;
+        let paying = key_hex(&paying)?;
+        let credited_before = self.store.read(|c| {
+            Ok(c.query_row(
+                "SELECT 1 FROM bridge_deposits WHERE id = ?1",
+                [&paying],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+        })?;
+        let admitted = if credited_before {
+            None
+        } else {
+            self.admit_credit(account, msat(amount)?)?
+        };
         // Taken first, whatever it says: the notes are the bridge's now.
         let received = self.wallet.receive_once(payment).map_err(wallet_error)?;
         let note = self
@@ -244,29 +265,34 @@ impl<T: Transport> Bridge<T> {
         let id = key_hex(&received.id)?;
         let amount = msat(received.amount)?;
         let at = now();
-        let credited = self.store.write(|tx| {
-            let earlier: Option<(i64, i64)> = tx
-                .query_row(
-                    "SELECT account, amount FROM bridge_deposits WHERE id = ?1",
-                    [&id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            match earlier {
-                Some((of, amount)) if of == account => Ok((amount as u64, false)),
-                Some(_) => Err(Error::Restricted("a deposit of another account".into())),
-                None => {
-                    tx.execute(
-                        "INSERT INTO bridge_deposits (id, account, amount, created_at)
+        let credit = || {
+            self.store.write(|tx| {
+                let earlier: Option<(i64, i64)> = tx
+                    .query_row(
+                        "SELECT account, amount FROM bridge_deposits WHERE id = ?1",
+                        [&id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                match earlier {
+                    Some((of, amount)) if of == account => Ok((amount as u64, false)),
+                    Some(_) => Err(Error::Restricted("a deposit of another account".into())),
+                    None => {
+                        tx.execute(
+                            "INSERT INTO bridge_deposits (id, account, amount, created_at)
                          VALUES (?1, ?2, ?3, ?4)",
-                        params![id, account, store::sql(amount)?, at],
-                    )?;
-                    store::credit(tx, account, store::sql(amount)?)?;
-                    Ok((amount, true))
+                            params![id, account, store::sql(amount)?, at],
+                        )?;
+                        store::credit(tx, account, store::sql(amount)?)?;
+                        Ok((amount, true))
+                    }
                 }
-            }
-        })?;
-        let (amount, new) = credited;
+            })
+        };
+        let (amount, new) = match admitted {
+            Some(admitted) => admitted.record(credit)?,
+            None => credit()?,
+        };
         if new {
             tracing::info!(id = %received.id, amount, "deposit credited");
             self.unlink_received().await;

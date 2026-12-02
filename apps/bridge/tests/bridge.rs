@@ -288,6 +288,8 @@ struct Both {
     /// Whether the bridge's answers to deposits paid are lost: as a bridge
     /// down once paid would be.
     deaf: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether deposits paid never reach the bridge: as one down at once.
+    unheard: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Transport for Both {
@@ -302,6 +304,9 @@ impl Transport for Both {
         };
         let deaf = self.deaf.load(std::sync::atomic::Ordering::SeqCst);
         let lost = deaf && url.ends_with(bridge::DEPOSIT) && paid(&body);
+        let unheard = self.unheard.load(std::sync::atomic::Ordering::SeqCst)
+            && url.ends_with(bridge::DEPOSIT)
+            && paid(&body);
         let (app, path) = match url.strip_prefix(BRIDGE) {
             Some(path) => (self.bridge.clone(), path.to_owned()),
             None => (
@@ -310,6 +315,9 @@ impl Transport for Both {
             ),
         };
         async move {
+            if unheard {
+                return Err("the bridge is down".into());
+            }
             let answered = call(&app, &path, body).await;
             match lost {
                 true => Err("the bridge did not answer".into()),
@@ -331,6 +339,7 @@ impl Net {
             hub: self.app.clone(),
             bridge: licash_bridge::router(self.bridge.clone()),
             deaf: Arc::default(),
+            unheard: Arc::default(),
         };
         let regtest = ChainProfile::Core30DefaultRegtest;
         let wallet = Wallet::create(&path, &[seed; 32], regtest, both).unwrap();
@@ -1108,6 +1117,55 @@ async fn a_deposit_credits_the_account_its_note_names_once_whoever_hands_it_in()
     assert_eq!(alice.bridge_account(BRIDGE).await.unwrap().balance, 30_000);
 }
 
+/// A deposit is admitted within the most an account holds by what its
+/// payment pays, as it stands when handed over: past it, refused untaken,
+/// and credited once handed over again with room left.
+#[tokio::test]
+async fn a_deposit_paying_past_the_most_an_account_holds_is_refused_untaken() {
+    let net = Net::with(Config {
+        open: true,
+        max_balance: Some(40_000),
+        ..Config::default()
+    })
+    .await;
+    let alice = net.user(9, 200).await;
+    alice.add_bridge(BRIDGE, None, true).await.unwrap();
+    let info = net.bridge.info().unwrap();
+    let mut key = [0u8; 32];
+    hex::decode_to_slice(alice.bridge_key(&info).unwrap(), &mut key).unwrap();
+    // 30 sat, asked for within it, paid, never handed over.
+    let unheard = &alice.transport().unheard;
+    unheard.store(true, std::sync::atomic::Ordering::SeqCst);
+    let topped = alice
+        .top_up_bridge(BRIDGE, Msat::sats(30), None)
+        .await
+        .unwrap();
+    assert_eq!(topped.credited, None);
+    unheard.store(false, std::sync::atomic::Ordering::SeqCst);
+    // Meanwhile 19 sat topped up by invoice: 30 more pass the 40.
+    let invoice = net.bridge.top_up(&key, 20_000).await.unwrap();
+    net.pay_in(&invoice.hash).await;
+    assert_eq!(balance(&net, &key), 19_000);
+    let deposit = bridge::Deposit {
+        amount: Msat::sats(30),
+        payment: Some(alice.payment(&topped.id).unwrap()),
+    };
+    let refused = net.bridge.deposit(&key, &deposit).await;
+    assert!(matches!(&refused, Err(Error::Quota(_))), "{refused:?}");
+    assert_eq!(balance(&net, &key), 19_000);
+    // Run again with room for it: the same payment, taken and credited.
+    let path = net.dir.path().join("bridge.sqlite");
+    let wallet = Wallet::open(&path, reaching(&net.app, &net.provider)).unwrap();
+    let config = Config {
+        max_balance: Some(60_000),
+        ..net.bridge.config().clone()
+    };
+    let roomy = Bridge::open(wallet, config).unwrap();
+    let credited = roomy.deposit(&key, &deposit).await.unwrap();
+    assert_eq!(credited.credited.unwrap().amount, Msat::sats(30));
+    assert_eq!(roomy.account(&key).unwrap().balance, 49_000);
+}
+
 #[tokio::test]
 async fn top_ups_count_against_the_daily_limit_whatever_the_bridge_answers() {
     let net = Net::new(false).await;
@@ -1577,6 +1635,7 @@ async fn a_bridge_once_open_exports_to_its_operator_only_run_closed() {
         hub: net.app.clone(),
         bridge: licash_bridge::router(closed.clone()),
         deaf: Arc::default(),
+        unheard: Arc::default(),
     };
     for user in [&one, &two] {
         let user = Wallet::open(user.path(), both.clone()).unwrap();
