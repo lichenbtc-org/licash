@@ -81,6 +81,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Their build's cargo registry and target (the cache mounts of
+      # apps/image-build.sh's Dockerfiles), kept between runs: built afresh,
+      # one after another, they take some 13 minutes, each image's features
+      # building most crates again. One a week, saved by main's first run
+      # of the week, built afresh then: cargo leaves in a target what it no
+      # longer uses, and one a lock file would leave a GB behind each time.
+      # A pull request takes the latest there is.
+      - id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: docker-cache
+          key: stack-images-v1-${{ steps.week.outputs.week }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && 'stack-images-v1-' || '' }}
+      - uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
+        with:
+          cache-map: |
+            {
+              "docker-cache/registry": "/usr/local/cargo/registry",
+              "docker-cache/target": "/src/apps/target"
+            }
+          # Saved from main only, which every pull request reads.
+          skip-extraction: ${{ github.ref != 'refs/heads/main' || steps.cache.outputs.cache-hit == 'true' }}
+      # Elsewhere, nothing left to save (actions/cache saves at the job's
+      # end whatever is at its path).
+      - if: github.ref != 'refs/heads/main'
+        run: rm -rf docker-cache
       - run: docker compose -f apps/e2e/docker-compose.yml build
       - run: |
           docker save licash-hub:e2e licash-swaps:e2e licash-bridge:e2e |
