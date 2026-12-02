@@ -1,0 +1,25 @@
+[package]
+name = "licash-rent"
+description = "Renting GPU machines on marketplaces (clore.ai, vast.ai) for a Licash hub's proofs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+hex = "0.4"
+licash-store.workspace = true
+rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+serde_json.workspace = true
+thiserror = "2"
+tokio = { workspace = true, features = ["io-util", "net", "sync", "time"] }
+tracing.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+tempfile = "3.27"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }

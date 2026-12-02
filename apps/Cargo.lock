@@ -3934,6 +3934,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "licash-rent"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "hex",
+ "licash-store",
+ "rand_core 0.6.4",
+ "reqwest",
+ "rusqlite",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "licash-serve"
 version = "0.0.1"
 dependencies = [
