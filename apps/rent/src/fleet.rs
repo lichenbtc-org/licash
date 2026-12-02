@@ -14,8 +14,11 @@
 //! extended. Only what the ledger names is ever released.
 //!
 //! What the operator is to hear of is in [`Fleet::problems`]: a rent that
-//! failed in every market, a release that keeps failing. A market down
-//! while another rents is no problem, only logged.
+//! failed in every market, a release that keeps failing, a market not
+//! listed while ours are open, a lease not extended, and an old rental
+//! labelled as ours that the ledger does not name (told of, never
+//! released). A market down while another rents is no problem, only
+//! logged.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -105,6 +108,12 @@ const LEASE_MARGIN: i64 = 45 * 60;
 /// at most about 150 s). An order made outside it is not found: an orphan
 /// its lease ends.
 const SKEW: i64 = 300;
+/// Every rental's tag starts so.
+const TAG_PREFIX: &str = "licash-";
+/// A labelled rental unknown to the ledger is told of once this old (a
+/// fleet sharing the account holds its own for a proof's while, not so
+/// long).
+const STRAY_AFTER: i64 = 12 * 3600;
 
 pub struct Fleet {
     markets: Vec<Box<dyn Market>>,
@@ -668,6 +677,7 @@ impl Fleet {
             // (by its id, or its label where the market keeps one):
             // released again.
             let again = format!("release again {name} ");
+            let stray = format!("stray {name} ");
             let mut failing = BTreeMap::new();
             for r in rentals.iter().filter(|r| r.state != State::Ended) {
                 let by_id = self.ledger().tag_of(name, &r.id)?;
@@ -676,6 +686,29 @@ impl Fleet {
                     _ => None,
                 };
                 let Some(tag) = by_id.or(by_label.map(|e| e.tag)) else {
+                    // Labelled as a fleet labels its rentals, unknown to this
+                    // ledger, and older than any we hold: maybe ours, its
+                    // record lost (a ledger restored or removed), billed
+                    // with no lease to end it. Maybe another fleet's on the
+                    // account: told of, never released.
+                    let labelled = r.tag.as_deref().is_some_and(|t| t.starts_with(TAG_PREFIX));
+                    if labelled && now() - r.created >= STRAY_AFTER {
+                        failing.insert(
+                            format!("{stray}{}", r.id),
+                            (
+                                format!(
+                                    "{name} rental {} ({}), labelled as this fleet labels \
+                                     its own, is unknown to its ledger and {} hours old: \
+                                     unless another hub of yours rents on this account, \
+                                     destroy it by hand, it is billed",
+                                    r.id,
+                                    r.tag.as_deref().unwrap_or_default(),
+                                    (now() - r.created) / 3600
+                                ),
+                                None,
+                            ),
+                        );
+                    }
                     continue;
                 };
                 if seen.contains(&tag) {
@@ -705,7 +738,7 @@ impl Fleet {
             }
             // Replaced at once, so that one still failing never seems over.
             let mut problems = self.problems.lock().unwrap_or_else(|e| e.into_inner());
-            problems.retain(|k, _| !k.starts_with(&again));
+            problems.retain(|k, _| !k.starts_with(&again) && !k.starts_with(&stray));
             problems.extend(failing);
             drop(problems);
         }
@@ -796,7 +829,7 @@ fn same_image(a: &str, b: &str) -> bool {
 fn new_tag() -> String {
     let mut b = [0u8; 8];
     OsRng.fill_bytes(&mut b);
-    format!("licash-{}", hex::encode(b))
+    format!("{TAG_PREFIX}{}", hex::encode(b))
 }
 
 #[cfg(test)]
@@ -1436,6 +1469,39 @@ mod tests {
     }
 
     /// A port that says `greeting` to whoever connects.
+    #[tokio::test]
+    async fn an_old_labelled_rental_unknown_to_the_ledger_is_told_of_never_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vast, vb) = market("vast", true, vec![]);
+        let listed = |id: &str, tag: &str, age: i64| Rental {
+            id: id.into(),
+            host: "h".into(),
+            image: "ghcr.io/x/prover:1".into(),
+            created: now() - age,
+            tag: Some(tag.into()),
+            usd_hour: 0.2,
+            state: State::Running,
+            ports: vec![],
+            ends: None,
+        };
+        vb.lock().unwrap().rentals = vec![
+            listed("old", "licash-00", STRAY_AFTER + 60),
+            listed("young", "licash-01", 3600),
+            listed("theirs", "other-02", STRAY_AFTER + 60),
+        ];
+        let f = fleet(dir.path(), vec![vast], policy(2));
+        f.reconcile().await.unwrap();
+        let problems = f.problems();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].key, "stray vast old");
+        assert!(problems[0].what.contains("destroy it by hand"));
+        assert!(vb.lock().unwrap().released.is_empty(), "never released");
+        // Over once it is no longer listed.
+        vb.lock().unwrap().rentals.clear();
+        f.reconcile().await.unwrap();
+        assert!(f.problems().is_empty());
+    }
+
     async fn port_saying(greeting: &'static [u8]) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();

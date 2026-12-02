@@ -68,6 +68,16 @@ pub struct Ledger {
 impl Ledger {
     /// The ledger at `path`, made if there is none.
     pub fn open(path: &Path) -> Result<Self, Error> {
+        // Empty, and no write-ahead log: a crash while it was made (its WAL
+        // mode, set first, writes its header), before any rental was.
+        let empty = |p: &Path| std::fs::metadata(p).map(|m| m.len() == 0);
+        let wal = path.with_extension("sqlite-wal");
+        if empty(path).unwrap_or(false) && empty(&wal).unwrap_or(true) {
+            tracing::warn!(path = %path.display(), "an empty ledger, its making cut short: made again");
+            std::fs::remove_file(path)?;
+            let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
+            let _ = std::fs::remove_file(&wal);
+        }
         let mut conn = if path.try_exists()? {
             licash_store::open(path, Kind::Rentals)?
         } else {
@@ -314,5 +324,27 @@ mod tests {
         let path = dir.path().join("rentals.sqlite");
         drop(licash_store::create(&path, Kind::Hub).unwrap());
         assert!(Ledger::open(&path).is_err());
+    }
+
+    #[test]
+    fn one_cut_short_while_made_is_made_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rentals.sqlite");
+        // What it rests on: a ledger just made has its header written,
+        // before any checkpoint.
+        drop(licash_store::create(&path, Kind::Rentals).unwrap());
+        assert!(std::fs::metadata(&path).unwrap().len() > 0);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, b"").unwrap();
+        let mut ledger = Ledger::open(&path).unwrap();
+        ledger.ask(&entry("licash-1")).unwrap();
+        assert_eq!(ledger.open_entries().unwrap().len(), 1);
+        // Empty beside a log with something in it: refused, not made again.
+        drop(ledger);
+        let other = dir.path().join("other.sqlite");
+        std::fs::write(&other, b"").unwrap();
+        std::fs::write(other.with_extension("sqlite-wal"), b"x").unwrap();
+        assert!(Ledger::open(&other).is_err());
+        assert!(other.exists(), "left as it is");
     }
 }
