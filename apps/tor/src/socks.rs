@@ -21,8 +21,14 @@ use tokio::{
 
 use crate::Stream;
 
-/// How long a client has to say what it wants.
-const HANDSHAKE: Duration = Duration::from_secs(10);
+/// How long a client has to say what it wants: one on this machine says
+/// it at once.
+const HANDSHAKE: Duration = Duration::from_secs(5);
+
+/// The most clients at once not through their handshake yet: past them, one
+/// more is closed as it comes, served by no task. Any program on the
+/// device may connect, knowing the credentials or not.
+const MAX_HANDSHAKES: usize = 64;
 
 /// How long a stream or a name has to be found over Tor.
 const REACH: Duration = Duration::from_secs(60);
@@ -92,6 +98,7 @@ pub(crate) async fn serve(exit: impl Exit) -> std::io::Result<Socks> {
     let address = listener.local_addr()?;
     let (username, password) = (random(), random());
     let credentials = Arc::new((username.clone(), password.clone()));
+    let handshakes = Arc::new(tokio::sync::Semaphore::new(MAX_HANDSHAKES));
     let serving = tokio::spawn(async move {
         loop {
             let client = match listener.accept().await {
@@ -103,9 +110,13 @@ pub(crate) async fn serve(exit: impl Exit) -> std::io::Result<Socks> {
                     continue;
                 }
             };
+            let Ok(turn) = handshakes.clone().try_acquire_owned() else {
+                tracing::debug!("SOCKS: {MAX_HANDSHAKES} clients in their handshake: one closed");
+                continue;
+            };
             let (exit, credentials) = (exit.clone(), credentials.clone());
             tokio::spawn(async move {
-                if let Err(why) = relay(client, &exit, &credentials).await {
+                if let Err(why) = relay(client, &exit, &credentials, turn).await {
                     tracing::debug!("SOCKS: {why}");
                 }
             });
@@ -133,15 +144,18 @@ enum Request {
     Resolve(String),
 }
 
-/// Serve `client` through `exit`, if it knows the credentials.
+/// Serve `client` through `exit`, if it knows the credentials: its `turn`
+/// among those in their handshake given back once through it.
 async fn relay(
     mut client: TcpStream,
     exit: &impl Exit,
     (username, password): &(String, String),
+    turn: tokio::sync::OwnedSemaphorePermit,
 ) -> Result<(), String> {
     let request = tokio::time::timeout(HANDSHAKE, handshake(&mut client, username, password))
         .await
         .map_err(|_| "no request in time".to_owned())??;
+    drop(turn);
     match request {
         Request::Connect(host, port, lane) => {
             let stream = tokio::time::timeout(REACH, exit.connect(host.clone(), port, lane))
@@ -453,6 +467,38 @@ mod tests {
         let mut client = TcpStream::connect(socks.address()).await.unwrap();
         client.write_all(&[5, 1, 0]).await.unwrap();
         assert_eq!(read::<2>(&mut client).await.unwrap(), [5, NO_METHOD]);
+    }
+
+    /// Clients that say nothing hold at most so many places, each closed
+    /// past them; once they leave, a client knowing the credentials is
+    /// served.
+    #[tokio::test]
+    async fn clients_silent_in_their_handshake_hold_so_many_places_at_most() {
+        let (socks, port) = (serve(Loopback::default()).await.unwrap(), echo().await);
+        let (user, password) = (socks.username().to_owned(), socks.password().to_owned());
+        let mut silent = Vec::new();
+        for _ in 0..MAX_HANDSHAKES {
+            silent.push(TcpStream::connect(socks.address()).await.unwrap());
+        }
+        for _ in 0..3 {
+            let mut more = TcpStream::connect(socks.address()).await.unwrap();
+            let read = tokio::time::timeout(Duration::from_secs(2), more.read(&mut [0; 1])).await;
+            assert!(matches!(read, Ok(Ok(0)) | Ok(Err(_))), "closed at once");
+        }
+        drop(silent);
+        let to = name("echo.example", port);
+        for _ in 0..100 {
+            let mut client = TcpStream::connect(socks.address()).await.unwrap();
+            client.write_all(&[5, 1, USER_PASSWORD]).await.unwrap();
+            if read::<2>(&mut client).await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let (mut client, code, _) = ask(&socks, &user, &password, CONNECT, &to).await;
+        assert_eq!(code, SUCCEEDED);
+        client.write_all(b"ping").await.unwrap();
+        assert_eq!(&read::<4>(&mut client).await.unwrap(), b"ping");
     }
 
     /// Through Arti: a name resolved, and a stream opened.
