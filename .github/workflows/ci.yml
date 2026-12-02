@@ -122,7 +122,9 @@ jobs:
       # The prover's build, kept between runs, and left for the images job
       # below, which builds it again.
       - uses: ./.github/actions/prover-cache
-      - run: docker build -f apps/hub/Dockerfile .
+      - run: docker build -f apps/hub/Dockerfile -t licash-hub .
+      # The SSH client it reaches the machines it rents with.
+      - run: docker run --rm --entrypoint ssh licash-hub -V
       # Its standby (apps/hub/standby.sh), on the layers just built.
       - run: docker build -f apps/hub/Dockerfile --target standby .
       # The prover it rents GPUs to run (apps/hub/prover-worker), reached
@@ -408,7 +410,10 @@ jobs:
         run: |
           for pair in hub:hub wallet:wallet-cli swaps:swaps observatory:observatory bridge:bridge; do
             image=${pair%%:*}
-            docker buildx build --pull --platform "$PLATFORM" --file "apps/${pair#*:}/Dockerfile" \
+            # The hub names the prover image of its commit (--rent-image).
+            revision=()
+            [[ $image == hub ]] && revision=(--build-arg "LICASH_REVISION=$GITHUB_SHA")
+            docker buildx build --pull --platform "$PLATFORM" --file "apps/${pair#*:}/Dockerfile" "${revision[@]}" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
               --label "org.opencontainers.image.revision=$GITHUB_SHA" \
               --output "type=image,name=$PREFIX$image,push-by-digest=true,name-canonical=true,push=true" \
@@ -425,6 +430,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: |
           docker buildx build --pull --platform "$PLATFORM" --file apps/hub/Dockerfile --target standby \
+            --build-arg "LICASH_REVISION=$GITHUB_SHA" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --output "type=image,name=${PREFIX}hub-standby,push-by-digest=true,name-canonical=true,push=true" \

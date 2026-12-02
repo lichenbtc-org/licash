@@ -8,6 +8,9 @@ ARG TARGETARCH
 
 FROM --platform=$BUILDPLATFORM rust:1-slim-trixie AS build
 ARG TARGETPLATFORM
+# The commit built, if told (CI): the hub names the prover image of the
+# same commit for the machines it rents (--rent-image).
+ARG LICASH_REVISION
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
@@ -92,9 +95,10 @@ FROM prover-${TARGETARCH} AS prover
 
 FROM debian:trixie-slim AS runtime
 # Root certificates, for notifications and Esplora over HTTPS; the C++
-# runtime, for SP1's GPU server.
+# runtime, for SP1's GPU server; an SSH client, for the machines it rents
+# to prove (--rent-key).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 \
+    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 openssh-client \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin licash \
     && mkdir -p /data && chown licash /data && chmod 700 /data
