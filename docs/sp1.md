@@ -184,7 +184,8 @@ against the one the contract commits to; erasure cannot be shown.
 ### A setup of her own
 
 A holder who trusts no ceremony makes a setup of SP1's circuit of her own,
-on a machine larger than a phone (hours, tens of GB of memory), and opens
+on a machine larger than a phone (about an hour, 24 GB of memory or more,
+below), and opens
 her contracts under it: none but she knew its randomness, so none but she
 could forge a proof under it. `licash-setup` (sp1/setup, Go, on the gnark
 fork SP1 links) makes it, one contribution to each phase and a constant
@@ -198,7 +199,7 @@ licash-wallet setup status <hub> mine
 licash-wallet open-contract <hub> --setup mine ...
 ```
 
-Its transcript is 3.2 GB for Phase 1 and gigabytes for Phase 2, uploaded
+Its transcript is 3.2 GB for Phase 1 and 1.04 GB for Phase 2, uploaded
 to the hub, which derives the proving key from it itself. A transcript that
 verifies is an honest setup for its circuit, whatever its holder knows of
 it: its keys prove every statement the circuit holds, so she cannot craft
@@ -206,10 +207,35 @@ one under which the hub cannot prove. The hub still checks every step
 before it opens a contract under it: each part's exact size before reading
 it; the whole transcript verified, its points in their subgroups, by
 `licash-setup verify` in a process of its own, its memory and time bounded
-(`LICASH_SETUP_MEMORY_GB`, 64; `LICASH_SETUP_HOURS`, 12); its verifying key
-read as Lichen reads it and the one she names; then a proof of the
-benchmark's statement by its own prover under the installed keys, verified
-under her key. Only then is it ready.
+(`LICASH_SETUP_MEMORY_GB`, 64, three quarters of it its `GOMEMLIMIT`;
+`LICASH_SETUP_HOURS`, 12); its verifying key read as Lichen reads it and
+the one she names; then a proof of the benchmark's statement by its own
+prover under the installed keys, verified under her key. Only then is it
+ready.
+
+Measured on a rented machine of 32 threads (Ryzen 9 7950X3D, 157 GB, an
+RTX 3090), December 2026: as fast as memory lets it, and with Go held to
+8 GB (`GOMEMLIMIT=8GiB`), the least its live heap needs.
+
+| | Time | Peak RSS | Disk |
+|---|---|---|---|
+| `make` (holder) | 58 min | 46.6 GB | 4.3 GB |
+| `make`, `GOMEMLIMIT=8GiB` | 85 min | 24.3 GB | 4.3 GB |
+| `verify` (hub) | 67 min | 49.4 GB | 10.1 GB with the transcript |
+| `verify`, `GOMEMLIMIT=8GiB` | 92 min | 26.4 GB | 10.1 GB with the transcript |
+| test proof, GPU (RTX 3090) | 64 to 68 s | | |
+| test proof, CPU | 14 min | 98.5 GB | |
+
+Phase 2's initialization is most of either (45 min of `make`, its
+verification 47 min of `verify`); reading `phase1.bin` alone takes `verify`
+15 min. The GPU does nothing for `make` or `verify`. Held to less memory,
+Go collects more and takes longer, but needs about 25 GB whatever: a
+holder with less than 64 GB sets `GOMEMLIMIT` (8GiB as measured) on a
+machine of 32 GB at least; a hub's `LICASH_SETUP_MEMORY_GB` should stay 40
+or more (its `GOMEMLIMIT` then 30 GB, and the address space Go reserves is
+more than it holds; not tried below 64). The hub keeps the proving key (5.9 GB) and verifying key (492 B) of
+each setup ready; the CPU prover takes what memory it finds (48 GB at least,
+see [hub.md](hub.md)). Both keys derived matched the holder's byte for byte.
 
 The hub takes one setup per coin of hers, ever, and one coin per setup: a
 confirmed P2TR coin worth its fee for her own setup at least, whose key
@@ -219,7 +245,8 @@ its proofs are checked under it, never under SP1's public key. Contracts
 paid for with notes open under SP1's public setup only.
 
 Residual risk: the gnark fork is unaudited; a check of a transcript takes
-the hub hours of a large machine, which the coin gate and the fee bound.
+the hub over an hour of a large machine, which the coin gate and the fee
+bound.
 
 ## Measured
 

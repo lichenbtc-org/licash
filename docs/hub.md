@@ -867,8 +867,9 @@ authority) and `licash-setup` (`LICASH_SETUP`), both in its image.
 Its setups are kept in `setups/` of its data directory: each transcript
 until it is checked (two at most at once), then its keys (gigabytes each)
 for as long as a contract may be open under it; nothing of a ready setup is
-deleted. A check takes hours and tens of GB of memory, one at a time; the
-test proof runs when no dispute's proof is to be made, and stops for one.
+deleted. A check takes over an hour and 26 to 50 GB of memory, one at a
+time ([sp1.md](sp1.md) has the measurements); the test proof runs when no
+dispute's proof is to be made, and stops for one.
 A setup refused keeps its reason (`failed`) and nothing of its transcript
 or keys, except the keys installed of one whose test proof failed. Only a
 transcript `licash-setup verify` refuses (exit 3) or one of another key is

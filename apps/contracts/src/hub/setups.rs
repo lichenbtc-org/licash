@@ -81,7 +81,8 @@ pub(super) struct Limits {
 
 impl Limits {
     /// `LICASH_SETUP_MEMORY_GB` (64) and `LICASH_SETUP_HOURS` (12) unless
-    /// told: the spike's check of SP1's circuit took 27 GB and hours.
+    /// told: a check of SP1's circuit took 67 min and 49 GB on 32 threads,
+    /// 92 min and 26 GB with Go held to 8 GB (docs/sp1.md).
     fn from_env() -> Self {
         let number = |name: &str, default: u64| {
             std::env::var(name)
