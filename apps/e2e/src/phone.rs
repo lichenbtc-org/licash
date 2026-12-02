@@ -676,9 +676,10 @@ impl Phone {
         Ok(())
     }
 
-    /// [`Self::back_to`] just after a sheet closed: a press that its
-    /// window, still going, took instead of the screen under it is made
-    /// again, up to 3 times, each given 10 s to show `id`.
+    /// [`Self::back_to`] just after a sheet closed, or a field typed in: a
+    /// press that the sheet's window, still going, or the keyboard took
+    /// instead of the screen under it is made again, up to 3 times, each
+    /// given 10 s to show `id`.
     pub async fn back_past_sheet_to(&self, id: &str) -> anyhow::Result<()> {
         for _ in 0..2 {
             self.back().await?;
