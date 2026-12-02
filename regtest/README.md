@@ -35,3 +35,16 @@ cargo test --release --locked --manifest-path regtest/Cargo.toml -p licash-contr
 regtest/run.sh                    # the contracts on Bitcoin Core
 regtest/run.sh --nocapture        # with their output
 ```
+
+CI builds the contracts' tests once into a
+[cargo-nextest](https://nexte.st) archive and runs them in four shards. The
+same, locally:
+
+```sh
+cargo nextest archive --release --locked --manifest-path apps/Cargo.toml \
+    -p licash-hub-service --test contracts --archive-file tmp/contracts.tar.zst
+LICASH_REGTEST_ARCHIVE=$PWD/tmp/contracts.tar.zst regtest/run.sh --partition slice:1/4
+```
+
+With `LICASH_REGTEST_ARCHIVE` set, arguments go to `cargo nextest run`
+instead of the test binary: a test's name, `--partition`, `--no-capture`.

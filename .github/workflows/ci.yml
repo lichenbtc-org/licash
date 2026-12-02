@@ -63,9 +63,6 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - working-directory: apps
         run: cargo test --locked --workspace
-      - name: Recovery driver challenge and collection
-        working-directory: apps
-        run: cargo test --release --locked -p licash-contracts --lib holder::recovery::driver_tests::a_retained_hub_receipt_answers_a_challenge_and_collects -- --ignored --exact
       - working-directory: apps
         run: cargo doc --locked --no-deps --workspace
         env:
@@ -333,10 +330,11 @@ jobs:
         with:
           name: app-e2e-logs
           path: apps/target/e2e/
-  regtest:
+  # The contract's crates (regtest/), and the contracts on Bitcoin Core
+  # (regtest/run.sh) built once, in release, for the regtest shards below.
+  regtest-build:
     runs-on: ubuntu-latest
-    # The contracts' openings garble and check real instances.
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -348,9 +346,15 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: licash/regtest
+          # apps/: the hub service's tests, which play the contracts.
+          workspaces: |
+            licash/regtest
+            licash/apps
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: nextest@0.9.152
       - working-directory: licash
         run: cargo fmt --manifest-path regtest/Cargo.toml -p licash-chain -p licash-contract -p licash-hp -p licash-statement -- --check
       - working-directory: licash
@@ -358,9 +362,53 @@ jobs:
       - name: The contract's opening messages
         working-directory: licash
         run: cargo test --release --locked --manifest-path regtest/Cargo.toml -p licash-chain -p licash-contract -p licash-hp -p licash-statement
+      # A real garbled instance: in release, beside the contracts' build.
+      - name: Recovery driver challenge and collection
+        working-directory: licash/apps
+        run: cargo test --release --locked -p licash-contracts --lib holder::recovery::driver_tests::a_retained_hub_receipt_answers_a_challenge_and_collects -- --ignored --exact
+      - name: The contracts' tests, archived
+        working-directory: licash
+        run: |
+          cargo nextest archive --release --locked --manifest-path apps/Cargo.toml \
+            -p licash-hub-service --test contracts --archive-file "$RUNNER_TEMP/contracts.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: regtest-contracts
+          path: ${{ runner.temp }}/contracts.tar.zst
+          if-no-files-found: error
+          # Compressed already.
+          compression-level: 0
+          retention-days: 1
+  # The contracts on Bitcoin Core regtest (mock proofs), a quarter of them
+  # each: some 30 minutes one after another, each test garbling on every
+  # core. Even counts of tests, not of time: 6 to 13 minutes a shard.
+  regtest:
+    needs: regtest-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: regtest (${{ matrix.shard }}/4)
+    steps:
+      # At the build's path: the tests find the repository's scripts there.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: licash
+          persist-credentials: false
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: nextest@0.9.152
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: regtest-contracts
+          path: ${{ runner.temp }}
       - name: Contracts on Bitcoin Core regtest (mock proofs)
         working-directory: licash
-        run: regtest/run.sh
+        env:
+          LICASH_REGTEST_ARCHIVE: ${{ runner.temp }}/contracts.tar.zst
+        run: regtest/run.sh --partition slice:${{ matrix.shard }}/4
 
   # Publishing, from main only, once every job above passed: the services'
   # images to ghcr.io, the app to the main-build prerelease. Versioned
@@ -369,7 +417,7 @@ jobs:
   # Each platform's images on a runner of its architecture where there is
   # one, pushed by digest only: images-tag names them.
   images:
-    needs: [rust, apps, sp1, hub-image, deploy, chain, android, e2e, app-e2e, regtest]
+    needs: [rust, apps, sp1, hub-image, deploy, chain, android, e2e, app-e2e, regtest-build, regtest]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     strategy:
       matrix:
@@ -520,7 +568,7 @@ jobs:
 
   # The app signed, on the main-build prerelease, replaced on each push.
   publish-app:
-    needs: [rust, apps, sp1, hub-image, deploy, chain, android, e2e, app-e2e, regtest]
+    needs: [rust, apps, sp1, hub-image, deploy, chain, android, e2e, app-e2e, regtest-build, regtest]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
