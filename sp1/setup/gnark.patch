@@ -1,3 +1,73 @@
+--- a/backend/groth16/bn254/mpcsetup/lagrange.go
++++ b/backend/groth16/bn254/mpcsetup/lagrange.go
+@@ -17,6 +17,25 @@
+ 	"github.com/consensys/gnark/internal/utils"
+ )
+ 
++// lagrangeParallelFrom is the size of a stage's half from which its
++// butterflies are spread over the cores the recursion leaves idle.
++var lagrangeParallelFrom = 1 << 10
++
++// butterfliesOf runs butterflies on 1..m, on the cores the 2^stage calls of
++// this stage leave idle while stage < maxSplits (the top stages, which
++// would run on one or few), else on this one: each butterfly is of its own
++// pair, whichever core runs it.
++func butterfliesOf(m, stage, maxSplits int, butterflies func(start, end int)) {
++	cpus := runtime.NumCPU() >> stage
++	if stage >= maxSplits || cpus < 2 || m < lagrangeParallelFrom {
++		butterflies(1, m)
++		return
++	}
++	utils.Parallelize(m-1, func(start, end int) {
++		butterflies(start+1, end+1)
++	}, cpus)
++}
++
+ // TODO use gnark-crypto for this op
+ func lagrangeCoeffsG1(powers []curve.G1Affine, size int) []curve.G1Affine {
+ 	coeffs := make([]curve.G1Affine, size)
+@@ -147,12 +166,15 @@
+ 
+ 	butterflyG1(&a[0], &a[m])
+ 
+-	var twiddle big.Int
+-	for i := 1; i < m; i++ {
+-		butterflyG1(&a[i], &a[i+m])
+-		twiddles[stage][i].BigInt(&twiddle)
+-		a[i+m].ScalarMultiplication(&a[i+m], &twiddle)
++	butterflies := func(start, end int) {
++		var twiddle big.Int
++		for i := start; i < end; i++ {
++			butterflyG1(&a[i], &a[i+m])
++			twiddles[stage][i].BigInt(&twiddle)
++			a[i+m].ScalarMultiplication(&a[i+m], &twiddle)
++		}
+ 	}
++	butterfliesOf(m, stage, maxSplits, butterflies)
+ 
+ 	if m == 1 {
+ 		return
+@@ -185,12 +207,15 @@
+ 
+ 	butterflyG2(&a[0], &a[m])
+ 
+-	var twiddle big.Int
+-	for i := 1; i < m; i++ {
+-		butterflyG2(&a[i], &a[i+m])
+-		twiddles[stage][i].BigInt(&twiddle)
+-		a[i+m].ScalarMultiplication(&a[i+m], &twiddle)
++	butterflies := func(start, end int) {
++		var twiddle big.Int
++		for i := start; i < end; i++ {
++			butterflyG2(&a[i], &a[i+m])
++			twiddles[stage][i].BigInt(&twiddle)
++			a[i+m].ScalarMultiplication(&a[i+m], &twiddle)
++		}
+ 	}
++	butterfliesOf(m, stage, maxSplits, butterflies)
+ 
+ 	if m == 1 {
+ 		return
 --- a/backend/groth16/bn254/mpcsetup/phase1.go
 +++ b/backend/groth16/bn254/mpcsetup/phase1.go
 @@ -16,6 +16,7 @@
@@ -72,25 +142,79 @@
  // Seal performs the final contribution and outputs the final parameters.
 --- a/backend/groth16/bn254/mpcsetup/phase2.go
 +++ b/backend/groth16/bn254/mpcsetup/phase2.go
-@@ -11,6 +11,7 @@
+@@ -11,8 +11,10 @@
  	"errors"
  	"fmt"
  	"math/big"
 +	"runtime"
  	"slices"
  
++	"github.com/consensys/gnark-crypto/ecc"
  	curve "github.com/consensys/gnark-crypto/ecc/bn254"
-@@ -155,6 +156,9 @@
+ 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
+ 	"github.com/consensys/gnark-crypto/ecc/bn254/mpcsetup"
+@@ -155,6 +157,60 @@
  // Initialize is to be run by the coordinator
  // It involves no coin tosses. A verifier should
  // simply rerun all the steps
 +// initializeTasks is how many ranges of wires Initialize sums in parallel.
 +var initializeTasks = 4 * runtime.NumCPU()
 +
++// heavyTerms is how many terms make a wire heavy: summed by multi-scalar
++// multiplications rather than term by term, as one task would sum it alone
++// (the constant wire is of most constraints).
++var heavyTerms = 1 << 12
++
++// heavyWire is where a heavy wire is in each matrix: the constraints'
++// indices, and its coefficient's in each.
++type heavyWire struct {
++	l, r, o heavyTermsOf
++}
++
++type heavyTermsOf struct {
++	at, coeff []uint32
++}
++
++func (h *heavyTermsOf) add(i int, t constraint.Term) {
++	h.at = append(h.at, uint32(i))
++	h.coeff = append(h.coeff, uint32(t.CoeffID()))
++}
++
++// sumG1 is Σ coeff·points[at], as its terms one by one sum to.
++func (h *heavyTermsOf) sumG1(res *curve.G1Affine, points []curve.G1Affine, coeffs []fr.Element) {
++	if len(h.at) == 0 {
++		return
++	}
++	gathered := make([]curve.G1Affine, len(h.at))
++	scalars := make([]fr.Element, len(h.at))
++	for k, i := range h.at {
++		gathered[k] = points[i]
++		scalars[k] = coeffs[h.coeff[k]]
++	}
++	if _, err := res.MultiExp(gathered, scalars, ecc.MultiExpConfig{}); err != nil {
++		panic(err)
++	}
++}
++
++func (h *heavyTermsOf) sumG2(res *curve.G2Affine, points []curve.G2Affine, coeffs []fr.Element) {
++	if len(h.at) == 0 {
++		return
++	}
++	gathered := make([]curve.G2Affine, len(h.at))
++	scalars := make([]fr.Element, len(h.at))
++	for k, i := range h.at {
++		gathered[k] = points[i]
++		scalars[k] = coeffs[h.coeff[k]]
++	}
++	if _, err := res.MultiExp(gathered, scalars, ecc.MultiExpConfig{}); err != nil {
++		panic(err)
++	}
++}
++
  func (p *Phase2) Initialize(r1cs *cs.R1CS, commons *SrsCommons) Phase2Evaluations {
  	// TODO @Tabaie option to only compute the phase 2 info and not the evaluations, for a contributor
  
-@@ -163,6 +167,12 @@
+@@ -163,6 +219,12 @@
  		panic("Number of constraints is larger than expected")
  	}
  
@@ -103,7 +227,7 @@
  	accumulateG1 := func(res *curve.G1Affine, t constraint.Term, value *curve.G1Affine) {
  		cID := t.CoeffID()
  		switch cID {
-@@ -176,9 +186,7 @@
+@@ -176,9 +238,7 @@
  			res.Add(res, value).Add(res, value)
  		default:
  			var tmp curve.G1Affine
@@ -114,7 +238,7 @@
  			res.Add(res, &tmp)
  		}
  	}
-@@ -196,9 +204,7 @@
+@@ -196,9 +256,7 @@
  			res.Add(res, value).Add(res, value)
  		default:
  			var tmp curve.G2Affine
@@ -125,7 +249,7 @@
  			res.Add(res, &tmp)
  		}
  	}
-@@ -221,30 +227,45 @@
+@@ -221,30 +279,99 @@
  	aB := make([]curve.G1Affine, nWires)
  	C := make([]curve.G1Affine, nWires)
  
@@ -150,16 +274,69 @@
 -		// C
 -		for _, t := range c.O {
 -			accumulateG1(&C[t.WireID()], t, &coeffTau1[i])
-+	// In parallel, each task the wires of a range: it walks all the
-+	// constraints, and adds those of its wires only, in the order they come,
-+	// so that each wire's sums are those of the sequential walk.
++	// The heavy wires, of more terms than heavyTerms, and their terms.
++	terms := make([]uint32, nWires)
++	{
++		it := r1cs.GetR1CIterator()
++		for c := it.Next(); c != nil; c = it.Next() {
++			for _, l := range []constraint.LinearExpression{c.L, c.R, c.O} {
++				for _, t := range l {
++					terms[t.WireID()]++
++				}
++			}
++		}
++	}
++	heavy := make(map[int]*heavyWire)
++	isHeavy := make([]bool, nWires)
++	for w, n := range terms {
++		if int(n) > heavyTerms {
++			heavy[w] = new(heavyWire)
++			isHeavy[w] = true
+ 		}
+-		i++
+ 	}
++	terms = nil
++	if len(heavy) > 0 {
++		i := 0
++		it := r1cs.GetR1CIterator()
++		for c := it.Next(); c != nil; c = it.Next() {
++			for _, t := range c.L {
++				if h, ok := heavy[t.WireID()]; ok {
++					h.l.add(i, t)
++				}
++			}
++			for _, t := range c.R {
++				if h, ok := heavy[t.WireID()]; ok {
++					h.r.add(i, t)
++				}
++			}
++			for _, t := range c.O {
++				if h, ok := heavy[t.WireID()]; ok {
++					h.o.add(i, t)
++				}
++			}
++			i++
++		}
++	}
++	// Each one's sums, each a multi-scalar multiplication on all cores.
++	for w, h := range heavy {
++		h.l.sumG1(&evals.G1.A[w], coeffTau1, r1cs.Coefficients)
++		h.l.sumG1(&bA[w], coeffBetaTau1, r1cs.Coefficients)
++		h.r.sumG1(&evals.G1.B[w], coeffTau1, r1cs.Coefficients)
++		h.r.sumG2(&evals.G2.B[w], coeffTau2, r1cs.Coefficients)
++		h.r.sumG1(&aB[w], coeffAlphaTau1, r1cs.Coefficients)
++		h.o.sumG1(&C[w], coeffTau1, r1cs.Coefficients)
++		heavy[w] = nil // its terms freed
++	}
++
++	// The others in parallel, each task the wires of a range: it walks all
++	// the constraints, and adds those of its wires only, in the order they
++	// come, so that each wire's sums are those of the sequential walk.
 +	utils.Parallelize(nWires, func(start, end int) {
 +		mine := func(t constraint.Term) bool {
 +			w := int(t.WireID())
-+			return start <= w && w < end
- 		}
--		i++
--	}
++			return start <= w && w < end && !isHeavy[w]
++		}
 +		i := 0
 +		it := r1cs.GetR1CIterator()
 +		for c := it.Next(); c != nil; c = it.Next() {
@@ -196,7 +373,15 @@
  	_, _, g1, g2 := curve.Generators()
 --- a/backend/groth16/bn254/mpcsetup/setup_test.go
 +++ b/backend/groth16/bn254/mpcsetup/setup_test.go
-@@ -473,3 +473,28 @@
+@@ -9,6 +9,7 @@
+ 	"bytes"
+ 	"fmt"
+ 	"io"
++	"math"
+ 	"math/big"
+ 	"slices"
+ 	"sync"
+@@ -473,3 +474,53 @@
  
  	require.NoError(t, p0.Verify(&p1))
  }
@@ -217,11 +402,36 @@
 +		evals := p.Initialize(ccs, &commons)
 +		return p, evals
 +	}
++	defer func(was int) { heavyTerms = was }(heavyTerms)
++	heavyTerms = math.MaxInt
 +	p, evals := initialize(1)
 +	require.NotEmpty(t, evals.G1.CKK, "a circuit with no commitment")
-+	for _, tasks := range []int{2, 7, 64, 1 << 20} {
-+		q, qEvals := initialize(tasks)
-+		require.Equal(t, p, q, "%d tasks", tasks)
-+		require.Equal(t, evals, qEvals, "%d tasks", tasks)
++	// And its heavy wires by multi-scalar multiplications, the same: none,
++	// those of more than 2, 1 or no term.
++	for _, heavy := range []int{math.MaxInt, 2, 1, 0} {
++		heavyTerms = heavy
++		for _, tasks := range []int{1, 2, 7, 64, 1 << 20} {
++			q, qEvals := initialize(tasks)
++			require.Equal(t, p, q, "%d tasks, heavy of %d", tasks, heavy)
++			require.Equal(t, evals, qEvals, "%d tasks, heavy of %d", tasks, heavy)
++		}
++	}
++}
++
++// The Lagrange basis is the same whether a stage's butterflies are spread
++// over the cores or not.
++func TestLagrangeInParallel(t *testing.T) {
++	var p1 Phase1
++	p1.Initialize(1 << 9)
++	p1.Contribute()
++	commons := p1.Seal([]byte("beacon"))
++	defer func(was int) { lagrangeParallelFrom = was }(lagrangeParallelFrom)
++	for _, size := range []int{8, 64, 512} {
++		lagrangeParallelFrom = math.MaxInt
++		g1 := lagrangeCoeffsG1(commons.G1.Tau, size)
++		g2 := lagrangeCoeffsG2(commons.G2.Tau, size)
++		lagrangeParallelFrom = 2
++		require.Equal(t, g1, lagrangeCoeffsG1(commons.G1.Tau, size), "%d", size)
++		require.Equal(t, g2, lagrangeCoeffsG2(commons.G2.Tau, size), "%d", size)
 +	}
 +}
