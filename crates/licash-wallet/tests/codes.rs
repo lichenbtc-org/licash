@@ -323,3 +323,42 @@ async fn a_hub_raising_its_fee_past_what_was_approved_is_paid_nothing() {
     assert!(paid.unwrap().kept);
     assert_eq!(held(&alice), Msat::sats(77));
 }
+
+/// A send within a fee ([`licash_wallet::Wallet::send_within`]), as an
+/// observatory's move quoted: a hub raising its fee past it is paid
+/// nothing, and within it the payment goes through.
+#[tokio::test]
+async fn a_send_within_a_fee_pays_no_hub_raising_it_past() {
+    let net = Net::new();
+    net.start(
+        HUB,
+        Fee {
+            base: Msat::sats(3),
+            ppm: 0,
+        },
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, bob) = (wallet(&net, &dir, "alice", 1), wallet(&net, &dir, "bob", 2));
+    *net.stale.lock().unwrap() = Some(Fee {
+        base: Msat::sats(0),
+        ppm: 0,
+    });
+    alice.add_hub(HUB).await.unwrap();
+    *net.stale.lock().unwrap() = None;
+    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
+
+    let refused = (alice.send_within(HUB, &bob.address(), Msat::sats(20), Msat::sats(2))).await;
+    match refused {
+        Err(Error::FeeRose { agreed, asked, .. }) => {
+            assert_eq!((agreed, asked), (Msat::sats(2), Msat::sats(3)))
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(held(&alice), Msat::sats(100), "nothing paid");
+
+    let paid = alice
+        .send_within(HUB, &bob.address(), Msat::sats(20), Msat::sats(3))
+        .await;
+    assert!(paid.is_ok(), "{paid:?}");
+    assert_eq!(held(&alice), Msat::sats(77));
+}

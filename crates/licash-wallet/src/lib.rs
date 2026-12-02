@@ -1396,6 +1396,20 @@ impl<T: Transport> Wallet<T> {
         self.send_with(url, payee, amount, None, None, None).await
     }
 
+    /// [`Wallet::send`], refused as [`Error::FeeRose`], nothing paid, if
+    /// its fee would pass `max_fee`, the new fees of a hub refusing the
+    /// first included: so that a hub raising its fee after it was quoted
+    /// is not paid more than agreed.
+    pub async fn send_within(
+        &self,
+        url: &str,
+        payee: &Address,
+        amount: Msat,
+        max_fee: Msat,
+    ) -> Result<Paid, Error> {
+        (self.send_with(url, payee, amount, None, None, Some(max_fee))).await
+    }
+
     /// [`Wallet::send`], its hub asked to keep the payment for its payee if
     /// `delivered`, then mailed to the payee's mailbox it holds, if any,
     /// unless the payee collects it ([`delivery`]), with `note` if any.

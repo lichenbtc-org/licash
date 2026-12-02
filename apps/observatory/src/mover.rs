@@ -697,8 +697,10 @@ impl<T: Transport + 'static> Mover<T> {
         let (from, to) = (self.url(&plan.source), self.url(&plan.target));
         match plan.kind {
             Kind::Hub => {
+                // Within the fee the budget took it for: a hub asking more
+                // since is refused, nothing paid.
                 let paid = wallet
-                    .send(from, &wallet.address(), plan.amount)
+                    .send_within(from, &wallet.address(), plan.amount, plan.quoted)
                     .await
                     .map_err(said)?;
                 // Kept as it is made, paying the wallet itself: received
