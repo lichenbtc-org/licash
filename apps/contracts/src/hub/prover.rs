@@ -134,6 +134,7 @@ const RETRY: Duration = Duration::from_secs(60);
 const REPROBE: Duration = Duration::from_secs(15 * 60);
 
 use super::chain::HubChain;
+use super::remote::{self, Remote};
 use super::setups::Setups;
 use super::Alert;
 
@@ -149,7 +150,7 @@ pub(super) struct Speed {
 }
 
 impl Speed {
-    fn from_json(v: &serde_json::Value) -> Option<Self> {
+    pub(super) fn from_json(v: &serde_json::Value) -> Option<Self> {
         Some(Self {
             device: v["device"].as_str()?.to_owned(),
             segment_cycles: v["segment_cycles"].as_u64().filter(|c| *c > 0)?,
@@ -257,33 +258,98 @@ pub(super) fn spacing(profile: ChainProfile) -> f64 {
 
 /// A proof to plan: the last tip at which it must exist (its assertion
 /// broadcast then confirms in time), the height from which it can be made
-/// (its response and disclosure buried), and its seconds left.
+/// (its response and disclosure buried), its cycles and the seconds it
+/// was proven for already, and whether only the hub's own prover makes it
+/// (under its holder's own setup, which no rented machine holds).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Work {
     pub deadline: u32,
     pub release: u32,
-    pub seconds: f64,
+    pub cycles: u64,
+    pub elapsed: f64,
+    pub local: bool,
 }
 
-/// Which of `jobs` the one prover makes in time, made earliest deadline
-/// first (then by id) from `tip`, a block every `spacing` seconds: a job
-/// that would finish late is left out, and takes no time from those after.
-pub(super) fn plan(jobs: &[([u8; 32], Work)], tip: u32, spacing: f64) -> HashMap<[u8; 32], bool> {
+/// Who proves, as planned: a prover free from `at` seconds from now, of
+/// `speed`; the hub's own (`local`) or a machine it rents.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Lane {
+    pub at: f64,
+    pub speed: Speed,
+    pub local: bool,
+    /// The slot it is ([`LOCAL`], or a machine's): none for one not
+    /// rented yet.
+    pub slot: Option<u64>,
+}
+
+impl Work {
+    fn seconds(&self, speed: &Speed) -> f64 {
+        (speed.seconds(self.cycles) - self.elapsed).max(0.0)
+    }
+}
+
+/// The lane each of `jobs` is made on in time, if any: made earliest
+/// deadline first (then by id) from `tip`, a block every `spacing` seconds,
+/// each on the lane that finishes it first. A job that would finish late
+/// on every lane is left out, and takes no time from those after. With one
+/// lane, the one prover proving one proof after another.
+pub(super) fn schedule(
+    jobs: &[([u8; 32], Work)],
+    lanes: &[Lane],
+    tip: u32,
+    spacing: f64,
+) -> HashMap<[u8; 32], Option<usize>> {
     let mut order: Vec<_> = jobs.iter().collect();
     order.sort_by_key(|(id, w)| (w.deadline, *id));
-    let mut t = 0.0;
-    let mut fits = HashMap::new();
+    let mut free: Vec<f64> = lanes.iter().map(|l| l.at).collect();
+    let mut placed = HashMap::new();
     for (id, w) in order {
-        let start = f64::max(t, f64::from(w.release.saturating_sub(tip)) * spacing);
-        let end = start + w.seconds;
+        let release = f64::from(w.release.saturating_sub(tip)) * spacing;
         let by = f64::from((w.deadline + 1).saturating_sub(tip)) * spacing;
-        let fit = w.deadline >= tip && end <= by;
-        if fit {
-            t = end;
+        let best = lanes
+            .iter()
+            .enumerate()
+            .filter(|(_, lane)| lane.local || !w.local)
+            .map(|(i, lane)| (i, f64::max(free[i], release) + w.seconds(&lane.speed)))
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let lane = best.filter(|(_, end)| w.deadline >= tip && *end <= by);
+        if let Some((i, end)) = lane {
+            free[i] = end;
         }
-        fits.insert(*id, fit);
+        placed.insert(*id, lane.map(|(i, _)| i));
     }
-    fits
+    placed
+}
+
+/// Which of `jobs` are made in time on `lanes` ([`schedule`]).
+pub(super) fn plan(
+    jobs: &[([u8; 32], Work)],
+    lanes: &[Lane],
+    tip: u32,
+    spacing: f64,
+) -> HashMap<[u8; 32], bool> {
+    schedule(jobs, lanes, tip, spacing)
+        .into_iter()
+        .map(|(id, lane)| (id, lane.is_some()))
+        .collect()
+}
+
+/// The seconds `lanes` take to make one proof of each of `cycles`, all
+/// free now, each on the lane that finishes it first.
+fn makespan(cycles: &[u64], lanes: &[Lane]) -> f64 {
+    let mut free: Vec<f64> = lanes.iter().map(|l| l.at).collect();
+    let mut sorted = cycles.to_vec();
+    // The largest first: the closest to the best of list scheduling.
+    sorted.sort_unstable_by(|a, b| b.cmp(a));
+    for c in sorted {
+        let best = (0..lanes.len())
+            .map(|i| (i, free[i] + lanes[i].speed.seconds(c)))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, end)) = best {
+            free[i] = end;
+        }
+    }
+    free.into_iter().fold(0.0, f64::max)
 }
 
 /// A proof the hub committed to: its response is on chain.
@@ -299,6 +365,8 @@ struct Job {
     seen: u64,
     /// While failing: when to try again.
     retry: Option<Instant>,
+    /// How many times its proof failed in a row.
+    failures: u32,
 }
 
 /// A claim the hub would respond to, if its prover has room: what
@@ -313,15 +381,76 @@ struct Candidate {
     release: u32,
 }
 
+/// The slot of the hub's own prover; a machine rented is another.
+pub(super) const LOCAL: u64 = 0;
+
+/// What a rented machine's proof is planned to take over what its
+/// reference's benchmark says ([`Pool::speed`]): machines differ, and one
+/// slower than that is let go of.
+pub(super) const RENTED_MARGIN: f64 = 1.5;
+
+/// The machines the hub may rent to prove, as its operator configured
+/// them: planned for from the moment it may rent them, as being up only
+/// after `lead`, whether rented or not.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Pool {
+    /// The most rented at once.
+    pub machines: usize,
+    /// Seconds from a rent to a machine proving, at worst.
+    pub lead: f64,
+    /// The benchmark rented machines are planned by ([`RENTED_MARGIN`]
+    /// slower), once measured: the hub's own GPU's, or a rented one's.
+    pub speed: Option<Speed>,
+    /// Why there is none yet.
+    pub why: String,
+}
+
+/// A machine rented, as the prover sees it.
+#[derive(Debug)]
+struct Machine {
+    /// When it is to prove at the latest, while it boots; none once it
+    /// proves.
+    booting: Option<Instant>,
+    /// Let go of: its slot stops.
+    stop: bool,
+    /// Since when it has had nothing to run.
+    idle: Instant,
+}
+
+/// What renting asks of the hub now ([`Prover::wanted`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Want {
+    /// Machines to rent now.
+    pub rent: usize,
+    /// A machine to let go of, idle and not needed.
+    pub release: Option<u64>,
+}
+
+/// A machine idle this long, and not needed, is let go of.
+const IDLE: Duration = Duration::from_secs(10 * 60);
+/// A machine rented later rather than now is planned as up this much
+/// after one rented now: renting waits for need.
+const DEFER: f64 = 10.0 * 60.0;
+
+/// What a slot reports of a machine to the renting ([`Prover::serve`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Report {
+    /// It made a proof or a batch: it does its work.
+    Did(u64),
+    /// It failed (unreachable, too slow, its proof false): it is let go
+    /// of, its work made elsewhere.
+    Lost(u64, String),
+    /// It stopped, let go of.
+    Stopped(u64),
+}
+
 #[derive(Default)]
 struct State {
     readiness: Option<Readiness>,
     jobs: HashMap<[u8; 32], Job>,
     candidates: HashMap<[u8; 32], Candidate>,
-    /// The job being proved, since when.
-    running: Option<([u8; 32], Instant)>,
-    /// Set to stop the running job: no longer needed.
-    cancel: bool,
+    /// The jobs being proved: since when, on which slot.
+    running: HashMap<[u8; 32], (Instant, u64)>,
     /// Polls of every contract completed.
     polls: u64,
     tip: u32,
@@ -338,13 +467,26 @@ struct State {
     /// ([`Prover::scale`]): 1 unless told.
     scale: Option<f64>,
     /// Whether the operator was told that proofs committed to are made in
-    /// time only by the machines it counts on beside the hub's own.
+    /// time only by the machines it counts on beside the hub's own, or,
+    /// renting, not even with all it may rent.
     renting: bool,
     /// The contracts under their holder's own setup, its digest
     /// ([`Prover::under_setup`]): proven under it.
     own: HashMap<[u8; 32], [u8; 32]>,
     /// After a failed test of a holder's setup: when to test again.
     setup_retry: Option<Instant>,
+    /// The machines it may rent, if its operator configured any.
+    pool: Option<Pool>,
+    /// The machines rented, by slot.
+    machines: std::collections::BTreeMap<u64, Machine>,
+    /// The slot the next machine rented is.
+    next_slot: u64,
+    /// The slot proving a batch of the header chain or testing a setup:
+    /// one at a time.
+    background: Option<u64>,
+    /// Which machine made each proof made by one: let go of if it does not
+    /// verify.
+    made_by: HashMap<[u8; 32], u64>,
 }
 
 struct Inner {
@@ -366,6 +508,26 @@ struct Inner {
     /// The holders' own setups the hub keeps, if it opens contracts under
     /// them: tested here, when no dispute's proof is to be made.
     setups: OnceLock<Arc<Setups>>,
+    /// Where the slots of rented machines report to ([`Prover::serve`]).
+    reports: OnceLock<Arc<dyn Fn(Report) + Send + Sync>>,
+}
+
+/// Where a slot proves: here, or on a machine rented.
+enum Exec {
+    Local,
+    Remote(Remote),
+}
+
+/// How a job on a slot ended.
+#[derive(Debug)]
+enum Ran {
+    Done,
+    /// Stopped: no longer needed, or its slot let go of.
+    Stopped,
+    /// The prover failed on it.
+    Failed(anyhow::Error),
+    /// The machine failed: the job is to be made elsewhere.
+    Lost(String),
 }
 
 /// Those of `programs` that `probe` doesn't install.
@@ -391,6 +553,7 @@ fn installed(probe: &serde_json::Value) -> Vec<[u8; 32]> {
 }
 
 /// The hub's one prover: see the module.
+#[derive(Clone)]
 pub(super) struct Prover(Arc<Inner>);
 
 impl Prover {
@@ -436,6 +599,7 @@ impl Prover {
             wake: Condvar::new(),
             alert: OnceLock::new(),
             setups: OnceLock::new(),
+            reports: OnceLock::new(),
         });
         let worker = inner.clone();
         std::thread::Builder::new()
@@ -450,8 +614,11 @@ impl Prover {
     pub fn alert_with(&self, f: Arc<Alert>) {
         let _ = self.0.alert.set(f);
         // Found not ready before: told now.
-        let readiness = self.0.state().readiness.clone();
-        if let Some(Readiness::NotReady(why)) = readiness {
+        let (readiness, renting) = {
+            let s = self.0.state();
+            (s.readiness.clone(), s.pool.is_some())
+        };
+        if let (Some(Readiness::NotReady(why)), false) = (readiness, renting) {
             self.0.alert(&not_ready(&why));
         }
     }
@@ -489,24 +656,31 @@ impl Prover {
     /// benchmark's input, 15 headers) the prover makes in `blocks`: what
     /// bounds the exits it can contest at once. None until it is ready.
     pub fn defendable(&self, blocks: u32) -> Option<u64> {
-        let speed = self.0.state().speed()?;
-        let seconds = speed.seconds(cycles(HEADER_CYCLES, 15, 33_600));
-        Some((f64::from(blocks) * self.0.spacing / seconds) as u64)
+        let lanes = self.0.state().lanes();
+        if lanes.is_empty() {
+            return None;
+        }
+        let window = f64::from(blocks) * self.0.spacing;
+        let each = cycles(HEADER_CYCLES, 15, 33_600);
+        let made = lanes
+            .iter()
+            .map(|l| ((window - l.at).max(0.0) / l.speed.seconds(each)) as u64)
+            .sum();
+        Some(made)
     }
 
-    /// The seconds proofs of each of `cycles`, made one after another,
-    /// take, and the seconds the prover has in `blocks`; why not if it
-    /// isn't ready.
+    /// The seconds proofs of each of `cycles` take, made by the hub's own
+    /// prover one after another and by each machine it may rent once up,
+    /// and the seconds the prover has in `blocks`; why not if it isn't
+    /// ready.
     pub fn room(&self, cycles: &[u64], blocks: u32) -> Result<(f64, f64), String> {
         let s = self.0.state();
-        let speed = match (s.speed(), &s.readiness) {
-            (Some(speed), _) => speed,
-            (None, Some(Readiness::NotReady(why))) => return Err(why.clone()),
-            (None, _) => return Err("it is being probed".into()),
-        };
+        if let Some(why) = s.unready() {
+            return Err(why);
+        }
+        let lanes = s.lanes();
         drop(s);
-        let need = cycles.iter().map(|c| speed.seconds(*c)).sum();
-        Ok((need, f64::from(blocks) * self.0.spacing))
+        Ok((makespan(cycles, &lanes), f64::from(blocks) * self.0.spacing))
     }
 
     /// Plan with each proof taking `by` times what the prover's benchmark
@@ -519,6 +693,170 @@ impl Prover {
     /// once.
     pub fn scale(&self, by: f64) {
         self.0.state().scale.get_or_insert(by);
+    }
+
+    /// Prove also on machines rented from `pool`, its slots telling
+    /// `reports` of each. Set once, before any claim is admitted, and not
+    /// with proofs scaled below their benchmark ([`Prover::scale`]): the
+    /// machines rented are what that stood for.
+    pub fn rent_with(&self, pool: Pool, reports: Arc<dyn Fn(Report) + Send + Sync>) -> Result<()> {
+        self.check_renting()?;
+        let _ = self.0.reports.set(reports);
+        self.0.state().pool.get_or_insert(pool);
+        self.0.wake.notify_all();
+        Ok(())
+    }
+
+    /// Whether the hub may rent machines to prove, as its proofs are
+    /// scaled.
+    pub fn check_renting(&self) -> Result<()> {
+        let scale = self.0.state().scale.unwrap_or(1.0);
+        ensure!(
+            scale >= 1.0,
+            "proofs scaled by {scale} (--contracts-proof-scale) count on machines its \
+             operator rents; renting, the hub plans with those it may rent instead: a \
+             scale of 1 or more"
+        );
+        Ok(())
+    }
+
+    /// The program the hub's proofs are of.
+    pub fn program(&self) -> [u8; 32] {
+        self.0.program
+    }
+
+    /// Whether a machine rented proves as the hub's own would, by its
+    /// probe's report (`probe`): on a GPU, with no problem, its programs
+    /// installed. Not: why, and whether the image is at fault (a program
+    /// missing on every machine of it) rather than the machine.
+    pub fn fits_machine(&self, probe: &serde_json::Value) -> Result<(), (String, bool)> {
+        let mut programs = vec![self.0.program];
+        programs.extend(self.0.chain_program);
+        let missing = uninstalled(probe, &programs);
+        if !missing.is_empty() {
+            let ids: Vec<_> = missing.iter().map(hex::encode).collect();
+            return Err((
+                format!("its image lacks the programs {}", ids.join(", ")),
+                true,
+            ));
+        }
+        let problems: Vec<&str> = probe["problems"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.as_str())
+            .collect();
+        if !problems.is_empty() {
+            return Err((problems.join("; "), false));
+        }
+        match probe["device"].as_str() {
+            Some("cpu") | None => Err(("it has no GPU it can prove on".into(), false)),
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// The benchmark machines rented are planned by, once measured
+    /// ([`RENTED_MARGIN`] slower), or why there is none yet.
+    pub fn reference(&self, speed: Result<Speed, String>) {
+        if let Some(pool) = self.0.state().pool.as_mut() {
+            match speed {
+                Ok(speed) => {
+                    pool.speed = Some(speed);
+                    pool.why.clear();
+                }
+                Err(why) => pool.why = why,
+            }
+        }
+        self.0.wake.notify_all();
+    }
+
+    /// The hub's own prover's benchmark, if it proves on a GPU: what
+    /// machines rented, of GPUs too, are planned by.
+    pub fn own_gpu(&self) -> Option<Speed> {
+        match &self.0.state().readiness {
+            Some(Readiness::Ready(speed)) if speed.device != "cpu" => Some(speed.clone()),
+            _ => None,
+        }
+    }
+
+    /// Whether the hub's own prover was probed (ready or not).
+    pub fn probed(&self) -> bool {
+        self.0.state().readiness.is_some()
+    }
+
+    /// What renting is to do now ([`Want`]).
+    pub fn wanted(&self) -> Want {
+        let s = self.0.state();
+        let now = Instant::now();
+        let runnable = s.jobs.iter().any(|(id, j)| {
+            j.frozen
+                && !j.proven
+                && j.deadline >= s.tip
+                && j.retry.is_none_or(|r| r <= now)
+                && !s.running.contains_key(id)
+                && !s.own.contains_key(id)
+        });
+        let due = runnable || (s.speed().is_none() && s.background.is_none() && self.0.batch_due());
+        s.wanted(self.0.spacing, due)
+    }
+
+    /// A machine being rented, to prove from `up_by` at the latest: its
+    /// slot, planned as proving then.
+    pub fn renting(&self, up_by: Instant) -> u64 {
+        let mut s = self.0.state();
+        s.next_slot += 1;
+        let slot = s.next_slot;
+        let machine = Machine {
+            booting: Some(up_by),
+            stop: false,
+            idle: Instant::now(),
+        };
+        s.machines.insert(slot, machine);
+        slot
+    }
+
+    /// The machine of `slot` is up, reached by `remote`: it proves, on a
+    /// thread of its own, until let go of or lost. Once its slot stops it
+    /// tells [`Report::Stopped`]. False if the slot was let go of before.
+    pub fn up(&self, slot: u64, remote: Remote) -> bool {
+        match self.0.state().machines.get_mut(&slot) {
+            Some(m) if !m.stop => {
+                m.booting = None;
+                m.idle = Instant::now();
+            }
+            _ => return false,
+        }
+        let inner = self.0.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("prover-{slot}"))
+            .spawn(move || {
+                inner.prove_all(slot, &Exec::Remote(remote));
+                inner.state().machines.remove(&slot);
+                inner.report(Report::Stopped(slot));
+                inner.wake.notify_all();
+            });
+        let up = spawned.is_ok();
+        if let Err(e) = spawned {
+            self.0.state().machines.remove(&slot);
+            tracing::error!(slot, "no thread for a machine rented: {e}");
+        }
+        self.0.wake.notify_all();
+        up
+    }
+
+    /// Let go of the machine of `slot`: its job, if any, stopped, to be
+    /// made elsewhere. One still booting is forgotten at once.
+    pub fn release(&self, slot: u64) {
+        let mut s = self.0.state();
+        match s.machines.get_mut(&slot) {
+            Some(m) if m.booting.is_some() => {
+                s.machines.remove(&slot);
+            }
+            Some(m) => m.stop = true,
+            None => {}
+        }
+        drop(s);
+        self.0.wake.notify_all();
     }
 
     /// A prover of `speed`, ready, proving nothing, on a chain of a
@@ -537,6 +875,7 @@ impl Prover {
             wake: Condvar::new(),
             alert: OnceLock::new(),
             setups: OnceLock::new(),
+            reports: OnceLock::new(),
         });
         inner.state().readiness = Some(Readiness::Ready(speed));
         Self(inner)
@@ -614,8 +953,15 @@ impl Prover {
             "contract {}: the prover's proof was rejected ({why}): proving again",
             crate::hex_id(id)
         ));
-        if let Some(job) = self.0.state().jobs.get_mut(id) {
+        let mut s = self.0.state();
+        if let Some(job) = s.jobs.get_mut(id) {
             job.proven = false;
+        }
+        // Made by a machine: it is let go of, as one that lies.
+        let maker = s.made_by.remove(id);
+        drop(s);
+        if let Some(slot) = maker {
+            self.0.lose(slot, &format!("its proof was rejected: {why}"));
         }
         self.0.wake.notify_all();
         Ok(())
@@ -650,6 +996,7 @@ impl Prover {
             proven,
             seen,
             retry: None,
+            failures: 0,
         });
         job.deadline = deadline;
         job.release = release;
@@ -657,9 +1004,10 @@ impl Prover {
         job.frozen = frozen;
         job.proven = proven;
         job.seen = seen;
-        let fits = match s.speed() {
-            Some(speed) if !proven => plan(&s.committed(&speed), s.tip, self.0.spacing)[id],
-            _ => true,
+        let lanes = s.lanes();
+        let fits = match lanes.is_empty() || proven {
+            true => true,
+            false => plan(&s.committed(), &lanes, s.tip, self.0.spacing)[id],
         };
         drop(s);
         self.0.wake.notify_all();
@@ -700,17 +1048,25 @@ impl Prover {
                 release,
             },
         );
-        let speed = match (s.speed(), &s.readiness) {
-            (Some(speed), _) => speed,
-            (None, Some(Readiness::NotReady(why))) => {
-                return Admission::Withhold(format!("the prover is not ready: {why}"))
-            }
-            (None, _) => return Admission::Wait,
-        };
+        if s.probing() {
+            return Admission::Wait;
+        }
+        if let Some(why) = s.unready() {
+            return Admission::Withhold(format!("the prover is not ready: {why}"));
+        }
+        let lanes = s.lanes();
         let lacking = s.installed.as_ref().is_some_and(|i| !i.contains(program));
         if lacking || s.uninstalled.contains(program) {
             let program = hex::encode(program);
             return Admission::Withhold(format!("its program, {program}, is not installed"));
+        }
+        let own = s.own.contains_key(id);
+        if own && s.speed().is_none() {
+            return Admission::Withhold(
+                "it is under its holder's own setup, which only the hub's own prover proves \
+                 with, and it is not ready"
+                    .into(),
+            );
         }
         if let Some(digest) = s.own.get(id) {
             let ready = self.0.setups.get().and_then(|setups| setups.ready(digest));
@@ -724,7 +1080,7 @@ impl Prover {
         if first == polls {
             return Admission::Wait;
         }
-        let mut before = s.committed(&speed);
+        let mut before = s.committed();
         let larger = s.candidates.iter().filter(|(other, o)| {
             *other != id && o.seen + 1 >= polls && (o.stake, *id) > (stake, **other)
         });
@@ -733,25 +1089,34 @@ impl Prover {
                 let work = Work {
                     deadline: o.deadline,
                     release: o.release,
-                    seconds: speed.seconds(o.cycles),
+                    cycles: o.cycles,
+                    elapsed: 0.0,
+                    local: s.own.contains_key(other),
                 };
                 (*other, work)
             })
             .collect();
         before.extend(larger);
-        let fitted = plan(&before, s.tip, self.0.spacing);
+        let fitted = plan(&before, &lanes, s.tip, self.0.spacing);
         let mut with = before;
         let work = Work {
             deadline,
             release,
-            seconds: speed.seconds(cycles),
+            cycles,
+            elapsed: 0.0,
+            local: own,
         };
         with.push((*id, work));
-        let fits = plan(&with, s.tip, self.0.spacing);
+        let fits = plan(&with, &lanes, s.tip, self.0.spacing);
         if !fits[id] {
+            let fastest = lanes
+                .iter()
+                .filter(|l| l.local || !own)
+                .map(|l| work.seconds(&l.speed))
+                .fold(f64::INFINITY, f64::min);
             return Admission::Withhold(format!(
                 "its proof (about {:.0} min) would not be made in time",
-                work.seconds / 60.0
+                fastest / 60.0
             ));
         }
         if fitted.iter().any(|(other, fit)| *fit && !fits[other]) {
@@ -781,11 +1146,7 @@ impl Prover {
             ..
         } = &mut *s;
         own.retain(|id, _| jobs.contains_key(id) || candidates.contains_key(id));
-        if let Some((id, _)) = s.running {
-            if !s.jobs.contains_key(&id) {
-                s.cancel = true;
-            }
-        }
+        // A running job forgotten is stopped by its slot ([`Inner::stops`]).
         let rent = s.to_rent(self.0.spacing);
         let told = std::mem::replace(&mut s.renting, rent.is_some());
         drop(s);
@@ -796,7 +1157,7 @@ impl Prover {
 }
 
 impl State {
-    /// The speed the hub plans with, once its prover is ready: the one
+    /// The hub's own prover's speed as planned with, once ready: the one
     /// measured, as its operator scales it ([`Prover::scale`]).
     fn speed(&self) -> Option<Speed> {
         match &self.readiness {
@@ -805,17 +1166,162 @@ impl State {
         }
     }
 
-    /// What to tell the operator if, of the proofs committed to that the
-    /// plan makes in time, the hub's own prover alone would make some
-    /// late: they count on the machines its operator scaled it for.
+    /// A rented machine's speed as planned with, once its reference is
+    /// measured.
+    fn rented_speed(&self) -> Option<Speed> {
+        let reference = self.pool.as_ref()?.speed.as_ref()?;
+        Some(reference.scaled(RENTED_MARGIN * self.scale.unwrap_or(1.0)))
+    }
+
+    /// Who the hub plans its admissions with: its own prover, if ready,
+    /// and each machine it may rent as up only after the pool's lead,
+    /// rented or not. None: not ready.
+    fn lanes(&self) -> Vec<Lane> {
+        let mut lanes: Vec<Lane> = self
+            .speed()
+            .map(|speed| Lane {
+                at: 0.0,
+                speed,
+                local: true,
+                slot: Some(LOCAL),
+            })
+            .into_iter()
+            .collect();
+        if let (Some(pool), Some(speed)) = (&self.pool, self.rented_speed()) {
+            lanes.extend((0..pool.machines).map(|_| Lane {
+                at: pool.lead,
+                speed: speed.clone(),
+                local: false,
+                slot: None,
+            }));
+        }
+        lanes
+    }
+
+    /// Why the hub is not ready to prove, if it is not: no lane.
+    fn unready(&self) -> Option<String> {
+        if !self.lanes().is_empty() {
+            return None;
+        }
+        let own = match &self.readiness {
+            Some(Readiness::NotReady(why)) => Some(why.clone()),
+            Some(Readiness::Ready(_)) => None,
+            None => Some("it is being probed".into()),
+        };
+        let rented = self.pool.as_ref().map(|pool| pool.why.clone());
+        Some(match (own, rented) {
+            (Some(own), Some(rented)) => format!("{own}; no machine to rent yet: {rented}"),
+            (Some(why), None) | (None, Some(why)) => why,
+            (None, None) => "no prover".into(),
+        })
+    }
+
+    /// Whether the hub's own prover is still being probed, with nothing
+    /// else to prove with.
+    fn probing(&self) -> bool {
+        self.readiness.is_none() && self.lanes().is_empty()
+    }
+
+    /// Who proves now: the hub's own prover, if ready, and the machines
+    /// rented, each free once its job is done or it is up.
+    fn present(&self) -> Vec<Lane> {
+        let now = Instant::now();
+        let left = |slot: u64, speed: &Speed| {
+            self.running
+                .iter()
+                .filter(|(_, (_, on))| *on == slot)
+                .filter_map(|(id, (since, _))| {
+                    let job = self.jobs.get(id)?;
+                    Some((speed.seconds(job.cycles) - since.elapsed().as_secs_f64()).max(0.0))
+                })
+                .fold(0.0, f64::max)
+        };
+        let mut lanes = Vec::new();
+        if let Some(speed) = self.speed() {
+            lanes.push(Lane {
+                at: left(LOCAL, &speed),
+                speed,
+                local: true,
+                slot: Some(LOCAL),
+            });
+        }
+        if let Some(speed) = self.rented_speed() {
+            for (slot, m) in self.machines.iter().filter(|(_, m)| !m.stop) {
+                let at = match m.booting {
+                    Some(up) => up.saturating_duration_since(now).as_secs_f64(),
+                    None => left(*slot, &speed),
+                };
+                lanes.push(Lane {
+                    at,
+                    speed: speed.clone(),
+                    local: false,
+                    slot: Some(*slot),
+                });
+            }
+        }
+        lanes
+    }
+
+    /// `n` machines not rented yet, up `at` seconds from now.
+    fn unrented(&self, n: usize, at: f64) -> Vec<Lane> {
+        let Some(speed) = self.rented_speed() else {
+            return Vec::new();
+        };
+        (0..n)
+            .map(|_| Lane {
+                at,
+                speed: speed.clone(),
+                local: false,
+                slot: None,
+            })
+            .collect()
+    }
+
+    /// What to tell the operator of the proofs committed to, if any are
+    /// late. Renting: those not made in time even with every machine it
+    /// may rent, rented now. Else: those the plan makes in time that the
+    /// hub's own prover alone would make late, as they count on the
+    /// machines its operator scaled it for.
     fn to_rent(&self, spacing: f64) -> Option<String> {
-        let (Some(Readiness::Ready(own)), Some(planned)) = (&self.readiness, self.speed()) else {
+        if let Some(pool) = &self.pool {
+            self.rented_speed()?;
+            let jobs = self.committed();
+            let mut lanes = self.present();
+            let free = pool.machines.saturating_sub(self.live_machines());
+            lanes.extend(self.unrented(free, pool.lead));
+            let fits = plan(&jobs, &lanes, self.tip, spacing);
+            let late = jobs.iter().filter(|(id, _)| !fits[id]);
+            let (count, first) = late.fold((0, u32::MAX), |(count, first), (_, work)| {
+                (count + 1, first.min(work.deadline))
+            });
+            return (count > 0).then(|| {
+                format!(
+                    "{count} of the {} proofs the hub committed to are not made in time even \
+                     with all {} machines it may rent (--rent-machines), up within {:.0} min: \
+                     the first is due by block {first}",
+                    jobs.len(),
+                    pool.machines,
+                    pool.lead / 60.0
+                )
+            });
+        }
+        let Some(Readiness::Ready(own)) = &self.readiness else {
             return None;
         };
-        let planned = plan(&self.committed(&planned), self.tip, spacing);
-        let alone = self.committed(own);
-        let fits = plan(&alone, self.tip, spacing);
-        let late = alone.iter().filter(|(id, _)| planned[id] && !fits[id]);
+        let lanes = self.lanes();
+        if lanes.is_empty() {
+            return None;
+        }
+        let alone = [Lane {
+            at: 0.0,
+            speed: own.clone(),
+            local: true,
+            slot: Some(LOCAL),
+        }];
+        let jobs = self.committed();
+        let planned = plan(&jobs, &lanes, self.tip, spacing);
+        let fits = plan(&jobs, &alone, self.tip, spacing);
+        let late = jobs.iter().filter(|(id, _)| planned[id] && !fits[id]);
         let (count, first) = late.fold((0, u32::MAX), |(count, first), (_, work)| {
             (count + 1, first.min(work.deadline))
         });
@@ -824,32 +1330,102 @@ impl State {
                 "{count} of the {} proofs the hub committed to are made in time only by the \
                  prover's being faster than its benchmark (--contracts-proof-scale {}): make it \
                  so now (docs/hub.md); the first is due by block {first}",
-                alone.len(),
+                jobs.len(),
                 self.scale.unwrap_or(1.0)
             )
         })
     }
 
-    /// The proofs committed to and not made, with their seconds left.
-    fn committed(&self, speed: &Speed) -> Vec<([u8; 32], Work)> {
+    /// The machines rented and not let go of.
+    fn live_machines(&self) -> usize {
+        self.machines.values().filter(|m| !m.stop).count()
+    }
+
+    /// The proofs committed to and not made, with the seconds each was
+    /// proven for already.
+    fn committed(&self) -> Vec<([u8; 32], Work)> {
         self.jobs
             .iter()
             .filter(|(_, j)| !j.proven)
             .map(|(id, j)| {
-                let mut seconds = speed.seconds(j.cycles);
-                if let Some((running, since)) = self.running {
-                    if running == *id {
-                        seconds = (seconds - since.elapsed().as_secs_f64()).max(0.0);
-                    }
-                }
+                let elapsed = self
+                    .running
+                    .get(id)
+                    .map_or(0.0, |(since, _)| since.elapsed().as_secs_f64());
                 let work = Work {
                     deadline: j.deadline,
                     release: j.release,
-                    seconds,
+                    cycles: j.cycles,
+                    elapsed,
+                    local: self.own.contains_key(id),
                 };
                 (*id, work)
             })
             .collect()
+    }
+
+    /// The machines to rent now, and one to let go of: the fewest rented
+    /// now that leave late only what renting all now would, the others
+    /// planned as rented later (so renting waits for need); and at least
+    /// one when `due` is work that nothing else can start. A machine idle
+    /// for a while is let go of when one rented anew would do as well.
+    fn wanted(&self, spacing: f64, due: bool) -> Want {
+        let (Some(pool), Some(_)) = (&self.pool, self.rented_speed()) else {
+            return Want::default();
+        };
+        let jobs: Vec<_> = self
+            .committed()
+            .into_iter()
+            .filter(|(id, w)| w.deadline >= self.tip && !self.running.contains_key(id))
+            .collect();
+        let base = self.present();
+        let late = |lanes: &[Lane]| -> Vec<[u8; 32]> {
+            let mut late: Vec<_> = plan(&jobs, lanes, self.tip, spacing)
+                .into_iter()
+                .filter(|(_, fits)| !fits)
+                .map(|(id, _)| id)
+                .collect();
+            late.sort();
+            late
+        };
+        let with = |now: usize, later: usize| {
+            let mut lanes = base.clone();
+            lanes.extend(self.unrented(now, pool.lead));
+            lanes.extend(self.unrented(later, pool.lead + DEFER));
+            late(&lanes)
+        };
+        let free = pool.machines.saturating_sub(self.live_machines());
+        let all = with(free, 0);
+        let mut rent = (0..=free)
+            .find(|a| with(*a, free - a) == all)
+            .unwrap_or(free);
+        if rent == 0 && free > 0 && due && base.is_empty() {
+            rent = 1;
+        }
+        let now = Instant::now();
+        let busy: Vec<u64> = self.running.values().map(|(_, slot)| *slot).collect();
+        let current = late(&base);
+        let release = self
+            .machines
+            .iter()
+            .filter(|(slot, m)| {
+                !m.stop
+                    && m.booting.is_none()
+                    && now.duration_since(m.idle) >= IDLE
+                    && !busy.contains(slot)
+                    && self.background != Some(**slot)
+            })
+            .map(|(slot, _)| *slot)
+            .find(|slot| {
+                let mut lanes: Vec<Lane> = base
+                    .iter()
+                    .filter(|l| l.slot != Some(*slot))
+                    .cloned()
+                    .collect();
+                lanes.extend(self.unrented(1, pool.lead));
+                late(&lanes) == current
+            });
+        Want { rent, release }
     }
 }
 
@@ -876,7 +1452,11 @@ impl Inner {
                 "the hub's prover is ready"
             ),
             Readiness::NotReady(why) if before != Some(readiness.clone()) => {
-                self.alert(&not_ready(why))
+                match self.state().pool.is_some() {
+                    // Machines rented prove: the renting tells what blocks it.
+                    true => tracing::warn!("the hub's own prover is not ready: {why}"),
+                    false => self.alert(&not_ready(why)),
+                }
             }
             _ => {}
         }
@@ -1013,7 +1593,7 @@ impl Inner {
             match self.ready() {
                 Ok(speed) => {
                     self.set_readiness(Readiness::Ready(speed));
-                    self.prove_all();
+                    self.prove_all(LOCAL, &Exec::Local);
                 }
                 Err(e) => {
                     self.set_readiness(Readiness::NotReady(format!("{e:#}")));
@@ -1023,32 +1603,110 @@ impl Inner {
         }
     }
 
-    /// The next proof to make: the first that fits the plan, else the
-    /// earliest still live. None if there is none to make now.
+    fn report(&self, report: Report) {
+        if let Some(f) = self.reports.get() {
+            f(report);
+        }
+    }
+
+    /// The machine of `slot` failed: let go of, and the renting told.
+    fn lose(&self, slot: u64, why: &str) {
+        if slot == LOCAL {
+            return;
+        }
+        if let Some(m) = self.state().machines.get_mut(&slot) {
+            m.stop = true;
+        }
+        tracing::warn!(slot, "a machine rented failed: {why}");
+        self.report(Report::Lost(slot, why.to_owned()));
+        self.wake.notify_all();
+    }
+
+    /// Whether `slot` is to stop: a machine let go of, or gone.
+    fn stopping(&self, s: &State, slot: u64) -> bool {
+        slot != LOCAL && s.machines.get(&slot).is_none_or(|m| m.stop)
+    }
+
+    /// Whether `id`'s proof running is to stop: no longer needed (its
+    /// contract forgotten, or proven meanwhile).
+    fn stops(&self, id: &[u8; 32], slot: u64) -> bool {
+        let s = self.state();
+        !s.jobs.get(id).is_some_and(|j| !j.proven) || self.stopping(&s, slot)
+    }
+
+    /// The next proof for the hub's own prover ([`Inner::next_for`]).
     fn next(&self, s: &State) -> Option<([u8; 32], [u8; 32])> {
-        let speed = s.speed()?;
+        self.next_for(s, LOCAL)
+    }
+
+    /// The next proof for `slot` to make, if any now: the earliest that
+    /// the plan makes on it, else the earliest the plan makes late
+    /// everywhere (tried still), else the earliest planned on another that
+    /// it would make in time itself. None of another's running, nor, on a
+    /// machine rented, of a holder's own setup.
+    fn next_for(&self, s: &State, slot: u64) -> Option<([u8; 32], [u8; 32])> {
+        let lanes = s.present();
+        let me = lanes.iter().position(|l| l.slot == Some(slot))?;
         let now = Instant::now();
-        let runnable = |j: &Job| {
-            j.frozen && !j.proven && j.deadline >= s.tip && j.retry.is_none_or(|r| r <= now)
+        let runnable = |id: &[u8; 32], j: &Job| {
+            j.frozen
+                && !j.proven
+                && j.deadline >= s.tip
+                && j.retry.is_none_or(|r| r <= now)
+                && !s.running.contains_key(id)
         };
         let jobs: Vec<_> = s
-            .committed(&speed)
+            .committed()
             .into_iter()
-            .filter(|(id, _)| runnable(&s.jobs[id]))
+            .filter(|(id, _)| runnable(id, &s.jobs[id]))
             .collect();
-        let fits = plan(&jobs, s.tip, self.spacing);
+        let placed = schedule(&jobs, &lanes, s.tip, self.spacing);
+        let mine = &lanes[me];
+        let in_time = |w: &Work| {
+            let by = f64::from((w.deadline + 1).saturating_sub(s.tip)) * self.spacing;
+            w.seconds(&mine.speed) <= by
+        };
         let mut order: Vec<_> = jobs
             .iter()
-            .map(|(id, w)| (!fits[id], w.deadline, *id))
+            .filter(|(_, w)| mine.local || !w.local)
+            .filter_map(|(id, w)| {
+                let rank = match placed[id] {
+                    Some(lane) if lane == me => 0,
+                    None => 1,
+                    Some(_) if in_time(w) => 2,
+                    Some(_) => return None,
+                };
+                Some((rank, w.deadline, *id))
+            })
             .collect();
         order.sort();
         let (_, _, id) = order.first()?;
         Some((*id, s.jobs[id].program))
     }
 
-    /// Make the proofs committed to, one at a time, for as long as the
-    /// hub runs.
-    fn prove_all(&self) {
+    /// Whether `slot` may prove the header chain's batches, and test
+    /// setups, now: one slot at a time; the hub's own prover, or a machine
+    /// rented while a dispute waits for a batch (batches alone: one is not
+    /// kept rented for the chain's growing).
+    fn may_background(&self, s: &State, slot: u64) -> bool {
+        let free = s.background.is_none_or(|b| b == slot);
+        match slot {
+            LOCAL => free && (self.chain.is_some() || self.setups.get().is_some()),
+            _ => free && self.batch_due(),
+        }
+    }
+
+    /// Whether a batch of the header chain a dispute waits for is not made.
+    fn batch_due(&self) -> bool {
+        self.chain.as_ref().is_some_and(|chain| {
+            let asked = chain.demanded();
+            asked > 0 && chain.receipt_through(asked).is_none()
+        })
+    }
+
+    /// Make the proofs committed to on `slot`, one at a time, for as long
+    /// as the hub runs, or the machine is let go of.
+    fn prove_all(&self, slot: u64, exec: &Exec) {
         loop {
             let (id, program) = {
                 let mut s = self.state();
@@ -1058,19 +1716,35 @@ impl Inner {
                 let demanded = || self.chain.as_ref().map(|chain| chain.demanded());
                 let mut seen = None;
                 loop {
-                    if let Some(next) = self.next(&s) {
+                    if self.stopping(&s, slot) {
+                        return;
+                    }
+                    if let Some(next) = self.next_for(&s, slot) {
+                        s.running.insert(next.0, (Instant::now(), slot));
                         break next;
                     }
                     // Nothing to contest: the header chain's batches, once.
                     // The lock is not held while one runs, so the next
                     // check is of what was committed meanwhile.
-                    if (self.chain.is_some() || self.setups.get().is_some()) && !chained {
+                    if self.may_background(&s, slot) && !chained {
                         chained = true;
+                        s.background = Some(slot);
                         drop(s);
                         seen = demanded();
-                        self.background();
-                        self.test_setup();
+                        let lost = self.background(slot, exec);
+                        if slot == LOCAL {
+                            self.test_setup();
+                        }
                         s = self.state();
+                        s.background = None;
+                        if let Some(m) = s.machines.get_mut(&slot) {
+                            m.idle = Instant::now();
+                        }
+                        if let Some(why) = lost {
+                            drop(s);
+                            self.lose(slot, &why);
+                            s = self.state();
+                        }
                         continue;
                     }
                     chained = false;
@@ -1085,115 +1759,237 @@ impl Inner {
                     }
                 }
             };
-            let ok = self.prove(&id, &program);
+            let ran = self.prove(&id, &program, slot, exec);
             let mut s = self.state();
-            s.running = None;
-            s.cancel = false;
-            if let Some(job) = s.jobs.get_mut(&id) {
-                match ok {
-                    Ok(true) => {
-                        job.proven = true;
-                        job.retry = None;
-                    }
-                    // Stopped: no longer needed.
-                    Ok(false) => {}
-                    Err(e) => {
-                        let first = job.retry.is_none();
-                        job.retry = Some(Instant::now() + RETRY);
+            s.running.remove(&id);
+            if let Some(m) = s.machines.get_mut(&slot) {
+                m.idle = Instant::now();
+            }
+            let renting = s.pool.is_some();
+            let Some(job) = s.jobs.get_mut(&id) else {
+                continue;
+            };
+            match ran {
+                Ran::Done => {
+                    job.proven = true;
+                    job.retry = None;
+                    job.failures = 0;
+                    if slot != LOCAL {
+                        s.made_by.insert(id, slot);
                         drop(s);
-                        let message = format!(
-                            "contract {}: the prover failed, trying again (see sp1-proofs/{}/prover.log): {e:#}",
-                            crate::hex_id(&id),
-                            crate::hex_id(&id)
-                        );
-                        match first {
-                            true => self.alert(&message),
-                            false => tracing::error!("{message}"),
-                        }
+                        self.report(Report::Did(slot));
+                    }
+                }
+                // Stopped: no longer needed, or the machine let go of.
+                Ran::Stopped => {}
+                Ran::Lost(why) => {
+                    drop(s);
+                    self.lose(slot, &why);
+                }
+                Ran::Failed(e) => {
+                    job.failures += 1;
+                    job.retry = Some(Instant::now() + RETRY);
+                    // Renting, a failure is told once the job failed again
+                    // (maybe elsewhere): one machine's is no news.
+                    let tell = job.failures == if renting { 2 } else { 1 };
+                    drop(s);
+                    let message = format!(
+                        "contract {}: the prover failed, trying again (see sp1-proofs/{}/prover.log): {e:#}",
+                        crate::hex_id(&id),
+                        crate::hex_id(&id)
+                    );
+                    match tell {
+                        true => self.alert(&message),
+                        false => tracing::error!("{message}"),
                     }
                 }
             }
+            self.wake.notify_all();
         }
     }
 
-    /// The next batch of the header chain, if one is due and the prover is
+    /// Run `command` here, its output appended to `log`, until it ends or
+    /// `stop` says so: whether it ended well, or false if stopped.
+    fn run_here(&self, mut command: Command, log: &Path, stop: &dyn Fn() -> bool) -> Result<bool> {
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)?;
+        let mut child = command
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .spawn()
+            .with_context(|| format!("run {}", self.command))?;
+        loop {
+            if let Some(status) = child.try_wait()? {
+                ensure!(status.success(), "{status}");
+                return Ok(true);
+            }
+            if stop() {
+                stop_child(&mut child);
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// Seconds a rented machine is given for a proof of `cycles` before it
+    /// is taken to fail: what it is planned to take, and some to send it.
+    fn within(&self, cycles: u64) -> Duration {
+        let planned = self
+            .state()
+            .rented_speed()
+            .map_or(3600.0, |s| s.seconds(cycles));
+        Duration::from_secs_f64(planned + 180.0)
+    }
+
+    /// The next batch of the header chain, if one is due and `slot` is
     /// free of disputes: proven, or stopped (to be proven again whole) the
-    /// moment a dispute's proof can run. Whether it ran.
-    fn background(&self) -> bool {
+    /// moment a dispute's proof can run on it. A machine's that failed:
+    /// why.
+    fn background(&self, slot: u64, exec: &Exec) -> Option<String> {
         let (Some(chain), Some(program)) = (&self.chain, self.chain_program) else {
-            return false;
+            return None;
         };
         if self.state().chain_retry.is_some_and(|r| r > Instant::now()) {
-            return false;
+            return None;
         }
         let pending = match chain.next_batch() {
             Ok(Some(pending)) => pending,
-            Ok(None) => return false,
+            Ok(None) => return None,
             Err(e) => {
                 tracing::error!("the header chain's next batch: {e:#}");
                 self.state().chain_retry = Some(Instant::now() + RETRY);
-                return false;
+                return None;
             }
         };
-        let ran = (|| -> Result<bool> {
-            let log = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(pending.work.join("prover.log"))?;
-            let mut command = self.command();
-            command
-                .arg("chain-prove")
-                .arg(&pending.input)
-                .arg(&pending.work)
-                .arg(hex::encode(program));
-            if let Some(receipt) = &pending.assume {
-                command.arg("--assume").arg(receipt);
+        if slot != LOCAL && !pending.demanded {
+            return None;
+        }
+        // A batch a dispute waits for is not stopped for another's proof:
+        // that dispute could not start without it.
+        let yields = || {
+            let s = self.state();
+            self.stopping(&s, slot) || (!pending.demanded && self.next_for(&s, slot).is_some())
+        };
+        let started = Instant::now();
+        tracing::info!(
+            through = pending.through,
+            slot,
+            "proving a batch of the hub's header chain"
+        );
+        let log = pending.work.join("prover.log");
+        let ran = match exec {
+            Exec::Local => {
+                let mut command = self.command();
+                command
+                    .arg("chain-prove")
+                    .arg(&pending.input)
+                    .arg(&pending.work)
+                    .arg(hex::encode(program));
+                if let Some(receipt) = &pending.assume {
+                    command.arg("--assume").arg(receipt);
+                }
+                match self.run_here(command, &log, &yields) {
+                    Ok(true) => Ran::Done,
+                    Ok(false) => Ran::Stopped,
+                    Err(e) => Ran::Failed(e),
+                }
             }
-            let mut child = command
-                .stdout(log.try_clone()?)
-                .stderr(log)
-                .spawn()
-                .with_context(|| format!("run {}", self.command))?;
-            let started = Instant::now();
-            tracing::info!(
-                through = pending.through,
-                "proving a batch of the hub's header chain"
-            );
-            loop {
-                if let Some(status) = child.try_wait()? {
-                    ensure!(status.success(), "{status}");
-                    chain.done(&pending)?;
+            Exec::Remote(remote) => {
+                let mut args = vec!["batch.bin".into(), ".".into(), hex::encode(program)];
+                let mut inputs = vec![("batch.bin", pending.input.clone())];
+                if let Some(receipt) = &pending.assume {
+                    args.extend(["--assume".into(), "assume.receipt".into()]);
+                    inputs.push(("assume.receipt", receipt.clone()));
+                }
+                let job = remote::Job {
+                    command: "chain-prove",
+                    args,
+                    inputs,
+                    outputs: &["receipt", "stdout"],
+                    out: &pending.work,
+                    log: &log,
+                    // Its headers at most, 80 bytes each.
+                    within: self.within(chain_batch_cycles(headers_in(&pending.input))),
+                };
+                match remote.run(&job, &yields) {
+                    remote::Outcome::Done => {
+                        self.verify_receipt(&pending.input, &pending.work, program)
+                    }
+                    remote::Outcome::Stopped => Ran::Stopped,
+                    remote::Outcome::Failed(why) => Ran::Failed(anyhow::anyhow!(why)),
+                    remote::Outcome::Lost(why) => Ran::Lost(why),
+                }
+            }
+        };
+        let ran = match ran {
+            Ran::Done => match chain.done(&pending) {
+                Ok(()) => {
                     tracing::info!(
                         through = pending.through,
                         seconds = started.elapsed().as_secs(),
                         "a batch of the hub's header chain proved"
                     );
-                    return Ok(true);
+                    if slot != LOCAL {
+                        self.report(Report::Did(slot));
+                    }
+                    Ran::Done
                 }
-                // A batch a dispute waits for is not stopped for another's
-                // proof: that dispute could not start without it.
-                let dispute = {
-                    let s = self.state();
-                    s.cancel || (!pending.demanded && self.next(&s).is_some())
-                };
-                if dispute {
-                    stop(&mut child);
-                    tracing::info!("a batch of the header chain stopped for a dispute's proof");
-                    return Ok(false);
-                }
-                std::thread::sleep(Duration::from_secs(1));
+                Err(e) => Ran::Failed(e),
+            },
+            other => other,
+        };
+        match ran {
+            Ran::Done => None,
+            Ran::Stopped => {
+                tracing::info!("a batch of the header chain stopped for a dispute's proof");
+                None
             }
-        })();
-        if let Err(e) = ran {
-            self.state().chain_retry = Some(Instant::now() + RETRY);
-            tracing::error!(
-                through = pending.through,
-                "a batch of the hub's header chain failed, trying again \
-                 (see {}/prover.log): {e:#}",
-                pending.work.display()
-            );
+            Ran::Failed(e) => {
+                self.state().chain_retry = Some(Instant::now() + RETRY);
+                tracing::error!(
+                    through = pending.through,
+                    "a batch of the hub's header chain failed, trying again \
+                     (see {}/prover.log): {e:#}",
+                    pending.work.display()
+                );
+                None
+            }
+            Ran::Lost(why) => Some(why),
         }
-        true
+    }
+
+    /// The receipt a machine made in `work` of the batch `input`, verified
+    /// here (`licash-sp1 chain-verify`, on no device) before it is kept: a
+    /// false one would stop every chained dispute's proof. One that does
+    /// not verify is the machine's failure.
+    fn verify_receipt(&self, input: &Path, work: &Path, program: [u8; 32]) -> Ran {
+        let receipt = work.join("receipt");
+        if !receipt.exists() {
+            return Ran::Lost("it left no receipt".into());
+        }
+        let out = self
+            .command()
+            .arg("chain-verify")
+            .arg(input)
+            .arg(&receipt)
+            .arg(hex::encode(program))
+            .output();
+        match out {
+            Err(e) => Ran::Failed(anyhow::anyhow!(
+                "{} chain-verify doesn't run: {e}",
+                self.command
+            )),
+            Ok(out) if out.status.success() => Ran::Done,
+            Ok(out) => {
+                let _ = std::fs::remove_file(&receipt);
+                Ran::Lost(format!(
+                    "its receipt does not verify: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ))
+            }
+        }
     }
 
     /// Test the next holder's setup installed and not tested, if the
@@ -1214,10 +2010,6 @@ impl Inner {
         let ran = (|| -> Result<bool> {
             std::fs::create_dir_all(&work)?;
             let _ = std::fs::remove_file(work.join("proof.json"));
-            let log = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(work.join("prover.log"))?;
             let mut command = self.command();
             command
                 .arg("setup-test")
@@ -1225,28 +2017,13 @@ impl Inner {
                 .arg(hex::encode(self.program))
                 .arg("--setup")
                 .arg(setups.installed(&digest));
-            let mut child = command
-                .stdout(log.try_clone()?)
-                .stderr(log)
-                .spawn()
-                .with_context(|| format!("run {}", self.command))?;
             tracing::info!(setup = %hex::encode(digest), "testing a holder's setup");
-            loop {
-                if let Some(status) = child.try_wait()? {
-                    ensure!(status.success(), "{status}");
-                    return Ok(true);
-                }
-                let dispute = {
-                    let s = self.state();
-                    s.cancel || self.next(&s).is_some()
-                };
-                if dispute {
-                    stop(&mut child);
-                    tracing::info!("a test of a holder's setup stopped for a dispute's proof");
-                    return Ok(false);
-                }
-                std::thread::sleep(Duration::from_secs(1));
+            let dispute = || self.next(&self.state()).is_some();
+            let ran = self.run_here(command, &work.join("prover.log"), &dispute)?;
+            if !ran {
+                tracing::info!("a test of a holder's setup stopped for a dispute's proof");
             }
+            Ok(ran)
         })();
         match ran {
             Ok(true) => setups.tested(&digest, &self.program, &work.join("proof.json")),
@@ -1263,71 +2040,99 @@ impl Inner {
         }
     }
 
-    /// Prove `id`'s frozen input with `program`: whether it was proved, or
-    /// stopped as no longer needed.
-    fn prove(&self, id: &[u8; 32], program: &[u8; 32]) -> Result<bool> {
+    /// Prove `id`'s frozen input with `program` on `slot`.
+    fn prove(&self, id: &[u8; 32], program: &[u8; 32], slot: u64, exec: &Exec) -> Ran {
         let dir = self.dir.join(crate::hex_id(id));
-        let log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join("prover.log"))?;
-        let mut command = self.command();
-        command
-            .arg("hp-prove")
-            .arg(dir.join("input.bin"))
-            .arg(&dir)
-            .arg(hex::encode(program));
-        // Under its holder's own setup, if it is: proven with its keys.
-        let own = self.state().own.get(id).copied();
-        if let Some(digest) = own {
-            let setups = self.setups.get().context("no setups of holders kept")?;
-            ensure!(
-                setups.ready(&digest).is_some(),
-                "its holder's setup, {}, is not ready",
-                hex::encode(digest)
-            );
-            command.arg("--setup").arg(setups.installed(&digest));
-        }
+        let started = Instant::now();
+        tracing::warn!(id = %crate::hex_id(id), slot, "proving the hub's statement");
+        let stop = || self.stops(id, slot);
         // the receipt of the chain its statement verifies, frozen with it
         let chain = dir.join("chain.receipt");
-        if chain.exists() {
-            command.arg("--assume").arg(&chain);
-        }
-        let mut child = command
-            .stdout(log.try_clone()?)
-            .stderr(log)
-            .spawn()
-            .with_context(|| format!("run {}", self.command))?;
-        let started = Instant::now();
-        self.state().running = Some((*id, started));
-        tracing::warn!(id = %crate::hex_id(id), "proving the hub's statement");
-        loop {
-            if let Some(status) = child.try_wait()? {
-                if !status.success() {
-                    bail!("{status}");
+        let ran = match exec {
+            Exec::Local => (|| -> Result<bool> {
+                let mut command = self.command();
+                command
+                    .arg("hp-prove")
+                    .arg(dir.join("input.bin"))
+                    .arg(&dir)
+                    .arg(hex::encode(program));
+                // Under its holder's own setup, if it is: proven with its keys.
+                let own = self.state().own.get(id).copied();
+                if let Some(digest) = own {
+                    let setups = self.setups.get().context("no setups of holders kept")?;
+                    ensure!(
+                        setups.ready(&digest).is_some(),
+                        "its holder's setup, {}, is not ready",
+                        hex::encode(digest)
+                    );
+                    command.arg("--setup").arg(setups.installed(&digest));
                 }
-                anyhow::ensure!(dir.join("proof.json").exists(), "it left no proof");
-                tracing::info!(
-                    id = %crate::hex_id(id),
-                    seconds = started.elapsed().as_secs(),
-                    "the hub's statement proved"
-                );
-                return Ok(true);
+                if chain.exists() {
+                    command.arg("--assume").arg(&chain);
+                }
+                if !self.run_here(command, &dir.join("prover.log"), &stop)? {
+                    return Ok(false);
+                }
+                ensure!(dir.join("proof.json").exists(), "it left no proof");
+                Ok(true)
+            })()
+            .map_or_else(Ran::Failed, |done| match done {
+                true => Ran::Done,
+                false => Ran::Stopped,
+            }),
+            Exec::Remote(remote) => {
+                let mut args = vec!["input.bin".into(), ".".into(), hex::encode(program)];
+                let mut inputs = vec![("input.bin", dir.join("input.bin"))];
+                if chain.exists() {
+                    args.extend(["--assume".into(), "chain.receipt".into()]);
+                    inputs.push(("chain.receipt", chain.clone()));
+                }
+                let cycles = self.state().jobs.get(id).map_or(0, |j| j.cycles);
+                let log = dir.join("prover.log");
+                let job = remote::Job {
+                    command: "hp-prove",
+                    args,
+                    inputs,
+                    outputs: &["proof.json", "stdout"],
+                    out: &dir,
+                    log: &log,
+                    within: self.within(cycles),
+                };
+                match remote.run(&job, &stop) {
+                    remote::Outcome::Done if dir.join("proof.json").exists() => Ran::Done,
+                    remote::Outcome::Done => Ran::Lost("it left no proof".into()),
+                    remote::Outcome::Stopped => Ran::Stopped,
+                    remote::Outcome::Failed(why) => Ran::Failed(anyhow::anyhow!(why)),
+                    remote::Outcome::Lost(why) => Ran::Lost(why),
+                }
             }
-            if self.state().cancel {
-                stop(&mut child);
-                tracing::info!(id = %crate::hex_id(id), "a proof no longer needed: stopped");
-                return Ok(false);
+        };
+        match &ran {
+            Ran::Done => tracing::info!(
+                id = %crate::hex_id(id),
+                slot,
+                seconds = started.elapsed().as_secs(),
+                "the hub's statement proved"
+            ),
+            Ran::Stopped => {
+                tracing::info!(id = %crate::hex_id(id), "a proof no longer needed: stopped")
             }
-            std::thread::sleep(Duration::from_secs(1));
+            _ => {}
         }
+        ran
     }
+}
+
+/// The most headers the batch input at `path` holds: 80 bytes each.
+fn headers_in(path: &Path) -> u32 {
+    let len = std::fs::metadata(path).map_or(0, |m| m.len());
+    u32::try_from(len / 80 + 1).unwrap_or(u32::MAX)
 }
 
 /// Stop a prover [`Inner::command`] ran: its process group, which holds the
 /// GPU server it started (that SP1's client would otherwise leave running,
 /// proving, once the prover is killed).
-fn stop(child: &mut std::process::Child) {
+fn stop_child(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
         use rustix::process::{kill_process_group, Pid, Signal};
@@ -1338,15 +2143,38 @@ fn stop(child: &mut std::process::Child) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
+    /// A proof of about `seconds` on [`lane`]'s prover.
     fn work(deadline: u32, release: u32, seconds: f64) -> Work {
         Work {
             deadline,
             release,
-            seconds,
+            cycles: seconds as u64,
+            elapsed: 0.0,
+            local: false,
         }
+    }
+
+    /// A prover free `at` seconds from now, proving a cycle a second.
+    fn lane(at: f64, local: bool) -> Lane {
+        Lane {
+            at,
+            speed: Speed {
+                device: "cuda".into(),
+                segment_cycles: 1,
+                segment: 1.0 / MARGIN,
+                tail: 0.0,
+            },
+            local,
+            slot: None,
+        }
+    }
+
+    /// The hub's own prover alone.
+    fn one() -> Vec<Lane> {
+        vec![lane(0.0, true)]
     }
 
     #[test]
@@ -1359,7 +2187,7 @@ mod tests {
             ([3; 32], work(106, 100, 9_000.0)),
             ([4; 32], work(112, 100, 1_200.0)),
         ];
-        let fits = plan(&jobs, 100, 600.0);
+        let fits = plan(&jobs, &one(), 100, 600.0);
         // [2] by 3,000 s of 3,600; [1] by 6,000 of 6,600; [4] by 7,200 of 7,800.
         assert_eq!(
             [
@@ -1376,12 +2204,63 @@ mod tests {
                 ([5; 32], work(110, 106, 3_100.0)),
                 ([6; 32], work(99, 90, 1.0)),
             ],
+            &one(),
             100,
             600.0,
         );
         assert_eq!((fits[&[5; 32]], fits[&[6; 32]]), (false, false));
-        let fits = plan(&[([5; 32], work(110, 105, 3_000.0))], 100, 600.0);
+        let fits = plan(&[([5; 32], work(110, 105, 3_000.0))], &one(), 100, 600.0);
         assert!(fits[&[5; 32]]);
+    }
+
+    #[test]
+    fn the_plan_makes_each_proof_on_the_prover_that_finishes_it_first() {
+        // Three proofs of 3,000 s due by 6,600 s: one prover makes two.
+        let jobs: Vec<_> = (1..=3u8)
+            .map(|i| ([i; 32], work(110, 100, 3_000.0)))
+            .collect();
+        let made = |lanes: &[Lane]| {
+            plan(&jobs, lanes, 100, 600.0)
+                .values()
+                .filter(|f| **f)
+                .count()
+        };
+        assert_eq!(made(&one()), 2);
+        // A machine up in 1,800 s makes the third by 4,800.
+        assert_eq!(made(&[lane(0.0, true), lane(1_800.0, false)]), 3);
+        // Up only in 4,000 s, too late for any.
+        assert_eq!(made(&[lane(0.0, true), lane(4_000.0, false)]), 2);
+        // Only the hub's own prover makes a proof under its holder's own
+        // setup: a machine alone makes none of them.
+        let own = [(
+            [9; 32],
+            Work {
+                local: true,
+                ..work(110, 100, 10.0)
+            },
+        )];
+        assert!(!plan(&own, &[lane(0.0, false)], 100, 600.0)[&[9; 32]]);
+        let at = schedule(&own, &[lane(0.0, false), lane(100.0, true)], 100, 600.0);
+        assert_eq!(at[&[9; 32]], Some(1));
+        // A proof proven for a while already takes only what is left.
+        let half = [(
+            [8; 32],
+            Work {
+                elapsed: 3_000.0,
+                ..work(101, 100, 4_000.0)
+            },
+        )];
+        assert!(plan(&half, &one(), 100, 600.0)[&[8; 32]]);
+    }
+
+    #[test]
+    fn the_makespan_spreads_proofs_over_the_provers() {
+        let lanes = [lane(0.0, true), lane(100.0, false)];
+        // 1,000 on one, 600 + 400 from 100 on the other.
+        let span = makespan(&[1_000, 600, 400], &lanes);
+        assert!((span - 1_100.0).abs() < 1e-6, "{span}");
+        let span = makespan(&[1_000, 600, 400], &one());
+        assert!((span - 2_000.0).abs() < 1e-6, "{span}");
     }
 
     #[test]
@@ -1762,14 +2641,14 @@ mod tests {
         };
         let p = ready(dir.path(), speed);
         p.commit(&[1; 32], [0; 32], 110, 100, 1, true, false, 100);
-        p.0.state().running = Some(([1; 32], Instant::now()));
+        p.0.state().running.insert([1; 32], (Instant::now(), LOCAL));
         for _ in 0..FORGET_POLLS {
             p.polled();
         }
-        assert!(!p.0.state().cancel);
+        assert!(!p.0.stops(&[1; 32], LOCAL));
         p.polled();
-        let s = p.0.state();
-        assert!(s.jobs.is_empty() && s.cancel);
+        assert!(p.0.state().jobs.is_empty());
+        assert!(p.0.stops(&[1; 32], LOCAL));
     }
 
     #[test]
@@ -1812,7 +2691,7 @@ mod tests {
     }
 
     /// A prover of `script`'s, in `dir`, for program [7; 32].
-    fn fake(dir: &Path, script: &str) -> Prover {
+    pub(in crate::hub) fn fake(dir: &Path, script: &str) -> Prover {
         fake_with(dir, script, None)
     }
 
@@ -2174,6 +3053,136 @@ esac
             matches!(&e, Admission::Withhold(w) if w.contains("memory")),
             "{e:?}"
         );
+    }
+
+    /// A hub with no GPU, renting: ready once rented machines' reference
+    /// is measured, it rents one for a proof due, which the machine makes;
+    /// one whose proof is rejected is let go of.
+    #[test]
+    fn a_machine_rented_proves_what_the_hub_cannot_and_one_that_lies_is_let_go_of() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = fake(
+            dir.path(),
+            r#"echo '{"device":"cpu","programs":[],"problems":["no GPU"]}'"#,
+        );
+        let reports: Arc<Mutex<Vec<Report>>> = Arc::default();
+        let kept = reports.clone();
+        let pool = Pool {
+            machines: 2,
+            lead: 600.0,
+            speed: None,
+            why: "rented machines are being benchmarked".into(),
+        };
+        p.rent_with(pool, Arc::new(move |r| kept.lock().unwrap().push(r)))
+            .unwrap();
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = told.clone();
+        p.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
+        until("probed", || readiness(&p).is_some());
+        p.polled();
+        let e = p.admit(&[1; 32], &[7; 32], 1, 1_000_000, 110, 100, 100);
+        assert!(
+            matches!(&e, Admission::Withhold(w) if w.contains("benchmarked")),
+            "{e:?}"
+        );
+        // Renting, the hub's own prover not ready is no alert.
+        assert!(told.lock().unwrap().is_empty(), "{told:?}");
+        // 1 M cycles: 130 s on the reference, 195 s planned rented, after
+        // 600 s of lead: in time for 6,600 s.
+        p.reference(Ok(Speed {
+            device: "cuda".into(),
+            segment_cycles: 1_000_000,
+            segment: 100.0,
+            tail: 0.0,
+        }));
+        p.polled();
+        assert_eq!(
+            p.admit(&[1; 32], &[7; 32], 1, 1_000_000, 110, 100, 100),
+            Admission::Admit
+        );
+        assert_eq!(p.wanted(), Want::default());
+        p.freeze(&[1; 32], b"input", None).unwrap();
+        p.commit(&[1; 32], [7; 32], 110, 100, 1_000_000, true, false, 100);
+        assert_eq!(
+            p.wanted(),
+            Want {
+                rent: 1,
+                release: None
+            }
+        );
+        let slot = p.renting(Instant::now() + Duration::from_secs(60));
+        assert_eq!(p.wanted(), Want::default());
+        let machine = dir.path().join("machine");
+        std::fs::create_dir_all(&machine).unwrap();
+        let remote = remote::test_machine(
+            &machine,
+            r#"[[ $1 == hp-prove && $(cat input.bin) == input ]] || exit 3
+               echo "{\"image_id\":\"$4\",\"seal\":\"0a0b\"}" > proof.json"#,
+        );
+        assert!(p.up(slot, remote));
+        until("proved there", || {
+            p.proof(&[1; 32], &[7; 32]).unwrap() == Some(vec![10, 11])
+        });
+        until("told", || {
+            reports.lock().unwrap().contains(&Report::Did(slot))
+        });
+        // Its proof does not verify: the machine is let go of.
+        p.reject(&[1; 32], "false").unwrap();
+        until("let go of", || {
+            reports.lock().unwrap().contains(&Report::Stopped(slot))
+        });
+        assert!(reports
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| matches!(r, Report::Lost(s, why) if *s == slot && why.contains("rejected"))));
+        assert!(p.0.state().machines.is_empty());
+        // Its job is due again: another machine is wanted.
+        until("wanted again", || p.wanted().rent == 1);
+    }
+
+    /// A machine idle and not needed is let go of; a booting one released
+    /// is forgotten at once.
+    #[test]
+    fn a_machine_not_needed_is_let_go_of() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = ready(
+            dir.path(),
+            Speed {
+                device: "cuda".into(),
+                segment_cycles: 1_000_000,
+                segment: 100.0,
+                tail: 0.0,
+            },
+        );
+        p.rent_with(
+            Pool {
+                machines: 1,
+                lead: 600.0,
+                speed: None,
+                why: String::new(),
+            },
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        p.reference(Ok(p.own_gpu().unwrap()));
+        let slot = p.renting(Instant::now() + Duration::from_secs(60));
+        p.release(slot);
+        assert!(p.0.state().machines.is_empty());
+        // Up, idle for long: let go of, the hub's own prover enough.
+        let slot = p.renting(Instant::now());
+        {
+            let mut s = p.0.state();
+            let m = s.machines.get_mut(&slot).unwrap();
+            m.booting = None;
+            m.idle = Instant::now() - IDLE;
+        }
+        assert_eq!(p.wanted().release, Some(slot));
+        // Not while the plan needs it: two proofs of 1,170 s here (1,755
+        // s on a machine) due in 1,800 s, one rented anew up too late.
+        p.commit(&[1; 32], [7; 32], 102, 100, 9_000_000, false, false, 100);
+        p.commit(&[2; 32], [7; 32], 102, 100, 9_000_000, false, false, 100);
+        assert_eq!(p.wanted().release, None);
     }
 
     /// A failing prover is alerted once, and tried again.

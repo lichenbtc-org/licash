@@ -14,6 +14,8 @@ mod fold;
 mod funded;
 mod node;
 mod prover;
+mod remote;
+mod renting;
 mod responses;
 mod run;
 mod setups;
@@ -42,6 +44,7 @@ use axum::Router;
 pub use dispute::{Claims, Evidencer, Found, LockCheckpoints, Played};
 pub use fold::FoldLedger;
 pub use funded::{FundedIssue, Issuer, FUNDED_DEPTH};
+pub use renting::{Config as RentConfig, GPUS as RENT_GPUS, MARKETS as RENT_MARKETS};
 /// How the hub tells its operator what needs them ([`Openings::alert_with`]).
 pub type Alert = dyn Fn(&str) + Send + Sync;
 
@@ -196,6 +199,11 @@ pub struct Openings {
     /// at startup ([`Openings::check_own_setups`]): told the operator once
     /// there is a way to.
     setups_told: Mutex<Vec<String>>,
+    /// The machines it rents to prove, if its operator configured markets
+    /// ([`Openings::rent_provers`]).
+    renting: std::sync::OnceLock<Arc<renting::Renting>>,
+    /// Why renting did not start: told the operator once there is a way.
+    rent_told: Mutex<Option<String>>,
     /// The hub's header chain, which contracts of a graph that reads their
     /// exit on it are quoted on and proven with: none where the program
     /// trusted reads every header.
@@ -470,6 +478,8 @@ impl Openings {
             chain,
             chain_told: Mutex::new(chain_told),
             setups_told: Mutex::default(),
+            renting: std::sync::OnceLock::new(),
+            rent_told: Mutex::default(),
             alert: std::sync::OnceLock::new(),
             withheld: Mutex::default(),
             over_capacity: Default::default(),
@@ -581,6 +591,37 @@ impl Openings {
         }
         tracing::info!(%wallet, "new contracts pay the hub's share to another wallet");
         let _ = self.payout.set(wallet);
+        Ok(())
+    }
+
+    /// Rent machines on GPU marketplaces to prove when the hub's own prover
+    /// is not enough or not there (docs/hub.md, "Rented provers"), as
+    /// `config` says: after [`Openings::scale_proofs`], before
+    /// [`Openings::alert_with`]. A configuration refused is an error; a
+    /// renting that does not start otherwise is told the operator, the
+    /// hub proving on its own.
+    pub async fn rent_provers(&self, config: RentConfig) -> Result<()> {
+        config.check()?;
+        let Some(prover) = &self.prover else {
+            tracing::warn!("proofs are the mock authority's: no machine is rented to prove");
+            return Ok(());
+        };
+        prover.check_renting()?;
+        match renting::Renting::start(&self.data, &config, prover.clone()).await {
+            Ok(renting) => {
+                let _ = self.renting.set(renting);
+            }
+            Err(e) => {
+                let message = format!(
+                    "renting machines to prove did not start, the hub proves on its own: {e:#}"
+                );
+                tracing::error!("{message}");
+                *self
+                    .rent_told
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(message);
+            }
+        }
         Ok(())
     }
 
@@ -1121,6 +1162,17 @@ impl Openings {
     pub fn alert_with(&self, f: Arc<Alert>) {
         if let Some(prover) = &self.prover {
             prover.alert_with(f.clone());
+        }
+        if let Some(renting) = self.renting.get() {
+            renting.alert_with(f.clone());
+        }
+        if let Some(message) = self
+            .rent_told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            f(&message);
         }
         // what was found at startup, as the prover's not-ready is
         if let Some(message) = self
@@ -1987,6 +2039,8 @@ mod tests {
             chain: None,
             chain_told: Mutex::default(),
             setups_told: Mutex::default(),
+            renting: std::sync::OnceLock::new(),
+            rent_told: Mutex::default(),
             alert: std::sync::OnceLock::new(),
             withheld: Mutex::default(),
             over_capacity: Default::default(),

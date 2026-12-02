@@ -1,0 +1,869 @@
+//! The machines the hub rents on GPU marketplaces to prove (docs/hub.md,
+//! "Rented provers"): as many as its plan needs, at most as many as its
+//! operator configured, through licash-rent's [`Fleet`].
+//!
+//! Every [`TICK`] the prover says what it wants ([`Prover::wanted`]): a
+//! machine is rented, waited for, probed over SSH and handed to the prover
+//! as a slot of its own; one idle and not needed is let go of. Machines
+//! failing one after another pause the renting for a while (a market or the
+//! image at fault, not one machine), and the operator is told. A hub with
+//! no GPU of its own plans rented machines by one's benchmark, made once
+//! per image and kept in `rent/bench.json`.
+//!
+//! What a rented machine is sent (a dispute's evidence) it sees: its host
+//! is trusted with that, not with the proof, which the hub verifies.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+    },
+    time::{Duration, Instant},
+};
+
+use anyhow::{bail, ensure, Context, Result};
+use base64::Engine as _;
+use licash_rent::{Clore, Fleet, Machine, Market, Need, Policy, Vast};
+use tokio::sync::mpsc;
+
+use super::{
+    prover::{Pool, Prover, Report, Speed},
+    remote::{self, Outcome, Remote},
+    Alert,
+};
+
+/// What the operator configured.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Each market's name ([`MARKETS`]) and its API key.
+    pub keys: Vec<(String, String)>,
+    /// The most machines rented at once.
+    pub machines: usize,
+    /// The most a machine may cost, USD an hour.
+    pub usd_hour: f64,
+    /// GPU models accepted, as parts of their names: those tested unless
+    /// told ([`GPUS`]).
+    pub gpus: Vec<String>,
+    /// The image machines run (apps/hub/Dockerfile's `prover-worker`).
+    pub image: String,
+}
+
+/// The markets the hub rents on.
+pub const MARKETS: &[&str] = &["clore", "vast"];
+
+/// The GPUs proofs were tested on: 24 GB, the Groth16 wrap's 21 GB fits.
+pub const GPUS: &[&str] = &["RTX 3090", "RTX 4090"];
+
+/// The port a machine's SSH server listens on.
+const PORT: u16 = 2222;
+/// Between two looks at what the prover wants.
+const TICK: Duration = Duration::from_secs(15);
+/// Between two settlings of the ledger with the markets, and preflights.
+const RECONCILE: Duration = Duration::from_secs(5 * 60);
+/// A machine's probe takes at most this long.
+const PROBE_WITHIN: Duration = Duration::from_secs(180);
+/// A machine's benchmark takes at most this long.
+const BENCH_WITHIN: Duration = Duration::from_secs(45 * 60);
+/// Machines failing one after another so many times pause the renting.
+const BREAKER: u32 = 3;
+/// The first pause; each next one twice the last, up to [`MOST_PAUSE`].
+const PAUSE: Duration = Duration::from_secs(10 * 60);
+const MOST_PAUSE: Duration = Duration::from_secs(4 * 3600);
+/// Between two benchmarks tried.
+const BENCH_AGAIN: Duration = Duration::from_secs(60);
+/// A machine nobody logs in to for so long exits by itself: one whose hub
+/// is gone (let go of once idle 10 minutes by a hub that runs).
+const IDLE_EXIT: u64 = 3600;
+
+impl Config {
+    /// What is wrong with it, if anything: told at startup.
+    pub fn check(&self) -> Result<()> {
+        ensure!(!self.keys.is_empty(), "no market configured");
+        for (name, key) in &self.keys {
+            ensure!(
+                MARKETS.contains(&name.as_str()),
+                "no market {name:?}: one of {}",
+                MARKETS.join(", ")
+            );
+            ensure!(!key.trim().is_empty(), "the key of {name} is empty");
+        }
+        ensure!(self.machines >= 1, "at most 0 machines rented");
+        ensure!(
+            self.usd_hour.is_finite() && self.usd_hour > 0.0,
+            "a machine at most {} USD an hour",
+            self.usd_hour
+        );
+        ensure!(!self.image.trim().is_empty(), "no image for the machines");
+        Ok(())
+    }
+
+    fn markets(&self) -> Result<Vec<Box<dyn Market>>> {
+        self.keys
+            .iter()
+            .map(|(name, key)| -> Result<Box<dyn Market>> {
+                let key = key.trim().to_owned();
+                Ok(match name.as_str() {
+                    "clore" => Box::new(Clore::new(key)),
+                    "vast" => Box::new(Vast::new(key)),
+                    other => bail!("no market {other:?}"),
+                })
+            })
+            .collect()
+    }
+
+    fn policy(&self) -> Policy {
+        // The host's side of a proof took 42 GB at its peak; the wrap is
+        // bound by its CPU.
+        let need = Need {
+            gpus: self.gpus.clone(),
+            gpu_ram_gb: 24.0,
+            ram_gb: 64.0,
+            cpus: 16,
+            disk_gb: 40,
+            usd_hour: self.usd_hour,
+        };
+        let mut policy = Policy::new(need, self.image.clone(), self.machines);
+        policy.port = PORT;
+        policy
+    }
+}
+
+/// Seconds from a rent to a machine proving, at worst: one that does not
+/// come up let go of, another rented and up, and probed.
+pub(super) fn lead(policy: &Policy) -> f64 {
+    2.0 * policy.up_within.as_secs_f64() + PROBE_WITHIN.as_secs_f64()
+}
+
+/// The machines failing one after another, and the pause they make.
+#[derive(Default)]
+struct Breaker {
+    failures: u32,
+    until: Option<Instant>,
+    /// The next pause.
+    pause: Duration,
+    /// What the operator is told while paused.
+    why: Option<String>,
+}
+
+/// The hub's renting: see the module.
+pub(super) struct Renting {
+    fleet: Fleet,
+    prover: Prover,
+    dir: PathBuf,
+    image: String,
+    /// The SSH client: `ssh`, unless a test's.
+    ssh: String,
+    lead: f64,
+    /// The key the hub logs in to its machines with, made at each start.
+    client: PathBuf,
+    client_public: String,
+    /// The machines rented, by the prover's slot.
+    held: Mutex<HashMap<u64, Machine>>,
+    breaker: Mutex<Breaker>,
+    /// Whether rented machines' reference speed is known.
+    referenced: AtomicBool,
+    /// A benchmark running, and when one may be tried again.
+    benching: AtomicBool,
+    bench_again: Mutex<Option<Instant>>,
+    /// What the operator was told of, by key.
+    told: Mutex<BTreeMap<String, String>>,
+    alert: OnceLock<Arc<Alert>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Renting {
+    /// Rent for `prover` as `config` says, its state in `data/rent`. To be
+    /// called before the prover admits any claim.
+    pub(super) async fn start(data: &Path, config: &Config, prover: Prover) -> Result<Arc<Self>> {
+        config.check()?;
+        let (renting, reports) =
+            Self::open(data, config.markets()?, config.policy(), prover, "ssh")?;
+        tracing::info!(
+            machines = config.machines,
+            usd_hour = config.usd_hour,
+            image = config.image,
+            lead_min = renting.lead / 60.0,
+            "renting machines to prove when needed"
+        );
+        Ok(Arc::new(renting).spawn(reports, TICK))
+    }
+
+    /// Run, looking at what the prover wants every `tick`.
+    fn spawn(
+        self: Arc<Self>,
+        reports: mpsc::UnboundedReceiver<Report>,
+        tick: Duration,
+    ) -> Arc<Self> {
+        tokio::spawn(self.clone().run(reports, tick));
+        self
+    }
+
+    /// Renting on `markets` by `policy`, reaching machines with the SSH
+    /// client `ssh`; not started.
+    fn open(
+        data: &Path,
+        markets: Vec<Box<dyn Market>>,
+        policy: Policy,
+        prover: Prover,
+        ssh: &str,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<Report>)> {
+        let dir = data.join("rent");
+        let lead = lead(&policy);
+        let machines = policy.machines;
+        let image = policy.image.clone();
+        let fleet = Fleet::open(&dir, markets, policy)?;
+        let client = dir.join("client");
+        remote::keygen(&client, "licash-hub")?;
+        let client_public = remote::public_key(&client)?;
+        let (tx, rx) = mpsc::unbounded_channel();
+        let pool = Pool {
+            machines,
+            lead,
+            speed: None,
+            why: "no machine rented is benchmarked yet".into(),
+        };
+        prover.rent_with(
+            pool,
+            Arc::new(move |report| {
+                let _ = tx.send(report);
+            }),
+        )?;
+        let renting = Self {
+            fleet,
+            prover,
+            dir,
+            image,
+            ssh: ssh.to_owned(),
+            lead,
+            client,
+            client_public,
+            held: Mutex::default(),
+            breaker: Mutex::default(),
+            referenced: AtomicBool::new(false),
+            benching: AtomicBool::new(false),
+            bench_again: Mutex::default(),
+            told: Mutex::default(),
+            alert: OnceLock::new(),
+        };
+        Ok((renting, rx))
+    }
+
+    /// Tell the operator through `f` from now on.
+    pub(super) fn alert_with(&self, f: Arc<Alert>) {
+        let _ = self.alert.set(f);
+    }
+
+    async fn run(self: Arc<Self>, mut reports: mpsc::UnboundedReceiver<Report>, tick: Duration) {
+        // Those an earlier run left: released.
+        self.reconcile().await;
+        let mut tick = tokio::time::interval(tick);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut reconciled = Instant::now();
+        loop {
+            tokio::select! {
+                Some(report) = reports.recv() => self.on_report(report).await,
+                _ = tick.tick() => {
+                    self.reference();
+                    self.step();
+                    if reconciled.elapsed() >= RECONCILE {
+                        reconciled = Instant::now();
+                        self.reconcile().await;
+                    }
+                    self.tell();
+                }
+            }
+        }
+    }
+
+    async fn reconcile(&self) {
+        if let Err(e) = self.fleet.reconcile().await {
+            tracing::warn!("renting: settling the ledger: {e:#}");
+        }
+        self.fleet.preflight().await;
+    }
+
+    /// Rent what the prover wants, and let go of what it does not.
+    fn step(self: &Arc<Self>) {
+        let want = self.prover.wanted();
+        if let Some(slot) = want.release {
+            tracing::info!(slot, "a machine rented is idle and not needed: let go of");
+            // Its slot stops, and tells so ([`Renting::on_report`]).
+            self.prover.release(slot);
+        }
+        if want.rent == 0 || self.paused() {
+            return;
+        }
+        tracing::info!(machines = want.rent, "renting machines to prove");
+        for _ in 0..want.rent {
+            let slot = self
+                .prover
+                .renting(Instant::now() + Duration::from_secs_f64(self.lead));
+            let me = self.clone();
+            tokio::spawn(async move {
+                if let Some((m, remote)) = me.bring_up(slot).await {
+                    if !me.prover.up(slot, remote) {
+                        me.forget(slot, &m, "no longer needed").await;
+                    }
+                }
+            });
+        }
+    }
+
+    /// Rented machines' reference speed, once: the hub's own GPU's, else
+    /// the benchmark kept of this image, else one made on a machine rented.
+    fn reference(self: &Arc<Self>) {
+        if self.referenced.load(Ordering::SeqCst) || self.benching.load(Ordering::SeqCst) {
+            return;
+        }
+        if !self.prover.probed() {
+            return;
+        }
+        let known = match self.prover.own_gpu() {
+            Some(own) => Some((own, "the hub's own GPU")),
+            None => self.kept_bench().map(|speed| (speed, "rent/bench.json")),
+        };
+        if let Some((speed, from)) = known {
+            tracing::info!(
+                device = speed.device,
+                segment_s = speed.segment,
+                from,
+                "rented machines are planned by a benchmark"
+            );
+            self.prover.reference(Ok(speed));
+            self.referenced.store(true, Ordering::SeqCst);
+            return;
+        }
+        if self.paused() || lock(&self.bench_again).is_some_and(|at| at > Instant::now()) {
+            return;
+        }
+        self.benching.store(true, Ordering::SeqCst);
+        let me = self.clone();
+        tokio::spawn(async move {
+            me.bench().await;
+            *lock(&me.bench_again) = Some(Instant::now() + BENCH_AGAIN);
+            me.benching.store(false, Ordering::SeqCst);
+        });
+    }
+
+    /// The benchmark kept of this image, if any.
+    fn kept_bench(&self) -> Option<Speed> {
+        let bytes = std::fs::read(self.dir.join("bench.json")).ok()?;
+        let kept: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        if kept["image"].as_str() != Some(self.image.as_str()) {
+            return None;
+        }
+        Speed::from_json(&kept["speed"])
+    }
+
+    /// Benchmark a machine rented, kept for this image; the machine then
+    /// proves as any other.
+    async fn bench(self: &Arc<Self>) {
+        tracing::warn!("benchmarking a machine rented, as the hub has no GPU: minutes");
+        let slot = self
+            .prover
+            .renting(Instant::now() + Duration::from_secs_f64(self.lead));
+        let Some((m, remote)) = self.bring_up(slot).await else {
+            self.prover
+                .reference(Err("no machine could be rented to benchmark yet".into()));
+            return;
+        };
+        let out = self.dir.join(format!("bench-{slot}"));
+        let program = hex::encode(self.prover.program());
+        let started = Instant::now();
+        let (ran, out) = run_blocking(
+            remote.clone(),
+            "bench",
+            vec!["bench.json".into(), program],
+            out,
+            BENCH_WITHIN,
+            &["bench.json", "stdout"],
+        )
+        .await;
+        let wall = started.elapsed().as_secs_f64();
+        let measured = ran.and_then(|()| {
+            let bytes = std::fs::read(out.join("bench.json")).context("no bench.json")?;
+            let v: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let speed = Speed::from_json(&v).context("its bench.json")?;
+            ensure!(speed.device != "cpu", "it benchmarked no GPU");
+            // A segment and the wrap, at least, ran in the time it took.
+            ensure!(
+                speed.segment > 0.0 && speed.segment + speed.tail <= wall,
+                "its benchmark says {:.0} s of {wall:.0} s taken",
+                speed.segment + speed.tail
+            );
+            Ok((speed, v))
+        });
+        match measured {
+            Ok((speed, v)) => {
+                let _ = std::fs::remove_dir_all(&out);
+                let kept = serde_json::json!({ "image": self.image, "speed": v });
+                if let Err(e) = std::fs::write(self.dir.join("bench.json"), kept.to_string()) {
+                    tracing::warn!("rent/bench.json not kept: {e}");
+                }
+                tracing::info!(
+                    device = speed.device,
+                    segment_s = speed.segment,
+                    tail_s = speed.tail,
+                    "a machine rented benchmarked: rented machines are planned by it"
+                );
+                self.prover.reference(Ok(speed));
+                self.referenced.store(true, Ordering::SeqCst);
+                lock(&self.breaker).failures = 0;
+                if !self.prover.up(slot, remote) {
+                    self.forget(slot, &m, "no longer needed").await;
+                }
+            }
+            Err(e) => {
+                let why = format!("its benchmark failed: {e:#}");
+                self.prover.reference(Err(format!(
+                    "the benchmark of a machine rented failed, trying again: {e:#}"
+                )));
+                self.lose(slot, &m, &why, false).await;
+            }
+        }
+    }
+
+    /// Rent a machine for `slot`, wait for it, and probe it: one that is
+    /// not up or does not prove as the hub's would is let go of. None:
+    /// no machine, `slot` let go of.
+    async fn bring_up(&self, slot: u64) -> Option<(Machine, Remote)> {
+        let hosts = self.dir.join("hosts");
+        let made = std::fs::create_dir_all(&hosts)
+            .map_err(anyhow::Error::from)
+            .and_then(|()| {
+                remote::key_pair(&hosts.join(format!("{slot}.key")), "licash-hub-prover")
+            });
+        let (host_key, host_public) = match made {
+            Ok(made) => made,
+            Err(e) => {
+                self.prover.release(slot);
+                tracing::error!("renting: a machine's host key: {e:#}");
+                return None;
+            }
+        };
+        let env = [
+            ("LICASH_PROVER_SSH_KEYS", self.client_public.clone()),
+            (
+                "LICASH_PROVER_HOST_KEY",
+                base64::engine::general_purpose::STANDARD.encode(host_key),
+            ),
+            ("LICASH_PROVER_SSH_PORT", PORT.to_string()),
+            ("LICASH_PROVER_IDLE_EXIT", IDLE_EXIT.to_string()),
+        ]
+        .map(|(k, v)| (k.to_owned(), v));
+        let m = match self.fleet.rent(&env).await {
+            Ok(m) => m,
+            Err(e) => {
+                // The fleet tells the operator once no market rents.
+                self.prover.release(slot);
+                tracing::warn!("renting a machine: {e:#}");
+                return None;
+            }
+        };
+        lock(&self.held).insert(slot, m.clone());
+        let (host, port) = match self.fleet.wait_up(&m).await {
+            Ok(at) => at,
+            Err(e) => {
+                // Let go of and avoided by the fleet.
+                lock(&self.held).remove(&slot);
+                self.prover.release(slot);
+                self.failed(
+                    &format!("{} machine {} not up: {e:#}", m.market, m.id),
+                    false,
+                );
+                return None;
+            }
+        };
+        let known_hosts = hosts.join(format!("{slot}.known"));
+        if let Err(e) = std::fs::write(&known_hosts, remote::known_host(&host, port, &host_public))
+        {
+            self.lose(slot, &m, &format!("its known_hosts: {e}"), false)
+                .await;
+            return None;
+        }
+        let remote = Remote {
+            ssh: self.ssh.clone(),
+            host,
+            port,
+            key: self.client.clone(),
+            known_hosts,
+        };
+        let out = self.dir.join(format!("probe-{slot}"));
+        let program = hex::encode(self.prover.program());
+        let (ran, out) = run_blocking(
+            remote.clone(),
+            "probe",
+            vec![program],
+            out,
+            PROBE_WITHIN,
+            &["stdout"],
+        )
+        .await;
+        let verdict = ran.map_err(|e| (format!("{e:#}"), false)).and_then(|()| {
+            let bytes = std::fs::read(out.join("stdout"))
+                .map_err(|e| (format!("its probe: {e}"), false))?;
+            let probe: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|e| (format!("its probe: {e}"), false))?;
+            self.prover.fits_machine(&probe)
+        });
+        match verdict {
+            Ok(()) => {
+                let _ = std::fs::remove_dir_all(&out);
+                tracing::info!(
+                    slot,
+                    market = m.market,
+                    id = m.id,
+                    usd_hour = m.usd_hour,
+                    "a machine rented is up"
+                );
+                Some((m, remote))
+            }
+            Err((why, image)) => {
+                self.lose(slot, &m, &format!("its probe: {why}"), image)
+                    .await;
+                None
+            }
+        }
+    }
+
+    /// The machine of `slot` failed: let go of, avoided, and counted.
+    async fn lose(&self, slot: u64, m: &Machine, why: &str, image: bool) {
+        lock(&self.held).remove(&slot);
+        self.prover.release(slot);
+        self.fleet.fail(m, why).await;
+        self.failed(
+            &format!("{} machine {} failed: {why}", m.market, m.id),
+            image,
+        );
+    }
+
+    /// The machine of `slot` is let go of, not having failed.
+    async fn forget(&self, slot: u64, m: &Machine, why: &str) {
+        lock(&self.held).remove(&slot);
+        self.prover.release(slot);
+        if let Err(e) = self.fleet.release(&m.tag, why).await {
+            tracing::warn!("renting: {e:#}");
+        }
+    }
+
+    async fn on_report(&self, report: Report) {
+        match report {
+            Report::Did(slot) => {
+                let m = lock(&self.held).get(&slot).cloned();
+                if let Some(m) = m {
+                    self.fleet.proven(&m);
+                }
+                *lock(&self.breaker) = Breaker::default();
+            }
+            Report::Lost(slot, why) => {
+                let m = lock(&self.held).remove(&slot);
+                if let Some(m) = m {
+                    self.fleet.fail(&m, &why).await;
+                    self.failed(
+                        &format!("{} machine {} failed: {why}", m.market, m.id),
+                        false,
+                    );
+                }
+            }
+            Report::Stopped(slot) => {
+                let m = lock(&self.held).remove(&slot);
+                if let Some(m) = m {
+                    if let Err(e) = self.fleet.release(&m.tag, "not needed").await {
+                        tracing::warn!("renting: {e:#}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A machine failed before it did its work: `image`, the image at
+    /// fault, pauses the renting at once; else so many one after another.
+    fn failed(&self, why: &str, image: bool) {
+        tracing::warn!("renting: {why}");
+        let mut b = lock(&self.breaker);
+        b.failures += 1;
+        if !image && b.failures < BREAKER {
+            return;
+        }
+        let pause = match b.pause.is_zero() {
+            true => PAUSE,
+            false => b.pause,
+        };
+        b.until = Some(Instant::now() + pause);
+        b.pause = (pause * 2).min(MOST_PAUSE);
+        let what = match image {
+            true => why.to_owned(),
+            false => format!(
+                "{} machines failed one after another, the last: {why}",
+                b.failures
+            ),
+        };
+        b.failures = 0;
+        b.why = Some(format!(
+            "renting paused for {} min: {what}",
+            pause.as_secs() / 60
+        ));
+    }
+
+    /// Whether renting is paused now.
+    fn paused(&self) -> bool {
+        let mut b = lock(&self.breaker);
+        match b.until {
+            Some(until) if until > Instant::now() => true,
+            Some(_) => {
+                b.until = None;
+                b.why = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Tell the operator of each problem as it starts or changes.
+    fn tell(&self) {
+        let Some(alert) = self.alert.get() else {
+            return;
+        };
+        let mut now: BTreeMap<String, String> = self
+            .fleet
+            .problems()
+            .into_iter()
+            .map(|p| (p.key, p.what))
+            .collect();
+        if let Some(why) = lock(&self.breaker).why.clone() {
+            now.insert("paused".into(), why);
+        }
+        let mut told = lock(&self.told);
+        for (key, what) in &now {
+            if told.get(key) != Some(what) {
+                alert(&format!("renting machines to prove: {what}"));
+            }
+        }
+        for (key, what) in told.iter() {
+            if !now.contains_key(key) {
+                tracing::info!(key, "renting: no longer: {what}");
+            }
+        }
+        *told = now;
+    }
+}
+
+/// Run `command args` on `remote` off the runtime, in `out` (made): how it
+/// ended, and `out`.
+async fn run_blocking(
+    remote: Remote,
+    command: &'static str,
+    args: Vec<String>,
+    out: PathBuf,
+    within: Duration,
+    outputs: &'static [&'static str],
+) -> (Result<()>, PathBuf) {
+    let dir = out.clone();
+    let ran = tokio::task::spawn_blocking(move || -> Result<()> {
+        std::fs::create_dir_all(&dir)?;
+        let log = dir.join("prover.log");
+        let job = remote::Job {
+            command,
+            args,
+            inputs: Vec::new(),
+            outputs,
+            out: &dir,
+            log: &log,
+            within,
+        };
+        match remote.run(&job, &|| false) {
+            Outcome::Done => Ok(()),
+            Outcome::Stopped => bail!("{command} stopped"),
+            Outcome::Failed(why) | Outcome::Lost(why) => bail!("{command}: {why}"),
+        }
+    })
+    .await;
+    let ran = ran.unwrap_or_else(|e| Err(anyhow::anyhow!("{command} panicked: {e}")));
+    (ran, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use licash_rent::{Error, Launch, Offer, Rental, State};
+    use std::process::Command;
+
+    /// A market of one offer, its machine's SSH port at `port` here.
+    struct Fake {
+        port: u16,
+        book: Arc<Mutex<Book>>,
+    }
+
+    #[derive(Default)]
+    struct Book {
+        rentals: Vec<Rental>,
+        env: Vec<(String, String)>,
+        released: Vec<String>,
+    }
+
+    #[async_trait]
+    impl Market for Fake {
+        fn name(&self) -> &str {
+            "vast"
+        }
+        async fn offers(&self, need: &Need) -> Result<Vec<Offer>, Error> {
+            let offer = Offer {
+                id: "1".into(),
+                host: "h1".into(),
+                gpu: "RTX 4090".into(),
+                gpu_ram_gb: 24.0,
+                ram_gb: 128.0,
+                cpus: 32,
+                usd_hour: 0.4,
+            };
+            Ok([offer].into_iter().filter(|o| need.fits(o)).collect())
+        }
+        async fn rent(&self, _: &Offer, launch: &Launch) -> Result<Option<String>, Error> {
+            let mut b = lock(&self.book);
+            let id = format!("r{}", b.rentals.len() + 1);
+            b.env = launch.env.clone();
+            b.rentals.push(Rental {
+                id: id.clone(),
+                host: "h1".into(),
+                image: launch.image.clone(),
+                created: licash_store::now(),
+                tag: Some(launch.tag.clone()),
+                usd_hour: 0.4,
+                state: State::Running,
+                ports: vec![(launch.port, "127.0.0.1".into(), self.port)],
+                ends: None,
+            });
+            Ok(Some(id))
+        }
+        async fn rentals(&self) -> Result<Vec<Rental>, Error> {
+            Ok(lock(&self.book).rentals.clone())
+        }
+        async fn extend(&self, _: &str, _: i64) -> Result<(), Error> {
+            Ok(())
+        }
+        async fn release(&self, id: &str) -> Result<(), Error> {
+            let mut b = lock(&self.book);
+            b.rentals.retain(|r| r.id != id);
+            b.released.push(id.to_owned());
+            Ok(())
+        }
+        async fn balance(&self) -> Result<f64, Error> {
+            Ok(10.0)
+        }
+    }
+
+    /// A hub with no GPU rents a machine, benchmarks it, keeps the
+    /// benchmark, proves a dispute's statement on it, and lets it go.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hub_without_a_gpu_benchmarks_a_machine_rented_and_proves_on_it() {
+        if Command::new("ssh-keygen").arg("-?").output().is_err() {
+            eprintln!("no ssh-keygen here: skipped");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // The machine's SSH server, as far as being up goes.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let _ = conn.write_all(b"SSH-2.0-fake\r\n").await;
+            }
+        });
+        let program = hex::encode([7u8; 32]);
+        let machine = dir.path().join("machine");
+        std::fs::create_dir_all(&machine).unwrap();
+        let ssh = remote::test_machine(
+            &machine,
+            &format!(
+                r#"case "$1" in
+probe) echo '{{"device":"cuda","programs":["{program}"],"problems":[]}}' ;;
+bench) sleep 1; echo '{{"device":"cuda","segment_cycles":1000000,"segment":0.5,"tail":0.4}}' > "$2" ;;
+hp-prove) echo "{{\"image_id\":\"$4\",\"seal\":\"0a0b\"}}" > proof.json ;;
+*) exit 3 ;;
+esac"#
+            ),
+        )
+        .ssh;
+        let prover = super::super::prover::tests::fake(
+            dir.path(),
+            r#"echo '{"device":"cpu","programs":[],"problems":["no GPU"]}'"#,
+        );
+        let book = Arc::new(Mutex::new(Book::default()));
+        let market = Fake {
+            port,
+            book: book.clone(),
+        };
+        let mut policy = Config {
+            keys: vec![("vast".into(), "k".into())],
+            machines: 1,
+            usd_hour: 1.0,
+            gpus: GPUS.iter().map(|g| g.to_string()).collect(),
+            image: "ghcr.io/x/prover:1".into(),
+        }
+        .policy();
+        policy.up_within = Duration::from_secs(30);
+        let (renting, reports) = Renting::open(
+            dir.path(),
+            vec![Box::new(market)],
+            policy,
+            prover.clone(),
+            &ssh,
+        )
+        .unwrap();
+        let renting = Arc::new(renting).spawn(reports, Duration::from_millis(200));
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = told.clone();
+        renting.alert_with(Arc::new(move |m| lock(&kept).push(m.to_owned())));
+        let until = |what: &str, f: &dyn Fn() -> bool| {
+            let start = Instant::now();
+            while !f() {
+                assert!(start.elapsed() < Duration::from_secs(60), "{what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        let r = renting.clone();
+        tokio::task::spawn_blocking(move || {
+            until("benchmarked", &|| r.referenced.load(Ordering::SeqCst));
+        })
+        .await
+        .unwrap();
+        // Started with the hub's keys and its pinned host key.
+        let env = lock(&book).env.clone();
+        let value = |k: &str| env.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+        assert_eq!(value("LICASH_PROVER_SSH_PORT").as_deref(), Some("2222"));
+        assert!(value("LICASH_PROVER_SSH_KEYS")
+            .unwrap()
+            .starts_with("ssh-ed25519 "));
+        assert!(value("LICASH_PROVER_HOST_KEY").is_some());
+        let kept = std::fs::read_to_string(dir.path().join("rent/bench.json")).unwrap();
+        assert!(kept.contains("ghcr.io/x/prover:1"), "{kept}");
+        // A dispute's proof: the machine benchmarked makes it.
+        prover.freeze(&[1; 32], b"input", None).unwrap();
+        prover.commit(&[1; 32], [7; 32], 110, 100, 1_000_000, true, false, 100);
+        let p = prover.clone();
+        tokio::task::spawn_blocking(move || {
+            until("proved there", &|| {
+                p.proof(&[1; 32], &[7; 32]).unwrap() == Some(vec![10, 11])
+            });
+        })
+        .await
+        .unwrap();
+        // Let go of: released on its market.
+        let slot = *lock(&renting.held).keys().next().unwrap();
+        prover.release(slot);
+        let b = book.clone();
+        tokio::task::spawn_blocking(move || {
+            until("released", &|| lock(&b).released == ["r1"]);
+        })
+        .await
+        .unwrap();
+        assert!(lock(&told).is_empty(), "{:?}", lock(&told));
+    }
+}
