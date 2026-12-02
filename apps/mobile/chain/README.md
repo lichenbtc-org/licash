@@ -37,8 +37,8 @@ for `bitcoin`, `signet`, `mutinynet` and `regtest`.
   other than the pinned, none served, three starts in a row downloading
   nothing, or three resuming, mark the pin tried on that store; peers
   serve whatever the import does not. No pin, no request for header
-  files. Bitcoin, signet and mutinynet are pinned (blocks 975000,
-  330000 and 3605000).
+  files. Bitcoin, signet and mutinynet are pinned (blocks 977000,
+  332000 and 3638000).
 - Peers: neutrino's own discovery (DNS seeds filtered by service, then
   `addr`/`addrv2` gossip, onion addresses included through a proxy).
   Besides, `node/` remembers the peers it completed a handshake with in
