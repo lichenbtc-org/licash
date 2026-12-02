@@ -26,6 +26,8 @@ if [[ "$regtest" != true || -z "$datadir" || ! -d "$datadir" ]]; then
 fi
 
 # The same version is used in CI. Override only to test another version.
+# removeprunedfunds, deprecated since 32, is how a test makes a wallet
+# forget a coin: allowed below.
 image="${LICASH_BITCOIN_IMAGE:-bitcoin/bitcoin:32.1}"
 name="licash-regtest-$$"
 user="$(id -u):$(id -g)"
@@ -47,4 +49,5 @@ docker run --rm --init --name "$name" "${network[@]}" \
     --user "$user" \
     --volume "$datadir:$datadir:z" \
     --entrypoint bitcoind "$image" "${args[@]}" \
-    -rpcbind=0.0.0.0 -rpcallowip=0.0.0.0/0
+    -rpcbind=0.0.0.0 -rpcallowip=0.0.0.0/0 \
+    -deprecatedrpc=removeprunedfunds

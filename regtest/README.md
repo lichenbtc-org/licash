@@ -16,7 +16,9 @@ them closed.
 
 Rust and Docker. Each node runs in its own throwaway `bitcoin/bitcoin:32.1` container with a
 fresh datadir under `tmp/`. `LICHEN_BITCOIND` selects another `bitcoind`
-binary and `LICASH_BITCOIN_IMAGE` another image.
+binary (one of 32 or later needs `-deprecatedrpc=removeprunedfunds`, as the
+launcher passes, for a test that makes a wallet forget a coin) and
+`LICASH_BITCOIN_IMAGE` another image.
 
 The test of a hub restored from a Litestream replica runs Litestream in
 throwaway `litestream/litestream:0.5.18` containers, `tmp/regtest`
