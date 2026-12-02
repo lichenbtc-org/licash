@@ -51,6 +51,10 @@ const SHARE: usize = 1_024;
 const ANSWERING: usize = 64;
 const ANSWERING_STRANGERS: usize = 8;
 
+/// The longest description `make_invoice` takes, in bytes: it is kept with
+/// its invoice, and listed with the account's transactions.
+pub const MAX_DESCRIPTION: usize = 1_024;
+
 /// How much a request's time may be ahead of the bridge's, in seconds.
 const AHEAD: u64 = 300;
 
@@ -254,6 +258,14 @@ async fn serve<T: Transport>(
                 .map(|h| hash_of(&h))
                 .transpose()?;
             let description = description.filter(|d| !d.is_empty());
+            if description
+                .as_ref()
+                .is_some_and(|d| d.len() > MAX_DESCRIPTION)
+            {
+                return Err(Error::Invalid(format!(
+                    "a description of at most {MAX_DESCRIPTION} bytes"
+                )));
+            }
             let receipt = bridge
                 .receive(
                     link.account,

@@ -759,6 +759,75 @@ async fn a_receiving_connection_makes_invoices_and_pays_none() {
     assert_eq!(balance(&net, &owner), 20_000);
 }
 
+/// An invoice asked over NWC says at most [`nwc::MAX_DESCRIPTION`] bytes:
+/// one saying more is refused before anything is asked of the provider.
+#[tokio::test]
+async fn an_invoice_describing_too_much_is_refused_unmade() {
+    let net = Net::new(false).await;
+    let owner = net.owner(0).await;
+    let connected = net
+        .bridge
+        .connect(&owner, &connect(&[Permission::Receive], None))
+        .unwrap();
+    let uri = NostrWalletConnectUri::parse(&connected.uri).unwrap();
+    let make = |description: String| {
+        nip47::Request::make_invoice(MakeInvoiceRequest {
+            amount: 21_000,
+            description: Some(description),
+            description_hash: None,
+            expiry: None,
+        })
+    };
+    let long = "a".repeat(nwc::MAX_DESCRIPTION + 1);
+    let refused = ask(&net, &uri, make(long), Nip47Ciphers::NIP44V2).await;
+    assert_eq!(refused.error.unwrap().code, ErrorCode::Other);
+    assert!(net.bridge.account(&owner).unwrap().activity.is_empty());
+    let most = "a".repeat(nwc::MAX_DESCRIPTION);
+    let made = ask(&net, &uri, make(most), Nip47Ciphers::NIP44V2).await;
+    assert!(
+        matches!(made.result, Some(ResponseResult::MakeInvoice(_))),
+        "{made:?}"
+    );
+}
+
+/// A round forgets the invoices that expired unpaid more than
+/// [`licash_bridge::FORGET_EXPIRED`] ago, and keeps the rest: those paid,
+/// pending, or expired since.
+#[tokio::test]
+async fn a_round_forgets_invoices_expired_unpaid_long_ago() {
+    let net = Net::new(false).await;
+    // Account 1.
+    net.owner(0).await;
+    let now = licash_store::now();
+    let long_ago = now - licash_bridge::FORGET_EXPIRED.as_secs() as i64 - 60;
+    let db = rusqlite::Connection::open(net.dir.path().join("bridge.sqlite")).unwrap();
+    let invoices = [
+        ([1u8; 32], "expired", long_ago),
+        ([2; 32], "expired", now - 60),
+        ([3; 32], "settled", long_ago),
+        ([4; 32], "pending", now + 3_600),
+    ];
+    for (hash, state, expires_at) in invoices {
+        db.execute(
+            "INSERT INTO bridge_invoices (hash, account, invoice, amount, credits, state,
+                created_at, expires_at)
+             VALUES (?1, 1, 'lnbc', 1000, 0, ?2, ?3, ?3)",
+            rusqlite::params![hash, state, expires_at],
+        )
+        .unwrap();
+    }
+    net.bridge.round().await.unwrap();
+    let mut kept = db
+        .prepare("SELECT hash FROM bridge_invoices ORDER BY hash")
+        .unwrap();
+    let kept: Vec<[u8; 32]> = kept
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(kept, [[2; 32], [3; 32], [4; 32]]);
+}
+
 #[tokio::test]
 async fn a_failed_payment_gives_its_hold_back() {
     let mut net = Net::new(false).await;

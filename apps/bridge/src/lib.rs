@@ -182,6 +182,11 @@ pub struct Bridge<T> {
 /// expire.
 pub const MAX_PENDING: u32 = 256;
 
+/// How long after it expired unpaid an invoice is kept: then a round
+/// forgets it ([`Bridge::round`]), so that invoices asked and never paid
+/// do not pile up for good.
+pub const FORGET_EXPIRED: Duration = Duration::from_secs(30 * 24 * 3600);
+
 /// The most connections one account makes, revoked or expired included:
 /// each is kept, and listed with the account, for good.
 pub const MAX_CONNECTIONS: u32 = 256;
@@ -1367,6 +1372,11 @@ impl<T: Transport> Bridge<T> {
         }
         if received {
             self.unlink_received().await;
+        }
+        let before = now() - FORGET_EXPIRED.as_secs() as i64;
+        let forgotten = self.store.write(|tx| store::forget_expired(tx, before))?;
+        if forgotten > 0 {
+            tracing::info!(forgotten, "invoices expired unpaid long ago forgotten");
         }
         Ok(decided)
     }

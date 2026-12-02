@@ -135,7 +135,9 @@ refund): paid again, its connection's budget counts each attempt's cost.
 Revoking a connection ends it for good. An account
 makes at most 256 connections, revoked ones counted, as each is kept,
 and has at most 256 invoices pending at once, 64 of its Lightning
-address's (or top-ups) unpaid, counting those being made.
+address's (or top-ups) unpaid, counting those being made. An invoice's
+description is at most 1,024 bytes, and one that expired unpaid is
+forgotten 30 days later; paid ones are kept.
 
 The bridge answers a request at most 5 minutes behind or ahead of its own
 clock, and each request of a live connection once: it remembers what it

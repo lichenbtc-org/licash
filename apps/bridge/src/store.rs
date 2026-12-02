@@ -747,6 +747,15 @@ pub(crate) fn insert_receipt(tx: &Transaction<'_>, receipt: &Receipt) -> Result<
     Ok(())
 }
 
+/// Forget the invoices that expired unpaid before `before`: never paid,
+/// they hold nothing of any account's. Settled ones are kept for good.
+pub(crate) fn forget_expired(tx: &Transaction, before: i64) -> Result<usize, Error> {
+    Ok(tx.execute(
+        "DELETE FROM bridge_invoices WHERE state = 'expired' AND expires_at < ?1",
+        [before],
+    )?)
+}
+
 /// Decide the invoice of `hash`, open: settled, crediting its account
 /// `credits`, or expired. False if it was decided already.
 pub(crate) fn decide_receipt(
