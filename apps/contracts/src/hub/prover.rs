@@ -429,7 +429,9 @@ pub(super) struct Want {
 /// A machine idle this long, and not needed, is let go of.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 /// A machine rented later rather than now is planned as up this much
-/// after one rented now: renting waits for need.
+/// after one rented now: renting for work that can't start yet waits for
+/// need, and a machine idle is let go of only if one rented later would
+/// do as well.
 const DEFER: f64 = 10.0 * 60.0;
 
 /// What a slot reports of a machine to the renting ([`Prover::serve`]).
@@ -840,8 +842,23 @@ impl Prover {
         let spawned = std::thread::Builder::new()
             .name(format!("prover-{slot}"))
             .spawn(move || {
-                inner.prove_all(slot, &Exec::Remote(remote));
-                inner.state().machines.remove(&slot);
+                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    inner.prove_all(slot, &Exec::Remote(remote))
+                }));
+                let mut s = inner.state();
+                if ran.is_err() {
+                    // A bug: its job made elsewhere, the machine let go of
+                    // rather than kept billed and busy.
+                    s.running.retain(|_, (_, on)| *on != slot);
+                    if s.background == Some(slot) {
+                        s.background = None;
+                    }
+                }
+                s.machines.remove(&slot);
+                drop(s);
+                if ran.is_err() {
+                    inner.report(Report::Lost(slot, "its prover's thread panicked".into()));
+                }
                 inner.report(Report::Stopped(slot));
                 inner.wake.notify_all();
             });
@@ -1014,10 +1031,16 @@ impl Prover {
         job.frozen = frozen;
         job.proven = proven;
         job.seen = seen;
-        let lanes = s.lanes();
-        let fits = match lanes.is_empty() || proven {
+        let fits = match proven {
             true => true,
-            false => plan(&s.committed(), &lanes, s.tip, self.0.spacing)[id],
+            false => match s.fits_now(self.0.spacing) {
+                // Renting: by who proves now and the machines yet to rent.
+                Some(fits) => fits[id],
+                None => {
+                    let lanes = s.lanes();
+                    lanes.is_empty() || plan(&s.committed(), &lanes, s.tip, self.0.spacing)[id]
+                }
+            },
         };
         drop(s);
         self.0.wake.notify_all();
@@ -1294,12 +1317,8 @@ impl State {
     /// machines its operator scaled it for.
     fn to_rent(&self, spacing: f64) -> Option<String> {
         if let Some(pool) = &self.pool {
-            self.rented_speed()?;
+            let fits = self.fits_now(spacing)?;
             let jobs = self.committed();
-            let mut lanes = self.present();
-            let free = pool.machines.saturating_sub(self.live_machines());
-            lanes.extend(self.unrented(free, pool.lead));
-            let fits = plan(&jobs, &lanes, self.tip, spacing);
             let late = jobs.iter().filter(|(id, _)| !fits[id]);
             let (count, first) = late.fold((0, u32::MAX), |(count, first), (_, work)| {
                 (count + 1, first.min(work.deadline))
@@ -1344,6 +1363,33 @@ impl State {
                 self.scale.unwrap_or(1.0)
             )
         })
+    }
+
+    /// Renting, which of the proofs committed to are made in time by who
+    /// proves now and every machine it may yet rent, rented now: a running
+    /// one by its own prover, the others planned. None: not renting, or
+    /// with no benchmark to plan machines by yet.
+    fn fits_now(&self, spacing: f64) -> Option<HashMap<[u8; 32], bool>> {
+        let pool = self.pool.as_ref()?;
+        let rented = self.rented_speed()?;
+        let (running, waiting): (Vec<_>, Vec<_>) = self
+            .committed()
+            .into_iter()
+            .partition(|(id, _)| self.running.contains_key(id));
+        let mut lanes = self.present();
+        let free = pool.machines.saturating_sub(self.live_machines());
+        lanes.extend(self.unrented(free, pool.lead));
+        let mut fits = plan(&waiting, &lanes, self.tip, spacing);
+        for (id, work) in running {
+            let speed = match self.running[&id].1 {
+                LOCAL => self.speed(),
+                _ => Some(rented.clone()),
+            };
+            let by = f64::from((work.deadline + 1).saturating_sub(self.tip)) * spacing;
+            let left = speed.map_or(0.0, |speed| work.seconds(&speed));
+            fits.insert(id, work.deadline >= self.tip && left <= by);
+        }
+        Some(fits)
     }
 
     /// The machines rented and not let go of.
@@ -1404,10 +1450,26 @@ impl State {
             lanes.extend(self.unrented(later, pool.lead + DEFER));
             late(&lanes)
         };
+        // Work released now: renting later saves nothing of it, the
+        // machine needed anyway; only what can't start yet waits.
+        let released: Vec<_> = jobs
+            .iter()
+            .filter(|(_, w)| w.release <= self.tip)
+            .cloned()
+            .collect();
+        let late_released = |now: usize| {
+            let mut lanes = base.clone();
+            lanes.extend(self.unrented(now, pool.lead));
+            plan(&released, &lanes, self.tip, spacing)
+                .values()
+                .filter(|fits| !**fits)
+                .count()
+        };
         let free = pool.machines.saturating_sub(self.live_machines());
         let all = with(free, 0);
+        let all_released = late_released(free);
         let mut rent = (0..=free)
-            .find(|a| with(*a, free - a) == all)
+            .find(|a| with(*a, free - a) == all && late_released(*a) == all_released)
             .unwrap_or(free);
         if rent == 0 && free > 0 && due && base.is_empty() {
             rent = 1;
@@ -1432,7 +1494,9 @@ impl State {
                     .filter(|l| l.slot != Some(*slot))
                     .cloned()
                     .collect();
-                lanes.extend(self.unrented(1, pool.lead));
+                // As one rented later would, the model renting waits by:
+                // else let go of and rented again at once.
+                lanes.extend(self.unrented(1, pool.lead + DEFER));
                 late(&lanes) == current
             });
         Want { rent, release }
@@ -1462,8 +1526,11 @@ impl Inner {
                 "the hub's prover is ready"
             ),
             Readiness::NotReady(why) if before != Some(readiness.clone()) => {
-                match self.state().pool.is_some() {
-                    // Machines rented prove: the renting tells what blocks it.
+                let was_ready = matches!(before, Some(Readiness::Ready(_)));
+                match self.state().pool.is_some() && !was_ready {
+                    // Machines rented prove: the renting tells what blocks
+                    // it. One the hub proved on, lost, is told: what only
+                    // it makes (under a holder's own setup) waits for it.
                     true => tracing::warn!("the hub's own prover is not ready: {why}"),
                     false => self.alert(&not_ready(why)),
                 }
@@ -1777,6 +1844,11 @@ impl Inner {
             }
             let renting = s.pool.is_some();
             let Some(job) = s.jobs.get_mut(&id) else {
+                // Forgotten meanwhile: the machine's failure is still its.
+                drop(s);
+                if let Ran::Lost(why) = ran {
+                    self.lose(slot, &why);
+                }
                 continue;
             };
             match ran {
@@ -1801,7 +1873,8 @@ impl Inner {
                     job.retry = Some(Instant::now() + RETRY);
                     // Renting, a failure is told once the job failed again
                     // (maybe elsewhere): one machine's is no news.
-                    let tell = job.failures == if renting { 2 } else { 1 };
+                    let failures = job.failures;
+                    let tell = failures == if renting { 2 } else { 1 };
                     drop(s);
                     let message = format!(
                         "contract {}: the prover failed, trying again (see sp1-proofs/{}/prover.log): {e:#}",
@@ -1813,8 +1886,11 @@ impl Inner {
                         false => tracing::error!("{message}"),
                     }
                     // A machine's failure may be its own (its memory, its
-                    // GPU): let go of, the job tried again on another.
-                    self.lose(slot, &format!("its proof failed: {e:#}"));
+                    // GPU): let go of, the job tried again on another. Its
+                    // second, the job's more likely: no machine is blamed.
+                    if failures == 1 {
+                        self.lose(slot, &format!("its proof failed: {e:#}"));
+                    }
                 }
             }
             self.wake.notify_all();
@@ -3198,6 +3274,81 @@ esac
             .any(|r| matches!(r, Report::Lost(s, why) if *s == slot && why.contains("failed"))));
         assert!(told.lock().unwrap().is_empty(), "{told:?}");
         assert_eq!(p.0.state().jobs[&[1; 32]].failures, 1);
+    }
+
+    /// Work that can start now is rented for at once, not when it would
+    /// be nearly late; work that can't start yet waits. A proof is in time
+    /// by the machine booting for it, not one rented anew.
+    #[test]
+    fn machines_are_rented_for_work_that_can_start_and_planned_as_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        // 10 M cycles: 13,000 s here, 1,950 s on a machine rented.
+        let p = ready(
+            dir.path(),
+            Speed {
+                device: "cuda".into(),
+                segment_cycles: 1_000_000,
+                segment: 1000.0,
+                tail: 0.0,
+            },
+        );
+        let pool = |lead: f64| Pool {
+            machines: 1,
+            lead,
+            speed: Some(Speed {
+                device: "cuda".into(),
+                segment_cycles: 1_000_000,
+                segment: 100.0,
+                tail: 0.0,
+            }),
+            why: String::new(),
+        };
+        p.rent_with(pool(600.0), Arc::new(|_| {})).unwrap();
+        // Due in 6,600 s, from block 105 (3,000 s): a machine rented later
+        // still makes it, so none yet.
+        p.commit(&[1; 32], [7; 32], 110, 105, 10_000_000, false, false, 100);
+        assert_eq!(p.wanted().rent, 0);
+        // From now: rented now, as waiting saves nothing.
+        p.commit(&[1; 32], [7; 32], 110, 100, 10_000_000, false, false, 100);
+        assert_eq!(p.wanted().rent, 1);
+        // Machines up only after 3,000 s: a proof due in 4,200 s is late
+        // by one rented anew, in time by one up in a minute.
+        p.0.state().pool = Some(pool(3000.0));
+        assert!(!p.commit(&[2; 32], [7; 32], 106, 100, 10_000_000, false, false, 100));
+        p.renting(Instant::now() + Duration::from_secs(60));
+        assert!(p.commit(&[2; 32], [7; 32], 106, 100, 10_000_000, false, false, 100));
+    }
+
+    /// Renting, the hub's own GPU lost is told, once: not the hub's having
+    /// none.
+    #[test]
+    fn renting_the_hubs_own_gpu_lost_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = ready(
+            dir.path(),
+            Speed {
+                device: "cuda".into(),
+                segment_cycles: 1_000_000,
+                segment: 1.0,
+                tail: 1.0,
+            },
+        );
+        p.rent_with(
+            Pool {
+                machines: 1,
+                lead: 600.0,
+                speed: None,
+                why: String::new(),
+            },
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = told.clone();
+        p.alert_with(Arc::new(move |m| kept.lock().unwrap().push(m.to_owned())));
+        p.0.set_readiness(Readiness::NotReady("no GPU".into()));
+        p.0.set_readiness(Readiness::NotReady("no GPU, still".into()));
+        assert_eq!(told.lock().unwrap().len(), 1, "{told:?}");
     }
 
     /// A machine idle and not needed is let go of; a booting one released

@@ -25,7 +25,8 @@ use std::{
 
 use anyhow::{bail, ensure, Context, Result};
 use base64::Engine as _;
-use licash_rent::{Clore, Fleet, Machine, Market, Need, Policy, Vast};
+use futures_util::future::BoxFuture;
+use licash_rent::{Clore, Fleet, Machine, Market, Need, Policy, Pull, Vast};
 use tokio::sync::mpsc;
 
 use super::{
@@ -35,7 +36,7 @@ use super::{
 };
 
 /// What the operator configured.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Config {
     /// Each market's name ([`MARKETS`]) and its API key.
     pub keys: Vec<(String, String)>,
@@ -73,9 +74,30 @@ const PAUSE: Duration = Duration::from_secs(10 * 60);
 const MOST_PAUSE: Duration = Duration::from_secs(4 * 3600);
 /// Between two benchmarks tried.
 const BENCH_AGAIN: Duration = Duration::from_secs(60);
+/// A rent that failed in every market is tried again after this, doubling
+/// up to [`MOST_RENT_AGAIN`] while it fails.
+const RENT_AGAIN: Duration = Duration::from_secs(60);
+const MOST_RENT_AGAIN: Duration = Duration::from_secs(10 * 60);
+/// A problem told of that changes (a balance, an error) is told again
+/// at most this often: its changes meanwhile are logged.
+const REMIND: Duration = Duration::from_secs(6 * 3600);
 /// A machine nobody logs in to for so long exits by itself: one whose hub
 /// is gone (let go of once idle 10 minutes by a hub that runs).
 const IDLE_EXIT: u64 = 3600;
+
+/// Its keys redacted: a log of it is no leak.
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let markets: Vec<&str> = self.keys.iter().map(|(m, _)| m.as_str()).collect();
+        f.debug_struct("Config")
+            .field("markets", &markets)
+            .field("machines", &self.machines)
+            .field("usd_hour", &self.usd_hour)
+            .field("gpus", &self.gpus)
+            .field("image", &self.image)
+            .finish()
+    }
+}
 
 impl Config {
     /// What is wrong with it, if anything: told at startup.
@@ -167,8 +189,17 @@ pub(super) struct Renting {
     /// A benchmark running, and when one may be tried again.
     benching: AtomicBool,
     bench_again: Mutex<Option<Instant>>,
-    /// What the operator was told of, by key.
-    told: Mutex<BTreeMap<String, String>>,
+    /// What the operator was told of, by key, and when.
+    told: Mutex<BTreeMap<String, (String, Instant)>>,
+    /// While rents fail in every market: when to try again, and the wait
+    /// after that.
+    rent_again: Mutex<(Option<Instant>, Duration)>,
+    /// Why the image can't be pulled, as its registry said last: nothing
+    /// is rented meanwhile, as every machine would fail, billed.
+    unpullable: Mutex<Option<String>>,
+    /// Whether an image may be pulled by anyone: its registry asked,
+    /// unless a test's.
+    pullable: Arc<dyn Fn(String) -> BoxFuture<'static, Pull> + Send + Sync>,
     alert: OnceLock<Arc<Alert>>,
 }
 
@@ -248,6 +279,11 @@ impl Renting {
             benching: AtomicBool::new(false),
             bench_again: Mutex::default(),
             told: Mutex::default(),
+            rent_again: Mutex::new((None, RENT_AGAIN)),
+            unpullable: Mutex::default(),
+            pullable: Arc::new(|image| {
+                Box::pin(async move { licash_rent::pullable(&image).await })
+            }),
             alert: OnceLock::new(),
         };
         Ok((renting, rx))
@@ -285,6 +321,24 @@ impl Renting {
             tracing::warn!("renting: settling the ledger: {e:#}");
         }
         self.fleet.preflight().await;
+        self.check_image().await;
+    }
+
+    /// Whether the markets can pull the image: a registry that does not
+    /// say changes nothing.
+    async fn check_image(&self) {
+        let pull = (self.pullable)(self.image.clone()).await;
+        let mut unpullable = lock(&self.unpullable);
+        match pull {
+            Pull::Yes => *unpullable = None,
+            Pull::No(why) => *unpullable = Some(why),
+            Pull::Unknown(why) => tracing::warn!("renting: checking the image: {why}"),
+        }
+    }
+
+    /// Whether nothing may be rented now: paused, or the image unpullable.
+    fn held_back(&self) -> bool {
+        self.paused() || lock(&self.unpullable).is_some()
     }
 
     /// Rent what the prover wants, and let go of what it does not.
@@ -295,7 +349,13 @@ impl Renting {
             // Its slot stops, and tells so ([`Renting::on_report`]).
             self.prover.release(slot);
         }
-        if want.rent == 0 || self.paused() {
+        if want.rent == 0 || self.held_back() {
+            return;
+        }
+        if lock(&self.rent_again)
+            .0
+            .is_some_and(|at| at > Instant::now())
+        {
             return;
         }
         tracing::info!(machines = want.rent, "renting machines to prove");
@@ -338,7 +398,7 @@ impl Renting {
             self.referenced.store(true, Ordering::SeqCst);
             return;
         }
-        if self.paused() || lock(&self.bench_again).is_some_and(|at| at > Instant::now()) {
+        if self.held_back() || lock(&self.bench_again).is_some_and(|at| at > Instant::now()) {
             return;
         }
         self.benching.store(true, Ordering::SeqCst);
@@ -357,7 +417,7 @@ impl Renting {
         if kept["image"].as_str() != Some(self.image.as_str()) {
             return None;
         }
-        Speed::from_json(&kept["speed"])
+        plausible(&kept["speed"], f64::INFINITY).ok()
     }
 
     /// Benchmark a machine rented, kept for this image; the machine then
@@ -388,15 +448,7 @@ impl Renting {
         let measured = ran.and_then(|()| {
             let bytes = std::fs::read(out.join("bench.json")).context("no bench.json")?;
             let v: serde_json::Value = serde_json::from_slice(&bytes)?;
-            let speed = Speed::from_json(&v).context("its bench.json")?;
-            ensure!(speed.device != "cpu", "it benchmarked no GPU");
-            // A segment and the wrap, at least, ran in the time it took.
-            ensure!(
-                speed.segment > 0.0 && speed.segment + speed.tail <= wall,
-                "its benchmark says {:.0} s of {wall:.0} s taken",
-                speed.segment + speed.tail
-            );
-            Ok((speed, v))
+            Ok((plausible(&v, wall)?, v))
         });
         match measured {
             Ok((speed, v)) => {
@@ -452,10 +504,16 @@ impl Renting {
             Err(e) => {
                 // The fleet tells the operator once no market rents.
                 self.prover.release(slot);
-                tracing::warn!("renting a machine: {e:#}");
+                let mut again = lock(&self.rent_again);
+                tracing::warn!(again_s = again.1.as_secs(), "renting a machine: {e:#}");
+                *again = (
+                    Some(Instant::now() + again.1),
+                    (again.1 * 2).min(MOST_RENT_AGAIN),
+                );
                 return None;
             }
         };
+        *lock(&self.rent_again) = (None, RENT_AGAIN);
         lock(&self.held).insert(slot, m.clone());
         let (host, port) = match self.fleet.wait_up(&m).await {
             Ok(at) => at,
@@ -615,7 +673,8 @@ impl Renting {
         }
     }
 
-    /// Tell the operator of each problem as it starts or changes.
+    /// Tell the operator of each problem as it starts, and again if it
+    /// changed, at most every [`REMIND`]: its details meanwhile are logged.
     fn tell(&self) {
         let Some(alert) = self.alert.get() else {
             return;
@@ -629,19 +688,79 @@ impl Renting {
         if let Some(why) = lock(&self.breaker).why.clone() {
             now.insert("paused".into(), why);
         }
-        let mut told = lock(&self.told);
-        for (key, what) in &now {
-            if told.get(key) != Some(what) {
-                alert(&format!("renting machines to prove: {what}"));
-            }
+        if let Some(why) = lock(&self.unpullable).clone() {
+            now.insert(
+                "image".into(),
+                format!(
+                    "nothing is rented, as no market could run the machines' image {}: {why} \
+                     (a package of ghcr.io is private until made public, docs/hub.md)",
+                    self.image
+                ),
+            );
         }
-        for (key, what) in told.iter() {
-            if !now.contains_key(key) {
+        let mut told = lock(&self.told);
+        told.retain(|key, (what, _)| {
+            let still = now.contains_key(key);
+            if !still {
                 tracing::info!(key, "renting: no longer: {what}");
             }
+            still
+        });
+        for (key, what) in now {
+            match told.get_mut(&key) {
+                Some((was, _)) if *was == what => {}
+                Some((was, at)) if at.elapsed() < REMIND => {
+                    tracing::warn!(key, "renting: {what}");
+                    *was = what;
+                }
+                _ => {
+                    alert(&format!("renting machines to prove: {what}"));
+                    told.insert(key, (what, Instant::now()));
+                }
+            }
         }
-        *told = now;
     }
+}
+
+/// The cycles of a unit of a benchmark (sp1/host/src/bench.rs, `UNIT`).
+const BENCH_UNIT: u64 = 1 << 22;
+
+/// Whether a machine's benchmark (`v`, its `bench.json`), which took
+/// `wall` seconds here, is one to plan by: of the unit the prover
+/// measures, on a GPU, no faster than the GPUs rented are (an RTX 3090
+/// takes 1.33 s a unit and 45 s for the wrap, docs/sp1.md), and accounting
+/// for a third of the time it took at least (a compressed proof of its
+/// `cycles`, then a Groth16 one of them). The machine is not trusted: one
+/// that lies slow makes the hub rent more; one that lies fast is caught,
+/// within a few times.
+fn plausible(v: &serde_json::Value, wall: f64) -> Result<Speed> {
+    let speed = Speed::from_json(v).context("its bench.json")?;
+    ensure!(speed.device != "cpu", "it benchmarked no GPU");
+    ensure!(
+        speed.segment_cycles == BENCH_UNIT,
+        "a benchmark of units of {} cycles",
+        speed.segment_cycles
+    );
+    ensure!(
+        speed.segment.is_finite() && speed.segment >= 0.25,
+        "a unit in {} s",
+        speed.segment
+    );
+    ensure!(
+        speed.tail.is_finite() && speed.tail >= 10.0,
+        "a wrap in {} s",
+        speed.tail
+    );
+    if wall.is_finite() {
+        let units =
+            (v["cycles"].as_u64().unwrap_or(0) as f64 / BENCH_UNIT as f64).clamp(1.0, 1024.0);
+        let worked = 2.0 * speed.segment * units + speed.tail;
+        ensure!(
+            worked <= wall && worked >= wall / 3.0,
+            "its benchmark says {worked:.0} s of {wall:.0} s taken"
+        );
+    }
+    Ok(speed)
 }
 
 /// What a machine is started with (apps/hub/prover-worker/entrypoint.sh):
@@ -728,6 +847,18 @@ pub async fn rent_test(
         }
     }
     ensure!(usable > 0, "no market could rent a machine now");
+    match licash_rent::pullable(&config.image).await {
+        Pull::Yes => say(&format!(
+            "the image {} may be pulled by anyone",
+            config.image
+        )),
+        Pull::No(why) => bail!(
+            "no market could run the image {}: {why} (a package of ghcr.io is private until \
+             made public)",
+            config.image
+        ),
+        Pull::Unknown(why) => say(&format!("the image {}: unknown, {why}", config.image)),
+    }
     if !machine {
         return Ok(());
     }
@@ -895,6 +1026,134 @@ mod tests {
         }
     }
 
+    /// A benchmark is planned by if it is one a GPU rented could make in
+    /// the time it took: not one too fast, nor of times that are none.
+    #[test]
+    fn a_machines_benchmark_is_not_taken_at_its_word() {
+        let bench = |segment: f64, tail: f64| {
+            serde_json::json!({
+                "device": "cuda",
+                "cycles": 65_400_000u64,
+                "segment_cycles": BENCH_UNIT,
+                "segment": segment,
+                "tail": tail,
+            })
+        };
+        // An RTX 3090's (docs/sp1.md), in the time a benchmark takes.
+        assert!(plausible(&bench(1.33, 45.0), 150.0).is_ok());
+        assert!(plausible(&bench(1.33, 45.0), f64::INFINITY).is_ok());
+        // Faster than it took, or than it ran.
+        assert!(plausible(&bench(1.33, 45.0), 80.0).is_err());
+        assert!(plausible(&bench(0.3, 12.0), 150.0).is_err());
+        // No GPU's, or no times.
+        assert!(plausible(&bench(0.01, 45.0), 150.0).is_err());
+        assert!(plausible(&bench(1.33, -500.0), 150.0).is_err());
+        assert!(plausible(&bench(f64::NAN, 45.0), 150.0).is_err());
+        let mut cpu = bench(1.33, 45.0);
+        cpu["device"] = "cpu".into();
+        assert!(plausible(&cpu, 150.0).is_err());
+        let mut other = bench(1.33, 45.0);
+        other["segment_cycles"] = 1_000_000.into();
+        assert!(plausible(&other, 150.0).is_err());
+    }
+
+    /// A problem is told as it starts, not again as its details change;
+    /// once gone and back, it is told again.
+    #[tokio::test]
+    async fn a_problem_is_told_once_not_as_its_details_change() {
+        if Command::new("ssh-keygen").arg("-?").output().is_err() {
+            eprintln!("no ssh-keygen here: skipped");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let prover = super::super::prover::tests::fake(
+            dir.path(),
+            r#"echo '{"device":"cpu","programs":[],"problems":["no GPU"]}'"#,
+        );
+        let market = Fake {
+            port: 1,
+            book: Arc::default(),
+        };
+        let policy = Config {
+            keys: vec![("vast".into(), "k".into())],
+            machines: 1,
+            usd_hour: 1.0,
+            gpus: GPUS.iter().map(|g| g.to_string()).collect(),
+            image: "ghcr.io/x/prover:1".into(),
+        }
+        .policy();
+        let (renting, _reports) =
+            Renting::open(dir.path(), vec![Box::new(market)], policy, prover, "ssh").unwrap();
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = told.clone();
+        renting.alert_with(Arc::new(move |m| lock(&kept).push(m.to_owned())));
+        let why = |what: Option<&str>| lock(&renting.breaker).why = what.map(str::to_owned);
+        why(Some("paused: 7.10 USD left"));
+        renting.tell();
+        renting.tell();
+        assert_eq!(lock(&told).len(), 1);
+        why(Some("paused: 7.05 USD left"));
+        renting.tell();
+        assert_eq!(lock(&told).len(), 1, "a detail changed: logged");
+        why(None);
+        renting.tell();
+        why(Some("paused: 7.00 USD left"));
+        renting.tell();
+        assert_eq!(lock(&told).len(), 2, "{:?}", lock(&told));
+    }
+
+    /// An image no market could pull: nothing rented, the operator told;
+    /// a registry that does not say changes nothing.
+    #[tokio::test]
+    async fn nothing_is_rented_with_an_image_no_market_could_pull() {
+        if Command::new("ssh-keygen").arg("-?").output().is_err() {
+            eprintln!("no ssh-keygen here: skipped");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let prover = super::super::prover::tests::fake(
+            dir.path(),
+            r#"echo '{"device":"cpu","programs":[],"problems":["no GPU"]}'"#,
+        );
+        let market = Fake {
+            port: 1,
+            book: Arc::default(),
+        };
+        let policy = Config {
+            keys: vec![("vast".into(), "k".into())],
+            machines: 1,
+            usd_hour: 1.0,
+            gpus: GPUS.iter().map(|g| g.to_string()).collect(),
+            image: "ghcr.io/x/prover:1".into(),
+        }
+        .policy();
+        let (mut renting, _reports) =
+            Renting::open(dir.path(), vec![Box::new(market)], policy, prover, "ssh").unwrap();
+        let said: Arc<Mutex<Pull>> = Arc::new(Mutex::new(Pull::No("404".into())));
+        let says = said.clone();
+        renting.pullable = Arc::new(move |_| {
+            let pull = lock(&says).clone();
+            Box::pin(async move { pull })
+        });
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = told.clone();
+        renting.alert_with(Arc::new(move |m| lock(&kept).push(m.to_owned())));
+        renting.check_image().await;
+        assert!(renting.held_back());
+        renting.tell();
+        assert!(
+            lock(&told).iter().any(|m| m.contains("ghcr.io/x/prover:1")),
+            "{:?}",
+            lock(&told)
+        );
+        *lock(&said) = Pull::Unknown("down".into());
+        renting.check_image().await;
+        assert!(renting.held_back());
+        *lock(&said) = Pull::Yes;
+        renting.check_image().await;
+        assert!(!renting.held_back());
+    }
+
     /// A hub with no GPU rents a machine, benchmarks it, keeps the
     /// benchmark, proves a dispute's statement on it, and lets it go.
     #[tokio::test(flavor = "multi_thread")]
@@ -921,7 +1180,7 @@ mod tests {
             &format!(
                 r#"case "$1" in
 probe) echo '{{"device":"cuda","programs":["{program}"],"problems":[]}}' ;;
-bench) sleep 1; echo '{{"device":"cuda","segment_cycles":1000000,"segment":0.5,"tail":0.4}}' > "$2" ;;
+bench) sleep 11; echo '{{"device":"cuda","cycles":4194304,"segment_cycles":4194304,"segment":0.25,"tail":10.0}}' > "$2" ;;
 hp-prove) echo "{{\"image_id\":\"$4\",\"seal\":\"0a0b\"}}" > proof.json ;;
 *) exit 3 ;;
 esac"#
@@ -946,7 +1205,7 @@ esac"#
         }
         .policy();
         policy.up_within = Duration::from_secs(30);
-        let (renting, reports) = Renting::open(
+        let (mut renting, reports) = Renting::open(
             dir.path(),
             vec![Box::new(market)],
             policy,
@@ -954,6 +1213,7 @@ esac"#
             &ssh,
         )
         .unwrap();
+        renting.pullable = Arc::new(|_| Box::pin(async { Pull::Yes }));
         let renting = Arc::new(renting).spawn(reports, Duration::from_millis(200));
         let told: Arc<Mutex<Vec<String>>> = Arc::default();
         let kept = told.clone();
