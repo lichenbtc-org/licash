@@ -1317,8 +1317,8 @@ is let go of, and its proof made elsewhere.
 (no GPU, too little memory, the image's programs missing), fails a job, or
 whose proof does not verify, is let go of and avoided for a day; its job is
 made by another. After a machine fails, those that did their work before are
-rented first for six hours. A proof failing twice, on two machines, is the
-proof's: no further machine is let go of for it. Three machines failing one
+rented first for six hours. A proof failing on a machine that made one kept
+is taken as the proof's: that machine is kept. Three machines failing one
 after another, or an image lacking the programs, pause the renting (10 minutes, doubling up to 4
 hours), and the operator is alerted. A receipt of the header chain a machine
 makes is verified before it is kept (`licash-sp1 chain-verify`).
@@ -1340,7 +1340,7 @@ publishes to ghcr.io is private until its owner makes it public (the
 package's settings on GitHub), once.
 
 **Alerts.** The hub's notifications tell, as each starts (again if it
-changed, at most every 6 hours; its details meanwhile in the log): no
+changed or came back, at most every 6 hours; meanwhile in the log): no
 market could rent a machine now (a key refused, no offer that fits, a
 balance under a lease of the cheapest), a rent that failed in every market,
 a release that keeps failing (billed meanwhile), a market not listing the

@@ -189,8 +189,9 @@ pub(super) struct Renting {
     /// A benchmark running, and when one may be tried again.
     benching: AtomicBool,
     bench_again: Mutex<Option<Instant>>,
-    /// What the operator was told of, by key, and when.
-    told: Mutex<BTreeMap<String, (String, Instant)>>,
+    /// What the operator was told of, by key, when, and whether it is
+    /// still so: one gone and back within [`REMIND`] is logged.
+    told: Mutex<BTreeMap<String, (String, Instant, bool)>>,
     /// While rents fail in every market: when to try again, and the wait
     /// after that.
     rent_again: Mutex<(Option<Instant>, Duration)>,
@@ -461,6 +462,7 @@ impl Renting {
                     device = speed.device,
                     segment_s = speed.segment,
                     tail_s = speed.tail,
+                    wall_s = wall,
                     "a machine rented benchmarked: rented machines are planned by it"
                 );
                 self.prover.reference(Ok(speed));
@@ -506,10 +508,13 @@ impl Renting {
                 self.prover.release(slot);
                 let mut again = lock(&self.rent_again);
                 tracing::warn!(again_s = again.1.as_secs(), "renting a machine: {e:#}");
-                *again = (
-                    Some(Instant::now() + again.1),
-                    (again.1 * 2).min(MOST_RENT_AGAIN),
-                );
+                // Once a round: rents failing together wait as one.
+                if again.0.is_none_or(|at| at <= Instant::now()) {
+                    *again = (
+                        Some(Instant::now() + again.1),
+                        (again.1 * 2).min(MOST_RENT_AGAIN),
+                    );
+                }
                 return None;
             }
         };
@@ -674,7 +679,7 @@ impl Renting {
     }
 
     /// Tell the operator of each problem as it starts, and again if it
-    /// changed, at most every [`REMIND`]: its details meanwhile are logged.
+    /// changed or came back, at most every [`REMIND`]: meanwhile logged.
     fn tell(&self) {
         let Some(alert) = self.alert.get() else {
             return;
@@ -699,23 +704,24 @@ impl Renting {
             );
         }
         let mut told = lock(&self.told);
-        told.retain(|key, (what, _)| {
-            let still = now.contains_key(key);
-            if !still {
+        for (key, (what, _, live)) in told.iter_mut() {
+            if *live && !now.contains_key(key) {
                 tracing::info!(key, "renting: no longer: {what}");
+                *live = false;
             }
-            still
-        });
+        }
+        told.retain(|_, (_, at, live)| *live || at.elapsed() < REMIND);
         for (key, what) in now {
             match told.get_mut(&key) {
-                Some((was, _)) if *was == what => {}
-                Some((was, at)) if at.elapsed() < REMIND => {
+                Some((was, _, live)) if *live && *was == what => {}
+                Some((was, at, live)) if at.elapsed() < REMIND => {
                     tracing::warn!(key, "renting: {what}");
                     *was = what;
+                    *live = true;
                 }
                 _ => {
                     alert(&format!("renting machines to prove: {what}"));
-                    told.insert(key, (what, Instant::now()));
+                    told.insert(key, (what, Instant::now(), true));
                 }
             }
         }
@@ -1057,8 +1063,8 @@ mod tests {
         assert!(plausible(&other, 150.0).is_err());
     }
 
-    /// A problem is told as it starts, not again as its details change;
-    /// once gone and back, it is told again.
+    /// A problem is told as it starts, not again as its details change,
+    /// nor as it comes and goes: once gone for long and back, again.
     #[tokio::test]
     async fn a_problem_is_told_once_not_as_its_details_change() {
         if Command::new("ssh-keygen").arg("-?").output().is_err() {
@@ -1095,9 +1101,19 @@ mod tests {
         why(Some("paused: 7.05 USD left"));
         renting.tell();
         assert_eq!(lock(&told).len(), 1, "a detail changed: logged");
+        // Gone and back soon after (a price near the cap, flapping): logged.
         why(None);
         renting.tell();
         why(Some("paused: 7.00 USD left"));
+        renting.tell();
+        assert_eq!(lock(&told).len(), 1, "{:?}", lock(&told));
+        // Back after long: told again.
+        why(None);
+        renting.tell();
+        for (_, at, _) in lock(&renting.told).values_mut() {
+            *at -= REMIND;
+        }
+        why(Some("paused: 6.90 USD left"));
         renting.tell();
         assert_eq!(lock(&told).len(), 2, "{:?}", lock(&told));
     }

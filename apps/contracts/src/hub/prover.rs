@@ -415,6 +415,9 @@ struct Machine {
     stop: bool,
     /// Since when it has had nothing to run.
     idle: Instant,
+    /// Whether it made a proof that was kept: a failure on it since is
+    /// more likely the proof's than its own.
+    did: bool,
 }
 
 /// What renting asks of the hub now ([`Prover::wanted`]).
@@ -822,6 +825,7 @@ impl Prover {
             booting: Some(up_by),
             stop: false,
             idle: Instant::now(),
+            did: false,
         };
         s.machines.insert(slot, machine);
         slot
@@ -1454,16 +1458,19 @@ impl State {
         // machine needed anyway; only what can't start yet waits.
         let released: Vec<_> = jobs
             .iter()
-            .filter(|(_, w)| w.release <= self.tip)
+            .filter(|(id, w)| w.release <= self.tip && self.jobs[id].frozen)
             .cloned()
             .collect();
         let late_released = |now: usize| {
             let mut lanes = base.clone();
             lanes.extend(self.unrented(now, pool.lead));
-            plan(&released, &lanes, self.tip, spacing)
-                .values()
-                .filter(|fits| !**fits)
-                .count()
+            let mut late: Vec<_> = plan(&released, &lanes, self.tip, spacing)
+                .into_iter()
+                .filter(|(_, fits)| !fits)
+                .map(|(id, _)| id)
+                .collect();
+            late.sort();
+            late
         };
         let free = pool.machines.saturating_sub(self.live_machines());
         let all = with(free, 0);
@@ -1843,6 +1850,7 @@ impl Inner {
                 m.idle = Instant::now();
             }
             let renting = s.pool.is_some();
+            let did = s.machines.get(&slot).is_some_and(|m| m.did);
             let Some(job) = s.jobs.get_mut(&id) else {
                 // Forgotten meanwhile: the machine's failure is still its.
                 drop(s);
@@ -1858,6 +1866,9 @@ impl Inner {
                     job.failures = 0;
                     if slot != LOCAL {
                         s.made_by.insert(id, slot);
+                        if let Some(m) = s.machines.get_mut(&slot) {
+                            m.did = true;
+                        }
                         drop(s);
                         self.report(Report::Did(slot));
                     }
@@ -1873,8 +1884,7 @@ impl Inner {
                     job.retry = Some(Instant::now() + RETRY);
                     // Renting, a failure is told once the job failed again
                     // (maybe elsewhere): one machine's is no news.
-                    let failures = job.failures;
-                    let tell = failures == if renting { 2 } else { 1 };
+                    let tell = job.failures == if renting { 2 } else { 1 };
                     drop(s);
                     let message = format!(
                         "contract {}: the prover failed, trying again (see sp1-proofs/{}/prover.log): {e:#}",
@@ -1886,9 +1896,9 @@ impl Inner {
                         false => tracing::error!("{message}"),
                     }
                     // A machine's failure may be its own (its memory, its
-                    // GPU): let go of, the job tried again on another. Its
-                    // second, the job's more likely: no machine is blamed.
-                    if failures == 1 {
+                    // GPU): let go of, the job tried again on another. One
+                    // that made a proof kept, the job's more likely.
+                    if !did {
                         self.lose(slot, &format!("its proof failed: {e:#}"));
                     }
                 }
@@ -3274,6 +3284,24 @@ esac
             .any(|r| matches!(r, Report::Lost(s, why) if *s == slot && why.contains("failed"))));
         assert!(told.lock().unwrap().is_empty(), "{told:?}");
         assert_eq!(p.0.state().jobs[&[1; 32]].failures, 1);
+        // On one that made a proof kept, the proof's failure: kept.
+        p.0.state().jobs.get_mut(&[1; 32]).unwrap().retry = None;
+        let slot = p.renting(Instant::now());
+        p.0.state().machines.get_mut(&slot).unwrap().did = true;
+        let machine = dir.path().join("proven");
+        std::fs::create_dir_all(&machine).unwrap();
+        assert!(p.up(
+            slot,
+            remote::test_machine(&machine, "echo bad input >&2; exit 1")
+        ));
+        until("failed again", || p.0.state().jobs[&[1; 32]].failures == 2);
+        assert!(p.0.state().machines.get(&slot).is_some_and(|m| !m.stop));
+        assert!(!reports
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| matches!(r, Report::Lost(s, _) if *s == slot)));
+        p.release(slot);
     }
 
     /// Work that can start now is rented for at once, not when it would
@@ -3308,8 +3336,12 @@ esac
         // still makes it, so none yet.
         p.commit(&[1; 32], [7; 32], 110, 105, 10_000_000, false, false, 100);
         assert_eq!(p.wanted().rent, 0);
-        // From now: rented now, as waiting saves nothing.
+        // From now, but its input not frozen (waiting for the header
+        // chain, or unprovable): it can't start, so none yet either.
         p.commit(&[1; 32], [7; 32], 110, 100, 10_000_000, false, false, 100);
+        assert_eq!(p.wanted().rent, 0);
+        // It can start: rented now, as waiting saves nothing.
+        p.commit(&[1; 32], [7; 32], 110, 100, 10_000_000, true, false, 100);
         assert_eq!(p.wanted().rent, 1);
         // Machines up only after 3,000 s: a proof due in 4,200 s is late
         // by one rented anew, in time by one up in a minute.
