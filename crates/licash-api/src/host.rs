@@ -2,7 +2,28 @@
 //! announced by anyone, or a redirect any server answers, may lead a
 //! wallet or an observatory to, and not to this machine or its network.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+/// Of the addresses `host` resolved to, those a connection may go to: all
+/// of a local name (not [`public_host`]), as the name was given to be
+/// reached; only the public ones ([`public_ip`]) of a name that may be
+/// public, lest one a server or an announcement named lead, resolved, to
+/// this machine or its network (DNS rebinding). A name is resolved once,
+/// and only those connected to: none left is an error.
+pub fn vetted(
+    host: &str,
+    found: impl IntoIterator<Item = SocketAddr>,
+) -> Result<Vec<SocketAddr>, String> {
+    let public = public_host(host);
+    let vetted: Vec<_> = (found.into_iter())
+        .filter(|address| !public || public_ip(address.ip()))
+        .collect();
+    match (vetted.is_empty(), public) {
+        (false, _) => Ok(vetted),
+        (true, true) => Err(format!("{host} has no public address")),
+        (true, false) => Err(format!("{host} has no address")),
+    }
+}
 
 /// Whether a wallet may reach the Nostr relay `url` that another named (a
 /// hub, in its info): `wss://` of a public host ([`public_host`]), or
@@ -140,6 +161,23 @@ mod tests {
         ] {
             assert!(public_host(host), "{host}");
         }
+    }
+
+    /// A name that may be public is connected to at its public addresses
+    /// only, a local one at any: an IP address is no name, connected to as
+    /// given.
+    #[test]
+    fn a_public_name_is_connected_to_at_its_public_addresses_only() {
+        let at = |ip: &str| SocketAddr::new(ip.parse().unwrap(), 443);
+        let found = [at("127.0.0.1"), at("1.1.1.1"), at("10.0.0.1"), at("::1")];
+        assert_eq!(vetted("relay.example", found), Ok(vec![at("1.1.1.1")]));
+        let private = [at("127.0.0.1"), at("192.168.1.2"), at("::ffff:10.0.0.1")];
+        let refused = vetted("relay.example", private).unwrap_err();
+        assert_eq!(refused, "relay.example has no public address");
+        for local in ["localhost", "hub", "relay.local", "box.internal"] {
+            assert_eq!(vetted(local, private), Ok(private.to_vec()), "{local}");
+        }
+        assert!(vetted("localhost", []).is_err());
     }
 
     /// A relay another names is reached over TLS to a public host, or as

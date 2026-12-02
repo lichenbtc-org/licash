@@ -7,9 +7,9 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-async-wsocket = { version = "0.17", default-features = false, optional = true }
+async-wsocket = { version = "0.17", default-features = false }
 bitcoin = { version = "=0.32.102", default-features = false, features = ["std"], optional = true }
-futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"], optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
 licash-api.workspace = true
 licash-tor = { workspace = true, optional = true }
 licash-wallet = { workspace = true, optional = true }
@@ -17,8 +17,8 @@ nostr = { version = "0.45.7", default-features = false, features = ["std", "os-r
 nostr-sdk = "0.45.6"
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
-tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"], optional = true }
+tokio = { workspace = true, features = ["net", "sync", "time"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 tracing.workspace = true
 
 [dev-dependencies]
@@ -28,6 +28,6 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [features]
 # Reach relays through a Tor client of the application's own.
-tor = ["dep:async-wsocket", "dep:futures-util", "dep:licash-tor", "dep:tokio-tungstenite"]
+tor = ["dep:licash-tor"]
 # Pay payment codes and take the mailbox's payments with a Licash wallet.
-wallet = ["dep:bitcoin", "dep:futures-util", "dep:licash-wallet"]
+wallet = ["dep:bitcoin", "dep:licash-wallet"]

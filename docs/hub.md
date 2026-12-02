@@ -458,7 +458,11 @@ names the
 relays of its wallets' mailboxes, where payers send them payments: those
 of `--nostr-relay` unless `--mailbox-relay` names others. Wallets read the
 first 8 of them only and, outside regtest, reach those among them that are
-`wss://` of a public host, or onion services.
+`wss://` of a public host, or onion services. Reaching a hub, a provider or
+a relay directly (not through Tor or a proxy), a wallet resolves a public
+name once and connects only to its public addresses, so a name cannot lead
+it to its own machine or network once resolved; an IP address, or a local
+name such as `localhost`, is reached as given.
 
 With `--contracts` (and `--chain` naming a Bitcoin Core node's JSON-RPC,
 with a wallet), the hub opens recovery contracts with its wallets: each

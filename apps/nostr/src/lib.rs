@@ -19,6 +19,7 @@
 //! feature, through a Tor client of the application's own ([`Route`]).
 
 pub mod mailbox;
+mod socket;
 #[cfg(feature = "tor")]
 mod tor;
 #[cfg(feature = "wallet")]
@@ -251,7 +252,7 @@ impl Route {
     /// A client to build reaching relays this way.
     pub fn builder(&self) -> ClientBuilder {
         match self {
-            Self::Direct => Client::builder(),
+            Self::Direct => Client::builder().websocket_transport(socket::Direct),
             Self::Socks(proxy) => Client::builder().proxy(Proxy::all(*proxy)),
             #[cfg(feature = "tor")]
             Self::Tor(tor) => Client::builder().websocket_transport(tor::OverTor(tor.clone())),

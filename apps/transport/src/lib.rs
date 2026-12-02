@@ -257,6 +257,24 @@ fn redirect_to(url: &reqwest::Url) -> Result<(), String> {
     Ok(())
 }
 
+/// Resolves a host's name for a direct request: to the addresses it may
+/// be reached at ([`licash_api::host::vetted`]), once, those connected to.
+/// A redirect's host is resolved so too. An IP address is not resolved,
+/// connected to as given.
+struct Vetted;
+
+impl reqwest::dns::Resolve for Vetted {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            // The port is the URL's, set as it connects.
+            let found = tokio::net::lookup_host((host.as_str(), 0)).await?;
+            let vetted = licash_api::host::vetted(&host, found)?;
+            Ok(Box::new(vetted.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
 enum Route {
     Direct(reqwest::Client),
     #[cfg(feature = "tor")]
@@ -275,7 +293,7 @@ impl Http {
             .user_agent(concat!("licash/", env!("CARGO_PKG_VERSION")));
         client = match proxy {
             Some(proxy) => client.proxy(reqwest::Proxy::all(proxy).context("the proxy URL")?),
-            None => client.no_proxy(),
+            None => client.no_proxy().dns_resolver(Vetted),
         };
         // Android's verifier needs the application's Java side: Mozilla's
         // roots instead, as for Tor.
@@ -523,6 +541,17 @@ mod tests {
             seen[0]
         );
         assert!(!seen[1].contains("x-forwarded-for"), "{}", seen[1]);
+    }
+
+    /// A name only a local network resolves is reached where it resolves,
+    /// as given, through the resolver vetting the names reached directly.
+    #[tokio::test]
+    async fn a_local_name_is_reached_where_it_resolves() {
+        let (url, seen) = headers_seen(1).await;
+        let url = url.replace("127.0.0.1", "localhost");
+        let http = Http::new(None).unwrap();
+        assert_eq!(http.request(&url, None).await.unwrap().status, 200);
+        assert!(seen.await.unwrap()[0].contains("host: localhost:"));
     }
 
     /// A redirect leads only where a request may be sent first: over
