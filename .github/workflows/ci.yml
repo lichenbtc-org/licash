@@ -222,8 +222,9 @@ jobs:
           version=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
           go install golang.org/x/mobile/cmd/gomobile@$version golang.org/x/mobile/cmd/gobind@$version
           gomobile init
+      # Not on the runner's PATH: from the SDK's latest command-line tools.
       - name: Android compile SDK
-        run: sdkmanager 'platforms;android-37.1'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1"'
       - name: Wallet core, its Kotlin bindings and the light client's AAR
         working-directory: apps/mobile/android
         run: ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME ./native.sh
