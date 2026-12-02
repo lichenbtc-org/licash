@@ -44,7 +44,7 @@ use axum::Router;
 pub use dispute::{Claims, Evidencer, Found, LockCheckpoints, Played};
 pub use fold::FoldLedger;
 pub use funded::{FundedIssue, Issuer, FUNDED_DEPTH};
-pub use renting::{Config as RentConfig, GPUS as RENT_GPUS, MARKETS as RENT_MARKETS};
+pub use renting::{rent_test, Config as RentConfig, GPUS as RENT_GPUS, MARKETS as RENT_MARKETS};
 /// How the hub tells its operator what needs them ([`Openings::alert_with`]).
 pub type Alert = dyn Fn(&str) + Send + Sync;
 

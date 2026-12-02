@@ -530,6 +530,36 @@ enum Ran {
     Lost(String),
 }
 
+/// Whether a machine rented, by its probe's report, proves `programs`: on
+/// a GPU, with no problem, they installed. Not: why, and whether its image
+/// is at fault (a program missing) rather than the machine.
+pub(super) fn machine_fits(
+    probe: &serde_json::Value,
+    programs: &[[u8; 32]],
+) -> Result<(), (String, bool)> {
+    let missing = uninstalled(probe, programs);
+    if !missing.is_empty() {
+        let ids: Vec<_> = missing.iter().map(hex::encode).collect();
+        return Err((
+            format!("its image lacks the programs {}", ids.join(", ")),
+            true,
+        ));
+    }
+    let problems: Vec<&str> = probe["problems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str())
+        .collect();
+    if !problems.is_empty() {
+        return Err((problems.join("; "), false));
+    }
+    match probe["device"].as_str() {
+        Some("cpu") | None => Err(("it has no GPU it can prove on".into(), false)),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Those of `programs` that `probe` doesn't install.
 fn uninstalled(probe: &serde_json::Value, programs: &[[u8; 32]]) -> Vec<[u8; 32]> {
     let installed = |id: &[u8; 32]| {
@@ -732,27 +762,7 @@ impl Prover {
     pub fn fits_machine(&self, probe: &serde_json::Value) -> Result<(), (String, bool)> {
         let mut programs = vec![self.0.program];
         programs.extend(self.0.chain_program);
-        let missing = uninstalled(probe, &programs);
-        if !missing.is_empty() {
-            let ids: Vec<_> = missing.iter().map(hex::encode).collect();
-            return Err((
-                format!("its image lacks the programs {}", ids.join(", ")),
-                true,
-            ));
-        }
-        let problems: Vec<&str> = probe["problems"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|p| p.as_str())
-            .collect();
-        if !problems.is_empty() {
-            return Err((problems.join("; "), false));
-        }
-        match probe["device"].as_str() {
-            Some("cpu") | None => Err(("it has no GPU it can prove on".into(), false)),
-            Some(_) => Ok(()),
-        }
+        machine_fits(probe, &programs)
     }
 
     /// The benchmark machines rented are planned by, once measured

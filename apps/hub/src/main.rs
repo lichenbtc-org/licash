@@ -111,6 +111,63 @@ impl Notify {
     }
 }
 
+/// The GPU machines the hub rents to prove (docs/hub.md, "Rented
+/// provers").
+#[derive(Args)]
+struct Rent {
+    /// Rent GPU machines on a marketplace to prove when the hub's own
+    /// prover is not enough, or not there (docs/hub.md, "Rented
+    /// provers"): `<market>=<file>`, the market (clore, vast) and a file
+    /// holding its API key. Repeat for several markets: one down or out of
+    /// funds, the next rents. The hub then plans each proof as made by its
+    /// own prover and by `--rent-machines` rented ones, up within about 45
+    /// minutes. A market's account is the hub's alone: a standby has its
+    /// own.
+    #[arg(
+        long = "rent-key",
+        value_name = "MARKET=FILE",
+        env = "LICASH_HUB_RENT_KEYS",
+        value_delimiter = ','
+    )]
+    rent_keys: Vec<String>,
+    /// The most machines rented at once (`--rent-key`): as many proofs as
+    /// these make at once, the hub admits and defends. Fixed: the hub
+    /// never rents more.
+    #[arg(
+        long = "rent-machines",
+        value_name = "N",
+        env = "LICASH_HUB_RENT_MACHINES",
+        default_value_t = 1
+    )]
+    rent_machines: usize,
+    /// The most a machine rented may cost, USD an hour.
+    #[arg(
+        long = "rent-usd-hour",
+        value_name = "USD",
+        env = "LICASH_HUB_RENT_USD_HOUR",
+        default_value_t = 1.0
+    )]
+    rent_usd_hour: f64,
+    /// The GPU models a machine rented may have, parts of their names
+    /// (`RTX 4090`) [default: those tested, RTX 3090 and RTX 4090].
+    #[arg(
+        long = "rent-gpu",
+        value_name = "MODEL",
+        env = "LICASH_HUB_RENT_GPUS",
+        value_delimiter = ','
+    )]
+    rent_gpus: Vec<String>,
+    /// The image machines rented run, apps/hub/Dockerfile's
+    /// `prover-worker` [default: ghcr.io/lichenbtc-org/licash-hub-prover
+    /// of this build's revision, where it has one].
+    #[arg(
+        long = "rent-image",
+        value_name = "IMAGE",
+        env = "LICASH_HUB_RENT_IMAGE"
+    )]
+    rent_image: Option<String>,
+}
+
 /// The chain the hub follows, for locks.
 #[derive(Args)]
 struct Chain {
@@ -195,58 +252,9 @@ struct Chain {
         requires = "contracts"
     )]
     contracts_proof_scale: f64,
-    /// Rent GPU machines on a marketplace to prove when the hub's own
-    /// prover is not enough, or not there (docs/hub.md, "Rented
-    /// provers"): `<market>=<file>`, the market (clore, vast) and a file
-    /// holding its API key. Repeat for several markets: one down or out of
-    /// funds, the next rents. The hub then plans each proof as made by its
-    /// own prover and by `--rent-machines` rented ones, up within about 45
-    /// minutes. A market's account is the hub's alone: a standby has its
-    /// own.
-    #[arg(
-        long = "rent-key",
-        value_name = "MARKET=FILE",
-        env = "LICASH_HUB_RENT_KEYS",
-        value_delimiter = ',',
-        requires = "contracts"
-    )]
-    rent_keys: Vec<String>,
-    /// The most machines rented at once (`--rent-key`): as many proofs as
-    /// these make at once, the hub admits and defends. Fixed: the hub
-    /// never rents more.
-    #[arg(
-        long = "rent-machines",
-        value_name = "N",
-        env = "LICASH_HUB_RENT_MACHINES",
-        default_value_t = 1
-    )]
-    rent_machines: usize,
-    /// The most a machine rented may cost, USD an hour.
-    #[arg(
-        long = "rent-usd-hour",
-        value_name = "USD",
-        env = "LICASH_HUB_RENT_USD_HOUR",
-        default_value_t = 1.0
-    )]
-    rent_usd_hour: f64,
-    /// The GPU models a machine rented may have, parts of their names
-    /// (`RTX 4090`) [default: those tested, RTX 3090 and RTX 4090].
-    #[arg(
-        long = "rent-gpu",
-        value_name = "MODEL",
-        env = "LICASH_HUB_RENT_GPUS",
-        value_delimiter = ','
-    )]
-    rent_gpus: Vec<String>,
-    /// The image machines rented run, apps/hub/Dockerfile's
-    /// `prover-worker` [default: ghcr.io/lichenbtc-org/licash-hub-prover
-    /// of this build's revision, where it has one].
-    #[arg(
-        long = "rent-image",
-        value_name = "IMAGE",
-        env = "LICASH_HUB_RENT_IMAGE"
-    )]
-    rent_image: Option<String>,
+    /// Machines rented to prove, if any markets are configured.
+    #[command(flatten)]
+    rent: Rent,
     /// The most sat a contract protects, its cap, taken down to one a
     /// payout pays exactly. Holders choose theirs from
     /// `--contracts-min-cap` to this, and how long it lasts up to
@@ -486,25 +494,17 @@ impl WitnessArgs {
     }
 }
 
-impl Chain {
-    /// The contract terms holders choose among.
-    fn range(&self) -> licash_contracts::hub::terms::Range {
-        licash_contracts::hub::terms::Range {
-            min_cap: self.contracts_min_cap,
-            max_cap: self.contracts_max_cap,
-            max_blocks: self.contracts_max_blocks,
-            ppm_year: self.contracts_rate,
-            ppm_year_funded: self.contracts_rate_funded,
-        }
-    }
-
+impl Rent {
     /// What the hub rents to prove, if any markets are configured.
-    fn renting(&self) -> anyhow::Result<Option<licash_contracts::hub::RentConfig>> {
+    fn config(
+        &self,
+        proof_scale: f64,
+    ) -> anyhow::Result<Option<licash_contracts::hub::RentConfig>> {
         if self.rent_keys.is_empty() {
             return Ok(None);
         }
         anyhow::ensure!(
-            self.contracts_proof_scale >= 1.0,
+            proof_scale >= 1.0,
             "--contracts-proof-scale below 1 counts on machines rented by hand; with \
              --rent-key the hub plans with the machines it rents (--rent-machines) instead"
         );
@@ -540,6 +540,19 @@ impl Chain {
         };
         config.check().context("--rent-key")?;
         Ok(Some(config))
+    }
+}
+
+impl Chain {
+    /// The contract terms holders choose among.
+    fn range(&self) -> licash_contracts::hub::terms::Range {
+        licash_contracts::hub::terms::Range {
+            min_cap: self.contracts_min_cap,
+            max_cap: self.contracts_max_cap,
+            max_blocks: self.contracts_max_blocks,
+            ppm_year: self.contracts_rate,
+            ppm_year_funded: self.contracts_rate_funded,
+        }
     }
 
     /// What the hub lends its holders.
@@ -975,6 +988,18 @@ enum Command {
         #[command(flatten)]
         notify: Notify,
     },
+    /// Check renting machines to prove (`--rent-key`), with no hub
+    /// running: each market's key, balance and the offers that fit. With
+    /// `--machine`, also rent one, wait for it, probe it over SSH and
+    /// release it, for some cents. Fails if no market could rent, or the
+    /// machine fails.
+    RentTest {
+        #[command(flatten)]
+        rent: Rent,
+        /// Rent a machine and probe it too.
+        #[arg(long)]
+        machine: bool,
+    },
     /// Counts over the ledger, beside the running hub or without it.
     Status {
         #[arg(long)]
@@ -1171,7 +1196,11 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             let lending = chain.lending();
             let max_live = chain.contracts_max_live;
             let proof_scale = chain.contracts_proof_scale;
-            let renting = chain.renting()?;
+            anyhow::ensure!(
+                chain.rent.rent_keys.is_empty() || contracting,
+                "--rent-key rents machines to prove contracts' disputes: with --contracts"
+            );
+            let renting = chain.rent.config(chain.contracts_proof_scale)?;
             let work_depth = chain.contracts_work_depth;
             let witnessing = chain.witnesses.clone();
             let opening_fee = chain.contracts_fee;
@@ -1483,6 +1512,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             runtime.block_on(serving)
         }
         Command::TestNotify { notify } => test_notify(&notify),
+        Command::RentTest { rent, machine } => rent_test(&cli.data, &rent, machine),
         Command::Status { json, details } => status(&db, json, details),
         Command::Audit {
             json,
@@ -2066,6 +2096,23 @@ fn resume_payouts(data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `rent-test`: the programs probed for are the genuine ones (signet's).
+fn rent_test(data: &Path, rent: &Rent, machine: bool) -> anyhow::Result<()> {
+    let config = rent
+        .config(1.0)?
+        .context("no market to test: give --rent-key <market>=<file>")?;
+    let trust = licash_contracts::trust(ChainProfile::Core30Signet)?;
+    let mut programs = vec![trust.program];
+    programs.extend(trust.chained);
+    tokio::runtime::Runtime::new()?.block_on(licash_contracts::hub::rent_test(
+        data,
+        &config,
+        &programs,
+        machine,
+        &|line| println!("{line}"),
+    ))
+}
+
 fn test_notify(notify: &Notify) -> anyhow::Result<()> {
     let targets = notify.targets()?;
     anyhow::ensure!(!targets.is_empty(), "no target: give --notify URL");
@@ -2465,7 +2512,7 @@ mod tests {
             let cli = Cli::try_parse_from([&["licash-hub", "run", "--contracts"], args].concat())
                 .unwrap();
             match cli.command {
-                Command::Run { chain, .. } => chain.renting(),
+                Command::Run { chain, .. } => chain.rent.config(chain.contracts_proof_scale),
                 _ => unreachable!(),
             }
         };

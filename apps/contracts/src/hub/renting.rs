@@ -446,16 +446,7 @@ impl Renting {
                 return None;
             }
         };
-        let env = [
-            ("LICASH_PROVER_SSH_KEYS", self.client_public.clone()),
-            (
-                "LICASH_PROVER_HOST_KEY",
-                base64::engine::general_purpose::STANDARD.encode(host_key),
-            ),
-            ("LICASH_PROVER_SSH_PORT", PORT.to_string()),
-            ("LICASH_PROVER_IDLE_EXIT", IDLE_EXIT.to_string()),
-        ]
-        .map(|(k, v)| (k.to_owned(), v));
+        let env = launch_env(&self.client_public, &host_key);
         let m = match self.fleet.rent(&env).await {
             Ok(m) => m,
             Err(e) => {
@@ -651,6 +642,152 @@ impl Renting {
         }
         *told = now;
     }
+}
+
+/// What a machine is started with (apps/hub/prover-worker/entrypoint.sh):
+/// the hub's key to log in with, the host key it pins, the port, and its
+/// exit once idle.
+fn launch_env(client_public: &str, host_key: &[u8]) -> Vec<(String, String)> {
+    [
+        ("LICASH_PROVER_SSH_KEYS", client_public.to_owned()),
+        (
+            "LICASH_PROVER_HOST_KEY",
+            base64::engine::general_purpose::STANDARD.encode(host_key),
+        ),
+        ("LICASH_PROVER_SSH_PORT", PORT.to_string()),
+        ("LICASH_PROVER_IDLE_EXIT", IDLE_EXIT.to_string()),
+    ]
+    .map(|(k, v)| (k.to_owned(), v))
+    .into()
+}
+
+/// Check renting as `config` says, with no hub running: each market's key,
+/// balance and offers that fit; with `machine`, one rented, waited for,
+/// probed for `programs` over SSH and released (some cents). Its ledger is
+/// `data/rent-test`, apart from the hub's. What it found, line by line;
+/// an error if no market could rent, or the machine failed.
+pub async fn rent_test(
+    data: &Path,
+    config: &Config,
+    programs: &[[u8; 32]],
+    machine: bool,
+    say: &dyn Fn(&str),
+) -> Result<()> {
+    config.check()?;
+    let policy = config.policy();
+    let need = policy.need.clone();
+    let mut usable = 0;
+    for market in config.markets()? {
+        let name = market.name().to_owned();
+        let balance = match market.balance().await {
+            Ok(b) => b,
+            Err(e) => {
+                say(&format!("{name}: {e}"));
+                continue;
+            }
+        };
+        let mut offers = match market.offers(&need).await {
+            Ok(offers) => offers,
+            Err(e) => {
+                say(&format!(
+                    "{name}: key accepted, balance {balance:.2} USD; offers: {e}"
+                ));
+                continue;
+            }
+        };
+        offers.retain(|o| need.fits(o));
+        offers.sort_by(|a, b| a.usd_hour.total_cmp(&b.usd_hour));
+        let lease = f64::from(policy.lease_hours.max(1));
+        match offers.first() {
+            None => say(&format!(
+                "{name}: key accepted, balance {balance:.2} USD; no offer fits (GPUs {}, \
+                 {:.0} GB of GPU memory, {:.0} GB of memory, {} threads, at most {:.2} USD an hour)",
+                need.gpus.join(", "),
+                need.gpu_ram_gb,
+                need.ram_gb,
+                need.cpus,
+                need.usd_hour
+            )),
+            Some(cheapest) => {
+                let funded = balance >= cheapest.usd_hour * lease;
+                say(&format!(
+                    "{name}: key accepted, balance {balance:.2} USD{}; {} offers fit, the \
+                     cheapest {:.2} USD an hour ({}, {:.0} GB, {} threads)",
+                    match funded {
+                        true => "",
+                        false => " (under a lease of the cheapest: it rents none)",
+                    },
+                    offers.len(),
+                    cheapest.usd_hour,
+                    cheapest.gpu,
+                    cheapest.ram_gb,
+                    cheapest.cpus
+                ));
+                usable += usize::from(funded);
+            }
+        }
+    }
+    ensure!(usable > 0, "no market could rent a machine now");
+    if !machine {
+        return Ok(());
+    }
+    let dir = data.join("rent-test");
+    let mut policy = policy;
+    policy.machines = 1;
+    let fleet = Fleet::open(&dir, config.markets()?, policy)?;
+    // One an earlier test left: released.
+    fleet.reconcile().await?;
+    let client = dir.join("client");
+    remote::keygen(&client, "licash-hub")?;
+    let (host_key, host_public) = remote::key_pair(&dir.join("host"), "licash-hub-prover")?;
+    let env = launch_env(&remote::public_key(&client)?, &host_key);
+    say("renting a machine: up within some minutes");
+    let started = Instant::now();
+    let m = fleet.rent(&env).await?;
+    say(&format!(
+        "rented {} machine {} at {:.2} USD an hour, waiting for it",
+        m.market, m.id, m.usd_hour
+    ));
+    let tested = async {
+        let (host, port) = fleet.wait_up(&m).await?;
+        say(&format!(
+            "up at {host}:{port} after {} s, probing it",
+            started.elapsed().as_secs()
+        ));
+        let known_hosts = dir.join("known_hosts");
+        std::fs::write(&known_hosts, remote::known_host(&host, port, &host_public))?;
+        let remote = Remote {
+            ssh: "ssh".into(),
+            host,
+            port,
+            key: client.clone(),
+            known_hosts,
+        };
+        let program = hex::encode(programs.first().context("no program")?);
+        let (ran, out) = run_blocking(
+            remote,
+            "probe",
+            vec![program],
+            dir.join("probe"),
+            PROBE_WITHIN,
+            &["stdout"],
+        )
+        .await;
+        ran?;
+        let report = std::fs::read(out.join("stdout"))?;
+        let probe: serde_json::Value = serde_json::from_slice(&report)?;
+        say(&format!("its probe: {probe}"));
+        super::prover::machine_fits(&probe, programs).map_err(|(why, _)| anyhow::anyhow!(why))
+    }
+    .await;
+    match &tested {
+        Ok(()) => fleet.release(&m.tag, "tested").await?,
+        Err(e) => fleet.fail(&m, &format!("{e:#}")).await,
+    }
+    say(&format!("released {} machine {}", m.market, m.id));
+    tested.context("the machine rented")?;
+    say("it proves as the hub's own prover would");
+    Ok(())
 }
 
 /// Run `command args` on `remote` off the runtime, in `out` (made): how it
