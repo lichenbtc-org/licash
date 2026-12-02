@@ -37,9 +37,11 @@ answers cannot hide them. The 256 of each role first seen among them, and
 those configured, are probed apart: at most 8 of them at once, and 4 of
 all the others, so a flood of new services delays only its own probes.
 At most 2,000 services of a role announced may be watched (seen in the
-last seven days), answering or not: past that, announcements of new keys
-are passed over, with a warning in the log, while known ones and those
-configured with `--hub` or `--provider` are kept up to date. An announced
+last seven days), answering or not: past that, announcements of keys not
+watched in that role are passed over, with a warning in the log, while
+those watched and those configured with `--hub` or `--provider` are kept
+up to date. A key announcing the other role, or coming back after seven
+days unseen, takes room as a new one does. An announced
 service that never answered is forgotten, with its probes, seven days
 after it was last seen, and any announced service 90 days after, with its
 terms, making room for others. An info of more than 64 KiB is not taken

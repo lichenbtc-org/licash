@@ -765,6 +765,85 @@ async fn announcements_of_new_keys_wait_while_as_many_answering_are_watched() {
     assert!(!services.iter().any(|s| s.id == new.key()));
 }
 
+/// A key watched in one role, or seen in it too long ago, takes room in
+/// the other's cap as a new key does: with as many of that role watched,
+/// its announcement is passed over, not switched or brought back.
+#[tokio::test]
+async fn a_key_switching_roles_or_coming_back_takes_room_as_a_new_one() {
+    use licash_nostr::{Announcement, Announcer};
+    let relay = nostr_sdk::prelude::MockRelay::run().await.unwrap();
+    let relays = vec![relay.url().await.to_string()];
+    let hub = licash_nostr::Role::Hub;
+    let switching = Announcer::new(&[24; 32], hub, &relays, &Route::Direct);
+    let back = Announcer::new(&[25; 32], hub, &relays, &Route::Direct);
+    let (switching, back) = (switching.await.unwrap(), back.await.unwrap());
+    let announcement = |url: &str| Announcement {
+        urls: vec![url.into()],
+        network: "regtest".into(),
+        name: None,
+    };
+    (switching.announce(&announcement("https://switching.example")))
+        .await
+        .unwrap();
+    back.announce(&announcement("https://back.example"))
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("o.sqlite")).unwrap();
+    let at = store::now();
+    for i in 0..observer::MAX_ANNOUNCED {
+        let id = format!("{i:064x}");
+        let url = format!("https://sybil{i}.example");
+        store
+            .seen(&announced(&id, Role::Hub, vec![url.clone()]))
+            .unwrap();
+        let answered = store::Probe {
+            at,
+            service: id,
+            url,
+            ok: true,
+            open_ms: Some(1),
+            rtt_ms: Some(1),
+            info_ms: Some(1),
+            error: None,
+        };
+        store.probed(&answered).unwrap();
+    }
+    let provider = announced(
+        &switching.key(),
+        Role::Provider,
+        vec!["https://swaps.example".into()],
+    );
+    store.seen(&provider).unwrap();
+    let long_ago = at - observer::millis(observer::KEPT) - 60_000;
+    let gone = Service {
+        first_seen: long_ago,
+        last_seen: long_ago,
+        ..announced(&back.key(), Role::Hub, vec!["https://old.example".into()])
+    };
+    store.seen(&gone).unwrap();
+    // It answered then, with its terms: kept, not forgotten as never
+    // answering.
+    (store.terms_seen(&back.key(), long_ago, &hub_info().to_string())).unwrap();
+    let watching = Watching {
+        relays,
+        ..watching()
+    };
+    observer::discover(&store, &watching).await.unwrap();
+    let services = store.services().unwrap();
+    let of = |key: String| services.iter().find(|s| s.id == key).cloned().unwrap();
+    let kept = of(switching.key());
+    assert_eq!(
+        (kept.role, kept.urls),
+        (Role::Provider, vec!["https://swaps.example".to_owned()])
+    );
+    let kept = of(back.key());
+    assert_eq!(
+        (kept.last_seen, kept.urls),
+        (long_ago, vec!["https://old.example".to_owned()])
+    );
+}
+
 /// Announcements pile up no longer than the history: a service announced
 /// and gone that long is forgotten with its terms, even one that answered
 /// as itself, which is free too, unlike one configured or one seen since.

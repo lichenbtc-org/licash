@@ -34,9 +34,10 @@ const AT_ONCE_UNPROVEN: usize = 4;
 pub const SENIOR: usize = 256;
 
 /// The most services of a role announced and seen in the last [`KEPT`],
-/// answering or not: past it, an announcement of a key not stored already
-/// is passed over. Announcing is free, and so is answering as the key that
-/// announced: each is stored and probed.
+/// answering or not: past it, an announcement of a key not watched in that
+/// role already (seen in it in the last [`KEPT`]) is passed over.
+/// Announcing is free, and so is answering as the key that announced:
+/// each is stored and probed.
 pub const MAX_ANNOUNCED: usize = 2_000;
 
 /// The most bytes of an info taken as a service's: a hub's is a few
@@ -110,7 +111,6 @@ pub async fn discover(store: &Store, watching: &Watching) -> anyhow::Result<()> 
     // newer announcements, filling what relays answer, hides none of them.
     let services = store.services()?;
     let answered = store.answered_since(since)?;
-    let stored: HashSet<&str> = services.iter().map(|s| s.id.as_str()).collect();
     for (role, announced) in [
         (Role::Hub, licash_nostr::Role::Hub),
         (Role::Provider, licash_nostr::Role::Swaps),
@@ -131,17 +131,22 @@ pub async fn discover(store: &Store, watching: &Watching) -> anyhow::Result<()> 
         )
         .await?;
         tracing::debug!(role = role.name(), found = found.len(), "announcements");
-        let mut watched = (services.iter())
-            .filter(|s| s.role == role && s.key.is_some() && s.last_seen >= since)
-            .count();
+        // Watched in this role: an announcement of one of these takes no
+        // more room. A key of the other role, or seen too long ago, takes
+        // room as a new one does, lest switching roles or coming back
+        // pass the cap.
+        let mut watched: HashSet<String> = (services.iter())
+            .filter(|s| s.role == role && s.last_seen >= since)
+            .filter_map(|s| s.key.clone())
+            .collect();
         let mut passed_over = 0;
         for found in found {
-            if !stored.contains(found.key.as_str()) {
-                if watched >= MAX_ANNOUNCED {
+            if !watched.contains(&found.key) {
+                if watched.len() >= MAX_ANNOUNCED {
                     passed_over += 1;
                     continue;
                 }
-                watched += 1;
+                watched.insert(found.key.clone());
             }
             store.seen(&Service {
                 id: found.key.clone(),
@@ -157,7 +162,7 @@ pub async fn discover(store: &Store, watching: &Watching) -> anyhow::Result<()> 
             tracing::warn!(
                 role = role.name(),
                 passed_over,
-                watched,
+                watched = watched.len(),
                 "announcements of new keys passed over: as many services announced are watched"
             );
         }
