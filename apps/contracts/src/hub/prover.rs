@@ -47,8 +47,8 @@ pub(super) const HEADER_CYCLES: u64 = 28_000;
 pub(super) const COMPACT_HEADER_CYCLES: u64 = 10_000;
 /// Of SP1's program: the benchmark's answered input (`sp1/host/bench.bin`),
 /// 15 headers and 26.1 kB more of which 2.0 kB of a spend's body cited by
-/// its signatures, took 65.3 M; the statement's input of funded notes,
-/// 20.7 kB, 76.2 M (40.6 M under RISC Zero); and of 32 notes each cited
+/// its signatures, took 65.4 M; the statement's input of funded notes,
+/// 21.0 kB, 76.9 M (40.6 M under RISC Zero); and of 32 notes each cited
 /// from a spend of one output, 34.5 kB of which 7.8 kB of bodies, 70.6 M.
 /// What a byte costs is mostly the notes it names, each hashed to the
 /// curve, whose field arithmetic SP1 does not accelerate (RISC Zero did):

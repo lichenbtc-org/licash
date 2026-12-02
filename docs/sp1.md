@@ -62,8 +62,8 @@ hub's prover lacking one responds to no contested claim of its contracts
 
 | Network | Program | Id |
 |---|---|---|
-| signet | `chain` (the chain program the statements of graph id 11 on verify proofs of) | `a5b2475ff8139211b055f917a85a7d258119072c67508c05698b8d658876363c` |
-| signet | `hp` (the Hub's statement), new contracts (graph id 16) | `004ea3084a5dc7ed3503c873de35aefbc8e26be3d7eeff0abe941af6de9531d8` |
+| signet | `chain` (the chain program the statements of graph id 11 on verify proofs of) | `5003bc6eb0d6867d49dea90c24b8cf2593868836c7c1f7336caef201281f6b17` |
+| signet | `hp` (the Hub's statement), new contracts (graph id 16; note format v6, of millisatoshis; built with the rule of graph id 17, the hub's disclosure counted only within the publication window, which it is not yet trusted to decide: `SIGNET_DISCLOSE_BY`) | `006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0cc1fdd2` |
 
 The move to SP1 was a reset (Base v7, opening state 8): no contract opened
 under RISC Zero is read or proven by this release, so `SIGNET_BEFORE` is
@@ -227,8 +227,8 @@ the hub plans with as cycles:
 
 | Input | Gas |
 |---|---|
-| answered (`bench.bin`: 32 settled notes, a 16-note spend cited by her signatures, 15 headers) | 65.3 M |
-| answered, of notes she funded her contract with | 76.2 M |
+| answered (`bench.bin`: 32 settled notes, a 16-note spend cited by her signatures, 15 headers) | 65.4 M |
+| answered, of notes she funded her contract with | 76.9 M |
 | worst evidence, each of 32 notes spent alone to one output | 70.6 M |
 | worst evidence, each of 32 notes in a spend of 64 inputs and 128 outputs | 84.1 M |
 | answered, chained (6 headers) | 51.1 M |

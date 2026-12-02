@@ -803,13 +803,13 @@ mod tests {
         let (regtest, bounds) = quoted(ChainProfile::Core30DefaultRegtest);
         assert_eq!(
             regtest,
-            "54a994200b4bbd0e68fed35ae32cc3fbdf8ae08b9f9da9f1ef6bfc464dd98786"
+            "6d002ce3c53c9cb78db7e824c3178b58e070000e5b8d8b23c39c9cdc4061c0d6"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 2));
         let (signet, bounds) = quoted(ChainProfile::Core30Signet);
         assert_eq!(
             signet,
-            "0b67e8121bcc9e30a8281bb35de0512977be76fbbae2b422f32465d5d834dcc1"
+            "7fe9058d235c12f706f401c338e52e178ed9875224ed5b06020735ff634d70a9"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 12));
         let graph = |t: Timing| least(&t, &keyset, &checkpoint).graph.id;
