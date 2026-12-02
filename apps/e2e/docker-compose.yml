@@ -7,10 +7,11 @@
 # and swaps3, paying them through swaps2), announced nowhere, and a
 # Gotify server their operators are notified on. `run.sh` brings it up, runs the tests and
 # removes it.
-# Every port is published on 127.0.0.1 only: the hubs', the provider's and
+# Every port is published on 127.0.0.1 only: the hubs', the providers' and
 # the relay's at fixed ports, which wallets keep across restarts and the hubs
-# name, LICASH_E2E_HUB1, LICASH_E2E_HUB2, LICASH_E2E_SWAPS and
-# LICASH_E2E_RELAY, the rest at ports Docker picks. An Android emulator
+# name, LICASH_E2E_HUB1, LICASH_E2E_HUB2, LICASH_E2E_SWAPS,
+# LICASH_E2E_SWAPS2, LICASH_E2E_SWAPS3 and LICASH_E2E_RELAY, the rest at
+# ports Docker picks. An Android emulator
 # reaches them at the same ports through `adb reverse`.
 
 x-lnd: &lnd
@@ -241,7 +242,7 @@ services:
       LICASH_SWAPS_NETWORK: regtest
       RUST_LOG: info
     ports:
-      - "127.0.0.1::8340"
+      - "127.0.0.1:${LICASH_E2E_SWAPS2:-38343}:8340"
     volumes:
       - swaps2:/data
       - swaps2-ln:/lnd:ro
@@ -282,7 +283,7 @@ services:
       LICASH_SWAPS_NETWORK: regtest
       RUST_LOG: info
     ports:
-      - "127.0.0.1::8340"
+      - "127.0.0.1:${LICASH_E2E_SWAPS3:-38344}:8340"
     volumes:
       - swaps3:/data
       - swaps-ln:/lnd:ro
