@@ -115,7 +115,11 @@ applications, run `cargo test --locked --manifest-path apps/Cargo.toml`.
 Run `scripts/update-dependencies.sh` to refresh compatible Cargo lockfile
 versions and remote Git hooks. This requires Cargo and prek. Review the diff
 and run `prek run --all-files` before committing. Review manifest, CI, image,
-mobile, and SP1 guest pins separately.
+mobile, and SP1 guest pins separately. CI's actions are pinned to commits,
+each with its version in a comment (a prek hook refuses a tag): to move
+one, resolve its new tag with `git ls-remote --tags
+https://github.com/OWNER/REPO` (the `^{}` line of an annotated tag) and
+replace both the commit and the comment.
 
 ## License
 
