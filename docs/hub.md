@@ -1311,9 +1311,11 @@ is `<data>/rent-test`).
 **How it plans.** The hub plans each proof as made by its own prover, if
 ready, and by `--rent-machines` rented ones, each taken as proving only
 about 45 minutes after it is rented (two attempts at a machine that comes
-up, and its probe): it opens contracts and responds to claims within what
-those make in time, and alerts when the proofs it committed to would be
-late even with all of them. For a proof that can start now it rents at
+up, and its probe), and as failing each proof once: it opens contracts and
+responds to claims within what those make in time with room for a machine
+to fail a proof late (3 minutes past its planned time) and for another,
+rented then, to make it again in full, and alerts when the proofs it
+committed to would be late even with all of them. For a proof that can start now it rents at
 once, the fewest machines that make in time what all would; for one that
 can start only later (a standby's, from halfway through its window) it
 waits until a machine rented 10 minutes later would be too late. It lets a
@@ -1371,7 +1373,11 @@ its own.
 **Privacy.** A machine rented sees what it is sent: a dispute's input (its
 contract's evidence: the exit's transactions and the notes it cites). Its
 host can withhold or delay a proof, not forge one: the hub verifies every
-proof it is given, whoever made it.
+proof it is given, whoever made it. The hub plans for one machine failing
+each proof; machines failing it one after another (one host behind several
+of the cheapest offers, say) can still make it late, and a claim the hub
+responded to then pays its claimant, the hub's reserve with it. A hub whose
+own prover makes its proofs in time alone does not depend on them.
 
 What a machine runs: `ghcr.io/lichenbtc-org/licash-hub-prover`
 (apps/hub/Dockerfile, `--target prover-worker`, x86-64), the hub's prover of

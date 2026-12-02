@@ -280,11 +280,32 @@ pub(super) struct Lane {
     /// The slot it is ([`LOCAL`], or a machine's): none for one not
     /// rented yet.
     pub slot: Option<u64>,
+    /// Planned as failing once ([`Lane::takes`]): the seconds from a proof
+    /// failing on it to its being made again in full elsewhere. Some for a
+    /// machine rented, as the hub commits to proofs: its host may withhold
+    /// or delay a proof, so one is committed to only with time for another.
+    pub retry: Option<f64>,
 }
 
 impl Work {
     fn seconds(&self, speed: &Speed) -> f64 {
         (speed.seconds(self.cycles) - self.elapsed).max(0.0)
+    }
+}
+
+impl Lane {
+    /// The seconds `work` takes on it as planned: once, or, of a lane
+    /// planned as failing, its time to fail late ([`OVERRUN`] past it), and
+    /// then a full proof again after [`Lane::retry`].
+    fn takes(&self, work: &Work) -> f64 {
+        self.takes_cycles(work.seconds(&self.speed))
+    }
+
+    fn takes_cycles(&self, seconds: f64) -> f64 {
+        match self.retry {
+            Some(pause) => 2.0 * seconds + OVERRUN + pause,
+            None => seconds,
+        }
     }
 }
 
@@ -310,7 +331,7 @@ pub(super) fn schedule(
             .iter()
             .enumerate()
             .filter(|(_, lane)| lane.local || !w.local)
-            .map(|(i, lane)| (i, f64::max(free[i], release) + w.seconds(&lane.speed)))
+            .map(|(i, lane)| (i, f64::max(free[i], release) + lane.takes(w)))
             .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
         let lane = best.filter(|(_, end)| w.deadline >= tip && *end <= by);
         if let Some((i, end)) = lane {
@@ -343,7 +364,12 @@ fn makespan(cycles: &[u64], lanes: &[Lane]) -> f64 {
     sorted.sort_unstable_by(|a, b| b.cmp(a));
     for c in sorted {
         let best = (0..lanes.len())
-            .map(|i| (i, free[i] + lanes[i].speed.seconds(c)))
+            .map(|i| {
+                (
+                    i,
+                    free[i] + lanes[i].takes_cycles(lanes[i].speed.seconds(c)),
+                )
+            })
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if let Some((i, end)) = best {
             free[i] = end;
@@ -388,6 +414,10 @@ pub(super) const LOCAL: u64 = 0;
 /// reference's benchmark says ([`Pool::speed`]): machines differ, and one
 /// slower than that is let go of.
 pub(super) const RENTED_MARGIN: f64 = 1.5;
+
+/// The seconds past its planned time a machine rented is given to send a
+/// proof before it is taken to fail.
+const OVERRUN: f64 = 180.0;
 
 /// The machines the hub may rent to prove, as its operator configured
 /// them: planned for from the moment it may rent them, as being up only
@@ -699,7 +729,7 @@ impl Prover {
         let each = cycles(HEADER_CYCLES, 15, 33_600);
         let made = lanes
             .iter()
-            .map(|l| ((window - l.at).max(0.0) / l.speed.seconds(each)) as u64)
+            .map(|l| ((window - l.at).max(0.0) / l.takes_cycles(l.speed.seconds(each))) as u64)
             .sum();
         Some(made)
     }
@@ -1149,7 +1179,7 @@ impl Prover {
             let fastest = lanes
                 .iter()
                 .filter(|l| l.local || !own)
-                .map(|l| work.seconds(&l.speed))
+                .map(|l| l.takes(&work))
                 .fold(f64::INFINITY, f64::min);
             return Admission::Withhold(format!(
                 "its proof (about {:.0} min) would not be made in time",
@@ -1212,7 +1242,8 @@ impl State {
 
     /// Who the hub plans its admissions with: its own prover, if ready,
     /// and each machine it may rent as up only after the pool's lead,
-    /// rented or not. None: not ready.
+    /// rented or not, and as failing each proof once, made again on another
+    /// rented then ([`Lane::retry`]). None: not ready.
     fn lanes(&self) -> Vec<Lane> {
         let mut lanes: Vec<Lane> = self
             .speed()
@@ -1221,6 +1252,7 @@ impl State {
                 speed,
                 local: true,
                 slot: Some(LOCAL),
+                retry: None,
             })
             .into_iter()
             .collect();
@@ -1230,6 +1262,7 @@ impl State {
                 speed: speed.clone(),
                 local: false,
                 slot: None,
+                retry: Some(pool.lead),
             }));
         }
         lanes
@@ -1280,6 +1313,7 @@ impl State {
                 speed,
                 local: true,
                 slot: Some(LOCAL),
+                retry: None,
             });
         }
         if let Some(speed) = self.rented_speed() {
@@ -1293,6 +1327,7 @@ impl State {
                     speed: speed.clone(),
                     local: false,
                     slot: Some(*slot),
+                    retry: None,
                 });
             }
         }
@@ -1310,6 +1345,7 @@ impl State {
                 speed: speed.clone(),
                 local: false,
                 slot: None,
+                retry: None,
             })
             .collect()
     }
@@ -1350,6 +1386,7 @@ impl State {
             speed: own.clone(),
             local: true,
             slot: Some(LOCAL),
+            retry: None,
         }];
         let jobs = self.committed();
         let planned = plan(&jobs, &lanes, self.tip, spacing);
@@ -1939,7 +1976,7 @@ impl Inner {
             .state()
             .rented_speed()
             .map_or(3600.0, |s| s.seconds(cycles));
-        Duration::from_secs_f64(planned + 180.0)
+        Duration::from_secs_f64(planned + OVERRUN)
     }
 
     /// The next batch of the header chain, if one is due and `slot` is
@@ -2268,6 +2305,7 @@ pub(super) mod tests {
             },
             local,
             slot: None,
+            retry: None,
         }
     }
 
@@ -2310,6 +2348,33 @@ pub(super) mod tests {
         assert_eq!((fits[&[5; 32]], fits[&[6; 32]]), (false, false));
         let fits = plan(&[([5; 32], work(110, 105, 3_000.0))], &one(), 100, 600.0);
         assert!(fits[&[5; 32]]);
+    }
+
+    /// A machine rented is planned as failing each proof once, late, and
+    /// its proof as made again in full after its retry: what fits once on
+    /// it is not committed to unless that fits too.
+    #[test]
+    fn a_proof_on_a_machine_rented_is_planned_with_time_for_another() {
+        // From tip 100, a block every 600 s: due by 3,600 s.
+        let retrying = |at| Lane {
+            retry: Some(600.0),
+            ..lane(at, false)
+        };
+        // 2 x 1,000 + 180 + 600 = 2,780 s: in time.
+        let fits = plan(
+            &[([1; 32], work(105, 100, 1_000.0))],
+            &[retrying(0.0)],
+            100,
+            600.0,
+        );
+        assert!(fits[&[1; 32]]);
+        // 2 x 1,500 + 180 + 600 = 3,780 s: late, though made once in time.
+        let jobs = [([2; 32], work(105, 100, 1_500.0))];
+        assert!(!plan(&jobs, &[retrying(0.0)], 100, 600.0)[&[2; 32]]);
+        assert!(plan(&jobs, &[lane(0.0, false)], 100, 600.0)[&[2; 32]]);
+        // The hub's own prover is planned as it proves.
+        assert!(plan(&jobs, &[retrying(0.0), lane(0.0, true)], 100, 600.0)[&[2; 32]]);
+        assert_eq!(makespan(&[1_000], &[retrying(0.0)]), 2_780.0);
     }
 
     #[test]
@@ -3349,6 +3414,51 @@ esac
         assert!(!p.commit(&[2; 32], [7; 32], 106, 100, 10_000_000, false, false, 100));
         p.renting(Instant::now() + Duration::from_secs(60));
         assert!(p.commit(&[2; 32], [7; 32], 106, 100, 10_000_000, false, false, 100));
+    }
+
+    /// The hub responds to a claim on machines it rents only with time for
+    /// one to fail it, late, and for another rented then to prove it again:
+    /// a machine's host may withhold or delay a proof, not make the hub
+    /// commit to one it then makes late.
+    #[test]
+    fn a_claim_is_admitted_on_machines_rented_only_with_time_for_a_second_proof() {
+        let dir = tempfile::tempdir().unwrap();
+        // 10 M cycles: 13,000 s here, 1,950 s on a machine rented, up in
+        // 600 s: made once by 2,550 s, again by 2,550 + 180 + 600 + 1,950.
+        let p = ready(
+            dir.path(),
+            Speed {
+                device: "cuda".into(),
+                segment_cycles: 1_000_000,
+                segment: 1000.0,
+                tail: 0.0,
+            },
+        );
+        let pool = Pool {
+            machines: 1,
+            lead: 600.0,
+            speed: Some(Speed {
+                device: "cuda".into(),
+                segment_cycles: 1_000_000,
+                segment: 100.0,
+                tail: 0.0,
+            }),
+            why: String::new(),
+        };
+        p.rent_with(pool, Arc::new(|_| {})).unwrap();
+        let admit =
+            |id: u8, deadline| p.admit(&[id; 32], &[7; 32], 10, 10_000_000, deadline, 100, 100);
+        assert_eq!(admit(1, 104), Admission::Wait);
+        assert_eq!(admit(2, 109), Admission::Wait);
+        p.polled();
+        // Due by 3,000 s: made once in time, not twice.
+        let late = admit(1, 104);
+        assert!(
+            matches!(&late, Admission::Withhold(w) if w.contains("in time")),
+            "{late:?}"
+        );
+        // Due by 6,000 s: twice in time.
+        assert_eq!(admit(2, 109), Admission::Admit);
     }
 
     /// Renting, the hub's own GPU lost is told, once: not the hub's having
