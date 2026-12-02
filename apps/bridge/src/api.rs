@@ -33,7 +33,7 @@ const MAX_BODY: usize = 64 * 1024;
 pub const DEPOSIT_BODY: usize = 2 << 20;
 
 /// The most deposits it serves at once, within [`MAX_SERVING`]: their
-/// bodies held then take no more memory than as many of [`MAX_BODY`].
+/// bodies held then take no more memory than as many of `MAX_BODY`.
 pub const MAX_DEPOSITING: usize = 8;
 
 /// The most requests it serves at once, its Lightning Addresses' included:
