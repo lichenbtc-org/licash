@@ -396,7 +396,7 @@ jobs:
         run: |
           for pair in hub:hub wallet:wallet-cli swaps:swaps observatory:observatory bridge:bridge; do
             image=${pair%%:*}
-            docker buildx build --platform "$PLATFORM" --file "apps/${pair#*:}/Dockerfile" \
+            docker buildx build --pull --platform "$PLATFORM" --file "apps/${pair#*:}/Dockerfile" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
               --label "org.opencontainers.image.revision=$GITHUB_SHA" \
               --output "type=image,name=$PREFIX$image,push-by-digest=true,name-canonical=true,push=true" \
@@ -412,7 +412,7 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
-          docker buildx build --platform "$PLATFORM" --file apps/hub/Dockerfile --target standby \
+          docker buildx build --pull --platform "$PLATFORM" --file apps/hub/Dockerfile --target standby \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --output "type=image,name=${PREFIX}hub-standby,push-by-digest=true,name-canonical=true,push=true" \
@@ -427,7 +427,7 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
-          docker buildx build --platform "$PLATFORM" --file apps/hub/Dockerfile --target prover-worker \
+          docker buildx build --pull --platform "$PLATFORM" --file apps/hub/Dockerfile --target prover-worker \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --output "type=image,name=${PREFIX}hub-prover,push-by-digest=true,name-canonical=true,push=true" \
