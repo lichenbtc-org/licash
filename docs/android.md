@@ -890,12 +890,20 @@ has the file can sign updates.
 Settings, About, Export logs shares the app's log and the light client's as
 one file; Storage shows what the app keeps on the phone: the wallet, the Bitcoin
 light client (each network's in advanced mode), Tor's state, logs, caches and
-the app itself. The end-to-end test drives the app on the emulator or phone adb
-picks, among the regtest ecosystem of `apps/e2e`:
+the app itself. The end-to-end tests drive the app on the emulator or phone adb
+picks, among the regtest ecosystem of `apps/e2e`, each from a fresh app: paid
+and paying (`the_app_is_paid_and_pays_on_bitcoin_and_in_licash`), its hub down
+and other hubs and bridges (`the_app_outlasts_its_hub_and_pays_at_other_hubs_and_bridges`),
+and protected and restored (`the_app_protects_its_notes_and_comes_back_from_its_backup`).
+CI runs each on a runner of its own; locally, one by name, or all three one
+after another:
 
 ```sh
-LICASH_E2E_APP=$PWD/app/build/outputs/apk/debug/app-debug.apk ../../e2e/run.sh the_app_is
+LICASH_E2E_APP=$PWD/app/build/outputs/apk/debug/app-debug.apk ../../e2e/run.sh the_app_
 ```
+
+An app for the emulator alone builds in half the time: `ABIS=x86_64
+./native.sh`.
 
 It types as on a hardware keyboard: give the emulator one (`hw.keyboard =
 yes` in its AVD's `config.ini`), as CI does, so that no on-screen keyboard

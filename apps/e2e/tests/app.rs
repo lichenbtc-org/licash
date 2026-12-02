@@ -4,7 +4,10 @@
 //! `LICASH_E2E_APP` names the app's APK. What it showed and logged on a
 //! failure is kept beside the stack's logs.
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use anyhow::{ensure, Context};
 use licash::Msat;
@@ -21,20 +24,64 @@ use serde_json::json;
 /// so between reading a balance and looking again, a few sat may go.
 const NOTES_UPKEEP: u64 = 50;
 
+// Three tests, each from a fresh app, so that CI runs them side by side,
+// each on a runner of its own: one after another they take over half an
+// hour.
+
 #[tokio::test]
 #[ignore = "needs the stack of apps/e2e/run.sh and an Android device"]
 async fn the_app_is_paid_and_pays_on_bitcoin_and_in_licash() -> anyhow::Result<()> {
+    let Some((eco, phone)) = started().await? else {
+        return Ok(());
+    };
+    let used = paid_and_pays(&eco, &phone).await;
+    kept(&phone, used).await
+}
+
+#[tokio::test]
+#[ignore = "needs the stack of apps/e2e/run.sh and an Android device"]
+async fn the_app_outlasts_its_hub_and_pays_at_other_hubs_and_bridges() -> anyhow::Result<()> {
+    let Some((eco, phone)) = started().await? else {
+        return Ok(());
+    };
+    let used = outlasts_and_reaches(&eco, &phone).await;
+    kept(&phone, used).await
+}
+
+#[tokio::test]
+#[ignore = "needs the stack of apps/e2e/run.sh and an Android device"]
+async fn the_app_protects_its_notes_and_comes_back_from_its_backup() -> anyhow::Result<()> {
+    let Some((eco, phone)) = started().await? else {
+        return Ok(());
+    };
+    let used = protected_and_restored(&eco, &phone).await;
+    kept(&phone, used).await
+}
+
+/// The stack, and the app installed afresh on the phone; none without an
+/// APK of the app named.
+async fn started() -> anyhow::Result<Option<(Eco, Phone)>> {
     let Some(phone) = Phone::from_env() else {
         eprintln!("skipped: LICASH_E2E_APP names no APK of the app");
-        return Ok(());
+        return Ok(None);
     };
     let eco = Eco::up().await?;
     phone.fresh(&eco).await?;
-    let used = used(&eco, &phone).await;
+    Ok(Some((eco, phone)))
+}
+
+/// What a test came to, what the app showed and logged kept if it failed.
+async fn kept(phone: &Phone, used: anyhow::Result<()>) -> anyhow::Result<()> {
     if used.is_err() {
-        keep(&phone).await;
+        keep(phone).await;
     }
     used
+}
+
+/// How long a test has taken by the end of `what`, to see where its time
+/// goes.
+fn mark(since: Instant, what: &str) {
+    eprintln!("{what}: done at {:?}", since.elapsed());
 }
 
 /// What the app shows and logged, beside the stack's logs.
@@ -517,7 +564,11 @@ async fn collected(bob: &licash_e2e::Wallet, secs: u64) -> anyhow::Result<Msat> 
     .await
 }
 
-async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
+/// From its first start: funded on Bitcoin twice, refusing what it cannot
+/// pay, paying and paid at its hub, over Lightning, through its provider,
+/// and given to.
+async fn paid_and_pays(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
+    let since = Instant::now();
     let hub = eco.hub(1);
     // The provider able to take every move from Bitcoin below at hub1,
     // which takes none itself.
@@ -708,17 +759,90 @@ async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.back_to("receive").await?;
     contact(phone, &bob).await?;
     separate_code(phone, &bob).await?;
+    mark(since, "funded, refusing, paying and paid at its hub");
 
     lightning(eco, phone).await?;
+    mark(since, "Lightning");
     paid_through_provider(eco, phone).await?;
+    mark(since, "paid through its provider");
     donated(eco, phone).await?;
+    mark(since, "given to");
+    Ok(())
+}
+
+/// A fresh app onboarded at hub1 and paid 50 000 sat on Bitcoin, moved
+/// into notes: where what an app in use does starts. Its silent payment
+/// address.
+async fn funded(eco: &Eco, phone: &Phone) -> anyhow::Result<String> {
+    let hub = eco.hub(1);
+    eco.stock_at(hub, 200_000).await?;
+    phone.launch().await?;
+    phone.onboard().await?;
+    phone.connect(hub).await?;
+    let silent = phone.silent_address().await?;
+    let code: PaymentCode = phone.bitcoin_code().await?.parse()?;
+    let fallback = code.address.context("a fallback address")?;
+    eco.send_to(&fallback.assume_checked().to_string(), 50_000)
+        .await?;
+    eco.mine(1).await?;
+    move_in(eco, phone).await?;
+    settle(eco, phone, 1).await?;
+    Ok(silent)
+}
+
+/// An app in use: its hub down a while, other hubs found and paid at, cash
+/// out to Bitcoin, bridges found and paid through, and all of it, hub2's
+/// notes and the bridge's too, back from its backup.
+async fn outlasts_and_reaches(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
+    let since = Instant::now();
+    let hub = eco.hub(1);
+    let silent = funded(eco, phone).await?;
+    mark(since, "funded");
+    let bob = eco.wallet("bob")?;
+    bob.add_hub(hub).await?;
+    let bobs = bob.payment_code(&[hub.to_owned()])?;
     hub_down(eco, phone, &bob, &bobs).await?;
+    mark(since, "its hub down");
     found_hubs(phone).await?;
     cashed_out(eco, phone).await?;
+    mark(since, "hubs found, cashed out");
     visited(eco, phone).await?;
+    mark(since, "paid at hub2");
     found_bridges(eco, phone).await?;
     bridged(eco, phone).await?;
+    mark(since, "bridges");
+    restored(phone, hub, &silent).await?;
+    mark(since, "restored");
+    Ok(())
+}
+
+/// An app in use, paid in many small amounts: its notes protected by a
+/// contract, what it all came to, started again, its logs, its network,
+/// its guide, and back from its backup, the contract with it.
+async fn protected_and_restored(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
+    let since = Instant::now();
+    let hub = eco.hub(1);
+    let silent = funded(eco, phone).await?;
+    mark(since, "funded");
+    // Many small payments, kept at the hub for it: notes of many sizes,
+    // more than a claim names, as a wallet in use has (contracted).
+    let bob = eco.wallet("bob")?;
+    const PAID: [u64; 8] = [1_111, 2_222, 333, 4_444, 555, 777, 1_999, 3_001];
+    let total: u64 = PAID.iter().sum();
+    eco.pay_in(&bob, hub, total + 1_000).await?;
+    let code: PaymentCode = phone.code().await?.parse()?;
+    let held = phone.balance().await?;
+    for sat in PAID {
+        let paid = wallet::pay(&bob, &code, Some(Msat::sats(sat)), &PaymentNote::default()).await?;
+        ensure!(paid.paid.kept, "not kept at the hub: {paid:?}");
+    }
+    phone
+        .wait_balance(held + total - NOTES_UPKEEP..=held + total, 120)
+        .await?;
+    mark(since, "paid in small amounts");
+
     contracted(eco, phone).await?;
+    mark(since, "protected");
     stats(phone).await?;
 
     // Started again: at once, holding the same, less what keeping its
@@ -732,7 +856,10 @@ async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     logs(phone).await?;
     network(phone).await?;
     guided_again(phone).await?;
-    restored(phone, hub, &silent.to_string()).await
+    mark(since, "started again, logs, network, guide");
+    restored(phone, hub, &silent).await?;
+    mark(since, "restored");
+    Ok(())
 }
 
 /// The open bridge announced on the stack's relay, found from Connected
