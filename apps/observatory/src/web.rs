@@ -11,7 +11,10 @@
 use std::{
     collections::HashMap,
     fmt::Write as _,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -46,6 +49,12 @@ pub struct App {
     /// The budget, as the wallet last told it; none without a wallet.
     pub budget: Arc<Mutex<Option<Budget>>>,
     cache: Mutex<HashMap<&'static str, (Instant, Arc<View>)>>,
+    /// Held while a range's view is computed, by its key: requests missing
+    /// the cache at once wait for the one computing it, rather than each
+    /// reading the history again.
+    computing: HashMap<&'static str, tokio::sync::Mutex<()>>,
+    /// How many views were computed.
+    computed: AtomicUsize,
 }
 
 impl App {
@@ -63,19 +72,33 @@ impl App {
             fresh: crate::observer::millis(fresh),
             budget,
             cache: Mutex::default(),
+            computing: (Range::ALL.iter())
+                .map(|r| (r.key(), tokio::sync::Mutex::default()))
+                .collect(),
+            computed: AtomicUsize::new(0),
         }
     }
 
+    /// The view of `range` computed less than [`CACHED`] ago, if any.
+    fn cached(&self, range: Range) -> Option<Arc<View>> {
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let (at, view) = cache.get(range.key())?;
+        (at.elapsed() < CACHED).then(|| view.clone())
+    }
+
     async fn view(self: &Arc<Self>, range: Range) -> Result<Arc<View>, String> {
-        let cached = {
-            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            cache.get(range.key()).cloned()
-        };
-        if let Some((at, view)) = cached {
-            if at.elapsed() < CACHED {
-                return Ok(view);
-            }
+        if let Some(view) = self.cached(range) {
+            return Ok(view);
         }
+        // One computing it at a time: those waiting take what it computed.
+        let _computing = match self.computing.get(range.key()) {
+            Some(computing) => Some(computing.lock().await),
+            None => None,
+        };
+        if let Some(view) = self.cached(range) {
+            return Ok(view);
+        }
+        self.computed.fetch_add(1, Ordering::Relaxed);
         let app = self.clone();
         let view = tokio::task::spawn_blocking(move || {
             let now = crate::store::now();
@@ -1498,3 +1521,35 @@ code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
 details summary{cursor:pointer;font-weight:600}
 footer{color:var(--dim);font-size:12px;padding:28px 20px 40px}
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Requests missing the cache at once compute the view once: the others
+    /// wait for it, rather than each reading the history again.
+    #[tokio::test]
+    async fn a_view_missed_at_once_is_computed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("o.sqlite")).unwrap());
+        let app = Arc::new(App::new(
+            store,
+            "regtest".into(),
+            false,
+            Duration::from_secs(60),
+            Arc::default(),
+        ));
+        let views: Vec<_> = (0..16)
+            .map(|_| {
+                let app = app.clone();
+                tokio::spawn(async move { app.view(Range::Day).await })
+            })
+            .collect();
+        for view in views {
+            view.await.unwrap().unwrap();
+        }
+        assert_eq!(app.computed.load(Ordering::Relaxed), 1);
+        app.view(Range::Week).await.unwrap();
+        assert_eq!(app.computed.load(Ordering::Relaxed), 2);
+    }
+}
