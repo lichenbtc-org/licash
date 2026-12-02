@@ -2,7 +2,9 @@
 //! sharing it follows.
 //!
 //! An actor keeps one file: a hub its `hub.sqlite`, a wallet (and a swap
-//! provider, which is one) its `wallet.sqlite`. Each module of the actor
+//! provider, which is one) its `wallet.sqlite`. A hub that rents machines
+//! keeps them in a file of its own, `rent/rentals.sqlite`: its standby
+//! restores `hub.sqlite` over its own, never what it rented. Each module of the actor
 //! owns tables of it, a *component*, with a connection of its own, and
 //! makes them with [`component`]: a row of `schema_versions` tells that it
 //! was, and which version of it. A module that finds no row has never been
@@ -40,25 +42,31 @@ pub enum Error {
 pub enum Kind {
     Hub,
     Wallet,
+    /// The machines a hub rents (licash-rent).
+    Rentals,
 }
 
 impl Kind {
-    /// The file's `application_id`: "LHUB" and "LWLT".
+    /// The file's `application_id`: "LHUB", "LWLT" and "LRNT".
     fn id(self) -> i32 {
         match self {
             Kind::Hub => 0x4C48_5542,
             Kind::Wallet => 0x4C57_4C54,
+            Kind::Rentals => 0x4C52_4E54,
         }
     }
 
     fn of(id: i32) -> Option<Self> {
-        [Kind::Hub, Kind::Wallet].into_iter().find(|k| k.id() == id)
+        [Kind::Hub, Kind::Wallet, Kind::Rentals]
+            .into_iter()
+            .find(|k| k.id() == id)
     }
 
     fn name(self) -> &'static str {
         match self {
             Kind::Hub => "hub",
             Kind::Wallet => "wallet",
+            Kind::Rentals => "rentals",
         }
     }
 }
