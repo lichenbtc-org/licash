@@ -51,6 +51,52 @@ const SHARE: usize = 1_024;
 const ANSWERING: usize = 64;
 const ANSWERING_STRANGERS: usize = 8;
 
+/// The most requests of one account's connections answered at once, of
+/// [`ANSWERING`]: past them, its request is not answered, so that one
+/// account's slow requests (payments waiting on their route) do not hold
+/// every place.
+const ANSWERING_ONE: usize = 8;
+
+/// How many requests of each account are being answered now.
+#[derive(Default)]
+struct Busy(Mutex<HashMap<i64, usize>>);
+
+/// A place taken by a request of `account` ([`Busy::take`]), given back
+/// once dropped.
+struct Taken {
+    busy: Arc<Busy>,
+    account: i64,
+}
+
+impl Busy {
+    /// A place for a request of `account`, unless [`ANSWERING_ONE`] of its
+    /// are being answered.
+    fn take(self: &Arc<Self>, account: i64) -> Option<Taken> {
+        let mut busy = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = busy.entry(account).or_default();
+        if *count >= ANSWERING_ONE {
+            return None;
+        }
+        *count += 1;
+        Some(Taken {
+            busy: self.clone(),
+            account,
+        })
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        let mut busy = (self.busy.0.lock()).unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = busy.get_mut(&self.account) {
+            *count -= 1;
+            if *count == 0 {
+                busy.remove(&self.account);
+            }
+        }
+    }
+}
+
 /// The longest description `make_invoice` takes, in bytes: it is kept with
 /// its invoice, and listed with the account's transactions.
 pub const MAX_DESCRIPTION: usize = 1_024;
@@ -502,6 +548,7 @@ pub async fn run<T: Transport + 'static>(
     let publishing = Arc::new(Mutex::new(HashSet::new()));
     let answering = Arc::new(Semaphore::new(ANSWERING));
     let strangers = Arc::new(Semaphore::new(ANSWERING_STRANGERS));
+    let busy = Arc::new(Busy::default());
     let mut published = tokio::time::Instant::now();
     let mut tick = tokio::time::interval(Duration::from_secs(5));
     loop {
@@ -539,6 +586,19 @@ pub async fn run<T: Transport + 'static>(
         } else {
             &strangers
         };
+        let taken = match account {
+            Some(account) => match busy.take(account) {
+                Some(taken) => Some(taken),
+                None => {
+                    tracing::debug!(
+                        account,
+                        "{ANSWERING_ONE} NWC requests of an account answered at once: one not answered"
+                    );
+                    continue;
+                }
+            },
+            None => None,
+        };
         let Ok(slot) = slots.clone().try_acquire_owned() else {
             tracing::debug!(?account, "NWC requests answered at once: one not answered");
             continue;
@@ -564,7 +624,7 @@ pub async fn run<T: Transport + 'static>(
         }
         let (bridge, client) = (bridge.clone(), client.clone());
         tokio::spawn(async move {
-            let _slot = slot;
+            let _slot = (slot, taken);
             if let Some(response) = reply(&bridge, &event).await {
                 if let Err(e) = client.send_event(&response).await {
                     tracing::warn!("answering an NWC request: {e}");
@@ -643,6 +703,23 @@ mod tests {
 
     fn id(n: u8) -> EventId {
         EventId::from_byte_array([n; 32])
+    }
+
+    /// One account's requests take at most [`ANSWERING_ONE`] places at
+    /// once, each given back once answered; another account's are apart.
+    #[test]
+    fn an_account_answers_so_many_requests_at_once() {
+        let busy = Arc::new(Busy::default());
+        let mut taken: Vec<Taken> = (0..ANSWERING_ONE)
+            .map(|_| busy.take(1).expect("a place"))
+            .collect();
+        assert!(busy.take(1).is_none());
+        let other = busy.take(2).expect("another account's place");
+        taken.pop();
+        let again = busy.take(1).expect("a place given back");
+        assert!(busy.take(1).is_none());
+        drop((taken, again, other));
+        assert!(busy.0.lock().unwrap().is_empty());
     }
 
     /// A request is answered once while it may be answered at all, and

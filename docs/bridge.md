@@ -147,8 +147,11 @@ none at all, past that until older ones age out, rather than forgetting
 one that could be replayed. One account flooding the bridge thus stops
 only its own; on an open bridge, 64 accounts flooding together still fill
 it, which `--max-accounts` and `--registrations-per-hour` bound. Requests of no live connection are answered with an error and
-not remembered. It answers 64 requests of live connections at once, and
-apart 8 of no live connection's: past them, a request is not answered. It remembers them only while it runs, so it answers no
+not remembered. It answers 64 requests of live connections at once, at
+most 8 of one account's, and apart 8 of no live connection's: past them,
+a request is not answered. One account's slow payments thus hold at most
+8 places; on an open bridge, 8 accounts together still hold all 64, which
+`--max-accounts` and `--registrations-per-hour` bound. It remembers them only while it runs, so it answers no
 request made before it started, which a run before may have answered: a
 client whose clock is behind may see its first requests after a restart
 go unanswered, and asks again.
