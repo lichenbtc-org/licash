@@ -22,11 +22,13 @@ use async_trait::async_trait;
 
 mod clore;
 mod fleet;
+mod image;
 mod ledger;
 mod vast;
 
 pub use clore::Clore;
 pub use fleet::{Fleet, Machine, Policy, Problem};
+pub use image::{pullable, Pull};
 pub use ledger::Ledger;
 pub use vast::Vast;
 
