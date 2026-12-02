@@ -14,9 +14,9 @@
 // deep, at a multiple of 1000. Both import files, of block headers and of
 // filter headers, are made from Core alone, every entry from genesis to
 // the block, or from what peers serve a light client (fromPeers); then the
-// CDN's are downloaded and must be the same bytes, and the files are
-// imported into an empty store as the app would: no file is written
-// unless all of it holds.
+// CDN's are downloaded and compared, allowing only Mutinynet's server
+// to use signet's network magic. The files are imported into an empty
+// store as the app would: no file is written unless all of it holds.
 package main
 
 import (
@@ -227,7 +227,8 @@ func importMeta(params *chaincfg.Params, headerType byte) []byte {
 	return []byte{byte(m), byte(m >> 8), byte(m >> 16), byte(m >> 24), 0, headerType, 0, 0, 0, 0}
 }
 
-// sameAsServer is an error unless server serves both files byte for byte.
+// sameAsServer compares both files after normalizing the network magic
+// that Mutinynet's server writes as signet's.
 func sameAsServer(server string, f *importFiles) error {
 	end := f.pin.Height + 1
 	for path, want := range map[string][]byte{
@@ -246,12 +247,26 @@ func sameAsServer(server string, f *importFiles) error {
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("%s%s: HTTP %d", server, path, resp.StatusCode)
 		}
-		if sha256.Sum256(got) != sha256.Sum256(want) {
-			return fmt.Errorf("%s%s is not Core's chain: no pin", server, path)
+		if !sameImport(got, want) {
+			return fmt.Errorf("%s%s differs from the independently generated file", server, path)
 		}
 	}
 	fmt.Fprintf(os.Stderr, "pin: %s serves the same files\n", server)
 	return nil
+}
+
+func sameImport(got, want []byte) bool {
+	if bytes.Equal(got, want) {
+		return true
+	}
+	const magicSize = 4
+	if len(got) != len(want) || len(got) < importMetaSize {
+		return false
+	}
+	mutinynet := node.Mutinynet()
+	return bytes.Equal(want[:magicSize], importMeta(&mutinynet, 0)[:magicSize]) &&
+		bytes.Equal(got[:magicSize], importMeta(&chaincfg.SigNetParams, 0)[:magicSize]) &&
+		bytes.Equal(got[magicSize:], want[magicSize:])
 }
 
 // imports is an error unless an empty store holds the pinned block once

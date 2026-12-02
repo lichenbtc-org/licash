@@ -8,8 +8,30 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/btcsuite/btcd/chaincfg/v2"
+
 	"github.com/licash-org/licash/apps/mobile/chain/node"
 )
+
+func TestMutinynetImportComparison(t *testing.T) {
+	mutinynet := node.Mutinynet()
+	for _, kind := range []byte{0, 1} {
+		want := append(importMeta(&mutinynet, kind), 42)
+		got := append(importMeta(&chaincfg.SigNetParams, kind), 42)
+		if !sameImport(got, want) {
+			t.Fatalf("kind %d: server's signet magic rejected", kind)
+		}
+		got[5] ^= 1
+		if sameImport(got, want) {
+			t.Fatalf("kind %d: changed file type accepted", kind)
+		}
+		got[5] ^= 1
+		got[len(got)-1] ^= 1
+		if sameImport(got, want) {
+			t.Fatalf("kind %d: changed header entry accepted", kind)
+		}
+	}
+}
 
 // The files are served as block-dn's: one per node.ImportEntries headers
 // from genesis, the last shorter, each asked for whole as the app asks.
