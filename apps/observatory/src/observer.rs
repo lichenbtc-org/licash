@@ -59,6 +59,9 @@ pub struct Watching {
     pub discover_every: Duration,
     /// How long a probe may take, all of it.
     pub timeout: Duration,
+    /// The most probes kept in all, the oldest of services announced
+    /// forgotten first ([`Store::prune`]).
+    pub max_probes: u64,
 }
 
 /// Look for services, and probe them, until dropped.
@@ -81,7 +84,7 @@ pub async fn run(store: Arc<Store>, watching: Watching) {
             let round = tokio::spawn(round(store.clone(), watching.clone()));
             tokio::time::sleep(watching.probe_every).await;
             round.abort();
-            if let Err(e) = store.prune(store::now() - millis(HISTORY)) {
+            if let Err(e) = store.prune(store::now() - millis(HISTORY), watching.max_probes) {
                 tracing::warn!("forgetting old probes: {e:#}");
             }
         }

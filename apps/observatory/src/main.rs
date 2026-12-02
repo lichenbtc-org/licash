@@ -152,6 +152,13 @@ struct Run {
     #[arg(long, env = "LICASH_OBSERVATORY_PROBE_EVERY", default_value_t = 300,
           value_parser = clap::value_parser!(u64).range(10..))]
     probe_every: u64,
+    /// The most probes kept, about 190 bytes each on disk: past it, the
+    /// oldest of services announced are forgotten first, those configured
+    /// never. The default keeps 90 days of about 190 URLs probed every
+    /// 5 minutes, in about 1 GB.
+    #[arg(long, env = "LICASH_OBSERVATORY_MAX_PROBES", default_value_t = 5_000_000,
+          value_parser = clap::value_parser!(u64).range(1..))]
+    max_probes: u64,
     /// Sat a month the observatory may spend on moving its balance
     /// between services, fees and losses included; 0 moves nothing,
     /// and makes no wallet. Cheap moves are made more often than dear
@@ -278,6 +285,7 @@ async fn serve(data: PathBuf, run: Run) -> anyhow::Result<()> {
             probe_every: Duration::from_secs(run.probe_every),
             discover_every: Duration::from_secs(600),
             timeout: Duration::from_secs(if run.direct { 20 } else { 90 }),
+            max_probes: run.max_probes,
         };
         let budget = Arc::new(Mutex::new(None));
         apps.push(Arc::new(App::new(

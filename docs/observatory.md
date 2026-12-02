@@ -46,7 +46,8 @@ service that never answered is forgotten, with its probes, seven days
 after it was last seen, and any announced service 90 days after, with its
 terms, making room for others. An info of more than 64 KiB is not taken
 as the service's, and a service's terms are kept as they change, the
-latest 16 versions of them.
+latest 16 versions of them, at most 256 KiB of them a service (its latest
+always).
 
 ## Probes, and Tor
 
@@ -192,6 +193,18 @@ is converted once as it is opened, so an older image no longer opens it
 (keep a copy from before the upgrade to roll back). A column added
 later (as the swap's time of a move on Bitcoin) is nullable and added when
 a file is opened, so an older image still opens the file after a rollback.
+
+Announcing is free, so the records are bounded in all, not only a service
+at a time. A probe takes about 190 bytes on disk, and the observatory keeps
+at most `--max-probes` of them (`LICASH_OBSERVATORY_MAX_PROBES`, 5,000,000
+by default, about 1 GB): past it, the oldest probes of announced services
+are forgotten first, those of configured services never. The default holds
+the 90 days of about 190 URLs probed every 5 minutes; with more services
+watched, or a smaller disk, set it to the space allowed divided by 190
+bytes. Terms take at most 64 KiB a service for the latest, which is always
+kept, and 64 MiB in all for the older terms of announced services, the
+latest first. Under a flood of announced services answering, the history of
+announced services grows shorter; the services configured keep all theirs.
 
 ## Docker
 

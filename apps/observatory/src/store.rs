@@ -29,6 +29,18 @@ const VERSION: i64 = 2;
 /// The most versions of a service's terms kept ([`Store::prune`]).
 pub const TERMS_KEPT: i64 = 16;
 
+/// The most bytes of a service's terms kept, its latest whatever its size
+/// ([`Store::prune`]): a hub's are a few kilobytes, so its last
+/// [`TERMS_KEPT`] are kept, while one answering ever new infos of the most
+/// an info may be keeps but a few.
+pub const TERMS_BYTES: i64 = 256 * 1024;
+
+/// The most bytes of the terms of services announced, but each one's
+/// latest, kept in all, the latest first ([`Store::prune`]): announcing is
+/// free, so many services each answering ever new terms would otherwise
+/// fill the disk, [`TERMS_BYTES`] at a time.
+pub const OLDER_TERMS_BYTES: i64 = 64 * 1024 * 1024;
+
 const SCHEMA: &str = "
 CREATE TABLE services (
     id TEXT PRIMARY KEY,
@@ -446,7 +458,14 @@ impl Store {
     /// they answered or not: announcing is free, and so is answering as the
     /// key that announced, so they would only pile up. Those configured are
     /// kept. Actions are kept: they are few, and the budget reads them.
-    pub fn prune(&self, before: i64) -> anyhow::Result<()> {
+    ///
+    /// Within these, the probes of services announced are thinned to at
+    /// most `max_probes` probes in all, the oldest first, and terms to
+    /// [`TERMS_BYTES`] a service and [`OLDER_TERMS_BYTES`] in all: many
+    /// services announced, each answering, would otherwise fill the disk
+    /// before any is old enough to forget. Those configured are never
+    /// thinned, and each service keeps its latest terms.
+    pub fn prune(&self, before: i64, max_probes: u64) -> anyhow::Result<()> {
         let db = self.db();
         db.execute("DELETE FROM probes WHERE at < ?1", [before])?;
         const GONE: &str = "SELECT id FROM services WHERE key IS NOT NULL AND last_seen < ?1";
@@ -474,6 +493,39 @@ impl Store {
                  WHERE n > ?1)",
             [TERMS_KEPT],
         )?;
+        // Bytes of a service's terms, and of those of all services
+        // announced but each one's latest, counted from the latest back.
+        db.execute(
+            "DELETE FROM terms WHERE rowid IN (
+                 SELECT rowid FROM (
+                     SELECT rowid, row_number() OVER newest AS n,
+                            sum(length(CAST(info AS BLOB))) OVER newest AS bytes
+                     FROM terms WINDOW newest AS (PARTITION BY service ORDER BY at DESC))
+                 WHERE n > 1 AND bytes > ?1)",
+            [TERMS_BYTES],
+        )?;
+        db.execute(
+            "DELETE FROM terms WHERE rowid IN (
+                 SELECT rowid FROM (
+                     SELECT t.rowid, sum(length(CAST(t.info AS BLOB)))
+                                OVER (ORDER BY t.at DESC, t.rowid) AS bytes
+                     FROM terms t JOIN services s ON s.id = t.service
+                     WHERE s.key IS NOT NULL AND t.at < (
+                         SELECT max(at) FROM terms l WHERE l.service = t.service))
+                 WHERE bytes > ?1)",
+            [OLDER_TERMS_BYTES],
+        )?;
+        let probes: i64 = db.query_row("SELECT count(*) FROM probes", [], |r| r.get(0))?;
+        let excess = probes.saturating_sub(sql(max_probes));
+        if excess > 0 {
+            db.execute(
+                "DELETE FROM probes WHERE rowid IN (
+                     SELECT rowid FROM probes
+                     WHERE service NOT IN (SELECT id FROM services WHERE key IS NULL)
+                     ORDER BY at LIMIT ?1)",
+                [excess],
+            )?;
+        }
         Ok(())
     }
 }

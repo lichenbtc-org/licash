@@ -144,6 +144,7 @@ fn watching() -> Watching {
         probe_every: Duration::from_millis(20),
         discover_every: Duration::from_secs(600),
         timeout: Duration::from_secs(5),
+        max_probes: 5_000_000,
     }
 }
 
@@ -869,7 +870,7 @@ fn announced_services_never_answering_are_forgotten_with_the_history() {
         store.seen(&s).unwrap();
     }
     store.terms_seen("answered", 5, "{}").unwrap();
-    store.prune(100).unwrap();
+    store.prune(100, 5_000_000).unwrap();
     let mut kept: Vec<String> = store
         .services()
         .unwrap()
@@ -902,7 +903,7 @@ fn a_service_keeps_its_latest_terms_however_often_they_change() {
             .unwrap();
     }
     store
-        .prune(now - observer::millis(observer::HISTORY))
+        .prune(now - observer::millis(observer::HISTORY), 5_000_000)
         .unwrap();
     let db = rusqlite::Connection::open(dir.path().join("o.sqlite")).unwrap();
     let kept: i64 = db
@@ -911,6 +912,187 @@ fn a_service_keeps_its_latest_terms_however_often_they_change() {
     assert_eq!(kept, store::TERMS_KEPT);
     let latest = store.latest_terms().unwrap();
     assert_eq!(latest[0].2, format!("{{\"n\":{}}}", versions - 1));
+}
+
+/// The service configured at `url`.
+fn configured_at(url: &str) -> Service {
+    Service {
+        key: None,
+        ..announced(url, Role::Hub, vec![url.into()])
+    }
+}
+
+/// The bytes of terms kept, and their rows, in `dir`'s file: of `service`
+/// alone, or of all services.
+fn terms_kept(dir: &tempfile::TempDir, service: Option<&str>) -> (i64, i64) {
+    let db = rusqlite::Connection::open(dir.path().join("o.sqlite")).unwrap();
+    db.query_row(
+        "SELECT coalesce(sum(length(CAST(info AS BLOB))), 0), count(*) FROM terms
+         WHERE ?1 IS NULL OR service = ?1",
+        [service],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .unwrap()
+}
+
+/// A service answering ever new terms of the most an info may be keeps but
+/// a few of them, its latest always: announced or configured alike.
+#[test]
+fn a_service_keeps_so_many_bytes_of_its_terms_its_latest_always() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("o.sqlite")).unwrap();
+    let now = store::now();
+    let configured = "https://configured.example";
+    store.seen(&configured_at(configured)).unwrap();
+    store
+        .seen(&announced(
+            HUB_KEY,
+            Role::Hub,
+            vec!["https://a.example".into()],
+        ))
+        .unwrap();
+    let info = |n: i64| {
+        let n = n.to_string();
+        "0".repeat(observer::MAX_INFO - n.len()) + &n
+    };
+    for service in [HUB_KEY, configured] {
+        for n in 0..store::TERMS_KEPT {
+            store.terms_seen(service, now - 100 + n, &info(n)).unwrap();
+        }
+    }
+    store
+        .prune(now - observer::millis(observer::HISTORY), 5_000_000)
+        .unwrap();
+    let each = i64::try_from(observer::MAX_INFO).unwrap();
+    for service in [HUB_KEY, configured] {
+        let (bytes, versions) = terms_kept(&dir, Some(service));
+        assert_eq!(versions, store::TERMS_BYTES / each, "{service}");
+        assert!(bytes <= store::TERMS_BYTES, "{service}");
+    }
+    let latest = store.latest_terms().unwrap();
+    assert_eq!(latest.len(), 2);
+    assert!(latest
+        .iter()
+        .all(|(_, _, i)| *i == info(store::TERMS_KEPT - 1)));
+
+    // One terms larger than all that may be kept is kept, as its latest.
+    let large = "x".repeat(usize::try_from(store::TERMS_BYTES).unwrap() + 1);
+    store.terms_seen(HUB_KEY, now, &large).unwrap();
+    store
+        .prune(now - observer::millis(observer::HISTORY), 5_000_000)
+        .unwrap();
+    assert_eq!(terms_kept(&dir, Some(HUB_KEY)).1, 1);
+    assert!(store
+        .latest_terms()
+        .unwrap()
+        .iter()
+        .any(|(_, _, i)| *i == large));
+}
+
+/// Many services announced, each answering ever new terms, keep so many
+/// bytes of their older terms in all, the latest first: each its latest,
+/// and those configured all theirs.
+#[test]
+fn services_announced_keep_so_many_bytes_of_older_terms_in_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("o.sqlite")).unwrap();
+    let now = store::now();
+    let configured = "https://configured.example";
+    store.seen(&configured_at(configured)).unwrap();
+    let older = 120 * 1024;
+    let services = store::OLDER_TERMS_BYTES / (2 * older) + 20;
+    let keys: Vec<String> = (0..services).map(|n| format!("{n:064x}")).collect();
+    let configured_older = "c".repeat(usize::try_from(older).unwrap());
+    store
+        .terms_seen(configured, now - 20 * services, &configured_older)
+        .unwrap();
+    store.terms_seen(configured, now, "{}").unwrap();
+    for (n, key) in (0..).zip(&keys) {
+        store
+            .seen(&announced(key, Role::Hub, vec!["https://a.example".into()]))
+            .unwrap();
+        let at = now - 10 * services + 10 * n;
+        for version in 0..2 {
+            let mut info = format!("{n}:{version}:");
+            info.extend(std::iter::repeat_n(
+                'x',
+                usize::try_from(older).unwrap() - info.len(),
+            ));
+            store.terms_seen(key, at + version, &info).unwrap();
+        }
+        store.terms_seen(key, at + 2, "{}").unwrap();
+    }
+    let (before, _) = terms_kept(&dir, None);
+    assert!(before > store::OLDER_TERMS_BYTES + older);
+    store
+        .prune(now - observer::millis(observer::HISTORY), 5_000_000)
+        .unwrap();
+    let (after, _) = terms_kept(&dir, None);
+    let configured_kept = terms_kept(&dir, Some(configured));
+    assert_eq!(configured_kept.1, 2);
+    assert!(after - configured_kept.0 - services * 2 <= store::OLDER_TERMS_BYTES);
+    assert!(after - configured_kept.0 > store::OLDER_TERMS_BYTES - 2 * older);
+    // The latest of each, and the older of the latest services seen.
+    assert_eq!(store.latest_terms().unwrap().len(), keys.len() + 1);
+    assert_eq!(terms_kept(&dir, Some(&keys[keys.len() - 1])).1, 3);
+    assert_eq!(terms_kept(&dir, Some(&keys[0])).1, 1);
+}
+
+/// Past the most probes kept, the oldest of services announced are
+/// forgotten first, those configured never; under it, none.
+#[test]
+fn past_the_most_probes_kept_the_oldest_announced_are_forgotten_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("o.sqlite")).unwrap();
+    let now = store::now();
+    let configured = "https://configured.example";
+    store.seen(&configured_at(configured)).unwrap();
+    for key in ["a".repeat(64), "b".repeat(64)] {
+        store
+            .seen(&announced(
+                &key,
+                Role::Hub,
+                vec!["https://a.example".into()],
+            ))
+            .unwrap();
+    }
+    let probe = |service: &str, at: i64| store::Probe {
+        at,
+        service: service.into(),
+        url: "https://a.example".into(),
+        ok: true,
+        open_ms: Some(1),
+        rtt_ms: Some(1),
+        info_ms: Some(1),
+        error: None,
+    };
+    for n in 0..6 {
+        store.probed(&probe(configured, now - 300 + n)).unwrap();
+        store
+            .probed(&probe(&"a".repeat(64), now - 200 + n))
+            .unwrap();
+        store
+            .probed(&probe(&"b".repeat(64), now - 100 + n))
+            .unwrap();
+    }
+    let kept = |store: &Store| {
+        let mut by = std::collections::BTreeMap::<String, usize>::new();
+        for p in store.probes_since(0).unwrap() {
+            *by.entry(p.service[..1].to_owned()).or_default() += 1;
+        }
+        by
+    };
+    let before = now - observer::millis(observer::HISTORY);
+    store.prune(before, 18).unwrap();
+    assert_eq!(kept(&store).values().sum::<usize>(), 18);
+    store.prune(before, 10).unwrap();
+    let by = kept(&store);
+    assert_eq!((by["h"], by.get("a"), by["b"]), (6, None, 4));
+    store.prune(before, 1).unwrap();
+    assert_eq!(
+        kept(&store).into_iter().collect::<Vec<_>>(),
+        [("h".to_owned(), 6)]
+    );
 }
 
 /// Of the services announced that answered as themselves, those first
