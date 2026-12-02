@@ -68,6 +68,7 @@ async fn the_observatory_moves_its_balance_between_hubs_and_records_each_move() 
         probe_every: Duration::from_secs(5),
         discover_every: Duration::from_secs(600),
         timeout: Duration::from_secs(20),
+        max_probes: 5_000_000,
     };
     observer::discover(&store, &watching).await?;
     observer::round(store.clone(), watching).await;
