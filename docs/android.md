@@ -854,7 +854,7 @@ Then clear the app's data and create a new wallet: hubs of v3 are new hubs.
 
 ## Build
 
-Needs a JDK 17 or later, the Android SDK (platform 37) with the NDK at
+Needs a JDK 17 or later, the Android SDK (platform 37.1) with the NDK at
 `ANDROID_NDK_HOME`, Rust with the `aarch64-linux-android` and
 `x86_64-linux-android` targets, Go and gomobile.
 

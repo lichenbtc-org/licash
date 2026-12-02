@@ -16,7 +16,11 @@ val native = layout.buildDirectory.dir("native").get().asFile
 
 android {
     namespace = "org.licash.wallet"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "org.licash.wallet"
