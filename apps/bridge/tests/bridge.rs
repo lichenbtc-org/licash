@@ -835,6 +835,43 @@ async fn the_management_api_answers_signed_requests_once() {
     assert_eq!((again.status, again.body), (refused.status, refused.body));
 }
 
+/// A deposit's body is read up to [`licash_bridge::DEPOSIT_BODY`]: a payment
+/// in notes of many inputs and outputs is larger than any other request,
+/// which is refused unread at a megabyte, as a deposit past its own limit.
+#[tokio::test]
+async fn a_deposit_is_read_larger_than_other_requests() {
+    let net = Net::new(false).await;
+    let app = licash_bridge::router(net.bridge.clone());
+    let padded = |path: &str, size: usize| {
+        let request = serde_json::json!({"amount_msat": 1000, "padding": "0".repeat(size)});
+        let at = licash_store::now();
+        let body = Signed::sign(&secret(4), path, at, request.to_string()).unwrap();
+        serde_json::to_vec(&body).unwrap()
+    };
+    let unread = |r: &Response| String::from_utf8_lossy(&r.body).contains("length limit");
+    // Read, and answered as of a key with no account.
+    let r = call(
+        &app,
+        bridge::DEPOSIT,
+        Some(padded(bridge::DEPOSIT, 1 << 20)),
+    )
+    .await;
+    assert_eq!(r.status, 409, "{}", String::from_utf8_lossy(&r.body));
+    let r = call(&app, bridge::TOP_UP, Some(padded(bridge::TOP_UP, 1 << 20))).await;
+    assert!(
+        r.status == 400 && unread(&r),
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    let size = licash_bridge::DEPOSIT_BODY;
+    let r = call(&app, bridge::DEPOSIT, Some(padded(bridge::DEPOSIT, size))).await;
+    assert!(
+        r.status == 400 && unread(&r),
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+}
+
 #[tokio::test]
 async fn a_wallet_pairs_tops_up_by_its_rules_and_withdraws() {
     let net = Net::new(false).await;

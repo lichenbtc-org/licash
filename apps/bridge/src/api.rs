@@ -23,8 +23,18 @@ use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{now, Bridge, Error};
 
-/// The most a request body may be.
+/// The most a request body may be, but a deposit's.
 const MAX_BODY: usize = 64 * 1024;
+
+/// The most a deposit's body may be: it carries a payment in notes, a spend
+/// of as many inputs and outputs as the protocol allows, which a hub takes
+/// in up to 1 MiB (`licash_hub_service::BODY_LIMIT`), here quoted inside
+/// the signed request.
+pub const DEPOSIT_BODY: usize = 2 << 20;
+
+/// The most deposits it serves at once, within [`MAX_SERVING`]: their
+/// bodies held then take no more memory than as many of [`MAX_BODY`].
+pub const MAX_DEPOSITING: usize = 8;
 
 /// The most requests it serves at once, its Lightning Addresses' included:
 /// those past it are answered unavailable at once, rather than queued
@@ -158,7 +168,7 @@ impl IntoResponse for Failure {
 
 /// The management API of `bridge`, its Lightning Addresses, and a health
 /// check at [`licash_serve::HEALTH`]: at most [`MAX_SERVING`] requests at
-/// once, each body still arriving [`licash_serve::BODY_TIME`] after its
+/// once, [`MAX_DEPOSITING`] of them deposits, each body still arriving [`licash_serve::BODY_TIME`] after its
 /// head refused.
 pub fn router<T: Transport + 'static>(bridge: Arc<Bridge<T>>) -> Router {
     let shared = Arc::new(Shared {
@@ -174,13 +184,18 @@ pub fn router<T: Transport + 'static>(bridge: Arc<Bridge<T>>) -> Router {
         .route(bridge::REVOKE, post(revoke::<T>))
         .route(bridge::TOP_UP, post(top_up::<T>))
         .route(bridge::WITHDRAW, post(withdraw::<T>))
-        .route(bridge::DEPOSIT, post(deposit::<T>))
         .route(bridge::PAYOUT, post(payout::<T>))
         .route(bridge::USERNAME, post(username::<T>))
         .route(bridge::EXPORT, post(export::<T>))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(shared.clone())
         .merge(crate::lnurl::router(shared.bridge.clone()));
+    let deposits = Router::new()
+        .route(bridge::DEPOSIT, post(deposit::<T>))
+        .layer(DefaultBodyLimit::max(DEPOSIT_BODY))
+        .with_state(shared.clone());
+    let deposits = licash_serve::shed(deposits, MAX_DEPOSITING, "the bridge is too busy now");
+    let api = api.merge(deposits);
     licash_serve::shed(api, MAX_SERVING, "the bridge is too busy now")
 }
 

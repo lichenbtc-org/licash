@@ -23,7 +23,7 @@ mod notes;
 pub mod nwc;
 mod store;
 
-pub use api::{router, MAX_SERVING};
+pub use api::{router, DEPOSIT_BODY, MAX_DEPOSITING, MAX_SERVING};
 
 use std::{
     collections::{HashMap, HashSet},
