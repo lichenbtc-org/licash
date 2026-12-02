@@ -1170,8 +1170,10 @@ as it funds F, and refuses an opening with 503 when there is no room, or
 while its prover is not ready. `--contracts-proof-scale` scales each
 proof's estimate (1 by default), for the contracts it opens and the claims
 it responds to alike: above 1 for a prover slower than its benchmark, below
-1 for a hub that proves with machines it rents when it needs them (below),
-or to admit more than it can surely defend. Long contracts
+1 for a hub whose operator runs machines beside it by hand, or to admit
+more than it can surely defend. With `--rent-key` it is 1 or more (the hub
+refuses to start otherwise): the hub plans with the machines it rents
+instead (Rented provers, below). Long contracts
 take the most room, as a proof grows with the headers it checks, but those
 of a chained graph, which take no more than short ones. A prover not ready (none installed, no
 Groth16 setup, under 8.5 GB of memory, a failed benchmark) responds to no
@@ -1259,21 +1261,99 @@ in time only at that speed, it alerts its operator, once, with how many and
 the block the first is due by. A response whose proof is not made in time
 pays the holder what the claim asks, as no response would have, and costs
 the hub its fees besides: leave it at 1 until a faster prover has been
-tried. Proving on machines rented when a proof is due is not supported yet.
+tried. With `--rent-key`, the hub rents machines when its proofs need them
+(below).
 
 #### Rented provers
 
-A hub is to rent GPUs from GPU marketplaces when its proofs need them; it
-does not yet. What such a machine runs is ready:
-`ghcr.io/lichenbtc-org/licash-hub-prover` (apps/hub/Dockerfile, `--target
-prover-worker`, x86-64), the hub's prover of the same build behind an SSH
-server, as root:
+With `--rent-key <market>=<file>`, the hub rents GPU machines on GPU
+marketplaces when its proofs need them, and lets them go once they do not:
+clore.ai (`clore`) and vast.ai (`vast`), on-demand, each by its API key in
+a file. Configure one market, or several so that one down, out of funds or
+out of offers does not stop it: each rent takes the cheapest offer that
+fits among all.
+
+- `--rent-machines N` (1): the most machines rented at once. Fixed: the hub
+  never rents more, and admits only what these and its own prover can make.
+- `--rent-usd-hour` (1.0): the most a machine may cost an hour.
+- `--rent-gpu` (`RTX 3090,RTX 4090`, those tested): the GPU models a machine
+  may have, as parts of their names. A machine also needs 24 GB of GPU
+  memory, 64 GB of memory and 16 threads (the Groth16 wrap runs on its CPU).
+- `--rent-image`: what the machines run, by default the prover image of the
+  hub's own commit, `ghcr.io/lichenbtc-org/licash-hub-prover:sha-<commit>`,
+  which CI publishes with it. A build of no known commit (one made by hand)
+  needs it told.
+
+Each is `LICASH_HUB_RENT_KEYS` (comma separated), `LICASH_HUB_RENT_MACHINES`,
+`LICASH_HUB_RENT_USD_HOUR`, `LICASH_HUB_RENT_GPUS` and
+`LICASH_HUB_RENT_IMAGE` in the environment.
+
+Before configuring it, check it: `licash-hub rent-test --rent-key ...`
+tells each market's balance and the offers that fit, and with `--machine`
+rents one, waits for it, probes it and releases it (a few cents; its ledger
+is `<data>/rent-test`).
+
+**How it plans.** The hub plans each proof as made by its own prover, if
+ready, and by `--rent-machines` rented ones, each taken as proving only
+about 45 minutes after it is rented (two attempts at a machine that comes
+up, and its probe): it opens contracts and responds to claims within what
+those make in time, and alerts when the proofs it committed to would be
+late even with all of them. It rents the fewest machines that make in time
+what all would, when a proof can start (a standby's from halfway through its
+window), and lets one go after 10 minutes idle and not needed. Rented
+machines are planned as 1.5 times slower than the reference benchmark: the
+hub's own, if it proves on a GPU; otherwise one machine rented at start is
+benchmarked, kept in `<data>/rent/bench.json` for the image, and the hub is
+not ready to respond until then. A proof under its holder's own setup is
+made by the hub's own prover alone. A machine that takes longer than planned
+is let go of, and its proof made elsewhere.
+
+**What it handles.** A machine that does not come up, fails its probe
+(no GPU, too little memory, the image's programs missing), fails a job, or
+whose proof does not verify, is let go of and avoided for a day; its job is
+made by another. After a machine fails, those that did their work before are
+rented first for six hours. Three machines failing one after another, or an
+image lacking the programs, pause the renting (10 minutes, doubling up to 4
+hours), and the operator is alerted. A receipt of the header chain a machine
+makes is verified before it is kept (`licash-sp1 chain-verify`).
+
+**State.** `<data>/rent/rentals.sqlite` holds every rental, written before
+it is asked, so that the hub releases what it rented even when a market did
+not answer or the hub stopped: at each start and every 5 minutes it settles
+it with what the markets list, releasing the rentals it does not hold (an
+earlier run's), and extending the leases of those it does. A machine also
+exits after an hour with nobody logged in. A market's account is the hub's
+alone: a standby runs with its own (its own `<data>/rent`, not synced), and
+a labelled rental the ledger does not name, 12 hours old, is told of, not
+released.
+
+**Alerts.** The hub's notifications tell, as each starts or changes: no
+market could rent a machine now (a key refused, no offer that fits, a
+balance under a lease of the cheapest), a rent that failed in every market,
+a release that keeps failing (billed meanwhile), a market not listing the
+rentals the hub holds, a lease not extended, a stray rental, the renting
+paused, and proofs late even with all machines. With markets configured,
+its own prover's not being ready is no alert. Startup is not refused by a
+market's trouble: renting that cannot start is alerted, the hub proving on
+its own.
+
+**Privacy.** A machine rented sees what it is sent: a dispute's input (its
+contract's evidence: the exit's transactions and the notes it cites). Its
+host can withhold or delay a proof, not forge one: the hub verifies every
+proof it is given, whoever made it.
+
+What a machine runs: `ghcr.io/lichenbtc-org/licash-hub-prover`
+(apps/hub/Dockerfile, `--target prover-worker`, x86-64), the hub's prover of
+the same build behind an SSH server, as root:
 
 - `LICASH_PROVER_SSH_KEYS`: the public keys that log in, one a line.
 - `LICASH_PROVER_HOST_KEY`: the server's ed25519 key, its OpenSSH private
   key file in base64, so that its public half can be pinned; without it,
-  one is made at each start. The image holds none.
-- `LICASH_PROVER_SSH_PORT`: 22 by default.
+  one is made at each start. The image holds none. The hub makes one for
+  each machine, and a key it logs in with at each start.
+- `LICASH_PROVER_SSH_PORT`: 22 by default; the hub uses 2222.
+- `LICASH_PROVER_IDLE_EXIT`: seconds with nobody logged in after which it
+  exits; never by default, an hour as the hub starts it.
 
 Each job is `licash-prover-job [--within <seconds>] <command> [args]...`
 over SSH: its files in as a tar on stdin, `licash-sp1 <command>` run on
@@ -1282,9 +1362,8 @@ them (`probe`, `bench`, `hp-prove`, `chain-prove`, `hp-exec`,
 tar on stdout (its stdout kept as `stdout`). One job runs at a time (exit
 code 75 otherwise), and a job ends with its SSH session, after `--within`
 seconds (124) or on `licash-prover-job stop`, with the GPU server it
-started. The hub verifies each proof of its statement it is given,
-whoever made it: such a machine can withhold or delay one, not forge it,
-and it sees the job's input.
+started. The hub takes back only the files the job makes, as regular files
+of 64 MB at most.
 
 The hub stops, with an error, when one of its loops stops: the chain's
 watch, the tweaks' index, the deposits' gateway, the watch over payments

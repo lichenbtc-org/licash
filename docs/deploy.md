@@ -103,8 +103,10 @@ can prove in time, at once, by its benchmark.
 
 The standby proves as the hub does: give it a GPU, or the memory to prove
 on its CPU. Either container needs 1 GB of `/dev/shm` for the prover
-(`shm_size` in both compose files). Proving on machines rented when a proof is due is not
-supported yet.
+(`shm_size` in both compose files). Either may instead, or also, rent GPU
+machines on clore.ai or vast.ai when its proofs need them (`LICASH_HUB_RENT_KEYS`
+in the env examples; docs/hub.md, "Rented provers"): then it needs neither a
+GPU nor the memory, and each its own market account.
 
 ## Watching it
 
