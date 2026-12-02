@@ -28,6 +28,18 @@ use licash_hub_service::{
     Services,
 };
 use licash_nostr::{Announcement, Route};
+
+/// The image of the prover machines rented run, of this build's revision
+/// (`LICASH_REVISION` at build time, as CI publishes the image, tagged
+/// `sha-` and its first 7 digits), if it has one.
+fn prover_image() -> Option<String> {
+    let rev = option_env!("LICASH_REVISION")?.trim();
+    let short = rev.get(..7)?;
+    short
+        .chars()
+        .all(|c| c.is_ascii_hexdigit())
+        .then(|| format!("ghcr.io/lichenbtc-org/licash-hub-prover:sha-{short}"))
+}
 use licash_notify::{Message, Priority, Target};
 use licash_tor::{Onion, Tor};
 use tracing_subscriber::EnvFilter;
@@ -183,6 +195,58 @@ struct Chain {
         requires = "contracts"
     )]
     contracts_proof_scale: f64,
+    /// Rent GPU machines on a marketplace to prove when the hub's own
+    /// prover is not enough, or not there (docs/hub.md, "Rented
+    /// provers"): `<market>=<file>`, the market (clore, vast) and a file
+    /// holding its API key. Repeat for several markets: one down or out of
+    /// funds, the next rents. The hub then plans each proof as made by its
+    /// own prover and by `--rent-machines` rented ones, up within about 45
+    /// minutes. A market's account is the hub's alone: a standby has its
+    /// own.
+    #[arg(
+        long = "rent-key",
+        value_name = "MARKET=FILE",
+        env = "LICASH_HUB_RENT_KEYS",
+        value_delimiter = ',',
+        requires = "contracts"
+    )]
+    rent_keys: Vec<String>,
+    /// The most machines rented at once (`--rent-key`): as many proofs as
+    /// these make at once, the hub admits and defends. Fixed: the hub
+    /// never rents more.
+    #[arg(
+        long = "rent-machines",
+        value_name = "N",
+        env = "LICASH_HUB_RENT_MACHINES",
+        default_value_t = 1
+    )]
+    rent_machines: usize,
+    /// The most a machine rented may cost, USD an hour.
+    #[arg(
+        long = "rent-usd-hour",
+        value_name = "USD",
+        env = "LICASH_HUB_RENT_USD_HOUR",
+        default_value_t = 1.0
+    )]
+    rent_usd_hour: f64,
+    /// The GPU models a machine rented may have, parts of their names
+    /// (`RTX 4090`) [default: those tested, RTX 3090 and RTX 4090].
+    #[arg(
+        long = "rent-gpu",
+        value_name = "MODEL",
+        env = "LICASH_HUB_RENT_GPUS",
+        value_delimiter = ','
+    )]
+    rent_gpus: Vec<String>,
+    /// The image machines rented run, apps/hub/Dockerfile's
+    /// `prover-worker` [default: ghcr.io/lichenbtc-org/licash-hub-prover
+    /// of this build's revision, where it has one].
+    #[arg(
+        long = "rent-image",
+        value_name = "IMAGE",
+        env = "LICASH_HUB_RENT_IMAGE"
+    )]
+    rent_image: Option<String>,
     /// The most sat a contract protects, its cap, taken down to one a
     /// payout pays exactly. Holders choose theirs from
     /// `--contracts-min-cap` to this, and how long it lasts up to
@@ -432,6 +496,50 @@ impl Chain {
             ppm_year: self.contracts_rate,
             ppm_year_funded: self.contracts_rate_funded,
         }
+    }
+
+    /// What the hub rents to prove, if any markets are configured.
+    fn renting(&self) -> anyhow::Result<Option<licash_contracts::hub::RentConfig>> {
+        if self.rent_keys.is_empty() {
+            return Ok(None);
+        }
+        anyhow::ensure!(
+            self.contracts_proof_scale >= 1.0,
+            "--contracts-proof-scale below 1 counts on machines rented by hand; with \
+             --rent-key the hub plans with the machines it rents (--rent-machines) instead"
+        );
+        let mut keys = Vec::new();
+        for spec in &self.rent_keys {
+            let (market, file) = spec
+                .split_once('=')
+                .with_context(|| format!("--rent-key {spec:?}: <market>=<file>"))?;
+            let key = std::fs::read_to_string(file)
+                .with_context(|| format!("--rent-key: the key file of {market}, {file}"))?;
+            keys.push((market.trim().to_owned(), key.trim().to_owned()));
+        }
+        let image = match (&self.rent_image, prover_image()) {
+            (Some(image), _) => image.clone(),
+            (None, Some(image)) => image,
+            (None, None) => anyhow::bail!(
+                "--rent-image: this build has no revision to name the prover's image by"
+            ),
+        };
+        let gpus = match self.rent_gpus.is_empty() {
+            true => licash_contracts::hub::RENT_GPUS
+                .iter()
+                .map(|g| g.to_string())
+                .collect(),
+            false => self.rent_gpus.clone(),
+        };
+        let config = licash_contracts::hub::RentConfig {
+            keys,
+            machines: self.rent_machines,
+            usd_hour: self.rent_usd_hour,
+            gpus,
+            image,
+        };
+        config.check().context("--rent-key")?;
+        Ok(Some(config))
     }
 
     /// What the hub lends its holders.
@@ -1063,6 +1171,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             let lending = chain.lending();
             let max_live = chain.contracts_max_live;
             let proof_scale = chain.contracts_proof_scale;
+            let renting = chain.renting()?;
             let work_depth = chain.contracts_work_depth;
             let witnessing = chain.witnesses.clone();
             let opening_fee = chain.contracts_fee;
@@ -1250,6 +1359,13 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                     openings
                         .scale_proofs(proof_scale)
                         .context("--contracts-proof-scale")?;
+                    // Machines rented to prove: before the alerts, which
+                    // its own prover's not being ready then is not.
+                    if let Some(config) = renting {
+                        runtime
+                            .block_on(openings.rent_provers(config))
+                            .context("--rent-key")?;
+                    }
                     // What each holder agrees to pay at most from now on.
                     openings.charging(hub.info().policy.fees());
                     // Holders' exits are played as they come: the hub
@@ -2335,5 +2451,44 @@ mod tests {
         );
         let named = [&announced[..], &["--mailbox-relay", "ws://c.example"]].concat();
         assert_eq!(mailboxes(&named), ["ws://c.example"]);
+    }
+
+    /// Markets configured, the hub rents machines of the tested GPUs, at
+    /// most as many as told; a key file read and trimmed. Not with proofs
+    /// scaled below their benchmark, nor of a market it does not know.
+    #[test]
+    fn renting_is_configured_by_key_files_and_fixed_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("vast");
+        std::fs::write(&key, "secret\n").unwrap();
+        let renting = |args: &[&str]| {
+            let cli = Cli::try_parse_from([&["licash-hub", "run", "--contracts"], args].concat())
+                .unwrap();
+            match cli.command {
+                Command::Run { chain, .. } => chain.renting(),
+                _ => unreachable!(),
+            }
+        };
+        assert!(renting(&[]).unwrap().is_none());
+        let vast = format!("vast={}", key.display());
+        let image = ["--rent-image", "ghcr.io/x/prover:1"];
+        let config =
+            renting(&[&["--rent-key", &vast, "--rent-machines", "3"], &image[..]].concat())
+                .unwrap()
+                .unwrap();
+        assert_eq!(config.keys, [("vast".to_owned(), "secret".to_owned())]);
+        assert_eq!((config.machines, config.usd_hour), (3, 1.0));
+        assert_eq!(config.gpus, ["RTX 3090", "RTX 4090"]);
+        assert_eq!(config.image, "ghcr.io/x/prover:1");
+        let scaled = [
+            &["--rent-key", &vast, "--contracts-proof-scale", "0.5"],
+            &image[..],
+        ]
+        .concat();
+        assert!(renting(&scaled).unwrap_err().to_string().contains("scale"));
+        let other = format!("akash={}", key.display());
+        assert!(renting(&[&["--rent-key", &other], &image[..]].concat()).is_err());
+        let missing = format!("vast={}", dir.path().join("none").display());
+        assert!(renting(&[&["--rent-key", &missing], &image[..]].concat()).is_err());
     }
 }
