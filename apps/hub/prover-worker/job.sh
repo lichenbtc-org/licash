@@ -21,7 +21,7 @@
 # (the prover and its GPU server) killed, its directory removed.
 #
 # Exit codes: the prover's, else 2 for a refused command, 75 when another
-# job holds the machine, 124 out of time, 129 for a session lost.
+# job holds the machine past 30 s, 124 out of time, 129 for a session lost.
 set -euo pipefail
 
 export PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C
@@ -79,7 +79,9 @@ probe | bench | hp-prove | chain-prove | hp-exec | chain-exec) ;;
 esac
 
 exec 9>>"$state/lock"
-if ! flock -n 9; then
+# A job ending (its session just gone: it notices within a second, then
+# its GPU server exits) is waited for, not taken for one running.
+if ! flock -w 30 9; then
     say "another job holds the machine"
     exit 75
 fi

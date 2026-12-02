@@ -517,6 +517,31 @@ mod tests {
         assert!(!out.join("proof.json").exists());
     }
 
+    /// A job right after one that is ending there (its session gone, it
+    /// notices within a second) waits for it: the machine is not taken as
+    /// busy, nor let go of.
+    #[test]
+    fn a_job_waits_for_the_one_ending_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let outputs = ["proof.json", "stdout"];
+        let remote = test_machine(dir.path(), "echo x > proof.json");
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let mut ending = Command::new("flock")
+            .arg(state.join("lock"))
+            .args(["sleep", "2"])
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            remote.run(&job(dir.path(), &out, &outputs), &|| false),
+            Outcome::Done
+        );
+        ending.wait().unwrap();
+    }
+
     #[test]
     fn a_key_made_and_pinned() {
         let dir = tempfile::tempdir().unwrap();
