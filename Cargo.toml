@@ -18,6 +18,12 @@ exclude = ["sp1", "regtest", "apps", "crates/licash-contract", "crates/licash-hp
 debug = 0
 incremental = false
 
+# Dependencies optimized, as in apps/: the tests' signing, hashing and
+# note-making run in them, five times as fast (licash-swaps' invoices and
+# payouts: 355 s unoptimized, 67 s so), for 17 s more of building once.
+[profile.dev.package."*"]
+opt-level = 2
+
 [workspace.package]
 version = "0.0.1"
 edition = "2021"
