@@ -39,9 +39,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      # Only where the runner has little: GitHub promises 14 GB free, most
+      # runners have far more, and the removal takes two minutes.
       - name: Room on the disk, without the toolchains this job never uses
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          if (( $(df --output=avail -BG / | tail -n1 | tr -dc 0-9) < 40 )); then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          fi
           df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,16 +71,45 @@ jobs:
         run: cargo doc --locked --no-deps --workspace
         env:
           RUSTDOCFLAGS: -D warnings
+  # The end-to-end stack's own images (apps/e2e/docker-compose.yml: the
+  # hub's runtime, swaps and the bridge), built once for e2e and the app's
+  # jobs, which load them.
+  stack-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose -f apps/e2e/docker-compose.yml build
+      - run: |
+          docker save licash-hub:e2e licash-swaps:e2e licash-bridge:e2e |
+            zstd -T0 -3 -o "$RUNNER_TEMP/stack-images.tar.zst"
+          ls -l "$RUNNER_TEMP/stack-images.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stack-images
+          path: ${{ runner.temp }}/stack-images.tar.zst
+          if-no-files-found: error
+          # Compressed already.
+          compression-level: 0
+          retention-days: 1
+  # The services' other images, built as checks only: published from main
+  # by the images job, run by no job here.
+  app-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # One after another, on the builder's cache of the crates they share.
       - name: Wallet image
-        run: docker build -f apps/wallet-cli/Dockerfile .
-      - name: Swaps image
-        run: docker build -f apps/swaps/Dockerfile .
+        run: docker build --output type=cacheonly -f apps/wallet-cli/Dockerfile .
       - name: Observatory image
-        run: docker build -f apps/observatory/Dockerfile .
+        run: docker build --output type=cacheonly -f apps/observatory/Dockerfile .
       - name: Witness image
-        run: docker build -f apps/witness/Dockerfile .
-      - name: Bridge image
-        run: docker build -f apps/bridge/Dockerfile .
+        run: docker build --output type=cacheonly -f apps/witness/Dockerfile .
   # The hub's prover (sp1/host): its tests run the pinned programs on the
   # CPU, proving nothing; the hub image builds it with its GPU client.
   sp1:
@@ -255,6 +288,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   e2e:
+    needs: stack-images
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -271,7 +305,15 @@ jobs:
           shared-key: e2e
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stack-images
+          path: ${{ runner.temp }}
+      - name: The stack's images, as stack-images built them
+        run: zstd -dc "$RUNNER_TEMP/stack-images.tar.zst" | docker load
       - name: Hubs, providers and wallets on a regtest ecosystem
+        env:
+          LICASH_E2E_BUILT: 1
         run: apps/e2e/run.sh
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -279,11 +321,11 @@ jobs:
           name: e2e-logs
           path: apps/target/e2e/
   app-e2e:
-    needs: android
+    needs: [android, stack-images]
     runs-on: ubuntu-latest
-    # Some 25 minutes build the stack and boot the emulator; the test, whole,
-    # takes over 35.
-    timeout-minutes: 100
+    # Some 5 minutes boot the emulator and bring the stack up; the test,
+    # whole, takes over 35.
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -301,6 +343,12 @@ jobs:
         with:
           name: app-debug
           path: ${{ runner.temp }}/app
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stack-images
+          path: ${{ runner.temp }}
+      - name: The stack's images, as stack-images built them
+        run: zstd -dc "$RUNNER_TEMP/stack-images.tar.zst" | docker load
       - name: KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -311,6 +359,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         env:
           LICASH_E2E_APP: ${{ runner.temp }}/app/app-debug.apk
+          LICASH_E2E_BUILT: 1
           # The test stopped before the job is, so that the stack's logs
           # are kept below, and what it said as it went is in the job's.
           LICASH_E2E_TIMEOUT: 55m
@@ -417,7 +466,7 @@ jobs:
   # Each platform's images on a runner of its architecture where there is
   # one, pushed by digest only: images-tag names them.
   images:
-    needs: [rust, apps, sp1, hub-image, deploy, chain, android, e2e, app-e2e, regtest-build, regtest]
+    needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, e2e, app-e2e, regtest-build, regtest]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     strategy:
       matrix:
@@ -568,7 +617,7 @@ jobs:
 
   # The app signed, on the main-build prerelease, replaced on each push.
   publish-app:
-    needs: [rust, apps, sp1, hub-image, deploy, chain, android, e2e, app-e2e, regtest-build, regtest]
+    needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, e2e, app-e2e, regtest-build, regtest]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10

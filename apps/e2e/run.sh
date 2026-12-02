@@ -15,7 +15,14 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-"${compose[@]}" up -d --build --wait
+# The stack's images built here, unless LICASH_E2E_BUILT=1 says they were
+# already (CI builds them once for each job that runs the stack): then one
+# missing fails here, rather than being built again.
+build=--build
+if [[ -n "${LICASH_E2E_BUILT:-}" ]]; then
+    build=--no-build
+fi
+"${compose[@]}" up -d "$build" --wait
 # Bounded, if LICASH_E2E_TIMEOUT says how long (as `timeout` takes it):
 # tests out of time are stopped, and the stack's logs kept all the same.
 bound=()
