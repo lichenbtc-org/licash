@@ -644,7 +644,7 @@ impl Hub {
             match failed {
                 // The hub gives up its claim, which it never paid for.
                 Some((reason, amount, _)) => forwards::fail(tx, id, reason, amount)?,
-                None => self.expired(tx, id, &terms, anchor)?,
+                None => expired(tx, id, &terms, anchor)?,
             }
             if !lock.own {
                 self.issue(tx, id, keyset, outputs, &issuances, &income)?;
@@ -674,22 +674,6 @@ impl Hub {
         }
         self.store
             .read(|c| self.issued_branch(c, id, keyset, Branch::Refund))
-    }
-
-    /// Check that lock `id`, of `terms` from the checkpoint at `anchor`, is
-    /// refunded: expired at depth unactivated on every block scanned, and
-    /// no payment for it under way.
-    fn expired(
-        &self,
-        tx: &Transaction<'_>,
-        id: &ProposalId,
-        terms: &TimedTerms,
-        anchor: u32,
-    ) -> Result<(), Error> {
-        if forwards::pending(tx, id)? {
-            return Err(Refusal::Forwarding.into());
-        }
-        expired_at_depth(tx, terms, anchor)
     }
 
     /// The hub's own locks it may yet pay ([`Hub::lock_own`]), whose
@@ -1090,8 +1074,42 @@ pub(crate) fn settled_of(c: &Connection, id: &ProposalId) -> Result<Option<Settl
     settled.as_deref().map(Settled::parse).transpose()
 }
 
-/// Whether an activation of the lock's hash was ever scanned between its
-/// checkpoint and its expiry, on any branch.
+/// Check that lock `id`, of `terms` from the checkpoint at `anchor`, is
+/// refunded: expired at depth unactivated on every block scanned, and
+/// no payment for it under way.
+fn expired(c: &Connection, id: &ProposalId, terms: &TimedTerms, anchor: u32) -> Result<(), Error> {
+    if forwards::pending(c, id)? {
+        return Err(Refusal::Forwarding.into());
+    }
+    expired_at_depth(c, terms, anchor)
+}
+
+/// Whether the timed source `id` of `terms`, unsettled, is one the hub
+/// would refund now ([`Hub::refund`]): its checkpoint known, of its chain,
+/// and the lock expired at depth unactivated on every block scanned, no
+/// payment for it under way. False whenever that is not known, as with a
+/// gap in the scan.
+pub(crate) fn refundable(
+    c: &Connection,
+    id: &ProposalId,
+    terms: &TimedTerms,
+) -> Result<bool, Error> {
+    let Some(checkpoint) = checkpoint_of(c, terms.checkpoint())? else {
+        return Ok(false);
+    };
+    if checkpoint.profile() != terms.profile() {
+        return Ok(false);
+    }
+    match expired(c, id, terms, checkpoint.height()) {
+        Ok(()) => Ok(true),
+        Err(
+            Error::Refused(Refusal::Unexpired | Refusal::Activated | Refusal::Forwarding)
+            | Error::Halted,
+        ) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// Check that a lock of `terms` from the checkpoint at `anchor` expired at
 /// depth unactivated on every block scanned.
 fn expired_at_depth(c: &Connection, terms: &TimedTerms, anchor: u32) -> Result<(), Error> {
@@ -1115,6 +1133,8 @@ fn expired_at_depth(c: &Connection, terms: &TimedTerms, anchor: u32) -> Result<(
     Ok(())
 }
 
+/// Whether an activation of the lock's hash was ever scanned between its
+/// checkpoint and its expiry, on any branch.
 fn activated(c: &Connection, terms: &TimedTerms, anchor: u32) -> Result<bool, Error> {
     Ok(c.query_row(
         "SELECT 1 FROM activations WHERE hash = ?1 AND height > ?2 AND height < ?3 LIMIT 1",

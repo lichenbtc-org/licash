@@ -61,7 +61,8 @@ use licash_witness::slot;
 /// a height ([`Found`]): candidates, of which the responder cites those the
 /// statement accepts. None known is no error: the claim is then owed what
 /// its notes are worth. An error if the ledger hasn't seen that block yet:
-/// an activation in it, or before, gives a preimage that voids her refund.
+/// an activation in it, or before, within its lock's window, gives a
+/// preimage that voids her refund.
 pub type Evidencer = dyn Fn(&UnsignedClaim, u32) -> Result<Found> + Send + Sync;
 
 /// What the hub's ledger holds against a claim ([`Evidencer`]): its

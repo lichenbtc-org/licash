@@ -1701,3 +1701,59 @@ fn a_lock_a_claim_showed_is_never_served_nor_another_of_its_input() {
     let free = standard(&files, &hub, terms(&hub, chain.height() + 5, 1));
     hub.lock(&free.signed, &free.notes).unwrap();
 }
+
+/// Against a lock unsettled that the hub would refund now, expired at
+/// depth unactivated, its expiry is cited, not a preimage of its hash
+/// another lock was paid with: that preimage never paid it. Before its
+/// expiry the preimage is cited, as it still could pay it.
+#[test]
+fn a_refundable_lock_is_met_by_its_expiry_not_another_locks_preimage() {
+    use licash::{
+        claim::{Context, Item, Parts, Source, UnsignedClaim},
+        recovery::Evidence,
+    };
+
+    let (files, hub, mut chain) = setup(policy());
+    let (_, keyset) = issuer(&files);
+    let (expiry, depth) = (chain.height() + 5, 2);
+    let a = standard(&files, &hub, terms(&hub, expiry, depth));
+    let b = standard(&files, &hub, terms(&hub, expiry, depth));
+    let certificate = hub.lock(&a.signed, &a.notes).unwrap();
+    hub.lock(&b.signed, &b.notes).unwrap();
+    hub.settle(&b.id(), &SECRET).unwrap();
+    assert_eq!(hub.locked(&b.id()).unwrap().settled, Some(Settled::Pay));
+
+    let message = a.pay[0].message().clone();
+    let context = Context {
+        base: [7; 32],
+        deposit: [8; 36],
+        cap: 1_000,
+    };
+    let parts = Parts {
+        items: vec![Item::Pending {
+            message: message.clone(),
+            source: a.id(),
+            branch: Branch::Pay,
+            index: 0,
+            blinding: *a.pay[0].blinding(),
+            preimage: Some(SECRET),
+        }],
+        sources: vec![Source::Admitted(certificate)],
+        activations: vec![],
+        authorizations: vec![message],
+    };
+    let claim = UnsignedClaim::new(context, &keyset, 1, parts, 16).unwrap();
+    let preimage =
+        |e: &Evidence| matches!(e, Evidence::PayPreimage { source, .. } if *source == a.id());
+    let expired = |e: &Evidence| matches!(e, Evidence::Expired { source } if *source == a.id());
+
+    let found = hub.evidence(&claim).unwrap();
+    assert!(found.iter().any(preimage), "unexpired: its preimage");
+    assert!(!found.iter().any(expired));
+
+    chain.mine(&hub, expiry + depth - chain.height());
+    assert_eq!(hub.locked(&a.id()).unwrap().settled, None);
+    let found = hub.evidence(&claim).unwrap();
+    assert!(found.iter().any(expired), "refundable: its expiry");
+    assert!(!found.iter().any(preimage));
+}

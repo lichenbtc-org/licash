@@ -46,8 +46,10 @@ impl Hub {
     /// a granted spend with its unlock (released, so its payee has it), and
     /// against each of its timed sources the branch the hub did not settle
     /// it on: the preimage of a lock paid, the expiry of one refunded, of
-    /// one unsettled the preimage if the hub saw it, else its expiry, which
-    /// the statement checks against the chain (a v3 contract's only: under
+    /// one unsettled its expiry if the hub would refund it now (expired at
+    /// depth unactivated on every block scanned, no payment under way),
+    /// else the preimage if the hub saw it, else its expiry, which the
+    /// statement checks against the chain (a v3 contract's only: under
     /// v4 a Pay without an activation is owed nothing, and the statement
     /// refuses an expiry, so the dispute drops it). Ordered by proposal, then
     /// source. A spend the ledger can no longer read back (its keyset gone,
@@ -97,7 +99,13 @@ impl Hub {
                     )
                     .optional()?
                     .flatten();
-                let seen = preimage(c, terms.hash())?;
+                // Unsettled and refundable now, its preimage is another
+                // lock's of its hash, or came after its expiry: as refunded.
+                let seen = if settled.is_none() && crate::locks::refundable(c, &id, terms)? {
+                    None
+                } else {
+                    preimage(c, terms.hash())?
+                };
                 evidence.extend(against_timed(id, settled.as_deref(), seen));
             }
             let context = claim.hold_context();
@@ -247,7 +255,9 @@ impl Hub {
 /// none) with `seen` the preimage of its hash the hub saw, if any: the
 /// branch the hub did not pay. A lock refunded may share its hash with
 /// one activated, or be activated after its expiry: its preimage is never
-/// cited. One paid without a preimage known has nothing against it.
+/// cited, nor that of one unsettled the hub would refund now, which
+/// [`Hub::found`] passes as unseen. One paid without a preimage known has
+/// nothing against it.
 fn against_timed(
     id: ProposalId,
     settled: Option<&str>,

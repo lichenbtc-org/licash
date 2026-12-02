@@ -719,7 +719,12 @@ the claimed notes for (owner-signed, a granted one with its unlock, which
 the ledger keeps from its release on: the component `unlocks` of
 `hub.sqlite`, read by a copy without the seed as well), the locks other claims
 gave them up by, other claims of them, and, for each timed lock the claim names, the branch it did
-not settle it on (its preimage, or its expiry). A candidate its statement
+not settle it on (its preimage, or its expiry). Against one unsettled it
+cites its expiry if it would refund it now (expired at depth, unactivated
+on every block scanned, no payment under way), else a preimage of its hash
+it saw, else its expiry: a preimage another lock of the same hash was paid
+with, or one activated only after the lock expired, is not cited against a
+lock that expired unactivated. A candidate its statement
 refuses, or that voids nothing but items not valid anyway, is left out
 alone, and the others cited. So that each spend is one it can cite, the
 hub releases and locks none of more than 64 notes or whose evidence (its
