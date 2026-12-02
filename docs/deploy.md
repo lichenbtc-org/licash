@@ -15,8 +15,7 @@ blocks 20 times as quick.
  | standby-sync ---------+--- rsync/SSH --->|   at each start        |
  | node, fee wallet      |                  | node, its fee wallet   |
  +-----------------------+                  +------------------------+
-        |   \_____ witnesses (2 or more, HTTPS) _____/   |
-        rented GPUs, over SSH, while a proof is due (either side)
+            \_____ witnesses (2 or more, HTTPS) _____/
 ```
 
 A spare standby is fed as the main one is (another peer, `10.73.0.3`),
