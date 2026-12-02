@@ -214,8 +214,17 @@ prover under the installed keys, verified under her key. Only then is it
 ready.
 
 Measured on a rented machine of 32 threads (Ryzen 9 7950X3D, 157 GB, an
-RTX 3090), December 2026: as fast as memory lets it, and with Go held to
-8 GB (`GOMEMLIMIT=8GiB`), the least its live heap needs.
+RTX 3090, Ubuntu 24.04), December 2026: as fast as memory lets it, and with
+Go held to 8 GB (`GOMEMLIMIT=8GiB`), the least its live heap needs. Each
+step ran alone under `/usr/bin/time -v`, the proofs with the network
+refused, of `bench.bin` by program `006df8db…` under the keys `verify`
+installed. The binaries were built at commit `041e9639` (`sp1/setup` tree
+`ea04cbf7`, `sp1/host` tree `a6240a7d`), of circuit v6.1.0
+(`groth16_circuit.bin` SHA-256 `d6a66be2…`, 15 972 262 constraints):
+`git log --oneline 041e9639.. -- sp1/setup sp1/host` lists what has
+changed since. `38a58006`, which computes Phase
+2's Lagrange basis in parallel, was not measured: `make` and `verify` are
+likely faster now.
 
 | | Time | Peak RSS | Disk |
 |---|---|---|---|
