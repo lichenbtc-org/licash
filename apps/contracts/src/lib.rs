@@ -292,17 +292,38 @@ pub(crate) fn fold(
     babe.core().fold(&babe.tree()?, contract, b, fee)
 }
 
-/// What a holder POSTs to open: the quote she opens on, and her Open.
+/// The tag of what the coin a holder deposits signs to open on it.
+const OPEN_TAG: &str = "licash/contract-open/v1";
+
+/// What a holder POSTs to open: the quote she opens on, her Open, and the
+/// BIP-340 signature of both ([`Opening::digest`]) by the key of the coin
+/// her Open deposits: so that only the coin's owner opens on it, the hub
+/// binding a deposit for her reserve and a place among the openings under
+/// way to it.
 pub struct Opening {
     pub quote: Quote,
     pub open: Vec<u8>,
+    pub signature: [u8; 64],
 }
 
 impl Opening {
+    /// What her coin signs to open on `quote` with `open`: that quote, of
+    /// the hub's keyset, and that Open, of this opening and this deposit,
+    /// and no other.
+    pub fn digest(quote: &Quote, open: &[u8]) -> [u8; 32] {
+        use bitcoin::hashes::{sha256, Hash as _};
+        let mut w = Writer(Vec::new());
+        w.quote(quote);
+        let quote = sha256::Hash::hash(&w.0).to_byte_array();
+        let open = sha256::Hash::hash(open).to_byte_array();
+        licash::crypto::tagged_hash(OPEN_TAG, &[&quote, &open])
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer(Vec::new());
         w.quote(&self.quote);
         w.blob(&self.open);
+        w.bytes(&self.signature);
         w.0
     }
 
@@ -310,8 +331,13 @@ impl Opening {
         let mut r = Reader(bytes);
         let quote = r.quote()?;
         let open = r.blob()?.to_vec();
+        let signature = r.array()?;
         r.end()?;
-        Ok(Self { quote, open })
+        Ok(Self {
+            quote,
+            open,
+            signature,
+        })
     }
 }
 
@@ -514,6 +540,28 @@ pub fn parse_id(hex: &str) -> Result<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An opening reads back whole, its signature with it, and what her
+    /// coin signs is of its quote and its Open both: either other, another.
+    #[test]
+    fn an_opening_reads_back_whole_and_its_coin_signs_its_quote_and_open() {
+        let quote = Quote::from_base(&licash_contract::opening::testing::base(&[3; 32]));
+        let mut other = quote.clone();
+        other.cap += 1;
+        let opening = Opening {
+            quote: quote.clone(),
+            open: vec![1, 2, 3],
+            signature: [7; 64],
+        };
+        let bytes = opening.encode();
+        let read = Opening::decode(&bytes).unwrap();
+        assert_eq!(read.encode(), bytes);
+        assert_eq!((read.open, read.signature), (vec![1, 2, 3], [7; 64]));
+        assert!(Opening::decode(&bytes[..bytes.len() - 1]).is_err());
+        let digest = Opening::digest(&quote, &[1, 2, 3]);
+        assert_ne!(digest, Opening::digest(&other, &[1, 2, 3]));
+        assert_ne!(digest, Opening::digest(&quote, &[1, 2, 4]));
+    }
 
     #[test]
     fn a_fold_offer_reads_as_written_and_nothing_else() {

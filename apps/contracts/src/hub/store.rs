@@ -706,6 +706,17 @@ impl Store {
         Ok(None)
     }
 
+    /// Whether an opening of the holder's deposit `deposit` was given up
+    /// since `since`: none known, none was.
+    pub fn given_up_since(&self, deposit: &OutPoint, since: i64) -> Result<bool> {
+        Ok(self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM openings
+                            WHERE deposit = ?1 AND abandoned = 1 AND updated_at >= ?2)",
+            params![serialize(deposit), since],
+            |r| r.get(0),
+        )?)
+    }
+
     /// How many openings are under way: not given up, the hub's
     /// signatures not given.
     pub fn under_way(&self) -> Result<usize> {

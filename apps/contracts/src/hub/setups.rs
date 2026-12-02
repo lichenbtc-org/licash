@@ -176,24 +176,17 @@ fn output_key(script: &bitcoin::Script) -> Option<bitcoin::XOnlyPublicKey> {
     }
 }
 
-/// Whether `signature` signs [`upload_digest`] of `digest` by `coin`'s key.
-pub(super) fn signed_by(
-    digest: &[u8; 32],
-    outpoint: &OutPoint,
-    coin: &TxOut,
-    signature: &[u8],
-) -> bool {
+/// Whether `signature` is a BIP-340 signature of `digest` by `coin`'s key:
+/// a P2TR coin's owner's, as [`licash_wallet::Wallet::sign_with_coin`]
+/// makes.
+pub(super) fn signed_by(digest: [u8; 32], coin: &TxOut, signature: &[u8]) -> bool {
     let (Some(key), Ok(signature)) = (
         output_key(&coin.script_pubkey),
         bitcoin::secp256k1::schnorr::Signature::from_slice(signature),
     ) else {
         return false;
     };
-    let message = bitcoin::secp256k1::Message::from_digest(upload_digest(
-        digest,
-        &outpoint.txid,
-        outpoint.vout,
-    ));
+    let message = bitcoin::secp256k1::Message::from_digest(digest);
     bitcoin::secp256k1::Secp256k1::verification_only()
         .verify_schnorr(&signature, &message, &key)
         .is_ok()
@@ -372,7 +365,8 @@ impl Setups {
                 "{outpoint}: worth less than the hub's fee for her own setup, {fee} sat"
             )));
         }
-        if !signed_by(digest, outpoint, coin, signature) {
+        let upload = upload_digest(digest, &outpoint.txid, outpoint.vout);
+        if !signed_by(upload, coin, signature) {
             return Err(Refused::bad(format!(
                 "{outpoint}: no P2TR coin whose key signed for this setup"
             )));

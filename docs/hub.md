@@ -546,7 +546,13 @@ named after it can be claimed in it: the hub offers no contract until its
 scan of the chain has begun, nor while it lags the tip by more than that
 depth. F, a contract's
 funding, spends the wallet's coins, which stay locked while the opening
-lives. The holder signs her deposit into F first, in her consent: the hub
+lives. A holder's first request, her Open, is signed (BIP-340) by the key
+of the coin she deposits, over her quote and her Open: the hub refuses one
+its coin did not sign before it asks its node of the coin, binds a deposit
+for her reserve or counts it among the 16 openings under way, so that only
+a coin's owner opens on it. An opening the hub gives up before it signs F
+(an hour idle) keeps its deposit from opening there again for 6 hours;
+another coin opens at once. The holder signs her deposit into F first, in her consent: the hub
 checks that signature, and that her deposit is still unspent in its node's
 mempool, before it signs its own inputs, then saves F whole, broadcasts it
 and answers it to her. Its signatures leave only inside the whole F, so a

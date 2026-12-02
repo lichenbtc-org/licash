@@ -99,6 +99,12 @@ pub const HEAVY: usize = 1;
 /// holder's next message before it is given up, its coins freed.
 pub const IDLE: Duration = Duration::from_secs(3_600);
 
+/// How long after an opening was given up ([`IDLE`]) the hub refuses a new
+/// one on the same deposit: an opening under way holds one of the
+/// [`MAX_UNDER_WAY`] places, so a coin's owner opening and leaving her
+/// openings idle holds one only an hour in seven with each coin.
+pub const COOLDOWN: Duration = Duration::from_secs(6 * 3_600);
+
 /// How deep a block is buried before the hub's header chain takes it: a
 /// batch proven is of the chain as it was, and one that a reorg takes back
 /// is a chain cut back, its receipts with it (`chain::HubChain`).
@@ -2055,6 +2061,127 @@ mod tests {
             deferral: Default::default(),
             setups: std::sync::OnceLock::new(),
         }
+    }
+
+    /// An opening's POST on a coin of `owner`'s depositing `deposit`, its
+    /// quote and Open signed by `signer`, if any.
+    fn opening_signed(
+        owner: &bitcoin::key::Keypair,
+        signer: Option<&bitcoin::key::Keypair>,
+        deposit: bitcoin::OutPoint,
+    ) -> Vec<u8> {
+        use bitcoin::key::TapTweak as _;
+        use licash_contract::wire::{CloseOffer, Envelope, FundedNotes, Kind, Open, Wanted};
+        let keys = licash_contract::keys::HolderKeys::derive(&[1; 32], &[2; 32]);
+        let output = |n: u64| {
+            let point = licash::crypto::generator_mul(&n.into());
+            licash::spend::Output::new(
+                licash::amount::Msat::sats(n),
+                licash::crypto::Point::from_projective(&point),
+                [n as u8; 32],
+            )
+            .unwrap()
+        };
+        let (key, _) = owner.x_only_public_key();
+        let open = Open {
+            party: keys.party.public(),
+            claim_key: keys.claim_key(),
+            deposit,
+            coin: bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(100_000),
+                script_pubkey: bitcoin::ScriptBuf::new_p2tr_tweaked(key.dangerous_assume_tweaked()),
+            },
+            wanted: Wanted {
+                request_height: 100,
+                close_height: 1000,
+                response_window: 24,
+            },
+            mock: false,
+            request_keys: keys.public().request_keys().unwrap().digest(),
+            funded: FundedNotes {
+                ephemeral: output(3).blinded(),
+                outputs: vec![output(4)],
+            },
+            close: CloseOffer {
+                script: bitcoin::ScriptBuf::from_bytes(vec![0x51, 0x20, 7, 7]),
+                fee: 700,
+            },
+            setup: None,
+        };
+        let open = Envelope {
+            kind: Kind::Open,
+            id: [9; 32],
+            body: open.encode(),
+        }
+        .to_bytes();
+        let quote = licash_contract::opening::Quote::from_base(
+            &licash_contract::opening::testing::base(&[3; 32]),
+        );
+        let digest = crate::Opening::digest(&quote, &open);
+        let signature = signer.map_or([0; 64], |signer| {
+            let message = bitcoin::secp256k1::Message::from_digest(digest);
+            let secp = bitcoin::secp256k1::Secp256k1::new();
+            *secp.sign_schnorr(&message, signer).as_ref()
+        });
+        crate::Opening {
+            quote,
+            open,
+            signature,
+        }
+        .encode()
+    }
+
+    /// Only the owner of the coin an Open deposits opens on it: an Open not
+    /// signed by its key is refused before the hub asks its node of the
+    /// coin, binds a deposit for her reserve or stores the opening.
+    #[tokio::test]
+    async fn an_open_is_refused_unless_signed_by_the_key_of_the_coin_it_deposits() {
+        let dir = tempfile::tempdir().unwrap();
+        let openings = Arc::new(test_openings(dir.path()));
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let owner = bitcoin::key::Keypair::from_seckey_slice(&secp, &[5; 32]).unwrap();
+        let other = bitcoin::key::Keypair::from_seckey_slice(&secp, &[6; 32]).unwrap();
+        for signer in [None, Some(&other)] {
+            let body = opening_signed(&owner, signer, deposit(0));
+            let refused = openings.open(&body).await.unwrap_err();
+            assert_eq!(refused.status, axum::http::StatusCode::BAD_REQUEST);
+            assert!(refused.reason.contains("not signed"), "{}", refused.reason);
+        }
+        // Signed by her coin, it is checked on: here, against the hub's terms.
+        let body = opening_signed(&owner, Some(&owner), deposit(0));
+        let refused = openings.open(&body).await.unwrap_err();
+        assert!(!refused.reason.contains("not signed"), "{}", refused.reason);
+        assert!(openings.store().row(&[9; 32]).unwrap().is_none());
+    }
+
+    /// A deposit whose last opening the hub gave up opens again only after
+    /// [`COOLDOWN`]: its owner leaving openings idle holds a place among
+    /// those under way but an hour in seven with each coin. A deposit of no
+    /// opening given up, or of one given up before, opens at once.
+    #[tokio::test]
+    async fn a_deposit_whose_opening_was_given_up_opens_again_only_after_a_cooldown() {
+        let dir = tempfile::tempdir().unwrap();
+        let openings = Arc::new(test_openings(dir.path()));
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let owner = bitcoin::key::Keypair::from_seckey_slice(&secp, &[5; 32]).unwrap();
+        {
+            let store = openings.store();
+            assert!(store
+                .insert(&[8; 32], 0, false, false, &deposit(1), &[0; 32], b"s")
+                .unwrap());
+            store.abandon(&[8; 32], i64::MAX).unwrap().unwrap();
+            let now = crate::now();
+            assert!(store.given_up_since(&deposit(1), now - 10).unwrap());
+            assert!(!store.given_up_since(&deposit(1), now + 10).unwrap());
+            assert!(!store.given_up_since(&deposit(2), now - 10).unwrap());
+        }
+        let body = opening_signed(&owner, Some(&owner), deposit(1));
+        let refused = openings.open(&body).await.unwrap_err();
+        assert_eq!(refused.status, axum::http::StatusCode::BAD_REQUEST);
+        assert!(refused.reason.contains("given up"), "{}", refused.reason);
+        let body = opening_signed(&owner, Some(&owner), deposit(2));
+        let refused = openings.open(&body).await.unwrap_err();
+        assert!(!refused.reason.contains("given up"), "{}", refused.reason);
     }
 
     #[tokio::test]

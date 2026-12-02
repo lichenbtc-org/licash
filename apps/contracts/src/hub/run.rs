@@ -12,7 +12,9 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
 use super::store::Store;
-use super::{prover, terms, Answer, Openings, Refused, MAX_UNDER_WAY, MAX_UNFUNDED, WAIT};
+use super::{
+    prover, terms, Answer, Openings, Refused, COOLDOWN, MAX_UNDER_WAY, MAX_UNFUNDED, WAIT,
+};
 use crate::{Frame, Opening};
 
 /// How often a patient step looks whether the opening is still busy.
@@ -56,6 +58,16 @@ impl Openings {
             return Err(Refused::bad("an opening starts with an Open"));
         }
         let open = wire::Open::decode(&envelope.body).map_err(Refused::bad)?;
+        // Only the owner of the coin she deposits opens on it: anyone else
+        // would bind the hub's deposit for her reserve, and a place among
+        // the openings under way, to a coin not theirs. Her coin is checked
+        // the chain's below, before either.
+        let digest = Opening::digest(&opening.quote, &opening.open);
+        if !super::setups::signed_by(digest, &open.coin, &opening.signature) {
+            return Err(Refused::bad(
+                "her Open is not signed by the key of the coin she deposits",
+            ));
+        }
         // Under her own setup, one the hub holds checked and ready, of
         // the very key she names: proven only under it.
         let own = open.setup.as_ref().map(|key| key.digest());
@@ -73,6 +85,16 @@ impl Openings {
         let steps = match new {
             true => {
                 admits(&self.store())?;
+                let since = crate::now() - COOLDOWN.as_secs() as i64;
+                let given_up = (self.store().given_up_since(&open.deposit, since))
+                    .map_err(Refused::unavailable)?;
+                if given_up {
+                    return Err(Refused::bad(format!(
+                        "her deposit's last opening here was given up: open on it again \
+                         {} hours after, or on another coin",
+                        COOLDOWN.as_secs() / 3_600
+                    )));
+                }
                 let step = self.step_now()?;
                 step..=step
             }

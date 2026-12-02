@@ -249,8 +249,9 @@ pub(super) struct Driver<'a, T, C> {
     pub id: [u8; 32],
     /// Her machine, but while a step takes it.
     pub holder: Option<Holder>,
-    /// The quote she opens on, sent with her Open the first time.
-    pub quote: Option<Quote>,
+    /// The quote she opens on, sent with her Open the first time, and the
+    /// signature of both by the coin she deposits ([`Opening::digest`]).
+    pub quote: Option<(Quote, [u8; 64])>,
     /// Whether her chain took F whole from her this time.
     pub took_f: std::sync::atomic::AtomicBool,
 }
@@ -520,10 +521,11 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
     /// once not, as by [`Self::carry_on`], it is still the opening's start.
     async fn post(&mut self, message: Vec<u8>) -> Result<Vec<Frame>> {
         if matches!(Kind::peek(&message), Some(Kind::Open)) {
-            if let Some(quote) = self.quote.clone() {
+            if let Some((quote, signature)) = self.quote.clone() {
                 let opening = Opening {
                     quote,
                     open: message,
+                    signature,
                 };
                 let url = format!("{}{OPEN}", self.hub);
                 let answer = self.ask(url, opening.encode(), true).await;

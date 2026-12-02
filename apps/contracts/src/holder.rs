@@ -28,8 +28,8 @@ use std::{collections::HashSet, path::Path};
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use bitcoin::OutPoint;
-use licash_contract::opening::{Holder, Quote, Start};
-use licash_contract::wire::Wanted;
+use licash_contract::opening::{Holder, Out, Quote, Start};
+use licash_contract::wire::{Kind, Wanted};
 use licash_wallet::{SilentCoin, Transport, Wallet};
 
 pub use chain::Chain;
@@ -42,7 +42,7 @@ pub use node::Node;
 pub use store::{kept, Contract};
 use store::{New, Store};
 
-use crate::{Offer, QUOTE};
+use crate::{Offer, Opening, QUOTE};
 
 /// Blocks from a recovery's assertion deadline to the close, at least:
 /// as the regtest fixture has.
@@ -348,6 +348,13 @@ async fn open_once<T: Transport, C: Chain>(
     let ctx = licash_contract::opening::Context { tip, trust };
     let (holder, outs) = Holder::start(start, &ctx)?;
     let id = holder.id();
+    // Her Open signed by the coin she deposits: hers to open on.
+    let open = outs.iter().find_map(|out| match out {
+        Out::Send(message) if Kind::peek(message) == Some(Kind::Open) => Some(message),
+        _ => None,
+    });
+    let digest = Opening::digest(&offer.quote, open.context("an opening without its Open")?);
+    let signature = wallet.sign_with_coin(&deposit, digest)?;
     let new = New {
         id,
         hub: &hub,
@@ -371,7 +378,7 @@ async fn open_once<T: Transport, C: Chain>(
         hub,
         id,
         holder: Some(holder),
-        quote: Some(offer.quote),
+        quote: Some((offer.quote, signature)),
         took_f: Default::default(),
     };
     let driven = driver.drive(outs).await;
@@ -1776,7 +1783,7 @@ mod tests {
             hub: "http://hub.example".into(),
             id: [1; 32],
             holder: None,
-            quote: Some(quote),
+            quote: Some((quote, [0; 64])),
             took_f: Default::default(),
         };
         let mut open = licash_contract::wire::MAGIC.to_vec();
