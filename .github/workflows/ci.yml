@@ -1,6 +1,10 @@
 name: ci
+# Main as pushed, and each pull request as opened and as changed: a branch
+# with a pull request runs once, not once for its pushes and once again for
+# its pull request.
 on:
   push:
+    branches: [main]
   pull_request:
 # The publishing jobs ask for more, for themselves only.
 permissions:
