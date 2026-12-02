@@ -281,7 +281,10 @@ pub fn when(at: i64) -> String {
 
 fn in_zone(at: i64, zone: jiff::tz::TimeZone) -> String {
     match jiff::Timestamp::from_second(at) {
-        Ok(at) => at.to_zoned(zone).strftime("%Y-%m-%d %H:%M").to_string(),
+        Ok(at) => at
+            .to_zoned_datetime(zone)
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string(),
         Err(_) => format!("{at} Unix seconds"),
     }
 }
