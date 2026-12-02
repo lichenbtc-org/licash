@@ -122,6 +122,12 @@ jobs:
       - run: docker build -f apps/hub/Dockerfile .
       # Its standby (apps/hub/standby.sh), on the layers just built.
       - run: docker build -f apps/hub/Dockerfile --target standby .
+      # The prover it rents GPUs to run (apps/hub/prover-worker), reached
+      # as the hub reaches it: over SSH, a job through licash-prover-job.
+      - run: docker build -f apps/hub/Dockerfile --target prover-worker -t licash-hub-prover .
+      - run: apps/hub/prover-worker/test-image.sh licash-hub-prover
+      - if: always()
+        run: df -h /
   # The standby's feed end to end (deploy/test.sh): Litestream, the feed
   # and the standby's entrypoint, on this runner.
   deploy:
@@ -133,6 +139,9 @@ jobs:
           persist-credentials: false
       - run: docker build -q deploy/hub/sync
       - run: deploy/test.sh
+      # The rented prover's job runner (licash-prover-job), with a fake
+      # prover.
+      - run: apps/hub/prover-worker/test.sh
   # licash-setup: a Groth16 setup of SP1's circuit of one's own (small
   # circuits here; SP1's own takes hours and tens of GB).
   setup:
@@ -411,6 +420,22 @@ jobs:
           digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/hub-standby.json")
           mkdir -p "$RUNNER_TEMP/digests/hub-standby"
           touch "$RUNNER_TEMP/digests/hub-standby/${digest#sha256:}"
+      # The prover a hub runs on the GPUs it rents, on the hub's prover
+      # layers: x86-64 alone, as SP1's GPU server.
+      - if: matrix.platform == 'linux/amd64'
+        name: Hub prover image
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          docker buildx build --platform "$PLATFORM" --file apps/hub/Dockerfile --target prover-worker \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --output "type=image,name=${PREFIX}hub-prover,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file "$RUNNER_TEMP/hub-prover.json" .
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/hub-prover.json")
+          mkdir -p "$RUNNER_TEMP/digests/hub-prover"
+          touch "$RUNNER_TEMP/digests/hub-prover/${digest#sha256:}"
+          df -h /
       - uses: actions/upload-artifact@v7
         with:
           name: digests-${{ matrix.slug }}
@@ -425,7 +450,7 @@ jobs:
     timeout-minutes: 10
     strategy:
       matrix:
-        image: [hub, hub-standby, wallet, swaps, observatory, bridge]
+        image: [hub, hub-standby, hub-prover, wallet, swaps, observatory, bridge]
     permissions:
       contents: read
       packages: write
