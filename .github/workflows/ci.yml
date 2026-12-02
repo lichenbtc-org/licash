@@ -153,6 +153,9 @@ jobs:
       - run: test -z "$(gofmt -l main.go setup_test.go)"
       - run: go vet ./...
       - run: go test ./...
+      - name: The patched ceremony's own tests
+        working-directory: sp1/setup/gnark
+        run: go test ./backend/groth16/bn254/mpcsetup/
   chain:
     runs-on: ubuntu-latest
     timeout-minutes: 20

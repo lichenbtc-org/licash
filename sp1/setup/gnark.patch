@@ -70,3 +70,158 @@
  }
  
  // Seal performs the final contribution and outputs the final parameters.
+--- a/backend/groth16/bn254/mpcsetup/phase2.go
++++ b/backend/groth16/bn254/mpcsetup/phase2.go
+@@ -11,6 +11,7 @@
+ 	"errors"
+ 	"fmt"
+ 	"math/big"
++	"runtime"
+ 	"slices"
+ 
+ 	curve "github.com/consensys/gnark-crypto/ecc/bn254"
+@@ -155,6 +156,9 @@
+ // Initialize is to be run by the coordinator
+ // It involves no coin tosses. A verifier should
+ // simply rerun all the steps
++// initializeTasks is how many ranges of wires Initialize sums in parallel.
++var initializeTasks = 4 * runtime.NumCPU()
++
+ func (p *Phase2) Initialize(r1cs *cs.R1CS, commons *SrsCommons) Phase2Evaluations {
+ 	// TODO @Tabaie option to only compute the phase 2 info and not the evaluations, for a contributor
+ 
+@@ -163,6 +167,12 @@
+ 		panic("Number of constraints is larger than expected")
+ 	}
+ 
++	// The coefficients as integers, once rather than at each of their uses.
++	coeffs := make([]big.Int, len(r1cs.Coefficients))
++	for i := range r1cs.Coefficients {
++		r1cs.Coefficients[i].BigInt(&coeffs[i])
++	}
++
+ 	accumulateG1 := func(res *curve.G1Affine, t constraint.Term, value *curve.G1Affine) {
+ 		cID := t.CoeffID()
+ 		switch cID {
+@@ -176,9 +186,7 @@
+ 			res.Add(res, value).Add(res, value)
+ 		default:
+ 			var tmp curve.G1Affine
+-			var vBi big.Int
+-			r1cs.Coefficients[cID].BigInt(&vBi)
+-			tmp.ScalarMultiplication(value, &vBi)
++			tmp.ScalarMultiplication(value, &coeffs[cID])
+ 			res.Add(res, &tmp)
+ 		}
+ 	}
+@@ -196,9 +204,7 @@
+ 			res.Add(res, value).Add(res, value)
+ 		default:
+ 			var tmp curve.G2Affine
+-			var vBi big.Int
+-			r1cs.Coefficients[cID].BigInt(&vBi)
+-			tmp.ScalarMultiplication(value, &vBi)
++			tmp.ScalarMultiplication(value, &coeffs[cID])
+ 			res.Add(res, &tmp)
+ 		}
+ 	}
+@@ -221,30 +227,45 @@
+ 	aB := make([]curve.G1Affine, nWires)
+ 	C := make([]curve.G1Affine, nWires)
+ 
+-	i := 0
+-	it := r1cs.GetR1CIterator()
+-	for c := it.Next(); c != nil; c = it.Next() {
+-		// each constraint is sparse, i.e. involves a small portion of all variables.
+-		// so we iterate over the variables involved and add the constraint's contribution
+-		// to every variable's A, B, and C values
+-
+-		// A
+-		for _, t := range c.L {
+-			accumulateG1(&evals.G1.A[t.WireID()], t, &coeffTau1[i])
+-			accumulateG1(&bA[t.WireID()], t, &coeffBetaTau1[i])
+-		}
+-		// B
+-		for _, t := range c.R {
+-			accumulateG1(&evals.G1.B[t.WireID()], t, &coeffTau1[i])
+-			accumulateG2(&evals.G2.B[t.WireID()], t, &coeffTau2[i])
+-			accumulateG1(&aB[t.WireID()], t, &coeffAlphaTau1[i])
+-		}
+-		// C
+-		for _, t := range c.O {
+-			accumulateG1(&C[t.WireID()], t, &coeffTau1[i])
++	// In parallel, each task the wires of a range: it walks all the
++	// constraints, and adds those of its wires only, in the order they come,
++	// so that each wire's sums are those of the sequential walk.
++	utils.Parallelize(nWires, func(start, end int) {
++		mine := func(t constraint.Term) bool {
++			w := int(t.WireID())
++			return start <= w && w < end
+ 		}
+-		i++
+-	}
++		i := 0
++		it := r1cs.GetR1CIterator()
++		for c := it.Next(); c != nil; c = it.Next() {
++			// each constraint is sparse, i.e. involves a small portion of all variables.
++			// so we iterate over the variables involved and add the constraint's contribution
++			// to every variable's A, B, and C values
++
++			// A
++			for _, t := range c.L {
++				if mine(t) {
++					accumulateG1(&evals.G1.A[t.WireID()], t, &coeffTau1[i])
++					accumulateG1(&bA[t.WireID()], t, &coeffBetaTau1[i])
++				}
++			}
++			// B
++			for _, t := range c.R {
++				if mine(t) {
++					accumulateG1(&evals.G1.B[t.WireID()], t, &coeffTau1[i])
++					accumulateG2(&evals.G2.B[t.WireID()], t, &coeffTau2[i])
++					accumulateG1(&aB[t.WireID()], t, &coeffAlphaTau1[i])
++				}
++			}
++			// C
++			for _, t := range c.O {
++				if mine(t) {
++					accumulateG1(&C[t.WireID()], t, &coeffTau1[i])
++				}
++			}
++			i++
++		}
++	}, initializeTasks)
+ 
+ 	// Prepare default contribution
+ 	_, _, g1, g2 := curve.Generators()
+--- a/backend/groth16/bn254/mpcsetup/setup_test.go
++++ b/backend/groth16/bn254/mpcsetup/setup_test.go
+@@ -473,3 +473,28 @@
+ 
+ 	require.NoError(t, p0.Verify(&p1))
+ }
++
++// Initialize sums the wires of each range in parallel, to the same as one
++// range does, which is the sequential walk.
++func TestInitializeInParallel(t *testing.T) {
++	ccs := getTestCircuit()
++	var p1 Phase1
++	p1.Initialize(ecc.NextPowerOfTwo(uint64(ccs.GetNbConstraints())))
++	p1.Contribute()
++	commons := p1.Seal([]byte("beacon"))
++
++	initialize := func(tasks int) (Phase2, Phase2Evaluations) {
++		defer func(was int) { initializeTasks = was }(initializeTasks)
++		initializeTasks = tasks
++		var p Phase2
++		evals := p.Initialize(ccs, &commons)
++		return p, evals
++	}
++	p, evals := initialize(1)
++	require.NotEmpty(t, evals.G1.CKK, "a circuit with no commitment")
++	for _, tasks := range []int{2, 7, 64, 1 << 20} {
++		q, qEvals := initialize(tasks)
++		require.Equal(t, p, q, "%d tasks", tasks)
++		require.Equal(t, evals, qEvals, "%d tasks", tasks)
++	}
++}
