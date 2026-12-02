@@ -170,7 +170,7 @@ pub struct Announcement {
 impl Announcement {
     /// Fails unless it names 1 to 4 URLs, each `http[s]://` and at most 256
     /// bytes long: clients skip the others, and those of a host not public
-    /// but on regtest ([`reachable_by_anyone`]).
+    /// but on regtest (`reachable_by_anyone`).
     pub fn check(&self) -> anyhow::Result<()> {
         ensure!(
             (1..=MAX_URLS).contains(&self.urls.len()),

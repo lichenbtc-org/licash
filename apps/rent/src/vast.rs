@@ -1,4 +1,4 @@
-//! vast.ai (https://docs.vast.ai/api-reference), on demand, paid from its
+//! vast.ai (<https://docs.vast.ai/api-reference>), on demand, paid from its
 //! credit.
 //!
 //! What its API does that the docs do not all say (seen in December 2026):

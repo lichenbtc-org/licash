@@ -1,4 +1,4 @@
-//! clore.ai (https://docs.clore.ai/for-hosts/api), on demand, paid in its
+//! clore.ai (<https://docs.clore.ai/for-hosts/api>), on demand, paid in its
 //! USD balance.
 //!
 //! What its API does that the docs do not all say (seen in December 2026):
