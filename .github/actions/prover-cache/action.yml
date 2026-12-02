@@ -15,7 +15,7 @@ runs:
     # The version is bumped to start a cache over (a toolchain change in the
     # Dockerfile).
     - id: cache
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: docker-cache
         key: prover-sp1-v1-${{ hashFiles('sp1/host/Cargo.lock') }}
