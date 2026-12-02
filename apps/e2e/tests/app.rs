@@ -805,8 +805,9 @@ async fn bridged(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     );
 
     // Its Lightning Address, named, at the URL it is published at: the
-    // bridges' page opened again, what was pasted gone with it.
-    phone.tap("Back").await?;
+    // bridges' page opened again, what was pasted gone with it. Left by
+    // the system's back: its own Back scrolled out of sight above.
+    phone.back_to("bridges").await?;
     phone.tap_id("bridges").await?;
     phone.tap_id("bridge").await?;
     phone.tagged("bridge-address", "None", 30).await?;
@@ -870,7 +871,7 @@ async fn bridged(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.tap("Done").await?;
     phone.back_past_sheet_to("bridge").await?;
     phone.scroll_to_id("imported").await?;
-    phone.tap("Back").await?;
+    phone.back_to("bridges").await?;
     phone.back_to("receive").await?;
     Ok(())
 }
