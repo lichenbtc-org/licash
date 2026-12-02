@@ -166,6 +166,21 @@ const ESPLORA_PAGE: usize = 25;
 /// fee market Bitcoin has known.
 pub const MAX_FEE_RATE: FeeRate = FeeRate::from_sat_per_vb_u32(1_000);
 
+/// The most a raw block is: 4,000,000 bytes, its weight's limit were it
+/// all witness.
+const MAX_BLOCK: usize = 4_000_000;
+
+/// The most a short answer is: a height, a hash, a header, fee estimates,
+/// or a refusal's text.
+const MAX_SHORT: usize = 64 * 1024;
+
+/// The most any other answer is: a node's JSON-RPC, whose largest is a
+/// block of 4 MB at verbosity 3 (its transactions' hex, every input's
+/// witness and what it spends, every output decoded), a few tens of MB;
+/// an Esplora's page of transactions, a transaction, or the outputs paying
+/// an address.
+const MAX_LARGE: usize = 128 * 1024 * 1024;
+
 fn client() -> anyhow::Result<reqwest::Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     Ok(reqwest::Client::builder()
@@ -260,12 +275,10 @@ impl Source {
                 let hex: String = self.call("getblock", json!([hash.to_string(), 0])).await?;
                 hex::decode(hex.trim())?
             }
-            Kind::Esplora { base } => self
-                .get(&format!("{base}/block/{hash}/raw"))
-                .await?
-                .bytes()
-                .await?
-                .to_vec(),
+            Kind::Esplora { base } => {
+                let raw = self.get(&format!("{base}/block/{hash}/raw")).await?;
+                body(raw, MAX_BLOCK).await?
+            }
         };
         let block: Block = deserialize(&bytes).context("block encoding")?;
         ensure!(
@@ -399,7 +412,7 @@ impl Source {
                         continue;
                     }
                     let url = format!("{base}/block/{hash}/txs/{start}");
-                    let page: Vec<EsploraTx> = self.get(&url).await?.json().await?;
+                    let page: Vec<EsploraTx> = json(self.get(&url).await?, MAX_LARGE).await?;
                     ensure!(
                         page.len() <= end - start,
                         "block {hash}: not its transactions"
@@ -425,7 +438,7 @@ impl Source {
                 for i in alone {
                     let txid = block.txdata[i].compute_txid();
                     let url = format!("{base}/tx/{txid}");
-                    let tx: EsploraTx = self.get(&url).await?.json().await?;
+                    let tx: EsploraTx = json(self.get(&url).await?, MAX_LARGE).await?;
                     let answered = tx.txid.clone();
                     take(i, &answered, scripts(tx))?;
                 }
@@ -490,7 +503,7 @@ impl Source {
                     .await
                     .map_err(|e| anyhow::anyhow!("{self}: {}", failed(e)))?;
                 let status = response.status();
-                let text = response.text().await.unwrap_or_default();
+                let text = text_of(response, MAX_SHORT).await.unwrap_or_default();
                 (!status.is_success()).then(|| format!("{self}: {url}: HTTP {status}: {text}"))
             }
         };
@@ -567,7 +580,7 @@ impl Source {
                     .await
                     .map_err(|e| anyhow::anyhow!("{self}: {}", failed(e)))?;
                 let status = response.status();
-                let text = response.text().await.unwrap_or_default();
+                let text = text_of(response, MAX_SHORT).await.unwrap_or_default();
                 ensure!(status.is_success(), "{self}: {url}: HTTP {status}: {text}");
                 serde_json::from_str(&text).with_context(|| format!("{self}: {url}: {text}"))?
             }
@@ -628,7 +641,7 @@ impl Source {
                 }
                 let status = response.status();
                 ensure!(status.is_success(), "{self}: {url}: HTTP {status}");
-                let estimates: HashMap<String, f64> = response.json().await?;
+                let estimates: HashMap<String, f64> = json(response, MAX_SHORT).await?;
                 let mut estimates: Vec<(u16, FeeRate)> = estimates
                     .into_iter()
                     .filter_map(|(target, r)| Some((target.parse().ok()?, rate(r * 1e3)?)))
@@ -654,7 +667,7 @@ impl Source {
             economy_fee: f64,
         }
         let url = format!("{base}/v1/fees/recommended");
-        let fees: Recommended = self.get(&url).await?.json().await?;
+        let fees: Recommended = json(self.get(&url).await?, MAX_SHORT).await?;
         Ok(match blocks {
             0..=1 => fees.fastest_fee,
             2..=3 => fees.half_hour_fee,
@@ -713,7 +726,7 @@ impl Source {
                     block_height: Option<u32>,
                 }
                 let url = format!("{base}/address/{address}/utxo");
-                let found: Vec<Found> = self.get(&url).await?.json().await?;
+                let found: Vec<Found> = json(self.get(&url).await?, MAX_LARGE).await?;
                 let confirmed = found.into_iter().filter_map(|f| {
                     let height = f.status.block_height?;
                     Some(parse(&f.txid, f.vout, f.value, height))
@@ -849,10 +862,9 @@ impl Source {
             status != reqwest::StatusCode::UNAUTHORIZED,
             "{self}: {method}: unauthorized, check the credentials"
         );
-        let reply: Reply<T> = response
-            .json()
+        let reply: Reply<T> = json(response, MAX_LARGE)
             .await
-            .map_err(|e| anyhow::anyhow!("{self}: {method}: HTTP {status}: {}", failed(e)))?;
+            .map_err(|e| anyhow::anyhow!("{self}: {method}: HTTP {status}: {e:#}"))?;
         if let Some(e) = reply.error {
             bail!("{self}: {method}: {} ({})", e.message, e.code);
         }
@@ -863,7 +875,8 @@ impl Source {
         let Kind::Esplora { base } = &self.kind else {
             unreachable!("REST on Esplora");
         };
-        Ok(self.get(&format!("{base}/{path}")).await?.text().await?)
+        let response = self.get(&format!("{base}/{path}")).await?;
+        text_of(response, MAX_SHORT).await
     }
 
     /// GET `url` of an Esplora: asked again, as it tells (`Retry-After`)
@@ -896,6 +909,39 @@ impl Source {
             return Ok(response);
         }
     }
+}
+
+/// The body of `response`, refused past `limit` bytes: at once if it
+/// says it is longer, else once as much arrived. A source, or what
+/// stands in its way, never has it held whole however long.
+async fn body(mut response: reqwest::Response, limit: usize) -> anyhow::Result<Vec<u8>> {
+    let too_long = || anyhow::anyhow!("an answer of more than {limit} bytes");
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(too_long());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| anyhow::anyhow!("{}", failed(e)))?
+    {
+        if body.len() + chunk.len() > limit {
+            return Err(too_long());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// [`body`] as text.
+async fn text_of(response: reqwest::Response, limit: usize) -> anyhow::Result<String> {
+    String::from_utf8(body(response, limit).await?).context("an answer not UTF-8")
+}
+
+/// [`body`] as JSON.
+async fn json<T: DeserializeOwned>(response: reqwest::Response, limit: usize) -> anyhow::Result<T> {
+    let body = body(response, limit).await?;
+    serde_json::from_slice(&body).context("an answer not as expected")
 }
 
 /// How long one request to an Esplora limiting its rate is waited on.

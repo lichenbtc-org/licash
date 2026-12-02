@@ -1208,3 +1208,70 @@ async fn a_node_unreached_is_said_why_and_never_with_its_credentials() {
     assert!(error.to_lowercase().contains("refused"), "{error}");
     assert!(!error.contains("secret"), "{error}");
 }
+
+/// A server answering every request with `head`, then, chunked, `chunk`
+/// over and over until the client leaves; or nothing more, holding the
+/// connection, if none.
+async fn answering(head: &'static str, chunk: Option<usize>) -> std::net::SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let _ = stream.read(&mut [0; 4096]).await;
+                stream.write_all(head.as_bytes()).await?;
+                let Some(size) = chunk else {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    return Ok::<_, std::io::Error>(());
+                };
+                let chunk = [
+                    format!("{size:x}\r\n").into_bytes(),
+                    vec![b'1'; size],
+                    b"\r\n".to_vec(),
+                ];
+                loop {
+                    stream.write_all(&chunk.concat()).await?;
+                }
+            });
+        }
+    });
+    address
+}
+
+const CHUNKED: &str = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+
+/// An answer longer than any it could be is refused: at once if it says
+/// so, else once as much arrived, whether a node's, a short one or a
+/// block, never held whole.
+#[tokio::test]
+async fn an_answer_too_long_is_refused_never_held_whole() {
+    let started = std::time::Instant::now();
+    let said = answering(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000000000\r\n\r\n",
+        None,
+    )
+    .await;
+    let node: Source = format!("http://{said}").parse().unwrap();
+    let error = format!("{:#}", node.tip().await.unwrap_err());
+    assert!(error.contains("more than 134217728 bytes"), "{error}");
+    let esplora: Source = format!("esplora+http://{said}/api").parse().unwrap();
+    let error = format!("{:#}", esplora.tip().await.unwrap_err());
+    assert!(error.contains("more than 65536 bytes"), "{error}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+
+    let endless = answering(CHUNKED, Some(16 * 1024)).await;
+    let esplora: Source = format!("esplora+http://{endless}/api").parse().unwrap();
+    let error = format!("{:#}", esplora.tip().await.unwrap_err());
+    assert!(error.contains("more than 65536 bytes"), "{error}");
+    let error = format!("{:#}", esplora.fee_rate(6).await.unwrap_err());
+    assert!(error.contains("more than 65536 bytes"), "{error}");
+    let block = esplora.block(&BlockHash::all_zeros()).await.unwrap_err();
+    assert!(
+        format!("{block:#}").contains("more than 4000000 bytes"),
+        "{block:#}"
+    );
+    let node: Source = format!("http://{endless}").parse().unwrap();
+    let error = format!("{:#}", node.tip().await.unwrap_err());
+    assert!(error.contains("more than 134217728 bytes"), "{error}");
+}
