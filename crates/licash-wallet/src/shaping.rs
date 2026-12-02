@@ -182,7 +182,7 @@ impl<T: Transport> Wallet<T> {
     /// being recorded, and fees fit both their authority and a rolling
     /// 1%-of-current-note-value daily budget (at least 1 sat). A paid
     /// remint must also cost less than the surplus notes it removes are
-    /// worth ([`pays_for_itself`]), so dust sent to force one never
+    /// worth (`pays_for_itself`), so dust sent to force one never
     /// earns its sender more than it sent. Unknown
     /// unlink times begin a rest, never request a remint. Call after
     /// resuming pending work and unlinking, from the application's loop.

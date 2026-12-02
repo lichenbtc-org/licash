@@ -789,7 +789,7 @@ impl<T: Transport> Provider<T> {
 
     /// What the provider swaps now, as its hubs last said of themselves:
     /// at each hub that follows a chain, the most it can lock there and by
-    /// how much the client's lock must outlive its own ([`Provider::lead`]),
+    /// how much the client's lock must outlive its own (`Provider::lead`),
     /// nothing where it may not lock. The margin it gives for every hub, to
     /// clients that read no other, is the most of them.
     ///

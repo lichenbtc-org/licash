@@ -712,7 +712,7 @@ impl Openings {
 
     /// Keep `body`, part `part` of her setup `digest`, its `length` bytes
     /// said, signed for by the coin `outpoint` with `signature`
-    /// ([`setups::Setups::admit`]): its status after.
+    /// (`Setups::admit`): its status after.
     pub async fn keep_setup(
         &self,
         digest: [u8; 32],

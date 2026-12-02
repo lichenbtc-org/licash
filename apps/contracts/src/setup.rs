@@ -84,7 +84,7 @@ impl Part {
 
     /// The sizes in bytes a part may be, for SP1's circuit and one
     /// contribution to each phase: Phase 1 exactly (`licash-setup`'s
-    /// `phase1Size`), Phase 2 at most [`PHASE2_MAX`]. A part of another is
+    /// `phase1Size`), Phase 2 at most `PHASE2_MAX`. A part of another is
     /// refused before a byte of it is kept.
     pub fn sizes(self) -> std::ops::RangeInclusive<u64> {
         let n = DOMAIN;

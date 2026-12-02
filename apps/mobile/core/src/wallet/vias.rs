@@ -47,7 +47,7 @@ impl Wallet {
     /// The ways to pay the Lightning invoice `text` with the notes held
     /// now, the cheapest first: through each swap provider announced on
     /// the relays the hubs name that pays it for a lock at a hub holding
-    /// enough, those that failed to lately ([`FAILED_LATELY`]) last.
+    /// enough, those that failed to lately (`FAILED_LATELY`) last.
     /// Refused if none can: hubs pay no invoices.
     pub fn invoice_offers(&self, text: String) -> Result<Vec<InvoiceQuote>, LicashError> {
         let _timed = crate::log::timed("invoice_offers");

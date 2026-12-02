@@ -639,7 +639,7 @@ impl<T: Transport + 'static> Keeper<T> {
     }
 
     /// Keep the contracts every `every`, for good. A round failing is told
-    /// of; [`FAILED_ROUNDS`] in a row close intake until one does not, as
+    /// of; `FAILED_ROUNDS` in a row close intake until one does not, as
     /// what the contracts protect is no longer known.
     pub async fn run(mut self, every: Duration) {
         let mut failed = 0;

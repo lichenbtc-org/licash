@@ -58,7 +58,7 @@ pub struct Pairing {
 }
 
 impl Pairing {
-    /// As shown, to type, paste or scan: [`PREFIX`], then the id and the
+    /// As shown, to type, paste or scan: `PREFIX`, then the id and the
     /// key in hex.
     pub fn code(&self) -> String {
         format!(
