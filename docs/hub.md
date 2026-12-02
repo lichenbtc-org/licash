@@ -1310,7 +1310,9 @@ benchmarked, kept in `<data>/rent/bench.json` for the image, and the hub is
 not ready to respond until then. A benchmark is not taken at its word: it
 must be of a GPU no faster than those rented are, and account for the time
 it took here. A proof under its holder's own setup is
-made by the hub's own prover alone. A machine that takes longer than planned
+made by the hub's own prover alone, and so is the header chain's batch a
+dispute waits for while the hub's own prover is ready, even on its CPU (slow,
+but never waiting for a machine to be rented). A machine that takes longer than planned
 is let go of, and its proof made elsewhere.
 
 **What it handles.** A machine that does not come up, fails its probe
