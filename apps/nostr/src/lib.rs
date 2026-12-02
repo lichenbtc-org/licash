@@ -171,7 +171,7 @@ pub struct Announcement {
 impl Announcement {
     /// Fails unless it names 1 to 4 URLs, each at most 256 bytes long and
     /// `https://`, or `http://` of an onion service, but on regtest
-    /// ([`private`]): clients skip the others, and those of a host not
+    /// (`private`): clients skip the others, and those of a host not
     /// public but on regtest (`reachable_by_anyone`).
     pub fn check(&self) -> anyhow::Result<()> {
         check_urls(&self.urls, Some(&self.network))
