@@ -216,13 +216,14 @@ rows alone are no reason to write one, and an unreadable `stats` component
 
 ### Settings
 
-Settings is one page: the hubs (each tapped for its fees, more added by
+Settings' first page holds the hubs (each tapped for its fees, more added by
 address or found on Nostr; one added from those found goes by the name it
 announced, kept in the app's settings, in the hubs, the balance and
-protecting; its address under it in the hubs), Backup, Bitcoin (each step of catching up:
+protecting; its address under it in the hubs), Backup, Network (saying
+whether Tor is on, and opening a page with Bitcoin, each step of catching up:
 Tor, the nodes, the block headers and filters against the best peer's
-height, and the wallet's payments from its birthday, with their progress),
-Tor (on or off, and a page with its bootstrap progress, what it is doing,
+height, and the wallet's payments from its birthday, with their progress;
+and the Tor switch, with a page of its bootstrap progress, what it is doing,
 why it seems stuck, and a confirmed reset forgetting only its state and
 directory cache), About (the
 version, the storage used and the logs to export) and advanced mode, whose

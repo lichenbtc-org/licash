@@ -65,15 +65,19 @@ import org.licash.wallet.percent
 import org.licash.wallet.storage
 import org.licash.wallet.tapPermissions
 
-/** A page of Settings, behind a row of its first. */
-private enum class Page(val title: String) {
+/**
+ * A page of Settings, behind a row of its first, or of its [parent]'s:
+ * Back goes there.
+ */
+internal enum class Page(val title: String, val parent: Page? = null) {
     Hubs("Hubs"),
     Bridges("Connected apps"),
     Laptop("Protected by a laptop"),
     Backup("Backup"),
     Cold("Cold storage"),
-    Bitcoin("Bitcoin"),
-    Tor("Tor"),
+    Network("Network"),
+    Bitcoin("Bitcoin", Network),
+    Tor("Tor", Network),
     About("About"),
     Advanced("Advanced"),
 }
@@ -95,7 +99,7 @@ fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, bac
     var page by rememberSaveable { mutableStateOf<Page?>(null) }
     // The tour again, as shown before the wallet was made.
     var touring by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = page != null || touring) { if (touring) touring = false else page = null }
+    BackHandler(enabled = page != null || touring) { if (touring) touring = false else page = page?.parent }
     if (touring) {
         Tour {
             // The rest of the onboarding again: a vault set up step by step, for a wallet holding already too.
@@ -123,13 +127,14 @@ fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, bac
                 Overview(engine, ui, tour = { touring = true }) { page = it }
             }
             else -> {
-                TopBar(p.title, back = { page = null })
+                TopBar(p.title, back = { page = p.parent })
                 when (p) {
                     Page.Hubs -> HubsPage(engine, ui)
                     Page.Bridges -> BridgesPage(engine)
                     Page.Laptop -> LaptopPage(engine, ui)
                     Page.Backup -> BackupPage(engine, ui)
                     Page.Cold -> ColdPage(engine, ui)
+                    Page.Network -> NetworkPage(engine, ui) { page = it }
                     Page.Bitcoin -> BitcoinPage(engine, ui)
                     Page.Tor -> TorPage(engine, ui)
                     Page.About -> About(ui)
@@ -143,13 +148,11 @@ fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, bac
 
 /**
  * The first page: the backup and hubs; how Licash works and about it;
- * Bitcoin and Tor folded under Network, what is wrong with them in sight;
+ * Network, opening Bitcoin and Tor, what is wrong with them in sight;
  * advanced mode.
  */
 @Composable
 private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> Unit) {
-    val scope = rememberCoroutineScope()
-    var torFailed by remember { mutableStateOf<String?>(null) }
     Group("") {
         if (ui.wallet) {
             Entry("Backup", icon = Glyphs.key, tag = "backup") { open(Page.Backup) }
@@ -184,30 +187,16 @@ private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> U
         Divider()
         Entry("About", icon = Icons.Outlined.Info, tag = "about") { open(Page.About) }
     }
-    // What is wrong stays in sight; the rest only once asked.
+    // What is wrong stays in sight; the rest behind Network.
     ui.problem?.let { Problem(it) }
-    torFailed?.let { Problem(it) }
-    More("Network", Modifier.padding(top = 8.dp).testTag("network")) {
-        Group("") {
-            val (state, detail) = status(ui, ui.developer)
-            Entry("Bitcoin", value = state, sub = detail, icon = Glyphs.bitcoin, tag = "chain") { open(Page.Bitcoin) }
-            Divider()
-            Toggle("Tor", ui.tor, sub = "Hides where you are, slower", icon = Icons.Filled.Lock, means = TOR_MEANS) { on ->
-                torFailed = null
-                scope.launch { engine.setTor(on).onFailure { torFailed = explain(it) } }
-            }
-            if (ui.tor) {
-                Divider()
-                val tor = ui.torStatus
-                val value = when {
-                    tor == null -> "Starting"
-                    tor.ready -> "Connected"
-                    tor.blocked != null -> "Stuck"
-                    else -> "${tor.percent}%"
-                }
-                Entry("Tor status", value = value, tag = "tor-status") { open(Page.Tor) }
-            }
-        }
+    Group("") {
+        Entry(
+            "Network",
+            value = networkValue(ui),
+            sub = "Bitcoin and Tor",
+            icon = Glyphs.globe,
+            tag = "network",
+        ) { open(Page.Network) }
     }
     Group("") {
         Toggle("Advanced mode", ui.developer, icon = Glyphs.code, means = ADVANCED_MEANS) { engine.setDeveloper(it) }
@@ -216,6 +205,37 @@ private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> U
             Entry("Advanced", icon = Icons.Filled.Build, tag = "advanced") { open(Page.Advanced) }
         }
     }
+}
+
+/** What the Network row says: whether Tor is on, which is not seen elsewhere on the first page. */
+internal fun networkValue(ui: Ui): String = if (ui.tor) "Tor on" else "Tor off"
+
+/** Bitcoin, opening how far the app follows it; Tor, switched here, and how it stands. */
+@Composable
+private fun NetworkPage(engine: Engine, ui: Ui, open: (Page) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var torFailed by remember { mutableStateOf<String?>(null) }
+    Group("") {
+        val (state, detail) = status(ui, ui.developer)
+        Entry("Bitcoin", value = state, sub = detail, icon = Glyphs.bitcoin, tag = "chain") { open(Page.Bitcoin) }
+        Divider()
+        Toggle("Tor", ui.tor, sub = "Hides where you are, slower", icon = Icons.Filled.Lock, means = TOR_MEANS) { on ->
+            torFailed = null
+            scope.launch { engine.setTor(on).onFailure { torFailed = explain(it) } }
+        }
+        if (ui.tor) {
+            Divider()
+            val tor = ui.torStatus
+            val value = when {
+                tor == null -> "Starting"
+                tor.ready -> "Connected"
+                tor.blocked != null -> "Stuck"
+                else -> "${tor.percent}%"
+            }
+            Entry("Tor status", value = value, tag = "tor-status") { open(Page.Tor) }
+        }
+    }
+    torFailed?.let { Problem(it) }
 }
 
 /** The hubs used, each opening what it charges; one added by its address, or found. */

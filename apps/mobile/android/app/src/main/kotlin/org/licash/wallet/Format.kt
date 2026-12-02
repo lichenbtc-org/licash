@@ -111,7 +111,7 @@ fun explain(e: Throwable): String = when (e) {
     is LicashException.Pending -> "Still under way: it finishes by itself."
     is LicashException.Insufficient ->
         "Not enough: ${msat(e.neededMsat)} needed, ${msat(e.availableMsat)} available."
-    is LicashException.NeedsTor -> "This hub is on Tor: turn Tor on in Settings."
+    is LicashException.NeedsTor -> "This hub is on Tor: turn Tor on in Settings, Network."
     is LicashException.UnknownHub -> "This payment is at a hub you don't use yet: ${e.url}"
     is LicashException.FeesRaised ->
         "${host(e.hub)} raised its fees since your protection there started. Approve them in Settings, under Hubs, to pay there."

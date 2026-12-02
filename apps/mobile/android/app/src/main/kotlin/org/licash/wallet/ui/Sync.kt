@@ -210,7 +210,7 @@ enum class Reach { UP, GOING, DOWN }
 data class Link(val name: String, val reach: Reach, val detail: String, val ms: Long? = null)
 
 /** What a hub that is an onion service says with Tor off: never asked. */
-internal const val NEEDS_TOR = "Needs Tor: turn it on in Settings"
+internal const val NEEDS_TOR = "Needs Tor: turn it on in Settings, Network"
 
 /**
  * The app's connections: Tor if on, then Bitcoin, up once caught up (a
