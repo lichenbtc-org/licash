@@ -60,4 +60,31 @@ if grep -qi 'groth16\|no programs' <<<"$report"; then
     fail "the Groth16 setup or the programs are missing"
 fi
 echo "ok: a probe through licash-prover-job, its programs and setup whole"
+
+# Idle: kept while someone is logged in, gone some seconds after.
+code=0
+docker run --rm -e LICASH_PROVER_IDLE_EXIT=soon "$image" >/dev/null 2>&1 || code=$?
+[[ $code -eq 2 ]] || fail "an idle time that is not seconds taken (exit $code)"
+docker rm -f "$name" >/dev/null
+docker run -d --name "$name" -p 127.0.0.1::22 --shm-size 2g \
+    -e LICASH_PROVER_SSH_KEYS="$(cat "$work/hub.pub")" \
+    -e LICASH_PROVER_HOST_KEY="$(base64 -w0 "$work/host")" \
+    -e LICASH_PROVER_IDLE_EXIT=12 \
+    "$image" >/dev/null
+port=$(docker port "$name" 22/tcp | head -n1 | sed 's/.*://')
+printf '[127.0.0.1]:%s %s\n' "$port" "$(cut -d' ' -f1-2 "$work/host.pub")" >"$work/known_hosts"
+for _ in $(seq 1 30); do
+    ssh_to true 2>/dev/null && break
+    sleep 1
+done
+ssh_to sleep 20 || fail "no session on a machine that exits when idle"
+[[ $(docker inspect -f '{{.State.Running}}' "$name") == true ]] ||
+    fail "exited while someone was logged in"
+for _ in $(seq 1 30); do
+    [[ $(docker inspect -f '{{.State.Running}}' "$name") == false ]] && break
+    sleep 1
+done
+[[ $(docker inspect -f '{{.State.Running}} {{.State.ExitCode}}' "$name") == "false 0" ]] ||
+    fail "still running, idle"
+echo "ok: kept while logged in, exited once idle"
 echo "all passed"

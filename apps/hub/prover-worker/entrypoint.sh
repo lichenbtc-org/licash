@@ -10,6 +10,10 @@
 #                           else one made here, the hub trusting it on first
 #                           use
 #   LICASH_PROVER_SSH_PORT  the port it listens on, 22
+#   LICASH_PROVER_IDLE_EXIT seconds after which, with no one logged in and no
+#                           job run meanwhile, it exits, so that a machine
+#                           its hub forgot stops (a platform bills a stopped
+#                           machine's GPU no more); unset, it never does
 #
 # A platform that starts its own SSH server instead (its own entrypoint)
 # runs licash-prover-job all the same.
@@ -46,5 +50,44 @@ if [[ -n "$shm" && "$shm" -lt 2000000 ]]; then
         say "only ${shm} kB of /dev/shm, and it could not be grown"
 fi
 
-unset LICASH_PROVER_SSH_KEYS LICASH_PROVER_HOST_KEY
-exec /usr/sbin/sshd -D -e -p "$port"
+idle="${LICASH_PROVER_IDLE_EXIT:-}"
+if [[ -n "$idle" && ! "$idle" =~ ^[1-9][0-9]*$ ]]; then
+    say "LICASH_PROVER_IDLE_EXIT takes seconds, not '$idle'"
+    exit 2
+fi
+
+unset LICASH_PROVER_SSH_KEYS LICASH_PROVER_HOST_KEY LICASH_PROVER_IDLE_EXIT
+if [[ -z "$idle" ]]; then
+    exec /usr/sbin/sshd -D -e -p "$port"
+fi
+
+# Someone logged in: a session's process, titled user@tty once
+# authenticated (a scanner's connection, not authenticated, is not); or a
+# job's lock held.
+state="${LICASH_PROVER_JOB_STATE:-/tmp/licash-prover-job}"
+busy() {
+    local cmd
+    for cmd in /proc/[0-9]*/cmdline; do
+        # shellcheck disable=SC2015
+        [[ -r $cmd ]] && [[ $(tr '\0' ' ' <"$cmd" 2>/dev/null) == sshd*@* ]] && return 0
+    done
+    [[ -e $state/lock ]] && ! flock -n "$state/lock" true 2>/dev/null
+}
+
+/usr/sbin/sshd -D -e -p "$port" &
+sshd=$!
+trap 'kill -TERM "$sshd" 2>/dev/null; wait "$sshd"; exit 143' INT TERM
+last=$SECONDS
+while kill -0 "$sshd" 2>/dev/null; do
+    if busy; then
+        last=$SECONDS
+    elif ((SECONDS - last >= idle)); then
+        say "no one for ${idle}s: exiting"
+        kill -TERM "$sshd" 2>/dev/null || true
+        wait "$sshd" || true
+        exit 0
+    fi
+    sleep 5 &
+    wait $! || true
+done
+wait "$sshd"
