@@ -41,12 +41,21 @@ fn parse(image: &str) -> Option<(String, String, String)> {
             _ => (image, "latest".to_owned()),
         },
     };
+    let hub = "registry-1.docker.io".to_owned();
     let (registry, repository) = match name.split_once('/') {
+        // Docker Hub's names for itself: docker.io answers the API with a
+        // redirect to its website.
+        Some(("docker.io" | "index.docker.io" | "registry-1.docker.io", rest)) => {
+            match rest.contains('/') {
+                true => (hub, rest.to_owned()),
+                false => (hub, format!("library/{rest}")),
+            }
+        }
         Some((first, rest)) if first.contains(['.', ':']) || first == "localhost" => {
             (first.to_owned(), rest.to_owned())
         }
-        Some(_) => ("registry-1.docker.io".to_owned(), name.to_owned()),
-        None => ("registry-1.docker.io".to_owned(), format!("library/{name}")),
+        Some(_) => (hub, name.to_owned()),
+        None => (hub, format!("library/{name}")),
     };
     let plain = |s: &str| {
         !s.is_empty()
@@ -97,8 +106,18 @@ async fn check(client: &reqwest::Client, base: &str, repository: &str, reference
         }
         _ => res,
     };
+    // A registry's answer, not a website's a redirect led to.
+    let registry = res
+        .headers()
+        .contains_key("docker-distribution-api-version")
+        || res
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|t| t.contains("manifest") || t.contains("image.index"));
     match res.status().as_u16() {
-        200..=299 => Pull::Yes,
+        200..=299 if registry => Pull::Yes,
+        200..=299 => Pull::Unknown("an answer that is no registry's".into()),
         code @ (401 | 403 | 404) => Pull::No(format!(
             "its registry answers {code} to anyone: the image is private, or not there"
         )),
@@ -196,6 +215,15 @@ mod tests {
             p("localhost:5000/prover@sha256:ab"),
             ("localhost:5000".into(), "prover".into(), "sha256:ab".into())
         );
+        assert_eq!(
+            p("docker.io/debian:trixie-slim"),
+            (
+                "registry-1.docker.io".into(),
+                "library/debian".into(),
+                "trixie-slim".into()
+            )
+        );
+        assert_eq!(p("index.docker.io/me/prover").1, "me/prover");
         assert_eq!(parse("ghcr.io/x/y:a b"), None);
     }
 
@@ -209,7 +237,7 @@ mod tests {
                 "/token",
                 get(|Query(q): Query<HashMap<String, String>>| async move {
                     match q.get("scope").map(String::as_str) {
-                        Some("repository:x/public:pull") => {
+                        Some("repository:x/public:pull" | "repository:x/website:pull") => {
                             (StatusCode::OK, r#"{"token":"anyone"}"#)
                         }
                         _ => (StatusCode::FORBIDDEN, "{}"),
@@ -230,7 +258,15 @@ mod tests {
                                 .get("authorization")
                                 .is_some_and(|v| v == "Bearer anyone");
                             match (authed, repo.as_str()) {
-                                (true, "public") => (StatusCode::OK, HeaderMap::new()),
+                                (true, "public") => {
+                                    let mut h = HeaderMap::new();
+                                    h.insert(
+                                        "content-type",
+                                        "application/vnd.oci.image.index.v1+json".parse().unwrap(),
+                                    );
+                                    (StatusCode::OK, h)
+                                }
+                                (true, "website") => (StatusCode::OK, HeaderMap::new()),
                                 (true, _) => (StatusCode::NOT_FOUND, HeaderMap::new()),
                                 (false, _) => {
                                     let mut h = HeaderMap::new();
@@ -253,11 +289,15 @@ mod tests {
     #[tokio::test]
     async fn an_image_anyone_may_pull_is_told_from_one_private() {
         let base = registry().await;
-        let client = reqwest::Client::new();
+        let client = crate::http();
         assert_eq!(check(&client, &base, "x/public", "main").await, Pull::Yes);
         assert!(matches!(
             check(&client, &base, "x/private", "main").await,
             Pull::No(_)
+        ));
+        assert!(matches!(
+            check(&client, &base, "x/website", "main").await,
+            Pull::Unknown(_)
         ));
         assert!(matches!(
             check(&client, "http://127.0.0.1:1", "x/public", "main").await,
