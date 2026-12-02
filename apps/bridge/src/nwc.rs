@@ -278,7 +278,7 @@ async fn serve<T: Transport>(
                     "an amount for an invoice that asks another, or none".into(),
                 ));
             }
-            let paid = bridge.pay(link.account, Some(link), &invoice, None).await?;
+            let paid = bridge.pay(crate::Payer::Link(link), &invoice, None).await?;
             let paid = bridge.wait(paid).await?;
             match paid.state {
                 State::Settled => Ok(ResponseResult::PayInvoice(PayInvoiceResponse {

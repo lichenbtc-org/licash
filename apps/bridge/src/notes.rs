@@ -307,7 +307,8 @@ impl<T: Transport> Bridge<T> {
     /// Pay `payout` out of `key`'s account: where it stands once made,
     /// or tried. The same id again answers the same payout.
     pub async fn payout(&self, key: &[u8; 32], payout: &Payout) -> Result<PaidOut, Error> {
-        let account = self.account_id(key)?;
+        let owned = self.owned(key)?;
+        let account = owned.id;
         let id = key_hex(&payout.id)?;
         let send = send_key(key, &id);
         let turn = self.turn(send)?;
@@ -356,6 +357,7 @@ impl<T: Transport> Bridge<T> {
             if store::meta(tx)?.frozen_at.is_some() {
                 return Err(Error::Frozen);
             }
+            owned.still(tx)?;
             store::credit(tx, account, -store::sql(reserve)?)?;
             tx.execute(
                 "INSERT INTO bridge_payouts

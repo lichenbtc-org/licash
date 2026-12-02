@@ -266,6 +266,34 @@ impl Drop for Turn<'_> {
     }
 }
 
+/// Refused unless `key` is the owner's, who registered with the pairing
+/// code, holding the bridge's only account: its notes are every account's,
+/// so only its owner exports them by signing, and only where no one else
+/// holds any. An account anyone registered on an open bridge is no
+/// owner's, even the only one: a bridge once open exports to its operator,
+/// on its command line.
+fn owner_alone(c: &rusqlite::Connection, key: &[u8; 32]) -> Result<(), Error> {
+    if store::account_of(c, key)?.is_none() {
+        return Err(Error::Unauthorized(
+            "no account of this key: register first".into(),
+        ));
+    }
+    let accounts: i64 = c.query_row("SELECT COUNT(*) FROM bridge_accounts", [], |r| r.get(0))?;
+    if store::meta(c)?.owner.as_ref() != Some(key) {
+        return Err(Error::Restricted(
+            "only the owner, registered with the pairing code, exports by signing: \
+             its operator exports otherwise"
+                .into(),
+        ));
+    }
+    if accounts != 1 {
+        return Err(Error::Restricted(
+            "a bridge of several accounts exports to its operator only".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn now() -> i64 {
     licash_store::now()
 }
@@ -479,8 +507,30 @@ impl<T: Transport> Bridge<T> {
     /// exported once its lock is made, or it is decided. The same again
     /// exports the same notes, and those received meanwhile.
     pub async fn export(&self, to: &[u8; 32]) -> Result<licash_api::bridge::Exported, Error> {
+        self.export_to(to, false).await
+    }
+
+    /// [`Bridge::export`] to `key`, by its signature: refused unless it is
+    /// the owner's alone ([`owner_alone`]) as the bridge freezes.
+    pub(crate) async fn export_signed(
+        &self,
+        key: &[u8; 32],
+    ) -> Result<licash_api::bridge::Exported, Error> {
+        self.export_to(key, true).await
+    }
+
+    async fn export_to(
+        &self,
+        to: &[u8; 32],
+        signed: bool,
+    ) -> Result<licash_api::bridge::Exported, Error> {
         let at = now();
         self.store.write(|tx| {
+            // In the transaction that freezes: never to a key the account
+            // was handed away from meanwhile.
+            if signed {
+                owner_alone(tx, to)?;
+            }
             tx.execute(
                 "UPDATE bridge_meta SET frozen_at = COALESCE(frozen_at, ?1)",
                 [at],
@@ -552,40 +602,56 @@ impl<T: Transport> Bridge<T> {
         }
     }
 
-    /// Refused unless `key` is the owner's, who registered with the
-    /// pairing code, holding the bridge's only account: its notes are every
-    /// account's, so only its owner exports them by signing, and only
-    /// where no one else holds any. An account anyone registered on an
-    /// open bridge is no owner's, even the only one: a bridge once open
-    /// exports to its operator, on its command line.
+    /// [`owner_alone`], as the bridge stands.
     pub(crate) fn owner_alone(&self, key: &[u8; 32]) -> Result<(), Error> {
-        self.account_id(key)?;
-        let (owner, accounts) = self.store.read(|c| {
-            let accounts: i64 =
-                c.query_row("SELECT COUNT(*) FROM bridge_accounts", [], |r| r.get(0))?;
-            Ok((store::meta(c)?.owner, accounts))
-        })?;
-        if owner.as_ref() != Some(key) {
-            return Err(Error::Restricted(
-                "only the owner, registered with the pairing code, exports by signing: \
-                 its operator exports otherwise"
-                    .into(),
-            ));
-        }
-        if accounts != 1 {
-            return Err(Error::Restricted(
-                "a bridge of several accounts exports to its operator only".into(),
-            ));
-        }
-        Ok(())
+        self.store.read(|c| owner_alone(c, key))
     }
 
     fn account_id(&self, key: &[u8; 32]) -> Result<i64, Error> {
+        Ok(self.owned(key)?.id)
+    }
+
+    /// The account `key` manages, to change only while it still does
+    /// ([`Owned::still`]).
+    pub(crate) fn owned(&self, key: &[u8; 32]) -> Result<Owned, Error> {
         self.store
             .read(|c| store::account_of(c, key))?
-            .map(|a| a.id)
+            .map(|a| Owned {
+                id: a.id,
+                key: *key,
+            })
             .ok_or_else(|| Error::Unauthorized("no account of this key: register first".into()))
     }
+}
+
+/// An account as the key managing it found it. A pairing handover gives
+/// the account to another key: a request of the key before, under way
+/// meanwhile (its payment's fee being quoted, say), then changes nothing
+/// of it, each change checking in its own transaction that the key still
+/// manages it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Owned {
+    pub(crate) id: i64,
+    key: [u8; 32],
+}
+
+impl Owned {
+    /// Its id, if its key still manages it: refused as unauthorized else.
+    pub(crate) fn still(&self, c: &rusqlite::Connection) -> Result<i64, Error> {
+        match store::account_of(c, &self.key)? {
+            Some(account) if account.id == self.id => Ok(self.id),
+            _ => Err(Error::Unauthorized(
+                "the account was handed to another key meanwhile".into(),
+            )),
+        }
+    }
+}
+
+/// Who pays out of an account: the key managing it, or a connection of it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Payer<'a> {
+    Owner(Owned),
+    Link(&'a Link),
 }
 
 /// Accounts and their connections.
@@ -678,7 +744,8 @@ impl<T: Transport> Bridge<T> {
     /// A new NWC connection for `key`'s account, of a fresh key whose
     /// secret only the URI answered carries.
     pub fn connect(&self, key: &[u8; 32], connect: &Connect) -> Result<Connected, Error> {
-        let account = self.account_id(key)?;
+        let owned = self.owned(key)?;
+        let account = owned.id;
         let name = connect.name.trim();
         if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
             return Err(Error::Invalid("a name of 1 to 64 characters".into()));
@@ -712,6 +779,7 @@ impl<T: Transport> Bridge<T> {
             created_at: now(),
         };
         let lud16 = self.store.write(|tx| {
+            owned.still(tx)?;
             if store::links_made(tx, account)? >= MAX_CONNECTIONS {
                 return Err(Error::Quota(format!(
                     "an account makes {MAX_CONNECTIONS} connections at most"
@@ -740,9 +808,10 @@ impl<T: Transport> Bridge<T> {
 
     /// Revoke the connection of `client`, `key`'s, for good.
     pub fn revoke(&self, key: &[u8; 32], client: &str) -> Result<bridge::Connection, Error> {
-        let account = self.account_id(key)?;
+        let owned = self.owned(key)?;
         let client = key_hex(client)?;
         let link = self.store.write(|tx| {
+            let account = owned.still(tx)?;
             let link = store::link(tx, &client)?
                 .filter(|l| l.account == account)
                 .ok_or_else(|| Error::NotFound("no such connection of this account".into()))?;
@@ -871,8 +940,8 @@ impl<T: Transport> Bridge<T> {
         key: &[u8; 32],
         w: &bridge::Withdraw,
     ) -> Result<bridge::Payment, Error> {
-        let account = self.account_id(key)?;
-        let paid = self.pay(account, None, &w.invoice, w.max_fee).await?;
+        let owned = self.owned(key)?;
+        let paid = self.pay(Payer::Owner(owned), &w.invoice, w.max_fee).await?;
         let paid = self.wait(paid).await?;
         Ok(bridge::Payment {
             state: paid.state,
@@ -905,17 +974,20 @@ impl<T: Transport> Bridge<T> {
         })
     }
 
-    /// Pay `request` out of account `id`, over the connection `link` if
-    /// any, within its limits, for at most `max_fee` msat on top if given:
+    /// Pay `request` out of the account of `by`, within the limits of its
+    /// connection if by one, for at most `max_fee` msat on top if given:
     /// where the payment stands once the hub was asked to make it. The same
     /// invoice again answers the same payment, or tries again a failed one.
     pub(crate) async fn pay(
         &self,
-        id: i64,
-        link: Option<&Link>,
+        by: Payer<'_>,
         request: &str,
         max_fee: Option<u64>,
     ) -> Result<Payment, Error> {
+        let (id, link) = match by {
+            Payer::Owner(owned) => (owned.id, None),
+            Payer::Link(link) => (link.account, Some(link)),
+        };
         self.not_frozen()?;
         if let Some(link) = link {
             if !link.pay {
@@ -973,6 +1045,11 @@ impl<T: Transport> Bridge<T> {
             // Here too: frozen meanwhile, its notes may be exported.
             if store::meta(tx)?.frozen_at.is_some() {
                 return Err(Error::Frozen);
+            }
+            // Its owner's still, or its connection's: either may have
+            // changed while its fee was quoted.
+            if let Payer::Owner(owned) = by {
+                owned.still(tx)?;
             }
             if let Some(link) = link {
                 let link = store::link(tx, &link.key)?

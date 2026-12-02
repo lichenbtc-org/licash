@@ -236,10 +236,10 @@ impl<T: Transport> Bridge<T> {
                 "this bridge serves no Lightning Address".into(),
             ));
         }
-        let id = self.account_id(key)?;
+        let owned = self.owned(key)?;
         let name = name.map(username).transpose()?;
         self.store
-            .write(|tx| crate::store::set_username(tx, id, name.as_deref()))?;
+            .write(|tx| crate::store::set_username(tx, owned.still(tx)?, name.as_deref()))?;
         self.account(key)
     }
 

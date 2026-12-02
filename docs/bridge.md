@@ -53,7 +53,10 @@ By default the bridge keeps one account, its owner's: the wallet that
 registers with the pairing code `init` printed (`licash-wallet bridge add
 URL --pairing CODE`, or the Android app). `pairing --renew` makes a new
 code that hands the same account to whoever registers next, such as the
-owner's restored or new wallet.
+owner's restored or new wallet. From then on the key before changes nothing
+of the account, even by a request it made before (a withdrawal whose fee is
+being quoted, say). The account's NWC connections are handed over with it,
+and still pay: its new owner sees them, and revokes those it does not want.
 
 With `--open` anyone registers an account with their wallet's key: a
 provider's bridge. Limits bound it:

@@ -499,6 +499,88 @@ impl Transport for Gated {
     }
 }
 
+/// What runs as the next request is made, once armed.
+type Hook = Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+/// The hub's router, running a hook, once armed, as the next request is
+/// made: something else happening while the bridge waits on its hub.
+#[derive(Clone)]
+struct Hooked(Local, Hook);
+
+impl Transport for Hooked {
+    fn request(
+        &self,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        let hook = self.1.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        self.0.request(url, body)
+    }
+}
+
+/// An account handed over while a withdrawal of its key before is being
+/// quoted pays nothing for that key: the key is checked again as the
+/// payment takes its amount. Its connections still pay for it.
+#[tokio::test]
+async fn a_withdrawal_under_way_as_the_account_is_handed_over_pays_nothing() {
+    let net = Net::new(false).await;
+    let (owner, other) = (key(3), key(4));
+    net.owner(50_000).await;
+    let connected = net
+        .bridge
+        .connect(&owner, &connect(&[Permission::Pay], None))
+        .unwrap();
+    let code = net.bridge.pairing(true).unwrap().unwrap();
+    let path = net.dir.path().join("bridge.sqlite");
+    let hook = Arc::new(std::sync::Mutex::new(None));
+    let reaches = Hooked(reaching(&net.app, &net.provider), hook.clone());
+    let hooked = Bridge::open(
+        Wallet::open(&path, reaches).unwrap(),
+        net.bridge.config().clone(),
+    )
+    .unwrap();
+    // Its provider's offer known, then handed over as the fee is quoted.
+    hooked.round().await.unwrap();
+    let bridge = net.bridge.clone();
+    *hook.lock().unwrap() = Some(Box::new(move || {
+        bridge.register(&other, Some(&code)).unwrap();
+    }));
+    let invoice = net.node.invoice(10_000, [21; 32], 18, Outcome::Hang);
+    let withdraw = bridge::Withdraw {
+        invoice,
+        max_fee: None,
+    };
+    let refused = hooked.withdraw(&owner, &withdraw).await;
+    assert!(
+        matches!(refused, Err(Error::Unauthorized(_))),
+        "{refused:?}"
+    );
+    assert!(hook.lock().unwrap().is_none(), "handed over meanwhile");
+    assert_eq!(balance(&net, &other), 49_000);
+    assert_eq!(net.bridge.account(&other).unwrap().activity.len(), 1);
+    assert!(net.node.sent().is_empty());
+    // The connection made before pays for the account still.
+    let uri = NostrWalletConnectUri::parse(&connected.uri).unwrap();
+    let preimage = [22; 32];
+    let request = net
+        .node
+        .invoice(20_000, lock_hash(&preimage), 18, Outcome::Pay(preimage));
+    let pay = nip47::Request::pay_invoice(PayInvoiceRequest {
+        id: None,
+        invoice: request,
+        amount: None,
+    });
+    let paid = ask(&net, &uri, pay, Nip47Ciphers::NIP44V2).await;
+    assert!(
+        matches!(paid.result, Some(ResponseResult::PayInvoice(_))),
+        "{paid:?}"
+    );
+    assert_eq!(balance(&net, &other), 49_000 - 22_000);
+}
+
 /// Invoices asked at once are admitted within the most an account holds,
 /// as one after the other: the second waits for none of the first's round
 /// trips to its hub to be counted.

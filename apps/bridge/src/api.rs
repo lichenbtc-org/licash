@@ -326,7 +326,7 @@ async fn export<T: Transport>(
         return Err(Error::Restricted("an open bridge exports to its operator only".into()).into());
     }
     s.bridge.owner_alone(&key)?;
-    json(s.bridge.export(&key).await)
+    json(s.bridge.export_signed(&key).await)
 }
 
 #[cfg(test)]
