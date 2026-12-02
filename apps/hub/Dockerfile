@@ -20,7 +20,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # the image, so that the prover runs with no network: SP1's public Groth16
 # setup (circuit v6.1.0), the GPU server and the CUDA runtime it links,
 # each pinned by its digest, and the programs contracts open under
-# (sp1/programs).
+# (sp1/programs). The prover-worker target below copies /opt/sp1 by its
+# parts: name a new one there too.
 FROM rust:1-trixie AS prover-amd64
 RUN apt-get update \
     && apt-get install -y --no-install-recommends clang libclang-dev protobuf-compiler libprotobuf-dev golang-go patch \
@@ -123,6 +124,35 @@ COPY --chmod=755 apps/hub/standby.sh /usr/local/bin/licash-hub-standby
 ENV LICASH_HUB_NOTIFY_KINDS=alert,reorg
 ENTRYPOINT ["licash-hub-standby"]
 CMD ["run"]
+
+# The hub's prover on a GPU it rents (docs/hub.md, "Rented provers"),
+# `--target prover-worker`, x86-64 only: the prover above behind an SSH
+# server (apps/hub/prover-worker), as root, through which the hub runs each
+# job (licash-prover-job). Root and no Litestream nor hub: it holds no
+# secret but the job it is given. What changes with SP1's release alone
+# (its Groth16 setup, its GPU server, the CUDA runtime: 8 GB) is a layer
+# apart from what changes with each build (the prover and the programs),
+# so that a host that pulled an earlier release pulls the small one alone.
+# The parts copied are the prover stage's whole /opt/sp1.
+FROM debian:trixie-slim AS prover-worker
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libstdc++6 openssh-server \
+    && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_*
+COPY --from=prover /opt/sp1/share/licash-sp1/groth16/ /usr/local/share/licash-sp1/groth16/
+COPY --from=prover /opt/sp1/share/licash-sp1/.sp1/ /usr/local/share/licash-sp1/.sp1/
+COPY --from=prover /opt/sp1/lib/ /usr/local/lib/
+COPY --from=prover /opt/sp1/bin/ /usr/local/bin/
+COPY --from=prover /opt/sp1/share/licash-sp1/programs/ /usr/local/share/licash-sp1/programs/
+COPY --from=prover /opt/sp1/share/licash-sp1/bench.bin /usr/local/share/licash-sp1/
+COPY apps/hub/prover-worker/sshd.conf /etc/ssh/sshd_config.d/licash.conf
+COPY --chmod=755 apps/hub/prover-worker/entrypoint.sh /usr/local/bin/licash-hub-prover
+COPY --chmod=755 apps/hub/prover-worker/job.sh /usr/local/bin/licash-prover-job
+# The GPU's compute and nvidia-smi (which the prover lists the GPU with),
+# and the CUDA runtime the GPU server links.
+ENV NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    LD_LIBRARY_PATH=/usr/local/lib/licash-sp1
+EXPOSE 22
+ENTRYPOINT ["licash-hub-prover"]
 
 FROM runtime AS production
 COPY --from=prover /opt/sp1/ /usr/local/

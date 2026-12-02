@@ -1251,6 +1251,31 @@ pays the holder what the claim asks, as no response would have, and costs
 the hub its fees besides: leave it at 1 until a faster prover has been
 tried. Proving on machines rented when a proof is due is not supported yet.
 
+#### Rented provers
+
+A hub is to rent GPUs from GPU marketplaces when its proofs need them; it
+does not yet. What such a machine runs is ready:
+`ghcr.io/lichenbtc-org/licash-hub-prover` (apps/hub/Dockerfile, `--target
+prover-worker`, x86-64), the hub's prover of the same build behind an SSH
+server, as root:
+
+- `LICASH_PROVER_SSH_KEYS`: the public keys that log in, one a line.
+- `LICASH_PROVER_HOST_KEY`: the server's ed25519 key, its OpenSSH private
+  key file in base64, so that its public half can be pinned; without it,
+  one is made at each start. The image holds none.
+- `LICASH_PROVER_SSH_PORT`: 22 by default.
+
+Each job is `licash-prover-job [--within <seconds>] <command> [args]...`
+over SSH: its files in as a tar on stdin, `licash-sp1 <command>` run on
+them (`probe`, `bench`, `hp-prove`, `chain-prove`, `hp-exec`,
+`chain-exec`, with paths relative to them), and the files it made out as a
+tar on stdout (its stdout kept as `stdout`). One job runs at a time (exit
+code 75 otherwise), and a job ends with its SSH session, after `--within`
+seconds (124) or on `licash-prover-job stop`, with the GPU server it
+started. The hub verifies each proof of its statement it is given,
+whoever made it: such a machine can withhold or delay one, not forge it,
+and it sees the job's input.
+
 The hub stops, with an error, when one of its loops stops: the chain's
 watch, the tweaks' index, the deposits' gateway, the watch over payments
 out, the contracts' responder and sweeper. Run it under a supervisor that
