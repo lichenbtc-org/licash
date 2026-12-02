@@ -112,6 +112,11 @@ and a contract's recovery there is only as strong as that work.
 To build and test the library, run `cargo test --locked`. For the
 applications, run `cargo test --locked --manifest-path apps/Cargo.toml`.
 
+Run `scripts/update-dependencies.sh` to refresh compatible Cargo lockfile
+versions and remote Git hooks. This requires Cargo and prek. Review the diff
+and run `prek run --all-files` before committing. Review manifest, CI, image,
+mobile, and SP1 guest pins separately.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
