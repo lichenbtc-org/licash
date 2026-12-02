@@ -149,21 +149,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      # In the background: the builds fill the disk only once the prover's
+      # is under way, minutes in, and the removal takes two.
       - name: Room on the disk, without the toolchains this job never uses
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache
           df -h /
+          nohup sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache >/dev/null 2>&1 &
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # The prover's build, kept between runs, and left for the images job
       # below, which builds it again.
       - uses: ./.github/actions/prover-cache
-      - run: docker build -f apps/hub/Dockerfile -t licash-hub .
-      # The SSH client it reaches the machines it rents with.
+      # Built whole, as published, but not made an image: some 4 minutes of
+      # writing GB of the prover's layers that no step here runs.
+      - run: docker build -f apps/hub/Dockerfile --output type=cacheonly .
+      # The SSH client it reaches the machines it rents with, in the stage
+      # both the hub and its standby are built on.
+      - run: docker build -f apps/hub/Dockerfile --target runtime -t licash-hub .
       - run: docker run --rm --entrypoint ssh licash-hub -V
       # Its standby (apps/hub/standby.sh), on the layers just built.
-      - run: docker build -f apps/hub/Dockerfile --target standby .
+      - run: docker build -f apps/hub/Dockerfile --target standby --output type=cacheonly .
       # The prover it rents GPUs to run (apps/hub/prover-worker), reached
       # as the hub reaches it: over SSH, a job through licash-prover-job.
       - run: docker build -f apps/hub/Dockerfile --target prover-worker -t licash-hub-prover .
