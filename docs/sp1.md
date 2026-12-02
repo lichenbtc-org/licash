@@ -27,8 +27,9 @@ image, pinned by its digest, with its `succinct` toolchain, offline, from
 the commit's sources alone (not the checkout's changes), so that the same
 commit builds the same programs on any machine.
 
-For the host: Rust (stable), `protoc`, clang with libclang (bindgen), and
-Go (gnark's Groth16 prover, linked in).
+For the host: Rust (stable), `protoc` with Google's well-known protos
+(Debian's `protobuf-compiler` and `libprotobuf-dev`), clang with libclang
+(bindgen), and Go (gnark's Groth16 prover, linked in).
 
 ## Build
 

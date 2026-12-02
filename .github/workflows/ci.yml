@@ -84,9 +84,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # SP1's build: protoc for its GPU client's protocol, Go for gnark's
-      # Groth16 prover (clang and Go are the runner's).
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
+      # SP1's build: protoc and the protos it imports (libprotobuf-dev) for
+      # its GPU client's protocol, Go for gnark's Groth16 prover (clang and
+      # Go are the runner's).
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

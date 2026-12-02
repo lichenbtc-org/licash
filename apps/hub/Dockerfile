@@ -23,7 +23,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # (sp1/programs).
 FROM rust:1-trixie AS prover-amd64
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends clang libclang-dev protobuf-compiler golang-go patch \
+    && apt-get install -y --no-install-recommends clang libclang-dev protobuf-compiler libprotobuf-dev golang-go patch \
     && rm -rf /var/lib/apt/lists/*
 # Before the sources: no change of theirs fetches these again.
 # SP1's Groth16 setup, as its SDK would download it (6.2 GB, 8.4 GB
