@@ -428,7 +428,11 @@ impl Wallet {
         let kept = kept
             .find(|(_, i)| i.address == info.address)
             .map(|(url, _)| url);
-        Ok(hub(&kept.unwrap_or_else(|| url.to_owned()), &info))
+        Ok(hub(
+            &kept.unwrap_or_else(|| url.to_owned()),
+            &info,
+            self.wallet.network(),
+        ))
     }
 
     /// What the hub at `url` says of itself now, nothing kept and the hub
@@ -439,7 +443,7 @@ impl Wallet {
         let _timed = crate::log::timed("hub_says");
         let url = self.hub_url(&url)?;
         let info = self.operation(self.wallet.hub_info(&url))?;
-        Ok(hub(&url, &info))
+        Ok(hub(&url, &info, self.wallet.network()))
     }
 
     /// [`Wallet::add_hub`] again, for what the hub at `url` serves now,
@@ -475,7 +479,10 @@ impl Wallet {
     /// The hubs trusted, by URL.
     pub fn hubs(&self) -> Result<Vec<Hub>, LicashError> {
         let hubs = self.wallet.hubs()?;
-        Ok(hubs.iter().map(|(url, info)| hub(url, info)).collect())
+        Ok(hubs
+            .iter()
+            .map(|(url, info)| hub(url, info, self.wallet.network()))
+            .collect())
     }
 
     /// The hubs announced on Nostr, on the relays the hubs trusted name,
@@ -499,7 +506,7 @@ impl Wallet {
             .iter()
             .map(|h| FoundHub {
                 name: h.name.clone(),
-                hub: hub(&h.url, &h.info),
+                hub: hub(&h.url, &h.info, self.wallet.network()),
             })
             .collect())
     }
@@ -573,7 +580,7 @@ impl Wallet {
                 .iter()
                 .map(|h| FoundHub {
                     name: h.name.clone(),
-                    hub: hub(&h.url, &h.info),
+                    hub: hub(&h.url, &h.info, self.wallet.network()),
                 })
                 .collect(),
             silent: found.silent.len() as u32,
@@ -1088,7 +1095,7 @@ impl Wallet {
             .wallet
             .hubs()?
             .iter()
-            .all(|(_, info)| info.relays.is_empty())
+            .all(|(_, info)| info.mailbox_relays(self.wallet.network()).is_empty())
         {
             let inboxed = self.runtime.block_on(self.wallet.collect_inbox())?;
             for (hub, reason) in &inboxed.failed {
@@ -2242,7 +2249,7 @@ impl Wallet {
     }
 }
 
-fn hub(url: &str, info: &licash_api::Info) -> Hub {
+fn hub(url: &str, info: &licash_api::Info, network: licash::spend::ChainProfile) -> Hub {
     Hub {
         url: url.to_owned(),
         fee_base_msat: info.fees.spend.base.msat(),
@@ -2253,7 +2260,7 @@ fn hub(url: &str, info: &licash_api::Info) -> Hub {
             max: d.max,
         }),
         silent: info.tweaks.is_some(),
-        mailbox: !info.relays.is_empty(),
+        mailbox: !info.mailbox_relays(network).is_empty(),
         lock_fee: rate(info.fees.lock),
         refund_fee: rate(info.fees.refund),
         deposit_fee: info.deposits.as_ref().map(|d| rate(d.fee)),

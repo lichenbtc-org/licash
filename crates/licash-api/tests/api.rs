@@ -1785,6 +1785,36 @@ fn a_hubs_info_names_so_many_mailbox_relays_at_most() {
     assert!(read.relays.is_empty());
 }
 
+/// A hub's mailbox relays a wallet reaches are those over TLS to a public
+/// host, or onion services: any on regtest, whose relays are local.
+#[test]
+fn a_hubs_mailbox_relays_are_reached_encrypted_on_the_internet_but_on_regtest() {
+    let owner = OwnerKeys::from_seed(&[1; 32]).unwrap();
+    let mut info = Info::new(&[], owner.address(), Fees::default(), None);
+    let onion = "ws://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+    info.relays = [
+        "wss://relay.example",
+        "ws://relay.example",
+        "ws://127.0.0.1:7777",
+        "wss://192.168.1.2",
+        onion,
+    ]
+    .map(String::from)
+    .to_vec();
+    for network in [
+        ChainProfile::Core30Mainnet,
+        ChainProfile::Core30Signet,
+        ChainProfile::Mutinynet,
+    ] {
+        let reached = info.mailbox_relays(network);
+        assert_eq!(reached, ["wss://relay.example", onion], "{network:?}");
+    }
+    assert_eq!(
+        info.mailbox_relays(ChainProfile::Core30DefaultRegtest),
+        info.relays
+    );
+}
+
 #[test]
 fn a_contracts_interest_counts_the_year_its_hub_says() {
     // Bitcoin's year (144 blocks a day) is left out of the info, as hubs

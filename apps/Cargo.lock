@@ -3551,6 +3551,7 @@ dependencies = [
  "licash",
  "serde",
  "thiserror 1.0.69",
+ "url",
 ]
 
 [[package]]

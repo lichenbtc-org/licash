@@ -473,7 +473,8 @@ pub struct Info {
     /// Nostr relays its wallets' mailboxes are on: where payers send the
     /// payments of notes at this hub (NIP-17). The first [`MAX_RELAYS`]
     /// only are read, so that a hub cannot have its wallets, or payers to
-    /// them, reach any number of relays.
+    /// them, reach any number of relays; those reached are its
+    /// [`Info::mailbox_relays`].
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
@@ -520,6 +521,17 @@ impl Info {
             proof: None,
             features: Vec::new(),
         }
+    }
+
+    /// Its [`Info::relays`] a wallet on `network` reaches: those a wallet
+    /// may reach as another named them ([`host::remote_relay`]), any on
+    /// regtest, whose relays run on the machine itself.
+    pub fn mailbox_relays(&self, network: ChainProfile) -> Vec<String> {
+        let local = network == ChainProfile::Core30DefaultRegtest;
+        (self.relays.iter())
+            .filter(|relay| local || host::remote_relay(relay))
+            .cloned()
+            .collect()
     }
 
     /// What [`Info::proof`] signs: on `network`, the hub's address, the

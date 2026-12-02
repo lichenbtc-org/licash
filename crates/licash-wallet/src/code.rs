@@ -625,7 +625,7 @@ impl<T: Transport> Wallet<T> {
                 ids.push(id);
                 locations.push((id, url));
             }
-            relays |= !info.relays.is_empty();
+            relays |= !info.mailbox_relays(self.network).is_empty();
         }
         let mailbox =
             (mailbox && relays).then(|| self.keys.mailbox.x_only_public_key(&Secp256k1::new()).0);

@@ -4,6 +4,27 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+/// Whether a wallet may reach the Nostr relay `url` that another named (a
+/// hub, in its info): `wss://` of a public host ([`public_host`]), or
+/// `ws[s]://` of an onion service, whose address is its key; never one
+/// naming credentials. In clear, anyone on the way would read what passes;
+/// of a host not public, a hub would lead its wallets, and payers to them,
+/// to their own machine or network.
+pub fn remote_relay(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    let host = parsed.host_str().unwrap_or_default();
+    let onion = host.trim_end_matches('.').ends_with(".onion");
+    let credentials = !parsed.username().is_empty() || parsed.password().is_some();
+    !credentials
+        && match parsed.scheme() {
+            "wss" => onion || public_host(host),
+            "ws" => onion,
+            _ => false,
+        }
+}
+
 /// Whether `host`, as a parsed URL names it (a domain, an IPv4 address in
 /// dotted form, or an IPv6 one in brackets: `url::Url::host_str`), may be
 /// public: not an address of this machine, a private network, a link, or
@@ -118,6 +139,40 @@ mod tests {
             "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion",
         ] {
             assert!(public_host(host), "{host}");
+        }
+    }
+
+    /// A relay another names is reached over TLS to a public host, or as
+    /// an onion service: never in clear, to this machine or its networks,
+    /// however written, nor with credentials.
+    #[test]
+    fn relays_named_by_another_are_reached_encrypted_on_the_internet_only() {
+        let onion = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+        for relay in [
+            "wss://relay.example".to_owned(),
+            "wss://relay.example:443/nostr".to_owned(),
+            "WSS://Relay.Example".to_owned(),
+            "wss://1.1.1.1".to_owned(),
+            format!("ws://{onion}"),
+            format!("wss://{onion}:8080"),
+        ] {
+            assert!(remote_relay(&relay), "{relay}");
+        }
+        for relay in [
+            "ws://relay.example",
+            "https://relay.example",
+            "wss://127.0.0.1:7777",
+            "wss://0x7f.1",
+            "wss://127%2E0.0.1",
+            "wss://[::1]",
+            "wss://localhost",
+            "wss://relay.local",
+            "wss://10.0.0.5",
+            "wss://169.254.169.254",
+            "wss://user:pass@relay.example",
+            "not a url",
+        ] {
+            assert!(!remote_relay(relay), "{relay}");
         }
     }
 }

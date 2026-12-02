@@ -515,13 +515,8 @@ pub async fn plans_with<T: Transport>(
         // Providers are looked for where the wallet's hubs and the payee's
         // announce them: one serving the payee's hub may be known there only.
         let mut on = relays.clone();
-        on.extend(
-            to_info
-                .relays
-                .iter()
-                .filter(|r| !relays.contains(r))
-                .cloned(),
-        );
+        let theirs = to_info.mailbox_relays(wallet.network());
+        on.extend(theirs.into_iter().filter(|r| !relays.contains(r)));
         if on.is_empty() {
             tracing::info!(%to, "no swap: no hub names relays to find a provider on");
             continue;
@@ -1028,11 +1023,12 @@ fn take<T: Transport>(
     }
 }
 
-/// The relays `wallet`'s hubs name, each once, in the order of its hubs.
+/// The relays `wallet`'s hubs name, each once, in the order of its hubs:
+/// those it may reach ([`licash_api::Info::mailbox_relays`]).
 pub fn hub_relays<T: Transport>(wallet: &Wallet<T>) -> Result<Vec<String>, Error> {
     let mut relays: Vec<String> = Vec::new();
     for (_, info) in wallet.hubs()? {
-        for relay in info.relays {
+        for relay in info.mailbox_relays(wallet.network()) {
             if !relays.contains(&relay) {
                 relays.push(relay);
             }

@@ -457,7 +457,8 @@ link-local address, `localhost`, or a local-only name). `/v1/info` also
 names the
 relays of its wallets' mailboxes, where payers send them payments: those
 of `--nostr-relay` unless `--mailbox-relay` names others. Wallets read the
-first 8 of them only.
+first 8 of them only and, outside regtest, reach those among them that are
+`wss://` of a public host, or onion services.
 
 With `--contracts` (and `--chain` naming a Bitcoin Core node's JSON-RPC,
 with a wallet), the hub opens recovery contracts with its wallets: each

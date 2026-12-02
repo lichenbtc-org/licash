@@ -317,7 +317,8 @@ impl<T: Transport> Wallet<T> {
         for (id, mailbox, info) in rows {
             let id = hex::encode(id);
             let info: Info = serde_json::from_str(&info).map_err(invalid)?;
-            if info.relays.is_empty() {
+            let relays = info.mailbox_relays(self.network);
+            if relays.is_empty() {
                 self.mailed(&id, Err("its hub names no mailbox relays".into()))?;
                 continue;
             }
@@ -325,7 +326,7 @@ impl<T: Transport> Wallet<T> {
             due.push(Due {
                 id,
                 mailbox,
-                relays: info.relays,
+                relays,
                 payment,
             });
         }
