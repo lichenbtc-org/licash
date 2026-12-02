@@ -1653,6 +1653,37 @@ async fn a_bridge_once_open_exports_to_its_operator_only_run_closed() {
     assert!(closed.status().unwrap().frozen);
 }
 
+/// The only account anyone registered on an open bridge is no owner's:
+/// run again for its owner alone, the bridge refuses its signed export, as
+/// it would of several, and is not frozen.
+#[tokio::test]
+async fn the_only_account_of_a_bridge_once_open_is_no_owners() {
+    let net = Net::new(true).await;
+    let one = net.user(9, 50).await;
+    one.add_bridge(BRIDGE, None, true).await.unwrap();
+    let path = net.dir.path().join("bridge.sqlite");
+    let wallet = Wallet::open(&path, reaching(&net.app, &net.provider)).unwrap();
+    let config = Config {
+        open: false,
+        ..net.bridge.config().clone()
+    };
+    let closed = Arc::new(Bridge::open(wallet, config).unwrap());
+    closed.round().await.unwrap();
+    let both = Both {
+        hub: net.app.clone(),
+        bridge: licash_bridge::router(closed.clone()),
+        deaf: Arc::default(),
+        unheard: Arc::default(),
+    };
+    let user = Wallet::open(one.path(), both).unwrap();
+    let refused = user.export_bridge(BRIDGE).await;
+    assert!(
+        matches!(&refused, Err(licash_wallet::Error::Invalid(m)) if m.contains("owner")),
+        "{refused:?}"
+    );
+    assert!(!closed.status().unwrap().frozen);
+}
+
 #[tokio::test]
 async fn an_open_bridge_registers_so_many_accounts_an_hour_and_in_all() {
     let net = Net::with(Config {

@@ -547,15 +547,26 @@ impl<T: Transport> Bridge<T> {
         }
     }
 
-    /// Refused unless `key` holds the bridge's only account: its notes are
-    /// every account's, so its holder exports them by its signature only
-    /// where it is the one account. Accounts are never forgotten, so a
-    /// bridge that was ever open keeps refusing, whatever it runs as now.
-    pub(crate) fn sole_account(&self, key: &[u8; 32]) -> Result<(), Error> {
+    /// Refused unless `key` is the owner's, who registered with the
+    /// pairing code, holding the bridge's only account: its notes are every
+    /// account's, so only its owner exports them by signing, and only
+    /// where no one else holds any. An account anyone registered on an
+    /// open bridge is no owner's, even the only one: a bridge once open
+    /// exports to its operator, on its command line.
+    pub(crate) fn owner_alone(&self, key: &[u8; 32]) -> Result<(), Error> {
         self.account_id(key)?;
-        let accounts: i64 = self
-            .store
-            .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM bridge_accounts", [], |r| r.get(0))?))?;
+        let (owner, accounts) = self.store.read(|c| {
+            let accounts: i64 =
+                c.query_row("SELECT COUNT(*) FROM bridge_accounts", [], |r| r.get(0))?;
+            Ok((store::meta(c)?.owner, accounts))
+        })?;
+        if owner.as_ref() != Some(key) {
+            return Err(Error::Restricted(
+                "only the owner, registered with the pairing code, exports by signing: \
+                 its operator exports otherwise"
+                    .into(),
+            ));
+        }
         if accounts != 1 {
             return Err(Error::Restricted(
                 "a bridge of several accounts exports to its operator only".into(),
@@ -617,7 +628,7 @@ impl<T: Transport> Bridge<T> {
                 (Some(expected), Some(given)) if same(expected, given.trim()) => {}
                 _ => return Err(Error::Unauthorized("not this bridge's pairing code".into())),
             }
-            tx.execute("UPDATE bridge_meta SET pairing = NULL", [])?;
+            tx.execute("UPDATE bridge_meta SET pairing = NULL, owner = ?1", [key])?;
             // The owner's account, handed over, or made.
             let handed = tx.execute(
                 "UPDATE bridge_accounts SET key = ?1

@@ -23,6 +23,9 @@ CREATE TABLE bridge_meta (
     nostr BLOB NOT NULL CHECK (length(nostr) = 32),
     -- What its owner registers with, until registered: none once used.
     pairing TEXT,
+    -- The key that last registered with the pairing code: the owner, who
+    -- alone exports by signing. None until then, as on an open bridge.
+    owner BLOB CHECK (length(owner) = 32),
     -- Once its notes were exported to be claimed elsewhere: it pays
     -- nothing out until unfrozen.
     frozen_at INTEGER,
@@ -195,18 +198,20 @@ pub(crate) fn sql(msat: u64) -> Result<i64, Error> {
 pub(crate) struct Meta {
     pub nostr: [u8; 32],
     pub pairing: Option<String>,
+    pub owner: Option<[u8; 32]>,
     pub frozen_at: Option<i64>,
 }
 
 pub(crate) fn meta(c: &Connection) -> Result<Meta, Error> {
     Ok(c.query_row(
-        "SELECT nostr, pairing, frozen_at FROM bridge_meta WHERE id = 1",
+        "SELECT nostr, pairing, owner, frozen_at FROM bridge_meta WHERE id = 1",
         [],
         |r| {
             Ok(Meta {
                 nostr: r.get(0)?,
                 pairing: r.get(1)?,
-                frozen_at: r.get(2)?,
+                owner: r.get(2)?,
+                frozen_at: r.get(3)?,
             })
         },
     )?)

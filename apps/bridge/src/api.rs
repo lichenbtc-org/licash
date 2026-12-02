@@ -325,7 +325,7 @@ async fn export<T: Transport>(
     if s.bridge.config().open {
         return Err(Error::Restricted("an open bridge exports to its operator only".into()).into());
     }
-    s.bridge.sole_account(&key)?;
+    s.bridge.owner_alone(&key)?;
     json(s.bridge.export(&key).await)
 }
 
