@@ -730,6 +730,7 @@ async fn used(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         .wait_balance(held.saturating_sub(NOTES_UPKEEP)..=held, 30)
         .await?;
     logs(phone).await?;
+    network(phone).await?;
     guided_again(phone).await?;
     restored(phone, hub, &silent.to_string()).await
 }
@@ -895,6 +896,23 @@ async fn bridge_balance(phone: &Phone, above: u64) -> anyhow::Result<u64> {
         },
     )
     .await
+}
+
+/// Tor found on the first page of Settings, as the Network row says it is
+/// off (by default); its switch and Bitcoin behind it, and Back from Bitcoin
+/// to Network, then to the first page.
+async fn network(phone: &Phone) -> anyhow::Result<()> {
+    phone.launch().await?;
+    phone.tap("Settings").await?;
+    let row = phone.scroll_to_id("network").await?;
+    phone.wait("Tor off", 10).await?;
+    phone.tap_view(&row).await?;
+    // The switch, said by what it does.
+    phone.wait("Hides where you are, slower", 10).await?;
+    phone.tap_id("chain").await?;
+    phone.back_to("chain").await?;
+    phone.back_to("network").await?;
+    Ok(())
 }
 
 /// The onboarding again, from Settings, for a wallet holding and protected
