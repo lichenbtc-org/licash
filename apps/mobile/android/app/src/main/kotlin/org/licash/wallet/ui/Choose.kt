@@ -11,6 +11,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -135,7 +136,7 @@ internal fun coinSplit(coin: ULong, cost: ULong, reserve: ULong, funded: ULong):
  * funding most. The hub funds the room beyond her part, at its interest.
  */
 internal enum class Intent(val label: String, val says: String, val halves: ULong) {
-    PAY("Pay", "Your deposit only, the hub adding nothing. It costs the least.", 0uL),
+    PAY("Pay", "Only what you put in. It costs the least.", 0uL),
     BOTH("Both", "Room for half as much again, to receive too. The hub funds the rest.", 3uL),
     RECEIVE("Receive", "Room to receive twice what you put in. The hub funds most of it.", 6uL),
 }
@@ -229,12 +230,8 @@ internal fun cashOutOwn(
 /**
  * With no coin on Bitcoin that pays for it, the coin to cash out to herself
  * first to protect the `missing` sat at a hub not protected yet, mostly of
- * the hub's funds (under More: [cashOutOwn] at first): one paying the price
- * of a cap of half again them (`capAtLeast`, as [contractCapAtLeast]; else
- * the `largest`) and [FIXED_PART], her part, the hub funding the rest. If a
- * contract of that cap does not take it whole (`fit` of a coin at a least
- * cap, as [contractFit]), as a hub bounding the cap by the coin refuses,
- * the `least`. None with nothing missing.
+ * the hub's funds (her balance used less, [cashOutOwn] at first): as
+ * [cashOutAt] a cover of half again them.
  */
 internal fun cashOutFirst(
     least: ULong,
@@ -243,14 +240,135 @@ internal fun cashOutFirst(
     price: (cap: ULong, funded: ULong) -> ULong,
     capAtLeast: (sat: ULong) -> ULong?,
     fit: (coin: ULong, least: ULong) -> ContractFit?,
+): CashOutFirst? = cashOutAt(least, largest, missing, price, capAtLeast, missing + missing / 2uL, fit)
+
+/**
+ * The coin to cash out to herself first to protect the `missing` sat at a
+ * hub not protected yet, mostly of the hub's funds: one paying the price of
+ * a cap of `asked` sat at least (`capAtLeast`, as [contractCapAtLeast];
+ * else the `largest`) and [FIXED_PART], her part, the hub funding the rest.
+ * If a contract of that cap does not take it whole (`fit` of a coin at a
+ * least cap, as [contractFit]), as a hub bounding the cap by the coin
+ * refuses, the `least`. None with nothing missing.
+ */
+internal fun cashOutAt(
+    least: ULong,
+    largest: ULong,
+    missing: ULong,
+    price: (cap: ULong, funded: ULong) -> ULong,
+    capAtLeast: (sat: ULong) -> ULong?,
+    asked: ULong,
+    fit: (coin: ULong, least: ULong) -> ContractFit?,
 ): CashOutFirst? {
     if (missing == 0uL || largest < least) return null
-    val wanted = capAtLeast(missing + missing / 2uL) ?: largest
+    val wanted = capAtLeast(asked) ?: largest
     return listOf(wanted, least).distinct().firstNotNullOfOrNull { cap ->
         val coin = price(cap, FIXED_PART) + FIXED_PART
         fit(coin, cap)?.takeIf { it.cap == cap }?.let { CashOutFirst(cap, coin, it.funded) }
     }
 }
+
+/**
+ * A hub's contracts over some blocks, as the core prices and fits them
+ * ([termsOf]): apart, to size one without the core in tests.
+ */
+internal interface Terms {
+    /** The contract a coin of `coin` sat pays for whole, of `least` sat at least ([contractFit]). */
+    fun fit(coin: ULong, least: ULong): ContractFit?
+
+    /** What a cap of `cap` sat costs, `funded` of it hers, the reserve with it ([contractPrice]). */
+    fun price(cap: ULong, funded: ULong): ULong
+
+    /** The smallest cap of `sat` at least ([contractCapAtLeast]). */
+    fun capAtLeast(sat: ULong): ULong?
+
+    /** The largest cap a coin of `coin` sat pays for ([contractMaxCap]). */
+    fun maxCap(coin: ULong): ULong?
+}
+
+/** The [Terms] of `range` over `blocks`, as `q` quotes them. */
+internal fun termsOf(q: ContractQuote, range: ContractRange, blocks: UInt): Terms = object : Terms {
+    override fun fit(coin: ULong, least: ULong) =
+        contractFit(range, blocks, coin, least, 0uL, q.dust, q.denominations, q.fundedNotes)
+
+    override fun price(cap: ULong, funded: ULong) = contractPrice(range, cap, blocks, funded)
+    override fun capAtLeast(sat: ULong) = contractCapAtLeast(range, sat)
+    override fun maxCap(coin: ULong) = contractMaxCap(range, coin)
+}
+
+/**
+ * A contract sized, and the coin paying it whole: `coin`, one held on
+ * Bitcoin, or none for one of `value` sat to be bought with her balance at
+ * the hub first. It covers up to `cap`, `funded` of it hers, back into her
+ * balance; she may slide its cover from `low` to `high`.
+ */
+internal data class Sized(
+    val coin: DepositCoin?,
+    val value: ULong,
+    val cap: ULong,
+    val funded: ULong,
+    val low: ULong,
+    val high: ULong,
+) {
+    /** Paid for with her balance: a coin bought first. */
+    val bought: Boolean get() = coin == null
+
+    /** What `now` at the hub is once it opens: a coin bought out of what is held there, her part back. */
+    fun after(now: HubCover): HubCover {
+        val left = if (bought) now.copy(held = now.held - minOf(now.held, value)) else now
+        return coverAfter(left, cap, funded)
+    }
+}
+
+/**
+ * The contract offered, sized the same way whatever pays it, for `intent`
+ * unless she `asked` a cover herself. Paid by `coin`, held on Bitcoin, if
+ * one fits ([intentFit], [fitFor]). Else, if she `buys` one with her
+ * balance, the `missing` sat at the hub not protected yet: the coin of
+ * [cashOutOwn], all of it hers but its price, its cover sized as for a
+ * coin; or, using `less` of her balance or once that fits none, the coin
+ * of [cashOutAt], the price and a small part, the hub funding the rest
+ * of the same cover. None if nothing pays one.
+ */
+internal fun sized(
+    terms: Terms,
+    least: ULong,
+    largest: ULong,
+    coin: DepositCoin?,
+    missing: ULong,
+    buys: Boolean,
+    intent: Intent,
+    asked: ULong?,
+    less: Boolean,
+): Sized? {
+    // From her part's own cover to the largest a coin of `value` pays.
+    fun sized(c: DepositCoin?, value: ULong, own: ULong, fit: ContractFit): Sized {
+        val most = terms.maxCap(value) ?: least
+        return Sized(c, value, fit.cap, fit.funded, own, maxOf(own, minOf(most, largest)))
+    }
+    if (coin != null) {
+        val own = terms.fit(coin.value, 0uL) ?: return null
+        val most = terms.maxCap(coin.value) ?: least
+        val at = { l: ULong -> terms.fit(coin.value, l) }
+        val fit = asked?.let { fitFor(it, most, at) } ?: intentFit(coin.value, missing, intent, most, at)
+        return fit?.let { sized(coin, coin.value, own.cap, it) }
+    }
+    if (!buys) return null
+    // What she puts in is what the hub holds of hers not protected yet.
+    val wanted = asked ?: intentLeast(0uL, missing, intent)
+    val own = cashOutOwn(least, largest, missing, terms::price, terms::fit)?.let { o ->
+        val most = terms.maxCap(o.coin) ?: least
+        fitFor(wanted, most) { terms.fit(o.coin, it) }?.let { sized(null, o.coin, o.cap, it) }
+    }
+    if (own != null && !less) return own
+    // Less of hers, the same cover.
+    val first = cashOutAt(least, largest, missing, terms::price, terms::capAtLeast, own?.cap ?: wanted, terms::fit)
+        ?: return null
+    return Sized(null, first.coin, first.cap, first.funded, least, maxOf(least, largest))
+}
+
+/** Paying for a contract with her balance refused, of a coin of `coin` sat: `why`, said under it while asked of that coin. */
+internal data class Refused(val coin: ULong, val why: String)
 
 /**
  * How long, at most, her money takes to come back onchain should the hub
@@ -266,7 +384,7 @@ internal fun ExitLine(blocks: UInt) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Line(
             "If the hub goes silent",
-            "back within ${span(blocks.toLong(), blockSecs)}",
+            "back in ${span(blocks.toLong(), blockSecs)}",
             Modifier.weight(1f),
             tag = "contract-exit",
             valueColor = lerp(colors.onSurfaceVariant, colors.error, tint),
@@ -311,25 +429,32 @@ internal fun ChooseSheet(
     cashOut: ((ULong) -> Unit)? = null,
     intent: Intent = Intent.PAY,
     chooseIntent: (Intent) -> Unit = {},
+    asking: Boolean = false,
+    refused: Refused? = null,
 ) {
     Sheet(title, dismiss) {
-        Choosing(q, range, coins, ready, cover, open, hub, verb, decline, payWithNotes, cashOut, intent, chooseIntent)
+        Choosing(
+            q, range, coins, ready, cover, open, hub, verb, decline, payWithNotes, cashOut, intent, chooseIntent,
+            asking, refused,
+        )
     }
 }
 
 /**
  * Protection of terms chosen within what its hub allows, as rows of the
- * column it is in, a sheet's or a page's. First what is
- * protected at the hub once it opens (`cover`, the hub's now, with it), then
- * what it covers: of the coin on Bitcoin paying it whole, the smallest at
- * first, her part of it only unless she asks the hub for more (her intent,
- * or as much as she likes). Then what it costs, the reserve, hers and
- * refundable, and what of the coin joins her balance once its funding
- * confirms: the coin is spent whole. How long, and the cost itemized, under
- * More. Offered unasked, it can be declined. Not paid for until the app is
- * caught up with Bitcoin (`ready`), as opening it needs: else it waits for it.
- *
- * With no coin to pay it, she is told to cash out to herself first.
+ * column it is in, a sheet's or a page's, laid out the same whatever pays
+ * it ([sized]): a coin held on Bitcoin, the smallest that fits at first, or
+ * else one bought with her balance at the hub (`payWithNotes`). First what
+ * is protected at the hub once it opens (`cover`, the hub's now, with it),
+ * then what it is for, which sizes it, then a line each of what it covers,
+ * how long, what it costs, the reserve, hers and refundable, what of the
+ * coin joins her balance, and what pays it. Under More, how long and how
+ * much exactly, the cost itemized, how long her money takes back should
+ * the hub go silent (in sight if long), and with no coin, using less of her
+ * balance or cashing out to herself by hand instead. One button pays it.
+ * Offered unasked, it can be declined. Not paid for until the app is
+ * caught up with Bitcoin (`ready`), as opening it needs: else it waits for
+ * it.
  */
 @Composable
 internal fun Choosing(
@@ -343,13 +468,16 @@ internal fun Choosing(
     hub: String,
     verb: String = "Protect",
     decline: (() -> Unit)? = null,
-    // With no coin paying it: one paid for with notes, of so large a cover over so many blocks, a coin of so many sat at least.
+    // With no coin paying it: one paid for with her balance, of so large a cover over so many blocks, a coin of so many sat at least.
     payWithNotes: ((cap: ULong, blocks: UInt, coin: ULong) -> Unit)? = null,
     // With no coin paying it: cashing out a coin of so many sat to herself first, to pay it.
     cashOut: ((ULong) -> Unit)? = null,
     // What it is mostly for, sizing it at first, and where her choice is kept.
     intent: Intent = Intent.PAY,
     chooseIntent: (Intent) -> Unit = {},
+    // Paying with her balance: asked, and refused if it was.
+    asking: Boolean = false,
+    refused: Refused? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val download = android.text.format.Formatter.formatShortFileSize(LocalContext.current, q.download.toLong())
@@ -364,209 +492,144 @@ internal fun Choosing(
     // chose it, else as her intent sizes it.
     var chosenCap by remember(q) { mutableStateOf<ULong?>(null) }
     var picked by remember(q) { mutableStateOf(intent) }
-    val ownFit = coin?.let { fitAt(q, range, blocks, it) }
-    val most = coin?.let { contractMaxCap(range, it.value) } ?: range.minCap
-    val fit = coin?.let { c ->
-        val at = { least: ULong -> fitAt(q, range, blocks, c, least) }
-        when (val asked = chosenCap) {
-            null -> intentFit(c.value, cover.missing, picked, most, at)
-            else -> fitFor(asked, most, at)
-        }
+    // With no coin: as little of her balance moved as the hub lets.
+    var less by remember(q) { mutableStateOf(false) }
+    val terms = termsOf(q, range, blocks)
+    val size = { asLess: Boolean ->
+        sized(terms, range.minCap, range.maxCap, coin, cover.missing, payWithNotes != null, picked, chosenCap, asLess)
     }
-    // The covers she may ask of it, from her part's own to the largest the hub allows.
-    val low = ownFit?.cap ?: range.minCap
-    val high = maxOf(low, minOf(most, range.maxCap))
-    val capped = fit?.cap ?: range.minCap
-    val funded = fit?.funded ?: 0uL
-    // What the hub is paid: its fee and interest, then the reserve, hers.
-    val price = contractPrice(range, capped, blocks, funded)
-    val fee = contractFee(range, capped, blocks, funded)
-    val cost = fee.cost()
+    val s = size(less)
     // It stops protecting a little before it ends.
     val protectsFor = if (blocks > q.afterAssert) blocks - q.afterAssert else 0u
-    // None paying it: what she holds here protected by a coin cashed out to
-    // herself first, of her own at first; mostly the hub's under More.
-    val priced = { c: ULong, f: ULong -> contractPrice(range, c, blocks, f) }
-    val fitted = { v: ULong, least: ULong ->
-        contractFit(range, blocks, v, least, 0uL, q.dust, q.denominations, q.fundedNotes)
-    }
-    val capAtLeast = { sat: ULong -> contractCapAtLeast(range, sat) }
-    val (least, largest) = range.minCap to range.maxCap
-    val own = if (fit == null && cashOut != null) cashOutOwn(least, largest, cover.missing, priced, fitted) else null
-    val hubs = if (fit == null && cashOut != null) {
-        cashOutFirst(least, largest, cover.missing, priced, capAtLeast, fitted)
-    } else {
-        null
-    }
-    val first = own ?: hubs
-    val mostlyHubs = hubs?.takeIf { own != null && it != own }
-    if (fit != null || first != null) {
-        // Cashed out first, what she holds here less the coin, her part of it back.
-        val after = if (first != null) {
-            coverAfter(cover.copy(held = cover.held - minOf(cover.held, first.coin)), first.cap, first.funded)
-        } else {
-            coverAfter(cover, capped, funded)
-        }
-        CoverBar(after, Modifier.padding(top = 4.dp, bottom = 6.dp))
-        after.says?.let {
-            Text(
-                "At $hub then: ${it.replaceFirstChar { c -> c.lowercase() }}",
-                modifier = Modifier.padding(bottom = 8.dp).testTag("contract-after"),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-        }
-    }
-    Line("Covers up to", sat(first?.cap ?: capped), tag = "quote-cap")
-    if (fit != null && coin != null) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FeeLine(
-                "Cost", cost, capped, tag = "quote-price", value = sat(cost),
-                breakdown = contractCost(range, capped, fee, funded), modifier = Modifier.weight(1f),
-            )
-            Info("Interest", INTEREST_MEANS)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Line("Reserve, refundable", sat(range.reserve), Modifier.weight(1f), tag = "contract-reserve")
-            Info("Reserve", RESERVE_MEANS)
-        }
-        Line("Into your balance", sat(funded), tag = "contract-funded")
+    val warned = exitWarning(q.exitBlocks, blockSecs) != null
+    if (s == null) {
         Text(
-            coinSplit(coin.value, cost, range.reserve, funded),
-            modifier = Modifier.padding(vertical = 4.dp).testTag("contract-split"),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-        )
-    }
-    Line("For", span(protectsFor.toLong(), blockSecs), tag = "quote-for")
-    ExitLine(q.exitBlocks)
-    if (first != null && cashOut != null) {
-        val firstFee = contractFee(range, first.cap, blocks, first.funded)
-        FeeLine(
-            "Cost", firstFee.cost(), first.cap, tag = "quote-price", value = sat(firstFee.cost()),
-            breakdown = contractCost(range, first.cap, firstFee, first.funded),
-        )
-        Line("Reserve, refundable", sat(range.reserve), tag = "contract-reserve")
-        if (payWithNotes != null) {
-            Say(PAY_WITH_NOTES)
-            BigButton("Pay ${sat(first.coin)} from notes", Modifier.fillMaxWidth().testTag("pay-with-notes")) {
-                payWithNotes(first.cap, blocks, first.coin)
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        Say(CASH_OUT_FIRST)
-        BigButton(
-            "Cash out ${sat(first.coin)} to yourself",
-            Modifier.fillMaxWidth().testTag("cash-out-first"),
-            quiet = payWithNotes != null,
-        ) {
-            cashOut(first.coin)
-        }
-    } else if (coin == null && coins.isEmpty()) {
-        Say("Paid from Bitcoin you hold, and you hold none yet. Receive some onchain, or cash out to yourself, then protect.")
-    } else if (fit == null) {
-        Text(
-            NO_FIT,
+            if (coins.isEmpty()) NO_COIN else NO_FIT,
             modifier = Modifier.padding(vertical = 8.dp).testTag("contract-problem"),
             style = MaterialTheme.typography.bodyMedium,
             color = colors.error,
         )
+        Line("Lasts", span(protectsFor.toLong(), blockSecs), tag = "quote-for")
+        if (warned) ExitLine(q.exitBlocks)
+        More(modifier = Modifier.testTag("contract-more")) {
+            Lasting(blocks, range) { blocks = it }
+            if (!warned) ExitLine(q.exitBlocks)
+        }
+        Worth(q.mock)
+        decline?.let {
+            Spacer(Modifier.height(8.dp))
+            BigButton("Not now", Modifier.fillMaxWidth().testTag("decline-offer"), quiet = true, onClick = it)
+        }
+        return
     }
+    // What the hub is paid: its fee and interest, then the reserve, hers.
+    val price = contractPrice(range, s.cap, blocks, s.funded)
+    val fee = contractFee(range, s.cap, blocks, s.funded)
+    val cost = fee.cost()
+    val after = s.after(cover)
+    CoverBar(after, Modifier.padding(top = 4.dp, bottom = 6.dp))
+    after.says?.let {
+        Text(
+            "At $hub then: ${it.replaceFirstChar { c -> c.lowercase() }}",
+            modifier = Modifier.padding(bottom = 8.dp).testTag("contract-after"),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+    }
+    // Its size, after what it costs: at first her part only; larger, by
+    // what it is for or as much as she likes under More, the hub funds
+    // more of it, room to be paid more at its interest.
+    if (s.high > s.low) {
+        Text("What is it for?", modifier = Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyLarge)
+        Segmented(
+            Intent.entries.map { it.label },
+            picked.ordinal,
+            Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("contract-intent"),
+        ) {
+            picked = Intent.entries[it]
+            chosenCap = null
+            chooseIntent(picked)
+        }
+        Text(
+            if (chosenCap == null) picked.says else "$PROTECTED_AMOUNT chosen under More.",
+            modifier = Modifier.padding(bottom = 4.dp).testTag("intent-says"),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+    }
+    Line("Covers up to", sat(s.cap), tag = "quote-cap")
+    Line("Lasts", span(protectsFor.toLong(), blockSecs), tag = "quote-for")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FeeLine(
+            "Cost", cost, s.cap, tag = "quote-price", value = sat(cost),
+            breakdown = contractCost(range, s.cap, fee, s.funded), modifier = Modifier.weight(1f),
+        )
+        Info("Interest", INTEREST_MEANS)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Line("Refundable reserve", sat(range.reserve), Modifier.weight(1f), tag = "contract-reserve")
+        Info("Reserve", RESERVE_MEANS)
+    }
+    Line("Into your balance", sat(s.funded), tag = "contract-funded")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Line(
+            if (s.bought) "From your balance" else "Paid with",
+            if (s.bought) sat(s.value) else "${sat(s.value)} onchain",
+            Modifier.weight(1f),
+            tag = "contract-paid-with",
+        )
+        Info("What pays for it", paidWith(s, hub, cost, range.reserve))
+    }
+    if (warned) ExitLine(q.exitBlocks)
     More(modifier = Modifier.testTag("contract-more")) {
-        if (range.maxBlocks > range.minBlocks) {
-            Text("How long", modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
-            Slider(
-                value = blocks.toFloat(),
-                onValueChange = { blocks = blocksAt(it, range.minBlocks, range.maxBlocks) },
-                valueRange = range.minBlocks.toFloat()..range.maxBlocks.toFloat(),
-                modifier = Modifier.testTag("contract-blocks"),
-            )
-        }
-        if (fit != null) {
-            Line("The hub's part", sat(capped - funded), tag = "contract-hub-part")
-            Line("Opening fee", sat(fee.opening), tag = "contract-opening-fee")
+        Lasting(blocks, range) { blocks = it }
+        Line("The hub's part", sat(s.cap - s.funded), tag = "contract-hub-part")
+        Line("Opening fee", sat(fee.opening), tag = "contract-opening-fee")
+        Line(
+            "Interest",
+            "${sat(fee.interest)} · ${percent(range.ppmYear.toULong())} a year of ${digits(s.cap - s.funded)}",
+            tag = "contract-interest",
+        )
+        if (s.funded > 0uL && (range.ppmYearFunded > 0u || fee.interestFunded > 0uL)) {
             Line(
-                "Interest",
-                "${sat(fee.interest)} · ${percent(range.ppmYear.toULong())} a year of ${digits(capped - funded)}",
-                tag = "contract-interest",
+                "Interest on yours",
+                "${sat(fee.interestFunded)} · ${percent(range.ppmYearFunded.toULong())} a year",
+                tag = "contract-interest-funded",
             )
-            if (funded > 0uL && (range.ppmYearFunded > 0u || fee.interestFunded > 0uL)) {
-                Line(
-                    "Interest on yours",
-                    "${sat(fee.interestFunded)} · ${percent(range.ppmYearFunded.toULong())} a year",
-                    tag = "contract-interest-funded",
-                )
-            }
         }
-        // Its size, after what it costs: at first her part only; larger, by
-        // what it is for or as much as she likes, the hub funds more of it,
-        // room to be paid more at its interest.
-        if (fit != null && high > low) {
-            Text("What it is for", modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
-            Segmented(
-                Intent.entries.map { it.label },
-                picked.ordinal,
-                Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("contract-intent"),
-            ) {
-                picked = Intent.entries[it]
-                chosenCap = null
-                chooseIntent(picked)
-            }
-            Text(
-                if (chosenCap == null) picked.says else "$PROTECTED_AMOUNT chosen below.",
-                modifier = Modifier.padding(bottom = 4.dp).testTag("intent-says"),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
+        if (s.high > s.low) {
             Text(PROTECTED_AMOUNT, modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
             Slider(
-                value = capped.coerceIn(low, high).toFloat(),
-                onValueChange = { chosenCap = capAt(it, low, high) },
-                valueRange = low.toFloat()..high.toFloat(),
+                value = s.cap.coerceIn(s.low, s.high).toFloat(),
+                onValueChange = { chosenCap = capAt(it, s.low, s.high) },
+                valueRange = s.low.toFloat()..s.high.toFloat(),
                 modifier = Modifier.testTag("contract-cap"),
             )
         }
-        if (fit != null && coin != null) {
-            if (payers.size > 1) {
-                Text("Paid with", modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    for (c in payers) {
-                        FilterChip(
-                            selected = c == coin,
-                            onClick = { chosenCoin = c },
-                            label = { Text(sat(c.value)) },
-                            modifier = Modifier.padding(end = 8.dp).testTag("contract-coin"),
-                        )
-                    }
-                }
-            } else {
-                Line("Paid with", "${sat(coin.value)} onchain", tag = "contract-paid-with")
-            }
-        }
-        // Cashed out first: less of hers, the hub funding nearly all of it at its interest.
-        if (mostlyHubs != null && cashOut != null) {
-            val fee = contractFee(range, mostlyHubs.cap, blocks, mostlyHubs.funded)
-            Text("Mostly the hub's", modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
-            Say(MOSTLY_THE_HUBS)
-            Line("Covers up to", sat(mostlyHubs.cap), tag = "hubs-cap")
-            Line("Cost", sat(fee.cost()), tag = "hubs-price")
-            if (payWithNotes != null) {
-                BigButton(
-                    "Pay ${sat(mostlyHubs.coin)} from notes",
-                    Modifier.fillMaxWidth().padding(top = 8.dp).testTag("pay-hubs-with-notes"),
-                    quiet = true,
-                ) {
-                    payWithNotes(mostlyHubs.cap, blocks, mostlyHubs.coin)
+        // With no coin: less of her balance moved, the hub funding nearly
+        // all of the same cover at its interest; or a coin cashed out by hand.
+        if (s.bought) {
+            Toggle("Use less of your balance", less, sub = USE_LESS) { less = it }
+            cashOut?.let { out ->
+                TextButton(onClick = { out(s.value) }, modifier = Modifier.testTag("cash-out-first")) {
+                    Text("Cash out ${sat(s.value)} to yourself instead")
                 }
             }
-            BigButton(
-                "Cash out ${sat(mostlyHubs.coin)} to yourself",
-                Modifier.fillMaxWidth().padding(top = 8.dp).testTag("cash-out-hubs"),
-                quiet = true,
-            ) {
-                cashOut(mostlyHubs.coin)
+        }
+        if (payers.size > 1) {
+            Text("Paid with", modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                for (c in payers) {
+                    FilterChip(
+                        selected = c == coin,
+                        onClick = { chosenCoin = c },
+                        label = { Text(sat(c.value)) },
+                        modifier = Modifier.padding(end = 8.dp).testTag("contract-coin"),
+                    )
+                }
             }
         }
+        if (!warned) ExitLine(q.exitBlocks)
         Line("Takes", "$SETUP_TAKES · $download")
     }
     val now = System.currentTimeMillis() / 1000
@@ -577,14 +640,35 @@ internal fun Choosing(
         color = colors.onSurfaceVariant,
     )
     Worth(q.mock)
+    // Paying with her balance refused for this coin: why, and what else to try.
+    refused?.takeIf { s.bought && it.coin == s.value }?.let { r ->
+        Text(
+            "$BOUGHT_BY ${r.why}",
+            modifier = Modifier.padding(vertical = 8.dp).testTag("contract-problem"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.error,
+        )
+        val smaller = if (less) null else size(true)?.takeIf { it.value < s.value }
+        if (smaller != null) {
+            TextButton(onClick = { less = true }, modifier = Modifier.testTag("contract-less")) {
+                Text("Move out only ${sat(smaller.value)} instead")
+            }
+        } else {
+            Say(RECEIVE_INSTEAD)
+        }
+    }
     Spacer(Modifier.height(8.dp))
-    if (coin != null) {
-        BigButton(
-            "$verb for ${sat(cost)}",
-            Modifier.fillMaxWidth().testTag("protect"),
-            enabled = fit != null,
-        ) {
-            open(Chosen(capped, blocks, coin.outpoint), price)
+    if (s.bought) {
+        payWithNotes?.let { pay ->
+            BigButton(
+                if (asking) "Asking…" else "$verb for ${sat(cost)}",
+                Modifier.fillMaxWidth().testTag("pay-with-notes"),
+                busy = asking,
+            ) { pay(s.cap, blocks, s.value) }
+        }
+    } else {
+        BigButton("$verb for ${sat(cost)}", Modifier.fillMaxWidth().testTag("protect")) {
+            s.coin?.let { open(Chosen(s.cap, blocks, it.outpoint), price) }
         }
         // Behind Bitcoin: asked now all the same, set up once caught up.
         if (!ready) {
@@ -602,6 +686,35 @@ internal fun Choosing(
     }
 }
 
+/** How long a contract lasts, chosen on a slider in whole days within `range`, if it allows more than one. */
+@Composable
+private fun Lasting(blocks: UInt, range: ContractRange, choose: (UInt) -> Unit) {
+    if (range.maxBlocks <= range.minBlocks) return
+    Text("How long", modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
+    Slider(
+        value = blocks.toFloat(),
+        onValueChange = { choose(blocksAt(it, range.minBlocks, range.maxBlocks)) },
+        valueRange = range.minBlocks.toFloat()..range.maxBlocks.toFloat(),
+        modifier = Modifier.testTag("contract-blocks"),
+    )
+}
+
+/**
+ * What pays for a contract sized `s` at `hub`, behind its (i): the coin
+ * held, or one a swap provider sends for her balance there, then where it
+ * goes ([coinSplit]) of its `cost` and `reserve`.
+ */
+internal fun paidWith(s: Sized, hub: String, cost: ULong, reserve: ULong): String {
+    val split = coinSplit(s.value, cost, reserve, s.funded)
+    return if (s.bought) {
+        "Protection is paid with a coin onchain. A swap provider sends one of ${sat(s.value)} to this wallet " +
+            "for your balance at $hub, its fee shown before you pay, and protection is set up on it once it " +
+            "confirms. Should it not be, the coin stays yours. $split"
+    } else {
+        "One coin you hold onchain, spent whole. $split"
+    }
+}
+
 /** Said under the button opening a vault while the app is behind Bitcoin. */
 internal const val OPENS_ONCE_CAUGHT_UP = "The app is still catching up with Bitcoin. Your vault starts opening " +
     "as soon as it has, and you can cancel until then."
@@ -609,17 +722,23 @@ internal const val OPENS_ONCE_CAUGHT_UP = "The app is still catching up with Bit
 /** What a protection's size is called where it is chosen: the most it protects. */
 internal const val PROTECTED_AMOUNT = "Protected amount"
 
-/** How protecting what she holds is paid for with no coin on Bitcoin: one cashed out to herself, then. */
-internal const val CASH_OUT_FIRST = "None of your bitcoin pays for this. Cash out this much to yourself, then " +
-    "protect with it once it arrives. Beyond the cost and the reserve, it comes back to your balance."
+/** Using less of her balance to protect it, with no coin: under its switch. */
+internal const val USE_LESS = "The same protection, moving out only the cost, the reserve and 1,000 sat. " +
+    "The hub funds nearly all of it and charges interest on it, so it costs more."
 
-/** Protecting what she holds at a hub mostly with the hub's funds, under More. */
-internal const val MOSTLY_THE_HUBS = "Or move out only the cost, the reserve and 1,000 sat: the hub funds nearly " +
-    "all of the protection and charges its interest on it. It costs more, but less of your money moves."
+/** Before why paying with her balance was refused: what it needed. */
+internal const val BOUGHT_BY = "A swap provider turns your balance into the onchain coin that pays for this."
 
-/** Paying for a coin with notes, then protecting with it, in one step. */
+/** Said once paying with her balance is refused and nothing smaller is: what else pays. */
+internal const val RECEIVE_INSTEAD = "Or receive bitcoin onchain, then protect with it."
+
+/** Paying for a coin with notes, then protecting with it, in one step: said where a hub's terms are fixed ([ProtectSheet]). */
 internal const val PAY_WITH_NOTES = "Or pay for it with your notes here: a swap provider sends this much to " +
     "this wallet onchain, and protection is set up on it once it confirms. Should it not be, the coin stays yours."
+
+/** Why no coin pays for a contract, none held. */
+internal const val NO_COIN = "Paid from bitcoin you hold onchain, and you hold none yet. Receive some onchain, " +
+    "or cash out to yourself, then protect."
 
 /** Why no coin pays for a contract: each is spent whole, so short of the price or beyond what the largest takes. */
 internal const val NO_FIT = "No contract of this hub takes a coin of yours whole: each is short of the price, " +
