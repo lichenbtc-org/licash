@@ -712,7 +712,12 @@ async fn a_spend_of_one_coin_never_joins_another() {
     assert_eq!(paying(25_000), Some(coin(30_000)));
     assert_eq!(paying(35_000), None);
 
-    // One coin, its change back; another not free refused.
+    // One coin, its change back; another not free refused. Its fee known
+    // before, nothing recorded.
+    let told = s
+        .wallet
+        .silent_spend_fee(&payee, coin(20_000), Some(10_000), rate())
+        .unwrap();
     let spend = s
         .wallet
         .spend_silent_coin(elsewhere(), coin(20_000), Some(10_000), rate())
@@ -720,6 +725,8 @@ async fn a_spend_of_one_coin_never_joins_another() {
     assert_signed(&s.chain.lock().unwrap(), &spend);
     assert_eq!((spend.input.len(), spend.output.len()), (1, 2));
     assert_eq!(spend.input[0].previous_output, coin(20_000));
+    let paid: u64 = spend.output.iter().map(|o| o.value.to_sat()).sum();
+    assert_eq!(told, (10_000, 20_000 - paid));
     let again = s
         .wallet
         .spend_silent_coin(elsewhere(), coin(20_000), Some(1_000), rate());
@@ -731,6 +738,9 @@ async fn a_spend_of_one_coin_never_joins_another() {
     assert!(matches!(more, Err(Error::Insufficient { .. })), "{more:?}");
 
     // All of one: no change.
+    let told = s
+        .wallet
+        .silent_spend_fee(&payee, coin(30_000), None, rate());
     let all = s
         .wallet
         .spend_silent_coin(elsewhere(), coin(30_000), None, rate())
@@ -738,6 +748,7 @@ async fn a_spend_of_one_coin_never_joins_another() {
     assert_eq!((all.input.len(), all.output.len()), (1, 1));
     let fee = rate().fee_wu(all.weight()).unwrap().to_sat();
     assert_eq!(all.output[0].value.to_sat(), 30_000 - fee);
+    assert_eq!(told.unwrap(), (30_000 - fee, fee));
 }
 
 #[tokio::test]

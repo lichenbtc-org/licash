@@ -1760,6 +1760,27 @@ impl<T: Transport> Wallet<T> {
         self.spend_silent_from(to.into(), amount, rate, Coins::One(coin))
     }
 
+    /// What [`Wallet::spend_silent_coin`] of the same arguments would pay
+    /// `to` and its fee, without signing or recording anything: an owner
+    /// can be told both before the coin is spent.
+    pub fn silent_spend_fee(
+        &self,
+        to: &Payee,
+        coin: OutPoint,
+        amount: Option<u64>,
+        rate: FeeRate,
+    ) -> Result<(u64, u64), Error> {
+        let script = match to {
+            Payee::Script(script) => script.clone(),
+            Payee::Silent(_) => any_taproot(),
+        };
+        let held = Coins::One(coin).of(self.store.read(free_coins)?)?;
+        let plan = plan(&held, &script, amount, rate)?;
+        let spent = plan.inputs.iter().map(|h| h.value).sum::<u64>();
+        let fee = spent - plan.pay - plan.change.unwrap_or(0);
+        Ok((plan.pay, fee))
+    }
+
     /// The largest of the wallet's free coins, if it pays `amount` to `to`
     /// alone, the fee at `rate` on top ([`Wallet::spend_silent_coin`]):
     /// none if no one coin does.
@@ -1926,12 +1947,41 @@ impl<T: Transport> Wallet<T> {
         coin: OutPoint,
         rate: FeeRate,
     ) -> Result<(Deposit, Transaction), Error> {
+        let amount = self.silent_deposit_quote(provider, url, coin, rate).await?;
+        self.deposit_silent_for(provider, url, coin, rate, amount)
+            .await
+    }
+
+    /// The notes [`Wallet::deposit_silent_through`] of the same arguments
+    /// would get for the coin, as the provider's terms say now: nothing
+    /// asked of it, nor recorded.
+    pub async fn silent_deposit_quote(
+        &self,
+        provider: &str,
+        url: &str,
+        coin: OutPoint,
+        rate: FeeRate,
+    ) -> Result<u64, Error> {
         let offer = self.deposit_offer(provider, url).await?;
         let terms = offer.terms;
         let least = least_deposited_through(&terms, rate);
         let (amount, _) = self.whole(coin, rate, (terms.min, offer.max), least, provider, |a| {
             Some(terms.pays(a))
         })?;
+        Ok(amount)
+    }
+
+    /// [`Wallet::deposit_silent_through`] for `amount` of notes, as quoted
+    /// ([`Wallet::silent_deposit_quote`]): refused, the coin left free,
+    /// should the provider now ask the coin pay less than all of it.
+    pub async fn deposit_silent_for(
+        &self,
+        provider: &str,
+        url: &str,
+        coin: OutPoint,
+        rate: FeeRate,
+        amount: u64,
+    ) -> Result<(Deposit, Transaction), Error> {
         let deposit = self.deposit_through(provider, url, amount).await?;
         self.pay_deposit(deposit, coin, rate)
     }
