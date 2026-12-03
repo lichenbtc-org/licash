@@ -373,6 +373,16 @@ async fn an_offer_and_its_release_are_timed_by_stage() {
         "written_us=",
     ]);
     told(&["ran off the async workers", "queued_us=", "ran_us="]);
+    // Each use of the ledger: where from, its wait, run and commit.
+    told(&[
+        "ledger written",
+        "at=",
+        "lib.rs:",
+        "waited_us=",
+        "ran_us=",
+        "committed_us=",
+    ]);
+    told(&["ledger read", "at=", "waited_us=", "ran_us="]);
     // Nothing in its times that tells the spend apart.
     let id = hex::encode(proposal.id().as_bytes());
     let timed = seen.lines().filter(|line| line.contains(" timed "));

@@ -9,11 +9,13 @@
 
 use std::{
     fs::{File, OpenOptions, TryLockError},
+    panic::Location,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex, MutexGuard, PoisonError,
     },
+    time::{Duration, Instant},
 };
 
 use licash_store::Kind;
@@ -325,11 +327,18 @@ impl Store {
     /// Run `op` in one IMMEDIATE transaction and commit it if `op`
     /// succeeds. An [`Error::Halted`] from `op`, or a database whose write
     /// count is not this hub's, halts the hub.
+    ///
+    /// Told at debug level, as `ledger written` (target
+    /// `licash_hub::ledger`): where it was asked from, how long it waited
+    /// for the ledger, ran and took to commit, in µs.
+    #[track_caller]
     pub(crate) fn write<T>(
         &self,
         op: impl FnOnce(&Transaction<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
+        let (at, asked) = (Location::caller(), Instant::now());
         let mut inner = self.lock()?;
+        let waited = asked.elapsed();
         let Inner { conn, seq } = &mut *inner;
         let tx = licash_store::begin(conn)?;
         if tx.execute("UPDATE meta SET seq = seq + 1 WHERE seq = ?1", [*seq])? != 1 {
@@ -339,33 +348,59 @@ impl Store {
             Err(Error::Halted) => return Err(self.halt("the ledger contradicts itself")),
             result => result?,
         };
+        let ran = asked.elapsed();
         tx.commit()?;
         *seq += 1;
+        let committed = asked.elapsed();
+        drop(inner);
+        tracing::debug!(
+            target: "licash_hub::ledger",
+            %at,
+            waited_us = waited.as_micros() as u64,
+            ran_us = (ran - waited).as_micros() as u64,
+            committed_us = (committed - ran).as_micros() as u64,
+            "ledger written"
+        );
         Ok(value)
     }
 
+    /// Run `op` on the ledger. Told as [`Self::write`] is, as `ledger
+    /// read`, with no commit.
+    #[track_caller]
     pub(crate) fn read<T>(
         &self,
         op: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        op(&self.lock()?.conn)
+        let (at, asked) = (Location::caller(), Instant::now());
+        let inner = self.lock()?;
+        let waited = asked.elapsed();
+        let value = op(&inner.conn);
+        drop(inner);
+        read_told(at, asked, waited);
+        value
     }
 
     /// [`Self::read`], halting the hub as [`Self::write`] would should the
     /// database's write count not be this hub's: for a refusal made on a
     /// read alone, which must not answer from a database changed under it.
+    #[track_caller]
     pub(crate) fn read_current<T>(
         &self,
         op: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
+        let (at, asked) = (Location::caller(), Instant::now());
         let inner = self.lock()?;
+        let waited = asked.elapsed();
         let seq: i64 = inner
             .conn
             .query_row("SELECT seq FROM meta", [], |r| r.get(0))?;
         if seq != inner.seq {
             return Err(self.halt("the database changed under the running hub"));
         }
-        op(&inner.conn)
+        let value = op(&inner.conn);
+        drop(inner);
+        read_told(at, asked, waited);
+        value
     }
 
     pub(crate) fn halted(&self) -> bool {
@@ -385,6 +420,18 @@ impl Store {
         tracing::error!("{why}: the hub serves nothing more");
         Error::Halted
     }
+}
+
+/// A read of the ledger asked at `at` told: how long it waited for the
+/// ledger and ran.
+fn read_told(at: &Location<'_>, asked: Instant, waited: Duration) {
+    tracing::debug!(
+        target: "licash_hub::ledger",
+        %at,
+        waited_us = waited.as_micros() as u64,
+        ran_us = (asked.elapsed() - waited).as_micros() as u64,
+        "ledger read"
+    );
 }
 
 /// A connection to the ledger at `path` that cannot write it.
