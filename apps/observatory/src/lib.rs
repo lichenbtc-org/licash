@@ -6,10 +6,12 @@
 //! - [`mover`] moves the observatory's balance between them, as often as
 //!   [`budget`] allows, and measures each move.
 //! - [`view`] computes what is shown from the records in [`store`];
-//!   [`web`] serves it as HTML and JSON.
+//!   [`market`] prices each way value moves, now and over time, from the
+//!   terms the services said; [`web`] serves it as HTML and JSON.
 
 pub mod budget;
 pub mod format;
+pub mod market;
 pub mod mover;
 pub mod observer;
 pub mod probe;

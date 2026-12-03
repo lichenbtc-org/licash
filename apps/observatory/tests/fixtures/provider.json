@@ -1,0 +1,92 @@
+{
+ "address": "02dd4d09f092d3fc9e06d7f7b6eeae3b1f120505a30fa3c947642a96786b44015402b568fbfdd7d92e8b4ffbe82b4be380641ae6259bd52d92c13c8e99e9cd13c88302b1e1daab3b4da38299de864ecfbb7faee54de317fbbb67a368fcbe8b3f9554ac",
+ "fee": {
+  "base_msat": 0,
+  "ppm": 500
+ },
+ "min_msat": 10000,
+ "max_msat": 1000000000,
+ "margin": 50,
+ "hubs": [
+  {
+   "address": "028eb47f173463be88136562058d24964fff922898ab929d2a74551004f67d257f026efd301735156aad9012922d42a2f286890d2650db3105d04e9d2539c9b1c1950359200bcff10a3a1bf5e2f820113c9ff475d34198079616653f851914d117b7b8",
+   "max_msat": 1000000000,
+   "margin": 50
+  },
+  {
+   "address": "03f162c1f85e0a4d28a68e63b8d4da6d44f990b8e0e7bbaae5877c0bd0d4cbde6a035ae4625db998088336d3e34584d91c946cf491e364247158a381e70864d3cdfc038ceb02aa2e32943120367fd715486ea0ae639c0550ceffdca824bcc81f588c84",
+   "max_msat": 1000000000,
+   "margin": 50
+  }
+ ],
+ "nostr": "fea86474fb63a2cc459e03a77d4486bf8b39180a1afc6a4654d807af4f1e1417",
+ "chain": {
+  "fee": {
+   "base_msat": 50000,
+   "ppm": 500
+  },
+  "miner": 500,
+  "rate": 2012,
+  "min": 12880,
+  "max": 10000000,
+  "margin": 36
+ },
+ "lightning": {
+  "node": "037d34600abbb4016689c692a5de29391df960bf50ad8797cae66070a3b5809e92",
+  "fee": {
+   "base_msat": 1000,
+   "ppm": 1000
+  },
+  "max_msat": 1000000000,
+  "slack": 80,
+  "notes": [
+   {
+    "node": "037d34600abbb4016689c692a5de29391df960bf50ad8797cae66070a3b5809e92",
+    "fee": {
+     "base_msat": 1000,
+     "ppm": 1000
+    },
+    "blocks": 65,
+    "hubs": [
+     "028eb47f173463be88136562058d24964fff922898ab929d2a74551004f67d257f026efd301735156aad9012922d42a2f286890d2650db3105d04e9d2539c9b1c1950359200bcff10a3a1bf5e2f820113c9ff475d34198079616653f851914d117b7b8",
+     "03f162c1f85e0a4d28a68e63b8d4da6d44f990b8e0e7bbaae5877c0bd0d4cbde6a035ae4625db998088336d3e34584d91c946cf491e364247158a381e70864d3cdfc038ceb02aa2e32943120367fd715486ea0ae639c0550ceffdca824bcc81f588c84"
+    ]
+   }
+  ]
+ },
+ "donations": {
+  "url": "https://swaps.example",
+  "fee": {
+   "base_msat": 1000,
+   "ppm": 1000
+  },
+  "min_msat": 10000,
+  "max_msat": 1000000000,
+  "names": "swaps.example"
+ },
+ "receive": {
+  "fee": {
+   "base_msat": 1000,
+   "ppm": 1000
+  },
+  "min_msat": 100000,
+  "max_msat": 1000000000
+ },
+ "deposits": {
+  "fee": {
+   "base_msat": 100000,
+   "ppm": 500
+  },
+  "miner": 500,
+  "min": 10000,
+  "max": 100000000000,
+  "depth": 3,
+  "window": 12,
+  "timeout": 1008
+ },
+ "features": [
+  "receive-exact",
+  "cosign",
+  "lightning-quote"
+ ]
+}
