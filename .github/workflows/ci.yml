@@ -9,11 +9,6 @@ on:
 # The publishing jobs ask for more, for themselves only.
 permissions:
   contents: read
-# A newer push to a branch ends the run of an older one: its jobs are hours
-# of runner time, and only the newest commit's result is read.
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   rust:
     runs-on: ubuntu-latest
