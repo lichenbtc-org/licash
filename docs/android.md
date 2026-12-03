@@ -523,7 +523,10 @@ a failure logged without failing the sync. An app connected gets a
 captured, shown once, with what it may do (pay, receive), the most one
 payment may be and a budget per period; it can be revoked. A bridge with
 a public URL gives the account a Lightning Address, which Receive shows
-under "More". Custodial: the bridge holds what the account does.
+under "More": one named at random (two words and two digits,
+`amber-falcon-27`) as the bridge is added, if the account has none yet,
+renamed or cleared by a tap. One the account already has is kept, and
+bridges added before are left as they are. Custodial: the bridge holds what the account does.
 
 Should the bridge's hub stop cooperating, "Freeze and export its notes"
 freezes an owner bridge for good and imports its notes; those an open

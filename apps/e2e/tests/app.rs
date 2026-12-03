@@ -944,11 +944,26 @@ async fn bridged(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.back_past_sheet_to("bridges").await?;
     phone.tap_id("bridges").await?;
     phone.tap_id("bridge").await?;
+    // Given a Lightning Address as it was added, at random, then renamed.
+    let host = bridge.strip_prefix("http://").unwrap_or(bridge);
+    let given = until("a Lightning Address given at adding", 30, || async {
+        let views = phone.views().await?;
+        Ok((views.into_iter())
+            .find(|v| v.id == "bridge-address" && v.text.ends_with(&format!("@{host}"))))
+    })
+    .await?;
+    ensure!(
+        !given.text.starts_with("phone@"),
+        "{:?} given at random",
+        given.text
+    );
+    // Cleared, then named by hand.
+    phone.tap_id("bridge-address").await?;
+    phone.tap("Clear").await?;
     phone.tagged("bridge-address", "None", 30).await?;
     phone.tap_id("bridge-address").await?;
     phone.fill_id("address-name", "phone").await?;
     phone.tap_id("save-address").await?;
-    let host = bridge.strip_prefix("http://").unwrap_or(bridge);
     phone
         .tagged("bridge-address", &format!("phone@{host}"), 30)
         .await?;
