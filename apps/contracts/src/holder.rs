@@ -24,7 +24,10 @@ pub mod recovery;
 pub mod safety;
 mod store;
 
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use bitcoin::OutPoint;
@@ -561,6 +564,45 @@ pub fn list(wallet_file: &Path) -> Result<Vec<Contract>> {
         Some(store) => store.list(),
         None => Ok(Vec::new()),
     }
+}
+
+/// Her reserve in each of `contracts` of `wallet_file`, in sat, by id, as
+/// each opening's stored quote has it ([`Holder::reserve`]): read once
+/// for this process, as it never changes. None of one whose state this
+/// build does not read (opened under RISC Zero, say): not guessed.
+pub fn reserves(wallet_file: &Path, contracts: &[Contract]) -> Result<HashMap<[u8; 32], u64>> {
+    type Known = HashMap<(std::path::PathBuf, [u8; 32]), Option<u64>>;
+    static KNOWN: std::sync::LazyLock<std::sync::Mutex<Known>> =
+        std::sync::LazyLock::new(Default::default);
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = None;
+    let mut each = HashMap::with_capacity(contracts.len());
+    for c in contracts {
+        let key = (wallet_file.to_path_buf(), c.id);
+        let reserve = match known.get(&key) {
+            Some(reserve) => *reserve,
+            None => {
+                let store = match &mut store {
+                    Some(store) => store,
+                    None => match Store::existing(wallet_file)? {
+                        Some(opened) => store.insert(opened),
+                        None => return Ok(each),
+                    },
+                };
+                let (state, _) = store.state(&c.id)?;
+                let read = Holder::reserve(&state);
+                if let Err(e) = &read {
+                    let id = crate::hex_id(&c.id);
+                    tracing::warn!(%id, "a contract's reserve cannot be read: {e:#}");
+                }
+                *known.entry(key).or_insert(read.ok())
+            }
+        };
+        if let Some(reserve) = reserve {
+            each.insert(c.id, reserve);
+        }
+    }
+    Ok(each)
 }
 
 /// The hubs `wallet` trusts in the order its payment codes name them: those
@@ -1798,6 +1840,44 @@ mod tests {
         // One this build cannot read is restored as it was, not refused.
         insert([9; 32], 1, b"of a later version");
         validate_backup(&wallet, &dir.path().join("wallet.sqlite")).unwrap();
+    }
+
+    /// Her reserve in each contract, read from its stored quote alone: none
+    /// of one this build cannot read, and none in a wallet of no contracts.
+    #[test]
+    fn a_contracts_reserve_is_its_quotes_and_none_of_one_unread() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::testing::wallet_file(dir.path());
+        assert!(reserves(&file, &[]).unwrap().is_empty());
+        let store = Store::open(&file).unwrap();
+        for (id, state) in [
+            ([1; 32], &crate::testing::opened().holder[..]),
+            ([2; 32], &b"of a later version"[..]),
+        ] {
+            store
+                .insert(&New {
+                    id,
+                    hub: "http://hub.example",
+                    mock: true,
+                    deposit: OutPoint {
+                        txid: bitcoin::Txid::all_zeros(),
+                        vout: u32::from(id[0]),
+                    },
+                    value: 60_000,
+                    price: 23_000,
+                    cap: 4_096,
+                    assert_height: 300,
+                    close_height: 500,
+                    since: 0,
+                    state,
+                })
+                .unwrap();
+        }
+        let all = store.list().unwrap();
+        let read = reserves(&file, &all).unwrap();
+        assert_eq!(read, HashMap::from([([1; 32], 20_000)]));
+        // Read again, as kept for the process: the same.
+        assert_eq!(reserves(&file, &all).unwrap(), read);
     }
 
     /// Her Open, its answer lost, is sent again with her quote, as the
