@@ -387,7 +387,11 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 stats = { screen = Screen.Stats },
                             ) { screen = Screen.Home }
                             Screen.Stats -> StatsScreen(engine, ui) { screen = Screen.History }
-                            Screen.Receive -> Receive(engine, open = { screen = Screen.Details(it, Screen.Receive) }) { screen = Screen.Home }
+                            Screen.Receive -> Receive(
+                                engine,
+                                open = { screen = Screen.Details(it, Screen.Receive) },
+                                takeFile = { screen = Screen.Send(it, from = Screen.Receive) },
+                            ) { screen = Screen.Home }
                             is Screen.Send -> Send(
                                 engine,
                                 ui,

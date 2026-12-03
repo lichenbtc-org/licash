@@ -1,8 +1,6 @@
 package org.licash.wallet.ui
 
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -53,10 +51,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.licash.core.Activity
 import org.licash.core.ContractQuote
 import org.licash.core.ExtraCode
@@ -72,11 +68,7 @@ import org.licash.core.State
 import org.licash.core.usualFeeMsat
 import org.licash.wallet.ALREADY_RECEIVED
 import org.licash.wallet.AppLog
-import org.licash.wallet.BACKUP_OPENED
-import org.licash.wallet.Handed
-import org.licash.wallet.NOT_LICASH
 import org.licash.wallet.alreadyReceived
-import org.licash.wallet.handed
 import org.licash.wallet.Engine
 import org.licash.wallet.behind
 import org.licash.wallet.Ui
@@ -240,25 +232,6 @@ fun Send(
     fun take(payment: String, trust: Boolean) {
         step = Step.Busy
         scope.launch { step = taking(payment, trust) }
-    }
-
-    // A payment file chosen with the system's picker: any type, as a `.licash` file comes as
-    // whatever the app holding it says (often octet-stream), told apart by what it holds.
-    val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        step = Step.Busy
-        scope.launch {
-            val held = withContext(Dispatchers.IO) {
-                runCatching { handed(context.contentResolver, uri) }
-                    .onFailure { AppLog.warn("reading a file chosen", it) }
-                    .getOrDefault(Handed.Other)
-            }
-            step = when (held) {
-                is Handed.Payment -> taking(held.json, false)
-                Handed.Backup -> Step.Failed(BACKUP_OPENED, "Not a payment")
-                Handed.Other -> Step.Failed(NOT_LICASH, "Not a payment")
-            }
-        }
     }
 
     suspend fun quoting(address: String, amount: ULong?): Step {
@@ -471,13 +444,6 @@ fun Send(
                                         val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim()
                                         empty = text.isNullOrEmpty()
                                         if (!text.isNullOrEmpty()) read(text)
-                                    }
-                                }
-                                // A payment handed over as a file, opened here as from another app.
-                                if (cashOut == null) {
-                                    Spacer(Modifier.height(8.dp))
-                                    BigButton("Open a payment file", Modifier.fillMaxWidth().testTag("open-file"), quiet = true) {
-                                        openFile.launch(arrayOf("*/*"))
                                     }
                                 }
                                 if (empty) {

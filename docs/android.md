@@ -429,12 +429,16 @@ handed over by the payer: "Share file" shares it as a `.licash` file (the
 payment's JSON, plain text, of type `application/vnd.licash.payment+json`),
 "Share as text" as text, and a QR code shows it if short enough. A sent
 payment's details offer "Hand over again" once done. The payee's app opens
-the file, from a file manager or a chat (it offers to open any JSON or
-unknown file, and takes one shared to it), and takes the payment as one
-pasted, at the wallet's own code or at the separate code it pays, whose
-line it then is. Send's "Open a payment file", under "Paste", opens one
-with the system's file picker, for where no app offers to open it (a file
-dropped on an emulator lands in Downloads, opening nothing). It tells what
+the file, from a file manager or a chat (it offers to open any file, as
+Android knows no type for a `.licash` name and a chat such as Signal opens
+one with no type nor name, and takes one shared to it), and takes the
+payment as one pasted, at the wallet's own code or at the separate code it
+pays, whose line it then is. No app is the default for such a file:
+Android lets none claim a file name's extension, and "Always" for an
+unknown type would open every such file in the app. Receive's "Open a
+payment file", beside "More", opens one with the system's file picker,
+for where no app offers to open it (a file dropped on an emulator lands
+in Downloads, opening nothing). It tells what
 a file holds, not its name: a backup (also `.licash`, a tar archive) is
 never restored by opening it, and anything else is "Not a Licash file". A
 payment the wallet holds already, collected at its hub before, say, is

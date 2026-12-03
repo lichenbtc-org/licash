@@ -1,6 +1,8 @@
 package org.licash.wallet.ui
 
 import android.content.ClipData
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,13 +40,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.licash.core.Activity
 import org.licash.core.Code
 import org.licash.core.Contract
@@ -53,8 +58,13 @@ import org.licash.core.ExtraCode
 import org.licash.core.Kind
 import org.licash.core.LightningInvoice
 import org.licash.core.State
+import org.licash.wallet.AppLog
+import org.licash.wallet.BACKUP_OPENED
 import org.licash.wallet.Engine
+import org.licash.wallet.Handed
+import org.licash.wallet.NOT_LICASH
 import org.licash.wallet.explain
+import org.licash.wallet.handed
 import org.licash.wallet.msat
 import org.licash.wallet.percent
 import org.licash.wallet.sat
@@ -220,8 +230,9 @@ internal fun invoiceWords(amount: ULong, asks: ULong, gets: ULong): String? = li
  * once said, opens its line of the history (`open`).
  */
 @Composable
-fun Receive(engine: Engine, open: (Activity) -> Unit, back: () -> Unit) {
+fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit, back: () -> Unit) {
     val clipboard = LocalClipboard.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var amount by rememberSaveable { mutableStateOf<Long?>(null) }
     var code by remember { mutableStateOf<Code?>(null) }
@@ -234,6 +245,24 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, back: () -> Unit) {
     // The Lightning Address of a bridge account, if one is named.
     var address by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // A payment handed over as a file, chosen with the system's picker: any type, as a
+    // `.licash` file comes as whatever the app holding it says (often octet-stream, or
+    // none), told apart by what it holds, then taken as one opened from another app.
+    val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val held = withContext(Dispatchers.IO) {
+                runCatching { handed(context.contentResolver, uri) }
+                    .onFailure { AppLog.warn("reading a file chosen", it) }
+                    .getOrDefault(Handed.Other)
+            }
+            when (held) {
+                is Handed.Payment -> takeFile(held.json)
+                Handed.Backup -> error = BACKUP_OPENED
+                Handed.Other -> error = NOT_LICASH
+            }
+        }
+    }
     // The amount typed in, in place of the QR code: asked for once done.
     var editing by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf<Long?>(null) }
@@ -693,6 +722,9 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, back: () -> Unit) {
             if (!editing) {
                 TextButton(onClick = { choosing = true }, modifier = Modifier.testTag("other-ways")) {
                     Text("More")
+                }
+                TextButton(onClick = { openFile.launch(arrayOf("*/*")) }, modifier = Modifier.testTag("open-file")) {
+                    Text("Open a payment file")
                 }
             }
         }
