@@ -504,3 +504,94 @@ async fn a_payment_under_a_key_refused_for_its_fee_is_given_up_not_made_again() 
     alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
     assert_eq!(held(&alice), Msat::sats(50 - 8 - 1));
 }
+
+/// Payments of a millisatoshi each, as many as `LICASH_FLOOD` says (50
+/// by default, some 10 s unoptimized), to one code, at a hub charging its
+/// default fees (0.1 sat, 100 ppm and 0.1 sat a note): the payer pays for
+/// each; the payee collects every one at no cost, holding exactly their
+/// sum; a bystander at the same hub looks past them all and is paid at
+/// once after them.
+#[tokio::test]
+async fn a_flood_of_millisatoshi_payments_costs_its_payer_alone_and_holds_no_inbox() {
+    let flood: u64 = std::env::var("LICASH_FLOOD")
+        .ok()
+        .map_or(50, |n| n.parse().unwrap());
+    let net = Net::new();
+    let fee = Fee {
+        base: Msat::from_msat(100),
+        ppm: 100,
+    };
+    net.start_per_note(HUB, fee, 100);
+    net.conduct(HUB, Conduct::Keeps);
+    *net.relays.lock().unwrap() = vec!["wss://relay.example".into()];
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, bob, carol) = (
+        wallet(&net, &dir, 1),
+        wallet(&net, &dir, 2),
+        wallet(&net, &dir, 3),
+    );
+    for w in [&alice, &bob, &carol] {
+        w.add_hub(HUB).await.unwrap();
+    }
+    // Enough for the fees, which are hundreds of times the amounts.
+    let funded = Msat::sats(flood / 2 + 1_000);
+    alice
+        .receive(&net.pay_msat(HUB, &alice.address(), funded))
+        .unwrap();
+    let to_bob = bob.payment_code(&[HUB.into()]).unwrap().licash.unwrap();
+    let to_carol = carol.payment_code(&[HUB.into()]).unwrap().licash.unwrap();
+
+    let started = std::time::Instant::now();
+    for _ in 0..flood {
+        let paid = alice
+            .pay_code(HUB, &to_bob, Msat::from_msat(1))
+            .await
+            .unwrap();
+        assert!(paid.kept);
+    }
+    let paying = started.elapsed();
+    let sent = alice.sends().unwrap();
+    assert_eq!(sent.len() as u64, flood);
+    let fees: Msat = sent.iter().map(|s| s.fee).sum();
+    // At least the base and a note for Bob, each time.
+    assert!(fees >= Msat::from_msat(200 * flood), "{fees} in fees");
+    assert_eq!(net.kept(HUB), (flood as usize, 0));
+
+    // Bob collects them all, in one look, and pays nothing for them.
+    let started = std::time::Instant::now();
+    let collected = bob.collect_inbox().await.unwrap();
+    let collecting = started.elapsed();
+    assert!(collected.failed.is_empty(), "{:?}", collected.failed);
+    assert_eq!(collected.received.len() as u64, flood);
+    assert_eq!(held(&bob), Msat::from_msat(flood));
+    assert!(bob.sends().unwrap().is_empty(), "Bob paid for something");
+    assert_eq!(net.kept(HUB), (flood as usize, flood as usize));
+    let notes: u64 = bob.notes().unwrap().iter().map(|n| n.count).sum();
+    // Alice hears they were collected: nothing to mail, even later.
+    assert!(alice.due().await.unwrap().is_empty());
+    assert_eq!(alice.delivering().unwrap(), 0);
+
+    // Carol, at the same hub, looks through the flood and finds nothing
+    // of hers; then a payment to her is collected at once.
+    let started = std::time::Instant::now();
+    let looked = carol.collect_inbox().await.unwrap();
+    let bystanding = started.elapsed();
+    assert!(looked.failed.is_empty() && looked.received.is_empty());
+    alice
+        .pay_code(HUB, &to_carol, Msat::sats(10))
+        .await
+        .unwrap();
+    let paid = carol.collect_inbox().await.unwrap();
+    assert_eq!(paid.received.len(), 1);
+    assert_eq!(held(&carol), Msat::sats(10));
+    // And Bob is paid as usual after them.
+    alice.pay_code(HUB, &to_bob, Msat::sats(10)).await.unwrap();
+    assert_eq!(bob.collect_inbox().await.unwrap().received.len(), 1);
+    assert_eq!(held(&bob), Msat::sats(10) + Msat::from_msat(flood));
+    assert!(bob.sends().unwrap().is_empty());
+
+    eprintln!(
+        "flood of {flood}: paid in {paying:?} for {fees} in fees; Bob collected in \
+         {collecting:?}, holding {notes} notes; Carol looked past them in {bystanding:?}"
+    );
+}
