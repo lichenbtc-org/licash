@@ -641,6 +641,22 @@ impl Unprotected {
     }
 }
 
+/// Her reserves held in the contracts kept by the wallet at `path`, in
+/// sat: hers, not to spend until each ends. Judged at the highest tip its
+/// hubs last said, from when a contract's funding is buried, never driving
+/// them.
+pub fn in_reserve(wallet: &Wallet<Http>, path: &Path) -> anyhow::Result<u64> {
+    let contracts = holder::list(path)?;
+    if contracts.is_empty() {
+        return Ok(0);
+    }
+    let tip = (wallet.hubs()?.iter())
+        .filter_map(|(_, info)| info.locks.as_ref().map(|l| l.height))
+        .max()
+        .unwrap_or(0);
+    holder::reserved(path, &contracts, tip, &[])
+}
+
 /// The hubs holding more than their live contracts cover, by at least the
 /// least a contract there protects: worth protecting or cashing part out.
 /// Judged at the tip each hub last said, read from the contracts kept by

@@ -1093,6 +1093,16 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     onchain::coins(count)
                 ));
             }
+            // Hers in contracts, apart from the total (and the JSON rows):
+            // not to spend until each ends.
+            match contract::in_reserve(&wallet, &path) {
+                Ok(0) => {}
+                Ok(held) => lines.push(format!(
+                    "in reserve  {} in contracts (yours, to spend once each ends)",
+                    say::sat(held)
+                )),
+                Err(e) => tracing::warn!("reserves in contracts: {e:#}"),
+            }
             // Worth protecting, or cashing part out.
             match contract::unprotected(&wallet, &path) {
                 Ok(found) => lines.extend(found.iter().map(|u| {

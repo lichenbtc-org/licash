@@ -122,7 +122,16 @@ fn a_hub_charging_more_than_its_contracts_opened_under_is_paid_once_its_fees_are
     // Her contract there opened while a payment was free.
     let mut agreed = charged.clone();
     agreed["spend"]["base_msat"] = 0.into();
+    let text = ok(wallet(&alice, &["balance"], None));
+    assert!(!text.contains("in reserve"), "{text}");
     contract_at(&alice, &url, &agreed);
+    // Its terms not kept (no opening behind it): no reserve guessed, and
+    // the balance said all the same.
+    let text = ok(wallet(&alice, &["balance"], None));
+    assert!(
+        text.starts_with("balance  100 sat\n") && !text.contains("in reserve"),
+        "{text}"
+    );
     let refused = "charges more than agreed";
     failed(wallet(&alice, &["pay", &bob_at, "10"], None), 1, refused);
     assert_eq!(available(&alice), (100, 0));
