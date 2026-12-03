@@ -1279,4 +1279,143 @@ esac"#
         .unwrap();
         assert!(lock(&told).is_empty(), "{:?}", lock(&told));
     }
+
+    /// A hub with no GPU keeping a header chain, its rented machines'
+    /// benchmark kept: a dispute waits for a batch of the chain, so a
+    /// machine is rented and proves it, then the dispute's statement, and
+    /// then waits. The hub's prover stays free and the machine is let go
+    /// of on its market. (Its thread held the prover's state for good once
+    /// done, spinning: renting, responding and requests all stopped.)
+    #[test]
+    fn a_hub_without_a_gpu_proves_a_disputes_batch_and_statement_on_a_machine_rented() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            runtime.block_on(proves_a_disputes_batch_and_statement_on_a_machine_rented())
+        }));
+        // Not waited for: a worker the prover held would never end.
+        runtime.shutdown_timeout(Duration::from_secs(1));
+        if let Err(panic) = ran {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    async fn proves_a_disputes_batch_and_statement_on_a_machine_rented() {
+        use super::super::prover::tests::{chained, fake_with, lockable};
+        if Command::new("ssh-keygen").arg("-?").output().is_err() {
+            eprintln!("no ssh-keygen here: skipped");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let _ = conn.write_all(b"SSH-2.0-fake\r\n").await;
+            }
+        });
+        let (program, chain_program) = (hex::encode([7u8; 32]), hex::encode([9u8; 32]));
+        let machine = dir.path().join("machine");
+        std::fs::create_dir_all(&machine).unwrap();
+        let ssh = remote::test_machine(
+            &machine,
+            &format!(
+                r#"case "$1" in
+probe) echo '{{"device":"cuda","programs":["{program}","{chain_program}"],"problems":[]}}' ;;
+chain-prove) echo receipt > receipt ;;
+hp-prove) echo "{{\"image_id\":\"$4\",\"seal\":\"0a0b\"}}" > proof.json ;;
+*) exit 3 ;;
+esac"#
+            ),
+        )
+        .ssh;
+        // The hub's own prover: no GPU; the receipts it checks verify.
+        let chain = chained(dir.path(), None).await;
+        let prover = fake_with(
+            dir.path(),
+            r#"echo '{"device":"cpu","programs":[],"problems":["no GPU"]}'"#,
+            Some(chain.clone()),
+        );
+        let image = "ghcr.io/x/prover:1";
+        std::fs::create_dir_all(dir.path().join("rent")).unwrap();
+        let speed = r#"{"device":"cuda","cycles":4194304,"segment_cycles":4194304,"segment":0.25,"tail":10.0}"#;
+        std::fs::write(
+            dir.path().join("rent/bench.json"),
+            format!(r#"{{"image":"{image}","speed":{speed}}}"#),
+        )
+        .unwrap();
+        let book = Arc::new(Mutex::new(Book::default()));
+        let market = Fake {
+            port,
+            book: book.clone(),
+        };
+        let mut policy = Config {
+            keys: vec![("vast".into(), "k".into())],
+            machines: 1,
+            usd_hour: 1.0,
+            gpus: GPUS.iter().map(|g| g.to_string()).collect(),
+            image: image.into(),
+        }
+        .policy();
+        policy.up_within = Duration::from_secs(30);
+        let (mut renting, reports) = Renting::open(
+            dir.path(),
+            vec![Box::new(market)],
+            policy,
+            prover.clone(),
+            &ssh,
+        )
+        .unwrap();
+        renting.pullable = Arc::new(|_| Box::pin(async { Pull::Yes }));
+        let renting = Arc::new(renting).spawn(reports, Duration::from_millis(200));
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = told.clone();
+        renting.alert_with(Arc::new(move |m| lock(&kept).push(m.to_owned())));
+        let until = |what: &'static str, f: Box<dyn Fn() -> bool + Send>| async move {
+            tokio::task::spawn_blocking(move || {
+                let start = Instant::now();
+                while !f() {
+                    assert!(start.elapsed() < Duration::from_secs(60), "{what}");
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            })
+            .await
+            .unwrap();
+        };
+        // A dispute waits for the chain through block 8: a machine is
+        // rented for it, and proves it.
+        chain.demand(8);
+        let c = chain.clone();
+        until(
+            "the batch proven there",
+            Box::new(move || c.receipt_through(8).is_some()),
+        )
+        .await;
+        assert_eq!(lock(&book).rentals.len(), 1);
+        // Its statement, frozen with the receipt: proven there too.
+        prover.freeze(&[1; 32], b"input", None).unwrap();
+        prover.commit(&[1; 32], [7; 32], 110, 100, 1_000_000, true, false, 100);
+        let p = prover.clone();
+        until(
+            "the statement proven there",
+            Box::new(move || p.proof(&[1; 32], &[7; 32]).unwrap() == Some(vec![10, 11])),
+        )
+        .await;
+        // Not the runtime's timer: a worker the prover held would stop it.
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            lockable(&prover, Duration::from_secs(3)),
+            "the machine's thread holds the prover"
+        );
+        // Let go of: released on its market, by the renting still running.
+        let slot = *lock(&renting.held).keys().next().unwrap();
+        prover.release(slot);
+        let b = book.clone();
+        until("released", Box::new(move || lock(&b).released == ["r1"])).await;
+        assert_eq!(lock(&book).rentals.len(), 0);
+        assert!(lock(&told).is_empty(), "{:?}", lock(&told));
+    }
 }

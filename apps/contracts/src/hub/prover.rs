@@ -2868,7 +2868,11 @@ pub(super) mod tests {
 
     /// [`fake`], with a header chain it proves the batches of, by the chain
     /// program [9; 32].
-    fn fake_with(dir: &Path, script: &str, chain: Option<Arc<HubChain>>) -> Prover {
+    pub(in crate::hub) fn fake_with(
+        dir: &Path,
+        script: &str,
+        chain: Option<Arc<HubChain>>,
+    ) -> Prover {
         let path = dir.join("prover.sh");
         // Written by another process: a fork by another test meanwhile
         // would keep this one's handle open for writing, and the script
@@ -3014,7 +3018,7 @@ esac
 
     /// A hub's header chain of 20 blocks the node has, a dispute asking
     /// for the first 8 of them proven.
-    async fn chained(dir: &Path, batch: Option<u32>) -> Arc<HubChain> {
+    pub(in crate::hub) async fn chained(dir: &Path, batch: Option<u32>) -> Arc<HubChain> {
         use super::super::chain::fixtures::{genesis, Node};
         let (chain, _) = HubChain::open(
             &crate::testing::hub_data(dir),
@@ -3225,7 +3229,7 @@ esac"#;
     /// Whether the prover's state is free to lock within `within`: never
     /// while a thread holds it for good, as every caller of the prover
     /// (the hub's responder, its renting, its requests) then waits.
-    fn lockable(p: &Prover, within: Duration) -> bool {
+    pub(in crate::hub) fn lockable(p: &Prover, within: Duration) -> bool {
         let (tx, rx) = std::sync::mpsc::channel();
         let inner = p.0.clone();
         std::thread::spawn(move || {
