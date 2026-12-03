@@ -1924,6 +1924,13 @@ mod tests {
     fn reload(holder: &mut Holder, hub: &mut Hub, ctx: &Context) {
         let a = holder.to_bytes();
         let h = hub.to_bytes();
+        // Her reserve read from her snapshot alone, at every phase: the
+        // quote's, and the graph's once signed.
+        let reserve = Holder::reserve(&a).unwrap();
+        assert_eq!(reserve, holder.quote.graph.reserve_alice);
+        if let Ok(signed) = holder.signed() {
+            assert_eq!(reserve, signed.base.parts().graph.reserve_alice);
+        }
         *holder = Holder::load(&a, &[1; 32], ctx).unwrap();
         *hub = Hub::load(&h, ctx).unwrap();
         assert_eq!(holder.to_bytes(), a);

@@ -146,6 +146,17 @@ fn stored_context(base: Option<&Base>, binding: bool, ctx: &Context) -> Context 
 }
 
 impl Holder {
+    /// Her reserve, as the opening stored in `bytes` quotes it: read from
+    /// its header and quote alone, nothing else of it checked, for a list
+    /// to show without loading it whole. A snapshot of a format this build
+    /// does not read is refused, as [`Holder::load`] refuses it. The graph
+    /// she signs keeps the quote's reserve ([`Holder::load`] checks it).
+    pub fn reserve(bytes: &[u8]) -> Result<u64> {
+        let (mut r, _, _) = read(bytes, 0)?;
+        r.take(32)?;
+        Ok(r.quote()?.graph.reserve_alice)
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut w = begin(0, self.phase() as u8, format_of(Some(&self.open)));
         w.bytes(&self.id);
@@ -649,6 +660,7 @@ mod whole_satoshis {
             for bytes in HOLDERS {
                 let bytes = of_format(bytes, format);
                 refused(Holder::load(&bytes, &[1; 32], &ctx()), format);
+                refused(Holder::reserve(&bytes), format);
             }
             for bytes in HUBS {
                 let bytes = of_format(bytes, format);
@@ -696,6 +708,7 @@ mod risc_zero {
             Holder::load(&holder, &[1; 32], &ctx())
                 .map(|_| ())
                 .unwrap_err(),
+            Holder::reserve(&holder).map(|_| ()).unwrap_err(),
             Hub::load(&hub, &ctx()).map(|_| ()).unwrap_err(),
             Hub::peek(&hub).map(|_| ()).unwrap_err(),
         ] {
