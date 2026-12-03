@@ -552,7 +552,11 @@ impl Hub {
         Ok(h)
     }
     /// Cheap, untrusted metadata for routing only. Never authorizes funding.
+    /// What it does not tell is skipped, not decoded: her commitments
+    /// alone are thousands of curve points, a second to decompress, and a
+    /// hub peeks at each contract it lent to for each `/v1/info`.
     pub fn peek(bytes: &[u8]) -> Result<Peek> {
+        let skip = |r: &mut Reader<'_>| get(r, |_| Ok(()));
         let (mut r, phase, format) = read(bytes, 1)?;
         let phase = *HubPhase::ALL
             .get(phase as usize)
@@ -563,10 +567,10 @@ impl Hub {
         let open = get(&mut r, wire::Open::decode)?.context("no Open")?;
         keyed(format, Some(&open))?;
         let base = get(&mut r, |b| Ok(Base::from_bytes(b)?))?.context("no Base")?;
-        get(&mut r, wire::Commit::decode)?;
-        get(&mut r, wire::Choose::decode)?;
-        get(&mut r, |b| Ok(b.to_vec()))?;
-        get(&mut r, wire::Opened::decode)?;
+        // Commit, Choose, the draft and Opened.
+        for _ in 0..4 {
+            skip(&mut r)?;
+        }
         let n = r.count(36)?;
         r.take(n * 36)?;
         let funds = get(&mut r, |b| {
@@ -579,8 +583,9 @@ impl Hub {
             r.end()?;
             Ok(tx)
         })?;
-        get(&mut r, wire::Offer::decode)?;
-        get(&mut r, wire::Consent::decode)?;
+        // Offer and Consent.
+        skip(&mut r)?;
+        skip(&mut r)?;
         let signed = get(&mut r, tx)?;
         let funded = get(&mut r, tx)?;
         r.end()?;

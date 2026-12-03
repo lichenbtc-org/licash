@@ -2887,6 +2887,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(Hub::peek(&h.to_bytes()).unwrap().phase, HubPhase::Funded);
+        // A peek decodes no curve point of hers: one no point at all is
+        // peeked at, though the state is not loaded.
+        let mut bytes = h.to_bytes();
+        bytes.truncate(bytes.len() - 32);
+        let commit = h.commit.as_ref().unwrap().encode();
+        let at = bytes
+            .windows(commit.len())
+            .position(|w| w == commit.as_slice())
+            .unwrap();
+        bytes[at + commit.len() - 33] = 5;
+        let digest = lichen_btc::bitcoin::hashes::sha256::Hash::hash(&bytes);
+        bytes.extend_from_slice(digest.as_byte_array());
+        assert!(Hub::load(&bytes, &ctx).is_err());
+        let peeked = Hub::peek(&bytes).unwrap();
+        assert_eq!(peeked.phase, HubPhase::Funded);
+        assert_eq!(peeked.base.to_bytes(), h.base.as_ref().unwrap().to_bytes());
         let ao = a.signed().unwrap();
         let ho = h.signed().unwrap();
         assert_eq!(ao.funding, ho.funding);
