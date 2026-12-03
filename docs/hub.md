@@ -50,8 +50,11 @@ answer, its body's arrival included: compared with a wallet's own timing of
 it, what was the network's. Adding `licash_hub=debug,licash_hub_service=debug`
 tells how long each request waited for a worker thread and ran there
 (`queued_us`, `ran_us`; the rest of its `latency` is its body arriving over
-the network), and each offer and release by stage, in microseconds, with
-counts of inputs and outputs alone.
+the network), each offer and release by stage, in microseconds, with
+counts of inputs and outputs alone, and each use of the ledger (`ledger
+written`, `ledger read`) with where it was asked from, its wait for the one
+connection all share, its run and its commit (`waited_us`, `ran_us`,
+`committed_us`).
 
 `dashboard` draws the hub's dashboard in the terminal: payments by kind
 (transfers, locks, deposits, and Lightning out and in recorded by earlier
