@@ -169,6 +169,14 @@ handed over still go unchanged to stdout or `--out`, with instructions on
 stderr. Progress appears on an interactive terminal only. Diagnostic logs
 are off unless requested with `--log text`, `--log json`, or `RUST_LOG`;
 delivery failures and actionable warnings remain visible without logging.
+To see where a slow `pay` spends its time, run it with
+`RUST_LOG=warn,licash_wallet=info,licash_transport=debug,licash_tor=debug`
+and `--log json` (which keeps timestamps): each step (`plan`, `send`,
+`deliver`, `unlink`) is told as it ends with its `time.busy` and
+`time.idle`, each request by method, path (never its query), bytes each way,
+status and `ms`, and over `--tor` each stream opened with its `circuit_ms`.
+`tor_hsclient=debug` adds an onion service's descriptor, introduction and
+rendezvous steps.
 
 A lock pays its payee on a secret's preimage until it expires, then returns
 to the payer: the payee runs `secret` and hands over the hash, the payer

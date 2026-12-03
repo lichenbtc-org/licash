@@ -1673,6 +1673,68 @@ fn later(file: &Path, by: i64) {
     .unwrap();
 }
 
+/// A payment's steps and requests are timed in its diagnostics, asked for:
+/// each step as it ends, each request by its path, bytes and time.
+#[test]
+fn a_payment_tells_how_long_each_step_and_request_took_when_asked() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_relay, relay) = support::relay(&runtime);
+    let hub = Server::keeping(FEE, vec![relay]);
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
+    let (bob, _) = party(dir.path(), "bob", Some(&hub));
+    let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
+    ok(wallet(&alice, &["receive"], Some(&funding)));
+    let code = json(&bob, &["code"])["code"].as_str().unwrap().to_owned();
+
+    let filter = "warn,licash_wallet=info,licash_transport=debug";
+    let output = support::wallet_logged(&alice, &["pay", &code, "30"], filter);
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(
+        ok(output),
+        "kept at hub      30 sat\nfee              up to 1 sat (3.3%)\n"
+    );
+    let events: Vec<Value> = said
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let closed = |step: &str| {
+        events.iter().any(|e| {
+            e["fields"]["message"] == "close"
+                && e["span"]["name"] == step
+                && e["fields"]["time.busy"].is_string()
+                && e["fields"]["time.idle"].is_string()
+        })
+    };
+    for step in ["plan", "send", "unlink"] {
+        assert!(closed(step), "{step} in {said}");
+    }
+    let asked = |path: &str| {
+        events.iter().find(|e| {
+            e["fields"]["message"] == "asked"
+                && e["fields"]["method"] == "POST"
+                && e["fields"]["path"] == path
+        })
+    };
+    for path in ["/v1/offer", "/v1/release", "/v1/unlink"] {
+        let asked = asked(path).unwrap_or_else(|| panic!("{path} in {said}"));
+        assert_eq!(asked["fields"]["status"], 200, "{asked}");
+        assert!(asked["fields"]["sent"].as_u64().unwrap() > 0, "{asked}");
+        assert!(asked["fields"]["ms"].is_u64(), "{asked}");
+        // In the payment's lane, its change unlinked in another.
+        assert!(
+            asked["fields"]["lane"]
+                .as_str()
+                .unwrap()
+                .starts_with("Some("),
+            "{asked}"
+        );
+    }
+    let lane = |path: &str| asked(path).unwrap()["fields"]["lane"].clone();
+    assert_eq!(lane("/v1/offer"), lane("/v1/release"));
+    assert_ne!(lane("/v1/offer"), lane("/v1/unlink"));
+}
+
 #[test]
 fn payments_to_codes_are_kept_at_the_hub_and_mailed_only_if_not_collected_within_the_hour() {
     let runtime = tokio::runtime::Runtime::new().unwrap();

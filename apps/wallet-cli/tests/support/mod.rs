@@ -513,6 +513,19 @@ pub fn wallet(wallet: &Path, args: &[&str], input: Option<&str>) -> Output {
 }
 
 pub fn wallet_command(wallet: &Path, args: &[&str], input: Option<&str>, collect: bool) -> Output {
+    run(command(wallet, args, collect), input)
+}
+
+/// [`wallet`], its diagnostics on stderr as JSON, filtered by `rust_log`.
+pub fn wallet_logged(wallet: &Path, args: &[&str], rust_log: &str) -> Output {
+    let mut command = command(wallet, args, false);
+    command
+        .env("RUST_LOG", rust_log)
+        .env("LICASH_WALLET_LOG", "json");
+    run(command, None)
+}
+
+fn command(wallet: &Path, args: &[&str], collect: bool) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_licash-wallet"));
     command
         .arg("--wallet")
@@ -534,6 +547,10 @@ pub fn wallet_command(wallet: &Path, args: &[&str], input: Option<&str>, collect
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    command
+}
+
+fn run(mut command: Command, input: Option<&str>) -> Output {
     let mut child = command.spawn().unwrap();
     let stdin = child.stdin.take().unwrap();
     if let Some(input) = input {

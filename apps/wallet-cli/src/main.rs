@@ -18,11 +18,12 @@ use licash_api::Payment;
 use licash_nostr::{wallet::swap_providers, Role, Route};
 use licash_transport::Http;
 use licash_wallet::{
-    Deposit, DepositState, Error, Invoice, InvoiceState, Lock, LockState, Msat, PartTo, Payable,
-    PaymentCode, PaymentNote, State, Swap, SwapLimits, SwapState, Wallet,
+    in_lane, Deposit, DepositState, Error, Invoice, InvoiceState, Lane, Lock, LockState, Msat,
+    PartTo, Payable, PaymentCode, PaymentNote, State, Swap, SwapLimits, SwapState, Wallet,
 };
 use rand_core::{OsRng, RngCore};
 use serde_json::json;
+use tracing::Instrument;
 use tracing_subscriber::EnvFilter;
 
 mod background;
@@ -791,7 +792,9 @@ fn logging(format: Option<Log>) {
     let logs = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
-        .with_writer(std::io::stderr);
+        .with_writer(std::io::stderr)
+        // A step's time told as it ends, the time it waited included.
+        .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE);
     match format.unwrap_or(Log::Text) {
         Log::Text => logs
             .with_ansi(false)
@@ -954,7 +957,10 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 details,
                 note: &note,
             };
-            pay(&wallet, &route, &code, amount, how).await?;
+            // An operation the owner asked for, as the app's: its requests
+            // on a lane of their own, and a spare lane to its hub made
+            // meanwhile for the change's unlinking to take at once.
+            in_lane(Lane::Operation, pay(&wallet, &route, &code, amount, how)).await?;
         }
         Command::Codes => {
             let hubs = contract::code_hubs(&wallet, &path)?;
@@ -2153,7 +2159,10 @@ async fn pay(
     if progress {
         eprintln!("Preparing payment…");
     }
-    let plan = licash_nostr::wallet::plan(wallet, &code, amount, route).await?;
+    // Its steps timed in spans, told as each closes (`RUST_LOG=licash_wallet=info`).
+    let plan = licash_nostr::wallet::plan(wallet, &code, amount, route)
+        .instrument(tracing::info_span!("plan"))
+        .await?;
     let fees = plan.fees();
     if let Some(swap) = &plan.swap {
         let (provider, quote) = (&swap.provider, &swap.provider.quote);
@@ -2204,7 +2213,9 @@ async fn pay(
     if progress {
         eprintln!("Sending {}…", say::sat(plan.amount));
     }
-    let paid = licash_nostr::wallet::pay_planned(wallet, &code, &plan, note).await?;
+    let paid = licash_nostr::wallet::pay_planned(wallet, &code, &plan, note)
+        .instrument(tracing::info_span!("send"))
+        .await?;
     let (id, hub, amount, kept) = (&paid.paid.id, &paid.hub, paid.amount, paid.paid.kept);
     if json || details {
         eprintln!("payment {id}");
@@ -2221,7 +2232,11 @@ async fn pay(
     let mailbox = code.licash.as_ref().is_some_and(|c| c.mailbox.is_some());
     // Not kept at its hub: to the payee's mailbox at once, the payer waiting.
     let mailed = match mailbox && !kept {
-        true => Some(deliver_now(wallet, route, id).await),
+        true => Some(
+            deliver_now(wallet, route, id)
+                .instrument(tracing::info_span!("deliver"))
+                .await,
+        ),
         false => None,
     };
     match (&mailed, kept && mailbox) {
@@ -2275,7 +2290,9 @@ async fn pay(
     }
     // Preserve change unlinking, but leave older receipts to delivery runs:
     // a relay timeout must not hold up a new payment kept at its hub.
-    let _ = unlink(wallet).await;
+    let _ = unlink(wallet)
+        .instrument(tracing::info_span!("unlink"))
+        .await;
     Ok(())
 }
 
