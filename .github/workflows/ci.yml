@@ -622,14 +622,15 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" \
             --jq '"\(.active_caches_count) caches, \(.active_caches_size_in_bytes / 1e9) GB"'
 
-  # Publishing, from main only, once every job above passed: the services'
-  # images to ghcr.io, the app to the main-build prerelease. Versioned
+  # Publishing, from main only: the services' images to ghcr.io, the app to
+  # the main-build prerelease, once every job above passed. Versioned
   # releases are left for later.
 
   # Each platform's images on a runner of its architecture where there is
-  # one, pushed by digest only: images-tag names them.
+  # one, pushed by digest only: images-tag names them once every job above
+  # passed. Built from the run's start, beside the tests, as they take over
+  # half an hour: nothing names what a failed run built.
   images:
-    needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     strategy:
       matrix:
@@ -670,7 +671,8 @@ jobs:
           platforms: arm
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         id: buildx
-      # The prover's build, as hub-image left it.
+      # The prover's build, as hub-image keeps it (on the same commit, both
+      # build it again if neither finds it).
       - if: matrix.platform == 'linux/amd64'
         uses: ./.github/actions/prover-cache
         with:
@@ -738,9 +740,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Each image's platforms under one name, tagged main and sha-<commit>.
+  # Each image's platforms under one name, tagged main and sha-<commit>:
+  # once they are built, and every job above passed.
   images-tag:
-    needs: images
+    needs: [images, rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
