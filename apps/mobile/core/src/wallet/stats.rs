@@ -567,6 +567,7 @@ mod tests {
             cap: 1_000,
             covers_msat: 0,
             price: 50,
+            reserve: None,
             funded,
             funded_received: true,
             paid_from: 0,

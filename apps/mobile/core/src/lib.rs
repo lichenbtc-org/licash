@@ -572,6 +572,12 @@ pub struct Balance {
     /// would claim now, each up to its cap. The rest, and
     /// `notes_pending_msat`, is on credit.
     pub covered_msat: u64,
+    /// Her reserves in contracts, in sat: hers, on Bitcoin in each, not to
+    /// spend until it ends. Counted from when its price is paid until it
+    /// is over or a forced close of it spends the reserve on its fees.
+    /// Not in balance samples, which predate it.
+    #[uniffi(default = 0)]
+    pub reserved: u64,
 }
 
 /// A recovery contract with a hub, as the wallet keeps it.
@@ -592,8 +598,13 @@ pub struct Contract {
     /// a tie); none of one under recovery, or of a holder program this
     /// app does not trust. Together, [`Balance::covered_msat`] at its hub.
     pub covers_msat: u64,
-    /// What opening it cost, in sat, from the coin it was paid from.
+    /// What opening it cost, in sat, from the coin it was paid from: its
+    /// `reserve` and the hub's fee.
     pub price: u64,
+    /// Her reserve in it, of its price, in sat, as its terms quote it:
+    /// hers, not a fee. None if its stored terms cannot be read here.
+    #[uniffi(default = None)]
+    pub reserve: Option<u64>,
     /// What she funded of it herself, in sat, paid from that coin beside
     /// the price: issued her as notes at its hub once its funding is
     /// buried, or claimed by its recovery.

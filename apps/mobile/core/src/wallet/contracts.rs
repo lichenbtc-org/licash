@@ -9,7 +9,7 @@
 //! made only once a first contract is asked for.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{atomic::Ordering, Arc, PoisonError},
 };
 
@@ -390,7 +390,11 @@ impl Wallet {
         let opened = holder::open_with(&self.wallet, &chain, self.wallet.path(), hub, ask);
         let opened = self.operation(opened).map_err(unavailable)?;
         // Protecting nothing before its funding is buried.
-        Ok(self.contract(&opened, 0))
+        let reserve = holder::reserves(self.wallet.path(), std::slice::from_ref(&opened))
+            .map_err(failed)?
+            .get(&opened.id)
+            .copied();
+        Ok(self.contract(&opened, 0, reserve))
     }
 
     /// `hub`, a hub trusted that opens contracts, by its URL as contracts
@@ -431,10 +435,14 @@ impl Wallet {
         let covers =
             holder::coverage(&self.wallet, self.wallet.path(), all, self.tip()).map_err(failed)?;
         let covered = |c: &holder::Contract| covers.get(&c.id).copied().unwrap_or(0);
-        Ok(all.iter().map(|c| self.contract(c, covered(c))).collect())
+        let reserves = holder::reserves(self.wallet.path(), all).map_err(failed)?;
+        Ok(all
+            .iter()
+            .map(|c| self.contract(c, covered(c), reserves.get(&c.id).copied()))
+            .collect())
     }
 
-    fn contract(&self, c: &holder::Contract, covers: u64) -> Contract {
+    fn contract(&self, c: &holder::Contract, covers: u64, reserve: Option<u64>) -> Contract {
         let (tip, state) = (self.tip(), state(c, self.tip()));
         let step = match state {
             ContractState::Opening => Some(match (c.phase, holder::stepping(&c.id)) {
@@ -472,6 +480,7 @@ impl Wallet {
             cap: u64::from(c.cap),
             covers_msat: crate::onchain_msat(covers),
             price: c.price,
+            reserve,
             funded: c.funded,
             funded_received: c.funded_received,
             paid_from: c.value,
@@ -497,6 +506,18 @@ impl Wallet {
             let covered = holder::coverage(&self.wallet, self.wallet.path(), &all, self.tip())
                 .map_err(failed)?;
             contracted(balance, &all, covered.values().sum(), reserved);
+            let reserves = holder::reserves(self.wallet.path(), &all).map_err(failed)?;
+            let spending: HashSet<[u8; 32]> = holder::recovery::recoveries(self.wallet.path())
+                .map_err(failed)?
+                .into_iter()
+                .filter(|r| r.irrevocable)
+                .map(|r| r.id)
+                .collect();
+            balance.reserved = all
+                .iter()
+                .filter(|c| holds_reserve(c, self.tip(), &spending, reserved))
+                .filter_map(|c| reserves.get(&c.id))
+                .sum();
         }
         Ok(())
     }
@@ -647,6 +668,24 @@ fn contracted(
             balance.opening += value.saturating_sub(c.price);
         }
     }
+}
+
+/// Whether her reserve in `c` is in her balance at `tip`: from when its
+/// price left it (her coin spent by its funding, of those `reserved` by
+/// their spends' ids, or its funding buried) until it is over (given up,
+/// its funding dead, closed early or ended) or a forced close of it, in
+/// `spending`, is past giving up, which spends the reserve on its fees.
+/// Its return at the end, as notes or on Bitcoin, counts as they do.
+fn holds_reserve(
+    c: &holder::Contract,
+    tip: u32,
+    spending: &HashSet<[u8; 32]>,
+    reserved: &[(Txid, u64)],
+) -> bool {
+    let paid = c.fate == Some(Fate::Live)
+        || c.funding
+            .is_some_and(|f| reserved.iter().any(|(by, _)| *by == f));
+    paid && !c.over(tip) && !spending.contains(&c.id)
 }
 
 /// The transactions of `contracts` that paid the wallet back, each with
@@ -996,6 +1035,41 @@ mod tests {
         let reserved = [(f, 60_000), (other, 10_000)];
         contracted(&mut balance, &[signed], 0, &reserved);
         assert_eq!((balance.moving, balance.opening), (10_000, 37_000));
+    }
+
+    /// Her reserve is in her balance from when its price left it until
+    /// the contract is over or a forced close past giving up spends it.
+    #[test]
+    fn a_reserve_is_held_from_its_price_paid_until_the_contract_is_over() {
+        let none = HashSet::new();
+        let holds = |c: &holder::Contract, tip| holds_reserve(c, tip, &none, &[]);
+        // Being opened, its coin still free: its price not paid yet.
+        assert!(!holds(&contract(1, Phase::Consented, None), 300));
+        let signed = contract(2, Phase::Funded, None);
+        assert!(!holds(&signed, 300));
+        // Its funding spending her coin, in no block yet: paid.
+        let f = signed.funding.unwrap();
+        assert!(holds_reserve(&signed, 300, &none, &[(f, 60_000)]));
+        // Her coin spent by another: not paid for it.
+        let other = (Txid::from_byte_array([9; 32]), 60_000);
+        assert!(!holds_reserve(&signed, 300, &none, &[other]));
+        // Buried: held while protecting and ending, until it closes.
+        let live = contract(3, Phase::Funded, Some(Fate::Live));
+        assert!(holds(&live, 300));
+        assert!(holds(&live, 360));
+        assert!(!holds(&live, 500));
+        // Its funding never to confirm, or given up: nothing held.
+        assert!(!holds(&contract(4, Phase::Funded, Some(Fate::Dead)), 300));
+        let mut abandoned = contract(5, Phase::Funded, Some(Fate::Live));
+        abandoned.abandoned = Some("refused".into());
+        assert!(!holds(&abandoned, 300));
+        // Closed early: its reserve on its way back on Bitcoin.
+        let mut folded = contract(6, Phase::Funded, Some(Fate::Live));
+        folded.folded = Some(Txid::from_byte_array([6; 32]));
+        assert!(!holds(&folded, 300));
+        // A forced close past giving up spends it on fees.
+        let forced = HashSet::from([[3; 32]]);
+        assert!(!holds_reserve(&live, 300, &forced, &[]));
     }
 
     fn range() -> licash_api::ContractRange {
