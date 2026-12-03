@@ -2453,6 +2453,55 @@ fn a_hub_file_of_before_claims_showed_locks_gains_none_shown_when_opened() {
     assert_eq!(rows(&files.db, "shown_inputs"), 1);
 }
 
+/// A hub's file of before its unreleased grants were indexed apart gains
+/// the index when opened, with no write of the ledger's for it, and keeps
+/// it from then on.
+#[test]
+fn a_hub_file_of_before_unreleased_grants_were_indexed_gains_the_index_when_opened() {
+    let files = files();
+    let seq = |db: &Path| -> i64 {
+        sql(db)
+            .query_row("SELECT seq FROM meta", [], |r| r.get(0))
+            .unwrap()
+    };
+    let indexed = |db: &Path| -> (bool, Option<i64>) {
+        let sql = sql(db);
+        let index = sql
+            .query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name = 'unreleased_grants'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap();
+        let version = sql
+            .query_row(
+                "SELECT version FROM schema_versions WHERE component = 'unreleased'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        (index == 1, version)
+    };
+    assert_eq!(indexed(&files.db), (true, Some(1)));
+    let created = seq(&files.db);
+    drop(open(&files, Policy::default()));
+    let opening = seq(&files.db) - created;
+    // As the release before made it.
+    sql(&files.db)
+        .execute_batch(
+            "DROP INDEX unreleased_grants;
+             DELETE FROM schema_versions WHERE component = 'unreleased';",
+        )
+        .unwrap();
+    assert_eq!(indexed(&files.db), (false, None));
+    let before = seq(&files.db);
+    drop(open(&files, Policy::default()));
+    assert_eq!(indexed(&files.db), (true, Some(1)));
+    assert_eq!(seq(&files.db), before + opening);
+    drop(open(&files, Policy::default()));
+    assert_eq!(indexed(&files.db), (true, Some(1)));
+}
+
 /// The largest spend a proposal may be, of [`licash::spend::MAX_INPUTS`]
 /// notes to [`licash::spend::MAX_OUTPUTS`] outputs and granted, whose
 /// evidence whole is larger than [`licash_hub::MAX_EVIDENCE_BYTES`], is

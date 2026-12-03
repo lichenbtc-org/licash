@@ -253,7 +253,10 @@ payers, not a guarantee against a malicious payer.
 
 A spend's offer (its grant) its payer never released within a day is
 deleted, so that offers never made into spends cost no row for good; a
-wallet releasing it later offers the spend again. One note is offered in at
+wallet releasing it later offers the spend again. They are looked for
+hourly among the grants not yet released alone, indexed apart: a hub's
+ledger of an earlier release gains that index the first time it is opened,
+in a fraction of a second for hundreds of thousands of grants. One note is offered in at
 most 8 spends not released per run of the hub, and in as many again whose
 offer each note's hold key signed (`holds` in `POST /v1/offer`): its
 owner's, which a payer who knows the note, having made it, can't sign, so

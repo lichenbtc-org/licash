@@ -227,6 +227,24 @@ CREATE TABLE shown_inputs (
 ) STRICT;
 ";
 
+/// The grants not yet released, indexed apart, a component of its own
+/// beside the ledger's: so that those left unreleased a day are found
+/// among them alone, not among every grant ever made, the ledger held
+/// meanwhile. A file of before has none: made when it is opened, from the
+/// grants' rows, which their blobs are not read for.
+pub(crate) const UNRELEASED: &str = "unreleased";
+pub(crate) const UNRELEASED_VERSION: i64 = 1;
+
+const UNRELEASED_SCHEMA: &str = "
+CREATE INDEX IF NOT EXISTS unreleased_grants ON grants (id) WHERE released_at IS NULL;
+";
+
+/// The grants made before `?1` and never released nor refused as a double
+/// spend: found by [`UNRELEASED`]'s index.
+pub(crate) const UNRELEASED_BEFORE: &str = "
+SELECT g.id FROM grants g JOIN proposals p ON p.id = g.id
+WHERE g.released_at IS NULL AND p.double_spent_at IS NULL AND p.created_at < ?1";
+
 /// The unlock of each grant released, a component of its own beside the
 /// ledger's: kept, not derived from the hub's seed again, so that a copy
 /// of the ledger without the seed cites a released spend against a claim
@@ -281,6 +299,8 @@ impl Store {
         let created = licash_store::write(&mut conn, |tx| {
             licash_store::component_in(tx, COMPONENT, VERSION, SCHEMA).map_err(setup)?;
             licash_store::component_in(tx, SHOWN, SHOWN_VERSION, SHOWN_SCHEMA).map_err(setup)?;
+            licash_store::component_in(tx, UNRELEASED, UNRELEASED_VERSION, UNRELEASED_SCHEMA)
+                .map_err(setup)?;
             // Nothing released yet: every unlock kept from the first.
             unlocks_in(tx)?;
             tx.execute(
@@ -316,6 +336,8 @@ impl Store {
         check_version(&conn)?;
         // A file of before claims showed locks: the tables, empty.
         licash_store::component(&mut conn, SHOWN, SHOWN_VERSION, SHOWN_SCHEMA).map_err(setup)?;
+        licash_store::component(&mut conn, UNRELEASED, UNRELEASED_VERSION, UNRELEASED_SCHEMA)
+            .map_err(setup)?;
         let seq = conn.query_row("SELECT seq FROM meta", [], |r| r.get(0))?;
         Ok(Self {
             inner: Mutex::new(Inner { conn, seq }),
@@ -494,5 +516,31 @@ pub(crate) fn lock(path: &Path) -> Result<std::fs::File, Error> {
             path.display()
         ))),
         Err(TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The grants left unreleased are found by their index, the grants
+    /// released never read.
+    #[test]
+    fn grants_left_unreleased_are_found_by_their_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
+        crate::Hub::init(&seed, &db, 4).unwrap();
+        let store = Store::open(&db).unwrap();
+        let plan = store
+            .read(|conn| {
+                let mut plan = conn.prepare(&format!("EXPLAIN QUERY PLAN {UNRELEASED_BEFORE}"))?;
+                let steps = plan.query_map([0], |r| r.get::<_, String>(3))?;
+                Ok(steps.collect::<Result<Vec<_>, _>>()?)
+            })
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.contains("unreleased_grants")),
+            "{plan:?}"
+        );
     }
 }

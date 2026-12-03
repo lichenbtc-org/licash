@@ -1222,11 +1222,7 @@ impl Hub {
         let before = now() - UNRELEASED_FOR;
         let forgotten = self.store.write(|tx| {
             let ids = tx
-                .prepare(
-                    "SELECT g.id FROM grants g JOIN proposals p ON p.id = g.id
-                     WHERE g.released_at IS NULL AND p.double_spent_at IS NULL
-                       AND p.created_at < ?1",
-                )?
+                .prepare(store::UNRELEASED_BEFORE)?
                 .query_map([before], |r| r.get::<_, Vec<u8>>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
             for id in &ids {
