@@ -269,7 +269,7 @@ enum Command {
         to: String,
         /// The swap provider, by its URL [default: of those announced on
         /// the relays that swap AMOUNT within the limits, one swapped
-        /// through before, else the cheapest].
+        /// through before, else the cheapest; else the cheapest over them].
         #[arg(long, env = "LICASH_WALLET_PROVIDER")]
         provider: Option<String>,
         /// A relay to find a provider on [default: those the wallet's hubs
@@ -285,7 +285,8 @@ enum Command {
         /// The hub to pay at [default: the other one holding the most].
         #[arg(long)]
         from: Option<String>,
-        /// The provider's fee at most, in sat [default: 1% and 100].
+        /// The provider's fee at most, in sat [default: 1% and 100]: one
+        /// costing more is asked about on a terminal, refused otherwise.
         #[arg(long)]
         max_fee: Option<Msat>,
         /// The provider's margin at most, in blocks: how much longer the
@@ -1404,26 +1405,38 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 fee: max_fee.unwrap_or(SwapLimits::usual(amount).fee),
                 margin: max_margin,
             };
-            let (provider, found) = match provider {
-                Some(provider) => (provider, false),
+            // Quoted at any fee: one over the limit is asked about, not
+            // refused unseen.
+            let any = SwapLimits {
+                fee: Msat::MAX,
+                ..limits
+            };
+            let (provider, fee, found) = match provider {
+                Some(provider) => {
+                    let quote = wallet.swap_quote(&provider, &from, &to, amount, any);
+                    let fee = quote.await?.fee;
+                    (provider, fee, false)
+                }
                 None => {
                     let route = route(tor.clone(), cli.proxy.as_deref())?;
                     let pair = (from.as_str(), to.as_str());
                     let found = find_provider(&wallet, relays, &route, pair, amount, limits);
-                    (found.await?, true)
+                    let (provider, fee) = found.await?;
+                    (provider, fee, true)
                 }
             };
-            if ask {
-                let quote = wallet.swap_quote(&provider, &from, &to, amount, limits);
-                let fee = quote.await?.fee;
-                let what = format!(
-                    "Swapping {} at {from} for {} at {to} through {provider} costs {} in fees",
-                    say::sat(amount + fee),
-                    say::sat(amount),
-                    say::fee_of(fee, amount)
-                );
-                crate::pay::go_ahead(&what, fee, limits.fee, ask, json)?;
-            }
+            let what = format!(
+                "Swapping {} at {from} for {} at {to} through {provider} costs {} in fees",
+                say::sat(amount + fee),
+                say::sat(amount),
+                say::fee_of(fee, amount)
+            );
+            crate::pay::go_ahead(&what, fee, limits.fee, ask, json)?;
+            // What was agreed to, if more.
+            let limits = SwapLimits {
+                fee: limits.fee.max(fee),
+                ..limits
+            };
             let swap = match wallet.swap(&provider, &from, &to, amount, limits).await {
                 Err(e @ licash_wallet::Error::FeeRose { .. }) => {
                     let fee = accept_raise(e, json)?;
@@ -2536,9 +2549,10 @@ fn richest_but(wallet: &Wallet<Http>, other: &str) -> anyhow::Result<String> {
         .hub)
 }
 
-/// The provider to swap `amount` from hub `from` to hub `to` through
-/// within `limits`: the first [`swap_providers`] finds on `relays`, else
-/// on those the wallet's hubs name.
+/// The provider to swap `amount` from hub `from` to hub `to` through, and
+/// its fee: of those [`swap_providers`] finds on `relays` (else on those
+/// the wallet's hubs name), the first within `limits`, else the cheapest
+/// (for the owner to be asked about).
 async fn find_provider(
     wallet: &Wallet<Http>,
     relays: Vec<String>,
@@ -2546,7 +2560,7 @@ async fn find_provider(
     (from, to): (&str, &str),
     amount: Msat,
     limits: SwapLimits,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<(String, Msat)> {
     let relays = match relays {
         relays if !relays.is_empty() => relays,
         _ => licash_nostr::wallet::hub_relays(wallet)?,
@@ -2554,15 +2568,23 @@ async fn find_provider(
     if relays.is_empty() {
         bail!("no relay to find a provider on: name one with --relay, or a provider");
     }
-    let found = swap_providers(wallet, &relays, route, (from, to), amount, limits).await?;
-    // Of those swapping that much exactly, not their least if more.
-    let found = found.into_iter().find(|p| p.quote.amount == amount);
-    let found = found.with_context(|| {
-        format!("no provider announced swaps {amount} from {from} to {to} within the limits")
-    })?;
+    // Asked at any fee, so that one over the limit can be asked about.
+    let any = SwapLimits {
+        fee: Msat::MAX,
+        ..limits
+    };
+    let found = swap_providers(wallet, &relays, route, (from, to), amount, any).await?;
+    // Of those swapping that much exactly, not their least if more: the
+    // first within the limit, else the cheapest.
+    let (within, over): (Vec<_>, Vec<_>) = (found.into_iter())
+        .filter(|p| p.quote.amount == amount)
+        .partition(|p| p.quote.fee <= limits.fee);
+    let found = (within.into_iter().next())
+        .or_else(|| over.into_iter().min_by_key(|p| p.quote.fee))
+        .with_context(|| format!("no provider announced swaps {amount} from {from} to {to}"))?;
     let (fee, known) = (found.quote.fee, found.known);
     tracing::info!(provider = %found.url, %fee, known, "provider found");
-    Ok(found.url)
+    Ok((found.url, fee))
 }
 
 /// The only hub trusted.

@@ -201,11 +201,13 @@ pub async fn run(
                     })?,
                 (None, None) => bail!("--all sends the coin of --coin whole"),
             };
-            let what = format!(
-                "Sending {} to {to} from coin {coin}, at {rate}, the fee on top",
-                amount.map_or("all".into(), crate::say::sat)
-            );
-            crate::pay::confirm(&what, ask)?;
+            if ask {
+                let (pays, fee) = wallet.silent_spend_fee(&payee, coin, amount, rate)?;
+                let what = format!(
+                    "Sending {pays} sat to {to} from coin {coin}, {fee} sat on top for the miners"
+                );
+                crate::pay::confirm(&what, ask)?;
+            }
             let tx = wallet.spend_silent_coin(payee, coin, amount, rate)?;
             let txid = broadcast(&source, &tx).await?;
             let paid = tx.output.iter().map(|o| o.value.to_sat()).sum::<u64>();
@@ -240,13 +242,19 @@ pub async fn run(
                     .map(|c| c.outpoint)
                     .context("no free coin to move")?,
             };
-            let what = format!(
-                "Moving coin {coin} to notes at {hub} through {via}, at {rate}, its fees taken from it"
-            );
-            crate::pay::confirm(&what, ask)?;
-            let (deposit, tx) = wallet
-                .deposit_silent_through(&via, &hub, coin, rate)
-                .await?;
+            let amount = wallet.silent_deposit_quote(&via, &hub, coin, rate).await?;
+            if ask {
+                let value = (wallet.silent_coins()?.into_iter())
+                    .find(|c| c.outpoint == coin)
+                    .map_or(0, |c| c.value);
+                let what = format!(
+                    "Moving coin {coin} of {value} sat to {amount} sat in notes at {hub} through {via}: {} sat in fees, the miners' and the provider's",
+                    value.saturating_sub(amount)
+                );
+                crate::pay::confirm(&what, ask)?;
+            }
+            let deposit = wallet.deposit_silent_for(&via, &hub, coin, rate, amount);
+            let (deposit, tx) = deposit.await?;
             let txid = broadcast(&source, &tx).await?;
             eprintln!(
                 "deposit {}: {} sat in notes once {txid} confirms; `licash-wallet resume` takes them",

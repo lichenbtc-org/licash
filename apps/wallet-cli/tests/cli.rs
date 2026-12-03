@@ -1212,6 +1212,14 @@ fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheap
         1,
         "no provider announced swaps 151",
     );
+    // Beyond --max-fee, the cheapest is named off a terminal, nothing
+    // swapped.
+    let over = "costs 1 sat (5%) in fees, more than --max-fee 0.5: pay again with --max-fee 1";
+    failed(
+        swap(&alice, "20", &["--max-fee", "0.5"]),
+        1,
+        &format!("{through} {over}"),
+    );
     assert_eq!(
         json(&alice, &["history", "--kind", "swaps"])
             .as_array()
@@ -1662,6 +1670,15 @@ fn owners_deposit_on_bitcoin_through_a_provider() {
         "--fee-rate",
         "1",
     ];
+    // Asked first on a terminal, with what it gets: the coin left free if
+    // declined.
+    #[cfg(unix)]
+    let asked = {
+        let asking = [&moving[1..], &["--ask"]].concat();
+        let (refused, shown) = support::answered(&alice, &asking, "n\n");
+        assert_eq!(refused.status.code(), Some(1), "{shown}");
+        shown
+    };
     let moved: Value = serde_json::from_str(&ok(wallet(&alice, &moving, None))).unwrap();
     assert_eq!(
         (moved["state"].as_str(), moved["provider"].as_str()),
@@ -1671,6 +1688,12 @@ fn owners_deposit_on_bitcoin_through_a_provider() {
     let coin = hub.sent();
     assert_eq!((coin.len(), coin[0].output.len()), (1, 1));
     assert_eq!(coin[0].output[0].value.to_sat(), amount + 201);
+    #[cfg(unix)]
+    assert!(
+        asked.contains(&format!("of 450 sat to {amount} sat in notes at"))
+            && asked.contains(&format!("{} sat in fees", 450 - amount)),
+        "{asked}"
+    );
     hub.confirm_sent();
     hub.mine(1, None);
     let resumed = resume();
@@ -2540,6 +2563,16 @@ fn coins_paid_on_bitcoin_are_found_spent_and_moved_to_notes() {
         1,
         "not an address on regtest",
     );
+    // Asked first on a terminal, with the miners' fee: nothing spent if
+    // declined.
+    #[cfg(unix)]
+    let asked = {
+        let sending = ["onchain", "--chain", &chain, "send", &code, "1500"];
+        let asking = [&sending[..], &["--fee-rate", "2", "--ask"]].concat();
+        let (refused, shown) = support::answered(&alice, &asking, "n\n");
+        assert_eq!(refused.status.code(), Some(1), "{shown}");
+        shown
+    };
     let sent = ok(onchain(&alice, &["send", &code, "1500", "--fee-rate", "2"]));
     let txid = sent.trim();
     let spend = hub
@@ -2553,6 +2586,14 @@ fn coins_paid_on_bitcoin_are_found_spent_and_moved_to_notes() {
     let fee = 3_000 - spend.output.iter().map(|o| o.value.to_sat()).sum::<u64>();
     let rate = bitcoin::FeeRate::from_sat_per_vb_u32(2);
     assert_eq!(fee, rate.fee_wu(spend.weight()).unwrap().to_sat());
+    #[cfg(unix)]
+    assert!(
+        asked.contains(&format!(
+            "Sending 1500 sat to {code} from coin {}, {fee} sat on top for the miners. Go ahead? [y/N]",
+            spend.input[0].previous_output
+        )),
+        "{asked}"
+    );
     hub.confirm_sent();
     hub.round();
     assert_eq!(values(&scan(&bob)["found"]), [1_500]);

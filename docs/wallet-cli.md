@@ -19,14 +19,16 @@ invoice, Lightning Address or LNURL-pay code through a swap provider
 swap provider (below, with `--chain`), and a Licash address (hex) by a
 payment printed to hand over, at `--from` or the hub holding the most. A
 provider is the one at `--via`, else of those announced on Nostr (on
-`--relay`, else the relays the hubs name) the cheapest; for an invoice,
-the next is tried when one fails before locking anything. A payment whose
+`--relay`, else the relays the hubs name) the cheapest; for an invoice or
+an address on Bitcoin, the next is tried when one fails before locking
+anything. A payment whose
 fees are within `--max-fee` is made at once: by default 1% and 100 sat, or
 1% and 2,000 sat paying out on Bitcoin. One costing more is asked about on
 a terminal (`Go ahead? [y/N]`), and refused otherwise, naming the
 `--max-fee` that pays it. `--ask` (or `LICASH_WALLET_ASK=true`) shows each
-payment, with what it costs, and asks first; `swap`, `onchain send` and
-`onchain move` take it too.
+payment, with what it costs, and asks first; `swap`, `onchain send` (with
+the miners' fee) and `onchain move` (with the notes the coin gets) take it
+too.
 
 A wallet trusts hubs of one network, `bitcoin` unless `init --network`
 names `regtest`, `signet` or `mutinynet`.
@@ -313,7 +315,8 @@ a pending swap on. Without `--provider`, the wallet takes one announced on
 Nostr (on `--relay`, else the relays its hubs name) that swaps the amount
 within `--max-fee` and `--max-margin` (200 blocks by default: what a
 provider other than the hub swapped to needs at a hub of the usual
-144-block window): one it swapped through before, else the cheapest. A
+144-block window): one it swapped through before, else the cheapest,
+else the cheapest beyond `--max-fee`, asked about on a terminal. A
 swap is refused before anything is locked unless the source hub admits a
 lock that outlasts the provider's by that margin. The provider's lock is
 claimed only with more than 3 blocks left at the highest of the heights
@@ -339,7 +342,8 @@ provider could show a coin that is not on Bitcoin and take the lock.
 provider's and the hub's), `--fee-rate` the claim's rate. Without `--via`,
 the wallet takes one announced on Nostr (on `--relay`, else the relays its
 hubs name) that pays the amount out within `--max-fee`: one it paid out
-through before, else the cheapest.
+through before, else the cheapest, the next tried should one fail before
+its lock is made.
 `resume --chain <url>` takes the payouts under way on and broadcasts their
 claims: run it until the payout is done (`history --kind payouts` lists
 them). Of a provider naming the `cosign`

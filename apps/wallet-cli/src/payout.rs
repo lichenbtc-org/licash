@@ -39,7 +39,8 @@ pub enum Provider {
 
 /// Pay `amount` to `to` from notes at `from` through `provider`, the
 /// claim budgeted at `fee_rate` or the chain's estimate, and take the
-/// payout on once.
+/// payout on once. Of providers announced, the next within the fees is
+/// tried while one fails before its lock is made, as the app does.
 pub async fn pay(
     wallet: &Wallet<Http>,
     chain: &str,
@@ -51,47 +52,65 @@ pub async fn pay(
     let source = source(chain)?;
     let rate = onchain::rate(&source, fee_rate).await?;
     let max_fee = max_fee.unwrap_or(usual_max_fee(amount));
-    let quote = quote(wallet, provider, (from, to), amount, (max_fee, rate), json).await?;
+    let quotes = quotes(wallet, provider, (from, to), amount, (max_fee, rate), json).await?;
     // One costing more than the limit was asked about already.
-    let costs = quote.costs();
+    let (first, costs) = (&quotes[0], quotes[0].costs());
     if costs <= max_fee {
         let what = format!(
             "Paying {} sat to {to} through {} from {from} costs {} in fees",
             say::grouped(amount),
-            quote.provider,
+            first.provider,
             say::fee_of(costs, Msat::sats(amount))
         );
         crate::pay::go_ahead(&what, costs, max_fee, ask, json)?;
     }
-    let payout = match wallet.payout(&quote).await {
-        // Asked again, its fee risen: quoted again within it, if accepted.
-        Err(e @ licash_wallet::Error::FeeRose { .. }) => {
-            let max_fee = crate::accept_raise(e, json)?;
-            let (provider, from) = (&quote.provider, &quote.from);
-            let again = wallet.payout_quote(provider, from, to, amount, max_fee, rate);
-            wallet.payout(&again.await?).await?
+    let made = || -> anyhow::Result<Vec<Payout>> { Ok(wallet.payouts()?) };
+    let before: Vec<String> = made()?.into_iter().map(|p| p.hash).collect();
+    let mut failed = None;
+    for quote in &quotes {
+        let payout = match wallet.payout(quote).await {
+            // Asked again, its fee risen: quoted again within it, if accepted.
+            Err(e @ licash_wallet::Error::FeeRose { .. }) => {
+                let max_fee = crate::accept_raise(e, json)?;
+                let (provider, from) = (&quote.provider, &quote.from);
+                let again = wallet.payout_quote(provider, from, to, amount, max_fee, rate);
+                wallet.payout(&again.await?).await?
+            }
+            Err(e) => {
+                // A lock made (or perhaps made): the payout stands, to be
+                // taken on, not made again elsewhere.
+                let locked =
+                    (made()?.into_iter()).any(|p| p.lock.is_some() && !before.contains(&p.hash));
+                if locked {
+                    return Err(e.into());
+                }
+                tracing::info!(provider = %quote.provider, "paying out failed, nothing locked: {e}");
+                failed.get_or_insert(e);
+                continue;
+            }
+            Ok(payout) => payout,
+        };
+        if let PayoutState::Failed(reason) = &payout.state {
+            show(json, payout_json(&payout), payout_line(&payout));
+            bail!("the payout failed ({reason}): its lock, if made, returns once expired");
         }
-        payout => payout?,
-    };
-    if let PayoutState::Failed(reason) = &payout.state {
-        show(json, payout_json(&payout), payout_line(&payout));
-        bail!("the payout failed ({reason}): its lock, if made, returns once expired");
+        let payout = follow(wallet, &source, &payout.hash).await?;
+        show(
+            json,
+            payout_json(&payout),
+            format!(
+                "{}\n`licash-wallet resume --chain` carries it on until done",
+                payout_line(&payout)
+            ),
+        );
+        return Ok(());
     }
-    let payout = follow(wallet, &source, &payout.hash).await?;
-    show(
-        json,
-        payout_json(&payout),
-        format!(
-            "{}\n`licash-wallet resume --chain` carries it on until done",
-            payout_line(&payout)
-        ),
-    );
-    Ok(())
+    Err(failed.context("no provider pays out")?.into())
 }
 
 /// The quote of paying `amount` to `to` from notes at `from` through
-/// `provider`, within `max_fee`, the claim budgeted at `rate`: a provider's
-/// at its URL asked again within a risen fee, if accepted.
+/// `provider`, within `max_fee`, the claim budgeted at `rate`
+/// ([`quotes`]'s first).
 pub(crate) async fn quote(
     wallet: &Wallet<Http>,
     provider: Provider,
@@ -100,45 +119,61 @@ pub(crate) async fn quote(
     (max_fee, rate): (Msat, FeeRate),
     json: bool,
 ) -> anyhow::Result<PayoutQuote> {
+    let mut quotes = quotes(wallet, provider, (from, to), amount, (max_fee, rate), json).await?;
+    Ok(quotes.swap_remove(0))
+}
+
+/// The quotes of paying `amount` to `to` from notes at `from` through
+/// `provider`, within `max_fee`, the claim budgeted at `rate`, the one to
+/// pay through first: a provider's at its URL asked again within a risen
+/// fee, if accepted; of those announced, each within it in the order
+/// [`payout_providers`] finds them, else the cheapest beyond it, if agreed.
+/// Never empty.
+async fn quotes(
+    wallet: &Wallet<Http>,
+    provider: Provider,
+    (from, to): (&str, &str),
+    amount: u64,
+    (max_fee, rate): (Msat, FeeRate),
+    json: bool,
+) -> anyhow::Result<Vec<PayoutQuote>> {
     Ok(match provider {
         Provider::At(url) => {
             let quoting = |max_fee| wallet.payout_quote(&url, from, to, amount, max_fee, rate);
-            match quoting(max_fee).await {
+            vec![match quoting(max_fee).await {
                 Err(e @ licash_wallet::Error::FeeRose { .. }) => {
                     quoting(crate::accept_raise(e, json)?).await?
                 }
                 quote => quote?,
-            }
+            }]
         }
         Provider::Announced(relays, route) => {
             let relays = relays_or_hubs(wallet, relays)?;
             let limits = (max_fee, rate);
             let found = payout_providers(wallet, &relays, &route, (from, to), amount, limits);
-            let found = match found.await?.into_iter().next() {
-                Some(found) => found,
+            let found = found.await?;
+            let Some(first) = found.first() else {
                 // None within it: the cheapest beyond it, if agreed.
-                None => {
-                    let any = (Msat::MAX, rate);
-                    let found = payout_providers(wallet, &relays, &route, (from, to), amount, any);
-                    let found = found.await?.into_iter().min_by_key(|p| p.quote.costs());
-                    let found = found.with_context(|| {
-                        format!("no provider announced pays {amount} sat out from {from}")
-                    })?;
-                    let costs = found.quote.costs();
-                    let what = format!(
-                        "Paying {} sat to {to} through {} from {from} costs {} in fees",
-                        say::grouped(amount),
-                        found.url,
-                        say::fee_of(costs, Msat::sats(amount))
-                    );
-                    crate::pay::go_ahead(&what, costs, max_fee, false, json)?;
-                    let quote = wallet.payout_quote(&found.url, from, to, amount, costs, rate);
-                    return Ok(quote.await?);
-                }
+                let any = (Msat::MAX, rate);
+                let found = payout_providers(wallet, &relays, &route, (from, to), amount, any);
+                let found = found.await?.into_iter().min_by_key(|p| p.quote.costs());
+                let found = found.with_context(|| {
+                    format!("no provider announced pays {amount} sat out from {from}")
+                })?;
+                let costs = found.quote.costs();
+                let what = format!(
+                    "Paying {} sat to {to} through {} from {from} costs {} in fees",
+                    say::grouped(amount),
+                    found.url,
+                    say::fee_of(costs, Msat::sats(amount))
+                );
+                crate::pay::go_ahead(&what, costs, max_fee, false, json)?;
+                let quote = wallet.payout_quote(&found.url, from, to, amount, costs, rate);
+                return Ok(vec![quote.await?]);
             };
-            let (costs, known) = (found.quote.costs(), found.known);
-            tracing::info!(provider = %found.url, %costs, known, "provider found");
-            found.quote
+            let (costs, known) = (first.quote.costs(), first.known);
+            tracing::info!(provider = %first.url, %costs, known, "provider found");
+            found.into_iter().map(|p| p.quote).collect()
         }
     })
 }
