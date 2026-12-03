@@ -11,6 +11,8 @@
 mod chain;
 mod dispute;
 mod fold;
+#[cfg(feature = "forced-disputes")]
+mod forced;
 mod funded;
 mod node;
 mod prover;
@@ -857,6 +859,15 @@ impl Openings {
         (self.max_live).store(max.max(1), std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Whether the hub disputes contracts' claims on their holders' request
+    /// ([`crate::DISPUTE`]), as only one built for tests of disputes can.
+    pub fn disputes_on_request(&self) -> bool {
+        #[cfg(feature = "forced-disputes")]
+        return self.forced_budget() > 0;
+        #[cfg(not(feature = "forced-disputes"))]
+        false
+    }
+
     /// How full the hub's contracts are: those live now, signed and not
     /// ended or under way, and the most it opens.
     pub fn load(&self) -> Result<Load> {
@@ -1467,7 +1478,10 @@ pub fn router(openings: Arc<Openings>) -> Router {
         let admitted = middleware::from_fn_with_state((reading, limit), admit_small);
         (DefaultBodyLimit::max(SMALL_BODY), admitted)
     };
-    Router::new()
+    let router = Router::new();
+    #[cfg(feature = "forced-disputes")]
+    let router = router.route(crate::DISPUTE, post(ask_dispute).layer(small(2)));
+    router
         .route(QUOTE, get(quote).layer(budget(2, REQUEST_TIME)))
         .route(
             OPEN,
@@ -1787,6 +1801,19 @@ async fn show_evidence(
     openings.show_evidence(&id, &body).await
 }
 
+/// Her signature as the contract's claim key, for the hub to dispute
+/// contract `id`'s claim though it is owed whole ([`crate::DISPUTE`]).
+#[cfg(feature = "forced-disputes")]
+async fn ask_dispute(
+    State(openings): State<Arc<Openings>>,
+    UrlPath(id): UrlPath<String>,
+    body: Bytes,
+) -> Result<Vec<u8>, Refused> {
+    let id = crate::parse_id(&id).map_err(Refused::bad)?;
+    openings.ask_dispute(&id, &body).await?;
+    Ok(Vec::new())
+}
+
 async fn show_proof(
     State(openings): State<Arc<Openings>>,
     UrlPath(id): UrlPath<String>,
@@ -1942,7 +1969,7 @@ mod tests {
         assert_eq!(limit.available_permits(), 1);
     }
 
-    fn funded() -> &'static [u8] {
+    pub(super) fn funded() -> &'static [u8] {
         &crate::testing::opened().hub
     }
 
@@ -2099,7 +2126,7 @@ mod tests {
         }
     }
 
-    fn deposit(vout: u32) -> bitcoin::OutPoint {
+    pub(super) fn deposit(vout: u32) -> bitcoin::OutPoint {
         use bitcoin::hashes::Hash as _;
         bitcoin::OutPoint {
             txid: bitcoin::Txid::from_byte_array([9; 32]),

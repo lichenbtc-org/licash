@@ -48,11 +48,16 @@ licash-swaps-service = { path = "../swaps" }
 licash-transport.workspace = true
 licash-wallet.workspace = true
 rand_core = { version = "0.6", features = ["getrandom"] }
-licash-contracts = { path = "../contracts", features = ["faults"] }
+licash-contracts = { path = "../contracts", features = ["faults", "forced-disputes"] }
 licash-contract = { path = "../../crates/licash-contract" }
 lichen-btc = { git = "https://github.com/lichenbtc-org/lichen-btc", rev = "d7d2de04f7f8d51b44f61a68c7e1789f36502071" }
 nostr-sdk = { version = "0.45.6", features = ["local-relay"] }
 tempfile = "3.27"
-libc = "0.2"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+
+[features]
+# Dispute, on test networks, the contracts' claims their holders ask
+# disputed though they are owed whole (`--contracts-forced-disputes`): for
+# tests of their contest. Built into a separate image only.
+forced-disputes = ["licash-contracts/forced-disputes"]

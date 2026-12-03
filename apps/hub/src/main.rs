@@ -387,6 +387,20 @@ struct Chain {
         requires = "contracts"
     )]
     contracts_max_live: usize,
+    /// Dispute the claims of up to this many contracts, in all, whose
+    /// holders ask it to though they are owed whole: each such dispute is
+    /// lost, and pays its claim and the hub's reserve. For tests of
+    /// holders' contests, on test networks only (refused on Bitcoin's).
+    /// None by default.
+    #[cfg(feature = "forced-disputes")]
+    #[arg(
+        long = "contracts-forced-disputes",
+        value_name = "N",
+        env = "LICASH_HUB_CONTRACTS_FORCED_DISPUTES",
+        default_value_t = 0,
+        requires = "contracts"
+    )]
+    contracts_forced_disputes: u32,
     /// Blocks of work the hub's statement reads on top of a holder's
     /// request's response, in the contracts it quotes from now on: the
     /// work a private chain must carry to fool a proof, so the more value
@@ -1271,6 +1285,8 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             let range = chain.range();
             let lending = chain.lending();
             let max_live = chain.contracts_max_live;
+            #[cfg(feature = "forced-disputes")]
+            let forced_disputes = chain.contracts_forced_disputes;
             let proof_scale = chain.contracts_proof_scale;
             anyhow::ensure!(
                 chain.rent.rent_keys.is_empty() || contracting,
@@ -1454,6 +1470,16 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                             .context("--contracts-payout-wallet")?;
                     }
                     openings.limit_live(max_live);
+                    #[cfg(feature = "forced-disputes")]
+                    if forced_disputes > 0 {
+                        runtime
+                            .block_on(openings.dispute_on_request(forced_disputes))
+                            .context("--contracts-forced-disputes")?;
+                        tracing::warn!(
+                            forced_disputes,
+                            "disputing the claims of contracts their holders ask to, each lost: a test hub"
+                        );
+                    }
                     openings.lend(lending);
                     openings.charge_opening(opening_fee);
                     if let Some(fee) = own_setup_fee {

@@ -51,6 +51,9 @@ node = ["dep:axum", "dep:licash-chain-client", "dep:licash-witness", "dep:rand_c
 testing = []
 # A dishonest hub's behaviors, and a dishonest holder's, for tests.
 faults = ["node"]
+# A hub that disputes, on test networks, the claims its holders ask it to
+# though they are owed whole, and loses: for tests of their contest.
+forced-disputes = ["node"]
 
 [dev-dependencies]
 async-trait = "0.1"

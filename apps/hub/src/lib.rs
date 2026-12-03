@@ -410,6 +410,10 @@ async fn info(State((hub, services)): State<(Arc<Hub>, Services)>) -> Answer<Inf
     if services.deposits.is_some() {
         info.features.push(licash_api::FEATURE_COSIGN.into());
     }
+    if (services.contracts.as_ref()).is_some_and(|openings| openings.disputes_on_request()) {
+        info.features
+            .push(licash_api::FEATURE_FORCED_DISPUTES.into());
+    }
     info.deposits = services.deposits.map(|deposits| deposits.advertise());
     info.contracts = services.contracts.map(|openings| openings.advertise());
     info.relays = services.relays;

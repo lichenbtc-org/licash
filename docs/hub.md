@@ -1285,6 +1285,46 @@ prover's progress, carried on across restarts, its `prover.log` and
 `proof.json`. The proof is pinned in `hub.sqlite` before the assertion
 is signed.
 
+#### Disputes on request
+
+A test hub can dispute a claim its holder asks it to, though the claim is
+owed whole, as a dishonest hub would: for holders to try their wallet's
+contest on a test network without a second, dishonest hub. Only a build
+with the `forced-disputes` cargo feature can, its image
+`ghcr.io/lichenbtc-org/licash-hub-disputes` (and
+`licash-hub-disputes-standby` for its standbys), and only when told how
+many such disputes it may lose in all:
+
+```sh
+licash-hub run --chain ... --contracts --contracts-forced-disputes 5
+```
+
+`--contracts-forced-disputes N` (`LICASH_HUB_CONTRACTS_FORCED_DISPUTES`,
+0 by default, none) is refused on Bitcoin's network. With it above 0,
+`/v1/info` names the feature `forced-disputes`, and the hub takes
+`POST /v1/contracts/openings/{id}/dispute`, its body the holder's 64-byte
+Schnorr signature by the contract's claim key over the tagged hash
+`licash/contracts/dispute/v1` of the contract id (`wallet-cli contract
+force-close --dispute` sends it). Asked again, the request stands; past `N`
+contracts asked in all, it is refused (409). Each contract asked is kept
+in `hub.sqlite`, component `forced_disputes`, for good: a later forced
+close of it is disputed too, while the hub runs with the flag. A hub
+without the feature never reads it, and one restarted with the flag at 0
+disputes no more claims, but never tries to prove a response it already
+signed so.
+
+When that contract's claim is requested and owed whole, the hub responds
+that it is owed nothing, which it cannot prove and never tries to: her
+wallet contests, the hub asserts nothing, and her contest's timeout pays
+her claim and the hub's reserve (100 000 sat on signet and regtest, 60 000
+on Mutinynet), each forced dispute a loss of the hub's. A claim owed less
+than it asks is answered on its evidence as ever. A holder whose wallet
+does not contest in time is paid nothing: tell testers to keep it online.
+
+A standby of the release image that takes over such a dispute alerts that
+the hub's statement does not hold, and asserts nothing all the same: run
+`licash-hub-disputes-standby` beside a hub that disputes on request.
+
 ### The header chain
 
 A contract of graph id 11 on is decided on the hub's header chain, proven once

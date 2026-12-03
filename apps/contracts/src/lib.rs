@@ -80,6 +80,14 @@ pub const EVIDENCE: &str = "/v1/contracts/openings/{id}/evidence";
 /// challenges it. She challenges as ever if the hub shows none, or none
 /// that proves.
 pub const PROOF: &str = "/v1/contracts/openings/{id}/proof";
+/// POST her signature (64 bytes) as the contract's claim key, over
+/// [`dispute_digest`]: the hub is to dispute her next claim in contract
+/// `id` though it is owed whole, responding that it is owed nothing,
+/// which it cannot prove. Only a hub built for tests of disputes offers it
+/// (`licash_api::FEATURE_FORCED_DISPUTES`), and never on Bitcoin's network:
+/// for her to see her wallet contest a false response and be paid her
+/// whole claim and the hub's reserve.
+pub const DISPUTE: &str = "/v1/contracts/openings/{id}/dispute";
 
 /// What she signs, with her payment key in contract `id`, to be offered
 /// its fold: the route asked ([`FOLD`] or [`FOLD_CLAIM`]) and the `body`
@@ -110,6 +118,12 @@ pub fn proof_digest(id: &[u8; 32], assertion: &bitcoin::Txid) -> [u8; 32] {
         "licash/contracts/proof/v1",
         &[id, &assertion.to_byte_array()],
     )
+}
+
+/// What she signs, as the contract's claim key, for the hub to dispute her
+/// claim in contract `id` ([`DISPUTE`]).
+pub fn dispute_digest(id: &[u8; 32]) -> [u8; 32] {
+    licash::crypto::tagged_hash("licash/contracts/dispute/v1", &[id])
 }
 
 /// What the hub's refusal of a fold's notes starts with ([`FOLD_CLAIM`]):

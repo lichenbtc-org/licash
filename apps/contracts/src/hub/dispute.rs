@@ -139,6 +139,10 @@ pub(super) struct Watch {
     /// as by a crash between the two ([`Openings::lose_next_fee_coin`]).
     #[cfg(feature = "faults")]
     lose_coin: std::sync::atomic::AtomicBool,
+    /// How many contracts' claims, in all, the hub disputes on request
+    /// ([`Openings::dispute_on_request`]): none unless told.
+    #[cfg(feature = "forced-disputes")]
+    pub(super) forced_budget: std::sync::atomic::AtomicU32,
 }
 
 /// A fold offered a holder: the hub's secret nonce, its holder's public
@@ -555,7 +559,7 @@ impl Openings {
     /// The terms of opening `id`, signed and not given up, read as stored
     /// without loading it, which takes seconds: to check a request is its
     /// holder's before any work for it.
-    fn signed_terms(&self, id: &[u8; 32]) -> Result<Base, Refused> {
+    pub(super) fn signed_terms(&self, id: &[u8; 32]) -> Result<Base, Refused> {
         Ok(self.signed_state(id)?.1)
     }
 
@@ -1048,6 +1052,31 @@ impl Openings {
         if !missed.is_empty() {
             self.uncited(id, &missed, b, decided.owed, respond_deadline(o, r_at), tip);
         }
+        // Owed whole, and its holder asked it disputed (a test of her
+        // contest): answered as owed nothing, which the hub cannot prove,
+        // nor tries to. A claim owed less is answered on its evidence. One
+        // so answered is posted again as signed, whatever the hub is told
+        // since.
+        let forced = decided.owed >= b
+            && (self.responded_on_request(id)? || self.disputed_on_request(id)?);
+        // Of evidence its witnesses keep too: zeroed only where owed whole.
+        let answered = |evidence: &[Evidence]| {
+            let mut decided = owed(evidence)?;
+            let zeroed = forced && decided.owed >= b;
+            if zeroed {
+                decided.owed = 0;
+            }
+            anyhow::Ok((decided, zeroed))
+        };
+        if forced {
+            decided.owed = 0;
+            self.note_once(
+                id,
+                "forced",
+                "her claim is owed all she asks, and she asked it disputed: \
+                 responding that it is owed nothing (a test of her contest)",
+            );
+        }
         if decided.owed >= b {
             self.note_once(
                 id,
@@ -1058,7 +1087,7 @@ impl Openings {
         }
         // A response commits the hub to a proof in time: none unless its
         // prover has room for it (once signed, it is posted again whatever).
-        let prover = self.prover.as_ref().filter(|_| !o.mock);
+        let prover = self.prover.as_ref().filter(|_| !o.mock && !forced);
         let responded = pins.response(id)?.is_some();
         // At the earliest, its response confirms in the next block.
         let job = |evidence: &[Evidence]| {
@@ -1110,7 +1139,8 @@ impl Openings {
         self.acting(id, tip)?;
         let mut pinned = pins.pin(id, r, &recovery::evidence_to_bytes(&evidence))?;
         let mut evidence = pinned_evidence(o, &pinned)?;
-        decided = owed(&evidence)?;
+        let mut zeroed;
+        (decided, zeroed) = answered(&evidence)?;
         ensure!(
             decided.owed < b,
             "the pinned evidence leaves her claim owed"
@@ -1147,7 +1177,7 @@ impl Openings {
                     pins.adopt(id, r, &agreed_evidence)?;
                     pinned = agreed_evidence;
                     evidence = pinned_evidence(o, &pinned)?;
-                    decided = owed(&evidence)?;
+                    (decided, zeroed) = answered(&evidence)?;
                 }
                 // Signed only as its witnesses keep it, and as its evidence
                 // decides it.
@@ -1164,6 +1194,12 @@ impl Openings {
                     cited = evidence.len(),
                     "a contract claim is owed less than it asks: responding"
                 );
+                // Kept before it is signed: whatever restarts, the hub
+                // never tries to prove it.
+                if zeroed {
+                    #[cfg(feature = "forced-disputes")]
+                    self.force_response(id)?;
+                }
                 self.store().begin_signing(id, "respond")?;
                 let keys = hub.keys();
                 pins.answer(id, r, || {
@@ -1422,6 +1458,16 @@ impl Openings {
         (c, c_at): (&Transaction, u32),
         tip: u32,
     ) -> Result<Played> {
+        if self.responded_on_request(id)? {
+            self.note_once(
+                id,
+                "unasserted",
+                "she contested the response the hub disputed her claim with on her \
+                 request: it asserts nothing, and her contest's timeout pays her claim \
+                 and the hub's reserve",
+            );
+            return Ok(Played::Idle);
+        }
         // A standby's halfway through the blocks to assert in, its proof
         // released: by then a live hub is proving.
         let deadline = assert_deadline(o, c_at);
@@ -1709,6 +1755,31 @@ impl Openings {
             ));
         }
         Ok(lost)
+    }
+
+    /// Whether the hub disputes contract `id`'s claim, owed whole, as its
+    /// holder asked ([`Openings::dispute_on_request`]): never in a hub built
+    /// without the `forced-disputes` feature.
+    fn disputed_on_request(&self, id: &[u8; 32]) -> Result<bool> {
+        #[cfg(feature = "forced-disputes")]
+        return self.forced(id);
+        #[cfg(not(feature = "forced-disputes"))]
+        {
+            let _ = id;
+            Ok(false)
+        }
+    }
+
+    /// Whether contract `id`'s response is one the hub disputed on request,
+    /// which it cannot prove: none to try.
+    fn responded_on_request(&self, id: &[u8; 32]) -> Result<bool> {
+        #[cfg(feature = "forced-disputes")]
+        return self.forced_response(id);
+        #[cfg(not(feature = "forced-disputes"))]
+        {
+            let _ = id;
+            Ok(false)
+        }
     }
 
     /// Whether this hub asserts proofs of another statement (tests).

@@ -126,6 +126,13 @@ pub const DEPOSIT_SWEEP: &str = "/v1/deposit/{refund}/sweep";
 /// this.
 pub const FEATURE_COSIGN: &str = "cosign";
 
+/// The [`Info::features`] of a hub, on a test network only, that disputes
+/// a contract's claim on its holder's request though the claim is owed
+/// whole, as a dishonest hub would: for her to try her wallet's contest of
+/// a false response. It loses each such dispute, which pays her claim and
+/// its reserve.
+pub const FEATURE_FORCED_DISPUTES: &str = "forced-disputes";
+
 /// A wallet's start of a claim of a coin by its key path, signed with the
 /// coin's claimer: its public nonce (MuSig2, 66 bytes), drawn before the
 /// claim is known. The claimer signs last.
