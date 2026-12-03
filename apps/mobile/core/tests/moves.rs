@@ -1487,6 +1487,17 @@ fn a_phone_tops_up_a_bridge_connects_apps_and_takes_its_notes_back_to_claim() {
     );
     assert_eq!(added.hub, hubs.url(1));
     assert_eq!(alice.bridges().unwrap(), vec![added]);
+    // Given a Lightning Address at once, named at random: two words and two
+    // digits.
+    let host = url.strip_prefix("http://").unwrap();
+    let given = alice.bridge_account(url.clone()).unwrap().lightning_address;
+    let given = given.expect("a Lightning Address given as the bridge was added");
+    let name = given.strip_suffix(&format!("@{host}")).unwrap();
+    let parts: Vec<&str> = name.split('-').collect();
+    assert!(
+        parts.len() == 3 && parts[2].len() == 2 && parts[2].parse::<u8>().is_ok(),
+        "{given}"
+    );
 
     // By hand, in notes at its hub: credited whole, the hub's fee on top.
     let before = held(&hubs, &alice, 1);
@@ -1563,12 +1574,15 @@ fn a_phone_tops_up_a_bridge_connects_apps_and_takes_its_notes_back_to_claim() {
             .revoked
     );
 
-    // Its Lightning Address, named and cleared.
-    let host = url.strip_prefix("http://").unwrap();
+    // Its Lightning Address, named and cleared; kept as the bridge is added
+    // again.
     let named = alice
         .bridge_address(url.clone(), Some("Alice".into()))
         .unwrap();
     assert_eq!(named.lightning_address, Some(format!("alice@{host}")));
+    alice.add_bridge(url.clone(), None, true).unwrap();
+    let kept = alice.bridge_account(url.clone()).unwrap().lightning_address;
+    assert_eq!(kept, Some(format!("alice@{host}")));
     let cleared = alice.bridge_address(url.clone(), None).unwrap();
     assert_eq!(cleared.lightning_address, None);
 

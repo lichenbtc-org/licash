@@ -211,8 +211,32 @@ impl Wallet {
         let pairing = pairing
             .map(|p| p.trim().to_owned())
             .filter(|p| !p.is_empty());
-        let added = self.operation(self.wallet.add_bridge(&url, pairing.as_deref(), allow_http));
-        Ok(shown(&added?.0))
+        let (added, account) =
+            self.operation(self.wallet.add_bridge(&url, pairing.as_deref(), allow_http))?;
+        // Given a Lightning Address at once, where the bridge makes them and
+        // the account has none: one it already has is kept. Best effort,
+        // added either way, the address named by hand later if not.
+        if added.info.lightning_address.is_some() && account.lightning_address.is_none() {
+            self.name_address(&added.url);
+        }
+        Ok(shown(&added))
+    }
+
+    /// Name the account at the bridge at `url` at random, another name
+    /// tried should one be taken; nothing if none is given.
+    fn name_address(&self, url: &str) {
+        for _ in 0..3 {
+            let name = address_name();
+            match self.operation(self.wallet.bridge_username(url, Some(&name))) {
+                Ok(_) => return,
+                Err(e) if e.to_string().contains("is taken") => continue,
+                Err(e) => {
+                    tracing::warn!("a Lightning Address not given at {url}: {e}");
+                    return;
+                }
+            }
+        }
+        tracing::warn!("a Lightning Address not given at {url}: every name tried taken");
     }
 
     /// The bridges announced on Nostr, on `relays` as well as on those the
@@ -419,6 +443,17 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
+/// A name for a Lightning Address picked at random: two words of the
+/// BIP39 English list and two digits, `amber-falcon-27`, some 400 million
+/// of them, within the bridge's rules (lower case letters, digits, `-`).
+fn address_name() -> String {
+    use rand_core::{OsRng, RngCore};
+    let words = bip39::Language::English.word_list();
+    let pick = |n: u32| (OsRng.next_u32() % n) as usize;
+    let (first, second, digits) = (pick(2048), pick(2048), pick(100));
+    format!("{}-{}-{digits:02}", words[first], words[second])
+}
+
 fn shown(added: &AddedBridge) -> Bridge {
     let info = &added.info;
     Bridge {
@@ -517,5 +552,26 @@ fn top_up_of(topped: licash_wallet::BridgeTopUp) -> BridgeTopUp {
         url: topped.url,
         credits_msat: topped.amount.msat(),
         error: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::address_name;
+
+    #[test]
+    fn a_lightning_address_is_named_two_words_and_two_digits() {
+        let words = bip39::Language::English.word_list();
+        for _ in 0..100 {
+            let name = address_name();
+            let parts: Vec<&str> = name.split('-').collect();
+            assert_eq!(parts.len(), 3, "{name}");
+            assert!(words.contains(&parts[0]) && words.contains(&parts[1]), "{name}");
+            assert!(parts[2].len() == 2 && parts[2].bytes().all(|b| b.is_ascii_digit()), "{name}");
+            assert!(name.len() <= 64, "{name}");
+        }
+        // At random: not the same twice in a row, but for a chance of one in
+        // some 400 million.
+        assert_ne!(address_name(), address_name());
     }
 }
