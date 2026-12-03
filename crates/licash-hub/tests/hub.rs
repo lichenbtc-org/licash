@@ -1209,6 +1209,34 @@ fn a_note_is_offered_in_a_bounded_number_of_spends_until_the_hub_restarts() {
     over.offer(&hub).unwrap();
 }
 
+/// Offers of one note racing, their writes committed together, are
+/// counted to the most all the same: those past it refused.
+#[test]
+fn racing_offers_of_a_note_are_counted_to_the_most() {
+    let files = files();
+    let hub = open(&files, Policy::default());
+    let (_, keyset) = issuer(&files);
+    let coin = mint(&files, &owner(1), 8);
+    let spends: Vec<_> = (0..2 * MAX_OFFERS)
+        .map(|k| {
+            let payee = owner(10 + k).address();
+            Spend::new(&keyset, std::slice::from_ref(&coin), &[(payee, 8)])
+        })
+        .collect();
+    let offered: Vec<_> = std::thread::scope(|s| {
+        let racing: Vec<_> = spends
+            .iter()
+            .map(|spend| s.spawn(|| spend.offer(&hub)))
+            .collect();
+        racing.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let granted = offered.iter().filter(|o| o.is_ok()).count();
+    assert_eq!(granted, usize::from(MAX_OFFERS));
+    for refused_ in offered.into_iter().filter(Result::is_err) {
+        assert_eq!(refused(refused_), Refusal::Offered);
+    }
+}
+
 #[test]
 fn outputs_are_issued_once() {
     let files = files();

@@ -1129,7 +1129,8 @@ impl Hub {
         self.forget_unreleased()?;
         // Refused before its grant is made, unless offered before: its
         // grant then, as kept.
-        if full(&counted.lock().unwrap_or_else(PoisonError::into_inner)) && !self.offered(&id)? {
+        let was_full = full(&counted.lock().unwrap_or_else(PoisonError::into_inner));
+        if was_full && !self.offered(&id)? {
             return Err(Refusal::Offered.into());
         }
         let admitted_us = lap(&mut at);
@@ -1141,8 +1142,6 @@ impl Hub {
                 .offer();
         let offer = grant.to_bytes()?;
         let derived_us = lap(&mut at);
-        // Held over the write: racing offers of a note count to the most.
-        let mut offers = counted.lock().unwrap_or_else(PoisonError::into_inner);
         let (grant, new) = self.store.write(|tx| {
             if claims::claimed(tx, &ys)? {
                 return Err(Refusal::Spent.into());
@@ -1167,6 +1166,10 @@ impl Hub {
             if let Some(offered) = offered {
                 return Ok((Grant::from_bytes(&offered)?, false));
             }
+            // Counted in the write, as the ledger's writes run one at a
+            // time: racing offers of a note count to the most, and offers
+            // of others are committed together, none waiting on this one.
+            let mut offers = counted.lock().unwrap_or_else(PoisonError::into_inner);
             if full(&offers) {
                 return Err(Refusal::Offered.into());
             }
@@ -1183,13 +1186,12 @@ impl Hub {
                 "INSERT INTO grants (id, offer, salt, boot) VALUES (?1, ?2, ?3, ?4)",
                 params![id.as_bytes(), offer, salt, self.boot],
             )?;
-            Ok((grant, true))
-        })?;
-        if new {
+            // Its rows written: counted once its batch is, or the hub halts.
             for y in &ys {
                 *offers.entry(y.0).or_default() += 1;
             }
-        }
+            Ok((grant, true))
+        })?;
         // Counts and times alone: nothing that tells the spend apart.
         tracing::debug!(
             inputs = notes.len(),
