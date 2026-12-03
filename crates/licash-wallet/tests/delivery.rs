@@ -117,6 +117,37 @@ async fn a_payment_to_a_code_is_collected_at_its_hub_and_never_mailed() {
     assert!(alice.due().await.unwrap().is_empty());
 }
 
+/// Payments kept for one payee are taken a few at once, each by a request
+/// of its own in a lane of its own.
+#[tokio::test]
+async fn payments_kept_for_a_payee_are_taken_a_few_at_once_each_on_its_own() {
+    let Pair {
+        net,
+        alice,
+        bob,
+        code,
+        ..
+    } = pair(Conduct::Keeps).await;
+    for _ in 0..6 {
+        let paid = alice.pay_code(HUB, &code, Msat::sats(2)).await.unwrap();
+        assert!(paid.kept);
+    }
+    net.asked.lock().unwrap().clear();
+    let collected = bob.collect_inbox().await.unwrap();
+    assert!(collected.failed.is_empty(), "{:?}", collected.failed);
+    assert_eq!(collected.received.len(), 6);
+    use std::sync::atomic::Ordering::SeqCst;
+    assert_eq!(net.most_taking.load(SeqCst), 4);
+    let asked = net.asked.lock().unwrap();
+    let lanes: Vec<_> = (asked.iter())
+        .filter(|(url, _)| url.ends_with(inbox::TAKE))
+        .map(|(_, lane)| lane.expect("a lane"))
+        .collect();
+    assert_eq!(lanes.len(), 6);
+    let distinct: std::collections::BTreeSet<_> = lanes.iter().collect();
+    assert_eq!(distinct.len(), 6, "{lanes:?}");
+}
+
 #[tokio::test]
 async fn a_payment_not_collected_within_the_hour_is_mailed_again_until_it_is() {
     let Pair {

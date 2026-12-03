@@ -135,6 +135,10 @@ pub struct Net {
     /// The URLs asked, each with the lane it was asked in
     /// ([`licash_wallet::current_lane`]).
     pub asked: Mutex<Vec<(String, Option<u64>)>>,
+    /// The takes of kept payments being answered now, and the most ever
+    /// at once: each yields once before it is served.
+    taking: std::sync::atomic::AtomicUsize,
+    pub most_taking: std::sync::atomic::AtomicUsize,
     dirs: Mutex<Vec<tempfile::TempDir>>,
 }
 
@@ -508,6 +512,13 @@ impl Transport for Link {
         async move {
             let lane = licash_wallet::current_lane();
             net.asked.lock().unwrap().push((url.clone(), lane));
+            if url.ends_with(licash_api::inbox::TAKE) {
+                use std::sync::atomic::Ordering::SeqCst;
+                let now = net.taking.fetch_add(1, SeqCst) + 1;
+                net.most_taking.fetch_max(now, SeqCst);
+                tokio::task::yield_now().await;
+                net.taking.fetch_sub(1, SeqCst);
+            }
             net.serve(&url, body)
         }
     }

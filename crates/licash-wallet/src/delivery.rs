@@ -44,6 +44,12 @@ const HUBS_AT_ONCE: usize = 4;
 /// answering more without end holds the wallet no longer.
 pub const PAGES_AT_ONCE: usize = 16;
 
+/// How many payments a wallet takes at a hub at once, each by a request of
+/// its own in a lane of its own: so that a flood of them at its inbox is
+/// taken in a fraction of the time, none told the same payee's by sharing
+/// a request or connection.
+const TAKES_AT_ONCE: usize = 4;
+
 /// Whether `feed`, answered after entry `after`, moves the inbox on: at
 /// most [`inbox::MAX_ENTRIES`] entries, each after the one before, the
 /// first after `after`, and some if it says there are more.
@@ -557,8 +563,9 @@ impl<T: Transport> Wallet<T> {
     /// passed, so that no payer stalls the wallet's inbox with one. At most
     /// [`PAGES_AT_ONCE`] pages are looked through, the rest next time.
     /// Each payment is taken by a request of its own, in a lane of its own
-    /// ([`Lane::Fresh`]): the hub cannot tell those taken together are one
-    /// payee's by the request or its connection.
+    /// ([`Lane::Fresh`]), [`TAKES_AT_ONCE`] at a time: the hub cannot tell
+    /// those taken together are one payee's by the request or its
+    /// connection.
     async fn collect_at(
         &self,
         hub: i64,
@@ -568,7 +575,7 @@ impl<T: Transport> Wallet<T> {
         served: &mut bool,
     ) -> Result<(), Error> {
         let scan = self.owner.scan_key().clone();
-        let mut refreshed = false;
+        let refreshed = tokio::sync::Mutex::new(false);
         for _ in 0..PAGES_AT_ONCE {
             let Some(feed) = self.feed(url, after).await? else {
                 return Ok(());
@@ -586,9 +593,22 @@ impl<T: Transport> Wallet<T> {
                     (inbox::tag(&shared) == tag).then_some((entry.seq, shared))
                 })
                 .collect();
-            for asked in mine.chunks(1) {
-                let take = self.take_at(url, asked, &scan, &mut refreshed, received);
-                in_lane(Lane::Fresh, take).await?;
+            for some in mine.chunks(TAKES_AT_ONCE) {
+                let takes = some.iter().map(|asked| {
+                    let asked = std::slice::from_ref(asked);
+                    in_lane(Lane::Fresh, self.take_at(url, asked, &scan, &refreshed))
+                });
+                // Those taken kept as received, whichever failed.
+                let mut failed = None;
+                for (taken, done) in crate::all(takes.collect()).await {
+                    received.extend(taken);
+                    if let Err(e) = done {
+                        failed.get_or_insert(e);
+                    }
+                }
+                if let Some(e) = failed {
+                    return Err(e);
+                }
             }
             let Some(last) = feed.entries.last() else {
                 return Ok(());
@@ -609,15 +629,28 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// Take the payments `asked` (by their entries and shared secrets) at
-    /// the hub at `url`, adding those kept to `received`, and acknowledge
-    /// them: its keysets fetched again once if `refreshed` says they were
-    /// not yet.
+    /// the hub at `url`, returning those kept as received, whatever failed
+    /// after, and acknowledge them: its keysets fetched again once of all
+    /// the takes sharing `refreshed`, which says whether they were.
     async fn take_at(
         &self,
         url: &str,
         asked: &[(u64, [u8; 32])],
         scan: &licash::address::ScanKey,
-        refreshed: &mut bool,
+        refreshed: &tokio::sync::Mutex<bool>,
+    ) -> (Vec<Received>, Result<(), Error>) {
+        let mut received = Vec::new();
+        let taken = self.take_into(url, asked, scan, refreshed, &mut received);
+        let taken = taken.await;
+        (received, taken)
+    }
+
+    async fn take_into(
+        &self,
+        url: &str,
+        asked: &[(u64, [u8; 32])],
+        scan: &licash::address::ScanKey,
+        refreshed: &tokio::sync::Mutex<bool>,
         received: &mut Vec<Received>,
     ) -> Result<(), Error> {
         {
@@ -638,10 +671,15 @@ impl<T: Transport> Wallet<T> {
                     let Some(kept) = kept else { continue };
                     let payment = kept.at(url);
                     let opened = match self.open_payment(&payment) {
-                        // A keyset the hub added since the wallet last asked.
-                        Err(Error::UnknownHub(_)) if !*refreshed => {
-                            *refreshed = true;
-                            self.refresh(url).await?;
+                        // A keyset the hub added since the wallet last asked:
+                        // asked again once, the other takes waiting for it.
+                        Err(Error::UnknownHub(_)) => {
+                            let mut done = refreshed.lock().await;
+                            if !*done {
+                                *done = true;
+                                self.refresh(url).await?;
+                            }
+                            drop(done);
                             self.open_payment(&payment)
                         }
                         opened => opened,

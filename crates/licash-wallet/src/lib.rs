@@ -335,6 +335,26 @@ async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
     .await
 }
 
+/// All of `futures` together, their outputs in their order.
+async fn all<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
+    let mut futures: Vec<_> = futures.into_iter().map(Box::pin).collect();
+    let mut made: Vec<Option<F::Output>> = futures.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        for (future, made) in futures.iter_mut().zip(made.iter_mut()) {
+            if made.is_none() {
+                if let Poll::Ready(output) = future.as_mut().poll(cx) {
+                    *made = Some(output);
+                }
+            }
+        }
+        match made.iter().all(Option::is_some) {
+            true => Poll::Ready(made.iter_mut().map(|m| m.take().unwrap()).collect()),
+            false => Poll::Pending,
+        }
+    })
+    .await
+}
+
 fn invalid(e: impl std::fmt::Display) -> Error {
     Error::Invalid(e.to_string())
 }
