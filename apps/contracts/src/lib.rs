@@ -563,6 +563,51 @@ mod tests {
         assert_ne!(digest, Opening::digest(&quote, &[1, 2, 4]));
     }
 
+    /// A hub's offer (the answer to a quote's ask) and her opening (her
+    /// first POST, her Open wrapped with that quote and her coin's
+    /// signature), byte for byte (their length and digest): what a hub or
+    /// wallet of another release reads first, outside the versioned
+    /// envelope of the messages after. A change here is one an earlier
+    /// release cannot read: raise `licash_api::PROTOCOL` with it, then
+    /// these. (Her Open and the hub's Terms are pinned in
+    /// `licash_contract::wire`.)
+    #[test]
+    fn an_offer_and_an_opening_are_as_released() {
+        let digest = |bytes: Vec<u8>| {
+            let hash = licash::crypto::tagged_hash("licash/test/wire", &[&bytes]);
+            (bytes.len(), hex::encode(hash))
+        };
+        let quote = Quote::from_base(&licash_contract::opening::testing::base(&[3; 32]));
+        let offer = Offer {
+            quote: quote.clone(),
+            bounds: Bounds {
+                lock: 1_000,
+                response_window: 24,
+            },
+        };
+        let opening = Opening {
+            quote,
+            open: vec![1, 2, 3],
+            signature: [7; 64],
+        };
+        let (offer, opening) = (digest(offer.encode()), digest(opening.encode()));
+        let released = |len: usize, digest: &str| (len, digest.to_owned());
+        assert_eq!(
+            offer,
+            released(
+                814,
+                "55b7d6b8d293228003cb21c0e781b3b656a068b9d0a5b7cecf49bad27481db09"
+            )
+        );
+        assert_eq!(
+            opening,
+            released(
+                879,
+                "379f01edf7f80bf205373bc13f62c6c11cf0d77822cd0a26667b09919c7c4fc8"
+            )
+        );
+    }
+
     #[test]
     fn a_fold_offer_reads_as_written_and_nothing_else() {
         let offer = FoldOffer {

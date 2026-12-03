@@ -867,10 +867,8 @@ pub(crate) mod tests {
         assert_eq!(original.0, decoded.0);
         r.end().unwrap();
     }
-    /// An Open carries her request's keys, her funded notes and the script
-    /// her default pays her reserve to, all of them: any less is no Open.
-    #[test]
-    fn an_open_carries_her_keys_her_funded_notes_and_her_close_and_reads_back_whole() {
+    /// An Open of fixed keys, notes and close.
+    fn fixed_open() -> Open {
         let keys = crate::keys::HolderKeys::derive(&[1; 32], &[2; 32]);
         let coin = TxOut {
             value: lichen_btc::bitcoin::Amount::from_sat(1000),
@@ -885,7 +883,7 @@ pub(crate) mod tests {
             )
             .unwrap()
         };
-        let open = Open {
+        Open {
             party: keys.party.public(),
             claim_key: keys.claim_key(),
             deposit: OutPoint::null(),
@@ -906,7 +904,14 @@ pub(crate) mod tests {
                 fee: 700,
             },
             setup: None,
-        };
+        }
+    }
+
+    /// An Open carries her request's keys, her funded notes and the script
+    /// her default pays her reserve to, all of them: any less is no Open.
+    #[test]
+    fn an_open_carries_her_keys_her_funded_notes_and_her_close_and_reads_back_whole() {
+        let open = fixed_open();
         let encoded = open.encode();
         assert_eq!(Open::decode(&encoded).unwrap(), open);
         // Cut anywhere in the keys, the notes or the close, or extended:
@@ -922,6 +927,49 @@ pub(crate) mod tests {
         let mut empty = open.clone();
         empty.funded.outputs.clear();
         assert!(Open::decode(&empty.encode()).is_err());
+    }
+
+    /// The first two messages of an opening, her Open and the hub's
+    /// Terms, as they go on the wire, byte for byte (their digest): what
+    /// a hub or wallet of another release reads. A change here is one an
+    /// earlier release cannot read: raise `licash_api::PROTOCOL` (and
+    /// [`VERSION`]) with it, then these.
+    #[test]
+    fn the_first_messages_of_an_opening_are_as_released() {
+        let digest = |kind: Kind, body: Vec<u8>| {
+            let bytes = Envelope {
+                kind,
+                id: [9; 32],
+                body,
+            }
+            .to_bytes();
+            let hash = licash::crypto::tagged_hash("licash/test/wire", &[&bytes]);
+            (
+                bytes.len(),
+                hash.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            )
+        };
+        let open = digest(Kind::Open, fixed_open().encode());
+        let terms = Terms {
+            base: crate::opening::testing::base(&[2; 32]),
+            hub: crate::keys::HubKeys::from_secret(&[3; 32]).public(),
+        };
+        let terms = digest(Kind::Terms, terms.encode());
+        let released = |len: usize, digest: &str| (len, digest.to_owned());
+        assert_eq!(
+            open,
+            released(
+                501,
+                "74cd5f86ed05f8d7418989611cf37be0ad9d377a892fd82bb98d41190837e5a4"
+            )
+        );
+        assert_eq!(
+            terms,
+            released(
+                54368,
+                "cc1e51fe7a1929576dbf45e01302b8cb0e0d402dac53edf3ee7e2a8a66fb21db"
+            )
+        );
     }
 
     /// A key of SP1's circuit other than SP1's: its first two input points
