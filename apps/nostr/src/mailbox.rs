@@ -82,7 +82,7 @@ fn too_large(bytes: usize) -> String {
 }
 
 /// The proof of work of a payment's gift wrap, in leading zero bits of its
-/// id ([`wrap`]): what relays may ask of mail to price junk, cheap to a
+/// id: what relays may ask of mail to price junk, cheap to a
 /// payer on a phone.
 pub const POW: NonZeroU8 = NonZeroU8::new(12).unwrap();
 
