@@ -136,10 +136,11 @@ ID` writes it out to hand over). A code naming no mailbox has a payment
 not kept printed to hand over as well, as has one no relay took: a payment
 of many notes can be larger than the 64 KB relays commonly take, which
 the warning then says. `notes collect` receives
-what the hubs keep for the wallet and what was sent to its mailbox (the
-newest 500 messages on each relay, 64 MB from all of them together, each
-512 KB at most: a relay answering that many is warned of, since anyone can
-send to a mailbox and newer junk can hide an older payment there); `watch` keeps receiving and delivering, every `--every` seconds (60), until
+what the hubs keep for the wallet and what was sent to its mailbox (page
+after page of 500 messages on each relay, newest first, back 16 days, 64
+pages at most, 64 MB from all of them together, each 512 KB at most: a
+relay holding more than a look reads through is warned of, since anyone
+can send to a mailbox and newer junk can hide an older payment there); `watch` keeps receiving and delivering, every `--every` seconds (60), until
 stopped. Other commands that open an existing wallet start a one-shot
 collection as they exit, with one collection pass per wallet at a time.
 The next command can see any receipts it collected and reports collection

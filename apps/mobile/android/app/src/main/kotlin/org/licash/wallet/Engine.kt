@@ -956,7 +956,7 @@ class Engine(context: Context) {
     private suspend fun relaysStand(reached: Boolean) {
         // Full: newer mail, junk anyone may send, may hide a payment there.
         val full = reached && locked { it.mailboxFull() }.isNotEmpty()
-        if (full) AppLog.info("a mailbox relay answered all the mail asked for: a payment may be hidden")
+        if (full) AppLog.info("a mailbox relay holds more mail than a look reads through: a payment may be hidden")
         state.update {
             it.copy(relaysReached = reached, relaysFull = full, relaysMs = collectedMs.takeIf { reached })
         }

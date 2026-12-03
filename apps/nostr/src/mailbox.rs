@@ -17,6 +17,7 @@ use nostr::nips::nip59::{GiftWrapBuilder, UnwrappedGift};
 use nostr_sdk::prelude::{
     Client, ClientNotification, Event, EventBuilder, EventId, Filter, FinalizeEvent,
     FinalizeUnsignedEvent, Keys, Kind, PublicKey, Relay, RelayStatus, RelayUrl, StreamExt,
+    Timestamp,
 };
 
 use crate::{ask_each, client, keys, Route, GRACE, MIN_GRACE};
@@ -28,8 +29,18 @@ pub const PAYMENT: u16 = 8338;
 /// it expires (NIP-40).
 pub const KEEP: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
-/// The most gift wraps asked of each relay.
+/// The most gift wraps asked of each relay at once: a page of its mail.
 const MAX_MAIL: usize = 500;
+
+/// The most pages of its mail asked of each relay in a look, each older
+/// than the one before, while it answers full ones: past them, or past
+/// half the time a relay is given to answer, it is said full.
+const MAX_PAGES: usize = 64;
+
+/// How far back a look pages through a relay's mail: as long as relays
+/// keep a payment ([`KEEP`]), and the two days a gift wrap's time may be
+/// early.
+const LOOKED_BACK: Duration = Duration::from_secs(KEEP.as_secs() + 2 * 24 * 60 * 60);
 
 /// The most gift wraps pushed kept between looks: past them, the next
 /// look asks the relays for all the mail instead, as they keep it. Anyone
@@ -335,15 +346,19 @@ impl Mailbox {
     }
 
     /// All the mail on `relays`, as [`Mailbox::fetch`] asks for it, each
-    /// relay asked first to push the new mail from then on: [`MAX_MAIL`]
-    /// gift wraps of each at most, of [`MAX_HELD`] bytes from all.
+    /// relay asked first to push the new mail from then on: page by page of
+    /// [`MAX_MAIL`] gift wraps, newest first, [`MAX_PAGES`] of each at
+    /// most, of [`MAX_HELD`] bytes from all.
     async fn ask(&self, relays: Vec<(RelayUrl, Relay)>) -> anyhow::Result<BTreeSet<Event>> {
         self.ask_within(relays, MAX_HELD).await
     }
 
     /// [`Mailbox::ask`], taking `held` bytes at most, each relay's answer
-    /// read as it comes: past them, or past [`MAX_MAIL`] of one, it is
-    /// said full.
+    /// read as it comes. A relay answering a full page is asked the page
+    /// before it (`until` the oldest of it, its second included, as many
+    /// gift wraps may share one), until a page is short, or reaches
+    /// [`LOOKED_BACK`]: past `held`, [`MAX_PAGES`] or half its time, or
+    /// stepping past a second holding more than a page, it is said full.
     async fn ask_within(
         &self,
         mut relays: Vec<(RelayUrl, Relay)>,
@@ -367,10 +382,12 @@ impl Mailbox {
             }
             relays.retain(|(_, r)| connected(r));
         }
+        let horizon = Timestamp::now() - LOOKED_BACK;
         let fetched = ask_each(relays, &self.route, MIN_GRACE, |relay| {
             let (all, new, pushed) = (all.clone(), new.clone(), self.pushed.clone());
             let budget = budget.clone();
             async move {
+                let started = Instant::now();
                 let url = relay.url().clone();
                 let pushing = lock(&pushed).relays.contains(&url);
                 if !pushing {
@@ -378,17 +395,51 @@ impl Mailbox {
                     relay.subscribe(new).await?;
                     lock(&pushed).relays.insert(url.clone());
                 }
-                let mut answer = relay.stream_events(all).timeout(timeout).await?;
                 let mut events = BTreeSet::new();
-                while let Some(event) = answer.next().await {
-                    let event = event?;
-                    if events.len() >= MAX_MAIL || !budget.take(size(&event)) {
+                let mut until = None;
+                // Whether gift wraps of a second were stepped past unread.
+                let mut skipped = false;
+                for _ in 0..MAX_PAGES {
+                    let page = match until {
+                        Some(until) => all.clone().until(until),
+                        None => all.clone(),
+                    };
+                    let mut answer = relay.stream_events(page).timeout(timeout).await?;
+                    let (mut answered, mut fresh, mut oldest) = (0, 0, None::<Timestamp>);
+                    while let Some(event) = answer.next().await {
+                        let event = event?;
+                        answered += 1;
+                        let at = event.created_at;
+                        oldest = Some(oldest.map_or(at, |oldest| oldest.min(at)));
+                        if events.contains(&event) {
+                            continue;
+                        }
+                        if !budget.take(size(&event)) {
+                            return Ok((url, events, true));
+                        }
+                        events.insert(event);
+                        fresh += 1;
+                    }
+                    let Some(oldest) = oldest.filter(|_| answered >= MAX_MAIL) else {
+                        return Ok((url, events, skipped));
+                    };
+                    if oldest <= horizon {
+                        return Ok((url, events, skipped));
+                    }
+                    if started.elapsed() > timeout / 2 {
                         return Ok((url, events, true));
                     }
-                    events.insert(event);
+                    // A page of one second alone, all of it read before:
+                    // the second before it next, the rest of this one unread.
+                    until = Some(match fresh {
+                        0 => {
+                            skipped = true;
+                            Timestamp::from_secs(oldest.as_secs().saturating_sub(1))
+                        }
+                        _ => oldest,
+                    });
                 }
-                let full = events.len() >= MAX_MAIL;
-                Ok((url, events, full))
+                Ok((url, events, true))
             }
         })
         .await?;
@@ -403,11 +454,11 @@ impl Mailbox {
             .collect())
     }
 
-    /// The relays whose answer to the last look asking them was all it
-    /// asks for, `MAX_MAIL` gift wraps: anyone may gift wrap to the
+    /// The relays whose mail the last look asking them could not read
+    /// through, as far back as relays keep it: past the bytes or pages a
+    /// look takes, or the time it gives them. Anyone may gift wrap to the
     /// mailbox, so newer ones, junk perhaps, may hide an older payment
-    /// there. A busy mailbox fills too; a relay answering fewer at most
-    /// is not told apart.
+    /// there.
     pub fn full(&self) -> Vec<String> {
         lock(&self.full).clone()
     }

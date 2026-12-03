@@ -2195,7 +2195,7 @@ fn collection_warnings(collected: &licash_nostr::wallet::Collected, mut warn: im
     }
     for relay in &collected.full {
         warn(format!(
-            "mailbox relay {} answered all the mail asked for: newer mail, junk perhaps, may hide an older payment to you there",
+            "mailbox relay {} holds more mail than a look reads through: newer mail, junk perhaps, may hide an older payment to you there",
             say::terminal(relay)
         ));
     }

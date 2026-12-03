@@ -250,12 +250,13 @@ async fn mail_done_with_is_not_returned_again_by_the_mailbox_kept() {
     kept.close().await;
 }
 
-/// A relay whose answer is all a look asks for is said full: newer mail,
-/// junk anyone may gift wrap, may hide an older payment there. One holding
-/// less is not.
+/// A relay answering a full page of mail is asked the page before it, and
+/// so on: newer junk, anyone's to gift wrap, many of it in one second,
+/// hides no older payment there, and the relay read through is not said
+/// full.
 #[tokio::test]
-async fn a_relay_answering_all_the_mail_a_look_asks_for_is_said_full() {
-    use nostr_sdk::prelude::{LocalRelay, RateLimit, Tag};
+async fn a_look_pages_back_past_newer_junk_to_an_older_payment() {
+    use nostr_sdk::prelude::{LocalRelay, RateLimit, Tag, Timestamp};
     let relay = LocalRelay::builder()
         .rate_limit(RateLimit {
             max_reqs: 500,
@@ -280,18 +281,38 @@ async fn a_relay_answering_all_the_mail_a_look_asks_for_is_said_full() {
     client.add_relay(&relays[0]).await.unwrap();
     client.connect().and_wait(Duration::from_secs(5)).await;
     let to = Keys::new(SecretKey::from_slice(&alice).unwrap()).public_key();
-    for _ in 0..500 {
-        let junk = EventBuilder::new(Kind::GiftWrap, "junk")
+    let junk = |at: Timestamp| {
+        EventBuilder::new(Kind::GiftWrap, "junk")
             .tag(Tag::public_key(to))
+            .custom_created_at(at)
             .finalize(&Keys::generate())
-            .unwrap();
-        client.send_event(&junk).await.unwrap();
+            .unwrap()
+    };
+    // Newer, two to a second: pages share their oldest seconds.
+    let now = Timestamp::now();
+    for n in 0..1_200 {
+        let at = Timestamp::from_secs(now.as_secs() - n / 2);
+        client.send_event(&junk(at)).await.unwrap();
     }
     let kept = mailbox::Mailbox::open(&alice, &relays, &Route::Direct)
         .await
         .unwrap();
-    // The payment among the newest 500 no longer: hidden, and said so.
-    assert!(kept.fetch().await.unwrap().is_empty());
+    // The payment among the newest 500 no longer, found pages back.
+    let mail = kept.fetch().await.unwrap();
+    assert_eq!(mail.len(), 1, "{mail:?}");
+    assert_eq!(mail[0].content, r#"{"paid":1}"#);
+    assert!(kept.full().is_empty(), "{:?}", kept.full());
+    kept.close().await;
+
+    // More than a page in one second: stepped past, the rest of it unread,
+    // and the relay said full, the payment found all the same.
+    for _ in 0..600 {
+        client.send_event(&junk(now)).await.unwrap();
+    }
+    let kept = mailbox::Mailbox::open(&alice, &relays, &Route::Direct)
+        .await
+        .unwrap();
+    assert_eq!(kept.fetch().await.unwrap(), mail);
     assert_eq!(kept.full().len(), 1, "{:?}", kept.full());
     kept.close().await;
 }
