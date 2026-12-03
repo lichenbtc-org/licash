@@ -62,13 +62,14 @@ screen (`ui/Setup.kt`), in Home's place:
    (a swap provider pays the vault's coin out to the wallet, and the vault
    opens on it by itself once it confirms, as "Opening vault"). Home's
    card for notes not protected says the same while no vault is open.
-4. **Open your vault.** The offer on a page of its own, its protected
-   amount under More. A hub refusing for want of room says "This hub
-   can't open new vaults right now" and offers another hub. "If the hub
-   goes silent" says how long the money may take to come back onchain, the
-   sum of the recovery windows the hub chose: quiet up to a week, tinted
-   toward the error color up to two, and past two weeks with a warning to
-   choose it only if she trusts it to stay up. Any of them opens. A hub's
+4. **Open your vault.** The offer on a page of its own, what it is for
+   in sight, its exact protected amount under More. A hub refusing for
+   want of room says "This hub can't open new vaults right now" and offers
+   another hub. "If the hub goes silent", under More, says how long the
+   money may take to come back onchain, the sum of the recovery windows the
+   hub chose: quiet up to a week, tinted toward the error color up to two,
+   and past two weeks in sight with a warning to choose it only if she
+   trusts it to stay up. Any of them opens. A hub's
    "Fees and limits" sheet says the same, and Force close says the
    contract's own, as signed.
 5. **Opening.** What it waits on, how much of its download is done, its
@@ -626,35 +627,41 @@ coin of the wallet's on Bitcoin, spent whole: it pays the reserve and the hub's
 fee, and all the rest of it is the owner's part of the contract, issued back
 to her as notes at that hub once its funding is 3 blocks deep (or claimed by a
 recovery should the hub never issue it), the hub charging its interest on its
-own part only. No change comes back from the coin. The sheet shows first
-what the hub would hold protected once it opens (its cover bar, then in
-words), then the cover: at first of the smallest coin a contract takes
-whole, her part of it alone, the hub funding only what makes it a cap (the
-least, 131,071 sat, or under 512 sat more; a hub may bound the cap by the
-coin paying, as it announces). Under More, what it is for sizes it otherwise
-(Pay, Both or Receive: her part only, or room for half again what is put in
-and held at the hub, or three times it, the hub funding the rest at its
-interest; a choice kept by an older app as Yours or Pay is Pay),
-the choice kept once tapped, and a slider asks any cover from her part's to
-the largest the hub allows for the coin, in steps of 1,000 sat. Chips choose
-the coin paying it when several do, the smallest at first. Then its cost, the
-reserve, and "Into your balance", her part, then the coin summed up (cost,
-reserve that comes back, her part and what is left over to the network fee)
-with the opening fee said the same at any size; why no coin pays any, each short
-of the price or beyond what the hub's largest contract takes; and one line
-of what it asks of her, opening the app now and then and before the day it
-ends. Under More, a slider chooses how long it lasts (at first half a
-year), with the hub's part and the cost itemized.
-With no coin
-on Bitcoin paying any, opened from a hub's page, the sheet offers a coin to
-cash out to the wallet first (or pay for with notes) of what is not
-protected there, less a hundredth and 5,000 sat for the cash-out's fees: its
-price paid from it and the rest the owner's part, in the smallest cover it
-fills, the hub funding the rest. Under More, mostly the hub's: a coin of the
-price and a 1,000 sat part, the hub funding nearly all of a cover half again
-what is not protected (the largest smaller cover a hub bounding it by the
-coin allows), the part larger if a provider pays out no coin that small
-(the least an announced one pays out, its minimum risen with fees). Paid as quoted: the
+own part only. No change comes back from the coin. The sheet is laid out
+the same whatever pays it: a coin on Bitcoin, the smallest a contract takes
+whole at first, or, with none and opened from a hub's page, a coin bought
+with the balance there. It shows first what the hub would hold protected
+once it opens (its cover bar, then in words), then what it is for, which
+sizes it (Pay, Both or Receive: her part only, or room for half again what
+is put in and held at the hub, or three times it, the hub funding the rest
+at its interest; a choice kept by an older app as Yours or Pay is Pay; the
+choice kept once tapped). Then a line each: the cover (of her part alone,
+the hub funding only what makes it a cap: the least, 131,071 sat, or under
+512 sat more; a hub may bound the cap by the coin paying, as it announces),
+how long it lasts, its cost, the reserve, "Into your balance" (her part)
+and what pays it ("Paid with" the coin onchain, or "From your balance" the
+coin bought), its (i) summing the coin up (cost, reserve that comes back,
+her part and what is left over to the network fee) with the opening fee
+said the same at any size; one line of what it asks of her, opening the app
+now and then and before the day it ends; then one button. Under More, a
+slider chooses how long it lasts (at first half a year), the hub's part and
+the cost itemized, a slider asks any cover from her part's to the largest
+the hub allows for the coin, in steps of 1,000 sat, chips choose the coin
+paying it when several do, the smallest at first, and how long her money
+takes back onchain should the hub go silent (in sight above More instead
+once past two weeks, with its warning). Why no coin pays any, each short of
+the price or beyond what the hub's largest contract takes, is said instead.
+With no coin, the coin bought is of what is not protected at the hub, less a
+hundredth and 5,000 sat for its fees: its price paid from it and the rest the
+owner's part, the cover sized from it as for a coin. Its button, "Protect
+for" the cost, quotes it through a swap provider (fees on top, shown before
+paying, the coin larger if a provider pays out none that small: the least an
+announced one pays out, its minimum risen with fees). Should none pay it out,
+the sheet stays open and says why, offering a smaller coin by using less of
+the balance, or else to receive onchain. Under More, "Use less of your
+balance" keeps the same cover of a coin of its price and a 1,000 sat part,
+the hub funding nearly all of it, at more interest; and "Cash out ... to
+yourself instead" sends the same coin by hand. Paid as quoted: the
 coin quoted must still open the contract quoted, else it is quoted again.
 Once the coin arrives, Protect opens on it. Priced live as the
 hub prices it: its cost (the hub's opening fee and its yearly interest on each
