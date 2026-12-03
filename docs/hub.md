@@ -44,6 +44,9 @@ notes for that no contract's dispute can cite, and fails if there are any
 (see [Upgrading](#upgrading)). Normal text logs omit timestamps and Rust
 targets. Configuration is diagnostic detail (`RUST_LOG=debug`); warnings
 remain visible. `--log json` retains structured logging.
+`RUST_LOG=info,tower_http::trace=debug` tells each request's method, path,
+status and `latency` as the hub measured it, from its headers read to its
+answer: compared with a wallet's own timing of it, what was the network's.
 
 `dashboard` draws the hub's dashboard in the terminal: payments by kind
 (transfers, locks, deposits, and Lightning out and in recorded by earlier
