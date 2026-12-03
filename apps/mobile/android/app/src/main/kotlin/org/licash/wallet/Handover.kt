@@ -96,6 +96,26 @@ fun sharePayment(context: Context, payment: String): Intent {
     return Intent.createChooser(send, "Hand over the payment")
 }
 
+/**
+ * A chooser sharing `json`, a line of the history in full for debugging,
+ * as a `.json` file in the app's cache named `name`, those shared a day
+ * before deleted.
+ */
+fun shareDetails(context: Context, json: String, name: String): Intent {
+    val dir = File(context.cacheDir, "details").apply { mkdirs() }
+    val old = System.currentTimeMillis() - KEPT_MS
+    dir.listFiles()?.filter { it.lastModified() < old }?.forEach { it.delete() }
+    val file = File(dir, "$name.json").apply { writeText(json) }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "application/json"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, "Licash payment details")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    return Intent.createChooser(send, "Export as JSON")
+}
+
 /** A chooser sharing `payment` as text, for where a file can't go. */
 fun sharePaymentText(payment: String): Intent =
     Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, payment), null)

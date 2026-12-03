@@ -297,7 +297,10 @@ it: its notification shows the step and how far, and it stops once caught
 up, or after an hour. History shows each
 remint as "Optimized notes",
 its fee alone, and in advanced mode how many notes went in and how many it
-keeps; the drawing of any line's notes says how many went in and out. A
+keeps; the drawing of any line's notes says how many went in and out and
+how many of those out it kept. In advanced mode, a line's "Export as JSON"
+shares everything known of it (the line, its details and its notes, each
+by its id) for debugging, after saying what it reveals. A
 remint the app makes unasked never costs more than the surplus notes it
 merges are worth (see the CLI reference), so dust sent to force one earns
 its sender nothing. In advanced mode, a hub's sheet in Settings offers "Optimize

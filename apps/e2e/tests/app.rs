@@ -1417,6 +1417,13 @@ async fn cashed_out(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     ] {
         phone.scroll_to_id(step).await?;
     }
+    // In advanced mode, exported as JSON for debugging: what it holds said
+    // first, and left unshared.
+    let export = phone.scroll_to_id("export-details").await?;
+    phone.tap_view(&export).await?;
+    phone.wait("For debugging. It holds this payment's ids", 30).await?;
+    phone.by_id("export-details-confirm", 10).await?;
+    phone.back_past_sheet_to("export-details").await?;
     phone.back().await?;
     phone.back_to("receive").await?;
     Ok(())

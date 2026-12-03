@@ -171,4 +171,11 @@ class DetailsTest {
         // A hub's gateway refunds a failed payment at once: never this.
         assertEquals("Under way", status(under, false, lightning(null, "no route")))
     }
+
+    @Test
+    fun a_line_exported_as_json_is_named_for_its_kind_and_id() {
+        assertEquals("licash-sent-1a2b3c4d", exportName(line(Kind.SENT).copy(id = "1a2b3c4d5e6f")))
+        // An outpoint's colon left out of the file's name.
+        assertEquals("licash-onchain-ab12", exportName(line(Kind.ONCHAIN).copy(id = "ab:12")))
+    }
 }

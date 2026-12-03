@@ -91,19 +91,6 @@ internal fun optimizedNotes(notes: NotesOf): String? {
     return "${notes.spent.size} in, $kept kept"
 }
 
-/** Whom a part of a payment of `kind` paid, in words. */
-internal fun paidTo(kind: Kind, to: PaidTo?): String = when (to) {
-    PaidTo.PAYEE -> when (kind) {
-        Kind.LIGHTNING -> "To the invoice, through the hub"
-        Kind.PAYOUT, Kind.SWAP -> "To the provider"
-        else -> "To the payee"
-    }
-    PaidTo.ITSELF -> "To this wallet"
-    PaidTo.HUB -> "The hub's fee"
-    PaidTo.KEPT -> "Kept"
-    null -> "Yours"
-}
-
 /** Where notes of none spent came from, in words. */
 private fun from(kind: Kind): String = when (kind) {
     Kind.MOVED, Kind.FUNDED, Kind.ONCHAIN -> "From onchain"

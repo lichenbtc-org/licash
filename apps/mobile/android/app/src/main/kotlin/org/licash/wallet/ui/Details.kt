@@ -5,13 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -23,7 +21,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -36,14 +33,12 @@ import kotlinx.coroutines.launch
 import org.licash.core.Activity
 import org.licash.core.Details
 import org.licash.core.Kind
-import org.licash.core.Linking
 import org.licash.core.LockStep
-import org.licash.core.NoteLine
 import org.licash.core.NotesOf
-import org.licash.core.NotesPaid
 import org.licash.core.Onchain
 import org.licash.core.PayoutSteps
 import org.licash.core.State
+import org.licash.core.activityJson
 import org.licash.wallet.AppLog
 import org.licash.wallet.Engine
 import org.licash.wallet.Ui
@@ -52,10 +47,10 @@ import org.licash.wallet.explain
 import org.licash.wallet.host
 import org.licash.wallet.key
 import org.licash.wallet.msat
-import org.licash.wallet.msatDigits
 import org.licash.wallet.sat
 import org.licash.wallet.satToMsat
 import org.licash.wallet.share
+import org.licash.wallet.shareDetails
 import org.licash.wallet.sharePayment
 
 /** A line of the history on its own: what it cost and where it stands. */
@@ -71,6 +66,9 @@ fun ActivityDetails(engine: Engine, ui: Ui, shown: Activity, back: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var unopened by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf<NotesOf?>(null) }
+    // Exporting it as JSON, in advanced mode: asked first, what it holds said.
+    var exporting by remember { mutableStateOf(false) }
+    var exportError by remember { mutableStateOf<String?>(null) }
     // A contract's reserve: what of its price comes back.
     var reserve by remember { mutableStateOf<ULong?>(null) }
     LaunchedEffect(activity, ui.scan?.next) {
@@ -164,15 +162,43 @@ fun ActivityDetails(engine: Engine, ui: Ui, shown: Activity, back: () -> Unit) {
                 flow?.let { Group("") { NotesFlow(activity, it) } }
                 if (ui.developer) {
                     Technical(activity, details, ui.chain.height, copy)
-                    notes?.takeIf { it.spent.isNotEmpty() || it.made.isNotEmpty() }?.let {
-                        NotesGroup(activity, it, copy)
+                    Group("") {
+                        Entry("Export as JSON", sub = "Everything known of it, for debugging", tag = "export-details") {
+                            exportError = null
+                            exporting = true
+                        }
                     }
                 }
             }
         }
         Spacer(Modifier.height(48.dp))
     }
+    if (exporting) {
+        Sheet("Export as JSON", dismiss = { exporting = false }) {
+            Say(EXPORT_DETAILS_MEANS)
+            BigButton("Export", Modifier.fillMaxWidth().testTag("export-details-confirm")) {
+                val json = activityJson(activity, details, notes)
+                runCatching { context.startActivity(shareDetails(context, json, exportName(activity))) }
+                    .onSuccess { exporting = false }
+                    .onFailure {
+                        AppLog.warn("exporting a payment's details", it)
+                        exportError = "Could not export it: ${it.message ?: it.javaClass.simpleName}"
+                    }
+            }
+            exportError?.let { Problem(it) }
+        }
+    }
 }
+
+/** What exporting a line of the history as JSON shares, said before it is. */
+internal const val EXPORT_DETAILS_MEANS =
+    "For debugging. It holds this payment's ids, amounts, hubs and notes, and its invoice, address " +
+        "and payer if any. Whoever gets it can tell it is yours, and its hub could tell which of your " +
+        "later payments spend these notes. Share it only with someone you trust."
+
+/** The file a line of the history is exported to, without its extension: `licash-sent-1a2b3c4d`. */
+internal fun exportName(activity: Activity): String =
+    "licash-${activity.kind.name.lowercase()}-${activity.id.filter { it.isLetterOrDigit() }.take(8)}"
 
 internal fun title(activity: Activity, coming: Boolean): String = when {
     coming && activity.kind != Kind.CLOSED -> "Arriving"
@@ -602,134 +628,6 @@ private fun Technical(activity: Activity, details: Details?, tip: Int, copy: (St
             }
             null -> Fact("Id", activity.id, copy)
         }
-    }
-}
-
-/**
- * The notes in and out, in advanced mode: those it spent, whom they paid
- * and what it kept, and those it made the wallet's, each with its hub and
- * whether its hub can still tell which payment it came from. A tap copies
- * a note's identifier.
- */
-@Composable
-private fun NotesGroup(activity: Activity, notes: NotesOf, copy: (String, String) -> Unit) {
-    Group("Each note") {
-        val made = notes.made
-        val unlinked = made.count { it.linking == Linking.UNLINKED }
-        Text(
-            listOfNotNull(
-                notes.spent.takeIf { it.isNotEmpty() }?.let { "Spent ${count(it)}." },
-                made.takeIf { it.isNotEmpty() }?.let {
-                    "Made ${count(it)}" + if (unlinked > 0) ", $unlinked unlinked since." else "."
-                },
-            ).joinToString(" ") + " An unlinked note was signed again blindly by its hub: " +
-                "the hub can't tell which payment it came from when it is spent.",
-            modifier = Modifier.padding(vertical = 8.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (notes.spent.isNotEmpty()) {
-            Text("In: spent", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
-            notes.spent.forEach { NoteRow(it, spentHere = true, copy = copy) }
-        }
-        if (notes.paid.isNotEmpty()) {
-            Text("Out: paid and kept", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
-            if (activity.state == State.PENDING) {
-                Text(
-                    if (activity.kind == Kind.SENT) "Once its hub releases it."
-                    else "Once paid. Refunded instead, the notes come back less the hub's refund fee.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            notes.paid.forEach { PaidRow(activity.kind, it) }
-        }
-        if (made.isNotEmpty()) {
-            Text(
-                if (notes.paid.isEmpty()) "In: made the wallet's" else "Made the wallet's",
-                Modifier.padding(top = 8.dp),
-                style = MaterialTheme.typography.titleSmall,
-            )
-            made.forEach { NoteRow(it, spentHere = false, copy = copy) }
-        }
-    }
-}
-
-/** Part of what the notes spent paid: to whom, how much, in which notes. */
-@Composable
-private fun PaidRow(kind: Kind, part: NotesPaid) {
-    val to = paidTo(kind, part.to)
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(to, style = MaterialTheme.typography.bodyLarge)
-            val each = part.notesMsat.joinToString(" + ") { msatDigits(it) }
-            val what = if (part.notesMsat.size == 1) "1 note" else "${part.notesMsat.size} notes"
-            Text(
-                listOfNotNull(host(part.hub), each.takeIf { it.isNotEmpty() }?.let { "$what: $it" })
-                    .joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(msat(part.amountMsat), style = MaterialTheme.typography.bodyLarge)
-    }
-}
-
-/** `3 notes, 4,096.5 sat`. */
-private fun count(notes: List<NoteLine>): String {
-    val total = notes.fold(0uL) { sum, n -> sum + n.amountMsat }
-    val what = if (notes.size == 1) "1 note" else "${notes.size} notes"
-    return "$what, ${msat(total)}"
-}
-
-/** A note: its amount, hub and linking, and where it went or came from. */
-@Composable
-private fun NoteRow(note: NoteLine, spentHere: Boolean, copy: (String, String) -> Unit) {
-    var done by remember { mutableStateOf(false) }
-    LaunchedEffect(done) {
-        if (done) {
-            delay(COPIED_MS)
-            done = false
-        }
-    }
-    val linking = when (note.linking) {
-        Linking.UNLINKED -> "unlinked"
-        Linking.STAYS_LINKED -> "stays linked: its hub refused to unlink it"
-        Linking.LINKED -> "linked, to be unlinked"
-    }
-    val where = when {
-        note.gone -> "spent by a copy of this wallet"
-        spentHere && note.madeByItself -> "made for this payment's amounts"
-        !spentHere && note.spentBy != null -> "spent since"
-        else -> null
-    }
-    Row(
-        Modifier.fillMaxWidth().clickable {
-            copy("Note", note.id)
-            done = true
-        }.padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(msat(note.amountMsat), style = MaterialTheme.typography.bodyLarge)
-            Text(
-                listOfNotNull(host(note.hub), linking, where).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (note.linking == Linking.UNLINKED) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.tertiary
-                },
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(
-            if (done) "Copied" else short(note.id),
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
