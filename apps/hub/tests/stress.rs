@@ -603,8 +603,9 @@ mod ledger {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::Layer;
 
-    /// One read or write: where it was asked from, what it was, and its
-    /// wait, run and commit in µs.
+    /// One read or write: where it was asked from, what it was, its wait,
+    /// run, commit and wait for another's commit in µs, and the writes of
+    /// the batch it committed, if it did.
     #[derive(Debug, Default, Clone)]
     pub struct Use {
         at: String,
@@ -612,6 +613,8 @@ mod ledger {
         waited: u64,
         ran: u64,
         committed: u64,
+        settled: u64,
+        batch: u64,
     }
 
     static TOLD: Mutex<Vec<Use>> = Mutex::new(Vec::new());
@@ -630,6 +633,8 @@ mod ledger {
                 "waited_us" => self.waited = value,
                 "ran_us" => self.ran = value,
                 "committed_us" => self.committed = value,
+                "settled_us" => self.settled = value,
+                "batch" => self.batch = value,
                 _ => {}
             }
         }
@@ -664,17 +669,21 @@ mod ledger {
 
     /// Of `uses` over `elapsed`: how long the ledger was held (its use,
     /// one at a time), and by each kind of use where it was asked from,
-    /// how many, their mean wait, p99 wait, mean run and mean commit.
+    /// how many, their mean wait, p99 wait, mean run, mean commit and
+    /// mean wait for another's commit; and the writes a commit.
     pub fn show(label: &str, uses: &[Use], elapsed: Duration) {
         if uses.is_empty() {
             return;
         }
         let held: u64 = uses.iter().map(|u| u.ran + u.committed).sum();
+        let commits = uses.iter().filter(|u| u.batch > 0).count();
+        let written: u64 = uses.iter().map(|u| u.batch).sum();
         eprintln!(
-            "  {label}: ledger held {:.0}% of {:.2} s, {} uses",
+            "  {label}: ledger held {:.0}% of {:.2} s, {} uses, {commits} commits of {:.1} writes",
             held as f64 / 1e4 / elapsed.as_secs_f64(),
             elapsed.as_secs_f64(),
-            uses.len()
+            uses.len(),
+            written as f64 / commits.max(1) as f64,
         );
         let mut by: BTreeMap<(String, String), Vec<&Use>> = BTreeMap::new();
         for u in uses {
@@ -689,12 +698,13 @@ mod ledger {
             waits.sort();
             let p99 = waits[((waits.len() - 1) as f64 * 0.99) as usize] as f64 / 1000.0;
             eprintln!(
-                "    {what:>14} {at:<22} {:>6}x  wait {:>7.2} ms (p99 {:>7.2})  run {:>6.2} ms  commit {:>6.2} ms",
+                "    {what:>14} {at:<22} {:>6}x  wait {:>7.2} ms (p99 {:>7.2})  run {:>6.2} ms  commit {:>6.2} ms  settle {:>6.2} ms",
                 v.len(),
                 mean(&v, |u| u.waited),
                 p99,
                 mean(&v, |u| u.ran),
                 mean(&v, |u| u.committed),
+                mean(&v, |u| u.settled),
             );
         }
     }
