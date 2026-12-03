@@ -556,12 +556,12 @@ internal fun PaidSheet(q: PaidContractQuote, hub: String, busy: Boolean, pay: ()
     val total = satToMsat(q.value) + q.payout.feeMsat
     Sheet("Protect at $hub", dismiss) {
         Line("Covers up to", sat(q.cap), tag = "paid-cap")
-        Line("Coin to this wallet", sat(q.value), tag = "paid-coin")
-        Line("Of it into your balance", sat(q.funded), tag = "paid-funded")
-        Line("Its fees", msat(q.payout.feeMsat), tag = "paid-fees")
-        Line("Through", q.payout.providerName ?: q.payout.provider, tag = "paid-provider")
+        Line("Onchain coin bought", sat(q.value), tag = "paid-coin")
+        Line("Of it back into your balance", sat(q.funded), tag = "paid-funded")
+        Line("Swap fee", msat(q.payout.feeMsat), tag = "paid-fees")
+        Line("Swap provider", q.payout.providerName ?: q.payout.provider, tag = "paid-provider")
         Say(
-            "Paid from your notes here. Protection is set up on the coin once it confirms, " +
+            "Paid from your balance here. Protection is set up on the coin once it confirms, " +
                 "${SETUP_TAKES.replaceFirstChar { it.lowercase() }}. Should it not be, the coin stays yours.",
         )
         BigButton(
