@@ -142,6 +142,25 @@ async fn a_wallet_with_no_coin_pays_for_a_contract_with_notes() -> anyhow::Resul
     .await?;
     assert_eq!(contract.hub, hub1);
     assert!((1..=PART).contains(&contract.funded), "{contract:?}");
+    // Her reserve in it, as its stored terms quote it: held in her balance,
+    // hers, from its funding buried until it closes.
+    let tip = u32::try_from(
+        eco.core("getblockcount", json!([]))
+            .await?
+            .as_u64()
+            .context("a height")?,
+    )?;
+    let reserves = holder::reserves(&path, std::slice::from_ref(&contract))?;
+    assert_eq!(reserves.get(&contract.id), Some(&offered.range.reserve));
+    let held = holder::reserved(&path, std::slice::from_ref(&contract), tip, &[])?;
+    assert_eq!(held, offered.range.reserve);
+    let closed = holder::reserved(
+        &path,
+        std::slice::from_ref(&contract),
+        contract.close_height,
+        &[],
+    )?;
+    assert_eq!(closed, 0);
     let done = alice.follow_payout(&paid.ticket, &eco).await?;
     assert_eq!(done.state, PayoutState::Done, "{done:?}");
     assert_eq!(done.claim, Some(contract.deposit.txid));
