@@ -271,6 +271,8 @@ struct Ring {
     paying: Io,
     /// Their notes unlinked after.
     unlinking: Unlinking,
+    /// The hub's ledger uses as they paid, then as they unlinked.
+    ledger: [Vec<ledger::Use>; 2],
 }
 
 impl Ring {
@@ -340,6 +342,8 @@ impl Ring {
             u.notes as f64 / u.elapsed.as_secs_f64(),
             per(&u.io, u.notes),
         );
+        ledger::show("paying", &self.ledger[0], self.elapsed);
+        ledger::show("unlinking", &self.ledger[1], u.elapsed);
     }
 }
 
@@ -357,6 +361,12 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         None => tempfile::tempdir()?,
     };
     let (url, hub) = hub(dir.path()).await?;
+    if let Ok(n) = std::env::var("LICASH_STRESS_PREFILL") {
+        prefill(
+            &dir.path().join("hub.sqlite"),
+            n.parse().context("LICASH_STRESS_PREFILL")?,
+        )?;
+    }
     let fee = hub.info().policy.fees().spending().due(AMOUNT, 2);
     // The wallets' files in memory where it can be: theirs are on other
     // devices, their syncs not queued with the hub's on its disk.
@@ -394,6 +404,7 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
     let (senders, inboxes): (Vec<_>, Vec<_>) = (0..wallets)
         .map(|_| tokio::sync::mpsc::unbounded_channel::<licash_api::Payment>())
         .unzip();
+    ledger::take();
     let (start, cpu, all) = (Instant::now(), hub_cpu(), process_cpu());
     let (wrote, size) = (written(), ledger_size(dir.path()));
     let mut tasks = Vec::new();
@@ -434,6 +445,7 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
     let hub_cpu = hub_cpu()
         .zip(cpu)
         .map(|(after, before)| after.saturating_sub(before));
+    let paying_ledger = ledger::take();
     let wallets_cpu = (process_cpu().zip(all))
         .zip(hub_cpu)
         .map(|((after, before), hub)| after.saturating_sub(before).saturating_sub(hub));
@@ -471,6 +483,7 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
     // Then the notes each payment made, change and received, unlinked by
     // every wallet at once, as each would after its payments.
     let before = linked(files.path(), wallets)?;
+    ledger::take();
     let (start, cpu) = (Instant::now(), crate::hub_cpu());
     let (wrote, size) = (written(), ledger_size(dir.path()));
     // A hub too busy refuses some: counted, each wallet trying again soon.
@@ -495,6 +508,7 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
     for task in tasks {
         refused += task.await??;
     }
+    let unlinking_ledger = ledger::take();
     let unlinked = before - linked(files.path(), wallets)?;
     let unlinking = Unlinking {
         notes: unlinked,
@@ -518,7 +532,157 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         times,
         paying,
         unlinking,
+        ledger: [paying_ledger, unlinking_ledger],
     })
+}
+
+/// `payments` payments made up, released, in the hub's ledger at `db`: as
+/// in a hub's that served them, their rows keyed at random, to measure one
+/// no longer small. Each spends four notes and issues seven, its grant
+/// 10 KiB.
+fn prefill(db: &Path, payments: i64) -> Result<()> {
+    let mut file = rusqlite::Connection::open(db)?;
+    let tx = file.transaction()?;
+    let keyset: Vec<u8> = tx.query_row("SELECT id FROM keysets LIMIT 1", [], |r| r.get(0))?;
+    tx.execute("CREATE TEMP TABLE made (id BLOB)", [])?;
+    tx.execute(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+         INSERT INTO made SELECT randomblob(32) FROM n",
+        [payments],
+    )?;
+    tx.execute(
+        "INSERT INTO proposals SELECT id, ?1, unixepoch(), NULL FROM made",
+        [&keyset],
+    )?;
+    tx.execute(
+        "INSERT INTO grants (id, offer, salt, boot, signed, released_at)
+         SELECT id, randomblob(4000), randomblob(32), randomblob(16), randomblob(6000), unixepoch()
+         FROM made",
+        [],
+    )?;
+    tx.execute(
+        "WITH RECURSIVE p(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM p WHERE i < 3)
+         INSERT INTO spent SELECT randomblob(33), id, i, randomblob(250) FROM made, p",
+        [],
+    )?;
+    tx.execute(
+        "WITH RECURSIVE p(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM p WHERE i < 6)
+         INSERT INTO issued (keyset, denom, blinded, commitment, proposal, position)
+         SELECT ?1, 1, randomblob(33), randomblob(33), id, i FROM made, p",
+        [&keyset],
+    )?;
+    tx.execute("DROP TABLE made", [])?;
+    tx.commit()?;
+    file.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
+    Ok(())
+}
+
+/// The hub's ledger reads and writes, as it tells them at debug level
+/// (`ledger written`, `ledger read`): gathered while a sweep runs.
+mod ledger {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use tracing::field::{Field, Visit};
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::Layer;
+
+    /// One read or write: where it was asked from, what it was, and its
+    /// wait, run and commit in µs.
+    #[derive(Debug, Default, Clone)]
+    pub struct Use {
+        at: String,
+        what: String,
+        waited: u64,
+        ran: u64,
+        committed: u64,
+    }
+
+    static TOLD: Mutex<Vec<Use>> = Mutex::new(Vec::new());
+
+    impl Visit for Use {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            match field.name() {
+                "at" => self.at = format!("{value:?}"),
+                "message" => self.what = format!("{value:?}"),
+                _ => {}
+            }
+        }
+
+        fn record_u64(&mut self, field: &Field, value: u64) {
+            match field.name() {
+                "waited_us" => self.waited = value,
+                "ran_us" => self.ran = value,
+                "committed_us" => self.committed = value,
+                _ => {}
+            }
+        }
+    }
+
+    struct Gather;
+
+    impl<S: tracing::Subscriber> Layer<S> for Gather {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let mut told = Use::default();
+            event.record(&mut told);
+            TOLD.lock().unwrap().push(told);
+        }
+    }
+
+    /// Gather them from now on, once for the whole process.
+    pub fn gather() {
+        let only = tracing_subscriber::filter::Targets::new()
+            .with_target("licash_hub::ledger", tracing::Level::DEBUG);
+        let subscriber = tracing_subscriber::registry().with(Gather.with_filter(only));
+        let _ = tracing::subscriber::set_global_default(subscriber);
+    }
+
+    /// Those gathered since last taken.
+    pub fn take() -> Vec<Use> {
+        std::mem::take(&mut *TOLD.lock().unwrap())
+    }
+
+    /// Of `uses` over `elapsed`: how long the ledger was held (its use,
+    /// one at a time), and by each kind of use where it was asked from,
+    /// how many, their mean wait, p99 wait, mean run and mean commit.
+    pub fn show(label: &str, uses: &[Use], elapsed: Duration) {
+        if uses.is_empty() {
+            return;
+        }
+        let held: u64 = uses.iter().map(|u| u.ran + u.committed).sum();
+        eprintln!(
+            "  {label}: ledger held {:.0}% of {:.2} s, {} uses",
+            held as f64 / 1e4 / elapsed.as_secs_f64(),
+            elapsed.as_secs_f64(),
+            uses.len()
+        );
+        let mut by: BTreeMap<(String, String), Vec<&Use>> = BTreeMap::new();
+        for u in uses {
+            let at = u.at.rsplit('/').next().unwrap_or(&u.at).to_owned();
+            by.entry((u.what.clone(), at)).or_default().push(u);
+        }
+        let mean = |v: &[&Use], f: fn(&Use) -> u64| {
+            v.iter().map(|u| f(u)).sum::<u64>() as f64 / v.len() as f64 / 1000.0
+        };
+        for ((what, at), v) in by {
+            let mut waits: Vec<u64> = v.iter().map(|u| u.waited).collect();
+            waits.sort();
+            let p99 = waits[((waits.len() - 1) as f64 * 0.99) as usize] as f64 / 1000.0;
+            eprintln!(
+                "    {what:>14} {at:<22} {:>6}x  wait {:>7.2} ms (p99 {:>7.2})  run {:>6.2} ms  commit {:>6.2} ms",
+                v.len(),
+                mean(&v, |u| u.waited),
+                p99,
+                mean(&v, |u| u.ran),
+                mean(&v, |u| u.committed),
+            );
+        }
+    }
 }
 
 /// The notes the `wallets` wallets in `held` hold that their hub could
@@ -590,6 +754,7 @@ fn a_sweep_of_wallets_paying_at_once() -> Result<()> {
 }
 
 async fn sweep() -> Result<()> {
+    ledger::gather();
     let sizes = std::env::var("LICASH_STRESS_WALLETS").unwrap_or_else(|_| "2,4,16,64,256".into());
     let sends: usize = match std::env::var("LICASH_STRESS_SENDS") {
         Ok(s) => s.parse().context("LICASH_STRESS_SENDS")?,
