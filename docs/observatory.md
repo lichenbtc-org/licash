@@ -77,7 +77,7 @@ Each network has one page, `/<network>`, for holders, providers and hubs
 alike. Its sections, in order:
 
 - **What you can do**: a card for each way value moves, each direction
-  apart: pay in Licash, move to another hub, receive and pay on Bitcoin,
+  apart: pay in Licash, move to another hub, receive and pay onchain,
   receive and pay over Lightning, receive while offline (donations), and
   protect your notes with a contract. Each says the cheapest fee for the
   amount chosen, of the services answering now, the largest move they say
@@ -87,7 +87,7 @@ alike. Its sections, in order:
   service's fee and limits, and charts them. With two hubs or more, a grid
   gives the cheapest move from each hub into each other.
 - **Liquidity**: a chart over the range of what can move into hubs (the
-  notes providers hold there), out to Bitcoin, out to Lightning, and what
+  notes providers hold there), out onchain, out to Lightning, and what
   hubs lend to a contract's opening; then each hub's, with *Full* when it
   takes no opening. Liquidity is what services advertise, not a
   reservation.
@@ -109,7 +109,7 @@ A way counts a service only while it answers.
 
 **A service's page** (`/<network>/service?id=`) has its URLs, a chart of
 its round trip and probes, what it offers at the amount and how its terms
-went, its terms in full (Licash, Lightning, Bitcoin, protection, its
+went, its terms in full (Licash, Lightning, onchain, protection, its
 interest and what it lends), how far its chain is behind the other hubs',
 and the moves that used it. `/<network>/hubs`, `/providers` and `/moves`,
 pages of before, lead to their sections.
@@ -139,18 +139,18 @@ take, and what they cost.
 | In Licash | pays itself at a hub | 10% | 10 minutes |
 | Between hubs | swaps through a provider from one hub to another | 30% | 30 minutes |
 | Over Lightning | no longer made (see below), shown for the moves recorded before | 30% | 30 minutes |
-| On Bitcoin | pays out of a hub through a provider to the address of a deposit a provider takes for notes at a hub, then claims the notes | 30% | 24 hours |
+| Onchain | pays out of a hub through a provider to the address of a deposit a provider takes for notes at a hub, then claims the notes | 30% | 24 hours |
 
-A move on Bitcoin is timed by its swap: from asking the provider to the
+An onchain move is timed by its swap: from asking the provider to the
 moment its coin is on the network. The blocks waited for after that, and the
 deposit's claim, are not counted in its time, only in what it
 costs; the page shows the swap's time and the whole apart. A move made
 before this was timed, or that failed before the provider's coin, shows no
 time.
 
-Each move moves `--amount` sat (2,000 by default), and a move on Bitcoin
-at least the smallest deposit its provider takes (10,000 sat by default). Moves on
-Bitcoin are made only with `--chain URL`, Bitcoin Core's JSON-RPC
+Each move moves `--amount` sat (2,000 by default), and an onchain move
+at least the smallest deposit its provider takes (10,000 sat by default). Onchain moves
+are made only with `--chain URL`, Bitcoin Core's JSON-RPC
 (`http://user:pass@host:8332`) or Esplora (`esplora+https://host/api`),
 which the observatory reads directly, not over Tor, to follow its payouts
 and broadcast their claims. Such a move costs the provider's and the
@@ -184,9 +184,9 @@ Moves are made one at a time, and each costs what the wallet holds less
 after it: fees, and anything lost. Only services that answered their last
 probe are used, a source hub only if it holds enough, and the rest at
 random. A move not done in time (2 minutes in Licash, 15 between hubs, 6
-hours on Bitcoin) counts as failed; the wallet takes it
-on later, as it does moves under way when the observatory stops. A move on
-Bitcoin that failed after its payout is counted at its quote, as its value
+hours onchain) counts as failed; the wallet takes it
+on later, as it does moves under way when the observatory stops. An onchain
+move that failed after its payout is counted at its quote, as its value
 may still be on its way.
 
 Fund the wallet at any hub the observatory watches, with the `licash-wallet`
@@ -233,7 +233,7 @@ written by a later version rather than misreading them. Amounts are kept
 in millisatoshis since its version 2: a file of version 1, in whole sats,
 is converted once as it is opened, so an older image no longer opens it
 (keep a copy from before the upgrade to roll back). A column added
-later (as the swap's time of a move on Bitcoin) is nullable and added when
+later (as the swap's time of an onchain move) is nullable and added when
 a file is opened, so an older image still opens the file after a rollback.
 So is a table added later: `samples`, the history of fees and liquidity,
 made empty on the first start of a version keeping it. Its charts begin

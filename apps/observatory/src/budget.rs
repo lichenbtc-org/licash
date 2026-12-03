@@ -56,7 +56,7 @@ impl Kind {
             Kind::Hub => "Pay in Licash",
             Kind::Swap => "Move to another hub",
             Kind::Lightning => "Pay over Lightning",
-            Kind::Chain => "Out on Bitcoin and back",
+            Kind::Chain => "Out onchain and back",
         }
     }
 
@@ -107,7 +107,7 @@ pub fn jitter(mean: Duration, random: u64) -> Duration {
 }
 
 /// How long an action took, in ms, as its kind says: the swap's time where
-/// it was timed apart (a move on Bitcoin, which leaves out the waits for
+/// it was timed apart (an onchain move, which leaves out the waits for
 /// blocks), else the whole of it. None for one not ended, or for a move on
 /// Bitcoin not timed: never the waits for blocks in its stead.
 pub fn took(action: &Action) -> Option<u64> {

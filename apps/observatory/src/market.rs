@@ -25,8 +25,8 @@ use crate::{
 pub enum Way {
     Pay,
     Swap,
-    BitcoinOut,
-    BitcoinIn,
+    OnchainOut,
+    OnchainIn,
     LightningOut,
     LightningIn,
     Donation,
@@ -37,8 +37,8 @@ impl Way {
     pub const ALL: [Way; 8] = [
         Way::Pay,
         Way::Swap,
-        Way::BitcoinIn,
-        Way::BitcoinOut,
+        Way::OnchainIn,
+        Way::OnchainOut,
         Way::LightningIn,
         Way::LightningOut,
         Way::Donation,
@@ -49,8 +49,8 @@ impl Way {
         match self {
             Way::Pay => "pay",
             Way::Swap => "swap",
-            Way::BitcoinOut => "bitcoin-out",
-            Way::BitcoinIn => "bitcoin-in",
+            Way::OnchainOut => "onchain-out",
+            Way::OnchainIn => "onchain-in",
             Way::LightningOut => "lightning-out",
             Way::LightningIn => "lightning-in",
             Way::Donation => "donation",
@@ -62,8 +62,8 @@ impl Way {
         match self {
             Way::Pay => "Pay in Licash",
             Way::Swap => "Move to another hub",
-            Way::BitcoinOut => "Pay on Bitcoin",
-            Way::BitcoinIn => "Receive on Bitcoin",
+            Way::OnchainOut => "Pay onchain",
+            Way::OnchainIn => "Receive onchain",
             Way::LightningOut => "Pay over Lightning",
             Way::LightningIn => "Receive over Lightning",
             Way::Donation => "Receive while offline",
@@ -76,8 +76,8 @@ impl Way {
         match self {
             Way::Pay => ("Licash", "Licash"),
             Way::Swap => ("Hub", "Other hub"),
-            Way::BitcoinOut => ("Licash", "Bitcoin"),
-            Way::BitcoinIn => ("Bitcoin", "Licash"),
+            Way::OnchainOut => ("Licash", "Onchain"),
+            Way::OnchainIn => ("Onchain", "Licash"),
             Way::LightningOut => ("Licash", "Lightning"),
             Way::LightningIn | Way::Donation => ("Lightning", "Licash"),
             Way::Protect => ("Notes", "Contract"),
@@ -89,11 +89,11 @@ impl Way {
         match self {
             Way::Pay => "Notes to anyone at the same hub, paid to the hub.",
             Way::Swap => "Notes at one hub for notes at another, through a provider.",
-            Way::BitcoinOut => {
-                "A coin on Bitcoin for notes, paid out by a provider, miners included."
+            Way::OnchainOut => {
+                "An onchain coin for notes, paid out by a provider, miners included."
             }
-            Way::BitcoinIn => {
-                "Notes for a coin on Bitcoin, deposited with a provider, miners included."
+            Way::OnchainIn => {
+                "Notes for an onchain coin, deposited with a provider, miners included."
             }
             Way::LightningOut => "A Lightning invoice paid for notes, routing included.",
             Way::LightningIn => "Notes for a Lightning payment, the invoice asking the fee on top.",
@@ -101,7 +101,7 @@ impl Way {
                 "Lightning payments to a Licash code taken while its wallet is offline."
             }
             Way::Protect => {
-                "A contract that pays your notes back on Bitcoin if the hub stops: \
+                "A contract that pays your notes back onchain if the hub stops: \
                              its opening and interest, the reserve aside."
             }
         }
@@ -111,8 +111,8 @@ impl Way {
     pub fn pool(self) -> Option<Pool> {
         match self {
             Way::Pay => None,
-            Way::Swap | Way::BitcoinIn | Way::LightningIn | Way::Donation => Some(Pool::Notes),
-            Way::BitcoinOut => Some(Pool::Coins),
+            Way::Swap | Way::OnchainIn | Way::LightningIn | Way::Donation => Some(Pool::Notes),
+            Way::OnchainOut => Some(Pool::Coins),
             Way::LightningOut => Some(Pool::Channels),
             Way::Protect => Some(Pool::Lending),
         }
@@ -124,9 +124,9 @@ impl Way {
 #[serde(rename_all = "kebab-case")]
 pub enum Pool {
     /// Notes providers hold at hubs: what moves into a hub, from another,
-    /// from Bitcoin or from Lightning.
+    /// from onchain or from Lightning.
     Notes,
-    /// Coins providers can pay out on Bitcoin.
+    /// Coins providers can pay out onchain.
     Coins,
     /// What providers and hubs can pay over Lightning.
     Channels,
@@ -140,7 +140,7 @@ impl Pool {
     pub fn label(self) -> &'static str {
         match self {
             Pool::Notes => "Into hubs",
-            Pool::Coins => "Out to Bitcoin",
+            Pool::Coins => "Out onchain",
             Pool::Channels => "Out to Lightning",
             Pool::Lending => "Contract lending",
         }
@@ -149,7 +149,7 @@ impl Pool {
     pub fn about(self) -> &'static str {
         match self {
             Pool::Notes => "Notes providers hold at hubs, for swaps and receipts into them",
-            Pool::Coins => "Coins providers can pay out on Bitcoin now",
+            Pool::Coins => "Coins providers can pay out onchain now",
             Pool::Channels => "What providers and hubs can pay over Lightning now",
             Pool::Lending => "What hubs lend to one contract's opening now",
         }
@@ -398,7 +398,7 @@ pub fn of_provider(
     if let Some(c) = &terms.chain {
         let price = fee(c.fee, sats(c.miner), false);
         let max = Some(sats(c.max));
-        offer(Way::BitcoinOut, None, price, sats(c.min), max, max);
+        offer(Way::OnchainOut, None, price, sats(c.min), max, max);
     }
     if let Some(l) = &terms.lightning {
         let max = Some(l.max);
@@ -417,7 +417,7 @@ pub fn of_provider(
             let price = fee(d.fee, sats(d.miner), true);
             let max = sats(d.max).min(stock);
             offer(
-                Way::BitcoinIn,
+                Way::OnchainIn,
                 Some(hub),
                 price,
                 sats(d.min),

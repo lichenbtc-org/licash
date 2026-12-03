@@ -173,7 +173,7 @@ struct Run {
     amount: u64,
     /// The chain to follow payouts on and broadcast their claims to:
     /// Bitcoin Core's JSON-RPC, `http[s]://[user:pass@]host:port`, or
-    /// Esplora, `esplora+https://host/api`. With it, a move on Bitcoin, out
+    /// Esplora, `esplora+https://host/api`. With it, an onchain move, out
     /// of a hub and into one, comes at most once a day; it is read directly,
     /// not over Tor.
     #[arg(long, env = "LICASH_OBSERVATORY_CHAIN")]

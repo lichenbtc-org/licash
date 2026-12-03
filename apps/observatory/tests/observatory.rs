@@ -214,7 +214,7 @@ async fn a_round_probes_every_url_and_keeps_the_terms() {
     // notes made for others: the payee's and the change.
     assert_eq!(fee("Pay in Licash").median, Some(Msat::from_msat(2_200)));
     // 100 sat + 1,000 ppm of 10,000, and 400 for miners.
-    assert_eq!(fee("Pay on Bitcoin").median, Some(Msat::sats(510)));
+    assert_eq!(fee("Pay onchain").median, Some(Msat::sats(510)));
     assert_eq!(fee("Protect your notes").offered, 0);
 
     // Each service's terms sampled once, for their history.
@@ -230,7 +230,7 @@ async fn a_round_probes_every_url_and_keeps_the_terms() {
         "the slot under way is what is said now"
     );
     // At one hub, taking nothing into it: its notes there move nobody's
-    // value in. What it pays out on Bitcoin is liquidity out.
+    // value in. What it pays out onchain is liquidity out.
     assert_eq!(market.pool(Pool::Notes).unwrap().now, Msat::ZERO);
     assert_eq!(market.pool(Pool::Coins).unwrap().now, Msat::sats(500_000));
     assert_eq!(
@@ -386,7 +386,7 @@ async fn the_pages_show_what_was_seen() {
     assert!(page.contains("What you can do with 10,000 sat"));
     // Pay in Licash: 1 sat + 0.01% of 10,000, and 0.1 sat for each note made.
     assert!(page.contains("2.2 sat"), "the hub's fee at the amount");
-    // Pay on Bitcoin: 100 sat + 0.10% of 10,000, and 400 for miners.
+    // Pay onchain: 100 sat + 0.10% of 10,000, and 400 for miners.
     assert!(page.contains("510 sat"));
     assert!(page.contains("Nobody offers it now"), "a way nobody offers");
     assert!(page.contains("1 of 1"), "the provider is up");
@@ -403,8 +403,8 @@ async fn the_pages_show_what_was_seen() {
     let (status, page) = get_page(router.clone(), "/signet?amount=100000&range=24h").await;
     assert_eq!(status, 200);
     assert!(page.contains("What you can do with 100,000 sat"));
-    // Pay on Bitcoin: 100 sat + 0.10% of 100,000, and 400 for miners.
-    assert!(page.contains("600 sat"), "Pay on Bitcoin at 100,000 sat");
+    // Pay onchain: 100 sat + 0.10% of 100,000, and 400 for miners.
+    assert!(page.contains("600 sat"), "Pay onchain at 100,000 sat");
     assert!(page.contains("href=\"/signet?range=24h&amp;amount=100000#hubs\""));
     let (_, page) = get_page(router.clone(), "/signet?amount=12345").await;
     assert!(
@@ -441,7 +441,7 @@ async fn the_pages_show_what_was_seen() {
     let (status, page) = get_page(router.clone(), &format!("/signet/service?id={HUB_KEY}")).await;
     assert_eq!(status, 200);
     assert!(page.contains("What it offers, for 10,000 sat"));
-    assert!(page.contains("Reserve deposits on Bitcoin"));
+    assert!(page.contains("Reserve deposits onchain"));
     assert!(page.contains("the hub refused"));
     assert!(page.contains("<svg"));
     let (status, page) = get_page(

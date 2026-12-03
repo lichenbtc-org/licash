@@ -287,7 +287,7 @@ pub struct FeeRow {
 pub struct KindStats {
     pub kind: String,
     pub rate: Rate,
-    /// Median of those that succeeded, in ms: of a move on Bitcoin, its
+    /// Median of those that succeeded, in ms: of an onchain move, its
     /// swap, not the waits for blocks.
     pub duration: Option<u64>,
     /// Median cost of those that succeeded.
@@ -742,7 +742,7 @@ fn moves(actions: &[&Action]) -> Vec<KindStats> {
                 .copied()
                 .filter(|a| a.outcome == Outcome::Done)
                 .collect();
-            // The swap's time, not the waits for blocks of a move on Bitcoin.
+            // The swap's time, not the waits for blocks of an onchain move.
             let mut durations: Vec<u64> = done.iter().filter_map(|a| budget::took(a)).collect();
             let mut costs: Vec<Msat> = done.iter().filter_map(|a| a.cost).collect();
             KindStats {

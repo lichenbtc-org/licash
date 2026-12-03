@@ -2,7 +2,7 @@
 
 `licash-observatory` watches the Licash services of one network (Bitcoin,
 signet, mutinynet or regtest) and shows what it sees on one web page: what
-you can move each way (Licash, Bitcoin, Lightning, between hubs, contract
+you can move each way (Licash, onchain, Lightning, between hubs, contract
 protection), for what fee at the amount you pick, with what liquidity, and
 how fees and liquidity went over time; then each hub and swap provider,
 measured moves, and uptime and latency. It finds services on Nostr and

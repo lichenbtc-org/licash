@@ -85,7 +85,7 @@ CREATE TABLE actions (
     outcome TEXT NOT NULL,
     detail TEXT,
     -- How long its swap took, in ms, where that is less than all of it:
-    -- a move on Bitcoin leaves out the waits for blocks.
+    -- an onchain move leaves out the waits for blocks.
     swapped INTEGER
 );
 CREATE INDEX actions_started ON actions (started);

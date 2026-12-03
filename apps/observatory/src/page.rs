@@ -955,7 +955,7 @@ fn recent(view: &View, here: Here, of: Option<&str>) -> String {
                 esc(a.detail.as_deref().unwrap_or_default())
             ),
         };
-        // A move on Bitcoin says its swap's time, and the whole apart.
+        // An onchain move says its swap's time, and the whole apart.
         let took = budget::took(a).map(|ms| match (a.swapped, a.ended) {
             (Some(_), Some(ended)) => format!(
                 "{} ({} in all)",
@@ -1082,8 +1082,8 @@ fn how(view: &View) -> String {
          priced for the amount chosen; liquidity is what services advertise, not a \
          reservation. A way counts a service only while it answers.</p><p>The observatory \
          also moves a small balance of its own between hubs, at random times, as often as \
-         its monthly budget allows: cheap moves often, payouts on Bitcoin seldom. A move on \
-         Bitcoin is timed by its swap, from asking the provider to its coin being on the \
+         its monthly budget allows: cheap moves often, onchain payouts seldom. An onchain \
+         move is timed by its swap, from asking the provider to its coin being on the \
          network, not by the blocks waited for after it; what it costs is counted in \
          all.</p></details>"
     )
@@ -1311,7 +1311,7 @@ pub fn hub(view: &View, market: &Market, here: Here, hub: &HubView) -> String {
         None => terms.push(("Lightning", "Not offered".into())),
     }
     if let Some(d) = &t.deposits {
-        terms.push(("Reserve deposits on Bitcoin", format::terms(&d.fee)));
+        terms.push(("Reserve deposits onchain", format::terms(&d.fee)));
         terms.push(("Reserve deposited", span(d.min, d.max)));
     }
     match &t.protection {
@@ -1397,30 +1397,30 @@ pub fn provider(view: &View, market: &Market, here: Here, provider: &ProviderVie
     match &t.chain {
         Some(c) => {
             terms.push((
-                "Pay on Bitcoin",
+                "Pay onchain",
                 format!(
                     "{} + {} for miners",
                     format::terms(&c.fee),
                     format::sat(c.miner)
                 ),
             ));
-            terms.push(("Paid on Bitcoin", span(c.min, c.max)));
+            terms.push(("Paid onchain", span(c.min, c.max)));
         }
-        None => terms.push(("Pay on Bitcoin", "Not offered".into())),
+        None => terms.push(("Pay onchain", "Not offered".into())),
     }
     match &t.deposits {
         Some(d) => {
             terms.push((
-                "Receive on Bitcoin",
+                "Receive onchain",
                 format!(
                     "{} + {} for miners",
                     format::terms(&d.fee),
                     format::sat(d.miner)
                 ),
             ));
-            terms.push(("Received on Bitcoin", span(d.min, d.max)));
+            terms.push(("Received onchain", span(d.min, d.max)));
         }
-        None => terms.push(("Receive on Bitcoin", "Not offered".into())),
+        None => terms.push(("Receive onchain", "Not offered".into())),
     }
     match &t.lightning {
         Some(l) => {
