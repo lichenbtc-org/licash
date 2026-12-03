@@ -1,7 +1,10 @@
 package org.licash.wallet
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.licash.core.LicashException
 
 class HandoverTest {
     private val payment = """
@@ -28,5 +31,16 @@ class HandoverTest {
         assertEquals(Handed.Other, handed(ByteArray(0)))
         // More than a payment is.
         assertEquals(Handed.Other, handed(payment.toByteArray(), more = true))
+    }
+
+    @Test
+    fun a_payment_held_already_is_told_apart_from_a_failure() {
+        // The wallet's words for it (licash-wallet's AlreadyReceived), as the core passes them on.
+        assertTrue(alreadyReceived(LicashException.Invalid("the payment is received already")))
+        assertFalse(alreadyReceived(LicashException.Invalid("not a payment")))
+        assertFalse(alreadyReceived(LicashException.Unavailable("received already, the hub said")))
+        assertFalse(alreadyReceived(IllegalStateException("received already")))
+        // Said as nothing gone wrong.
+        assertFalse(ALREADY_RECEIVED.contains("couldn't", ignoreCase = true))
     }
 }

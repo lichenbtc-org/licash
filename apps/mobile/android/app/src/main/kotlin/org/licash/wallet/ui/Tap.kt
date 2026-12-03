@@ -28,7 +28,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.delay
-import org.licash.core.LicashException
 import org.licash.wallet.AppLog
 import org.licash.wallet.Engine
 import org.licash.wallet.TapServer
@@ -36,6 +35,7 @@ import org.licash.wallet.TapService
 import org.licash.wallet.TapSession
 import org.licash.wallet.TapStatus
 import org.licash.wallet.Tapped
+import org.licash.wallet.alreadyReceived
 import org.licash.wallet.bleReady
 import org.licash.wallet.tapOffer
 import org.licash.wallet.tapRead
@@ -82,10 +82,7 @@ fun Presented(engine: Engine, code: String, taken: (String, org.licash.core.Acti
                             said("Received ${msat(it.amountMsat)}", it)
                             TapStatus.TAKEN
                         },
-                        { e ->
-                            val already = (e as? LicashException.Invalid)?.reason?.contains("received already") == true
-                            if (already) TapStatus.ALREADY else TapStatus.FAILED
-                        },
+                        { e -> if (alreadyReceived(e)) TapStatus.ALREADY else TapStatus.FAILED },
                     )
                 },
                 done = { over = true },

@@ -1,6 +1,8 @@
 package org.licash.wallet.ui
 
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -51,8 +53,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.licash.core.Activity
 import org.licash.core.ContractQuote
 import org.licash.core.ExtraCode
@@ -66,7 +70,13 @@ import org.licash.core.PayoutQuote
 import org.licash.core.Scanned
 import org.licash.core.State
 import org.licash.core.usualFeeMsat
+import org.licash.wallet.ALREADY_RECEIVED
 import org.licash.wallet.AppLog
+import org.licash.wallet.BACKUP_OPENED
+import org.licash.wallet.Handed
+import org.licash.wallet.NOT_LICASH
+import org.licash.wallet.alreadyReceived
+import org.licash.wallet.handed
 import org.licash.wallet.Engine
 import org.licash.wallet.behind
 import org.licash.wallet.Ui
@@ -121,6 +131,8 @@ private sealed interface Step {
     /** Under way: its `activity` if known, else the swap it waits for, found in the history. */
     data class Later(val activity: Activity? = null) : Step
     data class Received(val amount: ULong) : Step
+    /** A payment handed over that the wallet holds already: said plainly, not as a failure. */
+    data object AlreadyHeld : Step
     data class Trust(val payment: String, val hub: String) : Step
     /** A provider's or gateway's fee risen since its quote: `requote` to see the new price. */
     class FeeRose(val agreed: ULong, val asked: ULong, val requote: () -> Unit) : Step
@@ -220,7 +232,7 @@ fun Send(
             { e ->
                 when (e) {
                     is LicashException.UnknownHub -> Step.Trust(payment, e.url)
-                    else -> Step.Failed(explain(e), "Couldn't receive")
+                    else -> if (alreadyReceived(e)) Step.AlreadyHeld else Step.Failed(explain(e), "Couldn't receive")
                 }
             },
         )
@@ -228,6 +240,25 @@ fun Send(
     fun take(payment: String, trust: Boolean) {
         step = Step.Busy
         scope.launch { step = taking(payment, trust) }
+    }
+
+    // A payment file chosen with the system's picker: any type, as a `.licash` file comes as
+    // whatever the app holding it says (often octet-stream), told apart by what it holds.
+    val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        step = Step.Busy
+        scope.launch {
+            val held = withContext(Dispatchers.IO) {
+                runCatching { handed(context.contentResolver, uri) }
+                    .onFailure { AppLog.warn("reading a file chosen", it) }
+                    .getOrDefault(Handed.Other)
+            }
+            step = when (held) {
+                is Handed.Payment -> taking(held.json, false)
+                Handed.Backup -> Step.Failed(BACKUP_OPENED, "Not a payment")
+                Handed.Other -> Step.Failed(NOT_LICASH, "Not a payment")
+            }
+        }
     }
 
     suspend fun quoting(address: String, amount: ULong?): Step {
@@ -442,6 +473,13 @@ fun Send(
                                         if (!text.isNullOrEmpty()) read(text)
                                     }
                                 }
+                                // A payment handed over as a file, opened here as from another app.
+                                if (cashOut == null) {
+                                    Spacer(Modifier.height(8.dp))
+                                    BigButton("Open a payment file", Modifier.fillMaxWidth().testTag("open-file"), quiet = true) {
+                                        openFile.launch(arrayOf("*/*"))
+                                    }
+                                }
                                 if (empty) {
                                     Spacer(Modifier.height(8.dp))
                                     Text(
@@ -556,6 +594,7 @@ fun Send(
                                 progress = underWay(s.activity, ui.history)?.let { a -> progress?.let { { it(a) } } },
                             )
                             is Step.Received -> Done("Received ${msat(s.amount)}", back)
+                            Step.AlreadyHeld -> Done("Already received", back, ALREADY_RECEIVED)
                             is Step.NoNote -> Ask(
                                 "Send without the note?",
                                 "${name(s.hub)} can't carry a note with a payment. They would get the payment, but not your note" +

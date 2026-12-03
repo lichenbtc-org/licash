@@ -39,6 +39,17 @@ internal const val BACKUP_OPENED =
     "That's a wallet backup: it is never restored by opening it. To restore it, choose Restore a wallet when setting up the app."
 internal const val NOT_LICASH = "Not a Licash file: it holds no payment."
 
+/** Said of a payment handed over that the wallet holds already: nothing went wrong. */
+internal const val ALREADY_RECEIVED = "This payment is in your wallet already, as delivered before. Nothing more to do."
+
+/**
+ * Whether `e`, from taking a payment, says the wallet holds it already:
+ * the wallet's own words for it (licash-wallet's `AlreadyReceived`), the
+ * one place they are read.
+ */
+fun alreadyReceived(e: Throwable): Boolean =
+    (e as? org.licash.core.LicashException.Invalid)?.reason?.contains("received already") == true
+
 /**
  * What `head`, the start of a file of at most [MOST_READ] bytes (more is
  * more than a payment), holds: a tar archive is a backup (the app's

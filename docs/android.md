@@ -432,9 +432,13 @@ payment's details offer "Hand over again" once done. The payee's app opens
 the file, from a file manager or a chat (it offers to open any JSON or
 unknown file, and takes one shared to it), and takes the payment as one
 pasted, at the wallet's own code or at the separate code it pays, whose
-line it then is. It tells what a file holds, not its name: a backup (also
-`.licash`, a tar archive) is never restored by opening it, and anything
-else is "Not a Licash file".
+line it then is. Send's "Open a payment file", under "Paste", opens one
+with the system's file picker, for where no app offers to open it (a file
+dropped on an emulator lands in Downloads, opening nothing). It tells what
+a file holds, not its name: a backup (also `.licash`, a tar archive) is
+never restored by opening it, and anything else is "Not a Licash file". A
+payment the wallet holds already, collected at its hub before, say, is
+"Already received", nothing gone wrong, and a tap to pay says so too.
 
 Paying a code, a note may be typed for the payee, and "Share my address"
 (off by default) tells them who paid, proved to them alone: both sealed
