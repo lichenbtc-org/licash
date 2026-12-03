@@ -70,6 +70,20 @@ pub enum Onchain {
         #[arg(long)]
         fee_rate: Option<u64>,
     },
+    /// Take back the coins paid to a deposit whose timeout passed.
+    ///
+    /// The coins paid to deposit HASH, its notes never received, paid to
+    /// --to: found on and broadcast to --chain.
+    Refund {
+        hash: String,
+        /// Pay the coins to this address.
+        #[arg(long)]
+        to: String,
+        /// In sat/vB [default: the chain's estimate within 6 blocks, at
+        /// least 1].
+        #[arg(long)]
+        fee_rate: Option<u64>,
+    },
 }
 
 /// A chain source as the wallet reads Bitcoin through it.
@@ -112,13 +126,24 @@ pub async fn run(
     };
     // Caught up first, implicitly, with a chain to read: the coins as
     // the chain has them, without a scan asked for.
-    if chain.is_some() && !matches!(command, Onchain::Scan { .. }) {
+    if chain.is_some() && !matches!(command, Onchain::Scan { .. } | Onchain::Refund { .. }) {
         if let Err(e) = catch_up(wallet, &source()?, None).await {
             tracing::warn!("coins not looked for: {e:#}");
         }
     }
     match command {
         Onchain::Scan { from } => scan(wallet, &source()?, from, json).await,
+        Onchain::Refund { hash, to, fee_rate } => {
+            source()?;
+            let chain = chain.as_deref().unwrap_or_default();
+            let txid = crate::refund(wallet, &hash, &to, chain, fee_rate).await?;
+            show(
+                json,
+                json!({ "hash": hash, "txid": txid.to_string() }),
+                txid.to_string(),
+            );
+            Ok(())
+        }
         Onchain::Coins => {
             let coins = wallet.silent_coins()?;
             let total: u64 = coins.iter().map(|c| c.value).sum();

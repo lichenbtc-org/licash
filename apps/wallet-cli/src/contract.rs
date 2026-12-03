@@ -1,8 +1,8 @@
-//! `licash-wallet open-contract` and `contracts`: recovery contracts at
+//! `licash-wallet contract`: recovery contracts at
 //! the wallet's hubs, kept beside its file, each paid from a coin of the
-//! wallet's on Bitcoin. `approve-fees`: more than a hub charged as they
+//! wallet's on Bitcoin. `hub fees`: more than a hub charged as they
 //! opened, agreed to. `force-close`, `recoveries` and
-//! `give-up-recovery`, `allow-publication-fee`: one its hub left silent, closed by the wallet.
+//! `give-up`, `allow-fee`: one its hub left silent, closed by the wallet.
 //! `recovery-statement` and `import-proof`: one its hub answered, proved
 //! on another machine.
 
@@ -75,7 +75,7 @@ pub async fn approve_fees(
             said(&agreed)
         ),
         (Some(agreed), true, false) => format!(
-            "{hub} charges more than agreed: `approve-fees {hub} --yes` agrees to it\ncharges  {}\nagreed   {}",
+            "{hub} charges more than agreed: `hub fees {hub} --yes` agrees to it\ncharges  {}\nagreed   {}",
             said(&charged),
             said(&agreed)
         ),
@@ -97,7 +97,7 @@ pub async fn approve_fees(
     Ok(())
 }
 
-/// What `open-contract` asks of a hub, as given.
+/// What `contract open` asks of a hub, as given.
 pub struct Asked {
     pub blocks: Option<u32>,
     pub max_price: Option<u64>,
@@ -132,7 +132,7 @@ pub async fn open(
     let (_, info) = hubs
         .iter()
         .find(|(url, _)| url == hub)
-        .with_context(|| format!("{hub} is no hub this wallet trusts: add-hub first"))?;
+        .with_context(|| format!("{hub} is no hub this wallet trusts: `hub add` it first"))?;
     let offered = info
         .contracts
         .with_context(|| format!("{hub} opens no contracts"))?;
@@ -268,7 +268,7 @@ pub async fn open_paid(
     let (_, info) = hubs
         .iter()
         .find(|(url, _)| url == hub)
-        .with_context(|| format!("{hub} is no hub this wallet trusts: add-hub first"))?;
+        .with_context(|| format!("{hub} is no hub this wallet trusts: `hub add` it first"))?;
     let offered = info
         .contracts
         .with_context(|| format!("{hub} opens no contracts"))?;
@@ -316,7 +316,7 @@ pub async fn open_paid(
         Some(contract) => contract_line(contract),
         None => format!(
             "paying for a coin of {} sat (the price {} and {} yours) to open a contract of {} sat \
-             at {hub}: it opens once the coin is the wallet's, as `contracts --chain` carries it on",
+             at {hub}: it opens once the coin is the wallet's, as `contract list --chain` carries it on",
             paid.value, paid.price, paid.fit.funded, paid.fit.cap,
         ),
     };
@@ -339,7 +339,7 @@ pub fn terms(
     let (_, info) = hubs
         .iter()
         .find(|(url, _)| url == hub)
-        .with_context(|| format!("{hub} is no hub this wallet trusts: add-hub first"))?;
+        .with_context(|| format!("{hub} is no hub this wallet trusts: `hub add` it first"))?;
     let offered = info
         .contracts
         .with_context(|| format!("{hub} opens no contracts"))?;

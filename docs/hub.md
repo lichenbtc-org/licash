@@ -398,9 +398,9 @@ by the deposit's hash and its payer's refund key (`close_claim_key`), and the
 refund leaf waits `CLOSE_WAIT` (2016) blocks after the payment confirms, a
 relative lock (`OP_CHECKSEQUENCEVERIFY`) naming no height, which holds
 however late the default is posted. So a wallet restored from its seed, with
-the hub's address and root (`licash-wallet hubs --json`), finds its payments
+the hub's address and root (`licash-wallet hub list --json`), finds its payments
 on Bitcoin and takes them back with no word from the hub
-(`licash-wallet recover`). The hub's claims and deadlines count from the
+(`licash-wallet contract recover`). The hub's claims and deadlines count from the
 payment's block. The deposit's rows are in `deposit_closes` in `hub.sqlite`,
 a table of its own that a file made before it creates on first use: the
 deposits before are ordinary ones, claimed under the keys they were.
@@ -537,7 +537,7 @@ of its reserve; absent otherwise). They are hints, up to a minute old: the
 offer is what binds. A hub lending less than 512 sat (none, by default) is
 `unfunded`: only a contract its holder funds whole opens there. A hub saying
 neither reads as having room; the app grays a recommended or announced hub
-that is full, and `licash-wallet contract-terms` prints `room none` with why
+that is full, and `licash-wallet contract terms` prints `room none` with why
 (`room` and `funds` with `--json`). This release drops a hub's fixed terms
 (and `--contracts-fixed-only`): `/v1/info` no longer says `cap`, `price`,
 `reserve` or `blocks` beside `range`, and wallets of an earlier release that

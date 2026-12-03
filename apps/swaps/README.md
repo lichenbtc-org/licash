@@ -19,9 +19,9 @@ Bitcoin.
 ```sh
 licash-swaps --data ./swaps init --network signet   # prints its address
 export LICASH_WALLET=./swaps/wallet.sqlite
-licash-wallet add-hub https://hub-a.example
-licash-wallet add-hub https://hub-b.example
-licash-wallet open-contract https://hub-a.example   # protect its notes there
+licash-wallet hub add https://hub-a.example
+licash-wallet hub add https://hub-b.example
+licash-wallet contract open https://hub-a.example   # protect its notes there
 licash-swaps --data ./swaps run --listen 0.0.0.0:8340 --fee-ppm 2000 --chain URL
 ```
 

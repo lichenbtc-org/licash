@@ -1933,7 +1933,7 @@ async fn published_within_her_reserve_and_bumped(leaf: bool) -> Result<()> {
     }
     let all = advance().await?.remove(0);
     let why = all.error.clone().context("not told")?;
-    ensure!(why.contains("allow-publication-fee"), "{why}");
+    ensure!(why.contains("contract allow-fee"), "{why}");
     let whole = rt.get_tx(&all.publication.context("no P")?)?;
     ensure!(
         fee_of(&rt, &whole)? == limit,

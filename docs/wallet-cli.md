@@ -5,7 +5,7 @@ pays through the hubs it trusts. `licash-wallet --help` lists the commands.
 
 ```sh
 licash-wallet init
-licash-wallet add-hub https://hub.example
+licash-wallet hub add https://hub.example
 licash-wallet receive payment.json        # or from stdin
 licash-wallet send <address> 1000 > payment.json
 licash-wallet resume                      # after a payment ended pending
@@ -28,14 +28,14 @@ prints the code in upper case too, which the QR code holds in fewer modules.
 A payment is JSON that only its payee can open: hand it over by any
 channel. `send` and `resume` exit with 75 when a payment is recorded but its
 hub has not answered; `resume` finishes it. Back up the wallet file: its
-seed alone does not restore its notes. After restoring an old copy, `check`
+seed alone does not restore its notes. After restoring an old copy, `notes check`
 drops the notes its hub proves spent since (it shows the spend, which the
 wallet verifies: a hub's word alone drops nothing) and takes the change
 those spends paid the wallet. Only the notes' own holder can ask.
 
 Notes are unlinked from the payment that made them as they are received,
 and a payment's change as it is sent, so that their hub cannot tell where
-one came from when it is spent; `unlink` asks again for those left linked.
+one came from when it is spent; `notes unlink` asks again for those left linked.
 A hub that restarted no longer unlinks the notes it issued before: the
 wallet renews them, paying them to itself for notes it unlinks, once, if
 the hub's fee on them is at most `--renew-ppm` parts per million of their
@@ -61,8 +61,8 @@ needs a paid self-payment to make exact notes. Consolidation also consumes
 old notes: keep wallet backups current, since a stale copy does not know
 the replacement notes and cannot recover them from the seed alone.
 
-A wallet that mostly receives gathers many small notes, so `unlink`,
-`receive`, `claim` and `resume` also maintain them: at most one remint per hub
+A wallet that mostly receives gathers many small notes, so `notes unlink`,
+`receive`, `lock claim` and `resume` also maintain them: at most one remint per hub
 of unlinked notes to itself, toward the same distribution. Notes rest 1 to 6
 hours after unlinking (a few minutes when nearing the 32-note limit), as
 does the hub after each remint, so that a remint follows no payment closely.
@@ -72,10 +72,10 @@ spent on it in any 24 hours. A paid remint must also cost less than the
 notes it removes past the healthy 24 are worth, counting the smallest notes
 it spends: someone sending the wallet dust to force remints (its hub, say)
 never earns more in fees than it sent. So large notes alone are split
-automatically only where that is free; a payment's change or `optimize`
+automatically only where that is free; a payment's change or `notes optimize`
 splits them otherwise. A failed remint never fails the command, and
-one refused for its fee is not retried at a higher one. `optimize <hub>`
-previews a remint with its fee; `optimize <hub> --max-fee SAT` makes it
+one refused for its fee is not retried at a higher one. `notes optimize <hub>`
+previews a remint with its fee; `notes optimize <hub> --max-fee SAT` makes it
 now, within that fee and the contract ceilings, bypassing the rests, the
 daily budget and the worth rule. `history` lists a remint as `optimized
 notes`, with how many notes went in and how many it keeps (`notes_in` and
@@ -101,11 +101,11 @@ holds enough at, and is done once the hub releases the payment: the hub
 keeps it for the payee, who collects it there and tells the payer so
 through the hub, signed with a secret only the two share. A payment not
 collected within an hour is sent to the payee's mailbox on Nostr by
-`deliver`, by `watch`, or after `mailbox` and `resume`; one the hub
+`payment deliver`, by `watch`, or after `notes collect` and `resume`; one the hub
 does not keep is sent there at once. A code naming no mailbox has its
 payment printed to hand over as well, as has one no relay took: a payment
 of many notes can be larger than the 64 KB relays commonly take, which
-the warning then says. `mailbox` (or `collect`) receives
+the warning then says. `notes collect` receives
 what the hubs keep for the wallet and what was sent to its mailbox (the
 newest 500 messages on each relay, 64 MB from all of them together, each
 512 KB at most: a relay answering that many is warned of, since anyone can
@@ -114,9 +114,9 @@ stopped. Other commands that open an existing wallet start a one-shot
 collection as they exit, with one collection pass per wallet at a time.
 The next command can see any receipts it collected and reports collection
 failures on stderr. Use `--no-collect` or
-`LICASH_WALLET_NO_COLLECT=true` to skip the background check. Run `collect`
+`LICASH_WALLET_NO_COLLECT=true` to skip the background check. Run `notes collect`
 to wait for collection to finish now. Keep `watch` running, or schedule
-`deliver`, to send fallback mail while the wallet is otherwise idle.
+`payment deliver`, to send fallback mail while the wallet is otherwise idle.
 Restart an existing `watch` process after upgrading so it shares the
 collection lock with the new CLI.
 `pay` does not mail older receipts:
@@ -133,12 +133,12 @@ fetched again first if it named none (so the first note after a hub's
 upgrade may stand out), and another refuses the payment, nothing paid.
 `history` shows sends and collected receipts together, newest first, in
 local time. Scripts can use `--json history` for sends and `--json received`
-for receipts, both with Unix timestamps. `mailbox` shows what it collects.
+for receipts, both with Unix timestamps. `notes collect` shows what it collects.
 `new-code LABEL` makes an extra code, numbered from 1, of keys of its own
 derived from the seed, naming no mailbox: no one can tell it is the
 wallet's, or another extra code's. `codes` lists them, what each received
 and its fees; `code --extra N` shows one, and `pay --share-extra N` shares
-it instead of the wallet's own. `mailbox`, `collect` and `watch` (any
+it instead of the wallet's own. `notes collect` and `watch` (any
 inbox collect) take what each was paid at its hubs first, from a wallet
 file of its own (`WALLET.codes/N.sqlite`), and pay it on to the wallet's
 own code after a delay of between 1 and 30 minutes of each payment's own
@@ -155,14 +155,14 @@ or the payee hub's relays, only if given `--max-fee` (all fees,
 swap included): without it, it says what the payment would cost. A code
 naming no hub the wallet trusts is paid so at a hub it says where to reach,
 visited only if it proves it is the hub the code names: what the swap brings
-past the payment stays there, apart from the hubs added, until `add-hub`:
+past the payment stays there, apart from the hubs added, until `hub add`:
 `balance` shows it after the total, outside it and its `--json` rows.
 
 Normal output stays short: `balance` shows the available amount and any
 pending or uncounted funds; `balance --details` adds the full per-hub
 breakdown. `pay` reports where the payment went (kept at the hub, or sent
 to the mailbox) and the fee bound (sat and a percentage of the payment),
-not whether the recipient has collected it yet; `deliver` says how many
+not whether the recipient has collected it yet; `payment deliver` says how many
 payments are still on their way.
 `pay --details` adds the payment ID and hub URL. Payments that must be
 handed over still go unchanged to stdout or `--out`, with instructions on
@@ -172,15 +172,15 @@ delivery failures and actionable warnings remain visible without logging.
 To see where a slow `pay` spends its time, run it with
 `RUST_LOG=warn,licash_wallet=info,licash_transport=debug,licash_tor=debug`
 and `--log json` (which keeps timestamps): each step (`plan`, `send`,
-`deliver`, `unlink`) is told as it ends with its `time.busy` and
+`payment deliver`, `notes unlink`) is told as it ends with its `time.busy` and
 `time.idle`, each request by method, path (never its query), bytes each way,
 status and `ms`, and over `--tor` each stream opened with its `circuit_ms`.
 `tor_hsclient=debug` adds an onion service's descriptor, introduction and
 rendezvous steps.
 
 A lock pays its payee on a secret's preimage until it expires, then returns
-to the payer: the payee runs `secret` and hands over the hash, the payer
-runs `lock <address> <amount> <hash>`, and the payee runs `claim <id>
+to the payer: the payee runs `lock secret` and hands over the hash, the payer
+runs `lock new <address> <amount> <hash>`, and the payee runs `lock claim <id>
 <preimage>`. `resume` follows the payer's locks to their end. A claim reveals
 the preimage to the hub only once the wallet recorded what proves the lock
 on Bitcoin, its payer's signatures and the checkpoint it names, both served
@@ -337,14 +337,14 @@ with `--chain`), `cold clear` stops withdrawing. To bring funds back, pay an
 address of `code --onchain` from the cold wallet: the coin is found by
 `onchain scan` and moved to notes or a contract from there.
 
-`open-contract <hub> --chain <url>` opens a recovery contract at a hub the
+`contract open <hub> --chain <url>` opens a recovery contract at a hub the
 wallet trusts that opens them and takes deposits: its collateral protects
 the wallet's notes there, up to its cap, until the contract's deadline. The
 wallet spends one coin on Bitcoin whole, the smallest that a contract of the
 hub takes (`--coin TXID:VOUT` names another): the coin pays the hub's price
 (the reserve and the hub's fee) and all the rest of it funds your part of the
 contract, issued back to the wallet as notes at the hub once the contract's
-funding is 3 blocks deep (`contracts --chain` collects them), the hub's
+funding is 3 blocks deep (`contract list --chain` collects them), the hub's
 interest charged on its own part only (and its rate for yours, often none).
 No change comes back from the coin, so what the contract takes of it is all
 of it but less than dust: a coin short of the price, or beyond what the hub's
@@ -365,11 +365,11 @@ your part, room to receive in, at its interest; `--cap` with `--blocks` sets
 the least the contract protects, any number of sat within the hub's range
 (rounded up by under 512 sat to one its payout pays exactly). Either way it
 is priced as the range gives.
-`contract-terms <hub> [--cap <sat>] [--blocks <n>] [--funded <sat>]` shows
+`contract terms <hub> [--cap <sat>] [--blocks <n>] [--funded <sat>]` shows
 what a contract costs before opening it, itemized: the hub's opening fee, its
 yearly interest on its part and on yours, your reserve (returned as it
 closes, as notes) and your part for the `--funded` you name, with the caps
-(`min_cap` and `max_cap` with `--json`) and durations the hub allows; `open-contract` prints the same, of the
+(`min_cap` and `max_cap` with `--json`) and durations the hub allows; `contract open` prints the same, of the
 contract that opened. While it opens, on an interactive terminal and
 without `--json`, a line on stderr says how it goes each second: the
 wallet preparing a step, then, once its upload starts, the megabytes sent
@@ -381,7 +381,7 @@ nor, without `--max-price`, one whose fee and interest are more than half
 the coin paying it (its reserve, which comes back, not counted), unless
 `--any-fees` asks all the same.
 
-With no coin on Bitcoin, `open-contract <hub> --with-notes --chain <url>` pays
+With no coin on Bitcoin, `contract open <hub> --with-notes --chain <url>` pays
 for one with notes instead, in two steps. First a payout: a swap provider
 (`--provider <url>`, or by default one announced on the relays the wallet's
 hubs name or `--relay` names, as `payout` finds it) pays the wallet's own
@@ -394,7 +394,7 @@ claim's, provider's and lock's fees
 at most `--max-fee` (by default 1% and 2,000), the claim budgeted at
 `--fee-rate`. Then, once the claim is buried and the wallet found the coin
 (looking for it in the blocks since it last looked), the contract opens on it
-as on any coin, as `contracts --chain` carries it on (the command does both at
+as on any coin, as `contract list --chain` carries it on (the command does both at
 once if it can). Each step is the usual one, trusting nobody new: should the
 opening fail three times, or a claim bumped to a higher fee leave a coin that
 no longer fits the contract (about all of your part spent on fees), the coin
@@ -408,7 +408,7 @@ the contract's end then pays your wallet nothing that links it to your other
 coins. The wallet finds the deposit paid when it next resumes after the
 close, asks the hub for notes worth the reserve less the fee the contract
 agreed to, and claims them. A close deposit nobody asked for is taken back
-2016 blocks after the close paid it, like any deposit, with `refund <hash> --to
+2016 blocks after the close paid it, like any deposit, with `onchain refund <hash> --to
 <address> --chain <url>`, and the hub is paid nothing.
 
 Its address is of the wallet's seed, the coin that opened the contract and the
@@ -427,24 +427,24 @@ The fees a hub charges as a contract opens there are the most the wallet
 agreed to pay it, kept with the contract in the wallet file. A hub may
 raise its fees whenever it likes: while it charges more than agreed (at
 several live contracts, the least of each fee), payments and locks there
-are refused, its notes are not renewed, and `hubs` says so. `approve-fees
+are refused, its notes are not renewed, and `hub list` says so. `hub fees
 <hub>` asks the hub again and shows what it charges beside what was agreed;
-`approve-fees <hub> --yes` agrees to what was last shown, each fee raised to
+`hub fees <hub> --yes` agrees to what was last shown, each fee raised to
 it and none lowered. Contracts opened before fees were kept with them hold
-their hub to nothing, as does a hub with no live contract. `contracts` lists them; with `--chain`, it carries on those under
+their hub to nothing, as does a hub with no live contract. `contract list` lists them; with `--chain`, it carries on those under
 way, sees where each one's funding stands, and says what each live one
 would claim of the wallet's notes now (`claims`, also in `--json`): the
 notes at a hub are shared out among the contracts there so that together
 they recover the most, the one ending first served first. On regtest, contracts are
 under a mock proof authority: such a contract protects nothing. On signet
-and Mutinynet they are under the genuine programs, a trial: `force-close`
+and Mutinynet they are under the genuine programs, a trial: `contract force-close`
 below recovers from them, not yet tried on signet itself (docs/hub.md
 says what else it lacks). No other network for now. A contract's length is
 told in the days of its network's blocks (144 a day, Mutinynet's 2,880).
 
-`close <id> --chain <url>` closes a live contract early with its hub,
+`contract close <id> --chain <url>` closes a live contract early with its hub,
 cooperatively, and claims what the wallet's notes at the hub come to, the
-contract's cap at most, as `force-close` would (below), but paid in the same
+contract's cap at most, as `contract force-close` would (below), but paid in the same
 transaction: the wallet asks the hub, which says whether anything spent
 those notes, then signs a claim of them and the hub's fold together
 (MuSig2). The hub retires the notes and signs: the fold pays the wallet the
@@ -454,34 +454,34 @@ it before anything leaves the wallet, which then asks the hub for its
 evidence: the owner-signed spend, or the claim the note's hold key signed
 elsewhere. The wallet checks that itself, drops the notes it proves spent,
 takes the change those spends paid it, and makes its claim again without
-them. A note the hub calls spent without proof stays in the claim: `close`
-stops, and `force-close` claims it. One that took the claim and does not fold
-leaves it to `recoveries`, which files the same claim on Bitcoin by itself
-a little before its last block, as a forced close would (`force-close`
+them. A note the hub calls spent without proof stays in the claim: `contract close`
+stops, and `contract force-close` claims it. One that took the claim and does not fold
+leaves it to `contract recoveries`, which files the same claim on Bitcoin by itself
+a little before its last block, as a forced close would (`contract force-close`
 does it at once). The claim takes settled notes only: a contract that locks
 owed to the wallet depend on must be forced closed, and so must one too
 near its end for that. A wallet holding no notes at the hub gets its
 reserve back and no more. The contract protects nothing from then on
-(`contracts` shows it `closed early`); `recoveries` shows the close as
+(`contract list` shows it `closed early`); `contract recoveries` shows the close as
 `folding` until the fold is in a block, then `done`. Hubs that do not yet
-take a claim with their fold refuse `close`: `force-close` stays.
+take a claim with their fold refuse `contract close`: `contract force-close` stays.
 
-`force-close <id> --chain <url>` forces a live contract closed when its hub
+`contract force-close <id> --chain <url>` forces a live contract closed when its hub
 stopped answering (`<id>` is the contract's id, or its start): its share
-of the wallet's notes at that hub (as `contracts --chain` shows it) leaves
+of the wallet's notes at that hub (as `contract list --chain` shows it) leaves
 its balance and is claimed on Bitcoin for their value, the contract's cap
 at most. A note worth more than the cap left is claimed for the cap when
 nothing else recovers as much: its excess is lost. Until its request may be in the next block (a day
-after the contract's funding on signet), `give-up-recovery <id>` gives
+after the contract's funding on signet), `contract give-up <id>` gives
 them back; from then on it is irrevocable. The wallet pays its fees from
 its coins on Bitcoin at `--fee-rate` sat/vB (by default the chain's
 estimate), but the publication of its claim only from the contract's
 reserve: never more than it holds, whatever the rate, starting at a
 quarter of it and paying more as its window runs out while no block
-holds it. Should all of it fall short, `recoveries` says so, and
-`allow-publication-fee <id> <sats>` lets it pay that much in all, the rest
+holds it. Should all of it fall short, `contract recoveries` says so, and
+`contract allow-fee <id> <sats>` lets it pay that much in all, the rest
 from one coin of the wallet's, never two together; if none holds enough,
-`recoveries --chain` pays a coin out of notes (at the richest hub, if it
+`contract recoveries --chain` pays a coin out of notes (at the richest hub, if it
 holds that much, raised to the least coin an announced provider pays out,
 up to four times what it needs or 100,000 sat, the rest coming back as
 change) to the
@@ -489,7 +489,7 @@ wallet's own silent payment address through a swap provider announced on
 its hubs' relays, the request waiting for it until six blocks before its
 deadline. Only as an exception, no payout made in time, are the wallet's
 coins joined to pay. The same pays out a coin for a challenge's fee when
-the wallet holds none to set aside. `recoveries --chain <url>` carries
+the wallet holds none to set aside. `contract recoveries --chain <url>` carries
 every forced close on as far as the chain lets it, following payouts and
 looking for the wallet's coins first, and shows the block its next step
 waits for: run
@@ -504,8 +504,8 @@ Bitcoin pays it in whole units of the contract's smallest output (512 sat
 on current hubs): the part below goes to the hub, up to 511 sat, as an
 answer of 35,322 sat pays 34,816. Otherwise, or if the evidence
 cannot be had in time, the wallet contests it (`contesting`, `contested`),
-and the hub must prove its answer on Bitcoin before the block `recoveries`
-shows, or the wallet's timeout pays the whole claim. `recoveries` shows
+and the hub must prove its answer on Bitcoin before the block `contract recoveries`
+shows, or the wallet's timeout pays the whole claim. `contract recoveries` shows
 what the hub said was owed and, once `done`, what the wallet received
 (`corrected` and `received` with `--json`): its sweep's output, after
 the sweep's fee, besides the wallet's reserve, which is paid to it
@@ -518,7 +518,7 @@ asserted (`asserted`), challenges one that does not verify (`challenging`,
 `sweeping`), collecting what the outcome pays it and its reserve. From the
 publication of its claim until the hub's proof verifies, the wallet sets a
 coin of its own aside for a challenge's fee (for twice a challenge's fee
-at the rate, about 42,000 vB): `force-close` warns first if it holds none
+at the rate, about 42,000 vB): `contract force-close` warns first if it holds none
 besides the others. A challenge is posted with a fee child spending its
 anchor and that coin, at the chain's estimate for the blocks left before
 the hub's payout becomes valid, made again at a higher rate while it is in

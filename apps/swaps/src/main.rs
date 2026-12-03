@@ -208,7 +208,7 @@ struct ContractArgs {
     /// reckless, as a hub that withholds them keeps them. By default a
     /// provider takes in at each hub only what its contracts there
     /// protect, the first opened by its operator with `licash-wallet
-    /// --wallet <data>/wallet.sqlite open-contract`, and keeps them with
+    /// --wallet <data>/wallet.sqlite contract open`, and keeps them with
     /// --chain: replaced before they end, forced closed at their safe
     /// deadline if needed.
     #[arg(long, env = "LICASH_SWAPS_NO_CONTRACTS",
@@ -358,7 +358,7 @@ impl ContractArgs {
             self.contract_exit_days,
             self.contract_successor_days,
             format!(
-                "licash-wallet --wallet {} open-contract {{hub}} --chain CHAIN",
+                "licash-wallet --wallet {} contract open {{hub}} --chain CHAIN",
                 wallet.display()
             ),
         );

@@ -185,7 +185,7 @@ services:
       - >-
         [ -f /data/wallet.sqlite ] || licash-swaps init;
         for hub in http://hub1:8338 http://hub2:8338; do
-        until licash-wallet add-hub $$hub >/dev/null; do sleep 1; done; done;
+        until licash-wallet hub add $$hub >/dev/null; do sleep 1; done; done;
         exec licash-swaps run --step 1 --fee-base 1 --fee-ppm 5000 --max 200000
         --chain http://licash:licash@bitcoind:18443 --payout-min 1000 --payout-margin 36
         --payout-fee-share 0
@@ -230,7 +230,7 @@ services:
     command:
       - >-
         [ -f /data/wallet.sqlite ] || licash-swaps init;
-        until licash-wallet add-hub http://hub2:8338 >/dev/null; do sleep 1; done;
+        until licash-wallet hub add http://hub2:8338 >/dev/null; do sleep 1; done;
         exec licash-swaps run --step 1 --fee-base 1 --fee-ppm 5000 --max 200000
         --name swaps2 --no-contracts --lnd https://swaps2-ln:8080 --receive
         --trust-hub http://hub2:8338=0
@@ -270,7 +270,7 @@ services:
       - >-
         [ -f /data/wallet.sqlite ] || licash-swaps init;
         for hub in http://hub1:8338 http://hub2:8338; do
-        until licash-wallet add-hub $$hub >/dev/null; do sleep 1; done; done;
+        until licash-wallet hub add $$hub >/dev/null; do sleep 1; done; done;
         exec licash-swaps run --step 1 --fee-base 1 --fee-ppm 5000 --max 200000
         --name swaps3 --no-contracts --lnd https://swaps-ln:8080
         --trust-hub http://hub2:8338=0,http://hub1:8338=100000

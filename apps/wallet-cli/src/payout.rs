@@ -251,7 +251,7 @@ fn raised(amount: u64, least: Option<u64>) -> anyhow::Result<u64> {
 /// would on every run, a failed payout made each time.
 fn fees_from(balance: Vec<licash_wallet::Balance>, amount: u64) -> anyhow::Result<String> {
     let richest = balance.into_iter().max_by_key(|b| b.available);
-    let richest = richest.context("no hub to pay at: `licash-wallet add-hub URL` trusts one")?;
+    let richest = richest.context("no hub to pay at: `licash-wallet hub add URL` trusts one")?;
     if richest.available < Msat::from_sat(amount).unwrap_or(Msat::MAX) {
         bail!(
             "{} needed, {} available at {}, the most at any hub",

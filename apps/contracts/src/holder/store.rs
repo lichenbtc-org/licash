@@ -1239,7 +1239,7 @@ mod tests {
         assert_eq!((row.tries, row.ended.as_deref()), (2, Some("opened")));
     }
 
-    /// No most price asked (`u64::MAX`, `open-contract --with-notes`
+    /// No most price asked (`u64::MAX`, `contract open --with-notes`
     /// without `--max-price`) is kept, as the most SQLite holds: once
     /// refused as a number too large to fit.
     #[test]

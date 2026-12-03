@@ -8,12 +8,12 @@ another, with a timed lock at each under the client's hash.
 ```sh
 licash-swaps --data ./swaps init --network signet  # prints the provider's address
 export LICASH_WALLET=./swaps/wallet.sqlite LICASH_WALLET_CHAIN=URL
-licash-wallet add-hub https://hub-a.example
-licash-wallet add-hub https://hub-b.example
+licash-wallet hub add https://hub-a.example
+licash-wallet hub add https://hub-b.example
 licash-wallet receive payment.json              # fund it at each hub
 licash-swaps --data ./swaps address --chain URL # fund it on Bitcoin
-licash-wallet open-contract https://hub-a.example  # protect its notes there
-licash-wallet open-contract https://hub-b.example
+licash-wallet contract open https://hub-a.example  # protect its notes there
+licash-wallet contract open https://hub-b.example
 licash-swaps --data ./swaps run --listen 0.0.0.0:8340 --fee-ppm 2000 \
   --chain URL --notify tgram://BOT_TOKEN/CHAT_ID
 licash-swaps --data ./swaps status
@@ -137,7 +137,7 @@ someone else's (a payout refunded, a deposit's coin lost), though the coins
 went where they should.
 
 A wallet pays for a coin to open a recovery contract with as any payout, to
-its own address (see `open-contract --with-notes` in the wallet's reference),
+its own address (see `contract open --with-notes` in the wallet's reference),
 then opens the contract on it. Lightning pays for such a coin in two steps:
 notes received at a hub over Lightning first, then locked to the provider as
 any.
@@ -370,12 +370,12 @@ timeout. At most `--deposit-max-open` deposits are under way at once (100),
 and a provider with deposits under way refuses to start without
 `--deposits`. Deposits are kept in tables of their own, made in the
 provider's file when first taken. A provider restocks at a hub by opening a
-contract there funded by its own coins (`licash-wallet open-contract`),
+contract there funded by its own coins (`licash-wallet contract open`),
 whose part comes back to it as notes: by hand, or by the keeper below with
 `--restock-below`.
 
 A hub could withhold the notes it holds of the provider's: a recovery
-contract at the hub (`licash-wallet open-contract`) recovers them, up to
+contract at the hub (`licash-wallet contract open`) recovers them, up to
 its cap, from its collateral. By default `run` takes in at each hub only
 what the live contracts there protect, declining each swap or payout that
 would bring what it holds and is owed there past that, and keeps them on
@@ -416,7 +416,7 @@ the chain of `--chain`, a round a minute:
   provider's own address on Bitcoin.
 
 The first contract at each hub is the operator's to open, with
-`licash-wallet --wallet <data>/wallet.sqlite open-contract HUB --chain URL`:
+`licash-wallet --wallet <data>/wallet.sqlite contract open HUB --chain URL`:
 until one is, the provider takes none of that hub's notes in. With
 `--contract-open-cap SAT` (and `--contract-max-price`), the keeper opens it
 itself, of up to SAT protected, from the provider's coins on Bitcoin, and
@@ -425,7 +425,7 @@ growing waits, and alerted. Alerts name
 the hubs without contracts, notes beyond what is protected, recoveries
 whose collateral was lost, hubs silent for
 an hour, and fees raised beyond what the contracts agreed to
-(`approve-fees`), and rounds of the keeper failing (its node or the
+(`hub fees`), and rounds of the keeper failing (its node or the
 contracts' files unreadable), which force no close while they fail: after
 three in a row, the provider takes nothing more in at any hub until one
 succeeds. Contracts open on regtest, under the mock authority, and
@@ -513,7 +513,7 @@ provider starts again.
 ```sh
 docker build -f apps/swaps/Dockerfile -t licash-swaps .
 docker run --rm -v licash-swaps:/data licash-swaps init --network signet
-docker run --rm -v licash-swaps:/data --entrypoint licash-wallet licash-swaps add-hub https://hub-a.example
-docker run --rm -v licash-swaps:/data --entrypoint licash-wallet licash-swaps open-contract https://hub-a.example --chain URL
+docker run --rm -v licash-swaps:/data --entrypoint licash-wallet licash-swaps hub add https://hub-a.example
+docker run --rm -v licash-swaps:/data --entrypoint licash-wallet licash-swaps contract open https://hub-a.example --chain URL
 docker run -d -p 8340:8340 -v licash-swaps:/data licash-swaps run --chain URL
 ```

@@ -1,6 +1,6 @@
 //! A Groth16 setup of her own (docs/sp1.md, "A setup of her own"): made
 //! with `licash-setup make`, uploaded to a hub, signed for with a coin of
-//! the wallet's, then named at `open-contract --setup`.
+//! the wallet's, then named at `contract open --setup`.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ pub enum SetupCommand {
     /// wallet's worth that fee at least: not spent, but the hub takes one
     /// setup per coin, ever. Gigabytes: the parts the hub holds already
     /// are not sent again. The hub then checks it (hours) and tests it:
-    /// `setup status` says how far it got.
+    /// `contract setup status` says how far it got.
     Upload {
         hub: String,
         dir: PathBuf,
@@ -124,7 +124,7 @@ fn said(status: &Status) -> String {
         Status::Queued => "queued for its check".into(),
         Status::Verifying => "being checked (hours)".into(),
         Status::Testing => "checked, a test proof being made under it".into(),
-        Status::Ready => "ready: contracts open under it (open-contract --setup)".into(),
+        Status::Ready => "ready: contracts open under it (contract open --setup)".into(),
         Status::Failed { reason } => format!("refused: {reason}"),
     }
 }

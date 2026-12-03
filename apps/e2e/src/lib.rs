@@ -687,7 +687,8 @@ impl Eco {
         // funding its reserve, is learned.
         let price = CONTRACT_PRICE.to_string();
         let open = [
-            "open-contract",
+            "contract",
+            "open",
             &inside,
             "--chain",
             INSIDE_CHAIN,
@@ -715,7 +716,7 @@ impl Eco {
         // takes on carrying the contract.
         until("the provider stocked", 300, || async {
             self.mine(1).await?;
-            if let Err(e) = wallet(&["contracts", "--chain", INSIDE_CHAIN]).await {
+            if let Err(e) = wallet(&["contract", "list", "--chain", INSIDE_CHAIN]).await {
                 eprintln!("the provider's contracts not carried on: {e:#}");
             }
             Ok((self.stocked_by(service, hub).await? >= amount).then_some(()))

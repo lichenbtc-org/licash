@@ -4,7 +4,7 @@
 //! replaced is drained, and one is forced closed at its safe deadline if
 //! the others at its hub cannot recover all the notes held there. The
 //! first contract at a hub is its operator's to open (`licash-wallet
-//! open-contract`), or the keeper's where its operator said of what cap
+//! contract open`), or the keeper's where its operator said of what cap
 //! ([`Settings::open_cap`]): until then, the provider takes none of that
 //! hub's notes in.
 //!
@@ -958,7 +958,7 @@ impl<T: Transport + 'static> Keeper<T> {
                         format!("fees {}", hub.url),
                         format!(
                             "hub {} charges more than its contracts agreed: nothing is paid there \
-                             until its fees are approved, with `licash-wallet approve-fees {}`",
+                             until its fees are approved, with `licash-wallet hub fees {}`",
                             hub.url, hub.url
                         ),
                     ));

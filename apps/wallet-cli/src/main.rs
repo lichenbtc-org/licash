@@ -9,7 +9,7 @@ use std::{
 };
 
 use anyhow::{bail, Context};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use licash::{
     address::Address,
     spend::{lock_hash, ChainProfile},
@@ -44,19 +44,22 @@ const PENDING: u8 = 75;
 #[command(
     name = "licash-wallet",
     version,
-    about = "Pay and get paid through Licash hubs"
+    about = "Pay and get paid through Licash hubs",
+    next_help_heading = "Global options"
 )]
 struct Cli {
     /// The wallet file [default: $XDG_DATA_HOME/licash/wallet.sqlite].
     #[arg(long, global = true, env = "LICASH_WALLET")]
     wallet: Option<PathBuf>,
-    /// Reach hubs, swap providers and Nostr relays through this proxy, such
-    /// as socks5h://127.0.0.1:9050 for Tor's.
+    /// Reach hubs, providers and relays through this proxy.
+    ///
+    /// Such as socks5h://127.0.0.1:9050 for Tor's.
     #[arg(long, global = true, env = "LICASH_WALLET_PROXY")]
     proxy: Option<String>,
-    /// Reach hubs, swap providers and Nostr relays through a Tor client of
-    /// the wallet's own, instead of --proxy, keeping its state in `tor`
-    /// next to the wallet file.
+    /// Reach hubs, providers and relays through Tor.
+    ///
+    /// Through a Tor client of the wallet's own, instead of --proxy, keeping
+    /// its state in `tor` next to the wallet file.
     #[arg(long, global = true, env = "LICASH_WALLET_TOR", conflicts_with = "proxy",
           value_parser = clap::builder::BoolishValueParser::new())]
     tor: bool,
@@ -67,6 +70,8 @@ struct Cli {
     /// Print results as JSON.
     #[arg(long, global = true)]
     json: bool,
+    /// The most to pay renewing notes, in parts per million.
+    ///
     /// Renew notes a hub no longer unlinks since it restarted, paying them
     /// to the wallet itself, only if its fee on them is at most this many
     /// parts per million of their value, or its spending schedule is at
@@ -75,12 +80,80 @@ struct Cli {
     #[arg(long, global = true, env = "LICASH_WALLET_RENEW_PPM",
           default_value_t = licash_wallet::RENEW_PPM)]
     renew_ppm: u32,
-    /// Diagnostic logs on stderr as text or JSON (default: off). RUST_LOG
-    /// also enables diagnostics; explicit --log defaults to warn.
+    /// Diagnostic logs on stderr, as text or JSON.
+    ///
+    /// Off by default. RUST_LOG also enables diagnostics; explicit --log
+    /// defaults to warn.
     #[arg(long, global = true, env = "LICASH_WALLET_LOG", value_enum)]
     log: Option<Log>,
     #[command(subcommand)]
     command: Command,
+}
+
+/// The sections of the top-level help, in order, each command visible in
+/// one: the everyday ones first.
+const SECTIONS: &[(&str, &[&str])] = &[
+    (
+        "Everyday",
+        &[
+            "balance",
+            "pay",
+            "receive",
+            "history",
+            "resume",
+            "watch",
+            "send",
+            "pay-invoice",
+            "payout",
+            "payouts",
+            "address",
+            "code",
+            "codes",
+            "new-code",
+            "invoice",
+            "deposit",
+            "received",
+            "invoices",
+            "deposits",
+            "swaps",
+            "locks",
+        ],
+    ),
+    ("Setup", &["init", "hub", "discover"]),
+    ("More", &["swap", "lock", "onchain", "payment", "notes"]),
+    ("Contracts", &["contract"]),
+    ("Other wallets and apps", &["bridge", "device", "cold"]),
+];
+
+/// The command line, its help listing the commands by [`SECTIONS`].
+fn command() -> clap::Command {
+    let command = Cli::command();
+    let header = command.get_styles().get_header();
+    let literal = command.get_styles().get_literal();
+    let width = SECTIONS
+        .iter()
+        .flat_map(|(_, names)| names.iter().map(|n| n.len()))
+        .max()
+        .unwrap_or(0);
+    let mut sections = String::new();
+    for (section, names) in SECTIONS {
+        sections.push_str(&format!("{header}{section}:{header:#}\n"));
+        for name in *names {
+            let about = command
+                .find_subcommand(name)
+                .and_then(|c| c.get_about())
+                .map(|a| a.to_string())
+                .unwrap_or_default();
+            let pad = " ".repeat(width - name.len());
+            sections.push_str(&format!("  {literal}{name}{literal:#}{pad}  {about}\n"));
+        }
+        sections.push('\n');
+    }
+    let template = format!(
+        "{{before-help}}{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{sections}\
+         {header}Options:{header:#}\n{{options}}{{after-help}}"
+    );
+    command.help_template(template)
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -93,55 +166,13 @@ enum Log {
 enum Command {
     #[command(hide = true)]
     CollectBackground,
-    /// Create a wallet, with a new seed. Back up its file: the seed alone
-    /// does not restore its notes.
-    Init {
-        /// The network of the hubs it trusts: bitcoin, regtest, signet or
-        /// mutinynet.
-        #[arg(long, env = "LICASH_WALLET_NETWORK", default_value_t = ChainProfile::Core30Mainnet)]
-        network: ChainProfile,
-        /// A chain source (as `onchain --chain`): the wallet, of a new
-        /// seed, looks for its coins on Bitcoin from its tip, not from the
-        /// first block its hubs serve tweaks of.
-        #[arg(long, env = "LICASH_WALLET_CHAIN")]
-        chain: Option<String>,
-    },
-    /// Where others pay this wallet.
-    Address {
-        /// Also draw it as a QR code, on a terminal.
+    /// Available balance; --details shows where it is held.
+    Balance {
         #[arg(long)]
-        qr: bool,
+        details: bool,
     },
-    /// A payment code to show as text or a QR code, `licash:...`, what the
-    /// app calls a Licash address: payers pay it in notes at a hub it
-    /// names that they trust, else once a swap brought their notes there.
-    Code {
-        /// A hub it is paid at, preferred first; repeat it for more, the
-        /// first three named [default: those whose contracts have the most
-        /// room to protect more, then those holding the least].
-        #[arg(long, conflicts_with = "onchain")]
-        hub: Vec<String>,
-        /// Instead, the code to pay on Bitcoin, `bitcoin:...`: the wallet's
-        /// silent payment address and a fallback address. `onchain scan`
-        /// finds what they pay.
-        #[arg(long)]
-        onchain: bool,
-        /// In upper case, which a QR code holds in fewer modules, and drawn
-        /// as one on a terminal.
-        #[arg(long)]
-        qr: bool,
-        /// Instead, extra code N (`codes`), naming no mailbox.
-        #[arg(long, conflicts_with = "onchain")]
-        extra: Option<u32>,
-    },
-    /// The wallet's extra codes, by number: codes of keys of their own,
-    /// that no one can tell are this wallet's, or each other's.
-    Codes,
-    /// A new extra code, called LABEL: a payment code of keys of its own,
-    /// the next number's, that no one can tell is this wallet's, naming no
-    /// mailbox. What it is paid is collected by `mailbox` and paid on to
-    /// this wallet, less its hub's fee.
-    NewCode { label: String },
+    /// Pay a payment code in notes.
+    ///
     /// Pay the payee of a payment code AMOUNT, the hub's fee on top, at a
     /// hub it names that this wallet trusts and holds enough at, else once
     /// a swap through a provider announced on Nostr brought it there: sent
@@ -174,16 +205,28 @@ enum Command {
         #[arg(long, conflicts_with = "share_code")]
         share_extra: Option<u32>,
     },
-    /// Receive the payments the wallet's hubs keep for it and those sent to
-    /// its mailbox, on the relays its hubs name, and unlink their notes;
-    /// then mail the payments due to their payees, as `deliver` does.
-    #[command(alias = "collect")]
-    Mailbox,
-    /// Mail the payments made to payment codes that are due to their
-    /// payees' mailboxes: those their payees did not collect at the hub
-    /// within an hour, or that their hub does not keep.
-    Deliver,
-    /// Receive and deliver until stopped, as `mailbox` does, every so
+    /// Take a payment from a file, or from stdin, and unlink its notes.
+    Receive {
+        #[arg(default_value = "-")]
+        payment: PathBuf,
+        /// Trust the hub the payer names if it is not trusted yet.
+        #[arg(long)]
+        trust: bool,
+    },
+    /// Payments sent and received, newest first (JSON lists sends only).
+    History,
+    /// Finish the payments under way and unlink the notes still linked.
+    Resume {
+        /// The chain, for its height: a protected invoice's payment, or a
+        /// deposit's, is taken only at a height the wallet knows of itself
+        /// (this, or the last block it scanned), not on its hub's word. The
+        /// payments of deposits through a provider are looked for there.
+        #[arg(long, env = "LICASH_WALLET_CHAIN")]
+        chain: Option<String>,
+    },
+    /// Collect and deliver payments until stopped.
+    ///
+    /// Receive and deliver until stopped, as `notes collect` does, every so
     /// often: payments made reach their payees even if they never collect
     /// them at the hub. Bridges with rules are topped up as they say.
     Watch {
@@ -191,15 +234,8 @@ enum Command {
         #[arg(long, default_value_t = 60)]
         every: u64,
     },
-    /// Trust the hub at URL, or learn again what it charges.
-    AddHub { url: String },
-    /// The hubs trusted, and their fees.
-    Hubs,
-    /// Available balance; --details shows where it is held.
-    Balance {
-        #[arg(long)]
-        details: bool,
-    },
+    /// Pay a Licash address, printing the payment to hand over.
+    ///
     /// Pay AMOUNT to ADDRESS, the hub's fee on top, and print the payment
     /// to hand the payee (its id on stderr).
     Send {
@@ -212,79 +248,8 @@ enum Command {
         #[arg(long, short)]
         out: Option<PathBuf>,
     },
-    /// Take a payment from a file, or from stdin, and unlink its notes.
-    Receive {
-        #[arg(default_value = "-")]
-        payment: PathBuf,
-        /// Trust the hub the payer names if it is not trusted yet.
-        #[arg(long)]
-        trust: bool,
-    },
-    /// Finish the payments under way and unlink the notes still linked.
-    Resume {
-        /// The chain, for its height: a protected invoice's payment, or a
-        /// deposit's, is taken only at a height the wallet knows of itself
-        /// (this, or the last block it scanned), not on its hub's word. The
-        /// payments of deposits through a provider are looked for there.
-        #[arg(long, env = "LICASH_WALLET_CHAIN")]
-        chain: Option<String>,
-    },
-    /// Payments sent and received, newest first (JSON lists sends only).
-    History,
-    /// The payments taken, newest first (also shown in text history).
-    Received,
-    /// Drop the notes a copy of this wallet spent, as after restoring an
-    /// old backup of its file. Each hub learns which notes are this
-    /// wallet's.
-    Check,
-    /// A payment made, to hand its payee again.
-    Payment {
-        id: String,
-        #[arg(long, short)]
-        out: Option<PathBuf>,
-    },
-    /// Give up a payment its hub never signed for, freeing its notes.
-    Abandon { id: String },
-    /// A new secret to lock payments to: its preimage, to keep, and its
-    /// hash, to hand the payer.
-    Secret,
-    /// Lock AMOUNT to ADDRESS, paid on the preimage of HASH until the
-    /// lock expires, else refunded; the hub's fee on top. Prints the lock,
-    /// whose id the payee claims it with.
-    Lock {
-        address: String,
-        amount: Msat,
-        hash: String,
-        /// Through this hub [default: the one holding the most].
-        #[arg(long)]
-        hub: Option<String>,
-        /// The height the lock expires at [default: the latest the hub
-        /// admits].
-        #[arg(long)]
-        expiry: Option<u32>,
-    },
-    /// The locks made, newest first.
-    Locks,
-    /// Take what lock ID pays this wallet, revealing PREIMAGE.
-    Claim {
-        id: String,
-        preimage: String,
-        /// The hub holding the lock [default: the only one trusted].
-        #[arg(long)]
-        hub: Option<String>,
-    },
-    /// Unlink the notes held from the payments they came in.
-    Unlink,
-    /// Preview a smaller-denomination note layout at a trusted hub.
-    /// --max-fee executes it within that satoshi limit, bypassing automatic
-    /// rest periods, the daily shaping budget and the rule that an automatic
-    /// remint costs less than the surplus notes it merges, but not contract
-    /// ceilings.
-    Optimize {
-        hub: String,
-        #[arg(long)]
-        max_fee: Option<Msat>,
-    },
+    /// Pay a Lightning invoice through a swap provider.
+    ///
     /// Pay a Lightning invoice through a swap provider, its fee on top: it
     /// pays the invoice from its own Lightning node for a lock of notes at
     /// a hub to it, refunded once expired if the payment fails. Hubs pay
@@ -311,146 +276,8 @@ enum Command {
         #[arg(long, default_value_t = 60)]
         wait: u64,
     },
-    /// A Lightning invoice paying this wallet AMOUNT in notes at a hub, made
-    /// by a swap provider, its fee on top, to hand the payer (its hash on
-    /// stderr). `resume` takes the payment once made. Hubs make no
-    /// invoices.
-    Invoice {
-        amount: Msat,
-        /// Paid at this hub [default: the only one trusted].
-        #[arg(long)]
-        hub: Option<String>,
-        /// The swap provider at this URL, from its own Lightning node: once
-        /// paid, it locks its notes to the wallet at the hub. It sees the
-        /// amount, the memo, and which payments go to this wallet.
-        #[arg(long, value_name = "URL")]
-        via: String,
-        /// Also draw it as a QR code, on a terminal.
-        #[arg(long)]
-        qr: bool,
-        /// What the invoice says to its payer, up to 100 characters: the
-        /// provider and its Lightning node read it too.
-        #[arg(long)]
-        memo: Option<String>,
-    },
-    /// The Lightning invoices asked for, newest first.
-    Invoices,
-    /// Get AMOUNT in notes for coins paid on Bitcoin, through a swap
-    /// provider: the address and the exact amount to pay, its fee on top,
-    /// as a BIP21 URI (the deposit's hash on stderr). `resume --chain`
-    /// takes the notes once the payment confirmed. Hubs take no deposits
-    /// of their own.
-    Deposit {
-        amount: u64,
-        /// At this hub [default: the only one trusted].
-        #[arg(long)]
-        hub: Option<String>,
-        /// Through the swap provider at this URL, which locks its notes at
-        /// the hub once told of the payment: it sees the amount and the
-        /// wallet's address.
-        #[arg(long, value_name = "URL")]
-        via: String,
-        /// Also draw the URI as a QR code, on a terminal.
-        #[arg(long)]
-        qr: bool,
-    },
-    /// The deposits asked for, newest first.
-    Deposits,
-    /// Take back the coins paid to deposit HASH once its timeout passed,
-    /// its notes never received.
-    Refund {
-        hash: String,
-        /// Pay the coins to this address.
-        #[arg(long)]
-        to: String,
-        /// The chain to find the payment on and broadcast to: Esplora as
-        /// `esplora+https://esplora.example/api`, or a Bitcoin Core node
-        /// as `http://user:password@127.0.0.1:8332`.
-        #[arg(long, env = "LICASH_WALLET_CHAIN")]
-        chain: String,
-        /// In sat/vB [default: the chain's estimate within 6 blocks, at
-        /// least 1].
-        #[arg(long)]
-        fee_rate: Option<u64>,
-    },
-    /// Find on Bitcoin the payments of contracts' defaults to the deposits
-    /// that return their reserves, which this wallet's seed asked of a hub,
-    /// and take back those whose wait passed: with the seed, the wallet's
-    /// coins (found again by a scan, or named with --coin), the hub's
-    /// address and its deposit root alone, its file and the hub both gone.
-    /// A hub's address and root are in `hubs --json`: keep them with the
-    /// seed.
-    Recover {
-        /// The hub, by its URL as the wallet's file records it (its address and
-        /// deposit root as last heard) [or --hub-address and --claim-root].
-        #[arg(long, conflicts_with_all = ["hub_address", "claim_root"])]
-        hub: Option<String>,
-        /// The hub's address bytes, hex (`hubs --json`'s `address`).
-        #[arg(long, requires = "claim_root")]
-        hub_address: Option<String>,
-        /// The hub's deposit root, hex (`hubs --json`'s `deposits.close_root`).
-        #[arg(long, requires = "hub_address")]
-        claim_root: Option<String>,
-        /// The chain to read and broadcast to: Esplora as
-        /// `esplora+https://esplora.example/api`, or a Bitcoin Core node
-        /// as `http://user:password@127.0.0.1:8332`.
-        #[arg(long, env = "LICASH_WALLET_CHAIN")]
-        chain: String,
-        /// The block to look from [default: the first].
-        #[arg(long, default_value_t = 0)]
-        from: u32,
-        /// A coin that opened a contract, `txid:vout`, beside those the
-        /// wallet found: for a wallet that cannot find its coins again.
-        #[arg(long = "coin")]
-        coins: Vec<bitcoin::OutPoint>,
-        /// Take back what is due to this address [default: only look].
-        #[arg(long)]
-        to: Option<String>,
-        /// In sat/vB [default: the chain's estimate within 6 blocks, at
-        /// least 1].
-        #[arg(long)]
-        fee_rate: Option<u64>,
-    },
-    /// Swap notes at one hub for AMOUNT at another through a swap provider,
-    /// its fee and the hub's on top. `resume` takes a pending swap on.
-    Swap {
-        amount: Msat,
-        /// The hub to get AMOUNT at.
-        #[arg(long)]
-        to: String,
-        /// The swap provider, by its URL [default: of those announced on
-        /// the relays that swap AMOUNT within the limits, one swapped
-        /// through before, else the cheapest].
-        #[arg(long, env = "LICASH_WALLET_PROVIDER")]
-        provider: Option<String>,
-        /// A relay to find a provider on [default: those the wallet's hubs
-        /// name]. Repeat it, or separate relays with commas, for more.
-        #[arg(
-            long = "relay",
-            value_name = "URL",
-            env = "LICASH_WALLET_RELAYS",
-            value_delimiter = ',',
-            conflicts_with = "provider"
-        )]
-        relays: Vec<String>,
-        /// The hub to pay at [default: the other one holding the most].
-        #[arg(long)]
-        from: Option<String>,
-        /// The provider's fee at most, in sat [default: 1% and 100].
-        #[arg(long)]
-        max_fee: Option<Msat>,
-        /// The provider's margin at most, in blocks: how much longer the
-        /// notes stay locked should it never pay.
-        #[arg(long, default_value_t = SwapLimits::usual(Msat::ZERO).margin)]
-        max_margin: u32,
-        /// The chain, for its height: the provider's lock is claimed only
-        /// with blocks left at the highest of this, the last block the
-        /// wallet scanned, and the heights both hubs say.
-        #[arg(long, env = "LICASH_WALLET_CHAIN")]
-        chain: Option<String>,
-    },
-    /// The swaps made, newest first.
-    Swaps,
+    /// Pay an address on Bitcoin from notes.
+    ///
     /// Pay AMOUNT to TO, an address on Bitcoin, a silent payment address,
     /// or a `bitcoin:` code naming either (the silent payment address
     /// first), from notes at a hub through a swap provider: the wallet
@@ -494,12 +321,206 @@ enum Command {
         #[arg(long, env = "LICASH_WALLET_CHAIN")]
         chain: String,
     },
+    /// The payouts made, newest first.
+    ///
     /// The payouts made, newest first: with --chain, those under way taken
     /// on first and their claims broadcast.
     Payouts {
         #[arg(long, env = "LICASH_WALLET_CHAIN")]
         chain: Option<String>,
     },
+    /// Where others pay this wallet.
+    Address {
+        /// Also draw it as a QR code, on a terminal.
+        #[arg(long)]
+        qr: bool,
+    },
+    /// Show the wallet's payment code.
+    ///
+    /// A payment code to show as text or a QR code, `licash:...`, what the
+    /// app calls a Licash address: payers pay it in notes at a hub it
+    /// names that they trust, else once a swap brought their notes there.
+    Code {
+        /// A hub it is paid at, preferred first; repeat it for more, the
+        /// first three named [default: those whose contracts have the most
+        /// room to protect more, then those holding the least].
+        #[arg(long, conflicts_with = "onchain")]
+        hub: Vec<String>,
+        /// Instead, the code to pay on Bitcoin, `bitcoin:...`: the wallet's
+        /// silent payment address and a fallback address. `onchain scan`
+        /// finds what they pay.
+        #[arg(long)]
+        onchain: bool,
+        /// In upper case, which a QR code holds in fewer modules, and drawn
+        /// as one on a terminal.
+        #[arg(long)]
+        qr: bool,
+        /// Instead, extra code N (`codes`), naming no mailbox.
+        #[arg(long, conflicts_with = "onchain")]
+        extra: Option<u32>,
+    },
+    /// The wallet's extra payment codes.
+    ///
+    /// The wallet's extra codes, by number: codes of keys of their own,
+    /// that no one can tell are this wallet's, or each other's.
+    Codes,
+    /// Make a new extra payment code.
+    ///
+    /// A new extra code, called LABEL: a payment code of keys of its own,
+    /// the next number's, that no one can tell is this wallet's, naming no
+    /// mailbox. What it is paid is collected by `notes collect` and paid on to
+    /// this wallet, less its hub's fee.
+    NewCode { label: String },
+    /// Make a Lightning invoice paying this wallet.
+    ///
+    /// A Lightning invoice paying this wallet AMOUNT in notes at a hub, made
+    /// by a swap provider, its fee on top, to hand the payer (its hash on
+    /// stderr). `resume` takes the payment once made. Hubs make no
+    /// invoices.
+    Invoice {
+        amount: Msat,
+        /// Paid at this hub [default: the only one trusted].
+        #[arg(long)]
+        hub: Option<String>,
+        /// The swap provider at this URL, from its own Lightning node: once
+        /// paid, it locks its notes to the wallet at the hub. It sees the
+        /// amount, the memo, and which payments go to this wallet.
+        #[arg(long, value_name = "URL")]
+        via: String,
+        /// Also draw it as a QR code, on a terminal.
+        #[arg(long)]
+        qr: bool,
+        /// What the invoice says to its payer, up to 100 characters: the
+        /// provider and its Lightning node read it too.
+        #[arg(long)]
+        memo: Option<String>,
+    },
+    /// Get notes for coins paid on Bitcoin.
+    ///
+    /// Get AMOUNT in notes for coins paid on Bitcoin, through a swap
+    /// provider: the address and the exact amount to pay, its fee on top,
+    /// as a BIP21 URI (the deposit's hash on stderr). `resume --chain`
+    /// takes the notes once the payment confirmed. Hubs take no deposits
+    /// of their own.
+    Deposit {
+        amount: u64,
+        /// At this hub [default: the only one trusted].
+        #[arg(long)]
+        hub: Option<String>,
+        /// Through the swap provider at this URL, which locks its notes at
+        /// the hub once told of the payment: it sees the amount and the
+        /// wallet's address.
+        #[arg(long, value_name = "URL")]
+        via: String,
+        /// Also draw the URI as a QR code, on a terminal.
+        #[arg(long)]
+        qr: bool,
+    },
+    /// The payments taken, newest first (also shown in text history).
+    Received,
+    /// The Lightning invoices asked for, newest first.
+    Invoices,
+    /// The deposits asked for, newest first.
+    Deposits,
+    /// The swaps made, newest first.
+    Swaps,
+    /// The locks made, newest first.
+    Locks,
+    /// Create a wallet, with a new seed.
+    ///
+    /// Create a wallet, with a new seed. Back up its file: the seed alone
+    /// does not restore its notes.
+    Init {
+        /// The network of the hubs it trusts: bitcoin, regtest, signet or
+        /// mutinynet.
+        #[arg(long, env = "LICASH_WALLET_NETWORK", default_value_t = ChainProfile::Core30Mainnet)]
+        network: ChainProfile,
+        /// A chain source (as `onchain --chain`): the wallet, of a new
+        /// seed, looks for its coins on Bitcoin from its tip, not from the
+        /// first block its hubs serve tweaks of.
+        #[arg(long, env = "LICASH_WALLET_CHAIN")]
+        chain: Option<String>,
+    },
+    /// Hubs: trust one, list them, agree to their fees.
+    Hub {
+        #[command(subcommand)]
+        command: HubCommand,
+    },
+    /// Find hubs, swap providers or bridges on Nostr.
+    ///
+    /// Hubs announced on Nostr relays, at the URLs that answer as the hub
+    /// that announced them. Needs no wallet.
+    Discover {
+        /// A relay to ask, such as `wss://relay.example`. Repeat it, or
+        /// separate relays with commas, for more [default: those the
+        /// wallet's hubs name, else well-known public relays, their onion
+        /// services only through --tor or --proxy; none on regtest].
+        #[arg(
+            long = "relay",
+            value_name = "URL",
+            env = "LICASH_WALLET_RELAYS",
+            value_delimiter = ','
+        )]
+        relays: Vec<String>,
+        /// The network of the hubs: bitcoin, regtest, signet or mutinynet
+        /// [default: the wallet's, else bitcoin].
+        #[arg(long)]
+        network: Option<ChainProfile>,
+        /// Swap providers instead of hubs.
+        #[arg(long)]
+        swaps: bool,
+        /// NWC bridges keeping accounts for anyone instead of hubs: those
+        /// at hubs the wallet trusts first.
+        #[arg(long, conflicts_with = "swaps")]
+        bridges: bool,
+    },
+    /// Swap notes at one hub for notes at another.
+    ///
+    /// Swap notes at one hub for AMOUNT at another through a swap provider,
+    /// its fee and the hub's on top. `resume` takes a pending swap on.
+    Swap {
+        amount: Msat,
+        /// The hub to get AMOUNT at.
+        #[arg(long)]
+        to: String,
+        /// The swap provider, by its URL [default: of those announced on
+        /// the relays that swap AMOUNT within the limits, one swapped
+        /// through before, else the cheapest].
+        #[arg(long, env = "LICASH_WALLET_PROVIDER")]
+        provider: Option<String>,
+        /// A relay to find a provider on [default: those the wallet's hubs
+        /// name]. Repeat it, or separate relays with commas, for more.
+        #[arg(
+            long = "relay",
+            value_name = "URL",
+            env = "LICASH_WALLET_RELAYS",
+            value_delimiter = ',',
+            conflicts_with = "provider"
+        )]
+        relays: Vec<String>,
+        /// The hub to pay at [default: the other one holding the most].
+        #[arg(long)]
+        from: Option<String>,
+        /// The provider's fee at most, in sat [default: 1% and 100].
+        #[arg(long)]
+        max_fee: Option<Msat>,
+        /// The provider's margin at most, in blocks: how much longer the
+        /// notes stay locked should it never pay.
+        #[arg(long, default_value_t = SwapLimits::usual(Msat::ZERO).margin)]
+        max_margin: u32,
+        /// The chain, for its height: the provider's lock is claimed only
+        /// with blocks left at the highest of this, the last block the
+        /// wallet scanned, and the heights both hubs say.
+        #[arg(long, env = "LICASH_WALLET_CHAIN")]
+        chain: Option<String>,
+    },
+    /// Payments locked to a secret: hash locks, by hand.
+    Lock {
+        #[command(subcommand)]
+        command: LockCommand,
+    },
+    /// Coins on Bitcoin: scan, spend, move to notes.
+    ///
     /// The coins paid on Bitcoin to the wallet's silent payment and
     /// fallback addresses: found, spent, or moved to notes.
     Onchain {
@@ -512,6 +533,23 @@ enum Command {
         #[command(subcommand)]
         command: onchain::Onchain,
     },
+    /// Payments made: hand one over again, give one up, deliver.
+    Payment {
+        #[command(subcommand)]
+        command: PaymentCommand,
+    },
+    /// The wallet's notes: collect, unlink, optimize, check.
+    Notes {
+        #[command(subcommand)]
+        command: NotesCommand,
+    },
+    /// Recovery contracts: open, close, force closed, recover.
+    Contract {
+        #[command(subcommand)]
+        command: ContractCommand,
+    },
+    /// Nostr Wallet Connect bridges for apps.
+    ///
     /// Licash bridges: Nostr Wallet Connect for apps, out of an account the
     /// wallet tops up there, by hand or by rules. Custodial: the bridge
     /// holds what the account does.
@@ -519,6 +557,8 @@ enum Command {
         #[command(subcommand)]
         command: bridge::BridgeCommand,
     },
+    /// Hand notes from a phone to a wallet with contracts.
+    ///
     /// Notes of a wallet of yours without contracts (on a phone, say)
     /// handed to one with them (on a laptop or a server), for its
     /// recoveries to claim should their hub stop cooperating.
@@ -526,14 +566,8 @@ enum Command {
         #[command(subcommand)]
         command: device::DeviceCommand,
     },
-    /// A Groth16 setup of your own, which contracts open under instead of
-    /// SP1's public one (docs/sp1.md, "A setup of her own"): uploaded to a
-    /// hub that opens such contracts, then named at `open-contract
-    /// --setup`.
-    Setup {
-        #[command(subcommand)]
-        command: setup::SetupCommand,
-    },
+    /// Withdraw notes to cold storage now and then.
+    ///
     /// Cold storage: notes withdrawn now and then to an external wallet by
     /// its extended public key, never to an address twice, and what it
     /// holds.
@@ -546,14 +580,141 @@ enum Command {
         #[command(subcommand)]
         command: cold::ColdCommand,
     },
+}
+
+#[derive(Subcommand)]
+enum HubCommand {
+    /// Trust the hub at URL, or learn again what it charges.
+    Add { url: String },
+    /// The hubs trusted, and their fees.
+    List,
+    /// What a hub charges now, and agree to it.
+    ///
+    /// What the hub at URL charges now, asked again, beside what the
+    /// wallet agreed to pay it at most: its fees as the wallet's contracts
+    /// there opened. A hub charging more is paid nothing, and its notes
+    /// are not renewed, until --yes agrees to what was shown.
+    Fees {
+        url: String,
+        /// Agree to its fees, as last shown.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum LockCommand {
+    /// Make a secret to lock payments to.
+    ///
+    /// A new secret to lock payments to: its preimage, to keep, and its
+    /// hash, to hand the payer.
+    Secret,
+    /// Lock notes to a hash, claimed with its preimage.
+    ///
+    /// Lock AMOUNT to ADDRESS, paid on the preimage of HASH until the
+    /// lock expires, else refunded; the hub's fee on top. Prints the lock,
+    /// whose id the payee claims it with.
+    New {
+        address: String,
+        amount: Msat,
+        hash: String,
+        /// Through this hub [default: the one holding the most].
+        #[arg(long)]
+        hub: Option<String>,
+        /// The height the lock expires at [default: the latest the hub
+        /// admits].
+        #[arg(long)]
+        expiry: Option<u32>,
+    },
+    /// Take what lock ID pays this wallet, revealing PREIMAGE.
+    Claim {
+        id: String,
+        preimage: String,
+        /// The hub holding the lock [default: the only one trusted].
+        #[arg(long)]
+        hub: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum PaymentCommand {
+    /// A payment made, to hand its payee again.
+    Show {
+        id: String,
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+    },
+    /// Give up a payment its hub never signed for, freeing its notes.
+    Abandon { id: String },
+    /// Mail the payments due to their payees' mailboxes.
+    ///
+    /// Mail the payments made to payment codes that are due to their
+    /// payees' mailboxes: those their payees did not collect at the hub
+    /// within an hour, or that their hub does not keep.
+    Deliver,
+}
+
+#[derive(Subcommand)]
+enum NotesCommand {
+    /// Collect the payments kept for this wallet.
+    ///
+    /// Receive the payments the wallet's hubs keep for it and those sent to
+    /// its mailbox, on the relays its hubs name, and unlink their notes;
+    /// then mail the payments due to their payees, as `payment deliver` does.
+    Collect,
+    /// Unlink the notes held from the payments they came in.
+    Unlink,
+    /// Preview or make a smaller-denomination note layout.
+    ///
+    /// Preview a smaller-denomination note layout at a trusted hub.
+    /// --max-fee executes it within that satoshi limit, bypassing automatic
+    /// rest periods, the daily shaping budget and the rule that an automatic
+    /// remint costs less than the surplus notes it merges, but not contract
+    /// ceilings.
+    Optimize {
+        hub: String,
+        #[arg(long)]
+        max_fee: Option<Msat>,
+    },
+    /// Drop the notes a restored copy of this wallet spent.
+    ///
+    /// Drop the notes a copy of this wallet spent, as after restoring an
+    /// old backup of its file. Each hub learns which notes are this
+    /// wallet's.
+    Check,
+}
+
+#[derive(Subcommand)]
+enum ContractCommand {
+    /// What a contract at a hub costs, itemized.
+    ///
+    /// What a contract at HUB costs, itemized, before opening it: the
+    /// hub's opening fee, its interest by the year on the part it funds
+    /// and on yours, your reserve and your part, and the caps and
+    /// durations it lets holders choose.
+    Terms {
+        hub: String,
+        /// Blocks from now to its close [default: the hub's fixed terms].
+        #[arg(long)]
+        blocks: Option<u32>,
+        /// The notes it protects, in sat, within the hub's range [default:
+        /// the hub's fixed terms].
+        #[arg(long)]
+        cap: Option<u32>,
+        /// Sat of it to fund yourself [default: none].
+        #[arg(long, default_value_t = 0)]
+        funded: u32,
+    },
+    /// Open a recovery contract at a hub.
+    ///
     /// Open a recovery contract at HUB, a hub the wallet trusts: its
     /// collateral protects the wallet's notes there, up to its cap, until
     /// the contract's deadline. Paid from one coin of the wallet's on
     /// Bitcoin, spent whole. On regtest under the mock authority,
     /// protecting nothing; on signet under the genuine programs, a trial:
-    /// `force-close` recovers from it, not yet tried on signet itself. No
+    /// `contract force-close` recovers from it, not yet tried on signet itself. No
     /// other network for now.
-    OpenContract {
+    Open {
         hub: String,
         /// Blocks from now to its close [default: as many as the hub
         /// allows].
@@ -594,13 +755,13 @@ enum Command {
         /// through a swap provider to the wallet's own address. Its coin is
         /// worth the price and 1000 sat of the contract yours, the hub
         /// funding the rest. The contract opens on it once the coin is the
-        /// wallet's, as `contracts --chain` carries it on; should it not,
+        /// wallet's, as `contract list --chain` carries it on; should it not,
         /// the coin stays yours. For notes on Lightning, receive them at a
         /// hub first.
         #[arg(long, conflicts_with_all = ["coin", "any_fees", "setup"])]
         with_notes: bool,
         /// Under your own Groth16 setup at DIR (`licash-setup make`'s
-        /// output; `setup upload`), one the hub holds ready, for its fee
+        /// output; `contract setup upload`), one the hub holds ready, for its fee
         /// for one more: none but you verifies its proofs [default: SP1's
         /// public setup].
         #[arg(long, value_name = "DIR")]
@@ -638,41 +799,18 @@ enum Command {
         #[arg(long, env = "LICASH_WALLET_CHAIN")]
         chain: Option<String>,
     },
-    /// What a contract at HUB costs, itemized, before opening it: the
-    /// hub's opening fee, its interest by the year on the part it funds
-    /// and on yours, your reserve and your part, and the caps and
-    /// durations it lets holders choose.
-    ContractTerms {
-        hub: String,
-        /// Blocks from now to its close [default: the hub's fixed terms].
-        #[arg(long)]
-        blocks: Option<u32>,
-        /// The notes it protects, in sat, within the hub's range [default:
-        /// the hub's fixed terms].
-        #[arg(long)]
-        cap: Option<u32>,
-        /// Sat of it to fund yourself [default: none].
-        #[arg(long, default_value_t = 0)]
-        funded: u32,
-    },
-    /// What the hub at URL charges now, asked again, beside what the
-    /// wallet agreed to pay it at most: its fees as the wallet's contracts
-    /// there opened. A hub charging more is paid nothing, and its notes
-    /// are not renewed, until --yes agrees to what was shown.
-    ApproveFees {
-        url: String,
-        /// Agree to its fees, as last shown.
-        #[arg(long)]
-        yes: bool,
-    },
+    /// The wallet's contracts, newest first.
+    ///
     /// The wallet's contracts, the newest first. With --chain, those
     /// under way carried on, where each one's funding stands, and what
     /// each protecting notes would claim of them now, sharing them with
     /// the others at its hub.
-    Contracts {
+    List {
         #[arg(long, env = "LICASH_WALLET_CHAIN")]
         chain: Option<String>,
     },
+    /// Close a contract early, cooperatively.
+    ///
     /// Close contract ID (its id, or the start of it) early with its hub,
     /// cooperatively: the wallet's reserve paid back on Bitcoin at once,
     /// the hub's share less the fee to it. The contract protects nothing
@@ -683,13 +821,15 @@ enum Command {
         #[arg(long, env = "LICASH_WALLET_CHAIN")]
         chain: Option<String>,
     },
+    /// Force a contract closed when its hub stopped answering.
+    ///
     /// Force contract ID (its id, or the start of it) closed when its hub
     /// stopped answering: the wallet's notes at the hub, up to its cap,
     /// claimed on Bitcoin, and once the hub's window to answer passed
     /// unanswered, paid to the wallet on Bitcoin with its reserve (and the
     /// hub's, on a contract opened before graph id 8). Past
     /// its first step, irrevocable: those notes leave the wallet's balance
-    /// for good. Run `recoveries --chain` until it is done.
+    /// for good. Run `contract recoveries --chain` until it is done.
     ForceClose {
         id: String,
         /// Its fees' rate, in sat/vB [default: the chain's estimate].
@@ -699,6 +839,8 @@ enum Command {
         #[arg(long, env = "LICASH_WALLET_CHAIN")]
         chain: Option<String>,
     },
+    /// The contracts forced closed, carried on.
+    ///
     /// The contracts the wallet forced closed. With --chain, each carried
     /// on as far as the chain lets it: the payouts followed and the coins
     /// looked for first, and a coin one needs for its fees, should its
@@ -711,45 +853,77 @@ enum Command {
         #[arg(long, env = "LICASH_WALLET_CHAIN")]
         chain: Option<String>,
     },
+    /// Give up forcing a contract closed.
+    ///
     /// Give up forcing contract ID closed, its notes back to the wallet:
     /// only before its request is signed.
-    GiveUpRecovery { id: String },
+    GiveUp { id: String },
+    /// Let a forced close pay more in publication fees.
+    ///
     /// Let the forced close of contract ID pay SATS in all for its
     /// publication's fees, more than its reserve holds: its coins on
     /// Bitcoin pay the rest. Without it, its publication pays at most what
     /// its reserve holds, however high the chain says fees are, and
-    /// `recoveries` says when that falls short.
-    AllowPublicationFee { id: String, sats: u64 },
-    /// Hubs announced on Nostr relays, at the URLs that answer as the hub
-    /// that announced them. Needs no wallet.
-    Discover {
-        /// A relay to ask, such as `wss://relay.example`. Repeat it, or
-        /// separate relays with commas, for more [default: those the
-        /// wallet's hubs name, else well-known public relays, their onion
-        /// services only through --tor or --proxy; none on regtest].
-        #[arg(
-            long = "relay",
-            value_name = "URL",
-            env = "LICASH_WALLET_RELAYS",
-            value_delimiter = ','
-        )]
-        relays: Vec<String>,
-        /// The network of the hubs: bitcoin, regtest, signet or mutinynet
-        /// [default: the wallet's, else bitcoin].
+    /// `contract recoveries` says when that falls short.
+    AllowFee { id: String, sats: u64 },
+    /// Recover contract reserves from the seed alone.
+    ///
+    /// Find on Bitcoin the payments of contracts' defaults to the deposits
+    /// that return their reserves, which this wallet's seed asked of a hub,
+    /// and take back those whose wait passed: with the seed, the wallet's
+    /// coins (found again by a scan, or named with --coin), the hub's
+    /// address and its deposit root alone, its file and the hub both gone.
+    /// A hub's address and root are in `hub list --json`: keep them with the
+    /// seed.
+    Recover {
+        /// The hub, by its URL as the wallet's file records it (its address and
+        /// deposit root as last heard) [or --hub-address and --claim-root].
+        #[arg(long, conflicts_with_all = ["hub_address", "claim_root"])]
+        hub: Option<String>,
+        /// The hub's address bytes, hex (`hub list --json`'s `address`).
+        #[arg(long, requires = "claim_root")]
+        hub_address: Option<String>,
+        /// The hub's deposit root, hex (`hub list --json`'s `deposits.close_root`).
+        #[arg(long, requires = "hub_address")]
+        claim_root: Option<String>,
+        /// The chain to read and broadcast to: Esplora as
+        /// `esplora+https://esplora.example/api`, or a Bitcoin Core node
+        /// as `http://user:password@127.0.0.1:8332`.
+        #[arg(long, env = "LICASH_WALLET_CHAIN")]
+        chain: String,
+        /// The block to look from [default: the first].
+        #[arg(long, default_value_t = 0)]
+        from: u32,
+        /// A coin that opened a contract, `txid:vout`, beside those the
+        /// wallet found: for a wallet that cannot find its coins again.
+        #[arg(long = "coin")]
+        coins: Vec<bitcoin::OutPoint>,
+        /// Take back what is due to this address [default: only look].
         #[arg(long)]
-        network: Option<ChainProfile>,
-        /// Swap providers instead of hubs.
+        to: Option<String>,
+        /// In sat/vB [default: the chain's estimate within 6 blocks, at
+        /// least 1].
         #[arg(long)]
-        swaps: bool,
-        /// NWC bridges keeping accounts for anyone instead of hubs: those
-        /// at hubs the wallet trusts first.
-        #[arg(long, conflicts_with = "swaps")]
-        bridges: bool,
+        fee_rate: Option<u64>,
+    },
+    /// Your own Groth16 setup for contracts.
+    ///
+    /// A Groth16 setup of your own, which contracts open under instead of
+    /// SP1's public one (docs/sp1.md, "A setup of her own"): uploaded to a
+    /// hub that opens such contracts, then named at `contract open
+    /// --setup`.
+    Setup {
+        #[command(subcommand)]
+        command: setup::SetupCommand,
     },
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let mut command = command();
+    let matches = command.get_matches_mut();
+    let cli = Cli::from_arg_matches(&matches)
+        .map_err(|e| e.format(&mut command))
+        .unwrap_or_else(|e| e.exit());
     logging(cli.log);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -880,7 +1054,12 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
     if !cli.no_collect {
         let background = background::Collection::new(path.clone(), &cli);
         background.report();
-        if !matches!(cli.command, Command::Mailbox | Command::Watch { .. }) {
+        if !matches!(
+            cli.command,
+            Command::Notes {
+                command: NotesCommand::Collect
+            } | Command::Watch { .. }
+        ) {
             *collection = Some(background);
         }
     }
@@ -909,7 +1088,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 true => contract::code_hubs(&wallet, &path)?,
             };
             if hubs.is_empty() {
-                bail!("no hub: `licash-wallet add-hub URL` trusts one");
+                bail!("no hub: `licash-wallet hub add URL` trusts one");
             }
             let code = match extra {
                 Some(index) => wallet.extra_code(index, &hubs)?,
@@ -1013,16 +1192,20 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     "extra code {}: {}",
                     code.index,
                     text.as_deref()
-                        .unwrap_or("no hub yet, `licash-wallet add-hub URL` trusts one")
+                        .unwrap_or("no hub yet, `licash-wallet hub add URL` trusts one")
                 ),
             );
         }
-        Command::Mailbox => {
+        Command::Notes {
+            command: NotesCommand::Collect,
+        } => {
             let route = route(tor.clone(), cli.proxy.as_deref())?;
             let background = background::Collection::new(path.clone(), &cli);
             mailbox(&wallet, &route, &background, json).await?;
         }
-        Command::Deliver => {
+        Command::Payment {
+            command: PaymentCommand::Deliver,
+        } => {
             let route = route(tor.clone(), cli.proxy.as_deref())?;
             deliver(&wallet, &route, json).await?;
         }
@@ -1031,7 +1214,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             let background = background::Collection::new(path.clone(), &cli);
             watch(&wallet, &route, &background, every, json).await?;
         }
-        Command::AddHub { url } => {
+        Command::Hub {
+            command: HubCommand::Add { url },
+        } => {
             let info = wallet.add_hub(&url).await?;
             let fees = info.fees;
             show(
@@ -1045,7 +1230,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 },
             );
         }
-        Command::Hubs => {
+        Command::Hub {
+            command: HubCommand::List,
+        } => {
             let hubs = wallet.hubs()?;
             let rows = hubs.iter().map(|(url, info)| {
                 json!({
@@ -1062,7 +1249,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 };
                 let agreed = wallet.fee_ceilings(url).ok().flatten();
                 let raised = match agreed.is_some_and(|agreed| info.fees.above(&agreed)) {
-                    true => "  more than agreed: approve-fees",
+                    true => "  more than agreed: hub fees",
                     false => "",
                 };
                 format!("{url}  {}{deposits}{raised}", say::payment_fee(&info.fees))
@@ -1100,7 +1287,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 if !(b.available + b.pending).is_zero() {
                     let held = b.available + b.pending;
                     lines.push(format!(
-                        "not counted  {} at {} (hub not added: add-hub to count it)",
+                        "not counted  {} at {} (hub not added: hub add to count it)",
                         say::sat(held),
                         b.hub
                     ));
@@ -1110,7 +1297,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             match contract::unprotected(&wallet, &path) {
                 Ok(found) => lines.extend(found.iter().map(|u| {
                     format!(
-                        "not protected  {} of {} at {}: open-contract to protect it, or payout part of it",
+                        "not protected  {} of {} at {}: contract open to protect it, or payout part of it",
                         say::sat(u.missing()),
                         say::sat(u.held),
                         u.hub
@@ -1261,7 +1448,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             });
             show(json, rows.collect(), lines.collect::<Vec<_>>().join("\n"));
         }
-        Command::Check => {
+        Command::Notes {
+            command: NotesCommand::Check,
+        } => {
             let checked = wallet.check().await?;
             let text = match (checked.dropped, checked.recovered) {
                 (Msat::ZERO, Msat::ZERO) => "no note was spent elsewhere".into(),
@@ -1279,8 +1468,12 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 text,
             );
         }
-        Command::Payment { id, out } => write_payment(&wallet.payment(&id)?, out.as_deref())?,
-        Command::Abandon { id } => {
+        Command::Payment {
+            command: PaymentCommand::Show { id, out },
+        } => write_payment(&wallet.payment(&id)?, out.as_deref())?,
+        Command::Payment {
+            command: PaymentCommand::Abandon { id },
+        } => {
             wallet.abandon(&id)?;
             show(
                 json,
@@ -1288,7 +1481,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 "abandoned; its notes are free".into(),
             );
         }
-        Command::Secret => {
+        Command::Lock {
+            command: LockCommand::Secret,
+        } => {
             let mut preimage = [0; 32];
             OsRng.fill_bytes(&mut preimage);
             let hash = hex::encode(lock_hash(&preimage));
@@ -1300,11 +1495,14 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             );
         }
         Command::Lock {
-            address,
-            amount,
-            hash,
-            hub,
-            expiry,
+            command:
+                LockCommand::New {
+                    address,
+                    amount,
+                    hash,
+                    hub,
+                    expiry,
+                },
         } => {
             let payee = decode(&address)?;
             let hub = match hub {
@@ -1325,7 +1523,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 lines.join("\n"),
             );
         }
-        Command::Claim { id, preimage, hub } => {
+        Command::Lock {
+            command: LockCommand::Claim { id, preimage, hub },
+        } => {
             let hub = match hub {
                 Some(hub) => hub,
                 None => only_hub(&wallet)?,
@@ -1342,7 +1542,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 format!("received {}", say::sat(amount)),
             );
         }
-        Command::Unlink => {
+        Command::Notes {
+            command: NotesCommand::Unlink,
+        } => {
             let unlinked = wallet.unlink().await?;
             let optimized = maintain(&wallet).await;
             show(
@@ -1351,7 +1553,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 format!("unlinked {unlinked} notes"),
             );
         }
-        Command::Optimize { hub, max_fee } => {
+        Command::Notes {
+            command: NotesCommand::Optimize { hub, max_fee },
+        } => {
             let hub = hub.trim_end_matches('/');
             anyhow::ensure!(
                 wallet.hubs()?.iter().any(|(url, _)| url == hub),
@@ -1507,15 +1711,18 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 lines.join("\n"),
             );
         }
-        Command::Recover {
-            hub,
-            hub_address,
-            claim_root,
-            chain,
-            from,
-            coins,
-            to,
-            fee_rate,
+        Command::Contract {
+            command:
+                ContractCommand::Recover {
+                    hub,
+                    hub_address,
+                    claim_root,
+                    chain,
+                    from,
+                    coins,
+                    to,
+                    fee_rate,
+                },
         } => {
             let keys = match (hub, hub_address, claim_root) {
                 (Some(url), _, _) => HubKeys::Recorded(url),
@@ -1523,19 +1730,6 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 _ => bail!("--hub, or --hub-address with --claim-root"),
             };
             return recover(&wallet, keys, &chain, from, &coins, to, fee_rate, json).await;
-        }
-        Command::Refund {
-            hash,
-            to,
-            chain,
-            fee_rate,
-        } => {
-            let txid = refund(&wallet, &hash, &to, &chain, fee_rate).await?;
-            show(
-                json,
-                json!({ "hash": hash, "txid": txid.to_string() }),
-                txid.to_string(),
-            );
         }
         Command::Swap {
             amount,
@@ -1611,7 +1805,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         Command::Device { command } => {
             return device::run(&wallet, command, json).await;
         }
-        Command::Setup { command } => {
+        Command::Contract {
+            command: ContractCommand::Setup { command },
+        } => {
             return setup::run(&wallet, command, cli.proxy.as_deref(), json).await;
         }
         Command::Cold { chain, command } => {
@@ -1640,22 +1836,25 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             return payout::pay(&wallet, &chain, route, amount, (max_fee, fee_rate), json).await;
         }
         Command::Payouts { chain } => return payout::list(&wallet, chain.as_deref(), json).await,
-        Command::OpenContract {
-            hub,
-            blocks,
-            max_price,
-            cap,
-            inbound,
-            coin,
-            any_fees,
-            with_notes,
-            setup,
-            provider,
-            relays,
-            from,
-            max_fee,
-            fee_rate,
-            chain,
+        Command::Contract {
+            command:
+                ContractCommand::Open {
+                    hub,
+                    blocks,
+                    max_price,
+                    cap,
+                    inbound,
+                    coin,
+                    any_fees,
+                    with_notes,
+                    setup,
+                    provider,
+                    relays,
+                    from,
+                    max_fee,
+                    fee_rate,
+                    chain,
+                },
         } => {
             let setup = setup.as_deref().map(setup::key_of).transpose()?;
             let ask = contract::Asked {
@@ -1682,38 +1881,54 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             }
             return contract::open(&wallet, &path, chain.as_deref(), &hub, ask, json).await;
         }
-        Command::ContractTerms {
-            hub,
-            blocks,
-            cap,
-            funded,
+        Command::Contract {
+            command:
+                ContractCommand::Terms {
+                    hub,
+                    blocks,
+                    cap,
+                    funded,
+                },
         } => return contract::terms(&wallet, &hub, (cap, blocks), funded, json),
-        Command::Contracts { chain } => {
+        Command::Contract {
+            command: ContractCommand::List { chain },
+        } => {
             return contract::list(&wallet, &path, chain.as_deref(), json).await;
         }
-        Command::ApproveFees { url, yes } => {
+        Command::Hub {
+            command: HubCommand::Fees { url, yes },
+        } => {
             return contract::approve_fees(&wallet, &path, &url, yes, json).await;
         }
-        Command::Close { id, chain } => {
+        Command::Contract {
+            command: ContractCommand::Close { id, chain },
+        } => {
             return contract::close(&wallet, &path, chain.as_deref(), &id, json).await;
         }
-        Command::ForceClose {
-            id,
-            fee_rate,
-            chain,
+        Command::Contract {
+            command:
+                ContractCommand::ForceClose {
+                    id,
+                    fee_rate,
+                    chain,
+                },
         } => {
             return contract::force_close(&wallet, &path, chain.as_deref(), &id, fee_rate, json)
                 .await;
         }
-        Command::Recoveries { fee_rate, chain } => {
+        Command::Contract {
+            command: ContractCommand::Recoveries { fee_rate, chain },
+        } => {
             let route = route(tor, cli.proxy.as_deref())?;
             let chain = (chain.as_deref(), &route);
             return contract::recoveries(&wallet, &path, chain, fee_rate, json).await;
         }
-        Command::GiveUpRecovery { id } => contract::give_up(&wallet, &path, &id)?,
-        Command::AllowPublicationFee { id, sats } => {
-            contract::allow_publication_fee(&path, &id, sats)?
-        }
+        Command::Contract {
+            command: ContractCommand::GiveUp { id },
+        } => contract::give_up(&wallet, &path, &id)?,
+        Command::Contract {
+            command: ContractCommand::AllowFee { id, sats },
+        } => contract::allow_publication_fee(&path, &id, sats)?,
         Command::Swaps => {
             let swaps = wallet.swaps()?;
             let lines = swaps.iter().map(swap_line).collect::<Vec<_>>();
@@ -2090,7 +2305,7 @@ async fn resume(wallet: &Wallet<Http>, json: bool) -> anyhow::Result<()> {
     for paid in &resumed.paid {
         let id = &paid.id;
         lines.push(format!(
-            "done {id}: `licash-wallet payment {id}` prints its payment"
+            "done {id}: `licash-wallet payment show {id}` prints its payment"
         ));
     }
     lines.extend(resumed.locks.iter().map(lock_line));
@@ -2263,7 +2478,7 @@ async fn pay(
             if !json {
                 eprintln!(
                     "Kept at the hub, not yet collected: if the recipient has not collected it \
-                     within an hour, `licash-wallet deliver` mails it to them."
+                     within an hour, `licash-wallet payment deliver` mails it to them."
                 );
             }
         }
@@ -2271,7 +2486,7 @@ async fn pay(
             if let Some(Err(reason)) = mailed {
                 eprintln!(
                     "warning: not sent to the payee's mailbox ({}): hand it over, or \
-                     `licash-wallet deliver` mails it again later",
+                     `licash-wallet payment deliver` mails it again later",
                     say::terminal(reason)
                 );
             }
@@ -2672,7 +2887,7 @@ fn richest(wallet: &Wallet<Http>) -> anyhow::Result<String> {
     let balance = wallet.balance()?;
     let richest = balance.into_iter().max_by_key(|b| b.available);
     Ok(richest
-        .context("no hub: `licash-wallet add-hub URL` trusts one")?
+        .context("no hub: `licash-wallet hub add URL` trusts one")?
         .hub)
 }
 
@@ -2685,7 +2900,7 @@ fn richest_but(wallet: &Wallet<Http>, other: &str) -> anyhow::Result<String> {
         .filter(|b| b.hub != other)
         .max_by_key(|b| b.available);
     Ok(richest
-        .context("no other hub to pay at: `licash-wallet add-hub URL` trusts one")?
+        .context("no other hub to pay at: `licash-wallet hub add URL` trusts one")?
         .hub)
 }
 
@@ -2723,7 +2938,7 @@ fn only_hub(wallet: &Wallet<Http>) -> anyhow::Result<String> {
     let hubs = wallet.hubs()?;
     match &hubs[..] {
         [(url, _)] => Ok(url.clone()),
-        [] => bail!("no hub: `licash-wallet add-hub URL` trusts one"),
+        [] => bail!("no hub: `licash-wallet hub add URL` trusts one"),
         _ => bail!("several hubs trusted: name one with --hub"),
     }
 }
@@ -3128,6 +3343,34 @@ fn default_path() -> anyhow::Result<PathBuf> {
 #[cfg(test)]
 mod presentation_tests {
     use super::*;
+
+    #[test]
+    fn the_help_lists_every_command_once_in_its_section() {
+        let cli = Cli::command();
+        let visible: Vec<&str> = cli
+            .get_subcommands()
+            .filter(|c| !c.is_hide_set())
+            .map(|c| c.get_name())
+            .collect();
+        let listed: Vec<&str> = SECTIONS
+            .iter()
+            .flat_map(|(_, n)| n.iter().copied())
+            .collect();
+        for name in &visible {
+            let times = listed.iter().filter(|l| *l == name).count();
+            assert_eq!(times, 1, "{name} listed {times} times");
+        }
+        for name in &listed {
+            assert!(visible.contains(name), "{name} listed but no command");
+        }
+        cli.debug_assert();
+        let help = command().render_help().to_string();
+        assert!(
+            help.contains("Everyday:") && help.contains("  balance "),
+            "{help}"
+        );
+        assert!(!help.contains("Commands:"), "{help}");
+    }
 
     #[test]
     fn diagnostics_are_opt_in_and_keep_explicit_filters() {

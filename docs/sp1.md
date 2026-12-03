@@ -194,9 +194,9 @@ beacon (`licash/setup/v1`), and checks it:
 ```sh
 cd sp1/setup && ./prepare.sh && go build -o licash-setup .
 ./licash-setup make <v6.1.0>/groth16_circuit.bin mine   # phase1.bin, phase2.bin, groth16_vk.bin
-licash-wallet setup upload <hub> mine --coin <txid>:<vout>
-licash-wallet setup status <hub> mine
-licash-wallet open-contract <hub> --setup mine ...
+licash-wallet contract setup upload <hub> mine --coin <txid>:<vout>
+licash-wallet contract setup status <hub> mine
+licash-wallet contract open <hub> --setup mine ...
 ```
 
 Its transcript is 3.2 GB for Phase 1 and 1.04 GB for Phase 2, uploaded

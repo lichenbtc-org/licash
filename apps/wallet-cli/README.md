@@ -14,12 +14,12 @@ licash-wallet-cli`, or run the image `ghcr.io/lichenbtc-org/licash-wallet`.
 ```sh
 licash-wallet init --network signet
 licash-wallet discover --relay wss://relay.primal.net   # hubs announced on Nostr
-licash-wallet add-hub <URL>
+licash-wallet hub add <URL>
 licash-wallet deposit 50000 --via <PROVIDER>  # a Bitcoin address that pays you notes
 licash-wallet address                # where other wallets pay you
 licash-wallet send <address> 1000 > payment.json
 licash-wallet receive payment.json
-licash-wallet open-contract <URL>    # protect your notes on Bitcoin
+licash-wallet contract open <URL>    # protect your notes on Bitcoin
 ```
 
 Back up the wallet file (`$XDG_DATA_HOME/licash/wallet.sqlite` unless

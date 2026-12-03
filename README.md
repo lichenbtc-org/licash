@@ -91,7 +91,7 @@ and a contract's recovery there is only as strong as that work.
   docker run --rm -it -v licash:/data ghcr.io/lichenbtc-org/licash-wallet init --network signet
   docker run --rm -it -v licash:/data ghcr.io/lichenbtc-org/licash-wallet \
     discover --relay wss://relay.primal.net
-  docker run --rm -it -v licash:/data ghcr.io/lichenbtc-org/licash-wallet add-hub <URL>
+  docker run --rm -it -v licash:/data ghcr.io/lichenbtc-org/licash-wallet hub add <URL>
   ```
 
   See [apps/wallet-cli](apps/wallet-cli/README.md) for receiving and paying.

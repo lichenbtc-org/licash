@@ -341,7 +341,10 @@ pub struct Recovery {
 }
 
 /// What every refusal for want of a publication fee she allows names.
-const ALLOW_FEE: &str = "allow-publication-fee";
+const ALLOW_FEE: &str = "contract allow-fee";
+/// What the refusals recorded by earlier versions named instead, still
+/// read as such until the recovery's next step records its own.
+const ALLOW_FEE_BEFORE: &str = "allow-publication-fee";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1035,7 +1038,9 @@ fn view(row: &RecoveryRow) -> Result<Recovery> {
         swept_at: state.swept_height,
         next_at: state.next_at,
         error: row.error.clone(),
-        fee_capped: !stage.over() && (row.error.as_deref()).is_some_and(|e| e.contains(ALLOW_FEE)),
+        fee_capped: !stage.over()
+            && (row.error.as_deref())
+                .is_some_and(|e| e.contains(ALLOW_FEE) || e.contains(ALLOW_FEE_BEFORE)),
         response: txid(&state.response),
         deadline: state.deadline,
         proved: state.verified == Some(true),
