@@ -82,6 +82,8 @@ internal fun HubPage(
     var ending by remember { mutableStateOf<Contract?>(null) }
     var forcing by remember { mutableStateOf<Contract?>(null) }
     var shortfall by remember { mutableStateOf<ULong?>(null) }
+    // How long the one forced takes at most, as signed, once read.
+    var exitBlocks by remember { mutableStateOf<UInt?>(null) }
     // A close of `ending` or `forcing`, asked and not done: the sheet may be left, it goes on.
     var closing by remember { mutableStateOf(false) }
     var closeError by remember { mutableStateOf<String?>(null) }
@@ -335,11 +337,16 @@ internal fun HubPage(
         )
     }
     forcing?.let { c ->
-        LaunchedEffect(c.id) { shortfall = engine.challengeShortfall().getOrNull() }
+        LaunchedEffect(c.id) {
+            exitBlocks = null
+            shortfall = engine.challengeShortfall().getOrNull()
+            exitBlocks = engine.contractSafety(c.id).getOrNull()?.exitBlocks
+        }
         ForceSheet(
             c,
             held / MSAT_PER_SAT,
             shortfall,
+            exitBlocks = exitBlocks,
             busy = closing,
             error = closeError,
             wait = closeWait,

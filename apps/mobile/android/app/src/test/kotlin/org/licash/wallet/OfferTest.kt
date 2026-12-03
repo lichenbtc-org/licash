@@ -26,6 +26,7 @@ class OfferTest {
         dust = 330uL,
         denominations = (0..31).map { 1uL shl it },
         fundedNotes = 32u,
+        exitBlocks = 864u,
     )
 
     @Test

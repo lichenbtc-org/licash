@@ -391,13 +391,17 @@ internal fun ForceSheet(
     wait: Wait,
     force: () -> Unit,
     dismiss: () -> Unit,
+    // The most blocks its recovery takes, as signed, once read.
+    exitBlocks: UInt? = null,
 ) {
     val claimed = if (held < c.cap) held else c.cap
+    val back = exitBlocks?.takeIf { it > 0u }?.let { "within ${span(it.toLong(), LocalBlockSeconds.current)}" }
+        ?: "in days"
     Sheet("Force close", dismiss) {
         Say(
             "Only if ${name(c.hub)} stopped answering: while it answers, close with it instead, which pays the same. " +
                 "Your ${sat(claimed)} there leave your balance and are claimed onchain, " +
-                "back onchain in a few days if the hub stays silent. Its fees come from your reserve in the contract.",
+                "back onchain $back if the hub stays silent. Its fees come from your reserve in the contract.",
         )
         if (shortfall != null) {
             Say(

@@ -229,6 +229,11 @@ pub struct ContractTerms {
     /// Whether it refuses new contracts now, as it last said.
     #[uniffi(default = false)]
     pub full: bool,
+    /// The most blocks a recovery without the hub takes, its windows as
+    /// the hub chose them ([`licash_api::ContractWindows::exit_blocks`]):
+    /// none if it did not say, as hubs before any chose them.
+    #[uniffi(default = None)]
+    pub exit_blocks: Option<u32>,
 }
 
 /// Whether a hub has room for a new contract, as it last said
@@ -764,6 +769,12 @@ pub struct ContractQuote {
     /// ([`contract_fundable`]).
     pub denominations: Vec<u64>,
     pub funded_notes: u32,
+    /// The most blocks a recovery without the hub takes, if it fails her
+    /// notes: its windows to respond, to be contested, to prove, to be
+    /// challenged and to answer in, as the hub chose them. What she weighs
+    /// before opening one: hers are back on Bitcoin this long after she
+    /// asks at most.
+    pub exit_blocks: u32,
 }
 
 /// A coin of the wallet's on Bitcoin.

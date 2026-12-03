@@ -174,6 +174,17 @@ internal fun HubFees(
                     Divider()
                     Entry("For", value = span(it.blocks.toLong(), blockSecs))
                 }
+                // As long as its windows take, as it chose them: said by
+                // hubs since they chose them.
+                it.exitBlocks?.let { exit ->
+                    Divider()
+                    Entry(
+                        "If it goes silent",
+                        sub = "Your money is back onchain within",
+                        value = span(exit.toLong(), blockSecs),
+                        tag = "protection-exit",
+                    )
+                }
             }
         }
         if (full) {

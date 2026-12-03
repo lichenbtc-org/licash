@@ -16,6 +16,11 @@ pub struct ContractSafety {
     /// Blocks she has to challenge the hub's assertion in: during a forced
     /// close, the wallet must come online at least this often.
     pub challenge_window: u32,
+    /// The most blocks a recovery without the hub takes, its windows as
+    /// she signed them: how long, at most, her notes there take to be back
+    /// on Bitcoin should she force it closed.
+    #[uniffi(default = 0)]
+    pub exit_blocks: u32,
 }
 
 #[uniffi::export]
@@ -31,17 +36,15 @@ impl Wallet {
         let id = licash_contracts::parse_id(&id).map_err(|e| LicashError::Invalid {
             reason: e.to_string(),
         })?;
-        let s = licash_contracts::holder::safety::of(
-            &self.wallet,
-            self.wallet.path(),
-            &id,
-            self.tip.load(Ordering::Relaxed),
-            exit_margin,
-            timeout_slack,
-        )
-        .map_err(|e| LicashError::Unavailable {
+        let unavailable = |e: anyhow::Error| LicashError::Unavailable {
             reason: format!("{e:#}"),
-        })?;
+        };
+        let (path, tip) = (self.wallet.path(), self.tip.load(Ordering::Relaxed));
+        let safety = licash_contracts::holder::safety::of;
+        let s = safety(&self.wallet, path, &id, tip, exit_margin, timeout_slack)
+            .map_err(unavailable)?;
+        let windows = licash_contracts::holder::safety::windows(&self.wallet, path, &id, tip)
+            .map_err(unavailable)?;
         Ok(ContractSafety {
             request_by: s.request_by,
             assert_height: s.assert_height,
@@ -49,6 +52,7 @@ impl Wallet {
             exit_margin: s.exit_margin,
             timeout_slack: s.timeout_slack,
             challenge_window: s.challenge_window,
+            exit_blocks: windows.exit_blocks(),
         })
     }
 }

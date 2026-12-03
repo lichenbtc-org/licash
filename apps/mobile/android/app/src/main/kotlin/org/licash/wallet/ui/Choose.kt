@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -36,6 +37,8 @@ import org.licash.core.contractPrice
 import org.licash.wallet.Chosen
 import org.licash.wallet.Engine
 import org.licash.wallet.digits
+import org.licash.wallet.exitTint
+import org.licash.wallet.exitWarning
 import org.licash.wallet.percent
 import org.licash.wallet.sat
 import kotlin.math.roundToLong
@@ -250,6 +253,43 @@ internal fun cashOutFirst(
 }
 
 /**
+ * How long, at most, her money takes to come back onchain should the hub
+ * go silent: its windows as the hub chose them, tinted from quiet past a
+ * week to the error color at two, and said why past two ([exitTint],
+ * [exitWarning]). A contract of any of them opens all the same.
+ */
+@Composable
+internal fun ExitLine(blocks: UInt) {
+    val colors = MaterialTheme.colorScheme
+    val blockSecs = LocalBlockSeconds.current
+    val tint = exitTint(blocks, blockSecs)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Line(
+            "If the hub goes silent",
+            "back within ${span(blocks.toLong(), blockSecs)}",
+            Modifier.weight(1f),
+            tag = "contract-exit",
+            valueColor = lerp(colors.onSurfaceVariant, colors.error, tint),
+        )
+        Info("If the hub goes silent", EXIT_MEANS)
+    }
+    exitWarning(blocks, blockSecs)?.let {
+        Text(
+            it,
+            modifier = Modifier.padding(bottom = 8.dp).testTag("contract-exit-warning"),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.error,
+        )
+    }
+}
+
+/** What the time to come back onchain is, behind its (i). */
+internal const val EXIT_MEANS =
+    "Should the hub stop answering, your wallet claims your money onchain. Each hub chooses how " +
+        "long it gets to respond and prove its side: longer suits a hub that may be down a while, " +
+        "shorter brings your money back sooner. This is the most it can take, counted from your claim."
+
+/**
  * Protection of terms chosen within what its hub allows, in a sheet: see
  * [Choosing].
  */
@@ -399,6 +439,7 @@ internal fun Choosing(
         )
     }
     Line("For", span(protectsFor.toLong(), blockSecs), tag = "quote-for")
+    ExitLine(q.exitBlocks)
     if (first != null && cashOut != null) {
         val firstFee = contractFee(range, first.cap, blocks, first.funded)
         FeeLine(

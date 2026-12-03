@@ -2264,18 +2264,24 @@ fn hub(url: &str, info: &licash_api::Info, network: licash::spend::ChainProfile)
         lock_fee: rate(info.fees.lock),
         refund_fee: rate(info.fees.refund),
         deposit_fee: info.deposits.as_ref().map(|d| rate(d.fee)),
-        // Of its least contract, all of it hers, over the fewest blocks.
-        contracts: info.contracts.map(|c| ContractTerms {
-            cap: u64::from(c.range.min_cap),
-            price: c
-                .range
-                .price(c.range.min_cap, c.range.min_blocks, c.range.min_cap),
-            blocks: c.range.min_blocks,
-            mock: c.mock,
-            range: Some(c.range.into()),
-            funds: c.funds.map(u64::from),
-            full: c.full,
-        }),
+        contracts: info.contracts.map(contract_terms),
+    }
+}
+
+/// The contracts a hub offers as its info says them: of its least, all of
+/// it hers, over the fewest blocks.
+fn contract_terms(c: licash_api::Contracts) -> ContractTerms {
+    ContractTerms {
+        cap: u64::from(c.range.min_cap),
+        price: c
+            .range
+            .price(c.range.min_cap, c.range.min_blocks, c.range.min_cap),
+        blocks: c.range.min_blocks,
+        mock: c.mock,
+        range: Some(c.range.into()),
+        funds: c.funds.map(u64::from),
+        full: c.full,
+        exit_blocks: c.windows.map(|w| w.exit_blocks()),
     }
 }
 
@@ -2512,6 +2518,7 @@ mod tests {
             range: None,
             funds: None,
             full: false,
+            exit_blocks: None,
         };
         assert_eq!(contract_room(terms), HubRoom::Open);
         let full = ContractTerms {
@@ -2548,6 +2555,27 @@ mod tests {
             ..funds(131_071)
         };
         assert_eq!(contract_room(ranged), HubRoom::Open);
+    }
+
+    /// How long a recovery without a hub takes is what its info says, its
+    /// windows summed; unknown of a hub that says none, as before any
+    /// chose them.
+    #[test]
+    fn a_hubs_recovery_lasts_as_long_as_its_windows_say() {
+        let sent = r#"{"mock":false,"range":{"min_cap":131071,"max_cap":134217727,"min_blocks":432,"max_blocks":26280,"per_coin":4294967295,"reserve":20000,"fee":3000,"ppm_year":10000,"ppm_year_funded":0}}"#;
+        let before: licash_api::Contracts = serde_json::from_str(sent).unwrap();
+        assert_eq!(super::contract_terms(before).exit_blocks, None);
+        let chosen = licash_api::Contracts {
+            windows: Some(licash_api::ContractWindows {
+                response: 432,
+                contest: 144,
+                assert: 432,
+                challenge: 288,
+                answer: 1_008,
+            }),
+            ..before
+        };
+        assert_eq!(super::contract_terms(chosen).exit_blocks, Some(2_304));
     }
 
     #[test]

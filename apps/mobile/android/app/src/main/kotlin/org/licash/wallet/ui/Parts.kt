@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.platform.testTag
@@ -344,10 +345,19 @@ fun Entry(
 /**
  * A fact: its name, and what it is at the end, then, quieter, its `share`
  * of what it is on (a fee's `0.24%`). `tag` names the value, for the
- * tests, and `tag-share` its share.
+ * tests, and `tag-share` its share. `valueColor` tints the value, quiet
+ * unless set.
  */
 @Composable
-fun Line(label: String, value: String, modifier: Modifier = Modifier, tag: String? = null, share: String? = null, onClick: (() -> Unit)? = null) {
+fun Line(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    tag: String? = null,
+    share: String? = null,
+    valueColor: Color = Color.Unspecified,
+    onClick: (() -> Unit)? = null,
+) {
     Row(modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 12.dp)) {
         // On one line of text, though the amount's type is not the label's.
         Text(label, Modifier.alignByBaseline(), style = MaterialTheme.typography.bodyLarge)
@@ -356,7 +366,7 @@ fun Line(label: String, value: String, modifier: Modifier = Modifier, tag: Strin
             value,
             modifier = Modifier.weight(1f).alignByBaseline().then(if (tag != null) Modifier.testTag(tag) else Modifier),
             style = Amounts,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = valueColor.takeOrElse { MaterialTheme.colorScheme.onSurfaceVariant },
             textAlign = TextAlign.End,
         )
         if (share != null) {

@@ -110,6 +110,7 @@ impl Wallet {
             dust: offer.quote.graph.dust,
             denominations,
             funded_notes: u32::try_from(funded_notes).unwrap_or(u32::MAX),
+            exit_blocks: holder::windows(&offer).exit_blocks(),
         })
     }
 
