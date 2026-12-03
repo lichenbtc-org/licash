@@ -1832,11 +1832,14 @@ impl Inner {
             let (id, program) = {
                 let mut s = self.state();
                 let mut chained = false;
-                // What the disputes asked of the header chain.
+                // What the disputes asked of the header chain, and asked
+                // when its batch was last looked for.
                 let demanded = || self.chain.as_ref().map(|chain| chain.demanded());
+                let mut looked = None;
                 // Each pass takes a proof, looks for a batch (the lock let
-                // go of), or waits (likewise): none loops holding the lock,
-                // which every caller of the prover would wait on.
+                // go of), or waits (likewise), but for one right after a
+                // look: none loops holding the lock, which every caller of
+                // the prover would wait on.
                 loop {
                     if self.stopping(&s, slot) {
                         return;
@@ -1849,9 +1852,10 @@ impl Inner {
                     // The lock is not held while one runs, so the next
                     // check is of what was committed meanwhile.
                     if self.may_background(&s, slot) && !chained {
+                        chained = true;
                         s.background = Some(slot);
                         drop(s);
-                        let asked = demanded();
+                        looked = demanded();
                         let lost = self.background(slot, exec);
                         if slot == LOCAL {
                             self.test_setup();
@@ -1866,18 +1870,21 @@ impl Inner {
                             self.lose(slot, &why);
                             s = self.state();
                         }
-                        // Looked for again, not waited for, if a dispute
-                        // asked for more meanwhile: its wake, before this
-                        // waits, would be lost.
-                        chained = demanded() == asked;
                         continue;
                     }
+                    // Just looked for, it is looked for again, not waited
+                    // for, if a dispute asked for more since: its wake,
+                    // before this waits, would be lost. Checked last, as
+                    // close to the wait as can be.
+                    let again = chained && demanded() != looked;
                     chained = false;
-                    s = self
-                        .wake
-                        .wait_timeout(s, RETRY)
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .0;
+                    if !again {
+                        s = self
+                            .wake
+                            .wait_timeout(s, RETRY)
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .0;
+                    }
                 }
             };
             let ran = self.prove(&id, &program, slot, exec);
