@@ -797,6 +797,15 @@ impl Openings {
         Ok(())
     }
 
+    /// Quote the windows of a recovery without the hub `windows` chooses
+    /// in the contracts quoted from now on ([`Timing::with_windows`]),
+    /// each its network's unless chosen: those open already keep theirs.
+    pub fn choose_windows(&self, windows: terms::Windows) -> Result<()> {
+        let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
+        *timing = timing.with_windows(windows)?;
+        Ok(())
+    }
+
     /// Lend holders as much as `lending` says, of the contracts opening
     /// from now on ([`Timing::with_lending`]): none but what rounds a
     /// holder's part up to a cap unless told.
@@ -990,6 +999,7 @@ impl Openings {
             range,
             funds: Some(lends.unwrap_or(0).min(range.max_cap)),
             full,
+            windows: Some(timing.windows()),
         }
     }
 
@@ -1276,7 +1286,13 @@ impl Openings {
         }
         if let Some(prover) = &self.prover {
             prover.polled();
-            let blocks = self.timing().proof_blocks();
+            // The shortest window any of them is proven in: one opened
+            // before the hub's terms changed keeps its own.
+            let blocks = self
+                .shortest_proof_blocks()
+                .map_or(self.timing().proof_blocks(), |b| {
+                    b.min(self.timing().proof_blocks())
+                });
             if let Some(defendable) = prover.defendable(blocks) {
                 let open = round_open as u64;
                 let over = open > defendable;

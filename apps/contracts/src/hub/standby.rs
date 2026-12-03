@@ -192,8 +192,11 @@ impl Openings {
     /// The blocks a standby not acted plays on one restore: a quarter of
     /// the least response window, so a contract opened just after it is
     /// in its ledger before the midpoint of its first request's window.
+    /// Of its own terms and its network's, the shorter: a standby run with
+    /// a longer response window than its hub's (restarted before it, say)
+    /// is restored no less often than with the network's.
     pub(super) fn refresh(&self) -> u32 {
-        (self.timing().response_window() / 4).max(1)
+        (self.timing().least_response_window() / 4).max(1)
     }
 
     /// Whether a step ripe at `ripe` may be looked at, at `tip`: always by

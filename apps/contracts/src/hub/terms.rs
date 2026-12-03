@@ -9,7 +9,7 @@ use licash::recovery::{
 };
 use licash::spend::ChainProfile;
 use licash_contract::graph::RETURNING;
-use licash_contract::opening::{Bounds, Floors, Quote};
+use licash_contract::opening::{Bounds, Ceilings, Floors, Quote};
 
 /// The headers a contract's budget reaches past its close, beyond the blocks
 /// its collateral is locked for. Her request is spent by the hub's
@@ -225,6 +225,16 @@ const MAINNET: Network = Network {
 };
 
 impl Network {
+    /// The terms of `profile` unless the hub's operator chooses others.
+    fn of(profile: ChainProfile) -> Self {
+        match profile {
+            ChainProfile::Core30DefaultRegtest => REGTEST,
+            ChainProfile::Core30Signet => SIGNET,
+            ChainProfile::Core30Mainnet => MAINNET,
+            ChainProfile::Mutinynet => Network::mutinynet(),
+        }
+    }
+
     /// Mutinynet's: Bitcoin's network's, counted in blocks as on every
     /// network but regtest, but for what its quicker blocks cannot hold.
     /// The hub's proof takes as long in hours there, so its assert window
@@ -303,8 +313,31 @@ pub struct Timing {
 }
 
 /// The most blocks of work a hub may ask for beyond its network's floor:
-/// a day's, which its windows and her deadlines lengthen by.
-pub const MAX_EXTRA_WORK: u32 = 144;
+/// a day's, which its windows and her deadlines lengthen by, as much as
+/// wallets take ([`licash_contract::opening::MAX_EXTRA_WORK`]).
+pub const MAX_EXTRA_WORK: u32 = licash_contract::opening::MAX_EXTRA_WORK as u32;
+
+/// The windows of a recovery without the hub its operator chooses, in
+/// blocks, of the contracts it quotes from then on: each its network's
+/// unless chosen ([`Timing::with_windows`]). Longer ones give a hub that
+/// may be down a while the time to respond and prove in; shorter ones
+/// recover its holders sooner, and are worth more to them. Each its
+/// network's floor at least ([`Floors`]) and a week at most
+/// ([`Ceilings`]), as wallets take them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Windows {
+    /// Blocks it has to respond to a holder's request in, at least: how
+    /// long it may be down before a claim is paid all it asks.
+    pub response: Option<u16>,
+    /// Blocks from its response to its assertion's deadline, at the
+    /// network's floor of work: what more work asked adds to
+    /// ([`Timing::with_work_depth`]).
+    pub assert: Option<u16>,
+    /// Blocks it has to answer a holder's challenge of its proof in.
+    pub answer: Option<u16>,
+    /// Blocks the holder has to challenge its proof in.
+    pub challenge: Option<u16>,
+}
 
 impl Timing {
     /// The hub's timing on `profile`: regtest's, signet's, Bitcoin's
@@ -313,12 +346,7 @@ impl Timing {
     /// on a network without a program trusted there ([`crate::trust`]), as
     /// Bitcoin's has none yet. Holders choose their terms within `range`.
     pub fn of(profile: ChainProfile, range: Range) -> Result<Self> {
-        let on = match profile {
-            ChainProfile::Core30DefaultRegtest => REGTEST,
-            ChainProfile::Core30Signet => SIGNET,
-            ChainProfile::Core30Mainnet => MAINNET,
-            ChainProfile::Mutinynet => Network::mutinynet(),
-        };
+        let on = Network::of(profile);
         let r = range;
         ensure!(
             (CAP..=on.max_cap).contains(&r.max_cap),
@@ -447,6 +475,95 @@ impl Timing {
         Ok(deeper)
     }
 
+    /// These terms, the windows of a recovery without the hub as
+    /// `windows` chooses them, each its network's unless chosen. Refused
+    /// unless wallets take each, whatever work it asks: its network's
+    /// floor at least, a week at most ([`Ceilings`]), and the assertion's
+    /// a block to prove in at least. The fewest blocks a contract lasts
+    /// grow by as many as they are longer than the network's, so that her
+    /// deadlines leave her as long to recover in, the response window's
+    /// twice: before her request, for its funding gate, and after it;
+    /// shorter ones leave it as it is.
+    pub fn with_windows(self, windows: Windows) -> Result<Self> {
+        let profile = self.profile;
+        let (network, floors) = (Network::of(profile), Floors::of(profile));
+        let ceilings = Ceilings::of(profile);
+        let most = ceilings.window;
+        let response = windows.response.unwrap_or(network.response_window);
+        let assert = windows.assert.unwrap_or(network.assert_window);
+        let answer = windows.answer.unwrap_or(network.answer_window);
+        let challenge = windows.challenge.unwrap_or(network.challenge_window);
+        // No shorter than wallets ask it ([`crate::holder::RESPONSE_WINDOW`],
+        // her publication confirmed deep within it), so that what its info
+        // says and its locks cover are what contracts get; but for its
+        // network's own (regtest's 2, which she raises as ever).
+        let least = crate::holder::RESPONSE_WINDOW.max(floors.publication_window + 2);
+        ensure!(
+            response == network.response_window || (least..=most).contains(&response),
+            "a response window of {response} blocks: not {least} to {most} on {profile}"
+        );
+        ensure!(
+            (2..=most).contains(&answer),
+            "an answer window of {answer} blocks: not 2 to {most}"
+        );
+        ensure!(
+            (floors.challenge_window..=most).contains(&challenge),
+            "a challenge window of {challenge} blocks: not {} to {most} on {profile}",
+            floors.challenge_window
+        );
+        // Its response buried, a block to prove in, the block its
+        // assertion confirms in and the deadline margin (2): with any work
+        // asked, within the wallets' ceiling.
+        let least = floors.work_depth + 4;
+        let longest = u32::from(ceilings.assert_window) - MAX_EXTRA_WORK;
+        ensure!(
+            (least..=longest).contains(&u32::from(assert)),
+            "an assert window of {assert} blocks: not {least} to {longest} on {profile}"
+        );
+        let longer: u32 = [
+            (response, network.response_window),
+            (response, network.response_window),
+            (assert, network.assert_window),
+            (answer, network.answer_window),
+            (challenge, network.challenge_window),
+        ]
+        .into_iter()
+        .map(|(chosen, its)| u32::from(chosen.saturating_sub(its)))
+        .sum();
+        let chosen = Self {
+            on: Network {
+                response_window: response,
+                assert_window: assert,
+                answer_window: answer,
+                challenge_window: challenge,
+                min_blocks: network.min_blocks + longer,
+                ..self.on
+            },
+            ..self
+        };
+        ensure!(
+            chosen.range.max_blocks >= chosen.min_blocks(),
+            "windows {longer} blocks longer than {profile}'s: contracts of {} blocks at most, \
+             not {} at least",
+            chosen.range.max_blocks,
+            chosen.min_blocks()
+        );
+        Ok(chosen)
+    }
+
+    /// The windows of a recovery without the hub, as its info says them:
+    /// those it quotes, her window to contest its response the network's
+    /// floor.
+    pub fn windows(&self) -> licash_api::ContractWindows {
+        licash_api::ContractWindows {
+            response: u32::from(self.on.response_window),
+            contest: u32::from(Floors::of(self.profile).contest_window),
+            assert: u32::from(self.assert_window()),
+            challenge: u32::from(self.on.challenge_window),
+            answer: u32::from(self.on.answer_window),
+        }
+    }
+
     /// Blocks of work asked beyond the network's floor.
     fn extra_work(&self) -> u32 {
         self.work_depth - Floors::of(self.profile).work_depth
@@ -569,6 +686,13 @@ impl Timing {
     /// The least blocks the hub has to respond to a request in.
     pub fn response_window(&self) -> u32 {
         u32::from(self.on.response_window)
+    }
+
+    /// The shorter of its response window and its network's: what may be
+    /// quoted by a copy of the hub run with its network's windows.
+    pub fn least_response_window(&self) -> u32 {
+        let network = Network::of(self.profile).response_window;
+        u32::from(self.on.response_window.min(network))
     }
 
     /// How far beyond `quote` a holder may ask: the close its headers
@@ -1102,6 +1226,237 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Windows its operator leaves unchosen, or chooses as its network's,
+    /// quote as they always did, on every network.
+    #[test]
+    fn unchosen_windows_quote_as_ever() {
+        let parts = Hub::peek(funded()).unwrap().base.parts().clone();
+        let (keyset, checkpoint) = (parts.keyset, parts.chain.checkpoint);
+        for profile in ChainProfile::ALL {
+            let timing = Timing::of(profile, RANGE).unwrap();
+            let on = Network::of(profile);
+            let its = Windows {
+                response: Some(on.response_window),
+                assert: Some(on.assert_window),
+                answer: Some(on.answer_window),
+                challenge: Some(on.challenge_window),
+            };
+            for windows in [Windows::default(), its] {
+                let same = timing.with_windows(windows).unwrap();
+                let (a, b) = (
+                    least(&same, &keyset, &checkpoint),
+                    least(&timing, &keyset, &checkpoint),
+                );
+                assert_eq!(digest(&a), digest(&b), "{profile}");
+                assert_eq!(same.bounds(&a), timing.bounds(&b));
+                assert_eq!(same.range(), timing.range());
+                assert_eq!(same.windows(), timing.windows());
+                assert_eq!(same.proof_blocks(), timing.proof_blocks());
+            }
+        }
+        // As its info says them on Bitcoin's network: six days in all.
+        let mainnet = Timing::of(ChainProfile::Core30Mainnet, RANGE).unwrap();
+        let said = mainnet.windows();
+        assert_eq!(
+            said,
+            licash_api::ContractWindows {
+                response: 144,
+                contest: 144,
+                assert: 144,
+                challenge: 288,
+                answer: 144,
+            }
+        );
+        assert_eq!(said.exit_blocks(), 864);
+    }
+
+    /// A hub that may be down a while asks longer windows, one always up
+    /// shorter ones: each quoted, said in its info and its bounds, the
+    /// shortest contract as many blocks longer as they are longer than its
+    /// network's, and no shorter for shorter ones.
+    #[test]
+    fn an_operators_windows_are_quoted_and_lengthen_the_shortest_contract_by_as_much() {
+        let parts = Hub::peek(funded()).unwrap().base.parts().clone();
+        let (keyset, checkpoint) = (parts.keyset, parts.chain.checkpoint);
+        let profile = ChainProfile::Core30Mainnet;
+        let timing = Timing::of(profile, RANGE).unwrap();
+        // Self-hosted: three days to respond and to prove in, a week to
+        // answer a challenge in.
+        let slow = timing
+            .with_windows(Windows {
+                response: Some(432),
+                assert: Some(432),
+                answer: Some(1_008),
+                challenge: None,
+            })
+            .unwrap();
+        let quote = of_the_newest_graph(least(&slow, &keyset, &checkpoint));
+        quote.check(profile).unwrap();
+        let g = &quote.graph;
+        assert_eq!(slow.bounds(&quote).response_window, 432);
+        assert_eq!(
+            (g.assert_window, g.answer_window, g.challenge_window),
+            (432, 1_008, 288)
+        );
+        assert_eq!(slow.proof_blocks(), 432 - 6 - 3);
+        // The response window's twice: before her request and after it.
+        let longer = 2 * (432 - 144) + (432 - 144) + (1_008 - 144);
+        assert_eq!(slow.range().min_blocks, 1_296 + longer);
+        assert!(slow.allows(CAP, 1_296 + longer).is_ok());
+        assert!(slow.allows(CAP, 1_296 + longer - 1).is_err());
+        assert_eq!(
+            slow.windows(),
+            licash_api::ContractWindows {
+                response: 432,
+                contest: 144,
+                assert: 432,
+                challenge: 288,
+                answer: 1_008,
+            }
+        );
+        // A standby of its restored as often as one of the network's.
+        assert_eq!(slow.least_response_window(), 144);
+        // Its locks must outlive its response window.
+        assert!(slow.covers_locks(431).is_err());
+        assert!(slow.covers_locks(432).is_ok());
+        // Always up: two hours to respond and answer in, eight to prove
+        // in, a day for her to challenge in: two days and a half in all.
+        let fast = timing
+            .with_windows(Windows {
+                response: Some(12),
+                assert: Some(48),
+                answer: Some(12),
+                challenge: Some(144),
+            })
+            .unwrap();
+        let quote = of_the_newest_graph(least(&fast, &keyset, &checkpoint));
+        quote.check(profile).unwrap();
+        assert_eq!(fast.range().min_blocks, 1_296);
+        assert_eq!(fast.windows().exit_blocks(), 12 + 144 + 48 + 144 + 12);
+        assert!(fast.covers_locks(12).is_ok());
+        assert_eq!(fast.least_response_window(), 12);
+        // More work asked lengthens its assertion window as ever.
+        let deeper = fast.with_work_depth(6 + MAX_EXTRA_WORK).unwrap();
+        assert_eq!(deeper.windows().assert, 48 + MAX_EXTRA_WORK);
+        assert_eq!(deeper.proof_blocks(), fast.proof_blocks());
+        assert_eq!(
+            deeper.range().min_blocks,
+            fast.range().min_blocks + MAX_EXTRA_WORK
+        );
+        // Chosen again, from the network's: not from those chosen before.
+        let again = slow.with_windows(Windows::default()).unwrap();
+        assert_eq!(again.range(), timing.range());
+        assert_eq!(again.windows(), timing.windows());
+    }
+
+    /// Windows wallets would refuse are refused as the hub starts: below
+    /// the network's floor, past a week, or an assertion window with no
+    /// block to prove in. The longest they take, at the most work a hub
+    /// asks, and the shortest, are quotes they take.
+    #[test]
+    fn windows_wallets_refuse_are_refused_as_the_hub_starts() {
+        let parts = Hub::peek(funded()).unwrap().base.parts().clone();
+        let (keyset, checkpoint) = (parts.keyset, parts.chain.checkpoint);
+        for profile in ChainProfile::ALL {
+            let timing = Timing::of(profile, RANGE).unwrap();
+            let (floors, ceilings) = (Floors::of(profile), Ceilings::of(profile));
+            let work = u16::try_from(floors.work_depth).unwrap();
+            let extra = u16::try_from(MAX_EXTRA_WORK).unwrap();
+            let longest_assert = ceilings.assert_window - extra;
+            let w = Windows::default();
+            for wrong in [
+                Windows {
+                    response: Some(0),
+                    ..w
+                },
+                // Shorter than wallets ask it: no contract would have it.
+                Windows {
+                    response: Some(7),
+                    ..w
+                },
+                Windows {
+                    response: Some(1_009),
+                    ..w
+                },
+                Windows {
+                    answer: Some(1),
+                    ..w
+                },
+                Windows {
+                    answer: Some(1_009),
+                    ..w
+                },
+                Windows {
+                    challenge: Some(floors.challenge_window - 1),
+                    ..w
+                },
+                Windows {
+                    challenge: Some(1_009),
+                    ..w
+                },
+                Windows {
+                    assert: Some(work + 3),
+                    ..w
+                },
+                Windows {
+                    assert: Some(longest_assert + 1),
+                    ..w
+                },
+            ] {
+                assert!(timing.with_windows(wrong).is_err(), "{profile} {wrong:?}");
+            }
+            let quoted = |t: &Timing| {
+                let quote = least(t, &keyset, &checkpoint);
+                match profile {
+                    ChainProfile::Core30Mainnet => of_the_newest_graph(quote),
+                    _ => quote,
+                }
+            };
+            let longest = Windows {
+                response: Some(1_008),
+                assert: Some(longest_assert),
+                answer: Some(1_008),
+                challenge: Some(1_008),
+            };
+            let at_most = timing.with_windows(longest).unwrap();
+            let at_most = at_most
+                .with_work_depth(floors.work_depth + MAX_EXTRA_WORK)
+                .unwrap();
+            let quote = quoted(&at_most);
+            quote.check(profile).unwrap();
+            assert_eq!(quote.graph.assert_window, ceilings.assert_window);
+            // The response's: as short as wallets ask it, or regtest's 2.
+            let shortest = Windows {
+                response: Some(Network::of(profile).response_window.min(8)),
+                assert: Some(work + 4),
+                answer: Some(2),
+                challenge: Some(floors.challenge_window),
+            };
+            let at_least = timing.with_windows(shortest).unwrap();
+            quoted(&at_least).check(profile).unwrap();
+            assert_eq!(at_least.proof_blocks(), 1);
+            assert_eq!(at_least.range().min_blocks, timing.range().min_blocks);
+            // The network's own, at the most work asked, within a week.
+            let deepest = timing
+                .with_work_depth(floors.work_depth + MAX_EXTRA_WORK)
+                .unwrap();
+            quoted(&deepest).check(profile).unwrap();
+        }
+        // Longer than the most blocks a contract lasts leaves: refused.
+        let short = Range {
+            max_blocks: 576,
+            ..RANGE
+        };
+        let short = Timing::of(ChainProfile::Core30Signet, short).unwrap();
+        let respond = |blocks| Windows {
+            response: Some(blocks),
+            ..Windows::default()
+        };
+        let error = short.with_windows(respond(13)).unwrap_err().to_string();
+        assert!(error.contains("not 578 at least"), "{error}");
+        assert!(short.with_windows(respond(8)).is_ok());
     }
 
     #[test]

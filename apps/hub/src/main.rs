@@ -386,6 +386,54 @@ struct Chain {
         requires = "contracts"
     )]
     contracts_work_depth: Option<u32>,
+    /// Blocks the hub has to respond to a holder's request in, at least,
+    /// in the contracts it quotes from now on: how long it may be down
+    /// before a claim is paid all it asks. Longer for a hub that may be
+    /// down a while, shorter to recover holders sooner. 8 to 1 008 (a
+    /// week); `--lock-window` must be at least as long. By default its
+    /// network's (144 on Bitcoin's and Mutinynet, 12 on signet).
+    #[arg(
+        long = "contracts-response-window",
+        value_name = "BLOCKS",
+        env = "LICASH_HUB_CONTRACTS_RESPONSE_WINDOW",
+        requires = "contracts"
+    )]
+    contracts_response_window: Option<u16>,
+    /// Blocks from the hub's response to its assertion's deadline, at the
+    /// network's floor of work, in the contracts it quotes from now on:
+    /// its proof made and its assertion confirmed. More work asked adds
+    /// to it. Up to a week of the network's time and its floor of work
+    /// (1 014 blocks on Bitcoin's and signet, 20 166 on Mutinynet). By
+    /// default its network's (144 on Bitcoin's, 2 880 on
+    /// Mutinynet, 48 on signet).
+    #[arg(
+        long = "contracts-assert-window",
+        value_name = "BLOCKS",
+        env = "LICASH_HUB_CONTRACTS_ASSERT_WINDOW",
+        requires = "contracts"
+    )]
+    contracts_assert_window: Option<u16>,
+    /// Blocks the hub has to answer a holder's challenge of its proof in,
+    /// in the contracts it quotes from now on: 2 to 1 008. By default its
+    /// network's (144 on Bitcoin's and Mutinynet, 12 on signet).
+    #[arg(
+        long = "contracts-answer-window",
+        value_name = "BLOCKS",
+        env = "LICASH_HUB_CONTRACTS_ANSWER_WINDOW",
+        requires = "contracts"
+    )]
+    contracts_answer_window: Option<u16>,
+    /// Blocks a holder has to challenge the hub's proof in, in the
+    /// contracts it quotes from now on: its network's floor (144) to
+    /// 1 008. By default its network's (288 on Bitcoin's and Mutinynet,
+    /// 144 on signet).
+    #[arg(
+        long = "contracts-challenge-window",
+        value_name = "BLOCKS",
+        env = "LICASH_HUB_CONTRACTS_CHALLENGE_WINDOW",
+        requires = "contracts"
+    )]
+    contracts_challenge_window: Option<u16>,
     #[command(flatten)]
     witnesses: WitnessArgs,
 }
@@ -560,6 +608,16 @@ impl Chain {
         licash_contracts::hub::terms::Lending {
             per_contract: self.contracts_lend,
             total: self.contracts_lend_total,
+        }
+    }
+
+    /// The windows of a recovery without the hub its operator chose.
+    fn windows(&self) -> licash_contracts::hub::terms::Windows {
+        licash_contracts::hub::terms::Windows {
+            response: self.contracts_response_window,
+            assert: self.contracts_assert_window,
+            answer: self.contracts_answer_window,
+            challenge: self.contracts_challenge_window,
         }
     }
 
@@ -1197,6 +1255,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             );
             let renting = chain.rent.config(chain.contracts_proof_scale)?;
             let work_depth = chain.contracts_work_depth;
+            let windows = chain.windows();
             let witnessing = chain.witnesses.clone();
             let opening_fee = chain.contracts_fee;
             let own_setup_fee = chain.contracts_own_setup_fee;
@@ -1358,6 +1417,11 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                         ),
                         n => tracing::info!(witnesses = n, "contracts witnessed"),
                     }
+                    // Before the lock window is checked against its
+                    // response window.
+                    openings
+                        .choose_windows(windows)
+                        .context("--contracts-*-window")?;
                     openings
                         .check_lock_window(lock_window)
                         .context("--lock-window")?;
@@ -2323,6 +2387,53 @@ mod tests {
         // Set without contracts: refused, as before.
         let refused = Cli::try_parse_from(["licash-hub", "run", "--contracts-max-cap", "2097151"]);
         assert!(refused.is_err());
+    }
+
+    /// A recovery's windows are the network's unless the operator chooses
+    /// them, each on its own, and only with contracts.
+    #[test]
+    fn a_recoverys_windows_are_the_networks_unless_chosen() {
+        let windows = |args: &[&str]| {
+            let cli = Cli::try_parse_from([&["licash-hub", "run"], args].concat()).unwrap();
+            match cli.command {
+                Command::Run { chain, .. } => chain.windows(),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(windows(&["--contracts"]), Default::default());
+        let chosen = windows(&[
+            "--contracts",
+            "--contracts-response-window",
+            "288",
+            "--contracts-assert-window",
+            "432",
+            "--contracts-answer-window",
+            "288",
+            "--contracts-challenge-window",
+            "144",
+        ]);
+        assert_eq!(
+            chosen,
+            licash_contracts::hub::terms::Windows {
+                response: Some(288),
+                assert: Some(432),
+                answer: Some(288),
+                challenge: Some(144),
+            }
+        );
+        let one = windows(&["--contracts", "--contracts-answer-window", "6"]);
+        assert_eq!((one.answer, one.response), (Some(6), None));
+        for flag in [
+            "--contracts-response-window",
+            "--contracts-assert-window",
+            "--contracts-answer-window",
+            "--contracts-challenge-window",
+        ] {
+            assert!(Cli::try_parse_from(["licash-hub", "run", flag, "144"]).is_err());
+            // Past what a window's blocks are counted in.
+            let long = Cli::try_parse_from(["licash-hub", "run", "--contracts", flag, "65536"]);
+            assert!(long.is_err(), "{flag}");
+        }
     }
 
     /// Asked to respond only, a hub does so only with contracts witnessed;

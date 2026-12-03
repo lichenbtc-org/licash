@@ -51,7 +51,7 @@ use sha2::{Digest, Sha256};
 use super::prover::{self, Admission};
 use super::standby::mid;
 use super::witness::Decision;
-use super::{responses::Responses, Openings, Refused};
+use super::{responses::Responses, terms, Openings, Refused};
 use crate::holder::node::Node;
 use crate::FoldOffer;
 use bitcoin::hashes::Hash as _;
@@ -224,6 +224,20 @@ impl Openings {
             missing.len(),
             kept.len()
         ));
+    }
+
+    /// The fewest blocks the prover has for a proof of any opening loaded
+    /// ([`terms::proof_blocks_of`]), as each opened: none if none is.
+    pub(super) fn shortest_proof_blocks(&self) -> Option<u32> {
+        let cache = self
+            .watch
+            .loaded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        cache
+            .values()
+            .map(|(_, loaded)| terms::proof_blocks_of(&loaded.1.base))
+            .min()
     }
 
     /// Forget the openings loaded but those of `ids`: played no more.
