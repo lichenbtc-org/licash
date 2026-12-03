@@ -1991,6 +1991,33 @@ fn a_payment_tells_how_long_each_step_and_request_took_when_asked() {
     assert_ne!(lane("/v1/offer"), lane("/v1/unlink"));
 }
 
+/// A payment to a code naming no mailbox, kept at its hub, is said kept
+/// there: the hub's inbox is the payee's only way to it.
+#[test]
+fn a_payment_kept_for_a_code_of_no_mailbox_is_said_kept_at_the_hub() {
+    let hub = Server::keeping(FEE, Vec::new());
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
+    let (bob, _) = party(dir.path(), "bob", Some(&hub));
+    let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
+    let code = json(&bob, &["receive"]);
+    assert_eq!(code["mailbox"], false);
+
+    let output = wallet(&alice, &["pay", code["code"].as_str().unwrap(), "30"], None);
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        said.contains("Kept at the hub for the recipient to collect within 14 days"),
+        "{said}"
+    );
+    assert_eq!(
+        ok(output),
+        "kept at hub      30 sat\nfee              up to 1 sat (3.3%)\n"
+    );
+    let got = json(&bob, &["notes", "collect"]);
+    assert_eq!(got["received"][0]["amount"], 30);
+}
+
 /// A hub asking 2 sat in all to keep a payment has it paid by default, the
 /// fee said so; refused within a lower `--max-fee`; and left out with
 /// `--no-keep`, the payment then mailed at once.
@@ -2226,9 +2253,11 @@ fn an_extra_code_is_paid_apart_from_the_wallets_own_and_paid_on_to_it() {
         .unwrap()
         .to_owned();
     let args = ["pay", &extra, "30", "--note", "hi", "--share-extra", "1"];
-    // No mailbox named: printed to hand over too, though kept at the hub.
-    let handover = json(&alice, &args);
-    assert!(handover["signed"].is_string(), "{handover}");
+    // No mailbox named: kept at the hub, its only way to the payee, and
+    // not printed (`payment show` writes it out to hand over).
+    let kept = json(&alice, &args);
+    assert_eq!(kept["kept"], true, "{kept}");
+    assert!(kept.get("signed").is_none(), "{kept}");
 
     let got = json(&bob, &["notes", "collect"]);
     let at = &got["at_codes"][0];

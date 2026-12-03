@@ -2121,7 +2121,7 @@ async fn pay(
         ),
         false => None,
     };
-    match (&mailed, kept && mailbox) {
+    match (&mailed, kept) {
         (Some(Ok(relays)), _) => show(
             json,
             json!({
@@ -2142,10 +2142,17 @@ async fn pay(
                     say::sat(amount)
                 ),
             );
-            if !json {
+            if !json && mailbox {
                 eprintln!(
                     "Kept at the hub, not yet collected: if the recipient has not collected it \
                      within an hour, `licash-wallet payment deliver` mails it to them."
+                );
+            } else if !json {
+                // The code names no mailbox: the hub's inbox is its only way.
+                eprintln!(
+                    "Kept at the hub for the recipient to collect within {} days: \
+                     `licash-wallet payment show {id}` writes it out to hand over.",
+                    licash_api::inbox::KEPT_FOR / (24 * 60 * 60)
                 );
             }
         }
@@ -2159,12 +2166,8 @@ async fn pay(
             }
             write_payment(&paid.paid.payment, out)?;
             if !json {
-                let hand = match kept {
-                    true => "Kept at the hub for the recipient to collect, else hand the payment to them.",
-                    false => "Hand the payment to the recipient.",
-                };
                 eprintln!(
-                    "payment ready  {}\nfee            {fee}\n{hand}",
+                    "payment ready  {}\nfee            {fee}\nHand the payment to the recipient.",
                     say::sat(amount)
                 );
             }
