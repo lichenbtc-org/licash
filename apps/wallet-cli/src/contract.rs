@@ -766,6 +766,7 @@ pub async fn force_close(
     chain: Option<&str>,
     id: &str,
     fee_rate: Option<u64>,
+    trial: recovery::Trial,
     json: bool,
 ) -> anyhow::Result<()> {
     let chain = node(chain)?;
@@ -782,7 +783,7 @@ pub async fn force_close(
             );
         }
     }
-    let forced = recovery::force_close(wallet, &chain, path, &id, rate).await?;
+    let forced = recovery::force_close_with(wallet, &chain, path, &id, rate, trial).await?;
     show(json, recovery_json(&forced), recovery_line(&forced));
     Ok(())
 }

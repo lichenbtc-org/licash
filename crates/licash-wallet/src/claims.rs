@@ -1111,6 +1111,42 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
+    /// Notes of the keyset of id `keyset` the wallet already spent, in
+    /// payments its hub finished, worth `cap` sat at most in `max` notes at
+    /// most, as a claim's share takes them: for a claim of more than she
+    /// holds, which her hub answers with their spends (a test of disputes).
+    /// Only read: nothing is taken, so nothing is ever given back, and the
+    /// notes stay spent whatever the claim comes to.
+    pub fn spent_notes(
+        &self,
+        keyset: &[u8; 32],
+        cap: u64,
+        max: usize,
+    ) -> Result<Vec<ClaimNote>, Error> {
+        if cap == 0 || max == 0 {
+            return Ok(Vec::new());
+        }
+        let keyset = self.keyset_of(keyset)?;
+        self.store.read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT n.y, n.denom FROM notes n JOIN sends s ON s.id = n.spent_by
+                 WHERE n.keyset = ?1 AND n.spent_kind = ?2 AND s.done_at IS NOT NULL
+                    AND n.denom >= 1000
+                 ORDER BY n.denom DESC, n.y",
+            )?;
+            let rows = stmt.query_map(params![keyset.id(), crate::Spender::Send.name()], |r| {
+                let denom = crate::store::msat(r.get::<_, i64>(1)?);
+                Ok((r.get::<_, [u8; 33]>(0)?, denom.sat_floor()))
+            })?;
+            let stock = rows.collect::<Result<Vec<_>, _>>()?;
+            let denoms: Vec<u64> = stock.iter().map(|(_, d)| *d).collect();
+            share(&denoms, cap, max)
+                .into_iter()
+                .map(|i| claim_note(c, &keyset, &stock[i].0))
+                .collect()
+        })
+    }
+
     /// Give back the notes the recovery of contract `id` took, for it was
     /// given up before its request was signed: how many.
     /// The lock refunds it took are given back too.

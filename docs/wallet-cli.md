@@ -560,6 +560,33 @@ anchor and that coin, at the chain's estimate for the blocks left before
 the hub's payout becomes valid, made again at a higher rate while it is in
 no block, and paying at most what the challenge wins.
 
+To try a dispute on a test network (refused on Bitcoin's, and only as a
+forced close starts), `contract force-close` takes three switches:
+
+- `--dispute` asks the hub, before any note is taken, to dispute the claim
+  though it is owed whole, signed with the contract's claim key. Only a hub
+  whose `/v1/info` names the feature `forced-disputes` takes it
+  ([docs/hub.md](hub.md), "Disputes on request"); any other refuses it, and
+  the close is given up with nothing spent. The hub answers that the claim
+  is owed nothing, the wallet contests, and its timeout pays the whole
+  claim and the hub's reserve. Keep running `contract recoveries --chain`
+  until it is `done`: an answer left uncontested pays nothing.
+- `--overclaim` claims, besides the wallet's notes, notes it already spent
+  in payments its hub finished, as many as the cap leaves room for. They
+  stay spent whatever comes of the claim. The hub answers with their
+  spends, the wallet finds the answer borne out, and the claim is paid
+  what the wallet's own notes recover. Refused if it spent none.
+- `--contest-anyway` contests the hub's answer even where its evidence
+  bears it out, for the hub to prove it: the claim is paid what the proof
+  shows.
+
+For example, on signet:
+
+```sh
+licash-wallet contract force-close 3f2a --chain $CHAIN --overclaim --contest-anyway
+licash-wallet contract recoveries --chain $CHAIN   # until done
+```
+
 `discover` lists the hubs announced on Nostr, at the URLs that answer as
 the hub that announced them; with `--swaps`, the swap providers; with
 `--bridges`, the NWC bridges open to anyone, those at hubs the wallet

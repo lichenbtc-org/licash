@@ -346,9 +346,42 @@ const ALLOW_FEE: &str = "contract allow-fee";
 /// read as such until the recovery's next step records its own.
 const ALLOW_FEE_BEFORE: &str = "allow-publication-fee";
 
+/// What she asks of her forced close to try a dispute, on a test network
+/// only ([`force_close_with`]): kept with her recovery as it starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Trial {
+    /// Ask the hub to dispute her claim though it is owed whole
+    /// ([`crate::DISPUTE`]), before any note of hers is taken: a hub that
+    /// offers it responds that her claim is owed nothing, she contests,
+    /// and its timeout pays her claim and the hub's reserve.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dispute: bool,
+    /// Claim, besides her notes, notes of hers she already spent, as many
+    /// as her claim has room for: the hub responds with their spends, and
+    /// her claim is paid what is left.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub overclaim: bool,
+    /// Contest the hub's response even where its evidence bears it out,
+    /// for the hub to prove it: she is paid what its proof shows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub contest_anyway: bool,
+}
+
+impl Trial {
+    fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct State {
+    /// What she asked of it to try a dispute ([`Trial`]): written only of
+    /// a recovery that asked something, so that one that did not reads as
+    /// ever in a release before.
+    #[serde(skip_serializing_if = "Trial::is_none")]
+    trial: Trial,
     notes: Vec<String>,
     amount: u32,
     /// The whole public Filing, not just its signed claim.
@@ -667,12 +700,35 @@ pub async fn force_close<T: Transport, C: Chain>(
     id: &[u8; 32],
     rate: FeeRate,
 ) -> Result<Recovery> {
+    force_close_with(wallet, chain, wallet_file, id, rate, Trial::default()).await
+}
+
+/// [`force_close`], trying a dispute as `trial` asks: on a test network
+/// only, and only as her recovery starts.
+pub async fn force_close_with<T: Transport, C: Chain>(
+    wallet: &Wallet<T>,
+    chain: &C,
+    wallet_file: &std::path::Path,
+    id: &[u8; 32],
+    rate: FeeRate,
+    trial: Trial,
+) -> Result<Recovery> {
+    ensure!(
+        trial.is_none() || wallet.network() != ChainProfile::Core30Mainnet,
+        "disputes are tried on test networks only"
+    );
     let store = Store::existing(wallet_file)?.context("no contracts")?;
     let contract = store
         .list()?
         .into_iter()
         .find(|c| &c.id == id)
         .context("no such contract")?;
+    // Before anything of a recovery under way moves on.
+    ensure!(
+        trial.is_none()
+            || (store.recovery(id)?).is_none_or(|r| r.stage == Stage::GivingUp.as_str()),
+        "its recovery is under way: what it tries was set as it started"
+    );
     if store
         .recovery(id)?
         .is_some_and(|r| r.stage == Stage::GivingUp.as_str())
@@ -712,12 +768,11 @@ pub async fn force_close<T: Transport, C: Chain>(
             "its protection ended at block {}",
             contract.assert_height
         );
-        store.start_recovery(
-            id,
-            FORMAT,
-            Stage::Claiming.as_str(),
-            &State::default().encode(),
-        )?;
+        let state = State {
+            trial,
+            ..State::default()
+        };
+        store.start_recovery(id, FORMAT, Stage::Claiming.as_str(), &state.encode())?;
     }
     Run::load(wallet, chain, &store, wallet_file, id, rate)
         .await?
@@ -1139,6 +1194,11 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
                 return Ok(());
             }
             let mut state = State::decode(&row)?;
+            // As it was started ([`force_close_with`]), whatever wrote it.
+            ensure!(
+                state.trial.is_none() || self.wallet.network() != ChainProfile::Core30Mainnet,
+                "disputes are tried on test networks only"
+            );
             let tip = self.chain.height().await.map_err(|e| anyhow!(e))?;
             if let Some(stood) = self.reorganized(stage, tip).await? {
                 let to = rewind(stage, &mut state, stood);
@@ -1298,6 +1358,15 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
     async fn claim(&self, state: &mut State, tip: u32) -> Result<Next> {
         // Before any note of hers is taken.
         self.o.forcible()?;
+        // Asked of the hub before her notes are taken too: refused, her
+        // recovery is given up, nothing of hers spent ([`Trial::dispute`]).
+        if state.trial.dispute {
+            if let Err(e) = self.ask_dispute().await {
+                let why = format!("the hub did not take her request to dispute her claim: {e:#}");
+                self.give_back(&why)?;
+                bail!(why);
+            }
+        }
         let parts = self.o.base.parts();
         let keyset = *parts.keyset.id();
         let funded = super::funded::unreceived(self.wallet, self.o.funded.as_ref())?;
@@ -1355,6 +1424,20 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
             }
             self.took
                 .store(!(notes.is_empty() && locks.is_empty()), Ordering::SeqCst);
+        }
+        // Past what she holds, notes she spent ([`Trial::overclaim`]): only
+        // read, never taken, so found again as here until her claim is
+        // filed, and spent still whatever it comes to.
+        if state.trial.overclaim {
+            let (cap, max) = left_of(&self.own_slot()?, &notes, &locks);
+            let spent = self.wallet.spent_notes(&keyset, cap, max)?;
+            if spent.is_empty() {
+                let why = "no note she spent, or no room left in her claim for one, to claim \
+                           beyond what she holds";
+                self.give_back(why)?;
+                bail!(why);
+            }
+            notes.extend(spent);
         }
         if notes.is_empty() && locks.is_empty() && funded.is_empty() {
             self.give_back("no notes at its hub to claim")?;
@@ -2641,6 +2724,15 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
                 Ok(verdict) => state.accepted = verdict,
                 Err(e) => self.trouble(format!("her check of the hub's response failed: {e:#}")),
             }
+            // Borne out, and contested still, as she asked: for the hub to
+            // prove it ([`Trial::contest_anyway`]).
+            if state.accepted == Some(true) && state.trial.contest_anyway {
+                tracing::warn!(
+                    id = %crate::hex_id(&self.id),
+                    "the hub's response is borne out: she contests it as she asked (a test)"
+                );
+                state.accepted = Some(false);
+            }
             if state.accepted.is_none() && !may_wait {
                 self.trouble("the hub's response is not borne out in time: she contests it".into());
                 state.accepted = Some(false);
@@ -2691,6 +2783,22 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         let bytes = super::fold::post(self.wallet, &hub, &url, body).await?;
         ensure!(bytes.len() == 96, "{} bytes, not π2 and π3", bytes.len());
         self.o.verify_assertion_with(assertion, &bytes)
+    }
+
+    /// Ask the hub to dispute her claim though it is owed whole
+    /// ([`crate::DISPUTE`]), signed as the contract's claim key: refused by
+    /// a hub that does not offer it.
+    async fn ask_dispute(&self) -> Result<()> {
+        let hub = self.hub_url()?;
+        let url = format!(
+            "{hub}{}",
+            crate::DISPUTE.replace("{id}", &crate::hex_id(&self.id))
+        );
+        let body = (self.keys)
+            .sign_as_claim(&crate::dispute_digest(&self.id))
+            .to_vec();
+        super::fold::post(self.wallet, &hub, &url, body).await?;
+        Ok(())
     }
 
     /// The hub's address her contract was opened with.
@@ -3847,6 +3955,44 @@ mod tests {
         row.state = vec![];
         assert!(State::decode(&row).is_err());
     }
+    /// What a recovery tries ([`Trial`]) is written only if it tries
+    /// something: one that tries nothing reads as a release before wrote
+    /// it, and one a release before wrote reads as trying nothing.
+    #[test]
+    fn a_trial_is_written_only_of_a_recovery_that_tries_one() {
+        let row = |state: Vec<u8>| RecoveryRow {
+            id: [1; 32],
+            format: FORMAT,
+            stage: Stage::Claiming.as_str().into(),
+            irrevocable: false,
+            error: None,
+            state,
+            created_at: 0,
+        };
+        let plain = State::default().encode();
+        assert!(!String::from_utf8_lossy(&plain).contains("trial"));
+        assert!(State::decode(&row(br#"{"notes":[]}"#.to_vec()))
+            .unwrap()
+            .trial
+            .is_none());
+        let trial = Trial {
+            dispute: true,
+            overclaim: false,
+            contest_anyway: true,
+        };
+        let tried = State {
+            trial,
+            ..State::default()
+        }
+        .encode();
+        let written = String::from_utf8_lossy(&tried);
+        assert!(
+            written.contains(r#""trial":{"dispute":true,"contest_anyway":true}"#),
+            "{written}"
+        );
+        assert_eq!(State::decode(&row(tried)).unwrap().trial, trial);
+    }
+
     #[test]
     fn a_fold_is_written_only_once_signed_so_a_forced_close_reads_as_before() {
         let row = |stage: Stage, state: Vec<u8>| RecoveryRow {

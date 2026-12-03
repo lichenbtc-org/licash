@@ -359,3 +359,39 @@ async fn notes_below_a_satoshi_are_never_claimed_alone() {
     assert!(denominations(&claimed).iter().all(|d| d.is_whole_sat()));
     assert_eq!(available(&p.wallet), Msat::from_msat(1_100));
 }
+
+/// The notes a payment of hers spent, read for a claim of more than she
+/// holds (a test of disputes): those of a whole satoshi and more, its hub
+/// done with the payment, never those a claim took; reading them takes
+/// nothing.
+#[tokio::test]
+async fn the_notes_she_spent_are_read_for_an_overclaim_and_left_spent() {
+    let net = network();
+    // 64 + 32.
+    let p = party(&net, 1, &[96]).await;
+    let w = &p.wallet;
+    assert!(w.spent_notes(&p.keyset, 1_000, 32).unwrap().is_empty());
+    let to = party(&net, 2, &[]).await.wallet.address();
+    w.send(HUB, &to, Msat::sats(40)).await.unwrap();
+    let before = available(w);
+    let spent = w.spent_notes(&p.keyset, 1_000, 32).unwrap();
+    let total: Msat = denominations(&spent).into_iter().sum();
+    assert!(total >= Msat::sats(42), "{total:?}");
+    assert!(denominations(&spent)
+        .iter()
+        .all(|d| [Msat::sats(64), Msat::sats(32)].contains(d)));
+    assert!(w.spent_notes(&p.keyset, 0, 32).unwrap().is_empty());
+    assert!(w.spent_notes(&p.keyset, 1_000, 0).unwrap().is_empty());
+    // Read only: nothing taken, nothing to give back.
+    assert_eq!(available(w), before);
+    assert!(w.claimed_notes(&ID, &p.keyset).unwrap().is_empty());
+    // A claim's own notes are not among them.
+    let claimed = w.claim_notes(&ID, &[slot(&p, ID, 1_000, 32)]).unwrap();
+    assert!(!claimed.is_empty());
+    assert_eq!(
+        denominations(&w.spent_notes(&p.keyset, 1_000, 32).unwrap()),
+        denominations(&spent)
+    );
+    assert_eq!(w.unclaim_notes(&ID).unwrap(), claimed.len());
+    assert_eq!(available(w), before);
+}

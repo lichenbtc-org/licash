@@ -654,6 +654,21 @@ enum ContractCommand {
         /// The chain to read and broadcast to.
         #[arg(long, env = "LICASH_WALLET_CHAIN")]
         chain: Option<String>,
+        /// Test networks only: ask the hub to dispute the claim though it
+        /// is owed whole, as a dishonest hub would. Only a hub naming the
+        /// `forced-disputes` feature takes it; the wallet contests, and the
+        /// contest's timeout pays the claim and the hub's reserve.
+        #[arg(long)]
+        dispute: bool,
+        /// Test networks only: claim, besides the wallet's notes, notes it
+        /// already spent, as many as the claim has room for. The hub
+        /// responds with their spends, and the claim is paid what is left.
+        #[arg(long)]
+        overclaim: bool,
+        /// Test networks only: contest the hub's response even where its
+        /// evidence bears it out, for the hub to prove it.
+        #[arg(long)]
+        contest_anyway: bool,
     },
     /// The contracts forced closed, carried on.
     ///
@@ -1572,10 +1587,18 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     id,
                     fee_rate,
                     chain,
+                    dispute,
+                    overclaim,
+                    contest_anyway,
                 },
         } => {
-            return contract::force_close(&wallet, &path, chain.as_deref(), &id, fee_rate, json)
-                .await;
+            let trial = licash_contracts::holder::recovery::Trial {
+                dispute,
+                overclaim,
+                contest_anyway,
+            };
+            let chain = chain.as_deref();
+            return contract::force_close(&wallet, &path, chain, &id, fee_rate, trial, json).await;
         }
         Command::Contract {
             command: ContractCommand::Recoveries { fee_rate, chain },

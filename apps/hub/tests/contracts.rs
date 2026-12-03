@@ -8240,3 +8240,170 @@ async fn a_force_close_claims_a_deposit_its_hub_kept_once_activated_at_depth() -
     );
     Ok(())
 }
+
+/// A contract of cap 131 071 sat at a hub that answers and disputes up to
+/// one claim on request ([`Openings::dispute_on_request`]), four notes of
+/// 32 768 in her wallet, one of them paid away first if `paid`: forced
+/// closed trying `trial`, its request mined. With it, what her notes
+/// recovered before she forced it closed.
+async fn tried(
+    seed: [u8; 32],
+    paid: bool,
+    trial: licash_contracts::holder::recovery::Trial,
+) -> Result<(Stale, licash_contracts::holder::recovery::Recovery, u64)> {
+    use licash_contracts::holder::recovery::{self, Stage};
+
+    let rt = Regtest::start_standard()?;
+    let dir = tempfile::tempdir()?;
+    let at = dir.path().join("hub");
+    let (url, source, hub, openings) = hub_answering_with(&rt, &at, Some(STALE_RANGE)).await?;
+    let chain = Node(source.clone());
+    let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, seed, &[COIN, COIN]).await?;
+    let file = mine.join("wallet.sqlite");
+    let chosen = Ask {
+        cap: Some(131_071),
+        inbound: 0,
+        ..ask()
+    };
+    let opened = holder::open(&wallet, &chain, &file, &url, chosen).await?;
+    let rate = bitcoin::FeeRate::from_sat_per_vb(2).context("a rate")?;
+    funded_in(&rt, &hub, &source, &wallet, &chain, &file).await?;
+    for _ in 0..4 {
+        let payment = pay(&hub, &at.join("seed"), &url, &wallet.address(), 32_768)?;
+        wallet.receive(&payment)?;
+    }
+    rt.mine(1)?;
+    holder::resume(&wallet, &chain, &file).await?;
+    if paid {
+        let bob = licash::address::OwnerKeys::from_seed(&[0xbb; 32])?.address();
+        wallet.send(&url, &bob, Msat::sats(32_768)).await?;
+    }
+    let own = recoverable(&wallet, &mine, rt.height()?)?[&opened.id];
+
+    // Asked of a hub that disputes nothing on request: refused, and her
+    // recovery given up, nothing of hers taken.
+    let held = available(&wallet)?;
+    if trial.dispute {
+        let refused = recovery::force_close_with(&wallet, &chain, &file, &opened.id, rate, trial)
+            .await
+            .err()
+            .context("a hub disputing nothing on request took her request")?;
+        ensure!(
+            format!("{refused:#}").contains("did not take her request"),
+            "{refused:#}"
+        );
+        ensure!(available(&wallet)? == held, "her notes taken");
+        ensure!(recovery::recoveries(&file)?.is_empty());
+    }
+    openings.dispute_on_request(1).await?;
+    let info = Http::new(None)?
+        .request(&format!("{url}{}", licash_api::INFO), None)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let info: licash_api::Info = serde_json::from_slice(&info.body)?;
+    ensure!(
+        info.features
+            .iter()
+            .any(|f| f == licash_api::FEATURE_FORCED_DISPUTES),
+        "{:?}",
+        info.features
+    );
+
+    let forced =
+        recovery::force_close_with(&wallet, &chain, &file, &opened.id, rate, trial).await?;
+    ensure!(forced.stage == Stage::Claimed, "{forced:?}");
+    // Asked again of a recovery under way: refused, it as it was.
+    let again = recovery::force_close_with(&wallet, &chain, &file, &opened.id, rate, trial).await;
+    ensure!(again.is_err(), "{again:?}");
+    rt.mine_to_height(forced.next_at.context("no lock")? - 1)?;
+    recovery::advance(&wallet, &chain, &file, rate).await?;
+    rt.mine(1)?;
+    let s = Stale {
+        rt,
+        _dir: dir,
+        hub,
+        openings,
+        chain,
+        wallet,
+        mine,
+        rate,
+    };
+    Ok((s, forced, own))
+}
+
+/// Her claim, owed whole, at a hub she asked to dispute it (a test of her
+/// contest): it responds that her claim is owed nothing, she contests,
+/// the hub asserts nothing, and her contest's timeout pays her all she
+/// claimed and the hub's reserve. A hub not offering it refuses her
+/// request, her recovery given up before any note of hers is taken.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bitcoind and a release build"]
+async fn a_hub_asked_to_dispute_her_whole_claim_loses_to_her_contest() -> Result<()> {
+    use licash_contracts::holder::recovery::Trial;
+
+    let trial = Trial {
+        dispute: true,
+        ..Trial::default()
+    };
+    let (s, forced, _) = tried([50; 32], false, trial).await?;
+    ensure!((forced.claimed, forced.notes) == (131_071, 4), "{forced:?}");
+    let done = played(&s, |_| true).await?;
+    ensure!(done.response.is_some(), "not disputed: {done:?}");
+    ensure!(done.corrected == Some(0), "{done:?}");
+    ensure!(done.assertion.is_none(), "{done:?}");
+    ensure!(done.timeout.is_some(), "not her timeout: {done:?}");
+    let received = done.received.context("nothing received")?;
+    ensure!(
+        received > 131_071,
+        "{received} of a claim of 131071: {done:?}"
+    );
+    Ok(())
+}
+
+/// Her claim of more than she holds, notes she spent claimed beside her
+/// own (a test of disputes): the hub responds with their spends, she finds
+/// its response borne out, and is paid what her own notes recover. The
+/// notes she spent stay spent.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bitcoind and a release build"]
+async fn an_overclaim_of_notes_she_spent_is_paid_what_her_own_recover() -> Result<()> {
+    use licash_contracts::holder::recovery::Trial;
+
+    let trial = Trial {
+        overclaim: true,
+        ..Trial::default()
+    };
+    let (s, forced, own) = tried([51; 32], true, trial).await?;
+    ensure!(own < 131_071 && forced.claimed > own, "{own}: {forced:?}");
+    let held = available(&s.wallet)?;
+    let done = played(&s, |_| true).await?;
+    ensure!(done.corrected == Some(own), "{own}: {done:?}");
+    ensure!(
+        done.assertion.is_none() && done.challenge.is_none(),
+        "{done:?}"
+    );
+    ensure!(done.payout.is_some() && done.timeout.is_none(), "{done:?}");
+    ensure!(available(&s.wallet)? == held, "a spent note back");
+    Ok(())
+}
+
+/// Her overclaim, its response borne out, contested still as she asked:
+/// the hub proves it, and she is paid what its proof shows.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bitcoind and a release build"]
+async fn a_response_borne_out_and_contested_anyway_is_proven() -> Result<()> {
+    use licash_contracts::holder::recovery::Trial;
+
+    let trial = Trial {
+        overclaim: true,
+        contest_anyway: true,
+        ..Trial::default()
+    };
+    let (s, forced, own) = tried([52; 32], true, trial).await?;
+    ensure!(forced.claimed > own, "{own}: {forced:?}");
+    let done = played(&s, |_| true).await?;
+    ensure!(done.assertion.is_some() && done.proved, "{done:?}");
+    ensure!(done.corrected == Some(own), "{own}: {done:?}");
+    ensure!(done.payout.is_some() && done.timeout.is_none(), "{done:?}");
+    Ok(())
+}
