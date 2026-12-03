@@ -198,7 +198,10 @@ past the payment stays there, apart from the hubs added, until `hub add`:
 
 Normal output stays short: `balance` shows the available amount and any
 pending or uncounted funds; `balance --details` adds the full per-hub
-breakdown. `pay` reports where the payment went (kept at the hub, or sent
+breakdown. Coins found on Bitcoin and free to send or move show on a line
+of their own, `on Bitcoin`, outside the total and its `--json` rows until
+`onchain move` makes them notes: as the last scan found them, since
+`balance` reads no chain. `pay` reports where the payment went (kept at the hub, or sent
 to the mailbox) and the fee bound (sat and a percentage of the payment),
 not whether the recipient has collected it yet; `payment deliver` says how many
 payments are still on their way.
@@ -302,6 +305,9 @@ seed new: its first scan reads no older block (one from a Mutinynet hub's
 first tweaks took 40 minutes). Should the chain not answer, or be of
 another network than `--network`, `init` warns and the wallet looks from
 the hubs' first tweaks, as one made without it.
+A scan says what it found in the blocks it looked in, then the coins held
+free (`holding`), those found by an earlier scan or by another command
+looking for coins first included.
 `onchain coins`
 lists the coins, `onchain send <to> <amount>` pays an address, a silent
 payment address or a code on Bitcoin, and `onchain move --via <provider>`
