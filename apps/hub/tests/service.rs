@@ -889,6 +889,26 @@ async fn locks_out_of_the_hubs_terms_or_view_are_problems() {
     assert_eq!(code(problem), Code::Unavailable);
 }
 
+/// Its info tells the protocol it speaks and its software's name and
+/// major version; its revision only if its operator asks it to.
+#[tokio::test]
+async fn its_info_tells_its_protocol_and_software_its_revision_if_asked() {
+    let mut service = service(0);
+    let info = service.info().await;
+    assert_eq!(info.protocol, Some(licash_api::PROTOCOL));
+    let software = info.software.expect("its software");
+    assert_eq!(software.name, "licash-hub");
+    assert_eq!(software.version, env!("CARGO_PKG_VERSION_MAJOR"));
+    assert_eq!(software.revision, None);
+    let services = licash_hub_service::Services {
+        revision: Some("0123abc".into()),
+        ..Default::default()
+    };
+    service.app = licash_hub_service::router(service.hub.clone(), services);
+    let told = service.info().await.software.expect("its software");
+    assert_eq!(told.revision.as_deref(), Some("0123abc"));
+}
+
 #[tokio::test]
 async fn its_info_names_the_urls_it_is_reached_at_once_known() {
     let mut service = service(0);

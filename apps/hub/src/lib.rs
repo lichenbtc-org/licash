@@ -230,6 +230,10 @@ pub struct Services {
     pub urls: Arc<std::sync::RwLock<Vec<String>>>,
     /// The proxies in front of it whose clients it admits by.
     pub ingress: Arc<Ingress>,
+    /// The revision it was built of, told in its info's
+    /// [`licash_api::Software`] if its operator asks it to: else none, as
+    /// a revision tells anyone which hubs a flaw found in it is in.
+    pub revision: Option<String>,
 }
 
 /// What a hub responding only serves ([`HEALTH`]): nothing a wallet asks
@@ -409,6 +413,11 @@ async fn info(State((hub, services)): State<(Arc<Hub>, Services)>) -> Answer<Inf
     info.deposits = services.deposits.map(|deposits| deposits.advertise());
     info.contracts = services.contracts.map(|openings| openings.advertise());
     info.relays = services.relays;
+    info.software = Some(licash_api::Software {
+        name: "licash-hub".into(),
+        version: env!("CARGO_PKG_VERSION_MAJOR").into(),
+        revision: services.revision,
+    });
     info.urls = (services.urls.read()).map_or_else(|e| e.into_inner().clone(), |urls| urls.clone());
     Ok(Json(info))
 }

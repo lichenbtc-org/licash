@@ -1,6 +1,8 @@
 //! The Licash hub API, version 1: JSON bodies that carry the protocol's
 //! canonical bytes as hex, the paths they go to and the problems a hub
 //! answers with. The transport is the application's: HTTP over TCP or Tor.
+//! Which version of the whole protocol a hub speaks is [`PROTOCOL`], told
+//! in its [`Info::protocol`].
 //!
 //! | Path        | Body       | Answer      |
 //! |-------------|------------|-------------|
@@ -448,8 +450,38 @@ impl Locks {
     }
 }
 
+/// The version of the Licash protocol this crate speaks, for any
+/// implementation to name: the JSON bodies here, the notes they carry, the
+/// messages opening a contract and the contracts' transactions and
+/// programs. Raised with any change to them that one side speaking the
+/// version before cannot take; a change both take (a field one may leave
+/// out, a [`Info::features`] named) leaves it.
+pub const PROTOCOL: u32 = 1;
+
+/// The software a hub runs, as it tells in its [`Info::software`]: its
+/// name and major version alone, its revision only if its operator asks
+/// it to tell it, since a revision tells anyone which hubs a flaw found
+/// in it is in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Software {
+    pub name: String,
+    /// Its major version only, such as `0`.
+    pub version: String,
+    /// The revision it was built of, a commit, say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Info {
+    /// The [`PROTOCOL`] the hub speaks. None from hubs older than its
+    /// telling, whose version is not known. Not part of its
+    /// [`Info::identity`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<u32>,
+    /// The software the hub runs. Not part of its [`Info::identity`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software: Option<Software>,
     pub keysets: Vec<Hex>,
     pub address: Address,
     pub fees: Fees,
@@ -507,6 +539,8 @@ pub struct Info {
 impl Info {
     pub fn new(keysets: &[Keyset], address: Address, fees: Fees, locks: Option<Locks>) -> Self {
         Self {
+            protocol: Some(PROTOCOL),
+            software: None,
             keysets: keysets.iter().map(|k| Hex(k.to_bytes())).collect(),
             address,
             fees,

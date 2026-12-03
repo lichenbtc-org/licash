@@ -166,6 +166,7 @@ impl Net {
             contracts: None,
             urls: Default::default(),
             ingress: Default::default(),
+            revision: None,
         };
         let down = net.down.clone();
         let app = licash_hub_service::router(net.hub.clone(), services).layer(

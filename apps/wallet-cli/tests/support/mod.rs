@@ -385,6 +385,7 @@ impl Server {
                             contracts: None,
                             urls: Default::default(),
                             ingress: Default::default(),
+                            revision: None,
                         },
                     ),
                 )

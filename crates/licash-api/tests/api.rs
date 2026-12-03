@@ -1791,6 +1791,42 @@ fn a_later_versions_codes_states_and_features_read_as_unknown_or_ignored() {
     assert_eq!(read.features, ["prepay"]);
 }
 
+/// A hub tells the protocol it speaks and the software it runs, neither
+/// of them part of its identity; an older hub telling neither is read as
+/// one whose protocol is not known, rather than refused.
+#[test]
+fn a_hubs_protocol_and_software_are_told_beside_its_identity() {
+    let owner = OwnerKeys::from_seed(&[1; 32]).unwrap();
+    let network = ChainProfile::Core30DefaultRegtest;
+    let mut info = Info::new(&[], owner.address(), Fees::default(), None);
+    assert_eq!(info.protocol, Some(licash_api::PROTOCOL));
+    let identity = info.identity(network).unwrap();
+    info.software = Some(licash_api::Software {
+        name: "licash-hub".into(),
+        version: "0".into(),
+        revision: None,
+    });
+    let json = serde_json::to_value(&info).unwrap();
+    assert_eq!(json["protocol"], 1);
+    assert_eq!(
+        json["software"],
+        serde_json::json!({"name": "licash-hub", "version": "0"})
+    );
+    let read: Info = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(read.software, info.software);
+    info.protocol = Some(2);
+    info.software.as_mut().unwrap().revision = Some("abc".into());
+    assert_eq!(info.identity(network).unwrap(), identity);
+    // An older hub's info.
+    let mut older = json;
+    let fields = older.as_object_mut().unwrap();
+    fields.remove("protocol");
+    fields.remove("software");
+    let read: Info = serde_json::from_value(older).unwrap();
+    assert_eq!(read.identity(network).unwrap(), identity);
+    assert_eq!((read.protocol, read.software), (None, None));
+}
+
 /// A hub's info is read with its first [`licash_api::MAX_RELAYS`] mailbox
 /// relays only: a hub naming more has its wallets and their payers reach
 /// no more than so many. Its identity does not cover them.

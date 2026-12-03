@@ -29,6 +29,21 @@ use licash_hub_service::{
 };
 use licash_nostr::Route;
 
+/// The revision the hub tells in its info: this build's
+/// (`LICASH_REVISION` at build time) if `tell` and it has one.
+fn revision(tell: bool) -> Option<String> {
+    if !tell {
+        return None;
+    }
+    let rev = option_env!("LICASH_REVISION")
+        .map(str::trim)
+        .filter(|rev| !rev.is_empty());
+    if rev.is_none() {
+        tracing::warn!("--tell-revision: this build has no revision to tell (no LICASH_REVISION)");
+    }
+    rev.map(str::to_owned)
+}
+
 /// The image of the prover machines rented run, of this build's revision
 /// (`LICASH_REVISION` at build time, as CI publishes the image, tagged
 /// `sha-` and its first 7 digits), if it has one.
@@ -1022,6 +1037,13 @@ enum Command {
         #[arg(long, env = "LICASH_HUB_ALLOW_UNBACKED_LOCKS",
               value_parser = clap::builder::BoolishValueParser::new())]
         allow_unbacked_locks: bool,
+        /// Tell in `/v1/info` the revision the hub was built of
+        /// (`LICASH_REVISION` at build time), beside its name and major
+        /// version: off by default, as a revision tells anyone which hubs
+        /// a flaw found in it is in.
+        #[arg(long, env = "LICASH_HUB_TELL_REVISION",
+              value_parser = clap::builder::BoolishValueParser::new())]
+        tell_revision: bool,
         /// Notify only of these kinds of event [default: all but locked].
         #[arg(long, value_name = "KIND", env = "LICASH_HUB_NOTIFY_KINDS", value_delimiter = ',',
               value_parser = clap::builder::PossibleValuesParser::new(notify::KINDS))]
@@ -1228,6 +1250,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             onion,
             onion_pow,
             allow_unbacked_locks,
+            tell_revision,
             notify_kinds,
             respond_only,
         } => {
@@ -1536,6 +1559,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 contracts,
                 urls: urls.clone(),
                 ingress: Arc::new(licash_hub_service::Ingress::new(ingress.trusted_proxies)),
+                revision: revision(tell_revision),
             };
             let router = match respond_only {
                 true => licash_hub_service::responding(hub.clone()),
@@ -2434,6 +2458,21 @@ mod tests {
             let long = Cli::try_parse_from(["licash-hub", "run", "--contracts", flag, "65536"]);
             assert!(long.is_err(), "{flag}");
         }
+    }
+
+    /// A hub tells its revision only if asked to.
+    #[test]
+    fn a_hub_tells_its_revision_only_if_asked() {
+        let told = |args: &[&str]| {
+            let cli = Cli::try_parse_from([&["licash-hub", "run"], args].concat()).unwrap();
+            match cli.command {
+                Command::Run { tell_revision, .. } => tell_revision,
+                _ => unreachable!(),
+            }
+        };
+        assert!(!told(&[]));
+        assert!(told(&["--tell-revision"]));
+        assert_eq!(super::revision(false), None);
     }
 
     /// Asked to respond only, a hub does so only with contracts witnessed;
