@@ -1252,12 +1252,29 @@ async fn at_hub(phone: &Phone, url: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Where the money is, from Home, then what is on Bitcoin.
+/// Where the money is, from Home, then what is on Bitcoin: its row tapped
+/// where it rests, again until that page shows (its rows, or nothing
+/// there). The Balance page grows above the row as what it holds loads or
+/// a payment is found, and a tap where the row just was lands elsewhere;
+/// the Balance page says "Onchain" too.
 async fn on_bitcoin(phone: &Phone) -> anyhow::Result<()> {
+    const ROWS: [&str; 4] = ["kept", "moving", "change", "coming"];
     phone.tap_id("balance").await?;
-    phone.tap_id("onchain").await?;
-    phone.wait("Onchain", 30).await?;
-    Ok(())
+    until("the Onchain page", 60, || async {
+        let views = phone.views().await?;
+        if views
+            .iter()
+            .any(|v| ROWS.contains(&v.id.as_str()) || v.text == "Nothing here")
+        {
+            return Ok(Some(()));
+        }
+        if views.iter().any(|v| v.id == "onchain") {
+            let row = phone.scroll_to_id("onchain").await?;
+            phone.tap_view(&row).await?;
+        }
+        Ok(None)
+    })
+    .await
 }
 
 /// A code naming only a hub it does not use, saying where to reach it:
