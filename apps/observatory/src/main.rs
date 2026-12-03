@@ -155,7 +155,9 @@ struct Run {
     /// The most probes kept, about 190 bytes each on disk: past it, the
     /// oldest of services announced are forgotten first, those configured
     /// never. The default keeps 90 days of about 190 URLs probed every
-    /// 5 minutes, in about 1 GB.
+    /// 5 minutes, in about 1 GB. Samples of terms, the history of fees and
+    /// liquidity, are kept one for 20 probes at most, about 60 bytes more
+    /// a probe (410 at worst).
     #[arg(long, env = "LICASH_OBSERVATORY_MAX_PROBES", default_value_t = 5_000_000,
           value_parser = clap::value_parser!(u64).range(1..))]
     max_probes: u64,

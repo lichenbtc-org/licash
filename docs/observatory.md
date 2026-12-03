@@ -10,7 +10,7 @@ licash-observatory --data ./observatory run --network signet --listen 0.0.0.0:83
 licash-observatory --data ./observatory run --network bitcoin,signet,mutinynet
 ```
 
-Each network is served under its name (`/signet`, `/mutinynet/hubs`), with a
+Each network is served under its name (`/signet`, `/mutinynet`), with a
 switch between them in the header; `/` leads to the first, or to the funded
 one. Each has its own records and, if funded, its own wallet, in
 `<data>/<network>/`; Tor's state is shared in `<data>/tor`. `--hub`,
@@ -73,22 +73,52 @@ given with `--hub` or `--provider`.
 
 ## What the page shows
 
-- **Overview**: a banner saying how many services answer, services up,
-  median latencies, where the time goes (Tor's setup, the round trip, the
-  service's work, in one bar), leaderboards (uptime, round trip, success of
-  measured moves) with a bar for each, and the fees of each kind of
-  payment on 10,000 sat, at their cheapest and median.
-- **Hubs** and **Swap providers**: each service's state, a strip of its
-  probes over the range (green all answered, amber some, red none), uptime,
-  round trip and terms. *Into it* is what providers can move into a hub now, in
-  all, which is the liquidity they offer it.
-- **A service's page**: its URLs, a latency chart, its terms in full
-  (Licash, Lightning, Bitcoin, protection and its interest), how far its
-  chain is behind the other hubs', and the moves that used it.
+Each network has one page, `/<network>`, for holders, providers and hubs
+alike. Its sections, in order:
 
-Uptime is the share of probes that answered. A service with fewer than
-three probes in the range is not ranked. The range is 24 hours, 7 days or
-30 days (`?range=24h|7d|30d`).
+- **What you can do**: a card for each way value moves, each direction
+  apart: pay in Licash, move to another hub, receive and pay on Bitcoin,
+  receive and pay over Lightning, receive while offline (donations), and
+  protect your notes with a contract. Each says the cheapest fee for the
+  amount chosen, of the services answering now, the largest move they say
+  they can make now, how many offer it, and small lines of both over the
+  range. An amount outside every service's limits says from or up to what
+  amount the way is offered instead of a fee. *Details* lists each
+  service's fee and limits, and charts them. With two hubs or more, a grid
+  gives the cheapest move from each hub into each other.
+- **Liquidity**: a chart over the range of what can move into hubs (the
+  notes providers hold there), out to Bitcoin, out to Lightning, and what
+  hubs lend to a contract's opening; then each hub's, with *Full* when it
+  takes no opening. Liquidity is what services advertise, not a
+  reservation.
+- **Hubs** and **Swap providers**: a card for each, with its state, a strip
+  of its probes (green all answered, amber some, red none), uptime, its fee
+  for each way it offers at the amount, and a provider's notes at each hub.
+- **Measured moves**: how the observatory's own moves went, by kind, and
+  folded, its budget and its latest moves.
+- **Reliability**: each service's probes, uptime and median round trip, and
+  where a probe's time goes (Tor's setup, the round trip, the service's
+  work).
+
+Fees are shown for 10,000, 100,000 or 1,000,000 sat
+(`?amount=10000|100000|1000000`), and charts cover 24 hours, 7 days or 30
+days (`?range=24h|7d|30d`). The fees of the past are those of the terms
+then, priced for the amount chosen now. A chart's gap is a time nothing
+was measured: no history is made up for before the observatory kept it.
+A way counts a service only while it answers.
+
+**A service's page** (`/<network>/service?id=`) has its URLs, a chart of
+its round trip and probes, what it offers at the amount and how its terms
+went, its terms in full (Licash, Lightning, Bitcoin, protection, its
+interest and what it lends), how far its chain is behind the other hubs',
+and the moves that used it. `/<network>/hubs`, `/providers` and `/moves`,
+pages of before, lead to their sections.
+
+Pages refresh every two minutes and read whole without script. The site's
+one script, `/assets/app.js`, served by the observatory itself, shows what
+a chart holds under the pointer; nothing is loaded from elsewhere.
+
+Uptime is the share of probes that answered.
 
 Terms are read part by part. A service running another version, whose info
 has a part this one cannot read, shows that part as not known, and is still
@@ -179,20 +209,42 @@ keep it small, as a hub that stops paying loses it. Pay it out with
 
 ## JSON API
 
-`GET /signet/api/v1/view?range=7d` returns everything the pages of a network
-show.
+`GET /signet/api/v1/view?range=7d&amount=10000` returns everything the
+pages of a network show. Amounts are in sat. Besides each service's health
+and terms:
+
+- `offers`: each way each service offers by its latest terms, answering or
+  not: its price, least and most amount, and the liquidity behind it.
+- `market`: the ways for `amount` (10,000 sat if not one of the three
+  shown): each with every service's quote and 48 points over the range
+  (`fee`, the cheapest; `most`, the largest move; `offered`, by how many;
+  none where nothing was measured); `pairs`, each hub into each other; and
+  `pools`, the liquidity of each kind now and over the range, in all and
+  at each hub.
+- `fees`: each way's fees on 10,000 sat, of the services answering.
+
 `GET /health` answers `ok`.
 
 ## Records
 
 `<data>/<network>/observatory.sqlite` holds the services, probes,
-terms and moves. Its schema is versioned; an observatory refuses records
+terms, samples of terms and moves. Its schema is versioned; an observatory refuses records
 written by a later version rather than misreading them. Amounts are kept
 in millisatoshis since its version 2: a file of version 1, in whole sats,
 is converted once as it is opened, so an older image no longer opens it
 (keep a copy from before the upgrade to roll back). A column added
 later (as the swap's time of a move on Bitcoin) is nullable and added when
 a file is opened, so an older image still opens the file after a rollback.
+So is a table added later: `samples`, the history of fees and liquidity,
+made empty on the first start of a version keeping it. Its charts begin
+then; an older image leaves it be, and its rows of services forgotten
+meanwhile go at the next start of a newer one.
+
+A service's terms are sampled at most once in each 30 minutes, from a probe
+that answered: its info, less what a hub says that changes each block or
+is never priced (keysets, locks, proofs), with hub addresses shortened, in
+the service's own format, so that a later observatory reads them as it
+reads infos. A sample of more than 8 KiB is not kept.
 
 Announcing is free, so the records are bounded in all, not only a service
 at a time. A probe takes about 190 bytes on disk, and the observatory keeps
@@ -203,8 +255,13 @@ the 90 days of about 190 URLs probed every 5 minutes; with more services
 watched, or a smaller disk, set it to the space allowed divided by 190
 bytes. Terms take at most 64 KiB a service for the latest, which is always
 kept, and 64 MiB in all for the older terms of announced services, the
-latest first. Under a flood of announced services answering, the history of
-announced services grows shorter; the services configured keep all theirs.
+latest first. Samples are kept for 90 days, and at most one for every 20
+probes kept (250,000 by default): past it, the oldest of announced services
+go first, those of configured services never. A sample takes about 1 to 2
+KB, so they add about 60 bytes on disk for each probe allowed (8 KiB at
+most, about 410 bytes); 250,000 hold the 90 days of about 57 services. Under
+a flood of announced services answering, the history of announced services
+grows shorter; the services configured keep all theirs.
 
 ## Docker
 
