@@ -15,6 +15,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -920,12 +921,7 @@ class Engine(context: Context) {
                 failed("the mailbox", e)
                 false
             }
-            // Full: newer mail, junk anyone may send, may hide a payment there.
-            val full = reached && locked { it.mailboxFull() }.isNotEmpty()
-            if (full) AppLog.info("a mailbox relay answered all the mail asked for: a payment may be hidden")
-            state.update {
-                it.copy(relaysReached = reached, relaysFull = full, relaysMs = collectedMs.takeIf { reached })
-            }
+            relaysStand(reached)
         }
         // Only with every coin found: a partial look could move part.
         if (caughtUp) {
@@ -953,6 +949,16 @@ class Engine(context: Context) {
         state.update { it.copy(problem = problems.firstOrNull()) }
         refresh()
         tell()
+    }
+
+    /** The mailbox's relays said `reached` or not, and full or not once reached. */
+    private suspend fun relaysStand(reached: Boolean) {
+        // Full: newer mail, junk anyone may send, may hide a payment there.
+        val full = reached && locked { it.mailboxFull() }.isNotEmpty()
+        if (full) AppLog.info("a mailbox relay answered all the mail asked for: a payment may be hidden")
+        state.update {
+            it.copy(relaysReached = reached, relaysFull = full, relaysMs = collectedMs.takeIf { reached })
+        }
     }
 
     /**
@@ -1432,7 +1438,24 @@ class Engine(context: Context) {
      * the light client started again through it. Nothing the wallet holds
      * is touched.
      */
-    suspend fun resetTor(): Result<Unit> = io {
+    suspend fun resetTor(): Result<Unit> = torAfresh(forget = true)
+
+    /**
+     * Start Tor again, as asked from its connection not connected: what it
+     * learned of the Tor network kept, the wallet opened again and the
+     * light client started again through it.
+     */
+    suspend fun restartTor(): Result<Unit> = torAfresh(forget = false)
+
+    /** Tor closed and started again, what it learned forgotten if `forget`: everything reaching through it with it. */
+    private suspend fun torAfresh(forget: Boolean): Result<Unit> = io {
+        // Once begun, finished: the screen that asked may close meanwhile.
+        withContext(NonCancellable) { torAgain(forget) }
+        refresh()
+        poke()
+    }
+
+    private suspend fun torAgain(forget: Boolean) {
         lightLock.withLock {
             mutex.withLock {
                 // The light client and the wallet reach everything through Tor.
@@ -1441,11 +1464,15 @@ class Engine(context: Context) {
                 wallet = null
                 closeTor()
                 try {
-                    // Where it is kept, and where an earlier version kept it.
-                    for (dir in listOf(File(files, "tor"), File(walletDir, "tor"))) {
-                        for (part in listOf("state", "cache")) File(dir, part).deleteRecursively()
+                    if (forget) {
+                        // Where it is kept, and where an earlier version kept it.
+                        for (dir in listOf(File(files, "tor"), File(walletDir, "tor"))) {
+                            for (part in listOf("state", "cache")) File(dir, part).deleteRecursively()
+                        }
+                        AppLog.info("Tor's state forgotten")
+                    } else {
+                        AppLog.info("Tor started again, as asked")
                     }
-                    AppLog.info("Tor's state forgotten")
                 } finally {
                     if (walletExists(walletDir)) wallet = configured(Wallet.open(walletDir, tor()))
                 }
@@ -1453,8 +1480,52 @@ class Engine(context: Context) {
             state.update { it.copy(torStatus = null) }
             startLight()
         }
-        refresh()
+    }
+
+    /**
+     * Start the light client again, as asked from its connection not up to
+     * date: its blocks and what it found kept, its nodes looked for anew.
+     */
+    suspend fun restartLight(): Result<Unit> = io {
+        // Once begun, finished: never left stopped should the screen close.
+        withContext(NonCancellable) {
+            lightLock.withLock {
+                // Between wallet calls: one may be reading through it.
+                mutex.withLock { stopLight() }
+                AppLog.info("the light client started again, as asked")
+                startLight()
+            }
+        }
         poke()
+    }
+
+    /**
+     * Ask the hub at `url` again now, as asked from its connection: even
+     * one not answering lately, that the rounds pass over for a while.
+     * Whether it answered is said in the connections either way.
+     */
+    suspend fun reachHub(url: String): Result<Unit> {
+        val asked = addHub(url)
+        asked.onFailure { e ->
+            AppLog.warn("reaching $url, as asked", e)
+            state.update { it.copy(hubsReached = it.hubsReached + (url to false)) }
+        }
+        return asked.map { }
+    }
+
+    /**
+     * Look in the mailbox now, as asked from its relays' connection: what
+     * is there taken, and whether they answered said.
+     */
+    suspend fun reachRelays(): Result<Unit> = io {
+        val got = try {
+            collect()
+        } catch (e: LicashException) {
+            relaysStand(false)
+            throw e
+        }
+        relaysStand(true)
+        if (got) refresh()
     }
 
     /** The wallet a full backup `from` holds, of its own network. Never over a wallet there. */

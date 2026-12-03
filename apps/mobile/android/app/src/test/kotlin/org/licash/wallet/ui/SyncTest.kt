@@ -306,4 +306,33 @@ class SyncTest {
         assertFalse(behind(Ui(chain = caughtUp)))
         assertTrue(behind(Ui(chain = ChainStatus())))
     }
+
+    @Test
+    fun a_tap_reconnects_a_hub_or_the_relays_whenever_and_tor_or_bitcoin_only_while_not_up() {
+        val ui = Ui(chain = caughtUp, hubs = listOf(hub().copy(mailbox = true)), scan = scan(800u, 901u, 900u))
+        fun retry(ui: Ui, name: String) = retryOf(links(ui).first { it.name == name }, ui)
+        // A hub, asked again whether it answered or not.
+        for (reached in listOf(null, true, false)) {
+            val asked = ui.copy(hubsReached = reached?.let { mapOf("https://hub.example" to it) } ?: emptyMap())
+            assertEquals(Retry.Hub("https://hub.example"), retry(asked, "hub.example"))
+        }
+        // One that is an onion service with Tor off: not asked, Tor is.
+        val onion = ui.copy(hubs = listOf(hub().copy(url = "http://abc.onion")))
+        assertNull(retry(onion, "abc.onion"))
+        assertEquals(Retry.Hub("http://abc.onion"), retry(onion.copy(tor = true), "abc.onion"))
+        // The relays, looked in again whether they answered or not.
+        assertEquals(Retry.Relays, retry(ui, RELAYS))
+        assertEquals(Retry.Relays, retry(ui.copy(relaysReached = true), RELAYS))
+        // Bitcoin up to date: never started again, a working connection kept.
+        assertNull(retry(ui, BITCOIN))
+        val looking = Ui(hubs = listOf(hub()))
+        assertEquals(Retry.Bitcoin, retry(looking, BITCOIN))
+        // Not while it imports the pinned headers.
+        assertNull(retry(looking.copy(chain = ChainStatus(importing = 40)), BITCOIN))
+        // Tor connected: kept; connecting or stuck: started again.
+        val ready = TorStatus(percent = 100u.toUByte(), ready = true, summary = "done", blocked = null)
+        assertNull(retry(ui.copy(tor = true, torStatus = ready), TOR))
+        assertEquals(Retry.Tor, retry(ui.copy(tor = true, torStatus = null), TOR))
+        assertEquals(Retry.Tor, retry(ui.copy(tor = true, torStatus = ready.copy(ready = false, blocked = "clock skew")), TOR))
+    }
 }

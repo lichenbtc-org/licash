@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -209,6 +210,37 @@ enum class Reach { UP, GOING, DOWN }
 /** A connection the app needs, how it stands in a few words, and how long it last took to answer, if known. */
 data class Link(val name: String, val reach: Reach, val detail: String, val ms: Long? = null)
 
+/** What a tap on a connection does: Tor or the light client started again, a hub or the relays asked again. */
+sealed interface Retry {
+    data object Tor : Retry
+
+    data object Bitcoin : Retry
+
+    data class Hub(val url: String) : Retry
+
+    data object Relays : Retry
+}
+
+/**
+ * What a tap on `link` does, if anything. Hubs and relays are asked again
+ * whenever: nothing is lost. Tor and the light client are started again
+ * only while not up, never dropping a connection that works; the light
+ * client not while it imports the headers this release pins. A hub that
+ * is an onion service with Tor off is not asked: Tor is.
+ */
+internal fun retryOf(link: Link, ui: Ui): Retry? {
+    // A hub's connection is named for its host and port ([name]).
+    val hub = ui.hubs.firstOrNull { name(it.url) == link.name }
+    return when {
+        hub != null -> Retry.Hub(hub.url).takeIf { link.detail != NEEDS_TOR }
+        link.name == RELAYS -> Retry.Relays
+        link.reach == Reach.UP -> null
+        link.name == TOR -> Retry.Tor
+        link.name == BITCOIN -> Retry.Bitcoin.takeIf { ui.chain.importing < 0 }
+        else -> null
+    }
+}
+
 /** What a hub that is an onion service says with Tor off: never asked. */
 internal const val NEEDS_TOR = "Needs Tor: turn it on in Settings, Network"
 
@@ -350,8 +382,8 @@ fun CatchingUp(engine: Engine, ui: Ui) {
 
 /**
  * A dot, by the network, for how the app's connections stand: a tap
- * shows each, and offers turning Tor off once it keeps the app from
- * Bitcoin.
+ * shows each, a tap on one reconnecting it ([retryOf]), and offers
+ * turning Tor off once it keeps the app from Bitcoin.
  */
 @Composable
 fun Connections(engine: Engine, ui: Ui) {
@@ -383,14 +415,39 @@ fun Connections(engine: Engine, ui: Ui) {
     }
     if (!open) return
     val scope = rememberCoroutineScope()
+    val feel = rememberFeel()
     var error by remember { mutableStateOf<String?>(null) }
+    // Those reconnecting now: each busy, not tapped again, until it is done.
+    var busy by remember { mutableStateOf(emptySet<Retry>()) }
+    fun reconnect(retry: Retry) {
+        error = null
+        busy = busy + retry
+        scope.launch {
+            val done = when (retry) {
+                Retry.Tor -> engine.restartTor()
+                Retry.Bitcoin -> engine.restartLight()
+                is Retry.Hub -> engine.reachHub(retry.url)
+                Retry.Relays -> engine.reachRelays()
+            }
+            done.onSuccess { feel.confirm() }.onFailure {
+                feel.reject()
+                error = explain(it)
+            }
+            busy = busy - retry
+        }
+    }
     Sheet("Connections", dismiss = { open = false }) {
         KeptFresh(engine)
         val preparing = rememberWait(ui.chain.importing >= 100)
         for (link in links) {
             // In advanced mode, Bitcoin's steps while catching up, under it, not said twice.
             val steps = link.name == BITCOIN && ui.developer && link.reach != Reach.UP
-            LinkRow(if (steps) link.copy(detail = "Catching up") else link)
+            val retry = retryOf(link, ui)
+            LinkRow(
+                if (steps) link.copy(detail = "Catching up") else link,
+                busy = retry != null && retry in busy,
+                onClick = retry?.let { { reconnect(it) } },
+            )
             if (steps) {
                 Column(Modifier.padding(start = 22.dp).testTag("bitcoin-steps")) {
                     for (stage in stages(ui)) if (stage.name != TOR) StageRow(stage, preparing)
@@ -417,9 +474,20 @@ private fun tint(reach: Reach): Color = when (reach) {
     Reach.DOWN -> MaterialTheme.colorScheme.error
 }
 
+/**
+ * A connection, its dot, name and how it stands; tapped to reconnect if
+ * `onClick`, a glyph saying so, a spinner while `busy`.
+ */
 @Composable
-private fun LinkRow(link: Link) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun LinkRow(link: Link, busy: Boolean = false, onClick: (() -> Unit)? = null) {
+    val tappable = onClick != null && !busy
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (tappable) Modifier.clickable(onClickLabel = "Reconnect") { onClick?.invoke() } else Modifier)
+            .padding(vertical = 8.dp)
+            .testTag("connection ${link.name}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Box(Modifier.size(10.dp).background(tint(link.reach), CircleShape))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -437,6 +505,15 @@ private fun LinkRow(link: Link) {
                 modifier = Modifier.padding(start = 8.dp).testTag("ms ${link.name}"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        when {
+            busy -> CircularProgressIndicator(Modifier.padding(start = 8.dp).size(18.dp), strokeWidth = 2.dp)
+            onClick != null -> Icon(
+                Icons.Default.Refresh,
+                contentDescription = null,
+                modifier = Modifier.padding(start = 8.dp).size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

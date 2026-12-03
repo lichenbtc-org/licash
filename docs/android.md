@@ -133,7 +133,11 @@ memory only); tapped, it says each with how long it took to
 answer (Bitcoin's nodes' shortest ping, a hub's fastest answer of the last
 minutes, a round trip on a circuit already open, a look in the
 mailbox finding nothing to redeem), lists Bitcoin's steps under it while catching up in advanced
-mode, and offers turning Tor off once Tor keeps the app from Bitcoin for
+mode, reconnects one tapped (a hub asked again, even one the rounds pass
+over since it did not answer, the relays looked in, and Tor or the light
+client started again keeping what they learned, only while not up and,
+for the light client, not while it imports pinned headers; not a hub that
+needs Tor while Tor is off), and offers turning Tor off once Tor keeps the app from Bitcoin for
 3 minutes (not connected, or no node answering through it, not counting
 the minutes importing pinned headers before any node is asked), or says
 it is stuck. Notifications are asked for once a wallet
