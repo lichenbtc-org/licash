@@ -189,12 +189,14 @@ from `--donation-min` (100 sat) up to `--donation-max` (1,000,000 sat), or
 what the provider holds at a hub of the code if less, and its callback
 (`GET /v1/lnurlp/CODE/callback?amount=MSAT`) a held invoice of the node.
 Once that invoice is paid, the provider pays the donation, less its fee
-(`--donation-fee-base`, 2 sat, and `--donation-fee-ppm`, 5000, the hub's
-fee included), to the code's wallet in notes at that hub, kept there for
-the payee to collect for 14 days, or mailed to its mailbox; then it
-settles the invoice. While nothing is released to the payee, the invoice is
-canceled and the payer refunded: a donation whose fee does not cover the
-hub's, or paid too close to its HTLCs' expiry, is never paid on. A payment
+(`--donation-fee-base`, 2 sat, and `--donation-fee-ppm`, 5000), to the
+code's wallet in notes at that hub, kept there for the payee to collect
+for 14 days, or mailed to its mailbox; then it settles the invoice. The
+hub's fee on that payment is the provider's to pay, whatever it comes to:
+it depends on the notes the provider spends, not on the donation, so price
+the fee's base and `--donation-min` to cover it. While nothing is released
+to the payee, the invoice is canceled and the payer refunded: a donation
+paid too close to its HTLCs' expiry is never paid on. A payment
 signed but not released 18 blocks before the HTLCs expire is settled all
 the same and followed until released; one given up after that alerts the
 operator. At most `--donation-max-open` invoices are open at once (100
