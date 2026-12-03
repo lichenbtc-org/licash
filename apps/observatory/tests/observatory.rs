@@ -12,6 +12,7 @@ use http_body_util::BodyExt;
 use licash_nostr::Route;
 use licash_observatory::{
     budget::{self, Budget, Kind},
+    market::{Pool, Way},
     mover::{Mover, Moving, Skipped},
     observer::{self, Watching},
     probe::Dialer,
@@ -150,7 +151,7 @@ fn watching() -> Watching {
 
 fn view(store: &Store, budget: Option<Budget>) -> view::View {
     let now = store::now();
-    let records = Records::read(store, now - Range::Week.millis()).unwrap();
+    let records = Records::read(store, now, Range::Week).unwrap();
     view::compute(
         records,
         view::Context {
@@ -209,11 +210,33 @@ async fn a_round_probes_every_url_and_keeps_the_terms() {
     assert_eq!(view.boards.latency.len(), 2);
 
     let fee = |what: &str| view.fees.iter().find(|f| f.what == what).unwrap().clone();
-    // 1 sat + 100 ppm of 10,000 sat.
-    assert_eq!(fee("Pay in Licash").median, Some(Msat::sats(2)));
+    // 1 sat + 100 ppm of 10,000 sat, and 100 msat for each of the two
+    // notes made for others: the payee's and the change.
+    assert_eq!(fee("Pay in Licash").median, Some(Msat::from_msat(2_200)));
     // 100 sat + 1,000 ppm of 10,000, and 400 for miners.
     assert_eq!(fee("Pay on Bitcoin").median, Some(Msat::sats(510)));
-    assert_eq!(fee("Protection, opening").offered, 0);
+    assert_eq!(fee("Protect your notes").offered, 0);
+
+    // Each service's terms sampled once, for their history.
+    assert_eq!(w.store.samples_since(0, 1).unwrap().len(), 2);
+    observer::round(w.store.clone(), watching()).await;
+    assert_eq!(w.store.samples_since(0, 1).unwrap().len(), 2, "one a slot");
+    let market = view.market(Msat::sats(10_000));
+    let pay = market.way(Way::Pay).unwrap();
+    assert_eq!(pay.series.len(), 48);
+    assert_eq!(
+        pay.series.last().unwrap().fee,
+        Some(Msat::from_msat(2_200)),
+        "the slot under way is what is said now"
+    );
+    // At one hub, taking nothing into it: its notes there move nobody's
+    // value in. What it pays out on Bitcoin is liquidity out.
+    assert_eq!(market.pool(Pool::Notes).unwrap().now, Msat::ZERO);
+    assert_eq!(market.pool(Pool::Coins).unwrap().now, Msat::sats(500_000));
+    assert_eq!(
+        market.pool(Pool::Channels).unwrap().now,
+        Msat::sats(1_000_000)
+    );
     let _ = (&w.hub, &w.provider);
 }
 
@@ -636,7 +659,7 @@ fn a_move_on_bitcoin_is_timed_by_its_swap_and_others_by_all_of_them() {
         "the whole of it"
     );
 
-    let records = Records::read(&store, 0).unwrap();
+    let records = Records::read(&store, store::now(), Range::Week).unwrap();
     let view = view::compute(
         records,
         view::Context {
@@ -672,7 +695,7 @@ async fn a_young_services_chart_covers_what_there_is_of_the_range() {
     );
     assert!(chart.iter().any(|b| b.total > 0), "its probes are in it");
     let full = view::compute(
-        Records::read(&w.store, 0).unwrap(),
+        Records::read(&w.store, store::now(), Range::Day).unwrap(),
         view::Context {
             network: "regtest".into(),
             tor: false,
@@ -1093,6 +1116,74 @@ fn past_the_most_probes_kept_the_oldest_announced_are_forgotten_first() {
         kept(&store).into_iter().collect::<Vec<_>>(),
         [("h".to_owned(), 6)]
     );
+}
+
+#[test]
+fn a_services_terms_are_sampled_once_a_slot_and_forgotten_as_its_probes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("o.sqlite");
+    // A file of the release before: no samples yet.
+    drop(Store::open(&path).unwrap());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("DROP TABLE samples").unwrap();
+    drop(db);
+    let store = Store::open(&path).unwrap();
+
+    let every = store::SAMPLE_EVERY;
+    let slot = (store::now() / every - 10) * every;
+    let configured = "https://configured.example";
+    store.seen(&configured_at(configured)).unwrap();
+    let (a, b) = ("a".repeat(64), "b".repeat(64));
+    for key in [&a, &b] {
+        let urls = vec!["https://a.example".into()];
+        store.seen(&announced(key, Role::Hub, urls)).unwrap();
+    }
+    assert!(store.sampled(&a, slot + 5, "1").unwrap());
+    assert!(!store.sampled(&a, slot + 9, "2").unwrap(), "one a slot");
+    // One written ahead keeps none of the slots before it from theirs.
+    assert!(store.sampled(&b, slot + 3 * every + 1, "ahead").unwrap());
+    assert!(store.sampled(&b, slot + every, "1").unwrap());
+    for n in 1..6 {
+        assert!(store.sampled(&a, slot + n * every, &n.to_string()).unwrap());
+        assert!(store.sampled(configured, slot + n * every, "c").unwrap());
+    }
+    // The latest of each service in each stretch read.
+    let read = store.samples_since(slot, 2 * every).unwrap();
+    let of_a: Vec<&str> = (read.iter())
+        .filter(|(s, ..)| *s == a)
+        .map(|(.., info)| info.as_str())
+        .collect();
+    assert_eq!(of_a, ["1", "3", "5"]);
+
+    let count = |store: &Store| {
+        let mut by = std::collections::BTreeMap::<String, usize>::new();
+        for (s, ..) in store.samples_since(0, 1).unwrap() {
+            *by.entry(s[..1].to_owned()).or_default() += 1;
+        }
+        by
+    };
+    assert_eq!(count(&store)["a"], 6);
+    // Older than the history: gone.
+    store.prune(slot + every, u64::MAX).unwrap();
+    assert_eq!(count(&store)["a"], 5);
+    // Past the most, the oldest of those announced first, never those
+    // configured: 12 left of 5 + 5 + 2, for 240 probes.
+    store.prune(0, 12 * store::PROBES_A_SAMPLE).unwrap();
+    let by = count(&store);
+    assert_eq!((by["h"], by["a"], by["b"]), (5, 5, 2));
+    store.prune(0, 8 * store::PROBES_A_SAMPLE).unwrap();
+    let by = count(&store);
+    assert_eq!((by["h"], by.get("a"), by["b"]), (5, Some(&2), 1));
+    store.prune(0, 0).unwrap();
+    assert_eq!(
+        count(&store).into_iter().collect::<Vec<_>>(),
+        [("h".to_owned(), 5)]
+    );
+    // Those of a service no longer kept go with it.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("DELETE FROM services", []).unwrap();
+    store.prune(0, u64::MAX).unwrap();
+    assert!(count(&store).is_empty());
 }
 
 /// Of the services announced that answered as themselves, those first

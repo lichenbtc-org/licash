@@ -91,6 +91,28 @@ CREATE TABLE actions (
 CREATE INDEX actions_started ON actions (started);
 ";
 
+/// A table added since the first version, made where missing at open:
+/// samples of each service's terms, one a [`SAMPLE_EVERY`] at most, its
+/// fees and liquidity over time (`terms::sample`). An older image leaves it
+/// be, so a file keeps opening after a rollback.
+const SAMPLES: &str = "
+CREATE TABLE IF NOT EXISTS samples (
+    at INTEGER NOT NULL,
+    service TEXT NOT NULL,
+    info TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS samples_service_at ON samples (service, at);
+CREATE INDEX IF NOT EXISTS samples_at ON samples (at, service);
+";
+
+/// The time between two samples of a service's terms, at most one in
+/// each such slot of time, in ms.
+pub const SAMPLE_EVERY: i64 = 30 * 60 * 1000;
+
+/// The most samples kept for so many probes kept: a service's terms are
+/// sampled once in six of its rounds of probes, and at a few URLs each.
+pub const PROBES_A_SAMPLE: u64 = 20;
+
 /// What a service is to the observatory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -370,6 +392,41 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Record `sample`, of `service`'s terms at `at`, unless one of the
+    /// same slot of [`SAMPLE_EVERY`] is: whether it was recorded.
+    pub fn sampled(&self, service: &str, at: i64, sample: &str) -> anyhow::Result<bool> {
+        let slot = at - at.rem_euclid(SAMPLE_EVERY);
+        // Bounded above too, so one sample of a clock running fast keeps
+        // none of the slots before it from theirs.
+        let added = self.db().execute(
+            "INSERT INTO samples (at, service, info) SELECT ?1, ?2, ?3
+             WHERE NOT EXISTS (SELECT 1 FROM samples
+                               WHERE service = ?2 AND at >= ?4 AND at < ?5)",
+            params![at, service, sample, slot, slot + SAMPLE_EVERY],
+        )?;
+        Ok(added > 0)
+    }
+
+    /// The samples since `since`, the latest of each service in each
+    /// stretch of `width` ms from it: the service, when, and the sample.
+    pub fn samples_since(
+        &self,
+        since: i64,
+        width: i64,
+    ) -> anyhow::Result<Vec<(String, i64, String)>> {
+        let db = self.db();
+        let mut query = db.prepare(
+            "SELECT service, at, info FROM samples WHERE rowid IN (
+                 SELECT max(rowid) FROM samples WHERE at >= ?1
+                 GROUP BY service, (at - ?1) / ?2)
+             ORDER BY at",
+        )?;
+        let rows = query.query_map([since, width.max(1)], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Record an action starting: its id.
     pub fn action_started(&self, action: &Action) -> anyhow::Result<i64> {
         let db = self.db();
@@ -465,12 +522,21 @@ impl Store {
     /// services announced, each answering, would otherwise fill the disk
     /// before any is old enough to forget. Those configured are never
     /// thinned, and each service keeps its latest terms.
+    ///
+    /// Samples go as probes do: those older than `before`, those of the
+    /// services forgotten, and past `max_probes / PROBES_A_SAMPLE` of
+    /// them, the oldest of services announced first.
     pub fn prune(&self, before: i64, max_probes: u64) -> anyhow::Result<()> {
         let db = self.db();
         db.execute("DELETE FROM probes WHERE at < ?1", [before])?;
+        db.execute("DELETE FROM samples WHERE at < ?1", [before])?;
         const GONE: &str = "SELECT id FROM services WHERE key IS NOT NULL AND last_seen < ?1";
         let tx = db.unchecked_transaction()?;
-        for table in ["probes WHERE service", "terms WHERE service"] {
+        for table in [
+            "probes WHERE service",
+            "terms WHERE service",
+            "samples WHERE service",
+        ] {
             tx.execute(&format!("DELETE FROM {table} IN ({GONE})"), [before])?;
         }
         tx.execute(
@@ -526,6 +592,23 @@ impl Store {
                 [excess],
             )?;
         }
+        // Those of services forgotten otherwise, never answering, or by an
+        // older image that kept none.
+        db.execute(
+            "DELETE FROM samples WHERE service NOT IN (SELECT id FROM services)",
+            [],
+        )?;
+        let samples: i64 = db.query_row("SELECT count(*) FROM samples", [], |r| r.get(0))?;
+        let excess = samples.saturating_sub(sql(max_probes / PROBES_A_SAMPLE));
+        if excess > 0 {
+            db.execute(
+                "DELETE FROM samples WHERE rowid IN (
+                     SELECT rowid FROM samples
+                     WHERE service NOT IN (SELECT id FROM services WHERE key IS NULL)
+                     ORDER BY at LIMIT ?1)",
+                [excess],
+            )?;
+        }
         Ok(())
     }
 }
@@ -575,6 +658,7 @@ fn ensure_columns(db: &Connection) -> anyhow::Result<()> {
     if has == 0 {
         tx.execute_batch("ALTER TABLE actions ADD COLUMN swapped INTEGER")?;
     }
+    tx.execute_batch(SAMPLES)?;
     tx.commit()?;
     Ok(())
 }

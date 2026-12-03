@@ -222,6 +222,16 @@ pub async fn round(store: Arc<Store>, watching: Watching) {
                     if let Err(e) = store.terms_seen(&service.id, probe.0.at, &info) {
                         tracing::warn!("recording terms: {e:#}");
                     }
+                    let hub = service.role == Role::Hub;
+                    match crate::terms::sample(&info, hub) {
+                        Some(sample) => {
+                            if let Err(e) = store.sampled(&service.id, probe.0.at, &sample) {
+                                tracing::warn!("recording a sample: {e:#}");
+                            }
+                        }
+                        // Its size is the service's choice: not worth a warning.
+                        None => tracing::debug!("{}: terms too large to sample", service.id),
+                    }
                 }
             });
         }

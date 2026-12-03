@@ -3,22 +3,35 @@
 //! the network at a glance, and the wallet's measured moves. The web page
 //! and its JSON API both show this one model.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use licash_wallet::Msat;
 use serde::Serialize;
 
 use crate::{
     budget::{self, Budget},
+    market::{self, Market, Offer, Slice, Way},
     store::{Action, Outcome, Probe, Role, Service, Store},
     terms::{self, HubTerms, ProviderTerms},
 };
 
-/// The amount fees are compared on.
+/// The amount fees are compared on, and shown for unless asked another.
 pub const REFERENCE: Msat = Msat::sats(10_000);
 
-/// Points in a service's chart.
-const BUCKETS: i64 = 48;
+/// The amounts the page shows fees for, in sat.
+pub const AMOUNTS: [u64; 3] = [10_000, 100_000, 1_000_000];
+
+/// Points in a chart.
+pub const BUCKETS: i64 = 48;
+
+/// Seconds between two blocks of `network`, as its chain aims.
+pub fn block_secs(network: &str) -> u64 {
+    if network == "mutinynet" {
+        30
+    } else {
+        600
+    }
+}
 
 /// What a provider's hub is called when no hub watched has its address.
 pub const UNKNOWN_HUB: &str = "";
@@ -88,6 +101,59 @@ pub struct View {
     /// The latest actions, newest first.
     pub recent: Vec<Action>,
     pub budget: Option<Budget>,
+    /// What each service offers by its latest terms, answering or not.
+    pub offers: Vec<Offer>,
+    /// What they offered over the range, [`BUCKETS`] slices of it, from
+    /// the samples of their terms: priced for an amount by [`View::market`].
+    #[serde(skip)]
+    pub history: Vec<Slice>,
+}
+
+impl View {
+    /// The ids of the services that answered their last probe.
+    fn answering(&self) -> HashSet<&str> {
+        let hubs = self.hubs.iter().map(|h| (&h.id, &h.health));
+        let providers = self.providers.iter().map(|p| (&p.id, &p.health));
+        (hubs.chain(providers))
+            .filter(|(_, health)| health.up == Some(true))
+            .map(|(id, _)| id.as_str())
+            .collect()
+    }
+
+    /// The network's movements for `amount`: now, of the services
+    /// answering, and over the range.
+    pub fn market(&self, amount: Msat) -> Market {
+        let up = self.answering();
+        let now: Vec<Offer> = (self.offers.iter())
+            .filter(|o| up.contains(o.service.as_str()))
+            .cloned()
+            .collect();
+        let hubs: Vec<String> = self.hubs.iter().map(|h| h.id.clone()).collect();
+        Market::price(&now, &self.history, &hubs, amount)
+    }
+
+    /// The history of one service's offers.
+    pub fn history_of(&self, id: &str) -> Vec<Slice> {
+        (self.history.iter())
+            .map(|slice| Slice {
+                at: slice.at,
+                offers: (slice.offers.iter())
+                    .filter(|o| o.service == id)
+                    .cloned()
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// A service's name to show, by its id.
+    pub fn name_of(&self, id: &str) -> Option<String> {
+        let hub = self.hubs.iter().find(|h| h.id == id);
+        let hub = hub.map(|h| label(&h.name, &h.host));
+        hub.or_else(|| {
+            let provider = self.providers.iter().find(|p| p.id == id);
+            provider.map(|p| label(&p.name, &p.host))
+        })
+    }
 }
 
 /// Medians of a set of probes, in milliseconds.
@@ -237,17 +303,33 @@ pub struct Records {
     pub probes: Vec<Probe>,
     pub terms: Vec<(String, i64, String)>,
     pub actions: Vec<Action>,
+    /// Samples of the services' terms: the service, when, and the sample.
+    pub samples: Vec<(String, i64, String)>,
 }
 
 impl Records {
-    pub fn read(store: &Store, since: i64) -> anyhow::Result<Self> {
+    /// What a view of `range` up to `now` is computed from.
+    pub fn read(store: &Store, now: i64, range: Range) -> anyhow::Result<Self> {
+        let since = now - range.millis();
+        let (start, width) = grid(now, range);
         Ok(Self {
             services: store.services()?,
             probes: store.probes_since(since)?,
             terms: store.latest_terms()?,
             actions: store.actions_since(since)?,
+            samples: store.samples_since(start, width)?,
         })
     }
+}
+
+/// The history's [`BUCKETS`] up to `now`: where the first starts, and how
+/// long each is. They lie on the grid of the samples' slots
+/// ([`crate::store::SAMPLE_EVERY`]), whole slots each, so that each holds
+/// all it may; the last is the one under way.
+pub fn grid(now: i64, range: Range) -> (i64, i64) {
+    let every = crate::store::SAMPLE_EVERY;
+    let width = (range.millis() / BUCKETS / every).max(1) * every;
+    (now.div_euclid(width) * width - (BUCKETS - 1) * width, width)
 }
 
 /// What the page shows, besides the records.
@@ -352,11 +434,61 @@ pub fn compute(records: Records, cx: Context) -> View {
 
     let ok: Vec<&Probe> = probes.iter().copied().filter(|p| p.ok).collect();
     let boards = boards(&hubs, &providers);
-    let fees = fees(&hubs, &providers);
     let moves = moves(&actions);
     let mut recent: Vec<Action> = records.actions.iter().rev().take(20).cloned().collect();
     recent.sort_by_key(|a| std::cmp::Reverse(a.started));
-    View {
+
+    // Hubs by their addresses, as providers name them: as they say them
+    // now, and as their samples did.
+    let roles: HashMap<&str, Role> = services.iter().map(|s| (s.id.as_str(), s.role)).collect();
+    let mut addresses: HashMap<String, String> = HashMap::new();
+    let hub_samples = (records.samples.iter())
+        .filter(|(id, ..)| roles.get(id.as_str()) == Some(&Role::Hub))
+        .filter_map(|(id, _, info)| Some((id, terms::hub(info)?.address?)));
+    let hubs_now = (hubs.iter()).filter_map(|h| Some((&h.id, h.terms.as_ref()?.address.clone()?)));
+    for (id, address) in hub_samples.chain(hubs_now) {
+        addresses.insert(terms::address_key(&address), id.clone());
+    }
+    let hub_of = |address: &serde_json::Value| addresses.get(&terms::address_key(address)).cloned();
+    let offers_of = |id: &str, role: Role, info: &str| match role {
+        Role::Hub => terms::hub(info).map(|t| market::of_hub(id, &t)),
+        Role::Provider => terms::provider(info).map(|t| market::of_provider(id, &t, hub_of)),
+    };
+    let mut offers = Vec::new();
+    for hub in &hubs {
+        offers.extend(hub.terms.iter().flat_map(|t| market::of_hub(&hub.id, t)));
+    }
+    for provider in &providers {
+        let terms = provider.terms.as_ref();
+        offers.extend(
+            terms
+                .iter()
+                .flat_map(|t| market::of_provider(&provider.id, t, hub_of)),
+        );
+    }
+    let (start, width) = grid(cx.now, cx.range);
+    let mut history: Vec<Slice> = (0..BUCKETS)
+        .map(|i| Slice {
+            at: start + i * width,
+            offers: Vec::new(),
+        })
+        .collect();
+    for (id, at, info) in &records.samples {
+        let Some(role) = roles.get(id.as_str()) else {
+            continue;
+        };
+        if *at < start {
+            continue;
+        }
+        let i = ((at - start) / width).min(BUCKETS - 1) as usize;
+        let slice = &mut history[i];
+        // One sample of a service a slice, the latest.
+        slice.offers.retain(|o| &o.service != id);
+        slice
+            .offers
+            .extend(offers_of(id, *role, info).unwrap_or_default());
+    }
+    let mut view = View {
         network: cx.network,
         tor: cx.tor,
         at: cx.now,
@@ -365,11 +497,24 @@ pub fn compute(records: Records, cx: Context) -> View {
         hubs,
         providers,
         boards,
-        fees,
+        fees: Vec::new(),
         moves,
         recent,
         budget: cx.budget,
+        offers,
+        history,
+    };
+    // The slot under way shows what is said now, sampled yet or not.
+    let up = view.answering();
+    let live: Vec<Offer> = (view.offers.iter())
+        .filter(|o| up.contains(o.service.as_str()))
+        .cloned()
+        .collect();
+    if let Some(last) = view.history.last_mut() {
+        last.offers = live;
     }
+    view.fees = fees(&view);
+    view
 }
 
 fn order(a: &Health, a_host: &str, b: &Health, b_host: &str) -> std::cmp::Ordering {
@@ -535,62 +680,32 @@ fn boards(hubs: &[HubView], providers: &[ProviderView]) -> Boards {
     boards
 }
 
-fn fees(hubs: &[HubView], providers: &[ProviderView]) -> Vec<FeeRow> {
+/// Each way's fees on [`REFERENCE`], of the services answering that take
+/// such an amount now.
+fn fees(view: &View) -> Vec<FeeRow> {
+    let market = view.market(REFERENCE);
     // Each fee in sat, to the msat.
     let sat = |fee: Msat| fee.msat() as f64 / 1_000.0;
-    let hub_fee = |what, fee: &dyn Fn(&HubTerms) -> Option<Msat>| {
-        row(
-            what,
-            hubs.iter().filter_map(|h| {
-                let fee = fee(h.terms.as_ref()?)?;
-                Some(Entry {
-                    id: h.id.clone(),
-                    role: Role::Hub,
-                    label: label(&h.name, &h.host),
-                    value: sat(fee),
-                })
-            }),
-        )
-    };
-    let provider_fee = |what, fee: &dyn Fn(&ProviderTerms) -> Option<Msat>| {
-        row(
-            what,
-            providers.iter().filter_map(|p| {
-                let fee = fee(p.terms.as_ref()?)?;
-                Some(Entry {
-                    id: p.id.clone(),
-                    role: Role::Provider,
-                    label: label(&p.name, &p.host),
-                    value: sat(fee),
-                })
-            }),
-        )
-    };
-    vec![
-        hub_fee("Pay in Licash", &|i| Some(i.fees?.spend.due(REFERENCE))),
-        provider_fee("Move to another hub", &|i| Some(i.fee?.due(REFERENCE))),
-        hub_fee("Pay over Lightning", &|i| {
-            Some(i.lightning.as_ref()?.pay.due(REFERENCE))
-        }),
-        hub_fee("Receive over Lightning", &|i| {
-            Some(i.lightning.as_ref()?.receive.due(REFERENCE))
-        }),
-        provider_fee("Pay over Lightning, through a provider", &|i| {
-            Some(i.lightning.as_ref()?.fee.due(REFERENCE))
-        }),
-        hub_fee("Receive on Bitcoin", &|i| {
-            Some(i.deposits.as_ref()?.fee.due(REFERENCE))
-        }),
-        provider_fee("Pay on Bitcoin", &|i| {
-            let chain = i.chain.as_ref()?;
-            let miner = Msat::from_sat(chain.miner)?;
-            Some(chain.fee.due(REFERENCE).saturating_add(miner))
-        }),
-        hub_fee("Protection, opening", &|i| {
-            let protection = i.protection.as_ref().filter(|p| !p.mock)?;
-            Msat::from_sat(protection.opening.or(protection.price)?)
-        }),
-    ]
+    (market.ways.iter())
+        .map(|way| {
+            row(
+                way.way.label(),
+                way.quotes.iter().filter_map(|q| {
+                    Some(Entry {
+                        id: q.service.clone(),
+                        role: q.role,
+                        label: view.name_of(&q.service)?,
+                        value: sat(q.fee?),
+                    })
+                }),
+            )
+        })
+        .collect()
+}
+
+/// Whether `way` is among those [`View::fees`] says.
+pub fn way_of(what: &str) -> Option<Way> {
+    Way::ALL.into_iter().find(|w| w.label() == what)
 }
 
 /// A fee [`Entry::value`] says in sat, to the msat.
@@ -642,4 +757,25 @@ fn moves(actions: &[&Action]) -> Vec<KindStats> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_history_lies_on_the_samples_slots_the_last_under_way() {
+        let every = crate::store::SAMPLE_EVERY;
+        let now = 1_000 * every + 17_000;
+        for range in Range::ALL {
+            let (start, width) = grid(now, range);
+            assert_eq!(width % every, 0, "whole slots");
+            assert_eq!(start % width, 0, "on the grid");
+            let last = start + (BUCKETS - 1) * width;
+            assert!((last..last + width).contains(&now), "{range:?}");
+            // About the range, a bucket's width at most short of it.
+            assert!(now - start <= range.millis() && now - start > range.millis() - 2 * width);
+        }
+        assert_eq!(grid(now, Range::Day).1, every);
+    }
 }

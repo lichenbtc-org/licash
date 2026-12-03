@@ -102,7 +102,7 @@ impl App {
         let app = self.clone();
         let view = tokio::task::spawn_blocking(move || {
             let now = crate::store::now();
-            let records = Records::read(&app.store, now - range.millis())?;
+            let records = Records::read(&app.store, now, range)?;
             let budget = app.budget.lock().unwrap_or_else(|e| e.into_inner()).clone();
             anyhow::Ok(view::compute(
                 records,
