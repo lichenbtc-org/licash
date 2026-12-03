@@ -69,12 +69,15 @@ private fun notes(count: Int): String = if (count == 1) "1 note" else "$count no
 
 /**
  * How many notes `flow` spent and made, not to count its bars: `41 notes
- * in, 22 out.`, or, none spent (as received), `2 notes made.`. Under way,
- * a part whose notes are not made yet counts none.
+ * in, 22 out (3 kept).`, those out the wallet's own (its change, or paid to
+ * itself) said kept, if any; or, none spent (as received), `2 notes
+ * made.`. Under way, a part whose notes are not made yet counts none.
  */
 internal fun inAndOut(flow: Flow): String {
     val out = flow.out.sumOf { it.notes.size }
-    return if (flow.spent.isEmpty()) "${notes(out)} made." else "${notes(flow.spent.size)} in, $out out."
+    if (flow.spent.isEmpty()) return "${notes(out)} made."
+    val kept = flow.out.filter { it.to == PaidTo.KEPT || it.to == PaidTo.ITSELF }.sumOf { it.notes.size }
+    return "${notes(flow.spent.size)} in, $out out" + (if (kept > 0) " ($kept kept)." else ".")
 }
 
 /**
@@ -166,7 +169,7 @@ internal fun NotesFlow(activity: Activity, flow: Flow) {
         }
     }
     Text(
-        "${inAndOut(flow)} Each bar is a note: twice as large, a step longer.",
+        inAndOut(flow),
         modifier = Modifier.padding(top = 8.dp, bottom = 8.dp).testTag("notes-in-out"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

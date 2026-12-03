@@ -73,11 +73,19 @@ class FlowTest {
                 ),
             ),
         )!!
-        assertEquals("2 notes in, 6 out.", inAndOut(paid))
+        assertEquals("2 notes in, 6 out (1 kept).", inAndOut(paid))
         val received = flowOf(NotesOf(spent = emptyList(), made = listOf(note(512uL)), paid = emptyList()))!!
         assertEquals("1 note made.", inAndOut(received))
-        // Under way, a part not made yet counts none.
+        // Under way, a part not made yet counts none, nor says none kept.
         assertEquals("1 note in, 0 out.", inAndOut(Flow(listOf(64uL), listOf(Bucket(PaidTo.PAYEE, 64uL, emptyList())))))
+        // Paid exactly, nothing back: none kept said.
+        assertEquals("1 note in, 1 out.", inAndOut(Flow(listOf(64uL), listOf(Bucket(PaidTo.PAYEE, 64uL, listOf(64uL))))))
+        // Notes of the amounts it needs, paid to itself, are its own too.
+        val itself = Flow(
+            listOf(4_096uL),
+            listOf(Bucket(PaidTo.ITSELF, 3_000uL, listOf(2_048uL, 512uL, 256uL, 128uL, 56uL)), Bucket(PaidTo.KEPT, 1_096uL, listOf(1_024uL, 72uL))),
+        )
+        assertEquals("1 note in, 7 out (7 kept).", inAndOut(itself))
     }
 
     @Test
