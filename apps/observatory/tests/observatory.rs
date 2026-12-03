@@ -367,37 +367,93 @@ async fn the_pages_show_what_was_seen() {
     ));
     let router = web::router(vec![app]);
 
+    // One page: what can be done, liquidity, services, moves, reliability.
     let (status, page) = get_page(router.clone(), "/signet").await;
     assert_eq!(status, 200);
     assert!(page.contains("Test network"), "a test network is said");
-    assert!(page.contains("Leaderboards"));
-    assert!(page.contains("Fees on 10,000 sat"));
+    let sections = [
+        "ways",
+        "liquidity",
+        "hubs",
+        "providers",
+        "measured",
+        "reliability",
+    ];
+    let at: Vec<usize> = (sections.iter())
+        .map(|s| page.find(&format!("<section id=\"{s}\"")).expect(s))
+        .collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "reliability last");
+    assert!(page.contains("What you can do with 10,000 sat"));
+    // Pay in Licash: 1 sat + 0.01% of 10,000, and 0.1 sat for each note made.
+    assert!(page.contains("2.2 sat"), "the hub's fee at the amount");
+    // Pay on Bitcoin: 100 sat + 0.10% of 10,000, and 400 for miners.
+    assert!(page.contains("510 sat"));
+    assert!(page.contains("Nobody offers it now"), "a way nobody offers");
     assert!(page.contains("1 of 1"), "the provider is up");
-    assert!(page.contains("50%"), "half the moves succeeded");
-
-    let (status, page) = get_page(router.clone(), "/signet/hubs?range=24h").await;
-    assert_eq!(status, 200);
     assert!(page.contains("127.0.0.1"));
-    assert!(page.contains("1 sat + 0.01%"), "the hub's fee, as terms");
-    assert!(page.contains("up to 250,000 sat"));
+    assert!(page.contains("50%"), "half the moves succeeded");
+    assert!(
+        page.contains("5,000 sat held"),
+        "the balance, in the budget"
+    );
+    assert!(page.contains("src=\"/assets/app.js\""), "its own script");
+    assert!(!page.contains("https://"), "nothing loaded from elsewhere");
 
-    let (status, page) = get_page(router.clone(), "/signet/providers").await;
+    // Another amount, chosen by its chip: fees for it.
+    let (status, page) = get_page(router.clone(), "/signet?amount=100000&range=24h").await;
     assert_eq!(status, 200);
-    assert!(page.contains("10 sat + 0.10%"));
+    assert!(page.contains("What you can do with 100,000 sat"));
+    // Pay on Bitcoin: 100 sat + 0.10% of 100,000, and 400 for miners.
+    assert!(page.contains("600 sat"), "Pay on Bitcoin at 100,000 sat");
+    assert!(page.contains("href=\"/signet?range=24h&amp;amount=100000#hubs\""));
+    let (_, page) = get_page(router.clone(), "/signet?amount=12345").await;
+    assert!(
+        page.contains("with 10,000 sat"),
+        "an amount not offered is not taken"
+    );
+
+    // The pages of before lead to their sections.
+    for (old, anchor) in [
+        ("hubs", "hubs"),
+        ("providers", "providers"),
+        ("moves", "measured"),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::get(format!("/signet/{old}?range=24h"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 308);
+        assert_eq!(
+            response.headers()["location"],
+            format!("/signet?range=24h&amount=10000#{anchor}")
+        );
+    }
+
+    let (status, script) = get_page(router.clone(), "/assets/app.js").await;
+    assert_eq!(status, 200);
+    assert!(script.contains("rect.hit"));
 
     let (status, page) = get_page(router.clone(), &format!("/signet/service?id={HUB_KEY}")).await;
     assert_eq!(status, 200);
-    assert!(page.contains("Receive on Bitcoin"));
+    assert!(page.contains("What it offers, for 10,000 sat"));
+    assert!(page.contains("Reserve deposits on Bitcoin"));
     assert!(page.contains("the hub refused"));
     assert!(page.contains("<svg"));
+    let (status, page) = get_page(
+        router.clone(),
+        &format!("/signet/service?id={PROVIDER_KEY}"),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(page.contains("10 sat + 0.10%"), "its terms");
 
     let (status, _) = get_page(router.clone(), "/signet/service?id=nobody").await;
     assert_eq!(status, 404);
-
-    let (status, page) = get_page(router.clone(), "/signet/moves").await;
-    assert_eq!(status, 200);
-    assert!(page.contains("Pay in Licash"));
-    assert!(page.contains("5,000 sat"));
 
     let (status, body) = get_page(router.clone(), "/signet/api/v1/view?range=30d").await;
     assert_eq!(status, 200);
@@ -405,6 +461,14 @@ async fn the_pages_show_what_was_seen() {
     assert_eq!(json["range"], "30d");
     assert_eq!(json["hubs"][0]["id"], HUB_KEY);
     assert_eq!(json["budget"]["spent"], 3);
+    assert_eq!(json["market"]["amount"], 10_000);
+    let ways = json["market"]["ways"].as_array().unwrap();
+    let pay = ways.iter().find(|w| w["way"] == "pay").unwrap();
+    assert_eq!(pay["quotes"][0]["fee"], 2.2);
+    assert_eq!(pay["series"].as_array().unwrap().len(), 48);
+    let (_, body) = get_page(router.clone(), "/signet/api/v1/view?amount=1000000").await;
+    let json: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["market"]["amount"], 1_000_000);
 
     let (status, body) = get_page(router, "/health").await;
     assert_eq!((status, body.as_str()), (200, "ok"));
@@ -506,11 +570,11 @@ async fn several_networks_are_served_each_under_its_name() {
     assert_eq!(response.status().as_u16(), 307);
     assert_eq!(response.headers()["location"], "/mutinynet");
 
-    let (status, page) = get_page(router.clone(), "/mutinynet/hubs").await;
+    let (status, page) = get_page(router.clone(), "/mutinynet").await;
     assert_eq!(status, 200);
     assert!(page.contains("127.0.0.1"), "its own records");
     assert!(
-        page.contains("href=\"/bitcoin/hubs?range=7d\""),
+        page.contains("href=\"/bitcoin?range=7d&amp;amount=10000\""),
         "a switch to the other"
     );
     assert!(
