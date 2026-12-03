@@ -691,7 +691,14 @@ its end, is forced closed instead; so is one whose hub does not take a claim
 with its fold yet. In advanced mode, a contract whose hub stopped
 answering can be forced closed: the notes it covers are claimed on Bitcoin
 (a note worth more than its cap for the cap, its excess lost) and paid back
-there once the hub's window to answer passed. A hub that answers instead
+there once the hub's window to answer passed. On a test network, the
+force close sheet in advanced mode also offers to try a dispute, each off
+until turned on, as `contract force-close` does on the command line
+([the wallet CLI reference](wallet-cli.md)): "Ask the hub to dispute" (a hub
+built for tests of disputes answers that the claim is owed nothing, and
+loses to the app's contest), "Overclaim" (notes already spent claimed too,
+and left spent) and "Contest anyway" (the hub's answer contested even where
+borne out). A hub that answers instead
 says what the claim is owed, and must prove it on Bitcoin by a deadline the
 row shows: the app checks the hub's proof, challenges one that does not
 verify, and is paid what the outcome says. Its publication's

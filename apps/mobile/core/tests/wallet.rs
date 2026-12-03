@@ -36,8 +36,8 @@ use licash_hub_service::{
 };
 use licash_mobile::{
     activity_json, default_relays, set_logger, wallet_exists, Activity, Balance, ChainError,
-    ChainSource, Details, Fees, FeesRaised, Kind, LicashError, Linking, Logger, Network, Onchain,
-    PaidTo, PayOffer, PayQuote, Range, Rate, Scanned, State, TorClient, Wallet,
+    ChainSource, Details, DisputeTrial, Fees, FeesRaised, Kind, LicashError, Linking, Logger,
+    Network, Onchain, PaidTo, PayOffer, PayQuote, Range, Rate, Scanned, State, TorClient, Wallet,
 };
 use licash_nostr::{Announcement, Announcer, Role, Route};
 use licash_wallet::PaymentCode;
@@ -2433,7 +2433,8 @@ fn a_phone_with_no_contract_forces_none_closed_and_keeps_no_file_for_it() {
     let light = Light::new(&net);
     let alice = funded(&net, &light, "alice");
     assert!(alice.recoveries().unwrap().is_empty());
-    let bad = invalid(alice.force_close_contract(light.clone(), "zz".into()));
+    let bad =
+        invalid(alice.force_close_contract(light.clone(), "zz".into(), DisputeTrial::default()));
     assert!(bad.contains("no contract id"), "{bad}");
     let failed = |result: Result<_, LicashError>| match result {
         Err(LicashError::Failed { reason }) => reason,
@@ -2441,10 +2442,22 @@ fn a_phone_with_no_contract_forces_none_closed_and_keeps_no_file_for_it() {
     };
     let none = failed(
         alice
-            .force_close_contract(light.clone(), "00".repeat(32))
+            .force_close_contract(light.clone(), "00".repeat(32), DisputeTrial::default())
             .map(|_| ()),
     );
     assert!(none.contains("no contracts"), "{none}");
+    // A dispute tried on Bitcoin's network: refused before anything else.
+    let mainnet = Wallet::create(net.dir("mainnet"), Network::Bitcoin, 0, None).unwrap();
+    let trial = DisputeTrial {
+        overclaim: true,
+        ..DisputeTrial::default()
+    };
+    let refused = failed(
+        mainnet
+            .force_close_contract(light.clone(), "00".repeat(32), trial)
+            .map(|_| ()),
+    );
+    assert!(refused.contains("test networks only"), "{refused}");
     let none = failed(alice.give_up_recovery("00".repeat(32)));
     assert!(none.contains("no contracts"), "{none}");
     let none = failed(alice.allow_publication_fee("00".repeat(32), 1_000));

@@ -208,6 +208,33 @@ fn failed(e: anyhow::Error) -> LicashError {
     LicashError::from_any(e, |reason| LicashError::Failed { reason })
 }
 
+/// What a forced close tries of a dispute, on a test network only (the
+/// app's advanced mode): none of it in a forced close of a hub gone
+/// silent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct DisputeTrial {
+    /// Ask the hub to dispute her claim though it is owed whole: a hub
+    /// built for tests of disputes responds that it is owed nothing, she
+    /// contests, and her contest's timeout pays her claim and its reserve.
+    pub dispute: bool,
+    /// Claim, besides her notes, notes she already spent: the hub responds
+    /// with their spends, and her claim is paid what is left.
+    pub overclaim: bool,
+    /// Contest the hub's response even where its evidence bears it out,
+    /// for the hub to prove it.
+    pub contest_anyway: bool,
+}
+
+impl From<DisputeTrial> for recovery::Trial {
+    fn from(t: DisputeTrial) -> Self {
+        Self {
+            dispute: t.dispute,
+            overclaim: t.overclaim,
+            contest_anyway: t.contest_anyway,
+        }
+    }
+}
+
 /// Forced closes.
 #[uniffi::export]
 impl Wallet {
@@ -215,11 +242,13 @@ impl Wallet {
     /// its hub, up to its cap, leave the balance and are claimed on
     /// Bitcoin through `chain`, carried on as far as the chain lets it.
     /// Irrevocable once its request may be in the next block. Refused for
-    /// a contract not protecting yet, or any longer.
+    /// a contract not protecting yet, or any longer. Trying `trial`, if
+    /// anything: refused on Bitcoin's network.
     pub fn force_close_contract(
         &self,
         chain: Arc<dyn ChainSource>,
         id: String,
+        trial: DisputeTrial,
     ) -> Result<Recovery, LicashError> {
         let id = contract_id(&id)?;
         let _contracting = self
@@ -229,7 +258,8 @@ impl Wallet {
         let chain = Chain(chain, self.wallet.network());
         let forced = async {
             let rate = rate(&chain).await;
-            recovery::force_close(&self.wallet, &chain, self.wallet.path(), &id, rate).await
+            let (file, trial) = (self.wallet.path(), trial.into());
+            recovery::force_close_with(&self.wallet, &chain, file, &id, rate, trial).await
         };
         let forced = self.operation(forced).map_err(failed)?;
         tracing::warn!(id = %hex::encode(id), stage = forced.stage.as_str(), "contract forced closed");

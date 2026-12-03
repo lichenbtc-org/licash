@@ -51,6 +51,7 @@ import org.licash.core.ColdStorage
 import org.licash.core.ConnectedApp
 import org.licash.core.Contact
 import org.licash.core.Contract
+import org.licash.core.DisputeTrial
 import org.licash.core.ContractExit
 import org.licash.core.ContractQuote
 import org.licash.core.ContractState
@@ -2190,9 +2191,10 @@ class Engine(context: Context) {
      * Force contract `id` closed, its hub silent, in the background: the
      * notes at its hub, up to its cap, leave the balance, claimed on
      * Bitcoin. Told once claimed, or why not. The result is for whoever
-     * waits on it, and it goes on, and is told, if none does.
+     * waits on it, and it goes on, and is told, if none does. Trying
+     * `trial` of a dispute, if anything: refused on Bitcoin's network.
      */
-    fun forceClose(id: String): Deferred<Result<Unit>> {
+    fun forceClose(id: String, trial: DisputeTrial = DisputeTrial(false, false, false)): Deferred<Result<Unit>> {
         val light = light
         if (light == null) {
             notices.tryEmit(Event("Not connected to Bitcoin yet: try again in a moment."))
@@ -2201,7 +2203,7 @@ class Engine(context: Context) {
         AppLog.info("forcing contract $id closed")
         return scope.async {
             try {
-                val forced = local { it.forceCloseContract(GoChain(light), id) }
+                val forced = local { it.forceCloseContract(GoChain(light), id, trial) }
                 AppLog.info("contract $id forced closed: ${forced.stage}, ${forced.claimed} sat claimed")
                 notices.tryEmit(Event("Forcing closed: ${sat(forced.claimed)} claimed onchain"))
                 Result.success(Unit)

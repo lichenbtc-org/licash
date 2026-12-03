@@ -62,6 +62,7 @@ pub use bridges::{
 };
 pub use contacts::Contact;
 pub use devices::{FrozenHub, HubExport};
+pub use recoveries::DisputeTrial;
 pub use samples::BalanceSample;
 pub use stats::{BalancePoint, Flow, HubAmount, StatEvent, Stats, Unlink, Way};
 

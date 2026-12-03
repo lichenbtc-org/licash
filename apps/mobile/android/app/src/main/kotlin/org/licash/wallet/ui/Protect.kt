@@ -42,6 +42,7 @@ import org.licash.core.PaidContractQuote
 import org.licash.core.ContractSafety
 import org.licash.core.ContractInspection
 import org.licash.core.ContractState
+import org.licash.core.DisputeTrial
 import org.licash.core.Network
 import org.licash.core.OpeningStep
 import org.licash.core.Recovery
@@ -380,6 +381,9 @@ internal fun GiveUpSheet(recovery: Recovery?, busy: Boolean, confirm: () -> Unit
  * What forcing a protection closed does, before it is done: for a hub that
  * stopped answering only, and final once its request is signed. With the
  * `shortfall` of her coins for a challenge's fee, if she holds none.
+ *
+ * Where `trying` (advanced mode, on a test network), what it tries of a
+ * dispute: three switches, each off until turned, passed to `force`.
  */
 @Composable
 internal fun ForceSheet(
@@ -389,11 +393,15 @@ internal fun ForceSheet(
     busy: Boolean,
     error: String?,
     wait: Wait,
-    force: () -> Unit,
+    force: (DisputeTrial) -> Unit,
     dismiss: () -> Unit,
     // The most blocks its recovery takes, as signed, once read.
     exitBlocks: UInt? = null,
+    trying: Boolean = false,
 ) {
+    var dispute by rememberSaveable(c.id) { mutableStateOf(false) }
+    var overclaim by rememberSaveable(c.id) { mutableStateOf(false) }
+    var contestAnyway by rememberSaveable(c.id) { mutableStateOf(false) }
     val claimed = if (held < c.cap) held else c.cap
     val back = exitBlocks?.takeIf { it > 0u }?.let { "within ${span(it.toLong(), LocalBlockSeconds.current)}" }
         ?: "in days"
@@ -412,16 +420,52 @@ internal fun ForceSheet(
             )
         }
         Say("Once its request is signed, it cannot be canceled, even before it is onchain.")
+        if (trying) {
+            // Tests of disputes, on a test network only: each loses
+            // someone money on purpose.
+            Toggle(
+                "Ask the hub to dispute",
+                dispute,
+                sub = "Only a hub built for tests of disputes agrees",
+                means = "The hub answers that your claim is owed nothing. Your wallet contests, " +
+                    "the hub cannot prove it, and you are paid your claim and the hub's reserve. " +
+                    "Stay online until it is over: an answer left uncontested pays you nothing.",
+            ) { dispute = it }
+            Toggle(
+                "Overclaim",
+                overclaim,
+                sub = "Also claim notes you already spent",
+                means = "The hub answers with their spends, and you are paid what your own notes recover. " +
+                    "The notes you spent stay spent.",
+            ) { overclaim = it }
+            Toggle(
+                "Contest anyway",
+                contestAnyway,
+                sub = "Even an answer your wallet finds right",
+                means = "The hub must prove its answer onchain, and you are paid what its proof shows.",
+            ) { contestAnyway = it }
+        }
         BigButton(
             if (busy) "Forcing closed…" else "Force close",
             Modifier.fillMaxWidth().testTag("force-close-confirm"),
             danger = true,
             busy = busy,
-        ) { force() }
+        ) {
+            val trial = DisputeTrial(dispute && trying, overclaim && trying, contestAnyway && trying)
+            force(trial)
+        }
         Waited(wait)
         error?.let { Problem(it) }
     }
 }
+
+/**
+ * Whether a force close offers to try a dispute ([ForceSheet]'s `trying`):
+ * in advanced mode, on a test network. Never on Bitcoin's, where each loses
+ * someone money for nothing.
+ */
+internal fun triesDisputes(developer: Boolean, network: Network): Boolean =
+    developer && network != Network.BITCOIN
 
 /**
  * That a protection is worth nothing, under the mock authority, said where

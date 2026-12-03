@@ -347,14 +347,15 @@ internal fun HubPage(
             held / MSAT_PER_SAT,
             shortfall,
             exitBlocks = exitBlocks,
+            trying = triesDisputes(ui.developer, ui.network),
             busy = closing,
             error = closeError,
             wait = closeWait,
-            force = {
+            force = { trial ->
                 closing = true
                 closeError = null
                 scope.launch {
-                    engine.forceClose(c.id).await()
+                    engine.forceClose(c.id, trial).await()
                         .onSuccess {
                             forcing = null
                             shortfall = null
