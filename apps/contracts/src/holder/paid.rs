@@ -132,6 +132,7 @@ async fn sized<T: Transport>(
     );
     let now = wallet.hub_info(&hub).await;
     let now = now.map_err(|e| anyhow!("{hub}'s fees: {e}"))?;
+    super::speaks(&hub, &now)?;
     let contracts = now
         .contracts
         .with_context(|| format!("{hub} opens no contracts"))?;

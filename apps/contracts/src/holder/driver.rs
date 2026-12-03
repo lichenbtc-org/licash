@@ -254,7 +254,17 @@ pub(super) struct Driver<'a, T, C> {
     pub quote: Option<(Quote, [u8; 64])>,
     /// Whether her chain took F whole from her this time.
     pub took_f: std::sync::atomic::AtomicBool,
+    /// Whether the hub told no protocol version when she began
+    /// ([`licash_api::Info::protocol`]): an older hub perhaps, which her
+    /// first message's refusal then says ([`UNVERSIONED`]).
+    pub unversioned: bool,
 }
+
+/// What a refusal of her first message adds, of a hub telling no protocol
+/// version: one older than her wallet, perhaps, which reads her opening
+/// as no message it knows.
+pub(super) const UNVERSIONED: &str = "(the hub tells no Licash protocol version: it may run an \
+     older release than this wallet, which opens contracts it cannot read)";
 
 impl<T: Transport, C: Chain> Driver<'_, T, C> {
     pub fn holder(&self) -> &Holder {
@@ -593,7 +603,10 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
                     return Err(refused.context(Later));
                 }
                 503 if busy.wait().await => {}
-                status => return Err(failed(&self.hub, status, &response.body)),
+                status => {
+                    let hint = (start && self.unversioned).then_some(UNVERSIONED);
+                    return Err(refused(&self.hub, status, &response.body, hint));
+                }
             }
         }
         bail!("{}: still working on the opening: later", self.hub)
@@ -602,7 +615,16 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
 
 /// The hub's answer of `status`: refused if it will refuse it again.
 pub(super) fn failed(hub: &str, status: u16, body: &[u8]) -> anyhow::Error {
-    let reason = String::from_utf8_lossy(&body[..body.len().min(500)]).into_owned();
+    refused(hub, status, body, None)
+}
+
+/// [`failed`], a refusal saying `hint` after the hub's reason.
+fn refused(hub: &str, status: u16, body: &[u8], hint: Option<&str>) -> anyhow::Error {
+    let mut reason = String::from_utf8_lossy(&body[..body.len().min(500)]).into_owned();
+    // A stale quote (409) is no sign of another version.
+    if let Some(hint) = hint.filter(|_| (400..500).contains(&status) && status != 409) {
+        reason = format!("{reason} {hint}");
+    }
     let refusal = Refusal(format!("{hub} refused it: {reason}"));
     if status == 409 {
         anyhow::Error::new(refusal).context(Requote)

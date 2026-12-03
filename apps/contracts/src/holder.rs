@@ -190,6 +190,20 @@ async fn open_at<T: Transport, C: Chain>(
     }
 }
 
+/// Refused unless the hub of `info`, at `hub`, speaks this wallet's
+/// [`licash_api::PROTOCOL`], or tells none (an older hub, whose is not
+/// known): before anything of a contract is sent to it or paid for.
+pub(crate) fn speaks(hub: &str, info: &licash_api::Info) -> Result<()> {
+    match info.protocol {
+        Some(theirs) if theirs != licash_api::PROTOCOL => bail!(
+            "{hub} speaks Licash protocol {theirs}, this wallet {}: no contract opens there \
+             until the one behind is updated",
+            licash_api::PROTOCOL
+        ),
+        _ => Ok(()),
+    }
+}
+
 async fn open_once<T: Transport, C: Chain>(
     wallet: &Wallet<T>,
     chain: &C,
@@ -209,6 +223,7 @@ async fn open_once<T: Transport, C: Chain>(
     // What it charges now, not as the wallet last heard: her ceilings.
     let now = wallet.hub_info(&hub).await;
     let now = now.map_err(|e| anyhow!("{hub}'s fees: {e}"))?;
+    speaks(&hub, &now)?;
     let contracts = now
         .contracts
         .with_context(|| format!("{hub} opens no contracts"))?;
@@ -380,6 +395,7 @@ async fn open_once<T: Transport, C: Chain>(
         holder: Some(holder),
         quote: Some((offer.quote, signature)),
         took_f: Default::default(),
+        unversioned: now.protocol.is_none(),
     };
     let driven = driver.drive(outs).await;
     let driven = driver.carry_on(driven, resumes).await;
@@ -481,6 +497,7 @@ pub async fn resume<T: Transport, C: Chain>(
             holder: Some(holder),
             quote: None,
             took_f: Default::default(),
+            unversioned: false,
         };
         // Her coin taken back from F, which she signed first: nothing more
         // to tell its hub.
@@ -1811,6 +1828,7 @@ mod tests {
             holder: None,
             quote: Some((quote, [0; 64])),
             took_f: Default::default(),
+            unversioned: false,
         };
         let mut open = licash_contract::wire::MAGIC.to_vec();
         open.extend(licash_contract::wire::VERSION.to_be_bytes());
@@ -1825,6 +1843,82 @@ mod tests {
         assert!(urls.len() > 2, "{urls:?}");
         let to_open = format!("http://hub.example{}", crate::OPEN);
         assert!(urls.iter().all(|url| *url == to_open), "{urls:?}");
+    }
+
+    /// Her first message refused by a hub that told no protocol version
+    /// says it may be older than her wallet; by one that told its own, or
+    /// any later message, it does not.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_open_says_an_unversioned_hub_may_be_older() {
+        let dir = tempfile::tempdir().unwrap();
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        let wallet = Wallet::create(
+            &dir.path().join("wallet.sqlite"),
+            &[7; 32],
+            regtest,
+            Refuses,
+        )
+        .unwrap();
+        let store = Store::open(&crate::testing::wallet_file(dir.path())).unwrap();
+        let mut open = licash_contract::wire::MAGIC.to_vec();
+        open.extend(licash_contract::wire::VERSION.to_be_bytes());
+        open.push(licash_contract::wire::Kind::Open as u8);
+        for unversioned in [true, false] {
+            let quote = licash_contract::opening::Quote::from_base(
+                &licash_contract::opening::testing::base(&[3; 32]),
+            );
+            let mut driver = Driver {
+                wallet: &wallet,
+                chain: &Tip,
+                store: &store,
+                trust: crate::trust(regtest).unwrap(),
+                hub: "http://hub.example".into(),
+                id: [1; 32],
+                holder: None,
+                quote: Some((quote, [0; 64])),
+                took_f: Default::default(),
+                unversioned,
+            };
+            let refused = driver
+                .drive(vec![licash_contract::opening::Out::Send(open.clone())])
+                .await
+                .unwrap_err();
+            let said = format!("{refused:#}");
+            assert!(said.contains("refused it: bytes past message"), "{said}");
+            assert_eq!(said.contains(driver::UNVERSIONED), unversioned, "{said}");
+        }
+    }
+
+    /// A hub telling another protocol than the wallet's is no hub to open
+    /// a contract at; one telling none, older, is not known not to be.
+    #[test]
+    fn a_contract_opens_only_at_a_hub_of_the_wallets_protocol_or_one_not_telling() {
+        let owner = licash::address::OwnerKeys::from_seed(&[1; 32]).unwrap();
+        let mut info =
+            licash_api::Info::new(&[], owner.address(), licash_api::Fees::default(), None);
+        assert!(speaks("http://hub.example", &info).is_ok());
+        info.protocol = None;
+        assert!(speaks("http://hub.example", &info).is_ok());
+        info.protocol = Some(licash_api::PROTOCOL + 1);
+        let refused = speaks("http://hub.example", &info).unwrap_err().to_string();
+        let both = format!(
+            "protocol {}, this wallet {}",
+            licash_api::PROTOCOL + 1,
+            licash_api::PROTOCOL
+        );
+        assert!(refused.contains(&both), "{refused}");
+    }
+
+    /// Every opening refused as an older hub refuses a later one's.
+    struct Refuses;
+
+    impl Transport for Refuses {
+        async fn request(&self, _: &str, _: Option<Vec<u8>>) -> Result<Response, String> {
+            Ok(Response {
+                status: 400,
+                body: b"bytes past message".to_vec(),
+            })
+        }
     }
 
     /// No hub reached, the URLs asked kept.
