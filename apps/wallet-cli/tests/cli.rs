@@ -2067,6 +2067,32 @@ fn what_a_hub_asks_to_keep_a_payment_is_paid_as_its_fee_unless_skipped() {
     assert_eq!(amounts, expected);
 }
 
+/// A hub asking more to keep a payment than its payer's wallet learned
+/// keeps the next payment not: the wallet then learns what it asks, and
+/// pays it for the one after.
+#[test]
+fn a_wallet_learns_a_hub_asking_more_to_keep_a_payment_once_one_is_not_kept() {
+    let mut hub = Server::keeping(FEE, Vec::new());
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
+    let (bob, _) = party(dir.path(), "bob", Some(&hub));
+    let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
+    let code = json(&bob, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(json(&alice, &["pay", &code, "5"])["kept"], true);
+
+    hub.keep_for(Msat::sats(3));
+    // Paid as learned before, 1 sat: not kept, written out to hand over.
+    let paid = json(&alice, &["pay", &code, "5"]);
+    assert!(paid["signed"].is_string(), "{paid}");
+    assert_eq!(json(&alice, &["pay", &code, "5"])["kept"], true);
+    // 5 and 1, 5 and 1, then 5 and 3.
+    assert_eq!(available(&alice), (80, 0));
+}
+
 /// `--collect-min` leaves payments paying less at the hub, uncollected.
 #[test]
 fn payments_under_the_least_collected_are_left_uncollected() {

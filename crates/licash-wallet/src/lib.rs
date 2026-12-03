@@ -2006,12 +2006,15 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// Learn what the hub at `url` asks to keep a payment, once it kept
-    /// none asked while its info, as kept, names none: kept of an earlier
-    /// version, before the hub asked for anything. The payments after pay
-    /// what it asks; this one is mailed or handed over as any not kept.
+    /// none asked though the wallet paid what its info, as kept, asks: kept
+    /// of an earlier version, before the hub asked for anything, or before
+    /// it asked more. Not when told to skip keeping, as then it keeps none
+    /// by design. The payments after pay what it asks; this one is mailed
+    /// or handed over as any not kept.
     async fn learn_keeping(&self, url: &str) {
+        let skipped = self.unkept.load(std::sync::atomic::Ordering::Relaxed);
         let stale = match self.hub(url) {
-            Ok((_, info)) => info.keeping.is_none() && payment_note::kept_by(&info),
+            Ok((_, info)) => !skipped && payment_note::kept_by(&info),
             Err(_) => false,
         };
         if stale {
