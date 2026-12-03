@@ -126,7 +126,8 @@ keeps it for the payee, who collects it there and tells the payer so
 through the hub, signed with a secret only the two share. A payment not
 collected within an hour is sent to the payee's mailbox on Nostr by
 `payment deliver`, by `watch`, or after `notes collect` and `resume`; one the hub
-does not keep is sent there at once. A hub keeps a payment only if its
+does not keep is sent there at once. Its gift wrap carries a 12-bit proof of
+work (NIP-13), which relays may require of mail to price junk. A hub keeps a payment only if its
 spend pays the hub at least what its info asks (`keeping`, 2 sat in all by
 default, its regular fee counted): the wallet pays that as part of the
 fee, within `--max-fee` as any fee, and `pay --no-keep` leaves it out for

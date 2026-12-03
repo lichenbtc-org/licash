@@ -13,10 +13,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use nostr::nips::nip59::{GiftWrapBuilder, UnwrappedGift};
+use std::num::NonZeroU8;
+
+use nostr::nips::nip13::SingleThreadPow;
+use nostr::nips::nip44;
+use nostr::nips::nip59::{GiftWrapSealBuilder, UnwrappedGift};
 use nostr_sdk::prelude::{
     Client, ClientNotification, Event, EventBuilder, EventId, Filter, FinalizeEvent,
-    FinalizeUnsignedEvent, Keys, Kind, PublicKey, Relay, RelayStatus, RelayUrl, StreamExt,
+    FinalizeUnsignedEvent, Keys, Kind, PublicKey, Relay, RelayStatus, RelayUrl, StreamExt, Tag,
     Timestamp,
 };
 
@@ -77,6 +81,11 @@ fn too_large(bytes: usize) -> String {
     )
 }
 
+/// The proof of work of a payment's gift wrap, in leading zero bits of its
+/// id ([`wrap`]): what relays may ask of mail to price junk, cheap to a
+/// payer on a phone.
+pub const POW: NonZeroU8 = NonZeroU8::new(12).unwrap();
+
 /// How long a mailbox kept takes what its relays push alone, before
 /// asking them for all the mail again: a relay that dropped and
 /// reconnected pushes none sent in between.
@@ -103,12 +112,7 @@ pub async fn send(
 ) -> anyhow::Result<usize> {
     let to = PublicKey::from_slice(to).context("a mailbox key")?;
     let sealer = Keys::generate();
-    let rumor =
-        EventBuilder::new(Kind::Custom(PAYMENT), content).finalize_unsigned(sealer.public_key());
-    let wrap = GiftWrapBuilder::new(to, rumor)
-        .expiration(KEEP)
-        .finalize(&sealer)
-        .context("gift wrap the payment")?;
+    let wrap = wrap(to, content, &sealer).await?;
     let size = wrap.as_json().len();
     let client = client(relays, route, Some(sealer)).await?;
     // To each as soon as it connects: one slow would hold the others up.
@@ -123,6 +127,40 @@ pub async fn send(
         false => "no relay took the payment".to_owned(),
     })?;
     Ok(sent.len())
+}
+
+/// `content`, a payment, sealed by `sealer` and gift wrapped to `to`, as
+/// [`nostr::nips::nip59::GiftWrapBuilder`] wraps it (NIP-59): by a key of its own, at a time up
+/// to two days early, expiring [`KEEP`] after it. Its wrap carries a proof
+/// of work of [`POW`] bits (NIP-13), mined by its payer, which relays may
+/// ask of what they take to a mailbox: its nonce hashed before the content,
+/// each try hashes the whole wrap, 50 ms or so for one of 14 KB.
+async fn wrap(to: PublicKey, content: &str, sealer: &Keys) -> anyhow::Result<Event> {
+    let rumor =
+        EventBuilder::new(Kind::Custom(PAYMENT), content).finalize_unsigned(sealer.public_key());
+    let seal = GiftWrapSealBuilder::new(rumor, to)
+        .finalize(sealer)
+        .context("seal the payment")?;
+    let keys = Keys::generate();
+    let sealed = nip44::encrypt(
+        keys.secret_key(),
+        &to,
+        seal.as_json(),
+        nip44::Version::default(),
+    )
+    .context("gift wrap the payment")?;
+    // Random, of a key of its own: up to two days early, as NIP-59 has it.
+    let random = Keys::generate().secret_key().to_secret_bytes();
+    let early = u64::from_le_bytes(random[..8].try_into()?) % (2 * 24 * 60 * 60);
+    let at = Timestamp::from_secs(Timestamp::now().as_secs().saturating_sub(early));
+    let unsigned = EventBuilder::new(Kind::GiftWrap, sealed)
+        .tags([Tag::public_key(to), Tag::expiration(at + KEEP)])
+        .custom_created_at(at)
+        .finalize_unsigned(keys.public_key());
+    let mined = tokio::task::spawn_blocking(move || unsigned.mine(&SingleThreadPow, POW));
+    let mined = mined.await.context("mine the gift wrap")?;
+    let Ok(mined) = mined;
+    mined.finalize(&keys).context("sign the gift wrap")
 }
 
 /// The payments in the mailbox of `secret` on `relays`, asked through

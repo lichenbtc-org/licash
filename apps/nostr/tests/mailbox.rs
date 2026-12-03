@@ -62,6 +62,16 @@ async fn payments_sent_to_a_mailbox_are_opened_by_its_owner_alone() {
         assert_eq!(expiry, at + KEEP.as_secs());
         let now = nostr_sdk::prelude::Timestamp::now().as_secs();
         assert!(at <= now && at + 2 * 24 * 60 * 60 >= now - 5, "{at} {now}");
+        // Its proof of work, as relays read it (NIP-13): the bits of its id,
+        // and the nonce tag committing to them.
+        let bits = mailbox::POW.get();
+        assert!(wrap.check_pow(bits), "{}", wrap.id);
+        let nonce = wrap
+            .tags
+            .iter()
+            .find(|t| t.as_slice()[0] == "nonce")
+            .unwrap();
+        assert_eq!(nonce.as_slice()[2], bits.to_string());
     }
 }
 
