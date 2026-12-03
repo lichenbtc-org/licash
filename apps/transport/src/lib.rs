@@ -543,7 +543,21 @@ impl Http {
             let mut response = request.send().await.map_err(failed)?;
             let status = response.status().as_u16();
             let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(failed)? {
+            loop {
+                let chunk = match response.chunk().await {
+                    Ok(Some(chunk)) => chunk,
+                    Ok(None) => break,
+                    // A refusal is answered by its status alone: one whose
+                    // body broke off is still given, with what came of it.
+                    // As a server closes a connection whose request body it
+                    // refused unread (a hub busy, 503), its reset may lose
+                    // the answer's body after its head.
+                    Err(e) if !response.status().is_success() => {
+                        tracing::debug!(status, "an answer's body broke off: {}", failed(e));
+                        break;
+                    }
+                    Err(e) => return Err(failed(e)),
+                };
                 if body.len() + chunk.len() > max {
                     return Err(format!("an answer over {max} bytes"));
                 }
@@ -898,6 +912,45 @@ mod tests {
         let url = answering(1001);
         let refused = http.download(&url, 1000).await.unwrap_err();
         assert!(refused.contains("an answer over 1000 bytes"), "{refused}");
+    }
+
+    /// A server answering each POST of `{}` `status`, its body broken off:
+    /// the connection closed after `partial`, of the 64 bytes its head
+    /// tells.
+    async fn broken_off(status: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                let mut byte = [0];
+                while !head.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut byte).await.unwrap();
+                    head.push(byte[0]);
+                }
+                // Its body, `{}`, read whole: closed then, it is not reset.
+                stream.read_exact(&mut [0; 2]).await.unwrap();
+                let answer = format!("HTTP/1.1 {status}\r\ncontent-length: 64\r\n\r\npartial");
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        url
+    }
+
+    /// A refusal whose body broke off is still answered, by its status, as
+    /// a hub's busy one (503) whose connection it reset: the request was
+    /// not taken. A success's is not: its body is the answer.
+    #[tokio::test]
+    async fn a_refusal_is_answered_though_its_body_broke_off() {
+        let http = Http::new(None).unwrap();
+        let busy = broken_off("503 Service Unavailable").await;
+        let answer = http.request(&busy, Some(b"{}".to_vec())).await.unwrap();
+        assert_eq!(answer.status, 503);
+        assert_eq!(answer.body, b"partial");
+        let ok = broken_off("200 OK").await;
+        let failed = http.request(&ok, Some(b"{}".to_vec())).await.unwrap_err();
+        assert!(failed.contains("body"), "{failed}");
     }
 
     #[test]

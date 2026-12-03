@@ -465,7 +465,8 @@ await instances: of an opening unknown or past them, it is refused unread.
 A holder turned away as unavailable asks again after a
 jittered wait that doubles from about 2 seconds to 30, for up to 3 minutes:
 in place for an opening under way (an instance upload cut short too, which
-a 25 MB body learns of as its connection closed rather than as the 503;
+a 25 MB body learns of as its connection closed rather than as the 503,
+and a 503 whose body that close broke off still counts as the 503;
 not one whose answer alone was lost, which the opening's resumption sends
 again only if the hub did not answer it),
 and from a new quote at an opening's start, whose deposit the hub gave up

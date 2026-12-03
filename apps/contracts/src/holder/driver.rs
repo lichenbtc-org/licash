@@ -228,7 +228,9 @@ const _: () = assert!(OPENS_AGAIN < licash_wallet::CLOSE_ATTEMPTS / 2);
 /// Whether the transport's error `e` is of a request whose body was cut
 /// short, its connection closed while it was being written: the hub took
 /// none of it. As the hub closes one it turns away busy (503) before it
-/// reads the body, which a body as large as an instance learns of so.
+/// reads the body, which a body as large as an instance learns of so, or
+/// as a 503 if sent whole first (the transport answers a refusal whose
+/// body the reset broke off by its status).
 fn cut_short(e: &str) -> bool {
     e.contains("error writing a body")
 }
