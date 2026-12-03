@@ -135,8 +135,11 @@ const RENEWAL_REFUSED: &str = "renewal_refused";
 
 /// How many notes a wallet asks a hub to unlink at once: each request
 /// waits for its answer, over Tor half a second or more, and a payment
-/// leaves a few notes to unlink.
-const UNLINKING_AT_ONCE: usize = 4;
+/// leaves up to a score of change notes to unlink (shaping fills the
+/// wallet to 18 to 24). All of them go over one lane already, so asking
+/// more at once tells the hub nothing more: 12 leaves a payment's change
+/// in two or three round trips after the first, not six.
+const UNLINKING_AT_ONCE: usize = 12;
 
 /// A hub's answer: its HTTP status and body.
 #[derive(Clone, Debug)]

@@ -1026,6 +1026,22 @@ async fn many_notes_unlink_none_asked_once_the_first_went_unanswered() {
 }
 
 #[tokio::test]
+async fn notes_past_several_rounds_of_those_asked_at_once_unlink_in_one_pass() {
+    let net = network();
+    let alice = party(&net, 1).await;
+    // More notes than the first alone and two rounds of those asked at once.
+    let amount = 64 * 30;
+    let notes = net::split(Msat::sats(amount)).len();
+    assert!(notes > 25, "{notes}");
+    alice
+        .receive(&net.pay(HUB, &alice.address(), amount))
+        .unwrap();
+    assert_eq!(alice.unlink().await.unwrap(), notes);
+    assert_eq!(alice.unlink().await.unwrap(), 0);
+    assert_eq!(available(&alice), (Msat::sats(amount), Msat::sats(0)));
+}
+
+#[tokio::test]
 async fn notes_a_restarted_hub_no_longer_unlinks_stay_linked_and_spendable() {
     let net = network();
     let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
