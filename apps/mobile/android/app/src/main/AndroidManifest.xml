@@ -57,14 +57,15 @@
                 <data android:scheme="bitcoin" />
                 <data android:scheme="lightning" />
             </intent-filter>
-            <!-- A payment handed over as a .licash file, opened or shared to the app: told apart by what it holds. -->
+            <!-- A payment handed over as a .licash file, opened in the app: told apart by what it
+                 holds, so of any type. A chat may open one with no type and no name (Signal's
+                 content://…/part/N), and Android knows no type for a .licash name: the app is
+                 offered for any file opened, and says "Not a Licash file" of anything else. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
-                <data android:mimeType="application/vnd.licash.payment+json" />
-                <data android:mimeType="application/octet-stream" />
-                <data android:mimeType="application/json" />
+                <data android:mimeType="*/*" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
