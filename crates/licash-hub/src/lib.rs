@@ -921,6 +921,15 @@ fn notify(tx: &Transaction<'_>, notice: &Notice) -> Result<(), Error> {
 
 /// `value` as an SQLite integer: an error beyond it, not a lesser amount.
 /// Denominations fit by [`MAX_POW`].
+/// The microseconds since `at`, `at` moved on to now: a request's stages
+/// timed one after another, for diagnostics.
+fn lap(at: &mut Instant) -> u64 {
+    let now = Instant::now();
+    let us = now.duration_since(*at).as_micros();
+    *at = now;
+    u64::try_from(us).unwrap_or(u64::MAX)
+}
+
 fn sql(value: u64) -> Result<i64, Error> {
     Ok(licash_store::sat(value)?)
 }
@@ -1076,6 +1085,7 @@ impl Hub {
         notes: &[Note],
         holds: Option<&[Signature]>,
     ) -> Result<Grant, Error> {
+        let mut at = Instant::now();
         let (keys, keyset) = self.keys(proposal.keyset_id())?;
         if proposal.lock().is_some() {
             return Err(Refusal::Timed.into());
@@ -1091,6 +1101,7 @@ impl Hub {
         if self.spent_by_other(&id, &named)? {
             return Err(Refusal::Spent.into());
         }
+        let checked_us = lap(&mut at);
         let ys = proposal.verify(keyset, notes)?;
         if let Some(holds) = holds {
             if holds.len() != notes.len() {
@@ -1101,6 +1112,7 @@ impl Hub {
                 licash::offer::verify(&id, note.message(), sig)?;
             }
         }
+        let verified_us = lap(&mut at);
         let counted = match holds {
             Some(_) => &self.held_offers,
             None => &self.offers,
@@ -1120,6 +1132,7 @@ impl Hub {
         if full(&counted.lock().unwrap_or_else(PoisonError::into_inner)) && !self.offered(&id)? {
             return Err(Refusal::Offered.into());
         }
+        let admitted_us = lap(&mut at);
         let mut salt = [0; 32];
         OsRng.fill_bytes(&mut salt);
         let unlock = self.unlock(keyset.id(), &id, &salt)?;
@@ -1127,6 +1140,7 @@ impl Hub {
             PreparedGrant::derive(keys, proposal, unlock, &self.nonce_secret(id.as_bytes())?)?
                 .offer();
         let offer = grant.to_bytes()?;
+        let derived_us = lap(&mut at);
         // Held over the write: racing offers of a note count to the most.
         let mut offers = counted.lock().unwrap_or_else(PoisonError::into_inner);
         let (grant, new) = self.store.write(|tx| {
@@ -1176,6 +1190,18 @@ impl Hub {
                 *offers.entry(y.0).or_default() += 1;
             }
         }
+        // Counts and times alone: nothing that tells the spend apart.
+        tracing::debug!(
+            inputs = notes.len(),
+            outputs = proposal.outputs().len(),
+            new,
+            checked_us,
+            verified_us,
+            admitted_us,
+            derived_us,
+            written_us = lap(&mut at),
+            "offer timed"
+        );
         Ok(grant)
     }
 
@@ -1227,6 +1253,7 @@ impl Hub {
     /// `notes` signed it: their inputs are retired and its outputs issued
     /// first. A released spend gets its unlock again.
     pub fn release(&self, signed: &SignedProposal, notes: &[Note]) -> Result<Unlock, Error> {
+        let mut at = Instant::now();
         let proposal = signed.proposal();
         let (_, keyset) = self.keys(proposal.keyset_id())?;
         let id = proposal.id();
@@ -1240,10 +1267,13 @@ impl Hub {
         })?;
         let (offer, salt, boot) = offered.ok_or(Refusal::UnknownOffer)?;
         let unlock = self.unlock(keyset.id(), &id, &salt)?;
+        let read_us = lap(&mut at);
         Grant::from_bytes(&offer)?.verify_release(keyset, notes, signed, &unlock)?;
+        let verified_us = lap(&mut at);
         // Refused once known not to be released already: one released is
         // its unlock again, whatever this release would admit.
         let citable = citable::Citable::check(keyset, signed, notes, Some(unlock));
+        let citable_us = lap(&mut at);
         let ys = proposal
             .inputs()
             .iter()
@@ -1263,6 +1293,7 @@ impl Hub {
                 Ok((r.position, note))
             })
             .collect::<Result<Vec<_>, Error>>()?;
+        let received_us = lap(&mut at);
         let mut spent_by = None;
         let released = self.store.write(|tx| {
             // Deleted meanwhile, left unreleased too long: unknown now.
@@ -1334,6 +1365,18 @@ impl Hub {
                 Ok(())
             })?;
         }
+        // Counts and times alone: nothing that tells the spend apart.
+        tracing::debug!(
+            inputs = notes.len(),
+            outputs = proposal.outputs().len(),
+            received = income.len(),
+            read_us,
+            verified_us,
+            citable_us,
+            received_us,
+            written_us = lap(&mut at),
+            "release timed"
+        );
         if released? {
             tracing::info!(proposal = %hex::encode(id.as_bytes()), amount = %amount, fee = %fee, "released");
             // Its notes spent: offered no more, not counted.

@@ -353,18 +353,29 @@ impl From<Error> for Failure {
 type Answer<T> = Result<Json<T>, Failure>;
 
 /// Run `op` off the async workers: it verifies curve proofs and waits on
-/// the ledger's fsync.
+/// the ledger's fsync. Told as a diagnostic: how long it waited for a
+/// thread and how long it ran, the rest of its request's latency the time
+/// its body took to arrive and its answer to be written.
 async fn blocking<T: Send + 'static>(
     hub: Arc<Hub>,
     op: impl FnOnce(&Hub) -> Result<T, Failure> + Send + 'static,
 ) -> Answer<T> {
-    tokio::task::spawn_blocking(move || op(&hub))
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "request task failed");
-            Failure(Problem::new(Code::Unavailable, "the hub cannot serve now"))
-        })?
-        .map(Json)
+    let asked = std::time::Instant::now();
+    let (answer, queued, ran) = tokio::task::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        (op(&hub), started - asked, started.elapsed())
+    })
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, "request task failed");
+        Failure(Problem::new(Code::Unavailable, "the hub cannot serve now"))
+    })?;
+    tracing::debug!(
+        queued_us = queued.as_micros() as u64,
+        ran_us = ran.as_micros() as u64,
+        "ran off the async workers"
+    );
+    answer.map(Json)
 }
 
 async fn health(State(hub): State<Arc<Hub>>) -> Result<&'static str, Failure> {

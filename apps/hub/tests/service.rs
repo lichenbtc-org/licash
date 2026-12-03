@@ -297,6 +297,88 @@ async fn a_wallet_spends_and_unlinks_through_the_api() {
     assert!(matches!(unlinked.evidence(), Evidence::Unlinked(_)));
 }
 
+/// An offer and its release are timed by stage, as a diagnostic: counts
+/// and times alone, and the time each ran off the async workers.
+#[tokio::test]
+async fn an_offer_and_its_release_are_timed_by_stage() {
+    use std::sync::OnceLock;
+    // The process's subscriber: the stages run on a blocking thread, and
+    // other tests' threads, told to none, may have taken them as never told.
+    static SEEN: OnceLock<Mutex<Vec<u8>>> = OnceLock::new();
+    struct Seen;
+    impl std::io::Write for Seen {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let seen = SEEN.get_or_init(Mutex::default);
+            seen.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("licash_hub=debug,licash_hub_service=debug")
+        .with_ansi(false)
+        .with_writer(|| Seen)
+        .finish();
+    tracing::subscriber::set_global_default(subscriber).unwrap();
+
+    let service = service(2);
+    let keyset = &service.keyset;
+    let (alice, bob) = (owner(1), owner(2));
+    let coin = service.mint(&alice, 8);
+    let fee_to = service.info().await.address;
+    let outputs = [(bob.address(), 4), (alice.address(), 2), (fee_to, 2)];
+    let (proposal, _) = spend(keyset, &coin, &outputs);
+    let notes = vec![coin.note.clone()];
+    let offered: Offered = service
+        .post(licash_api::OFFER, &Offer::new(&proposal, &notes))
+        .await;
+    let grant = offered.decode().unwrap();
+    let authorization = Authorization::Granted(Box::new(grant));
+    let signed = sign(keyset, &coin, &proposal, authorization);
+    let _: Released = service
+        .post(licash_api::RELEASE, &Release::new(&signed, &notes))
+        .await;
+
+    let seen = SEEN.get_or_init(Mutex::default).lock().unwrap().clone();
+    let seen = String::from_utf8(seen).unwrap();
+    // Other tests' requests are told here too: this one's among them.
+    let told = |fields: &[&str]| {
+        let told = seen
+            .lines()
+            .any(|line| fields.iter().all(|field| line.contains(field)));
+        assert!(told, "{fields:?} in {seen}");
+    };
+    told(&[
+        "offer timed",
+        "inputs=1",
+        "outputs=3",
+        "new=true",
+        "checked_us=",
+        "verified_us=",
+        "admitted_us=",
+        "derived_us=",
+        "written_us=",
+    ]);
+    told(&[
+        "release timed",
+        "inputs=1",
+        "outputs=3",
+        "received=1",
+        "read_us=",
+        "verified_us=",
+        "citable_us=",
+        "received_us=",
+        "written_us=",
+    ]);
+    told(&["ran off the async workers", "queued_us=", "ran_us="]);
+    // Nothing in its times that tells the spend apart.
+    let id = hex::encode(proposal.id().as_bytes());
+    let timed = seen.lines().filter(|line| line.contains(" timed "));
+    timed.for_each(|line| assert!(!line.contains(&id), "{line}"));
+}
+
 #[tokio::test]
 async fn refusals_are_problems_with_their_codes() {
     let service = service(1);

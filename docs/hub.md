@@ -46,7 +46,12 @@ targets. Configuration is diagnostic detail (`RUST_LOG=debug`); warnings
 remain visible. `--log json` retains structured logging.
 `RUST_LOG=info,tower_http::trace=debug` tells each request's method, path,
 status and `latency` as the hub measured it, from its headers read to its
-answer: compared with a wallet's own timing of it, what was the network's.
+answer, its body's arrival included: compared with a wallet's own timing of
+it, what was the network's. Adding `licash_hub=debug,licash_hub_service=debug`
+tells how long each request waited for a worker thread and ran there
+(`queued_us`, `ran_us`; the rest of its `latency` is its body arriving over
+the network), and each offer and release by stage, in microseconds, with
+counts of inputs and outputs alone.
 
 `dashboard` draws the hub's dashboard in the terminal: payments by kind
 (transfers, locks, deposits, and Lightning out and in recorded by earlier
