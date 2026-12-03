@@ -173,6 +173,14 @@ internal fun setupDue(ui: Ui, since: Long? = ui.guideSince): Boolean =
  */
 internal fun canSend(ui: Ui): Boolean = ui.balance.total > 0uL || hasVault(ui.contracts)
 
+/**
+ * Whether the tour replayed from Settings offers the guide to a vault: for
+ * a wallet with a hub and no vault protecting or being set up yet. One
+ * with a vault would be guided to fund another, waiting for bitcoin it
+ * never meant to send.
+ */
+internal fun guideOffered(ui: Ui): Boolean = ui.wallet && ui.hubs.isNotEmpty() && !hasVault(ui.contracts)
+
 /** Whether a vault of `contracts` protects, or is being set up to. */
 internal fun hasVault(contracts: List<Contract>): Boolean = contracts.any {
     it.state == ContractState.Opening || it.state == ContractState.Confirming || it.state == ContractState.Protecting

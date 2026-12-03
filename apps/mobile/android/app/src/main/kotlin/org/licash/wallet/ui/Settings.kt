@@ -113,8 +113,10 @@ fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, bac
     BackHandler(enabled = page != null || touring, onBack = up)
     if (touring) {
         Tour {
-            // The rest of the onboarding again: a vault set up step by step, for a wallet holding already too.
-            if (ui.wallet && ui.hubs.isNotEmpty()) {
+            // The rest of the onboarding again: a vault set up step by step, for a wallet holding already
+            // too, unless one protects or is being set up.
+            val offered = guideOffered(ui)
+            if (offered) {
                 BigButton("Guide me to a vault", Modifier.fillMaxWidth().testTag("guide-start")) {
                     guide()
                     touring = false
@@ -122,7 +124,7 @@ fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, bac
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            BigButton("Done", Modifier.fillMaxWidth().testTag("tour-done"), quiet = ui.wallet && ui.hubs.isNotEmpty()) {
+            BigButton("Done", Modifier.fillMaxWidth().testTag("tour-done"), quiet = offered) {
                 touring = false
             }
             Spacer(Modifier.height(24.dp))

@@ -19,9 +19,10 @@ as what it protects, so what is beyond it is plainly not, and never as
 insurance, which pays at an insurer's discretion, not for sure).
 Its last slide creates or restores the wallet (and picks a test network,
 "Use mainnet" going back). It never shows for a wallet already there.
-Settings replays it as "How Licash works", ending on "Guide me to a vault",
-which sets a vault up as below even for a wallet in use, until a vault
-asked for since protects or "Hide guide" is tapped. The pictures are drawn
+Settings replays it as "How Licash works", ending on "Guide me to a vault"
+while no vault is opening or protecting, which sets a vault up as below
+even for a wallet in use, until a vault asked for since protects or "Hide
+guide" is tapped. With a vault already, it ends on "Done" alone. The pictures are drawn
 in Compose, the same shapes in the dark and light themes.
 
 A new wallet is then set up a screen at a time, with nothing else on the

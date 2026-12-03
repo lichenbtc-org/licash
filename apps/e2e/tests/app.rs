@@ -845,6 +845,7 @@ async fn protected_and_restored(eco: &Eco, phone: &Phone) -> anyhow::Result<()> 
         .wait_balance(held + total - NOTES_UPKEEP..=held + total, 120)
         .await?;
     mark(since, "paid in small amounts");
+    toured(phone, true).await?;
 
     contracted(eco, phone).await?;
     mark(since, "protected");
@@ -860,8 +861,8 @@ async fn protected_and_restored(eco: &Eco, phone: &Phone) -> anyhow::Result<()> 
         .await?;
     logs(phone).await?;
     network(phone).await?;
-    guided_again(phone).await?;
-    mark(since, "started again, logs, network, guide");
+    toured(phone, false).await?;
+    mark(since, "started again, logs, network, tour");
     restored(phone, hub, &silent).await?;
     mark(since, "restored");
     Ok(())
@@ -1069,9 +1070,11 @@ async fn network(phone: &Phone) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The onboarding again, from Settings, for a wallet holding and protected
-/// already: the tour, then a vault set up a screen at a time, until hidden.
-async fn guided_again(phone: &Phone) -> anyhow::Result<()> {
+/// The onboarding again, from Settings, for a wallet in use: the tour,
+/// ending on the guide to a vault if `offered` (holding notes, no vault
+/// yet), else on Done alone (a vault protecting: it would be guided to
+/// fund another). Left with Done, the guide not asked for.
+async fn toured(phone: &Phone, offered: bool) -> anyhow::Result<()> {
     phone.launch().await?;
     ensure!(
         !phone.has("funding").await?,
@@ -1080,22 +1083,15 @@ async fn guided_again(phone: &Phone) -> anyhow::Result<()> {
     phone.tap("Settings").await?;
     phone.tap_id("how-it-works").await?;
     phone.tap_id("tour-skip").await?;
-    phone.tap_id("guide-start").await?;
-    phone.tagged("funding-title", "Fill your vault", 30).await?;
-    // Holding notes: the vault paid from them first, sending bitcoin to its
-    // address folded under it.
-    phone.by_id("use-balance", 30).await?;
-    phone.tap_id("funding-send").await?;
-    phone.scroll_to_id("funding-address").await?;
-    // Under its steps, always in sight: of a wallet in use, it ends the guide.
-    phone.wait("Hide guide", 10).await?;
-    phone.tap_id("funding-hide").await?;
-    phone.gone("funding", 10).await?;
-    phone.home(10).await?;
+    phone.by_id("tour-done", 10).await?;
     ensure!(
-        !phone.has("setup-card").await?,
-        "a guide hidden still suggested"
+        phone.has("guide-start").await? == offered,
+        "the guide to a vault offered: {}, expected {offered}",
+        !offered
     );
+    phone.tap_id("tour-done").await?;
+    phone.gone("tour-done", 10).await?;
+    phone.back_to("receive").await?;
     Ok(())
 }
 

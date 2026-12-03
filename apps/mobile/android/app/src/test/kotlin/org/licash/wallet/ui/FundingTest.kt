@@ -210,4 +210,21 @@ class FundingTest {
         // No hub: choosing one comes first.
         assertFalse(guideAsked(held.copy(hubs = emptyList()), 200L))
     }
+
+    @Test
+    fun the_tour_replayed_offers_the_guide_only_to_a_wallet_without_a_vault() {
+        val held = fresh.copy(balance = balance(notes = 10_000_000uL))
+        // Holding notes, nothing protecting: offered.
+        assertTrue(guideOffered(held))
+        // A vault being set up or protecting: not, so as not to fund another unasked.
+        for (state in listOf(ContractState.Opening, ContractState.Confirming, ContractState.Protecting)) {
+            assertFalse("$state", guideOffered(held.copy(contracts = listOf(contract(100L, state)))))
+        }
+        // Its vaults ended or failed: offered again.
+        val over = listOf(contract(100L, ContractState.Closed), contract(200L, ContractState.Failed("no")))
+        assertTrue(guideOffered(held.copy(contracts = over)))
+        // No wallet, or no hub: not.
+        assertFalse(guideOffered(held.copy(wallet = false)))
+        assertFalse(guideOffered(held.copy(hubs = emptyList())))
+    }
 }
