@@ -8,8 +8,9 @@ Bitcoin.**
 Licash is ecash with an exit. A hub issues notes that you pay with
 instantly, privately and almost for free. Unlike ordinary ecash, you hold an
 individual Bitcoin contract with the hub. It lets you recover your notes on
-Bitcoin without the hub's cooperation, up to a limit you choose, like
-insurance. You never prove anything to recover: the hub must prove,
+Bitcoin without the hub's cooperation, up to a limit you choose: a
+protection that pays for sure, not at anyone's discretion. You never prove
+anything to recover: the hub must prove,
 with a payment you signed, that you are owed less. The contract's bitcoin
 is locked for you alone, and when it ends your notes stay valid: only the
 guarantee stops.

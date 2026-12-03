@@ -13,9 +13,10 @@ Licash with gold: bitcoin is gold in a vault, too slow, costly and public
 to pay a baker with, so people pay with ecash tokens a hub (a vault
 company) issues, alone only its promise; Licash tokens come with the
 user's own vault (a contract) of real bitcoin, redeemed for sure; and that
-vault is her insurance: she chooses how much it protects, locks bitcoin in
-it, her hub can add its own, and her tokens are protected up to that
-amount (said as what it protects, so what is beyond it is plainly not).
+vault protects her tokens: she chooses how much, locks bitcoin in it, her
+hub can add its own, and her tokens are protected up to that amount (said
+as what it protects, so what is beyond it is plainly not, and never as
+insurance, which pays at an insurer's discretion, not for sure).
 Its last slide creates or restores the wallet (and picks a test network,
 "Use mainnet" going back). It never shows for a wallet already there.
 Settings replays it as "How Licash works", ending on "Guide me to a vault",

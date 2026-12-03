@@ -291,7 +291,7 @@ fun Setup(
 }
 
 /** What a vault is, said over the one offered: the tour's last page, in a line. */
-internal const val VAULT_MEANS = "Your vault is your insurance: you choose how much it protects."
+internal const val VAULT_MEANS = "Your vault protects your tokens: you choose how much."
 
 /**
  * A wallet made here backed up before anything is in it: its words, and
