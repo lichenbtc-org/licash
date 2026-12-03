@@ -226,6 +226,47 @@ impl Floors {
         }
     }
 }
+/// A week of Bitcoin's blocks: the longest any window or delay of a
+/// contract may be ([`Ceilings`]).
+pub const WEEK: u16 = 1_008;
+
+/// The most blocks of work a contract's statement may read beyond its
+/// network's floor, which lengthen its assertion window as much: a day's.
+pub const MAX_EXTRA_WORK: u16 = 144;
+
+/// The longest the windows and delays of a quote may be, in blocks. Each
+/// hub chooses its own, at least its network's [`Floors`]: a hub that may
+/// be down a while asks longer ones to be sure to respond and prove in,
+/// one always up shorter ones, which recover her sooner. Past these, a
+/// recovery without the hub would keep her waiting too long whatever it
+/// asks, and she refuses the quote.
+///
+/// [`Quote::check`] holds an opening to them as its state loads too,
+/// before it is funded (the holder's, and the hub's before it signs): never
+/// lower them past what a released hub quotes, or openings under way on
+/// its terms would be stranded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ceilings {
+    /// Every window and delay but the assertion's: a week, on every
+    /// network, as all of them are counted in blocks.
+    pub window: u16,
+    /// The assertion window: a week of the network's time to prove in,
+    /// the one window counted in time (Mutinynet's blocks are 20 times as
+    /// quick), and the work buried on the response, up to its floor and
+    /// [`MAX_EXTRA_WORK`] more.
+    pub assert_window: u16,
+}
+impl Ceilings {
+    pub fn of(profile: ChainProfile) -> Self {
+        let quicker = profile.blocks_a_day() / ChainProfile::Core30Mainnet.blocks_a_day();
+        let work = Floors::of(profile).work_depth + u32::from(MAX_EXTRA_WORK);
+        let assert_window = u32::from(WEEK) * quicker.max(1) + work;
+        Self {
+            window: WEEK,
+            assert_window: u16::try_from(assert_window).unwrap_or(u16::MAX),
+        }
+    }
+}
 impl Quote {
     pub fn from_base(base: &Base) -> Self {
         let p = base.parts();
@@ -264,6 +305,30 @@ impl Quote {
         ensure!(
             self.chain.work_depth >= f.work_depth,
             "work depth below floor"
+        );
+        let c = Ceilings::of(profile);
+        let g = &self.graph;
+        for (what, blocks) in [
+            ("response window", g.response_window),
+            ("publication window", g.publication_window),
+            ("contest window", g.contest_window),
+            ("challenge window", g.challenge_window),
+            ("answer window", g.answer_window),
+            ("funding delay", g.to_self_delay),
+            ("delay", g.delta),
+            ("delay", g.delta_prime),
+        ] {
+            ensure!(
+                blocks <= c.window,
+                "a {what} of {blocks} blocks, longer than {} at most",
+                c.window
+            );
+        }
+        ensure!(
+            g.assert_window <= c.assert_window,
+            "an assert window of {} blocks, longer than {} at most",
+            g.assert_window,
+            c.assert_window
         );
         ensure!(
             self.recipe.instances <= MAX_INSTANCES,
@@ -771,6 +836,12 @@ impl Holder {
     }
     fn start_with_id(s: Start, id: [u8; 32], ctx: &Context) -> Result<(Self, Vec<Out>)> {
         s.quote.check(s.checkpoint.profile())?;
+        let most = Ceilings::of(s.checkpoint.profile()).window;
+        ensure!(
+            s.wanted.response_window <= most,
+            "a response window of {} blocks, longer than {most} at most",
+            s.wanted.response_window
+        );
         ensure!(
             s.quote.graph.id < licash::recovery::COMPACT_FROM || ctx.trust.compact,
             "a graph of id {} files a compact claim, which the program trusted doesn't decide",
@@ -1895,6 +1966,52 @@ mod tests {
         let error = bounds.check(&wanted(1_100, 5), 1_000).unwrap_err();
         assert!(error.to_string().contains("window of 5 blocks"), "{error}");
         assert!(bounds.check(&wanted(1_100, 7), 1_000).is_ok());
+    }
+
+    /// Each hub chooses its windows, its network's floors the least and a
+    /// week the most; the assertion's a week of the network's time, and
+    /// the work buried on the response, so 20 times the blocks on
+    /// Mutinynet. A quote of any longer is refused.
+    #[test]
+    fn a_quotes_windows_are_a_week_at_most() {
+        let mut quote = Quote::from_base(&testing::base(&[3; 32]));
+        let g = &mut quote.graph;
+        (g.challenge_window, g.contest_window) = (144, 144);
+        (g.publication_window, g.to_self_delay) = (6, 144);
+        (quote.chain.funding_depth, quote.chain.work_depth) = (6, 6);
+        let profile = ChainProfile::Core30Signet;
+        quote.check(profile).unwrap();
+        let ceilings = Ceilings::of(profile);
+        assert_eq!(ceilings, Ceilings::of(ChainProfile::Core30Mainnet));
+        assert_eq!((ceilings.window, ceilings.assert_window), (1_008, 1_158));
+        let mutinynet = Ceilings::of(ChainProfile::Mutinynet);
+        assert_eq!((mutinynet.window, mutinynet.assert_window), (1_008, 20_310));
+        type Window = fn(&mut GraphTerms) -> &mut u16;
+        let windows: [(Window, u16); 9] = [
+            (|g| &mut g.response_window, WEEK),
+            (|g| &mut g.publication_window, WEEK),
+            (|g| &mut g.contest_window, WEEK),
+            (|g| &mut g.challenge_window, WEEK),
+            (|g| &mut g.answer_window, WEEK),
+            (|g| &mut g.to_self_delay, WEEK),
+            (|g| &mut g.delta, WEEK),
+            (|g| &mut g.delta_prime, WEEK),
+            (|g| &mut g.assert_window, 1_158),
+        ];
+        for (window, most) in windows {
+            let mut longest = quote.clone();
+            *window(&mut longest.graph) = most;
+            longest.check(profile).unwrap();
+            *window(&mut longest.graph) = most + 1;
+            let error = longest.check(profile).unwrap_err().to_string();
+            assert!(error.contains("at most"), "{error}");
+        }
+        // Mutinynet's assertion window, 2,880 blocks to prove in a day,
+        // is well within its week.
+        quote.graph.assert_window = 2_880;
+        assert!(quote.check(ChainProfile::Core30Signet).is_err());
+        quote.chain.funding_depth = 3;
+        quote.check(ChainProfile::Mutinynet).unwrap();
     }
 
     /// A compact filing under a program that doesn't decode it is owed
