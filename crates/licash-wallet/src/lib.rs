@@ -1369,7 +1369,29 @@ impl<T: Transport> Wallet<T> {
             .request(&format!("{hub}{path}"), body)
             .await
             .map_err(|reason| unavailable(hub, reason))?;
-        answer(hub, path, &response)
+        match answer(hub, path, &response) {
+            Err(Error::Refused {
+                hub: at,
+                mut problem,
+            }) => {
+                problem.message.push_str(&self.unlike(hub));
+                Err(Error::Refused { hub: at, problem })
+            }
+            answered => answered,
+        }
+    }
+
+    /// What a refusal by the hub at `url` adds when the hub last said it
+    /// speaks another [`licash_api::PROTOCOL`] than the wallet: both, as
+    /// the likely cause. Nothing if it speaks the wallet's, or said none.
+    fn unlike(&self, url: &str) -> String {
+        match self.hub(url).ok().and_then(|(_, info)| info.protocol) {
+            Some(theirs) if theirs != licash_api::PROTOCOL => format!(
+                " (the hub last said it speaks Licash protocol {theirs}, this wallet {})",
+                licash_api::PROTOCOL
+            ),
+            _ => String::new(),
+        }
     }
 }
 

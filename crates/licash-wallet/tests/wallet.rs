@@ -317,6 +317,44 @@ async fn fees_changed_since_the_hub_was_added_are_learned_and_paid_once() {
     assert_eq!(alice.hubs().unwrap()[0].1.fees.spend, FEE);
 }
 
+/// A payment refused by a hub that last said it speaks another protocol
+/// than the wallet says both, as the likely cause; it was tried all the
+/// same, and a refusal by a hub of the wallet's own says nothing of it.
+#[tokio::test]
+async fn a_refusal_by_a_hub_of_another_protocol_names_both() {
+    let net = network();
+    let (alice, bob) = (party(&net, 1).await, party(&net, 2).await);
+    alice.receive(&net.pay(HUB, &alice.address(), 50)).unwrap();
+    let to = bob.address();
+    let refused = |protocol: Option<u32>| {
+        let db = rusqlite::Connection::open(alice._dir.path().join("w.sqlite")).unwrap();
+        let set = match protocol {
+            Some(p) => format!("json_set(info, '$.protocol', {p})"),
+            None => "json_remove(info, '$.protocol')".into(),
+        };
+        db.execute_batch(&format!("UPDATE hubs SET info = {set}"))
+            .unwrap();
+        net.fail(OFFER, Fault::Refused(Code::Invalid));
+        alice.send(HUB, &to, Msat::sats(10))
+    };
+    for (protocol, named) in [
+        (Some(licash_api::PROTOCOL + 1), true),
+        (Some(licash_api::PROTOCOL), false),
+        (None, false),
+    ] {
+        let said = match refused(protocol).await {
+            Err(e @ Error::Refused { .. }) => e.to_string(),
+            other => panic!("{other:?}"),
+        };
+        let both = format!(
+            "(the hub last said it speaks Licash protocol {}, this wallet {})",
+            licash_api::PROTOCOL + 1,
+            licash_api::PROTOCOL
+        );
+        assert_eq!(said.contains(&both), named, "{said}");
+    }
+}
+
 #[tokio::test]
 async fn a_send_refused_as_spent_is_given_up_and_drops_the_spent_notes() {
     // Two copies of one wallet, as after restoring an old backup: what one

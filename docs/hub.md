@@ -472,6 +472,30 @@ name once and connects only to its public addresses, so a name cannot lead
 it to its own machine or network once resolved; an IP address, or a local
 name such as `localhost`, is reached as given.
 
+`/v1/info` tells the version of the Licash protocol the hub speaks
+(`protocol`, `licash_api::PROTOCOL`, 1 now), for any implementation to
+name: raised with any change to the API's JSON bodies, the notes they
+carry, the messages opening a contract, or the contracts' transactions and
+programs, that a side speaking the version before cannot take. A change
+both take (a field one may leave out, a feature named in `features`)
+leaves it. Byte-exact tests of what an opening's first exchange carries
+(the quote's answer, her opening, her Open and the hub's Terms) fail on a
+change to their encoding, to be made with a raised version. It tells the
+software too (`software`): its name and major version only, `licash-hub`
+and `0`, say. With `--tell-revision` (`LICASH_HUB_TELL_REVISION`), also
+the revision it was built of (`LICASH_REVISION` at build time, as CI
+builds the images), off by default: a revision would tell anyone which
+hubs a flaw disclosed in it is in (and an observatory recording each
+change of a hub's info would keep a public timeline of its deploys).
+Neither is part of the hub's identity.
+A wallet opens no contract at a hub telling another protocol than its
+own, saying both, before it sends or pays anything; it pays and receives
+there all the same, and a refusal by a hub that last said another names
+both. A hub telling
+none, older than these, is not known to differ: a wallet opens a contract
+there as before, and a refusal of its first message says the hub may be
+older.
+
 With `--contracts` (and `--chain` naming a Bitcoin Core node's JSON-RPC,
 with a wallet), the hub opens recovery contracts with its wallets: each
 locks collateral of the node's wallet behind the wallet's notes at the hub,
