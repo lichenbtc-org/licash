@@ -234,6 +234,8 @@ pub struct Openings {
     folds: Mutex<HashMap<[u8; 32], dispute::PendingFold>>,
     /// The responder's health, told the operator as it changes.
     vigil: Mutex<vigil::Vigil>,
+    /// Its round under way, watched for one not returning.
+    rounds: vigil::Rounds,
     /// What the node's wallet last said it holds, in sat: what it lends
     /// from ([`Timing::lendable`]). None until it says.
     funds: Mutex<Option<u64>>,
@@ -495,6 +497,7 @@ impl Openings {
             load_told: Default::default(),
             folds: Mutex::default(),
             vigil: Mutex::new(vigil::Vigil::new(profile)),
+            rounds: vigil::Rounds::new(),
             funds: Mutex::new(None),
             witnesses: std::sync::OnceLock::new(),
             deferral: Default::default(),
@@ -1368,10 +1371,14 @@ impl Openings {
     /// Play the exits every `every` while the hub runs: never returns but
     /// for a standby stopping, to be restored newer ([`Self::stale`]). The
     /// operator is told if the node's chain stalls, or rounds fail, for long
-    /// (`vigil::Vigil`).
+    /// (`vigil::Vigil`), or one does not return (`vigil::Stall`).
     pub async fn respond_every(self: Arc<Self>, every: Duration) {
+        self.watch_rounds(vigil::LOOK, vigil::DOWN);
         loop {
-            let failed = match self.answer_requests().await {
+            self.rounds.started();
+            let answered = self.answer_requests().await;
+            self.rounds.ended();
+            let failed = match answered {
                 Ok(_) => None,
                 Err(e) => {
                     tracing::error!("automatic contract responder: {e:#}");
@@ -1393,6 +1400,36 @@ impl Openings {
                 return;
             }
             tokio::time::sleep(every).await;
+        }
+    }
+
+    /// Look at the responder's round under way every `look`, from a thread
+    /// of its own, and tell the operator of one that does not return in
+    /// `down` ([`vigil::Stall`]): such a round holds the task it runs in,
+    /// and may hold the runtime's workers, which no task would see. Once;
+    /// the thread ends with the openings.
+    fn watch_rounds(self: &Arc<Self>, look: Duration, down: Duration) {
+        if !self.rounds.watch() {
+            return;
+        }
+        let openings = Arc::downgrade(self);
+        let spawned = std::thread::Builder::new()
+            .name("responder-watch".into())
+            .spawn(move || {
+                let mut stall = vigil::Stall::new(down);
+                loop {
+                    std::thread::sleep(look);
+                    let Some(openings) = openings.upgrade() else {
+                        return;
+                    };
+                    let now = std::time::Instant::now();
+                    if let Some(message) = stall.look(now, openings.rounds.since()) {
+                        openings.alert(&message);
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            tracing::error!("no thread to watch the contract responder's rounds: {e}");
         }
     }
 
@@ -1947,6 +1984,42 @@ mod tests {
         }
     }
 
+    /// A round of the responder that does not return is told from a thread
+    /// of its own, which no task holding the runtime stops, and told again
+    /// once it returns; the thread ends with the openings.
+    #[tokio::test]
+    async fn a_responder_round_not_returning_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let openings = Arc::new(test_openings(dir.path()));
+        let told = Arc::new(Mutex::new(Vec::<String>::new()));
+        let into = told.clone();
+        openings.alert_with(Arc::new(move |m: &str| into.lock().unwrap().push(m.into())));
+        let until = |what: &str, n: usize| {
+            let start = std::time::Instant::now();
+            while told.lock().unwrap().len() < n {
+                assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let (look, down) = (Duration::from_millis(10), Duration::from_millis(200));
+        openings.rounds.started();
+        openings.watch_rounds(look, down);
+        // Watched once: a second watch tells nothing more.
+        openings.watch_rounds(look, down);
+        until("told", 1);
+        assert!(told.lock().unwrap()[0].contains("has not returned"));
+        std::thread::sleep(down);
+        assert_eq!(told.lock().unwrap().len(), 1);
+        openings.rounds.ended();
+        until("told it returned", 2);
+        assert!(told.lock().unwrap()[1].contains("round returned"));
+        let gone = Arc::downgrade(&openings);
+        drop(openings);
+        std::thread::sleep(look * 5);
+        assert!(gone.upgrade().is_none());
+        assert_eq!(told.lock().unwrap().len(), 2);
+    }
+
     #[tokio::test]
     async fn an_openings_messages_are_bounded_by_what_they_can_hold() {
         use axum::http::Request as HttpRequest;
@@ -2072,6 +2145,7 @@ mod tests {
             load_told: Default::default(),
             folds: Mutex::default(),
             vigil: Mutex::new(vigil::Vigil::new(profile)),
+            rounds: vigil::Rounds::new(),
             funds: Mutex::new(None),
             witnesses: std::sync::OnceLock::from(Witnesses::none()),
             deferral: Default::default(),

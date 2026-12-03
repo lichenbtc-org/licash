@@ -1,7 +1,8 @@
 //! What the operator is told of the responder's health: its node's chain
-//! stalled, or its rounds failing, for long. Either leaves claims against
-//! the hub unanswered, whose timeouts pay what they claim.
+//! stalled, its rounds failing, or one not returning, for long. Each leaves
+//! claims against the hub unanswered, whose timeouts pay what they claim.
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use licash::spend::ChainProfile;
@@ -11,8 +12,104 @@ use tokio::time::Instant;
 /// told: two hours of Bitcoin's, about once in decades by chance.
 const STALL_BLOCKS: u32 = 12;
 
-/// How long the responder's rounds may fail before the operator is told.
+/// How long the responder's rounds may fail, or one take, before the
+/// operator is told.
 pub(super) const DOWN: Duration = Duration::from_secs(10 * 60);
+
+/// How often a round not returning is looked for ([`Stall`]).
+pub(super) const LOOK: Duration = Duration::from_secs(30);
+
+/// The responder's round under way, if any: stamped as it starts and
+/// cleared as it ends, read from another thread without a lock (a round
+/// that does not return may hold any).
+#[derive(Debug)]
+pub(super) struct Rounds {
+    epoch: std::time::Instant,
+    /// Milliseconds from `epoch` to the round's start, plus one: 0, none.
+    since: AtomicU64,
+    watched: AtomicBool,
+}
+
+impl Rounds {
+    pub(super) fn new() -> Self {
+        Self {
+            epoch: std::time::Instant::now(),
+            since: AtomicU64::new(0),
+            watched: AtomicBool::new(false),
+        }
+    }
+
+    pub(super) fn started(&self) {
+        let ms = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX - 1);
+        self.since.store(ms + 1, Ordering::SeqCst);
+    }
+
+    pub(super) fn ended(&self) {
+        self.since.store(0, Ordering::SeqCst);
+    }
+
+    /// When the round under way started, if one is.
+    pub(super) fn since(&self) -> Option<std::time::Instant> {
+        match self.since.load(Ordering::SeqCst) {
+            0 => None,
+            ms => Some(self.epoch + Duration::from_millis(ms - 1)),
+        }
+    }
+
+    /// Whether they are watched from now, by this caller alone: false if
+    /// they were before.
+    pub(super) fn watch(&self) -> bool {
+        !self.watched.swap(true, Ordering::SeqCst)
+    }
+}
+
+/// A round not returning, for `down` or more, as told: once, and once
+/// again when it returned. Such a round holds the task it runs in (and,
+/// waiting on a lock, a worker of the runtime), which the rounds' own
+/// [`Vigil`] never sees.
+#[derive(Debug)]
+pub(super) struct Stall {
+    down: Duration,
+    /// The start of the round told of.
+    told: Option<std::time::Instant>,
+}
+
+impl Stall {
+    pub(super) fn new(down: Duration) -> Self {
+        Self { down, told: None }
+    }
+
+    /// A look at `now` at the round under way since `since`, if any: what
+    /// to tell the operator.
+    pub(super) fn look(
+        &mut self,
+        now: std::time::Instant,
+        since: Option<std::time::Instant>,
+    ) -> Option<String> {
+        let minutes = |from: std::time::Instant| now.saturating_duration_since(from).as_secs() / 60;
+        if let Some(told) = self.told {
+            if since == Some(told) {
+                return None;
+            }
+            self.told = None;
+            return Some(format!(
+                "the contract responder's round returned, after about {} minutes",
+                minutes(told)
+            ));
+        }
+        let since = since?;
+        if now.saturating_duration_since(since) < self.down {
+            return None;
+        }
+        self.told = Some(since);
+        Some(format!(
+            "the contract responder's round has not returned in {} minutes, claims against \
+             the hub going unanswered until it does: something it waits on is stuck (see \
+             the hub's log); a restart starts it anew",
+            minutes(since)
+        ))
+    }
+}
 
 /// The responder's health, kept across its rounds.
 #[derive(Debug)]
@@ -165,5 +262,42 @@ mod tests {
         assert!(vigil.round(since + DOWN * 3, None, Some("down")).is_empty());
         let told = vigil.round(since + DOWN * 4, Some(hash(1)), None);
         assert_eq!(told, vec!["the contract responder works again".to_owned()]);
+    }
+
+    #[test]
+    fn a_round_not_returning_for_long_is_told_once_and_again_once_it_returns() {
+        let start = std::time::Instant::now();
+        let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
+        let mut stall = Stall::new(DOWN);
+        // No round, or one under way briefly: nothing.
+        assert_eq!(stall.look(at(0), None), None);
+        assert_eq!(stall.look(at(9), Some(at(0))), None);
+        // One under way for as long as told of.
+        let told = stall.look(at(10), Some(at(0))).unwrap();
+        assert!(told.contains("not returned in 10 minutes"), "{told}");
+        assert_eq!(stall.look(at(500), Some(at(0))), None);
+        // Returned, none under way, or another started: told once.
+        let told = stall.look(at(520), None).unwrap();
+        assert!(told.contains("returned, after about 520 minutes"), "{told}");
+        assert_eq!(stall.look(at(521), Some(at(521))), None);
+        // Another, long again: told again.
+        assert!(stall.look(at(531), Some(at(521))).is_some());
+        assert!(stall.look(at(532), Some(at(532))).is_some());
+    }
+
+    #[test]
+    fn a_round_is_seen_under_way_from_its_start_to_its_end() {
+        let rounds = Rounds::new();
+        assert_eq!(rounds.since(), None);
+        let before = std::time::Instant::now();
+        rounds.started();
+        let since = rounds.since().unwrap();
+        assert!(since <= std::time::Instant::now());
+        assert!(before.saturating_duration_since(since) < Duration::from_millis(2));
+        rounds.ended();
+        assert_eq!(rounds.since(), None);
+        // Watched once.
+        assert!(rounds.watch());
+        assert!(!rounds.watch());
     }
 }

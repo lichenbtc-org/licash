@@ -1201,8 +1201,12 @@ contract they hold. They mint no note, and take nothing a holder is owed.
 The responder can only answer what its node shows it. The hub alerts once
 if the node's tip stays unchanged for 12 blocks' time (2 hours, 6 minutes
 on Mutinynet, never on regtest), which means the node is stalled, out of
-sync or cut off, and once if the responder's rounds fail for 10 minutes.
-It alerts again once each recovers.
+sync or cut off, once if the responder's rounds fail for 10 minutes, and
+once if one round does not return in 10 minutes (something it waits on is
+stuck; a thread of its own looks every 30 seconds). It alerts again once
+each recovers. A round stuck so that the hub's every task waits is told
+in its log at once, and to `LICASH_HUB_NOTIFY`'s targets only once the
+hub runs again (restarted): watch `/health` too.
 
 A response commits the hub to a proof: its assertion must confirm within
 the assert window (48 blocks on signet, 2,880 on Mutinynet, 2 of them to
