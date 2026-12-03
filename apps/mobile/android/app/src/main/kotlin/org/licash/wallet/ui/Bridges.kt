@@ -1,7 +1,6 @@
 package org.licash.wallet.ui
 
 import android.content.ClipData
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -125,25 +124,21 @@ internal fun importedWords(imported: ImportedNotes): String {
 }
 
 /**
- * Connected apps: the bridges added, each opening its account; one found
- * on Nostr, or added by its address and pairing code; and the notes
- * imported of frozen ones.
+ * Connected apps: the bridges added, each opening its account (`open`,
+ * held by Settings, whose Back closes it); one found on Nostr, or added by
+ * its address and pairing code; and the notes imported of frozen ones.
  */
 @Composable
-internal fun BridgesPage(engine: Engine) {
-    val scope = rememberCoroutineScope()
+internal fun BridgesPage(engine: Engine, open: Bridge?, opened: (Bridge?) -> Unit) {
     var bridges by remember { mutableStateOf<List<Bridge>?>(null) }
-    var open by remember { mutableStateOf<Bridge?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    fun load() {
-        scope.launch {
-            engine.bridges().onSuccess { bridges = it; error = null }.onFailure { error = explain(it) }
-        }
+    // Read again each time the list shows: a bridge added, named or removed since.
+    LaunchedEffect(open == null) {
+        if (open != null) return@LaunchedEffect
+        engine.bridges().onSuccess { bridges = it; error = null }.onFailure { error = explain(it) }
     }
-    LaunchedEffect(Unit) { load() }
     open?.let { bridge ->
-        BackHandler { open = null; load() }
-        BridgePage(engine, bridge) { open = null; load() }
+        BridgePage(engine, bridge) { opened(null) }
         return
     }
     Say(BRIDGES_MEANS)
@@ -151,13 +146,13 @@ internal fun BridgesPage(engine: Engine) {
         Group("") {
             list.forEachIndexed { i, bridge ->
                 if (i > 0) Divider()
-                Entry(bridgeName(bridge), Modifier.testTag("bridge"), sub = rulesWords(bridge.rules), onClick = { open = bridge })
+                Entry(bridgeName(bridge), Modifier.testTag("bridge"), sub = rulesWords(bridge.rules), onClick = { opened(bridge) })
             }
         }
     }
     error?.let { Problem(it) }
-    Group("Find a bridge") { FindBridges(engine) { open = it; load() } }
-    Group("Add a bridge") { AddBridge(engine) { open = it; load() } }
+    Group("Find a bridge") { FindBridges(engine, opened) }
+    Group("Add a bridge") { AddBridge(engine, opened) }
     Group("Notes imported") { ImportedPage(engine) }
 }
 

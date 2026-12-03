@@ -52,6 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.licash.core.Bridge
 import org.licash.core.ExitConsent
 import org.licash.core.Hub
 import org.licash.wallet.AppLog
@@ -100,7 +101,16 @@ fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, bac
     var page by rememberSaveable { mutableStateOf<Page?>(null) }
     // The tour again, as shown before the wallet was made.
     var touring by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = page != null || touring) { if (touring) touring = false else page = page?.parent }
+    // A bridge opened on Connected apps: Back closes it, back to the list.
+    var bridge by remember { mutableStateOf<Bridge?>(null) }
+    val up: () -> Unit = {
+        when {
+            touring -> touring = false
+            page == Page.Bridges && bridge != null -> bridge = null
+            else -> page = page?.parent
+        }
+    }
+    BackHandler(enabled = page != null || touring, onBack = up)
     if (touring) {
         Tour {
             // The rest of the onboarding again: a vault set up step by step, for a wallet holding already too.
@@ -131,10 +141,10 @@ fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, bac
                 Overview(engine, ui, tour = { touring = true }) { page = it }
             }
             else -> {
-                TopBar(p.title, back = { page = p.parent })
+                TopBar(p.title, back = up)
                 when (p) {
                     Page.Hubs -> HubsPage(engine, ui)
-                    Page.Bridges -> BridgesPage(engine)
+                    Page.Bridges -> BridgesPage(engine, bridge) { bridge = it }
                     Page.Laptop -> LaptopPage(engine, ui)
                     Page.Backup -> BackupPage(engine, ui)
                     Page.Cold -> ColdPage(engine, ui)

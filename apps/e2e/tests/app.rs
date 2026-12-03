@@ -978,6 +978,12 @@ async fn bridged(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.tap("Settings").await?;
     phone.tap_id("bridges").await?;
     phone.tap_id("bridge").await?;
+    // Its page left by the arrow above it: back on the bridges' list, not
+    // on Settings' first page.
+    phone.by_id("bridge-balance", 30).await?;
+    phone.tap("Back").await?;
+    phone.by_id("bridge", 30).await?;
+    phone.tap_id("bridge").await?;
     let paid = bridge_balance(phone, topped).await?;
     ensure!(
         (topped + 900..=topped + 1_000).contains(&paid),
