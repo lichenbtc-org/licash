@@ -15,8 +15,8 @@ licash-wallet-cli`, or run the image `ghcr.io/lichenbtc-org/licash-wallet`.
 licash-wallet init --network signet
 licash-wallet discover --relay wss://relay.primal.net   # hubs announced on Nostr
 licash-wallet hub add <URL>
-licash-wallet deposit 50000 --via <PROVIDER>  # a Bitcoin address that pays you notes
-licash-wallet address                # where other wallets pay you
+licash-wallet receive 50000 --deposit  # a Bitcoin address that pays you notes
+licash-wallet receive                # the code other wallets pay you at
 licash-wallet pay <address> 1000 > payment.json
 licash-wallet pay <code, invoice or address> [amount]   # paid as it asks
 licash-wallet receive payment.json

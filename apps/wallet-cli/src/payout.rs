@@ -1,4 +1,4 @@
-//! `licash-wallet pay` to an address on Bitcoin, and `payouts`: notes
+//! `licash-wallet pay` to an address on Bitcoin, and `history --kind payouts`: notes
 //! paid out to an address on Bitcoin through a swap provider, which locks a
 //! coin on chain for the wallet's lock, and the wallet's claims of those
 //! coins.
@@ -82,7 +82,7 @@ pub async fn pay(
         json,
         payout_json(&payout),
         format!(
-            "{}\nfollow it with `licash-wallet payouts --chain` until done",
+            "{}\n`licash-wallet resume --chain` carries it on until done",
             payout_line(&payout)
         ),
     );
@@ -338,12 +338,8 @@ async fn recorded(
     Ok(payout)
 }
 
-/// The payouts, newest first: taken on first with `chain`, their claims
-/// broadcast.
-pub async fn list(wallet: &Wallet<Http>, chain: Option<&str>, json: bool) -> anyhow::Result<()> {
-    if let Some(chain) = chain {
-        follow_all(wallet, &source(chain)?).await?;
-    }
+/// The payouts, newest first (`resume --chain` takes them on).
+pub fn list(wallet: &Wallet<Http>, json: bool) -> anyhow::Result<()> {
     let payouts = wallet.payouts()?;
     let lines: Vec<String> = payouts.iter().map(payout_line).collect();
     show(

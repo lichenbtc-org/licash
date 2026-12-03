@@ -600,8 +600,8 @@ A counterpart on the command line:
 ```sh
 export LICASH_WALLET_NETWORK=signet LICASH_WALLET_CHAIN=URL
 licash-wallet init && licash-wallet hub add HUB_URL
-licash-wallet code                # for the app to scan and pay in notes
-licash-wallet code --onchain      # for the app to pay on Bitcoin
+licash-wallet receive             # for the app to scan and pay in notes
+licash-wallet receive --onchain   # for the app to pay on Bitcoin
 licash-wallet notes collect             # the payments it sent
 licash-wallet pay 'CODE' 1000     # pay the code the app shows
 licash-wallet onchain scan        # coins paid on Bitcoin

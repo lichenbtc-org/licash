@@ -83,10 +83,13 @@ fn qr_codes_are_drawn_on_a_terminal_and_scripts_get_the_text_alone() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("wallet.sqlite");
     run(&file, &["init"], false);
-    let address = run(&file, &["address"], false);
-    assert_eq!(run(&file, &["address", "--qr"], false), address);
-    assert_eq!(run(&file, &["address"], true), address);
-    let drawn = run(&file, &["address", "--qr"], true);
+    let address = run(&file, &["receive", "--address"], false);
+    assert_eq!(
+        run(&file, &["receive", "--address", "--qr"], false),
+        address
+    );
+    assert_eq!(run(&file, &["receive", "--address"], true), address);
+    let drawn = run(&file, &["receive", "--address", "--qr"], true);
     let drawing = drawn.strip_suffix(&address).expect(&drawn);
     // Black on white, every line, whatever the terminal's colors.
     for line in drawing.lines() {
@@ -94,5 +97,7 @@ fn qr_codes_are_drawn_on_a_terminal_and_scripts_get_the_text_alone() {
     }
     let modules = drawing.lines().filter(|l| l.contains(['█', '▀', '▄']));
     assert!(modules.count() > 10, "{drawing}");
-    assert!(run(&file, &["--json", "address", "--qr"], true).starts_with("{\"address\""));
+    assert!(
+        run(&file, &["--json", "receive", "--address", "--qr"], true).starts_with("{\"address\"")
+    );
 }

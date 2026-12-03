@@ -6,7 +6,7 @@ pays through the hubs it trusts. `licash-wallet --help` lists the commands.
 ```sh
 licash-wallet init
 licash-wallet hub add https://hub.example
-licash-wallet receive payment.json        # or from stdin
+licash-wallet receive payment.json        # or - for stdin
 licash-wallet pay <address> 1000 > payment.json
 licash-wallet pay <code, invoice, Lightning Address or bitcoin: address> [amount]
 licash-wallet resume                      # after a payment ended pending
@@ -36,11 +36,16 @@ up to three decimals (`pay <address> 0.5`), and `--json` gives them as
 numbers of sat, with decimals when not whole. Amounts on Bitcoin
 (deposits, payouts, contracts' caps and prices) are whole sats.
 
-`address`, `code`, `invoice` and `deposit` take `--qr` to also draw what
-they print as a QR code, black on white, for a payer's phone to scan off
-the screen. It is drawn only when stdout is a terminal and without `--json`:
-a script reading stdout gets the same text as without `--qr`. `code --qr`
-prints the code in upper case too, which the QR code holds in fewer modules.
+`receive` shows what a payer needs: with no argument the wallet's payment
+code, with an AMOUNT a code asking for it, `--lightning` an invoice,
+`--deposit` an address on Bitcoin paying notes, `--onchain` the code to pay
+on Bitcoin and `--address` the Licash address. Given a FILE instead (`-`
+for stdin), it takes the payment handed over in it. `receive` takes `--qr`
+to also draw what it prints as a QR code, black on white, for a payer's
+phone to scan off the screen. It is drawn only when stdout is a terminal
+and without `--json`: a script reading stdout gets the same text as without
+`--qr`. A code with `--qr` is printed in upper case too, which the QR code
+holds in fewer modules.
 
 A payment is JSON that only its payee can open: hand it over by any
 channel. `pay` and `resume` exit with 75 when a payment is recorded but its
@@ -79,7 +84,7 @@ old notes: keep wallet backups current, since a stale copy does not know
 the replacement notes and cannot recover them from the seed alone.
 
 A wallet that mostly receives gathers many small notes, so `notes unlink`,
-`receive`, `lock claim` and `resume` also maintain them: at most one remint per hub
+`receive FILE`, `lock claim` and `resume` also maintain them: at most one remint per hub
 of unlinked notes to itself, toward the same distribution. Notes rest 1 to 6
 hours after unlinking (a few minutes when nearing the 32-note limit), as
 does the hub after each remint, so that a remint follows no payment closely.
@@ -111,7 +116,7 @@ too, is a wallet of the release before note format v6 (wallet schema 6),
 whose amounts are whole sats: hubs of v6 count in millisatoshis, under a
 keyset of notes of under a sat too, and are new hubs.
 
-`code` prints a payment code (a BIP321 URI, `--qr` for a QR code) naming the
+`receive` prints a payment code (a BIP321 URI, `--qr` for a QR code) naming the
 wallet, the hubs it is paid at and its Nostr mailbox, if they name relays.
 `pay <code> [amount]` pays it at a hub it names that the wallet trusts and
 holds enough at (else after a swap there, within `--max-fee`), and is done once the hub releases the payment: the hub
@@ -149,12 +154,14 @@ one, empty if nothing is said; a note is asked only of such a hub, its info
 fetched again first if it named none (so the first note after a hub's
 upgrade may stand out), and another refuses the payment, nothing paid.
 `history` shows sends and collected receipts together, newest first, in
-local time. Scripts can use `--json history` for sends and `--json received`
-for receipts, both with Unix timestamps. `notes collect` shows what it collects.
-`new-code LABEL` makes an extra code, numbered from 1, of keys of its own
+local time. Scripts can use `--json history` for sends and `--json history --kind
+received` for receipts, both with Unix timestamps. `history --kind` lists
+one kind alone, in more detail: `sent`, `received`, `invoices`, `deposits`,
+`swaps`, `payouts` or `locks`. `notes collect` shows what it collects.
+`code new LABEL` makes an extra code, numbered from 1, of keys of its own
 derived from the seed, naming no mailbox: no one can tell it is the
-wallet's, or another extra code's. `codes` lists them, what each received
-and its fees; `code --extra N` shows one, and `pay --share-extra N` shares
+wallet's, or another extra code's. `code list` lists them, what each received
+and its fees; `receive --extra N` shows one, and `pay --share-extra N` shares
 it instead of the wallet's own. `notes collect` and `watch` (any
 inbox collect) take what each was paid at its hubs first, from a wallet
 file of its own (`WALLET.codes/N.sqlite`), and pay it on to the wallet's
@@ -205,14 +212,16 @@ with the lock's state (`/v1/lock/{id}`): a hub leaving either out is
 retried, and learns nothing.
 
 Hubs pay and make no Lightning invoices: swap providers do, from their own
-nodes. `invoice <amount> --via <provider>` has a provider taking payments
-for wallets (`licash-swaps run --receive`) make an invoice paying the
-wallet: it asks the amount and the provider's fee exactly, and once paid
-the provider locks its notes to the wallet at `--hub`, which `resume`
-claims. Nothing is trusted to the provider, but it sees the amount, the
+nodes. `receive <amount> --lightning` has a provider taking payments for
+wallets (`licash-swaps run --receive`) make an invoice paying the wallet:
+it asks the amount and the provider's fee exactly, and once paid the
+provider locks its notes to the wallet at its hub, which `resume` claims.
+The provider is the one at `--via`, else of those announced on Nostr (on
+`--relay`, else the relays the hubs name) for a hub trusted (`--hub`, else
+any) the one asking least, as the app chooses. Nothing is trusted to the provider, but it sees the amount, the
 memo and which payments go to the wallet. `--memo TEXT` has the invoice say
 TEXT to its payer (its words one space apart, at most 100 characters); the
-provider and its node read it too. `invoices` lists it.
+provider and its node read it too. `history --kind invoices` lists it.
 `pay <bolt11>` has a provider that pays Lightning invoices pay it from its
 own node, for a lock of notes at a hub (`--from`, else any holding enough)
 to the provider, its fee and the hub's on the lock on top (at most
@@ -234,16 +243,17 @@ A wallet that asked a hub's Lightning gateway for an invoice or a payment
 before its hub dropped the gateway keeps following it with `resume`: a
 payment's lock is refunded once expired if it was never paid.
 
-`deposit <amount> --via <provider>` gets notes at a hub for coins paid on
+`receive <amount> --deposit` gets notes at a hub for coins paid on
 Bitcoin, through a swap provider taking deposits (hubs take none of their
-own): it prints a BIP21 URI paying the provider's address, its fee and its
+own), the one at `--via` or else the announced one whose coin pays least
+(the next asked if one refuses): it prints a BIP21 URI paying the provider's address, its fee and its
 claim's miners on top. The provider looks for no payment: `resume --chain
 <url>` finds it once it has the provider's confirmations and tells the
 provider, which then locks its own notes to the wallet at the hub, and the
 wallet claims them. The lock's preimage is revealed only with 6 blocks
 left, at the higher of its hub's height and the chain's as the wallet knows
-it. A deposit never received is taken back after its timeout with `refund
-<hash> --to <address> --chain <url>`. Its preimage and refund key are drawn
+it. A deposit never received is taken back after its timeout with `onchain --chain
+<url> refund <hash> --to <address>`. Its preimage and refund key are drawn
 at random, not from the seed: pay it only from this wallet's file, and
 resume within the blocks after. Once its notes are received, a wallet whose
 provider (or hub) names the `cosign` feature signs the provider's claim of
@@ -258,10 +268,10 @@ finds them at a hub by their refund keys as it adds it (until 20 numbers in
 a row are unknown there), keeps those the hub answers as they were asked,
 then takes them on or refunds them as any.
 
-`code` prints `licash:<code>`, naming the wallet's mailbox and at most three
+`receive` prints `licash:<code>`, naming the wallet's mailbox and at most three
 of its hubs: by default those whose contracts have the most room to protect
-more than is held there, then those holding the least. `code --onchain`
-prints instead `bitcoin:<address>?sp=<address>`, the wallet's silent payment
+more than is held there, then those holding the least. `receive
+--onchain` prints instead `bitcoin:<address>?sp=<address>`, the wallet's silent payment
 address and a fallback address any wallet pays. `onchain --chain <url> scan` finds what
 they pay with the tweaks of every hub trusted serving them, asked at once,
 those of a block any of them serves (fetching only the blocks whose
@@ -287,7 +297,7 @@ one coin alone (`--coin TXID:VOUT`, by default the largest, `--all` all of
 it), and a move deposits one coin whole, leaving no change (`--coin`, by
 default the largest), refused if the provider takes less than all of it;
 `resume --chain` then finds the payment and claims the notes, as for
-`deposit --via`.
+`receive --deposit`.
 
 A broadcast error can follow successful relay. The signed transaction and
 its inputs stay reserved, and `onchain scan` rebroadcasts that same spend.
@@ -330,8 +340,9 @@ provider's and the hub's), `--fee-rate` the claim's rate. Without `--via`,
 the wallet takes one announced on Nostr (on `--relay`, else the relays its
 hubs name) that pays the amount out within `--max-fee`: one it paid out
 through before, else the cheapest.
-`payouts --chain <url>` takes the payouts under way on and broadcasts their
-claims: run it until the payout is done. Of a provider naming the `cosign`
+`resume --chain <url>` takes the payouts under way on and broadcasts their
+claims: run it until the payout is done (`history --kind payouts` lists
+them). Of a provider naming the `cosign`
 feature, the wallet tells it the preimage directly and the two sign the
 claim together by the coin's taproot key path before anything is
 broadcast: on Bitcoin a single signature, none of the lock's script, hash
@@ -354,7 +365,7 @@ the provider announced asking least within `--max-fee-percent` of it (1% by
 default), one withdrawal at a time: run it now and then, as with `cron`.
 `cold show` prints the balance found and the next address (looked for first
 with `--chain`), `cold clear` stops withdrawing. To bring funds back, pay an
-address of `code --onchain` from the cold wallet: the coin is found by
+address of `receive --onchain` from the cold wallet: the coin is found by
 `onchain scan` and moved to notes or a contract from there.
 
 `contract open <hub> --chain <url>` opens a recovery contract at a hub the

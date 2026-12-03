@@ -164,7 +164,7 @@ CLI beside it, and let the observatory take the payment on:
 
 ```sh
 export LICASH_WALLET=./observatory/signet/wallet.sqlite
-licash-wallet invoice 20000 --hub https://hub.example --via https://swaps.example   # pay it from any node
+licash-wallet receive 20000 --lightning --hub https://hub.example --via https://swaps.example   # pay it from any node
 licash-wallet balance
 ```
 
@@ -213,7 +213,7 @@ docker build -f apps/observatory/Dockerfile -t licash-observatory .
 docker run -d --name observatory -p 8350:8350 -v licash-observatory:/data \
   licash-observatory run --network signet --budget 5000
 docker exec -e LICASH_WALLET=/data/signet/wallet.sqlite observatory \
-  licash-wallet invoice 20000 --hub https://hub.example --via https://swaps.example
+  licash-wallet receive 20000 --lightning --hub https://hub.example --via https://swaps.example
 ```
 
 The image listens on `0.0.0.0:8350` and keeps its records, wallet and

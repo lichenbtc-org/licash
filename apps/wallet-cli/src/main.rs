@@ -35,6 +35,7 @@ mod onchain;
 mod pay;
 mod payout;
 mod qr;
+mod receive;
 mod say;
 mod setup;
 
@@ -96,14 +97,13 @@ struct Cli {
 const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Everyday",
-        &[
-            "balance", "pay", "receive", "history", "resume", "watch", "payouts", "address",
-            "code", "codes", "new-code", "invoice", "deposit", "received", "invoices", "deposits",
-            "swaps", "locks",
-        ],
+        &["balance", "pay", "receive", "history", "resume", "watch"],
     ),
     ("Setup", &["init", "hub", "discover"]),
-    ("More", &["swap", "lock", "onchain", "payment", "notes"]),
+    (
+        "More",
+        &["code", "swap", "lock", "onchain", "payment", "notes"],
+    ),
     ("Contracts", &["contract"]),
     ("Other wallets and apps", &["bridge", "device", "cold"]),
 ];
@@ -166,16 +166,26 @@ enum Command {
     /// made at once; one costing more is asked about on a terminal, else
     /// refused. --ask shows each payment and asks first.
     Pay(pay::Args),
-    /// Take a payment from a file, or from stdin, and unlink its notes.
-    Receive {
-        #[arg(default_value = "-")]
-        payment: PathBuf,
-        /// Trust the hub the payer names if it is not trusted yet.
-        #[arg(long)]
-        trust: bool,
-    },
+    /// Show the payment code, or ask for a payment some other way.
+    ///
+    /// With no argument, the wallet's payment code (`licash:...`, what the
+    /// app calls a Licash address): payers pay it in notes at a hub it names
+    /// that they trust, else once a swap brought their notes there. With
+    /// AMOUNT, a code asking for it. --lightning makes an invoice, --deposit
+    /// an address on Bitcoin paying notes, --onchain shows the code to pay on
+    /// Bitcoin, --address the Licash address. Given a FILE (`-` for stdin)
+    /// holding a payment handed over, takes it and unlinks its notes.
+    Receive(receive::Args),
     /// Payments sent and received, newest first (JSON lists sends only).
-    History,
+    ///
+    /// With --kind, those of one kind alone, in more detail: the payments
+    /// sent or received, the Lightning invoices asked for, the deposits, the
+    /// swaps, the payouts on Bitcoin or the locks made.
+    History {
+        /// Only those of this kind, in more detail.
+        #[arg(long, value_enum)]
+        kind: Option<HistoryKind>,
+    },
     /// Finish the payments under way and unlink the notes still linked.
     Resume {
         /// The chain, for its height: a protected invoice's payment, or a
@@ -195,111 +205,6 @@ enum Command {
         #[arg(long, default_value_t = 60)]
         every: u64,
     },
-    /// The payouts made, newest first.
-    ///
-    /// The payouts made, newest first: with --chain, those under way taken
-    /// on first and their claims broadcast.
-    Payouts {
-        #[arg(long, env = "LICASH_WALLET_CHAIN")]
-        chain: Option<String>,
-    },
-    /// Where others pay this wallet.
-    Address {
-        /// Also draw it as a QR code, on a terminal.
-        #[arg(long)]
-        qr: bool,
-    },
-    /// Show the wallet's payment code.
-    ///
-    /// A payment code to show as text or a QR code, `licash:...`, what the
-    /// app calls a Licash address: payers pay it in notes at a hub it
-    /// names that they trust, else once a swap brought their notes there.
-    Code {
-        /// A hub it is paid at, preferred first; repeat it for more, the
-        /// first three named [default: those whose contracts have the most
-        /// room to protect more, then those holding the least].
-        #[arg(long, conflicts_with = "onchain")]
-        hub: Vec<String>,
-        /// Instead, the code to pay on Bitcoin, `bitcoin:...`: the wallet's
-        /// silent payment address and a fallback address. `onchain scan`
-        /// finds what they pay.
-        #[arg(long)]
-        onchain: bool,
-        /// In upper case, which a QR code holds in fewer modules, and drawn
-        /// as one on a terminal.
-        #[arg(long)]
-        qr: bool,
-        /// Instead, extra code N (`codes`), naming no mailbox.
-        #[arg(long, conflicts_with = "onchain")]
-        extra: Option<u32>,
-    },
-    /// The wallet's extra payment codes.
-    ///
-    /// The wallet's extra codes, by number: codes of keys of their own,
-    /// that no one can tell are this wallet's, or each other's.
-    Codes,
-    /// Make a new extra payment code.
-    ///
-    /// A new extra code, called LABEL: a payment code of keys of its own,
-    /// the next number's, that no one can tell is this wallet's, naming no
-    /// mailbox. What it is paid is collected by `notes collect` and paid on to
-    /// this wallet, less its hub's fee.
-    NewCode { label: String },
-    /// Make a Lightning invoice paying this wallet.
-    ///
-    /// A Lightning invoice paying this wallet AMOUNT in notes at a hub, made
-    /// by a swap provider, its fee on top, to hand the payer (its hash on
-    /// stderr). `resume` takes the payment once made. Hubs make no
-    /// invoices.
-    Invoice {
-        amount: Msat,
-        /// Paid at this hub [default: the only one trusted].
-        #[arg(long)]
-        hub: Option<String>,
-        /// The swap provider at this URL, from its own Lightning node: once
-        /// paid, it locks its notes to the wallet at the hub. It sees the
-        /// amount, the memo, and which payments go to this wallet.
-        #[arg(long, value_name = "URL")]
-        via: String,
-        /// Also draw it as a QR code, on a terminal.
-        #[arg(long)]
-        qr: bool,
-        /// What the invoice says to its payer, up to 100 characters: the
-        /// provider and its Lightning node read it too.
-        #[arg(long)]
-        memo: Option<String>,
-    },
-    /// Get notes for coins paid on Bitcoin.
-    ///
-    /// Get AMOUNT in notes for coins paid on Bitcoin, through a swap
-    /// provider: the address and the exact amount to pay, its fee on top,
-    /// as a BIP21 URI (the deposit's hash on stderr). `resume --chain`
-    /// takes the notes once the payment confirmed. Hubs take no deposits
-    /// of their own.
-    Deposit {
-        amount: u64,
-        /// At this hub [default: the only one trusted].
-        #[arg(long)]
-        hub: Option<String>,
-        /// Through the swap provider at this URL, which locks its notes at
-        /// the hub once told of the payment: it sees the amount and the
-        /// wallet's address.
-        #[arg(long, value_name = "URL")]
-        via: String,
-        /// Also draw the URI as a QR code, on a terminal.
-        #[arg(long)]
-        qr: bool,
-    },
-    /// The payments taken, newest first (also shown in text history).
-    Received,
-    /// The Lightning invoices asked for, newest first.
-    Invoices,
-    /// The deposits asked for, newest first.
-    Deposits,
-    /// The swaps made, newest first.
-    Swaps,
-    /// The locks made, newest first.
-    Locks,
     /// Create a wallet, with a new seed.
     ///
     /// Create a wallet, with a new seed. Back up its file: the seed alone
@@ -347,6 +252,11 @@ enum Command {
         /// at hubs the wallet trusts first.
         #[arg(long, conflicts_with = "swaps")]
         bridges: bool,
+    },
+    /// Extra payment codes, that no one can tell are this wallet's.
+    Code {
+        #[command(subcommand)]
+        command: CodeCommand,
     },
     /// Swap notes at one hub for notes at another.
     ///
@@ -458,6 +368,33 @@ enum Command {
         #[command(subcommand)]
         command: cold::ColdCommand,
     },
+}
+
+/// The wallet's extra payment codes: codes of keys of their own, that no one
+/// can tell are this wallet's, or each other's.
+#[derive(Subcommand)]
+enum CodeCommand {
+    /// The wallet's extra codes, by number.
+    List,
+    /// Make a new extra code, called LABEL.
+    ///
+    /// A payment code of keys of its own, the next number's, that no one can
+    /// tell is this wallet's, naming no mailbox. What it is paid is
+    /// collected by `notes collect` and paid on to this wallet, less its
+    /// hub's fee. `receive --extra N` shows it.
+    New { label: String },
+}
+
+/// What `history --kind` lists.
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum HistoryKind {
+    Sent,
+    Received,
+    Invoices,
+    Deposits,
+    Swaps,
+    Payouts,
+    Locks,
 }
 
 #[derive(Subcommand)]
@@ -947,47 +884,6 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         Command::Init { .. } | Command::Discover { .. } | Command::CollectBackground => {
             unreachable!("handled above")
         }
-        Command::Address { qr } => {
-            let address = encode(&wallet.address());
-            show_qr(qr && !json, &address);
-            show(json, json!({ "address": address }), address.clone());
-        }
-        Command::Code {
-            onchain: true, qr, ..
-        } => {
-            let code = wallet.onchain_code(true)?;
-            let text = if qr { code.qr() } else { code.to_string() };
-            show_qr(qr && !json, &text);
-            show(json, json!({ "code": text, "onchain": true }), text.clone());
-        }
-        Command::Code { hub, qr, extra, .. } => {
-            let hubs = match hub.is_empty() {
-                false => hub,
-                true => contract::code_hubs(&wallet, &path)?,
-            };
-            if hubs.is_empty() {
-                bail!("no hub: `licash-wallet hub add URL` trusts one");
-            }
-            let code = match extra {
-                Some(index) => wallet.extra_code(index, &hubs)?,
-                None => wallet.payment_code(&hubs)?,
-            };
-            let licash = code.licash.as_ref().expect("a Licash code");
-            let mailbox = licash.mailbox.is_some();
-            let text = if qr { code.qr() } else { code.to_string() };
-            if !mailbox && extra.is_none() {
-                eprintln!(
-                    "warning: none of its hubs names mailbox relays: payments they do not keep are handed over"
-                );
-            }
-            let named: Vec<&String> = licash.locations.iter().map(|(_, url)| url).collect();
-            show_qr(qr && !json, &text);
-            show(
-                json,
-                json!({ "code": text, "hubs": named, "mailbox": mailbox, "onchain": false }),
-                text.clone(),
-            );
-        }
         Command::Pay(args) => {
             let hubs = || contract::code_hubs(&wallet, &path);
             let from = match (args.share_code, args.share_extra) {
@@ -1002,7 +898,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             let route = route(tor.clone(), cli.proxy.as_deref())?;
             return pay::run(&wallet, route, args, &note, json).await;
         }
-        Command::Codes => {
+        Command::Code {
+            command: CodeCommand::List,
+        } => {
             let hubs = contract::code_hubs(&wallet, &path)?;
             let mut rows = Vec::new();
             let mut lines = Vec::new();
@@ -1030,11 +928,13 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 }));
             }
             if lines.is_empty() {
-                lines.push("no extra codes: `licash-wallet new-code LABEL` makes one".into());
+                lines.push("no extra codes: `licash-wallet code new LABEL` makes one".into());
             }
             show(json, json!({ "codes": rows }), lines.join("\n"));
         }
-        Command::NewCode { ref label } => {
+        Command::Code {
+            command: CodeCommand::New { ref label },
+        } => {
             let code = {
                 let _turn = background::Collection::new(path.clone(), &cli)
                     .wait_for_turn()
@@ -1168,28 +1068,6 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             }
             show(json, rows.collect(), lines.join("\n"));
         }
-        Command::Receive { payment, trust } => {
-            let text = read(&payment)?;
-            let payment: Payment = serde_json::from_str(&text).context("not a payment")?;
-            let received = match wallet.receive(&payment) {
-                Err(Error::UnknownHub(hub)) if trust => {
-                    wallet.add_hub(&hub).await?;
-                    wallet.receive(&payment)?
-                }
-                Err(e @ Error::UnknownHub(_)) => bail!("{e}, or receive with --trust"),
-                received => received?,
-            };
-            let unlinked = unlink(&wallet).await;
-            let amount = received.amount;
-            show(
-                json,
-                json!({
-                    "id": received.id, "hub": received.hub, "amount": say::json_sat(amount),
-                    "unlinked": unlinked,
-                }),
-                format!("received {}", say::sat(amount)),
-            );
-        }
         Command::Resume { chain } => {
             if let Some(chain) = &chain {
                 contract::saw_tip(&wallet, chain).await?;
@@ -1202,6 +1080,10 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     }
                     Err(e) => tracing::warn!("looking for the deposits' payments: {e}"),
                 }
+                // The payouts under way too, their claims broadcast.
+                if let Err(e) = payout::follow_all(&wallet, &blocks.0).await {
+                    tracing::warn!("taking the payouts on: {e:#}");
+                }
             }
             let resumed = resume(&wallet, json).await;
             // The payments it made among them.
@@ -1209,7 +1091,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             deliver_due(&wallet, &route).await;
             resumed?
         }
-        Command::History => {
+        Command::History {
+            kind: kind @ (None | Some(HistoryKind::Sent)),
+        } => {
             let sends = wallet.sends()?;
             let notes = wallet.payment_notes()?;
             // An optimization's notes in and kept, not to count them.
@@ -1265,6 +1149,8 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     let line = format!("received  {amount}  via {}  {}{said}", r.hub, r.id);
                     (r.received_at, &r.id, line)
                 });
+                // Sent alone, if asked.
+                let received = received.filter(|_| kind.is_none());
                 let mut rows: Vec<_> = sent.chain(received).collect();
                 rows.sort_by_key(|(at, id, _)| (std::cmp::Reverse(*at), *id));
                 let lines: Vec<_> = rows
@@ -1274,7 +1160,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 show(false, serde_json::Value::Null, lines.join("\n"));
             }
         }
-        Command::Received => {
+        Command::History {
+            kind: Some(HistoryKind::Received),
+        } => {
             let receipts = wallet.receipts()?;
             let notes = wallet.payment_notes()?;
             let rows = receipts.iter().map(|r| {
@@ -1358,7 +1246,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 .await?;
             show(json, lock_json(&lock), lock_line(&lock));
         }
-        Command::Locks => {
+        Command::History {
+            kind: Some(HistoryKind::Locks),
+        } => {
             let locks = wallet.locks()?;
             let lines = locks.iter().map(lock_line).collect::<Vec<_>>();
             show(
@@ -1450,26 +1340,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 ),
             }
         }
-        Command::Invoice {
-            amount,
-            hub,
-            via,
-            qr,
-            memo,
+        Command::History {
+            kind: Some(HistoryKind::Invoices),
         } => {
-            let hub = match hub {
-                Some(hub) => hub,
-                None => only_hub(&wallet)?,
-            };
-            let invoice = wallet
-                .invoice_through(&via, &hub, amount, memo.as_deref())
-                .await?;
-            eprintln!("invoice {}", invoice.hash);
-            let request = invoice.request.clone().unwrap_or_default();
-            show_qr(qr && !json && !request.is_empty(), &request);
-            show(json, invoice_json(&invoice), request);
-        }
-        Command::Invoices => {
             let invoices = wallet.invoices()?;
             let lines = invoices.iter().map(invoice_line).collect::<Vec<_>>();
             show(
@@ -1478,38 +1351,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 lines.join("\n"),
             );
         }
-        Command::Deposit {
-            amount,
-            hub,
-            via,
-            qr,
+        Command::History {
+            kind: Some(HistoryKind::Deposits),
         } => {
-            let hub = match hub {
-                Some(hub) => hub,
-                None => only_hub(&wallet)?,
-            };
-            let deposit = wallet.deposit_through(&via, &hub, amount).await?;
-            let text = match (&deposit.terms, &deposit.state) {
-                (Some(terms), DepositState::Open) => {
-                    eprintln!(
-                        "deposit {}: pay exactly {} sat, confirmed by block {}; refundable after block {}",
-                        deposit.hash, terms.pays, terms.fund_by, terms.timeout
-                    );
-                    bip21(&terms.address, terms.pays)
-                }
-                _ => {
-                    show(json, deposit_json(&deposit), deposit_line(&deposit));
-                    bail!(
-                        "deposit {}: {}",
-                        deposit.hash,
-                        deposit_state(&deposit.state)
-                    )
-                }
-            };
-            show_qr(qr && !json, &text);
-            show(json, deposit_json(&deposit), text);
-        }
-        Command::Deposits => {
             let deposits = wallet.deposits()?;
             let lines = deposits.iter().map(deposit_line).collect::<Vec<_>>();
             show(
@@ -1633,7 +1477,13 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             let route = route(tor, cli.proxy.as_deref())?;
             return cold::run(&wallet, chain, route, command, json).await;
         }
-        Command::Payouts { chain } => return payout::list(&wallet, chain.as_deref(), json).await,
+        Command::History {
+            kind: Some(HistoryKind::Payouts),
+        } => payout::list(&wallet, json)?,
+        Command::Receive(args) => {
+            let route = route(tor.clone(), cli.proxy.as_deref())?;
+            return receive::run(&wallet, &path, route, args, json).await;
+        }
         Command::Contract {
             command:
                 ContractCommand::Open {
@@ -1727,7 +1577,9 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         Command::Contract {
             command: ContractCommand::AllowFee { id, sats },
         } => contract::allow_publication_fee(&path, &id, sats)?,
-        Command::Swaps => {
+        Command::History {
+            kind: Some(HistoryKind::Swaps),
+        } => {
             let swaps = wallet.swaps()?;
             let lines = swaps.iter().map(swap_line).collect::<Vec<_>>();
             show(

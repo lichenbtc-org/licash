@@ -101,7 +101,7 @@ fn a_hub_charging_more_than_its_contracts_opened_under_is_paid_once_its_fees_are
     let (alice, _) = party(dir.path(), "alice", Some(&hub));
     let (bob, bob_at) = party(dir.path(), "bob", Some(&hub));
     let funds = serde_json::to_string(&hub.pay(&address(&alice_at(&alice)), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funds)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
     let charged = json(&alice, &["hub", "list"])[0]["fees"].clone();
 
     // No contract: no hub is held to anything, and nothing is made.
@@ -151,7 +151,7 @@ fn a_hub_charging_more_than_its_contracts_opened_under_is_paid_once_its_fees_are
     );
     let payment = ok(wallet(&alice, &["pay", &bob_at, "10"], None));
     assert_eq!(
-        ok(wallet(&bob, &["receive"], Some(&payment))).trim(),
+        ok(wallet(&bob, &["receive", "-"], Some(&payment))).trim(),
         "received 10 sat"
     );
     let again = json(&alice, &["hub", "fees", &url, "--yes"]);
@@ -165,7 +165,9 @@ fn a_hub_charging_more_than_its_contracts_opened_under_is_paid_once_its_fees_are
 
 /// The address of the wallet `file`.
 fn alice_at(file: &Path) -> String {
-    ok(wallet(file, &["address"], None)).trim().to_owned()
+    ok(wallet(file, &["receive", "--address"], None))
+        .trim()
+        .to_owned()
 }
 
 #[test]
@@ -174,7 +176,10 @@ fn owners_pay_and_get_paid_on_the_command_line() {
     let dir = tempfile::tempdir().unwrap();
     let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
     let (bob, bob_at) = party(dir.path(), "bob", Some(&hub));
-    assert_eq!(ok(wallet(&alice, &["address"], None)).trim(), alice_at);
+    assert_eq!(
+        ok(wallet(&alice, &["receive", "--address"], None)).trim(),
+        alice_at
+    );
 
     // Funded from outside, through a file; its notes unlinked at once.
     let funds = dir.path().join("funds.json");
@@ -191,9 +196,9 @@ fn owners_pay_and_get_paid_on_the_command_line() {
     let sent = wallet(&alice, &["pay", &bob_at, "30"], None);
     let id = String::from_utf8_lossy(&sent.stderr).trim().to_owned();
     let paid = ok(sent);
-    let received = ok(wallet(&bob, &["receive"], Some(&paid)));
+    let received = ok(wallet(&bob, &["receive", "-"], Some(&paid)));
     assert_eq!(received.trim(), "received 30 sat");
-    let receipts = json(&bob, &["received"]);
+    let receipts = json(&bob, &["history", "--kind", "received"]);
     assert_eq!(
         format!("payment {}", receipts[0]["id"].as_str().unwrap()),
         id
@@ -227,11 +232,15 @@ fn owners_pay_and_get_paid_on_the_command_line() {
     assert_eq!(again, paid);
 
     failed(
-        wallet(&bob, &["receive"], Some(&paid)),
+        wallet(&bob, &["receive", "-"], Some(&paid)),
         1,
         "received already",
     );
-    failed(wallet(&bob, &["receive"], Some("{}")), 1, "not a payment");
+    failed(
+        wallet(&bob, &["receive", "-"], Some("{}")),
+        1,
+        "not a payment",
+    );
     failed(
         wallet(&alice, &["pay", &bob_at, "69"], None),
         1,
@@ -267,10 +276,10 @@ fn owners_pay_and_get_paid_on_the_command_line() {
     // A hub not trusted yet, unless asked to.
     let (carol, carol_at) = party(dir.path(), "carol", None);
     let paid = serde_json::to_string(&hub.pay(&address(&carol_at), 8)).unwrap();
-    failed(wallet(&carol, &["receive"], Some(&paid)), 1, "--trust");
+    failed(wallet(&carol, &["receive", "-"], Some(&paid)), 1, "--trust");
     let received = ok(wallet(
         &carol,
-        &["--json", "receive", "--trust"],
+        &["--json", "receive", "-", "--trust"],
         Some(&paid),
     ));
     assert_eq!(
@@ -288,7 +297,7 @@ fn a_payment_while_its_hub_is_down_finishes_once_it_is_back() {
     let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
     let (bob, bob_at) = party(dir.path(), "bob", Some(&hub));
     let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 64)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funds)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
 
     hub.down();
     failed(wallet(&alice, &["pay", &bob_at, "10"], None), 75, "pending");
@@ -300,7 +309,7 @@ fn a_payment_while_its_hub_is_down_finishes_once_it_is_back() {
     let resumed = json(&alice, &["resume"]);
     let payment = serde_json::to_string(&resumed["paid"][0]["payment"]).unwrap();
     assert_eq!(
-        ok(wallet(&bob, &["receive"], Some(&payment))).trim(),
+        ok(wallet(&bob, &["receive", "-"], Some(&payment))).trim(),
         "received 10 sat"
     );
     assert_eq!(available(&alice), (53, 0));
@@ -333,7 +342,7 @@ fn notes_a_restarted_hub_no_longer_unlinks_are_renewed_within_the_fee_limit() {
     // Received while its hub is down: linked until it is back, restarted.
     let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 64)).unwrap();
     hub.down();
-    let received = ok(wallet(&alice, &["--json", "receive"], Some(&funds)));
+    let received = ok(wallet(&alice, &["--json", "receive", "-"], Some(&funds)));
     let received: Value = serde_json::from_str(&received).unwrap();
     assert_eq!(received["unlinked"], Value::Null);
     let _hub = hub.restarted();
@@ -361,7 +370,7 @@ fn notes_a_restarted_hub_no_longer_unlinks_are_renewed_within_the_fee_limit() {
     // A payment's change is unlinked as it is made.
     let payment = ok(wallet(&alice, &["pay", &bob_at, "10"], None));
     assert_eq!(
-        ok(wallet(&bob, &["receive"], Some(&payment))).trim(),
+        ok(wallet(&bob, &["receive", "-"], Some(&payment))).trim(),
         "received 10 sat"
     );
     assert_eq!(json(&alice, &["notes", "unlink"])["unlinked"], 0);
@@ -375,7 +384,7 @@ fn a_restored_backup_drops_the_notes_spent_since() {
     let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
     let (_, bob_at) = party(dir.path(), "bob", Some(&hub));
     let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funds)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
     let backup = dir.path().join("backup.sqlite");
     std::fs::copy(&alice, &backup).unwrap();
 
@@ -428,7 +437,7 @@ fn explicit_note_optimization_previews_its_fee_and_records_the_actual_operation(
     let dir = tempfile::tempdir().unwrap();
     let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
     let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 64)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funds)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
     let preview = json(&alice, &["notes", "optimize", &hub.url()]);
     assert_eq!(preview["optimized"], false);
     assert_eq!(preview["fee"], 1);
@@ -474,7 +483,7 @@ fn resume_automatically_shapes_rested_notes_without_handing_over_a_payment() {
     let dir = tempfile::tempdir().unwrap();
     let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
     let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 64)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funds)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
     assert_eq!(json(&alice, &["history"]), Value::Array(vec![]));
     let db = rusqlite::Connection::open(&alice).unwrap();
     let rest = || {
@@ -489,7 +498,7 @@ fn resume_automatically_shapes_rested_notes_without_handing_over_a_payment() {
     // Dust past the healthy 24 notes is merged, for less than it is worth.
     for _ in 0..30 {
         let dust = serde_json::to_string(&hub.pay(&address(&alice_at), 1)).unwrap();
-        ok(wallet(&alice, &["receive"], Some(&dust)));
+        ok(wallet(&alice, &["receive", "-"], Some(&dust)));
     }
     rest();
     let resumed = json(&alice, &["resume"]);
@@ -511,7 +520,7 @@ fn a_lock_pays_on_its_preimage_or_returns_once_expired() {
     let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
     let (bob, bob_at) = party(dir.path(), "bob", Some(&hub));
     let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 64)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funds)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
 
     // Bob keeps a secret and hands Alice its hash.
     let secret = json(&bob, &["lock", "secret"]);
@@ -565,7 +574,7 @@ fn a_lock_pays_on_its_preimage_or_returns_once_expired() {
     let resumed = json(&alice, &["resume"]);
     assert_eq!(resumed["locks"][0]["state"], "refunded");
     assert_eq!(available(&alice), (52, 0));
-    let text = ok(wallet(&alice, &["locks"], None));
+    let text = ok(wallet(&alice, &["history", "--kind", "locks"], None));
     assert!(
         text.contains("lock refunded  10 + 1 sat (10%)  until block 8")
             && text.contains("lock paid"),
@@ -691,7 +700,7 @@ fn pay_reads_what_it_is_given_and_pays_an_invoice_through_a_provider_found() {
     let dir = tempfile::tempdir().unwrap();
     let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
     let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 500)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funds)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
     let preimage = [7; 32];
     let request = node.invoice(
         100_000,
@@ -768,6 +777,34 @@ fn pay_reads_what_it_is_given_and_pays_an_invoice_through_a_provider_found() {
 }
 
 #[test]
+fn receive_lightning_has_a_provider_announced_make_the_invoice() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_relay, relay) = support::relay(&runtime);
+    let relays = vec![relay];
+    let hub = Server::with_relays(FEE, relays.clone());
+    let node = std::sync::Arc::new(licash_lightning::fake::Fake::new());
+    node.tip(hub.height(), [0; 32]);
+    let swaps = Swaps::receiving(&[&hub], 1_000, node.clone());
+    let secret = swaps.provider.nostr_secret().unwrap();
+    announce_provider(&runtime, &relays, secret, swaps.url());
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = party(dir.path(), "alice", Some(&hub));
+
+    // Found on the relays its hub names, for an amount it takes.
+    let asked = wallet(&alice, &["receive", "100", "--lightning"], None);
+    let request = licash_wallet::Payable::read(ok(asked).trim()).unwrap();
+    assert_eq!(request.amount, Msat::from_msat(102_500));
+    let listed = json(&alice, &["history", "--kind", "invoices"]);
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    // None takes more than it says.
+    failed(
+        wallet(&alice, &["receive", "100000000", "--lightning"], None),
+        1,
+        "no provider announced has this wallet paid",
+    );
+}
+
+#[test]
 fn an_invoice_made_by_a_provider_pays_the_wallet_at_a_hub_without_a_gateway() {
     let hub = Server::start(FEE);
     let node = std::sync::Arc::new(licash_lightning::fake::Fake::new());
@@ -776,13 +813,19 @@ fn an_invoice_made_by_a_provider_pays_the_wallet_at_a_hub_without_a_gateway() {
     let dir = tempfile::tempdir().unwrap();
     let (alice, _) = party(dir.path(), "alice", Some(&hub));
     let provider = swaps.url();
-    // Made by a provider alone: hubs make none.
-    assert_eq!(
-        wallet(&alice, &["invoice", "100"], None).status.code(),
-        Some(2)
+    // Made by a provider alone: hubs make none, and these name no relay
+    // to find one on.
+    failed(
+        wallet(&alice, &["receive", "100", "--lightning"], None),
+        1,
+        "no relay to find a provider on",
     );
 
-    let asked = wallet(&alice, &["invoice", "100", "--via", &provider], None);
+    let asked = wallet(
+        &alice,
+        &["receive", "100", "--lightning", "--via", &provider],
+        None,
+    );
     let stderr = String::from_utf8_lossy(&asked.stderr).into_owned();
     let hash = stderr.trim().strip_prefix("invoice ").unwrap().to_owned();
     let request = licash_wallet::Payable::read(ok(asked).trim()).unwrap();
@@ -818,7 +861,7 @@ fn notes_swap_between_hubs_through_a_provider() {
     let added = ok(wallet(&alice, &["hub", "add", &b.url()], None));
     assert_eq!(added.trim(), "trusted: it charges 1 sat a payment");
     let funds = serde_json::to_string(&a.pay(&address(&alice_at), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funds)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
     let provider = swaps.url();
     let swap = |amount: &str| {
         wallet(
@@ -838,7 +881,7 @@ fn notes_swap_between_hubs_through_a_provider() {
             b.url()
         )
     );
-    let listed = json(&alice, &["swaps"]);
+    let listed = json(&alice, &["history", "--kind", "swaps"]);
     assert_eq!(
         (listed[0]["state"].as_str(), listed[0]["fee"].as_f64()),
         (Some("done"), Some(1.2))
@@ -859,14 +902,23 @@ fn notes_swap_between_hubs_through_a_provider() {
 
     // Beyond what the provider swaps: nothing is locked.
     failed(swap("151"), 1, "swaps 5 sat to");
-    assert_eq!(json(&alice, &["swaps"]).as_array().unwrap().len(), 1);
+    assert_eq!(
+        json(&alice, &["history", "--kind", "swaps"])
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
     // The provider does not answer once Alice locked: pending until it does.
     swaps
         .refuse
         .store(true, std::sync::atomic::Ordering::Relaxed);
     failed(swap("10"), 75, "refused as asked");
-    assert_eq!(json(&alice, &["swaps"])[0]["state"], "open");
+    assert_eq!(
+        json(&alice, &["history", "--kind", "swaps"])[0]["state"],
+        "open"
+    );
     failed(wallet(&alice, &["resume"], None), 75, "refused as asked");
     swaps
         .refuse
@@ -874,7 +926,7 @@ fn notes_swap_between_hubs_through_a_provider() {
     let resumed = json(&alice, &["resume"]);
     assert_eq!(resumed["swaps"][0]["state"], "done", "{resumed}");
     assert_eq!(resumed["swaps"][0]["amount"], 10);
-    let text = ok(wallet(&alice, &["swaps"], None));
+    let text = ok(wallet(&alice, &["history", "--kind", "swaps"], None));
     assert!(text.contains("swap done  10 + 1.1 sat (11%)"), "{text}");
     swaps.until(|r| r.amount == Msat::sats(10) && r.stage == licash_swaps::Stage::Done);
 }
@@ -1117,7 +1169,7 @@ fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheap
         let (file, at) = party(dir.path(), name, Some(&a));
         ok(wallet(&file, &["hub", "add", &b.url()], None));
         let funds = serde_json::to_string(&a.pay(&address(&at), 100)).unwrap();
-        ok(wallet(&file, &["receive"], Some(&funds)));
+        ok(wallet(&file, &["receive", "-"], Some(&funds)));
         file
     };
     let (alice, bob) = (funded("alice"), funded("bob"));
@@ -1160,7 +1212,13 @@ fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheap
         1,
         "no provider announced swaps 151",
     );
-    assert_eq!(json(&alice, &["swaps"]).as_array().unwrap().len(), 1);
+    assert_eq!(
+        json(&alice, &["history", "--kind", "swaps"])
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
     // Bob swapped through the dearer one: he goes through it again.
     ok(swap(&bob, "20", &["--provider", &usual.url()]));
@@ -1199,7 +1257,7 @@ fn a_provider_is_found_though_a_hub_was_last_asked_many_blocks_before() {
     let (alice, at) = party(dir.path(), "alice", Some(&a));
     ok(wallet(&alice, &["hub", "add", &b.url()], None));
     let funds = serde_json::to_string(&a.pay(&address(&at), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funds)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
     // Both chains grow, as quick blocks do while a wallet is not looking,
     // and the wallet asks B again, not A: A's last word is behind B's by
     // more than a swap's room.
@@ -1242,15 +1300,23 @@ fn a_payment_at_a_hub_holding_too_little_swaps_there_first_within_its_fees() {
     let (alice, alice_at) = party(dir.path(), "alice", Some(&a));
     ok(wallet(&alice, &["hub", "add", &b.url()], None));
     let funds = serde_json::to_string(&a.pay(&address(&alice_at), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funds)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
     let (bob, _) = party(dir.path(), "bob", Some(&b));
-    let code = json(&bob, &["code"])["code"].as_str().unwrap().to_owned();
+    let code = json(&bob, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let pay = |amount: &str, more: &[&str]| {
         let mut args = vec!["pay", &code, amount];
         args.extend(more);
         wallet(&alice, &args, None)
     };
-    let swapped = |file: &Path| json(file, &["swaps"]).as_array().unwrap().len();
+    let swapped = |file: &Path| {
+        json(file, &["history", "--kind", "swaps"])
+            .as_array()
+            .unwrap()
+            .len()
+    };
 
     // 30 at B swaps 31 there first, B's fee of 1 on top: the provider's
     // fee of 1 and 1% (1.31), A's of 1 on the lock and B's, 3.31 in all.
@@ -1279,7 +1345,7 @@ fn a_payment_at_a_hub_holding_too_little_swaps_there_first_within_its_fees() {
         (paid["amount"].as_u64(), paid["hub"].as_str()),
         (Some(30), Some(to.as_str()))
     );
-    let listed = json(&alice, &["swaps"]);
+    let listed = json(&alice, &["history", "--kind", "swaps"]);
     assert_eq!(
         (&listed[0]["state"], &listed[0]["amount"], &listed[0]["fee"]),
         (&"done".into(), &31.into(), &1.31.into())
@@ -1300,7 +1366,10 @@ fn a_payment_at_a_hub_holding_too_little_swaps_there_first_within_its_fees() {
     refuse(true);
     let under_way = format!("nothing paid: a swap to {to} is under way");
     failed(pay("20", &["--max-fee", "10"]), 1, &under_way);
-    assert_eq!(json(&alice, &["swaps"])[0]["state"], "open");
+    assert_eq!(
+        json(&alice, &["history", "--kind", "swaps"])[0]["state"],
+        "open"
+    );
     failed(pay("20", &[]), 1, &under_way);
     failed(pay("20", &["--max-fee", "10"]), 1, &under_way);
     assert_eq!(swapped(&alice), 2);
@@ -1333,9 +1402,12 @@ fn what_paying_at_a_hub_not_added_leaves_there_is_shown_apart_until_added() {
     // Alice holds 100 at A alone; Bob's code names B, saying where it is.
     let (alice, alice_at) = party(dir.path(), "alice", Some(&a));
     let funds = serde_json::to_string(&a.pay(&address(&alice_at), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funds)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
     let (bob, _) = party(dir.path(), "bob", Some(&b));
-    let code = json(&bob, &["code"])["code"].as_str().unwrap().to_owned();
+    let code = json(&bob, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     // 3 at B: the provider swaps no less than its 5 there, 1 left past the
     // payment and B's fee.
@@ -1430,10 +1502,10 @@ fn owners_follow_and_take_back_deposits_asked_of_a_hub_before() {
     assert!(address.starts_with("bcrt1p"), "{address}");
     let uri = format!("bitcoin:{address}?amount=0.000021");
     // Listed, the hub's fee in it says what it is of the deposit.
-    let text = ok(wallet(&alice, &["deposits"], None));
+    let text = ok(wallet(&alice, &["history", "--kind", "deposits"], None));
     let terms = format!("pay 2,000 + 100 sat (5%) to {address} by block ");
     assert!(text.contains(&terms), "{text}");
-    let deposits = json(&alice, &["deposits"]);
+    let deposits = json(&alice, &["history", "--kind", "deposits"]);
     assert_eq!(
         (deposits[0]["hash"].as_str(), deposits[0]["state"].as_str()),
         (Some(&hash[..]), Some("open"))
@@ -1452,7 +1524,7 @@ fn owners_follow_and_take_back_deposits_asked_of_a_hub_before() {
         "received"
     );
     assert_eq!(available(&alice), (2_000, 0));
-    let text = ok(wallet(&alice, &["deposits"], None));
+    let text = ok(wallet(&alice, &["history", "--kind", "deposits"], None));
     assert!(text.contains("deposit received  2,000 sat"), "{text}");
     // The hub claims the coins, which are no longer the payer's.
     hub.round();
@@ -1513,7 +1585,7 @@ fn owners_follow_and_take_back_deposits_asked_of_a_hub_before() {
     let fee = 1_600 - back.output[0].value.to_sat();
     let rate = bitcoin::FeeRate::from_sat_per_vb_u32(2);
     assert_eq!(fee, rate.fee_wu(back.weight()).unwrap().to_sat());
-    let deposits = json(&alice, &["deposits"]);
+    let deposits = json(&alice, &["history", "--kind", "deposits"]);
     assert_eq!(deposits[0]["state"], format!("refunded ({txid})"));
     // Once mined, nothing is left to take back.
     hub.confirm_sent();
@@ -1529,7 +1601,11 @@ fn owners_deposit_on_bitcoin_through_a_provider() {
     let provider = swaps.url();
     // Asked for 140 in notes, within the most it locks to a client: pay
     // 341 on Bitcoin, the provider's fee and its claim's miners on top.
-    let asked = wallet(&alice, &["deposit", "140", "--via", &provider], None);
+    let asked = wallet(
+        &alice,
+        &["receive", "140", "--deposit", "--via", &provider],
+        None,
+    );
     let stderr = String::from_utf8_lossy(&asked.stderr).into_owned();
     assert!(stderr.contains("pay exactly 341 sat"), "{stderr}");
     let uri = ok(asked).trim().to_owned();
@@ -1537,7 +1613,7 @@ fn owners_deposit_on_bitcoin_through_a_provider() {
         .strip_prefix("bitcoin:")
         .and_then(|rest| rest.split_once("?amount="))
         .unwrap();
-    let text = ok(wallet(&alice, &["deposits"], None));
+    let text = ok(wallet(&alice, &["history", "--kind", "deposits"], None));
     assert!(text.contains(&format!("via {provider}")), "{text}");
     // Paid: found once deep enough on resuming with the chain, told to the
     // provider, which locks its notes, claimed.
@@ -1616,19 +1692,19 @@ fn owners_pay_payment_codes_through_mailboxes_or_by_hand() {
     let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
     let (bob, _) = party(dir.path(), "bob", Some(&hub));
     let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funding)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
 
     // Bob's code names his hub and his mailbox on its relays; as a QR
     // code, in upper case. His code on Bitcoin, his silent payment address
     // and a fallback address, names no hub.
-    let code = json(&bob, &["code"]);
+    let code = json(&bob, &["receive"]);
     assert_eq!(
         (code["mailbox"].as_bool(), code["onchain"].as_bool()),
         (Some(true), Some(false))
     );
     let text = code["code"].as_str().unwrap().to_owned();
     assert!(text.starts_with("licash:tlicash1q"), "{text}");
-    let onchain = ok(wallet(&bob, &["code", "--qr", "--onchain"], None));
+    let onchain = ok(wallet(&bob, &["receive", "--qr", "--onchain"], None));
     let onchain = onchain.trim();
     assert!(
         onchain.starts_with("BITCOIN:BCRT1P")
@@ -1636,7 +1712,9 @@ fn owners_pay_payment_codes_through_mailboxes_or_by_hand() {
             && !onchain.contains("LICASH"),
         "{onchain}"
     );
-    let qr = ok(wallet(&bob, &["code", "--qr"], None)).trim().to_owned();
+    let qr = ok(wallet(&bob, &["receive", "--qr"], None))
+        .trim()
+        .to_owned();
     assert!(qr.starts_with("LICASH:TLICASH1Q"), "{qr}");
 
     // Alice pays it: sent to his mailbox, nothing to hand over. Of her
@@ -1670,6 +1748,10 @@ fn owners_pay_payment_codes_through_mailboxes_or_by_hand() {
     // and its fee is not paid: the code says nothing of Bitcoin.
     assert!(!text.contains('?'), "{text}");
     let asking = format!("{text}?amount=20");
+    assert_eq!(json(&bob, &["receive", "20"])["code"], asking.as_str());
+    // A payment piped in is not taken unless asked for with `-`.
+    let shown = ok(wallet(&bob, &["receive"], Some("{}")));
+    assert_eq!(shown.trim(), text);
     let output = wallet(&alice, &["pay", &asking], None);
     let handed = match too_large_to_mail(&output) {
         None => {
@@ -1714,7 +1796,7 @@ fn owners_pay_payment_codes_through_mailboxes_or_by_hand() {
             20
         ),
         Some(payment) => {
-            let received = ok(wallet(&bob, &["--json", "receive"], Some(&payment)));
+            let received = ok(wallet(&bob, &["--json", "receive", "-"], Some(&payment)));
             let received: Value = serde_json::from_str(&received).unwrap();
             assert_eq!(received["amount"], 20);
         }
@@ -1745,7 +1827,7 @@ fn owners_pay_payment_codes_through_mailboxes_or_by_hand() {
                 "{said}"
             );
             let payment = ok(detailed);
-            let received = ok(wallet(&bob, &["--json", "receive"], Some(&payment)));
+            let received = ok(wallet(&bob, &["--json", "receive", "-"], Some(&payment)));
             let received: Value = serde_json::from_str(&received).unwrap();
             assert_eq!(received["amount"], 1);
         }
@@ -1754,7 +1836,7 @@ fn owners_pay_payment_codes_through_mailboxes_or_by_hand() {
     // Carol's hub names no relays: her code has no mailbox, and the
     // payment is handed over. Alice trusts it, and pays there.
     let (carol, _) = party(dir.path(), "carol", Some(&plain));
-    let code = json(&carol, &["code"]);
+    let code = json(&carol, &["receive"]);
     assert_eq!(code["mailbox"], false);
     failed(
         wallet(&alice, &["pay", code["code"].as_str().unwrap(), "5"], None),
@@ -1763,7 +1845,7 @@ fn owners_pay_payment_codes_through_mailboxes_or_by_hand() {
     );
     json(&alice, &["hub", "add", &plain.url()]);
     let funding = serde_json::to_string(&plain.pay(&address(&alice_address), 10)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funding)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
     let output = wallet(&alice, &["pay", code["code"].as_str().unwrap(), "5"], None);
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -1775,7 +1857,7 @@ fn owners_pay_payment_codes_through_mailboxes_or_by_hand() {
         "{said}"
     );
     let payment = ok(output);
-    let received = ok(wallet(&carol, &["--json", "receive"], Some(&payment)));
+    let received = ok(wallet(&carol, &["--json", "receive", "-"], Some(&payment)));
     let received: Value = serde_json::from_str(&received).unwrap();
     assert_eq!(received["amount"], 5);
     failed(
@@ -1824,8 +1906,11 @@ fn a_payment_tells_how_long_each_step_and_request_took_when_asked() {
     let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
     let (bob, _) = party(dir.path(), "bob", Some(&hub));
     let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funding)));
-    let code = json(&bob, &["code"])["code"].as_str().unwrap().to_owned();
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
+    let code = json(&bob, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     let filter = "warn,licash_wallet=info,licash_transport=debug";
     let output = support::wallet_logged(&alice, &["pay", &code, "30"], filter);
@@ -1884,8 +1969,11 @@ fn payments_to_codes_are_kept_at_the_hub_and_mailed_only_if_not_collected_within
     let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
     let (bob, _) = party(dir.path(), "bob", Some(&hub));
     let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funding)));
-    let code = json(&bob, &["code"])["code"].as_str().unwrap().to_owned();
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
+    let code = json(&bob, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     // Alice pays: kept at the hub, not yet collected, nothing mailed.
     let output = wallet(&alice, &["pay", &code, "30"], None);
@@ -1971,9 +2059,15 @@ fn a_payment_to_a_code_tells_its_payee_a_note_and_who_paid() {
     let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
     let (bob, _) = party(dir.path(), "bob", Some(&hub));
     let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funding)));
-    let code = json(&bob, &["code"])["code"].as_str().unwrap().to_owned();
-    let alices = json(&alice, &["code"])["code"].as_str().unwrap().to_owned();
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
+    let code = json(&bob, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let alices = json(&alice, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     let args = [
         "pay",
@@ -1990,7 +2084,7 @@ fn a_payment_to_a_code_tells_its_payee_a_note_and_who_paid() {
     assert_eq!(received["note"], "for the pizza");
     let from = received["from"].as_str().unwrap();
     assert!(alices.ends_with(from), "{alices} {from}");
-    let listed = ok(wallet(&bob, &["received"], None));
+    let listed = ok(wallet(&bob, &["history", "--kind", "received"], None));
     assert!(listed.contains("\"for the pizza\"  from "), "{listed}");
     assert_eq!(json(&alice, &["history"])[0]["note"], "for the pizza");
     // A note says nothing more than words.
@@ -2005,8 +2099,11 @@ fn a_payment_to_a_code_tells_its_payee_a_note_and_who_paid() {
     let (carol, carol_address) = party(dir.path(), "carol", Some(&plain));
     let (dave, _) = party(dir.path(), "dave", Some(&plain));
     let funding = serde_json::to_string(&plain.pay(&address(&carol_address), 100)).unwrap();
-    ok(wallet(&carol, &["receive"], Some(&funding)));
-    let code = json(&dave, &["code"])["code"].as_str().unwrap().to_owned();
+    ok(wallet(&carol, &["receive", "-"], Some(&funding)));
+    let code = json(&dave, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     failed(
         wallet(&carol, &["pay", &code, "30", "--note", "hi"], None),
         1,
@@ -2024,24 +2121,27 @@ fn an_extra_code_is_paid_apart_from_the_wallets_own_and_paid_on_to_it() {
     let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
     let (bob, _) = party(dir.path(), "bob", Some(&hub));
     let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funding)));
-    assert!(ok(wallet(&bob, &["codes"], None)).contains("no extra codes"));
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
+    assert!(ok(wallet(&bob, &["code", "list"], None)).contains("no extra codes"));
 
-    let made = json(&bob, &["new-code", " Bob  online"]);
+    let made = json(&bob, &["code", "new", " Bob  online"]);
     assert_eq!(
         (made["index"].as_u64(), made["label"].as_str()),
         (Some(1), Some("Bob online"))
     );
     let extra = made["code"].as_str().unwrap().to_owned();
-    let shown = json(&bob, &["code", "--extra", "1"]);
+    let shown = json(&bob, &["receive", "--extra", "1"]);
     assert_eq!(shown["code"], extra.as_str());
     assert_eq!(shown["mailbox"], false);
-    let own = json(&bob, &["code"])["code"].as_str().unwrap().to_owned();
+    let own = json(&bob, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert_ne!(own, extra);
 
     // Alice tells it who pays: an extra code of her own, not her wallet's.
-    json(&alice, &["new-code", "Alice online"]);
-    let alices = json(&alice, &["code", "--extra", "1"])["code"]
+    json(&alice, &["code", "new", "Alice online"]);
+    let alices = json(&alice, &["receive", "--extra", "1"])["code"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -2062,7 +2162,7 @@ fn an_extra_code_is_paid_apart_from_the_wallets_own_and_paid_on_to_it() {
     let moved = got["received"][0]["amount"].as_u64().unwrap();
     assert!(moved < 30 && moved > 0, "{got}");
     assert_eq!(available(&bob), (moved, 0));
-    let listed = json(&bob, &["codes"]);
+    let listed = json(&bob, &["code", "list"]);
     let first = &listed["codes"][0];
     assert_eq!(
         (first["received"].as_u64(), first["fees"].as_u64()),
@@ -2073,7 +2173,7 @@ fn an_extra_code_is_paid_apart_from_the_wallets_own_and_paid_on_to_it() {
         .unwrap()
         .is_empty());
     failed(
-        wallet(&bob, &["code", "--extra", "2"], None),
+        wallet(&bob, &["receive", "--extra", "2"], None),
         1,
         "no extra code 2",
     );
@@ -2088,8 +2188,11 @@ fn paying_a_code_does_not_wait_for_older_payments_to_be_mailed() {
     let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
     let (bob, _) = party(dir.path(), "bob", Some(&hub));
     let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funding)));
-    let code = json(&bob, &["code"])["code"].as_str().unwrap().to_owned();
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
+    let code = json(&bob, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let older = json(&alice, &["pay", &code, "30"]);
     later(&alice, 3_601);
 
@@ -2120,8 +2223,11 @@ fn a_wallet_watching_collects_what_it_is_paid_and_mails_what_is_due() {
     let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
     let (bob, _) = party(dir.path(), "bob", Some(&hub));
     let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funding)));
-    let code = json(&bob, &["code"])["code"].as_str().unwrap().to_owned();
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
+    let code = json(&bob, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let paid = json(&alice, &["pay", &code, "30"]);
     later(&alice, 3_601);
 
@@ -2183,12 +2289,18 @@ fn a_short_command_collects_in_the_background_for_the_next_history() {
     let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
     let (bob, _) = party(dir.path(), "bob", Some(&hub));
     let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funding)));
-    let code = json(&bob, &["code"])["code"].as_str().unwrap().to_owned();
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
+    let code = json(&bob, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert_eq!(json(&alice, &["pay", &code, "30"])["kept"], true);
-    assert_eq!(json(&bob, &["received"]), serde_json::json!([]));
+    assert_eq!(
+        json(&bob, &["history", "--kind", "received"]),
+        serde_json::json!([])
+    );
 
-    let result = support::wallet_command(&bob, &["--json", "address"], None, true);
+    let result = support::wallet_command(&bob, &["--json", "receive", "--address"], None, true);
     assert!(serde_json::from_str::<Value>(&ok(result)).unwrap()["address"].is_string());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -2253,7 +2365,8 @@ fn a_foreground_command_skips_a_busy_collector() {
 
     let (sent, received) = std::sync::mpsc::channel();
     let command = std::thread::spawn(move || {
-        let output = support::wallet_command(&alice, &["--json", "address"], None, true);
+        let output =
+            support::wallet_command(&alice, &["--json", "receive", "--address"], None, true);
         sent.send(output).ok();
     });
     let output = received.recv_timeout(std::time::Duration::from_secs(5));
@@ -2266,7 +2379,7 @@ fn a_foreground_command_skips_a_busy_collector() {
 
 /// The fallback and silent payment addresses of `file`'s code.
 fn on_bitcoin(file: &Path) -> (String, String, String) {
-    let text = json(file, &["code", "--onchain"])["code"]
+    let text = json(file, &["receive", "--onchain"])["code"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -2459,7 +2572,11 @@ fn coins_paid_on_bitcoin_are_found_spent_and_moved_to_notes() {
     // Coins move to notes only through a swap provider taking deposits
     // (owners_deposit_on_bitcoin_through_a_provider): hubs take none.
     failed(onchain(&alice, &["move"]), 2, "--via <URL>");
-    failed(wallet(&alice, &["deposit", "1000"], None), 2, "--via <URL>");
+    failed(
+        wallet(&alice, &["receive", "1000", "--deposit"], None),
+        1,
+        "no relay to find a provider on",
+    );
 }
 
 /// Cold storage set by a tpub of segwit addresses: shown with its next
@@ -2649,7 +2766,7 @@ fn owners_top_up_a_bridge_and_connect_apps_on_the_command_line() {
     let dir = tempfile::tempdir().unwrap();
     let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
     let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 80)).unwrap();
-    ok(wallet(&alice, &["receive"], Some(&funds)));
+    ok(wallet(&alice, &["receive", "-"], Some(&funds)));
 
     // Its owner's alone: only with the code its operator was given.
     failed(

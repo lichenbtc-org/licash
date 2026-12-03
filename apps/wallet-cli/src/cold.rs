@@ -194,7 +194,7 @@ fn cold_text(cold: &Cold) -> String {
         lines.push(format!("under way  payout {hash}"));
     }
     lines.push(
-        "to bring funds back, pay an address of `licash-wallet code --onchain` from the cold wallet"
+        "to bring funds back, pay an address of `licash-wallet receive --onchain` from the cold wallet"
             .into(),
     );
     lines.join("\n")
