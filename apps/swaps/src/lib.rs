@@ -107,7 +107,7 @@ pub struct Serving {
 
 /// The API of `provider`, as `serving` says, its donations over LNURL-pay
 /// (`lnurl`) if it takes them, and [`HEALTH`]: at most [`MAX_SERVING`]
-/// requests at once, each body still arriving
+/// requests at once, each served once its body arrived, one still arriving
 /// [`licash_serve::BODY_TIME`] after its head refused, each request's
 /// source resolved before any handler.
 pub fn router<T: Transport + 'static>(provider: Arc<Provider<T>>, serving: Serving) -> Router {
@@ -120,7 +120,12 @@ pub fn router<T: Transport + 'static>(provider: Arc<Provider<T>>, serving: Servi
     if provider.donations().is_some() {
         routes = routes.merge(lnurl(provider));
     }
-    let routes = licash_serve::shed(routes, MAX_SERVING, "the provider is too busy now");
+    let routes = licash_serve::shed(
+        routes,
+        MAX_SERVING,
+        BODY_LIMIT,
+        "the provider is too busy now",
+    );
     licash_serve::resolving(routes, ingress).layer(TraceLayer::new_for_http())
 }
 

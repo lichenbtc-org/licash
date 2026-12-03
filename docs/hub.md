@@ -426,9 +426,12 @@ between requests. Its onion service takes at most 128 streams, each given
 
 The hub serves at most 256 requests at once (`/health` aside); any past
 them receive 503 at once rather than wait
-in a queue. A request whose body is still arriving 60 seconds after its
-head is refused, so stalled uploads keep no place for longer. A swap
-provider serving on its own bounds its requests alike. Contract requests
+in a queue. A request is served once its body has arrived, so that an
+upload slow over Tor holds none of those places: up to 1,024 bodies may be
+arriving at once, no more than 256 MiB of them in all (256 of the largest,
+1 MiB). A request whose body is still arriving 60 seconds after its head
+is refused, so stalled uploads keep no place for longer. A swap provider
+serving on its own bounds its requests alike. Contract requests
 are outside those 256, under budgets and times of their own.
 
 Contract HTTP requests have separate admission budgets for new openings,

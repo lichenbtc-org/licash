@@ -1965,11 +1965,11 @@ async fn a_lightning_address_is_paid_through_the_provider() {
 }
 
 /// Its Lightning Addresses are served within the most requests at once,
-/// as its management API is: requests whose bodies stall take every place,
-/// an address's pay request is then unavailable, its health still told,
-/// and served again once they are gone.
+/// as its management API is: requests whose bodies stall take every place
+/// of those arriving, an address's pay request is then unavailable, its
+/// health still told, and served again once they are gone.
 #[tokio::test]
-async fn stalled_requests_hold_no_more_places_than_the_most_served_at_once() {
+async fn stalled_requests_hold_no_more_places_than_the_most_arriving_at_once() {
     use axum::body::Bytes;
     let net = Net::with(Config {
         public_url: Some("https://pay.test/".into()),
@@ -1977,7 +1977,8 @@ async fn stalled_requests_hold_no_more_places_than_the_most_served_at_once() {
     })
     .await;
     let app = licash_bridge::router(net.bridge.clone());
-    let stalled: Vec<_> = (0..licash_bridge::MAX_SERVING)
+    let arriving = licash_bridge::MAX_SERVING * licash_serve::ARRIVING_PER_SERVED;
+    let stalled: Vec<_> = (0..arriving)
         .map(|_| {
             let body =
                 Body::from_stream(futures_util::stream::pending::<Result<Bytes, std::io::Error>>());

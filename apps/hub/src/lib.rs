@@ -60,9 +60,12 @@ pub const BODY_LIMIT: usize = 1 << 20;
 /// `ok`, or 503 once the hub halted: never shed.
 pub const HEALTH: &str = licash_serve::HEALTH;
 
-/// The most requests it serves at once: those past it are answered
-/// unavailable at once, rather than queued for the threads verifying
-/// proofs and waiting on fsyncs without bound.
+/// The most requests it serves at once, their bodies arrived: those past
+/// it are answered unavailable at once, rather than queued for the threads
+/// verifying proofs and waiting on fsyncs without bound. Bodies still
+/// arriving, slow over Tor, hold none of these places
+/// ([`licash_serve::shed`]): [`licash_serve::ARRIVING_PER_SERVED`] times as
+/// many may arrive at once.
 pub const MAX_SERVING: usize = 256;
 
 /// Blocks below the newest indexed from which tweaks are answered as
@@ -300,7 +303,7 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
         );
     }
     let api = api.layer(DefaultBodyLimit::max(BODY_LIMIT));
-    let mut api = licash_serve::shed(api, MAX_SERVING, "the hub is too busy now");
+    let mut api = licash_serve::shed(api, MAX_SERVING, BODY_LIMIT, "the hub is too busy now");
     if let Some(openings) = contracts {
         // Its own body limit, budgets and times: an opening's messages are
         // large, and arrive slowly over Tor.

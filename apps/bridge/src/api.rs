@@ -32,8 +32,8 @@ const MAX_BODY: usize = 64 * 1024;
 /// the signed request.
 pub const DEPOSIT_BODY: usize = 2 << 20;
 
-/// The most deposits it serves at once, within [`MAX_SERVING`]: their
-/// bodies held then take no more memory than as many of `MAX_BODY`.
+/// The most deposits it serves at once, besides [`MAX_SERVING`]: their
+/// bodies held then take no more memory than as many of [`DEPOSIT_BODY`].
 pub const MAX_DEPOSITING: usize = 8;
 
 /// The most requests it serves at once, its Lightning Addresses' included:
@@ -168,8 +168,9 @@ impl IntoResponse for Failure {
 
 /// The management API of `bridge`, its Lightning Addresses, and a health
 /// check at [`licash_serve::HEALTH`]: at most [`MAX_SERVING`] requests at
-/// once, [`MAX_DEPOSITING`] of them deposits, each body still arriving [`licash_serve::BODY_TIME`] after its
-/// head refused.
+/// once and [`MAX_DEPOSITING`] deposits besides, each served once its body
+/// arrived, one still arriving [`licash_serve::BODY_TIME`] after its head
+/// refused ([`licash_serve::shed`]).
 pub fn router<T: Transport + 'static>(bridge: Arc<Bridge<T>>) -> Router {
     let shared = Arc::new(Shared {
         bridge,
@@ -194,9 +195,17 @@ pub fn router<T: Transport + 'static>(bridge: Arc<Bridge<T>>) -> Router {
         .route(bridge::DEPOSIT, post(deposit::<T>))
         .layer(DefaultBodyLimit::max(DEPOSIT_BODY))
         .with_state(shared.clone());
-    let deposits = licash_serve::shed(deposits, MAX_DEPOSITING, "the bridge is too busy now");
-    let api = api.merge(deposits);
-    licash_serve::shed(api, MAX_SERVING, "the bridge is too busy now")
+    // Each shed with its own largest body: a deposit's bodies held at once
+    // take no more than MAX_DEPOSITING of DEPOSIT_BODY, the rest's no more
+    // than MAX_SERVING of MAX_BODY.
+    let deposits = licash_serve::shed(
+        deposits,
+        MAX_DEPOSITING,
+        DEPOSIT_BODY,
+        "the bridge is too busy now",
+    );
+    let api = licash_serve::shed(api, MAX_SERVING, MAX_BODY, "the bridge is too busy now");
+    api.merge(deposits)
 }
 
 impl<T: Transport> Shared<T> {

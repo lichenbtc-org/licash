@@ -43,9 +43,12 @@ accounts, connections, payments and invoices in one SQLite database.
 and whether it is short or frozen.
 
 It serves at most 1,024 connections and 256 requests at once, its
-Lightning Addresses' included, answering more as unavailable at once. It
-lets go of a client whose request head takes longer than 30 seconds, and
-refuses a request whose body is still arriving 60 seconds after its head.
+Lightning Addresses' included, and 8 deposits besides, answering more as
+unavailable at once. A request is served once its body has arrived: up to
+four times as many may be arriving at once, their bodies no larger in all
+than as many served would hold. It lets go of a client whose request head
+takes longer than 30 seconds, and refuses a request whose body is still
+arriving 60 seconds after its head.
 
 ### Owner and open bridges
 

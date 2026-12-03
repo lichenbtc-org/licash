@@ -493,8 +493,9 @@ comma separated, and firewall `--listen` so only the proxy reaches it: the
 provider then reads the client from `X-Forwarded-For`, and refuses a
 receipt or donation whose header from that proxy does not parse. Without
 it, every client behind the proxy is one source. At most 256 requests are
-served at once, `/health` aside, and a body still arriving 60 seconds after
-its head is refused.
+served at once, `/health` aside, each once its body has arrived (up to
+1,024 arriving at once), and a body still arriving 60 seconds after its
+head is refused.
 
 Notification targets are Apprise URLs, as for the hub; `test-notify` checks
 them. `--notify-kinds` picks the kinds of event: by default all but swaps
