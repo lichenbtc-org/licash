@@ -605,6 +605,43 @@ pub fn reserves(wallet_file: &Path, contracts: &[Contract]) -> Result<HashMap<[u
     Ok(each)
 }
 
+/// Her reserves held in `contracts` of `wallet_file` at `tip`, in sat:
+/// hers, on Bitcoin in each, counted in her balance though not to spend
+/// until it ends. Held from when its price left her wallet (its funding
+/// buried, or among `paying`, her spends in no block yet) until it is
+/// over or a forced close of it is past giving up, which spends the
+/// reserve on its fees. Its return at the end, as notes or on Bitcoin,
+/// counts as they do. None of one whose terms this build does not read.
+pub fn reserved(
+    wallet_file: &Path,
+    contracts: &[Contract],
+    tip: u32,
+    paying: &[bitcoin::Txid],
+) -> Result<u64> {
+    let spending: HashSet<[u8; 32]> = recovery::recoveries(wallet_file)?
+        .into_iter()
+        .filter(|r| r.irrevocable)
+        .map(|r| r.id)
+        .collect();
+    let held: Vec<Contract> = (contracts.iter())
+        .filter(|c| holds_reserve(c, tip, &spending, paying))
+        .cloned()
+        .collect();
+    Ok(reserves(wallet_file, &held)?.values().sum())
+}
+
+/// Whether her reserve in `c` is held at `tip`, as [`reserved`] says,
+/// `spending` the contracts a forced close past giving up spends.
+fn holds_reserve(
+    c: &Contract,
+    tip: u32,
+    spending: &HashSet<[u8; 32]>,
+    paying: &[bitcoin::Txid],
+) -> bool {
+    let paid = c.fate == Some(Fate::Live) || c.funding.is_some_and(|f| paying.contains(&f));
+    paid && !c.over(tip) && !spending.contains(&c.id)
+}
+
 /// The hubs `wallet` trusts in the order its payment codes name them: those
 /// whose contracts in `wallet_file`, live at `tip`, have the most room to protect
 /// more than is held there first, then those holding the least, so that
@@ -1730,6 +1767,62 @@ mod tests {
             info.graph_version,
             opening.base.parts().recipe.graph_version
         );
+    }
+
+    /// Her reserve is held from when its price left her wallet until the
+    /// contract is over or a forced close past giving up spends it.
+    #[test]
+    fn a_reserve_is_held_from_its_price_paid_until_the_contract_is_over() {
+        let contract = |id, phase, fate| Contract {
+            id: [id; 32],
+            hub: "http://hub.example".into(),
+            phase,
+            mock: true,
+            deposit: OutPoint::null(),
+            value: 60_000,
+            price: 23_000,
+            cap: 4_096,
+            assert_height: 360,
+            close_height: 500,
+            since: 200,
+            funding: (phase == Phase::Funded).then(|| bitcoin::Txid::from_byte_array([id; 32])),
+            fate,
+            abandoned: None,
+            created_at: 0,
+            folded: None,
+            funded: 0,
+            funded_received: false,
+            risc_zero: false,
+        };
+        let none = HashSet::new();
+        let holds = |c: &Contract, tip| holds_reserve(c, tip, &none, &[]);
+        // Being opened, its coin still free: its price not paid yet.
+        assert!(!holds(&contract(1, Phase::Consented, None), 300));
+        let signed = contract(2, Phase::Funded, None);
+        assert!(!holds(&signed, 300));
+        // Its funding spending her coin, in no block yet: paid.
+        let f = signed.funding.unwrap();
+        assert!(holds_reserve(&signed, 300, &none, &[f]));
+        // Her coin spent by another: not paid for it.
+        let other = bitcoin::Txid::from_byte_array([9; 32]);
+        assert!(!holds_reserve(&signed, 300, &none, &[other]));
+        // Buried: held while protecting and ending, until it closes.
+        let live = contract(3, Phase::Funded, Some(Fate::Live));
+        assert!(holds(&live, 300));
+        assert!(holds(&live, 360));
+        assert!(!holds(&live, 500));
+        // Its funding never to confirm, or given up: nothing held.
+        assert!(!holds(&contract(4, Phase::Funded, Some(Fate::Dead)), 300));
+        let mut abandoned = contract(5, Phase::Funded, Some(Fate::Live));
+        abandoned.abandoned = Some("refused".into());
+        assert!(!holds(&abandoned, 300));
+        // Closed early: its reserve on its way back on Bitcoin.
+        let mut folded = contract(6, Phase::Funded, Some(Fate::Live));
+        folded.folded = Some(bitcoin::Txid::from_byte_array([6; 32]));
+        assert!(!holds(&folded, 300));
+        // A forced close past giving up spends it on fees.
+        let forced = HashSet::from([[3; 32]]);
+        assert!(!holds_reserve(&live, 300, &forced, &[]));
     }
 
     #[test]
