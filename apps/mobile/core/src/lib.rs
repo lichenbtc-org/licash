@@ -652,7 +652,7 @@ pub enum OpeningStep {
 }
 
 /// How far a payout has come, step by step, as the wallet last saw it.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize)]
 pub struct PayoutSteps {
     /// The wallet's notes locked for the provider at the hub: none before.
     pub lock: Option<LockStep>,
@@ -679,7 +679,8 @@ pub struct PayoutSteps {
 }
 
 /// Where the notes a payout locked stand.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LockStep {
     /// Asked of the hub, not certified yet.
     Requested,
@@ -1047,7 +1048,7 @@ pub struct LightningInvoice {
 /// The notes one line of the history spent, and those it made the
 /// wallet's ([`Wallet::notes_of`]), the largest first, and whom those spent
 /// paid.
-#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record, serde::Serialize)]
 pub struct NotesOf {
     pub spent: Vec<NoteLine>,
     pub made: Vec<NoteLine>,
@@ -1057,7 +1058,7 @@ pub struct NotesOf {
 }
 
 /// Part of what the notes a line of the history spent pay.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize)]
 pub struct NotesPaid {
     pub to: PaidTo,
     pub hub: String,
@@ -1067,7 +1068,8 @@ pub struct NotesPaid {
 }
 
 /// Whom a part of a payment pays.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PaidTo {
     /// Its payee: a person, a provider, or the hub paying an invoice.
     Payee,
@@ -1080,7 +1082,7 @@ pub enum PaidTo {
 }
 
 /// A note the wallet holds or held.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize)]
 pub struct NoteLine {
     /// Its identifier at its hub, in hex: the same once unlinked.
     pub id: String,
@@ -1102,7 +1104,8 @@ pub struct NoteLine {
 
 /// Whether a note's hub can tell which payment it came from when it is
 /// spent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Linking {
     /// As issued: its hub can tell. The wallet unlinks it next time.
     Linked,
@@ -1129,7 +1132,7 @@ pub struct Paid {
 }
 
 /// One line of the wallet's history.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize)]
 pub struct Activity {
     pub id: String,
     pub kind: Kind,
@@ -1174,7 +1177,8 @@ pub struct ExtraCode {
     pub fees_msat: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     Sent,
     Received,
@@ -1205,7 +1209,8 @@ pub enum Kind {
     Closed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum State {
     Done,
     Pending,
@@ -1213,7 +1218,8 @@ pub enum State {
 }
 
 /// More of one line of the history ([`Wallet::details`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum Details {
     /// A payment in notes, at `hub`.
     Notes { hub: String },
@@ -1317,7 +1323,7 @@ pub enum Details {
 }
 
 /// A transaction on Bitcoin, as far as the wallet looked.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize)]
 pub struct Onchain {
     pub txid: String,
     /// Paid to its miners, if the wallet knows.
@@ -1326,6 +1332,27 @@ pub struct Onchain {
     pub height: Option<u32>,
     /// How many blocks confirm it: 0 while in none.
     pub confirmations: u32,
+}
+
+/// One line of the history as JSON, to share for debugging: the line, its
+/// [`Details`] and its [`NotesOf`], `null` where not known. It holds its
+/// ids, hubs, invoice, address and payer, and its notes' ids: whoever
+/// reads it can tell it is this wallet's.
+#[uniffi::export]
+pub fn activity_json(activity: Activity, details: Option<Details>, notes: Option<NotesOf>) -> String {
+    #[derive(serde::Serialize)]
+    struct Export {
+        activity: Activity,
+        details: Option<Details>,
+        notes: Option<NotesOf>,
+    }
+    let export = Export {
+        activity,
+        details,
+        notes,
+    };
+    // Of plain data: it cannot fail.
+    serde_json::to_string_pretty(&export).unwrap_or_default()
 }
 
 /// The block explorer of `network`, to show a transaction at

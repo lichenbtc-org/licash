@@ -35,7 +35,7 @@ use licash_hub_service::{
     Services,
 };
 use licash_mobile::{
-    default_relays, set_logger, wallet_exists, Activity, Balance, ChainError, ChainSource, Details,
+    activity_json, default_relays, set_logger, wallet_exists, Activity, Balance, ChainError, ChainSource, Details,
     Fees, FeesRaised, Kind, LicashError, Linking, Logger, Network, Onchain, PaidTo, PayOffer,
     PayQuote, Range, Rate, Scanned, State, TorClient, Wallet,
 };
@@ -1673,6 +1673,30 @@ fn a_phone_shows_whom_the_notes_a_payment_spent_paid_and_what_it_kept() {
     // What it kept is its change, note for note.
     let made: Vec<u64> = sent.made.iter().map(|n| n.amount_msat).collect();
     assert_eq!(sent.paid[2].notes_msat, made);
+
+    // All of it, as JSON to share for debugging: the line, its details and
+    // its notes, each note by its id.
+    let line = (alice.history().unwrap().into_iter())
+        .find(|a| a.kind == Kind::Sent && a.id == paid.id)
+        .unwrap();
+    let details = alice.details(Kind::Sent, paid.id.clone()).unwrap();
+    let json = activity_json(line, Some(details), Some(sent.clone()));
+    let read: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(read["activity"]["id"], paid.id.as_str(), "{json}");
+    assert_eq!(read["activity"]["kind"], "sent", "{json}");
+    assert_eq!(read["activity"]["amount_msat"], 500_000, "{json}");
+    assert_eq!(read["details"]["type"], "notes", "{json}");
+    assert_eq!(read["details"]["hub"], paid.hub.as_str(), "{json}");
+    assert_eq!(read["notes"]["paid"][0]["to"], "payee", "{json}");
+    let ids: Vec<&str> = (read["notes"]["spent"].as_array().unwrap().iter())
+        .map(|n| n["id"].as_str().unwrap())
+        .collect();
+    let spent: Vec<&str> = sent.spent.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, spent);
+    // What is not known is said so.
+    let alone = alice.history().unwrap().remove(0);
+    let read: serde_json::Value = serde_json::from_str(&activity_json(alone, None, None)).unwrap();
+    assert!(read["details"].is_null() && read["notes"].is_null(), "{read}");
 }
 
 #[test]
