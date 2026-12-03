@@ -139,7 +139,7 @@ take, and what they cost.
 | --- | --- | --- | --- |
 | In Licash | pays itself at a hub | 10% | 10 minutes |
 | Between hubs | swaps through a provider from one hub to another | 30% | 30 minutes |
-| Over Lightning | no longer made (see below), shown for the moves recorded before | 30% | 30 minutes |
+| Over Lightning | asks a provider for an invoice paying itself at a hub, then pays it through a provider from notes at a hub, both settled in notes (see below) | 30% | 30 minutes |
 | Onchain | pays out of a hub through a provider to the address of a deposit a provider takes for notes at a hub, then claims the notes | 30% | 24 hours |
 
 An onchain move is timed by its swap: from asking the provider to the
@@ -165,15 +165,27 @@ more often than the table's limit. Each wait is drawn between half and one
 and a half times that mean, so no service can tell when the next comes.
 A move is made only if the 30 days before it, with its quote, stay within
 its share and the whole budget, and it costs no more than its quote: a
-provider asking more by the time the move is made, for a swap or a
-deposit, is refused before anything is locked or paid out, and the move
-fails.
+provider asking more by the time the move is made, for a swap, a
+deposit or an invoice and its payment, is refused before anything is
+locked or paid out, and the move fails.
 
-Moves over Lightning are no longer made: hubs pay and make no invoices,
-and a provider's invoice for a wallet can't be paid through another
-provider, so no route over Lightning starts and ends in Licash. The kind
-stays, disabled, for the moves recorded before, and its share of the
-budget is left unspent. A kind that waits shows why on the Moves page.
+A move over Lightning needs no Lightning node of the observatory's. It
+asks a provider taking payments over Lightning (`licash-swaps run
+--receive`) for an invoice paying its wallet at a hub where that provider
+pays its own invoices in notes (a hub it trusts, `lightning.notes` in its
+info), then pays the invoice through that provider, or a peer paying them
+in notes too ([swaps.md](swaps.md)), from notes at any hub the payer
+takes locks at, the same or another. The invoice is paid by a lock of the
+wallet's to the payer and a lock of the provider's to the wallet: no
+Lightning payment is made, by either provider's node. So it measures the
+providers' receipts and payments and the hubs' locks, not routing over
+Lightning; an invoice a provider would pay over Lightning is no route. Its
+quote is the receipt's fee, the payer's and the hub's on the lock, within
+a swap's limits below, the lock's blocks too. The move is done once the
+wallet received the invoice's notes. A provider paying no invoice in notes
+leaves the kind waiting; the moves recorded before 2026-11-27, through a
+hub's gateway, are shown with the others. A kind that waits shows why on
+the Moves page.
 
 A swap is quoted at a few providers at random until one agrees to its
 limits: a fee of 1% and 100 sat, and a margin (how long the notes stay
@@ -184,9 +196,11 @@ for 482 is not refused for a few hours of a few thousand sat.
 Moves are made one at a time, and each costs what the wallet holds less
 after it: fees, and anything lost. Only services that answered their last
 probe are used, a source hub only if it holds enough, and the rest at
-random. A move not done in time (2 minutes in Licash, 15 between hubs, 6
-hours onchain) counts as failed; the wallet takes it
-on later, as it does moves under way when the observatory stops. An onchain
+random. A move not done in time (2 minutes in Licash, 15 between hubs, 5
+over Lightning, 6 hours onchain) counts as failed; the wallet takes it
+on later, as it does moves under way when the observatory stops. A lock
+paying an invoice that was not paid is refunded once expired, within a
+swap's margin (about 70 blocks through the provider itself). An onchain
 move that failed after its payout is counted at its quote, as its value
 may still be on its way.
 
