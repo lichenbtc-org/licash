@@ -128,6 +128,15 @@ class SetupTest {
     }
 
     @Test
+    fun the_words_copied_are_said_to_be_cleared_from_the_clipboard_not_from_where_pasted() {
+        // Why: other apps read the clipboard. How: by copying other text, said of the clipboard.
+        assertTrue(WORDS_COPIED.contains("other apps can read them"))
+        assertTrue(WORDS_COPIED.contains("clear the clipboard by copying any other text"))
+        // Not "copy something else over them", read as overwriting where they were pasted.
+        assertFalse(WORDS_COPIED.contains("over them"))
+    }
+
+    @Test
     fun the_vault_is_said_ready_with_what_it_protects() {
         assertEquals(
             "Your tokens at hub.example are protected up to 131,071 sat. Pay and receive in a tap.",

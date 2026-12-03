@@ -153,7 +153,7 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
                 Say("Write it down with the words: restoring looks for your coins from there, much faster.")
             }
             Spacer(Modifier.height(4.dp))
-            if (copied) Say("Paste them where you keep them safe, then copy something else over them.")
+            if (copied) Say(WORDS_COPIED)
             BigButton("Done", Modifier.fillMaxWidth().testTag("words-done"), onClick = dismiss)
             Spacer(Modifier.height(8.dp))
             BigButton(
@@ -167,6 +167,14 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
         }
     }
 }
+
+/**
+ * Said once the words are copied: why they should not stay on the
+ * clipboard, and how to clear it, said so that it cannot be read as
+ * overwriting where they were pasted.
+ */
+internal const val WORDS_COPIED = "The words are now on your clipboard, where other apps can read them. " +
+    "Paste them somewhere safe, then clear the clipboard by copying any other text."
 
 /** `text` to copy, marked sensitive: Android shows no preview of it. */
 private fun secret(label: String, text: String): ClipData = ClipData.newPlainText(label, text).apply {
