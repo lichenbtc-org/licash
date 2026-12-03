@@ -43,7 +43,14 @@ async fn hub(dir: &Path) -> Result<(String, Arc<Hub>)> {
         vec![genesis.time],
         None,
     )?)?;
-    let app = licash_hub_service::router(hub.clone(), Services::default());
+    // Its inbox too, as a hub's binary opens it: each payment kept for its
+    // payee is written there, on a connection of its own to the same file.
+    let inbox = licash_hub_service::inbox::Inbox::open(&db)?;
+    let services = Services {
+        inbox: Some(Arc::new(inbox)),
+        ..Services::default()
+    };
+    let app = licash_hub_service::router(hub.clone(), services);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", listener.local_addr()?);
     // As the hub's binary serves it: each request's peer known. On a
@@ -415,15 +422,23 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
             let mut times = Vec::new();
             let mut failed = 0;
             let mut received = 0;
-            let payee = to_address(i + 1, wallets);
+            // A code with a mailbox, as a wallet's: its payments kept.
+            let payee = licash_wallet::LicashCode {
+                network: ChainProfile::Core30DefaultRegtest,
+                address: to_address(i + 1, wallets),
+                mailbox: Some([7; 32]),
+                hubs: Vec::new(),
+                locations: Vec::new(),
+            };
             for _ in 0..sends {
                 while let Ok(p) = inbox.try_recv() {
                     wallet.receive(&p)?;
                     received += 1;
                 }
                 let at = Instant::now();
-                match wallet.send(&url, &payee, AMOUNT).await {
+                match wallet.pay_code(&url, &payee, AMOUNT).await {
                     Ok(paid) => {
+                        anyhow::ensure!(paid.kept, "a payment not kept");
                         times.push(at.elapsed());
                         let _ = to.send(paid.payment);
                     }
