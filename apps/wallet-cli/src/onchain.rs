@@ -50,6 +50,10 @@ pub enum Onchain {
         /// least 1].
         #[arg(long)]
         fee_rate: Option<u64>,
+        /// Show what it does and costs, and ask first.
+        #[arg(long, env = "LICASH_WALLET_ASK",
+              value_parser = clap::builder::BoolishValueParser::new())]
+        ask: bool,
     },
     /// Move one coin, whole, to notes at a hub through a swap provider
     /// taking deposits, never joined with another nor leaving change: the
@@ -69,6 +73,10 @@ pub enum Onchain {
         /// least 1].
         #[arg(long)]
         fee_rate: Option<u64>,
+        /// Show what it does and costs, and ask first.
+        #[arg(long, env = "LICASH_WALLET_ASK",
+              value_parser = clap::builder::BoolishValueParser::new())]
+        ask: bool,
     },
     /// Take back the coins paid to a deposit whose timeout passed.
     ///
@@ -162,6 +170,7 @@ pub async fn run(
             coin,
             all,
             fee_rate,
+            ask,
         } => {
             let source = source()?;
             let code: PaymentCode = to.parse().context("TO")?;
@@ -192,6 +201,11 @@ pub async fn run(
                     })?,
                 (None, None) => bail!("--all sends the coin of --coin whole"),
             };
+            let what = format!(
+                "Sending {} to {to} from coin {coin}, at {rate}, the fee on top",
+                amount.map_or("all".into(), crate::say::sat)
+            );
+            crate::pay::confirm(&what, ask)?;
             let tx = wallet.spend_silent_coin(payee, coin, amount, rate)?;
             let txid = broadcast(&source, &tx).await?;
             let paid = tx.output.iter().map(|o| o.value.to_sat()).sum::<u64>();
@@ -207,6 +221,7 @@ pub async fn run(
             via,
             coin,
             fee_rate,
+            ask,
         } => {
             let source = source()?;
             let hub = match hub {
@@ -225,6 +240,10 @@ pub async fn run(
                     .map(|c| c.outpoint)
                     .context("no free coin to move")?,
             };
+            let what = format!(
+                "Moving coin {coin} to notes at {hub} through {via}, at {rate}, its fees taken from it"
+            );
+            crate::pay::confirm(&what, ask)?;
             let (deposit, tx) = wallet
                 .deposit_silent_through(&via, &hub, coin, rate)
                 .await?;

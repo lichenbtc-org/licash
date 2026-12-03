@@ -18,8 +18,8 @@ use licash_api::Payment;
 use licash_nostr::{wallet::swap_providers, Role, Route};
 use licash_transport::Http;
 use licash_wallet::{
-    in_lane, Deposit, DepositState, Error, Invoice, InvoiceState, Lane, Lock, LockState, Msat,
-    PartTo, Payable, PaymentCode, PaymentNote, State, Swap, SwapLimits, SwapState, Wallet,
+    Deposit, DepositState, Error, Invoice, InvoiceState, Lock, LockState, Msat, PartTo,
+    PaymentCode, PaymentNote, State, Swap, SwapLimits, SwapState, Wallet,
 };
 use rand_core::{OsRng, RngCore};
 use serde_json::json;
@@ -32,6 +32,7 @@ mod cold;
 mod contract;
 mod device;
 mod onchain;
+mod pay;
 mod payout;
 mod qr;
 mod say;
@@ -96,27 +97,9 @@ const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Everyday",
         &[
-            "balance",
-            "pay",
-            "receive",
-            "history",
-            "resume",
-            "watch",
-            "send",
-            "pay-invoice",
-            "payout",
-            "payouts",
-            "address",
-            "code",
-            "codes",
-            "new-code",
-            "invoice",
-            "deposit",
-            "received",
-            "invoices",
-            "deposits",
-            "swaps",
-            "locks",
+            "balance", "pay", "receive", "history", "resume", "watch", "payouts", "address",
+            "code", "codes", "new-code", "invoice", "deposit", "received", "invoices", "deposits",
+            "swaps", "locks",
         ],
     ),
     ("Setup", &["init", "hub", "discover"]),
@@ -171,40 +154,18 @@ enum Command {
         #[arg(long)]
         details: bool,
     },
-    /// Pay a payment code in notes.
+    /// Pay a code, an invoice, an address or a Lightning Address.
     ///
-    /// Pay the payee of a payment code AMOUNT, the hub's fee on top, at a
-    /// hub it names that this wallet trusts and holds enough at, else once
-    /// a swap through a provider announced on Nostr brought it there: sent
-    /// to the payee's mailbox, else printed to hand over.
-    Pay {
-        code: String,
-        /// In satoshis [default: what the code asks for].
-        amount: Option<Msat>,
-        /// Write the payment here instead of to stdout, if not sent.
-        #[arg(long, short)]
-        out: Option<PathBuf>,
-        /// All its fees at most, in sat, a swap's included [default: any,
-        /// but a payment needing a swap is refused, saying its fees].
-        #[arg(long)]
-        max_fee: Option<Msat>,
-        /// Also show the payment ID and the hub's full URL.
-        #[arg(long)]
-        details: bool,
-        /// A few words for the payee, sealed for it alone: refused at a hub
-        /// that would not keep them with the payment.
-        #[arg(long)]
-        note: Option<String>,
-        /// Tell the payee this wallet's payment code, as `code` writes it,
-        /// proved this wallet's to the payee alone: so that it knows who
-        /// paid and may pay back.
-        #[arg(long)]
-        share_code: bool,
-        /// Tell the payee extra code N instead (`codes`), as `--share-code`
-        /// does this wallet's own.
-        #[arg(long, conflicts_with = "share_code")]
-        share_extra: Option<u32>,
-    },
+    /// TARGET is read as the app reads what it scans. A payment code is
+    /// paid in notes at a hub it names, through a swap first if this wallet
+    /// holds too little there. A Lightning invoice, Lightning Address or
+    /// LNURL is paid through a swap provider, from notes locked to it. An
+    /// address on Bitcoin, or a `bitcoin:` code, is paid out on chain
+    /// through a swap provider (--chain needed). A Licash address (hex) is
+    /// paid, the payment printed to hand over. Payments within --max-fee are
+    /// made at once; one costing more is asked about on a terminal, else
+    /// refused. --ask shows each payment and asks first.
+    Pay(pay::Args),
     /// Take a payment from a file, or from stdin, and unlink its notes.
     Receive {
         #[arg(default_value = "-")]
@@ -233,93 +194,6 @@ enum Command {
         /// Seconds between looks.
         #[arg(long, default_value_t = 60)]
         every: u64,
-    },
-    /// Pay a Licash address, printing the payment to hand over.
-    ///
-    /// Pay AMOUNT to ADDRESS, the hub's fee on top, and print the payment
-    /// to hand the payee (its id on stderr).
-    Send {
-        address: String,
-        amount: Msat,
-        /// Through this hub [default: the one holding the most].
-        #[arg(long)]
-        hub: Option<String>,
-        /// Write the payment here instead of to stdout.
-        #[arg(long, short)]
-        out: Option<PathBuf>,
-    },
-    /// Pay a Lightning invoice through a swap provider.
-    ///
-    /// Pay a Lightning invoice through a swap provider, its fee on top: it
-    /// pays the invoice from its own Lightning node for a lock of notes at
-    /// a hub to it, refunded once expired if the payment fails. Hubs pay
-    /// no invoices. A Lightning Address or an LNURL-pay code is paid by the
-    /// invoice its service makes for `--amount`, checked first.
-    PayInvoice {
-        invoice: String,
-        /// What to pay a Lightning Address or an LNURL, in sat.
-        #[arg(long)]
-        amount: Option<Msat>,
-        /// From notes at this hub [default: the one holding the most].
-        #[arg(long)]
-        hub: Option<String>,
-        /// The swap provider at this URL, which sees the payment.
-        #[arg(long, value_name = "URL")]
-        via: String,
-        /// The provider's fee at most, in sat [default: 1% and 100]. Asking
-        /// more, it is asked on a terminal whether to pay that, else
-        /// refused.
-        #[arg(long)]
-        max_fee: Option<Msat>,
-        /// Seconds to wait for the payment to end; `resume` follows it
-        /// after.
-        #[arg(long, default_value_t = 60)]
-        wait: u64,
-    },
-    /// Pay an address on Bitcoin from notes.
-    ///
-    /// Pay AMOUNT to TO, an address on Bitcoin, a silent payment address,
-    /// or a `bitcoin:` code naming either (the silent payment address
-    /// first), from notes at a hub through a swap provider: the wallet
-    /// locks the amount and the fees to the provider, which locks a coin on
-    /// chain the wallet claims, paying TO exactly AMOUNT. `payouts` takes
-    /// it on until done.
-    Payout {
-        amount: u64,
-        #[arg(long)]
-        to: String,
-        /// The swap provider, by its URL [default: of those announced on
-        /// the relays that pay AMOUNT out within --max-fee, one paid out
-        /// through before, else the cheapest].
-        #[arg(long, env = "LICASH_WALLET_PROVIDER")]
-        provider: Option<String>,
-        /// A relay to find a provider on [default: those the wallet's hubs
-        /// name]. Repeat it, or separate relays with commas, for more.
-        #[arg(
-            long = "relay",
-            value_name = "URL",
-            env = "LICASH_WALLET_RELAYS",
-            value_delimiter = ',',
-            conflicts_with = "provider"
-        )]
-        relays: Vec<String>,
-        /// The hub to pay at [default: the one holding the most].
-        #[arg(long)]
-        from: Option<String>,
-        /// What the payout costs at most on top of AMOUNT, in sat: the
-        /// claim's fee, the provider's and the hub's [default: 1% and
-        /// 2000].
-        #[arg(long)]
-        max_fee: Option<Msat>,
-        /// The fee rate the claim is budgeted at least, in sat/vB
-        /// [default: the chain's estimate within 6 blocks, at least 1].
-        #[arg(long)]
-        fee_rate: Option<u64>,
-        /// The chain to find the provider's coin on and broadcast the claim
-        /// to: a Bitcoin Core node as `http://user:password@127.0.0.1:8332`,
-        /// or Esplora as `esplora+https://esplora.example/api`.
-        #[arg(long, env = "LICASH_WALLET_CHAIN")]
-        chain: String,
     },
     /// The payouts made, newest first.
     ///
@@ -513,6 +387,10 @@ enum Command {
         /// wallet scanned, and the heights both hubs say.
         #[arg(long, env = "LICASH_WALLET_CHAIN")]
         chain: Option<String>,
+        /// Show what it does and costs, and ask first.
+        #[arg(long, env = "LICASH_WALLET_ASK",
+              value_parser = clap::builder::BoolishValueParser::new())]
+        ask: bool,
     },
     /// Payments locked to a secret: hash locks, by hand.
     Lock {
@@ -1110,36 +988,19 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 text.clone(),
             );
         }
-        Command::Pay {
-            code,
-            amount,
-            out,
-            max_fee,
-            details,
-            note,
-            share_code,
-            share_extra,
-        } => {
+        Command::Pay(args) => {
             let hubs = || contract::code_hubs(&wallet, &path);
-            let from = match (share_code, share_extra) {
+            let from = match (args.share_code, args.share_extra) {
                 (_, Some(index)) => wallet.extra_code(index, &hubs()?)?.licash,
                 (true, None) => wallet.payment_code(&hubs()?)?.licash,
                 (false, None) => None,
             };
-            let note = PaymentNote { text: note, from };
-            let route = route(tor.clone(), cli.proxy.as_deref())?;
-            let out = out.as_deref();
-            let how = Paying {
-                max_fee,
-                out,
-                json,
-                details,
-                note: &note,
+            let note = PaymentNote {
+                text: args.note.clone(),
+                from,
             };
-            // An operation the owner asked for, as the app's: its requests
-            // on a lane of their own, and a spare lane to its hub made
-            // meanwhile for the change's unlinking to take at once.
-            in_lane(Lane::Operation, pay(&wallet, &route, &code, amount, how)).await?;
+            let route = route(tor.clone(), cli.proxy.as_deref())?;
+            return pay::run(&wallet, route, args, &note, json).await;
         }
         Command::Codes => {
             let hubs = contract::code_hubs(&wallet, &path)?;
@@ -1306,23 +1167,6 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 Err(e) => tracing::warn!("what contracts protect: {e:#}"),
             }
             show(json, rows.collect(), lines.join("\n"));
-        }
-        Command::Send {
-            address,
-            amount,
-            hub,
-            out,
-        } => {
-            let payee = decode(&address)?;
-            let hub = match hub {
-                Some(hub) => hub,
-                None => richest(&wallet)?,
-            };
-            let paid = wallet.send(&hub, &payee, amount).await?;
-            eprintln!("payment {}", paid.id);
-            write_payment(&paid.payment, out.as_deref())?;
-            // Its change, linked to it until then.
-            unlink(&wallet).await;
         }
         Command::Receive { payment, trust } => {
             let text = read(&payment)?;
@@ -1606,43 +1450,6 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 ),
             }
         }
-        Command::PayInvoice {
-            invoice,
-            amount,
-            hub,
-            via,
-            max_fee,
-            wait,
-        } => {
-            let invoice = match (
-                licash_wallet::lnurl_pay_target(&invoice, wallet.network()),
-                amount,
-            ) {
-                (None, None) => invoice,
-                (None, Some(_)) => bail!(
-                    "--amount is for a Lightning Address or an LNURL: an invoice says its own"
-                ),
-                (Some(_), None) => bail!("a Lightning Address or an LNURL is paid an --amount"),
-                (Some(_), Some(amount)) => {
-                    let pay = wallet.lnurl_pay_request(&invoice).await?;
-                    wallet.lnurl_invoice(&pay, amount).await?
-                }
-            };
-            let hub = match hub {
-                Some(hub) => hub,
-                None => richest(&wallet)?,
-            };
-            let amount = Payable::read(&invoice)?.amount;
-            let max_fee = max_fee.unwrap_or(SwapLimits::usual(amount).fee);
-            let paying = |max_fee| wallet.pay_invoice_via(&via, &hub, &invoice, max_fee);
-            let lock = match paying(max_fee).await {
-                Err(e @ licash_wallet::Error::FeeRose { .. }) => {
-                    paying(accept_raise(e, json)?).await?
-                }
-                paid => paid?,
-            };
-            return pay_invoice(&wallet, lock, wait, json).await;
-        }
         Command::Invoice {
             amount,
             hub,
@@ -1740,6 +1547,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             max_fee,
             max_margin,
             chain,
+            ask,
         } => {
             if let Some(chain) = &chain {
                 contract::saw_tip(&wallet, chain).await?;
@@ -1761,6 +1569,17 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     (found.await?, true)
                 }
             };
+            if ask {
+                let quote = wallet.swap_quote(&provider, &from, &to, amount, limits);
+                let fee = quote.await?.fee;
+                let what = format!(
+                    "Swapping {} at {from} for {} at {to} through {provider} costs {} in fees",
+                    say::sat(amount + fee),
+                    say::sat(amount),
+                    say::fee_of(fee, amount)
+                );
+                crate::pay::go_ahead(&what, fee, limits.fee, ask, json)?;
+            }
             let swap = match wallet.swap(&provider, &from, &to, amount, limits).await {
                 Err(e @ licash_wallet::Error::FeeRose { .. }) => {
                     let fee = accept_raise(e, json)?;
@@ -1813,27 +1632,6 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         Command::Cold { chain, command } => {
             let route = route(tor, cli.proxy.as_deref())?;
             return cold::run(&wallet, chain, route, command, json).await;
-        }
-        Command::Payout {
-            amount,
-            to,
-            provider,
-            relays,
-            from,
-            max_fee,
-            fee_rate,
-            chain,
-        } => {
-            let from = match from {
-                Some(from) => from,
-                None => richest_but(&wallet, "")?,
-            };
-            let provider = match provider {
-                Some(url) => payout::Provider::At(url),
-                None => payout::Provider::Announced(relays, route(tor, cli.proxy.as_deref())?),
-            };
-            let route = (provider, from.as_str(), to.as_str());
-            return payout::pay(&wallet, &chain, route, amount, (max_fee, fee_rate), json).await;
         }
         Command::Payouts { chain } => return payout::list(&wallet, chain.as_deref(), json).await,
         Command::Contract {
@@ -2368,6 +2166,7 @@ async fn pay(
         json,
         details,
         note,
+        ask,
     } = how;
     let code: PaymentCode = text.parse()?;
     let progress = !json && std::io::stderr().is_terminal();
@@ -2379,7 +2178,7 @@ async fn pay(
         .instrument(tracing::info_span!("plan"))
         .await?;
     let fees = plan.fees();
-    if let Some(swap) = &plan.swap {
+    let what = if let Some(swap) = &plan.swap {
         let (provider, quote) = (&swap.provider, &swap.provider.quote);
         let technical = format!(
             "paying {} at {} swaps {} from {} through {} first",
@@ -2395,36 +2194,16 @@ async fn pay(
         } else {
             format!("{swapping}; {} is not a hub you added: what the swap brings past the payment stays there", plan.hub)
         };
-        if max_fee.is_none() {
-            if json {
-                bail!(
-                    "{swapping}, {fees} in fees at most in all: pay again with --max-fee {}",
-                    say::arg(fees)
-                );
-            }
-            bail!(
-                "{swapping}; fee up to {}: pay again with --max-fee {}",
-                say::fee_of(fees, plan.amount),
-                say::arg(fees)
-            );
-        }
         if json || details || !plan.trusted {
             eprintln!("{}", say::terminal(&swapping));
         }
-    }
-    if let Some(max) = max_fee.filter(|max| fees > *max) {
-        if json {
-            bail!(
-                "paying costs {fees} in fees at most, more than --max-fee {}",
-                say::arg(max)
-            );
-        }
-        bail!(
-            "fee up to {} exceeds --max-fee {}",
-            say::fee_of(fees, plan.amount),
-            say::arg(max)
-        );
-    }
+        swapping
+    } else {
+        format!("Paying {} at {}", say::sat(plan.amount), plan.hub)
+    };
+    let limit = max_fee.unwrap_or(SwapLimits::usual(plan.amount).fee);
+    let what = format!("{what}; fee up to {}", say::fee_of(fees, plan.amount));
+    crate::pay::go_ahead(&what, fees, limit, ask, json)?;
     if progress {
         eprintln!("Sending {}…", say::sat(plan.amount));
     }
@@ -2808,6 +2587,7 @@ struct Paying<'a> {
     json: bool,
     details: bool,
     note: &'a PaymentNote,
+    ask: bool,
 }
 
 /// A payment's note, as JSON: its text and the payer's code, if any.

@@ -17,7 +17,8 @@ licash-wallet discover --relay wss://relay.primal.net   # hubs announced on Nost
 licash-wallet hub add <URL>
 licash-wallet deposit 50000 --via <PROVIDER>  # a Bitcoin address that pays you notes
 licash-wallet address                # where other wallets pay you
-licash-wallet send <address> 1000 > payment.json
+licash-wallet pay <address> 1000 > payment.json
+licash-wallet pay <code, invoice or address> [amount]   # paid as it asks
 licash-wallet receive payment.json
 licash-wallet contract open <URL>    # protect your notes on Bitcoin
 ```

@@ -7,15 +7,32 @@ pays through the hubs it trusts. `licash-wallet --help` lists the commands.
 licash-wallet init
 licash-wallet hub add https://hub.example
 licash-wallet receive payment.json        # or from stdin
-licash-wallet send <address> 1000 > payment.json
+licash-wallet pay <address> 1000 > payment.json
+licash-wallet pay <code, invoice, Lightning Address or bitcoin: address> [amount]
 licash-wallet resume                      # after a payment ended pending
 ```
+
+`pay TARGET [AMOUNT]` reads TARGET as the Android app reads what it scans,
+and pays it the way it asks: a payment code in notes (below), a Lightning
+invoice, Lightning Address or LNURL-pay code through a swap provider
+(below), an address on Bitcoin or a `bitcoin:` code by a payout through a
+swap provider (below, with `--chain`), and a Licash address (hex) by a
+payment printed to hand over, at `--from` or the hub holding the most. A
+provider is the one at `--via`, else of those announced on Nostr (on
+`--relay`, else the relays the hubs name) the cheapest; for an invoice,
+the next is tried when one fails before locking anything. A payment whose
+fees are within `--max-fee` is made at once: by default 1% and 100 sat, or
+1% and 2,000 sat paying out on Bitcoin. One costing more is asked about on
+a terminal (`Go ahead? [y/N]`), and refused otherwise, naming the
+`--max-fee` that pays it. `--ask` (or `LICASH_WALLET_ASK=true`) shows each
+payment, with what it costs, and asks first; `swap`, `onchain send` and
+`onchain move` take it too.
 
 A wallet trusts hubs of one network, `bitcoin` unless `init --network`
 names `regtest`, `signet` or `mutinynet`.
 
 Amounts in notes are in sat, to the millisatoshi: commands take and show
-up to three decimals (`send <address> 0.5`), and `--json` gives them as
+up to three decimals (`pay <address> 0.5`), and `--json` gives them as
 numbers of sat, with decimals when not whole. Amounts on Bitcoin
 (deposits, payouts, contracts' caps and prices) are whole sats.
 
@@ -26,7 +43,7 @@ a script reading stdout gets the same text as without `--qr`. `code --qr`
 prints the code in upper case too, which the QR code holds in fewer modules.
 
 A payment is JSON that only its payee can open: hand it over by any
-channel. `send` and `resume` exit with 75 when a payment is recorded but its
+channel. `pay` and `resume` exit with 75 when a payment is recorded but its
 hub has not answered; `resume` finishes it. Back up the wallet file: its
 seed alone does not restore its notes. After restoring an old copy, `notes check`
 drops the notes its hub proves spent since (it shows the spend, which the
@@ -97,7 +114,7 @@ keyset of notes of under a sat too, and are new hubs.
 `code` prints a payment code (a BIP321 URI, `--qr` for a QR code) naming the
 wallet, the hubs it is paid at and its Nostr mailbox, if they name relays.
 `pay <code> [amount]` pays it at a hub it names that the wallet trusts and
-holds enough at, and is done once the hub releases the payment: the hub
+holds enough at (else after a swap there, within `--max-fee`), and is done once the hub releases the payment: the hub
 keeps it for the payee, who collects it there and tells the payer so
 through the hub, signed with a secret only the two share. A payment not
 collected within an hour is sent to the payee's mailbox on Nostr by
@@ -196,17 +213,19 @@ claims. Nothing is trusted to the provider, but it sees the amount, the
 memo and which payments go to the wallet. `--memo TEXT` has the invoice say
 TEXT to its payer (its words one space apart, at most 100 characters); the
 provider and its node read it too. `invoices` lists it.
-`pay-invoice <bolt11> --via <provider>` has a provider that pays Lightning
-invoices pay it from its own node, for a lock of notes at `--hub` to the
-provider, its fee on top (at most `--max-fee`, 1% and 100 sat by default).
+`pay <bolt11>` has a provider that pays Lightning invoices pay it from its
+own node, for a lock of notes at a hub (`--from`, else any holding enough)
+to the provider, its fee and the hub's on the lock on top (at most
+`--max-fee`, 1% and 100 sat by default). It waits `--wait` seconds (60) for
+the payment to end, then exits with 75 if it is still under way.
 The lock expires soon after the provider's routes end: a payment that fails
 or the provider declines leaves it to be refunded then. The wallet records
 the provider with the lock, and `resume` asks the provider again until the
 payment settles or fails, so a payment interrupted before the provider
 heard of it is still made. Running it again for the same invoice follows
 the same lock.
-`pay-invoice <address> --amount <sat> --via <provider>` pays a Lightning
-Address or an LNURL-pay code instead: the invoice its service makes for the
+`pay <address> <amount>` pays a Lightning Address or an LNURL-pay code
+instead: the invoice its service makes for the
 amount, checked to ask exactly it, on the wallet's network, for what the
 service showed. The wallet follows at most 5 redirects, of this and any
 request, each over HTTPS or to an onion service, and never to this
@@ -294,7 +313,7 @@ provider and its hub saying the chain is behind cannot have an expired
 lock's preimage revealed unless the source hub says so too, or the wallet
 knows the tip itself.
 
-`payout <amount> --to <address> --chain <url>` pays
+`pay <address> <amount> --chain <url>` pays
 `amount` to an address on Bitcoin, a silent payment address, or a
 `bitcoin:` code naming either (its silent payment address first), from
 notes at a hub, through a provider
@@ -305,11 +324,12 @@ on its own chain source. Nothing is revealed before; a payout that fails
 leaves the lock to return once expired. The chain source is trusted for
 that confirmation, and its claim reveals the lock's preimage: use your
 own node or one you trust, never one the provider runs or names, or the
-provider could show a coin that is not on Bitcoin and take the lock. `--max-fee` bounds everything on
-top of the amount (the claim's fee, the provider's and the hub's). Without
-`--provider`, the wallet takes one announced on Nostr (on `--relay`, else
-the relays its hubs name) that pays the amount out within `--max-fee`: one
-it paid out through before, else the cheapest.
+provider could show a coin that is not on Bitcoin and take the lock.
+`--max-fee` bounds everything on top of the amount (the claim's fee, the
+provider's and the hub's), `--fee-rate` the claim's rate. Without `--via`,
+the wallet takes one announced on Nostr (on `--relay`, else the relays its
+hubs name) that pays the amount out within `--max-fee`: one it paid out
+through before, else the cheapest.
 `payouts --chain <url>` takes the payouts under way on and broadcasts their
 claims: run it until the payout is done. Of a provider naming the `cosign`
 feature, the wallet tells it the preimage directly and the two sign the
@@ -384,7 +404,7 @@ the coin paying it (its reserve, which comes back, not counted), unless
 With no coin on Bitcoin, `contract open <hub> --with-notes --chain <url>` pays
 for one with notes instead, in two steps. First a payout: a swap provider
 (`--provider <url>`, or by default one announced on the relays the wallet's
-hubs name or `--relay` names, as `payout` finds it) pays the wallet's own
+hubs name or `--relay` names, as `pay` finds one for an address on Bitcoin) pays the wallet's own
 fallback address a coin worth the contract's price and 1,000 sat of it yours
 (the hub funds the rest), more of it yours if that is less than the least
 coin the provider pays out now (its `--payout-min`, risen with fees; of

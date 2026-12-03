@@ -1,6 +1,7 @@
-//! `licash-wallet payout` and `payouts`: notes paid out to an address on
-//! Bitcoin through a swap provider, which locks a coin on chain for the
-//! wallet's lock, and the wallet's claims of those coins.
+//! `licash-wallet pay` to an address on Bitcoin, and `payouts`: notes
+//! paid out to an address on Bitcoin through a swap provider, which locks a
+//! coin on chain for the wallet's lock, and the wallet's claims of those
+//! coins.
 
 use anyhow::{bail, Context};
 use bitcoin::FeeRate;
@@ -13,7 +14,7 @@ use licash_transport::Http;
 use licash_wallet::{Msat, Payout, PayoutQuote, PayoutState, Wallet};
 use serde_json::json;
 
-use crate::{onchain, show};
+use crate::{onchain, say, show};
 
 /// The payout's costs at most on top of its amount by default: 1% and
 /// this, in sat, room for the coin's claim at a few times the fee rate.
@@ -45,12 +46,23 @@ pub async fn pay(
     (provider, from, to): (Provider, &str, &str),
     amount: u64,
     (max_fee, fee_rate): (Option<Msat>, Option<u64>),
-    json: bool,
+    (ask, json): (bool, bool),
 ) -> anyhow::Result<()> {
     let source = source(chain)?;
     let rate = onchain::rate(&source, fee_rate).await?;
     let max_fee = max_fee.unwrap_or(usual_max_fee(amount));
     let quote = quote(wallet, provider, (from, to), amount, (max_fee, rate), json).await?;
+    // One costing more than the limit was asked about already.
+    let costs = quote.costs();
+    if costs <= max_fee {
+        let what = format!(
+            "Paying {} sat to {to} through {} from {from} costs {} in fees",
+            say::grouped(amount),
+            quote.provider,
+            say::fee_of(costs, Msat::sats(amount))
+        );
+        crate::pay::go_ahead(&what, costs, max_fee, ask, json)?;
+    }
     let payout = match wallet.payout(&quote).await {
         // Asked again, its fee risen: quoted again within it, if accepted.
         Err(e @ licash_wallet::Error::FeeRose { .. }) => {
@@ -102,9 +114,28 @@ pub(crate) async fn quote(
             let relays = relays_or_hubs(wallet, relays)?;
             let limits = (max_fee, rate);
             let found = payout_providers(wallet, &relays, &route, (from, to), amount, limits);
-            let found = found.await?.into_iter().next().with_context(|| {
-                format!("no provider announced pays {amount} out from {from} within --max-fee")
-            })?;
+            let found = match found.await?.into_iter().next() {
+                Some(found) => found,
+                // None within it: the cheapest beyond it, if agreed.
+                None => {
+                    let any = (Msat::MAX, rate);
+                    let found = payout_providers(wallet, &relays, &route, (from, to), amount, any);
+                    let found = found.await?.into_iter().min_by_key(|p| p.quote.costs());
+                    let found = found.with_context(|| {
+                        format!("no provider announced pays {amount} sat out from {from}")
+                    })?;
+                    let costs = found.quote.costs();
+                    let what = format!(
+                        "Paying {} sat to {to} through {} from {from} costs {} in fees",
+                        say::grouped(amount),
+                        found.url,
+                        say::fee_of(costs, Msat::sats(amount))
+                    );
+                    crate::pay::go_ahead(&what, costs, max_fee, false, json)?;
+                    let quote = wallet.payout_quote(&found.url, from, to, amount, costs, rate);
+                    return Ok(quote.await?);
+                }
+            };
             let (costs, known) = (found.quote.costs(), found.known);
             tracing::info!(provider = %found.url, %costs, known, "provider found");
             found.quote
@@ -143,7 +174,10 @@ pub(crate) async fn least(
 }
 
 /// `relays`, or those the trusted hubs name if none: refused if neither.
-fn relays_or_hubs(wallet: &Wallet<Http>, relays: Vec<String>) -> anyhow::Result<Vec<String>> {
+pub(crate) fn relays_or_hubs(
+    wallet: &Wallet<Http>,
+    relays: Vec<String>,
+) -> anyhow::Result<Vec<String>> {
     let relays = match relays {
         relays if !relays.is_empty() => relays,
         _ => licash_nostr::wallet::hub_relays(wallet)?,

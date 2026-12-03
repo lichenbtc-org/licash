@@ -124,7 +124,7 @@ fn a_hub_charging_more_than_its_contracts_opened_under_is_paid_once_its_fees_are
     agreed["spend"]["base_msat"] = 0.into();
     contract_at(&alice, &url, &agreed);
     let refused = "charges more than agreed";
-    failed(wallet(&alice, &["send", &bob_at, "10"], None), 1, refused);
+    failed(wallet(&alice, &["pay", &bob_at, "10"], None), 1, refused);
     assert_eq!(available(&alice), (100, 0));
     let text = ok(wallet(&alice, &["hub", "list"], None));
     assert!(text.contains("more than agreed: hub fees"), "{text}");
@@ -140,7 +140,7 @@ fn a_hub_charging_more_than_its_contracts_opened_under_is_paid_once_its_fees_are
         text.contains("--yes") && text.contains("charges  1 sat a payment"),
         "{text}"
     );
-    failed(wallet(&alice, &["send", &bob_at, "10"], None), 1, refused);
+    failed(wallet(&alice, &["pay", &bob_at, "10"], None), 1, refused);
 
     // Agreed to: paid, and kept beside the wallet.
     let approved = json(&alice, &["hub", "fees", &url, "--yes"]);
@@ -149,7 +149,7 @@ fn a_hub_charging_more_than_its_contracts_opened_under_is_paid_once_its_fees_are
         (&approved["agreed_before"], &approved["agreed"]),
         (&agreed, &charged)
     );
-    let payment = ok(wallet(&alice, &["send", &bob_at, "10"], None));
+    let payment = ok(wallet(&alice, &["pay", &bob_at, "10"], None));
     assert_eq!(
         ok(wallet(&bob, &["receive"], Some(&payment))).trim(),
         "received 10 sat"
@@ -188,7 +188,7 @@ fn owners_pay_and_get_paid_on_the_command_line() {
     assert_eq!(available(&alice), (100, 0));
 
     // Alice pays Bob; the payment goes from her stdout to his stdin.
-    let sent = wallet(&alice, &["send", &bob_at, "30"], None);
+    let sent = wallet(&alice, &["pay", &bob_at, "30"], None);
     let id = String::from_utf8_lossy(&sent.stderr).trim().to_owned();
     let paid = ok(sent);
     let received = ok(wallet(&bob, &["receive"], Some(&paid)));
@@ -233,12 +233,12 @@ fn owners_pay_and_get_paid_on_the_command_line() {
     );
     failed(wallet(&bob, &["receive"], Some("{}")), 1, "not a payment");
     failed(
-        wallet(&alice, &["send", &bob_at, "69"], None),
+        wallet(&alice, &["pay", &bob_at, "69"], None),
         1,
         "70 sat needed, 69 sat available",
     );
     failed(
-        wallet(&alice, &["send", "00ff", "1"], None),
+        wallet(&alice, &["pay", "00ff", "1"], None),
         1,
         "not an address",
     );
@@ -291,11 +291,7 @@ fn a_payment_while_its_hub_is_down_finishes_once_it_is_back() {
     ok(wallet(&alice, &["receive"], Some(&funds)));
 
     hub.down();
-    failed(
-        wallet(&alice, &["send", &bob_at, "10"], None),
-        75,
-        "pending",
-    );
+    failed(wallet(&alice, &["pay", &bob_at, "10"], None), 75, "pending");
     assert_eq!(available(&alice), (0, 64));
     failed(wallet(&alice, &["resume"], None), 75, "pending");
     assert_eq!(json(&alice, &["history"])[0]["state"], "offered");
@@ -312,11 +308,7 @@ fn a_payment_while_its_hub_is_down_finishes_once_it_is_back() {
 
     // Given up while its hub is down, the payment frees its notes.
     hub.down();
-    failed(
-        wallet(&alice, &["send", &bob_at, "10"], None),
-        75,
-        "pending",
-    );
+    failed(wallet(&alice, &["pay", &bob_at, "10"], None), 75, "pending");
     let id = json(&alice, &["history"])[0]["id"]
         .as_str()
         .unwrap()
@@ -367,7 +359,7 @@ fn notes_a_restarted_hub_no_longer_unlinks_are_renewed_within_the_fee_limit() {
     assert_eq!(json(&alice, &["notes", "unlink"])["unlinked"], 0);
 
     // A payment's change is unlinked as it is made.
-    let payment = ok(wallet(&alice, &["send", &bob_at, "10"], None));
+    let payment = ok(wallet(&alice, &["pay", &bob_at, "10"], None));
     assert_eq!(
         ok(wallet(&bob, &["receive"], Some(&payment))).trim(),
         "received 10 sat"
@@ -387,7 +379,7 @@ fn a_restored_backup_drops_the_notes_spent_since() {
     let backup = dir.path().join("backup.sqlite");
     std::fs::copy(&alice, &backup).unwrap();
 
-    ok(wallet(&alice, &["send", &bob_at, "60"], None));
+    ok(wallet(&alice, &["pay", &bob_at, "60"], None));
     assert_eq!(available(&backup), (100, 0));
     // Consolidation consumed every original note. The hub proves it, and
     // the change it paid Alice comes back with it: the backup is what
@@ -409,7 +401,7 @@ fn a_restored_backup_drops_the_notes_spent_since() {
     // the first file too, whichever privately varied distribution was
     // chosen. Compare with the actual inputs, not a specific layout.
     std::fs::copy(&alice, &backup).unwrap();
-    ok(wallet(&backup, &["send", &bob_at, "30"], None));
+    ok(wallet(&backup, &["pay", &bob_at, "30"], None));
     let db = rusqlite::Connection::open(&backup).unwrap();
     let spent = db
         .query_row(
@@ -670,6 +662,109 @@ fn hubs_announced_on_nostr_are_discovered_where_they_answer_as_the_announcer() {
         1,
         "socks5h://",
     );
+}
+
+#[test]
+fn pay_reads_what_it_is_given_and_pays_an_invoice_through_a_provider_found() {
+    use licash_lightning::fake::{Fake, Outcome};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_relay, relay) = support::relay(&runtime);
+    let relays = vec![relay];
+    // Its locks outlasting the provider's routes.
+    let hub = Server::swapping_from(FEE, relays.clone());
+    let node = std::sync::Arc::new(Fake::new());
+    node.tip(hub.height(), [0; 32]);
+    // A fee of 2 and 1%: 3 on 100, and the hub's 1 on the lock.
+    let terms = licash_api::swaps::Lightning {
+        node: node.pubkey(),
+        fee: Fee {
+            base: Msat::sats(2),
+            ppm: 10_000,
+        },
+        max: Msat::sats(2_000),
+        slack: licash_swaps::MIN_SLACK,
+        notes: Vec::new(),
+    };
+    let swaps = Swaps::paying(&[&hub], 1_000, node.clone(), terms);
+    let secret = swaps.provider.nostr_secret().unwrap();
+    announce_provider(&runtime, &relays, secret, swaps.url());
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, alice_at) = party(dir.path(), "alice", Some(&hub));
+    let funds = serde_json::to_string(&hub.pay(&address(&alice_at), 500)).unwrap();
+    ok(wallet(&alice, &["receive"], Some(&funds)));
+    let preimage = [7; 32];
+    let request = node.invoice(
+        100_000,
+        licash::spend::lock_hash(&preimage),
+        6,
+        Outcome::Pay(preimage),
+    );
+    let pay = |args: &[&str]| {
+        let mut all = vec!["pay"];
+        all.extend(args);
+        wallet(&alice, &all, None)
+    };
+
+    // What it is not, or not with these: refused, nothing paid.
+    failed(pay(&[&request, "5"]), 1, "the invoice asks for 100 sat");
+    failed(pay(&[&request, "--note", "hi"]), 1, "for payment codes");
+    failed(
+        pay(&["bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "1000"]),
+        1,
+        "needs --chain",
+    );
+    failed(pay(&[&funds]), 1, "a payment to take, not to pay");
+    failed(pay(&["nothing"]), 1, "neither");
+    // Beyond --max-fee, off a terminal: refused, naming what pays it.
+    failed(
+        pay(&[&request, "--max-fee", "1"]),
+        1,
+        "costs 4 sat (4%) in fees, more than --max-fee 1: pay again with --max-fee 4",
+    );
+    failed(pay(&[&request, "--ask"]), 1, "--ask: no terminal to ask on");
+    assert_eq!(available(&alice), (500, 0));
+    assert!(node.sent().is_empty());
+
+    // On a terminal, asked instead: paid only if agreed to.
+    #[cfg(unix)]
+    {
+        let over = ["pay", &request, "--max-fee", "1"];
+        let (refused, shown) = support::answered(&alice, &over, "n\n");
+        assert_eq!(refused.status.code(), Some(1), "{shown}");
+        assert!(
+            shown.contains("more than --max-fee 1. Go ahead? [y/N]")
+                && shown.contains("not done, as answered"),
+            "{shown}"
+        );
+        assert!(node.sent().is_empty());
+        let (agreed, shown) = support::answered(&alice, &over, "y\n");
+        // The invoice and the provider's fee locked, the hub's on top.
+        assert!(ok(agreed).starts_with("paid 103 + 1 sat"), "{shown}");
+        assert_eq!(node.sent().len(), 1);
+    }
+
+    // Within the usual limit: through the provider announced, unasked,
+    // unless --ask.
+    let preimage = [8; 32];
+    let request = node.invoice(
+        100_000,
+        licash::spend::lock_hash(&preimage),
+        6,
+        Outcome::Pay(preimage),
+    );
+    #[cfg(unix)]
+    {
+        let asking = ["pay", &request, "--ask"];
+        let (refused, shown) = support::answered(&alice, &asking, "\n");
+        assert_eq!(refused.status.code(), Some(1), "{shown}");
+        let asked = format!("Paying 100 sat through {} from {}", swaps.url(), hub.url());
+        assert!(shown.contains(&asked), "{shown}");
+    }
+    let paid = ok(pay(&[&request]));
+    assert!(paid.starts_with("paid 103 + 1 sat"), "{paid}");
+    let sent = if cfg!(unix) { 2 } else { 1 };
+    assert_eq!(node.sent().len(), sent);
+    assert_eq!(available(&alice), (500 - 104 * sent as u64, 0));
 }
 
 #[test]
@@ -1159,22 +1254,25 @@ fn a_payment_at_a_hub_holding_too_little_swaps_there_first_within_its_fees() {
 
     // 30 at B swaps 31 there first, B's fee of 1 on top: the provider's
     // fee of 1 and 1% (1.31), A's of 1 on the lock and B's, 3.31 in all.
-    // Refused unless allowed, nothing locked.
+    // Beyond --max-fee, refused off a terminal, nothing locked; within the
+    // usual limit (1% and 100), paid unasked.
     let (from, to, provider) = (a.url(), b.url(), swaps.url());
     let swapping =
         format!("paying 30 sat at {to} swaps 31 sat from {from} through {provider} first");
     failed(
-        pay("30", &[]),
-        1,
-        "A swap is needed to send 30 sat; fee up to 3.31 sat (11%): pay again with --max-fee 3.31",
-    );
-    failed(
         pay("30", &["--max-fee", "3"]),
         1,
-        "fee up to 3.31 sat (11%) exceeds --max-fee 3",
+        "A swap is needed to send 30 sat; fee up to 3.31 sat (11%), more than --max-fee 3: \
+         pay again with --max-fee 3.31",
     );
+    failed(
+        pay("30", &["--max-fee", "3", "--json"]),
+        1,
+        &format!("{swapping}; fee up to 3.31 sat (11%), more than --max-fee 3"),
+    );
+    failed(pay("30", &["--ask"]), 1, "--ask: no terminal to ask on");
     assert_eq!((swapped(&alice), available(&alice)), (0, (100, 0)));
-    let output = pay("30", &["--max-fee", "4", "--json"]);
+    let output = pay("30", &["--json"]);
     assert!(String::from_utf8_lossy(&output.stderr).contains(&swapping));
     let paid: Value = serde_json::from_str(&ok(output)).unwrap();
     assert_eq!(
@@ -2693,7 +2791,7 @@ fn a_phone_s_notes_go_to_a_laptop_s_wallet_and_stay_frozen_on_the_phone_until_un
     let listed = json(&phone, &["device", "exported"]);
     assert_eq!(listed[0]["pairing"], code.as_str());
     failed(
-        wallet(&phone, &["send", &laptop_at, "10"], None),
+        wallet(&phone, &["pay", &laptop_at, "10"], None),
         1,
         "exported",
     );
@@ -2712,5 +2810,5 @@ fn a_phone_s_notes_go_to_a_laptop_s_wallet_and_stay_frozen_on_the_phone_until_un
         .as_array()
         .unwrap()
         .is_empty());
-    ok(wallet(&phone, &["send", &laptop_at, "10"], None));
+    ok(wallet(&phone, &["pay", &laptop_at, "10"], None));
 }

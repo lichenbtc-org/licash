@@ -19,7 +19,7 @@ use axum::{
     Json,
 };
 use licash::spend::ChainProfile;
-use licash_api::{Code, Problem};
+use licash_api::{swaps::Lightning, Code, Problem};
 use licash_lightning::fake::Fake;
 use licash_swaps::{Config, Provider, Record};
 use licash_transport::Http;
@@ -57,6 +57,14 @@ pub const CONFIG: Config = Config {
     confirm: 4,
 };
 
+/// What a provider serves beside swaps: receipts over Lightning through a
+/// node, deposits on a chain, invoices paid through a node on terms.
+type Serves = (
+    Option<Arc<Fake>>,
+    Option<String>,
+    Option<(Arc<Fake>, Lightning)>,
+);
+
 pub struct Swaps {
     pub provider: Arc<Provider<Http>>,
     /// Swap requests are answered as by a provider that cannot serve.
@@ -77,19 +85,31 @@ impl Swaps {
     /// `node` too, on the default terms, as the service does with
     /// `--receive`.
     pub fn receiving(hubs: &[&Server], stock: u64, node: Arc<Fake>) -> Self {
-        Self::started(hubs, stock, 0x50, CONFIG, (Some(node), None))
+        Self::started(hubs, stock, 0x50, CONFIG, (Some(node), None, None))
+    }
+
+    /// [`Swaps::start`], paying Lightning invoices for wallets' locks
+    /// through `node` on `terms` too, as the service does with `--lnd`.
+    pub fn paying(hubs: &[&Server], stock: u64, node: Arc<Fake>, terms: Lightning) -> Self {
+        Self::started(hubs, stock, 0x50, CONFIG, (None, None, Some((node, terms))))
     }
 
     /// [`Swaps::start`], taking deposits on Bitcoin for wallets on
     /// [`DEPOSITS`] too, on the chain of the Esplora at `chain`, as the
     /// service does with `--deposits --chain`.
     pub fn depositing(hubs: &[&Server], stock: u64, chain: &str) -> Self {
-        Self::started(hubs, stock, 0x50, CONFIG, (None, Some(chain.to_owned())))
+        Self::started(
+            hubs,
+            stock,
+            0x50,
+            CONFIG,
+            (None, Some(chain.to_owned()), None),
+        )
     }
 
     /// [`Swaps::start`], its wallet of seed `seed`, on terms `config`.
     pub fn with(hubs: &[&Server], stock: u64, seed: u8, config: Config) -> Self {
-        Self::started(hubs, stock, seed, config, (None, None))
+        Self::started(hubs, stock, seed, config, (None, None, None))
     }
 
     fn started(
@@ -97,7 +117,7 @@ impl Swaps {
         stock: u64,
         seed: u8,
         config: Config,
-        (receiving, depositing): (Option<Arc<Fake>>, Option<String>),
+        (receiving, depositing, paying): Serves,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("wallet.sqlite");
@@ -126,6 +146,11 @@ impl Swaps {
                 wallet.receive(&stocked).unwrap();
                 let provider = Provider::create(wallet, config).unwrap();
                 let receives = receiving.is_some();
+                let pays = paying.is_some();
+                let provider = match paying {
+                    Some((node, terms)) => provider.pay_lightning(node, terms).unwrap(),
+                    None => provider,
+                };
                 let provider = match receiving {
                     Some(node) => provider
                         .take_receives(node, licash_swaps::ReceiveTerms::default())
@@ -150,6 +175,9 @@ impl Swaps {
                     .unwrap();
                 let every = Duration::from_millis(100);
                 let stepping = tokio::spawn(licash_swaps_service::step(provider.clone(), every));
+                let paying = pays.then(|| {
+                    tokio::spawn(licash_swaps_service::pay_invoices(provider.clone(), every))
+                });
                 let following = receives.then(|| {
                     tokio::spawn(licash_swaps_service::take_receives(provider.clone(), every))
                 });
@@ -186,7 +214,7 @@ impl Swaps {
                     .await
                     .unwrap();
                 stepping.abort();
-                for following in [following, depositing].into_iter().flatten() {
+                for following in [following, depositing, paying].into_iter().flatten() {
                     following.abort();
                 }
             });

@@ -525,6 +525,53 @@ pub fn wallet_logged(wallet: &Path, args: &[&str], rust_log: &str) -> Output {
     run(command, None)
 }
 
+/// [`wallet`] on a terminal, its stdin and stderr, `answer` typed: what
+/// it printed to stdout, and what the terminal showed (its stderr, and
+/// the answer echoed).
+#[cfg(unix)]
+pub fn answered(wallet: &Path, args: &[&str], answer: &str) -> (Output, String) {
+    use std::{
+        fs::{File, OpenOptions},
+        io::{Read, Write},
+        os::{fd::FromRawFd, unix::fs::OpenOptionsExt},
+    };
+    let (mut master, name) = unsafe {
+        let fd = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
+        assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+        assert_eq!(libc::grantpt(fd), 0);
+        assert_eq!(libc::unlockpt(fd), 0);
+        let name = std::ffi::CStr::from_ptr(libc::ptsname(fd));
+        (File::from_raw_fd(fd), name.to_str().unwrap().to_owned())
+    };
+    let slave = || {
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NOCTTY)
+            .open(&name)
+            .unwrap()
+    };
+    let mut command = command(wallet, args, false);
+    command.stdin(slave()).stderr(slave());
+    let child = command.spawn().unwrap();
+    // The command's copies of the slave closed: reading ends with the
+    // child's (in an error on Linux, once all is read).
+    drop(command);
+    master.write_all(answer.as_bytes()).unwrap();
+    let mut reading = master.try_clone().unwrap();
+    let reader = std::thread::spawn(move || {
+        let (mut out, mut chunk) = (Vec::new(), [0; 4096]);
+        while let Ok(n @ 1..) = reading.read(&mut chunk) {
+            out.extend_from_slice(&chunk[..n]);
+        }
+        out
+    });
+    let output = child.wait_with_output().unwrap();
+    drop(master);
+    let shown = String::from_utf8_lossy(&reader.join().unwrap()).replace("\r\n", "\n");
+    (output, shown)
+}
+
 fn command(wallet: &Path, args: &[&str], collect: bool) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_licash-wallet"));
     command
@@ -541,6 +588,8 @@ fn command(wallet: &Path, args: &[&str], collect: bool) -> Command {
         .env_remove("LICASH_WALLET_RENEW_PPM")
         .env_remove("LICASH_WALLET_LOG")
         .env_remove("LICASH_WALLET_RELAYS")
+        .env_remove("LICASH_WALLET_ASK")
+        .env_remove("LICASH_WALLET_PROVIDER")
         .env_remove("RUST_LOG")
         // Its hubs follow regtest.
         .env("LICASH_WALLET_NETWORK", "regtest")
