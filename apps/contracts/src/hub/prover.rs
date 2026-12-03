@@ -1832,10 +1832,11 @@ impl Inner {
             let (id, program) = {
                 let mut s = self.state();
                 let mut chained = false;
-                // What the disputes asked of the header chain when its batch
-                // was last looked for.
+                // What the disputes asked of the header chain.
                 let demanded = || self.chain.as_ref().map(|chain| chain.demanded());
-                let mut seen = None;
+                // Each pass takes a proof, looks for a batch (the lock let
+                // go of), or waits (likewise): none loops holding the lock,
+                // which every caller of the prover would wait on.
                 loop {
                     if self.stopping(&s, slot) {
                         return;
@@ -1848,10 +1849,9 @@ impl Inner {
                     // The lock is not held while one runs, so the next
                     // check is of what was committed meanwhile.
                     if self.may_background(&s, slot) && !chained {
-                        chained = true;
                         s.background = Some(slot);
                         drop(s);
-                        seen = demanded();
+                        let asked = demanded();
                         let lost = self.background(slot, exec);
                         if slot == LOCAL {
                             self.test_setup();
@@ -1866,18 +1866,18 @@ impl Inner {
                             self.lose(slot, &why);
                             s = self.state();
                         }
+                        // Looked for again, not waited for, if a dispute
+                        // asked for more meanwhile: its wake, before this
+                        // waits, would be lost.
+                        chained = demanded() == asked;
                         continue;
                     }
                     chained = false;
-                    // Not waited for if a dispute asked for more since: a
-                    // wake meanwhile, before this waits, would be lost.
-                    if demanded() == seen {
-                        s = self
-                            .wake
-                            .wait_timeout(s, RETRY)
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .0;
-                    }
+                    s = self
+                        .wake
+                        .wait_timeout(s, RETRY)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0;
                 }
             };
             let ran = self.prove(&id, &program, slot, exec);
@@ -3137,6 +3137,166 @@ esac
             .filter(|l| l.starts_with("chain-prove"))
             .count();
         assert_eq!(proving, 1, "never stopped: {}", calls());
+    }
+
+    /// More of the header chain asked for while a batch is proven: the next
+    /// batch is proven once it is done, not after a wait for a wake that
+    /// came before.
+    #[tokio::test]
+    async fn more_of_the_header_chain_asked_for_during_a_batch_is_proven_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let chain = chained(dir.path(), None).await;
+        std::fs::write(dir.path().join("slow"), b"").unwrap();
+        let script = CHAIN_SCRIPT.replace("sleep 60", "sleep 2");
+        let p = fake_with(dir.path(), &script, Some(chain.clone()));
+        until("ready", || {
+            matches!(readiness(&p), Some(Readiness::Ready(_)))
+        });
+        chain.demand(8);
+        p.0.wake.notify_all();
+        let calls = || std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default();
+        until("the batch under way", || calls().contains("chain-prove"));
+        chain.demand(15);
+        p.0.wake.notify_all();
+        // Within `until`'s 20 s, well before a RETRY's wait would end.
+        until("the second batch", || chain.receipt_through(15).is_some());
+    }
+
+    /// The hub's own prover not ready (no GPU), as on a hub that proves
+    /// only on machines it rents; the receipts they make verify.
+    const UNREADY_SCRIPT: &str = r#"case "$1" in
+probe) echo '{"device":"cpu","programs":[],"problems":["no GPU"]}' ;;
+chain-verify) exit 0 ;;
+esac
+"#;
+
+    /// A machine's prover, making batches and statements at once.
+    const MACHINE_SCRIPT: &str = r#"case $1 in
+chain-prove) echo receipt > receipt ;;
+hp-prove) echo "{\"image_id\":\"$4\",\"seal\":\"0a0b\"}" > proof.json ;;
+esac"#;
+
+    /// A prover on `chain` that proves only on machines rented, `machines`
+    /// at most, planned by a GPU's benchmark.
+    fn renting_only(dir: &Path, chain: Option<Arc<HubChain>>, machines: usize) -> Prover {
+        let p = fake_with(dir, UNREADY_SCRIPT, chain);
+        let pool = Pool {
+            machines,
+            lead: 600.0,
+            speed: Some(Speed {
+                device: "cuda".into(),
+                segment_cycles: 1_000_000,
+                segment: 100.0,
+                tail: 0.0,
+            }),
+            why: String::new(),
+        };
+        p.rent_with(pool, Arc::new(|_| {})).unwrap();
+        until("probed", || readiness(&p).is_some());
+        p
+    }
+
+    /// A machine rented, of `script`'s prover, up: its slot.
+    fn machine_up(p: &Prover, dir: &Path, name: &str, script: &str) -> u64 {
+        let slot = p.renting(Instant::now());
+        let machine = dir.join(name);
+        std::fs::create_dir_all(&machine).unwrap();
+        assert!(p.up(slot, remote::test_machine(&machine, script)));
+        slot
+    }
+
+    /// Whether the prover's state is free to lock within `within`: never
+    /// while a thread holds it for good, as every caller of the prover
+    /// (the hub's responder, its renting, its requests) then waits.
+    fn lockable(p: &Prover, within: Duration) -> bool {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let inner = p.0.clone();
+        std::thread::spawn(move || {
+            drop(inner.state());
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(within).is_ok()
+    }
+
+    /// A machine rented proves a dispute's batch of the header chain, then
+    /// its statement, and has nothing more to prove: it waits, leaving the
+    /// prover to the hub. (It held the prover's state for good, spinning,
+    /// and the hub answered nothing until restarted.)
+    #[tokio::test]
+    async fn a_machine_rented_done_with_a_dispute_leaves_the_prover_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let chain = chained(dir.path(), None).await;
+        let p = renting_only(dir.path(), Some(chain.clone()), 1);
+        chain.demand(8);
+        let slot = machine_up(&p, dir.path(), "machine", MACHINE_SCRIPT);
+        until("the batch proven there", || {
+            chain.receipt_through(8).is_some()
+        });
+        assert!(lockable(&p, Duration::from_secs(3)), "held after the batch");
+        p.freeze(&[1; 32], b"input", None).unwrap();
+        p.commit(&[1; 32], [7; 32], 110, 100, 1_000_000, true, false, 100);
+        until("the statement proven there", || {
+            p.proof(&[1; 32], &[7; 32]).unwrap() == Some(vec![10, 11])
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            lockable(&p, Duration::from_secs(3)),
+            "held after the statement"
+        );
+        assert!(p.defendable(6).is_some());
+        p.release(slot);
+    }
+
+    /// A machine rented up with nothing to prove, on a hub keeping a header
+    /// chain no dispute asked anything of: it waits.
+    #[tokio::test]
+    async fn a_machine_rented_with_nothing_to_prove_leaves_the_prover_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let chain = chained(dir.path(), None).await;
+        let p = renting_only(dir.path(), Some(chain), 1);
+        let slot = machine_up(&p, dir.path(), "machine", MACHINE_SCRIPT);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(lockable(&p, Duration::from_secs(3)));
+        p.release(slot);
+    }
+
+    /// Two machines rented and waiting, a dispute asks for more of the
+    /// header chain: one proves the batch, the other waits meanwhile, the
+    /// batch not its to prove.
+    #[tokio::test]
+    async fn a_batch_on_one_machine_rented_leaves_the_prover_free_on_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let chain = chained(dir.path(), None).await;
+        let p = renting_only(dir.path(), Some(chain.clone()), 2);
+        chain.demand(8);
+        let slow = dir.path().join("slow");
+        let script = format!(
+            "case $1 in\nchain-prove) [ -e {} ] && sleep 2; echo receipt > receipt ;;\nesac",
+            slow.display()
+        );
+        let slots = [
+            machine_up(&p, dir.path(), "one", &script),
+            machine_up(&p, dir.path(), "two", &script),
+        ];
+        until("the first batch", || chain.receipt_through(8).is_some());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            lockable(&p, Duration::from_secs(3)),
+            "held with both waiting"
+        );
+        std::fs::write(&slow, b"").unwrap();
+        chain.demand(15);
+        p.0.wake.notify_all();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            lockable(&p, Duration::from_secs(1)),
+            "held during the batch"
+        );
+        until("the second batch", || chain.receipt_through(15).is_some());
+        assert!(lockable(&p, Duration::from_secs(3)), "held after it");
+        for slot in slots {
+            p.release(slot);
+        }
     }
 
     /// A program contracts opened under before, not installed: the prover
