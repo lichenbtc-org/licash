@@ -1,6 +1,8 @@
 # The hub service, with the prover of its statement (sp1/host) on x86-64.
 # Build from the repository root:
 #   docker build -f apps/hub/Dockerfile -t licash-hub .
+# --build-arg LICASH_HUB_FEATURES=forced-disputes builds the test image of
+# a hub that disputes on request (docs/hub.md).
 # --platform linux/arm64 or linux/arm/v7 cross-compiles (apps/image-build.sh),
 # without a prover: such a hub responds to no contested exit on a network
 # with genuine proofs (see docs/hub.md).
@@ -11,10 +13,15 @@ ARG TARGETPLATFORM
 # The commit built, if told (CI): the hub names the prover image of the
 # same commit for the machines it rents (--rent-image).
 ARG LICASH_REVISION
+# Features of a test image only, as cargo takes them: forced-disputes for
+# a hub that disputes holders' claims on request (docs/hub.md, "Disputes
+# on request"). None in a release.
+ARG LICASH_HUB_FEATURES=
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/apps/target,sharing=locked \
+    LICASH_FEATURES="${LICASH_HUB_FEATURES:+licash-hub-service/$LICASH_HUB_FEATURES}" \
     apps/image-build.sh licash-hub-service:licash-hub
 
 # The prover (sp1/host), one build that proves on the CPU, and on a GPU

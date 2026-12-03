@@ -58,8 +58,11 @@ while read -r time _ path; do
 	touch -d "@$time" -- "$path"
 done <"$sources"
 
+# LICASH_FEATURES, if set, names features to build with, as cargo takes
+# them (PACKAGE/FEATURE): a test image's only.
 # shellcheck disable=SC2086 # a word per flag
-cargo build --locked --release --manifest-path apps/Cargo.toml $packages
+cargo build --locked --release --manifest-path apps/Cargo.toml $packages \
+	${LICASH_FEATURES:+--features "$LICASH_FEATURES"}
 for binary in $binaries; do
 	cp "$out/$binary" /usr/local/bin/
 done

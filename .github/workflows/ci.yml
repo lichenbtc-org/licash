@@ -232,6 +232,16 @@ jobs:
       # both the hub and its standby are built on.
       - run: docker build -f apps/hub/Dockerfile --target runtime -t licash-hub .
       - run: docker run --rm --entrypoint ssh licash-hub -V
+      # Disputes on request (docs/hub.md): in the test image alone, never
+      # in the one released.
+      - name: Disputes on request, in the test image only
+        run: |
+          if docker run --rm licash-hub run --help | grep -q -- --contracts-forced-disputes; then
+            echo "the released hub disputes on request" >&2
+            exit 1
+          fi
+          docker build -f apps/hub/Dockerfile --target runtime --build-arg LICASH_HUB_FEATURES=forced-disputes -t licash-hub-disputes .
+          docker run --rm licash-hub-disputes run --help | grep -q -- --contracts-forced-disputes
       # Its standby (apps/hub/standby.sh), on the layers just built.
       - run: docker build -f apps/hub/Dockerfile --target standby --output type=cacheonly .
       # The prover it rents GPUs to run (apps/hub/prover-worker), reached
@@ -717,6 +727,26 @@ jobs:
           digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/hub-standby.json")
           mkdir -p "$RUNNER_TEMP/digests/hub-standby"
           touch "$RUNNER_TEMP/digests/hub-standby/${digest#sha256:}"
+      # A test hub's, and its standby's, that dispute holders' claims on
+      # request (docs/hub.md, "Disputes on request"): where the standby's
+      # is, on the hub's layers but its own binary.
+      - if: matrix.platform != 'linux/arm/v7'
+        name: Hub images that dispute on request
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          for pair in hub-disputes:runtime hub-disputes-standby:standby; do
+            image=${pair%%:*}
+            docker buildx build --pull --platform "$PLATFORM" --file apps/hub/Dockerfile --target "${pair#*:}" \
+              --build-arg "LICASH_REVISION=$GITHUB_SHA" --build-arg LICASH_HUB_FEATURES=forced-disputes \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --output "type=image,name=$PREFIX$image,push-by-digest=true,name-canonical=true,push=true" \
+              --metadata-file "$RUNNER_TEMP/$image.json" .
+            digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/$image.json")
+            mkdir -p "$RUNNER_TEMP/digests/$image"
+            touch "$RUNNER_TEMP/digests/$image/${digest#sha256:}"
+          done
       # The prover a hub runs on the GPUs it rents, on the hub's prover
       # layers: x86-64 alone, as SP1's GPU server.
       - if: matrix.platform == 'linux/amd64'
@@ -748,7 +778,7 @@ jobs:
     timeout-minutes: 10
     strategy:
       matrix:
-        image: [hub, hub-standby, hub-prover, wallet, swaps, observatory, bridge]
+        image: [hub, hub-standby, hub-disputes, hub-disputes-standby, hub-prover, wallet, swaps, observatory, bridge]
     permissions:
       contents: read
       packages: write

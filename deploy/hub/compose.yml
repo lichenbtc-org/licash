@@ -7,7 +7,10 @@ x-replica: &replica ${LICASH_REPLICA:-./replica}
 
 services:
   hub:
-    image: ghcr.io/lichenbtc-org/licash-hub:${LICASH_TAG:-main}
+    # licash-hub-disputes on a test network to dispute holders' claims on
+    # request (docs/hub.md, "Disputes on request"); its standbys then run
+    # licash-hub-disputes-standby.
+    image: ghcr.io/lichenbtc-org/${LICASH_HUB_IMAGE:-licash-hub}:${LICASH_TAG:-main}
     restart: unless-stopped
     env_file: hub.env
     volumes:
