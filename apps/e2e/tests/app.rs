@@ -1861,13 +1861,14 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.back_to("receive").await?;
     ensure!(!phone.has("setup-ready").await?, "said ready again");
     let after = phone.balance().await?;
-    // Less its coin, but her part back in notes: its price and what less
-    // than dust it left, and what keeping its notes few may have cost
-    // meanwhile (a few sat, at times).
+    // Less its coin, but her part back in notes and her reserve still
+    // counted, hers: its cost and what less than dust it left, and what
+    // keeping its notes few may have cost meanwhile (a few sat, at times).
+    let gone = coin - funded - RESERVE;
     let spent = before.checked_sub(after);
     ensure!(
-        spent.is_some_and(|s| (coin - funded..=coin - funded + NOTES_UPKEEP).contains(&s)),
-        "{after} held, {before} before, a coin of {coin} funding {funded}"
+        spent.is_some_and(|s| (gone..=gone + NOTES_UPKEEP).contains(&s)),
+        "{after} held, {before} before, a coin of {coin} funding {funded}, {RESERVE} reserved"
     );
     eprintln!("{after} held, {protected} protected, {now} on credit");
     // A claim names so many notes at most, 32 or more: the smallest past
@@ -1884,9 +1885,17 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         "{:?} on Home with a contract protecting",
         share.text
     );
+    // Its reserve said apart under it: in the balance, not to spend.
+    phone
+        .tagged(
+            "reserve",
+            &format!("{} sat in reserve", digits(RESERVE)),
+            30,
+        )
+        .await?;
     // What it took from her Bitcoin in the history, as paid once its
-    // funding confirmed: its cost and its reserve, refundable, itemized
-    // below; not her part, which is still hers.
+    // funding confirmed: its cost and its reserve, hers, itemized below
+    // from its stored terms; not her part, which is still hers.
     opened(phone, "Protection").await?;
     let shown = amount(&phone.by_id("amount", 10).await?.text);
     ensure!(
@@ -1896,6 +1905,11 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.tagged("state", "Set up", 30).await?;
     phone.by_id("at", 10).await?;
     phone.tagged("paid-from", "Onchain", 10).await?;
+    phone
+        .tagged("contract-reserve", &format!("{} sat", digits(RESERVE)), 10)
+        .await?;
+    let cost = amount(&phone.by_id("contract-cost", 10).await?.text);
+    ensure!(cost == paid, "{cost} cost in the history, of {paid}");
     phone.back().await?;
     phone.back_to("receive").await?;
     // Her part in the history as what it is, the rest of her own coin back
