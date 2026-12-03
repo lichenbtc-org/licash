@@ -566,8 +566,14 @@ mod tests {
             let name = address_name();
             let parts: Vec<&str> = name.split('-').collect();
             assert_eq!(parts.len(), 3, "{name}");
-            assert!(words.contains(&parts[0]) && words.contains(&parts[1]), "{name}");
-            assert!(parts[2].len() == 2 && parts[2].bytes().all(|b| b.is_ascii_digit()), "{name}");
+            assert!(
+                words.contains(&parts[0]) && words.contains(&parts[1]),
+                "{name}"
+            );
+            assert!(
+                parts[2].len() == 2 && parts[2].bytes().all(|b| b.is_ascii_digit()),
+                "{name}"
+            );
             assert!(name.len() <= 64, "{name}");
         }
         // At random: not the same twice in a row, but for a chance of one in

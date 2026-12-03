@@ -1339,7 +1339,11 @@ pub struct Onchain {
 /// ids, hubs, invoice, address and payer, and its notes' ids: whoever
 /// reads it can tell it is this wallet's.
 #[uniffi::export]
-pub fn activity_json(activity: Activity, details: Option<Details>, notes: Option<NotesOf>) -> String {
+pub fn activity_json(
+    activity: Activity,
+    details: Option<Details>,
+    notes: Option<NotesOf>,
+) -> String {
     #[derive(serde::Serialize)]
     struct Export {
         activity: Activity,

@@ -35,9 +35,9 @@ use licash_hub_service::{
     Services,
 };
 use licash_mobile::{
-    activity_json, default_relays, set_logger, wallet_exists, Activity, Balance, ChainError, ChainSource, Details,
-    Fees, FeesRaised, Kind, LicashError, Linking, Logger, Network, Onchain, PaidTo, PayOffer,
-    PayQuote, Range, Rate, Scanned, State, TorClient, Wallet,
+    activity_json, default_relays, set_logger, wallet_exists, Activity, Balance, ChainError,
+    ChainSource, Details, Fees, FeesRaised, Kind, LicashError, Linking, Logger, Network, Onchain,
+    PaidTo, PayOffer, PayQuote, Range, Rate, Scanned, State, TorClient, Wallet,
 };
 use licash_nostr::{Announcement, Announcer, Role, Route};
 use licash_wallet::PaymentCode;
@@ -1696,7 +1696,10 @@ fn a_phone_shows_whom_the_notes_a_payment_spent_paid_and_what_it_kept() {
     // What is not known is said so.
     let alone = alice.history().unwrap().remove(0);
     let read: serde_json::Value = serde_json::from_str(&activity_json(alone, None, None)).unwrap();
-    assert!(read["details"].is_null() && read["notes"].is_null(), "{read}");
+    assert!(
+        read["details"].is_null() && read["notes"].is_null(),
+        "{read}"
+    );
 }
 
 #[test]
