@@ -219,9 +219,18 @@ fn prefs(token: IsolationToken) -> StreamPrefs {
 /// For each host operations reach, a lane made ahead: its circuit built,
 /// through to an onion service too, and a connection open over it, for
 /// the next operation's first request to take rather than wait for. Made
-/// again once taken.
+/// again once taken. Each made, or failed, notified to the requests
+/// waiting for one ([`Tor::spare_made`]).
 #[derive(Default)]
-struct Spares(Mutex<HashMap<Target, Spare>>);
+struct Spares(Mutex<HashMap<Target, Spare>>, tokio::sync::Notify);
+
+/// How a lane's first request reaches its host ([`Tor::reach`]).
+enum Reached {
+    /// A stream on the lane's circuits.
+    Stream(Box<dyn Stream>),
+    /// Its host's spare, made as it waited: its connection, if still open.
+    Spare(Option<Open>),
+}
 
 struct Spare {
     /// None while it is made.
@@ -453,7 +462,7 @@ impl Tor {
     ) -> Result<(u16, Vec<u8>), String> {
         let (target, request) = self.prepare(url, body)?;
         let get = request.method() == Method::GET;
-        let request = match self.reuse(&target, request, max).await {
+        let mut request = match self.reuse(&target, request, max).await {
             Ok(Ok(answer)) => return Ok(answer),
             // The connection kept may have closed as it was asked: a GET is
             // asked again.
@@ -461,8 +470,83 @@ impl Tor {
             Ok(Err(why)) => return Err(why),
             Err(request) => *request,
         };
-        let stream = self.stream(target.clone()).await?;
+        let stream = match self.reach(&target).await? {
+            Reached::Stream(stream) => stream,
+            Reached::Spare(Some(open)) => {
+                match self.kept.on(target.clone(), open, request, max).await {
+                    Ok(answer) => return answer,
+                    Err(back) => {
+                        request = *back;
+                        self.stream(target.clone()).await?
+                    }
+                }
+            }
+            // On the spare's circuits, its connection closed.
+            Reached::Spare(None) => self.stream(target.clone()).await?,
+        };
         self.kept.first(target, stream, request, max).await
+    }
+
+    /// How the request to `target` reaches it, none kept nor spare ready:
+    /// a stream on new circuits. Unless it is its lane's first and its
+    /// host's spare is being made: on new circuits of the lane's own, or
+    /// on the spare's, whichever is ready first; one never used either way.
+    async fn reach(&self, target: &Target) -> Result<Reached, String> {
+        let key = target.isolated();
+        let waits = target.lane.is_some()
+            && !self.isolation.1.has(&key)
+            && self.spare_being_made(&target.base());
+        if !waits {
+            return self.stream(target.clone()).await.map(Reached::Stream);
+        }
+        // The lane's own token now: its other requests do not wait too.
+        self.isolation.token(target);
+        tokio::select! {
+            stream = self.stream(target.clone()) => stream.map(Reached::Stream),
+            open = self.spare_made(target) => Ok(Reached::Spare(open)),
+        }
+    }
+
+    /// Whether a spare lane to the host of `base` is being made.
+    fn spare_being_made(&self, base: &Target) -> bool {
+        let spares = self.spares.0.lock().unwrap_or_else(|e| e.into_inner());
+        spares.get(base).is_some_and(|s| s.token.is_none())
+    }
+
+    /// The spare lane of `target`'s host once made, taken for `target`'s
+    /// lane, its circuits the lane's from then on, and another spare made
+    /// next: its connection, if still open. Never, should it fail.
+    async fn spare_made(&self, target: &Target) -> Option<Open> {
+        let base = target.base();
+        loop {
+            let notified = self.spares.1.notified();
+            tokio::pin!(notified);
+            // Told of one made from now on, before it is looked for.
+            notified.as_mut().enable();
+            let taken = {
+                let mut spares = self.spares.0.lock().unwrap_or_else(|e| e.into_inner());
+                match spares.get(&base) {
+                    Some(s) if s.token.is_none() => Ok(None),
+                    Some(s) if s.made.elapsed() < SPARE_FOR => Ok(spares.remove(&base)),
+                    // Failed, or taken by another.
+                    _ => Err(()),
+                }
+            };
+            match taken {
+                Ok(Some(Spare {
+                    token: Some(token),
+                    open,
+                    ..
+                })) => {
+                    self.make_spare(base);
+                    self.isolation.1.set(&target.isolated(), token);
+                    tracing::debug!(host = %target.host, "a lane takes its spare, made as it waited");
+                    return open.filter(|open| !open.sender.is_closed());
+                }
+                Ok(_) => notified.await,
+                Err(()) => return std::future::pending().await,
+            }
+        }
     }
 
     /// A SOCKS5 proxy at a loopback address through this client, served on
@@ -569,20 +653,23 @@ impl Tor {
                     None
                 }
             };
-            let mut spares = tor.spares.0.lock().unwrap_or_else(|e| e.into_inner());
-            match made {
-                Some((token, open)) => {
-                    let spare = Spare {
-                        token: Some(token),
-                        open: Some(open),
-                        made: Instant::now(),
-                    };
-                    spares.insert(base, spare);
-                }
-                None => {
-                    spares.remove(&base);
+            {
+                let mut spares = tor.spares.0.lock().unwrap_or_else(|e| e.into_inner());
+                match made {
+                    Some((token, open)) => {
+                        let spare = Spare {
+                            token: Some(token),
+                            open: Some(open),
+                            made: Instant::now(),
+                        };
+                        spares.insert(base, spare);
+                    }
+                    None => {
+                        spares.remove(&base);
+                    }
                 }
             }
+            tor.spares.1.notify_waiters();
         };
         match &self.runtime {
             Some(runtime) => drop(runtime.spawn(making)),
@@ -1216,6 +1303,52 @@ mod tests {
             .insert(to(None), spare(next, stale));
         tor.claim(&to(Some(8)));
         assert_ne!(tor.isolation.token(&to(Some(8))), next);
+    }
+
+    /// A lane's first request, its host's spare being made, takes it once
+    /// made; one that fails it never does, its own circuits it takes then.
+    #[tokio::test]
+    async fn a_lanes_first_request_takes_its_hosts_spare_made_as_it_waited() {
+        let dir = tempfile::tempdir().unwrap();
+        let tor = Tor::new(dir.path()).unwrap();
+        let to = |lane| Target {
+            lane,
+            ..target("hub.example", 443, true)
+        };
+        let making = || Spare {
+            token: None,
+            open: None,
+            made: Instant::now(),
+        };
+        tor.spares.0.lock().unwrap().insert(to(None), making());
+        assert!(tor.spare_being_made(&to(None)));
+        let lane = tor.in_lane(Some(7));
+        let waiting = tokio::spawn(async move { lane.spare_made(&to(Some(7))).await.is_none() });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished(), "waits while it is made");
+        let token = IsolationToken::new();
+        let made = Spare {
+            token: Some(token),
+            open: None,
+            made: Instant::now(),
+        };
+        tor.spares.0.lock().unwrap().insert(to(None), made);
+        tor.spares.1.notify_waiters();
+        let taken = tokio::time::timeout(Duration::from_secs(5), waiting);
+        assert!(taken.await.unwrap().unwrap(), "no connection kept open");
+        assert_eq!(tor.isolation.token(&to(Some(7))), token);
+        assert!(tor.spare_being_made(&to(None)), "another made next");
+
+        // One that fails is never taken.
+        let other = tor.in_lane(Some(8));
+        tor.spares.0.lock().unwrap().insert(to(None), making());
+        let waiting = tokio::spawn(async move { other.spare_made(&to(Some(8))).await.is_none() });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        tor.spares.0.lock().unwrap().remove(&to(None));
+        tor.spares.1.notify_waiters();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished(), "never taken");
+        waiting.abort();
     }
 
     #[test]
