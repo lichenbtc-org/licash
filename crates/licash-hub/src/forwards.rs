@@ -251,7 +251,7 @@ pub(crate) struct New<'a> {
 /// Record `new` pending, in `tx`: the forward already recorded for its
 /// lock if pending and of the same request; refused if the lock is settled
 /// or expired, or another forward of its hash is live.
-pub(crate) fn record(tx: &rusqlite::Transaction<'_>, new: &New<'_>) -> Result<Forward, Error> {
+pub(crate) fn record(tx: &rusqlite::Savepoint<'_>, new: &New<'_>) -> Result<Forward, Error> {
     let id = &new.id;
     if let Some(forward) = forward_of(tx, id)? {
         return match forward.state {
@@ -313,7 +313,7 @@ pub(crate) fn pending(c: &Connection, id: &ProposalId) -> Result<bool, Error> {
 /// Resolve the pending forward for lock `id`, if any, as paid for
 /// `preimage`, in the transaction that settles the lock.
 pub(crate) fn paid(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Savepoint<'_>,
     id: &ProposalId,
     preimage: &[u8; 32],
 ) -> Result<(), Error> {
@@ -341,7 +341,7 @@ pub(crate) fn paid(
 /// Resolve the pending forward for lock `id` as failed for `reason`, in
 /// the transaction that refunds the lock.
 pub(crate) fn fail(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Savepoint<'_>,
     id: &ProposalId,
     reason: &str,
     amount: Msat,

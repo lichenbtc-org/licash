@@ -157,14 +157,9 @@ pub fn component(conn: &mut Connection, name: &str, version: i64, ddl: &str) -> 
     write(conn, |tx| component_in(tx, name, version, ddl))
 }
 
-/// [`component`] in the transaction `tx`, for a creator that fills the
-/// tables in the same one it makes them in.
-pub fn component_in(
-    tx: &Transaction<'_>,
-    name: &str,
-    version: i64,
-    ddl: &str,
-) -> Result<(), Error> {
+/// [`component`] in the transaction `tx` is in, for a creator that fills
+/// the tables in the same one it makes them in.
+pub fn component_in(tx: &Connection, name: &str, version: i64, ddl: &str) -> Result<(), Error> {
     let found: Option<i64> = tx
         .query_row(
             "SELECT version FROM schema_versions WHERE component = ?1",
@@ -238,6 +233,14 @@ impl Tx<'_> {
         let Tx { tx, _held } = self;
         tx.commit()
     }
+}
+
+/// While kept, a write of `conn`'s file counted open on this thread, for
+/// a writer that begins its transactions itself rather than by [`begin`]:
+/// in debug builds, a write of the file on another connection by this
+/// thread then panics at once, as under [`begin`].
+pub fn hold(conn: &Connection) -> Held {
+    Held::enter(conn)
 }
 
 /// Begin an IMMEDIATE transaction on `conn`.
@@ -363,8 +366,10 @@ fn suffixed(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
-/// The files this thread has a write open on, in debug builds.
-struct Held(#[cfg(debug_assertions)] Option<PathBuf>);
+/// A write of a file this thread has open ([`hold`]), counted in debug
+/// builds.
+#[must_use]
+pub struct Held(#[cfg(debug_assertions)] Option<PathBuf>);
 
 #[cfg(debug_assertions)]
 thread_local! {

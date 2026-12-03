@@ -1,25 +1,27 @@
 //! The hub's ledger, the component `ledger` of `hub.sqlite`: one SQLite
-//! connection, one IMMEDIATE transaction per operation, and a write counter
-//! that halts the hub if its database is replaced while it runs. Other
-//! modules of the hub keep their tables in the same file, as components of
-//! their own, through connections of their own.
+//! connection, writes committed together ([`Store::write`]), and a write
+//! counter, bumped by each commit, that halts the hub if its database is
+//! replaced while it runs. Other modules of the hub keep their tables in
+//! the same file, as components of their own, through connections of
+//! their own.
 //!
 //! The file is of one layout: a version other than [`VERSION`] is refused,
 //! and nothing is migrated.
 
 use std::{
+    any::Any,
     fs::{File, OpenOptions, TryLockError},
-    panic::Location,
+    panic::{AssertUnwindSafe, Location},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Condvar, Mutex, MutexGuard, PoisonError,
     },
     time::{Duration, Instant},
 };
 
 use licash_store::Kind;
-use rusqlite::{Connection, Transaction};
+use rusqlite::{Connection, Savepoint, Transaction};
 
 use crate::Error;
 
@@ -267,7 +269,7 @@ CREATE TABLE released_unlocks (
 /// Make the unlocks' tables in `tx` unless the file has them: whether it
 /// made them, for the hub to fill them in `tx` with the unlock of each
 /// grant it released before. Another version of them is refused.
-pub(crate) fn unlocks_in(tx: &Transaction<'_>) -> Result<bool, Error> {
+pub(crate) fn unlocks_in(tx: &Connection) -> Result<bool, Error> {
     let made = licash_store::component_version(tx, UNLOCKS)
         .map_err(setup)?
         .is_none();
@@ -275,8 +277,25 @@ pub(crate) fn unlocks_in(tx: &Transaction<'_>) -> Result<bool, Error> {
     Ok(made)
 }
 
+/// The most writes committed together: past it, the batch is committed
+/// with the write that filled it, those waiting to write after it.
+pub(crate) const MAX_BATCH: usize = 64;
+
+/// The longest a batch stays open past its first write's end: a write
+/// ending past it commits it, those waiting to write after it.
+pub(crate) const BATCH_TIME: Duration = Duration::from_millis(10);
+
 pub(crate) struct Store {
     inner: Mutex<Inner>,
+    /// The writes asked and not yet run: while any is, the batch open is
+    /// left for it to commit ([`Store::write`]).
+    pending: AtomicUsize,
+    /// The write count of the batch committed last, for those waiting on
+    /// theirs ([`Store::settled`]), woken by `done`, as on a halt.
+    committed: Mutex<i64>,
+    done: Condvar,
+    /// [`BATCH_TIME`], but in tests.
+    batch_time: Duration,
     halted: AtomicBool,
     /// Held for the life of the hub: one hub per database.
     _lock: File,
@@ -284,7 +303,50 @@ pub(crate) struct Store {
 
 struct Inner {
     conn: Connection,
+    /// The write count: the open batch's, else the batch committed last's.
     seq: i64,
+    open: Option<Batch>,
+}
+
+/// The writes run in the transaction open, not yet committed, since the
+/// first ended.
+struct Batch {
+    writes: usize,
+    since: Instant,
+}
+
+/// How a write ran in its batch ([`Store::run`]).
+enum Ran<T> {
+    Done(Result<T, Error>),
+    /// Its op panicked: undone, the panic resumed once the batch is left.
+    Panicked(Box<dyn Any + Send>),
+    /// The batch can't be committed: the ledger contradicts itself, or
+    /// its transaction is gone.
+    Broken(String),
+}
+
+/// A write counted in [`Store::pending`] until it ran, or failed first.
+struct Pending<'a>(Option<&'a AtomicUsize>);
+
+impl<'a> Pending<'a> {
+    fn new(pending: &'a AtomicUsize) -> Self {
+        pending.fetch_add(1, Ordering::SeqCst);
+        Pending(Some(pending))
+    }
+
+    /// Counted no more: how many writes are pending still.
+    fn ran(mut self) -> usize {
+        let pending = self.0.take().expect("counted until it ran");
+        pending.fetch_sub(1, Ordering::SeqCst) - 1
+    }
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        if let Some(pending) = self.0.take() {
+            pending.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 impl Store {
@@ -340,54 +402,164 @@ impl Store {
             .map_err(setup)?;
         let seq = conn.query_row("SELECT seq FROM meta", [], |r| r.get(0))?;
         Ok(Self {
-            inner: Mutex::new(Inner { conn, seq }),
+            inner: Mutex::new(Inner {
+                conn,
+                seq,
+                open: None,
+            }),
+            pending: AtomicUsize::new(0),
+            committed: Mutex::new(seq),
+            done: Condvar::new(),
+            batch_time: BATCH_TIME,
             halted: AtomicBool::new(false),
             _lock: lock,
         })
     }
 
-    /// Run `op` in one IMMEDIATE transaction and commit it if `op`
-    /// succeeds. An [`Error::Halted`] from `op`, or a database whose write
-    /// count is not this hub's, halts the hub.
+    /// Run `op` in a savepoint of its own, in the batch of writes open
+    /// (an IMMEDIATE transaction, begun if none is), and answer once its
+    /// batch is committed: `op`'s error undoes its own writes alone, and
+    /// is answered once its batch is committed too, as it may have read
+    /// those of others in it; its panic undoes them alike, resumed at
+    /// once. The write ending with no other asked, or at [`MAX_BATCH`] or
+    /// [`BATCH_TIME`] past the batch's first, commits the batch, with one
+    /// fsync for all of them; others wait for it. Those asked while it
+    /// commits make the next batch.
+    ///
+    /// An [`Error::Halted`] from `op`, a batch whose transaction ends
+    /// under it or fails to commit, or a database whose write count is
+    /// not this hub's halts the hub, the batch rolled back and every write
+    /// in it answered halted: none was answered yet, and one read in it
+    /// may have told of any.
     ///
     /// Told at debug level, as `ledger written` (target
     /// `licash_hub::ledger`): where it was asked from, how long it waited
-    /// for the ledger, ran and took to commit, in µs.
+    /// for the ledger, ran, took to commit its batch and waited for
+    /// another write to commit it, in µs (`waited_us`, `ran_us`,
+    /// `committed_us`, `settled_us`), and the writes of the batch it
+    /// committed, if it did (`batch`).
     #[track_caller]
     pub(crate) fn write<T>(
         &self,
-        op: impl FnOnce(&Transaction<'_>) -> Result<T, Error>,
+        op: impl FnOnce(&Savepoint<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
         let (at, asked) = (Location::caller(), Instant::now());
+        let pending = Pending::new(&self.pending);
         let mut inner = self.lock()?;
+        // Counted no more before the ledger is let go of, on any return:
+        // a batch is left open only while a write counted will commit it.
+        let pending = pending;
         let waited = asked.elapsed();
-        let Inner { conn, seq } = &mut *inner;
-        let tx = licash_store::begin(conn)?;
-        if tx.execute("UPDATE meta SET seq = seq + 1 WHERE seq = ?1", [*seq])? != 1 {
-            return Err(self.halt("the database changed under the running hub"));
+        // A write of this thread's open on another connection of the file
+        // would wait for itself: refused at once in debug builds.
+        let _held = licash_store::hold(&inner.conn);
+        if inner.open.is_none() {
+            self.begin(&mut inner)?;
         }
-        let value = match op(&tx) {
-            Err(Error::Halted) => return Err(self.halt("the ledger contradicts itself")),
-            result => result?,
+        let epoch = inner.seq;
+        let ran = run(&mut inner.conn, op);
+        let ran_us = asked.elapsed() - waited;
+        let left = pending.ran();
+        if let Ran::Broken(why) = ran {
+            return Err(self.fail(&mut inner, &why));
+        }
+        let batch = inner.open.as_mut().expect("open while it ran");
+        if batch.writes == 0 {
+            batch.since = Instant::now();
+        }
+        batch.writes += 1;
+        let writes = batch.writes;
+        let commits = left == 0 || writes >= MAX_BATCH || batch.since.elapsed() >= self.batch_time;
+        let before = Instant::now();
+        let settled = if commits {
+            let committed = self.commit(&mut inner);
+            drop(inner);
+            committed
+        } else {
+            drop(inner);
+            match ran {
+                // Its writes undone: nothing of it to wait for.
+                Ran::Panicked(_) => Ok(()),
+                _ => self.settled(epoch),
+            }
         };
-        let ran = asked.elapsed();
-        tx.commit()?;
-        *seq += 1;
-        let committed = asked.elapsed();
-        drop(inner);
+        let (committed_us, settled_us) = match commits {
+            true => (before.elapsed(), Duration::ZERO),
+            false => (Duration::ZERO, before.elapsed()),
+        };
         tracing::debug!(
             target: "licash_hub::ledger",
             %at,
             waited_us = waited.as_micros() as u64,
-            ran_us = (ran - waited).as_micros() as u64,
-            committed_us = (committed - ran).as_micros() as u64,
+            ran_us = ran_us.as_micros() as u64,
+            committed_us = committed_us.as_micros() as u64,
+            settled_us = settled_us.as_micros() as u64,
+            batch = if commits { writes as u64 } else { 0 },
             "ledger written"
         );
-        Ok(value)
+        match ran {
+            Ran::Done(value) => settled.and(value),
+            Ran::Panicked(panic) => std::panic::resume_unwind(panic),
+            Ran::Broken(_) => unreachable!("failed before"),
+        }
     }
 
-    /// Run `op` on the ledger. Told as [`Self::write`] is, as `ledger
-    /// read`, with no commit.
+    /// Begin a batch in `inner`, its write count bumped.
+    fn begin(&self, inner: &mut Inner) -> Result<(), Error> {
+        inner.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let bumped = inner
+            .conn
+            .execute("UPDATE meta SET seq = seq + 1 WHERE seq = ?1", [inner.seq]);
+        if !matches!(bumped, Ok(1)) {
+            let _ = inner.conn.execute_batch("ROLLBACK");
+        }
+        match bumped {
+            Ok(1) => {}
+            Ok(_) => return Err(self.halt("the database changed under the running hub")),
+            Err(e) => return Err(e.into()),
+        }
+        inner.seq += 1;
+        inner.open = Some(Batch {
+            writes: 0,
+            since: Instant::now(),
+        });
+        Ok(())
+    }
+
+    /// Commit the batch open in `inner`, telling those waiting on it.
+    fn commit(&self, inner: &mut Inner) -> Result<(), Error> {
+        if let Err(e) = inner.conn.execute_batch("COMMIT") {
+            return Err(self.fail(inner, &format!("the ledger failed to commit: {e}")));
+        }
+        inner.open = None;
+        *self
+            .committed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = inner.seq;
+        self.done.notify_all();
+        Ok(())
+    }
+
+    /// Once the batch of write count `epoch` is committed: halted if it
+    /// never is.
+    fn settled(&self, epoch: i64) -> Result<(), Error> {
+        let committed = self
+            .committed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let committed = self
+            .done
+            .wait_while(committed, |c| *c < epoch && !self.halted())
+            .unwrap_or_else(PoisonError::into_inner);
+        match *committed >= epoch {
+            true => Ok(()),
+            false => Err(Error::Halted),
+        }
+    }
+
+    /// Run `op` on the ledger, answered once what it read is committed:
+    /// the batch open as it ran, if any. Told as [`Self::write`] is, as
+    /// `ledger read`, with no commit.
     #[track_caller]
     pub(crate) fn read<T>(
         &self,
@@ -396,9 +568,13 @@ impl Store {
         let (at, asked) = (Location::caller(), Instant::now());
         let inner = self.lock()?;
         let waited = asked.elapsed();
+        let open = inner.open.as_ref().map(|_| inner.seq);
         let value = op(&inner.conn);
         drop(inner);
         read_told(at, asked, waited);
+        if let Some(epoch) = open {
+            self.settled(epoch)?;
+        }
         value
     }
 
@@ -411,17 +587,21 @@ impl Store {
         op: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
         let (at, asked) = (Location::caller(), Instant::now());
-        let inner = self.lock()?;
+        let mut inner = self.lock()?;
         let waited = asked.elapsed();
         let seq: i64 = inner
             .conn
             .query_row("SELECT seq FROM meta", [], |r| r.get(0))?;
         if seq != inner.seq {
-            return Err(self.halt("the database changed under the running hub"));
+            return Err(self.fail(&mut inner, "the database changed under the running hub"));
         }
+        let open = inner.open.as_ref().map(|_| inner.seq);
         let value = op(&inner.conn);
         drop(inner);
         read_told(at, asked, waited);
+        if let Some(epoch) = open {
+            self.settled(epoch)?;
+        }
         value
     }
 
@@ -430,17 +610,58 @@ impl Store {
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Inner>, Error> {
-        if self.halted.load(Ordering::SeqCst) {
+        // A panic under the ledger, but in a write's op, is a read's: the
+        // batch open, if any, as it was, its writer counted to commit it.
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.halted() {
             return Err(Error::Halted);
         }
-        // A panic in an operation rolled its transaction back.
-        Ok(self.inner.lock().unwrap_or_else(PoisonError::into_inner))
+        Ok(inner)
     }
 
+    /// Halt the hub, the batch open in `inner` rolled back.
+    fn fail(&self, inner: &mut Inner, why: &str) -> Error {
+        if inner.open.take().is_some() {
+            let _ = inner.conn.execute_batch("ROLLBACK");
+        }
+        self.halt(why)
+    }
+
+    /// Halt the hub, those waiting on a batch told. With no batch open.
     fn halt(&self, why: &str) -> Error {
         self.halted.store(true, Ordering::SeqCst);
         tracing::error!("{why}: the hub serves nothing more");
+        let _committed = self
+            .committed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.done.notify_all();
         Error::Halted
+    }
+}
+
+/// `op` run in a savepoint of `conn`'s open batch, released if it
+/// succeeds, else rolled back to.
+fn run<T>(conn: &mut Connection, op: impl FnOnce(&Savepoint<'_>) -> Result<T, Error>) -> Ran<T> {
+    let ran = Savepoint::with_name(conn, "write").map(|savepoint| {
+        let value = std::panic::catch_unwind(AssertUnwindSafe(|| op(&savepoint)));
+        let ended = match value {
+            Ok(Ok(_)) => savepoint.commit(),
+            // Rolled back to, and released.
+            _ => savepoint.finish(),
+        };
+        (value, ended)
+    });
+    if conn.is_autocommit() {
+        return Ran::Broken("the ledger's transaction ended under it".into());
+    }
+    match ran {
+        Ok((Ok(Err(Error::Halted)), _)) => Ran::Broken("the ledger contradicts itself".into()),
+        Ok((_, Err(e))) => Ran::Broken(format!("a write to the ledger failed to end: {e}")),
+        Ok((Ok(value), Ok(()))) => Ran::Done(value),
+        Ok((Err(panic), Ok(()))) => Ran::Panicked(panic),
+        // None begun: the batch as it was.
+        Err(e) => Ran::Done(Err(e.into())),
     }
 }
 
@@ -521,7 +742,247 @@ pub(crate) fn lock(path: &Path) -> Result<std::fs::File, Error> {
 
 #[cfg(test)]
 mod tests {
+    use std::{sync::Arc, thread};
+
     use super::*;
+
+    fn made() -> (tempfile::TempDir, PathBuf, Arc<Store>) {
+        let dir = tempfile::tempdir().unwrap();
+        let (seed, db) = (dir.path().join("seed"), dir.path().join("hub.sqlite"));
+        crate::Hub::init(&seed, &db, 4).unwrap();
+        let mut store = Store::open(&db).unwrap();
+        // Batches cut by their writes alone, however slowly they run.
+        store.batch_time = Duration::from_secs(3600);
+        (dir, db, Arc::new(store))
+    }
+
+    /// The write count and the events kept, as another connection sees
+    /// them: what is committed.
+    fn committed(db: &Path) -> (i64, Vec<String>) {
+        let conn = Connection::open(db).unwrap();
+        let seq = conn
+            .query_row("SELECT seq FROM meta", [], |r| r.get(0))
+            .unwrap();
+        let mut kinds = conn
+            .prepare("SELECT kind FROM events ORDER BY seq")
+            .unwrap();
+        let kinds = kinds.query_map([], |r| r.get(0)).unwrap();
+        (seq, kinds.collect::<Result<_, _>>().unwrap())
+    }
+
+    fn event(tx: &Connection, kind: &str) -> Result<(), Error> {
+        tx.execute(
+            "INSERT INTO events (at, kind, json) VALUES (0, ?1, '{}')",
+            [kind],
+        )?;
+        Ok(())
+    }
+
+    /// Once `store` has `n` writes asked and not yet run.
+    fn pending(store: &Store, n: usize) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while store.pending.load(Ordering::SeqCst) != n {
+            assert!(Instant::now() < until, "never {n} pending");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// `op` written on a thread of its own, once it began running.
+    fn writing<T: Send + 'static>(
+        store: &Arc<Store>,
+        op: impl FnOnce(&Store, &Savepoint<'_>) -> Result<T, Error> + Send + 'static,
+    ) -> thread::JoinHandle<Result<T, Error>> {
+        let (began, running) = std::sync::mpsc::channel();
+        let ran = store.clone();
+        let writing = thread::spawn(move || {
+            ran.write(|tx| {
+                began.send(()).unwrap();
+                op(&ran, tx)
+            })
+        });
+        running.recv().unwrap();
+        writing
+    }
+
+    /// Writes asked while one runs are committed with it, in one batch: the
+    /// write count bumped once, each answered once it is committed.
+    #[test]
+    fn writes_asked_together_are_committed_together() {
+        let (_dir, db, store) = made();
+        let (seq, _) = committed(&db);
+        let first = writing(&store, |store, tx| {
+            pending(store, 1 + 8);
+            event(tx, "first")
+        });
+        let others: Vec<_> = (0..8)
+            .map(|_| {
+                let store = store.clone();
+                thread::spawn(move || store.write(|tx| event(tx, "other")))
+            })
+            .collect();
+        first.join().unwrap().unwrap();
+        for other in others {
+            other.join().unwrap().unwrap();
+        }
+        let (now, kinds) = committed(&db);
+        assert_eq!(now, seq + 1);
+        assert_eq!(kinds.len(), 9);
+        // Alone, each is a batch of its own.
+        store.write(|tx| event(tx, "alone")).unwrap();
+        assert_eq!(committed(&db).0, seq + 2);
+    }
+
+    /// A write refused in a batch undoes its own writes alone; a write
+    /// after another in its batch sees its rows, as a spend after another
+    /// of the same note would, and is refused on them.
+    #[test]
+    fn a_refusal_in_a_batch_undoes_itself_alone() {
+        let (_dir, db, store) = made();
+        let insert = |tx: &Connection, kind: &str| -> Result<(), Error> {
+            tx.execute(
+                "INSERT INTO events (seq, at, kind, json) VALUES (1000, 0, ?1, '{}')",
+                [kind],
+            )?;
+            Ok(())
+        };
+        let first = writing(&store, move |store, tx| {
+            pending(store, 2);
+            insert(tx, "first")
+        });
+        let second = store.write(|tx| {
+            event(tx, "undone")?;
+            insert(tx, "second")
+        });
+        assert!(matches!(second, Err(Error::Storage(_))), "{second:?}");
+        first.join().unwrap().unwrap();
+        assert_eq!(committed(&db).1, ["first"]);
+        assert!(!store.halted());
+    }
+
+    /// A write halting the hub in a batch rolls the batch back, every write
+    /// in it answered halted.
+    #[test]
+    fn a_halt_in_a_batch_undoes_it_all() {
+        let (_dir, db, store) = made();
+        let before = committed(&db);
+        let first = writing(&store, |store, tx| {
+            pending(store, 2);
+            event(tx, "first")
+        });
+        let second = store.write(|tx| {
+            event(tx, "second")?;
+            Err::<(), _>(Error::Halted)
+        });
+        assert!(matches!(second, Err(Error::Halted)));
+        assert!(matches!(first.join().unwrap(), Err(Error::Halted)));
+        assert!(store.halted());
+        assert_eq!(committed(&db), before);
+        assert!(matches!(store.read(|_| Ok(())), Err(Error::Halted)));
+    }
+
+    /// A batch whose transaction ends under it halts the hub alike.
+    #[test]
+    fn a_batch_ended_under_it_halts() {
+        let (_dir, db, store) = made();
+        let before = committed(&db);
+        let first = writing(&store, |store, tx| {
+            pending(store, 2);
+            event(tx, "first")
+        });
+        let second = store.write(|tx| Ok(tx.execute_batch("ROLLBACK")?));
+        assert!(matches!(second, Err(Error::Halted)), "{second:?}");
+        assert!(matches!(first.join().unwrap(), Err(Error::Halted)));
+        assert_eq!(committed(&db), before);
+    }
+
+    /// A write panicking in a batch undoes its own writes alone, the batch
+    /// committed and the panic resumed.
+    #[test]
+    fn a_panic_in_a_batch_undoes_itself_alone() {
+        let (_dir, db, store) = made();
+        let first = writing(&store, |store, tx| {
+            pending(store, 2);
+            event(tx, "first")
+        });
+        let panicking = store.clone();
+        let second = thread::spawn(move || {
+            panicking.write(|tx| -> Result<(), Error> {
+                event(tx, "second")?;
+                panic!("a write's bug");
+            })
+        });
+        assert!(second.join().is_err());
+        first.join().unwrap().unwrap();
+        assert_eq!(committed(&db).1, ["first"]);
+        assert!(!store.halted());
+        store.write(|tx| event(tx, "after")).unwrap();
+        assert_eq!(committed(&db).1, ["first", "after"]);
+    }
+
+    /// A read between the writes of a batch sees them, and is answered
+    /// once they are committed, not before: what it tells is durable. The
+    /// write count checked meanwhile is the batch's.
+    #[test]
+    fn a_read_in_a_batch_is_answered_once_it_is_committed() {
+        let (_dir, db, store) = made();
+        // A write asked, not yet run: the batch is left open for it.
+        let coming = Pending::new(&store.pending);
+        let first = writing(&store, |_, tx| event(tx, "first"));
+        pending(&store, 1);
+        let reading = |current: bool| {
+            let (read, reads) = std::sync::mpsc::channel();
+            let store = store.clone();
+            let reading = thread::spawn(move || {
+                let count = |c: &Connection| -> Result<i64, Error> {
+                    let count = c.query_row("SELECT count(*) FROM events", [], |r| r.get(0))?;
+                    read.send(()).unwrap();
+                    Ok(count)
+                };
+                match current {
+                    true => store.read_current(count),
+                    false => store.read(count),
+                }
+            });
+            reads.recv().unwrap();
+            reading
+        };
+        let (read, current) = (reading(false), reading(true));
+        thread::sleep(Duration::from_millis(50));
+        assert!(!first.is_finished() && !read.is_finished() && !current.is_finished());
+        assert!(committed(&db).1.is_empty());
+        drop(coming);
+        store.write(|tx| event(tx, "last")).unwrap();
+        first.join().unwrap().unwrap();
+        assert_eq!(read.join().unwrap().unwrap(), 1);
+        assert_eq!(current.join().unwrap().unwrap(), 1);
+        assert_eq!(committed(&db).1, ["first", "last"]);
+        assert!(!store.halted());
+    }
+
+    /// A batch that can't begin, the file's writer another, is refused to
+    /// the write alone, no batch left open, nothing halted: the next write
+    /// commits.
+    #[test]
+    fn a_batch_that_cannot_begin_fails_its_write_alone() {
+        let (_dir, db, store) = made();
+        store
+            .inner
+            .lock()
+            .unwrap()
+            .conn
+            .busy_timeout(Duration::ZERO)
+            .unwrap();
+        let other = Connection::open(&db).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let busy = store.write(|tx| event(tx, "busy"));
+        assert!(matches!(busy, Err(Error::Storage(_))), "{busy:?}");
+        assert_eq!(store.pending.load(Ordering::SeqCst), 0);
+        assert!(store.inner.lock().unwrap().open.is_none());
+        assert!(!store.halted());
+        other.execute_batch("ROLLBACK").unwrap();
+        store.write(|tx| event(tx, "after")).unwrap();
+        assert_eq!(committed(&db).1, ["after"]);
+    }
 
     /// The grants left unreleased are found by their index, the grants
     /// released never read.

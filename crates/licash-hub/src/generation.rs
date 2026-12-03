@@ -27,7 +27,7 @@ use std::{io::Write, path::Path};
 
 use licash_store::Kind;
 use rand_core::{OsRng, RngCore};
-use rusqlite::{Connection, OptionalExtension, Transaction};
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::{
     derived, keyset_rows_in, read_seed,
@@ -168,7 +168,7 @@ fn stamp(conn: &Connection) -> Result<Option<[u8; 32]>, Error> {
     }
 }
 
-fn put(tx: &Transaction<'_>, id: &[u8; 32]) -> Result<(), rusqlite::Error> {
+fn put(tx: &Connection, id: &[u8; 32]) -> Result<(), rusqlite::Error> {
     tx.execute(
         "INSERT OR REPLACE INTO generation (one, id, created_at) VALUES (1, ?1, ?2)",
         rusqlite::params![id, store::now()],

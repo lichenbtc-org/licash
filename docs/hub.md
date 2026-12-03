@@ -53,8 +53,9 @@ tells how long each request waited for a worker thread and ran there
 the network), each offer and release by stage, in microseconds, with
 counts of inputs and outputs alone, and each use of the ledger (`ledger
 written`, `ledger read`) with where it was asked from, its wait for the one
-connection all share, its run and its commit (`waited_us`, `ran_us`,
-`committed_us`).
+connection all share, its run, its commit and its wait for another's
+commit (`waited_us`, `ran_us`, `committed_us`, `settled_us`), and the
+writes of the batch it committed, if it did (`batch`).
 
 `dashboard` draws the hub's dashboard in the terminal: payments by kind
 (transfers, locks, deposits, and Lightning out and in recorded by earlier
@@ -237,6 +238,15 @@ restore must fit within it. So must it fit within the window to answer a
 challenge of a proof the hub asserted (12 blocks on signet, 144 on
 Mutinynet), which its holder may publish at any block of the challenge
 window: unanswered, it pays the claim all it asks and the hub's reserve.
+
+The ledger's writes are committed together: those asked while one runs
+join its batch, and the last of them commits it with one fsync (or the one
+ending at 64 writes, or 10 ms past the first's end); those asked while it
+commits make the next. Each is answered once its batch is durable, as a
+read that saw one is; one failing undoes itself alone. A batch that fails
+to commit, or whose transaction SQLite ends under it (as on a full disk),
+halts the hub, as answers may have been read from it: free the space and
+restart it.
 
 Never replace `<data>/hub.sqlite` while the hub runs: the hub halts, and
 `/health` answers 503, until it is restarted. There is no migration: a

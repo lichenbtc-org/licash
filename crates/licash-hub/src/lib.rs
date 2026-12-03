@@ -55,7 +55,7 @@ use licash::{
 };
 use licash_api::Code;
 use rand_core::{OsRng, RngCore};
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Savepoint};
 use serde::{Deserialize, Serialize};
 use store::{now, setup_io, Store};
 
@@ -902,7 +902,7 @@ impl Hub {
 
 /// Keep `unlock`, the released grant `id`'s, in the ledger: once, the
 /// same if kept already.
-fn keep_unlock(tx: &Transaction<'_>, id: &[u8; 32], unlock: &Unlock) -> Result<(), Error> {
+fn keep_unlock(tx: &Savepoint<'_>, id: &[u8; 32], unlock: &Unlock) -> Result<(), Error> {
     tx.execute(
         "INSERT INTO released_unlocks (id, unlock) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
         params![id, unlock],
@@ -910,7 +910,7 @@ fn keep_unlock(tx: &Transaction<'_>, id: &[u8; 32], unlock: &Unlock) -> Result<(
     Ok(())
 }
 
-fn notify(tx: &Transaction<'_>, notice: &Notice) -> Result<(), Error> {
+fn notify(tx: &Savepoint<'_>, notice: &Notice) -> Result<(), Error> {
     let json = serde_json::to_string(notice).expect("notices serialize");
     tx.execute(
         "INSERT INTO events (at, kind, json) VALUES (?1, ?2, ?3)",
@@ -1495,7 +1495,7 @@ impl Hub {
 }
 
 /// Whether `output` was issued or reserved before, under any keyset.
-fn issued(tx: &Transaction<'_>, output: &Output) -> Result<bool, Error> {
+fn issued(tx: &Savepoint<'_>, output: &Output) -> Result<bool, Error> {
     Ok(tx
         .query_row(
             "SELECT 1 FROM issued WHERE blinded = ?1",
@@ -1511,7 +1511,7 @@ fn issued(tx: &Transaction<'_>, output: &Output) -> Result<bool, Error> {
 /// claim on Bitcoin holds one of them. The one way notes are retired by a
 /// spend, so that none is retired by a spend no dispute could cite.
 fn retire(
-    tx: &Transaction<'_>,
+    tx: &Savepoint<'_>,
     id: &ProposalId,
     spend: &citable::Citable<'_>,
 ) -> Result<Option<[u8; 32]>, Error> {

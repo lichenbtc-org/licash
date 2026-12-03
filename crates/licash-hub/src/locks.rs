@@ -22,7 +22,7 @@ use licash::{
     spend::{lock_hash, Output, Proposal, ProposalId, TimedLock, TimedTerms},
     unlink::Nonce,
 };
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Savepoint};
 use serde::{Deserialize, Serialize};
 
 use crate::citable::Citable;
@@ -737,7 +737,7 @@ impl Hub {
 impl Hub {
     /// Check `terms` against the hub's chain and timing: the height by
     /// which it decides the lock, expired at depth, with its reaction.
-    fn admit(&self, tx: &Transaction<'_>, terms: &TimedTerms) -> Result<u32, Error> {
+    fn admit(&self, tx: &Savepoint<'_>, terms: &TimedTerms) -> Result<u32, Error> {
         let t = self.policy.timing;
         let checkpoint =
             checkpoint_of(tx, terms.checkpoint())?.ok_or(Refusal::Checkpoint("unknown"))?;
@@ -774,7 +774,7 @@ impl Hub {
     /// retired. Its preimage is known if an activation published it.
     fn record(
         &self,
-        tx: &Transaction<'_>,
+        tx: &Savepoint<'_>,
         signed: &SignedProposal,
         certificate: &Certificate,
         amount: Msat,
@@ -906,7 +906,7 @@ impl Hub {
     /// and book the hub's `income` of them.
     fn issue(
         &self,
-        tx: &Transaction<'_>,
+        tx: &Savepoint<'_>,
         id: &ProposalId,
         keyset: &licash::note::Keyset,
         outputs: &[Output],
