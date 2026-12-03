@@ -46,9 +46,10 @@ screen (`ui/Setup.kt`), in Home's place:
    recommended. None found says "No hubs available".
 3. **Fund.** "Send at least 50,000 sat. It opens your vault and covers its
    reserve and fees.": one figure at every hub; under it, from the first
-   hub's live terms, where it goes ("Of 50,000 sat, about 15,000 sat joins
-   your balance", the reserve that comes back and the flat opening fee, so
-   sending more puts more of it into the balance); folded under "How much to
+   hub's live terms, where it goes ("Of 50,000 sat, about 40,000 sat joins
+   your balance: about 15,000 sat to spend and 25,000 sat in reserve until
+   the vault ends", then the flat opening fee, so sending more puts more of
+   it into the balance); folded under "How much to
    send", a bit more than she expects to spend, the vault sized by the
    deposit, room to swap some out later to receive more; the address as a
    QR code with a copy button, and where it stands (Waiting, Seen, In a block,
@@ -76,7 +77,8 @@ screen (`ui/Setup.kt`), in Home's place:
    protected amount, what goes into the balance and its hub, kept in
    sight until it protects.
 6. **Ready.** Said once, with a check drawn and a haptic, and what joined
-   the balance beside the reserve kept until the vault ends. Shown at once
+   the balance to spend beside the reserve, in it too, held until the vault
+   ends. Shown at once
    from wherever she is, but Send or Receive, where a line at the top says
    "Your vault is ready" instead. A vault opened without the guide, seen
    turning on while the app is open, is said the same on a page of its own.
@@ -100,6 +102,18 @@ several coins at once), as does a tap on what Receive says it received.
 
 Home is the balance, a gauge of how much of it is protected, one line while
 something is going on, at most one suggested next step, Receive and Send.
+The balance counts the reserve of each contract whose price is paid (its
+funding spending her coin, or buried) until it is over or a forced close
+past giving up spends it on fees: hers, on Bitcoin, but not to spend until
+it ends, so opening a contract takes only its cost from the balance. The
+gauge draws it in its own color within what is protected, and a line under
+it says it in words ("25,000 sat in reserve"); behind the balance it is a
+row of its own, "In reserve", apart from what contracts cover. A payment
+finding too little says the reserve counted is not to spend. Each
+contract's reserve is read from its stored terms, never fetched; one this
+build cannot read (opened under RISC Zero) is not counted. Balance samples
+for Stats do not record it. At its end the reserve leaves the balance until
+it comes back, as notes or on Bitcoin.
 A payment to someone else under way (to a payment code, or a Lightning
 invoice not failed) is out of the balance from the start, its change alone
 counted as pending; moves between hubs and payouts on Bitcoin, which may be
@@ -160,7 +174,7 @@ wallet has looked, as the one asked alone did before.
 
 Protection is offered for a coin at a trusted hub that takes it whole in
 the smallest vault it fills, its fee and interest (not its reserve, which
-comes back) no more than half the coin: the largest vault first, then the
+stays hers, in the balance) no more than half the coin: the largest vault first, then the
 cheapest. Home says when bitcoin paid to the wallet waits outside the
 balance and no protection is offered for it ("N sat onchain", its card's
 button "See it"); it
@@ -457,8 +471,8 @@ contact's wallet, or by one whose shared code is a contact's, says "To" or
 "From" that contact on its line.
 
 A contract is three lines of the history: "Protection", its price paid on
-Bitcoin, its details splitting it into the cost and the reserve that comes
-back, listed from the start of its opening ("Being set up" while it is
+Bitcoin, its details splitting it into the cost and the reserve ("Reserve,
+stays yours", read from its stored terms), listed from the start of its opening ("Being set up" while it is
 opened, Home showing its steps instead, then confirming until its funding
 is in a block; failed with why if given up before its funding was signed,
 nothing taken, or if its funding can never confirm); "From onchain, protected", the rest of the coin it took, issued back
@@ -640,8 +654,9 @@ the hub funding only what makes it a cap: the least, 131,071 sat, or under
 512 sat more; a hub may bound the cap by the coin paying, as it announces),
 how long it lasts, its cost, the reserve, "Into your balance" (her part)
 and what pays it ("Paid with" the coin onchain, or "From your balance" the
-coin bought), its (i) summing the coin up (cost, reserve that comes back,
-her part and what is left over to the network fee) with the opening fee
+coin bought), its (i) summing the coin up (cost, her part into the balance
+to spend, the reserve into it held until the protection ends, and what is
+left over to the network fee) with the opening fee
 said the same at any size; one line of what it asks of her, opening the app
 now and then and before the day it ends; then one button. Under More, a
 slider chooses how long it lasts (at first half a year), the hub's part and
@@ -666,7 +681,7 @@ coin quoted must still open the contract quoted, else it is quoted again.
 Once the coin arrives, Protect opens on it. Priced live as the
 hub prices it: its cost (the hub's opening fee and its yearly interest on each
 part, itemized on a tap, the opening fee said flat with its share of this
-cover and of one four times larger) apart from her reserve, "refundable", each with an
+cover and of one four times larger) apart from her reserve, "stays yours", each with an
 (i) saying what it is. Its button says "Protect for" the cost, or "Add for"
 it when offered for a coin on Bitcoin (titled "Add to balance, protected":
 the coin is safe already on Bitcoin, what it gains is being spendable in

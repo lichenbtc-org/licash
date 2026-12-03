@@ -201,7 +201,12 @@ pending or uncounted funds; `balance --details` adds the full per-hub
 breakdown. Coins found on Bitcoin and free to send or move show on a line
 of their own, `on Bitcoin`, outside the total and its `--json` rows until
 `onchain move` makes them notes: as the last scan found them, since
-`balance` reads no chain. `pay` reports where the payment went (kept at the hub, or sent
+`balance` reads no chain. Reserves in contracts show on a line of their
+own too, `in reserve`, outside the total and its `--json` rows: hers, not
+to spend until each contract ends. A contract's reserve counts from its
+funding buried until it is over, judged at the highest tip its hubs last
+said, as read from its stored terms (one this build cannot read is not
+counted). `pay` reports where the payment went (kept at the hub, or sent
 to the mailbox) and the fee bound (sat and a percentage of the payment),
 not whether the recipient has collected it yet; `payment deliver` says how many
 payments are still on their way.
