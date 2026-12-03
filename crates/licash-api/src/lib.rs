@@ -1185,6 +1185,47 @@ pub struct Contracts {
     /// said while it opens them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub full: bool,
+    /// The windows of a recovery without the hub, as it quotes them now:
+    /// none said by hubs before they chose their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<ContractWindows>,
+}
+
+/// The windows of a recovery without a hub, in blocks, as it quotes its
+/// contracts now: each hub chooses its own, longer to be sure to respond
+/// and prove in, shorter to recover its holders sooner. A hint to choose a
+/// hub by: its offer is what binds, and each contract keeps the windows it
+/// opened with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractWindows {
+    /// Blocks the hub has to respond to her request in, at least: she may
+    /// give it more.
+    pub response: u32,
+    /// Blocks she has to contest its response in.
+    pub contest: u32,
+    /// Blocks from its response to its assertion's deadline: its proof
+    /// made and its assertion confirmed.
+    pub assert: u32,
+    /// Blocks she has to challenge its assertion in.
+    pub challenge: u32,
+    /// Blocks it has to answer her challenge in.
+    pub answer: u32,
+}
+
+impl ContractWindows {
+    /// The most blocks a recovery's dispute lasts from her request: each
+    /// window in turn, run to its end.
+    pub fn exit_blocks(&self) -> u32 {
+        [
+            self.response,
+            self.contest,
+            self.assert,
+            self.challenge,
+            self.answer,
+        ]
+        .into_iter()
+        .fold(0, u32::saturating_add)
+    }
 }
 
 /// Whether a hub has room for a new contract now, as its info says: a

@@ -1554,6 +1554,38 @@ fn a_hubs_room_for_a_contract_is_unknown_and_open_unless_it_says() {
     assert_eq!(Room::of(false, None), Room::Open);
 }
 
+/// A hub says the windows of a recovery without it, which each hub
+/// chooses; one before they chose them says none, and its info reads.
+#[test]
+fn a_hubs_recovery_windows_are_said_or_unknown() {
+    let sent = format!(r#"{{"mock":false,"range":{RANGE}}}"#);
+    let read: Contracts = serde_json::from_str(&sent).unwrap();
+    assert_eq!(read.windows, None);
+    assert_eq!(serde_json::to_string(&read).unwrap(), sent);
+    // Bitcoin's network's by default: a day to respond, contest, assert
+    // and answer in, two to challenge in, six days in all.
+    let windows = licash_api::ContractWindows {
+        response: 144,
+        contest: 144,
+        assert: 144,
+        challenge: 288,
+        answer: 144,
+    };
+    assert_eq!(windows.exit_blocks(), 864);
+    let said = Contracts {
+        windows: Some(windows),
+        ..read
+    };
+    assert_eq!(json(&said), said);
+    let sent = serde_json::to_value(said).unwrap();
+    assert_eq!(sent["windows"]["challenge"], 288, "{sent}");
+    let most = licash_api::ContractWindows {
+        response: u32::MAX,
+        ..windows
+    };
+    assert_eq!(most.exit_blocks(), u32::MAX);
+}
+
 #[test]
 fn a_hubs_contract_range_is_required_and_prices_the_hubs_part_by_the_year() {
     // Without one, a hub's contracts unread: it offers no terms.
@@ -1578,6 +1610,7 @@ fn a_hubs_contract_range_is_required_and_prices_the_hubs_part_by_the_year() {
         range,
         funds: Some(0),
         full: false,
+        windows: None,
     };
     assert_eq!(json(&offered), offered);
 
