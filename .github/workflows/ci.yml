@@ -587,6 +587,41 @@ jobs:
         env:
           LICASH_REGTEST_ARCHIVE: ${{ runner.temp }}/contracts.tar.zst
         run: regtest/run.sh --partition slice:${{ matrix.shard }}/4
+  # Main's caches, the newest of each kind kept. Actions keeps 10 GB of
+  # them for the repository, the least recently used evicted past that,
+  # and a changed lock file has each Rust job save its cache anew beside
+  # the old one: left, the old ones push out the others (the prover's, an
+  # hour to build again).
+  caches:
+    if: always() && github.ref == 'refs/heads/main'
+    needs: [rust, apps, stack-cache, sp1, hub-image, android, e2e, app-e2e, regtest-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --limit 1000 \
+            --sort created_at --order desc --json id,key --jq '.[] | "\(.id) \(.key)"' |
+            while read -r id key; do
+              # A cache's kind: its key without its hashes (Swatinem/rust-cache
+              # ends its keys with two: its toolchain's and its lock file's).
+              case $key in
+                v0-rust-*) kind=${key%-*-*} ;;
+                *) kind=${key%-*} ;;
+              esac
+              if [[ " ${seen:-} " == *" $kind "* ]]; then
+                echo "Deleting $key, older than another $kind"
+                gh cache delete "$id" --repo "$GITHUB_REPOSITORY"
+              else
+                seen="${seen:-} $kind"
+              fi
+            done
+          gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" \
+            --jq '"\(.active_caches_count) caches, \(.active_caches_size_in_bytes / 1e9) GB"'
+
   # Publishing, from main only, once every job above passed: the services'
   # images to ghcr.io, the app to the main-build prerelease. Versioned
   # releases are left for later.
