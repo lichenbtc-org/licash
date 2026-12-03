@@ -25,9 +25,11 @@ pub enum Kind {
     Hub,
     /// A move of notes from one hub to another, through a swap provider.
     Swap,
-    /// A payment from one hub to an invoice of another, over Lightning:
-    /// no longer made, as hubs pay and make no invoices, and kept for the
-    /// moves recorded before.
+    /// A provider's invoice paying the wallet at a hub, paid through a
+    /// provider from notes at a hub: out to Lightning and back, settled in
+    /// notes by providers paying their receipts so, no Lightning payment
+    /// made. Before 2026-11-27, an invoice of a hub's gateway, or paid
+    /// through one.
     Lightning,
     /// A payout on Bitcoin to a deposit address of a hub, through a swap
     /// provider: out of Licash and back in.

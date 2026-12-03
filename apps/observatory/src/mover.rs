@@ -19,8 +19,13 @@ use std::{
 
 use bitcoin::{BlockHash, FeeRate};
 use licash_chain_client::Source;
-use licash_wallet::{DepositState, Msat, PayoutState, SwapLimits, SwapState, Transport, Wallet};
+use licash_wallet::{
+    DepositState, InvoiceState, LockState, Msat, Payable, PayoutState, SwapLimits, SwapState,
+    Transport, Wallet,
+};
 use rand_core::{OsRng, RngCore};
+use serde::Serialize;
+use serde_json::Value;
 
 use crate::{
     budget::{self, Budget, Kind},
@@ -32,11 +37,10 @@ use crate::{
 /// How often the mover looks whether a move is due.
 const TICK: Duration = Duration::from_secs(20);
 
-/// Why no move over Lightning is made: hubs pay and make no invoices, and
-/// a provider's invoice is not paid through another provider, so no route
-/// starts and ends in Licash. Its kind stays for the moves recorded before.
-const NO_LIGHTNING: &str =
-    "hubs pay and make no Lightning invoices, and no route over Lightning stays in Licash";
+/// The blocks a wallet's lock paying an invoice in notes outlives the tip
+/// by beyond the provider's own ([`licash_api::swaps::Notes::blocks`]), as
+/// the wallet locks.
+const IN_NOTES_MARGIN: u32 = 3;
 
 /// How often moves left under way are taken on again.
 const RESUME_EVERY: Duration = Duration::from_secs(10 * 60);
@@ -232,10 +236,107 @@ struct Plan {
     source: String,
     target: String,
     via: Option<String>,
-    /// The provider taking the deposit of a move out on Bitcoin and back.
-    deposit_via: Option<String>,
+    /// The provider of the move's way back into Licash: taking the deposit
+    /// of a move out on Bitcoin and back, or making the invoice of a move
+    /// over Lightning and back.
+    into_via: Option<String>,
     amount: Msat,
     quoted: Msat,
+}
+
+/// A move over Lightning and back into Licash: an invoice `receiver` makes
+/// for the wallet at `to`, paid through `payer` for a lock at `from`, in
+/// notes, no Lightning payment made.
+struct LightningRoute<'a> {
+    receiver: &'a Live<ProviderTerms>,
+    payer: &'a Live<ProviderTerms>,
+    from: &'a Live<HubTerms>,
+    to: &'a Live<HubTerms>,
+    /// What the invoice pays the wallet.
+    amount: Msat,
+    /// What it costs: the receiver's fee, the payer's and the hub's on the
+    /// lock.
+    quoted: Msat,
+}
+
+/// Whether `hubs`, addresses, name the hub whose info writes its address
+/// as `address`.
+fn names(hubs: &[impl Serialize], address: &Value) -> bool {
+    (hubs.iter()).any(|a| serde_json::to_value(a).is_ok_and(|a| &a == address))
+}
+
+/// What the provider of `terms` can lock to a client at the hub of
+/// `address`, if it swaps there.
+fn stock_at(terms: &ProviderTerms, address: &Value) -> Option<Msat> {
+    (terms.hubs.iter()).find_map(|(at, max)| (at == address).then_some(*max))
+}
+
+/// The routes over Lightning that start and end in Licash, by the terms of
+/// `network`: an invoice of a provider's receipts for the wallet at a hub
+/// it pays them in notes at ([`licash_api::swaps::Notes::hubs`]), added to
+/// the wallet (`added`, by id), paid through a provider paying that node's
+/// invoices in notes, itself or its peer, for a lock at a hub where
+/// `locking` gives the hub's fee on what it locks, if the wallet holds both
+/// there. An invoice that would be paid over Lightning is no route: the
+/// observatory has no node to receive or pay with. Within `limits`: what the
+/// move costs at most, and the blocks the lock outlives the tip by.
+fn lightning_routes<'a>(
+    network: &'a Network,
+    amount: Msat,
+    limits: SwapLimits,
+    added: impl Fn(&str) -> bool,
+    locking: impl Fn(&str, Msat) -> Option<Msat>,
+) -> Vec<LightningRoute<'a>> {
+    let mut routes = Vec::new();
+    for receiver in &network.providers {
+        let (Some(receive), Some(ln)) = (&receiver.terms.receive, &receiver.terms.lightning) else {
+            continue;
+        };
+        let amount = amount.max(receive.min);
+        let asks = receive.asks(amount);
+        for to in network.hubs.iter().filter(|h| added(&h.id)) {
+            let Some(address) = &to.terms.address else {
+                continue;
+            };
+            // Its receipts' node, paid in notes at that hub.
+            let Some(own) = ln.notes.iter().find(|n| names(&n.hubs, address)) else {
+                continue;
+            };
+            let stock = stock_at(&receiver.terms, address).unwrap_or_default();
+            if amount > receive.max || amount > stock {
+                continue;
+            }
+            for payer in &network.providers {
+                let mut paid_in_notes = payer.terms.lightning.iter().flat_map(|l| &l.notes);
+                let Some(notes) = paid_in_notes.find(|n| n.node == own.node) else {
+                    continue;
+                };
+                if notes.blocks.saturating_add(IN_NOTES_MARGIN) > limits.margin {
+                    continue;
+                }
+                let locked = notes.pays(asks);
+                for from in &network.hubs {
+                    let takes = (from.terms.address.as_ref())
+                        .is_some_and(|a| stock_at(&payer.terms, a).is_some());
+                    let Some(lock_fee) = takes.then(|| locking(&from.id, locked)).flatten() else {
+                        continue;
+                    };
+                    let quoted = locked.saturating_sub(amount).saturating_add(lock_fee);
+                    if quoted <= limits.fee {
+                        routes.push(LightningRoute {
+                            receiver,
+                            payer,
+                            from,
+                            to,
+                            amount,
+                            quoted,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    routes
 }
 
 /// Why no move of a kind was made now.
@@ -372,8 +473,7 @@ impl<T: Transport + 'static> Mover<T> {
     fn enabled(&self, kind: Kind) -> bool {
         match kind {
             Kind::Chain => self.moving.chain.is_some(),
-            Kind::Lightning => false,
-            Kind::Hub | Kind::Swap => true,
+            Kind::Hub | Kind::Swap | Kind::Lightning => true,
         }
     }
 
@@ -497,7 +597,7 @@ impl<T: Transport + 'static> Mover<T> {
         let plan = match kind {
             Kind::Hub => self.plan_hub(network),
             Kind::Swap => self.plan_swap(network).await,
-            Kind::Lightning => Err(Skipped::NoRoute(NO_LIGHTNING.into())),
+            Kind::Lightning => self.plan_lightning(network),
             Kind::Chain => self.plan_chain(network),
         }?;
         let month = self
@@ -534,7 +634,7 @@ impl<T: Transport + 'static> Mover<T> {
             source: hub.id.clone(),
             target: hub.id.clone(),
             via: None,
-            deposit_via: None,
+            into_via: None,
             amount,
             quoted: *fee,
         })
@@ -618,9 +718,38 @@ impl<T: Transport + 'static> Mover<T> {
             source: from.id.clone(),
             target: to.id.clone(),
             via: Some(provider.id.clone()),
-            deposit_via: None,
+            into_via: None,
             amount: quote.amount,
             quoted: quote.fee.saturating_add(lock_fee),
+        })
+    }
+
+    /// Out of a hub over Lightning and back into one, through providers
+    /// paying a provider's receipts in notes: estimated from their terms,
+    /// as the invoice is asked for only once the move is made.
+    fn plan_lightning(&self, network: &Network) -> Result<Plan, Skipped> {
+        let available = self.available();
+        let amount = self.moving.amount;
+        let added = |id: &str| self.added.contains_key(id);
+        let locking = |id: &str, locked: Msat| {
+            let fee = self.wallet.lock_fee(self.url(id), locked).ok()?;
+            let held = available.get(id).copied().unwrap_or_default();
+            (held >= locked.saturating_add(fee)).then_some(fee)
+        };
+        let routes = lightning_routes(network, amount, self.limits(amount), added, locking);
+        let route = pick(&routes).ok_or_else(|| {
+            Skipped::NoRoute(format!(
+                "no provider pays a provider's invoice of {amount} in notes, from a hub holding it"
+            ))
+        })?;
+        Ok(Plan {
+            kind: Kind::Lightning,
+            source: route.from.id.clone(),
+            target: route.to.id.clone(),
+            via: Some(route.payer.id.clone()),
+            into_via: Some(route.receiver.id.clone()),
+            amount: route.amount,
+            quoted: route.quoted,
         })
     }
 
@@ -734,8 +863,90 @@ impl<T: Transport + 'static> Mover<T> {
                     }
                 }
             }
-            Kind::Lightning => Err(NO_LIGHTNING.into()),
+            Kind::Lightning => self.carry_lightning(plan, (from, to)).await,
             Kind::Chain => self.carry_chain(plan, (from, to), progress).await,
+        }
+    }
+
+    /// An invoice of the receiving provider's paying the wallet at `to`,
+    /// then paid through the paying provider for a lock at `from`: within
+    /// what was planned, refused, nothing locked, if the invoice and its
+    /// payment now cost more, or would keep the lock's notes from the
+    /// wallet longer than a swap's, should the payment fail. Done once the
+    /// invoice's notes are received.
+    async fn carry_lightning(&self, plan: &Plan, (from, to): (&str, &str)) -> Result<(), String> {
+        let wallet = &self.wallet;
+        let payer = self.provider_url(plan)?;
+        let receiver = self.url_of(plan.into_via.as_deref())?;
+        let mut invoice = (wallet.invoice_through(&receiver, to, plan.amount, None))
+            .await
+            .map_err(said)?;
+        while invoice.request.is_none() {
+            if let InvoiceState::Canceled(why) = &invoice.state {
+                return Err(format!("no invoice: {why}"));
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if let Ok(followed) = wallet.follow_invoice(&invoice.hash).await {
+                invoice = followed;
+            }
+        }
+        let request = invoice.request.clone().unwrap_or_default();
+        let asks = Payable::read(&request).map_err(said)?.amount;
+        let costs = invoice_allowance(plan.quoted, plan.amount, asks).ok_or_else(|| {
+            format!(
+                "the invoice's fee, {}, passes what the move was quoted, {}",
+                crate::format::msat(asks.saturating_sub(plan.amount)),
+                crate::format::msat(plan.quoted)
+            )
+        })?;
+        let quote = (wallet.invoice_quote_via(&payer, from, &request, costs))
+            .await
+            .map_err(said)?;
+        let margin = self.limits(plan.amount).margin;
+        if quote.refund_blocks > margin {
+            return Err(format!(
+                "the payment's lock would return its notes {} blocks on should it fail, more \
+                 than {margin}",
+                quote.refund_blocks
+            ));
+        }
+        // As late as the margin allows, from the quote's tip: a block found
+        // since moves the lock's expiry as much.
+        let latest = quote.expiry.saturating_add(margin - quote.refund_blocks);
+        let paid = wallet
+            .pay_invoice_via_by(&payer, from, &request, costs, latest)
+            .await;
+        let lock = match paid {
+            Ok(lock) => lock.id,
+            Err(licash_wallet::Error::Pending { id, .. }) => id,
+            Err(e) => return Err(said(e)),
+        };
+        loop {
+            match &invoice.state {
+                InvoiceState::Received => return Ok(()),
+                InvoiceState::Canceled(why) => {
+                    return Err(format!("the invoice was not paid: {why}"))
+                }
+                _ => {}
+            }
+            match wallet.follow_lock(&lock).await {
+                Ok(followed) => match (&followed.state, followed.failure) {
+                    (LockState::Refunded | LockState::Abandoned(_), failure) => {
+                        let why = failure.unwrap_or_else(|| "its lock was refunded".into());
+                        return Err(format!("the invoice was not paid: {why}"));
+                    }
+                    (_, Some(failure)) => {
+                        return Err(format!("the provider did not pay: {failure}"))
+                    }
+                    _ => {}
+                },
+                Err(licash_wallet::Error::Pending { .. }) => {}
+                Err(e) => return Err(said(e)),
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if let Ok(followed) = wallet.follow_invoice(&invoice.hash).await {
+                invoice = followed;
+            }
         }
     }
 
@@ -812,7 +1023,7 @@ impl<T: Transport + 'static> Mover<T> {
             source: from.id.clone(),
             target: to.id.clone(),
             via: Some(via.id.clone()),
-            deposit_via: Some(taker.id.clone()),
+            into_via: Some(taker.id.clone()),
             amount: *amount,
             quoted: *quoted,
         })
@@ -832,7 +1043,7 @@ impl<T: Transport + 'static> Mover<T> {
         let wallet = &self.wallet;
         let chain = self.moving.chain.as_ref().ok_or("no chain")?;
         let provider = self.provider_url(plan)?;
-        let taker = self.url_of(plan.deposit_via.as_deref())?;
+        let taker = self.url_of(plan.into_via.as_deref())?;
         // A whole number of sat, as planned.
         let amount = plan.amount.sat_floor();
         let mut deposit = (wallet.deposit_through(&taker, to, amount))
@@ -1022,6 +1233,14 @@ fn payout_allowance(quoted: Msat, amount: u64, pays: u64) -> Option<Msat> {
     quoted.checked_sub(Msat::from_sat(pays.checked_sub(amount)?)?)
 }
 
+/// What paying an invoice asking `asks` may cost, the payer's fee and the
+/// hub's on its lock, for a receipt of `amount` whose move was quoted
+/// `quoted` in all: none if the receipt's fee, as its invoice asks it,
+/// leaves nothing.
+fn invoice_allowance(quoted: Msat, amount: Msat, asks: Msat) -> Option<Msat> {
+    quoted.checked_sub(asks.checked_sub(amount)?)
+}
+
 /// One of `items`, at random.
 fn pick<T>(items: &[T]) -> Option<&T> {
     if items.is_empty() {
@@ -1064,6 +1283,255 @@ mod tests {
         let budget = Skipped::Unaffordable(Msat::sats(100)).retry();
         assert!(route < budget);
         assert!(route >= Duration::from_secs(60), "not a busy loop");
+    }
+}
+
+#[cfg(test)]
+mod lightning_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// Mutinynet's provider as it said itself on 2026-12-03: it makes
+    /// receipts' invoices, and pays them in notes at both its hubs.
+    const PROVIDER: &str = include_str!("../tests/fixtures/provider.json");
+
+    const AMOUNT: Msat = Msat::sats(2_000);
+
+    /// The hub's fee on a lock, as these tests have it.
+    const LOCK_FEE: Msat = Msat::sats(2);
+
+    /// The provider's fee on a receipt of 2,000 sat (1 sat and 1,000 ppm),
+    /// its fee on the 2,003 sat its invoice asks (the same), and the hub's.
+    const QUOTED: Msat = Msat::from_msat(3_000 + 3_003 + 2_000);
+
+    /// The addresses of the two hubs the provider swaps at.
+    fn addresses() -> [Value; 2] {
+        let info: Value = serde_json::from_str(PROVIDER).unwrap();
+        [0, 1].map(|i| info["hubs"][i]["address"].clone())
+    }
+
+    /// The network of those hubs, `hub0` and `hub1`, and of `providers`.
+    fn network(providers: Vec<Live<ProviderTerms>>) -> Network {
+        let hubs = (addresses().into_iter().enumerate())
+            .map(|(i, address)| Live {
+                id: format!("hub{i}"),
+                url: format!("https://hub{i}.example"),
+                terms: HubTerms {
+                    address: Some(address),
+                    ..HubTerms::default()
+                },
+            })
+            .collect();
+        Network { hubs, providers }
+    }
+
+    /// A provider `id` saying the provider's info as `edit` changes it.
+    fn provider(id: &str, edit: impl FnOnce(&mut Value)) -> Live<ProviderTerms> {
+        let mut info: Value = serde_json::from_str(PROVIDER).unwrap();
+        edit(&mut info);
+        Live {
+            id: id.into(),
+            url: format!("https://{id}.example"),
+            terms: terms::provider(&info.to_string()).unwrap(),
+        }
+    }
+
+    /// A provider making no invoices and paying none, as Mutinynet's other
+    /// provider, of no Lightning node.
+    fn swapping_only(id: &str) -> Live<ProviderTerms> {
+        provider(id, |info| {
+            let info = info.as_object_mut().unwrap();
+            info.remove("lightning");
+            info.remove("receive");
+        })
+    }
+
+    /// A provider making no invoices and paying those of `node` in notes
+    /// through its peer, at any hub, for a lock of `blocks`, at a fee of 2
+    /// sat and 2,000 ppm.
+    fn peer(id: &str, node: &str, blocks: u32) -> Live<ProviderTerms> {
+        provider(id, |info| {
+            info.as_object_mut().unwrap().remove("receive");
+            let notes = json!({"node": node, "fee": {"base_msat": 2_000, "ppm": 2_000},
+                "blocks": blocks});
+            info["lightning"]["node"] = json!("02".to_owned() + &"ee".repeat(32));
+            info["lightning"]["notes"] = json!([notes]);
+        })
+    }
+
+    /// The receipts' node of the fixture's provider.
+    fn node() -> String {
+        let info: Value = serde_json::from_str(PROVIDER).unwrap();
+        info["lightning"]["notes"][0]["node"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    type Route = (String, String, String, String, Msat, Msat);
+
+    /// The routes of `network`, sorted, from the wallet holding enough at
+    /// the hubs of `held` alone, within a margin of `margin` blocks and a
+    /// fee of `fee`: receiver, payer, from, to, amount and quote.
+    fn routes(network: &Network, held: &[&str], margin: u32, fee: Msat) -> Vec<Route> {
+        let mut limits = SwapLimits::usual(AMOUNT);
+        (limits.margin, limits.fee) = (margin, fee);
+        let locking = |id: &str, _| held.contains(&id).then_some(LOCK_FEE);
+        let found = lightning_routes(network, AMOUNT, limits, |_| true, locking);
+        let mut routes: Vec<Route> = (found.iter())
+            .map(|r| {
+                let ids = [r.receiver, r.payer].map(|p| p.id.clone());
+                let [receiver, payer] = ids;
+                (
+                    receiver,
+                    payer,
+                    r.from.id.clone(),
+                    r.to.id.clone(),
+                    r.amount,
+                    r.quoted,
+                )
+            })
+            .collect();
+        routes.sort();
+        routes
+    }
+
+    fn route(payer: &str, from: &str, to: &str, quoted: Msat) -> Route {
+        (
+            "a".into(),
+            payer.into(),
+            from.into(),
+            to.into(),
+            AMOUNT,
+            quoted,
+        )
+    }
+
+    #[test]
+    fn a_provider_paying_its_own_receipts_in_notes_moves_both_ways_between_its_hubs() {
+        let network = network(vec![provider("a", |_| {})]);
+        let fee = SwapLimits::usual(AMOUNT).fee;
+        assert_eq!(
+            routes(&network, &["hub0", "hub1"], 200, fee),
+            [
+                route("a", "hub0", "hub0", QUOTED),
+                route("a", "hub0", "hub1", QUOTED),
+                route("a", "hub1", "hub0", QUOTED),
+                route("a", "hub1", "hub1", QUOTED),
+            ]
+        );
+        // Only from where the wallet holds enough.
+        assert_eq!(
+            routes(&network, &["hub1"], 200, fee),
+            [
+                route("a", "hub1", "hub0", QUOTED),
+                route("a", "hub1", "hub1", QUOTED),
+            ]
+        );
+        // Only to the hubs it pays its receipts in notes at, those it trusts.
+        let one = provider("a", |info| {
+            info["lightning"]["notes"][0]["hubs"] = json!([addresses()[1]]);
+        });
+        assert_eq!(
+            routes(&self::network(vec![one]), &["hub0"], 200, fee),
+            [route("a", "hub0", "hub1", QUOTED)]
+        );
+    }
+
+    #[test]
+    fn no_route_is_made_without_a_provider_paying_a_receipt_in_notes() {
+        let fee = SwapLimits::usual(AMOUNT).fee;
+        let held = ["hub0", "hub1"];
+        // Making no invoices and paying none.
+        let network = network(vec![swapping_only("b")]);
+        assert_eq!(routes(&network, &held, 200, fee), []);
+        // Its receipts paid over Lightning only: the observatory has no node.
+        let network = self::network(vec![provider("a", |info| {
+            info["lightning"].as_object_mut().unwrap().remove("notes");
+        })]);
+        assert_eq!(routes(&network, &held, 200, fee), []);
+        // Paying in notes but making no invoices.
+        let network = self::network(vec![provider("a", |info| {
+            info.as_object_mut().unwrap().remove("receive");
+        })]);
+        assert_eq!(routes(&network, &held, 200, fee), []);
+        // Above the provider's stock at the receipt's hub.
+        let network = self::network(vec![provider("a", |info| {
+            info["hubs"][0]["max_msat"] = json!(1_999_999);
+            info["hubs"][1]["max_msat"] = json!(1_999_999);
+        })]);
+        assert_eq!(routes(&network, &held, 200, fee), []);
+        // A hub not added to the wallet is paid into by none.
+        let network = self::network(vec![provider("a", |_| {})]);
+        let found = lightning_routes(
+            &network,
+            AMOUNT,
+            SwapLimits::usual(AMOUNT),
+            |id| id != "hub1",
+            |id, _| (id == "hub0").then_some(LOCK_FEE),
+        );
+        assert!(found.iter().all(|r| r.to.id == "hub0"));
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn a_peer_pays_a_receipt_in_notes_from_a_hub_its_receiver_takes_no_lock_at() {
+        // The receiver at hub1 alone; its peer at both.
+        let receiver = provider("a", |info| {
+            info["hubs"] = json!([info["hubs"][1].clone()]);
+            info["lightning"]["notes"][0]["hubs"] = json!([addresses()[1]]);
+        });
+        let network = network(vec![receiver, peer("p", &node(), 121), swapping_only("b")]);
+        let fee = SwapLimits::usual(AMOUNT).fee;
+        // Its fee on the 2,003 sat asked: 2 sat and 4.006.
+        let quoted = Msat::from_msat(3_000 + 6_006 + 2_000);
+        assert_eq!(
+            routes(&network, &["hub0"], 200, fee),
+            [route("p", "hub0", "hub1", quoted)]
+        );
+        // A lock of its 121 blocks and the wallet's 3, within the margin.
+        assert_eq!(routes(&network, &["hub0"], 124, fee).len(), 1);
+        assert_eq!(routes(&network, &["hub0"], 123, fee), []);
+        // A peer paying another node's invoices pays none of these.
+        let other = "03".to_owned() + &"dd".repeat(32);
+        let receiver = provider("a", |info| {
+            info["hubs"] = json!([info["hubs"][1].clone()]);
+        });
+        let network = self::network(vec![receiver, peer("p", &other, 121)]);
+        assert_eq!(routes(&network, &["hub0"], 200, fee), []);
+    }
+
+    #[test]
+    fn a_route_costing_more_than_a_swap_may_is_not_taken() {
+        let network = network(vec![provider("a", |_| {})]);
+        assert_eq!(routes(&network, &["hub0"], 200, QUOTED).len(), 2);
+        let less = QUOTED.checked_sub(Msat::from_msat(1)).unwrap();
+        assert_eq!(routes(&network, &["hub0"], 200, less), []);
+    }
+
+    /// An invoice's payment may cost what the move was quoted less the
+    /// receipt's fee, as its invoice asks it: nothing, refused, if that fee
+    /// is more, however much more.
+    #[test]
+    fn a_payment_may_cost_what_the_receipts_fee_leaves_of_the_quote() {
+        let (quoted, amount) = (Msat::sats(8), Msat::sats(2_000));
+        let asks = |sat: u64| Msat::sats(2_000 + sat);
+        assert_eq!(
+            invoice_allowance(quoted, amount, asks(3)),
+            Some(Msat::sats(5))
+        );
+        assert_eq!(invoice_allowance(quoted, amount, asks(8)), Some(Msat::ZERO));
+        assert_eq!(invoice_allowance(quoted, amount, asks(9)), None);
+        assert_eq!(invoice_allowance(quoted, amount, Msat::MAX), None);
+        // Asking less than it pays is no receipt's.
+        assert_eq!(invoice_allowance(quoted, amount, Msat::sats(1_999)), None);
+        // To the msat.
+        let asks = Msat::from_msat(2_003_001);
+        assert_eq!(
+            invoice_allowance(quoted, amount, asks),
+            Some(Msat::from_msat(4_999))
+        );
     }
 }
 
