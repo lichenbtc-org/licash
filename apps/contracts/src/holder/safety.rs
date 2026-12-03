@@ -2,6 +2,7 @@
 //! timeout must win promptly on chain for the planned exit time to hold.
 
 use anyhow::{Context as _, Result};
+use licash::base::GraphTerms;
 use licash::spend::ChainProfile;
 use licash_contract::opening::{Context, Holder};
 use licash_wallet::{Transport, Wallet};
@@ -85,15 +86,7 @@ pub(super) fn of_seed(
     tip: u32,
     (exit_margin, timeout_slack): (u32, u32),
 ) -> Result<Safety> {
-    let store = Store::existing(wallet_file)?.context("no contracts")?;
-    let (state, _) = store.state(id)?;
-    let ctx = Context {
-        tip,
-        trust: crate::trust(network)?,
-    };
-    let holder = Holder::load(&state, seed, &ctx)?;
-    let opening = holder.signed()?;
-    let graph = &opening.base.parts().graph;
+    let graph = &signed_graph(seed, network, wallet_file, id, tip)?;
     Ok(Safety::new(
         graph.request_height,
         u32::from(graph.response_window),
@@ -102,6 +95,49 @@ pub(super) fn of_seed(
         u32::from(graph.challenge_window),
         licash::route::forced_span(graph),
     ))
+}
+
+/// The windows of a recovery without the hub of contract `id`, as she
+/// signed them, never the hub's current ones: how long, at most, her
+/// notes take to be back on Bitcoin should she force it closed.
+pub fn windows<T: Transport>(
+    wallet: &Wallet<T>,
+    wallet_file: &std::path::Path,
+    id: &[u8; 32],
+    tip: u32,
+) -> Result<licash_api::ContractWindows> {
+    let seed = wallet.contract_secrets().seed;
+    let g = signed_graph(&seed, wallet.network(), wallet_file, id, tip)?;
+    Ok(windows_of(&g))
+}
+
+fn windows_of(g: &GraphTerms) -> licash_api::ContractWindows {
+    licash_api::ContractWindows {
+        response: u32::from(g.response_window),
+        contest: u32::from(g.contest_window),
+        assert: u32::from(g.assert_window),
+        challenge: u32::from(g.challenge_window),
+        answer: u32::from(g.answer_window),
+    }
+}
+
+/// The terms contract `id` was signed on, from the wallet's store.
+fn signed_graph(
+    seed: &[u8; 32],
+    network: ChainProfile,
+    wallet_file: &std::path::Path,
+    id: &[u8; 32],
+    tip: u32,
+) -> Result<GraphTerms> {
+    let store = Store::existing(wallet_file)?.context("no contracts")?;
+    let (state, _) = store.state(id)?;
+    let ctx = Context {
+        tip,
+        trust: crate::trust(network)?,
+    };
+    let holder = Holder::load(&state, seed, &ctx)?;
+    let opening = holder.signed()?;
+    Ok(opening.base.parts().graph.clone())
 }
 
 #[cfg(test)]

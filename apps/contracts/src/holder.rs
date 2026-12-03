@@ -28,7 +28,7 @@ use std::{collections::HashSet, path::Path};
 
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use bitcoin::OutPoint;
-use licash_contract::opening::{Holder, Out, Quote, Start};
+use licash_contract::opening::{Ceilings, Holder, Out, Quote, Start};
 use licash_contract::wire::{Kind, Wanted};
 use licash_wallet::{SilentCoin, Transport, Wallet};
 
@@ -1055,6 +1055,29 @@ async fn offer_of<T: Transport>(
     Ok(offer)
 }
 
+/// The blocks she gives the hub to respond to her request in on `offer`:
+/// the least it asks, [`RESPONSE_WINDOW`] at least, and long enough for
+/// her publication to confirm deep in.
+fn response_window(offer: &Offer) -> u16 {
+    RESPONSE_WINDOW
+        .max(offer.bounds.response_window)
+        .max(offer.quote.graph.publication_window.saturating_add(2))
+}
+
+/// The windows of a recovery without the hub of a contract on `offer`,
+/// her response window as she asks it: what she weighs before opening
+/// ([`licash_api::ContractWindows::exit_blocks`]).
+pub fn windows(offer: &Offer) -> licash_api::ContractWindows {
+    let g = &offer.quote.graph;
+    licash_api::ContractWindows {
+        response: u32::from(response_window(offer)),
+        contest: u32::from(g.contest_window),
+        assert: u32::from(g.assert_window),
+        challenge: u32::from(g.challenge_window),
+        answer: u32::from(g.answer_window),
+    }
+}
+
 /// Her deadlines on `offer` at `tip`: the close `blocks` ahead, no later
 /// than the hub's bounds allow, the assertion deadline before it, her
 /// window to contest the hub's response before that.
@@ -1080,9 +1103,12 @@ fn wanted(offer: &Offer, tip: u32, blocks: u32) -> Result<Wanted> {
         offer.quote.chain.checkpoint.height(),
         tip.saturating_sub(offer.quote.chain.checkpoint.height())
     );
-    let response_window = RESPONSE_WINDOW
-        .max(bounds.response_window)
-        .max(offer.quote.graph.publication_window.saturating_add(2));
+    let response_window = response_window(offer);
+    let most = Ceilings::of(offer.quote.chain.checkpoint.profile()).window;
+    ensure!(
+        response_window <= most,
+        "the hub asks {response_window} blocks to respond in, more than {most}"
+    );
     let request_height = close_height
         .checked_sub(after_assert(&offer.quote))
         .and_then(|h| h.checked_sub(u32::from(response_window)))
@@ -1866,6 +1892,32 @@ mod tests {
             let timing = Timing::of(profile, crate::hub::terms::RANGE).unwrap();
             (timing.with_work_depth(floor + crate::hub::terms::MAX_EXTRA_WORK)).unwrap()
         };
+        // Of windows a hub chose, over its shortest contract: the longest
+        // wallets take, and the shortest.
+        let chosen = |profile, longest: bool| {
+            use crate::hub::terms::{Windows, MAX_EXTRA_WORK};
+            use licash_contract::opening::WEEK;
+            let floors = licash_contract::opening::Floors::of(profile);
+            let work = u16::try_from(floors.work_depth).unwrap();
+            let timing = Timing::of(profile, crate::hub::terms::RANGE).unwrap();
+            let extra = u16::try_from(MAX_EXTRA_WORK).unwrap();
+            let windows = match longest {
+                true => Windows {
+                    response: Some(WEEK),
+                    assert: Some(Ceilings::of(profile).assert_window - extra),
+                    answer: Some(WEEK),
+                    challenge: Some(WEEK),
+                },
+                false => Windows {
+                    response: Some(RESPONSE_WINDOW),
+                    assert: Some(work + 4),
+                    answer: Some(2),
+                    challenge: Some(floors.challenge_window),
+                },
+            };
+            let timing = timing.with_windows(windows).unwrap();
+            (profile, timing, timing.range().min_blocks)
+        };
         let timings = [regtest, signet, mainnet, mutinynet]
             .into_iter()
             .flat_map(|profile| {
@@ -1874,6 +1926,8 @@ mod tests {
                 [
                     (profile, at_floor, shortest),
                     (profile, deepest(profile), 26_280),
+                    chosen(profile, true),
+                    chosen(profile, false),
                 ]
             });
         for (profile, timing, blocks) in timings {
@@ -1895,6 +1949,11 @@ mod tests {
             let mut endless = offer.clone();
             endless.bounds.lock = u32::MAX;
             assert!(wanted(&endless, u32::MAX - 1, u32::MAX).is_err());
+            // A hub asking longer than a week to respond in: refused.
+            let mut slow = offer.clone();
+            slow.bounds.response_window = licash_contract::opening::WEEK + 1;
+            let refused = wanted(&slow, tip, blocks).unwrap_err().to_string();
+            assert!(refused.contains("1009 blocks to respond in"), "{refused}");
             let wanted = wanted(&offer, tip, blocks).unwrap();
             offer.bounds.check(&wanted, tip).unwrap();
             let (g, c) = (&offer.quote.graph, &offer.quote.chain);
@@ -1915,6 +1974,19 @@ mod tests {
             );
             // A publication confirmed deep enough within the window.
             assert!(window > u32::from(g.publication_window) + 1, "{profile}");
+            // What she weighs before opening: the windows she signs, her
+            // response window as she asks it, at least the hub's.
+            let weighed = windows(&offer);
+            assert_eq!(weighed.response, window, "{profile}");
+            assert!(weighed.response >= u32::from(offer.bounds.response_window));
+            let signed = [
+                window,
+                u32::from(g.contest_window),
+                u32::from(g.assert_window),
+                u32::from(g.challenge_window),
+                u32::from(g.answer_window),
+            ];
+            assert_eq!(weighed.exit_blocks(), signed.iter().sum::<u32>());
         }
         // Regtest's as before; signet's 180 blocks after asserting, and 12
         // to respond; Bitcoin's network's 456, and 144 to respond;
