@@ -1083,6 +1083,16 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                     ));
                 }
             }
+            // Found on Bitcoin, apart from the total (and the JSON rows)
+            // until moved to notes: as found last, no chain read here.
+            let (count, held) = onchain::free(&wallet)?;
+            if held > 0 {
+                lines.push(format!(
+                    "on Bitcoin  {} in {} (onchain move to count it)",
+                    say::sat(held),
+                    onchain::coins(count)
+                ));
+            }
             // Worth protecting, or cashing part out.
             match contract::unprotected(&wallet, &path) {
                 Ok(found) => lines.extend(found.iter().map(|u| {

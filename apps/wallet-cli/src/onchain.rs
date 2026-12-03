@@ -295,6 +295,8 @@ async fn scan(
         true => " (some without tweaks: the fallback addresses only)",
         false => "",
     };
+    // What an earlier scan, or one another command made, found shows too.
+    let (count, held) = free(wallet)?;
     show(
         json,
         json!({
@@ -304,15 +306,33 @@ async fn scan(
             "tweaks": !without,
         }),
         format!(
-            "found {} {} of {}, {} spent; looked up to block {}{behind}{without_text}",
-            found.len(),
-            if found.len() == 1 { "coin" } else { "coins" },
+            "found {} of {}, {} spent; looked up to block {}{behind}{without_text}; holding {} of {}",
+            coins(found.len()),
             crate::say::sat(value),
             spent.len(),
-            scanned.next.saturating_sub(1)
+            scanned.next.saturating_sub(1),
+            coins(count),
+            crate::say::sat(held),
         ),
     );
     Ok(())
+}
+
+/// The coins free to send or move, neither spent in a block nor taken by
+/// a spend of the wallet's in none yet: how many, and their value in sat.
+pub(crate) fn free(wallet: &Wallet<Http>) -> anyhow::Result<(usize, u64)> {
+    let free: Vec<SilentCoin> = (wallet.silent_coins()?.into_iter())
+        .filter(|c| c.spending.is_none())
+        .collect();
+    Ok((free.len(), free.iter().map(|c| c.value).sum()))
+}
+
+/// `count` coins, in words.
+pub(crate) fn coins(count: usize) -> String {
+    match count {
+        1 => "1 coin".into(),
+        n => format!("{n} coins"),
+    }
 }
 
 /// What [`catch_up`] found: the coins found and spent, the blocks fetched,

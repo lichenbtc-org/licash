@@ -2684,8 +2684,25 @@ fn coins_paid_on_bitcoin_are_found_spent_and_moved_to_notes() {
     assert_eq!(values(&scanned["found"]), [2_500, 3_000]);
     assert_eq!(scanned["next"], hub.height() + 1);
     assert_eq!(scan(&alice)["found"], serde_json::json!([]));
+    // Found before, held still: a scan finding nothing says so.
+    let again = ok(onchain(&alice, &["scan"]));
+    assert!(
+        again.starts_with("found 0 coins of 0 sat, 0 spent;")
+            && again.ends_with("; holding 2 coins of 5,500 sat\n"),
+        "{again}"
+    );
     let coins = ok(wallet(&alice, &["onchain", "coins"], None));
     assert!(coins.ends_with("total  5,500 sat\n"), "{coins}");
+    // The balance shows them apart from its total and its JSON rows,
+    // without reading the chain.
+    let notes = json(&alice, &["balance"]);
+    let text = ok(wallet(&alice, &["balance"], None));
+    assert!(
+        text.contains("\non Bitcoin  5,500 sat in 2 coins (onchain move to count it)\n"),
+        "{text}"
+    );
+    assert!(!text.starts_with("balance  5,500 sat"), "{text}");
+    assert_eq!(json(&alice, &["balance"]), notes);
     // The address paid gives way to the next.
     assert_ne!(on_bitcoin(&alice).0, fallback);
 
@@ -2722,6 +2739,12 @@ fn coins_paid_on_bitcoin_are_found_spent_and_moved_to_notes() {
     let fee = 3_000 - spend.output.iter().map(|o| o.value.to_sat()).sum::<u64>();
     let rate = bitcoin::FeeRate::from_sat_per_vb_u32(2);
     assert_eq!(fee, rate.fee_wu(spend.weight()).unwrap().to_sat());
+    // The coin its spend takes, in no block yet, is no longer free.
+    let text = ok(wallet(&alice, &["balance"], None));
+    assert!(
+        text.contains("\non Bitcoin  2,500 sat in 1 coin (onchain move to count it)\n"),
+        "{text}"
+    );
     #[cfg(unix)]
     assert!(
         asked.contains(&format!(
