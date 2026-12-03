@@ -451,6 +451,9 @@ async fn the_pages_show_what_was_seen() {
     .await;
     assert_eq!(status, 200);
     assert!(page.contains("10 sat + 0.10%"), "its terms");
+    // What it advertises, never said as what it holds.
+    assert!(page.contains("Max liquidity offered into hubs"));
+    assert!(!page.contains("holds at"));
 
     let (status, _) = get_page(router.clone(), "/signet/service?id=nobody").await;
     assert_eq!(status, 404);

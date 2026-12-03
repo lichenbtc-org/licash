@@ -87,13 +87,14 @@ alike. Its sections, in order:
   service's fee and limits, and charts them. With two hubs or more, a grid
   gives the cheapest move from each hub into each other.
 - **Liquidity**: a chart over the range of what can move into hubs (the
-  notes providers hold there), out onchain, out to Lightning, and what
-  hubs lend to a contract's opening; then each hub's, with *Full* when it
+  most providers offer to move into each), out onchain, out to Lightning,
+  and what hubs lend to a contract's opening; then each hub's, with *Full* when it
   takes no opening. Liquidity is what services advertise, not a
   reservation.
 - **Hubs** and **Swap providers**: a card for each, with its state, a strip
   of its probes (green all answered, amber some, red none), uptime, its fee
-  for each way it offers at the amount, and a provider's notes at each hub.
+  for each way it offers at the amount, and the most a provider offers to
+  move into each hub (its advertised limit, not what it holds).
 - **Measured moves**: how the observatory's own moves went, by kind, and
   folded, its budget and its latest moves.
 - **Reliability**: each service's probes, uptime and median round trip, and

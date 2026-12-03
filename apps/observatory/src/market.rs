@@ -123,7 +123,7 @@ impl Way {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Pool {
-    /// Notes providers hold at hubs: what moves into a hub, from another,
+    /// The most providers offer to move into hubs: into a hub, from another,
     /// from onchain or from Lightning.
     Notes,
     /// Coins providers can pay out onchain.
@@ -148,7 +148,9 @@ impl Pool {
 
     pub fn about(self) -> &'static str {
         match self {
-            Pool::Notes => "Notes providers hold at hubs, for swaps and receipts into them",
+            Pool::Notes => {
+                "The most providers offer to move into hubs, for swaps and receipts into them"
+            }
             Pool::Coins => "Coins providers can pay out onchain now",
             Pool::Channels => "What providers and hubs can pay over Lightning now",
             Pool::Lending => "What hubs lend to one contract's opening now",
@@ -848,14 +850,18 @@ mod tests {
             .iter()
             .find(|o| o.hub.as_deref() == Some("a"))
             .unwrap();
-        assert_eq!(into_a.max, Some(Msat::sats(300)), "what it holds there");
+        assert_eq!(
+            into_a.max,
+            Some(Msat::sats(300)),
+            "the most it offers there"
+        );
         assert_eq!(into_a.quote(Msat::sats(1_000)), None);
         let into_b = swaps
             .iter()
             .find(|o| o.hub.as_deref() == Some("b"))
             .unwrap();
         assert_eq!(into_b.max, Some(Msat::sats(1_000_000)), "its most");
-        // Its notes at each hub counted once, for swaps and receipts alike.
+        // What it offers into each hub counted once, for swaps and receipts alike.
         assert_eq!(depth(&offers, Pool::Notes, None), Msat::sats(5_000_300));
         assert_eq!(depth(&offers, Pool::Notes, Some("a")), Msat::sats(300));
         // A provider at one hub moves nothing between hubs.

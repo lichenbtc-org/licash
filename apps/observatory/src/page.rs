@@ -635,7 +635,7 @@ fn liquidity(view: &View, market: &Market, here: Here) -> String {
                 viz::bar(
                     "c1",
                     sat_f(into) / deepest,
-                    "Notes providers can move into it"
+                    "The most providers offer to move into it"
                 ),
                 compact(sat_f(into)),
             );
@@ -779,7 +779,9 @@ fn providers(view: &View, market: &Market, here: Here) -> String {
             let deepest = (provider.hubs.iter())
                 .map(|(_, m)| sat_f(*m))
                 .fold(1.0, f64::max);
-            out.push_str("<div class=\"stock\"><span class=\"dim small\">Notes it holds at</span>");
+            out.push_str(
+                "<div class=\"stock\"><span class=\"dim small\">Max liquidity offered into</span>",
+            );
             for (id, stock) in &provider.hubs {
                 let hub = view.hubs.iter().find(|h| &h.id == id);
                 let label = hub.map_or_else(
@@ -792,7 +794,7 @@ fn providers(view: &View, market: &Market, here: Here) -> String {
                     viz::bar(
                         "c1",
                         sat_f(*stock) / deepest,
-                        "Its notes there, against its most"
+                        "The most it offers into this hub, against its largest"
                     ),
                     compact(sat_f(*stock))
                 );
@@ -1442,7 +1444,7 @@ pub fn provider(view: &View, market: &Market, here: Here, provider: &ProviderVie
     }
     out.push_str("<div class=\"split\"><section><h2>Terms</h2>");
     out.push_str(&facts(&terms));
-    out.push_str("<h2>Notes it holds at hubs</h2><ul class=\"urls\">");
+    out.push_str("<h2>Max liquidity offered into hubs</h2><ul class=\"urls\">");
     for (id, max) in &provider.hubs {
         let name = view.hubs.iter().find(|h| &h.id == id).map_or_else(
             || "<span class=\"dim\">A hub not watched</span>".to_owned(),
