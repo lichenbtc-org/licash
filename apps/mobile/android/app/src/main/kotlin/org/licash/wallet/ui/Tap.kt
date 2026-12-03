@@ -49,11 +49,11 @@ private const val PRESENTED_MS = 5 * 60 * 1000L
  * `code`, shown, presented to a payer's phone held against this one, while
  * the app is in sight, for [PRESENTED_MS] at most or until paid: over NFC,
  * with a session in which Bluetooth hands the payment over (Android 12 or
- * later), taken at once and said `taken`. Without Bluetooth the payment
- * comes as for a code scanned.
+ * later), taken at once and said `taken`, in words and as its line of
+ * the history. Without Bluetooth the payment comes as for a code scanned.
  */
 @Composable
-fun Presented(engine: Engine, code: String, taken: (String) -> Unit) {
+fun Presented(engine: Engine, code: String, taken: (String, org.licash.core.Activity) -> Unit) {
     val context = LocalContext.current
     val inSight by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val nfc = remember { NfcAdapter.getDefaultAdapter(context) }
@@ -79,7 +79,7 @@ fun Presented(engine: Engine, code: String, taken: (String) -> Unit) {
                 take = { json ->
                     engine.receive(json, false).fold(
                         {
-                            said("Received ${msat(it.amountMsat)}")
+                            said("Received ${msat(it.amountMsat)}", it)
                             TapStatus.TAKEN
                         },
                         { e ->

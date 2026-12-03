@@ -5,9 +5,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.licash.core.Activity
 import org.licash.core.Contract
 import org.licash.core.ContractState
 import org.licash.core.DonationAddress
+import org.licash.core.Kind
+import org.licash.core.LightningInvoice
+import org.licash.core.State
 
 class ReceiveTest {
     @Test
@@ -201,5 +205,20 @@ class ReceiveTest {
         }
         // On Bitcoin it is hers; a bridge account says whose word it is held on.
         for (way in listOf(Way.BITCOIN, Way.SILENT, Way.ADDRESS)) assertFalse("$way", unprotectedWay(way, emptyList()))
+    }
+
+    @Test
+    fun an_invoice_paid_opens_its_line_of_the_history_as_soon_as_it_is_said() {
+        val paid = LightningInvoice(
+            hash = "ab", hub = "https://hub.example", amountMsat = 5_000uL, request = null, asksMsat = null,
+            state = State.DONE, reason = null,
+        )
+        // Not in the history yet: as the invoice says.
+        val said = invoiceLine(emptyList(), paid)
+        assertEquals(Activity("ab", Kind.INVOICE, State.DONE, 5_000uL, 0uL, "https://hub.example", null), said)
+        // In it: as it has it, not a line of another kind with the same id.
+        val line = said.copy(feeMsat = 7uL, at = 1_700_000_000L)
+        val other = said.copy(kind = Kind.LIGHTNING)
+        assertEquals(line, invoiceLine(listOf(other, line), paid))
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
@@ -132,10 +133,11 @@ internal fun Cheer(
 
 /**
  * Money that came in, said over the screen while `visible`: a check drawn
- * beside `text`, what arrived, from the top and gone again.
+ * beside `text`, what arrived, from the top and gone again. A tap does
+ * `onClick`, if any: opens what it tells of.
  */
 @Composable
-internal fun ReceivedBanner(visible: Boolean, text: String, modifier: Modifier = Modifier) {
+internal fun ReceivedBanner(visible: Boolean, text: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
@@ -145,6 +147,7 @@ internal fun ReceivedBanner(visible: Boolean, text: String, modifier: Modifier =
         val colors = MaterialTheme.colorScheme
         Row(
             Modifier.padding(top = 8.dp).clip(RoundedCornerShape(24.dp)).background(colors.primaryContainer)
+                .then(if (onClick != null) Modifier.clickable(onClickLabel = "Open", onClick = onClick) else Modifier)
                 .padding(start = 12.dp, end = 20.dp, top = 10.dp, bottom = 10.dp).testTag("received-banner"),
             verticalAlignment = Alignment.CenterVertically,
         ) {

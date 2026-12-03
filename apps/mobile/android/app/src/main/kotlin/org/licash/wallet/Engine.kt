@@ -239,9 +239,15 @@ data class AutoBackup(val at: Long?, val problem: String? = null)
 /**
  * Something to tell the user once; `received` if it is money in, and
  * `settled` if it is a line under way that finished as she looked, done
- * (true) or failed (false): those are felt.
+ * (true) or failed (false): those are felt. `activity`, the line of the
+ * history it tells of, if one alone: a tap on what says it opens it.
  */
-data class Event(val text: String, val received: ULong? = null, val settled: Boolean? = null)
+data class Event(
+    val text: String,
+    val received: ULong? = null,
+    val settled: Boolean? = null,
+    val activity: Activity? = null,
+)
 
 /**
  * A contract's terms its owner chose, within its hub's range: up to `cap`
@@ -967,7 +973,7 @@ class Engine(context: Context) {
         }
         for (one in got) {
             AppLog.info("received ${one.amountMsat} msat in the mailbox")
-            notices.tryEmit(Event("Received ${msat(one.amountMsat)}", one.amountMsat))
+            notices.tryEmit(Event("Received ${msat(one.amountMsat)}", one.amountMsat, activity = one))
         }
         return got.isNotEmpty()
     }
@@ -1198,8 +1204,9 @@ class Engine(context: Context) {
         val ui = state.value
         val coins = ui.history.filter { it.kind == Kind.ONCHAIN }
         val told = told ?: (coins + ui.incoming).map { it.id }.toMutableSet().also { told = it }
-        val arrived = coins.filter { told.add(it.id) }.sumOf { it.amountMsat }
-        if (arrived > 0uL) notices.tryEmit(Event("${msat(arrived)} arrived onchain", arrived))
+        val found = coins.filter { told.add(it.id) }
+        val arrived = found.sumOf { it.amountMsat }
+        if (arrived > 0uL) notices.tryEmit(Event("${msat(arrived)} arrived onchain", arrived, activity = found.singleOrNull()))
         val coming = ui.incoming.filter { told.add(it.id) }.sumOf { it.amountMsat }
         if (coming > 0uL) notices.tryEmit(Event("${msat(coming)} on its way onchain"))
     }
@@ -1305,7 +1312,7 @@ class Engine(context: Context) {
         var warned = prefs.warned intersect look.under
         if (foreground) {
             // In sight, said over the screen and felt: what was handed over to finish by itself.
-            for (activity in look.finished) settled(activity)?.let { notices.tryEmit(it) }
+            for (activity in look.finished) settled(activity)?.let { notices.tryEmit(it.copy(activity = activity)) }
         } else {
             for (activity in look.finished) news(activity)?.let { notifier.payment(activity.key, it) }
             for ((key, by) in near) {

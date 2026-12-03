@@ -1,6 +1,7 @@
 package org.licash.wallet.ui
 
 import android.content.ClipData
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -43,10 +45,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.licash.core.Activity
 import org.licash.core.Code
 import org.licash.core.Contract
 import org.licash.core.DonationAddress
 import org.licash.core.ExtraCode
+import org.licash.core.Kind
 import org.licash.core.LightningInvoice
 import org.licash.core.State
 import org.licash.wallet.Engine
@@ -212,10 +216,11 @@ internal fun invoiceWords(amount: ULong, asks: ULong, gets: ULong): String? = li
  * payments over Lightning; for any amount, the wallet's code, paid in
  * notes. The other ways, an address on Bitcoin any wallet pays among them,
  * one tap away in a sheet. Under it,
- * what it is and the amount asked, and nothing else.
+ * what it is and the amount asked, and nothing else. What was received,
+ * once said, opens its line of the history (`open`).
  */
 @Composable
-fun Receive(engine: Engine, back: () -> Unit) {
+fun Receive(engine: Engine, open: (Activity) -> Unit, back: () -> Unit) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var amount by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -246,6 +251,8 @@ fun Receive(engine: Engine, back: () -> Unit) {
         editing = false
     }
     var received by remember { mutableStateOf<String?>(null) }
+    // Its line of the history, if known: a tap on what says it opens it.
+    var receivedLine by remember { mutableStateOf<Activity?>(null) }
     // Which code to be paid at: 0 the wallet's own, else an extra code's
     // number, separate from it, no one able to tell.
     var codeIndex by rememberSaveable { mutableStateOf(0) }
@@ -365,6 +372,7 @@ fun Receive(engine: Engine, back: () -> Unit) {
             when (followed.state) {
                 State.DONE -> {
                     received = "Received ${msat(followed.amountMsat)}"
+                    receivedLine = invoiceLine(ui.history, followed)
                     amount = null
                     memo = null
                     return@LaunchedEffect
@@ -392,7 +400,12 @@ fun Receive(engine: Engine, back: () -> Unit) {
         onDispose { engine.eager = false }
     }
     LaunchedEffect(Unit) {
-        engine.events.collect { event -> if (event.received != null) received = event.text }
+        engine.events.collect { event ->
+            if (event.received != null) {
+                received = event.text
+                receivedLine = event.activity
+            }
+        }
     }
     if (pickingCode) {
         Sheet("Which identity", dismiss = { pickingCode = false }) {
@@ -520,15 +533,24 @@ fun Receive(engine: Engine, back: () -> Unit) {
         ) {
             Spacer(Modifier.height(16.dp))
             received?.let {
-                Cheer(size = 72.dp)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    it,
-                    modifier = Modifier.testTag("received"),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    textAlign = TextAlign.Center,
-                )
+                // Opening its line of the history, once known.
+                val line = receivedLine
+                Column(
+                    Modifier.clip(RoundedCornerShape(20.dp))
+                        .then(if (line != null) Modifier.clickable(onClickLabel = "Open") { open(line) } else Modifier)
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Cheer(size = 72.dp)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        it,
+                        modifier = Modifier.testTag("received"),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 Spacer(Modifier.height(16.dp))
             }
             val pending = !editing && error == null && when {
@@ -595,8 +617,9 @@ fun Receive(engine: Engine, back: () -> Unit) {
                         QrCode(made.qr)
                         // Tapped as well, if turned on.
                         if (engine.prefs.tapToPay && !editing) {
-                            Presented(engine, made.text) {
-                                received = it
+                            Presented(engine, made.text) { said, line ->
+                                received = said
+                                receivedLine = line
                                 amount = null
                             }
                         }
@@ -747,3 +770,19 @@ private fun Waiting() {
         contentAlignment = Alignment.Center,
     ) { CircularProgressIndicator() }
 }
+
+/**
+ * The line of the history of `invoice`, paid: as the history has it, else
+ * as the invoice says until the history does (its page reads it from the
+ * history as it comes).
+ */
+internal fun invoiceLine(history: List<Activity>, invoice: LightningInvoice): Activity =
+    history.find { it.kind == Kind.INVOICE && it.id == invoice.hash } ?: Activity(
+        id = invoice.hash,
+        kind = Kind.INVOICE,
+        state = State.DONE,
+        amountMsat = invoice.amountMsat,
+        feeMsat = 0uL,
+        detail = invoice.hub,
+        at = null,
+    )

@@ -152,6 +152,17 @@ private fun AnimatedContentTransitionScope<Screen>.moving(): ContentTransform {
         (fadeOut(tween(70)) + slideOutHorizontally(tween(280)) { -it / 14 * way })
 }
 
+/**
+ * What a tap on `event`, said from the top over `screen`, opens: its line
+ * of the history, back to `screen` after; the history for money in of
+ * several lines; nothing else.
+ */
+private fun opened(event: Event, screen: Screen): Screen? = when {
+    event.activity != null -> Screen.Details(event.activity, from = screen)
+    event.received != null -> Screen.History
+    else -> null
+}
+
 /** Whether `event` is said from the top with a check: money in, or a line under way done. */
 internal fun cheered(event: Event): Boolean = event.received != null || event.settled == true
 
@@ -222,6 +233,8 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
     val feel = rememberFeel()
     var arrived by remember { mutableStateOf("") }
     var arrivedIn by remember { mutableStateOf(false) }
+    // What a tap on it opens: its line of the history, or the history for several.
+    var arrivedOpens by remember { mutableStateOf<Screen?>(null) }
     var arrivals by remember { mutableStateOf(0) }
     var arriving by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -232,6 +245,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                     if (it.received == null || screen != Screen.Receive) feel.confirm()
                     arrived = it.text
                     arrivedIn = it.received != null
+                    arrivedOpens = opened(it, screen)
                     arrivals++
                 }
                 false -> {
@@ -254,6 +268,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
         if (busy(screen)) {
             arrived = VAULT_ON
             arrivedIn = false
+            arrivedOpens = null
             arrivals++
         } else {
             go()
@@ -372,7 +387,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 stats = { screen = Screen.Stats },
                             ) { screen = Screen.Home }
                             Screen.Stats -> StatsScreen(engine, ui) { screen = Screen.History }
-                            Screen.Receive -> Receive(engine) { screen = Screen.Home }
+                            Screen.Receive -> Receive(engine, open = { screen = Screen.Details(it, Screen.Receive) }) { screen = Screen.Home }
                             is Screen.Send -> Send(
                                 engine,
                                 ui,
@@ -412,6 +427,12 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                     arriving && ui.wallet && !(arrivedIn && screen == Screen.Receive),
                     arrived,
                     Modifier.align(Alignment.TopCenter),
+                    onClick = arrivedOpens?.let { to ->
+                        {
+                            arriving = false
+                            screen = to
+                        }
+                    },
                 )
             }
         }

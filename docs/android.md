@@ -90,7 +90,8 @@ held by your hub, not protected.", each time.
 Progress is felt and seen: a haptic and a check drawn when the wallet is
 made, its words shown, a hub chosen, a deposit seen, the vault opening and
 ready; money in, on any screen, is said from the top with a check and a
-haptic.
+haptic, and a tap on it opens its line of the history (the history, for
+several coins at once), as does a tap on what Receive says it received.
 
 ### Home
 

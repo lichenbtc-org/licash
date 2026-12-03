@@ -376,6 +376,11 @@ async fn lightning(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     let says = format!("Received {} sat", in_sat(gets));
     phone.tagged("received", &says, 120).await?;
     ensure!(paying.await??, "the node outside did not pay {request}");
+    // What was received, tapped: its line of the history, Back to Receive.
+    phone.tap_id("received").await?;
+    phone.tagged("state", "In your balance", 30).await?;
+    phone.back().await?;
+    phone.by_id("way", 30).await?;
     phone.tap("Back").await?;
     phone.home(30).await?;
     changed(phone, before, 30).await?;
