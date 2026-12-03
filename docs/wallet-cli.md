@@ -140,7 +140,11 @@ what the hubs keep for the wallet and what was sent to its mailbox (page
 after page of 500 messages on each relay, newest first, back 16 days, 64
 pages at most, 64 MB from all of them together, each 512 KB at most: a
 relay holding more than a look reads through is warned of, since anyone
-can send to a mailbox and newer junk can hide an older payment there); `watch` keeps receiving and delivering, every `--every` seconds (60), until
+can send to a mailbox and newer junk can hide an older payment there;
+`--collect-min SAT` leaves payments paying less uncollected, neither kept
+nor acknowledged, so a flood of tiny ones costs nothing to keep: their
+payers mail them after the hour, then hand them over, and `receive` takes
+one handed over whatever it pays); `watch` keeps receiving and delivering, every `--every` seconds (60), until
 stopped. Other commands that open an existing wallet start a one-shot
 collection as they exit, with one collection pass per wallet at a time.
 The next command can see any receipts it collected and reports collection

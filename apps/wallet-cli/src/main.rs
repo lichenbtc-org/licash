@@ -82,6 +82,18 @@ struct Cli {
     #[arg(long, global = true, env = "LICASH_WALLET_RENEW_PPM",
           default_value_t = licash_wallet::RENEW_PPM)]
     renew_ppm: u32,
+    /// Collect no payment paying less, in sat, from hubs' inboxes or the
+    /// mailbox: neither kept nor acknowledged, so that a flood of tiny
+    /// payments costs nothing to keep or spend. Their payers mail them
+    /// after the hour, then hand them over; one handed over (`receive`) is
+    /// taken whatever it pays. 0 collects all.
+    #[arg(
+        long,
+        global = true,
+        env = "LICASH_WALLET_COLLECT_MIN",
+        default_value = "0"
+    )]
+    collect_min: Msat,
     /// Diagnostic logs on stderr, as text or JSON.
     ///
     /// Off by default. RUST_LOG also enables diagnostics; explicit --log
@@ -895,6 +907,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
         }
     }
     wallet.set_renew_limit(cli.renew_ppm);
+    wallet.set_collect_minimum(cli.collect_min);
     contract::agree(&wallet, &path);
     match cli.command {
         Command::Init { .. } | Command::Discover { .. } | Command::CollectBackground => {

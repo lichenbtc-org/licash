@@ -1012,10 +1012,16 @@ fn take<T: Transport>(
             collected.skipped.push((mail.id, "is not a payment".into()));
             continue;
         };
-        match wallet.receive(&payment) {
-            Ok(received) => {
+        match wallet.collect(&payment) {
+            Ok(Some(received)) => {
                 done(&mail.id);
                 collected.received.push(received);
+            }
+            // Passed quietly, as asked: a flood of them warns of nothing.
+            Ok(None) => {
+                done(&mail.id);
+                let least = wallet.collect_minimum();
+                tracing::info!(id = %mail.id, %least, "mail paying less than the least collected");
             }
             Err(Error::AlreadyReceived) => done(&mail.id),
             // Perhaps once its hub is trusted, say.

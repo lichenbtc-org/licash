@@ -386,17 +386,21 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// The wallet of extra code `index`, reaching its hubs by this
-    /// wallet's transport: made if missing.
+    /// wallet's transport, collecting as this one does
+    /// ([`Wallet::collect_minimum`]): made if missing.
     fn code_wallet(&self, index: u32) -> Result<Wallet<Lent<'_, T>>, Error> {
         let path = self.code_file(index);
         let seed = self.code_seed(index);
-        if path.exists() {
-            return Wallet::open_with_seed(&path, &seed, Lent(&self.transport));
-        }
-        if let Some(dir) = path.parent() {
-            private_dir(dir)?;
-        }
-        Wallet::create_without_seed(&path, &seed, self.network, Lent(&self.transport))
+        let wallet = if path.exists() {
+            Wallet::open_with_seed(&path, &seed, Lent(&self.transport))?
+        } else {
+            if let Some(dir) = path.parent() {
+                private_dir(dir)?;
+            }
+            Wallet::create_without_seed(&path, &seed, self.network, Lent(&self.transport))?
+        };
+        wallet.set_collect_minimum(self.collect_minimum());
+        Ok(wallet)
     }
 
     /// The last entry of the inbox of the hub at `url` the wallet looked

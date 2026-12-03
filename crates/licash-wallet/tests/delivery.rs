@@ -148,6 +148,39 @@ async fn payments_kept_for_a_payee_are_taken_a_few_at_once_each_on_its_own() {
     assert_eq!(distinct.len(), 6, "{lanes:?}");
 }
 
+/// A payee collecting no payment under a minimum neither keeps nor
+/// acknowledges one paying less: its payer mails it after the hour. One
+/// handed over is taken whatever it pays.
+#[tokio::test]
+async fn a_payment_under_the_least_collected_is_neither_kept_nor_acknowledged() {
+    let Pair {
+        dir,
+        alice,
+        bob,
+        code,
+        ..
+    } = pair(Conduct::Keeps).await;
+    bob.set_collect_minimum(Msat::sats(3));
+    let small = alice.pay_code(HUB, &code, Msat::sats(2)).await.unwrap();
+    let large = alice.pay_code(HUB, &code, Msat::sats(5)).await.unwrap();
+    assert!(small.kept && large.kept);
+
+    let collected = bob.collect_inbox().await.unwrap();
+    assert!(collected.failed.is_empty(), "{:?}", collected.failed);
+    let amounts: Vec<_> = collected.received.iter().map(|r| r.amount).collect();
+    assert_eq!(amounts, [Msat::sats(5)]);
+    assert_eq!(held(&bob), Msat::sats(5));
+
+    assert!(alice.due().await.unwrap().is_empty());
+    later(&dir, 1, ACK_WITHIN + 1);
+    let due = alice.due().await.unwrap();
+    assert_eq!(due.len(), 1, "{due:?}");
+    assert_eq!(due[0].id, small.id);
+    // Handed over, it is taken.
+    bob.receive(&small.payment).unwrap();
+    assert_eq!(held(&bob), Msat::sats(7));
+}
+
 #[tokio::test]
 async fn a_payment_not_collected_within_the_hour_is_mailed_again_until_it_is() {
     let Pair {

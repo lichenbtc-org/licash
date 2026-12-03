@@ -451,6 +451,17 @@ struct Opened {
     ours: Vec<(licash::address::Received, Note)>,
 }
 
+impl Opened {
+    /// What it pays this wallet.
+    fn amount(&self) -> Result<Msat, Error> {
+        (self.ours.iter())
+            .try_fold(Msat::ZERO, |sum, (_, note)| {
+                sum.checked_add(note.message().denomination())
+            })
+            .ok_or_else(|| Error::Invalid("a payment's amount overflows".into()))
+    }
+}
+
 /// A payment taken.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Received {
@@ -624,6 +635,9 @@ pub struct Wallet<T> {
     /// Whether payments to codes leave out what hubs ask to keep them
     /// ([`Wallet::skip_keeping`]): not by default.
     unkept: std::sync::atomic::AtomicBool,
+    /// The least a payment collected pays, in msat
+    /// ([`Wallet::set_collect_minimum`]): 0 until set.
+    collect_least: std::sync::atomic::AtomicU64,
 }
 
 /// The height by which a lock at the hub reached at any of the URLs given,
@@ -700,6 +714,7 @@ impl<T: Transport> Wallet<T> {
             terms: Mutex::default(),
             terms_for: std::sync::atomic::AtomicU64::new(0),
             unkept: std::sync::atomic::AtomicBool::new(false),
+            collect_least: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -745,6 +760,7 @@ impl<T: Transport> Wallet<T> {
             terms: Mutex::default(),
             terms_for: std::sync::atomic::AtomicU64::new(0),
             unkept: std::sync::atomic::AtomicBool::new(false),
+            collect_least: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -782,6 +798,21 @@ impl<T: Transport> Wallet<T> {
     /// [`RENEW_PPM`] until set.
     pub fn set_renew_limit(&self, ppm: u32) {
         self.renew_ppm.store(ppm, Ordering::Relaxed);
+    }
+
+    /// Collect no payment paying less than `least` from hubs' inboxes or
+    /// the mailbox ([`Wallet::collect`]): neither kept nor acknowledged,
+    /// as a flood of tiny ones would have the wallet keep and spend notes
+    /// worth less than their fees. Its payer, told nothing, mails it after
+    /// the hour; handed over (`Wallet::receive`), it is taken whatever it
+    /// pays. Nothing until set.
+    pub fn set_collect_minimum(&self, least: Msat) {
+        self.collect_least.store(least.msat(), Ordering::Relaxed);
+    }
+
+    /// The least a payment collected pays ([`Wallet::set_collect_minimum`]).
+    pub fn collect_minimum(&self) -> Msat {
+        Msat::from_msat(self.collect_least.load(Ordering::Relaxed))
     }
 
     /// The most the wallet pays to renew notes ([`Wallet::set_renew_limit`]).
@@ -2364,6 +2395,19 @@ impl<T: Transport> Wallet<T> {
         )
     }
 
+    /// [`Wallet::receive`] of a payment collected, from a mailbox say:
+    /// none if it pays less than [`Wallet::collect_minimum`], untaken.
+    pub fn collect(&self, payment: &Payment) -> Result<Option<Received>, Error> {
+        let opened = self.open_payment(payment)?;
+        if !opened.ours.is_empty() && opened.amount()? < self.collect_minimum() {
+            return Ok(None);
+        }
+        let proposal = opened.signed.proposal();
+        let note = payment.note.as_ref();
+        let ours = &opened.ours;
+        Some(self.keep(&opened.keyset, opened.url.clone(), proposal, ours, note)).transpose()
+    }
+
     /// What taking `payment` would pay this wallet, and its id, as
     /// [`Wallet::receive`] would take it, taking nothing: so that a payee
     /// may refuse it untaken, its payer free to hand it over again.
@@ -2372,11 +2416,7 @@ impl<T: Transport> Wallet<T> {
         if opened.ours.is_empty() {
             return Err(Error::PaysNothing);
         }
-        let amount = (opened.ours.iter())
-            .try_fold(Msat::ZERO, |sum, (_, note)| {
-                sum.checked_add(note.message().denomination())
-            })
-            .ok_or_else(|| Error::Invalid("a payment's amount overflows".into()))?;
+        let amount = opened.amount()?;
         let id = hex::encode(opened.signed.proposal().id().as_bytes());
         Ok((id, amount))
     }

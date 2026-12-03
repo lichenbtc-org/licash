@@ -692,6 +692,13 @@ impl<T: Transport> Wallet<T> {
                             continue;
                         }
                     };
+                    // Neither kept nor acknowledged: its payer mails it,
+                    // and the mailbox passes it too.
+                    let least = self.collect_minimum();
+                    if !opened.ours.is_empty() && opened.amount()? < least {
+                        tracing::info!(%url, %least, "a payment kept, paying less than the least collected");
+                        continue;
+                    }
                     let proposal = opened.signed.proposal();
                     let (keyset, at, ours) = (&opened.keyset, opened.url.clone(), &opened.ours);
                     match self.keep(keyset, at, proposal, ours, payment.note.as_ref()) {

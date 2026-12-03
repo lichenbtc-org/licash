@@ -2067,6 +2067,30 @@ fn what_a_hub_asks_to_keep_a_payment_is_paid_as_its_fee_unless_skipped() {
     assert_eq!(amounts, expected);
 }
 
+/// `--collect-min` leaves payments paying less at the hub, uncollected.
+#[test]
+fn payments_under_the_least_collected_are_left_uncollected() {
+    let hub = Server::keeping(FEE, Vec::new());
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
+    let (bob, _) = party(dir.path(), "bob", Some(&hub));
+    let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
+    let code = json(&bob, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for amount in ["2", "5"] {
+        ok(wallet(&alice, &["pay", &code, amount], None));
+    }
+
+    let got = json(&bob, &["--collect-min", "3", "notes", "collect"]);
+    let received = got["received"].as_array().unwrap();
+    assert_eq!(received.len(), 1, "{got}");
+    assert_eq!(received[0]["amount"], 5);
+    assert_eq!(available(&bob), (5, 0));
+}
+
 #[test]
 fn payments_to_codes_are_kept_at_the_hub_and_mailed_only_if_not_collected_within_the_hour() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
