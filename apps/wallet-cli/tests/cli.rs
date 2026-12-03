@@ -1935,7 +1935,7 @@ fn a_payment_tells_how_long_each_step_and_request_took_when_asked() {
         .unwrap()
         .to_owned();
 
-    let filter = "warn,licash_wallet=info,licash_transport=debug";
+    let filter = "warn,licash_wallet=debug,licash_transport=debug";
     let output = support::wallet_logged(&alice, &["pay", &code, "30"], filter);
     let said = String::from_utf8_lossy(&output.stderr).into_owned();
     assert_eq!(
@@ -1956,6 +1956,14 @@ fn a_payment_tells_how_long_each_step_and_request_took_when_asked() {
     };
     for step in ["plan", "send", "unlink"] {
         assert!(closed(step), "{step} in {said}");
+    }
+    // Its change opened and kept once released: counts and times alone.
+    let kept = events
+        .iter()
+        .find(|e| e["fields"]["message"] == "released change kept")
+        .unwrap_or_else(|| panic!("change kept in {said}"));
+    for field in ["inputs", "outputs", "change", "opened_ms", "written_ms"] {
+        assert!(kept["fields"][field].is_u64(), "{field} in {kept}");
     }
     let asked = |path: &str| {
         events.iter().find(|e| {

@@ -1706,6 +1706,7 @@ impl<T: Transport> Wallet<T> {
             };
             break (signed, notes, keyset, unlock, kept);
         };
+        let started = std::time::Instant::now();
         let change = self
             .owner
             .scan_key()
@@ -1726,6 +1727,7 @@ impl<T: Transport> Wallet<T> {
         let inputs = (notes.iter())
             .map(|n| Ok(n.message().identifier()?.0))
             .collect::<Result<Vec<_>, Error>>()?;
+        let opened = started.elapsed();
         let kept = self.store.write(|tx| {
             tx.execute(
                 "UPDATE sends SET unlock = ?2, done_at = COALESCE(done_at, ?3) WHERE id = ?1",
@@ -1737,6 +1739,16 @@ impl<T: Transport> Wallet<T> {
             claims::finished_while_claimed(tx, id, &inputs)?;
             delivery::released(tx, id, kept)
         })?;
+        // Counts and times alone: the change opened and kept, the wait for
+        // the wallet file included in the write's.
+        tracing::debug!(
+            inputs = notes.len(),
+            outputs = signed.proposal().outputs().len(),
+            change = change.len(),
+            opened_ms = opened.as_millis() as u64,
+            written_ms = (started.elapsed() - opened).as_millis() as u64,
+            "released change kept"
+        );
         Ok(Paid {
             id: hex::encode(id.as_bytes()),
             payment: Payment::new(&url, &signed, &notes, &unlock).with_note(sealed_note),
