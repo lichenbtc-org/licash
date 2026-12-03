@@ -69,13 +69,12 @@ fun ActivityDetails(engine: Engine, ui: Ui, shown: Activity, back: () -> Unit) {
     // Exporting it as JSON, in advanced mode: asked first, what it holds said.
     var exporting by remember { mutableStateOf(false) }
     var exportError by remember { mutableStateOf<String?>(null) }
-    // A contract's reserve: what of its price comes back.
-    var reserve by remember { mutableStateOf<ULong?>(null) }
+    // A contract's reserve: what of its price is hers, as its terms say.
+    val reserve = ui.contracts.find { activity.kind == Kind.CONTRACT && it.id == activity.id }?.reserve
     LaunchedEffect(activity, ui.scan?.next) {
         engine.details(activity)
             .onSuccess { details = it; error = null }
             .onFailure { error = explain(it) }
-        if (activity.kind == Kind.CONTRACT) reserve = engine.contractInspection(activity.id).getOrNull()?.holderReserve
         engine.notesOf(activity).onSuccess { notes = it }.onFailure { AppLog.warn("its notes", it) }
     }
     val copy: (String, String) -> Unit = { label, text ->
@@ -220,9 +219,10 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
 
 /** What her part of a coin a contract took is, said on its line. */
 internal const val FUNDED_MEANS = "The rest of your onchain coin, after the cost and reserve of its " +
-    "protection: added to your balance once it confirmed. The reserve comes back when it ends."
+    "protection: added to your balance to spend once it confirmed. The reserve is in your balance too, " +
+    "held until the protection ends."
 
-/** Of a contract's `price`, what it cost: the rest, its `reserve`, comes back. */
+/** Of a contract's `price`, what it cost: the rest, its `reserve`, stays hers. */
 internal fun opened(price: ULong, reserve: ULong): ULong = price - minOf(price, reserve)
 
 /** Whether it paid out, rather than in. */
@@ -488,7 +488,7 @@ private fun Summary(
             is Details.Contract -> {
                 reserve?.let {
                     Line("Cost", msat(opened(activity.amountMsat, satToMsat(it))), tag = "contract-cost")
-                    Line("Reserve, refundable", sat(it), tag = "contract-reserve")
+                    Line("Reserve, stays yours", sat(it), tag = "contract-reserve")
                 }
                 Line("Paid from", "Onchain", tag = "paid-from")
                 Line("At", name(details.hub), tag = "at")

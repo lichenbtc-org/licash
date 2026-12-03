@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -154,8 +155,10 @@ internal fun StepCard(words: StepWords, icon: ImageVector, tag: String, onClick:
 
 /**
  * How much of the balance is protected, as a gauge: gold for what the
- * vaults protect, the rest of the track what the hubs hold on their word.
- * Its words, under it, tagged `protection`.
+ * vaults protect, the tertiary color for the reserves in them (held, not
+ * to spend until each ends), the rest of the track what the hubs hold on
+ * their word. Its words, under it, tagged `protection`, and the reserves
+ * said in a line, tagged `reserve`, never by color alone.
  */
 @Composable
 internal fun VaultGauge(held: Protection, onClick: () -> Unit) {
@@ -169,7 +172,11 @@ internal fun VaultGauge(held: Protection, onClick: () -> Unit) {
         Box(Modifier.width(180.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(colors.surfaceContainerHighest)) {
             val share = if (held.shield == Shield.ALL) 1f else held.percent / 100f
             if (share > 0f) {
-                Box(Modifier.fillMaxWidth(share).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(colors.primary))
+                Row(Modifier.fillMaxWidth(share).fillMaxHeight().clip(RoundedCornerShape(4.dp))) {
+                    val own = held.ownShare
+                    if (own > 0f) Box(Modifier.weight(own).fillMaxHeight().background(colors.primary))
+                    if (own < 1f) Box(Modifier.weight(1f - own).fillMaxHeight().background(colors.tertiary))
+                }
             }
         }
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -186,6 +193,18 @@ internal fun VaultGauge(held: Protection, onClick: () -> Unit) {
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.onSurfaceVariant,
             )
+        }
+        reserveLine(held)?.let { line ->
+            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(colors.tertiary))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    line,
+                    modifier = Modifier.testTag("reserve"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
         }
     }
 }

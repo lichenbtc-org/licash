@@ -112,9 +112,9 @@ class FundingTest {
     fun a_first_deposit_says_where_it_goes_as_the_hub_prices_it() {
         val range = ContractRange(131_071uL, 16_777_215uL, 432u, 52_560u, 2u, 25_000uL, 10_000uL, 200_000u, 0u, 52_560u)
         assertEquals(
-            "Of 50,000 sat, about 15,000 sat joins your balance. 25,000 sat is your reserve, which comes back when " +
-                "the vault ends, and 10,000 sat is the hub's opening fee, the same for any size, so sending more " +
-                "puts more of it into your balance.",
+            "Of 50,000 sat, about 40,000 sat joins your balance: about 15,000 sat to spend and 25,000 sat in " +
+                "reserve until the vault ends. 10,000 sat is the hub's opening fee, the same for any size, so " +
+                "sending more puts more of it into your balance.",
             depositSplit(50_000uL, range),
         )
         // A hub charging interest on her part says it comes off too.

@@ -9,6 +9,7 @@ import org.licash.core.Balance
 import org.licash.core.Kind
 import org.licash.core.OpeningStep
 import org.licash.core.Transfer
+import org.licash.wallet.total
 
 class WordsTest {
     /** Notes in msat, as they count, and coins on Bitcoin in sat. */
@@ -112,6 +113,39 @@ class WordsTest {
         assertEquals(50, protection(balance(notes = 500_000uL, onchain = 500uL)).percent)
         // A part of a sat in notes: on credit, as notes, even beside a whole sat on Bitcoin.
         assertEquals(67, protection(balance(notes = 500uL, onchain = 1uL)).percent)
+    }
+
+    @Test
+    fun a_reserve_in_a_contract_is_in_the_balance_and_protected_but_apart() {
+        // 10,000 sat in notes, 5,000 of them on credit; 25,000 sat in reserve.
+        val held = balance(notes = 10_000_000uL, covered = 5_000_000uL).copy(reserved = 25_000uL)
+        assertEquals(35_000_000uL, held.total)
+        val p = protection(held)
+        assertEquals(30_000_000uL, p.protected)
+        assertEquals(5_000_000uL, p.open)
+        assertEquals(25_000_000uL, p.reserved)
+        assertEquals("86% protected", p.label)
+        assertEquals(1f / 6f, p.ownShare, 1e-6f)
+        assertEquals("25,000 sat in reserve", reserveLine(p))
+        // Apart from what is on Bitcoin and what contracts cover where the balance is split.
+        assertEquals(SafeSplit(bitcoin = 0uL, contracts = 5_000_000uL, reserved = 25_000_000uL), safeSplit(p, 0uL))
+        val onchain = protection(held.copy(onchain = 2_000uL, kept = 2_000uL))
+        assertEquals(SafeSplit(2_000_000uL, 5_000_000uL, 25_000_000uL), safeSplit(onchain, 2_000_000uL))
+        // None held: nothing said, and all of what is protected its own.
+        val none = protection(balance(notes = 1_000_000uL, covered = 1_000_000uL))
+        assertNull(reserveLine(none))
+        assertEquals(1f, none.ownShare)
+        assertEquals(0f, protection(balance(notes = 1_000_000uL)).ownShare)
+    }
+
+    @Test
+    fun a_payment_short_of_funds_says_the_reserve_held_is_not_to_spend() {
+        assertEquals(
+            "Your balance counts 25,000 sat in reserve, which can't be spent until its protection ends.",
+            heldBack(insufficient = true, reserved = 25_000uL),
+        )
+        assertNull(heldBack(insufficient = true, reserved = 0uL))
+        assertNull(heldBack(insufficient = false, reserved = 25_000uL))
     }
 
     @Test

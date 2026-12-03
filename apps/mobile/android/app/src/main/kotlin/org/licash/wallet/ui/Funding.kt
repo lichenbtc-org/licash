@@ -99,9 +99,10 @@ internal val HOW_MUCH = "Send at least ${sat(FIRST_DEPOSIT)}. It opens your vaul
 
 /**
  * Where a first deposit of `deposit` sat goes at a hub of `range`, as its
- * terms say now, said under how much to send: the reserve, the opening fee
- * (flat, so a larger deposit loses less of itself to it) and about what
- * joins the balance. None if the deposit pays for no more than those.
+ * terms say now, said under how much to send: about what joins the balance,
+ * of it what is to spend and the reserve, held until the vault ends, and
+ * the opening fee (flat, so a larger deposit loses less of itself to it).
+ * None if the deposit pays for no more than the reserve and that fee.
  * About: interest on her part, if the hub takes any, and the network's fee
  * come off too.
  */
@@ -109,9 +110,10 @@ internal fun depositSplit(deposit: ULong, range: ContractRange): String? {
     val kept = range.reserve + range.fee
     if (deposit <= kept) return null
     val interest = if (range.ppmYearFunded > 0u) " Interest on it comes off too." else ""
-    return "Of ${sat(deposit)}, about ${sat(deposit - kept)} joins your balance. ${sat(range.reserve)} is your " +
-        "reserve, which comes back when the vault ends, and ${sat(range.fee)} is the hub's opening fee, the same " +
-        "for any size, so sending more puts more of it into your balance.$interest"
+    return "Of ${sat(deposit)}, about ${sat(deposit - range.fee)} joins your balance: about " +
+        "${sat(deposit - kept)} to spend and ${sat(range.reserve)} $IN_RESERVE until the vault ends. " +
+        "${sat(range.fee)} is the hub's opening fee, the same for any size, so sending more puts more of it " +
+        "into your balance.$interest"
 }
 
 /**

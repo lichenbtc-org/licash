@@ -45,9 +45,12 @@ fun msatOf(typed: String): ULong? {
     return sat * MSAT_PER_SAT + (decimals.padEnd(3, '0').toULongOrNull() ?: 0uL)
 }
 
-/** All the wallet holds, in msat: in notes, and on Bitcoin. */
+/**
+ * All the wallet holds, in msat: in notes, on Bitcoin, and its reserves in
+ * contracts, which are its own though not to spend until each ends.
+ */
 val Balance.total: ULong
-    get() = notesMsat + notesPendingMsat + satToMsat(onchain + moving + opening)
+    get() = notesMsat + notesPendingMsat + satToMsat(onchain + moving + opening + reserved)
 
 /**
  * Of [total], what hubs owe on trust alone, in msat: the notes no contract

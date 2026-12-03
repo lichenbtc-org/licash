@@ -153,9 +153,12 @@ private fun Summary(
             Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).height(10.dp).clip(RoundedCornerShape(5.dp))
                 .background(colors.surfaceContainerHighest),
         ) {
-            val safe = share.percent
-            if (safe > 0) Box(Modifier.weight(safe.toFloat()).fillMaxHeight().background(colors.primary))
-            if (safe < 100) Box(Modifier.weight((100 - safe).toFloat()).fillMaxHeight().background(colors.outline))
+            // Of the share protected, its reserves apart, in the color Home draws them in.
+            val safe = share.percent.toFloat()
+            val own = safe * share.ownShare
+            if (own > 0f) Box(Modifier.weight(own).fillMaxHeight().background(colors.primary))
+            if (safe > own) Box(Modifier.weight(safe - own).fillMaxHeight().background(colors.tertiary))
+            if (safe < 100f) Box(Modifier.weight(100f - safe).fillMaxHeight().background(colors.outline))
         }
         // Safe on Bitcoin apart from protected by contracts: bitcoin held
         // protects notes once it pays for a contract.
@@ -164,6 +167,9 @@ private fun Summary(
             Share(Glyphs.bitcoin, colors.primary, "Onchain", split.bitcoin, "safe-onchain", SAFE_ONCHAIN_MEANS)
         }
         Share(Glyphs.shield, colors.primary, PROTECTED_BY_CONTRACTS, split.contracts, "protected", PROTECTED_MEANS)
+        if (split.reserved > 0uL) {
+            Share(Glyphs.vault, colors.tertiary, RESERVE_HELD, split.reserved, "reserve-held", RESERVE_MEANS)
+        }
         Share(Glyphs.shieldOff, colors.onSurfaceVariant, NOT_PROTECTED, share.open, "credit", NOT_PROTECTED_MEANS)
         // Not while a contract is set up: it is that coin's being protected, as On Bitcoin says.
         if (share.open > 0uL && b.onchain > 0uL && ui.opening == null) {

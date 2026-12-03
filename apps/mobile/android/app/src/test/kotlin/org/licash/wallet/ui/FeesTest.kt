@@ -70,7 +70,7 @@ class FeesTest {
         )
         assertTrue(cost.explanation, cost.explanation.contains("1% a year on the 8,388,608 sat the hub funds"))
         assertTrue(cost.explanation, cost.explanation.contains("0.5% a year on the 8,388,607 sat you fund yourself"))
-        assertTrue(cost.explanation, cost.explanation.contains("your reserve, which comes back to you"))
+        assertTrue(cost.explanation, cost.explanation.contains("your reserve, which stays yours and in your balance"))
         assertEquals("Total cost", cost.totalLabel)
         // None of hers: no interest on her part, and her rate unsaid.
         val alone = contractCost(range, 131_071uL, ContractFee(3_000uL, 655uL, 0uL), 0uL)

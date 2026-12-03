@@ -282,7 +282,7 @@ fun Setup(
                         Spacer(Modifier.height(24.dp))
                     }
                     SetupPage.READY -> guidedVault(ui, ui.guideSince).let { vault ->
-                        Ready(engine, vault, reserveAt(ui, vault?.hub)) { engine.guide(null) }
+                        Ready(engine, vault) { engine.guide(null) }
                     }
                 }
             }
@@ -595,13 +595,13 @@ private fun Opening(engine: Engine, vault: Contract?, money: (String?) -> Unit, 
 internal fun VaultReady(engine: Engine, ui: Ui, id: String, done: () -> Unit) {
     val vault = ui.contracts.find { it.id == id }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).testTag("vault-ready")) {
-        Ready(engine, vault, reserveAt(ui, vault?.hub), done)
+        Ready(engine, vault, done)
     }
 }
 
 /** The vault protects: said once, with a cheer, then Home. */
 @Composable
-private fun ColumnScope.Ready(engine: Engine, vault: Contract?, reserve: ULong?, done: () -> Unit) {
+private fun ColumnScope.Ready(engine: Engine, vault: Contract?, done: () -> Unit) {
     val feel = rememberFeel()
     LaunchedEffect(Unit) { feel.confirm() }
     Column(
@@ -624,7 +624,7 @@ private fun ColumnScope.Ready(engine: Engine, vault: Contract?, reserve: ULong?,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        vault?.let { readyMoney(it.funded, reserve) }?.let {
+        vault?.let { readyMoney(it.funded, it.reserve) }?.let {
             Text(
                 it,
                 modifier = Modifier.padding(top = 8.dp).testTag("setup-ready-money"),
@@ -647,16 +647,13 @@ internal fun readySays(cap: ULong?, hub: String?): String =
     }
 
 /**
- * Where her deposit is once a vault is ready: `funded` sat in her balance,
- * and her `reserve`, if known, kept in the vault until it ends. None if
- * nothing joined the balance.
+ * Where her deposit is once a vault is ready: `funded` sat in her balance
+ * to spend, and her `reserve`, if known, in it too, held in the vault until
+ * it ends. None if nothing joined the balance.
  */
 internal fun readyMoney(funded: ULong, reserve: ULong?): String? {
     if (funded == 0uL) return null
-    val kept = reserve?.takeIf { it > 0uL }?.let { " Your reserve of ${sat(it)} comes back when the vault ends." } ?: ""
-    return "${sat(funded)} is in your balance.$kept"
+    val kept = reserve?.takeIf { it > 0uL }
+        ?.let { " Your reserve of ${sat(it)} is in it too, held until the vault ends." } ?: ""
+    return "${sat(funded)} is in your balance to spend.$kept"
 }
-
-/** The reserve a contract at `hub` keeps, as its terms last said: none if not known. */
-internal fun reserveAt(ui: Ui, hub: String?): ULong? =
-    hub?.let { h -> ui.hubs.find { sameHub(it.url, h) }?.contracts?.range?.reserve }

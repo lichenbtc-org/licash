@@ -158,7 +158,7 @@ internal fun HubFees(
                     Divider()
                     Entry("Interest", value = interestOf(range), tag = "protection-interest")
                     Divider()
-                    Entry("Reserve, refundable", value = sat(range.reserve), tag = "protection-reserve")
+                    Entry("Reserve, stays yours", value = sat(range.reserve), tag = "protection-reserve")
                     Divider()
                     Entry("Covers", value = between(range.minCap, range.maxCap), tag = "protection-cap")
                     Divider()

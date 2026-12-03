@@ -206,8 +206,8 @@ fun Send(
     // one, its rest joining the balance; else bitcoin held or coming, to
     // open, or nothing held, to receive; else why.
     fun tooLittle(e: Throwable, title: String = "Couldn't pay"): Step {
-        val why = explain(e)
         val b = ui.balance
+        val why = listOfNotNull(explain(e), heldBack(e is LicashException.Insufficient, b.reserved)).joinToString(" ")
         val bitcoin = satToMsat(b.onchain + b.moving + b.opening) + ui.incoming.sumOf { it.amountMsat }
         val addable = addable(b, ui.opening != null)
         return when (lack(e is LicashException.Insufficient, noHub(e), b.notesMsat, bitcoin, ui.offer != null)) {

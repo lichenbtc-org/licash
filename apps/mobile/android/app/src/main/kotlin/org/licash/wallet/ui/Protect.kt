@@ -155,7 +155,7 @@ internal fun CoverRow(
                 if (recovery != null) {
                     Forced(recovery, developer, giveUp, allowFee, height)
                 } else {
-                    Unfolded(c, cover, developer, end, forceClose, plan, height, network, details?.holderReserve)
+                    Unfolded(c, cover, developer, end, forceClose, plan, height, network)
                 }
                 details?.let { ContractLayout(it, explorer) }
             }
@@ -218,8 +218,6 @@ private fun Unfolded(
     safety: ContractSafety?,
     height: Int,
     network: Network,
-    // Her reserve, of its price, once its layout is read: apart, as it comes back.
-    reserve: ULong? = null,
 ) {
     val state = c.state
     if (state is ContractState.Failed) Line("Why", state.reason)
@@ -227,14 +225,14 @@ private fun Unfolded(
     if (cover.on) Line("Covers now", msat(c.coversMsat), tag = "covers")
     if (cover.ends != null) Line("Ends by itself in", cover.ends)
     if (!cover.failed) {
-        // Until its layout is read, which takes a while, what was paid, the reserve in it.
-        val known = reserve?.takeIf { it <= c.price }
+        // What was paid, its reserve apart where its terms are read: hers, in her balance.
+        val known = c.reserve?.takeIf { it <= c.price }
         if (known == null) {
             Line("Paid", sat(c.price), tag = "contract-paid")
         } else {
             val cost = c.price - known
             FeeLine("Cost", cost, c.cap, value = sat(cost), breakdown = setupCost(c.cap, cost))
-            if (known > 0uL) Line("Reserve, refundable", sat(known), tag = "contract-reserve")
+            if (known > 0uL) Line("Reserve, stays yours", sat(known), tag = "contract-reserve")
         }
     }
     // What she funded of it herself: hers once issued, else its recovery claims it.

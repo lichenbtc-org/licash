@@ -115,17 +115,18 @@ internal fun fitAt(q: ContractQuote, range: ContractRange, blocks: UInt, coin: D
 
 /**
  * Where a coin of `coin` sat paying for protection goes, said under its
- * terms so her balance is not a surprise: the `cost`, the `reserve` that
- * comes back, her `funded` part into the balance, and what is left over
- * (less than dust, as no change comes back) to the network's fee.
+ * terms so her balance is not a surprise: the `cost`, the `reserve`, held
+ * in her balance until the protection ends, her `funded` part into the
+ * balance to spend, and what is left over (less than dust, as no change
+ * comes back) to the network's fee.
  */
 internal fun coinSplit(coin: ULong, cost: ULong, reserve: ULong, funded: ULong): String {
     val spent = cost + reserve + funded
     val rest = if (coin > spent) coin - spent else 0uL
     val miners = if (rest > 0uL) ", and ${sat(rest)} left over pays the network fee" else ""
-    return "Your ${sat(coin)}: ${sat(cost)} cost, ${sat(reserve)} reserve that comes back to you, " +
-        "${sat(funded)} into your balance$miners. The opening fee is the same at any size, " +
-        "so a larger deposit puts more of it into your balance."
+    return "Your ${sat(coin)}: ${sat(cost)} cost, ${sat(funded)} into your balance to spend, " +
+        "${sat(reserve)} into it $IN_RESERVE until the protection ends$miners. The opening fee is the same " +
+        "at any size, so a larger deposit puts more of it into your balance."
 }
 
 /**
@@ -447,7 +448,7 @@ internal fun ChooseSheet(
  * else one bought with her balance at the hub (`payWithNotes`). First what
  * is protected at the hub once it opens (`cover`, the hub's now, with it),
  * then what it is for, which sizes it, then a line each of what it covers,
- * how long, what it costs, the reserve, hers and refundable, what of the
+ * how long, what it costs, the reserve, hers and in her balance, what of the
  * coin joins her balance, and what pays it. Under More, how long and how
  * much exactly, the cost itemized, how long her money takes back should
  * the hub go silent (in sight if long), and with no coin, using less of her
@@ -567,7 +568,7 @@ internal fun Choosing(
         Info("Interest", INTEREST_MEANS)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Line("Refundable reserve", sat(range.reserve), Modifier.weight(1f), tag = "contract-reserve")
+        Line("Reserve, stays yours", sat(range.reserve), Modifier.weight(1f), tag = "contract-reserve")
         Info("Reserve", RESERVE_MEANS)
     }
     Line("Into your balance", sat(s.funded), tag = "contract-funded")

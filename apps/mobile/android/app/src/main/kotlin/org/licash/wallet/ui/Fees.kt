@@ -52,7 +52,7 @@ internal fun ContractFee.cost(): ULong = opening + interest + interestFunded
  * What protection of `cap` sat chosen within `range` costs, itemized as its
  * hub prices it: its opening fee, and its interest by the year on the part
  * it funds and on the `funded` part hers. Not the reserve, which is hers
- * and comes back ([RESERVE_MEANS]), nor her part, which joins her balance.
+ * and in her balance ([RESERVE_MEANS]), nor her part, which joins it.
  */
 internal fun contractCost(range: ContractRange, cap: ULong, fee: ContractFee, funded: ULong): FeeBreakdown {
     val hubs = cap - funded.coerceAtMost(cap)
@@ -68,7 +68,7 @@ internal fun contractCost(range: ContractRange, cap: ULong, fee: ContractFee, fu
         satToMsat(cap), satToMsat(fee.cost()), feeParts(satToMsat(fee.cost()), parts.map { (who, sat) -> who to satToMsat(sat) }),
         explanation = flatFee(fee.opening, cap, range.maxCap) +
             "Interest: ${percent(range.ppmYear.toULong())} a year on the ${digits(hubs)} sat the hub " +
-            "funds$yours. Not in this cost: your reserve, which comes back to you.",
+            "funds$yours. Not in this cost: your reserve, which stays yours and in your balance.",
         title = "Cost", totalLabel = "Total cost", amountLabel = "Covers up to",
     )
 }
@@ -94,9 +94,12 @@ internal const val INTEREST_MEANS = "To protect your balance at a hub, the hub l
     "coin instead, which costs less and joins your balance once confirmed."
 
 /** What the reserve is, said behind its (i). */
-internal const val RESERVE_MEANS = "The reserve is yours, not a fee. It stays in the contract and pays the " +
-    "Bitcoin fees if you ever recover your money without the hub. Otherwise it comes back to you when " +
-    "the protection ends."
+internal const val RESERVE_MEANS = "The reserve is yours, not a fee, and counts in your balance. It stays in " +
+    "the protection until it ends, so it can't be spent before: it pays the Bitcoin fees if you ever recover " +
+    "your money without the hub. When the protection ends, it is yours to spend again."
+
+/** What the reserves held in contracts are called, where the balance is split. */
+internal const val RESERVE_HELD = "In reserve"
 
 /**
  * A fee's parts by who gets them, as quoted or recorded: those of 0 left

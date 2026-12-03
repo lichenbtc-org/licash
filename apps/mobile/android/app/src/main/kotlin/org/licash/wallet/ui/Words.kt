@@ -24,6 +24,7 @@ import org.licash.wallet.host
 import org.licash.wallet.msat
 import org.licash.wallet.percent
 import org.licash.wallet.sat
+import org.licash.wallet.satToMsat
 import org.licash.wallet.total
 import kotlin.math.roundToLong
 
@@ -38,18 +39,29 @@ import kotlin.math.roundToLong
 /** How much of what the wallet holds is protected: all, some or none of it. */
 enum class Shield { ALL, SOME, NONE }
 
-/** Of what is protected, what is `bitcoin` held and what `contracts` cover: in msat. */
-data class SafeSplit(val bitcoin: ULong, val contracts: ULong)
+/** Of what is protected, what is `bitcoin` held, what `contracts` cover and what is `reserved` in them: in msat. */
+data class SafeSplit(val bitcoin: ULong, val contracts: ULong, val reserved: ULong = 0uL)
 
-/** `share`'s protected part split into what is on Bitcoin, `onBitcoin` at most, and what contracts cover. */
+/**
+ * `share`'s protected part split into its reserves in contracts, what is on
+ * Bitcoin, `onBitcoin` at most, and what contracts cover.
+ */
 fun safeSplit(share: Protection, onBitcoin: ULong): SafeSplit {
-    val bitcoin = minOf(share.protected, onBitcoin)
-    return SafeSplit(bitcoin, share.protected - bitcoin)
+    val own = share.protected - share.reserved
+    val bitcoin = minOf(own, onBitcoin)
+    return SafeSplit(bitcoin, own - bitcoin, share.reserved)
 }
 
-/** What the wallet holds, as `protected` and `open`, the rest: in msat. */
-data class Protection(val protected: ULong, val open: ULong) {
+/**
+ * What the wallet holds, as `protected` and `open`, the rest: in msat. Of
+ * `protected`, `reserved` is its reserves in contracts: its own, on
+ * Bitcoin, but not to spend until each ends.
+ */
+data class Protection(val protected: ULong, val open: ULong, val reserved: ULong = 0uL) {
     val total: ULong get() = protected + open
+
+    /** Of what is protected, the share not reserved, for a gauge: 0 to 1. */
+    val ownShare: Float get() = if (protected == 0uL) 0f else (protected - reserved).toFloat() / protected.toFloat()
 
     /** None while nothing is held: nothing to say of it. */
     val shield: Shield?
@@ -88,8 +100,15 @@ data class Protection(val protected: ULong, val open: ULong) {
 /** Whom a line of the history was paid to (one made) or by: its contact, if known. */
 fun counterpart(kind: Kind, contact: String?): String? = contact?.let { if (kind == Kind.SENT) "To $it" else "From $it" }
 
-/** How much of `balance` is protected. */
-fun protection(balance: Balance): Protection = Protection(balance.total - balance.credit, balance.credit)
+/** How much of `balance` is protected, its reserves in contracts with it. */
+fun protection(balance: Balance): Protection =
+    Protection(balance.total - balance.credit, balance.credit, satToMsat(balance.reserved))
+
+/** Its reserves in contracts, said under Home's gauge: none if none. */
+fun reserveLine(held: Protection): String? = held.reserved.takeIf { it > 0uL }?.let { "${msat(it)} $IN_RESERVE" }
+
+/** What a reserve held in a contract is called beside the balance. */
+const val IN_RESERVE = "in reserve"
 
 /**
  * The protection Home says beside the balance: none while one is being set
@@ -496,6 +515,18 @@ fun lack(insufficient: Boolean, noHub: Boolean, notes: ULong, bitcoin: ULong, of
     bitcoin > 0uL -> Lack.BITCOIN
     else -> Lack.NOTHING
 }
+
+/**
+ * Said after a payment found too little (`insufficient`) while `reserved`
+ * sat of the balance are reserves in contracts: counted, not to spend. None
+ * otherwise.
+ */
+fun heldBack(insufficient: Boolean, reserved: ULong): String? =
+    if (insufficient && reserved > 0uL) {
+        "Your balance counts ${sat(reserved)} $IN_RESERVE, which can't be spent until its protection ends."
+    } else {
+        null
+    }
 
 /**
  * Whether bitcoin held can be added to the balance now: a coin on Bitcoin,
