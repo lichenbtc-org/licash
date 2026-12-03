@@ -52,8 +52,16 @@ async fn hub(dir: &Path) -> Result<(String, Arc<Hub>)> {
     let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     let listener = listener.into_std()?;
     std::thread::spawn(move || {
-        // Its threads named, and kept, for [`hub_cpu`] to count.
-        let runtime = tokio::runtime::Builder::new_multi_thread()
+        // Its threads named, and kept, for [`hub_cpu`] to count; on the
+        // CPUs `LICASH_STRESS_HUB_CPUS` names alone, if it does.
+        let cpus = hub_cpus();
+        let mut runtime = tokio::runtime::Builder::new_multi_thread();
+        if let Some(cpus) = cpus.clone() {
+            pin(&cpus);
+            runtime.worker_threads(cpus.len());
+            runtime.on_thread_start(move || pin(&cpus));
+        }
+        let runtime = runtime
             .thread_name(HUB_THREADS)
             .thread_keep_alive(Duration::from_secs(3600))
             .enable_all()
@@ -65,6 +73,77 @@ async fn hub(dir: &Path) -> Result<(String, Arc<Hub>)> {
         })
     });
     Ok((url, hub))
+}
+
+/// The CPUs `LICASH_STRESS_HUB_CPUS` names, as `0-3` or `0,2`: the hub's
+/// threads on them alone, the wallets' on the others, to tell what the hub
+/// does with so many cores.
+fn hub_cpus() -> Option<Vec<usize>> {
+    let named = std::env::var("LICASH_STRESS_HUB_CPUS").ok()?;
+    let mut cpus = Vec::new();
+    for part in named.split(',') {
+        match part.split_once('-') {
+            Some((from, to)) => {
+                cpus.extend(from.trim().parse::<usize>().ok()?..=to.trim().parse().ok()?)
+            }
+            None => cpus.push(part.trim().parse().ok()?),
+        }
+    }
+    Some(cpus)
+}
+
+/// The CPUs of this machine but those of the hub, if it is given some.
+fn wallet_cpus() -> Option<Vec<usize>> {
+    let hub = hub_cpus()?;
+    let all = std::thread::available_parallelism().ok()?.get();
+    Some((0..all).filter(|cpu| !hub.contains(cpu)).collect())
+}
+
+/// The calling thread on `cpus` alone, and the threads it starts after.
+fn pin(cpus: &[usize]) {
+    // SAFETY: a zeroed cpu_set_t is the empty set; sched_setaffinity reads
+    // the set it is given, of the size given, for the calling thread (0).
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        for cpu in cpus {
+            libc::CPU_SET(*cpu, &mut set);
+        }
+        let size = std::mem::size_of::<libc::cpu_set_t>();
+        assert_eq!(
+            libc::sched_setaffinity(0, size, &set),
+            0,
+            "pinned to {cpus:?}"
+        );
+    }
+}
+
+/// The bytes this process caused to be written to storage so far, on
+/// Linux: the hub's, the wallets' files being in memory.
+fn written() -> Option<u64> {
+    let io = std::fs::read_to_string("/proc/self/io").ok()?;
+    let line = io.lines().find(|l| l.starts_with("write_bytes:"))?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// The size of the hub's files in `dir`, its ledger and its log.
+fn ledger_size(dir: &Path) -> u64 {
+    ["hub.sqlite", "hub.sqlite-wal"]
+        .iter()
+        .filter_map(|name| std::fs::metadata(dir.join(name)).ok())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// The CPU time this whole process took so far: the hub's and the
+/// wallets'.
+fn process_cpu() -> Option<Duration> {
+    // SAFETY: getrusage fills the rusage it is given, zeroed before.
+    let usage = unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        (libc::getrusage(libc::RUSAGE_SELF, &mut usage) == 0).then_some(usage)?
+    };
+    let time = |t: libc::timeval| Duration::new(t.tv_sec as u64, t.tv_usec as u32 * 1000);
+    Some(time(usage.ru_utime) + time(usage.ru_stime))
 }
 
 /// The name of the threads the hub service runs on.
@@ -185,8 +264,13 @@ struct Ring {
     elapsed: Duration,
     /// The CPU time the hub took for them, if told.
     hub_cpu: Option<Duration>,
+    /// The CPU time the wallets took for them, if told.
+    wallets_cpu: Option<Duration>,
     /// Each payment's time, sorted.
     times: Vec<Duration>,
+    paying: Io,
+    /// Their notes unlinked after.
+    unlinking: Unlinking,
 }
 
 impl Ring {
@@ -204,8 +288,11 @@ impl Ring {
         // it a second, whatever else the machine runs.
         let cpu = match self.hub_cpu {
             Some(cpu) => format!(
-                ", hub CPU {:.1} ms a payment",
-                cpu.as_secs_f64() * 1000.0 / self.payments.max(1) as f64
+                ", hub CPU {:.1} ms a payment ({:.2} cores busy), wallets' {:.1} ms",
+                cpu.as_secs_f64() * 1000.0 / self.payments.max(1) as f64,
+                cpu.as_secs_f64() / self.elapsed.as_secs_f64(),
+                self.wallets_cpu.unwrap_or_default().as_secs_f64() * 1000.0
+                    / self.payments.max(1) as f64,
             ),
             None => String::new(),
         };
@@ -219,6 +306,39 @@ impl Ring {
             self.at(0.5).as_millis(),
             self.at(0.99).as_millis(),
             self.times.last().copied().unwrap_or_default().as_millis(),
+        );
+        let per = |io: &Io, n: usize| {
+            let n = n.max(1) as f64;
+            let written = io
+                .written
+                .map_or("?".into(), |w| format!("{:.1}", w as f64 / n / 1024.0));
+            format!(
+                "{written} KiB written, ledger +{:.1} KiB",
+                io.grown as f64 / n / 1024.0
+            )
+        };
+        eprintln!(
+            "{:>4} wallets: a payment {}",
+            self.wallets,
+            per(&self.paying, self.payments)
+        );
+        let u = &self.unlinking;
+        let cpu = match u.hub_cpu {
+            Some(cpu) => format!(
+                ", hub CPU {:.2} ms a note",
+                cpu.as_secs_f64() * 1000.0 / u.notes.max(1) as f64
+            ),
+            None => String::new(),
+        };
+        eprintln!(
+            "{:>4} wallets: {:>5} notes unlinked after ({} refused, tried again), {:.1} a payment, in {:>6.2} s, {:>7.1}/s{cpu}, a note {}",
+            self.wallets,
+            u.notes,
+            u.refused,
+            u.notes as f64 / self.payments.max(1) as f64,
+            u.elapsed.as_secs_f64(),
+            u.notes as f64 / u.elapsed.as_secs_f64(),
+            per(&u.io, u.notes),
         );
     }
 }
@@ -241,13 +361,13 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
     // The wallets' files in memory where it can be: theirs are on other
     // devices, their syncs not queued with the hub's on its disk.
     let shm = Path::new("/dev/shm");
-    let held = match shm.is_dir() {
+    let files = match shm.is_dir() {
         true => tempfile::tempdir_in(shm)?,
         false => tempfile::tempdir()?,
     };
     let mut parties = Vec::new();
     for i in 0..wallets {
-        let path = held.path().join(format!("w{i}.sqlite"));
+        let path = files.path().join(format!("w{i}.sqlite"));
         let mut seed = [0u8; 32];
         seed[..8].copy_from_slice(&(i as u64 + 1).to_be_bytes());
         let wallet = Wallet::create(
@@ -274,7 +394,8 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
     let (senders, inboxes): (Vec<_>, Vec<_>) = (0..wallets)
         .map(|_| tokio::sync::mpsc::unbounded_channel::<licash_api::Payment>())
         .unzip();
-    let (start, cpu) = (Instant::now(), hub_cpu());
+    let (start, cpu, all) = (Instant::now(), hub_cpu(), process_cpu());
+    let (wrote, size) = (written(), ledger_size(dir.path()));
     let mut tasks = Vec::new();
     for (i, (wallet, mut inbox)) in parties.into_iter().zip(inboxes).enumerate() {
         let to = senders[(i + 1) % wallets].clone();
@@ -313,9 +434,17 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
     let hub_cpu = hub_cpu()
         .zip(cpu)
         .map(|(after, before)| after.saturating_sub(before));
+    let wallets_cpu = (process_cpu().zip(all))
+        .zip(hub_cpu)
+        .map(|((after, before), hub)| after.saturating_sub(before).saturating_sub(hub));
+    let paying = Io {
+        written: written().zip(wrote).map(|(after, before)| after - before),
+        grown: ledger_size(dir.path()).saturating_sub(size),
+    };
     // What is left in each inbox, now every payment is made.
     let mut times = Vec::new();
     let (mut failed, mut received, mut fees, mut held) = (0, 0, Msat::ZERO, Msat::ZERO);
+    let mut parties = Vec::new();
     for (wallet, mut inbox, t, f, r) in done {
         received += r;
         while let Ok(p) = inbox.try_recv() {
@@ -326,6 +455,7 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         failed += f;
         fees += wallet.sends()?.iter().map(|s| s.fee).sum::<Msat>();
         held += available(&wallet)?;
+        parties.push(wallet);
     }
     times.sort();
     let payments = times.len();
@@ -337,14 +467,91 @@ async fn ring(wallets: usize, sends: usize) -> Result<Ring> {
         held + fees == paid_in,
         "{held} held and {fees} in fees of {paid_in} paid in"
     );
+
+    // Then the notes each payment made, change and received, unlinked by
+    // every wallet at once, as each would after its payments.
+    let before = linked(files.path(), wallets)?;
+    let (start, cpu) = (Instant::now(), crate::hub_cpu());
+    let (wrote, size) = (written(), ledger_size(dir.path()));
+    // A hub too busy refuses some: counted, each wallet trying again soon.
+    let tasks: Vec<_> = (parties.into_iter())
+        .map(|wallet| {
+            tokio::spawn(async move {
+                let mut refused = 0;
+                loop {
+                    match wallet.unlink().await {
+                        Ok(_) => break anyhow::Ok(refused),
+                        Err(e) if e.to_string().contains("too busy") => {
+                            refused += 1;
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            })
+        })
+        .collect();
+    let mut refused = 0;
+    for task in tasks {
+        refused += task.await??;
+    }
+    let unlinked = before - linked(files.path(), wallets)?;
+    let unlinking = Unlinking {
+        notes: unlinked,
+        refused,
+        io: Io {
+            written: written().zip(wrote).map(|(after, before)| after - before),
+            grown: ledger_size(dir.path()).saturating_sub(size),
+        },
+        elapsed: start.elapsed(),
+        hub_cpu: crate::hub_cpu()
+            .zip(cpu)
+            .map(|(after, before)| after.saturating_sub(before)),
+    };
     Ok(Ring {
         wallets,
         payments,
         failed,
         elapsed,
         hub_cpu,
+        wallets_cpu,
         times,
+        paying,
+        unlinking,
     })
+}
+
+/// The notes the `wallets` wallets in `held` hold that their hub could
+/// still tell the issuance of: as [`Wallet::unlink`] finds them.
+fn linked(held: &Path, wallets: usize) -> Result<usize> {
+    let mut linked = 0;
+    for i in 0..wallets {
+        let file = rusqlite::Connection::open(held.join(format!("w{i}.sqlite")))?;
+        linked += file.query_row(
+            "SELECT count(*) FROM notes WHERE spent_by IS NULL AND gone_at IS NULL AND unlinked = 0",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? as usize;
+    }
+    Ok(linked)
+}
+
+/// What the hub wrote: to storage, and its ledger's growth.
+#[derive(Debug)]
+struct Io {
+    written: Option<u64>,
+    grown: u64,
+}
+
+/// What a ring's unlinking measured.
+#[derive(Debug)]
+struct Unlinking {
+    notes: usize,
+    /// Unlinkings the hub refused, too busy, each tried again.
+    refused: usize,
+    io: Io,
+    elapsed: Duration,
+    hub_cpu: Option<Duration>,
 }
 
 /// The address of the wallet [`ring`] makes `i`th (mod `wallets`).
@@ -369,9 +576,20 @@ async fn wallets_paying_at_once_each_land_once_and_lose_nothing() -> Result<()> 
 
 /// Ever more wallets paying at once, to where the hub stops keeping up:
 /// each size's rate and times printed, its payments checked as above.
-#[tokio::test(flavor = "multi_thread")]
+#[test]
 #[ignore = "a long sweep: run with --ignored --nocapture"]
-async fn a_sweep_of_wallets_paying_at_once() -> Result<()> {
+fn a_sweep_of_wallets_paying_at_once() -> Result<()> {
+    // The wallets off the hub's CPUs, if it is given some.
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    if let Some(cpus) = wallet_cpus() {
+        pin(&cpus);
+        runtime.worker_threads(cpus.len());
+        runtime.on_thread_start(move || pin(&cpus));
+    }
+    runtime.enable_all().build()?.block_on(sweep())
+}
+
+async fn sweep() -> Result<()> {
     let sizes = std::env::var("LICASH_STRESS_WALLETS").unwrap_or_else(|_| "2,4,16,64,256".into());
     let sends: usize = match std::env::var("LICASH_STRESS_SENDS") {
         Ok(s) => s.parse().context("LICASH_STRESS_SENDS")?,
