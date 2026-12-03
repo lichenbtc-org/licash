@@ -230,7 +230,9 @@ async fn donate<T: Transport + 'static>(
     let Some(amount) = (query.get("amount").and_then(|a| a.parse::<u64>().ok()))
         .map(licash::amount::Msat::from_msat)
     else {
-        return lnurl_answer(Err(Problem::invalid("an amount in millisatoshis")));
+        return lnurl_answer(Err(Problem::invalid(
+            "the callback needs an amount in millisatoshis",
+        )));
     };
     let source = source.as_ref().map(AdmissionSource::as_bytes);
     let invoice = provider.donate(&code, amount, source).await;
@@ -285,7 +287,9 @@ async fn donate_named<T: Transport + 'static>(
     let Some(amount) = (query.get("amount").and_then(|a| a.parse::<u64>().ok()))
         .map(licash::amount::Msat::from_msat)
     else {
-        return lnurl_answer(Err(Problem::invalid("an amount in millisatoshis")));
+        return lnurl_answer(Err(Problem::invalid(
+            "the callback needs an amount in millisatoshis",
+        )));
     };
     let (code, metadata) = match provider.named(&name) {
         Ok(named) => named,

@@ -552,7 +552,7 @@ async fn donations_over_lnurl_answer_as_lnurl_asks() {
     refused(&answer, "not a Licash code");
     // No amount asked.
     let answer = ask("/v1/lnurlp/nonsense/callback".into()).await;
-    refused(&answer, "millisatoshis");
+    refused(&answer, "the callback needs an amount in millisatoshis");
     // A code of a hub where the provider holds nothing: none taken.
     let answer = ask(format!("/v1/lnurlp/{code}")).await;
     refused(&answer, "holds too little");
