@@ -783,7 +783,7 @@ impl<T: Transport> Wallet<T> {
                 continue;
             };
             let (hub, info) = self.hub(url)?;
-            match self.select(hub, amount, &info.fees.spending()) {
+            match self.select(hub, amount, &self.code_spending(&info)) {
                 Ok(_) => return Ok(Some(url.clone())),
                 Err(Error::Insufficient { .. }) => {}
                 Err(e) => return Err(e),

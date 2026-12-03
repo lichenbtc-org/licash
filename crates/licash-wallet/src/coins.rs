@@ -178,6 +178,7 @@ mod tests {
         let fee = NoteFee {
             fee: *fee,
             output_msat: Msat::ZERO,
+            least: Msat::ZERO,
         };
         super::select(&sats(notes), sat(amount), &fee, bits)
     }
@@ -281,6 +282,7 @@ mod tests {
             ppm: 0,
         },
         output_msat: Msat::sats(1),
+        least: Msat::ZERO,
     };
 
     #[test]
@@ -320,6 +322,7 @@ mod tests {
                 ppm: 0,
             },
             output_msat: Msat::ZERO,
+            least: Msat::ZERO,
         };
         assert_eq!(settle(Msat::MAX, msat(1), 1, &huge, bits), Err(Msat::MAX));
     }
@@ -333,6 +336,7 @@ mod tests {
                     ppm: 300,
                 },
                 output_msat: msat(output_msat),
+                least: Msat::ZERO,
             };
             for total in (1..4_000_000u64).step_by(7_919) {
                 for amount in (0..=total).step_by(13_001) {
@@ -392,6 +396,7 @@ mod tests {
             ppm: 0,
         },
         output_msat: Msat::from_msat(100),
+        least: Msat::ZERO,
     };
 
     #[test]

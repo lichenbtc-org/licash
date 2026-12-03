@@ -45,7 +45,7 @@ async fn hub(dir: &Path) -> Result<(String, Arc<Hub>)> {
     )?)?;
     // Its inbox too, as a hub's binary opens it: each payment kept for its
     // payee is written there, on a connection of its own to the same file.
-    let inbox = licash_hub_service::inbox::Inbox::open(&db)?;
+    let inbox = licash_hub_service::inbox::Inbox::open(&db, Default::default())?;
     let services = Services {
         inbox: Some(Arc::new(inbox)),
         ..Services::default()

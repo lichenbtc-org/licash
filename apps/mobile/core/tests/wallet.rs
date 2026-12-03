@@ -160,7 +160,7 @@ impl Net {
             tweaks: serves_tweaks.then(|| net.tweaks.clone()),
             inbox: keeps.then(|| {
                 let path = net.dir.path().join("hub.sqlite");
-                Arc::new(licash_hub_service::inbox::Inbox::open(&path).unwrap())
+                Arc::new(licash_hub_service::inbox::Inbox::open(&path, Default::default()).unwrap())
             }),
             relays,
             contracts: None,

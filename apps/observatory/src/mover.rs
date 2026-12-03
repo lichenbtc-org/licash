@@ -521,7 +521,8 @@ impl<T: Transport + 'static> Mover<T> {
             .iter()
             .filter(|h| self.added.contains_key(&h.id))
             .filter_map(|h| {
-                let fee = self.wallet.send_fee(self.url(&h.id), amount).ok()?;
+                // To its own address: no hub asked to keep it.
+                let fee = self.wallet.plain_send_fee(self.url(&h.id), amount).ok()?;
                 let held = available.get(&h.id).copied().unwrap_or_default();
                 (held >= amount.saturating_add(fee)).then_some((h, fee))
             })

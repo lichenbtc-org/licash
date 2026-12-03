@@ -541,9 +541,8 @@ pub async fn plans_with<T: Transport>(
                 hub: to.clone(),
                 amount,
                 // At most all it holds there then, in as many notes as it takes.
-                fee: to_info
-                    .fees
-                    .spending()
+                fee: wallet
+                    .code_spending(&to_info)
                     .at_most(available(to).saturating_add(swapped)),
                 swap: Some(swap),
                 trusted,
@@ -666,7 +665,9 @@ async fn charges_as_planned<T: Transport>(wallet: &Wallet<T>, plan: &Plan) -> an
             let held =
                 (held.into_iter().find(|b| b.hub == plan.hub)).map_or(Msat::ZERO, |b| b.available);
             let swapped = swap.provider.quote.amount;
-            info.fees.spending().at_most(held.saturating_add(swapped))
+            wallet
+                .code_spending(&info)
+                .at_most(held.saturating_add(swapped))
         }
     };
     if fee > plan.fee {

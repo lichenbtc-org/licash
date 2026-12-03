@@ -341,7 +341,12 @@ spends in a block's pages, as mempool's backend does past its 13th
 input, is asked for that transaction alone.
 
 The hub keeps the payments it releases for their payees when their payers
-ask, for 14 days, in `hub.sqlite`: payees collect them at
+ask and the spend pays it at least `--keep-min-fee` in all (2 sat by
+default, its regular fee counted, told as `keeping` in `/v1/info`), for 14
+days, in `hub.sqlite`. That prices the inbox against a flood of tiny
+payments without the hub's learning what any pays; a spend paying less is
+released all the same, not kept, and its payer mails it or hands it over.
+`0` keeps every payment asked. Payees collect them at
 `/v1/inbox` and tell their payers they have them, through the hub, without
 Nostr. Anyone sees the inbox's feed, which tells how many payments were
 kept, not whom they pay or how much. Losing the inbox's rows only loses the

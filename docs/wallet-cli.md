@@ -126,8 +126,14 @@ keeps it for the payee, who collects it there and tells the payer so
 through the hub, signed with a secret only the two share. A payment not
 collected within an hour is sent to the payee's mailbox on Nostr by
 `payment deliver`, by `watch`, or after `notes collect` and `resume`; one the hub
-does not keep is sent there at once. A code naming no mailbox has its
-payment printed to hand over as well, as has one no relay took: a payment
+does not keep is sent there at once. A hub keeps a payment only if its
+spend pays the hub at least what its info asks (`keeping`, 2 sat in all by
+default, its regular fee counted): the wallet pays that as part of the
+fee, within `--max-fee` as any fee, and `pay --no-keep` leaves it out for
+micropayments, which are then mailed at once or handed over. A payment
+kept for a code naming no mailbox is said kept at the hub (`payment show
+ID` writes it out to hand over). A code naming no mailbox has a payment
+not kept printed to hand over as well, as has one no relay took: a payment
 of many notes can be larger than the 64 KB relays commonly take, which
 the warning then says. `notes collect` receives
 what the hubs keep for the wallet and what was sent to its mailbox (the

@@ -126,10 +126,17 @@ impl Server {
     /// [`Server::with_relays`], keeping the payments its wallets ask it to
     /// for their payees, as hubs do.
     pub fn keeping(fee: Fee, relays: Vec<String>) -> Self {
+        Self::keeping_for(fee, relays, Msat::ZERO)
+    }
+
+    /// [`Server::keeping`] only the payments whose spends pay it `min_fee`
+    /// in all, its fee counted.
+    pub fn keeping_for(fee: Fee, relays: Vec<String>, min_fee: Msat) -> Self {
         let mut server = Self::with_relays(fee, relays);
         let path = server._dir.path().join("hub.sqlite");
+        let terms = licash_api::inbox::Terms { min_fee };
         server.inbox = Some(Arc::new(
-            licash_hub_service::inbox::Inbox::open(&path).unwrap(),
+            licash_hub_service::inbox::Inbox::open(&path, terms).unwrap(),
         ));
         server.down();
         server.up();

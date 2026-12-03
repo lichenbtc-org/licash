@@ -16,7 +16,7 @@ use std::{
 };
 
 use anyhow::Context;
-use licash::spend::ProposalId;
+use licash::{amount::Msat, spend::ProposalId};
 use licash_api::{
     inbox::{self, Entry, Feed, Receipt},
     Hex,
@@ -50,6 +50,8 @@ CREATE INDEX inbox_kept_by_time ON inbox_kept (kept_at);
 /// The inbox, in its file.
 pub struct Inbox {
     conn: Mutex<Connection>,
+    /// What it asks to keep a payment.
+    terms: inbox::Terms,
     /// The least sequence number to give next: from the opening's time of
     /// day on, above each given, though its row is forgotten since. Changed
     /// only under `conn`'s lock.
@@ -58,8 +60,8 @@ pub struct Inbox {
 
 impl Inbox {
     /// The inbox in the hub's database at `path`, made if the hub never
-    /// kept one there.
-    pub fn open(path: &Path) -> anyhow::Result<Self> {
+    /// kept one there, keeping payments on `terms`.
+    pub fn open(path: &Path, terms: inbox::Terms) -> anyhow::Result<Self> {
         let mut conn = licash_store::open(path, Kind::Hub)?;
         licash_store::component(&mut conn, COMPONENT, VERSION, SCHEMA)?;
         let micros = SystemTime::now()
@@ -68,8 +70,20 @@ impl Inbox {
             .as_micros();
         Ok(Self {
             conn: Mutex::new(conn),
+            terms,
             next: AtomicI64::new(i64::try_from(micros).context("the clock")?),
         })
+    }
+
+    /// What it asks to keep a payment, as the hub's info tells.
+    pub fn terms(&self) -> inbox::Terms {
+        self.terms
+    }
+
+    /// Whether a spend paying the hub `paid` in all, its fee counted, has
+    /// its payment kept: none paying less than [`inbox::Terms::min_fee`].
+    pub fn admits(&self, paid: Msat) -> bool {
+        paid >= self.terms.min_fee
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -226,7 +240,7 @@ mod tests {
     #[test]
     fn a_payment_is_kept_once_taken_with_its_key_and_acknowledged_with_its_ack() {
         let dir = tempfile::tempdir().unwrap();
-        let inbox = Inbox::open(&crate::testing::hub_file(dir.path())).unwrap();
+        let inbox = Inbox::open(&crate::testing::hub_file(dir.path()), Default::default()).unwrap();
         let (asked, ack) = keep(1);
         let id = ProposalId::from_bytes([1; 32]);
         inbox.keep(&id, &[2; 33], &asked, &receipt(1)).unwrap();
@@ -258,7 +272,7 @@ mod tests {
     fn its_numbers_only_grow_though_its_rows_are_lost_or_the_database_restored() {
         let dir = tempfile::tempdir().unwrap();
         let path = crate::testing::hub_file(dir.path());
-        let inbox = Inbox::open(&path).unwrap();
+        let inbox = Inbox::open(&path, Default::default()).unwrap();
         for n in 1..=3 {
             let id = ProposalId::from_bytes([n; 32]);
             inbox.keep(&id, &[2; 33], &keep(n).0, &receipt(n)).unwrap();
@@ -273,7 +287,7 @@ mod tests {
             .unwrap()
             .execute("DELETE FROM inbox_kept", [])
             .unwrap();
-        let inbox = Inbox::open(&path).unwrap();
+        let inbox = Inbox::open(&path, Default::default()).unwrap();
         let id = ProposalId::from_bytes([4; 32]);
         inbox.keep(&id, &[2; 33], &keep(4).0, &receipt(4)).unwrap();
         let after = inbox.feed(last).unwrap().entries;
@@ -284,7 +298,7 @@ mod tests {
     #[test]
     fn its_numbers_grow_past_rows_forgotten_while_open() {
         let dir = tempfile::tempdir().unwrap();
-        let inbox = Inbox::open(&crate::testing::hub_file(dir.path())).unwrap();
+        let inbox = Inbox::open(&crate::testing::hub_file(dir.path()), Default::default()).unwrap();
         let id = ProposalId::from_bytes([1; 32]);
         inbox.keep(&id, &[2; 33], &keep(1).0, &receipt(1)).unwrap();
         let first = inbox.feed(0).unwrap().entries[0].seq;
@@ -301,7 +315,7 @@ mod tests {
     #[test]
     fn the_feed_comes_in_pages() {
         let dir = tempfile::tempdir().unwrap();
-        let inbox = Inbox::open(&crate::testing::hub_file(dir.path())).unwrap();
+        let inbox = Inbox::open(&crate::testing::hub_file(dir.path()), Default::default()).unwrap();
         {
             // In one transaction, rather than a sync each.
             let mut conn = inbox.conn();
@@ -332,10 +346,10 @@ mod tests {
             .unwrap()
             .execute_batch("CREATE TABLE t (x INTEGER)")
             .unwrap();
-        assert!(Inbox::open(&path).is_err());
+        assert!(Inbox::open(&path, Default::default()).is_err());
         // Nor a wallet's.
         let wallet = dir.path().join("wallet.sqlite");
         drop(licash_store::create(&wallet, licash_store::Kind::Wallet).unwrap());
-        assert!(Inbox::open(&wallet).is_err());
+        assert!(Inbox::open(&wallet, Default::default()).is_err());
     }
 }

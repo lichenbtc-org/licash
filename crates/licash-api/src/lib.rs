@@ -393,26 +393,38 @@ impl Fees {
         NoteFee {
             fee,
             output_msat: self.output_msat,
+            least: Msat::ZERO,
         }
     }
 }
 
 /// What a spend, or one branch of a lock, owes its hub: `fee` on the value
 /// of the notes it spends, and `output_msat` for each note it makes for
-/// others than the hub. The hub's own notes, which pay it, are not charged
-/// for.
+/// others than the hub, `least` at least. The hub's own notes, which pay
+/// it, are not charged for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NoteFee {
     pub fee: Fee,
     pub output_msat: Msat,
+    /// The least it pays in all, whatever it moves: what a hub asks to
+    /// keep a payment for its payee ([`inbox::Terms`]), say.
+    pub least: Msat,
 }
 
 impl NoteFee {
     /// The fee on spending notes worth `value` for `outputs` notes made
-    /// for others than the hub, saturating.
+    /// for others than the hub, saturating: [`NoteFee::least`] at least.
     pub fn due(&self, value: Msat, outputs: usize) -> Msat {
         let made = self.output_msat.saturating_mul(outputs as u64);
-        self.fee.due(value).saturating_add(made)
+        self.fee.due(value).saturating_add(made).max(self.least)
+    }
+
+    /// The same, paying `least` at least in all.
+    pub fn at_least(self, least: Msat) -> Self {
+        Self {
+            least: self.least.max(least),
+            ..self
+        }
     }
 
     /// The most a spend of notes worth `value` owes, however it parts them
@@ -541,6 +553,13 @@ pub struct Info {
     /// older hubs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
+    /// What the hub asks to keep a payment for its payee in its inbox
+    /// ([`inbox::Terms`]). None from a hub keeping none, and from hubs
+    /// older than its telling, which keep any payment asked. Not part of
+    /// its [`Info::identity`], nor of its [`Info::fees`]: those a wallet
+    /// agreed to stay as they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeping: Option<inbox::Terms>,
 }
 
 impl Info {
@@ -561,6 +580,7 @@ impl Info {
             urls: Vec::new(),
             proof: None,
             features: Vec::new(),
+            keeping: None,
         }
     }
 

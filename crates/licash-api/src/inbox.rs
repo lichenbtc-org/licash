@@ -39,6 +39,19 @@ pub const ACKS: &str = "/v1/inbox/acks";
 /// payment mailed.
 pub const KEPT_FOR: i64 = 14 * 24 * 60 * 60;
 
+/// What a hub asks to keep a payment for its payee, as its
+/// [`crate::Info::keeping`] tells: that the spend pay it at least
+/// `min_fee` in all, its fee counted, which prices what it stores without
+/// its learning what the payee is paid. A payment paying less is released
+/// all the same, not kept ([`Released::kept`]): its payer mails it or
+/// hands it over. Whoever keeps payments may ask so, of what is paid to
+/// it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Terms {
+    #[serde(rename = "min_fee_msat")]
+    pub min_fee: licash::amount::Msat,
+}
+
 /// The most entries of the feed one answer holds.
 pub const MAX_ENTRIES: usize = 1000;
 

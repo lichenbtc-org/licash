@@ -75,6 +75,12 @@ pub struct Args {
     /// does this wallet's own.
     #[arg(long, conflicts_with = "share_code")]
     pub share_extra: Option<u32>,
+    /// Pay a payment code without what its hub asks to keep the payment
+    /// for the payee (2 sat in all by default), for micropayments: one
+    /// paying less is not kept, but mailed at once to the code's mailbox,
+    /// or written out to hand over. Payment codes only.
+    #[arg(long)]
+    no_keep: bool,
     /// Lightning: seconds to wait for the payment to end; `resume` follows
     /// it after.
     #[arg(long, default_value_t = 60)]
@@ -105,8 +111,8 @@ pub async fn run(
         target => target?,
     };
     let for_codes = |target: &str| {
-        if note.text.is_some() || note.from.is_some() {
-            bail!("--note, --share-code and --share-extra are for payment codes, not {target}");
+        if note.text.is_some() || note.from.is_some() || args.no_keep {
+            bail!("--note, --share-code, --share-extra and --no-keep are for payment codes, not {target}");
         }
         Ok(())
     };
@@ -115,6 +121,7 @@ pub async fn run(
             if args.from.is_some() || args.via.is_some() {
                 bail!("--from and --via: a payment code is paid at a hub it names");
             }
+            wallet.skip_keeping(args.no_keep);
             let how = Paying {
                 max_fee: args.max_fee,
                 out: args.out.as_deref(),

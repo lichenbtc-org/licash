@@ -2122,7 +2122,7 @@ impl Wallet {
                 .iter()
                 .find(|b| b.hub == url)
                 .map_or(Msat::ZERO, |b| b.available);
-            let needed = amount.saturating_add(info.fees.spending().at_most(amount));
+            let needed = amount.saturating_add(self.wallet.code_spending(&info).at_most(amount));
             if most.is_none_or(|(_, a)| available > a) {
                 most = Some((needed, available));
             }

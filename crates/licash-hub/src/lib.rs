@@ -1480,6 +1480,13 @@ impl Hub {
         })
     }
 
+    /// What `proposal`, no lock, pays the hub in all: its outputs to the
+    /// hub's address, as its fee is counted. Not what it pays anyone else,
+    /// which the hub cannot tell from change.
+    pub fn fee_paid(&self, proposal: &Proposal) -> Result<Msat, Error> {
+        Ok(self.charge(proposal)?.1)
+    }
+
     /// The amount `proposal`, no lock, moves, the part of it paid to the
     /// hub, and how many notes it makes for others.
     fn charge(&self, proposal: &Proposal) -> Result<(Msat, Msat, usize), Error> {

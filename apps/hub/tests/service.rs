@@ -950,7 +950,7 @@ async fn a_payment_kept_for_its_payee_is_taken_and_acknowledged_through_the_api(
 
     let mut service = service(1);
     let path = service.dir.path().join("hub.sqlite");
-    let kept = Arc::new(licash_hub_service::inbox::Inbox::open(&path).unwrap());
+    let kept = Arc::new(licash_hub_service::inbox::Inbox::open(&path, Default::default()).unwrap());
     let services = licash_hub_service::Services {
         inbox: Some(kept),
         ..Default::default()
@@ -1060,6 +1060,76 @@ async fn a_payment_kept_for_its_payee_is_taken_and_acknowledged_through_the_api(
     };
     let problem = service.problem(inbox::ACKS, json(&many)).await;
     assert_eq!(problem.code, Code::Invalid);
+}
+
+/// A hub asking a spend to pay it at least so much in all to keep its
+/// payment tells so in its info, keeps one paying that, and releases one
+/// paying less without keeping it: its feed shows only the one kept.
+#[tokio::test]
+async fn a_payment_paying_less_than_keeping_asks_is_released_but_not_kept() {
+    use licash_api::inbox::{self, Keep, Terms};
+
+    let mut service = service(1);
+    let path = service.dir.path().join("hub.sqlite");
+    let terms = Terms {
+        min_fee: Msat::sats(4),
+    };
+    let kept = Arc::new(licash_hub_service::inbox::Inbox::open(&path, terms).unwrap());
+    let services = licash_hub_service::Services {
+        inbox: Some(kept),
+        ..Default::default()
+    };
+    service.app = licash_hub_service::router(service.hub.clone(), services);
+    let info = service.info().await;
+    assert_eq!(info.keeping, Some(terms));
+    let keyset = service.keyset.clone();
+    let (alice, bob) = (owner(1), owner(2));
+    // Each spend of 16 sat pays Bob 4, the hub `fee` and Alice the rest,
+    // in notes of powers of two.
+    let pay = async |fee: u64| {
+        let coin = service.mint(&alice, 16);
+        let e = Ephemeral::random();
+        let (proposal, _) = spend_with(
+            &e,
+            &keyset,
+            &coin,
+            &[
+                (bob.address(), 4),
+                (alice.address(), 8),
+                (alice.address(), 4 - fee),
+                (info.address, fee),
+            ]
+            .into_iter()
+            .filter(|&(_, d)| d > 0)
+            .collect::<Vec<_>>(),
+        );
+        let notes = vec![coin.note.clone()];
+        let offered: Offered = service
+            .post(licash_api::OFFER, &Offer::new(&proposal, &notes))
+            .await;
+        let grant = offered.decode().unwrap();
+        let auth = Authorization::Granted(Box::new(grant));
+        let signed = sign(&keyset, &coin, &proposal, auth);
+        let shared = e.shared(&bob.address()).unwrap();
+        let release = inbox::Release {
+            release: Release::new(&signed, &notes),
+            keep: Some(Keep::new(&shared, &proposal.id()).0),
+        };
+        let released: inbox::Released = service.post(licash_api::RELEASE, &release).await;
+        (released, inbox::tag(&shared))
+    };
+    // Its regular fee paid, not what keeping asks: released all the same.
+    let (cheap, _) = pay(2).await;
+    assert!(!cheap.kept);
+    assert!(cheap.released.decode().is_ok());
+    let (paying, tag) = pay(4).await;
+    assert!(paying.kept);
+
+    let (status, body) = service.call(Method::GET, &inbox::feed(0), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let feed: inbox::Feed = serde_json::from_slice(&body).unwrap();
+    assert_eq!(feed.entries.len(), 1, "{feed:?}");
+    assert_eq!(feed.entries[0].tag, Hex(tag.to_vec()));
 }
 
 #[tokio::test]

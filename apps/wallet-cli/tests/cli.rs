@@ -1991,6 +1991,55 @@ fn a_payment_tells_how_long_each_step_and_request_took_when_asked() {
     assert_ne!(lane("/v1/offer"), lane("/v1/unlink"));
 }
 
+/// A hub asking 2 sat in all to keep a payment has it paid by default, the
+/// fee said so; refused within a lower `--max-fee`; and left out with
+/// `--no-keep`, the payment then mailed at once.
+#[test]
+fn what_a_hub_asks_to_keep_a_payment_is_paid_as_its_fee_unless_skipped() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_relay, relay) = support::relay(&runtime);
+    let hub = Server::keeping_for(FEE, vec![relay], Msat::sats(2));
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, alice_address) = party(dir.path(), "alice", Some(&hub));
+    let (bob, _) = party(dir.path(), "bob", Some(&hub));
+    let funding = serde_json::to_string(&hub.pay(&address(&alice_address), 100)).unwrap();
+    ok(wallet(&alice, &["receive", "-"], Some(&funding)));
+    let code = json(&bob, &["receive"])["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    assert_eq!(
+        ok(wallet(&alice, &["pay", &code, "30"], None)),
+        "kept at hub      30 sat\nfee              up to 2 sat (6.7%)\n"
+    );
+    assert_eq!(available(&alice), (68, 0));
+    let refused = wallet(&alice, &["pay", &code, "10", "--max-fee", "1"], None);
+    assert!(!refused.status.success());
+    assert_eq!(available(&alice), (68, 0));
+
+    let output = wallet(&alice, &["pay", &code, "10", "--no-keep"], None);
+    let mut expected = vec![30];
+    match too_large_to_mail(&output) {
+        None => {
+            assert_eq!(
+                ok(output),
+                "sent to mailbox  10 sat\nfee              up to 1 sat (10%)\n"
+            );
+            expected.insert(0, 10);
+        }
+        // Not mailed: written out, Bob not handed it here.
+        Some(_) => drop(ok(output)),
+    }
+    assert_eq!(available(&alice), (57, 0));
+    let got = json(&bob, &["notes", "collect"]);
+    let mut amounts: Vec<_> = (got["received"].as_array().unwrap().iter())
+        .map(|r| r["amount"].as_u64().unwrap())
+        .collect();
+    amounts.sort();
+    assert_eq!(amounts, expected);
+}
+
 #[test]
 fn payments_to_codes_are_kept_at_the_hub_and_mailed_only_if_not_collected_within_the_hour() {
     let runtime = tokio::runtime::Runtime::new().unwrap();

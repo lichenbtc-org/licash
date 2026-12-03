@@ -797,6 +797,11 @@ const FEE: Fee = Fee {
 /// made for others than the hub.
 const OUTPUT_FEE_MSAT: u64 = 100;
 
+/// The least a spend pays in all for the hub to keep its payment unless
+/// told otherwise: 2 sat, far below what wallets agree to pay by default,
+/// so that a payment to a code is kept, and a flood of tiny ones costs.
+const KEEP_MIN_FEE: Msat = Msat::sats(2);
+
 /// An amount given in satoshis, with up to three decimals for the
 /// millisatoshis below one: `0.1` is 100 msat.
 #[derive(Clone, Copy)]
@@ -842,6 +847,14 @@ struct PolicyArgs {
     /// others than the hub, in millisatoshis.
     #[arg(long, env = "LICASH_HUB_OUTPUT_FEE_MSAT", default_value_t = OUTPUT_FEE_MSAT)]
     output_fee_msat: u64,
+    /// The least a spend pays the hub in all, its fee counted, for the hub
+    /// to keep its payment for the payee in its inbox, in satoshis, of up
+    /// to three decimals: what prices the inbox against a flood of tiny
+    /// payments, without the hub's learning what each pays. One paying
+    /// less is released all the same, not kept: its payer mails it or
+    /// hands it over. 0 keeps every payment asked.
+    #[arg(long, env = "LICASH_HUB_KEEP_MIN_FEE", default_value_t = Sat(KEEP_MIN_FEE))]
+    keep_min_fee: Sat,
     /// A lock's expiry, depth and reaction fit within this many blocks of
     /// the scanned tip: how long a lock lives at most. Swap providers read
     /// it as the hub's response window too: with --contracts, the hub
@@ -1277,6 +1290,9 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 }
                 None => false,
             };
+            let keeping = licash_api::inbox::Terms {
+                min_fee: policy.keep_min_fee.0,
+            };
             let policy = policy.policy();
             let lock_window = policy.timing.window;
             let (indexing, tweaks_from) = (chain.tweaks, chain.tweaks_from);
@@ -1427,7 +1443,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 }
                 false => None,
             };
-            let inbox = Inbox::open(&db).context("open the inbox")?;
+            let inbox = Inbox::open(&db, keeping).context("open the inbox")?;
             let inbox = Some(Arc::new(inbox));
             let runtime = tokio::runtime::Runtime::new()?;
             let _entered = runtime.enter();

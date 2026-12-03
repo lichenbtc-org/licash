@@ -601,6 +601,9 @@ pub struct Wallet<T> {
     /// How long quotes read terms kept, in seconds: 0, asked each time,
     /// unless the application keeps them.
     terms_for: std::sync::atomic::AtomicU64,
+    /// Whether payments to codes leave out what hubs ask to keep them
+    /// ([`Wallet::skip_keeping`]): not by default.
+    unkept: std::sync::atomic::AtomicBool,
 }
 
 /// The height by which a lock at the hub reached at any of the URLs given,
@@ -676,6 +679,7 @@ impl<T: Transport> Wallet<T> {
             advancing: Mutex::default(),
             terms: Mutex::default(),
             terms_for: std::sync::atomic::AtomicU64::new(0),
+            unkept: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -720,6 +724,7 @@ impl<T: Transport> Wallet<T> {
             advancing: Mutex::default(),
             terms: Mutex::default(),
             terms_for: std::sync::atomic::AtomicU64::new(0),
+            unkept: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -997,12 +1002,59 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// The fee of the hub at `url`, added, on the notes a payment of
-    /// `amount` there spends now, as it charges on all they hold: refused
-    /// as [`Error::Insufficient`] if it holds not that much in notes it
-    /// can spend together.
+    /// `amount` to a payment code there spends now, as it charges on all
+    /// they hold, and at least what it asks to keep the payment
+    /// ([`Wallet::code_spending`]): refused as [`Error::Insufficient`] if
+    /// it holds not that much in notes it can spend together.
     pub fn send_fee(&self, url: &str, amount: Msat) -> Result<Msat, Error> {
         let (hub, info) = self.hub(&hub_url(url)?)?;
-        Ok(self.payment_plan(hub, amount, &info.fees)?.1.selection.fee)
+        let spending = self.code_spending(&info);
+        Ok(self
+            .payment_plan(hub, amount, &info.fees, &spending)?
+            .1
+            .selection
+            .fee)
+    }
+
+    /// What a spend paying a payment code at the hub of `info` owes: its
+    /// fees on spending ([`licash_api::Fees::spending`]), and at least
+    /// what it asks to keep the payment for its payee
+    /// ([`Wallet::keeping_fee`]).
+    pub fn code_spending(&self, info: &Info) -> licash_api::NoteFee {
+        info.fees.spending().at_least(self.keeping_fee(info))
+    }
+
+    /// What the hub of `info` asks a payment to a code to pay it in all to
+    /// keep the payment for its payee ([`Info::keeping`]): none from a
+    /// hub asking nothing, nor once told to skip keeping
+    /// ([`Wallet::skip_keeping`]).
+    pub fn keeping_fee(&self, info: &Info) -> Msat {
+        let skipped = self.unkept.load(std::sync::atomic::Ordering::Relaxed);
+        match info.keeping {
+            Some(keeping) if !skipped => keeping.min_fee,
+            _ => Msat::ZERO,
+        }
+    }
+
+    /// Whether payments to codes leave out what hubs ask to keep them
+    /// ([`Info::keeping`]), as micropayments may: those paying less are
+    /// not kept, but mailed at once to a code's mailbox, or handed over.
+    /// Not by default.
+    pub fn skip_keeping(&self, skip: bool) {
+        self.unkept
+            .store(skip, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// [`Wallet::send_fee`] of a payment to an address, as
+    /// [`Wallet::send`] makes, which asks no hub to keep it.
+    pub fn plain_send_fee(&self, url: &str, amount: Msat) -> Result<Msat, Error> {
+        let (hub, info) = self.hub(&hub_url(url)?)?;
+        let spending = info.fees.spending();
+        Ok(self
+            .payment_plan(hub, amount, &info.fees, &spending)?
+            .1
+            .selection
+            .fee)
     }
 
     /// [`Wallet::send_fee`] of a lock of `amount` to another than the hub.
@@ -1012,11 +1064,12 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// What more the wallet needs at the hub at `url`, added, to pay
-    /// `amount` there, the hub's fee on what it spends on top: none if it
-    /// holds that much in notes it can spend together.
+    /// `amount` to a payment code there, the hub's fee on what it spends on
+    /// top ([`Wallet::send_fee`]): none if it holds that much in notes it
+    /// can spend together.
     pub fn lacks(&self, url: &str, amount: Msat) -> Result<Msat, Error> {
         let (hub, info) = self.hub(&hub_url(url)?)?;
-        let fee = info.fees.spending();
+        let fee = self.code_spending(&info);
         let available = match self.select(hub, amount, &fee) {
             Ok(_) => return Ok(Msat::ZERO),
             Err(Error::Insufficient { available, .. }) => available,
@@ -1486,7 +1539,12 @@ impl<T: Transport> Wallet<T> {
         let (hub, info) = self.hub(url)?;
         let noted = delivered.is_some() && self.notes_on()?;
         let fees = self.agreed_fees(hub, url, &info)?;
-        let (keyset, plan) = self.payment_plan(hub, amount, &fees)?;
+        // Asking its hub to keep it, at least what the hub asks for that.
+        let spending = match delivered {
+            Some(_) => fees.spending().at_least(self.keeping_fee(&info)),
+            None => fees.spending(),
+        };
+        let (keyset, plan) = self.payment_plan(hub, amount, &fees, &spending)?;
         let selection = plan.selection;
         if let Some(agreed) = max_fee.filter(|most| selection.fee > *most) {
             let asked = selection.fee;
@@ -1890,7 +1948,26 @@ impl<T: Transport> Wallet<T> {
         grant
             .verify_unlock(keyset, &unlock)
             .map_err(|e| unavailable(url, format!("its unlock: {e}")))?;
+        if asked && !released.kept {
+            self.learn_keeping(url).await;
+        }
         Ok((unlock, asked && released.kept))
+    }
+
+    /// Learn what the hub at `url` asks to keep a payment, once it kept
+    /// none asked while its info, as kept, names none: kept of an earlier
+    /// version, before the hub asked for anything. The payments after pay
+    /// what it asks; this one is mailed or handed over as any not kept.
+    async fn learn_keeping(&self, url: &str) {
+        let stale = match self.hub(url) {
+            Ok((_, info)) => info.keeping.is_none() && payment_note::kept_by(&info),
+            Err(_) => false,
+        };
+        if stale {
+            if let Err(e) = self.refresh(url).await {
+                tracing::info!(%url, "what the hub asks to keep a payment, not learned: {e}");
+            }
+        }
     }
 
     /// What the hub at `url` proves of the signed send `id` it refuses to

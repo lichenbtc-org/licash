@@ -37,8 +37,9 @@ async fn a_flood_of_millisatoshi_payments_breaks_nothing() -> anyhow::Result<()>
         wallet(&dir, "bob")?,
         eco.wallet("carol")?,
     );
-    // Fees of about a sat each, and some for the payments after.
-    eco.pay_in(&alice, hub, flood + 1_000).await?;
+    // Fees of 2 sat each, what the hub asks to keep a payment by default,
+    // and some for the payments after.
+    eco.pay_in(&alice, hub, 3 * flood + 1_000).await?;
     let to_bob = code(&bob, hub).await?;
     let to_carol = code(&carol, hub).await?;
     let fed = feed_after(&eco, hub).await?.0;

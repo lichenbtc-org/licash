@@ -555,14 +555,19 @@ fn within_daily_budget(value: Msat, used: Msat, fee: Msat) -> bool {
 
 impl<T: Transport> Wallet<T> {
     /// Select ordinary payment inputs, then shape change and add only
-    /// unlinked extras when doing so improves the wallet's distribution.
+    /// unlinked extras when doing so improves the wallet's distribution:
+    /// the spend owing `spending`, of the hub's `fees` ([`Fees::spending`],
+    /// or [`Wallet::code_spending`] of a payment to a code).
+    ///
+    /// [`Fees::spending`]: licash_api::Fees::spending
     pub(crate) fn payment_plan(
         &self,
         hub: i64,
         amount: Msat,
         fees: &licash_api::Fees,
+        spending: &NoteFee,
     ) -> Result<(Keyset, Plan<[u8; 33]>), Error> {
-        let (keyset, ordinary) = self.select(hub, amount, &fees.spending())?;
+        let (keyset, ordinary) = self.select(hub, amount, spending)?;
         let rows = self.store.read(|c| {
             let mut stmt = c.prepare(
                 "SELECT n.denom, n.y, n.unlinked = 1 AND n.session IS NULL, n.keyset
@@ -603,7 +608,7 @@ impl<T: Transport> Wallet<T> {
         let plan = payment(
             &notes,
             ordinary,
-            &fees.spending(),
+            spending,
             &denoms,
             target.saturating_sub(others),
             willing,
@@ -806,6 +811,7 @@ mod tests {
             ppm: 0,
         },
         output_msat: Msat::ZERO,
+        least: Msat::ZERO,
     };
 
     #[test]
@@ -905,6 +911,7 @@ mod tests {
                 ppm: 100,
             },
             output_msat: Msat::from_msat(100),
+            least: Msat::ZERO,
         };
         let notes = [(sat(64), 'a', true)];
         let ordinary = || coins::select(&[(sat(64), 'a')], sat(10), &fee, fewest_notes).unwrap();

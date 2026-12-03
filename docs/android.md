@@ -418,7 +418,8 @@ too small.
 Payout deadlines are checked for every pending payout, independently of
 the ordinary progress display limit. A payment to a payment code is done
 once its hub releases it, kept there for the payee, who collects it at the
-hub and tells the payer so through it. One not collected within an hour,
+hub and tells the payer so through it. Its fee includes what the hub asks
+to keep it (2 sat in all by default, its regular fee counted). One not collected within an hour,
 or that its hub does not keep, is sent to the payee's mailbox by the app
 in the background: the periodic job runs while any is on its way. The
 wallet file records where each stands; a `deliveries.json` left by an

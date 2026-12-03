@@ -407,8 +407,9 @@ async fn info(State((hub, services)): State<(Arc<Hub>, Services)>) -> Answer<Inf
         Ok(info)
     })
     .await?;
-    if services.inbox.is_some() {
+    if let Some(inbox) = &services.inbox {
         info.features.push(licash_api::inbox::FEATURE_NOTE.into());
+        info.keeping = Some(inbox.terms());
     }
     if services.deposits.is_some() {
         info.features.push(licash_api::FEATURE_COSIGN.into());
@@ -443,8 +444,10 @@ async fn offer(
     .await
 }
 
-/// Released, then kept for its payee if asked and the hub keeps payments:
-/// the unlock answered even if the inbox fails, the payment then not kept.
+/// Released, then kept for its payee if asked, the hub keeps payments and
+/// the spend pays it what its inbox asks ([`Inbox::admits`]): the unlock
+/// answered even if the inbox fails or does not admit it, the payment then
+/// not kept.
 async fn release(
     State((hub, inbox)): State<(Arc<Hub>, Option<Arc<Inbox>>)>,
     body: Result<Json<licash_api::inbox::Release>, JsonRejection>,
@@ -462,6 +465,11 @@ async fn release(
         let unlock = hub.release(&signed, &notes)?;
         let kept = keep.is_some_and(|(inbox, keep)| {
             let proposal = signed.proposal();
+            let paid = hub.fee_paid(proposal);
+            let paid = paid.inspect_err(|e| tracing::error!("a payment's fee: {e:#}"));
+            if !paid.is_ok_and(|paid| inbox.admits(paid)) {
+                return false;
+            }
             let receipt = licash_api::inbox::Receipt {
                 release: body.release.clone(),
                 unlock: licash_api::Hex(unlock.to_vec()),
