@@ -78,6 +78,9 @@ internal fun HubPage(
     val quoteWait = rememberWait(quoting)
     var quote by remember { mutableStateOf<ContractQuote?>(null) }
     var paidQuote by remember { mutableStateOf<PaidContractQuote?>(null) }
+    // Paid for with notes from the sheet choosing it: asked, and refused if it was.
+    var buying by remember { mutableStateOf(false) }
+    var refused by remember { mutableStateOf<Refused?>(null) }
     var paying by remember { mutableStateOf(false) }
     var ending by remember { mutableStateOf<Contract?>(null) }
     var forcing by remember { mutableStateOf<Contract?>(null) }
@@ -102,6 +105,7 @@ internal fun HubPage(
 
     fun protect() {
         quoting = true
+        refused = null
         scope.launch {
             engine.contractQuote(holding.hub).fold({ quote = it }, { fail(explain(it)) })
             quoting = false
@@ -115,6 +119,23 @@ internal fun HubPage(
         scope.launch {
             engine.paidContractQuote(holding.hub, cap, blocks, coin).fold({ paidQuote = it }, { fail(explain(it)) })
             quoting = false
+        }
+    }
+
+    // The same from the sheet choosing it, left open while asked: refused, it says why there, or as any
+    // failure once the sheet was closed meanwhile.
+    fun buy(cap: ULong, blocks: UInt, coin: ULong) {
+        buying = true
+        refused = null
+        scope.launch {
+            engine.paidContractQuote(holding.hub, cap, blocks, coin).fold(
+                {
+                    quote = null
+                    paidQuote = it
+                },
+                { if (quote != null) refused = Refused(coin, explain(it)) else fail(explain(it)) },
+            )
+            buying = false
         }
     }
 
@@ -247,11 +268,16 @@ internal fun HubPage(
                     quote = null
                     engine.openContract(q.hub, price, chosen)
                 },
-                dismiss = { quote = null },
+                dismiss = {
+                    quote = null
+                    refused = null
+                },
                 hub = engine.called(q.hub),
-                payWithNotes = { cap, blocks, coin -> payWithNotes(cap, blocks, coin) },
+                payWithNotes = ::buy,
                 intent = intentOf(engine.prefs.intent),
                 chooseIntent = { engine.prefs.intent = it.name },
+                asking = buying,
+                refused = refused,
                 cashOut = { coin ->
                     quote = null
                     scope.launch {
