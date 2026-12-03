@@ -11,6 +11,14 @@ use std::{
 use anyhow::Context;
 use licash_wallet::{Response, Transport};
 
+/// The `User-Agent` of every request: the major version alone, so that no
+/// server learns which release, with which flaws, a wallet runs. The
+/// Tor client's own, so that requests over it and not look alike.
+#[cfg(feature = "tor")]
+pub const USER_AGENT: &str = licash_tor::USER_AGENT;
+#[cfg(not(feature = "tor"))]
+pub const USER_AGENT: &str = concat!("licash/", env!("CARGO_PKG_VERSION_MAJOR"));
+
 /// How long an onion service standing in for a hub has to open a stream
 /// before the hub's own URL is asked instead, still over Tor.
 #[cfg(feature = "tor")]
@@ -331,7 +339,7 @@ impl Http {
             .connect_timeout(Duration::from_secs(30))
             .timeout(Duration::from_secs(90))
             .redirect(redirects())
-            .user_agent(concat!("licash/", env!("CARGO_PKG_VERSION")));
+            .user_agent(USER_AGENT);
         client = match proxy {
             Some(proxy) => client.proxy(reqwest::Proxy::all(proxy).context("the proxy URL")?),
             None => client.no_proxy().dns_resolver(Vetted),
@@ -592,6 +600,24 @@ mod tests {
             seen[0]
         );
         assert!(!seen[1].contains("x-forwarded-for"), "{}", seen[1]);
+    }
+
+    /// Requests name the major version alone: `licash/0`, never
+    /// `licash/0.0.1`, which would tell a server the release and its flaws.
+    #[tokio::test]
+    async fn a_request_names_the_major_version_alone() {
+        let (url, seen) = headers_seen(1).await;
+        let http = Http::new(None).unwrap();
+        assert_eq!(http.request(&url, None).await.unwrap().status, 200);
+        let seen = seen.await.unwrap();
+        let major = env!("CARGO_PKG_VERSION_MAJOR");
+        assert!(
+            seen[0].contains(&format!("\r\nuser-agent: licash/{major}\r\n")),
+            "{}",
+            seen[0]
+        );
+        #[cfg(feature = "tor")]
+        assert_eq!(USER_AGENT, licash_tor::USER_AGENT);
     }
 
     #[test]

@@ -24,7 +24,7 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     body::Bytes,
     client::conn::http1,
-    header::{CONTENT_TYPE, HOST, USER_AGENT},
+    header::{CONTENT_TYPE, HOST},
     Method, Request, Uri,
 };
 use hyper_util::rt::TokioIo;
@@ -37,6 +37,12 @@ pub use socks::Socks;
 
 /// How long a request may take, its circuit included.
 pub const TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The `User-Agent` of every request: the major version alone, as a hub
+/// tells its own, so that no server learns which release, with which
+/// flaws, a wallet runs. The same over Tor and not, so that neither stands
+/// out.
+pub const USER_AGENT: &str = concat!("licash/", env!("CARGO_PKG_VERSION_MAJOR"));
 
 /// The most hosts kept apart at once: past it, they start over apart from
 /// those before, as from a fresh client.
@@ -882,7 +888,7 @@ fn prepare(url: &str, body: Option<Vec<u8>>) -> Result<(Target, Request<Full<Byt
     let request = Request::builder()
         .uri(path)
         .header(HOST, authority.as_str())
-        .header(USER_AGENT, concat!("licash/", env!("CARGO_PKG_VERSION")));
+        .header(hyper::header::USER_AGENT, USER_AGENT);
     let request = match body {
         Some(body) => request
             .method(Method::POST)

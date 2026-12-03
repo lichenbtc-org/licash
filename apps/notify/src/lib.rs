@@ -137,7 +137,8 @@ pub fn client() -> anyhow::Result<reqwest::Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     Ok(reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
-        .user_agent(concat!("licash-notify/", env!("CARGO_PKG_VERSION")))
+        // The major version alone: no server learns which release it runs.
+        .user_agent(concat!("licash-notify/", env!("CARGO_PKG_VERSION_MAJOR")))
         .build()?)
 }
 

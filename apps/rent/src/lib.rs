@@ -198,7 +198,8 @@ pub trait Market: Send + Sync {
 fn http() -> reqwest::Client {
     let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
-        .user_agent(concat!("licash-rent/", env!("CARGO_PKG_VERSION")))
+        // The major version alone: no server learns which release it runs.
+        .user_agent(concat!("licash-rent/", env!("CARGO_PKG_VERSION_MAJOR")))
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(60))
         .build()
