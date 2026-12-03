@@ -129,6 +129,47 @@ impl Hosts {
     }
 }
 
+/// The path of `url`, without its query or fragment: what a request asked,
+/// as diagnostics tell it, leaving out what a query may carry.
+fn path(url: &str) -> &str {
+    let rest = &url[origin(url).len()..];
+    match &rest[..rest.find(['?', '#']).unwrap_or(rest.len())] {
+        "" => "/",
+        path => path,
+    }
+}
+
+/// A request's end told as a diagnostic, to time a command's requests one
+/// by one (`RUST_LOG=licash_transport=debug`): which it was, by its path
+/// alone, the bytes each way, and how long its answer took, its stream or
+/// connection opened included. `sent` is a POST's body, none a GET.
+fn tell(url: &str, sent: Option<usize>, answer: &Result<Response, String>, took: Duration) {
+    let (method, sent) = match sent {
+        Some(bytes) => ("POST", bytes),
+        None => ("GET", 0),
+    };
+    let (origin, path) = (origin(url), path(url));
+    let ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+    // Read as it is asked, in the lane it is asked in.
+    let lane = licash_wallet::current_lane();
+    match answer {
+        Ok(answer) => tracing::debug!(
+            method,
+            origin,
+            path,
+            sent,
+            status = answer.status,
+            received = answer.body.len(),
+            ms,
+            ?lane,
+            "asked"
+        ),
+        Err(error) => {
+            tracing::debug!(method, origin, path, sent, ms, ?lane, %error, "asked, no answer")
+        }
+    }
+}
+
 /// The scheme, host and port of `url`, as hosts rest by.
 fn origin(url: &str) -> &str {
     let after = url.find("://").map_or(0, |i| i + 3);
@@ -362,6 +403,8 @@ impl Transport for Http {
         // A large body on circuits of its own, as a download: sent beside
         // others to the same host.
         let timeout = body.as_ref().and_then(|b| sending(b.len()));
+        let sent = body.as_ref().map(Vec::len);
+        let told = url.to_owned();
         let origin = origin(url).to_owned();
         let exchange = self.exchange(url, body, MAX_ANSWER, timeout, timeout.is_some());
         // A host not answering lately: passed over in the background, not
@@ -377,6 +420,7 @@ impl Transport for Http {
             }
             let asked = Instant::now();
             let answer = exchange.await;
+            tell(&told, sent, &answer, asked.elapsed());
             let took = answer.is_ok().then(|| asked.elapsed());
             self.hosts.answered(&origin, took, Instant::now());
             answer
@@ -390,7 +434,14 @@ impl Transport for Http {
     ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
         // Over Tor on circuits of its own: one carries only so much, and
         // downloads run beside each other.
-        self.exchange(url, None, max, Some(DOWNLOAD_TIMEOUT), true)
+        let told = url.to_owned();
+        let exchange = self.exchange(url, None, max, Some(DOWNLOAD_TIMEOUT), true);
+        async move {
+            let asked = Instant::now();
+            let answer = exchange.await;
+            tell(&told, None, &answer, asked.elapsed());
+            answer
+        }
     }
 
     /// As if it did not answer: passed over in the background a while.
@@ -541,6 +592,67 @@ mod tests {
             seen[0]
         );
         assert!(!seen[1].contains("x-forwarded-for"), "{}", seen[1]);
+    }
+
+    #[test]
+    fn a_request_is_told_by_its_path_alone() {
+        assert_eq!(path("https://hub.example:8443/v1/info?x=1"), "/v1/info");
+        assert_eq!(path("http://abc.onion/v1/offer#at"), "/v1/offer");
+        assert_eq!(path("http://abc.onion"), "/");
+        assert_eq!(path("http://abc.onion?key=secret"), "/");
+    }
+
+    /// Each request is told, as a diagnostic, by its method, path, bytes
+    /// each way and time, in the lane it was asked in: never its query.
+    #[tokio::test]
+    async fn each_request_is_told_with_its_path_bytes_and_time() {
+        use std::sync::{Mutex, OnceLock};
+        // Told to the process's subscriber: one of a test alone would miss
+        // what other tests' threads, told to none, had taken as never told.
+        static SEEN: OnceLock<Mutex<Vec<u8>>> = OnceLock::new();
+        struct Seen;
+        impl std::io::Write for Seen {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                let seen = SEEN.get_or_init(Mutex::default);
+                seen.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_ansi(false)
+            .with_writer(|| Seen)
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+        let (url, served) = headers_seen(1).await;
+        let http = Http::new(None).unwrap();
+        let url = format!("{url}v1/told?key=secret");
+        let asked = http.request(&url, Some(b"{}".to_vec()));
+        let laned = licash_wallet::in_lane(licash_wallet::Lane::Fresh, asked);
+        assert_eq!(laned.await.unwrap().status, 200);
+        served.await.unwrap();
+        let seen = SEEN.get_or_init(Mutex::default).lock().unwrap().clone();
+        let seen = String::from_utf8(seen).unwrap();
+        let told = seen
+            .lines()
+            .find(|line| line.contains("/v1/told"))
+            .unwrap_or_default();
+        for field in [
+            "asked",
+            "method=\"POST\"",
+            "path=\"/v1/told\"",
+            "sent=2",
+            "status=200",
+            "received=0",
+            "ms=",
+            "lane=Some(",
+        ] {
+            assert!(told.contains(field), "{field} in {told}");
+        }
+        assert!(!told.contains("secret"), "{told}");
     }
 
     /// A name only a local network resolves is reached where it resolves,

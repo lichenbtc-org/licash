@@ -4091,6 +4091,7 @@ dependencies = [
  "rustls",
  "tokio",
  "tracing",
+ "tracing-subscriber 0.3.23",
  "webpki-roots 1.0.12",
 ]
 
