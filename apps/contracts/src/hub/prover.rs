@@ -2870,9 +2870,19 @@ pub(super) mod tests {
     /// program [9; 32].
     fn fake_with(dir: &Path, script: &str, chain: Option<Arc<HubChain>>) -> Prover {
         let path = dir.join("prover.sh");
-        std::fs::write(&path, format!("#!/bin/sh\nset -e\n{script}")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Written by another process: a fork by another test meanwhile
+        // would keep this one's handle open for writing, and the script
+        // not run ("Text file busy").
+        let mut writer = Command::new("sh")
+            .arg("-c")
+            .arg(r#"cat > "$0" && chmod 755 "$0""#)
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let body = format!("#!/bin/sh\nset -e\n{script}");
+        std::io::Write::write_all(&mut writer.stdin.take().unwrap(), body.as_bytes()).unwrap();
+        assert!(writer.wait().unwrap().success());
         Prover::start_with(
             dir,
             path.display().to_string(),
