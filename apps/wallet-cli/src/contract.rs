@@ -356,6 +356,14 @@ pub fn terms(
     if let Some(why) = why {
         lines.push_str(&format!("\nroom         none: {why}"));
     }
+    // How long a recovery without the hub takes, as the hub chose: said
+    // by hubs since they chose it.
+    if let Some(windows) = offered.windows {
+        value["windows"] = json!(windows);
+        value["exit_blocks"] = json!(windows.exit_blocks());
+        let a_day = wallet.network().blocks_a_day();
+        lines.push_str(&format!("\n{}", exit_line(&windows, a_day)));
+    }
     {
         let range = offered.range;
         value["min_cap"] = json!(range.min_cap);
@@ -378,6 +386,24 @@ pub fn terms(
     }
     show(json, value, lines);
     Ok(())
+}
+
+/// How long a recovery without the hub takes at most, in a line, a day
+/// being `blocks_a_day` blocks: each window, as the hub chose it.
+fn exit_line(w: &licash_api::ContractWindows, blocks_a_day: u32) -> String {
+    use crate::say::grouped;
+    let blocks = w.exit_blocks();
+    format!(
+        "recovery     {} blocks at most without the hub (about {} days): {} to respond, \
+         {} to contest, {} to prove, {} to challenge, {} to answer",
+        grouped(blocks.into()),
+        grouped(u64::from(blocks).div_ceil(blocks_a_day.max(1).into())),
+        w.response,
+        w.contest,
+        w.assert,
+        w.challenge,
+        w.answer,
+    )
 }
 
 /// Whether the hub offering `offered` has room for a new contract, as it
@@ -960,6 +986,7 @@ mod tests {
             range: range(),
             funds: None,
             full: false,
+            windows: None,
         }
     }
 
@@ -1075,6 +1102,24 @@ mod tests {
             ..offered()
         };
         assert_eq!(room(&funded), ("open", None));
+    }
+
+    /// A recovery's windows, as the hub chose them, are said in blocks and
+    /// days before a coin is sent.
+    #[test]
+    fn a_recoverys_windows_are_said_before_a_coin_is_sent() {
+        let windows = licash_api::ContractWindows {
+            response: 432,
+            contest: 144,
+            assert: 432,
+            challenge: 288,
+            answer: 1_008,
+        };
+        let line = exit_line(&windows, 144);
+        assert!(line.contains("2,304 blocks"), "{line}");
+        assert!(line.contains("about 16 days"), "{line}");
+        assert!(line.contains("432 to respond"), "{line}");
+        assert!(line.contains("1008 to answer"), "{line}");
     }
 
     #[test]
