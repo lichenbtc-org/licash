@@ -1511,10 +1511,11 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     .await?;
 
     // No coin on Bitcoin pays its price: offered a cover for what it holds
-    // at hub1 not protected there, of its own: those notes cashed out to
-    // itself first, the cost and reserve paid from them and the rest its
-    // part, in a contract of it of the least cap at least, the hub funding
-    // the rest of it. Its cost and reserve. Nothing to pay or choose yet.
+    // at hub1 not protected there, laid out as for a coin, of a coin bought
+    // with those notes: the cost and reserve paid from it and the rest its
+    // part, in a contract of the least cap at least, the hub funding the
+    // rest. What it is for, its cost, reserve, part and the coin, in sight;
+    // one button, nothing else to choose before More.
     at_hub(phone, eco.hub(1)).await?;
     phone.tap_id("open-contract").await?;
     let wanted = amount(&phone.by_id("quote-cap", 60).await?.text);
@@ -1527,33 +1528,77 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone
         .tagged("contract-reserve", &format!("{} sat", digits(RESERVE)), 10)
         .await?;
-    phone.by_id("cash-out-first", 10).await?;
-    let words = phone.scroll_to_text("Cash out ").await?;
-    let asked = amount(&words.text);
+    let part = amount(&phone.by_id("contract-funded", 10).await?.text);
+    let asked = amount(&phone.by_id("contract-paid-with", 10).await?.text);
+    let spent = first + RESERVE + part;
     ensure!(
-        words.text.ends_with(" to yourself") && asked > first + RESERVE + PART,
-        "{:?} for {first} and its reserve",
-        words.text
+        part > PART && (spent..spent + DUST).contains(&asked),
+        "a coin of {asked} for {first}, its reserve and {part} back"
     );
+    phone.by_id("pay-with-notes", 10).await?;
     phone.tagged("worth", MOCK, 10).await?;
     for gone in [
         "protect",
-        "contract-funded",
         "contract-cap",
         "contract-problem",
-        "cash-out-hubs",
+        "cash-out-first",
     ] {
         ensure!(!phone.has(gone).await?, "{gone:?} with no coin");
     }
-    // Mostly the hub's under More: a larger cover, the hub funding nearly
-    // all of it, costing more.
+    // Sized by what it is for, as with a coin: to receive, three times what
+    // is held there, of the same coin, the hub funding more of it at its
+    // interest. Back to paying, kept as it was.
+    phone.tap_id("segment Receive").await?;
+    let (dearer, coin) = until("a cover to receive", 10, || async {
+        let views = phone.views().await?;
+        let of = |id: &str| views.iter().find(|v| v.id == id).map(|v| amount(&v.text));
+        let (Some(cap), Some(paid), Some(coin)) =
+            (of("quote-cap"), of("quote-price"), of("contract-paid-with"))
+        else {
+            return Ok(None);
+        };
+        Ok((cap > wanted).then_some((paid, coin)))
+    })
+    .await?;
+    ensure!(
+        dearer > first && coin == asked,
+        "{dearer} on {coin} to receive, {first} on {asked} to pay"
+    );
+    phone.tap_id("segment Pay").await?;
+    phone
+        .tagged("quote-cap", &format!("{} sat", digits(wanted)), 10)
+        .await?;
+    // Using less of its balance, under More: the same cover, a coin of
+    // its price and a small part, the hub funding nearly all of it,
+    // costing more.
     phone.tap_id("contract-more").await?;
-    let dearer = amount(&phone.scroll_to_id("hubs-price").await?.text);
-    phone.scroll_to_id("cash-out-hubs").await?;
-    ensure!(dearer > first, "{dearer} mostly the hub's, {first} its own");
+    phone
+        .scroll_to_id("toggle Use less of your balance")
+        .await?;
+    let words = phone.scroll_to_text("Cash out ").await?;
+    ensure!(
+        words.text.ends_with(" to yourself instead") && amount(&words.text) == asked,
+        "{:?} for {asked}",
+        words.text
+    );
+    phone.tap_id("toggle Use less of your balance").await?;
+    let less = until("less of its balance moved", 10, || async {
+        let views = phone.views().await?;
+        Ok(views
+            .iter()
+            .find(|v| v.text.starts_with("Cash out "))
+            .map(|v| amount(&v.text))
+            .filter(|coin| *coin < asked))
+    })
+    .await?;
+    let dearer = amount(&phone.scroll_to_text("Protect for ").await?.text);
+    ensure!(
+        less > first + RESERVE && dearer > first,
+        "{dearer} moving {less} out, {first} moving {asked}"
+    );
     phone.back().await?;
-    phone.gone("cash-out-hubs", 10).await?;
-    // Or paid for with the notes there, the same coin: quoted through a
+    phone.gone("pay-with-notes", 10).await?;
+    // Paid for with the notes there, the same coin: quoted through a
     // provider found on Nostr, its fees on top. Not paid this way here: the
     // coin cashed out by hand is what the rest opens on.
     provider_pays(eco, asked).await?;
@@ -1562,12 +1607,12 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // itself once they rested (paid in small amounts, they are many).
     let again = |coin: u64| (asked - NOTES_UPKEEP..=asked).contains(&coin);
     phone.tap_id("open-contract").await?;
-    phone.by_id("cash-out-first", 60).await?;
-    let words = phone.scroll_to_text("Pay ").await?;
-    let offered = amount(&words.text);
+    let offered = amount(&phone.by_id("contract-paid-with", 60).await?.text);
+    ensure!(again(offered), "a coin of {offered} for {asked}");
+    let words = phone.scroll_to_text("Protect for ").await?;
     ensure!(
-        words.text.ends_with(" from notes") && again(offered),
-        "{:?} for {asked}",
+        amount(&words.text) == amount(&phone.by_id("quote-price", 10).await?.text),
+        "{:?} for its cost",
         words.text
     );
     phone.tap_id("pay-with-notes").await?;
@@ -1591,11 +1636,17 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     );
     phone.back().await?;
     phone.gone("pay-paid", 10).await?;
+    // Or cashed out to itself by hand, under More.
     phone.tap_id("open-contract").await?;
-    phone.by_id("cash-out-first", 60).await?;
+    let offered = amount(&phone.by_id("contract-paid-with", 60).await?.text);
+    ensure!(again(offered), "a coin of {offered} for {asked}");
+    phone.tap_id("contract-more").await?;
     let words = phone.scroll_to_text("Cash out ").await?;
-    let offered = amount(&words.text);
-    ensure!(again(offered), "{:?} for {asked}", words.text);
+    ensure!(
+        amount(&words.text) == offered,
+        "{:?} for {offered}",
+        words.text
+    );
 
     // Cashed out to itself from there, that much.
     phone.tap_view(&words).await?;
@@ -1638,16 +1689,21 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     for gone in ["contract-funding", "cash-out-first"] {
         ensure!(!phone.has(gone).await?, "{gone:?} on {coin}");
     }
-    // Its reserve apart from its cost, hers, and her part, in sight with
-    // what the hub protects then; its size, the coin paying it and how
-    // long folded under More.
+    // Its reserve apart from its cost, hers, her part and the coin paying
+    // it, in sight with what the hub protects then and what it is for; its
+    // exact size and how long folded under More.
     phone
         .tagged("contract-reserve", &format!("{} sat", digits(RESERVE)), 10)
         .await?;
-    for shown in ["contract-funded", "contract-after"] {
+    for shown in [
+        "contract-funded",
+        "contract-after",
+        "contract-paid-with",
+        "segment Both",
+    ] {
         phone.by_id(shown, 10).await?;
     }
-    for folded in ["contract-blocks", "contract-cap", "contract-paid-with"] {
+    for folded in ["contract-blocks", "contract-cap"] {
         ensure!(!phone.has(folded).await?, "{folded:?} unfolded");
     }
     phone.tap_id("contract-more").await?;
@@ -1708,10 +1764,8 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         fit(1_000).await? == (funded, paid),
         "another fit over 1000 blocks"
     );
-    // Its size and the coin paying it, unfolded below what it costs.
-    for shown in ["contract-cap", "contract-paid-with"] {
-        phone.scroll_to_id(shown).await?;
-    }
+    // Its size, unfolded below what it costs.
+    phone.scroll_to_id("contract-cap").await?;
     // Below what was unfolded: scrolled to, its words in sight. The button,
     // tagged, has none for uiautomator: they are those of the text in it.
     let words = phone.scroll_to_text("Protect for").await?;
