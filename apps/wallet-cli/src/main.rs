@@ -2444,7 +2444,7 @@ fn at_codes(
         .collect()
 }
 
-/// How [`pay`] pays: its fees at most, where to write a payment not
+/// How [`pay()`] pays: its fees at most, where to write a payment not
 /// mailed, how it says so, and the note for its payee.
 struct Paying<'a> {
     max_fee: Option<Msat>,
