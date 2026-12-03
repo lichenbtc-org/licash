@@ -711,6 +711,54 @@ The assertion window and the shortest contract a holder may choose grow by
 as many blocks, so the prover keeps as long to prove; contracts already
 open keep their terms.
 
+#### Recovery windows
+
+Each operator chooses how long its hub has to act once a holder forces a
+contract closed, and so how long a holder waits for her money should the
+hub stay silent. The network's terms (above) are the default. A self-hosted
+hub that may be down for a while can ask more time, and be sure to respond
+and prove in it. A hub that is always up can ask less, and holders may value
+its shorter recovery and pay more for it. Each flag sets one window, in
+blocks, of the contracts quoted from then on (contracts already open keep
+their signed terms):
+
+| Flag (environment variable)                                         | Window                                                            | Range                                               |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------- |
+| `--contracts-response-window` (`LICASH_HUB_CONTRACTS_RESPONSE_WINDOW`)   | the hub's time to respond to a holder's request                   | 8 to 1,008                                          |
+| `--contracts-assert-window` (`LICASH_HUB_CONTRACTS_ASSERT_WINDOW`)       | from its response to its assertion's deadline, at the floor's work | the floor's work + 4 to the wallets' ceiling - 144 |
+| `--contracts-answer-window` (`LICASH_HUB_CONTRACTS_ANSWER_WINDOW`)       | the hub's time to answer a holder's challenge                      | 2 to 1,008                                          |
+| `--contracts-challenge-window` (`LICASH_HUB_CONTRACTS_CHALLENGE_WINDOW`) | the holder's time to challenge the hub's proof                     | the network's floor (144, 6 on regtest) to 1,008    |
+
+Wallets refuse a quote with any window longer than a week (1,008 blocks),
+or an assertion window longer than a week of the network's time plus the
+floor's work and 144 (1,158 blocks on Bitcoin's network and signet, 1,153
+on regtest, 20,310 on Mutinynet). The hub refuses to start with a window wallets would
+refuse, at any `--contracts-work-depth`. Within those limits every choice is
+valid: the Android app shows each hub's total, from a holder's request to the
+hub's last answer, before she opens a contract, tinted past a week and with a
+warning past two. Bitcoin's network's defaults total 864 blocks (six days).
+The hub's info says its windows (`contracts.windows`), and wallets read the
+quote's own.
+
+Longer windows have costs:
+
+- The shortest contract a holder may choose grows by as many blocks as the
+  windows are longer than the network's, the response window's twice (it
+  comes before her request and after it). The hub refuses to start if that
+  is more than `--contracts-max-blocks`.
+- `--lock-window` must cover the response window: the hub refuses to start
+  otherwise. A longer lock window makes the hub reachable by fewer swap
+  providers, which need the source hub's lock window to be longer than the
+  destination's.
+- A shorter challenge window gives a holder less time to find a block cheap
+  enough for the transaction that disproves a false proof. The reserve of
+  Bitcoin's network repays only about 1.1 sat/vB of it (above), which is why
+  its default is two days.
+
+Run a standby with the same window flags (and `--lock-window`) as its hub,
+so that once it takes over it quotes new contracts on the same terms.
+Contracts already open are played on their own signed windows either way.
+
 A hub with contracts plays its holders' exits itself, polling its
 contracts' Core wallet at `--chain-poll`. When a wallet forces its contract
 closed, its request R and its publication (the claim it files) come on
@@ -1583,6 +1631,11 @@ Before starting it:
   with a `--lock-window` below 144 blocks (the default) or a
   `--contracts-max-blocks` below 4,032 (the default is 52,560). Contracts
   open keep their terms. Signet's and regtest's terms are unchanged.
+- Recovery windows are the operator's to choose ([Recovery
+  windows](#recovery-windows)). A hub started without the new flags quotes
+  exactly as before. Its info now says its windows (`contracts.windows`),
+  which earlier apps ignore. Updated apps refuse a quote with a window longer
+  than a week, which no network's default is.
 - Openings speak version 3 of the opening protocol: she signs her deposit
   into F before the hub signs. Upgrade the hub first, then the apps. An app
   of version 2 opens no contract at a hub of version 3 until it is updated.

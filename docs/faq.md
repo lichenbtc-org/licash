@@ -44,6 +44,14 @@ reserve. Paper, Recovery.
 You recover on Bitcoin without it. The risk is the hub's: a claim it leaves
 unanswered is paid in full after a timeout, so a hub must stay online.
 
+### How long does a recovery take?
+
+Each hub chooses its windows to respond and to prove, within a week each:
+a hub that may be down a while asks more time, one always up asks less. On
+Bitcoin's network the defaults add up to six days at most, and the app
+shows each hub's total before you open a contract, warning you past two
+weeks.
+
 ### How many users can a hub serve?
 
 As many contracts as it could defend at once, should every holder exit

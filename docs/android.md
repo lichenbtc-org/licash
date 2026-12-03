@@ -62,7 +62,13 @@ screen (`ui/Setup.kt`), in Home's place:
    card for notes not protected says the same while no vault is open.
 4. **Open your vault.** The offer on a page of its own, its protected
    amount under More. A hub refusing for want of room says "This hub
-   can't open new vaults right now" and offers another hub.
+   can't open new vaults right now" and offers another hub. "If the hub
+   goes silent" says how long the money may take to come back onchain, the
+   sum of the recovery windows the hub chose: quiet up to a week, tinted
+   toward the error color up to two, and past two weeks with a warning to
+   choose it only if she trusts it to stay up. Any of them opens. A hub's
+   "Fees and limits" sheet says the same, and Force close says the
+   contract's own, as signed.
 5. **Opening.** What it waits on, how much of its download is done, its
    protected amount, what goes into the balance and its hub, kept in
    sight until it protects.
