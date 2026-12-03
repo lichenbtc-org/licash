@@ -67,8 +67,9 @@ pub const METADATA: &str = r#"[["text/plain","A donation to a Licash wallet"]]"#
 /// What the provider takes donations on, as its operator set it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DonationTerms {
-    /// Its fee on each donation, taken from it: the hub's fee on paying
-    /// the payee comes out of it.
+    /// Its fee on each donation, taken from it. The hub's fee on paying
+    /// the payee is the provider's, whatever it comes to: this fee is
+    /// what pays for it.
     pub fee: Fee,
     /// The least and the most donated at once.
     pub min: Msat,
@@ -236,7 +237,8 @@ impl<T: Transport> Provider<T> {
         let max = receiver.terms.max.min(most);
         if max < receiver.terms.min {
             return Err(declined(
-                "the provider takes no donations to this code now: it holds too little at its hubs",
+                "the provider takes no donations to this code now: it holds too little at its hubs, \
+                 try again later",
             ));
         }
         Ok((receiver.terms.min, max))
@@ -269,13 +271,13 @@ impl<T: Transport> Provider<T> {
         let (min, max) = self.donation_range(code)?;
         if !(min..=max).contains(&asks) {
             return Err(Problem::invalid(format!(
-                "a donation of {asks}: from {min} to {max}"
+                "a donation of {asks} is not taken now: from {min} to {max}"
             )));
         }
         let payee = self.payee(code)?;
         let fee = receiver.terms.fee.due(asks);
         let amount = asks.saturating_sub(fee);
-        self.payable(&payee, amount, fee)?;
+        self.payable(&payee, asks, amount, fee)?;
         let mut preimage = [0; 32];
         OsRng.fill_bytes(&mut preimage);
         let hash = lock_hash(&preimage);
@@ -332,7 +334,9 @@ impl<T: Transport> Provider<T> {
                 tracing::warn!(hash = %hex::encode(hash), error = %e, "no invoice for a donation");
                 self.finish(&hash, DonationState::Canceled, "the node made no invoice")
                     .map_err(unavailable)?;
-                return Err(unavailable(format!("the Lightning node: {e}")));
+                return Err(unavailable(
+                    "the provider's Lightning node made no invoice: try again later",
+                ));
             }
         };
         self.store
@@ -524,7 +528,7 @@ impl<T: Transport> Provider<T> {
             }
             let payee = self.payee(&donation.code).map_err(problem)?;
             let fee = donation.asks.saturating_sub(donation.amount);
-            let url = match self.payable(&payee, donation.amount, fee) {
+            let url = match self.payable(&payee, donation.asks, donation.amount, fee) {
                 Ok(url) => url,
                 Err(why) => return self.cancel(receiver, hash, &why.message).await,
             };
@@ -583,26 +587,33 @@ impl<T: Transport> Provider<T> {
         }
     }
 
-    /// The hub to pay `amount` at to the payee of `code`: refused if the
-    /// provider holds too little at its hubs, or if the hub's fee on it is
-    /// more than the provider's, `fee`.
-    fn payable(&self, code: &LicashCode, amount: Msat, fee: Msat) -> Result<String, Problem> {
+    /// The hub to pay `amount` at to the payee of `code`, the donation of
+    /// `asks` its fee `fee` taken: refused if that leaves nothing, or if
+    /// the provider holds too little at the code's hubs. The hub's fee on
+    /// paying is the provider's, whatever it comes to.
+    fn payable(
+        &self,
+        code: &LicashCode,
+        asks: Msat,
+        amount: Msat,
+        fee: Msat,
+    ) -> Result<String, Problem> {
         if amount.is_zero() {
-            return Err(Problem::invalid(
-                "the donation pays nothing once the fee is taken",
-            ));
+            return Err(Problem::invalid(format!(
+                "a donation of {asks} pays nothing once the provider's fee of {fee} is taken: \
+                 give more"
+            )));
         }
         let url = self
             .wallet
             .hub_to_pay(code, amount)
             .map_err(crate::refused)?
-            .ok_or_else(|| declined("the provider holds too little at the hubs of this code"))?;
-        let hub_fee = self.wallet.send_fee(&url, amount).map_err(crate::refused)?;
-        if hub_fee > fee {
-            return Err(declined(format!(
-                "the hub's fee of {hub_fee} is more than the provider's of {fee}"
-            )));
-        }
+            .ok_or_else(|| {
+                declined(format!(
+                    "the provider holds too little at the hubs of this code to pay {amount} now: \
+                     give less, or try again later"
+                ))
+            })?;
         Ok(url)
     }
 

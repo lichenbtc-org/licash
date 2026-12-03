@@ -275,14 +275,17 @@ async fn donations_are_asked_within_the_terms_and_what_the_provider_holds() {
         ),
         Code::Invalid
     );
-    // More than the provider holds at the code's hub.
-    assert_eq!(
-        refused(
-            provider
-                .donate(&eco.code, Msat::from_msat(1_001_000), None)
-                .await
-        ),
-        Code::Invalid
+    // More than the provider holds at the code's hub, saying what is taken.
+    let over = provider
+        .donate(&eco.code, Msat::from_msat(1_001_000), None)
+        .await
+        .unwrap_err();
+    assert_eq!(over.code, Code::Invalid);
+    assert!(
+        over.message
+            .starts_with("a donation of 1001 sat is not taken now: from 10 sat to "),
+        "{}",
+        over.message
     );
     assert_eq!(
         refused(
@@ -303,37 +306,35 @@ async fn donations_are_asked_within_the_terms_and_what_the_provider_holds() {
         Code::Invalid
     );
     assert!(provider.donation_range(&foreign.to_string()).is_err());
-    // A donation whose fee does not cover the hub's is never made.
-    let mut cheap = Eco::new().await;
-    drop(cheap.provider.take());
-    let wallet = Wallet::open(
-        &cheap.dir.path().join("wallet.sqlite"),
-        Link(cheap.net.clone()),
-    )
-    .unwrap();
-    let free = DonationTerms {
+    // A provider asking no fee pays the hub's itself: the payee gets all.
+    let mut free = Eco::new().await;
+    free.restart_with(DonationTerms {
         fee: Fee {
             base: Msat::ZERO,
             ppm: 0,
         },
         ..TERMS
-    };
-    let provider = Provider::open(wallet, Config::default())
-        .unwrap()
-        .take_donations(cheap.node.clone(), free, URL)
-        .unwrap();
-    let refused = provider
-        .donate(&cheap.code, Msat::from_msat(100_000), None)
+    });
+    let (_, hash) = free.donate(100).await;
+    free.pay(hash, 40);
+    free.follow().await;
+    assert_eq!(free.state(&hash), DonationState::Settled);
+    assert_eq!(free.held(), Msat::sats(HELD - 100 - 1));
+    assert_eq!(free.collected().await, Msat::sats(100));
+    // All it holds, which leaves nothing for the hub's fee on top.
+    let all = Msat::sats(HELD - 100 - 1);
+    assert_eq!(free.provider().donation_range(&free.code).unwrap().1, all);
+    let short = free
+        .provider()
+        .donate(&free.code, all, None)
         .await
         .unwrap_err();
-    assert_eq!(refused.code, Code::Declined, "{refused:?}");
-    cheap.provider = Some(provider);
-    assert!(cheap
-        .provider()
-        .follow_donations()
-        .await
-        .unwrap()
-        .is_empty());
+    assert_eq!(short.code, Code::Declined);
+    assert_eq!(
+        short.message,
+        "the provider holds too little at the hubs of this code to pay 899 sat now: \
+         give less, or try again later"
+    );
     // A provider taking no donations declines them.
     let wallet = Wallet::create(
         &eco.dir.path().join("none.sqlite"),
@@ -355,6 +356,34 @@ async fn donations_are_asked_within_the_terms_and_what_the_provider_holds() {
     // Nor at a URL payers cannot reach over HTTP.
     let refused = none.take_donations(eco.node.clone(), TERMS, "swaps.test");
     assert!(refused.is_err());
+}
+
+/// A hub charging more on paying the payee than the provider's fee: the
+/// donation is paid on all the same, the difference the provider's.
+#[tokio::test]
+async fn a_donation_is_paid_on_when_the_hubs_fee_is_more_than_the_providers() {
+    let mut eco = Eco::new().await;
+    // 0.5 sat and 0.1%: 0.6 sat of 100, under the hub's 1.
+    eco.restart_with(DonationTerms {
+        fee: Fee {
+            base: Msat::from_msat(500),
+            ppm: 1_000,
+        },
+        ..TERMS
+    });
+    let (_, hash) = eco.donate(100).await;
+    let donation = eco.provider().donation(&hash).unwrap().unwrap();
+    assert_eq!(donation.amount, Msat::from_msat(99_400));
+    eco.pay(hash, 40);
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DonationState::Settled);
+    assert_eq!(eco.node.held(hash), Some((HeldState::Settled, 100_000)));
+    // The payee collects it whole; the provider paid the hub's fee.
+    assert_eq!(eco.collected().await, Msat::from_msat(99_400));
+    assert_eq!(
+        eco.held(),
+        Msat::sats(HELD) - Msat::from_msat(99_400) - Msat::sats(1)
+    );
 }
 
 #[tokio::test]

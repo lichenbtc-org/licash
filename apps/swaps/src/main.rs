@@ -591,8 +591,9 @@ struct DonationArgs {
         requires = "lnd"
     )]
     lnurl_url: Option<String>,
-    /// The fee on each donation, taken from it, in satoshis: the hub's fee
-    /// on paying the payee comes out of it.
+    /// The fee on each donation, taken from it, in satoshis: what pays the
+    /// hub's fee on paying the payee, which the provider pays whatever it
+    /// comes to.
     #[arg(long, env = "LICASH_SWAPS_DONATION_FEE_BASE",
           default_value_t = Sat(DonationTerms::default().fee.base))]
     donation_fee_base: Sat,
