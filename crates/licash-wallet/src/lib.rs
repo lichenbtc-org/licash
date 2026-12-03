@@ -57,6 +57,7 @@ mod shaping;
 mod silent;
 mod store;
 mod swaps;
+mod target;
 
 use std::{
     cmp::Reverse,
@@ -124,6 +125,7 @@ pub use silent::{
 };
 use store::{msat, now, sql, Owner, Store};
 pub use swaps::{Swap, SwapLimits, SwapQuote, SwapState, SWAP_ROOM, SWAP_WINDOW, TERMS_FRESH};
+pub use target::Target;
 
 /// The default relative limit for automatic renewal without contract
 /// ceilings ([`Wallet::set_renew_limit`]), in parts per million. A modest

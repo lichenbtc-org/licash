@@ -657,78 +657,23 @@ impl Wallet {
     /// can be, else a Lightning invoice if it is or names one, else an
     /// address on Bitcoin to pay out to if it is or names one.
     pub fn scanned(&self, text: String) -> Result<Scanned, LicashError> {
-        let text = text.trim();
-        let code = text.parse::<PaymentCode>();
-        if let Ok(code) = &code {
-            code.check(self.wallet.network())?;
-            let hubs = self.wallet.hubs()?;
-            let mut trusted = hubs
-                .iter()
-                .map(|(_, i)| licash_wallet::HubId::of(&i.address));
-            let notes = code
-                .licash
-                .as_ref()
-                .is_some_and(|licash| trusted.any(|id| licash.hubs.contains(&id)));
-            if notes {
-                return Ok(Scanned::Code {
-                    amount_msat: code.amount.map(Msat::msat),
-                    notes,
-                });
-            }
-        }
-        match self.wallet.read_invoice(text) {
-            Ok(invoice) => {
-                return Ok(Scanned::Invoice {
-                    amount_msat: invoice.amount.msat(),
-                    description: invoice.description,
-                })
-            }
-            // An invoice this wallet cannot pay: say why.
-            Err(e) if code.is_err() && licash_wallet::Payable::read(text).is_ok() => {
-                return Err(e.into())
-            }
-            Err(_) => {}
-        }
-        if let Ok(code) = code {
-            // Its hubs not trusted, reached where it says, proving who
-            // they are.
-            if code
-                .licash
-                .as_ref()
-                .is_some_and(|l| !l.locations.is_empty())
-            {
-                return Ok(Scanned::Visit {
-                    amount_msat: code.amount.map(Msat::msat),
-                });
-            }
-            // Its silent payment address first: paid out to as any, of
-            // an output no one else learns is its.
-            let silent = code.silent.map(|s| s.to_string());
-            let address = code
-                .address
-                .as_ref()
-                .map(|a| a.assume_checked_ref().to_string());
-            if let Some(address) = silent.or(address) {
-                // On Bitcoin, in whole sat: a fraction asked is paid whole.
-                return Ok(Scanned::Bitcoin {
-                    address,
-                    amount: code.amount.map(Msat::sat_ceil),
-                });
-            }
-            return Ok(Scanned::Code {
+        use licash_wallet::Target;
+        Ok(match self.wallet.target(&text)? {
+            Target::Code { code, notes } => Scanned::Code {
                 amount_msat: code.amount.map(Msat::msat),
-                notes: false,
-            });
-        }
-        if serde_json::from_str::<licash_api::Payment>(text).is_ok() {
-            return Ok(Scanned::Payment);
-        }
-        if let Some((_, payee)) = licash_wallet::lnurl_pay_target(text, self.wallet.network()) {
-            return Ok(Scanned::Lnurl { payee });
-        }
-        Err(LicashError::invalid(
-            "neither a Licash address, a Lightning invoice, a Lightning Address nor a payment",
-        ))
+                notes,
+            },
+            Target::Visit { code } => Scanned::Visit {
+                amount_msat: code.amount.map(Msat::msat),
+            },
+            Target::Bitcoin { address, amount } => Scanned::Bitcoin { address, amount },
+            Target::Payment => Scanned::Payment,
+            Target::Invoice(invoice) => Scanned::Invoice {
+                amount_msat: invoice.amount.msat(),
+                description: invoice.description,
+            },
+            Target::Lnurl { payee } => Scanned::Lnurl { payee },
+        })
     }
 
     /// What paying the Lightning invoice `text` costs the cheapest way,

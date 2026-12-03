@@ -684,3 +684,104 @@ async fn a_code_given_out_for_donations_stays_while_it_pays_the_wallet() {
     }
     assert_eq!(alice.donation_code(Some("nonsense"), &hubs).unwrap(), now);
 }
+
+/// A signed invoice of `msat` on `currency`.
+fn bolt11(currency: lightning_invoice::Currency, msat: u64) -> String {
+    use bitcoin::hashes::{sha256, Hash};
+    let key = SecretKey::from_slice(&[0x42; 32]).unwrap();
+    lightning_invoice::InvoiceBuilder::new(currency)
+        .description("coffee".into())
+        .payment_hash(sha256::Hash::hash(b"preimage"))
+        .payment_secret(lightning_invoice::PaymentSecret([7; 32]))
+        .duration_since_epoch(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap(),
+        )
+        .expiry_time(std::time::Duration::from_secs(600))
+        .min_final_cltv_expiry_delta(144)
+        .amount_milli_satoshis(msat)
+        .build_signed(|hash| Secp256k1::new().sign_ecdsa_recoverable(hash, &key))
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+async fn what_a_payer_scanned_is_told_apart_as_the_app_and_the_cli_read_it() {
+    use licash_wallet::Target;
+    let net = Net::new();
+    let free = Fee {
+        base: Msat::sats(0),
+        ppm: 0,
+    };
+    net.start(HUB, free);
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, bob) = (wallet(&net, &dir, 1), wallet(&net, &dir, 2));
+    alice.add_hub(HUB).await.unwrap();
+
+    // A code naming a hub its payer trusts is paid in notes there; one
+    // naming none is visited where it says, or else paid where it can be.
+    let code = alice.payment_code(&[HUB.into()]).unwrap();
+    let text = format!(" {code} ");
+    assert!(matches!(
+        alice.target(&text).unwrap(),
+        Target::Code { notes: true, .. }
+    ));
+    assert!(matches!(bob.target(&text).unwrap(), Target::Visit { .. }));
+    let bare = PaymentCode {
+        address: None,
+        amount: Some(Msat::sats(5)),
+        silent: None,
+        licash: Some(licash(REGTEST, 1)),
+    };
+    match bob.target(&bare.to_string()).unwrap() {
+        Target::Code { code, notes: false } => assert_eq!(code.amount, Some(Msat::sats(5))),
+        other => panic!("{other:?}"),
+    }
+
+    // On Bitcoin: the silent payment address first, in whole sat.
+    let silent = alice.silent_keys().address().to_string();
+    let mut onchain = alice.onchain_code(true).unwrap();
+    onchain.amount = Some(Msat::from_msat(1500));
+    match bob.target(&onchain.to_string()).unwrap() {
+        Target::Bitcoin { address, amount } => {
+            assert_eq!((address, amount), (silent.clone(), Some(2)))
+        }
+        other => panic!("{other:?}"),
+    }
+    match bob.target(&silent).unwrap() {
+        Target::Bitcoin { address, amount } => assert_eq!((address, amount), (silent, None)),
+        other => panic!("{other:?}"),
+    }
+
+    // A Lightning invoice, refused if of another network.
+    match bob
+        .target(&bolt11(lightning_invoice::Currency::Regtest, 21_000))
+        .unwrap()
+    {
+        Target::Invoice(invoice) => {
+            assert_eq!(invoice.amount, Msat::sats(21));
+            assert_eq!(invoice.description.as_deref(), Some("coffee"));
+        }
+        other => panic!("{other:?}"),
+    }
+    let mainnet = bolt11(lightning_invoice::Currency::Bitcoin, 21_000);
+    assert!(matches!(bob.target(&mainnet), Err(Error::Invalid(why)) if why.contains("network")));
+
+    // A payment handed over, a Lightning Address, and nothing known.
+    let payment = net.pay(HUB, &bob.address(), 3);
+    let payment = serde_json::to_string(&payment).unwrap();
+    assert!(matches!(bob.target(&payment).unwrap(), Target::Payment));
+    match bob.target("Bob@Pay.Example").unwrap() {
+        Target::Lnurl { payee } => assert_eq!(payee, "bob@pay.example"),
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(bob.target("garbage"), Err(Error::Invalid(why)) if why.contains("neither")));
+
+    // A code of another network is refused, not read as something else.
+    let main = PaymentCode {
+        licash: Some(licash(ChainProfile::Core30Mainnet, 1)),
+        ..bare
+    };
+    assert!(bob.target(&main.to_string()).is_err());
+}

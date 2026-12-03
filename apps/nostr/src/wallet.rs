@@ -1685,6 +1685,23 @@ where
     Ok(answering.into_iter().map(|(_, answer)| answer).collect())
 }
 
+/// Which of the offers to have `amount` paid, each its fee and whether its
+/// provider pays its own invoices there in notes, to take: the cheapest
+/// paid in notes costing at most 1% of the amount and 100 sat more than
+/// the cheapest, a payer through any provider then paying it in notes or
+/// over Lightning alike, else the cheapest. The first among equals.
+pub fn receiving_through(offers: &[(Msat, bool)], amount: Msat) -> Option<usize> {
+    let cheapest = (0..offers.len()).min_by_key(|&i| offers[i].0)?;
+    let within = offers[cheapest]
+        .0
+        .saturating_add(Msat::from_msat(amount.msat() / 100))
+        .saturating_add(Msat::sats(100));
+    let in_notes = (0..offers.len())
+        .filter(|&i| offers[i].1 && offers[i].0 <= within)
+        .min_by_key(|&i| offers[i].0);
+    Some(in_notes.unwrap_or(cheapest))
+}
+
 #[cfg(test)]
 mod tests {
     use nostr_sdk::prelude::MockRelay;
@@ -2107,5 +2124,50 @@ mod tests {
             quote((&[], &[])).await,
             (Some(ONION.into()), vec![ONION.into()])
         );
+    }
+
+    mod receiving {
+        use super::super::receiving_through;
+        use licash_wallet::Msat;
+
+        /// Offers of fees in sat.
+        fn sats(offers: &[(u64, bool)]) -> Vec<(Msat, bool)> {
+            offers.iter().map(|&(f, n)| (Msat::sats(f), n)).collect()
+        }
+
+        #[test]
+        fn a_wallet_is_paid_through_a_provider_paying_in_notes_costing_little_more() {
+            assert_eq!(receiving_through(&[], Msat::sats(10_000)), None);
+            // The cheapest, paid in notes or not, if none is.
+            assert_eq!(
+                receiving_through(&sats(&[(30, false), (20, false)]), Msat::sats(10_000)),
+                Some(1)
+            );
+            // Paid in notes within 1% and 100 sat: 10,000 sat allow 200 more.
+            assert_eq!(
+                receiving_through(&sats(&[(20, false), (220, true)]), Msat::sats(10_000)),
+                Some(1)
+            );
+            assert_eq!(
+                receiving_through(&sats(&[(20, false), (221, true)]), Msat::sats(10_000)),
+                Some(0)
+            );
+            // The cheapest of those paid in notes, and the first among equals.
+            let offers = [(20, false), (90, true), (50, true), (50, true)];
+            assert_eq!(
+                receiving_through(&sats(&offers), Msat::sats(10_000)),
+                Some(2)
+            );
+            // Fees of under a sat count to the msat.
+            let m = Msat::from_msat;
+            let within = [(m(20), false), (m(100_025), true)];
+            assert_eq!(receiving_through(&within, m(500)), Some(1));
+            let beyond = [(m(20), false), (m(100_026), true)];
+            assert_eq!(receiving_through(&beyond, m(500)), Some(0));
+            assert_eq!(
+                receiving_through(&sats(&[(5, true), (5, true)]), Msat::sats(1)),
+                Some(0)
+            );
+        }
     }
 }
