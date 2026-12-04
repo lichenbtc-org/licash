@@ -54,9 +54,20 @@ weeks.
 
 ### How many users can a hub serve?
 
-As many contracts as it could defend at once, should every holder exit
-together: 32 live contracts by default, more with faster provers. Hubs
-stay small, and payments cross between hubs.
+Many. A payment within a hub never touches the chain, so a hub scales like
+any web service. What a hub bounds is its live contracts: as many as its
+provers could defend should every holder exit at once, 32 by default for
+one GPU, and more with the GPUs it rents on demand (`--rent-key`,
+[docs](hub.md#rented-provers)). And a user needs no contract at every hub:
+payments cross between hubs through swap providers.
+
+### What does a contract cost?
+
+Each hub sets its prices: a fee to open, and yearly interest on the part
+of the contract it funds when you protect more than you deposit. The
+wallet shows them before you open, and you can pick another hub. You also
+put in a reserve for the Bitcoin fees of a recovery: it is yours, and
+comes back if you never recover.
 
 ### How much must a hub lock up?
 
@@ -78,6 +89,18 @@ It signs; it never proves anything. The hub carries the burden of proof.
 Opening a contract garbles the hub's statement on the phone and uploads
 about 250 MB to the hub. Paper, Light clients.
 
+### Can my laptop hold the contracts instead?
+
+Yes. "Protected by a laptop" in the app's settings hands the phone's notes
+at a hub to your wallet on a laptop or server, which holds the contract and
+would recover them; the phone keeps receiving there
+([details](android.md#protected-by-a-laptop)).
+
+### Is it for my savings?
+
+No: think of it as a checking account. Keep savings in cold storage, and
+spend from Licash.
+
 ### Who makes the proof, and how heavy is it?
 
 The hub, only in a dispute: about 75 seconds on an RTX 3090, half an hour
@@ -93,8 +116,13 @@ safe if any one contributor in each of its phases was honest
 
 ### Only Bitcoin?
 
-Yes. It runs on Bitcoin's signet, Mutinynet and regtest today.
+Yes. It runs on Bitcoin's signet, Mutinynet and regtest today, and
+mainnet comes next.
 
 ### How mature is it?
 
-A trial. The code has had no security review: do not use real funds.
+In public beta on Mutinynet ([releases](releases.md)). The code has not
+had an external security review yet. On the signets, block headers are
+checked by their work alone, not by the network's signature of each block,
+so headers that fool a contract's statement cost little to make there: a
+recovery on a signet is only as strong as that work.
