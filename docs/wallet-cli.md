@@ -394,7 +394,8 @@ address of the key's receiving chain (`0/i`) never paid before nor found
 holding a coin. `cold --chain <url> run` looks in the blocks from
 `--birthday` (by default the chain's height when set) for what its
 addresses hold, follows the payouts, and once the notes exceed the
-threshold pays all but `--keep` out from the hub holding the most, through
+threshold pays all but `--keep` out from the hub holding the most (hubs
+frozen by `device export` neither counted nor paid out from), through
 the provider announced asking least within `--max-fee-percent` of it (1% by
 default), one withdrawal at a time: run it now and then, as with `cron`.
 `cold show` prints the balance found and the next address (looked for first

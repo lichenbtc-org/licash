@@ -278,7 +278,8 @@ or an xpub with native segwit or taproot addresses chosen), a threshold,
 an amount kept and a fee limit in percent, and an optional wallet birthday
 (by default the chain's height then). On each sync, once the notes exceed
 the threshold, all but what is kept is paid out from the hub holding the
-most, through the provider preferred within the fee limit, to an address
+most (those frozen for a recovery device, below, neither counted nor
+paid out from), through the provider preferred within the fee limit, to an address
 of the key never used before, one withdrawal at a time; the page shows
 what the key's addresses hold from the birthday (found with block filters),
 the next address, and how to bring funds back: send them to a Bitcoin

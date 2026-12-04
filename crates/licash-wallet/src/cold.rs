@@ -372,7 +372,9 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// The withdrawal due to cold storage now, if any: none while one is
-    /// under way, nor with notes held up to the threshold.
+    /// under way, nor with notes held up to the threshold. The notes at a
+    /// hub frozen ([`Wallet::export_hub`]) are another wallet's to claim:
+    /// neither counted nor withdrawn.
     pub fn cold_due(&self) -> Result<Option<ColdWithdrawal>, Error> {
         let Some(cold) = self.cold()? else {
             return Ok(None);
@@ -380,7 +382,12 @@ impl<T: Transport> Wallet<T> {
         if cold.pending.is_some() {
             return Ok(None);
         }
-        let balance = self.balance()?;
+        let frozen: Vec<String> = (self.exported_hubs()?.into_iter())
+            .map(|h| h.hub)
+            .collect();
+        let balance: Vec<_> = (self.balance()?.into_iter())
+            .filter(|b| !frozen.contains(&b.hub))
+            .collect();
         let total: Msat = balance.iter().map(|b| b.available).sum();
         let Some(richest) = balance.iter().max_by_key(|b| b.available) else {
             return Ok(None);

@@ -165,3 +165,36 @@ async fn a_phone_s_notes_at_a_hub_go_to_a_paired_laptop_and_stay_frozen_until_un
     p.send(HUB, &to, Msat::sats(5)).await.unwrap();
     assert!(p.recoverable(&slots, 1_000, None).unwrap()[&ID] > 0);
 }
+
+/// Cold storage withdraws from a hub the wallet spends at: never from one
+/// frozen, however much it holds there, nor counting what it holds there.
+#[tokio::test]
+async fn cold_storage_withdraws_from_no_hub_frozen() {
+    use bitcoin::bip32::{Xpriv, Xpub};
+    use licash_wallet::{ColdRules, ColdScript};
+    let net = Net::new();
+    net.start(HUB, FEE);
+    net.start(OTHER, FEE);
+    let phone = party(&net, 3, &[100]).await;
+    let laptop = party(&net, 1, &[]).await;
+    let p = &phone.wallet;
+    p.add_hub(&format!("{OTHER}/")).await.unwrap();
+    p.receive(&net.pay(OTHER, &p.address(), 50)).unwrap();
+    let secp = bitcoin::secp256k1::Secp256k1::new();
+    let master = Xpriv::new_master(bitcoin::NetworkKind::Test, &[0xc0; 32]).unwrap();
+    let tpub = Xpub::from_priv(&secp, &master).to_string();
+    let rules = ColdRules {
+        threshold: 40,
+        keep: 0,
+        max_fee_percent: 50.0,
+    };
+    p.set_cold(&tpub, Some(ColdScript::Wpkh), rules, 0).unwrap();
+    // Thawed, from the hub holding the most.
+    let due = p.cold_due().unwrap().expect("due past 40");
+    assert!(due.from.starts_with(HUB), "{due:?}");
+
+    p.export_hub(HUB, &laptop.wallet.pairing().unwrap()).unwrap();
+    let due = p.cold_due().unwrap().expect("due past 40 at the other hub");
+    assert!(due.from.starts_with(OTHER), "{due:?}");
+    assert!(due.amount <= 50, "{due:?}");
+}
