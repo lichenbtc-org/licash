@@ -979,6 +979,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(said).unwrap().trim(), expected);
     }
 
+    /// Setups of a disk without limit, whatever the host's: a test of
+    /// room sets its own.
     fn setups(dir: &Path, verifier: &str, installer: &str) -> Arc<Setups> {
         let public = dir.join("public");
         std::fs::create_dir_all(&public).unwrap();
@@ -987,7 +989,9 @@ mod tests {
             memory: 1 << 30,
             time: Duration::from_secs(60),
         };
-        Setups::with(dir, verifier.into(), installer.into(), public, limits).unwrap()
+        let mut s = Setups::with(dir, verifier.into(), installer.into(), public, limits).unwrap();
+        Arc::get_mut(&mut s).unwrap().free = |_| Ok(u64::MAX);
+        s
     }
 
     const FEE: u64 = 40_000;
@@ -1273,19 +1277,14 @@ mod tests {
                 admitted.flatten().collect()
             })
         };
-        let roomy = |dir: &Path| {
-            let mut s = setups(dir, "false", "false");
-            Arc::get_mut(&mut s).unwrap().free = |_| Ok(u64::MAX);
-            s
-        };
         // As many as there are places, of setups of coins of their own.
         let tmp = tempfile::tempdir().unwrap();
-        let s = roomy(tmp.path());
+        let s = setups(tmp.path(), "false", "false");
         assert_eq!(at_once(&s, 8, |i| i + 1).len(), MAX_PENDING);
         assert_eq!(s.pending().unwrap(), MAX_PENDING);
         // One, of setups of one coin.
         let tmp = tempfile::tempdir().unwrap();
-        let s = roomy(tmp.path());
+        let s = setups(tmp.path(), "false", "false");
         let admitted = at_once(&s, 8, |_| 1);
         assert_eq!(admitted.len(), 1);
         assert_eq!(s.pending().unwrap(), 1);
