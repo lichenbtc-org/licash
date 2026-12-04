@@ -275,7 +275,7 @@ Because a note is claimed with its hold key alone, any of her contracts with its
 \section{Security against funds loss}
 \label{sec:security}
 
-The treatment here discusses the most important security concerns, but not all of them (such as interaction with other payment mechanisms).
+This section states what Licash guarantees to the hub and to its users, and under which assumptions; Appendix~\ref{app:args} gives the arguments. They are sketches in the random oracle model, not full proofs. A holder or hub is \emph{honest} if it follows the protocol, keeps its records and acts on Bitcoin within its deadlines. A contract's statement is fixed at opening, so a flaw found in any of the assumptions is answered by closing contracts and opening new ones under a corrected statement.
 
 \paragraph{Assumptions.}
 \begin{description}
@@ -287,30 +287,32 @@ The treatment here discusses the most important security concerns, but not all o
   BIP340 signatures are unforgeable~\cite{bip340}.
 \item[A3 (proofs).] The hub's statement is proven by a complete and
   knowledge-sound zkVM with a Groth16 wrapper~\cite{sp1,groth16} whose
-  setup had at least one honest contributor, and BABE is sound for both
+  setup had at least one honest contributor, as SP1's public ceremony
+  assumes, or was made by the holder herself, and BABE is sound for both
   sides~\cite{babe}: a false proof loses to a challenge, and a valid one
   wins against any challenge.
 \item[A4 (Bitcoin).] The three assumptions of Section~\ref{sec:model}.
-\item[A5 (Winternitz).] The unforgeability of the Winternitz one-time signature scheme.
+\item[A5 (one-time signatures).] The one-time signatures that the
+  contract's transactions carry, Winternitz and Lamport, are unforgeable.
 \end{description}
-
-We will refer to these assumptions in parentheses, where they apply, below.
 
 \subsection{Security of the hub}
 
-There are two threats to the hub's funds security: \textbf{double spend} and \textbf{note forgery}.
+\emph{An honest hub that opens no more contracts than it can defend at once pays each note at most once, by reissuing it or on Bitcoin, and pays at most $\vmax$ per contract. A coalition to whom it has issued $\ell$ notes of a denomination redeems at most $\ell$ notes of that denomination.} The two threats are note forgery and double spending.
 
-\paragraph{Note forgery.} Here we, as usual in such systems, do not refer to a simplistic ``no forgery'' argument, but rather a one-more-unforgeability argument as is standard for blind signature systems. See Appendix~\ref{app:omdh} for a more detailed sketch (A1).
+\paragraph{Note forgery.} Notes are blind evaluations, so the guarantee is one-more unforgeability, as for blind signatures: the second sentence above, which Appendix~\ref{app:omdh} reduces to A1 and A2.
 
-\paragraph{Double spend.} Within the hub, a note is spent once because the hub records its identifier $Y$ in its spend log and refuses it after that, as in any Chaumian mint. What is specific to Licash is that a note can also be claimed on Bitcoin, in any contract of its holder, so the hub's log and the claims that it answers must agree: a note spent in the hub is voided in a claim by the spend, a claimed note is recorded as spent, and a note claimed in two contracts is voided in each by the other claim. The grant is the one case in which the hub must reveal a secret to cite a spend, and we treat it with payment atomicity (Section~\ref{sec:payatom}).
+\paragraph{Double spend.} Within the hub, a note is spent once because the hub records its identifier $Y$ in its spend log and refuses it after that, as in any Chaumian mint. What is specific to Licash is that a note can also be claimed on Bitcoin, in any contract of its holder, so the hub's log and the claims that it answers must agree: a note spent in the hub is voided in a claim by the spend, a claimed note is recorded as spent, and a note claimed in two contracts is voided in each by the other claim. The hub can prove in time every claim that it can reduce, because it opens no more contracts than it can defend at once and its statement is a deterministic function of Bitcoin and its evidence. The grant is the one case in which the hub must reveal a secret to cite a spend, and we treat it with payment atomicity (Section~\ref{sec:payatom}).
 
 \subsection{Security of the user}
 
-We consider two security properties for the user: redeemability, the ability to spend or recover the bitcoin in notes  that have been acquired honestly and are unspent, and payment atomicity.
+We consider two properties for the user: redeemability, the ability to spend or recover the bitcoin in notes that were acquired honestly and are unspent, and payment atomicity.
 
-\paragraph{Redeemability of notes.} The user's security against an adversarial hub rests on its ability to prove the validity of its note(s) to the SP1 statement and have this translate to the \emph{inability} of the hub to generate a valid Groth16 proof of spentness. This itself rests on (a) the inability of the hub to present a forged claim, which rests on the unforgeability of the Winternitz one-time signature scheme (A5), (b) the unforgeability of the Groth16 proof (A3) by the hub, (c) the unforgeability of the user's secp256k1 signatures (using the spend and hold keys $P,Q$) (A2), (d) the inability of the adversary to mine a private fork invalidating the inclusion proof (A4).
+\paragraph{Redeemability of notes.} \emph{An honest holder who claims protected notes worth $b$ before the last safe action of her contract is paid $b$, up to rounding and the fees of her own transactions, unless the hub shows her, and proves if she contests, that she is owed a smaller amount $\bresp$. She is then paid $\bresp$, every piece of the hub's evidence is an authorization that she signed or the resolution of a lock that she entered, and every unlock or preimage that the evidence uses is published on Bitcoin within $\wP$ blocks of the hub's response.}
 
-\paragraph{Payment atomicity.}\label{sec:payatom} This atomicity property protects both sides. If the hub can prove a note that was in the claim was spent, then to prevent its redemption it must reveal the secret $t$ onchain, within $\wP$ blocks of its response, which allows the claim of the note(s) the spend created; see Appendix~\ref{app:graph} for how $t$ is forced to be revealed in dispute.
+The holder proves nothing: it is the hub that must prove her claim owed at most $\bresp$. That it cannot do so falsely rests on (a) the one-time signatures on $b$ and $E$, so that the claim judged is the one she published (A5); (b) the soundness of the proof system and of BABE, so that a false proof loses to her challenge (A3); (c) her signatures under owner and hold keys, so that the only evidence against her notes is what she signed (A2); and (d) the absence of a private chain with the contract's work, so that the statement reads Bitcoin's blocks (A4).
+
+\paragraph{Payment atomicity.}\label{sec:payatom} \emph{If Alice, with protected inputs, signs a granted spend that pays Bob, then either the hub never counts her inputs as spent and she recovers them in full, or the unlock $t$ reaches her or Bitcoin, every sealed note opens, Bob can open his outputs and Alice holds her change.} This atomicity property protects both sides. If the hub can prove a note that was in the claim was spent, then to prevent its redemption it must reveal the secret $t$ onchain, within $\wP$ blocks of its response, which allows the claim of the note(s) the spend created; see Appendix~\ref{app:graph} for how $t$ is forced to be revealed in dispute.
 
 The sealed note $\tilde C_j = k_{d_j}B_j + tU_j$ is accompanied by a standard $\Sigma$-protocol for the relation:
 
@@ -322,6 +324,12 @@ K_{d_j} = k_{d_j}G \ \wedge\ T = tG \ \wedge\ \tilde C_j = k_{d_j}B_j + tU_j \Bi
 as described in Appendix~\ref{app:seal}, which, by a standard rewinding argument, is sound w.r.t. the relationship between $K_d, \tilde C$ and $T$, and by a standard simulation argument is zero knowledge with respect to the witness $(k_{d_j},t)$. That soundness, along with (A3, A4), guarantees user's safety, since it guarantees the correctness of the released $t$ in the unlock.
 
 \paragraph{The hub's safety in a grant.} First, safety against what: if $t$ is revealed early, \emph{or} if $tU_j$ is revealed early, claims become possible on outputs of transactions where the inputs are not yet spent. The ZK property asserted in Appendix~\ref{app:seal} deals with the former, but (A1) is required to argue the latter: since the user has $\tilde C_j = k_{d_j}B_j + tU_j$ as well as $T$ and $U_j$, then solving CDH by computing $tU_j$ would be sufficient to get $k_{d_j}B_j$. Hiding $k_{d_j}B_j$ also needs the hub not to open the seal itself by another route. A completed unlink session for a point $B$ reveals $kB=\gamma^{-1}(sB-R_2)$: for an issued note this is the signature its holder already has, but for an output of a grant it is the note without $t$. The hub therefore keeps a grant's unlink nonces until it releases the grant's unlock, both or neither.
+
+\subsection{Locks and routes}
+
+\emph{For a lock that the hub certified, (a) a payer with protected inputs whose refund claim confirms at or after height $e+\delta$ is refunded or reads the preimage from Bitcoin; (b) a payee who holds the certificate and activates the lock is paid in a contract whose judged chain contains its checkpoint; (c) an honest hub never pays both sides unless Bitcoin reorganizes $\delta$ deep. Between two legs under one hash ordered by $e_{\mathrm{in}} > e_{\mathrm{out}} + \Delta + g + m$, an honest party that pays its outgoing leg is paid by its incoming one.}
+
+These rest on the same assumptions as redeemability, and on the hub's obligation to publish every preimage that its evidence uses.
 
 \section{Privacy}
 \label{sec:privacy}
@@ -569,5 +577,18 @@ Fix a denomination $d$ and write $k$ and $K$ for $k_d$ and $K_d$. The hub has \e
 \end{itemize}
 Each redeemed note gives the reduction a pair $(Y,kY)$. A note accepted in a spend passed the decision oracle. A settled note counted in a recovery has a verifying issuance proof, so $C=kY$ by Lemma~\ref{lem:forms}. A funded note opens a single entry $B$ with a blinding $r$ (Lemma~\ref{lem:funded}), and the reduction knows $kB$, so $kY=kB-rK$. Distinct notes have distinct identifiers, except for a collision of $\htc$. The reduction therefore outputs $\ell+1$ pairs after being charged for $\ell$ evaluations, and wins.
 
+
+\section{Arguments for the guarantees}
+\label{app:args}
+
+These are the arguments for the guarantees of Section~\ref{sec:security}, other than one-more unforgeability (Appendix~\ref{app:p1}).
+
+\paragraph{Hub safety.} Every item of a claim is valid, or the hub proves it invalid and it is worth nothing, so a claim is paid only for notes that the hub issued (Appendix~\ref{app:p1}) or owes for the part of the cap its holder funded, which the terms commit to, and for each one in its spend log the hub holds the owner-signed spend. The hub issues the funded notes only once the funding transaction is confirmed, so it never owes them for a contract that did not open. A claim does not name an owner, so a note may be claimed in two contracts, but each claim's hold authorization voids the note in the other: a holder who claims twice is paid nothing for it. A contract's funds leave it once on Bitcoin, so of the claims of one contract only the one its exit carries is ever paid. Once a claim is published the hub records its notes as spent, and cites it against any claim of them in another contract. The hub can prove in time every claim that it can reduce, so none is paid by a timeout. A fallback counts only when its spend is cited, in place of inputs of the same value. The two sides of a lock are never both paid (part (c) below), and $b$ is signed below the cap. The statement is a deterministic function of Bitcoin and the hub's evidence, so an honest hub evaluates it before responding and never responds with an amount it cannot prove.
+
+\paragraph{Redeemability.} Her items are valid, so none is flagged, and her claim is owed $b$ unless evidence voids an item. The statement reads her own request and publication, and the hub's response and disclosure, on Bitcoin's chain by the assumption on private work. If the hub does not respond, is contested and does not assert, or cannot answer her challenge, the graph pays $b$. An honest wallet lets a response pass only when the hub's evidence bears it out, which it verifies itself. If she contests and the hub asserts a valid proof, the statement shows that the claim is owed at most $\bresp$ under evidence that verifies and was disclosed. A $\mathsf{Spend}$ carries signatures under her owner keys, and a $\mathsf{Claim}$ a signature under her hold key, neither of which can be forged. An honest holder claims each note in one contract only, so only spends she signed reduce her claim, and for each of them her fallbacks count her change. Her funded notes, issued or not, are voided likewise only by her own signatures. Lock outputs are covered by the argument for locks below.
+
+\paragraph{Payment atomicity.} Alice's signature covers $\mathsf{com}(T,\G)$, so it authorizes this grant and no other spend of her inputs, and she signs only once every $\pi_j$ verifies, so that by the soundness of the proofs (Appendix~\ref{app:seal}) the discrete logarithm of $T$ opens each $\tilde C_j$. If the hub releases $t$, the payment completes. Otherwise Alice claims her inputs with her change as fallbacks. By redeemability she is paid in full unless the hub cites her spend, which requires publishing the $t$ with $tG=T$, so one that opens every sealed note. Her change then replaces her inputs, and Bob opens his outputs with the published $t$.
+
+\paragraph{Locks and routes.} (a) Evidence that she did not sign can void her refund only as $\mathsf{Preimage}(z)$, which the hub must publish. (b) An activated pay output can be voided only with her own signature. (c) A claim of the pay outputs is owed only with an activation, whose $z$ voids any refund. The hub refunds offchain only after seeing the lock reach $e+\delta$ unactivated, and a refund claim is owed only on a judged chain that reaches $e+\delta$. An activation must confirm below $e$ and is then buried $\delta$ deep by $e+\delta$, so the hub holds $z$ before either, and one that it did not see takes a reorganization that deep. For two legs, a party that pays its outgoing leg holds $z$ by $e_{\mathrm{out}}+\Delta$: its payee must reveal $z$ to it or on Bitcoin, or, if another hub issued the lock, that hub must disclose $z$ within $\wP$ blocks of its response to void the party's refund. It reveals $z$ to its incoming leg, or activates that lock by $e_{\mathrm{out}}+\Delta+g<e_{\mathrm{in}}$, and is paid by (b), or by Lightning's own rules if the incoming leg is an HTLC.
 
 \end{document}
