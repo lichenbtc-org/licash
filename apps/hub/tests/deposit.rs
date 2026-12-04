@@ -2161,6 +2161,45 @@ async fn close_deposit(net: &Net, wallet: &Wallet<Local>) -> (licash_wallet::Clo
     (close.unwrap(), timeout)
 }
 
+/// A deposit for a contract's close that no contract bound and nothing
+/// paid is given up once unpaid in time, and let go of once its contract
+/// would have ended: anyone may ask one, and its wallet takes its coins
+/// back from its seed alone. Asked again then, it is the same anew.
+#[tokio::test]
+async fn a_close_deposit_given_up_unbound_is_let_go_of_once_its_contract_ended() {
+    let net = Net::new().await;
+    let alice = net.wallet("alice");
+    let (close, until) = close_deposit(&net, &alice).await;
+    let hash = bytes(&close.hash);
+    let fund_by = alice
+        .deposit_of(&close.hash)
+        .unwrap()
+        .terms
+        .unwrap()
+        .fund_by;
+    net.mine(fund_by + 1 - net.height(), Vec::new());
+    net.deposits.round().await;
+    let given_up = net.deposits.deposit_status(&hash).unwrap();
+    assert_eq!(given_up.status.state, ReceiveState::Canceled);
+    let ended = until + u32::from(licash_onchain::deposit::CLOSE_WAIT);
+    net.mine(ended - net.height(), Vec::new());
+    net.deposits.round().await;
+    assert!(net.deposits.deposit_status(&hash).is_ok());
+    net.mine(1, Vec::new());
+    net.deposits.round().await;
+    let gone = net.deposits.deposit_status(&hash).unwrap_err();
+    assert_eq!(gone.0.code, Code::UnknownLock);
+    // Its body asked again: the same deposit, anew.
+    let (_, body) = net.asked("alice", &close.hash);
+    let mut again = body.clone();
+    again.close = Some(licash_api::CloseTerms {
+        until: net.height() + 100,
+        ..body.close.clone().unwrap()
+    });
+    net.deposits.deposit(&body, None).await.unwrap_err();
+    net.deposits.deposit(&again, None).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_close_deposit_is_the_reserve_exactly_for_the_most_notes_it_covers() {
     let net = Net::new().await;

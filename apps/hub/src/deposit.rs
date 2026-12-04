@@ -243,6 +243,26 @@ CREATE TABLE deposit_closes (
 /// forked.
 const KEPT_BLOCKS: u32 = 1_000;
 
+/// The deposits that would have returned a contract's reserve, given up
+/// before any contract bound one or anything paid, locked or claimed it:
+/// anyone may ask one, and its wallet finds and takes back its coins from
+/// its seed and the hub's root alone. Its body is kept [`COMPACT_AFTER`]
+/// (what a wallet asks after it then is answered with its terms only), and
+/// the deposit [`CLOSE_WAIT`] blocks past its timeout, when the contract it
+/// was asked for ended, and none of its wallet's attempts after it needs it
+/// found first.
+const GIVEN_UP_CLOSES: &str = "SELECT d.hash FROM deposits d
+    JOIN deposit_closes c ON c.hash = d.hash AND c.contract IS NULL
+    WHERE d.state = 'canceled' AND d.done_at IS NOT NULL
+      AND d.lock IS NULL AND d.preimage IS NULL
+      AND NOT EXISTS (SELECT 1 FROM deposit_fundings f WHERE f.hash = d.hash)
+      AND NOT EXISTS (SELECT 1 FROM deposit_sweeps w WHERE w.hash = d.hash)
+      AND NOT EXISTS (SELECT 1 FROM deposit_spends p WHERE p.hash = d.hash)";
+
+/// Seconds after it was given up that the body of one of
+/// [`GIVEN_UP_CLOSES`] is let go.
+const COMPACT_AFTER: u64 = 7 * 24 * 3600;
+
 /// The most blocks ahead of the hub's tip the timeout of a deposit that
 /// returns a contract's reserve may be: some two years.
 const MAX_CLOSE_BLOCKS: u32 = 105_120;
@@ -634,6 +654,33 @@ impl Store {
         Ok(())
     }
 
+    /// Let go of what [`GIVEN_UP_CLOSES`] keep past their time, `now` and
+    /// with `scanned` the newest block scanned: how many bodies, and how
+    /// many deposits.
+    fn prune(&self, now: u64, scanned: u32) -> rusqlite::Result<(usize, usize)> {
+        let mut conn = self.conn();
+        let tx = licash_store::begin(&mut conn)?;
+        let compacted = tx.execute(
+            &format!(
+                "UPDATE deposits SET body = ''
+                 WHERE body <> '' AND done_at < ?1 AND hash IN ({GIVEN_UP_CLOSES})"
+            ),
+            [sql(now.saturating_sub(COMPACT_AFTER))?],
+        )?;
+        let ended = i64::from(scanned) - i64::from(CLOSE_WAIT);
+        let gone = {
+            let mut stmt = tx.prepare(&format!("{GIVEN_UP_CLOSES} AND d.timeout_height < ?1"))?;
+            let rows = stmt.query_map([ended], |r| r.get::<_, [u8; 32]>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for hash in &gone {
+            tx.execute("DELETE FROM deposit_closes WHERE hash = ?1", [hash])?;
+            tx.execute("DELETE FROM deposits WHERE hash = ?1", [hash])?;
+        }
+        tx.commit()?;
+        Ok((compacted, gone.len()))
+    }
+
     /// Done with a deposit as it stands.
     fn done(&self, hash: &[u8; 32]) -> rusqlite::Result<()> {
         self.set(hash, "done_at", &sql(now())?)
@@ -889,6 +936,9 @@ pub struct Gateway {
     /// Held while a claim is made and recorded: by a round, or as a
     /// wallet hands one back.
     sweeping: tokio::sync::Mutex<()>,
+    /// The newest block scanned when the deposits given up were last let
+    /// go of ([`Store::prune`]): once a block.
+    pruned_at: Mutex<Option<u32>>,
 }
 
 impl Gateway {
@@ -915,6 +965,7 @@ impl Gateway {
             cosign_grace: Duration::ZERO,
             unclaimed_since: Mutex::default(),
             sweeping: tokio::sync::Mutex::new(()),
+            pruned_at: Mutex::default(),
         })
     }
 
@@ -1339,6 +1390,27 @@ impl Gateway {
         if let Err(e) = self.follow().await {
             tracing::warn!(error = %e.0.message, "cannot follow deposits");
         }
+        if let Err(e) = self.prune() {
+            tracing::warn!("letting go of the deposits given up: {e}");
+        }
+    }
+
+    /// Let go of the deposits given up past their time, once a new block
+    /// was scanned ([`GIVEN_UP_CLOSES`]).
+    fn prune(&self) -> rusqlite::Result<()> {
+        let Some((scanned, _)) = self.store.top()? else {
+            return Ok(());
+        };
+        let mut pruned_at = self.pruned_at.lock().unwrap_or_else(|e| e.into_inner());
+        if *pruned_at == Some(scanned) {
+            return Ok(());
+        }
+        let (compacted, gone) = self.store.prune(now(), scanned)?;
+        *pruned_at = Some(scanned);
+        if compacted + gone > 0 {
+            tracing::info!(compacted, gone, "deposits given up let go of");
+        }
+        Ok(())
     }
 
     /// Scan the best chain from the newest block scanned, or the tip.
@@ -1872,4 +1944,113 @@ fn sweep_of(record: &Record) -> Result<Option<Transaction>, Failure> {
         .as_deref()
         .map(|raw| deserialize(raw).map_err(|_| store_gone()))
         .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A deposit row of `hash`, `state`, done at `done_at` if given, of
+    /// timeout `timeout`, a close bound to `contract` if `close`.
+    fn row(store: &Store, hash: u8, state: &str, done_at: Option<i64>, timeout: u32) {
+        let conn = store.conn();
+        conn.execute(
+            "INSERT INTO deposits (hash, body, amount, pays, claim_key, refund_key,
+                timeout_height, fund_by_height, script, state, created_at, done_at)
+             VALUES (?1, '{\"asked\":1}', 1, 1, x'00', ?2, ?3, ?3, x'00', ?4, 0, ?5)",
+            params![[hash; 32], vec![hash], timeout, state, done_at],
+        )
+        .unwrap();
+    }
+
+    fn close(store: &Store, hash: u8, contract: Option<u8>) {
+        store
+            .conn()
+            .execute(
+                "INSERT INTO deposit_closes (hash, contract) VALUES (?1, ?2)",
+                params![[hash; 32], contract.map(|c| [c; 32])],
+            )
+            .unwrap();
+    }
+
+    fn body(store: &Store, hash: u8) -> Option<String> {
+        store
+            .conn()
+            .query_row(
+                "SELECT body FROM deposits WHERE hash = ?1",
+                [[hash; 32]],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap()
+    }
+
+    /// Only a deposit for a contract's close that no contract bound and
+    /// nothing paid, given up, is let go of: its body a week after, itself
+    /// once its contract would have ended. Any other is kept whole.
+    #[test]
+    fn only_closes_given_up_unbound_and_unpaid_are_let_go_of_in_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("hub.sqlite");
+        Hub::init(&dir.path().join("seed"), &db, 6).unwrap();
+        let store = Store::open(&db).unwrap();
+        let (done, timeout) = (1_000, 500);
+        // Given up, unbound and unpaid.
+        row(&store, 1, "canceled", Some(done), timeout);
+        close(&store, 1, None);
+        // Bound to a contract, released.
+        row(&store, 2, "canceled", Some(done), timeout);
+        close(&store, 2, Some(9));
+        // Paid.
+        row(&store, 3, "canceled", Some(done), timeout);
+        close(&store, 3, None);
+        store
+            .conn()
+            .execute(
+                "INSERT INTO deposit_fundings (hash, txid, vout, height) VALUES (?1, ?1, 0, 1)",
+                [[3u8; 32]],
+            )
+            .unwrap();
+        // Locked.
+        row(&store, 4, "canceled", Some(done), timeout);
+        close(&store, 4, None);
+        store
+            .conn()
+            .execute(
+                "UPDATE deposits SET lock = x'01' WHERE hash = ?1",
+                [[4u8; 32]],
+            )
+            .unwrap();
+        // Not a close: a plain deposit, given up.
+        row(&store, 5, "canceled", Some(done), timeout);
+        // A close still open.
+        row(&store, 6, "open", None, timeout);
+        close(&store, 6, None);
+
+        let asked = Some("{\"asked\":1}".to_owned());
+        let week = done as u64 + COMPACT_AFTER;
+        let ended = timeout + u32::from(CLOSE_WAIT);
+        // Within a week, and before its contract ended: kept whole.
+        assert_eq!(store.prune(week, ended).unwrap(), (0, 0));
+        assert_eq!(body(&store, 1), asked);
+        // A week after: its body let go of, its terms kept.
+        assert_eq!(store.prune(week + 1, ended).unwrap(), (1, 0));
+        assert_eq!(body(&store, 1), Some(String::new()));
+        // Once its contract would have ended: let go of.
+        assert_eq!(store.prune(week + 1, ended + 1).unwrap(), (0, 1));
+        assert_eq!(body(&store, 1), None);
+        let closes: i64 = (store.conn())
+            .query_row(
+                "SELECT COUNT(*) FROM deposit_closes WHERE hash = ?1",
+                [[1u8; 32]],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(closes, 0);
+        // Every other, kept whole however late.
+        assert_eq!(store.prune(u64::MAX / 2, u32::MAX).unwrap(), (0, 0));
+        for hash in 2..=6 {
+            assert_eq!(body(&store, hash), asked, "{hash}");
+        }
+    }
 }

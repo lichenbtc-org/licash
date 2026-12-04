@@ -409,7 +409,11 @@ deposit asked, else the opening is refused); one whose opening is given up is
 given up too, unless a payment was seen. The hub locks the notes only when
 the wallet asks (`POST /v1/deposit/{refund}/lock`, once the payment is seen),
 when it comes back after the close, and a deposit nobody asked for is given
-up once its payer may take the coins back.
+up once its payer may take the coins back. One given up that no contract
+bound and nothing paid, locked or claimed, which anyone may ask, is let go
+of: what was asked (its status then answers its terms only) a week after,
+and the deposit itself `CLOSE_WAIT` (2016) blocks past its `until`, once
+its contract would have ended.
 
 Its address is of the payer's seed, the coin that opens the contract (with a
 small attempt number, for an opening asked again) and the hub's published
