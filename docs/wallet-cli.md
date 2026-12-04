@@ -497,8 +497,7 @@ notes at a hub are shared out among the contracts there so that together
 they recover the most, the one ending first served first. On regtest, contracts are
 under a mock proof authority: such a contract protects nothing. On signet
 and Mutinynet they are under the genuine programs, a trial: `contract force-close`
-below recovers from them, not yet tried on signet itself (docs/hub.md
-says what else it lacks). No other network for now. A contract's length is
+below recovers from them (docs/hub.md says what they still lack). No other network for now. A contract's length is
 told in the days of its network's blocks (144 a day, Mutinynet's 2,880).
 
 `contract close <id> --chain <url>` closes a live contract early with its hub,
