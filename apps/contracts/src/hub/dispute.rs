@@ -99,6 +99,12 @@ pub type Claims = dyn Fn(&[u8; 32], &Named) -> Result<()> + Send + Sync;
 /// A coin's first spend, once found: its block's height and it.
 type Spend = Option<(u32, Transaction)>;
 
+/// The most headers the responder keeps: a few times the most a contract
+/// reads ([`licash_hub::locks`]'s 4 032), as live contracts read mostly the
+/// same recent chain. Past it, all are forgotten, and fetched again as
+/// needed.
+const MAX_HEADERS: usize = 32_768;
+
 /// How far a coin's blocks were looked through: the last one's height and
 /// hash. Still the chain's at that height, so are all those before it, and
 /// what was found in them stands.
@@ -110,12 +116,13 @@ type Loaded = ([u8; 32], Arc<(Hub, HubOpening)>);
 
 /// The caches of the responder: each signed opening as loaded, while its
 /// state is unchanged; each coin's first spend once seen, and how far its
-/// blocks were looked through; each header by its hash; what was noted
-/// once.
+/// blocks were looked through, by the opening it is of, while it is
+/// played; each header by its hash, of chains checked only, up to
+/// [`MAX_HEADERS`]; what was noted once.
 #[derive(Default)]
 pub(super) struct Watch {
     loaded: Mutex<HashMap<[u8; 32], Loaded>>,
-    spends: Mutex<HashMap<OutPoint, (Through, Spend)>>,
+    spends: Mutex<HashMap<([u8; 32], OutPoint), (Through, Spend)>>,
     headers: Mutex<HashMap<BlockHash, Header>>,
     noted: Mutex<HashSet<([u8; 32], &'static str)>>,
     /// A dishonest hub's, for tests: it asserts proofs of another
@@ -244,14 +251,23 @@ impl Openings {
             .min()
     }
 
-    /// Forget the openings loaded but those of `ids`: played no more.
+    /// Forget the openings loaded, and the spends looked for, but those
+    /// of `ids`: played no more.
     pub(super) fn keep_loaded(&self, ids: &[[u8; 32]]) {
+        let ids: HashSet<_> = ids.iter().collect();
         let mut cache = self
             .watch
             .loaded
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         cache.retain(|id, _| ids.contains(id));
+        drop(cache);
+        (self
+            .watch
+            .spends
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner))
+        .retain(|(id, _), _| ids.contains(id));
     }
 
     pub(super) async fn play(&self, id: &[u8; 32]) -> Result<Played> {
@@ -279,7 +295,10 @@ impl Openings {
             }
             return self.close(id, hub, o, tip).await;
         }
-        let Some((r_at, r)) = self.spend(contract, &funding.output[0], from, tip).await? else {
+        let Some((r_at, r)) = self
+            .spend(id, contract, &funding.output[0], from, tip)
+            .await?
+        else {
             return self.unfunded(id, hub, o, contract, tip).await;
         };
         self.store().funded(id)?;
@@ -307,7 +326,7 @@ impl Openings {
             vout: 0,
         };
         // Whatever followed her request, then what follows that.
-        let Some((x_at, x)) = self.spend(main(&r), &r.output[0], r_at, tip).await? else {
+        let Some((x_at, x)) = self.spend(id, main(&r), &r.output[0], r_at, tip).await? else {
             return self.decide(id, hub, o, &r, r_at, tip).await;
         };
         let respond = presign(&o.set, "respond")?;
@@ -316,7 +335,7 @@ impl Openings {
         }
         // Left alone for `w_X` blocks, her response pays what it says: the
         // hub posts that, and proves nothing.
-        let Some((c_at, c)) = self.spend(main(&x), &x.output[0], x_at, tip).await? else {
+        let Some((c_at, c)) = self.spend(id, main(&x), &x.output[0], x_at, tip).await? else {
             // Not posted, the terminal is all the same.
             if let Err(e) = self.redisclose(id, hub, o, &r, (&x, x_at), tip).await {
                 tracing::warn!(id = %crate::hex_id(id), "its disclosure not posted again: {e:#}");
@@ -330,7 +349,7 @@ impl Openings {
                 .await;
         }
         // She contested: the hub proves, from her contest on.
-        let Some((y_at, y)) = self.spend(main(&c), &c.output[0], c_at, tip).await? else {
+        let Some((y_at, y)) = self.spend(id, main(&c), &c.output[0], c_at, tip).await? else {
             return self
                 .assert(id, hub, o, &r, r_at, (&x, x_at), (&c, c_at), tip)
                 .await;
@@ -341,7 +360,7 @@ impl Openings {
                 .collect(id, hub, o, &r, Some(&x), (y_at, &y), tip)
                 .await;
         }
-        let Some((z_at, z)) = self.spend(main(&y), &y.output[0], y_at, tip).await? else {
+        let Some((z_at, z)) = self.spend(id, main(&y), &y.output[0], y_at, tip).await? else {
             return self.settle(id, hub, o, "success", y_at, tip).await;
         };
         let challenge = presign(&o.set, "challenge_assert")?;
@@ -350,7 +369,7 @@ impl Openings {
                 .collect(id, hub, o, &r, Some(&x), (z_at, &z), tip)
                 .await;
         }
-        match self.spend(main(&z), &z.output[0], z_at, tip).await? {
+        match self.spend(id, main(&z), &z.output[0], z_at, tip).await? {
             None => {
                 // Missing its deadline pays her claim and the hub's reserve.
                 let stake = assert_stake(o, &r, &x)?;
@@ -797,7 +816,7 @@ impl Openings {
         if self.seen(id, "retired") {
             return;
         }
-        match self.claimed(o, r, r_at, tip).await {
+        match self.claimed(id, o, r, r_at, tip).await {
             Ok(None) => {}
             Ok(Some(Some(named))) => {
                 if let Err(e) = claims(id, &named) {
@@ -824,6 +843,7 @@ impl Openings {
     /// ([`recovery::named`]).
     async fn claimed(
         &self,
+        id: &[u8; 32],
         o: &HubOpening,
         r: &Transaction,
         r_at: u32,
@@ -834,7 +854,7 @@ impl Openings {
             vout: SLOT,
         };
         let Some((p_at, p)) = self
-            .spend(slot, &r.output[slot.vout as usize], r_at, tip)
+            .spend(id, slot, &r.output[slot.vout as usize], r_at, tip)
             .await?
         else {
             return Ok(None);
@@ -868,7 +888,7 @@ impl Openings {
             vout: SLOT,
         };
         let Some((p_at, p)) = self
-            .spend(slot, &r.output[slot.vout as usize], r_at, tip)
+            .spend(id, slot, &r.output[slot.vout as usize], r_at, tip)
             .await?
         else {
             // She never published: the slot is the hub's after k.
@@ -1412,7 +1432,7 @@ impl Openings {
             vout: SLOT,
         };
         if (self
-            .spend(slot, &x.output[SLOT as usize], x_at, tip)
+            .spend(id, slot, &x.output[SLOT as usize], x_at, tip)
             .await?)
             .is_some()
         {
@@ -2046,7 +2066,7 @@ impl Openings {
             vout: SLOT,
         };
         let Some((p_at, p)) = self
-            .spend(slot, &r.output[slot.vout as usize], r_at, tip)
+            .spend(id, slot, &r.output[slot.vout as usize], r_at, tip)
             .await?
         else {
             // Responded on a publication a reorganization took out, and
@@ -2088,7 +2108,7 @@ impl Openings {
                 vout: SLOT,
             };
             match self
-                .spend(slot, &x.output[SLOT as usize], x_at, tip)
+                .spend(id, slot, &x.output[SLOT as usize], x_at, tip)
                 .await?
             {
                 None if !disclosure_counts(o, x_at, Disclosed::Broadcast(tip)) => {
@@ -3191,7 +3211,7 @@ impl Openings {
                 continue;
             }
             untouched = false;
-            let Some((at, by)) = self.spend(outpoint, coin, from, tip).await? else {
+            let Some((at, by)) = self.spend(id, outpoint, coin, from, tip).await? else {
                 continue;
             };
             let by = by.compute_txid();
@@ -3202,7 +3222,7 @@ impl Openings {
             // have taken it out of its block.
             let block = self.block_at(at).await?;
             if !block.txdata.iter().any(|tx| tx.compute_txid() == by) {
-                self.forget_spend(outpoint);
+                self.forget_spend(id, outpoint);
                 continue;
             }
             return self.give_up_unfunded(id, outpoint, by).await;
@@ -3301,15 +3321,15 @@ impl Openings {
         Ok(Played::Idle)
     }
 
-    /// Look for `coin`'s spend again from the start: the one found left
-    /// its block.
-    fn forget_spend(&self, coin: OutPoint) {
+    /// Look for `coin`'s spend again from the start, for opening `id`:
+    /// the one found left its block.
+    fn forget_spend(&self, id: &[u8; 32], coin: OutPoint) {
         (self
             .watch
             .spends
             .lock()
             .unwrap_or_else(PoisonError::into_inner))
-        .remove(&coin);
+        .remove(&(*id, coin));
     }
 
     /// A new script of the hub's wallet: what its sweeps pay the hub to,
@@ -3639,6 +3659,7 @@ impl Openings {
     /// have left with it, as after a restart.
     async fn spend(
         &self,
+        id: &[u8; 32],
         coin: OutPoint,
         out: &TxOut,
         from: u32,
@@ -3649,7 +3670,7 @@ impl Openings {
             .spends
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(&coin)
+            .get(&(*id, coin))
             .cloned();
         let now = match &seen {
             Some(((through, _), _)) if *through <= tip => Some(self.source.hash(*through).await?),
@@ -3673,7 +3694,7 @@ impl Openings {
             .spends
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(coin, (through, found.clone()));
+            .insert((*id, coin), (through, found.clone()));
         Ok(found)
     }
 
@@ -3689,7 +3710,9 @@ impl Openings {
 
     /// The headers after `o`'s checkpoint through block `to`: back from
     /// `to`'s, each its parent's child, those seen before not fetched again
-    /// (a header is its hash's).
+    /// (a header is its hash's). Those fetched are kept only once the
+    /// whole follows the checkpoint as the contract's chain
+    /// ([`licash_hp::chain`]), and while [`MAX_HEADERS`] are at most.
     async fn headers(&self, o: &HubOpening, to: u32) -> Result<Vec<[u8; 80]>> {
         let parts = o.base.parts();
         let from = parts.chain.checkpoint.height().saturating_add(1);
@@ -3702,6 +3725,7 @@ impl Openings {
         }
         let mut hash = self.source.hash(to).await?;
         let mut headers = Vec::with_capacity((to - from + 1) as usize);
+        let mut fetched = Vec::new();
         for _ in from..=to {
             let cached = self.header_cache().get(&hash).copied();
             let header = match cached {
@@ -3709,7 +3733,7 @@ impl Openings {
                 None => {
                     let header = self.source.header(&hash).await?;
                     ensure!(header.block_hash() == hash, "header {hash}");
-                    self.header_cache().insert(hash, header);
+                    fetched.push((hash, header));
                     header
                 }
             };
@@ -3722,6 +3746,14 @@ impl Openings {
             hash = header.prev_blockhash;
         }
         headers.reverse();
+        if !fetched.is_empty() {
+            licash_hp::chain(&o.base, &headers).map_err(|e| anyhow!("{e}"))?;
+            let mut cache = self.header_cache();
+            if cache.len() + fetched.len() > MAX_HEADERS {
+                cache.clear();
+            }
+            cache.extend(fetched.into_iter().take(MAX_HEADERS));
+        }
         Ok(headers)
     }
 
@@ -4269,6 +4301,37 @@ fn past_the_headers(checkpoint: u32, max_headers: u32, at: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The spends looked for are kept by the opening they are of, and
+    /// forgotten with it once it is played no more: openings ending one
+    /// after another never grow the responder's memory.
+    #[test]
+    fn spends_looked_for_are_forgotten_with_their_opening() {
+        let dir = tempfile::tempdir().unwrap();
+        let openings = crate::hub::tests::test_openings(dir.path());
+        let coin = |vout| OutPoint {
+            txid: bitcoin::Txid::all_zeros(),
+            vout,
+        };
+        let through = (7, BlockHash::all_zeros());
+        {
+            let mut spends = openings.watch.spends.lock().unwrap();
+            for (n, id) in [[1; 32], [2; 32], [3; 32]].into_iter().enumerate() {
+                spends.insert((id, coin(n as u32)), (through, None));
+            }
+            // A coin looked for by two openings: each its own.
+            spends.insert(([2; 32], coin(0)), (through, None));
+        }
+        openings.keep_loaded(&[[2; 32]]);
+        let mut kept: Vec<_> = (openings.watch.spends.lock().unwrap())
+            .keys()
+            .copied()
+            .collect();
+        kept.sort_by_key(|(_, c)| c.vout);
+        assert_eq!(kept, [([2; 32], coin(0)), ([2; 32], coin(1))]);
+        openings.keep_loaded(&[]);
+        assert!(openings.watch.spends.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn a_publication_is_past_the_headers_after_the_last_of_them() {
