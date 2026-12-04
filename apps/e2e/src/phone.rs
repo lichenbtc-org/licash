@@ -583,16 +583,19 @@ impl Phone {
         .await
     }
 
-    /// What the file the app last shared from its cache's `dir` holds (each
-    /// share in a folder of its own there).
+    /// What the file the app last shared from its cache's `dir` holds: each
+    /// share in a folder of its own there, its name ending in when it was
+    /// made (`-yyyyMMdd-HHmmss.txt`).
     pub async fn last_shared(&self, dir: &str) -> anyhow::Result<String> {
-        // Expanded by the app's shell, in its data directory.
-        let listing = format!("'ls -t cache/{dir}/*/*'");
-        let listed = (self.adb(&["exec-out", "run-as", PACKAGE, "sh", "-c", &listing])).await?;
+        let dir = format!("cache/{dir}");
+        let listed =
+            (self.adb(&["exec-out", "run-as", PACKAGE, "find", &dir, "-type", "f"])).await?;
         let listed = String::from_utf8_lossy(&listed);
-        let newest = (listed.lines().next().map(str::trim))
+        let name = |path: &&str| path.rsplit('/').next().unwrap_or(path).to_owned();
+        let newest = (listed.lines().map(str::trim))
             .filter(|path| !path.is_empty())
-            .with_context(|| format!("no file shared from cache/{dir}: {listed}"))?;
+            .max_by_key(name)
+            .with_context(|| format!("no file shared from {dir}: {listed}"))?;
         self.file(newest).await
     }
 
