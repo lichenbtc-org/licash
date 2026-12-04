@@ -3,7 +3,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use rustls::{
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider},
@@ -13,12 +13,17 @@ use rustls::{
 
 use crate::{
     server::{entry_path, pin_of, ENTRIES, STATUS},
-    Read, Status, Write,
+    Read, Status, Write, MAX_BODY,
 };
 
 /// How long a witness has to connect, and to answer.
 const CONNECT: Duration = Duration::from_secs(5);
 const ANSWER: Duration = Duration::from_secs(15);
+
+/// The longest answer read of a witness, in bytes: an entry in hex and
+/// what is around it, as the longest request it takes. A longer one is
+/// refused once that much arrived, never held whole.
+const MAX_ANSWER: usize = 2 * MAX_BODY + 4096;
 
 /// A witness's refusal of what it was asked: given for good, unlike its
 /// silence.
@@ -134,6 +139,9 @@ impl Client {
             .tls_backend_preconfigured(tls)
             .connect_timeout(CONNECT)
             .timeout(ANSWER)
+            // A witness is asked at its URL alone: a redirect, to plain
+            // HTTP or another host, is an error, never followed.
+            .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
             url: url.to_owned(),
@@ -176,19 +184,40 @@ impl Client {
             .await
             .with_context(|| format!("witness {}", self.url))?;
         let status = response.status();
+        if status.is_redirection() {
+            bail!("witness {}: redirects ({status}), never followed", self.url);
+        }
+        let body = bounded(response, MAX_ANSWER)
+            .await
+            .with_context(|| format!("witness {}", self.url))?;
         if !status.is_success() {
-            let why: serde_json::Value = response.json().await.unwrap_or_default();
+            let why: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
             let why = why["error"]
                 .as_str()
                 .unwrap_or("no reason given")
                 .to_owned();
             return Err(Refused(format!("witness {} refused ({status}): {why}", self.url)).into());
         }
-        response
-            .json()
-            .await
+        serde_json::from_slice(&body)
             .with_context(|| format!("witness {}: an answer that does not read", self.url))
     }
+}
+
+/// The body of `response`, refused past `limit` bytes: at once if it
+/// says it is longer, else once as much arrived.
+async fn bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+    let too_long = || anyhow!("an answer of more than {limit} bytes");
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(too_long());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > limit {
+            return Err(too_long());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 #[cfg(test)]
@@ -215,6 +244,76 @@ mod tests {
                 .unwrap()
         });
         (dir, url, pin)
+    }
+
+    /// `app` served over TLS with a witness's identity: its pinned client.
+    async fn serve_app(app: axum::Router) -> (tempfile::TempDir, Client) {
+        let dir = tempfile::tempdir().unwrap();
+        let pin = crate::server::make_identity(dir.path()).unwrap();
+        let (cert, key) = crate::server::identity(dir.path()).unwrap();
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://{}", listener.local_addr().unwrap());
+        tokio::spawn(licash_serve::listen_tls(
+            listener,
+            acceptor,
+            app,
+            std::future::pending(),
+        ));
+        (dir, Client::new(&url, pin).unwrap())
+    }
+
+    /// A witness redirecting, as to plain HTTP or a private host, is not
+    /// followed; one answering without end is refused past
+    /// [`MAX_ANSWER`], success or refusal alike, never held whole.
+    #[tokio::test]
+    async fn a_witness_redirecting_or_answering_without_end_is_refused() {
+        use axum::{
+            http::{header, StatusCode},
+            response::IntoResponse,
+            routing::{get, post},
+        };
+        let endless = || {
+            axum::body::Body::from_stream(futures_util::stream::repeat_with(|| {
+                Ok::<_, std::io::Error>(axum::body::Bytes::from(vec![b' '; 64 * 1024]))
+            }))
+        };
+        let app = axum::Router::new()
+            .route(
+                STATUS,
+                get(|| async {
+                    (StatusCode::TEMPORARY_REDIRECT, [(header::LOCATION, "/followed")])
+                        .into_response()
+                }),
+            )
+            .route(
+                "/followed",
+                get(|| async { panic!("a redirect was followed") as StatusCode }),
+            )
+            .route(
+                &format!("{ENTRIES}/{{contract}}/{{slot}}"),
+                get(move || async move { endless() }),
+            )
+            .route(
+                ENTRIES,
+                post(move || async move { (StatusCode::CONFLICT, endless()) }),
+            );
+        let (_dir, witness) = serve_app(app).await;
+        let why = format!("{:#}", witness.status().await.unwrap_err());
+        assert!(why.contains("never followed"), "{why}");
+        let why = format!("{:#}", witness.read(&[1; 32], slot::RESPOND).await.unwrap_err());
+        assert!(why.contains(&format!("more than {MAX_ANSWER} bytes")), "{why}");
+        let write = signed(&SECRET, &SET, &[1; 32], slot::RESPOND, vec![]).unwrap();
+        let why = format!("{:#}", witness.write(&write).await.unwrap_err());
+        assert!(why.contains(&format!("more than {MAX_ANSWER} bytes")), "{why}");
     }
 
     #[tokio::test]
