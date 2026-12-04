@@ -17,7 +17,7 @@
 \renewcommand\@seccntformat[1]{\csname the#1\endcsname.\hspace{0.7em}}
 \makeatother
 
-\newcommand{\paperversion}{0.15}
+\newcommand{\paperversion}{0.16}
 
 \newcommand{\vmax}{V_{\max}}
 \newcommand{\placeholder}[1]{\textcolor{red}{[#1]}}
@@ -33,7 +33,6 @@
 \newcommand{\bresp}{b'}
 \newcommand{\DLEQ}{\mathsf{DLEQ}}
 \newcommand{\G}{\mathcal{G}}
-\newcommand{\prop}[2]{\paragraph{Property #1 (#2).}}
 \newcounter{lem}[section]
 \renewcommand{\thelem}{\thesection.\arabic{lem}}
 \newcommand{\lem}[2]{\refstepcounter{lem}\label{#1}\paragraph{Lemma~\thelem\ (#2).}}
@@ -111,7 +110,7 @@ What is specific to Licash is in the contract's \emph{terms}: the hub's note key
 
 \paragraph{What a contract covers.} A contract lets its holder redeem notes worth $b$ satoshis, up to the cap, for $b$ satoshis paid from the contract output, a part of a satoshi in the notes left unpaid: in a recovery (Section~\ref{sec:rec}) if the hub does not cooperate, or in a close that both sign (below). Apart from her funded notes, the terms do not tie the contract to particular notes. She only has to sign with the hold keys of the notes that she redeems, so notes that she received before the contract existed are redeemed like any others, and notes are issued and spent without reference to a contract. A payment within a hub therefore reaches a recipient without a contract, even while she is offline: the payer needs only her address, and she finds the payment later (Section~\ref{sec:pay}). The restriction is that a contract pays once: it supports one recovery, of one amount $b$, and a note can be claimed in only one of the contracts that its holder has with the note's hub. A holder's notes are \emph{protected} while their value fits in her open contracts. Value beyond that is held on trust, as at a mint, until she spends it or a further contract covers it, and a balance smaller than the fees of a recovery cannot in practice be recovered.
 
-\paragraph{Expiry and closing.} Each contract has an expiry, after which a transaction of its graph returns the contract's funds to the hub, except the holder's reserve. It pays the reserve to an output that the terms fix, an HTLC~\cite{htlc}: the hub can take it with a preimage that only the holder knows, and the holder can take it back after a delay. This lets her receive the reserve as notes. She asks the hub to lock notes to her under the same hash (Section~\ref{sec:interop}), worth the reserve less a fee that the terms fix, and by revealing the preimage she takes those notes and lets the hub take the coins. This way the expiry does not pay a coin to her onchain wallet, which would link the contract to her other coins. If she never asks, or the hub is gone, she takes the coins back after the delay.
+\paragraph{Expiry and closing.} Each contract has an expiry, after which a transaction of its graph returns the contract's funds to the hub, except the holder's reserve. It pays the reserve to an output that the terms fix, a hash time-locked contract (HTLC)~\cite{htlc}: the hub can take it with a preimage that only the holder knows, and the holder can take it back after a delay. This lets her receive the reserve as notes. She asks the hub to lock notes to her under the same hash (Section~\ref{sec:interop}), worth the reserve less a fee that the terms fix, and by revealing the preimage she takes those notes and lets the hub take the coins. This way the expiry does not pay a coin to her onchain wallet, which would link the contract to her other coins. If she never asks, or the hub is gone, she takes the coins back after the delay.
 
 The holder must act while a recovery can still finish. The \emph{last safe action} is the latest height at which a request still leaves every window of the dispute before the expiry. Before it, she spends her notes, protects them with a newer contract or recovers.
 
@@ -279,7 +278,7 @@ This section states what Licash guarantees to the hub and to its users, and unde
 \paragraph{Assumptions.}
 \begin{description}
 \item[A1 (groups).] The discrete logarithm problem is hard in secp256k1,
-  and so is the one-more gap Diffie-Hellman problem (and therefore CDH) with the two kinds of
+  and so is the one-more gap Diffie-Hellman problem (and therefore the computational Diffie-Hellman problem, CDH) with the two kinds of
   access to the hub that unlinking and grants give
   (Appendix~\ref{app:omdh}).
 \item[A2 (hashes and signatures).] Tagged hashes are random oracles, and
@@ -313,7 +312,7 @@ The holder proves nothing: it is the hub that must prove her claim owed at most 
 
 \paragraph{Payment atomicity.}\label{sec:payatom} \emph{If Alice, with protected inputs, signs a granted spend that pays Bob, then either the hub never counts her inputs as spent and she recovers them in full, or the unlock $t$ reaches her or Bitcoin, every sealed note opens, Bob can open his outputs and Alice holds her change.} This protects both sides. To cite a granted spend against a claim of its inputs, the hub must publish $t$ on Bitcoin within $\wP$ blocks of its response (Appendix~\ref{app:graph}), which lets the outputs of the spend be claimed. Each sealed note carries the proof of knowledge $\pi_j$ of Appendix~\ref{app:seal}, which is sound by a rewinding argument and zero knowledge by a simulation argument. Its soundness, with A3 and A4, guarantees that the $t$ released or published opens every sealed note.
 
-\paragraph{The hub's safety in a grant.} If $t$ or $tU_j$ were learned before the hub releases the unlock, the outputs of a spend could be claimed while its inputs are unspent. The zero knowledge of $\pi_j$ protects $t$, and A1 protects $tU_j$: since the payer has $\tilde C_j = k_{d_j}B_j + tU_j$ as well as $T$ and $U_j$, then solving CDH by computing $tU_j$ would be sufficient to get $k_{d_j}B_j$. That nothing easier is sufficient is part of the extended assumption (A1, Appendix~\ref{app:omdh}). Hiding $k_{d_j}B_j$ also needs the hub not to open the seal itself by another route. A completed unlink session for a point $B$ reveals $kB=\gamma^{-1}(sB-R_2)$: for an issued note this is the signature its holder already has, but for an output of a grant it is the note without $t$. The hub therefore keeps a grant's unlink nonces until it releases the grant's unlock, both or neither.
+\paragraph{The hub's safety in a grant.} If $t$ or $tU_j$ were learned before the hub releases the unlock, the outputs of a spend could be claimed while its inputs are unspent. The zero knowledge of $\pi_j$ protects $t$, and A1 protects $tU_j$: since the payer has $\tilde C_j = k_{d_j}B_j + tU_j$ as well as $T$ and $U_j$, computing $tU_j$, a CDH instance, would suffice to get $k_{d_j}B_j$. That nothing easier is sufficient is part of the extended assumption (A1, Appendix~\ref{app:omdh}). Hiding $k_{d_j}B_j$ also needs the hub not to open the seal itself by another route. A completed unlink session for a point $B$ reveals $kB=\gamma^{-1}(sB-R_2)$: for an issued note this is the signature its holder already has, but for an output of a grant it is the note without $t$. The hub therefore keeps a grant's unlink nonces until it releases the grant's unlock, both or neither.
 
 \subsection{Locks and routes}
 
@@ -346,9 +345,9 @@ Licash gives ecash a recovery right that is individual and local, and places the
 
 \bibitem{chaum} D.~Chaum. Blind signatures for untraceable payments. CRYPTO '82.
 
-\bibitem{cashu} Cashu NUTs: the Cashu protocol specifications. \url{https://github.com/cashubtc/nuts}
+\bibitem{cashu} Cashu NUTs: the Cashu protocol specifications, 2026. \url{https://github.com/cashubtc/nuts}
 
-\bibitem{fedimint} Fedimint. \url{https://fedimint.org}
+\bibitem{fedimint} Fedimint, 2026. \url{https://fedimint.org}
 
 \bibitem{ark} B.~Keceli. Ark: an alternative privacy-preserving second layer solution. bitcoin-dev mailing list, May 2023.
 
@@ -376,7 +375,7 @@ Licash gives ecash a recovery right that is individual and local, and places the
 
 \bibitem{bip340} P.~Wuille, J.~Nick and T.~Ruffing. BIP 340: Schnorr signatures for secp256k1, 2020.
 
-\bibitem{sp1} Succinct. SP1: a zero-knowledge virtual machine for RISC-V programs. \url{https://github.com/succinctlabs/sp1}
+\bibitem{sp1} Succinct. SP1: a zero-knowledge virtual machine for RISC-V programs, 2026. \url{https://github.com/succinctlabs/sp1}
 
 \bibitem{groth16} J.~Groth. On the size of pairing-based non-interactive arguments. EUROCRYPT 2016.
 
@@ -396,7 +395,7 @@ Licash gives ecash a recovery right that is individual and local, and places the
 
 \bibitem{fps} G.~Fuchsbauer, A.~Plouviez and Y.~Seurin. Blind Schnorr signatures and signed ElGamal encryption in the algebraic group model. EUROCRYPT 2020.
 
-\bibitem{nut11} Cashu. NUT-11: Pay to Public Key (P2PK). \url{https://github.com/cashubtc/nuts/blob/main/11.md}
+\bibitem{nut11} Cashu. NUT-11: Pay to Public Key (P2PK), 2026. \url{https://github.com/cashubtc/nuts/blob/main/11.md}
 
 \bibitem{bitvm} R.~Linus. BitVM: compute anything on Bitcoin, 2023. \url{https://bitvm.org/bitvm.pdf}
 
