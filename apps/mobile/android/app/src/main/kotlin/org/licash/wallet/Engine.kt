@@ -54,6 +54,7 @@ import org.licash.core.Contact
 import org.licash.core.Contract
 import org.licash.core.DisputeTrial
 import org.licash.core.ContractExit
+import org.licash.core.ContractOffer
 import org.licash.core.ContractQuote
 import org.licash.core.ContractState
 import org.licash.core.Details
@@ -78,6 +79,7 @@ import org.licash.core.LightningInvoice
 import org.licash.core.LnurlPay
 import org.licash.core.MoveQuote
 import org.licash.core.Network
+import org.licash.core.NoOffer
 import org.licash.core.NoteOptimization
 import org.licash.core.Notes
 import org.licash.core.NotesOf
@@ -170,6 +172,11 @@ data class Ui(
      */
     val offer: ContractQuote? = null,
     val offerDeclined: Boolean = false,
+    /**
+     * Why none is offered, once the wallet looked and found none: null
+     * before it looked, while it does, or with one offered.
+     */
+    val noOffer: NoOffer? = null,
     /** Where each line of the history under way stands, by [key]. */
     val under: Map<String, Details> = emptyMap(),
     /** The contact each line of the history was paid to or by, by [key]. */
@@ -1104,12 +1111,12 @@ class Engine(context: Context) {
     private suspend fun offer() {
         val balance = local { it.balance() }
         if (balance.onchain <= balance.kept || state.value.opening != null) {
-            state.update { it.copy(offer = null) }
+            state.update { it.copy(offer = null, noOffer = null) }
             return
         }
         val now = System.currentTimeMillis()
         if (balance.onchain == offeredFor && now - offeredAt < OFFER_MS) return
-        val offer = try {
+        val found = try {
             local { it.contractOffer() }
         } catch (e: LicashException) {
             AppLog.info("no contract to offer now: ${explain(e)}")
@@ -1117,8 +1124,10 @@ class Engine(context: Context) {
         }
         offeredFor = balance.onchain
         offeredAt = now
-        AppLog.info(offer?.let { "offering a contract at ${it.hub} of ${it.suggestedCap} sat" } ?: "no contract to offer")
-        state.update { it.copy(offer = offer, offerDeclined = offerDeclined(offer, prefs.offerDeclined)) }
+        val offer = (found as? ContractOffer.Quoted)?.quote
+        val noOffer = (found as? ContractOffer.NotOffered)?.why
+        AppLog.info(offer?.let { "offering a contract at ${it.hub} of ${it.suggestedCap} sat" } ?: "no contract to offer: $noOffer")
+        state.update { it.copy(offer = offer, noOffer = noOffer, offerDeclined = offerDeclined(offer, prefs.offerDeclined)) }
     }
 
     /** Set the wallet up step by step from `since` on ([Ui.guideSince]), or no longer: kept. */
@@ -2147,7 +2156,7 @@ class Engine(context: Context) {
         var started = false
         state.update {
             started = it.opening == null
-            if (started) it.copy(opening = hub, offer = null, openFailed = null) else it
+            if (started) it.copy(opening = hub, offer = null, noOffer = null, openFailed = null) else it
         }
         if (!started) return
         val mine = openings.incrementAndGet()

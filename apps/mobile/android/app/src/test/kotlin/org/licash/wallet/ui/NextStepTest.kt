@@ -1,12 +1,14 @@
 package org.licash.wallet.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.licash.core.Balance
 import org.licash.core.Contract
 import org.licash.core.ContractState
 import org.licash.core.Hub
+import org.licash.core.NoOffer
 import org.licash.core.Rate
 import org.licash.wallet.ChainStatus
 import org.licash.wallet.Ui
@@ -59,6 +61,11 @@ class NextStepTest {
         val protect = Next.Protect(one, 5_000uL)
         assertEquals(Next.Fund, nextStep(held, true, 1_000uL, true, protect))
         assertEquals(Next.OnBitcoin(1_000uL), nextStep(held, false, 1_000uL, true, protect))
+        // Why no vault is offered for it, once the wallet looked, goes with it.
+        assertEquals(
+            Next.OnBitcoin(1_000uL, NoOffer.TooLittle),
+            nextStep(held.copy(noOffer = NoOffer.TooLittle), false, 1_000uL, true, protect),
+        )
         assertEquals(Next.Backup, nextStep(held, false, null, true, protect))
         // Nothing held: no backup to nag about yet.
         assertEquals(protect, nextStep(held.copy(balance = Balance(0uL, 0uL, 0uL, 0uL, 0uL, 0uL, 0uL)), false, null, true, protect))
@@ -82,5 +89,34 @@ class NextStepTest {
             "Open a vault paid from your balance: no deposit needed.",
             stepWords(Next.Protect(one, 5_000uL, first = true), "One")?.line,
         )
+    }
+
+    @Test
+    fun bitcoin_no_vault_is_offered_for_says_only_the_reason_the_wallet_found() {
+        // Not looked yet, or looking: no reason claimed, "too little" least of all.
+        val unknown = stepWords(Next.OnBitcoin(105_898uL))
+        assertEquals("105,898 sat onchain", unknown?.title)
+        assertEquals("See it", unknown?.action)
+        assertEquals("Not in your balance yet. Protect it with a vault, or add it to pay with it.", unknown?.line)
+        assertFalse(unknown!!.line.contains("little"))
+        assertEquals(unknown.line, notOffered(NoOffer.NoCoin))
+        // Each reason found, in its own words.
+        assertEquals("Too little for a vault. Add it to your balance to pay with it.", notOffered(NoOffer.TooLittle))
+        assertEquals("None of your hubs opens vaults. Add it to your balance to pay with it.", notOffered(NoOffer.NoHub))
+        assertEquals(
+            "You have a vault at hub.example already. Add it to your balance to pay with it.",
+            notOffered(NoOffer.Busy("https://hub.example", closing = false)),
+        )
+        assertEquals(
+            "Your vault at hub.example is still closing. Add it to your balance, or protect it once that is over.",
+            notOffered(NoOffer.Busy("https://hub.example/", closing = true)),
+        )
+        assertEquals("A vault would cost more than half of it. Add it to your balance to pay with it.", notOffered(NoOffer.Costly))
+        assertEquals("No vault takes this coin whole. See what each hub offers.", notOffered(NoOffer.NoFit))
+        assertEquals(
+            "hub.example offers no vault right now. Try later, or add it to your balance.",
+            notOffered(NoOffer.Unanswered("https://hub.example")),
+        )
+        assertEquals(notOffered(NoOffer.Costly), stepWords(Next.OnBitcoin(40_000uL, NoOffer.Costly))?.line)
     }
 }

@@ -124,7 +124,7 @@ Amounts in notes are shown, and typed, in sat with up to three decimals
 (`12,345.5 sat`), as hubs count them to the millisatoshi; amounts on
 Bitcoin, and a vault's cap and price, in whole sats.
 The step is, the most pressing first: setting up the first vault, above; the offer
-for bitcoin that arrived; bitcoin too little for a vault, to add; saving
+for bitcoin that arrived; bitcoin no vault is offered for, to add; saving
 the recovery words of a wallet made here, once it holds something (a
 wallet restored, or of an earlier version, is never asked); renewing a
 vault ending within two weeks of blocks, unless another at its hub takes
@@ -177,9 +177,16 @@ the smallest vault it fills, its fee and interest (not its reserve, which
 stays hers, in the balance) no more than half the coin: the largest vault first, then the
 cheapest. Home says when bitcoin paid to the wallet waits outside the
 balance and no protection is offered for it ("N sat onchain", its card's
-button "See it"); it
-opens the page for what is on Bitcoin, which lists each hub's protection to
-open. That page is always one tap from the balance: its row says "Add it
+button "See it"), and why, as far as the wallet found: none of its hubs
+opens vaults, each has one of hers already (or one still closing), the
+coin is too little for the least vault, a vault would cost more than half
+of it, no vault takes it whole, or the best hub did not answer. Before the
+wallet has looked (after a start, until it has caught up with Bitcoin), it
+gives no reason. It
+opens the page for what is on Bitcoin, which says the same and lists each
+hub's protection to open ("See what a vault costs there"); "Add without
+protection" says under it that the largest coin moves to the hub whole,
+with no vault to recover it. That page is always one tap from the balance: its row says "Add it
 to your balance, protected or not" while bitcoin is held and nothing is
 being added, and the Bitcoin address in Receive points there. A payment that finds too little to pay with, in notes or none, while
 bitcoin is held or coming, says so in plain words and offers to fix it:

@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import org.licash.core.Contract
 import org.licash.core.ContractState
+import org.licash.core.NoOffer
 import org.licash.wallet.Ui
 import org.licash.wallet.sat
 import org.licash.wallet.total
@@ -42,8 +43,11 @@ internal sealed interface Next {
     /** Bitcoin arrived that a vault is offered for. */
     data object Confirm : Next
 
-    /** Bitcoin arrived that no vault is offered for: `coin` sat, to pay with once moved in. */
-    data class OnBitcoin(val coin: ULong) : Next
+    /**
+     * Bitcoin arrived that no vault is offered for: `coin` sat, to pay
+     * with once added; `why` none is, once the wallet looked.
+     */
+    data class OnBitcoin(val coin: ULong, val why: NoOffer? = null) : Next
 
     /** A wallet made here, never backed up, holding something. */
     data object Backup : Next
@@ -97,7 +101,7 @@ internal fun nextStep(
 ): Next? = when {
     guided -> Next.Fund
     ui.offer != null && !ui.offerDeclined && ui.opening == null -> Next.Confirm
-    onBitcoin != null -> Next.OnBitcoin(onBitcoin)
+    onBitcoin != null -> Next.OnBitcoin(onBitcoin, ui.noOffer)
     backupDue && ui.balance.total > 0uL -> Next.Backup
     else -> renewing(ui.contracts, ui.chain.height.toUInt(), ui.opening) ?: unprotected
 }
@@ -109,11 +113,7 @@ internal data class StepWords(val title: String, val line: String, val action: S
 internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_BLOCK_SECONDS): StepWords? = when (next) {
     Next.Fund -> null
     Next.Confirm -> StepWords("Your bitcoin arrived", "Open a vault for it to pay with it, protected.", "Review")
-    is Next.OnBitcoin -> StepWords(
-        "${sat(next.coin)} onchain",
-        "Too little for a vault. Move it into your balance to pay with it.",
-        "See it",
-    )
+    is Next.OnBitcoin -> StepWords("${sat(next.coin)} onchain", notOffered(next.why), "See it")
     Next.Backup -> StepWords(
         "Back up your wallet",
         "Save your 24 recovery words. Without them, a lost phone is lost money.",
@@ -129,6 +129,25 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
         if (next.first) "Open a vault paid from your balance: no deposit needed." else "Beyond your vault, you trust the hub.",
         "Protect",
     )
+}
+
+/**
+ * What is said of bitcoin onchain that no vault is offered for: why, as far
+ * as the wallet found (`why`, null before it looked), then what to do. Never
+ * a reason it did not find.
+ */
+internal fun notOffered(why: NoOffer?): String = when (why) {
+    null, NoOffer.NoCoin -> "Not in your balance yet. Protect it with a vault, or add it to pay with it."
+    NoOffer.NoHub -> "None of your hubs opens vaults. Add it to your balance to pay with it."
+    is NoOffer.Busy -> if (why.closing) {
+        "Your vault at ${name(why.hub)} is still closing. Add it to your balance, or protect it once that is over."
+    } else {
+        "You have a vault at ${name(why.hub)} already. Add it to your balance to pay with it."
+    }
+    NoOffer.TooLittle -> "Too little for a vault. Add it to your balance to pay with it."
+    NoOffer.Costly -> "A vault would cost more than half of it. Add it to your balance to pay with it."
+    NoOffer.NoFit -> "No vault takes this coin whole. See what each hub offers."
+    is NoOffer.Unanswered -> "${name(why.hub)} offers no vault right now. Try later, or add it to your balance."
 }
 
 /** A step Home suggests, in a card: `tag` names it for the tests. */

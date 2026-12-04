@@ -18,8 +18,9 @@ use licash_contracts::holder::{self, Ask, Fate, Phase};
 
 use super::Wallet;
 use crate::{
-    chain::Chain, Activity, Balance, ChainSource, Contract, ContractQuote, ContractState,
-    DepositCoin, Details, Kind, LicashError, OpeningStep, PayoutQuote, State, Transfer,
+    chain::Chain, Activity, Balance, ChainSource, Contract, ContractOffer, ContractQuote,
+    ContractState, DepositCoin, Details, Kind, LicashError, NoOffer, OpeningStep, PayoutQuote,
+    State, Transfer,
 };
 
 /// The coin on Bitcoin held back, best effort, for the fees of a forced
@@ -130,11 +131,11 @@ impl Wallet {
     /// Bitcoin, at the trusted hub letting it choose terms that protects
     /// the most for the least (`best`), none at a hub it has one live or
     /// being opened, or forced closed and not over (`busy`). Its quote, at first of the suggested terms; opened
-    /// only once she accepts them ([`Wallet::open_chosen_contract`]). None
-    /// if no hub offers one, no coin pays one for a tenth of it at most
-    /// (`SHARE`), or no hub answers. Never of the coin held back for fees
-    /// (`Wallet::fee_coin`).
-    pub fn contract_offer(&self) -> Result<Option<ContractQuote>, LicashError> {
+    /// only once she accepts them ([`Wallet::open_chosen_contract`]). Else
+    /// why none is ([`NoOffer`]): no hub offers one, none takes the coin
+    /// for half of it at most ([`holder::fees::costly`]), or none answers.
+    /// Never of the coin held back for fees (`Wallet::fee_coin`).
+    pub fn contract_offer(&self) -> Result<ContractOffer, LicashError> {
         let all = holder::list(self.wallet.path()).map_err(failed)?;
         let tip = self.tip();
         let over: HashSet<[u8; 32]> = holder::recovery::recoveries(self.wallet.path())
@@ -147,24 +148,43 @@ impl Wallet {
         let coins = holder::coins(&self.wallet, self.wallet.path()).map_err(failed)?;
         let fee_coin = fee_coin(&coins, !busy.is_empty()).map(|c| c.outpoint);
         let mut spare = coins.iter().filter(|c| Some(c.outpoint) != fee_coin);
+        let not = |why| Ok(ContractOffer::NotOffered { why });
         let Some(coin) = spare.next().map(|c| c.value) else {
-            return Ok(None);
+            return not(NoOffer::NoCoin);
         };
-        let hubs: Vec<Offering> = self
-            .wallet
-            .hubs()?
-            .into_iter()
-            .filter(|(url, _)| !busy.contains(&url.trim_end_matches('/')))
+        let offering: Vec<Offering> = (self.wallet.hubs()?.into_iter())
             .filter_map(|(url, info)| Some((url, info.contracts?.range)))
             .filter(|(_, range)| check_range(range).is_ok())
             .collect();
-        for hub in best(&hubs, coin) {
-            match self.contract_quote(hub.to_owned()) {
-                Ok(quote) => return Ok(Some(quote)),
+        if offering.is_empty() {
+            return not(NoOffer::NoHub);
+        }
+        // Whether a hub has one of hers, and whether that one is closing.
+        let busy_at = |url: &str| {
+            let url = url.trim_end_matches('/');
+            busy.iter()
+                .find(|(hub, _)| *hub == url)
+                .map(|&(_, closing)| closing)
+        };
+        let (free, taken): (Vec<Offering>, Vec<Offering>) =
+            (offering.into_iter()).partition(|(url, _)| busy_at(url).is_none());
+        if let ([], [(hub, _), ..]) = (free.as_slice(), taken.as_slice()) {
+            let closing = busy_at(hub).unwrap_or(false);
+            let hub = hub.clone();
+            return not(NoOffer::Busy { hub, closing });
+        }
+        let ranked = match best(&free, coin) {
+            Ok(ranked) => ranked,
+            Err(why) => return not(why),
+        };
+        for hub in &ranked {
+            match self.contract_quote((*hub).to_owned()) {
+                Ok(quote) => return Ok(ContractOffer::Quoted { quote }),
                 Err(e) => tracing::info!(hub, "no contract offered there now: {e}"),
             }
         }
-        Ok(None)
+        let hub = ranked.first().map_or_else(String::new, |h| (*h).to_owned());
+        not(NoOffer::Unanswered { hub })
     }
 
     /// Open a contract at `hub`, a hub trusted, closing `blocks` from now
@@ -664,18 +684,23 @@ fn absorbing(range: &licash_api::ContractRange, blocks: u32, coin: u64) -> Optio
 /// The hubs of `contracts`, by URL, to offer no contract at, at `tip`:
 /// those with one being opened or protecting, and those with one forced
 /// closed whose recovery is not among `over` (read as over), as its fees
-/// may still need her coins there. A recovery not read is not over.
-fn busy<'a>(contracts: &'a [holder::Contract], tip: u32, over: &HashSet<[u8; 32]>) -> Vec<&'a str> {
+/// may still need her coins there; each with whether it is for that,
+/// closing. A recovery not read is not over.
+fn busy<'a>(
+    contracts: &'a [holder::Contract],
+    tip: u32,
+    over: &HashSet<[u8; 32]>,
+) -> Vec<(&'a str, bool)> {
     contracts
         .iter()
-        .filter(|c| {
+        .filter_map(|c| {
             let running = matches!(
                 state(c, tip),
                 ContractState::Opening | ContractState::Confirming | ContractState::Protecting
             );
-            running || (c.forced && !over.contains(&c.id))
+            let closing = c.forced && !over.contains(&c.id);
+            (running || closing).then(|| (c.hub.trim_end_matches('/'), closing))
         })
-        .map(|c| c.hub.trim_end_matches('/'))
         .collect()
 }
 
@@ -687,19 +712,39 @@ type Offering = (String, licash_api::ContractRange);
 /// it: the one protecting the most first, then the cheapest. None that
 /// takes no contract of the coin, or whose cost is more than is sane of it
 /// ([`holder::fees::costly`]: her reserve, which comes back, is no cost).
-fn best(hubs: &[Offering], coin: u64) -> Vec<&str> {
-    let mut offers: Vec<(&str, u32, u64)> = hubs
-        .iter()
-        .filter_map(|(hub, range)| {
-            let (_, blocks) = suggested(range, None);
-            let fitted = absorbing(range, blocks, coin)?;
-            let price = range.price(fitted.cap, blocks, fitted.funded);
-            let sane = holder::fees::costly(price, range.reserve, coin).is_none();
-            sane.then_some((hub.as_str(), fitted.cap, price))
-        })
-        .collect();
+/// If none is left, why, of them all: too costly at one, else too large
+/// or of change none absorbs at one, else too little everywhere.
+fn best(hubs: &[Offering], coin: u64) -> Result<Vec<&str>, NoOffer> {
+    let mut offers: Vec<(&str, u32, u64)> = Vec::new();
+    let (mut costly, mut unfit) = (false, false);
+    for (hub, range) in hubs {
+        let (_, blocks) = suggested(range, None);
+        let Some(fitted) = absorbing(range, blocks, coin) else {
+            unfit |= !too_little(range, blocks, coin);
+            continue;
+        };
+        let price = range.price(fitted.cap, blocks, fitted.funded);
+        if holder::fees::costly(price, range.reserve, coin).is_some() {
+            costly = true;
+            continue;
+        }
+        offers.push((hub.as_str(), fitted.cap, price));
+    }
     offers.sort_by_key(|&(_, cap, price)| (std::cmp::Reverse(cap), price));
-    offers.into_iter().map(|(hub, ..)| hub).collect()
+    match offers.is_empty() {
+        false => Ok(offers.into_iter().map(|(hub, ..)| hub).collect()),
+        true if costly => Err(NoOffer::Costly),
+        true if unfit => Err(NoOffer::NoFit),
+        true => Err(NoOffer::TooLittle),
+    }
+}
+
+/// Whether a coin of `coin` sat is below what the least contract within
+/// `range` over `blocks` costs with a sat of hers in it: the first thing
+/// [`holder::fit`] asks of a coin.
+fn too_little(range: &licash_api::ContractRange, blocks: u32, coin: u64) -> bool {
+    let least = range.cap_at_least(u64::from(range.min_cap));
+    least.is_none_or(|cap| coin < 1 + range.price(cap, blocks, 1))
 }
 
 /// Of `balance`, the precisely claimable `covered` sat, and what contracts
@@ -986,20 +1031,67 @@ mod tests {
             contract(1, Phase::Funded, Some(Fate::Live)),
             other(2, Some(Fate::Dead)),
         ];
-        assert_eq!(busy(&all, 300, &HashSet::new()), [HUB]);
-        // Forced closed, its recovery under way, or not read: busy.
+        assert_eq!(busy(&all, 300, &HashSet::new()), [(HUB, false)]);
+        // Forced closed, its recovery under way, or not read: busy, closing.
         let mut forced = other(3, Some(Fate::Live));
         forced.forced = true;
         let all = [forced];
-        assert_eq!(busy(&all, 300, &HashSet::new()), ["https://other.example"]);
+        assert_eq!(
+            busy(&all, 300, &HashSet::new()),
+            [("https://other.example", true)]
+        );
         // Its recovery over: free, as are others'.
         assert!(busy(&all, 300, &HashSet::from([[3; 32]])).is_empty());
         // Being opened, and confirming: busy.
         let all = [contract(4, Phase::Consented, None), other(5, None)];
         assert_eq!(
             busy(&all, 300, &HashSet::new()),
-            [HUB, "https://other.example"]
+            [(HUB, false), ("https://other.example", false)]
         );
+    }
+
+    /// A hub's range as Mutinynet's hub announced it: a least cap of
+    /// 131,071 sat, a 25,000 sat reserve and a 10,000 sat fee.
+    fn mutinynet() -> licash_api::ContractRange {
+        licash_api::ContractRange {
+            min_cap: 131_071,
+            max_cap: 33_554_431,
+            min_blocks: 4_032,
+            max_blocks: 100_000,
+            per_coin: u32::MAX,
+            reserve: 25_000,
+            fee: 10_000,
+            ppm_year: 3_000,
+            ppm_year_funded: 0,
+            year_blocks: 1_051_200,
+            own_setup_fee: None,
+        }
+    }
+
+    #[test]
+    fn a_coin_offered_no_contract_says_why_of_all_the_hubs() {
+        let hubs = [(HUB.to_owned(), mutinynet())];
+        // Of a hundred thousand sat: a contract at the hub, the hub lending the rest of its cap.
+        assert_eq!(best(&hubs, 105_898), Ok(vec![HUB]));
+        // Below its reserve and fee: too little.
+        assert_eq!(best(&hubs, 30_000), Err(NoOffer::TooLittle));
+        // A small reserve: its fee and interest more than half the coin, too costly.
+        let small_reserve = licash_api::ContractRange {
+            reserve: 1_000,
+            ..mutinynet()
+        };
+        let costly = [("https://other.example".to_owned(), small_reserve)];
+        assert_eq!(best(&costly, 15_000), Err(NoOffer::Costly));
+        // Too costly at one hub and too little at another: too costly, which a larger coin mends.
+        let both = [hubs[0].clone(), costly[0].clone()];
+        assert_eq!(best(&both, 15_000), Err(NoOffer::Costly));
+        // Beyond what the hub lends and its largest cap: no fit.
+        let small = licash_api::ContractRange {
+            max_cap: 131_071,
+            ..mutinynet()
+        };
+        let hubs = [(HUB.to_owned(), small)];
+        assert_eq!(best(&hubs, 10_000_000), Err(NoOffer::NoFit));
     }
 
     #[test]
@@ -1220,19 +1312,22 @@ mod tests {
         // The 10 M sat coin, spent whole: 9 977 000 sat protected, all but
         // the price hers, at the cheaper. Where 1 M sat is the most a
         // contract protects, none takes so large a coin.
-        assert_eq!(best(&hubs, 10_000_000), ["https://cheap", "https://dear"]);
+        assert_eq!(
+            best(&hubs, 10_000_000),
+            Ok(vec!["https://cheap", "https://dear"])
+        );
         // A coin of 500 k sat is taken whole there too, and of 800 k sat.
-        assert_eq!(best(&hubs[..1], 500_000), ["https://small"]);
-        assert_eq!(best(&hubs[..1], 800_000), ["https://small"]);
+        assert_eq!(best(&hubs[..1], 500_000), Ok(vec!["https://small"]));
+        assert_eq!(best(&hubs[..1], 800_000), Ok(vec!["https://small"]));
         // And 1.1 M sat is too much for its largest.
-        assert!(best(&hubs[..1], 1_100_000).is_empty());
+        assert_eq!(best(&hubs[..1], 1_100_000), Err(NoOffer::NoFit));
         // 200 k sat: its reserve no cost, a few thousand sat of fee and
         // interest of it, at each hub; the cheapest first.
         assert_eq!(
             best(&hubs, 200_000),
-            ["https://small", "https://cheap", "https://dear"]
+            Ok(vec!["https://small", "https://cheap", "https://dear"])
         );
-        assert_eq!(best(&hubs[2..], 300_000), ["https://cheap"]);
+        assert_eq!(best(&hubs[2..], 300_000), Ok(vec!["https://cheap"]));
         // At 10 000 sat to open and 20% a year of what the hub funds, the
         // 50 000 sat coin funds 7 659 sat of the least, 131 071 sat: some
         // 22 300 sat of fee and interest, less than half of it. At 30% a
@@ -1244,12 +1339,15 @@ mod tests {
         };
         assert_eq!(
             best(&[hub("dearer", at(200_000))], 50_000),
-            ["https://dearer"]
+            Ok(vec!["https://dearer"])
         );
-        assert!(best(&[hub("dearest", at(300_000))], 50_000).is_empty());
+        assert_eq!(
+            best(&[hub("dearest", at(300_000))], 50_000),
+            Err(NoOffer::Costly)
+        );
         // A coin paying none: none.
-        assert!(best(&hubs, 2_000).is_empty());
-        assert!(best(&[], 10_000_000).is_empty());
+        assert_eq!(best(&hubs, 2_000), Err(NoOffer::TooLittle));
+        assert!(best(&[], 10_000_000).is_err());
     }
 
     #[test]

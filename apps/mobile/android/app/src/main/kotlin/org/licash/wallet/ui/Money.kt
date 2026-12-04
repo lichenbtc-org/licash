@@ -316,14 +316,21 @@ private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
         Spacer(Modifier.height(20.dp))
         BigButton("Add to balance, protected", Modifier.fillMaxWidth().testTag("offer-protect")) { choosing = true }
     } else if (b.onchain > 0uL && ui.opening == null) {
-        // None offered, perhaps because it is too little for the price: the hub's own page
-        // says what protecting costs and what it takes, hub by hub.
+        // None offered: why, as far as the wallet found, and each hub's own page says what
+        // protecting costs and what it takes there.
+        Spacer(Modifier.height(16.dp))
+        Text(
+            notOffered(ui.noOffer),
+            modifier = Modifier.padding(horizontal = 4.dp).testTag("not-offered"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         val hubs = ui.hubs.filter { it.contracts != null }
         if (hubs.isNotEmpty()) {
             Group("Protect at") {
                 hubs.forEachIndexed { i, hub ->
                     if (i > 0) Divider()
-                    Entry(engine.called(hub.url), tag = "protect-at", onClick = { go(hub.url) })
+                    Entry(engine.called(hub.url), sub = SEE_VAULT, tag = "protect-at", onClick = { go(hub.url) })
                 }
             }
         }
@@ -331,6 +338,12 @@ private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
     if (b.onchain > 0uL && b.moving == 0uL) {
         Spacer(Modifier.height(if (offer != null) 8.dp else 20.dp))
         BigButton("Add without protection", Modifier.fillMaxWidth().testTag("move-in"), quiet = true) { warned = true }
+        Text(
+            ADD_UNPROTECTED,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
     if (choosing && offer != null) OfferSheet(engine, offer, !behind(ui)) { choosing = false }
     if (warned) {
@@ -362,6 +375,12 @@ private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
         }
     }
 }
+
+/** What a hub's row under "Protect at" opens: its page, with what a vault there costs. */
+internal const val SEE_VAULT = "See what a vault costs there"
+
+/** What "Add without protection" does, said under it. */
+internal const val ADD_UNPROTECTED = "Your largest coin moves to your hub whole, with no vault to recover it."
 
 /** What adding Bitcoin to the balance with no protection risks. */
 internal const val UNPROTECTED_MOVE = "In your balance, it is held at your hub: if the hub fails or " +

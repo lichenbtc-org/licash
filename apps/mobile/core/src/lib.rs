@@ -794,6 +794,39 @@ pub struct ContractQuote {
     pub exit_blocks: u32,
 }
 
+/// The contract offered for the wallet's bitcoin, or why none is
+/// ([`Wallet::contract_offer`]).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ContractOffer {
+    Quoted { quote: ContractQuote },
+    NotOffered { why: NoOffer },
+}
+
+/// Why no contract is offered for the wallet's largest free coin on
+/// Bitcoin, as far as the wallet knows: what the app may say of it, and
+/// nothing it did not find.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum NoOffer {
+    /// No free coin: the only one is held back for a forced close's fees.
+    NoCoin,
+    /// None of the wallet's trusted hubs opens contracts.
+    NoHub,
+    /// Every hub opening them has one of hers already: running or being
+    /// opened, or, if `closing`, forced closed and its recovery not over.
+    Busy { hub: String, closing: bool },
+    /// The coin pays for no contract at any hub: below the least one costs.
+    TooLittle,
+    /// A contract of the coin would cost, its fee and interest, more than
+    /// half of it.
+    Costly,
+    /// No contract takes the coin whole: too large for the most a hub
+    /// lends, or leaving change no contract absorbs.
+    NoFit,
+    /// The hub it would be at, the best of them, and any after it, did not
+    /// answer or refused one now.
+    Unanswered { hub: String },
+}
+
 /// A coin of the wallet's on Bitcoin.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct DepositCoin {
