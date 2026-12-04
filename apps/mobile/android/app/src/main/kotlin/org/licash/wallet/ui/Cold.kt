@@ -1,5 +1,6 @@
 package org.licash.wallet.ui
 
+import android.content.ClipData
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -81,6 +84,11 @@ internal fun ColdPage(engine: Engine, ui: Ui) {
             Line("Withdrawal", "Under way")
         }
     }
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val copy: (String, String) -> Unit = { label, text ->
+        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, text))) }
+    }
     Group("Rules") {
         Line("Withdraw past", sat(cold.threshold))
         Divider()
@@ -88,12 +96,12 @@ internal fun ColdPage(engine: Engine, ui: Ui) {
         Divider()
         Line("Most in fees", "${cold.maxFeePercent}%")
         Divider()
-        Line("Next address", cold.next, share = cold.next)
+        // Too long for a line's end: whole, under their names.
+        Fact("Next address", cold.next, copy)
         Divider()
-        Line("Key", cold.key, share = cold.key)
+        Fact("Key", cold.key, copy)
     }
     Group("Bringing funds back") { Say(BRING_BACK) }
-    val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
     BigButton("Change rules", Modifier.fillMaxWidth().testTag("cold-edit"), quiet = true) { editing = true }
     Spacer(Modifier.height(12.dp))

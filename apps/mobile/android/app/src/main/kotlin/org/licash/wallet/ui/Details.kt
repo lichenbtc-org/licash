@@ -638,8 +638,12 @@ private fun Transaction(tx: Onchain, copy: (String, String) -> Unit) {
     tx.fee?.let { Fact("Network fee", sat(it), copy, "$it") }
 }
 
+/**
+ * A long value under its label, whole (an id, an address), copied on a
+ * tap. `tag` names the value, for the tests.
+ */
 @Composable
-private fun Fact(label: String, value: String, copy: (String, String) -> Unit, copied: String = value) {
+internal fun Fact(label: String, value: String, copy: (String, String) -> Unit, copied: String = value, tag: String? = null) {
     var done by remember { mutableStateOf(false) }
     LaunchedEffect(done) {
         if (done) {
@@ -658,6 +662,11 @@ private fun Fact(label: String, value: String, copy: (String, String) -> Unit, c
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
+        Text(
+            value,
+            modifier = if (tag != null) Modifier.testTag(tag) else Modifier,
+            style = MaterialTheme.typography.bodyMedium,
+            fontFamily = FontFamily.Monospace,
+        )
     }
 }
