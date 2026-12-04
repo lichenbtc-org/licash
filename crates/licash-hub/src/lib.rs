@@ -32,6 +32,7 @@ mod evidence;
 mod forwards;
 pub mod generation;
 mod locks;
+mod minted;
 mod records;
 mod store;
 
@@ -63,6 +64,7 @@ pub use citable::{uncitable, Uncitable, MAX_EVIDENCE_BYTES};
 pub use evidence::Found;
 pub use forwards::{Forward, Forwarded, LOCAL};
 pub use locks::{Lock, Settled, Timing};
+pub use minted::Minted;
 pub use records::{Excess, ForwardRecord, LockRecord, Movement, Notes, Unlinks};
 
 /// The largest denomination exponent a hub issues, 2^51 sat: its ledger
@@ -183,6 +185,10 @@ pub enum Refusal {
     Forward(&'static str),
     #[error("a payment for the lock is under way")]
     Forwarding,
+    /// Minting more would take what the hub minted past `bound`
+    /// ([`Hub::mint`]).
+    #[error("the hub minted {minted} already, which this would take past {bound}")]
+    Allowance { minted: Msat, bound: Msat },
 }
 
 impl Refusal {
@@ -209,7 +215,11 @@ impl Refusal {
             Self::LockExpired => Code::LockExpired,
             Self::Unexpired => Code::Unexpired,
             Self::Activated => Code::Activated,
-            Self::Block(_) | Self::Exists | Self::Offered | Self::TooLarge => Code::Invalid,
+            Self::Block(_)
+            | Self::Exists
+            | Self::Offered
+            | Self::TooLarge
+            | Self::Allowance { .. } => Code::Invalid,
         }
     }
 }
@@ -978,6 +988,13 @@ pub fn stopped(db: &Path) -> Result<std::fs::File, Error> {
 /// it stopped.
 pub fn witness_secret_of(seed: &Path) -> Result<[u8; 32], Error> {
     Ok(witness_of(&read_seed(seed)?))
+}
+
+/// The key the hub's operator authenticates what it asks the running hub
+/// to mint with ([`Hub::mint`]), of the seed at `seed`: whoever only
+/// writes the hub's data directory has it not.
+pub fn mint_key_of(seed: &Path) -> Result<[u8; 32], Error> {
+    Ok(tagged_hash("licash-hub/mint", &[&read_seed(seed)?]))
 }
 
 /// The hub's witness key in the standby keys at `keys`

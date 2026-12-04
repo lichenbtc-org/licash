@@ -1757,3 +1757,81 @@ fn a_refundable_lock_is_met_by_its_expiry_not_another_locks_preimage() {
     assert!(found.iter().any(expired), "refundable: its expiry");
     assert!(!found.iter().any(preimage));
 }
+
+#[test]
+fn minted_notes_pay_their_address_once_within_the_bound() {
+    let (files, hub, chain) = setup(policy());
+    let alice = owner(3);
+    let expiry = chain.height() + 5;
+    let hashed = |preimage: &[u8; 32]| {
+        TimedTerms::new(
+            ChainProfile::Core30DefaultRegtest,
+            hub.checkpoint().unwrap().commitment(),
+            expiry,
+            1,
+            lock_hash(preimage),
+        )
+        .unwrap()
+    };
+    let mint = |preimage: [u8; 32], sat: u64, bound: Option<u64>| {
+        let terms = hashed(&preimage);
+        hub.mint(
+            &alice.address(),
+            Msat::sats(sat),
+            &preimage,
+            terms,
+            bound.map(Msat::sats),
+        )
+    };
+    assert_eq!(hub.minted_total().unwrap(), Msat::ZERO);
+    let lock = mint([1; 32], 100, Some(150)).unwrap();
+    let id = lock.proposal.id();
+    // Settled at once, the fewest notes, all Alice's.
+    let held = hub.locked(&id).unwrap();
+    assert_eq!(held.settled, Some(Settled::Pay));
+    assert!(held.own);
+    let ours = alice.scan_key().receive(&lock.proposal).unwrap();
+    assert_eq!(ours.len(), 3);
+    assert!(ours.iter().all(|r| r.branch == Branch::Pay));
+    let paid = hub.settle(&id, &[1; 32]).unwrap();
+    assert_eq!(paid.len(), 3);
+    assert_eq!(hub.minted_total().unwrap(), Msat::sats(100));
+    // The same preimage again mints nothing more, whatever it asks.
+    let again = mint([1; 32], 7, Some(100)).unwrap();
+    assert_eq!(again.proposal.id(), id);
+    assert_eq!(hub.minted_total().unwrap(), Msat::sats(100));
+    // Past the bound: refused, nothing kept.
+    let refusal = refused(mint([2; 32], 51, Some(150)));
+    assert_eq!(
+        refusal,
+        Refusal::Allowance {
+            minted: Msat::sats(100),
+            bound: Msat::sats(150)
+        }
+    );
+    assert!(hub.own_lock_of(&lock_hash(&[2; 32])).unwrap().is_none());
+    assert!(hub.minted(&lock_hash(&[2; 32])).unwrap().is_none());
+    // Up to it, or without one.
+    mint([3; 32], 50, Some(150)).unwrap();
+    mint([4; 32], 10, None).unwrap();
+    assert_eq!(hub.minted_total().unwrap(), Msat::sats(160));
+    // An own lock not minted under the hash is not taken for one.
+    let e = Ephemeral::random();
+    let d = e
+        .derive(&alice.address(), Msat::sats(2), Branch::Pay, 0)
+        .unwrap();
+    let keyset = issuer(&files).1;
+    let output = Output::from_derivation(&d).unwrap();
+    hub.lock_own(keyset.id(), e.public(), vec![output], hashed(&[5; 32]))
+        .unwrap();
+    assert_eq!(refused(mint([5; 32], 2, None)), Refusal::Exists);
+    // Terms under another hash than its preimage's.
+    let wrong = hashed(&[6; 32]);
+    let refusal = refused(hub.mint(&alice.address(), Msat::sats(1), &[8; 32], wrong, None));
+    assert_eq!(refusal, Refusal::Preimage);
+    assert_eq!(hub.settle_minted().unwrap(), 0);
+    // What it minted outlives the hub.
+    drop(hub);
+    let hub = Hub::open(&files.seed, &files.db, policy()).unwrap();
+    assert_eq!(hub.minted_total().unwrap(), Msat::sats(160));
+}

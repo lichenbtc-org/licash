@@ -431,6 +431,19 @@ impl Hub {
         pay: Vec<Output>,
         terms: TimedTerms,
     ) -> Result<Lock, Error> {
+        self.lock_own_with(keyset, ephemeral, pay, terms, |_, _, _| Ok(()))
+    }
+
+    /// [`Hub::lock_own`], `within` called in the transaction that makes a
+    /// new lock, with its id and amount, and refusing it if it fails.
+    pub(crate) fn lock_own_with(
+        &self,
+        keyset: &[u8; 32],
+        ephemeral: Point,
+        pay: Vec<Output>,
+        terms: TimedTerms,
+        within: impl FnOnce(&Savepoint<'_>, &ProposalId, Msat) -> Result<(), Error>,
+    ) -> Result<Lock, Error> {
         let (keys, keyset) = self.keys(keyset)?;
         let same = |lock: &Lock| {
             lock.proposal.keyset_id() == keyset.id()
@@ -481,6 +494,7 @@ impl Hub {
                 };
             }
             let decide_by = self.admit(tx, terms)?;
+            within(tx, &id, amount)?;
             self.record(tx, &signed, &certificate, amount, decide_by, true)?;
             if retire(tx, &id, &citable)?.is_some() {
                 // Fresh notes: a spent one would be a broken ledger.

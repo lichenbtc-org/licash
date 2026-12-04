@@ -266,6 +266,26 @@ CREATE TABLE released_unlocks (
 ) STRICT;
 ";
 
+/// The notes the hub issued its operator's payees against what it lent
+/// ([`crate::Hub::mint`]), a component of its own beside the ledger's: a
+/// file of before has none, made empty when it is opened, for no release
+/// before minted so.
+pub(crate) const MINTED: &str = "minted";
+pub(crate) const MINTED_VERSION: i64 = 1;
+
+const MINTED_SCHEMA: &str = "
+-- Each own lock the hub minted for its operator, written in the
+-- transaction that locks it, with the preimage that settles it. Never
+-- deleted: what it minted counts against what it may mint, for good.
+CREATE TABLE minted (
+    hash BLOB PRIMARY KEY,
+    lock BLOB NOT NULL UNIQUE,
+    amount INTEGER NOT NULL,
+    preimage BLOB NOT NULL,
+    at INTEGER NOT NULL
+) STRICT;
+";
+
 /// Make the unlocks' tables in `tx` unless the file has them: whether it
 /// made them, for the hub to fill them in `tx` with the unlock of each
 /// grant it released before. Another version of them is refused.
@@ -363,6 +383,7 @@ impl Store {
             licash_store::component_in(tx, SHOWN, SHOWN_VERSION, SHOWN_SCHEMA).map_err(setup)?;
             licash_store::component_in(tx, UNRELEASED, UNRELEASED_VERSION, UNRELEASED_SCHEMA)
                 .map_err(setup)?;
+            licash_store::component_in(tx, MINTED, MINTED_VERSION, MINTED_SCHEMA).map_err(setup)?;
             // Nothing released yet: every unlock kept from the first.
             unlocks_in(tx)?;
             tx.execute(
@@ -400,6 +421,8 @@ impl Store {
         licash_store::component(&mut conn, SHOWN, SHOWN_VERSION, SHOWN_SCHEMA).map_err(setup)?;
         licash_store::component(&mut conn, UNRELEASED, UNRELEASED_VERSION, UNRELEASED_SCHEMA)
             .map_err(setup)?;
+        // A file of before minted nothing: the table, empty.
+        licash_store::component(&mut conn, MINTED, MINTED_VERSION, MINTED_SCHEMA).map_err(setup)?;
         let seq = conn.query_row("SELECT seq FROM meta", [], |r| r.get(0))?;
         Ok(Self {
             inner: Mutex::new(Inner {
