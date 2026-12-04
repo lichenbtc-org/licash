@@ -11,7 +11,9 @@ your notes on Bitcoin, up to the amount you chose to protect. You prove
 nothing. The hub has to prove you already spent them, with a payment you
 signed, or pay.
 
-No soft fork, no channels, no inbound liquidity, no watchtower. Built on
+Like custodial ecash, but the mint can't rug you. Like an LSP, but your
+payments are private and you don't need to be online. No soft fork needed:
+built on
 [Lichen](https://github.com/lichenbtc-org/lichen) contracts, enforced on
 Bitcoin with BABE.
 
@@ -40,7 +42,6 @@ Bitcoin with BABE.
 | Exit to Bitcoin without the operator | Yes                                              | Yes, if you refresh in time             | No              | Yes, up to the amount you protect              |
 | To stay safe you must               | Watch the chain, or trust a watchtower            | Refresh every few weeks                 | Trust the mint  | Come back before your contract ends            |
 | The operator can force you onchain  | Yes, by force-closing                             | Yes, at expiry                          | No              | No                                             |
-| Inbound liquidity                   | Bought from the LSP                               | Not needed                              | Not needed      | Not needed                                     |
 | Receive while offline               | No                                                | Yes                                     | Yes             | Yes, in a hub or onchain                       |
 | The operator sees                   | Your balance, and each payment's amount, time and destination | Every transfer, its amounts and keys | Anonymous notes | Anonymous notes, not your balance or who pays whom |
 
