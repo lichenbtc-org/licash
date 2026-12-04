@@ -1635,7 +1635,10 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         "{:?} for its cost",
         words.text
     );
-    phone.tap_id("pay-with-notes").await?;
+    // The button whole above the navigation bar, not only its words: a
+    // tap on its part under the bar goes to the bar.
+    let pay = phone.scroll_to_id("pay-with-notes").await?;
+    phone.tap_view(&pay).await?;
     // As offered, unless keeping its notes few cost some since.
     let paid_coin = amount(&phone.by_id("paid-coin", 120).await?.text);
     ensure!(
@@ -1795,7 +1798,10 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         "{:?} for a cost of {paid}",
         words.text
     );
-    let protect = phone.by_id("protect", 10).await?;
+    // The button whole above the navigation bar, not only its words: a
+    // tap on its part under the bar goes to the bar (the sheet grew with
+    // the hub's interest, the button half under it).
+    let protect = phone.scroll_to_id("protect").await?;
     phone.tagged("worth", MOCK, 10).await?;
     phone.tap_view(&protect).await?;
     // Being set up: said at once, then the step it is at.
