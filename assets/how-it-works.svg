@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400">
+  <rect width="1280" height="400" rx="24" fill="#0F1214"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0L10,5L0,10z" fill="#5C656C"/>
+    </marker>
+  </defs>
+  <g font-family="Inter, 'Noto Sans', 'Helvetica Neue', Arial, sans-serif">
+    <g fill="#171B1E" stroke="#2A3035" stroke-width="2">
+      <rect x="40" y="50" width="270" height="300" rx="18"/>
+      <rect x="350" y="50" width="270" height="300" rx="18"/>
+      <rect x="660" y="50" width="270" height="300" rx="18"/>
+      <rect x="970" y="50" width="270" height="300" rx="18" stroke="#A8E06C"/>
+    </g>
+    <g stroke="#5C656C" stroke-width="3" marker-end="url(#a)">
+      <line x1="314" y1="200" x2="344" y2="200"/>
+      <line x1="624" y1="200" x2="654" y2="200"/>
+      <line x1="934" y1="200" x2="964" y2="200"/>
+    </g>
+
+    <!-- 1: a padlock -->
+    <g transform="translate(70 85)" fill="none" stroke="#A8E06C" stroke-width="5" stroke-linecap="round">
+      <path d="M12,28v-10a14,14 0,0 1,28 0v10"/>
+      <rect x="4" y="28" width="44" height="34" rx="6" fill="#A8E06C" stroke="none"/>
+    </g>
+    <!-- 2: notes -->
+    <g transform="translate(380 85)" fill="#A8E06C">
+      <rect x="0" y="22" width="56" height="34" rx="6" fill-opacity="0.45"/>
+      <rect x="10" y="12" width="56" height="34" rx="6" fill-opacity="0.7"/>
+      <rect x="20" y="2" width="56" height="34" rx="6"/>
+    </g>
+    <!-- 3: lightning bolt -->
+    <g transform="translate(690 82)">
+      <path d="M30,0L6,38h18l-6,30l28,-42h-18z" fill="#A8E06C"/>
+    </g>
+    <!-- 4: exit arrow -->
+    <g transform="translate(1000 85)" fill="none" stroke="#A8E06C" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M26,6h-18a4,4 0,0 0,-4 4v44a4,4 0,0 0,4 4h18"/>
+      <path d="M24,32h36M46,18l14,14l-14,14"/>
+    </g>
+
+    <g fill="#E8ECEF" font-size="28" font-weight="700">
+      <text x="70" y="200">Open a contract</text>
+      <text x="380" y="200">Hold ecash</text>
+      <text x="690" y="200">Pay anyone</text>
+      <text x="1000" y="200">Exit on Bitcoin</text>
+    </g>
+    <g fill="#8A949B" font-size="20">
+      <text x="70" y="240">Bitcoin locked for you</text>
+      <text x="70" y="268">alone, the amount and</text>
+      <text x="70" y="296">time you pick</text>
+      <text x="380" y="240">Private notes: the hub</text>
+      <text x="380" y="268">cannot link who pays</text>
+      <text x="380" y="296">whom</text>
+      <text x="690" y="240">Instantly in the hub, or</text>
+      <text x="690" y="268">over Lightning, onchain</text>
+      <text x="690" y="296">and to other hubs</text>
+      <text x="1000" y="240">Hub gone or cheating?</text>
+      <text x="1000" y="268">Claim your notes: the</text>
+      <text x="1000" y="296">hub pays, or proves</text>
+      <text x="1000" y="324">you spent them</text>
+    </g>
+  </g>
+</svg>
