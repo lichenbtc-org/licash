@@ -19,6 +19,18 @@ use nostr_sdk::prelude::{
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_tungstenite::tungstenite::{self, Message as Native};
 
+/// The largest message, and frame, read of a relay: nostr-sdk's own
+/// limit on a message (5 MB), refused as it arrives rather than once
+/// tungstenite assembled up to its 64 MiB default.
+const MAX_MESSAGE: usize = 5 * 1024 * 1024;
+
+/// The socket's limits: [`MAX_MESSAGE`].
+fn limits() -> tungstenite::protocol::WebSocketConfig {
+    tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE))
+        .max_frame_size(Some(MAX_MESSAGE))
+}
+
 /// A connection under way: the socket's halves, as nostr-sdk takes them.
 pub(crate) type Connecting<'a> =
     Pin<Box<dyn Future<Output = Result<(WebSocketSink, WebSocketStream), Error>> + Send + 'a>>;
@@ -56,9 +68,14 @@ impl WebSocketTransport for Direct {
             let stream = tokio::net::TcpStream::connect(&at[..])
                 .await
                 .map_err(Error::transport)?;
-            let (socket, _) = Box::pin(tokio_tungstenite::client_async_tls(url.as_str(), stream))
-                .await
-                .map_err(Error::transport)?;
+            let (socket, _) = Box::pin(tokio_tungstenite::client_async_tls_with_config(
+                url.as_str(),
+                stream,
+                Some(limits()),
+                None,
+            ))
+            .await
+            .map_err(Error::transport)?;
             Ok(halves(socket))
         })
     }
@@ -86,9 +103,10 @@ pub(crate) async fn handshake<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let (socket, _) = tokio_tungstenite::client_async(url.as_str(), stream)
-        .await
-        .map_err(Error::transport)?;
+    let (socket, _) =
+        tokio_tungstenite::client_async_with_config(url.as_str(), stream, Some(limits()))
+            .await
+            .map_err(Error::transport)?;
     Ok(halves(socket))
 }
 
@@ -175,5 +193,30 @@ mod tests {
             assert_eq!(sent.success.len(), 1, "{url}: {:?}", sent.failed);
             client.shutdown().await;
         }
+    }
+
+    /// A relay sending a message longer than any nostr-sdk takes has it
+    /// refused as it arrives, directly or over another stream (Tor's),
+    /// never assembled whole.
+    #[tokio::test]
+    async fn a_message_too_long_is_refused_as_it_arrives() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    let long = "x".repeat(MAX_MESSAGE + 1);
+                    let _ = socket.send(Native::Text(long.into())).await;
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                });
+            }
+        });
+        let url = Url::parse(&format!("ws://{at}")).unwrap();
+        let (_sink, mut stream) = Direct.connect(&url, None).await.unwrap();
+        assert!(matches!(stream.next().await, Some(Err(_))));
+        let tcp = tokio::net::TcpStream::connect(at).await.unwrap();
+        let (_sink, mut stream) = handshake(&url, tcp).await.unwrap();
+        assert!(matches!(stream.next().await, Some(Err(_))));
     }
 }
