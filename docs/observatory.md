@@ -108,6 +108,11 @@ then, priced for the amount chosen now. A chart's gap is a time nothing
 was measured: no history is made up for before the observatory kept it.
 A way counts a service only while it answers.
 
+A service answers, and is shown up, while a probe of it answered in the
+last three rounds (15 minutes by default) at a URL it has now, whether its
+last probe did or not: a probe lost over Tor does not take it down. It is
+down once none did, and not probed lately if none was made.
+
 **A service's page** (`/<network>/service?id=`) has its URLs, a chart of
 its round trip and probes, what it offers at the amount and how its terms
 went, its terms in full (Licash, Lightning, onchain, protection, its
@@ -194,9 +199,9 @@ whichever is more, so that on a network of 30 second blocks a provider asking
 for 482 is not refused for a few hours of a few thousand sat.
 
 Moves are made one at a time, and each costs what the wallet holds less
-after it: fees, and anything lost. Only services that answered their last
-probe are used, a source hub only if it holds enough, and the rest at
-random. A move not done in time (2 minutes in Licash, 15 between hubs, 5
+after it: fees, and anything lost. Only services answering are used (see
+above), each at its URL that answered last, a source hub only if it holds
+enough, and the rest at random. A move not done in time (2 minutes in Licash, 15 between hubs, 5
 over Lightning, 6 hours onchain) counts as failed; the wallet takes it
 on later, as it does moves under way when the observatory stops. A lock
 paying an invoice that was not paid is refunded once expired, within a
