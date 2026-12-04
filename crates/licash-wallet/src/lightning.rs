@@ -946,15 +946,55 @@ impl<T: Transport> Wallet<T> {
         self.advance_invoice(&hash_id(hash)?).await
     }
 
+    /// Forget the invoice of `hash` if its provider never answered it, for
+    /// a caller that gives it up: the wallet holds no invoice to hand out,
+    /// so none is paid, and it is no longer asked for. Whether it was
+    /// forgotten: one made, locked, done or canceled is kept.
+    pub async fn forget_unmade_invoice(&self, hash: &str) -> Result<bool, Error> {
+        let hash = hash_id(hash)?;
+        let forget = async {
+            self.store.write(|tx| {
+                licash_store::component_in(tx, VIA_COMPONENT, VIA_VERSION, VIA_SCHEMA)
+                    .map_err(|e| Error::Setup(e.to_string()))?;
+                let unmade = "SELECT hash FROM invoices WHERE hash = ?1 AND request IS NULL
+                     AND lock IS NULL AND done_at IS NULL AND canceled IS NULL";
+                tx.execute(
+                    &format!("DELETE FROM invoice_providers WHERE hash IN ({unmade})"),
+                    [hash],
+                )?;
+                let forgotten = tx.execute(
+                    &format!("DELETE FROM invoices WHERE hash IN ({unmade})"),
+                    [hash],
+                )?;
+                Ok(forgotten == 1)
+            })
+        };
+        let forgotten = self.invoice_alone(&hash, forget).await?;
+        if forgotten {
+            tracing::info!(hash = %hex::encode(hash), "invoice never made forgotten");
+        }
+        Ok(forgotten)
+    }
+
     /// One caller at a time for each invoice: asked, followed and resumed
     /// alongside, two would each send its request and update it.
     pub(crate) async fn advance_invoice(&self, hash: &[u8; 32]) -> Result<Invoice, Error> {
+        self.invoice_alone(hash, self.advance_invoice_alone(hash))
+            .await
+    }
+
+    /// `op` on the invoice of `hash`, alone ([`Wallet::advance_invoice`]).
+    async fn invoice_alone<R>(
+        &self,
+        hash: &[u8; 32],
+        op: impl std::future::Future<Output = R>,
+    ) -> R {
         let lock = {
             let mut advancing = self.advancing.lock().unwrap_or_else(|e| e.into_inner());
             advancing.entry(*hash).or_default().clone()
         };
         let held = lock.lock().await;
-        let advanced = self.advance_invoice_alone(hash).await;
+        let advanced = op.await;
         drop(held);
         let mut advancing = self.advancing.lock().unwrap_or_else(|e| e.into_inner());
         // Kept only while another waits for it.

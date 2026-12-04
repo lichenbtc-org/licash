@@ -1284,11 +1284,25 @@ impl<T: Transport> Bridge<T> {
         let via = self.receiving()?.via;
         let asked = (self.wallet)
             .invoice_exact_through(&via, hub, amount, memo, committed)
-            .await
-            .map_err(wallet_error)?;
-        let request = asked
-            .request
-            .ok_or_else(|| Error::Unavailable("its provider made no invoice yet".into()))?;
+            .await;
+        // One given up before its provider made it is forgotten, never
+        // handed out: else each failed asking would leave the wallet one
+        // more to follow, counted by none of the caps above.
+        let asked = match asked {
+            Ok(asked) => asked,
+            Err(e) => {
+                if let licash_wallet::Error::Pending { id, .. } = &e {
+                    self.forget_unmade(id).await;
+                }
+                return Err(wallet_error(e));
+            }
+        };
+        let Some(request) = asked.request else {
+            self.forget_unmade(&asked.hash).await;
+            return Err(Error::Unavailable(
+                "its provider made no invoice yet".into(),
+            ));
+        };
         let invoice = decode(&request)?;
         let created = invoice.duration_since_epoch().as_secs() as i64;
         let receipt = Receipt {
@@ -1309,6 +1323,13 @@ impl<T: Transport> Bridge<T> {
         invoicing.record(|| self.store.write(|tx| store::insert_receipt(tx, &receipt)))?;
         tracing::info!(hash = %hex::encode(receipt.hash), amount, "invoice made");
         Ok(receipt)
+    }
+
+    /// Forget the wallet's invoice of `hash` given up, if never made.
+    async fn forget_unmade(&self, hash: &str) {
+        if let Err(e) = self.wallet.forget_unmade_invoice(hash).await {
+            tracing::warn!(hash, error = %e, "an invoice given up not forgotten");
+        }
     }
 
     /// Admit an invoice of `amount` msat more to account `id` within the

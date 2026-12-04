@@ -521,6 +521,66 @@ impl Transport for Hooked {
     }
 }
 
+/// The hub's router and its provider's, the provider unavailable to make
+/// invoices: as one down would be.
+#[derive(Clone)]
+struct ReceivesDown(Local);
+
+impl Transport for ReceivesDown {
+    fn request(
+        &self,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        let receives = format!("{PROVIDER}{}", licash_api::swaps::RECEIVES);
+        let down = (url == receives && body.is_some()).then(|| {
+            let problem = licash_api::Problem::new(licash_api::Code::Unavailable, "down");
+            Response {
+                status: 503,
+                body: serde_json::to_vec(&problem).unwrap(),
+            }
+        });
+        let asked = self.0.request(url, body);
+        async move {
+            match down {
+                Some(down) => Ok(down),
+                None => asked.await,
+            }
+        }
+    }
+}
+
+/// An invoice its provider failed to make is forgotten by the bridge's
+/// wallet, never handed out: failures, counted by no cap of the bridge,
+/// leave it nothing to keep or follow. One made is kept.
+#[tokio::test]
+async fn an_invoice_its_provider_failed_to_make_is_forgotten() {
+    let net = Net::new(false).await;
+    let owner = net.owner(0).await;
+    let path = net.dir.path().join("bridge.sqlite");
+    let reaches = ReceivesDown(reaching(&net.app, &net.provider));
+    let down = Bridge::open(
+        Wallet::open(&path, reaches).unwrap(),
+        net.bridge.config().clone(),
+    )
+    .unwrap();
+    down.round().await.unwrap();
+    let before = net.bridge.wallet().invoices().unwrap().len();
+    for _ in 0..3 {
+        let failed = down.top_up(&owner, 10_000).await;
+        assert!(matches!(failed, Err(Error::Pending(_))), "{failed:?}");
+    }
+    assert_eq!(down.wallet().invoices().unwrap().len(), before);
+    let made = net.bridge.top_up(&owner, 10_000).await.unwrap();
+    let invoices = net.bridge.wallet().invoices().unwrap();
+    assert_eq!(invoices.len(), before + 1);
+    assert_eq!(invoices[0].hash, made.hash);
+    // One made is never forgotten so.
+    let wallet = net.bridge.wallet();
+    assert!(!wallet.forget_unmade_invoice(&made.hash).await.unwrap());
+    assert_eq!(wallet.invoices().unwrap().len(), before + 1);
+}
+
 /// An account handed over while a withdrawal of its key before is being
 /// quoted pays nothing for that key: the key is checked again as the
 /// payment takes its amount. Its connections still pay for it.
