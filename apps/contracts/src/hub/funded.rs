@@ -110,6 +110,52 @@ impl Openings {
         Ok(answer(lock))
     }
 
+    /// What the hub lent its live contracts, in sat: the parts of their
+    /// caps their holders did not fund, of those whose F it signed and the
+    /// node shows buried as deep as her funded notes need, and unspent.
+    /// What its operator mints against (`licash_hub::Hub::mint`): a
+    /// contract unread, its F shallower, spent or unknown counts none,
+    /// and so does each when the node does not answer.
+    pub async fn lent_buried(&self) -> anyhow::Result<u64> {
+        let ctx = self
+            .context()
+            .await
+            .map_err(|r| anyhow::anyhow!(r.reason))?;
+        let states = self.store().signed_live()?;
+        let mut lent = 0u64;
+        for state in states {
+            let hub = match Hub::load(&state, &ctx) {
+                Ok(hub) => hub,
+                Err(e) => {
+                    tracing::warn!(
+                        "a contract the hub signed is unread, counted as lent nothing: {e:#}"
+                    );
+                    continue;
+                }
+            };
+            let (Some(base), Some(funding)) = (hub.base(), hub.funding_tx()) else {
+                continue;
+            };
+            let parts = base.parts();
+            let contract = OutPoint {
+                txid: funding.compute_txid(),
+                vout: 0,
+            };
+            let depth = parts.chain.funding_depth.max(FUNDED_DEPTH);
+            match self.confirmations(contract).await {
+                Ok(Some(n)) if n >= depth => {}
+                Ok(_) => continue,
+                Err(e) => {
+                    tracing::warn!(%contract, "how deep a contract is, counted as lent nothing: {e:#}");
+                    continue;
+                }
+            }
+            let funded = u64::from(parts.graph.deposit_units) * parts.graph.unit_sats;
+            lent = lent.saturating_add(u64::from(parts.cap).saturating_sub(funded));
+        }
+        Ok(lent)
+    }
+
     /// How deep `coin` is, unspent even in the mempool: none if spent, or
     /// in no block yet.
     async fn confirmations(&self, coin: OutPoint) -> anyhow::Result<Option<u32>> {

@@ -614,6 +614,18 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The states of the openings the hub signed F of, not given up nor
+    /// ended, of the formats this build reads, the mock authority's too.
+    pub fn signed_live(&self) -> Result<Vec<Vec<u8>>> {
+        let mut stmt = self.0.prepare(
+            "SELECT state FROM openings WHERE irrevocable = 1 AND abandoned = 0
+               AND format IN (?1, ?2) AND id NOT IN (SELECT id FROM opening_ended)
+             ORDER BY created_at, rowid",
+        )?;
+        let rows = stmt.query_map([FORMAT, OWN_KEY], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The signed openings not given up nor ended under their holders' own
     /// keys ([`OWN_KEY`]), with their state.
     pub fn live_own_key(&self) -> Result<Vec<([u8; 32], Vec<u8>)>> {
