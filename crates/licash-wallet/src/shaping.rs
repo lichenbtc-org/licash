@@ -924,7 +924,7 @@ mod tests {
 
         let shaped = payment(&notes, ordinary(), &fee, &denoms(), 24, |_, _| true).unwrap();
         assert!(shaped.selection.fee > original_fee);
-        assert!(shaped.change.len() <= 24);
+        assert!(counted(shaped.change.iter().copied()) <= 24);
         assert!(shaped.change[0] < original_change[0]);
         let due = fee.due(sat(64), fewest_notes(sat(10)) + shaped.change.len());
         assert!(shaped.selection.fee >= due);

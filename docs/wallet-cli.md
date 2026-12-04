@@ -77,10 +77,11 @@ fit its live contract ceilings or the automatic fee allowance above.
 Notes of under a sat (1, 5, 10, 50, 100 and 500 msat) are made in the
 fewest that make up what an amount has below a sat, and kept apart from
 that count (at most 15 of them); past that they count as any note, so a
-remint merges them into sats. A payment's change is rounded down to
-whole sats, what is below one paid to its hub with the fee, whenever the
-fee on notes of under a sat would take more than that: never more than
-a sat is given up so, and never of the amount paid. The resulting denominations can change whether a later Lightning lock
+remint merges them into sats. A payment's change may be rounded down to
+a multiple of a denomination (5 msat, 10 msat and so on), what is below
+it paid to its hub with the fee: the rounding that leaves the wallet the
+most is taken, so no note of change is made that costs more in its
+hub's fee per note than giving it up, and never of the amount paid. The resulting denominations can change whether a later Lightning lock
 needs a paid self-payment to make exact notes. Consolidation also consumes
 old notes: keep wallet backups current, since a stale copy does not know
 the replacement notes and cannot recover them from the seed alone.

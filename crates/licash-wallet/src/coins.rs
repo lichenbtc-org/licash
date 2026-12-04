@@ -42,12 +42,13 @@ impl<T> Selection<T> {
 /// the spender in `notes(rest)` notes. The hub charges for those notes
 /// too, so the fee is found with them: the fee on as few notes of change
 /// as leaves no more of them, which may pay a little more than is due
-/// when less change takes more notes. The change is rounded down to whole
-/// satoshis, what is below one paid to the hub with its fee, whenever that
-/// leaves the spender no less: when the fee on the notes below a satoshi
-/// would take more than rounding gives up. Less than a satoshi is given up
-/// so, and never of `amount`. `Err` with the fee due if `total` does not
-/// pay it.
+/// when less change takes more notes. The change may be rounded down to a
+/// multiple of any denomination up to the first worth more than a note's
+/// fee (and to whole satoshis at least), what is below it paid to the hub
+/// with the fee: the rounding that leaves the spender the most is taken.
+/// So no note of change is kept that costs more to make than it is worth,
+/// and never more is given up than the fee on the notes it saves. Never of
+/// `amount`. `Err` with the fee due if `total` does not pay it.
 pub fn settle(
     total: Msat,
     amount: Msat,
@@ -55,15 +56,37 @@ pub fn settle(
     fee: &NoteFee,
     notes: impl Fn(Msat) -> usize,
 ) -> Result<Msat, Msat> {
-    let exact = settle_as(total, amount, made, fee, &notes, |change| change);
-    let whole = settle_as(total, amount, made, fee, &notes, |change| {
-        Msat::sats(change.sat_floor())
-    });
-    match (exact, whole) {
-        (Ok(exact), Ok(whole)) => Ok(exact.min(whole)),
-        (Err(_), Ok(paid)) | (Ok(paid), Err(_)) => Ok(paid),
-        (Err(due), Err(_)) => Err(due),
+    let mut paid: Option<Msat> = None;
+    let mut due = None;
+    for unit in units(fee.output_msat) {
+        let floor = |change: Msat| Msat::from_msat(change.msat() / unit * unit);
+        match settle_as(total, amount, made, fee, &notes, floor) {
+            Ok(p) => paid = Some(paid.map_or(p, |least| least.min(p))),
+            // The first, to the millisatoshi, says what is due.
+            Err(d) => {
+                due.get_or_insert(d);
+            }
+        }
     }
+    paid.ok_or_else(|| due.expect("at least one unit"))
+}
+
+/// The units, in millisatoshis, change may be rounded down to: every
+/// denomination of a keyset ([`licash::note::SUB_SAT`], then powers of two
+/// of a satoshi), smallest first, to a satoshi at least and on to the first
+/// worth more than `output_msat`, the fee on one note. Rounding to a larger
+/// one gives up notes each worth more than their fee. Each divides the
+/// next, so rounding to one drops exactly the notes below it.
+fn units(output_msat: Msat) -> Vec<u64> {
+    let sats = (0..=licash::note::MAX_SAT_POW).map(|power| 1_000u64 << power);
+    let mut units = Vec::new();
+    for unit in licash::note::SUB_SAT.into_iter().chain(sats) {
+        units.push(unit);
+        if unit >= 1_000 && unit > output_msat.msat() {
+            break;
+        }
+    }
+    units
 }
 
 /// [`settle`] with the change `round` makes of what the fee leaves.
@@ -343,19 +366,18 @@ mod tests {
                     let (total, amount) = (msat(total), msat(amount));
                     let made = bits(amount);
                     let exact = settle_as(total, amount, made, &fee, bits, |c| c);
+                    let whole = settle_as(total, amount, made, &fee, bits, |c| {
+                        Msat::sats(c.sat_floor())
+                    });
                     match settle(total, amount, made, &fee, bits) {
                         Ok(paid) => {
                             let change = total - amount - paid;
                             assert!(paid >= fee.due(total, made + bits(change)));
-                            // Rounded down only to whole satoshis, and
-                            // only when that costs less than keeping
-                            // the change to the millisatoshi.
-                            let kept = exact.ok();
-                            assert!(kept.is_none_or(|kept| paid <= kept));
-                            assert!(
-                                kept == Some(paid) || change.is_whole_sat(),
-                                "{total:?} {amount:?}"
-                            );
+                            // Never more than keeping the change to the
+                            // millisatoshi, or rounding it to whole sats.
+                            for other in [exact, whole].into_iter().flatten() {
+                                assert!(paid <= other, "{total:?} {amount:?}");
+                            }
                         }
                         Err(due) => {
                             assert!(amount + due > total, "{total:?} {amount:?}");
@@ -410,15 +432,90 @@ mod tests {
     #[test]
     fn change_below_a_satoshi_is_given_up_when_its_notes_cost_more() {
         // 7.999 pays 4: kept to the millisatoshi, 2.599 is left in 13
-        // notes; rounded down, 3 in two, their fee of 0.4 paid and the
-        // 0.599 below a satoshi given up with it.
+        // notes. Rounded down to 50 msat, 3.25 is left in five (2, 1,
+        // 0.1, 0.1, 0.05), their fee and the base 0.7 paid and 0.049 given
+        // up with it: less than the 0.999 rounding to whole sats pays.
         let total = msat(7_999);
         let paid = settle(total, sat(4), 1, &DEFAULT, bits).unwrap();
         let change = total - sat(4) - paid;
-        assert_eq!((paid, change), (msat(999), sat(3)));
-        assert_eq!(DEFAULT.due(total, 1 + bits(change)), msat(400));
+        assert_eq!((paid, change), (msat(749), msat(3_250)));
+        assert_eq!(DEFAULT.due(total, 1 + bits(change)), msat(700));
         // Never of the amount: 4.5 is paid whole, and 0.5 kept.
         let paid = settle(msat(5_500), msat(4_500), 2, &DEFAULT, bits).unwrap();
         assert_eq!(paid, msat(500));
+    }
+
+    #[test]
+    fn notes_of_change_worth_less_than_their_fee_are_not_made() {
+        // 268.304 pays 83.755: kept to the millisatoshi, 49 msat of change
+        // is in nine notes (four of 10, one of 5, four of 1) costing 0.9,
+        // and rounding to whole sats pays more still. Rounding to 100
+        // msat drops them for less than either.
+        let (total, amount) = (msat(268_304), msat(83_755));
+        let made = bits(amount);
+        let paid = settle(total, amount, made, &DEFAULT, bits).unwrap();
+        let exact = settle_as(total, amount, made, &DEFAULT, bits, |c| c).unwrap();
+        let whole = settle_as(total, amount, made, &DEFAULT, bits, |c| {
+            Msat::sats(c.sat_floor())
+        })
+        .unwrap();
+        assert_eq!((exact, whole), (msat(2_500), msat(2_549)));
+        assert!(paid < exact, "{paid:?}");
+        let change = total - amount - paid;
+        assert!(change.sub_sat().msat() % 100 == 0, "{change:?}");
+        // A fee of a sat a note leaves no note of a sat, a fee of 2.5 no
+        // note of 2: each is worth less than it costs.
+        for (output_msat, smallest) in [(1_000, sat(2)), (2_500, sat(4))] {
+            let fee = NoteFee {
+                output_msat: msat(output_msat),
+                ..DEFAULT
+            };
+            let total = sat(1_000) + msat(3_999);
+            let paid = settle(total, sat(100), 1, &fee, bits).unwrap();
+            let change = total - sat(100) - paid;
+            let denoms = licash::note::denominations(20).unwrap();
+            let notes = split(change, denoms.into_iter()).unwrap();
+            assert!(notes.iter().all(|n| *n >= smallest), "{notes:?}");
+        }
+    }
+
+    /// The least a spend can pay its hub: the most change whose notes'
+    /// fee the rest pays, found by trying every change.
+    fn least_paid(total: Msat, amount: Msat, made: usize, fee: &NoteFee) -> Option<Msat> {
+        let most = total.checked_sub(amount)?.msat();
+        (0..=most).rev().find_map(|change| {
+            let paid = msat(most - change);
+            (paid >= fee.due(total, made + bits(msat(change)))).then_some(paid)
+        })
+    }
+
+    #[test]
+    fn a_settled_fee_is_near_the_least_any_change_pays() {
+        for output_msat in [1, 2, 7, 100, 600, 2_500] {
+            let fee = NoteFee {
+                fee: Fee {
+                    base: msat(100),
+                    ppm: 100,
+                },
+                output_msat: msat(output_msat),
+                least: Msat::ZERO,
+            };
+            let mut worst = Msat::ZERO;
+            for total in (1..60_000u64).step_by(997) {
+                for amount in (0..=total).step_by(1_009) {
+                    let (total, amount) = (msat(total), msat(amount));
+                    let made = bits(amount);
+                    let Some(least) = least_paid(total, amount, made, &fee) else {
+                        assert!(settle(total, amount, made, &fee, bits).is_err());
+                        continue;
+                    };
+                    let paid = settle(total, amount, made, &fee, bits).unwrap();
+                    assert!(paid >= least);
+                    worst = worst.max(paid - least);
+                }
+            }
+            // At most the fee on one note more than the least.
+            assert!(worst <= msat(output_msat), "{output_msat}: {worst:?}");
+        }
     }
 }
