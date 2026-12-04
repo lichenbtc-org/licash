@@ -86,8 +86,8 @@ internal fun HubPage(
     var ending by remember { mutableStateOf<Contract?>(null) }
     var forcing by remember { mutableStateOf<Contract?>(null) }
     // The fees of the one forced, once checked, and whether they were read.
-    var fees by remember { mutableStateOf<ForceCloseFees?>(null) }
-    var feesRead by remember { mutableStateOf(false) }
+    var forceFees by remember { mutableStateOf<ForceCloseFees?>(null) }
+    var forceFeesRead by remember { mutableStateOf(false) }
     // How long the one forced takes at most, as signed, once read.
     var exitBlocks by remember { mutableStateOf<UInt?>(null) }
     // A close of `ending` or `forcing`, asked and not done: the sheet may be left, it goes on.
@@ -368,17 +368,17 @@ internal fun HubPage(
     forcing?.let { c ->
         LaunchedEffect(c.id) {
             exitBlocks = null
-            fees = null
-            feesRead = false
-            fees = engine.forceCloseFees(c.id).getOrNull()
-            feesRead = true
+            forceFees = null
+            forceFeesRead = false
+            forceFees = engine.forceCloseFees(c.id).getOrNull()
+            forceFeesRead = true
             exitBlocks = engine.contractSafety(c.id).getOrNull()?.exitBlocks
         }
         ForceSheet(
             c,
             held / MSAT_PER_SAT,
-            fees,
-            feesRead,
+            forceFees,
+            forceFeesRead,
             elsewhere = ui.balance.notesMsat.let { if (it > held) (it - held) / MSAT_PER_SAT else 0uL },
             exitBlocks = exitBlocks,
             trying = triesDisputes(ui.developer, ui.network),
@@ -392,7 +392,7 @@ internal fun HubPage(
                     engine.forceClose(c.id, trial).await()
                         .onSuccess {
                             forcing = null
-                            fees = null
+                            forceFees = null
                             feel.confirm()
                         }
                         .onFailure {
@@ -404,7 +404,7 @@ internal fun HubPage(
             },
             dismiss = {
                 forcing = null
-                fees = null
+                forceFees = null
                 closeError = null
             },
         )
