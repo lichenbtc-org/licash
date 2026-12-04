@@ -398,6 +398,8 @@ internal fun ForceSheet(
     dismiss: () -> Unit,
     // The most blocks its recovery takes, as signed, once read.
     exitBlocks: UInt? = null,
+    // Her notes at other hubs, in sat: a challenge's coin may be paid out of them.
+    elsewhere: ULong = 0uL,
     trying: Boolean = false,
 ) {
     var dispute by rememberSaveable(c.id) { mutableStateOf(false) }
@@ -412,7 +414,7 @@ internal fun ForceSheet(
                 "Your ${sat(claimed)} there leave your balance and are claimed onchain, " +
                 "back onchain $back if the hub stays silent. Its fees come from your reserve in the contract.",
         )
-        if (feesRead) forceFeeWarnings(fees).forEach { Say(it) }
+        if (feesRead) forceFeeWarnings(fees, elsewhere).forEach { Say(it) }
         Say("Once its request is signed, it cannot be canceled, even before it is onchain.")
         if (trying) {
             // Tests of disputes, on a test network only: each loses
@@ -456,9 +458,11 @@ internal fun ForceSheet(
 /**
  * What to warn of before forcing a protection closed, of its [fees] as
  * checked: that they could not be, if null (not connected to Bitcoin, or not
- * read). Warnings only: forcing the close is hers to choose.
+ * read). Warnings only: forcing the close is hers to choose. A coin for a
+ * challenge is paid out of her notes `elsewhere` (at other hubs, in sat) only
+ * if they hold it: those at the hub closed leave her balance.
  */
-internal fun forceFeeWarnings(fees: ForceCloseFees?): List<String> {
+internal fun forceFeeWarnings(fees: ForceCloseFees?, elsewhere: ULong = 0uL): List<String> {
     if (fees == null) return listOf("Fees could not be checked now.")
     val warnings = mutableListOf<String>()
     val least = fees.minimumRate?.let(::feeRate)
@@ -484,10 +488,14 @@ internal fun forceFeeWarnings(fees: ForceCloseFees?): List<String> {
         FeeCheck.UNCHECKED, FeeCheck.ENOUGH -> {}
     }
     fees.challengeShortfall?.let {
+        val without = if (elsewhere >= it) {
+            "Without it, notes of yours at other hubs are cashed out for it while you are online, " +
+                "else a challenge pays what your coins hold, and may come too late."
+        } else {
+            "Without it, a challenge pays what your coins hold, and may come too late."
+        }
         warnings += "Keep a coin of at least ${sat(it)} onchain besides your others first: should the hub " +
-            "prove falsely, your challenge's fee comes from it, set aside until the close is over. " +
-            "Without it, notes of yours are cashed out for it while you are online, " +
-            "else a challenge pays what your coins hold, and may come too late."
+            "prove falsely, your challenge's fee comes from it, set aside until the close is over. $without"
     }
     return warnings
 }

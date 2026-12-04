@@ -379,6 +379,7 @@ internal fun HubPage(
             held / MSAT_PER_SAT,
             fees,
             feesRead,
+            elsewhere = ui.balance.notesMsat.let { if (it > held) (it - held) / MSAT_PER_SAT else 0uL },
             exitBlocks = exitBlocks,
             trying = triesDisputes(ui.developer, ui.network),
             busy = closing,

@@ -36,6 +36,10 @@ class ForceFeesTest {
         assertTrue(said[0], said[0].contains("up to 10 sat/vB") && said[0].contains("12.5 sat/vB"))
         assertTrue(said[1], said[1].contains("1.5 sat/vB") && said[1].contains("(2 sat/vB)"))
         assertTrue(said[2], said[2].contains("64,000 sat"))
+        // No notes elsewhere to cash out for it: no promise that they are.
+        assertTrue(said[2], !said[2].contains("cashed out"))
+        val paid = forceFeeWarnings(fees(FeeCheck.ENOUGH, FeeCheck.ENOUGH, shortfall = 64_000uL), elsewhere = 64_000uL)
+        assertTrue(paid.single(), paid.single().contains("notes of yours at other hubs are cashed out"))
     }
 
     /** Rates not read, or no fees at all: said not checked, never as enough. */
