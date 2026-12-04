@@ -27,6 +27,7 @@ use hyper::{
 };
 use hyper_util::rt::TokioIo;
 use licash_tor::{Stream, Tor};
+use rand_core::{OsRng, RngCore};
 use tokio_rustls::{rustls, TlsConnector};
 
 /// The largest info read.
@@ -37,6 +38,17 @@ const MAX_BODY: usize = 1 << 20;
 pub enum Dialer {
     /// Through Tor, a new circuit for each probe.
     Tor(Tor),
+    /// Through a SOCKS5 proxy at `proxy` (`host:port`), a Tor daemon's
+    /// SocksPort: names are resolved by the proxy, onion services
+    /// included, and each probe gives credentials of its own, so that Tor
+    /// (`IsolateSOCKSAuth`, its default) takes a circuit of its own for
+    /// it. Unless `local`, a URL naming an address that is not public is
+    /// refused, as directly; names are left to the proxy.
+    Socks {
+        proxy: String,
+        tls: TlsConnector,
+        local: bool,
+    },
     /// Directly: for regtest and tests, or a VPN of one's own. Onion
     /// services are skipped, and unless `local`, so is any host resolving
     /// to no public address: a URL anyone may announce reaches nothing on
@@ -53,22 +65,38 @@ impl Dialer {
     /// [`Dialer::Direct`], to local and private addresses too if `local`:
     /// for regtest, whose services run there.
     pub fn direct_reaching(local: bool) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let roots = rustls::RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
-        let tls = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        let tls = TlsConnector::from(Arc::new(tls));
-        Self::Direct { tls, local }
+        Self::Direct { tls: tls(), local }
     }
 
-    /// This dialer, reaching local and private addresses too if direct:
-    /// for a URL its operator gave, not one anyone may announce.
+    /// [`Dialer::Socks`] through the `socks5h://host:port` proxy `url`:
+    /// only `socks5h`, names resolved by the proxy, never here.
+    pub fn socks(url: &str) -> Result<Self, String> {
+        let proxy = url
+            .strip_prefix("socks5h://")
+            .ok_or("the proxy is a socks5h:// URL, names resolved by it")?
+            .trim_end_matches('/');
+        let port = proxy.rsplit_once(':').map(|(_, port)| port.parse::<u16>());
+        if !matches!(port, Some(Ok(_))) {
+            return Err(format!("the proxy {proxy}: no host:port"));
+        }
+        Ok(Self::Socks {
+            proxy: proxy.to_owned(),
+            tls: tls(),
+            local: false,
+        })
+    }
+
+    /// This dialer, reaching local and private addresses too if direct
+    /// or through a proxy: for a URL its operator gave, not one anyone may
+    /// announce.
     pub fn trusting(&self) -> Self {
         match self {
             Self::Tor(tor) => Self::Tor(tor.clone()),
+            Self::Socks { proxy, tls, .. } => Self::Socks {
+                proxy: proxy.clone(),
+                tls: tls.clone(),
+                local: true,
+            },
             Self::Direct { tls, .. } => Self::Direct {
                 tls: tls.clone(),
                 local: true,
@@ -76,24 +104,37 @@ impl Dialer {
         }
     }
 
-    /// Whether it reaches `url`: onion services only over Tor.
+    /// Whether it reaches `url`: onion services only over Tor, its own or
+    /// a proxy's.
     pub fn reaches(&self, url: &str) -> bool {
-        matches!(self, Self::Tor(_)) || !licash_nostr::onion(url)
+        !matches!(self, Self::Direct { .. }) || !licash_nostr::onion(url)
     }
 
     async fn open(&self, url: &str) -> Result<Box<dyn Stream>, String> {
         match self {
             // Apart: on circuits of its own, none kept from another probe.
             Self::Tor(tor) => tor.apart().connect(url).await,
+            Self::Socks { proxy, tls, local } => {
+                let (host, port, https) = target(url)?;
+                if let Ok(ip) = host.parse() {
+                    if !*local && !public(ip) {
+                        return Err(format!("{host} is not a public address"));
+                    }
+                }
+                // A lane of its own: credentials no other probe gives.
+                let lane = format!("{:016x}{:016x}", OsRng.next_u64(), OsRng.next_u64());
+                let stream = tokio_socks::tcp::Socks5Stream::connect_with_password(
+                    proxy.as_str(),
+                    (host.as_str(), port),
+                    "licash-observatory",
+                    &lane,
+                )
+                .await
+                .map_err(|e| format!("through the proxy: {e}"))?;
+                secured(tls, host, https, stream).await
+            }
             Self::Direct { tls, local } => {
-                let uri: Uri = url.parse().map_err(|e| format!("not a URL: {e}"))?;
-                let host = uri.host().ok_or("no host")?;
-                let host = host
-                    .trim_start_matches('[')
-                    .trim_end_matches(']')
-                    .to_owned();
-                let https = uri.scheme_str() == Some("https");
-                let port = uri.port_u16().unwrap_or(if https { 443 } else { 80 });
+                let (host, port, https) = target(url)?;
                 // Resolved once, and connected to only as vetted.
                 let resolved = tokio::net::lookup_host((host.as_str(), port))
                     .await
@@ -105,19 +146,57 @@ impl Dialer {
                 let tcp = tokio::net::TcpStream::connect(&vetted[..])
                     .await
                     .map_err(|e| e.to_string())?;
-                if !https {
-                    return Ok(Box::new(tcp));
-                }
-                let name = rustls::pki_types::ServerName::try_from(host)
-                    .map_err(|e| format!("not a TLS name: {e}"))?;
-                let tls = tls
-                    .connect(name, tcp)
-                    .await
-                    .map_err(|e| format!("TLS: {e}"))?;
-                Ok(Box::new(tls))
+                secured(tls, host, https, tcp).await
             }
         }
     }
+}
+
+/// A TLS client trusting Mozilla's roots, as over Tor.
+fn tls() -> TlsConnector {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    let tls = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    TlsConnector::from(Arc::new(tls))
+}
+
+/// The host of `url`, unbracketed, its port, and whether over TLS.
+fn target(url: &str) -> Result<(String, u16, bool), String> {
+    let uri: Uri = url.parse().map_err(|e| format!("not a URL: {e}"))?;
+    let host = uri.host().ok_or("no host")?;
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_owned();
+    let https = uri.scheme_str() == Some("https");
+    let port = uri.port_u16().unwrap_or(if https { 443 } else { 80 });
+    Ok((host, port, https))
+}
+
+/// `stream` to `host`, within TLS if `https`.
+async fn secured<S>(
+    tls: &TlsConnector,
+    host: String,
+    https: bool,
+    stream: S,
+) -> Result<Box<dyn Stream>, String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
+{
+    if !https {
+        return Ok(Box::new(stream));
+    }
+    let name = rustls::pki_types::ServerName::try_from(host)
+        .map_err(|e| format!("not a TLS name: {e}"))?;
+    let tls = tls
+        .connect(name, stream)
+        .await
+        .map_err(|e| format!("TLS: {e}"))?;
+    Ok(Box::new(tls))
 }
 
 /// Whether `ip` is reachable on the internet at large: none of loopback,
@@ -296,6 +375,24 @@ mod tests {
             "64:ff9b::a00:1",
         ] {
             assert!(!public(ip), "{ip}");
+        }
+    }
+
+    /// Only a socks5h proxy is taken: with socks5, names would be resolved
+    /// here, outside Tor.
+    #[test]
+    fn a_proxy_is_a_socks5h_url_of_a_host_and_port() {
+        for url in ["socks5h://127.0.0.1:9050", "socks5h://tor:9050/"] {
+            assert!(Dialer::socks(url).is_ok(), "{url}");
+        }
+        for url in [
+            "socks5://127.0.0.1:9050",
+            "http://127.0.0.1:9050",
+            "socks5h://127.0.0.1",
+            "socks5h://tor:port",
+            "127.0.0.1:9050",
+        ] {
+            assert!(Dialer::socks(url).is_err(), "{url}");
         }
     }
 

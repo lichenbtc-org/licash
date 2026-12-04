@@ -148,6 +148,14 @@ struct Run {
     /// skipped, and services see the observatory's address.
     #[arg(long, env = "LICASH_OBSERVATORY_DIRECT")]
     direct: bool,
+    /// Reach services, relays and hubs through a Tor daemon's SOCKS port,
+    /// `socks5h://host:port` (socks5h://127.0.0.1:9050), rather than a Tor
+    /// client of the observatory's own: each probe on a circuit of its
+    /// own, as long as the port isolates by credentials (Tor's default).
+    /// On this machine or a private network only: what goes to an onion
+    /// service crosses to it unencrypted.
+    #[arg(long, env = "LICASH_OBSERVATORY_PROXY", conflicts_with = "direct")]
+    proxy: Option<String>,
     /// Seconds between two probes of a service.
     #[arg(long, env = "LICASH_OBSERVATORY_PROBE_EVERY", default_value_t = 300,
           value_parser = clap::value_parser!(u64).range(10..))]
@@ -240,10 +248,16 @@ async fn serve(data: PathBuf, run: Run) -> anyhow::Result<()> {
             || (run.hubs.is_empty() && run.providers.is_empty() && run.relays.is_empty()),
         "--hub, --provider and --relay name a network's services: with one network only"
     );
+    if let Some(proxy) = &run.proxy {
+        Dialer::socks(proxy)
+            .map_err(anyhow::Error::msg)
+            .context("--proxy")?;
+    }
     std::fs::create_dir_all(&data).with_context(|| format!("{}", data.display()))?;
-    let tor = match run.direct {
-        true => None,
-        false => {
+    let reach = match (run.direct, &run.proxy) {
+        (true, _) => Reach::Direct,
+        (false, Some(proxy)) => Reach::Proxy(proxy.clone()),
+        (false, None) => {
             let tor = Tor::new(&data.join("tor"))?;
             let bootstrapping = tor.clone();
             tokio::spawn(async move {
@@ -252,7 +266,7 @@ async fn serve(data: PathBuf, run: Run) -> anyhow::Result<()> {
                     Err(e) => tracing::warn!("connecting to Tor: {e}"),
                 }
             });
-            Some(tor)
+            Reach::Tor(tor)
         }
     };
     let fresh = run.probe_every * 3;
@@ -264,13 +278,17 @@ async fn serve(data: PathBuf, run: Run) -> anyhow::Result<()> {
         let dir = data.join(network.name());
         std::fs::create_dir_all(&dir).with_context(|| format!("{}", dir.display()))?;
         let store = Arc::new(Store::open(&dir.join("observatory.sqlite"))?);
-        let (route, dialer) = match &tor {
+        let (route, dialer) = match &reach {
             // Regtest's services run on the observatory's own network.
-            None => (
+            Reach::Direct => (
                 Route::Direct,
                 Dialer::direct_reaching(network == Network::Regtest),
             ),
-            Some(tor) => (Route::Tor(tor.clone()), Dialer::Tor(tor.clone())),
+            Reach::Proxy(proxy) => (
+                Route::socks(proxy).context("--proxy")?,
+                Dialer::socks(proxy).map_err(anyhow::Error::msg)?,
+            ),
+            Reach::Tor(tor) => (Route::Tor(tor.clone()), Dialer::Tor(tor.clone())),
         };
         let relays = if run.relays.is_empty() {
             licash_nostr::default_relays(network.name(), !run.direct)
@@ -299,9 +317,10 @@ async fn serve(data: PathBuf, run: Run) -> anyhow::Result<()> {
         )));
         tasks.push(tokio::spawn(observer::run(store.clone(), watching)));
         if funded == Some(network) {
-            let transport = match tor.clone() {
-                Some(tor) => Http::tor(tor),
-                None => Http::new(None)?,
+            let transport = match &reach {
+                Reach::Tor(tor) => Http::tor(tor.clone()),
+                Reach::Proxy(proxy) => Http::new(Some(proxy))?,
+                Reach::Direct => Http::new(None)?,
             };
             let wallet = wallet(&dir.join("wallet.sqlite"), network, transport)?;
             let moving = Moving {
@@ -326,6 +345,15 @@ async fn serve(data: PathBuf, run: Run) -> anyhow::Result<()> {
     }
     tracing::info!("stopped");
     Ok(())
+}
+
+/// How services, relays and hubs are reached: over Tor, the observatory's
+/// own or a daemon's, unless directly.
+enum Reach {
+    Tor(Tor),
+    /// A Tor daemon's SOCKS port, `socks5h://host:port`.
+    Proxy(String),
+    Direct,
 }
 
 /// The observatory's wallet, made with a seed of its own on its first run.
@@ -367,4 +395,24 @@ async fn shutdown() {
     #[cfg(not(unix))]
     let _ = interrupt.await;
     tracing::info!("stopping");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(args: &[&str]) -> Result<Cli, clap::Error> {
+        let base = ["licash-observatory", "run", "--network", "signet"];
+        Cli::try_parse_from(base.iter().chain(args))
+    }
+
+    #[test]
+    fn a_proxy_is_taken_instead_of_tor_but_not_with_direct() {
+        let proxy = ["--proxy", "socks5h://127.0.0.1:9050"];
+        let Command::Run(taken) = run(&proxy).unwrap().command;
+        assert_eq!(taken.proxy.as_deref(), Some(proxy[1]));
+        assert!(!taken.direct);
+        let both = run(&[proxy[0], proxy[1], "--direct"]).err().unwrap();
+        assert_eq!(both.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
 }

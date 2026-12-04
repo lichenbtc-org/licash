@@ -3922,6 +3922,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "tokio-socks",
  "tower",
  "tracing",
  "tracing-subscriber 0.3.23",

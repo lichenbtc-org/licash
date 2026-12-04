@@ -809,6 +809,131 @@ fn the_services_answering_lately_are_those_with_a_probe_ok_since() {
     assert_eq!(answered["honest"], 20);
 }
 
+/// What a fake SOCKS5 proxy was asked: each stream's host, port, user and
+/// password.
+type Asked = Arc<Mutex<Vec<(String, u16, String, String)>>>;
+
+/// A field of a SOCKS5 message: its length, then its bytes.
+async fn field(stream: &mut tokio::net::TcpStream) -> std::io::Result<String> {
+    use tokio::io::AsyncReadExt;
+    let len = stream.read_u8().await?;
+    let mut bytes = vec![0; usize::from(len)];
+    stream.read_exact(&mut bytes).await?;
+    Ok(String::from_utf8(bytes).unwrap())
+}
+
+/// A SOCKS5 proxy asking for credentials and taking names, as a Tor
+/// daemon's port does, carrying every stream to `to` whatever it names:
+/// its address, and what it was asked.
+async fn socks_proxy(to: SocketAddr) -> (SocketAddr, Asked) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let asked = Asked::default();
+    let log = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut head = [0; 2];
+                client.read_exact(&mut head).await?;
+                let mut methods = vec![0; usize::from(head[1])];
+                client.read_exact(&mut methods).await?;
+                assert!(methods.contains(&2), "credentials offered");
+                client.write_all(&[5, 2]).await?;
+                assert_eq!(client.read_u8().await?, 1);
+                let (user, password) = (field(&mut client).await?, field(&mut client).await?);
+                client.write_all(&[1, 0]).await?;
+                let mut request = [0; 4];
+                client.read_exact(&mut request).await?;
+                assert_eq!(request[..3], [5, 1, 0], "a CONNECT");
+                assert_eq!(request[3], 3, "to a name, resolved by the proxy");
+                let host = field(&mut client).await?;
+                let port = client.read_u16().await?;
+                log.lock().unwrap().push((host, port, user, password));
+                let mut server = tokio::net::TcpStream::connect(to).await?;
+                client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+                tokio::io::copy_bidirectional(&mut client, &mut server).await?;
+                Ok::<_, std::io::Error>(())
+            });
+        }
+    });
+    (at, asked)
+}
+
+/// Through a Tor daemon's SOCKS port, an onion service is reached by its
+/// name, resolved by the proxy, each probe with credentials of its own so
+/// that Tor takes a circuit of its own for it; a URL anyone may announce
+/// naming a private address reaches nothing, and without the proxy nothing
+/// answers.
+#[tokio::test]
+async fn probes_go_through_a_socks_proxy_by_name_each_on_a_lane_of_its_own() {
+    let hub = serve(licash_api::INFO, hub_info()).await;
+    let (proxy, asked) = socks_proxy(hub.trim_start_matches("http://").parse().unwrap()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&dir.path().join("o.sqlite")).unwrap());
+    let name = format!("{}.onion", "a".repeat(56));
+    let onion = format!("http://{name}");
+    let private = "http://10.0.0.1".to_owned();
+    store
+        .seen(&announced(
+            HUB_KEY,
+            Role::Hub,
+            vec![onion.clone(), private.clone()],
+        ))
+        .unwrap();
+    let through = Watching {
+        dialer: Dialer::socks(&format!("socks5h://{proxy}")).unwrap(),
+        ..watching()
+    };
+    for _ in 0..2 {
+        observer::round(store.clone(), through.clone()).await;
+    }
+    let probes = store.probes_since(0).unwrap();
+    let at_onion: Vec<_> = probes.iter().filter(|p| p.url == onion).collect();
+    assert_eq!(at_onion.len(), 2);
+    assert!(at_onion.iter().all(|p| p.ok), "{at_onion:?}");
+    let refused = probes.iter().find(|p| p.url == private).unwrap();
+    assert!(
+        !refused.ok
+            && refused
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("not a public address"),
+        "{refused:?}"
+    );
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(
+        asked.len(),
+        2,
+        "the private address never reaches the proxy"
+    );
+    assert!(asked
+        .iter()
+        .all(|(host, port, ..)| *host == name && *port == 80));
+    assert_ne!(
+        (&asked[0].2, &asked[0].3),
+        (&asked[1].2, &asked[1].3),
+        "a lane of each probe's own"
+    );
+
+    let gone = closed().await.replace("http://", "socks5h://");
+    let watching = Watching {
+        dialer: Dialer::socks(&gone).unwrap(),
+        ..watching()
+    };
+    let (probe, info) = observer::check(
+        &watching.dialer,
+        &store.services().unwrap()[0],
+        &onion,
+        watching.timeout,
+    )
+    .await;
+    assert!(!probe.ok && info.is_none());
+    assert!(probe.error.unwrap().contains("through the proxy"));
+}
+
 /// A probe lost on the way (over Tor, a circuit that failed) takes no
 /// service down: it is up, and its offers count now, while a probe of it
 /// answered lately at a URL it still has, whether its last did or not.
