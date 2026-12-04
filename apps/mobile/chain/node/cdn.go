@@ -6,6 +6,7 @@ package node
 // any of its file is cached. CDN metadata is never a chain authority.
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,8 +32,14 @@ const (
 	// statusEvery is how often the server's status is read again, for the
 	// files it sealed meanwhile.
 	statusEvery = time.Minute
-	// maxFilterFile bounds a file of filters held in memory.
+	// maxFilterFile bounds a file of filters read.
 	maxFilterFile = 128 << 20
+	// maxFilter bounds one filter read before it is checked: a block's,
+	// of at most 4 MB of weight, holds far less.
+	maxFilter = 4 << 20
+	// cdnFetches is how many files are fetched at once: past them, peers
+	// serve the filters asked, the file fetched later if asked again.
+	cdnFetches = 2
 	// Bound metadata allocations independently of the HTTP byte budget.
 	maxFiltersPerFile = 65_536
 )
@@ -57,6 +64,9 @@ type cdn struct {
 	done map[uint32]bool
 	// The files being fetched, closed once stored or failed.
 	fetching map[uint32]chan struct{}
+	// Held while a file is fetched, [cdnFetches] at most at once: what a
+	// server sends is held in memory until stored.
+	slots chan struct{}
 }
 
 // newCDN is the server at base, if it follows the chain of params, reached
@@ -69,6 +79,7 @@ func newCDN(base string, params *chaincfg.Params, proxy *Proxy, log *slog.Logger
 		log:      log,
 		done:     make(map[uint32]bool),
 		fetching: make(map[uint32]chan struct{}),
+		slots:    make(chan struct{}, cdnFetches),
 	}
 	if err := c.refresh(); err != nil {
 		return nil, err
@@ -170,6 +181,11 @@ func (c *cdn) begin(height uint32, tip func() (uint32, error)) (
 	if held, err := tip(); err != nil || held < last {
 		return first, per, nil, nil
 	}
+	select {
+	case c.slots <- struct{}{}:
+	default:
+		return first, per, nil, nil
+	}
 	c.done[first] = true
 	fetched = make(chan struct{})
 	c.fetching[first] = fetched
@@ -181,12 +197,14 @@ func (c *cdn) begin(height uint32, tip func() (uint32, error)) (
 func (c *cdn) end(first uint32, fetched chan struct{}) {
 	c.mu.Lock()
 	delete(c.fetching, first)
+	<-c.slots
 	c.mu.Unlock()
 	close(fetched)
 }
 
 // filters fetches the file of count filters from block first, checks each
-// against its filter header and stores them all, or none.
+// against its filter header as it comes and stores them all, or none:
+// only filters of the chain are held, one more read at a time.
 func (c *cdn) filters(cs *neutrino.ChainService, first, count uint32) error {
 	resp, err := c.client.Get(fmt.Sprintf("%s/filters/%d", c.base, first))
 	if err != nil {
@@ -195,17 +213,6 @@ func (c *cdn) filters(cs *neutrino.ChainService, first, count uint32) error {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFilterFile+1))
-	if err != nil {
-		return err
-	}
-	if len(body) > maxFilterFile {
-		return errors.New("file too large")
-	}
-	raws, err := splitFilters(body, count)
-	if err != nil {
-		return err
 	}
 	var prev chainhash.Hash
 	if first > 0 {
@@ -216,8 +223,9 @@ func (c *cdn) filters(cs *neutrino.ChainService, first, count uint32) error {
 		prev = *header
 	}
 	data := make([]*filterdb.FilterData, 0, count)
-	for i, raw := range raws {
-		height := first + uint32(i)
+	body := io.LimitReader(resp.Body, maxFilterFile)
+	err = readFilters(body, count, func(i uint32, raw []byte) error {
+		height := first + i
 		filter, err := gcs.FromNBytes(builder.DefaultP, builder.DefaultM, raw)
 		if err != nil {
 			return fmt.Errorf("the filter of block %d: %w", height, err)
@@ -243,50 +251,65 @@ func (c *cdn) filters(cs *neutrino.ChainService, first, count uint32) error {
 			Type:      filterdb.RegularFilter,
 		})
 		prev = header
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	return cs.FilterDB.PutFilters(data...)
 }
 
-// splitFilters reads count filters, each after its length as a Bitcoin
-// CompactSize, and nothing after them.
-func splitFilters(data []byte, count uint32) ([][]byte, error) {
-	if count > maxFiltersPerFile || uint64(count) > uint64(len(data)) {
-		return nil, errors.New("invalid filter count")
+// readFilters reads count filters from r, each after its length as a
+// Bitcoin CompactSize, of at most [maxFilter] bytes, and nothing after
+// them, handing each to each as read: its error stops the reading.
+func readFilters(r io.Reader, count uint32, each func(i uint32, raw []byte) error) error {
+	if count > maxFiltersPerFile {
+		return errors.New("invalid filter count")
 	}
-	filters := make([][]byte, 0, count)
-	for len(data) > 0 {
-		if uint32(len(filters)) == count {
-			return nil, errors.New("too many filters")
+	in := bufio.NewReader(r)
+	for i := uint32(0); i < count; i++ {
+		size, err := compactSize(in)
+		if err != nil {
+			return fmt.Errorf("filter %d: %w", i, err)
 		}
-		size, n := compactSize(data)
-		if n == 0 || uint64(len(data)-n) < size {
-			return nil, fmt.Errorf("filter %d is cut short", len(filters))
+		if size > maxFilter {
+			return fmt.Errorf("filter %d is too large", i)
 		}
-		filters = append(filters, data[n:n+int(size)])
-		data = data[n+int(size):]
+		raw := make([]byte, size)
+		if _, err := io.ReadFull(in, raw); err != nil {
+			return fmt.Errorf("filter %d is cut short: %w", i, err)
+		}
+		if err := each(i, raw); err != nil {
+			return err
+		}
 	}
-	if uint32(len(filters)) != count {
-		return nil, fmt.Errorf("%d filters, not %d", len(filters), count)
+	switch _, err := in.ReadByte(); {
+	case err == nil:
+		return fmt.Errorf("more than %d filters", count)
+	case errors.Is(err, io.EOF):
+		return nil
+	default:
+		return err
 	}
-	return filters, nil
 }
 
-// compactSize is the CompactSize at the start of data and its length, or
-// a length of 0 if data does not start with one.
-func compactSize(data []byte) (uint64, int) {
-	if len(data) == 0 {
-		return 0, 0
+// compactSize reads a Bitcoin CompactSize from r.
+func compactSize(r *bufio.Reader) (uint64, error) {
+	first, err := r.ReadByte()
+	if err != nil {
+		return 0, fmt.Errorf("no length: %w", err)
 	}
-	width := map[byte]int{0xfd: 2, 0xfe: 4, 0xff: 8}[data[0]]
+	width := map[byte]int{0xfd: 2, 0xfe: 4, 0xff: 8}[first]
 	if width == 0 {
-		return uint64(data[0]), 1
+		return uint64(first), nil
 	}
-	if len(data) < 1+width {
-		return 0, 0
+	var buf [8]byte
+	if _, err := io.ReadFull(r, buf[:width]); err != nil {
+		return 0, fmt.Errorf("a length cut short: %w", err)
 	}
 	var v uint64
-	for i := width; i > 0; i-- {
-		v = v<<8 | uint64(data[i])
+	for i := width - 1; i >= 0; i-- {
+		v = v<<8 | uint64(buf[i])
 	}
-	return v, 1 + width
+	return v, nil
 }

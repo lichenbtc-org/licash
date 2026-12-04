@@ -1,8 +1,11 @@
 package node
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -20,20 +23,20 @@ func TestCompactSize(t *testing.T) {
 	for _, c := range []struct {
 		in    []byte
 		value uint64
-		width int
+		ok    bool
 	}{
-		{nil, 0, 0},
-		{[]byte{0}, 0, 1},
-		{[]byte{0xfc}, 0xfc, 1},
-		{[]byte{0xfd, 0x34, 0x12}, 0x1234, 3},
-		{[]byte{0xfd, 0x34}, 0, 0},
-		{[]byte{0xfe, 4, 3, 2, 1}, 0x01020304, 5},
-		{[]byte{0xff, 8, 7, 6, 5, 4, 3, 2, 1}, 0x0102030405060708, 9},
-		{[]byte{0xff, 1, 2, 3}, 0, 0},
+		{nil, 0, false},
+		{[]byte{0}, 0, true},
+		{[]byte{0xfc}, 0xfc, true},
+		{[]byte{0xfd, 0x34, 0x12}, 0x1234, true},
+		{[]byte{0xfd, 0x34}, 0, false},
+		{[]byte{0xfe, 4, 3, 2, 1}, 0x01020304, true},
+		{[]byte{0xff, 8, 7, 6, 5, 4, 3, 2, 1}, 0x0102030405060708, true},
+		{[]byte{0xff, 1, 2, 3}, 0, false},
 	} {
-		value, width := compactSize(c.in)
-		if value != c.value || width != c.width {
-			t.Errorf("%x: %d, %d; want %d, %d", c.in, value, width, c.value, c.width)
+		value, err := compactSize(bufio.NewReader(bytes.NewReader(c.in)))
+		if value != c.value || (err == nil) != c.ok {
+			t.Errorf("%x: %d, %v; want %d, %v", c.in, value, err, c.value, c.ok)
 		}
 	}
 }
@@ -72,8 +75,8 @@ func TestCDNRefreshRejectsMalformedStatusWithoutReplacingGoodState(t *testing.T)
 }
 
 func TestFilterCountsAreBoundedBeforeAllocation(t *testing.T) {
-	for _, count := range []uint32{1, maxFiltersPerFile + 1, ^uint32(0)} {
-		if _, err := splitFilters(nil, count); err == nil {
+	for _, count := range []uint32{maxFiltersPerFile + 1, ^uint32(0)} {
+		if err := readFilters(bytes.NewReader(nil), count, nil); err == nil {
 			t.Fatalf("accepted count %d", count)
 		}
 	}
@@ -134,11 +137,24 @@ func TestLegacyCacheIsRefusedBeforeContactingTheCDN(t *testing.T) {
 	}
 }
 
-func TestSplitFilters(t *testing.T) {
+// collect reads count filters from file as readFilters does.
+func collect(file []byte, count uint32) ([][]byte, error) {
+	var got [][]byte
+	err := readFilters(bytes.NewReader(file), count, func(i uint32, raw []byte) error {
+		if i != uint32(len(got)) {
+			return fmt.Errorf("filter %d handed as %d", len(got), i)
+		}
+		got = append(got, raw)
+		return nil
+	})
+	return got, err
+}
+
+func TestReadFilters(t *testing.T) {
 	long := bytes.Repeat([]byte{7}, 300)
 	file := append([]byte{2, 0xaa, 0xbb, 0}, 0xfd, 0x2c, 0x01)
 	file = append(file, long...)
-	filters, err := splitFilters(file, 3)
+	filters, err := collect(file, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,13 +170,24 @@ func TestSplitFilters(t *testing.T) {
 		"more":      {file, 2},
 		"cut short": {file[:len(file)-1], 3},
 		"no length": {append(file[:4:4], 0xfd), 2},
+		// Said larger than a filter may be: refused before it is read.
+		"too large": {[]byte{0xfe, 0, 0, 0x80, 0}, 1},
 	} {
-		if _, err := splitFilters(c.file, c.count); err == nil {
+		if _, err := collect(c.file, c.count); err == nil {
 			t.Errorf("%s: read", name)
 		}
 	}
-	if filters, err := splitFilters(nil, 0); err != nil || len(filters) != 0 {
+	if filters, err := collect(nil, 0); err != nil || len(filters) != 0 {
 		t.Errorf("empty: %v %v", filters, err)
+	}
+	// A filter refused stops the reading: none after it read.
+	read := 0
+	err = readFilters(bytes.NewReader(file), 3, func(i uint32, _ []byte) error {
+		read++
+		return errors.New("no match")
+	})
+	if err == nil || read != 1 {
+		t.Fatalf("read on: %d %v", read, err)
 	}
 }
 
@@ -171,6 +198,7 @@ func TestAFileBeingFetchedHoldsUpOnlyThoseAskingForIt(t *testing.T) {
 		log:      slog.New(slog.DiscardHandler),
 		done:     make(map[uint32]bool),
 		fetching: make(map[uint32]chan struct{}),
+		slots:    make(chan struct{}, cdnFetches),
 	}
 	tip := func() (uint32, error) { return 100, nil }
 	first, per, fetched, wait := c.begin(5, tip)
@@ -178,8 +206,19 @@ func TestAFileBeingFetchedHoldsUpOnlyThoseAskingForIt(t *testing.T) {
 		t.Fatalf("not fetched: %d %d %v %v", first, per, fetched, wait)
 	}
 	// Another file, meanwhile: fetched too, the lock not held.
-	if _, _, other, wait := c.begin(15, tip); other == nil || wait != nil {
+	_, _, other, wait := c.begin(15, tip)
+	if other == nil || wait != nil {
 		t.Fatal("another file held up")
+	}
+	// A third, while two are: left to peers, not marked done.
+	if _, _, third, wait := c.begin(25, tip); third != nil || wait != nil {
+		t.Fatal("more files fetched at once than allowed")
+	}
+	c.end(10, other)
+	if _, _, third, _ := c.begin(25, tip); third == nil {
+		t.Fatal("a file left to peers never fetched")
+	} else {
+		c.end(20, third)
 	}
 	// The same file: waited for.
 	if _, _, again, wait := c.begin(3, tip); again != nil || wait != fetched {
