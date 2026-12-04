@@ -206,6 +206,29 @@ fn http() -> reqwest::Client {
         .expect("an HTTP client")
 }
 
+/// The longest answer read of a market, in bytes: Clore's whole
+/// marketplace is a few MB, Vast's 64 offers far less. A longer one is
+/// [`Error::Unknown`] once that much arrived, never held whole.
+const MAX_ANSWER: usize = 32 * 1024 * 1024;
+
+/// The body of `response` as text, at most `limit` bytes: refused at
+/// once if it says it is longer, else once as much arrived. An answer cut
+/// short is [`Error::Unknown`]: what was asked may have been done.
+async fn text_within(mut response: reqwest::Response, limit: usize) -> Result<String, Error> {
+    let too_long = || Error::Unknown(format!("an answer of more than {limit} bytes"));
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(too_long());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = (response.chunk().await).map_err(|e| Error::Unknown(e.to_string()))? {
+        if body.len() + chunk.len() > limit {
+            return Err(too_long());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
 /// A request that failed before an answer: [`Error::Down`] when it was
 /// not sent, [`Error::Unknown`] otherwise.
 fn unsent(e: reqwest::Error) -> Error {
@@ -257,5 +280,29 @@ mod tests {
             ..need
         };
         assert!(any.fits(&offer("Quadro P2000", 0.3)));
+    }
+
+    /// A market's answer longer than any it gives is refused as unknown
+    /// once that much arrived, never held whole.
+    #[tokio::test]
+    async fn an_answer_too_long_is_unknown_never_held_whole() {
+        use axum::{body::Body, routing::get, Router};
+        let app = Router::new().route(
+            "/endless",
+            get(|| async {
+                Body::from_stream(futures_util::stream::repeat_with(|| {
+                    Ok::<_, std::io::Error>(axum::body::Bytes::from_static(&[b' '; 65536]))
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let res = http().get(format!("http://{addr}/endless")).send().await;
+        let e = text_within(res.unwrap(), 1 << 20).await.unwrap_err();
+        assert!(
+            matches!(e, Error::Unknown(ref why) if why.contains("more than")),
+            "{e:?}"
+        );
     }
 }

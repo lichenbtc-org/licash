@@ -16,7 +16,9 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use crate::{http, unsent, Error, Launch, Market, Need, Offer, Rental, State};
+use crate::{
+    http, text_within, unsent, Error, Launch, Market, Need, Offer, Rental, State, MAX_ANSWER,
+};
 
 const CURRENCY: &str = "USD-Blockchain";
 const BASE: &str = "https://api.clore.ai/v1/";
@@ -81,10 +83,7 @@ impl Clore {
         };
         let res = req.header("auth", &self.key).send().await.map_err(unsent)?;
         let status = res.status();
-        let text = res
-            .text()
-            .await
-            .map_err(|e| Error::Unknown(e.to_string()))?;
+        let text = text_within(res, MAX_ANSWER).await?;
         let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         let code = value.get("code").and_then(Value::as_i64);
         let error = value.get("error").and_then(Value::as_str).unwrap_or("");

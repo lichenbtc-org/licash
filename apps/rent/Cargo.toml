@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 async-trait = "0.1"
 hex = "0.4"
+licash-api.workspace = true
 licash-store.workspace = true
 rand_core = { version = "0.6", features = ["getrandom"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
@@ -21,5 +22,6 @@ anyhow.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 tempfile = "3.27"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }

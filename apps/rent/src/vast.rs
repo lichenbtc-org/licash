@@ -16,7 +16,9 @@ use async_trait::async_trait;
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 
-use crate::{http, unsent, Error, Launch, Market, Need, Offer, Rental, State};
+use crate::{
+    http, text_within, unsent, Error, Launch, Market, Need, Offer, Rental, State, MAX_ANSWER,
+};
 
 const BASE: &str = "https://console.vast.ai";
 /// Its machines' reliability (0 to 1) below which none is rented.
@@ -59,10 +61,7 @@ impl Vast {
         }
         let res = req.send().await.map_err(unsent)?;
         let status = res.status();
-        let text = res
-            .text()
-            .await
-            .map_err(|e| Error::Unknown(e.to_string()))?;
+        let text = text_within(res, MAX_ANSWER).await?;
         let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         let said = || {
             format!(

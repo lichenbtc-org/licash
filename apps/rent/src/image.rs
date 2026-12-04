@@ -23,7 +23,7 @@ pub async fn pullable(image: &str) -> Pull {
         return Pull::No(format!("{image:?} is no image name"));
     };
     check(
-        &crate::http(),
+        &client(),
         &format!("https://{registry}"),
         &repository,
         &reference,
@@ -66,6 +66,60 @@ fn parse(image: &str) -> Option<(String, String, String)> {
         .then_some((registry, repository, reference))
 }
 
+/// The client a registry is asked with: never following a redirect (a
+/// registry answers its manifests and tokens where asked), and resolving
+/// a public name only to public addresses ([`licash_api::host::vetted`]),
+/// so that a registry, or the token service it names, cannot lead the hub
+/// to its own machine or network.
+fn client() -> reqwest::Client {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .user_agent(concat!("licash-rent/", env!("CARGO_PKG_VERSION_MAJOR")))
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver(std::sync::Arc::new(Vetted))
+        .build()
+        .expect("an HTTP client")
+}
+
+/// Resolves a name to the addresses [`licash_api::host::vetted`] keeps.
+struct Vetted;
+
+impl reqwest::dns::Resolve for Vetted {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((host.as_str(), 0)).await?;
+            let vetted = licash_api::host::vetted(&host, found)?;
+            Ok(Box::new(vetted.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// The most a token service's answer is read of, in bytes: a token is a
+/// few KB.
+const MAX_TOKEN: usize = 64 * 1024;
+
+/// Whether a registry at `base` may send the hub for its token to
+/// `realm`: its own origin (as configured), or another over HTTPS on a
+/// public host (Docker Hub's is auth.docker.io), never this machine or
+/// its network.
+fn realm_allowed(realm: &reqwest::Url, base: &str) -> bool {
+    let same = reqwest::Url::parse(base).is_ok_and(|base| {
+        (base.scheme(), base.host_str(), base.port_or_known_default())
+            == (
+                realm.scheme(),
+                realm.host_str(),
+                realm.port_or_known_default(),
+            )
+    });
+    let public = realm.scheme() == "https"
+        && licash_api::host::public_host(realm.host_str().unwrap_or_default());
+    let credentials = !realm.username().is_empty() || realm.password().is_some();
+    !credentials && (same || public)
+}
+
 const ACCEPT: &str = "application/vnd.oci.image.index.v1+json, \
     application/vnd.docker.distribution.manifest.list.v2+json, \
     application/vnd.oci.image.manifest.v1+json, \
@@ -95,7 +149,7 @@ async fn check(client: &reqwest::Client, base: &str, repository: &str, reference
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or_default()
                 .to_owned();
-            let token = match token(client, &challenge).await {
+            let token = match token(client, base, &challenge).await {
                 Ok(token) => token,
                 Err(pull) => return pull,
             };
@@ -127,7 +181,7 @@ async fn check(client: &reqwest::Client, base: &str, repository: &str, reference
 
 /// The token a registry's `challenge` (`Bearer realm="…",service="…",
 /// scope="…"`) hands to anyone.
-async fn token(client: &reqwest::Client, challenge: &str) -> Result<String, Pull> {
+async fn token(client: &reqwest::Client, base: &str, challenge: &str) -> Result<String, Pull> {
     let params = challenge
         .strip_prefix("Bearer ")
         .ok_or_else(|| Pull::Unknown(format!("its registry asks {challenge:?}")))?;
@@ -147,7 +201,12 @@ async fn token(client: &reqwest::Client, challenge: &str) -> Result<String, Pull
     let realm = realm.ok_or_else(|| Pull::Unknown("its registry names no realm".into()))?;
     let url = reqwest::Url::parse_with_params(&realm, &query)
         .map_err(|e| Pull::Unknown(format!("its registry's realm {realm:?}: {e}")))?;
-    let res = client
+    if !realm_allowed(&url, base) {
+        return Err(Pull::Unknown(format!(
+            "its registry's realm {realm:?}: neither its own origin nor a public HTTPS host"
+        )));
+    }
+    let mut res = client
         .get(url)
         .timeout(Duration::from_secs(30))
         .send()
@@ -162,9 +221,19 @@ async fn token(client: &reqwest::Client, challenge: &str) -> Result<String, Pull
         }
         code => return Err(Pull::Unknown(format!("its registry's token: {code}"))),
     }
-    let body: serde_json::Value = res
-        .json()
-        .await
+    if res.content_length().is_some_and(|n| n > MAX_TOKEN as u64) {
+        return Err(Pull::Unknown("its registry's token: too long".into()));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) =
+        (res.chunk().await).map_err(|e| Pull::Unknown(format!("its registry's token: {e}")))?
+    {
+        if body.len() + chunk.len() > MAX_TOKEN {
+            return Err(Pull::Unknown("its registry's token: too long".into()));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let body: serde_json::Value = serde_json::from_slice(&body)
         .map_err(|e| Pull::Unknown(format!("its registry's token: {e}")))?;
     body["token"]
         .as_str()
@@ -289,7 +358,7 @@ mod tests {
     #[tokio::test]
     async fn an_image_anyone_may_pull_is_told_from_one_private() {
         let base = registry().await;
-        let client = crate::http();
+        let client = client();
         assert_eq!(check(&client, &base, "x/public", "main").await, Pull::Yes);
         assert!(matches!(
             check(&client, &base, "x/private", "main").await,
@@ -303,5 +372,75 @@ mod tests {
             check(&client, "http://127.0.0.1:1", "x/public", "main").await,
             Pull::Unknown(_)
         ));
+    }
+
+    /// A registry naming its token service elsewhere than its own origin
+    /// and not on a public HTTPS host (as one of the hub's network), or
+    /// redirecting, or handing a token without end, is not followed: what
+    /// it says is unknown, and the hub never asks there.
+    #[tokio::test]
+    async fn a_registry_cannot_lead_the_hub_elsewhere_or_hand_it_too_much() {
+        use axum::response::IntoResponse;
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let inner = {
+            let asked = asked.clone();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let app = Router::new().fallback(move || {
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { (StatusCode::OK, r#"{"token":"internal"}"#) }
+            });
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            address
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let challenge = |realm: String| {
+            move || {
+                let realm = realm.clone();
+                async move {
+                    let mut h = HeaderMap::new();
+                    let c = format!("Bearer realm=\"{realm}\",scope=\"x\"");
+                    h.insert("www-authenticate", c.parse().unwrap());
+                    (StatusCode::UNAUTHORIZED, h)
+                }
+            }
+        };
+        let endless = || {
+            axum::body::Body::from_stream(futures_util::stream::repeat_with(|| {
+                Ok::<_, std::io::Error>(axum::body::Bytes::from_static(&[b' '; 8192]))
+            }))
+        };
+        let app = Router::new()
+            .route(
+                "/v2/x/other/manifests/m",
+                get(challenge(format!("http://{inner}/token"))),
+            )
+            .route(
+                "/v2/x/private/manifests/m",
+                get(challenge(format!("https://{inner}/token"))),
+            )
+            .route(
+                "/v2/x/endless/manifests/m",
+                get(challenge(format!("{base}/endless"))),
+            )
+            .route("/endless", get(move || async move { endless() }))
+            .route(
+                "/v2/x/moved/manifests/m",
+                get(move || async move {
+                    (
+                        StatusCode::TEMPORARY_REDIRECT,
+                        [("location", format!("http://{inner}/v2"))],
+                    )
+                        .into_response()
+                }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = client();
+        for repo in ["x/other", "x/private", "x/endless", "x/moved"] {
+            let pull = check(&client, &base, repo, "m").await;
+            assert!(matches!(pull, Pull::Unknown(_)), "{repo}: {pull:?}");
+        }
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 }
