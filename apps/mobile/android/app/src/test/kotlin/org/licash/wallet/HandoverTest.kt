@@ -34,6 +34,26 @@ class HandoverTest {
     }
 
     @Test
+    fun each_file_shared_is_new_and_those_of_a_day_before_deleted() {
+        val dir = java.nio.file.Files.createTempDirectory("shares").toFile()
+        try {
+            val first = freshShare(dir, "licash-logs.txt").apply { writeText("first") }
+            val second = freshShare(dir, "licash-logs.txt").apply { writeText("second") }
+            // Never one path twice: the first shared still reads as shared.
+            assertFalse(first.canonicalPath == second.canonicalPath)
+            assertEquals("first", first.readText())
+            assertEquals("licash-logs.txt", second.name)
+            // A day later, the first goes as another is shared.
+            first.parentFile!!.setLastModified(System.currentTimeMillis() - 25 * 60 * 60 * 1000L)
+            freshShare(dir, "licash-logs.txt")
+            assertFalse(first.exists())
+            assertTrue(second.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun a_file_is_read_as_it_comes_up_to_what_a_payment_may_be() {
         // In pieces, as a provider may hand it.
         val trickled = object : java.io.InputStream() {

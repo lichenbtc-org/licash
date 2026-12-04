@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -142,15 +143,26 @@ private fun streamOf(intent: Intent): Uri? =
     }
 
 /**
+ * A new file named `name` to share from `dir`, in a folder of its own no
+ * other share was ever in, those shared a day before deleted. An app
+ * shared a file with may keep reading it as long as its grant lasts:
+ * never one shared after it, written over the same path.
+ */
+internal fun freshShare(dir: File, name: String, now: Long = System.currentTimeMillis()): File {
+    dir.mkdirs()
+    dir.listFiles()?.filter { it.lastModified() < now - KEPT_MS }?.forEach { it.deleteRecursively() }
+    val own = File(dir, UUID.randomUUID().toString()).apply { mkdirs() }
+    return File(own, name)
+}
+
+/**
  * A chooser sharing `payment` as a `.licash` file in the app's cache,
  * those shared a day before deleted.
  */
 fun sharePayment(context: Context, payment: String): Intent {
-    val dir = File(context.cacheDir, "payments").apply { mkdirs() }
-    val old = System.currentTimeMillis() - KEPT_MS
-    dir.listFiles()?.filter { it.lastModified() < old }?.forEach { it.delete() }
     val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-    val file = File(dir, "licash-payment-$stamp.licash").apply { writeText(payment) }
+    val file = freshShare(File(context.cacheDir, "payments"), "licash-payment-$stamp.licash")
+        .apply { writeText(payment) }
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = PAYMENT_TYPE
@@ -167,10 +179,7 @@ fun sharePayment(context: Context, payment: String): Intent {
  * before deleted.
  */
 fun shareDetails(context: Context, json: String, name: String): Intent {
-    val dir = File(context.cacheDir, "details").apply { mkdirs() }
-    val old = System.currentTimeMillis() - KEPT_MS
-    dir.listFiles()?.filter { it.lastModified() < old }?.forEach { it.delete() }
-    val file = File(dir, "$name.json").apply { writeText(json) }
+    val file = freshShare(File(context.cacheDir, "details"), "$name.json").apply { writeText(json) }
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "application/json"

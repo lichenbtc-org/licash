@@ -63,8 +63,7 @@ object AppLog : Logger {
 
 /** The logs as one file to share, headed by what helps reading them. */
 fun exportLogs(context: Context, ui: Ui): Intent {
-    val dir = File(context.cacheDir, "logs").apply { mkdirs() }
-    val out = File(dir, "licash-logs.txt")
+    val out = freshShare(File(context.cacheDir, "logs"), "licash-logs.txt")
     val logs = File(context.filesDir, "logs")
     out.bufferedWriter().use { w ->
         w.appendLine(
