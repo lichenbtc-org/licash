@@ -583,6 +583,19 @@ impl Phone {
         .await
     }
 
+    /// What the file the app last shared from its cache's `dir` holds (each
+    /// share in a folder of its own there).
+    pub async fn last_shared(&self, dir: &str) -> anyhow::Result<String> {
+        // Expanded by the app's shell, in its data directory.
+        let listing = format!("'ls -t cache/{dir}/*/*'");
+        let listed = (self.adb(&["exec-out", "run-as", PACKAGE, "sh", "-c", &listing])).await?;
+        let listed = String::from_utf8_lossy(&listed);
+        let newest = (listed.lines().next().map(str::trim))
+            .filter(|path| !path.is_empty())
+            .with_context(|| format!("no file shared from cache/{dir}: {listed}"))?;
+        self.file(newest).await
+    }
+
     /// The app's file at `path`, relative to its data directory.
     pub async fn file(&self, path: &str) -> anyhow::Result<String> {
         let out = self

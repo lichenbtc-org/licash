@@ -1,6 +1,5 @@
 package org.licash.wallet.ui
 
-import android.content.ClipData
 import android.content.Intent
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -22,20 +21,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.licash.core.FrozenHub
 import org.licash.core.HubExport
+import org.licash.wallet.AppLog
 import org.licash.wallet.Engine
 import org.licash.wallet.Ui
 import org.licash.wallet.explain
 import org.licash.wallet.host
 import org.licash.wallet.msat
+import org.licash.wallet.shareExport
 
 private const val RECOVERY_DEVICE_MEANS =
     "Another wallet of yours with a vault at a hub, on a laptop or a server, can protect this phone's notes there: " +
@@ -138,15 +140,18 @@ private fun NewExport(hubs: List<String>, chosen: (String, String) -> Unit) {
     ) { chosen(hub, code.trim()) }
 }
 
-/** The hub `hub` frozen and its notes exported to the pairing `code`, once confirmed: shared or copied. */
+/**
+ * The hub `hub` frozen and its notes exported to the pairing `code`, once
+ * confirmed: written to a file, then shared. Never as text: an export of
+ * many notes runs to megabytes, more than Android hands between apps.
+ */
 @Composable
 private fun ExportSheet(engine: Engine, hub: String, code: String, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val clipboard = LocalClipboard.current
     var busy by remember { mutableStateOf(false) }
     var made by remember { mutableStateOf<HubExport?>(null) }
-    var copied by remember { mutableStateOf(false) }
+    var share by remember { mutableStateOf<Intent?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     Sheet("Export to your recovery device", dismiss = dismiss, dismissable = !busy) {
         when (val done = made) {
@@ -162,6 +167,14 @@ private fun ExportSheet(engine: Engine, hub: String, code: String, dismiss: () -
                     busy = true
                     scope.launch {
                         engine.exportHub(hub, code).onSuccess { made = it; error = null }.onFailure { error = explain(it) }
+                        made?.let { done ->
+                            runCatching { withContext(Dispatchers.IO) { shareExport(context, done.export, hub) } }
+                                .onSuccess { share = it }
+                                .onFailure {
+                                    AppLog.warn("writing the export", it)
+                                    error = "Could not write the export: ${it.message}"
+                                }
+                        }
                         busy = false
                     }
                 }
@@ -170,22 +183,16 @@ private fun ExportSheet(engine: Engine, hub: String, code: String, dismiss: () -
                 val stuck = if (done.locks > 0u) ", and ${done.locks} stuck payments worth ${msat(done.lockedMsat)}" else ""
                 Text(
                     "${done.notes} notes worth ${msat(done.amountMsat)}$stuck. " +
-                        "Send this to the recovery device and import it there (licash-wallet device import).",
+                        "Send this file to the recovery device and import it there (licash-wallet device import FILE).",
                     Modifier.testTag("exported"),
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Spacer(Modifier.height(12.dp))
-                BigButton("Share", Modifier.fillMaxWidth().testTag("share-export")) {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, done.export)
-                    runCatching { context.startActivity(Intent.createChooser(send, "Send to your recovery device")) }
+                BigButton("Share file", Modifier.fillMaxWidth().testTag("share-export"), enabled = share != null) {
+                    share?.let { intent ->
+                        runCatching { context.startActivity(intent) }.onFailure { error = "Could not share it: ${it.message}" }
+                    }
                 }
-                TextButton(
-                    onClick = {
-                        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Licash export", done.export))) }
-                        copied = true
-                    },
-                    modifier = Modifier.testTag("copy-export"),
-                ) { Text(if (copied) "Copied" else "Copy") }
                 TextButton(onClick = dismiss, modifier = Modifier.testTag("export-done")) { Text("Done") }
             }
         }

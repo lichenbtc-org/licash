@@ -597,8 +597,10 @@ phone needs no contract of its own: should the hub stop cooperating, the
 recovery device's contract claims them on Bitcoin. The device shows a
 pairing code (`device pair --qr`), scanned or pasted here; "Freeze and
 export" freezes the hub chosen and makes an export of its notes, and the
-refunds of payments stuck there, shared or copied to the device, which
-imports it (`device import`). Frozen, the phone pays, unlinks, renews and
+refunds of payments stuck there, written to a text file in the app's
+cache and shared to the device (never as text: an export of many notes
+runs to megabytes, more than Android hands between apps or to the
+clipboard), which imports it (`device import FILE`). Frozen, the phone pays, unlinks, renews and
 remakes nothing at that hub, nor do its own recoveries claim those notes;
 it still receives there, and "Export again" hands over what arrived
 since, by hand: the device's import only adds notes, so the hub stays

@@ -12,6 +12,16 @@ class HandoverTest {
     """
 
     @Test
+    fun an_export_file_is_named_after_its_hub_and_when() {
+        val at = java.time.LocalDateTime.of(2026, 12, 4, 19, 14, 5)
+        assertEquals(
+            "licash-export-hub.example-20261204-191405.txt",
+            exportName("https://hub.example/", at),
+        )
+        assertEquals("licash-export-127.0.0.1-38338-20261204-191405.txt", exportName("http://127.0.0.1:38338", at))
+    }
+
+    @Test
     fun a_payment_file_is_taken_as_its_json() {
         assertEquals(Handed.Payment(payment.trim()), handed(payment.toByteArray()))
     }

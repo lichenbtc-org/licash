@@ -1040,9 +1040,8 @@ async fn withdrawn_to_cold(
     Ok(())
 }
 
-/// The export the sheet open makes once confirmed, copied, pasted where the
-/// test reads it (the field for exports of Connected apps, left without
-/// importing), and imported by `device`: what the app said it exported, in
+/// The export the sheet open makes once confirmed, shared as a file, read
+/// where the app wrote it, and imported by `device`: what the app said it exported, in
 /// notes and msat, and what the device imported. Back on the recovery
 /// device's page, the hub frozen.
 async fn imported_by(
@@ -1056,19 +1055,19 @@ async fn imported_by(
         .and_then(|(notes, rest)| Some((notes.parse().ok()?, rest.split_once(" sat")?.0)))
         .with_context(|| format!("{:?} said of the export", said.text))?;
     let worth = msat_amount(worth);
-    phone.tap_id("copy-export").await?;
-    phone.copied().await?;
+    // Shared as a file: Android's chooser over the app, then left. Tapped
+    // again while the file is still written, the button not yet enabled.
+    until("Android's chooser over the export", 60, || async {
+        phone.tap_id("share-export").await?;
+        Ok(phone.gone("export-done", 5).await.ok())
+    })
+    .await?;
+    phone.back_to("export-done").await?;
     phone.tap_id("export-done").await?;
     phone.by_id("frozen-hub", 30).await?;
-    // Settings' first page, then Connected apps.
-    phone.back_to("recovery-device").await?;
-    phone.tap_id("bridges").await?;
-    phone.scroll_to_id("import-text").await?;
-    let pasted = phone.paste_id("import-text").await?;
-    phone.back_past_sheet_to("recovery-device").await?;
-    phone.tap_id("recovery-device").await?;
-    phone.by_id("frozen-hub", 30).await?;
-    let imported = device.import_notes(&hex::decode(pasted.trim())?)?;
+    // What it shared, read where it wrote it.
+    let shared = phone.last_shared("exports").await?;
+    let imported = device.import_notes(&hex::decode(shared.trim())?)?;
     Ok((notes, worth, imported))
 }
 

@@ -190,6 +190,34 @@ fun shareDetails(context: Context, json: String, name: String): Intent {
     return Intent.createChooser(send, "Export as JSON")
 }
 
+/**
+ * The name of the file exporting the notes at `hub` to a recovery device:
+ * its host, in characters any file system takes, and when.
+ */
+internal fun exportName(hub: String, now: LocalDateTime): String {
+    val place = host(hub).replace(Regex("[^A-Za-z0-9.-]"), "-")
+    return "licash-export-$place-${now.format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))}.txt"
+}
+
+/**
+ * A chooser sharing `export`, the notes at `hub` sealed to a recovery
+ * device, as a text file in the app's cache, those shared a day before
+ * deleted: as text, some megabytes of it are too large to hand to another
+ * app, or to the clipboard. Written here, off the main thread.
+ */
+fun shareExport(context: Context, export: String, hub: String): Intent {
+    val file = freshShare(File(context.cacheDir, "exports"), exportName(hub, LocalDateTime.now()))
+        .apply { writeText(export) }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, "Licash export")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    return Intent.createChooser(send, "Send to your recovery device")
+}
+
 /** A chooser sharing `payment` as text, for where a file can't go. */
 fun sharePaymentText(payment: String): Intent =
     Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, payment), null)
