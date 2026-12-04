@@ -152,7 +152,7 @@ The proof is a Schnorr proof of knowledge of both secrets, and its challenge als
 \label{fig:grant}
 \end{figure}
 
-An opened note has $\pi_j$ as its issuance proof: given $t$, $r_j$ and $U_j$, anyone recomputes $B_j$, $\tilde C_j$ and $T$ from $(Y_j,C_j)$ and verifies $\pi_j$ under the ordinary key $K_{d_j}$. Its holder unlinks it like any other note. Bob treats a payment as settled when he holds $t$ and his outputs open. Before that the grant is of no use to him: to remove the term $tU_j$ without $t$, he would have to compute it from $T$ and $U_j$, which is the Diffie-Hellman problem.
+An opened note has $\pi_j$ as its issuance proof: given $t$, $r_j$ and $U_j$, anyone recomputes $B_j$, $\tilde C_j$ and $T$ from $(Y_j,C_j)$ and verifies $\pi_j$ under the ordinary key $K_{d_j}$. Its holder unlinks it like any other note. Bob treats a payment as settled when he holds $t$ and his outputs open. Before that the grant is of no use to him: computing the term $tU_j$ from $T$ and $U_j$ is a Diffie-Hellman problem, and we assume that there is no easier way to remove it without $t$ (Section~\ref{sec:security}).
 
 Alice verifies the sealed notes before she signs: each $\pi_j$ shows that the discrete logarithm of $T$ opens $\tilde C_j$ to her output, without her knowing $t$. The hub can use her signature against her only by citing her spend in a recovery, and it can cite a granted spend only by publishing a $t$ with $tG=T$ (Section~\ref{sec:rec}), which opens every sealed note. Whoever checks such a citation therefore checks one equation for the grant, $tG=T$, however many outputs the spend has.
 
@@ -323,7 +323,7 @@ K_{d_j} = k_{d_j}G \ \wedge\ T = tG \ \wedge\ \tilde C_j = k_{d_j}B_j + tU_j \Bi
 
 as described in Appendix~\ref{app:seal}, which, by a standard rewinding argument, is sound w.r.t. the relationship between $K_d, \tilde C$ and $T$, and by a standard simulation argument is zero knowledge with respect to the witness $(k_{d_j},t)$. That soundness, along with (A3, A4), guarantees user's safety, since it guarantees the correctness of the released $t$ in the unlock.
 
-\paragraph{The hub's safety in a grant.} First, safety against what: if $t$ is revealed early, \emph{or} if $tU_j$ is revealed early, claims become possible on outputs of transactions where the inputs are not yet spent. The ZK property asserted in Appendix~\ref{app:seal} deals with the former, but (A1) is required to argue the latter: since the user has $\tilde C_j = k_{d_j}B_j + tU_j$ as well as $T$ and $U_j$, then solving CDH by computing $tU_j$ would be sufficient to get $k_{d_j}B_j$. Hiding $k_{d_j}B_j$ also needs the hub not to open the seal itself by another route. A completed unlink session for a point $B$ reveals $kB=\gamma^{-1}(sB-R_2)$: for an issued note this is the signature its holder already has, but for an output of a grant it is the note without $t$. The hub therefore keeps a grant's unlink nonces until it releases the grant's unlock, both or neither.
+\paragraph{The hub's safety in a grant.} First, safety against what: if $t$ is revealed early, \emph{or} if $tU_j$ is revealed early, claims become possible on outputs of transactions where the inputs are not yet spent. The ZK property asserted in Appendix~\ref{app:seal} deals with the former, but (A1) is required to argue the latter: since the user has $\tilde C_j = k_{d_j}B_j + tU_j$ as well as $T$ and $U_j$, then solving CDH by computing $tU_j$ would be sufficient to get $k_{d_j}B_j$. That nothing easier is sufficient is part of the extended assumption (A1, Appendix~\ref{app:omdh}). Hiding $k_{d_j}B_j$ also needs the hub not to open the seal itself by another route. A completed unlink session for a point $B$ reveals $kB=\gamma^{-1}(sB-R_2)$: for an issued note this is the signature its holder already has, but for an output of a grant it is the note without $t$. The hub therefore keeps a grant's unlink nonces until it releases the grant's unlock, both or neither.
 
 \subsection{Locks and routes}
 
@@ -486,7 +486,7 @@ We fix one output of a grant and write $K,k,B,U,\tilde C$ for $K_{d_j},k_{d_j},B
 
 \paragraph{The interactive protocol.} The prover $\mathcal{P}$ holds $\phi=(K,T,B,U,\tilde C)$ and the witness $(k,t)$, the verifier $\mathcal{V}$ holds $\phi$.
 \begin{enumerate}[leftmargin=1.8em, itemsep=0pt]
-\item $\mathcal{P}$ draws $\rho_k,\rho_t$ uniformly and independently from $\mathbb{Z}_n$ and sends
+\item $\mathcal{P}$ draws $\rho_k,\rho_t$ uniformly and independently from $\mathbb{Z}_n$, where $n$ is the prime order of $G$, and sends
 $R_K=\rho_kG$, $R_T=\rho_tG$ and $R_C=\rho_kB+\rho_tU$.
 \item $\mathcal{V}$ sends a uniform challenge $c\in\mathbb{Z}_n$.
 \item $\mathcal{P}$ sends $s_k=\rho_k+ck$ and $s_t=\rho_t+ct$, computed mod $n$.
@@ -503,7 +503,7 @@ c = \Ht{seal}(\phi,\, R_K,\, R_T,\, R_C,\, \mathsf{ctx}),\qquad \pi_j = (c,\, s_
 \]
 where $\mathsf{ctx}$ is the output's unlinking commitment $(R_1,R_2)$ (Section~\ref{sec:model}). A proof is three scalars. To verify it, one recomputes $R_K=s_kG-cK$, $R_T=s_tG-cT$ and $R_C=s_kB+s_tU-c\tilde C$, and accepts if and only if $c$ equals $\Ht{seal}(\phi,R_K,R_T,R_C,\mathsf{ctx})$.
 
-The usual arguments apply to nonce independence and nonce non-reuse.
+The hub draws $\rho_k$ and $\rho_t$ afresh and independently for each proof: two proofs with the same commitments and different challenges give away $(k,t)$ by Lemma~\ref{lem:ss} below.
 
 \lem{lem:complete}{Completeness} An honest prover is always accepted.
 
@@ -521,12 +521,14 @@ Since the group order is prime and $c\ne c'$, $c-c'$ is invertible mod $n$. Then
 
 \emph{Proof.} We modify $\mathcal{A}$ so that, before it outputs, it queries $\Ht{seal}$ on the input that verifying its proof evaluates, if it has not already done so. It then makes at most $q_H+1$ queries, and whenever it succeeds, its challenge is the answer to one of them, the $i$-th say. The extractor runs $\mathcal{A}$ with a random tape $\omega$ and oracle answers $c_1,\dots,c_{q_H+1}$. It then runs $\mathcal{A}$ again with the same $\omega$ and $c_1,\dots,c_{i-1}$ but fresh answers $c_i',\dots,c_{q_H+1}'$. By the general forking lemma~\cite{bellareneven,pointchevalstern}, with probability at least $\varepsilon(\varepsilon/(q_H+1)-1/n)$ both runs succeed with the same index $i$ and $c_i\ne c_i'$. The two runs are identical up to the $i$-th query, so they make that query on the same input $(\phi,R_K,R_T,R_C,\mathsf{ctx})$. The two proofs are therefore accepting transcripts for the same statement, with the same commitments and the different challenges $c_i$ and $c_i'$. Lemma~\ref{lem:ss} extracts a witness. \hfill$\square$
 
-\paragraph{Special honest-verifier zero-knowledge.} We define a simulator $\mathsf{Sim}(\phi,c)$ as an algorithm that ``cheats'': given a challenge value $c$ for a specific statement $\phi$, it samples $s_k, s_t$ at random, and calculates the commitments to match:
+\paragraph{Special honest-verifier zero-knowledge.} The simulator $\mathsf{Sim}(\phi,c)$ is given a statement $\phi$ and a challenge $c$, draws $s_k$ and $s_t$ uniformly, and computes the commitments that make the transcript accept:
 \[
 R_K=s_kG-cK,\qquad R_T=s_tG-cT,\qquad R_C=s_kB+s_tU-c\tilde C.
 \]
 
 The simulation is perfect. Fix a true statement $\phi$ and a challenge $c$. In a real run, $\rho_k$ and $\rho_t$ are uniform and independent, so $s_k=\rho_k+ck$ and $s_t=\rho_t+ct$ are as well; and since the transcript is accepting, $R_K$, $R_T$ and $R_C$ are determined by $(c,s_k,s_t)$ through $(\ast)$. In a simulated run, $s_k$ and $s_t$ are uniform and independent by construction, and the commitments are determined by the same equations. The two transcripts are therefore identically distributed, and a run with an honest verifier reveals nothing about $(k,t)$ beyond the truth of $\phi$.
+
+\paragraph{Zero knowledge of $\pi_j$.} In the random oracle model the non-interactive proof is simulated without $(k,t)$. The simulator draws a uniform challenge $c$, runs $\mathsf{Sim}(\phi,c)$ and programs $\Ht{seal}$ to answer $c$ at $(\phi,R_K,R_T,R_C,\mathsf{ctx})$. Since $R_K$ is uniform, that input was queried before with probability at most $q_H/n$, so the simulated proofs are distributed as the hub's except with that probability. A proof $\pi_j$ therefore reveals nothing about $k$ or $t$, which is what the reduction of Appendix~\ref{app:p1} uses when it simulates the proofs of a grant.
 
 \section{Extending the one-more gap-Diffie-Hellman assumption}
 \label{app:omdh}
@@ -547,14 +549,14 @@ A couple of notes on these oracles:
 
 An unlinking session is functionally a Schnorr identification protocol for $K$~\cite{bellarepalacio}, blinded as in blind Schnorr signatures~\cite{fps}. It cannot be simulated without $k$. Concurrent sessions of blind Schnorr signatures are open to the attacks of~\cite{ros}, which forge a signature on a new message. For a DLEQ proof, the only meaning asserted is the truth of the statement that the discrete logs are equal. So a second proof is not ``forgery''. However, a second answer under one nonce would reveal $k$, which is why each nonce answers once.
 
-Seal and open is not reduced. A sealed note binds the hub to $kB_j$ before the adversary decides whether to have the grant opened, so a reduction to the plain problem would have to guess that decision for every grant. Our reason to believe the extension is that, in the generic group model, the term $tU_j$ of a sealed note occurs in that note only, so without $t$ the note does not help to compute $kB_j$.
+Seal and open is not reduced. A sealed note binds the hub to $kB_j$ before the adversary decides whether to have the grant opened, so a reduction to the plain problem would have to guess that decision for every grant. Our reason to believe the extension is that, in the generic group model, the term $tU_j$ of a sealed note occurs in that note only, so without $t$ the note does not help to compute $kB_j$. In particular we assume that removing $tU_j$ without $t$ is no easier than computing it from $T$ and $U_j$, a Diffie-Hellman problem: that computing it suffices is plain, that nothing easier does is part of the assumption.
 
 \subsection{Sketch: proof of one-more-unforgeability for note issuance}
 \label{app:p1}
 
 Suppose an adversary $\mathcal{A}_{omn}$ exists that can redeem one more note, $\ell+1$, than the number it was issued, $\ell$. Then a reduction, acting as its environment and programming its random oracle queries by the normal method, can win the OMGDH game, returning $\ell+1$ correct values $kY_i$ for some set of random $Y_i$ provided by its challenger, by running $\mathcal{A}_{omn}$. Thus we can construct a successful $\mathcal{A}_{eomgdh}$ from a successful $\mathcal{A}_{omn}$.
 
-Fix a denomination $d$ and write $k$ and $K$ for $k_d$ and $K_d$. The hub has \emph{issued} a note once it has released its evaluation: returned $kB$ for its blinded point, released the unlock of a grant that seals it, or signed a contract whose terms list it among the funded notes. A note is \emph{redeemed} when the hub accepts it as an input of a spend, or when a recovery counts it as a valid item.
+Fix a denomination $d$ and write $k$ and $K$ for $k_d$ and $K_d$. The hub has \emph{issued} a note once it has released its evaluation: returned $kB$ for its blinded point, or released the unlock of a grant that seals it. A funded note counts as issued once the funding transaction of the contract whose terms list it is confirmed, from when a recovery counts it (Section~\ref{sec:model}). A note is \emph{redeemed} when the hub accepts it as an input of a spend, or when a recovery counts it as a valid item.
 
 \lem{lem:forms}{the proof forms} If an issuance proof for $(Y,C)$ verifies, in any of its three forms, then $C=kY$, except with negligible probability.
 \begin{enumerate}[label=(\roman*), leftmargin=2em, itemsep=0pt]
@@ -569,7 +571,7 @@ Fix a denomination $d$ and write $k$ and $K$ for $k_d$ and $K_d$. The hub has \e
 \paragraph{Argument.} Suppose that a coalition redeems $\ell+1$ distinct notes of denomination $d$ while the hub has issued $\ell$. A reduction runs the hub for the coalition with every key of the hub except $k$, and with the oracles of Appendix~\ref{app:omdh}:
 \begin{itemize}[leftmargin=1.5em, itemsep=0pt]
 \item an issuance is an evaluation, and its proof is simulated;
-\item the funded notes of a contract are evaluated when its terms are signed, since the hub issues them later in any case and they count as issued from then;
+\item the funded notes of a contract are evaluated when its funding transaction confirms, from when they count as issued;
 \item an unlinking session is a Prove session;
 \item a grant is sealed, its proofs simulated, and its unlock is an opening;
 \item the hub's check of a note in a spend is the decision oracle;
