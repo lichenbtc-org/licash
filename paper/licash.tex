@@ -291,7 +291,7 @@ The treatment here discusses the most important security concerns, but not all o
   sides~\cite{babe}: a false proof loses to a challenge, and a valid one
   wins against any challenge.
 \item[A4 (Bitcoin).] The three assumptions of Section~\ref{sec:model}.
-\item[A5 (Winternitz).] The unforgeability of the Winternitz one time signature scheme.
+\item[A5 (Winternitz).] The unforgeability of the Winternitz one-time signature scheme.
 \end{description}
 
 We will refer to these assumptions in parentheses, where they apply, below.
@@ -300,22 +300,17 @@ We will refer to these assumptions in parentheses, where they apply, below.
 
 There are two threats to the hub's funds security: \textbf{double spend} and \textbf{note forgery}.
 
-\paragraph{Note forgery} Here we, as usual in such systems, do not refer to a simplistic ``no forgery'' argument, but rather a one-more-unforgeability argument as is standard for blind signature systems. See Appendix~\ref{app:omdh} for a more detailed sketch (A1).
+\paragraph{Note forgery.} Here we, as usual in such systems, do not refer to a simplistic ``no forgery'' argument, but rather a one-more-unforgeability argument as is standard for blind signature systems. See Appendix~\ref{app:omdh} for a more detailed sketch (A1).
 
-\paragraph{Double spend} Within the hub, a note is spent once because the hub records its identifier $Y$ in its spend log and refuses it after that, as in any Chaumian mint. What is specific to Licash is that a note can also be claimed on Bitcoin, in any contract of its holder, so the hub's log and the claims that it answers must agree: a note spent in the hub is voided in a claim by the spend, a claimed note is recorded as spent, and a note claimed in two contracts is voided in each by the other claim. The grant is the one case in which the hub must reveal a secret to cite a spend, and we treat it with payment atomicity below~\ref{sec:payatom}.
+\paragraph{Double spend.} Within the hub, a note is spent once because the hub records its identifier $Y$ in its spend log and refuses it after that, as in any Chaumian mint. What is specific to Licash is that a note can also be claimed on Bitcoin, in any contract of its holder, so the hub's log and the claims that it answers must agree: a note spent in the hub is voided in a claim by the spend, a claimed note is recorded as spent, and a note claimed in two contracts is voided in each by the other claim. The grant is the one case in which the hub must reveal a secret to cite a spend, and we treat it with payment atomicity (Section~\ref{sec:payatom}).
 
 \subsection{Security of the user}
 
-We consider two security properties for the user: redeemability, the ability to spend or recover the bitcoin in notes  that have been acquired honestly and are unspent, and payment atomicity~\ref{sec:payatom}.
+We consider two security properties for the user: redeemability, the ability to spend or recover the bitcoin in notes  that have been acquired honestly and are unspent, and payment atomicity.
 
-\paragraph{Redeemability of notes}
+\paragraph{Redeemability of notes.} The user's security against an adversarial hub rests on its ability to prove the validity of its note(s) to the SP1 statement and have this translate to the \emph{inability} of the hub to generate a valid Groth16 proof of spentness. This itself rests on (a) the inability of the hub to present a forged claim, which rests on the unforgeability of the Winternitz one-time signature scheme (A5), (b) the unforgeability of the Groth16 proof (A3) by the hub, (c) the unforgeability of the user's secp256k1 signatures (using the spend and hold keys $P,Q$) (A2), (d) the inability of the adversary to mine a private fork invalidating the inclusion proof (A4).
 
-The user's security against an adversarial hub rests on its ability to prove the validity of its note(s) to the SP1 statement and have this translate to the \emph{inability} of the hub to generate a valid Groth16 proof of spentness. This itself rests on (a) the inability of the hub to present a forged claim, which rests on the unforgeability of the Winternitz one time signature scheme (A5), (b) the unforgeability of the Groth16 proof (A3) by the hub, (c) the unforgeability of the user's secp256k1 signatures (using the spend and hold keys $P,Q$) (A2), (d) the inability of the adversary to mine a private fork invalidating the inclusion proof (A4).
-
-\subsubsection{Payment atomicity}
-\label{sec:payatom}
-
-This atomicity property protects both sides. If the hub can prove a note that was in the claim was spent, then to prevent its redemption it must reveal the secret $t$ onchain, within $\wP$ blocks of its response, which allows the claim of the note(s) the spend created; see Appendix~\ref{app:graph} for how $t$ is forced to be revealed in dispute.
+\paragraph{Payment atomicity.}\label{sec:payatom} This atomicity property protects both sides. If the hub can prove a note that was in the claim was spent, then to prevent its redemption it must reveal the secret $t$ onchain, within $\wP$ blocks of its response, which allows the claim of the note(s) the spend created; see Appendix~\ref{app:graph} for how $t$ is forced to be revealed in dispute.
 
 The sealed note $\tilde C_j = k_{d_j}B_j + tU_j$ is accompanied by a standard $\Sigma$-protocol for the relation:
 
@@ -326,16 +321,16 @@ K_{d_j} = k_{d_j}G \ \wedge\ T = tG \ \wedge\ \tilde C_j = k_{d_j}B_j + tU_j \Bi
 
 as described in Appendix~\ref{app:seal}, which, by a standard rewinding argument, is sound w.r.t. the relationship between $K_d, \tilde C$ and $T$, and by a standard simulation argument is zero knowledge with respect to the witness $(k_{d_j},t)$. That soundness, along with (A3, A4), guarantees user's safety, since it guarantees the correctness of the released $t$ in the unlock.
 
-\hspace*{1.5em}\textbf{The hub's safety.} First, safety against what: if $t$ is revealed early, \emph{or} if $tU_j$ is revealed early, claims become possible on outputs of transactions where the inputs are not yet spent. The ZK property asserted in Appendix~\ref{app:seal} deals with the former, but (A1) is required to argue the latter: since the user has $\tilde C_j = k_{d_j}B_j + tU_j$ as well as $T$ and $U_j$, then solving CDH by computing $tU_j$ would be sufficient to get $k_{d_j}B_j$. Hiding $k_{d_j}B_j$ also needs the hub not to open the seal itself by another route. A completed unlink session for a point $B$ reveals $kB=\gamma^{-1}(sB-R_2)$: for an issued note this is the signature its holder already has, but for an output of a grant it is the note without $t$. The hub therefore keeps a grant's unlink nonces until it releases the grant's unlock, both or neither.
+\paragraph{The hub's safety in a grant.} First, safety against what: if $t$ is revealed early, \emph{or} if $tU_j$ is revealed early, claims become possible on outputs of transactions where the inputs are not yet spent. The ZK property asserted in Appendix~\ref{app:seal} deals with the former, but (A1) is required to argue the latter: since the user has $\tilde C_j = k_{d_j}B_j + tU_j$ as well as $T$ and $U_j$, then solving CDH by computing $tU_j$ would be sufficient to get $k_{d_j}B_j$. Hiding $k_{d_j}B_j$ also needs the hub not to open the seal itself by another route. A completed unlink session for a point $B$ reveals $kB=\gamma^{-1}(sB-R_2)$: for an issued note this is the signature its holder already has, but for an output of a grant it is the note without $t$. The hub therefore keeps a grant's unlink nonces until it releases the grant's unlock, both or neither.
 
 \section{Privacy}
 \label{sec:privacy}
 
-We assume that users reach the hub over an anonymous network connection; using Licash without this defence will degrade the user's privacy of note linking with respect to the hub, but may preserve many other of the described properties here.
+We assume that users reach the hub over an anonymous network connection; using Licash without this defense will degrade the user's privacy of note linking with respect to the hub, but may preserve many other of the described properties here.
 
 A payment within a Licash hub that completes does not appear on Bitcoin. 
 
-The hub can see each payment occur. Specifically, it sees inputs notes, denominations, and blinded forms of outputs. It does not see any address or contracts backing the users involved, critically.
+The hub can see each payment occur. Specifically, it sees input notes, denominations, and blinded forms of outputs. It does not see any address or contracts backing the users involved, critically.
 
 The hub cannot link the input to the issuance event that created it. This is true without computational assumptions, (as is true for example in the blinding of Pedersen commitments).
 
@@ -343,7 +338,7 @@ The hub cannot link the input to the issuance event that created it. This is tru
 
 \paragraph{Counterparties.} Alice derives Bob's outputs, so she recognizes those notes, but she can neither spend nor claim them, and once Bob respends and unlinks them no transcript links his notes to the payment, for Alice, the hub or both together. Bob learns Alice's ephemeral key and the inputs of this one spend. A swap provider, a gateway or a forwarder between hubs sees the hash, amount and timing of its lock, as in any hash-locked protocol. A Bitcoin HTLC shares its hash with the lock at the hub, so the two can be connected by anyone who sees both.
 
-\paragraph{The contract and the onchain footprint.} Opening a contract publishes its funding transaction, whose coins may say something about the user, but nothing about her notes or licash static address, and payments never reference contracts. The user's part of the contract is issued to her as notes, whose amount the hub learns but not their identifiers. At expiry her reserve comes back to her as notes, through the HTLC of Section~\ref{sec:model}, and she unlinks them like any others. The chain shows which contract paid the HTLC, but it shows neither a coin of hers nor whose notes the hub locked for it. A recovery is public. Its publication reveals the claimed notes and their issuance proofs, and the bodies of the payments in flight that the claim relies on, including the payer's inputs and signatures. The hub knew all of this already. An observer learns which notes a holder held at that moment and the payments they rest on, but not how she came by the notes. A published unlock or preimage identifies a payment only to those who already know its grant or its hash. A timed lock names its hub's checkpoint of the period, which all its locks and contracts of that period share, so it reveals nothing about its payee or her contracts.
+\paragraph{The contract and the onchain footprint.} Opening a contract publishes its funding transaction, whose coins may say something about the user, but nothing about her notes or Licash static address, and payments never reference contracts. The user's part of the contract is issued to her as notes, whose amount the hub learns but not their identifiers. At expiry her reserve comes back to her as notes, through the HTLC of Section~\ref{sec:model}, and she unlinks them like any others. The chain shows which contract paid the HTLC, but it shows neither a coin of hers nor whose notes the hub locked for it. A recovery is public. Its publication reveals the claimed notes and their issuance proofs, and the bodies of the payments in flight that the claim relies on, including the payer's inputs and signatures. The hub knew all of this already. An observer learns which notes a holder held at that moment and the payments they rest on, but not how she came by the notes. A published unlock or preimage identifies a payment only to those who already know its grant or its hash. A timed lock names its hub's checkpoint of the period, which all its locks and contracts of that period share, so it reveals nothing about its payee or her contracts.
 
 The result composes with Bitcoin. A silent payments wallet~\cite{bip352} that swaps each received coin into a hub separately, lets the notes rest unlinked, and swaps out when it needs an onchain coin, shows the chain unrelated swaps instead of a common-input consolidation. Paying over Lightning, it appears on the network only as the node of its hub or swap provider.
 
