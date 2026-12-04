@@ -102,6 +102,9 @@ several coins at once), as does a tap on what Receive says it received.
 
 Home is the balance, a gauge of how much of it is protected, one line while
 something is going on, at most one suggested next step, Receive and Send.
+Less than a whole sat on credit beside what is protected reads as all
+protected, as on a hub's page (a claim on Bitcoin pays no part of a sat);
+a whole sat or more on credit never reads as 100%.
 The balance counts the reserve of each contract whose price is paid (its
 funding spending her coin, or buried) until it is over or a forced close
 past giving up spends it on fees: hers, on Bitcoin, but not to spend until

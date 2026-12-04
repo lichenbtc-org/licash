@@ -172,7 +172,7 @@ private fun Summary(
         }
         Share(Glyphs.shieldOff, colors.onSurfaceVariant, NOT_PROTECTED, share.open, "credit", NOT_PROTECTED_MEANS)
         // Not while a contract is set up: it is that coin's being protected, as On Bitcoin says.
-        if (share.open > 0uL && b.onchain > 0uL && ui.opening == null) {
+        if (share.exposed > 0uL && b.onchain > 0uL && ui.opening == null) {
             Entry(
                 "Protect it with your bitcoin",
                 sub = "A contract paid with an onchain coin covers notes here",

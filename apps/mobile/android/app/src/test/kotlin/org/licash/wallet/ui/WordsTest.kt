@@ -111,8 +111,25 @@ class WordsTest {
         assertEquals(1, protection(balance(notes = 1_000_000_000uL, onchain = 1uL)).percent)
         assertEquals(99, protection(balance(notes = 1_000uL, onchain = 1_000_000uL)).percent)
         assertEquals(50, protection(balance(notes = 500_000uL, onchain = 500uL)).percent)
-        // A part of a sat in notes: on credit, as notes, even beside a whole sat on Bitcoin.
-        assertEquals(67, protection(balance(notes = 500uL, onchain = 1uL)).percent)
+    }
+
+    @Test
+    fun less_than_a_sat_on_credit_beside_what_is_protected_is_not_said_unprotected() {
+        // 105,898 sat on Bitcoin and 0.313 sat in notes: protected, not 99%, as a hub's page says it.
+        val held = protection(balance(notes = 313uL, onchain = 105_898uL))
+        assertEquals(313uL, held.open)
+        assertEquals(0uL, held.exposed)
+        assertEquals(Shield.ALL, held.shield)
+        assertEquals("Protected", held.label)
+        assertEquals(100, held.percent)
+        // A part of a sat beside a whole one: the same.
+        assertEquals("Protected", protection(balance(notes = 500uL, onchain = 1uL)).label)
+        // A whole sat on credit is said, however small a share: never rounded to all.
+        val sat = protection(balance(notes = 1_000uL, onchain = 1_000_000uL))
+        assertEquals(1_000uL, sat.exposed)
+        assertEquals("99% protected", sat.label)
+        // Nothing protected: a part of a sat is not protected, said so.
+        assertEquals("Not protected", protection(balance(notes = 313uL)).label)
     }
 
     @Test

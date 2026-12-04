@@ -18,6 +18,7 @@ import org.licash.core.Recovery
 import org.licash.core.RecoveryStage
 import org.licash.core.State
 import org.licash.core.Transfer
+import org.licash.wallet.MSAT_PER_SAT
 import org.licash.wallet.credit
 import org.licash.wallet.digits
 import org.licash.wallet.host
@@ -60,6 +61,13 @@ fun safeSplit(share: Protection, onBitcoin: ULong): SafeSplit {
 data class Protection(val protected: ULong, val open: ULong, val reserved: ULong = 0uL) {
     val total: ULong get() = protected + open
 
+    /**
+     * What is not protected, as said: [open] of a whole sat at least, else
+     * none. A claim on Bitcoin pays no part of a sat, so less is never
+     * said unprotected beside what is, as [hubCover] counts too.
+     */
+    val exposed: ULong get() = if (protected > 0uL && open < MSAT_PER_SAT) 0uL else open
+
     /** Of what is protected, the share not reserved, for a gauge: 0 to 1. */
     val ownShare: Float get() = if (protected == 0uL) 0f else (protected - reserved).toFloat() / protected.toFloat()
 
@@ -67,22 +75,23 @@ data class Protection(val protected: ULong, val open: ULong, val reserved: ULong
     val shield: Shield?
         get() = when {
             total == 0uL -> null
-            open == 0uL -> Shield.ALL
+            exposed == 0uL -> Shield.ALL
             protected == 0uL -> Shield.NONE
             else -> Shield.SOME
         }
 
     /**
-     * [protected] as a share of [total], in whole percent: never 0 with
-     * some protected, nor 100 with some not.
+     * [protected] as a share of it and [exposed], in whole percent: never
+     * 0 with some protected, nor 100 with some not.
      */
     val percent: Int
         get() {
-            if (total == 0uL) return 0
-            val rounded = ((protected.toDouble() * 100 / total.toDouble()) + 0.5).toInt()
+            val counted = protected + exposed
+            if (counted == 0uL) return 0
+            val rounded = ((protected.toDouble() * 100 / counted.toDouble()) + 0.5).toInt()
             return when {
                 protected > 0uL && rounded == 0 -> 1
-                open > 0uL && rounded == 100 -> 99
+                exposed > 0uL && rounded == 100 -> 99
                 else -> rounded
             }
         }
