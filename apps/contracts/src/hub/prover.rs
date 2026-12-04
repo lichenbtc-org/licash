@@ -295,15 +295,16 @@ impl Work {
 
 impl Lane {
     /// The seconds `work` takes on it as planned: once, or, of a lane
-    /// planned as failing, its time to fail late ([`OVERRUN`] past it), and
-    /// then a full proof again after [`Lane::retry`].
+    /// planned as failing, its time to fail late ([`OVERRUN`] past it, and
+    /// [`failing_noticed`]), and then a full proof again after
+    /// [`Lane::retry`].
     fn takes(&self, work: &Work) -> f64 {
         self.takes_cycles(work.seconds(&self.speed))
     }
 
     fn takes_cycles(&self, seconds: f64) -> f64 {
         match self.retry {
-            Some(pause) => 2.0 * seconds + OVERRUN + pause,
+            Some(pause) => 2.0 * seconds + OVERRUN + failing_noticed() + pause,
             None => seconds,
         }
     }
@@ -418,6 +419,15 @@ pub(super) const RENTED_MARGIN: f64 = 1.5;
 /// The seconds past its planned time a machine rented is given to send a
 /// proof before it is taken to fail.
 const OVERRUN: f64 = 180.0;
+
+/// The seconds a machine rented failing a proof (sending none, never
+/// stopping) costs past [`OVERRUN`] before it is made again elsewhere: the
+/// wait before it is taken as lost ([`remote::LOST_AFTER`]), a look of the
+/// renting to see it, and another to hand it to the next machine
+/// ([`super::renting::TICK`]).
+fn failing_noticed() -> f64 {
+    remote::LOST_AFTER.as_secs_f64() + 2.0 * super::renting::TICK.as_secs_f64()
+}
 
 /// The machines the hub may rent to prove, as its operator configured
 /// them: planned for from the moment it may rent them, as being up only
@@ -2367,7 +2377,8 @@ pub(super) mod tests {
             retry: Some(600.0),
             ..lane(at, false)
         };
-        // 2 x 1,000 + 180 + 600 = 2,780 s: in time.
+        // 2 x 1,000 + 180 + 150 (lost, noticed, handed on) + 600 = 2,930
+        // s: in time.
         let fits = plan(
             &[([1; 32], work(105, 100, 1_000.0))],
             &[retrying(0.0)],
@@ -2375,13 +2386,18 @@ pub(super) mod tests {
             600.0,
         );
         assert!(fits[&[1; 32]]);
-        // 2 x 1,500 + 180 + 600 = 3,780 s: late, though made once in time.
+        // 2 x 1,500 + 180 + 150 + 600 = 3,930 s: late, though made once in
+        // time.
         let jobs = [([2; 32], work(105, 100, 1_500.0))];
         assert!(!plan(&jobs, &[retrying(0.0)], 100, 600.0)[&[2; 32]]);
         assert!(plan(&jobs, &[lane(0.0, false)], 100, 600.0)[&[2; 32]]);
         // The hub's own prover is planned as it proves.
         assert!(plan(&jobs, &[retrying(0.0), lane(0.0, true)], 100, 600.0)[&[2; 32]]);
-        assert_eq!(makespan(&[1_000], &[retrying(0.0)]), 2_780.0);
+        assert_eq!(makespan(&[1_000], &[retrying(0.0)]), 2_930.0);
+        // Within 150 s of its deadline, one fitting but for the failure's
+        // wait and looks is not committed to: from tip 100, due by 3,600 s.
+        let close = [([3; 32], work(105, 100, 1_340.0))];
+        assert!(!plan(&close, &[retrying(0.0)], 100, 600.0)[&[3; 32]]);
     }
 
     #[test]

@@ -25,6 +25,10 @@ const MOST_BACK: u64 = 64 << 20;
 /// fill the hub's disk.
 const MOST_LOG: u64 = 4 << 20;
 
+/// How long past a job's `within` the hub waits for a machine that does
+/// not stop it there, before taking it as lost.
+pub(super) const LOST_AFTER: Duration = Duration::from_secs(120);
+
 /// A machine reached over SSH.
 #[derive(Clone, Debug)]
 pub(super) struct Remote {
@@ -141,7 +145,7 @@ impl Remote {
         });
         // Past `within` there, the machine stops it: a little more here,
         // for a machine that does not.
-        let deadline = Instant::now() + job.within + Duration::from_secs(120);
+        let deadline = Instant::now() + job.within + LOST_AFTER;
         let status = loop {
             if let Some(status) = child.try_wait()? {
                 break status;

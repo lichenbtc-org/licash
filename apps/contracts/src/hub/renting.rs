@@ -60,7 +60,7 @@ pub const GPUS: &[&str] = &["RTX 3090", "RTX 4090"];
 /// The port a machine's SSH server listens on.
 const PORT: u16 = 2222;
 /// Between two looks at what the prover wants.
-const TICK: Duration = Duration::from_secs(15);
+pub(super) const TICK: Duration = Duration::from_secs(15);
 /// Between two settlings of the ledger with the markets, and preflights.
 const RECONCILE: Duration = Duration::from_secs(5 * 60);
 /// A machine's probe takes at most this long.

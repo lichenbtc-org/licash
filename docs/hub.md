@@ -1485,8 +1485,9 @@ ready, and by `--rent-machines` rented ones, each taken as proving only
 about 45 minutes after it is rented (two attempts at a machine that comes
 up, and its probe), and as failing each proof once: it opens contracts and
 responds to claims within what those make in time with room for a machine
-to fail a proof late (3 minutes past its planned time) and for another,
-rented then, to make it again in full, and alerts when the proofs it
+to fail a proof late (3 minutes past its planned time, 2 more before it is
+taken as lost, and the renting's looks to notice and hand it on) and for
+another, rented then, to make it again in full, and alerts when the proofs it
 committed to would be late even with all of them. For a proof that can start now it rents at
 once, the fewest machines that make in time what all would; for one that
 can start only later (a standby's, from halfway through its window) it
