@@ -1,6 +1,5 @@
 package org.licash.wallet.ui
 
-import android.content.ClipData
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -482,11 +482,16 @@ private fun NameAddress(engine: Engine, url: String, address: String?, done: (Br
     }
 }
 
+/** Said once an app's connection is copied: who else may read it, and for how long. */
+internal const val URI_COPIED = "Copied for a minute: other apps can read the clipboard meanwhile, " +
+    "and whoever has it pays from this account. Paste it into the app now."
+
 /** An app connected on the terms chosen: its URI shown once, to copy or scan into it. */
 @Composable
 private fun ConnectApp(engine: Engine, url: String, done: () -> Unit) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
+    val context = LocalContext.current
     var name by remember { mutableStateOf("") }
     var pay by remember { mutableStateOf(true) }
     var receive by remember { mutableStateOf(true) }
@@ -524,8 +529,11 @@ private fun ConnectApp(engine: Engine, url: String, done: () -> Unit) {
                     QrCode(made.uri, description = "Connection for ${made.app.name}")
                 }
                 Spacer(Modifier.height(12.dp))
-                BigButton(if (copied) "Copied" else "Copy", Modifier.fillMaxWidth().testTag("copy-uri")) {
-                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("NWC", made.uri))) }
+                // Scanning keeps it off the clipboard, where other apps may read it.
+                if (copied) Say(URI_COPIED)
+                BigButton(if (copied) "Copied" else "Copy", Modifier.fillMaxWidth().testTag("copy-uri"), quiet = true) {
+                    scope.launch { clipboard.setClipEntry(ClipEntry(secret("NWC", made.uri))) }
+                    clearLater(context, made.uri)
                     copied = true
                 }
                 TextButton(onClick = done, modifier = Modifier.testTag("connected-done")) { Text("Done") }

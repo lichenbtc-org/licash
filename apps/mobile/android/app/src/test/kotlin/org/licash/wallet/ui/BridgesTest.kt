@@ -19,6 +19,13 @@ class BridgesTest {
         BridgeApp("ab", "Zapper", pay, receive, null, budget, period, 20_000uL, null, revoked, 0L)
 
     @Test
+    fun a_connection_copied_says_who_may_read_it_and_for_how_long() {
+        org.junit.Assert.assertTrue(URI_COPIED.contains("other apps can read the clipboard"))
+        org.junit.Assert.assertTrue(URI_COPIED.contains("a minute"))
+        assertEquals(60_000L, SECRET_KEPT_MS)
+    }
+
+    @Test
     fun a_bridge_is_named_as_it_says_else_by_its_host() {
         assertEquals("Mine", bridgeName(bridge("Mine")))
         assertEquals("bridge.example.org:8443", bridgeName(bridge(null)))

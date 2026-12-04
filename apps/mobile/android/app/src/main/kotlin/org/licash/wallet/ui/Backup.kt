@@ -1,7 +1,12 @@
 package org.licash.wallet.ui
 
 import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 import org.licash.core.BackupFound
+import org.licash.wallet.AppLog
 import org.licash.wallet.AutoBackup
 import org.licash.wallet.Engine
 import org.licash.wallet.PHRASE_WORDS
@@ -177,9 +183,29 @@ internal const val WORDS_COPIED = "The words are now on your clipboard, where ot
     "Paste them somewhere safe, then clear the clipboard by copying any other text."
 
 /** `text` to copy, marked sensitive: Android shows no preview of it. */
-private fun secret(label: String, text: String): ClipData = ClipData.newPlainText(label, text).apply {
+internal fun secret(label: String, text: String): ClipData = ClipData.newPlainText(label, text).apply {
     description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
 }
+
+/**
+ * Clears the clipboard `after` ms from now if it still holds `text`, as
+ * copied: left there, any app able to read it later could. Whatever was
+ * copied since is left alone, and so is all of it if the app can't read
+ * the clipboard then (in the background, Android shows it none).
+ */
+internal fun clearLater(context: Context, text: String, after: Long = SECRET_KEPT_MS) {
+    val clipboard = context.applicationContext.getSystemService(ClipboardManager::class.java) ?: return
+    Handler(Looper.getMainLooper()).postDelayed({
+        runCatching {
+            if (clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() != text) return@runCatching
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) clipboard.clearPrimaryClip()
+            else clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+        }.onFailure { AppLog.warn("clearing a secret copied", it) }
+    }, after)
+}
+
+/** How long a secret copied stays on the clipboard ([clearLater]). */
+internal const val SECRET_KEPT_MS = 60_000L
 
 /** The words numbered, in two columns read down the first then the second. */
 @Composable

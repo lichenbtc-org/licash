@@ -551,7 +551,9 @@ it, and sets the top-up rules (below so much, up to so much, at most so
 much a day, the most fee), which each sync applies after moving notes,
 a failure logged without failing the sync. An app connected gets a
 `nostr+walletconnect://` URI, as a QR code on a screen that cannot be
-captured, shown once, with what it may do (pay, receive), the most one
+captured, shown once (its "Copy" marks it sensitive, says other apps can
+read the clipboard, and clears it a minute later if it still holds it),
+with what it may do (pay, receive), the most one
 payment may be and a budget per period; it can be revoked. A bridge with
 a public URL gives the account a Lightning Address, which Receive shows
 under "More": one named at random (two words and two digits,
