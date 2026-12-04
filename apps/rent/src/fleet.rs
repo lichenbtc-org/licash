@@ -399,7 +399,12 @@ impl Fleet {
                 self.ledger()
                     .made(&tag, &id)
                     .map_err(|e| (e.into(), true))?;
-                (id, None)
+                // Its price as billed, not as offered: a host may have
+                // raised it meanwhile. One not listed yet is checked as
+                // it comes up ([`Fleet::wait_up`]).
+                let listed = market.rentals().await.ok();
+                let rental = listed.and_then(|rs| rs.into_iter().find(|r| r.id == id));
+                (id, rental)
             }
             None => match self.find_soon(market, &entry).await {
                 Some(r) => {
@@ -423,8 +428,7 @@ impl Fleet {
             usd_hour = offer.usd_hour,
             "rented"
         );
-        if let Some(r) = rental.filter(|r| r.usd_hour > self.policy.need.usd_hour * 1.001) {
-            let why = format!("rented at {:.3} USD an hour, more than allowed", r.usd_hour);
+        if let Some(why) = rental.as_ref().and_then(|r| self.too_dear(r)) {
             let _ = self.release(&tag, &why).await;
             return Err((anyhow::anyhow!(why), false));
         }
@@ -438,6 +442,17 @@ impl Fleet {
             id,
             host: offer.host.clone(),
             usd_hour: offer.usd_hour,
+        })
+    }
+
+    /// Why `rental` is not kept, if billed at more than the policy
+    /// allows.
+    fn too_dear(&self, rental: &Rental) -> Option<String> {
+        (rental.usd_hour > self.policy.need.usd_hour * 1.001).then(|| {
+            format!(
+                "rented at {:.3} USD an hour, more than allowed",
+                rental.usd_hour
+            )
         })
     }
 
@@ -471,6 +486,11 @@ impl Fleet {
             match market.rentals().await {
                 Ok(rentals) => match rentals.iter().find(|r| r.id == m.id) {
                     None => last = "not listed".into(),
+                    Some(r) if self.too_dear(r).is_some() => {
+                        let why = self.too_dear(r).unwrap_or_default();
+                        self.fail(m, &why).await;
+                        bail!(why);
+                    }
                     Some(r) => match &r.state {
                         State::Down(why) => {
                             let why = format!("went down: {why}");
@@ -1400,6 +1420,31 @@ mod tests {
         assert!(e.contains("more than allowed"), "{e}");
         assert_eq!(cb.lock().unwrap().released, ["clore1", "clore2"]);
         assert!(entries(&f).is_empty());
+    }
+
+    /// A market telling the rental's id at once (Vast) bills it at its
+    /// price then, which a host may have raised: checked as listed, or
+    /// as it comes up, and released when more than allowed.
+    #[tokio::test]
+    async fn one_told_by_id_dearer_than_offered_is_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let (vast, vb) = market("vast", true, vec![offer("1", 0.2)]);
+        vb.lock().unwrap().dearer = Some(0.9);
+        let f = fleet(dir.path(), vec![vast], policy(3));
+        let e = f.rent(&[]).await.unwrap_err().to_string();
+        assert!(e.contains("more than allowed"), "{e}");
+        assert_eq!(vb.lock().unwrap().released, ["vast1"]);
+        assert!(f.held().unwrap().is_empty());
+
+        // Listed only later: refused as it comes up.
+        let dir = tempfile::tempdir().unwrap();
+        let (vast, vb) = market("vast", true, vec![offer("2", 0.2)]);
+        let f = fleet(dir.path(), vec![vast], policy(3));
+        let m = f.rent(&[]).await.unwrap();
+        vb.lock().unwrap().rentals[0].usd_hour = 0.9;
+        let e = f.wait_up(&m).await.unwrap_err().to_string();
+        assert!(e.contains("more than allowed"), "{e}");
+        assert_eq!(vb.lock().unwrap().released, ["vast1"]);
     }
 
     #[test]

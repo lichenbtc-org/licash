@@ -1438,7 +1438,9 @@ fits among all.
 
 - `--rent-machines N` (1): the most machines rented at once. Fixed: the hub
   never rents more, and admits only what these and its own prover can make.
-- `--rent-usd-hour` (1.0): the most a machine may cost an hour.
+- `--rent-usd-hour` (1.0): the most a machine may cost an hour, as billed:
+  one its host repriced between the offer and the rent is released once
+  listed, at most a few minutes of it paid.
 - `--rent-gpu` (`RTX 3090,RTX 4090`, those tested): the GPU models a machine
   may have, as parts of their names. A machine also needs 24 GB of GPU
   memory, 64 GB of memory and 16 threads (the Groth16 wrap runs on its CPU).
