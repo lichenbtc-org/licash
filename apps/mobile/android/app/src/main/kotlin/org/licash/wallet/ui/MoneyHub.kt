@@ -26,6 +26,7 @@ import org.licash.core.Activity
 import org.licash.core.Contract
 import org.licash.core.ContractQuote
 import org.licash.core.ContractState
+import org.licash.core.ForceCloseFees
 import org.licash.core.Holding
 import org.licash.core.Notes
 import org.licash.core.PaidContractQuote
@@ -84,7 +85,9 @@ internal fun HubPage(
     var paying by remember { mutableStateOf(false) }
     var ending by remember { mutableStateOf<Contract?>(null) }
     var forcing by remember { mutableStateOf<Contract?>(null) }
-    var shortfall by remember { mutableStateOf<ULong?>(null) }
+    // The fees of the one forced, once checked, and whether they were read.
+    var fees by remember { mutableStateOf<ForceCloseFees?>(null) }
+    var feesRead by remember { mutableStateOf(false) }
     // How long the one forced takes at most, as signed, once read.
     var exitBlocks by remember { mutableStateOf<UInt?>(null) }
     // A close of `ending` or `forcing`, asked and not done: the sheet may be left, it goes on.
@@ -365,13 +368,17 @@ internal fun HubPage(
     forcing?.let { c ->
         LaunchedEffect(c.id) {
             exitBlocks = null
-            shortfall = engine.challengeShortfall(c.id).getOrNull()
+            fees = null
+            feesRead = false
+            fees = engine.forceCloseFees(c.id).getOrNull()
+            feesRead = true
             exitBlocks = engine.contractSafety(c.id).getOrNull()?.exitBlocks
         }
         ForceSheet(
             c,
             held / MSAT_PER_SAT,
-            shortfall,
+            fees,
+            feesRead,
             exitBlocks = exitBlocks,
             trying = triesDisputes(ui.developer, ui.network),
             busy = closing,
@@ -384,7 +391,7 @@ internal fun HubPage(
                     engine.forceClose(c.id, trial).await()
                         .onSuccess {
                             forcing = null
-                            shortfall = null
+                            fees = null
                             feel.confirm()
                         }
                         .onFailure {
@@ -396,7 +403,7 @@ internal fun HubPage(
             },
             dismiss = {
                 forcing = null
-                shortfall = null
+                fees = null
                 closeError = null
             },
         )

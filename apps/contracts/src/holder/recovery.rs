@@ -56,6 +56,16 @@ pub fn challenge_reserve(rate: FeeRate, bound: Option<Amount>) -> Amount {
     bound.map_or(need, |bound| need.min(bound))
 }
 
+/// The rate, in sat/vB, a challenge and its fee child pay together, the
+/// child of `coin`, her coin for it, paying no more than `bound` (what the
+/// challenge wins, if known): to tell her, before she forces a close, how
+/// high the chain's rates may be for a challenge to get in.
+pub fn challenge_rate(coin: Amount, bound: Option<Amount>) -> f64 {
+    let child = bound.map_or(coin, |bound| coin.min(bound));
+    let paid = child.checked_add(CHALLENGE_PAID).unwrap_or(Amount::MAX);
+    paid.to_sat() as f64 / CHALLENGE_VB as f64
+}
+
 /// The most a challenge of contract `id` in `wallet_file` can win before
 /// it is forced closed: its cap claimed whole, and the hub's reserve. None
 /// if its opening cannot be read: no bound.
@@ -3998,6 +4008,17 @@ mod tests {
         // A rate past reckoning: the bound, if any.
         let wild = FeeRate::from_sat_per_kwu(u64::MAX);
         assert_eq!(challenge_reserve(wild, Some(sat(285_000))), sat(285_000));
+    }
+
+    #[test]
+    fn a_challenge_pays_its_floor_and_what_her_coin_adds_up_to_what_it_wins() {
+        let sat = Amount::from_sat;
+        // Her coin of 64,000 sat and its 20,000: 4 sat/vB over 21,000 vB.
+        assert_eq!(challenge_rate(sat(64_000), None), 4.0);
+        // No coin: its floor alone, under 1 sat/vB of the whole.
+        assert!(challenge_rate(Amount::ZERO, None) < 1.0);
+        // Her coin above what it wins: the child pays no more than that.
+        assert_eq!(challenge_rate(sat(1_000_000), Some(sat(64_000))), 4.0);
     }
 
     #[test]

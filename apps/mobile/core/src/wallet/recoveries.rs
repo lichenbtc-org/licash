@@ -9,10 +9,10 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bitcoin::{BlockHash, FeeRate};
+use bitcoin::{Amount, BlockHash, FeeRate};
 use licash_contracts::holder::recovery::{self, Stage};
-use licash_contracts::holder::Chain as _;
-use licash_wallet::Blocks as _;
+use licash_contracts::holder::{self, Chain as _};
+use licash_wallet::{Blocks as _, Transport};
 
 use super::Wallet;
 use crate::{chain::Chain, ChainSource, LicashError};
@@ -235,6 +235,111 @@ impl From<DisputeTrial> for recovery::Trial {
     }
 }
 
+/// How a fee her wallet pays at most stands against the rates the chain
+/// asks now, as the explorer recommends them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum FeeCheck {
+    /// The explorer not asked, or not answering: nothing known.
+    Unchecked,
+    /// At its rate for the next hour at least.
+    Enough,
+    /// Below its rate for the next hour: in, but slowly, if at all soon.
+    Tight,
+    /// Below the least it relays: not in at all at these rates.
+    Insufficient,
+}
+
+/// The fees of a forced close, checked before it: the rates, in sat/vB.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct ForceCloseFees {
+    /// The explorer's least rate and its rate for the next hour, if read.
+    pub minimum_rate: Option<f64>,
+    pub hour_rate: Option<f64>,
+    /// The most her publication pays of her reserve in the contract; her
+    /// coins on Bitcoin may add to it.
+    pub publication_rate: f64,
+    pub publication: FeeCheck,
+    /// The most a challenge and its fee child pay together, of her largest
+    /// coin, should the hub prove falsely.
+    pub challenge_rate: f64,
+    pub challenge: FeeCheck,
+    /// The least, in sat, a coin of hers besides her others should hold
+    /// for a challenge's fee, at the rate of the chain's last blocks, if
+    /// she holds none: without it, a challenge pays what her coins hold.
+    pub challenge_shortfall: Option<u64>,
+}
+
+impl ForceCloseFees {
+    /// Of the explorer's `rates` (least, next hour), if read, and what
+    /// her publication and challenge pay at most.
+    fn of(
+        rates: Option<(f64, f64)>,
+        publication_rate: f64,
+        challenge_rate: f64,
+        challenge_shortfall: Option<u64>,
+    ) -> Self {
+        let check = |pays: f64| match rates {
+            None => FeeCheck::Unchecked,
+            Some((least, _)) if pays < least => FeeCheck::Insufficient,
+            Some((_, hour)) if pays < hour => FeeCheck::Tight,
+            Some(_) => FeeCheck::Enough,
+        };
+        Self {
+            minimum_rate: rates.map(|(least, _)| least),
+            hour_rate: rates.map(|(_, hour)| hour),
+            publication_rate,
+            publication: check(publication_rate),
+            challenge_rate,
+            challenge: check(challenge_rate),
+            challenge_shortfall,
+        }
+    }
+}
+
+/// How long the explorer is waited on: a check, not what a close waits for.
+const EXPLORER_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The rates the explorer at `base` recommends, its least and its next
+/// hour's, through `wallet`'s transport: none if it does not answer them.
+async fn recommended<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    base: &str,
+) -> Option<(f64, f64)> {
+    let url = format!("{}/api/v1/fees/recommended", base.trim_end_matches('/'));
+    let asked = wallet.transport().request(&url, None);
+    let answer = match tokio::time::timeout(EXPLORER_WAIT, asked).await {
+        Ok(Ok(answer)) if answer.status == 200 => answer,
+        Ok(Ok(answer)) => {
+            tracing::info!(url, status = answer.status, "no fee rates of the explorer");
+            return None;
+        }
+        Ok(Err(e)) => {
+            tracing::info!(url, "no fee rates of the explorer: {e}");
+            return None;
+        }
+        Err(_) => {
+            tracing::info!(url, "no fee rates of the explorer in time");
+            return None;
+        }
+    };
+    rates_of(&answer.body)
+}
+
+/// The least rate and the next hour's of a mempool explorer's answer to
+/// `/api/v1/fees/recommended`, if it reads as rates.
+fn rates_of(body: &[u8]) -> Option<(f64, f64)> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Recommended {
+        minimum_fee: f64,
+        hour_fee: f64,
+    }
+    let r: Recommended = serde_json::from_slice(body).ok()?;
+    let rate = |r: f64| (r.is_finite() && r > 0.0).then_some(r);
+    let least = rate(r.minimum_fee)?;
+    Some((least, rate(r.hour_fee)?.max(least)))
+}
+
 /// Forced closes.
 #[uniffi::export]
 impl Wallet {
@@ -266,25 +371,40 @@ impl Wallet {
         Ok(shown(&forced))
     }
 
-    /// The least, in sat, a coin of hers on Bitcoin besides her others
-    /// should hold before she forces a contract closed, if she holds none:
-    /// should the hub prove falsely, her challenge's fee comes of it, at
-    /// the rate of `chain`'s last blocks. Without it, a challenge pays
-    /// what her coins hold, and may come too late. Of contract `id` (in
-    /// hex): no more than its challenge can win.
-    pub fn challenge_shortfall(
+    /// The fees of forcing contract `id` (in hex) closed, checked before she
+    /// does: its publication's, of her reserve in it, and a challenge's,
+    /// of her largest coin on Bitcoin, against the rates `explorer` (its
+    /// base URL, the one she chose, none to check nothing) recommends now,
+    /// asked through the wallet's own route (Tor, if on). A warning, never
+    /// a refusal. With the least coin to set aside for a challenge at the
+    /// rate of `chain`'s last blocks if she holds none, as before.
+    pub fn force_close_fees(
         &self,
         chain: Arc<dyn ChainSource>,
         id: String,
-    ) -> Result<Option<u64>, LicashError> {
+        explorer: Option<String>,
+    ) -> Result<ForceCloseFees, LicashError> {
         let id = contract_id(&id)?;
         let chain = Chain(chain, self.wallet.network());
-        let rate = self.runtime.block_on(rate(&chain));
         let (file, tip) = (self.wallet.path(), self.tip());
-        let bound = recovery::challenge_bound_of(&self.wallet, file, &id, tip);
-        let short =
-            recovery::challenge_shortfall(&self.wallet, file, rate, bound).map_err(failed)?;
-        Ok(short.map(|a| a.to_sat()))
+        let inspected = holder::inspect(&self.wallet, file, &id, tip).map_err(failed)?;
+        let bound = Amount::from_sat(u64::from(inspected.claim_limit) + inspected.hub_reserve);
+        let rate = self.runtime.block_on(rate(&chain));
+        let shortfall = recovery::challenge_shortfall(&self.wallet, file, rate, Some(bound))
+            .map_err(failed)?
+            .map(|a| a.to_sat());
+        let coins = holder::coins(&self.wallet, file).map_err(failed)?;
+        let largest = Amount::from_sat(coins.first().map_or(0, |c| c.value));
+        let rates = match explorer {
+            Some(base) => self.runtime.block_on(recommended(&self.wallet, &base)),
+            None => None,
+        };
+        Ok(ForceCloseFees::of(
+            rates,
+            inspected.forced_close_rate,
+            recovery::challenge_rate(largest, Some(bound)),
+            shortfall,
+        ))
     }
 
     /// Close contract `id` (in hex) early with its hub, cooperatively, and
@@ -420,6 +540,41 @@ impl Wallet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_explorers_rates_read_as_its_least_and_its_hours() {
+        let body = br#"{"fastestFee":5,"halfHourFee":4,"hourFee":3,"economyFee":2,"minimumFee":1}"#;
+        assert_eq!(rates_of(body), Some((1.0, 3.0)));
+        // Of fractions, as newer explorers answer.
+        let body = br#"{"hourFee":1.5,"minimumFee":0.1}"#;
+        assert_eq!(rates_of(body), Some((0.1, 1.5)));
+        // An hour's below its least: its least.
+        assert_eq!(
+            rates_of(br#"{"hourFee":1,"minimumFee":2}"#),
+            Some((2.0, 2.0))
+        );
+        // Not rates: none.
+        assert_eq!(rates_of(b"<html>"), None);
+        assert_eq!(rates_of(br#"{"hourFee":3}"#), None);
+        assert_eq!(rates_of(br#"{"hourFee":3,"minimumFee":0}"#), None);
+    }
+
+    #[test]
+    fn a_forced_closes_fees_are_enough_tight_or_insufficient_against_the_explorers_rates() {
+        let fees = ForceCloseFees::of(Some((2.0, 10.0)), 12.0, 5.0, None);
+        assert_eq!(fees.publication, FeeCheck::Enough);
+        assert_eq!(fees.challenge, FeeCheck::Tight);
+        let fees = ForceCloseFees::of(Some((2.0, 10.0)), 10.0, 1.9, Some(64_000));
+        assert_eq!(fees.publication, FeeCheck::Enough);
+        assert_eq!(fees.challenge, FeeCheck::Insufficient);
+        assert_eq!(fees.challenge_shortfall, Some(64_000));
+        // Not read: nothing known, nothing said of the rates.
+        let fees = ForceCloseFees::of(None, 0.5, 0.5, None);
+        assert_eq!(
+            (fees.publication, fees.challenge, fees.minimum_rate),
+            (FeeCheck::Unchecked, FeeCheck::Unchecked, None)
+        );
+    }
 
     /// The app's stages of a forced close the hub answered: its proof
     /// awaited, posted, challenged, paid.

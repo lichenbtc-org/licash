@@ -43,6 +43,8 @@ import org.licash.core.ContractSafety
 import org.licash.core.ContractInspection
 import org.licash.core.ContractState
 import org.licash.core.DisputeTrial
+import org.licash.core.FeeCheck
+import org.licash.core.ForceCloseFees
 import org.licash.core.Network
 import org.licash.core.OpeningStep
 import org.licash.core.Recovery
@@ -377,8 +379,8 @@ internal fun GiveUpSheet(recovery: Recovery?, busy: Boolean, confirm: () -> Unit
 
 /**
  * What forcing a protection closed does, before it is done: for a hub that
- * stopped answering only, and final once its request is signed. With the
- * `shortfall` of her coins for a challenge's fee, if she holds none.
+ * stopped answering only, and final once its request is signed. With what
+ * its `fees`, once `feesRead`, warn of ([forceFeeWarnings]).
  *
  * Where `trying` (advanced mode, on a test network), what it tries of a
  * dispute: three switches, each off until turned, passed to `force`.
@@ -387,7 +389,8 @@ internal fun GiveUpSheet(recovery: Recovery?, busy: Boolean, confirm: () -> Unit
 internal fun ForceSheet(
     c: Contract,
     held: ULong,
-    shortfall: ULong?,
+    fees: ForceCloseFees?,
+    feesRead: Boolean,
     busy: Boolean,
     error: String?,
     wait: Wait,
@@ -409,14 +412,7 @@ internal fun ForceSheet(
                 "Your ${sat(claimed)} there leave your balance and are claimed onchain, " +
                 "back onchain $back if the hub stays silent. Its fees come from your reserve in the contract.",
         )
-        if (shortfall != null) {
-            Say(
-                "Keep a coin of at least ${sat(shortfall)} onchain besides your others first: should the hub " +
-                    "prove falsely, your challenge's fee comes from it, set aside until the close is over. " +
-                    "Without it, notes of yours are cashed out for it while you are online, " +
-                    "else a challenge pays what your coins hold, and may come too late.",
-            )
-        }
+        if (feesRead) forceFeeWarnings(fees).forEach { Say(it) }
         Say("Once its request is signed, it cannot be canceled, even before it is onchain.")
         if (trying) {
             // Tests of disputes, on a test network only: each loses
@@ -456,6 +452,49 @@ internal fun ForceSheet(
         error?.let { Problem(it) }
     }
 }
+
+/**
+ * What to warn of before forcing a protection closed, of its [fees] as
+ * checked: that they could not be, if null (not connected to Bitcoin, or not
+ * read). Warnings only: forcing the close is hers to choose.
+ */
+internal fun forceFeeWarnings(fees: ForceCloseFees?): List<String> {
+    if (fees == null) return listOf("Fees could not be checked now.")
+    val warnings = mutableListOf<String>()
+    val least = fees.minimumRate?.let(::feeRate)
+    val hour = fees.hourRate?.let(::feeRate)
+    val claim = feeRate(fees.publicationRate)
+    when (fees.publication) {
+        FeeCheck.INSUFFICIENT -> warnings += "Fees are high now: your reserve pays the claim up to $claim, " +
+            "below the least the network takes ($least). It waits for fees to fall, unless coins of yours " +
+            "onchain add to it."
+        FeeCheck.TIGHT -> warnings += "Fees are high now: your reserve pays the claim up to $claim, " +
+            "below the $hour to confirm within the hour. It may confirm slowly, unless coins of yours " +
+            "onchain add to it."
+        FeeCheck.UNCHECKED -> warnings += "Network fees could not be checked now: your reserve pays the claim " +
+            "up to $claim."
+        FeeCheck.ENOUGH -> {}
+    }
+    val challenge = feeRate(fees.challengeRate)
+    when (fees.challenge) {
+        FeeCheck.INSUFFICIENT -> warnings += "Should the hub prove falsely, a challenge paid from your largest " +
+            "coin pays up to $challenge, below the least the network takes now ($least)."
+        FeeCheck.TIGHT -> warnings += "Should the hub prove falsely, a challenge paid from your largest coin " +
+            "pays up to $challenge, below the $hour to confirm within the hour now."
+        FeeCheck.UNCHECKED, FeeCheck.ENOUGH -> {}
+    }
+    fees.challengeShortfall?.let {
+        warnings += "Keep a coin of at least ${sat(it)} onchain besides your others first: should the hub " +
+            "prove falsely, your challenge's fee comes from it, set aside until the close is over. " +
+            "Without it, notes of yours are cashed out for it while you are online, " +
+            "else a challenge pays what your coins hold, and may come too late."
+    }
+    return warnings
+}
+
+/** A fee rate, in sat/vB: whole, or to a tenth. */
+internal fun feeRate(rate: Double): String =
+    if (rate == Math.floor(rate)) "${rate.toLong()} sat/vB" else String.format(java.util.Locale.US, "%.1f sat/vB", rate)
 
 /**
  * Whether a force close offers to try a dispute ([ForceSheet]'s `trying`):
