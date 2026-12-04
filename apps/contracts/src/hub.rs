@@ -158,6 +158,14 @@ const SMALL_READING: usize = 32;
 /// answered in.
 const SMALL_WAIT: Duration = Duration::from_secs(5);
 
+/// How many openings' first requests ([`OPEN_BODY`] each) are read at
+/// once, and their next messages ([`STEP_BODY`], 192 MB at most): more
+/// than a source has contract requests in flight (the hub's 8), so that
+/// one stalling its bodies takes neither all of these nor any place to be
+/// answered in.
+const OPEN_READING: usize = 16;
+const STEP_READING: usize = 12;
+
 /// A hub's openings, with its node, whose wallet funds and signs F.
 pub struct Openings {
     data: PathBuf,
@@ -1471,12 +1479,26 @@ pub fn router(openings: Arc<Openings>) -> Router {
         let limit = Arc::new(tokio::sync::Semaphore::new(count));
         middleware::from_fn_with_state((limit, time, time), admit)
     };
-    // Small: each body bounded and read first, within its time.
+    // Each body bounded and read first, within its time, before one of
+    // `count` places to be answered in is waited for.
+    let read_first = |reading, count, body_time, wait, max| {
+        let admitted = ReadFirst {
+            reading: Arc::new(tokio::sync::Semaphore::new(reading)),
+            limit: Arc::new(tokio::sync::Semaphore::new(count)),
+            body_time,
+            wait,
+        };
+        let admitted = middleware::from_fn_with_state(admitted, admit_read);
+        (DefaultBodyLimit::max(max), admitted)
+    };
     let small = |count| {
-        let reading = Arc::new(tokio::sync::Semaphore::new(SMALL_READING));
-        let limit = Arc::new(tokio::sync::Semaphore::new(count));
-        let admitted = middleware::from_fn_with_state((reading, limit), admit_small);
-        (DefaultBodyLimit::max(SMALL_BODY), admitted)
+        read_first(
+            SMALL_READING,
+            count,
+            SMALL_BODY_TIME,
+            SMALL_WAIT,
+            SMALL_BODY,
+        )
     };
     let router = Router::new();
     #[cfg(feature = "forced-disputes")]
@@ -1485,11 +1507,11 @@ pub fn router(openings: Arc<Openings>) -> Router {
         .route(QUOTE, get(quote).layer(budget(2, REQUEST_TIME)))
         .route(
             OPEN,
-            post(open).layer((budget(2, REQUEST_TIME), DefaultBodyLimit::max(OPEN_BODY))),
+            post(open).layer(read_first(OPEN_READING, 2, REQUEST_TIME, WAIT, OPEN_BODY)),
         )
         .route(
             STEP,
-            post(step).layer((budget(2, REQUEST_TIME), DefaultBodyLimit::max(STEP_BODY))),
+            post(step).layer(read_first(STEP_READING, 2, REQUEST_TIME, WAIT, STEP_BODY)),
         )
         // A holder uploads three at a time: two holders at once.
         .route(INSTANCE, post(instance).layer(budget(6, INSTANCE_TIME)))
@@ -1533,12 +1555,32 @@ async fn admit(
     held_until_sent(response, permit, until)
 }
 
-/// A small request: its body read whole (at most [`SMALL_BODY`], within
-/// [`SMALL_BODY_TIME`]) if `reading` has a place free, then answered once
-/// `limit` has one ([`SMALL_WAIT`]), held until its answer is sent or
-/// [`REQUEST_TIME`] passed.
-async fn admit_small(
-    State((reading, limit)): State<(Arc<tokio::sync::Semaphore>, Arc<tokio::sync::Semaphore>)>,
+/// The places of a route whose bodies are read before it is answered
+/// ([`admit_read`]).
+#[derive(Clone)]
+struct ReadFirst {
+    /// A place for each body read at once.
+    reading: Arc<tokio::sync::Semaphore>,
+    /// A place for each request answered at once.
+    limit: Arc<tokio::sync::Semaphore>,
+    /// How long a body may take to arrive.
+    body_time: Duration,
+    /// How long a request whose body arrived waits for a place in `limit`.
+    wait: Duration,
+}
+
+/// A request whose body is read whole (at most its route's
+/// [`DefaultBodyLimit`], within `body_time`) if `reading` has a place
+/// free, then answered once `limit` has one (within `wait`), held until
+/// its answer is sent or [`REQUEST_TIME`] passed: a client stalling its
+/// body never holds a place to be answered in.
+async fn admit_read(
+    State(ReadFirst {
+        reading,
+        limit,
+        body_time,
+        wait,
+    }): State<ReadFirst>,
     request: Request,
     next: Next,
 ) -> Response {
@@ -1553,13 +1595,13 @@ async fn admit_small(
     let Ok(read) = reading.try_acquire_owned() else {
         return busy();
     };
-    let (parts, body) = within(request, SMALL_BODY_TIME).into_parts();
+    let (parts, body) = within(request, body_time).into_parts();
     let body = match Bytes::from_request(Request::from_parts(parts.clone(), body), &()).await {
         Ok(body) => body,
         Err(e) => return e.into_response(),
     };
     drop(read);
-    let Ok(Ok(permit)) = tokio::time::timeout(SMALL_WAIT, limit.acquire_owned()).await else {
+    let Ok(Ok(permit)) = tokio::time::timeout(wait, limit.acquire_owned()).await else {
         return busy();
     };
     let until = tokio::time::Instant::now() + REQUEST_TIME;
@@ -1935,6 +1977,55 @@ mod tests {
                 "{}",
                 refused.reason
             );
+        }
+    }
+
+    /// Bodies are read before a place to be answered in is taken: clients
+    /// stalling theirs (as many as a source may send) leave the places of
+    /// an opening's routes to others, and one too long is refused unread.
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_body_never_holds_a_place_to_be_answered_in() {
+        use axum::http::Request as HttpRequest;
+
+        let state = ReadFirst {
+            reading: Arc::new(tokio::sync::Semaphore::new(STEP_READING)),
+            limit: Arc::new(tokio::sync::Semaphore::new(2)),
+            body_time: REQUEST_TIME,
+            wait: WAIT,
+        };
+        let limit = state.limit.clone();
+        let app = Router::new()
+            .route(
+                "/",
+                post(|body: Bytes| async move { body.len().to_string() }),
+            )
+            .layer((
+                DefaultBodyLimit::max(16),
+                middleware::from_fn_with_state(state, admit_read),
+            ));
+        let stalled =
+            || Body::from_stream(futures_util::stream::pending::<Result<Bytes, std::io::Error>>());
+        let mut stalling = Vec::new();
+        for _ in 0..8 {
+            let app = app.clone();
+            let request = HttpRequest::post("/").body(stalled()).unwrap();
+            stalling.push(tokio::spawn(app.oneshot(request)));
+        }
+        tokio::task::yield_now().await;
+        assert_eq!(limit.available_permits(), 2);
+        let request = HttpRequest::post("/").body(Body::from("hello")).unwrap();
+        let answered = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(answered.status(), StatusCode::OK);
+        let long = HttpRequest::post("/")
+            .body(Body::from([0u8; 17].to_vec()))
+            .unwrap();
+        let refused = app.clone().oneshot(long).await.unwrap();
+        assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        // The stalled ones time out, never answered.
+        tokio::time::sleep(REQUEST_TIME + Duration::from_secs(1)).await;
+        for stalled in stalling {
+            let response = stalled.await.unwrap().unwrap();
+            assert_ne!(response.status(), StatusCode::OK);
         }
     }
 
