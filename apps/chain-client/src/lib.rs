@@ -185,6 +185,10 @@ fn client() -> anyhow::Result<reqwest::Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     Ok(reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
+        // A source is asked at its URL alone: one redirecting elsewhere
+        // (another host, a private one, plain HTTP) is answered as an
+        // error, never followed.
+        .redirect(reqwest::redirect::Policy::none())
         // The major version alone: no server learns which release it runs.
         .user_agent(concat!(
             "licash-chain-client/",
@@ -902,7 +906,9 @@ impl Source {
                 .map_err(|e| anyhow::anyhow!("{self}: {}", failed(e)))?;
             let status = response.status();
             if let Some(wait) = throttled(&response, backoff) {
-                if waited + wait <= MOST_THROTTLED {
+                // Checked: a `Retry-After` as long as any number is no
+                // panic, but a wait longer than allowed.
+                if waited.checked_add(wait).is_some_and(|w| w <= MOST_THROTTLED) {
                     tokio::time::sleep(wait).await;
                     waited += wait.max(Duration::from_secs(1));
                     backoff = (backoff * 2).min(MOST_BACKOFF);

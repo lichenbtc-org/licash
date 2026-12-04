@@ -471,6 +471,29 @@ async fn at_once_tip() -> Response {
     (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "0")]).into_response()
 }
 
+/// Times the Esplora asking for the longest wait there is was asked.
+static OVERFLOWING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One asking to be asked again at once, then after the longest wait
+/// a number says.
+async fn overflowing_tip() -> Response {
+    let wait = match OVERFLOWING.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+        0 => "0".to_owned(),
+        _ => u64::MAX.to_string(),
+    };
+    (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, wait)]).into_response()
+}
+
+/// A source redirecting every request to the same server's Esplora tip
+/// (as it could to any other host): with the request's method kept.
+async fn redirecting() -> Response {
+    (
+        StatusCode::TEMPORARY_REDIRECT,
+        [(header::LOCATION, "/api/blocks/tip/height")],
+    )
+        .into_response()
+}
+
 /// One asking to be asked again only in an hour.
 async fn refusing_tip() -> Response {
     (
@@ -642,6 +665,9 @@ async fn serve(
         .route("/throttled/api/block-height/{height}", get(esplora_hash))
         .route("/refusing/api/blocks/tip/height", get(refusing_tip))
         .route("/at-once/api/blocks/tip/height", get(at_once_tip))
+        .route("/overflow/api/blocks/tip/height", get(overflowing_tip))
+        .route("/redirect/api/blocks/tip/height", get(redirecting))
+        .route("/redirect", post(redirecting))
         .route("/api/txs/package", post(esplora_package))
         .route("/api/fee-estimates", get(esplora_fees))
         .route("/api/address/{address}/utxo", get(esplora_utxo))
@@ -1159,6 +1185,32 @@ async fn an_esplora_limiting_its_rate_is_asked_again_as_it_tells() {
     assert!(error.contains("429"), "{error}");
     let asked = AT_ONCE.load(std::sync::atomic::Ordering::SeqCst);
     assert!((100..=125).contains(&asked), "{asked}");
+    // Asked, after a wait, to wait as long as any number says: refused,
+    // not a panic adding it to the time waited.
+    let overflowing: Source = format!("esplora+http://{address}/overflow/api")
+        .parse()
+        .unwrap();
+    let error = format!("{:#}", overflowing.tip().await.unwrap_err());
+    assert!(error.contains("429"), "{error}");
+    assert_eq!(OVERFLOWING.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// A source redirecting a request, as to a private host, is refused,
+/// never followed: a node's POST and an Esplora's GET alike.
+#[tokio::test]
+async fn a_redirect_is_never_followed() {
+    let blocks = mine(4);
+    let address = serve(blocks, PASSWORD, None).await;
+    let esplora: Source = format!("esplora+http://{address}/redirect/api")
+        .parse()
+        .unwrap();
+    let error = format!("{:#}", esplora.tip().await.unwrap_err());
+    assert!(error.contains("307"), "{error}");
+    let node: Source = format!("http://user:p%40ss%20w@{address}/redirect")
+        .parse()
+        .unwrap();
+    let error = format!("{:#}", node.tip().await.unwrap_err());
+    assert!(error.contains("307"), "{error}");
 }
 
 #[tokio::test]
