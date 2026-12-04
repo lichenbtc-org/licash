@@ -105,10 +105,10 @@ something is going on, at most one suggested next step, Receive and Send.
 The balance counts the reserve of each contract whose price is paid (its
 funding spending her coin, or buried) until it is over or a forced close
 past giving up spends it on fees: hers, on Bitcoin, but not to spend until
-it ends, so opening a contract takes only its cost from the balance. The
-gauge draws it in its own color within what is protected, and a line under
-it says it in words ("25,000 sat in reserve"); behind the balance it is a
-row of its own, "In reserve", apart from what contracts cover. A payment
+it ends, so opening a contract takes only its cost from the balance. Home
+counts it as protected without saying it apart; behind the balance it is a
+row of its own, "In reserve", in its own color on the bar there, apart from
+what contracts cover. A payment
 finding too little says the reserve counted is not to spend. Each
 contract's reserve is read from its stored terms, never fetched; one this
 build cannot read (opened under RISC Zero) is not counted. Balance samples

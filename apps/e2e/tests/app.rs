@@ -1850,12 +1850,14 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.scroll_to_id("close-contract").await?;
     phone.back_to("onchain").await?;
 
-    // Its notes protected; nothing left on Bitcoin, its coin spent whole.
+    // Its notes protected; nothing left on Bitcoin, its coin spent whole;
+    // its reserve in the balance, a row of its own behind it alone.
     let protected = until("its notes protected", 30, || async {
         let views = phone.views().await?;
         let of = |id: &str| views.iter().find(|v| v.id == id).map(|v| amount(&v.text));
         let (protected, onchain) = (of("protected"), of("onchain"));
-        Ok(protected.filter(|&p| p > 0 && onchain == Some(0)))
+        let reserved = of("reserve-held") == Some(RESERVE);
+        Ok(protected.filter(|&p| p > 0 && onchain == Some(0) && reserved))
     })
     .await?;
     let now_msat = msat_amount(&phone.by_id("credit", 10).await?.text);
@@ -1895,14 +1897,8 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         "{:?} on Home with a contract protecting, {now} on credit",
         share.text
     );
-    // Its reserve said apart under it: in the balance, not to spend.
-    phone
-        .tagged(
-            "reserve",
-            &format!("{} sat in reserve", digits(RESERVE)),
-            30,
-        )
-        .await?;
+    // Its reserve counted, never said apart on Home.
+    ensure!(!phone.has("reserve").await?, "the reserve said on Home");
     // What it took from her Bitcoin in the history, as paid once its
     // funding confirmed: its cost and its reserve, hers, itemized below
     // from its stored terms; not her part, which is still hers.

@@ -104,10 +104,7 @@ fun counterpart(kind: Kind, contact: String?): String? = contact?.let { if (kind
 fun protection(balance: Balance): Protection =
     Protection(balance.total - balance.credit, balance.credit, satToMsat(balance.reserved))
 
-/** Its reserves in contracts, said under Home's gauge: none if none. */
-fun reserveLine(held: Protection): String? = held.reserved.takeIf { it > 0uL }?.let { "${msat(it)} $IN_RESERVE" }
-
-/** What a reserve held in a contract is called beside the balance. */
+/** What a reserve held in a contract is called where what joins the balance is said. */
 const val IN_RESERVE = "in reserve"
 
 /**
