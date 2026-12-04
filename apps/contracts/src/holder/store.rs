@@ -248,9 +248,14 @@ pub struct Contract {
 
 impl Contract {
     /// Whether it protects notes now: F buried, its assertion deadline
-    /// ahead of `tip`, not closed early.
+    /// ahead of `tip`, not closed early, nor forced closed past giving up.
+    /// One forced closed that may still be given up is: her notes come
+    /// back to it if she does.
     pub fn live(&self, tip: u32) -> bool {
-        self.fate == Some(Fate::Live) && tip < self.assert_height && self.folded.is_none()
+        self.fate == Some(Fate::Live)
+            && tip < self.assert_height
+            && self.folded.is_none()
+            && !self.forced
     }
 
     /// Whether it is at the hub reached at any of `urls`.
@@ -1213,15 +1218,19 @@ mod tests {
         store.insert(&new(1, coin(0))).unwrap();
         store.set_fate(&[1; 32], Fate::Live).unwrap();
         let forced = |store: &Store| store.list().unwrap()[0].forced;
-        // None started, then one that may still be given up: not forced.
-        assert!(!forced(&store));
+        let live = |store: &Store| store.list().unwrap()[0].live(300);
+        // None started, then one that may still be given up: not forced,
+        // and live, as giving it up gives her notes back to protect.
+        assert!(!forced(&store) && live(&store));
         assert!(store.start_recovery(&[1; 32], 2, "claimed", b"s").unwrap());
-        assert!(!forced(&store));
-        // Past giving up: forced, at any stage after, and for good.
+        assert!(!forced(&store) && live(&store));
+        // Past giving up: forced, at any stage after, and for good. It
+        // protects nothing again, nor is it over: its recovery carries on.
         assert!(store
             .save_recovery(&[1; 32], ("claimed", b"s"), "requested", true, b"t")
             .unwrap());
-        assert!(forced(&store));
+        assert!(forced(&store) && !live(&store));
+        assert!(!store.list().unwrap()[0].over(300));
         assert!(store
             .save_recovery(&[1; 32], ("requested", b"t"), "done", false, b"u")
             .unwrap());
