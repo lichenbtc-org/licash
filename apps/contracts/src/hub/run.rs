@@ -331,6 +331,7 @@ impl Openings {
                 let inserted = {
                     let store = self.store();
                     admits(&store)?;
+                    self.live_room(&store)?;
                     store
                         .insert(
                             &id,
@@ -351,6 +352,22 @@ impl Openings {
             }
         };
         self.effects(id, hub, out, last, ctx).await
+    }
+
+    /// Refused if `store`, held, counts as many contracts live (signed and
+    /// not ended, or under way) as the hub opens at most: a new opening's
+    /// last check, under the same hold as its insertion, so that two begun
+    /// at once never both pass [`Openings::step_now`] past the most.
+    fn live_room(&self, store: &Store) -> Result<(), Refused> {
+        let signed = store.signed_ids().map_err(Refused::unavailable)?.len();
+        let live = signed + store.under_way().map_err(Refused::unavailable)?;
+        let max = self.max_live.load(std::sync::atomic::Ordering::Relaxed);
+        match terms::step(live, max) {
+            Some(_) => Ok(()),
+            None => Err(Refused::unavailable(format!(
+                "the hub has {live} contracts live, its most: later"
+            ))),
+        }
     }
 
     /// Carry out effects only after artifacts and state are durable.
@@ -649,6 +666,33 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    /// The last check before an opening is stored counts, under the
+    /// store's hold, those stored meanwhile: one more than the most live is
+    /// refused there, however many passed the check at its start.
+    #[test]
+    fn an_opening_is_stored_only_while_fewer_than_the_most_are_live() {
+        use crate::hub::tests::{deposit, funded, test_openings};
+        let dir = tempfile::tempdir().unwrap();
+        let openings = test_openings(dir.path());
+        openings.limit_live(2);
+        for n in 0..2u8 {
+            let store = openings.store();
+            assert!(openings.live_room(&store).is_ok(), "{n}");
+            let id = [n; 32];
+            let at = deposit(u32::from(n));
+            store
+                .insert(&id, 0, true, false, &at, &[0; 32], funded())
+                .unwrap();
+            if n == 0 {
+                store.save(&id, 0, true, &[0; 32], funded()).unwrap();
+            }
+        }
+        let refused = openings.live_room(&openings.store()).unwrap_err();
+        assert_eq!(refused.status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        openings.store().end(&[0; 32], 100).unwrap();
+        assert!(openings.live_room(&openings.store()).is_ok());
+    }
 
     #[test]
     fn a_new_opening_needs_both_bytes_and_a_share_of_the_disk_free() {
