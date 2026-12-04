@@ -2194,7 +2194,7 @@ async fn a_close_deposit_given_up_unbound_is_let_go_of_once_its_contract_ended()
     let mut again = body.clone();
     again.close = Some(licash_api::CloseTerms {
         until: net.height() + 100,
-        ..body.close.clone().unwrap()
+        ..body.close.unwrap()
     });
     net.deposits.deposit(&body, None).await.unwrap_err();
     net.deposits.deposit(&again, None).await.unwrap();
