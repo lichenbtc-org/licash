@@ -1856,7 +1856,8 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         Ok(protected.filter(|&p| p > 0 && onchain == Some(0)))
     })
     .await?;
-    let now = amount(&phone.by_id("credit", 10).await?.text);
+    let now_msat = msat_amount(&phone.by_id("credit", 10).await?.text);
+    let now = now_msat / 1_000;
     // Said ready once: Home, not again.
     phone.back_to("receive").await?;
     ensure!(!phone.has("setup-ready").await?, "said ready again");
@@ -1873,16 +1874,23 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     eprintln!("{after} held, {protected} protected, {now} on credit");
     // A claim names so many notes at most, 32 or more: the smallest past
     // them are on credit, which the many payments before, and her part's
-    // notes, leave a few of. Nearly all of it is protected, then.
+    // notes, leave a few of, unless the wallet made its notes few first,
+    // by itself once they rested. Nearly all of it is protected, then.
     ensure!(
         now * 100 <= protected,
         "{now} on credit, {protected} protected, {credit} on credit before"
     );
-    // Home says it is protected.
+    // Home says it is protected: all of it with none on credit, else its
+    // share.
     let share = phone.by_id("protection", 10).await?;
+    let says = if now_msat == 0 {
+        share.text == "Protected"
+    } else {
+        share.text.ends_with("% protected")
+    };
     ensure!(
-        share.text.ends_with("% protected"),
-        "{:?} on Home with a contract protecting",
+        says,
+        "{:?} on Home with a contract protecting, {now} on credit",
         share.text
     );
     // Its reserve said apart under it: in the balance, not to spend.
