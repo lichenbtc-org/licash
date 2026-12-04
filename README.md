@@ -81,23 +81,42 @@ headers are checked by their work alone, not by the network's signature of
 each block, so headers that fool a contract's statement cost little to make,
 and a contract's recovery there is only as strong as that work.
 
-- **Android:** install `licash-main.apk` from the
-  [`main-build` release](https://github.com/lichenbtc-org/licash/releases/tag/main-build).
+The public hubs and swap providers on Mutinynet run **beta 1**, whose
+wallets, hubs and providers work together ([releases](docs/releases.md)).
+Coins come free from the [Mutinynet faucet](https://faucet.mutinynet.com).
+
+- **Android:** install `licash-beta-1.apk` from the
+  [`beta-1` release](https://github.com/lichenbtc-org/licash/releases/tag/beta-1).
   On the last slide of the tour, tap "Use a test network", pick Mutinynet,
   create the wallet and use the hub it recommends.
 - **Command line:**
 
   ```sh
-  docker run --rm -it -v licash:/data ghcr.io/lichenbtc-org/licash-wallet init --network signet
-  docker run --rm -it -v licash:/data ghcr.io/lichenbtc-org/licash-wallet \
-    discover --relay wss://relay.primal.net
-  docker run --rm -it -v licash:/data ghcr.io/lichenbtc-org/licash-wallet hub add <URL>
+  alias licash='docker run --rm -it -v licash:/data ghcr.io/lichenbtc-org/licash-wallet:beta-1'
+  licash init --network mutinynet
+  licash discover --relay wss://relay.primal.net
+  licash hub add <URL>
   ```
 
-  See [apps/wallet-cli](apps/wallet-cli/README.md) for receiving and paying.
+  `discover` lists the hubs announced on Nostr; add one (the app
+  recommends the same). See [apps/wallet-cli](apps/wallet-cli/README.md)
+  for receiving and paying.
 - **Everything locally**, with Docker: `apps/e2e/run.sh` brings up a regtest
   network with hubs, a Lightning gateway, swap providers and wallets, and
   runs the end-to-end tests against it.
+
+The newest code is on the rolling
+[`main-build` release](https://github.com/lichenbtc-org/licash/releases/tag/main-build)
+and the `main` images: it changes daily and may not work with the beta's
+hubs.
+
+### Reporting problems
+
+Open an [issue](https://github.com/lichenbtc-org/licash/issues/new/choose)
+with what you did, what you expected and what happened, the version
+(Settings shows the app's, beside its commit) and the network. Include
+the command line's diagnostics (`licash --log text ...`, `RUST_LOG=debug`
+for more), but never your seed or wallet file.
 
 ## Components
 
