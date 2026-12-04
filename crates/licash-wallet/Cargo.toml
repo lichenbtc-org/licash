@@ -22,6 +22,7 @@ tracing = "0.1"
 rand_core.workspace = true
 chacha20poly1305 = "0.10"
 tokio = { version = "1.54", features = ["sync", "time"] }
+url = "2"
 
 [dev-dependencies]
 bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }

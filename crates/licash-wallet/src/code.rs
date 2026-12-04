@@ -20,8 +20,9 @@
 //! - 3, once at most for each hub of type 2: where to reach it, its
 //!   position among them (one byte), its URL's scheme (0 `https://`, 1
 //!   `http://`, of an onion service but on regtest) and the rest of its
-//!   URL, of 1 to 64 printable ASCII characters. Written only while the
-//!   whole stays within 260 bytes.
+//!   URL, of 1 to 64 printable ASCII characters: a host and a path, no
+//!   credentials, query or fragment, and but on regtest a public host.
+//!   Written only while the whole stays within 260 bytes.
 //!
 //! Records of other types are skipped, and locations that are not; a code
 //! of a later version is refused. A
@@ -112,20 +113,26 @@ pub struct LicashCode {
 }
 
 /// The scheme byte and the rest of `url`, as a location on `network`
-/// writes it: none if it can't. Plain HTTP only to an onion service, which
-/// Tor authenticates, but on regtest.
+/// writes it: none if it can't. A host and a path only, never credentials,
+/// a query or a fragment; but on regtest, of a public host
+/// ([`licash_api::host::public_host`]), lest a payee lead its payers to
+/// their own machine or network, and over plain HTTP only to an onion
+/// service, which Tor authenticates.
 fn location(network: ChainProfile, url: &str) -> Option<(u8, &str)> {
     let (scheme, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
         (Some(rest), _) => (0, rest),
         (_, Some(rest)) => (1, rest),
         _ => return None,
     };
-    let host = rest.split(['/', ':']).next().unwrap_or(rest);
-    let plain = scheme == 1 && !host.ends_with(".onion");
     let printable = rest.bytes().all(|b| (0x21..=0x7e).contains(&b));
     let fits = (1..=MAX_LOCATION).contains(&rest.len());
-    (printable && fits && !(plain && network != ChainProfile::Core30DefaultRegtest))
-        .then_some((scheme, rest))
+    let plain_parts = !rest.contains(['?', '#', '@', '\\']);
+    let parsed = url::Url::parse(url).ok()?;
+    let host = parsed.host_str()?;
+    let onion = host.trim_end_matches('.').ends_with(".onion");
+    let reached = network == ChainProfile::Core30DefaultRegtest
+        || ((scheme == 0 || onion) && licash_api::host::public_host(host));
+    (printable && fits && plain_parts && reached).then_some((scheme, rest))
 }
 
 fn network_kind(network: ChainProfile) -> NetworkKind {

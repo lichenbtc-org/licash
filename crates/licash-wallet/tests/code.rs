@@ -308,6 +308,44 @@ fn a_code_says_where_to_reach_its_hubs_while_it_fits() {
     assert_eq!((read.locations.len(), read.hubs.len()), (0, MAX_HUBS));
 }
 
+/// Off regtest, a location is of a public host, its host and path only:
+/// one naming this machine or a private network, or carrying credentials,
+/// a query or a fragment (which a payer would read past, as
+/// `http://127.0.0.1#x.onion`), is neither written nor read.
+#[test]
+fn locations_lead_payers_to_public_hosts_only() {
+    let hub = |n: u8| (2, vec![n; 16]);
+    let location = |index: u8, scheme: u8, rest: &[u8]| (3, [&[index, scheme], rest].concat());
+    let bad: [(u8, &[u8]); 9] = [
+        (1, b"127.0.0.1#x.onion"),
+        (1, b"127.0.0.1/#.onion"),
+        (1, b"10.0.0.1?.onion"),
+        (0, b"127.0.0.1"),
+        (0, b"[::1]:3000"),
+        (0, b"192.168.1.1/licash"),
+        (0, b"169.254.169.254"),
+        (0, b"nas.local"),
+        (0, b"user@hub.example"),
+    ];
+    for (scheme, rest) in bad {
+        let records = [hub(0), hub(1), location(0, scheme, rest)];
+        let text = encoded("tlicash", Fe32::Q, &bytes(3, &records));
+        let read: LicashCode = text.parse().unwrap();
+        assert_eq!(read.locations, [], "{}", String::from_utf8_lossy(rest));
+        let scheme = ["https://", "http://"][scheme as usize];
+        let url = format!("{scheme}{}", String::from_utf8_lossy(rest));
+        let mut code = licash(ChainProfile::Core30Signet, 2);
+        code.locations = vec![(code.hubs[0], url.clone())];
+        let read: LicashCode = code.to_string().parse().unwrap();
+        assert_eq!(read.locations, [], "{url}");
+    }
+    // Of a public host, with a port and a path: kept.
+    let mut code = licash(ChainProfile::Core30Signet, 1);
+    code.locations = vec![(code.hubs[0], "https://hub.example:8443/licash".into())];
+    let read: LicashCode = code.to_string().parse().unwrap();
+    assert_eq!(read.locations, code.locations);
+}
+
 #[test]
 fn locations_not_understood_are_skipped_and_the_rest_read() {
     let hub = |n: u8| (2, vec![n; 16]);
