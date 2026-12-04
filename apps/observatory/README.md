@@ -6,7 +6,9 @@ you can move each way (Licash, onchain, Lightning, between hubs, contract
 protection), for what fee at the amount you pick, with what liquidity, and
 how fees and liquidity went over time; then each hub and swap provider,
 measured moves, and uptime and latency. It finds services on Nostr and
-asks them directly, over Tor, so every service is measured the same way.
+asks them directly, over Tor (its own client, or a Tor daemon's SOCKS port
+with `--proxy socks5h://127.0.0.1:9050`), so every service is measured the
+same way.
 Given a monthly budget, it also moves a small balance of its own between
 them, at random times, to measure whether payments go through and what
 they cost: cheap moves often, dear ones rarely.

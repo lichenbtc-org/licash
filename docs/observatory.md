@@ -13,7 +13,8 @@ licash-observatory --data ./observatory run --network bitcoin,signet,mutinynet
 Each network is served under its name (`/signet`, `/mutinynet`), with a
 switch between them in the header; `/` leads to the first, or to the funded
 one. Each has its own records and, if funded, its own wallet, in
-`<data>/<network>/`; Tor's state is shared in `<data>/tor`. `--hub`,
+`<data>/<network>/`; Tor's state is shared in `<data>/tor` (none through a
+Tor daemon, `--proxy`). `--hub`,
 `--provider` and `--relay` name one network's services, so they take one
 network only.
 
@@ -64,7 +65,24 @@ the observatory's address. One probe makes three timings on one connection:
 - **Work**: `GET /v1/info` (or `/v1/swaps/info`) less the round trip, which
   is the time the service took to answer.
 
-Onion URLs are reached the same way. `--direct` reaches services without
+Onion URLs are reached the same way. With `--proxy socks5h://host:port`
+(`LICASH_OBSERVATORY_PROXY`), services, relays and the wallet's hubs are
+reached through a Tor daemon's SOCKS port instead of the observatory's own
+Tor client, which is then not started and keeps no state. Names, onion
+services' included, are resolved by the daemon, and each probe gives
+credentials of its own, so that the daemon takes a circuit of its own for
+it as long as the port isolates streams by credentials (Tor's default,
+`IsolateSOCKSAuth`). The port must be on the same machine or a private
+network: what goes to an onion service crosses to it unencrypted. An
+announced URL naming an address that is not public is not asked of the
+proxy. Only `socks5h` is taken, never `socks5`, so no name is resolved
+outside Tor.
+
+```sh
+licash-observatory --data ./observatory run --network signet --proxy socks5h://127.0.0.1:9050
+```
+
+`--direct` reaches services without
 Tor, for regtest or a VPN of one's own: onion URLs are then skipped, and
 services see the observatory's address. Anyone may announce a URL, so
 outside regtest a direct probe connects only to public addresses, as the
@@ -295,4 +313,6 @@ docker exec -e LICASH_WALLET=/data/signet/wallet.sqlite observatory \
 
 The image listens on `0.0.0.0:8350` and keeps its records, wallet and
 Tor's state in `/data`; point `licash-wallet` in it at the wallet with
-`LICASH_WALLET`.
+`LICASH_WALLET`. To use a Tor daemon on a private Docker network instead,
+add `-e LICASH_OBSERVATORY_PROXY=socks5h://tor:9050` with the daemon's
+`SocksPort 0.0.0.0:9050` reachable from that network only.
