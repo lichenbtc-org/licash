@@ -61,6 +61,9 @@ fn client(proxy: Option<&str>, timeout: Duration) -> anyhow::Result<reqwest::Cli
     let mut client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
         .timeout(timeout)
+        // The hub is asked at its URL alone: a redirect, as to a private
+        // host or plain HTTP, is answered as an error, never followed.
+        .redirect(reqwest::redirect::Policy::none())
         .no_proxy();
     if let Some(proxy) = proxy {
         client = client.proxy(reqwest::Proxy::all(proxy)?);
@@ -75,11 +78,35 @@ async fn status(hub: &str, digest: &[u8; 32], proxy: Option<&str>) -> anyhow::Re
         .send()
         .await?;
     let code = answer.status();
-    let body = answer.text().await?;
+    let body = text(answer).await?;
     if !code.is_success() {
         bail!("{hub}: {code}: {body}");
     }
     Ok(serde_json::from_str(&body)?)
+}
+
+/// The most a hub's answer about a setup is read of, in bytes: a status,
+/// or a refusal's reason, is far shorter.
+const MAX_ANSWER: usize = 64 * 1024;
+
+/// The body of `answer` as text, refused past [`MAX_ANSWER`] bytes: at
+/// once if it says it is longer, else once as much arrived.
+async fn text(mut answer: reqwest::Response) -> anyhow::Result<String> {
+    let too_long = || anyhow::anyhow!("an answer of more than {MAX_ANSWER} bytes");
+    if answer
+        .content_length()
+        .is_some_and(|n| n > MAX_ANSWER as u64)
+    {
+        return Err(too_long());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = answer.chunk().await? {
+        if body.len() + chunk.len() > MAX_ANSWER {
+            return Err(too_long());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 /// The file at `path` as a body, read on a thread of its own.
@@ -176,7 +203,7 @@ pub async fn run(
                     .send()
                     .await?;
                 let code = answer.status();
-                let text = answer.text().await?;
+                let text = text(answer).await?;
                 if !code.is_success() {
                     bail!("{hub}: {} refused ({code}): {text}", part.name());
                 }
@@ -191,4 +218,55 @@ pub async fn run(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hub answering every request with `head`, then, if `endless`,
+    /// chunks without end.
+    async fn answering(head: &'static str, endless: bool) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let _ = stream.read(&mut [0; 4096]).await;
+                    stream.write_all(head.as_bytes()).await?;
+                    let chunk = [b"4000\r\n".to_vec(), vec![b'1'; 0x4000], b"\r\n".to_vec()];
+                    while endless {
+                        stream.write_all(&chunk.concat()).await?;
+                    }
+                    Ok::<_, std::io::Error>(())
+                });
+            }
+        });
+        format!("http://{address}")
+    }
+
+    /// A hub redirecting the status, as to a service on the wallet's
+    /// network, is refused, not followed; one answering without end is
+    /// refused once [`MAX_ANSWER`] arrived.
+    #[tokio::test]
+    async fn a_hub_redirecting_or_answering_without_end_is_refused() {
+        let redirecting = answering(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\n\r\n",
+            false,
+        )
+        .await;
+        let why = format!(
+            "{:#}",
+            status(&redirecting, &[0; 32], None).await.unwrap_err()
+        );
+        assert!(why.contains("307"), "{why}");
+        let endless = answering(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+            true,
+        )
+        .await;
+        let why = format!("{:#}", status(&endless, &[0; 32], None).await.unwrap_err());
+        assert!(why.contains("more than 65536 bytes"), "{why}");
+    }
 }
