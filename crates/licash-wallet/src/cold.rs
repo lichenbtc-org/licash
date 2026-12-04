@@ -35,7 +35,7 @@ const AGAIN: u32 = 6;
 const XPUB: [u8; 4] = [0x04, 0x88, 0xb2, 0x1e];
 const TPUB: [u8; 4] = [0x04, 0x35, 0x87, 0xcf];
 const ZPUB: [u8; 4] = [0x04, 0xb2, 0x47, 0x46];
-const VPUB: [u8; 4] = [0x04, 0x5f, 0x1c, 0x42];
+const VPUB: [u8; 4] = [0x04, 0x5f, 0x1c, 0xf6];
 
 /// The kind of address a cold wallet's key names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -540,5 +540,20 @@ mod tests {
         );
         assert!(parse_key(zpub, NetworkKind::Test).is_err());
         assert!(parse_key("zpub-not", NetworkKind::Main).is_err());
+    }
+
+    #[test]
+    fn vpubs_name_segwit_addresses_off_mainnet() {
+        // BIP84's first account on testnet.
+        let vpub = "vpub5Y6cjg78GGuNLsaPhmYsiw4gYX3HoQiRBiSwDaBXKUafCt9bNwWQiitDk5VZ5BVxYnQdwoTyXSs2JHRPAgjAvtbBrf8ZhDYe2jWAqvZVnsc";
+        let (key, implied) = parse_key(vpub, NetworkKind::Test).unwrap();
+        assert_eq!(implied, Some(ColdScript::Wpkh));
+        let first = script_at(&key, ColdScript::Wpkh, 0).unwrap();
+        let address = Address::from_script(&first, bitcoin::Network::Testnet).unwrap();
+        assert_eq!(
+            address.to_string(),
+            "tb1q6rz28mcfaxtmd6v789l9rrlrusdprr9pqcpvkl"
+        );
+        assert!(parse_key(vpub, NetworkKind::Main).is_err());
     }
 }
