@@ -117,7 +117,7 @@ fun explain(e: Throwable): String = when (e) {
     is LicashException.NeedsTor -> "This hub is on Tor: turn Tor on in Settings, Network."
     is LicashException.UnknownHub -> "This payment is at a hub you don't use yet: ${e.url}"
     is LicashException.FeesRaised ->
-        "${host(e.hub)} raised its fees since your protection there started. Approve them in Settings, under Hubs, to pay there."
+        "${host(e.hub)} raised its fees since your vault there opened. Approve them in Settings, under Hubs, to pay there."
     is LicashException.Failed -> plain(e.reason)
     is LicashException.NoteUnkept -> "${host(e.hub)} can't carry a note with a payment."
     is ChainException.Failed -> plain(e.reason)

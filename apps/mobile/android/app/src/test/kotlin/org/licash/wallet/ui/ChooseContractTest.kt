@@ -11,7 +11,7 @@ class ChooseContractTest {
     fun a_coin_paying_for_protection_says_where_it_goes() {
         assertEquals(
             "Your 50,000 sat: 10,000 sat cost, 14,700 sat into your balance to spend, 25,000 sat into it in " +
-                "reserve until the protection ends, and 300 sat left over pays the network fee. The opening fee " +
+                "reserve until the vault ends, and 300 sat left over pays the network fee. The opening fee " +
                 "is the same at any size, so a larger deposit puts more of it into your balance.",
             coinSplit(50_000uL, 10_000uL, 25_000uL, 14_700uL),
         )

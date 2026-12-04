@@ -38,9 +38,9 @@ import org.licash.wallet.host
 import org.licash.wallet.msat
 
 private const val RECOVERY_DEVICE_MEANS =
-    "Another wallet of yours with a contract at a hub, on a laptop or a server, can protect this phone's notes there: " +
+    "Another wallet of yours with a vault at a hub, on a laptop or a server, can protect this phone's notes there: " +
         "show its pairing code (licash-wallet device pair), then export the phone's notes at that hub to it. " +
-        "Should the hub stop cooperating, that recovery device's contract claims them on Bitcoin."
+        "Should the hub stop cooperating, that recovery device's vault claims them on Bitcoin."
 
 private const val FROZEN_MEANS =
     "Exported, the hub is frozen here: the phone pays nothing there, and still receives. " +

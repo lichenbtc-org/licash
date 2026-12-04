@@ -210,17 +210,17 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
         Kind.LIGHTNING -> "Paid over Lightning"
         Kind.INVOICE -> "Received over Lightning"
         Kind.PAYOUT -> "Sent onchain"
-        Kind.CONTRACT -> "Protection"
+        Kind.CONTRACT -> "Vault"
         Kind.SWAP -> "Moved"
         Kind.OPTIMIZED -> "Optimized notes"
-        Kind.CLOSED -> "Protection closed"
+        Kind.CLOSED -> "Vault closed"
     }
 }
 
 /** What her part of a coin a contract took is, said on its line. */
 internal const val FUNDED_MEANS = "The rest of your onchain coin, after the cost and reserve of its " +
-    "protection: added to your balance to spend once it confirmed. The reserve is in your balance too, " +
-    "held until the protection ends."
+    "vault: added to your balance to spend once it confirmed. The reserve is in your balance too, " +
+    "held until the vault ends."
 
 /** Of a contract's `price`, what it cost: the rest, its `reserve`, stays hers. */
 internal fun opened(price: ULong, reserve: ULong): ULong = price - minOf(price, reserve)
@@ -450,7 +450,7 @@ private fun Summary(
         }
         // A contract's money back, a coin on Bitcoin: from where, not from whom.
         if (activity.kind == Kind.CLOSED) {
-            Line("From", "Protection at ${name(activity.detail)}", tag = "closed-from")
+            Line("From", "Vault at ${name(activity.detail)}", tag = "closed-from")
             Line("To", "Onchain", tag = "closed-to")
         } else when (details) {
             is Details.Moved -> {
@@ -612,7 +612,7 @@ private fun Technical(activity: Activity, details: Details?, tip: Int, copy: (St
                 details.failure?.let { Fact("Failure", it, copy) }
             }
             is Details.Contract -> {
-                Fact("Contract", activity.id, copy)
+                Fact("Vault", activity.id, copy)
                 Fact("Hub", details.hub, copy)
                 details.funding?.let { Fact("Funding", it, copy) }
             }

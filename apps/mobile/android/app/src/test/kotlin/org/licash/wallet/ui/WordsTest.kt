@@ -156,7 +156,7 @@ class WordsTest {
     @Test
     fun a_payment_short_of_funds_says_the_reserve_held_is_not_to_spend() {
         assertEquals(
-            "Your balance counts 25,000 sat in reserve, which can't be spent until its protection ends.",
+            "Your balance counts 25,000 sat in reserve, which can't be spent until its vault ends.",
             heldBack(insufficient = true, reserved = 25_000uL),
         )
         assertNull(heldBack(insufficient = true, reserved = 0uL))

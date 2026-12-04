@@ -183,7 +183,7 @@ private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> U
             Divider()
             Entry(
                 "Recovery device",
-                sub = "Another wallet's contract protects this phone's notes",
+                sub = "Another wallet's vault protects this phone's notes",
                 icon = Glyphs.shield,
                 tag = "recovery-device",
             ) {
@@ -585,7 +585,7 @@ private fun RenewLimit(engine: Engine) {
             "Renewing notes",
             "A hub that restarted can no longer unlink the notes it issued before. " +
                 "The wallet swaps them for new ones there within this share, or if its fees are at most " +
-                "1 sat base, this rate and 0.1 sat per output. Protection's agreed fees take precedence. 0 means free only.",
+                "1 sat base, this rate and 0.1 sat per output. Vaults' agreed fees take precedence. 0 means free only.",
         )
     }
     Row(
@@ -645,9 +645,9 @@ private fun ExitConsentEntry(engine: Engine, contracts: Boolean) {
     Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Exits", style = MaterialTheme.typography.bodyLarge)
         Say(
-            "Allowed, as a contract nears its end and no other at its hub protects your notes there, Licash pays " +
-                "those notes out to your address for at most 1% and 1,000 sat, then closes the contract early. " +
-                "If they are not paid out a day before its last safe block, it forces the contract closed. " +
+            "Allowed, as a vault nears its end and no other at its hub protects your notes there, Licash pays " +
+                "those notes out to your address for at most 1% and 1,000 sat, then closes the vault early. " +
+                "If they are not paid out a day before its last safe block, it forces the vault closed. " +
                 "Not allowed, it only tells you. Revoking stops new steps; steps under way are finished.",
         )
         val given = consent
@@ -657,7 +657,7 @@ private fun ExitConsentEntry(engine: Engine, contracts: Boolean) {
                 scope.launch { engine.revokeExitConsent().onSuccess { consent = null }.onFailure { error = explain(it) } }
             }, modifier = Modifier.testTag("revoke-exits")) { Text("Revoke") }
         } else if (!contracts) {
-            Say("Asked once a contract protects your notes.")
+            Say("Asked once a vault protects your notes.")
         } else {
             Field(address, { address = it; error = null }, "Onchain address", error ?: "Where your notes are paid out to", failed = error != null)
             FilledTonalButton(enabled = address.isNotBlank(), onClick = {

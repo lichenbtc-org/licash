@@ -64,7 +64,7 @@ internal fun exitWarning(blocks: UInt, blockSecs: UInt): String? =
 /** The displayed deadline is for R to confirm, not for its broadcast to start. */
 internal fun safetyStatus(safety: ContractSafety, height: Int): String = when {
     height <= 0 -> "Chain height unknown"
-    safety.requestBy == null -> "Margin does not fit this contract"
+    safety.requestBy == null -> "Margin does not fit this vault"
     height.toUInt() > safety.requestBy!! -> "Inside your recovery margin"
     else -> "Request should confirm by block ${safety.requestBy}"
 }

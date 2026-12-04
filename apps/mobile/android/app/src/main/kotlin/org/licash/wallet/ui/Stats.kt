@@ -271,7 +271,7 @@ private fun Costing(s: Summary) {
     val others = listOfNotNull(
         s.moving?.let { Triple("From onchain to notes", it, s.moved) },
         s.swapping?.let { Triple("Between your hubs", it, s.moved) },
-        s.protecting?.let { Triple("Protection", it, s.covered) },
+        s.protecting?.let { Triple("Vaults", it, s.covered) },
     )
     if (ranked.isEmpty() && others.isEmpty()) return
     Group("What it costs") {
@@ -324,7 +324,7 @@ private fun Spending(s: Summary, developer: Boolean) {
         }
         if (f.moving > 0uL) Line("Moving", msat(f.moving), share = share(f.moving, s.moved.amount))
         if (f.upkeep > 0uL) Line("Keeping notes in shape", msat(f.upkeep), share = share(f.upkeep, s.reshaped.amount))
-        if (f.protection > 0uL) Line("Protection", msat(f.protection), share = share(f.protection, s.covered.amount))
+        if (f.protection > 0uL) Line("Vaults", msat(f.protection), share = share(f.protection, s.covered.amount))
         More("Who was paid") {
             Line("Hubs", msat(f.hub), tag = "paid-hubs")
             if (f.provider > 0uL) Line("Swap providers", msat(f.provider))

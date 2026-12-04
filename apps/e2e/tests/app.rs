@@ -2218,7 +2218,7 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // What it took from her Bitcoin in the history, as paid once its
     // funding confirmed: its cost and its reserve, hers, itemized below
     // from its stored terms; not her part, which is still hers.
-    opened(phone, "Protection").await?;
+    opened(phone, "Vault").await?;
     let shown = amount(&phone.by_id("amount", 10).await?.text);
     ensure!(
         shown == paid + RESERVE,

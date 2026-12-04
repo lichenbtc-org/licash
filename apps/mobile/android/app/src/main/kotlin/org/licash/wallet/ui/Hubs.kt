@@ -77,7 +77,7 @@ internal fun shownName(announced: String): String? =
 
 internal fun about(hub: Hub): String = listOfNotNull(
     paying(hub).let { if (it == "None") "No fee" else "Fee $it" },
-    hub.contracts?.let { "Protection" },
+    hub.contracts?.let { "Vaults" },
 ).joinToString(" · ")
 
 /** How many announced hubs did not answer, and whether Tor would reach them: nothing if all did. */
@@ -147,7 +147,7 @@ internal fun HubFees(
             }
         }
         hub.contracts?.let {
-            Group("Protection") {
+            Group("Vaults") {
                 // Terms chosen within its range, priced by cap and length;
                 // else its one fixed contract.
                 val range = it.range

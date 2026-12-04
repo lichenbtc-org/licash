@@ -55,8 +55,8 @@ internal const val BRIDGES_MEANS =
 
 private const val EXPORT_MEANS =
     "Freezes the bridge for good: it pays nothing out from then on, until its operator unfreezes it. " +
-        "Its notes come to this phone, for a recovery of your contract with its hub to claim " +
-        "should the hub stop cooperating, within what your own notes leave of the contract's cap."
+        "Its notes come to this phone, for a recovery of your vault with its hub to claim " +
+        "should the hub stop cooperating, within what your own notes leave of the vault's cap."
 
 /** The budget periods an app's budget starts again after, as chosen. */
 internal val PERIODS = listOf(
@@ -580,7 +580,7 @@ private fun ImportedPage(engine: Engine) {
     discarding?.let { s ->
         Confirm(
             "Discard notes imported",
-            "Forgets them here, for the bridge to be unfrozen: a note claimed in two contracts is void in both.",
+            "Forgets them here, for the bridge to be unfrozen: a note claimed in two vaults is void in both.",
             "Discard",
             dismiss = { discarding = null; load() },
         ) {

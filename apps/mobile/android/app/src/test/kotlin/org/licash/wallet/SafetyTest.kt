@@ -47,6 +47,6 @@ class SafetyTest {
         assertEquals("Request should confirm by block 7966", safetyStatus(s, 7_966))
         assertEquals("Inside your recovery margin", safetyStatus(s, 7_967))
         assertEquals("Chain height unknown", safetyStatus(s, 0))
-        assertEquals("Margin does not fit this contract", safetyStatus(s.copy(requestBy = null), 100))
+        assertEquals("Margin does not fit this vault", safetyStatus(s.copy(requestBy = null), 100))
     }
 }

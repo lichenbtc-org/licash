@@ -37,11 +37,11 @@ a person sees. The apps differ in medium, not in manners.
    the amount it is charged on is shown beside it: `12 sat · 0.24%` in
    the app, `10,000 + 12 sat (0.12%)` in a terminal. Two significant
    digits (`0.24%`, `1.2%`, `5%`, `12%`), `<0.01%` below that, nothing
-   for no fee (the word `None` says it). A protection's price is a share
+   for no fee (the word `None` says it). A vault's price is a share
    of what it covers, and is itemized before it is paid: the hub's
    opening fee, its interest by the year on the part it funds (and on
    hers), her reserve, hers and counted in the balance but held until the
-   protection ends (said in words and its own color, never color alone),
+   vault ends (said in words and its own color, never color alone),
    and her part, which is the rest of her coin and issued back to her: a
    coin is spent whole, and no change comes back from it. A fee known only as terms (`1 sat + 0.5%`, or
    `1 sat + 0.01% + 0.1 sat a note` at a hub that charges for the notes a
@@ -54,8 +54,8 @@ a person sees. The apps differ in medium, not in manners.
     work lasts. A wait says what is happening and, once it passes a few
     seconds, how long it has lasted. A sheet that starts work stays open
     on it until it ends, and shows the reason if it fails: never closed
-    onto silence. Work that goes on without the owner (a contract being
-    set up, a close in the background) shows where it stands on the page
+    onto silence. Work that goes on without the owner (a vault being
+    opened, a close in the background) shows where it stands on the page
     it belongs to. An outcome is seen and felt: a short haptic for done
     and another for failed, and a tick for a switch; not for every tap.
     Progress the owner waited for (a step of setting up, money in) is
@@ -70,8 +70,8 @@ a person sees. The apps differ in medium, not in manners.
 | Say | Not |
 | --- | --- |
 | Balance | Notes, holdings |
-| Protected, Not protected | Covered by a contract, on credit (said only inside the (i)) |
-| Protection | Contract, recovery contract (advanced mode aside) |
+| Protected, Not protected, for the state | Covered by a contract, on credit (said only inside the (i)) |
+| Vault, for what protects notes: Open a vault, Close vault, Protected by vaults | Contract, recovery contract, protection (Technical details and advanced mode aside) |
 | Setting up, Confirming, Protecting / Live, Ending, Ended, Failed | Opening, funding, asserting |
 | Hub, named by its host | URL, keyset, mint |
 | Arrives in about 20 min | 2 blocks deep, confirmations |
@@ -79,8 +79,7 @@ a person sees. The apps differ in medium, not in manners.
 | Onchain, over Lightning, in Licash, for where money is or goes | On Bitcoin, On-chain, L1, LN |
 | Bitcoin, for the network the app catches up with, its fees and the money itself | Onchain for those |
 | Couldn't pay, Can't send onchain | Error, failed (alone) |
-| Vault, only as the picture: the tour, setting a wallet up, a step card | Vault for a protection's rows and states |
-| Protected amount, for how much a protection covers | Size, cap |
+| Protected amount, for how much a vault covers | Size, cap |
 | One block is enough | Confirmations (how deep is under Details) |
 | Address, Licash address, for what a wallet is paid at | Code, payment code (the CLI and the protocol keep `code`) |
 | Tokens, ecash tokens, in the tour | Claims |

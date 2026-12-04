@@ -99,24 +99,24 @@ internal fun exitNotices(exits: List<ContractExit>, recoveries: List<Recovery>):
                 key,
                 true,
                 if (e.owed == 0uL) {
-                    "Protection of ${sat(e.uncovered)} ends soon. Allow exits in Settings, Recovery safety, " +
+                    "The vault protecting ${sat(e.uncovered)} ends soon. Allow exits in Settings, Recovery safety, " +
                         "or pay those notes out yourself."
                 } else {
-                    "Protection of ${sat(e.uncovered)}, and ${sat(e.owed)} of payments owed to you that only " +
+                    "The vault protecting ${sat(e.uncovered)}, and ${sat(e.owed)} of payments owed to you that only " +
                         "forcing it closed recovers, ends soon. Allow exits in Settings, Recovery safety."
                 },
             )
             ExitStep.NEVER_FITTED -> ExitNotice(
                 key,
                 true,
-                "A contract ends sooner than your exit margin allows. Pay its notes out or force close it yourself.",
+                "A vault ends sooner than your exit margin allows. Pay its notes out or force close it yourself.",
             )
-            ExitStep.CASHING_OUT -> if (done) ExitNotice(key, false, "Paying out ${sat(e.uncovered)} to your address as protection ends") else null
-            ExitStep.FOLDING -> if (done) ExitNotice(key, false, "Paid out, a contract closed with its hub: what was left of your notes and its reserve are on their way back") else null
+            ExitStep.CASHING_OUT -> if (done) ExitNotice(key, false, "Paying out ${sat(e.uncovered)} to your address as their vault ends") else null
+            ExitStep.FOLDING -> if (done) ExitNotice(key, false, "Paid out, a vault closed with its hub: what was left of your notes and its reserve are on their way back") else null
             ExitStep.FORCE_CLOSING -> if (done) {
-                ExitNotice(key, true, "Not paid out in time: a contract forced closed. Keep Licash online until it is done.")
+                ExitNotice(key, true, "Not paid out in time: a vault forced closed. Keep Licash online until it is done.")
             } else {
-                ExitNotice("$key failed", true, "A contract ending could not be forced closed. Open Licash to try again.")
+                ExitNotice("$key failed", true, "A vault ending could not be forced closed. Open Licash to try again.")
             }
             ExitStep.WAITING, ExitStep.COVERED, ExitStep.PAYING -> null
         }
@@ -222,7 +222,7 @@ private fun finishedWords(activity: Activity): String? {
             Kind.SWAP -> "Moved $amount between hubs"
             Kind.MOVED -> "$amount added to your balance"
             Kind.INVOICE -> "Received $amount over Lightning"
-            Kind.CONTRACT -> "Protection on"
+            Kind.CONTRACT -> "Vault on"
             Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.OPTIMIZED, Kind.CLOSED -> null
         }
         State.FAILED -> when (activity.kind) {
@@ -232,7 +232,7 @@ private fun finishedWords(activity: Activity): String? {
             Kind.SWAP -> "Moving $amount between hubs"
             Kind.MOVED -> "Adding $amount to your balance"
             Kind.INVOICE -> "Receiving $amount over Lightning"
-            Kind.CONTRACT -> "Setting up protection"
+            Kind.CONTRACT -> "Opening a vault"
             Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.OPTIMIZED, Kind.CLOSED -> null
         }?.let { "$it failed" }
     }

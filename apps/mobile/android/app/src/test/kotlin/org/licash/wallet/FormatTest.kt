@@ -38,7 +38,7 @@ class FormatTest {
     fun a_hub_charging_more_than_agreed_is_named_and_where_to_approve_it() {
         val said = explain(org.licash.core.LicashException.FeesRaised("https://hub.example:8443"))
         assertEquals(
-            "hub.example:8443 raised its fees since your protection there started. " +
+            "hub.example:8443 raised its fees since your vault there opened. " +
                 "Approve them in Settings, under Hubs, to pay there.",
             said,
         )

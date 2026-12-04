@@ -65,7 +65,7 @@ class HubsTest {
         assertEquals("No fee", about(hub()))
         assertEquals("Fee 0.5%", about(hub(ppm = 5_000uL)))
         assertEquals("Fee 1 sat + 0.5%", about(hub(base = 1_000uL, ppm = 5_000uL)))
-        assertEquals("No fee · Protection", about(hub(contracts = true)))
+        assertEquals("No fee · Vaults", about(hub(contracts = true)))
     }
 
     @Test

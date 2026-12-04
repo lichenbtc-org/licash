@@ -485,7 +485,7 @@ details who paid: a contact, or a code to save as one. A payment made to a
 contact's wallet, or by one whose shared code is a contact's, says "To" or
 "From" that contact on its line.
 
-A contract is three lines of the history: "Protection", its price paid on
+A contract is three lines of the history: "Vault", its price paid on
 Bitcoin, its details splitting it into the cost and the reserve ("Reserve,
 stays yours", read from its stored terms), listed from the start of its opening ("Being set up" while it is
 opened, Home showing its steps instead, then confirming until its funding
@@ -493,7 +493,7 @@ is in a block; failed with why if given up before its funding was signed,
 nothing taken, or if its funding can never confirm); "From onchain, protected", the rest of the coin it took, issued back
 as notes once its funding confirmed (the earliest receipt at its hub of
 exactly that amount after it began, as nothing kept says which), rather
-than a payment received; and "Protection closed", what it paid back to the
+than a payment received; and "Vault closed", what it paid back to the
 wallet's Bitcoin (closed early with the hub, or forced closed), from the
 contract at its hub, rather than a coin received. The move set up to take
 its reserve back as notes when it closes is no line until a close pays it.
