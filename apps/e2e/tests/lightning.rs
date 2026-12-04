@@ -260,8 +260,9 @@ async fn a_static_lnurl_takes_donations_for_a_wallet_offline() -> anyhow::Result
         Ok((!got.is_zero()).then_some(got))
     })
     .await?;
-    // Less the provider's default fee of 2 sat and 5,000 ppm.
-    assert_eq!(got, Msat::sats(5_000 - 2 - 25));
+    // Less the provider's fee, as its info says it.
+    let donated = Msat::sats(5_000);
+    assert_eq!(got, donated - donations.fee.due(donated), "{donations:?}");
     assert!(paying.await??, "the outside node's payment failed");
     assert_eq!(available_at(&quinn, hub2), got);
 
