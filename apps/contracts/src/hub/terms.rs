@@ -37,9 +37,8 @@ pub const CAP: u32 = licash_api::MIN_CAP;
 pub const RESERVE_ALICE: u64 = 25_000;
 
 /// The hub's fee for an opening, from her deposit, unless its operator
-/// sets another ([`Timing::with_opening_fee`]): half a year's interest at
-/// 20% on its own 100 000 sat reserve, which it locks in every contract,
-/// whoever funds its cap.
+/// sets another ([`Timing::with_opening_fee`]): for its own 100 000 sat
+/// reserve, which it locks in every contract, whoever funds its cap.
 pub const OPENING_FEE: u64 = 10_000;
 
 /// The hub's reserve in F, from its wallet, on regtest and signet.
@@ -96,13 +95,13 @@ pub fn quote_ceiling() -> f64 {
 pub const MAX_CAP: u32 = licash_api::MAX_CAP;
 
 /// The terms a hub offers unless its operator says otherwise: caps up to
-/// 33 554 431 sat over a year of Bitcoin's blocks at most, at 20% a year
+/// 33 554 431 sat over a year of Bitcoin's blocks at most, at 5% a year
 /// of the part it lends, none of the part its holder funds.
 pub const RANGE: Range = Range {
     min_cap: CAP,
     max_cap: (1 << 25) - 1,
     max_blocks: licash_api::YEAR_BLOCKS,
-    ppm_year: 200_000,
+    ppm_year: 50_000,
     ppm_year_funded: 0,
 };
 

@@ -550,12 +550,11 @@ default; 2,147,483,647 at most, the operator's largest within them) whose
 payout pays it exactly, and it lasts from its network's fewest blocks to
 `--contracts-max-blocks` (a year of Bitcoin's blocks, 52,560, by default).
 Its price is the holder's reserve (25,000 sat, returned as it closes), the
-hub's opening fee (`--contracts-fee`, 10,000 sat by default, half a year's
-interest at 20% on a 100,000 sat reserve: the hub locks one in every
-contract, of 100,000 sat on regtest and signet and 60,000 on Bitcoin's
-network and Mutinynet), and `--contracts-rate` millionths a year (of its
-network's blocks, 52,560 or Mutinynet's 1,051,200; 200,000, 20% a year, by
-default) of the part of the cap the hub lends: its own bitcoin locked is
+hub's opening fee (`--contracts-fee`, 10,000 sat by default, for the
+reserve the hub locks in every contract, of 100,000 sat on regtest and
+signet and 60,000 on Bitcoin's network and Mutinynet), and
+`--contracts-rate` millionths a year (of its network's blocks, 52,560 or
+Mutinynet's 1,051,200; 50,000, 5% a year, by default) of the part of the cap the hub lends: its own bitcoin locked is
 what it charges for, not its reserve or fee.
 
 A holder funds her part of the cap (`&funded=SAT`): her coin is spent whole

@@ -330,13 +330,13 @@ struct Chain {
     contracts_max_blocks: u32,
     /// What a contract costs over the hub's fee, in millionths of the
     /// part of its cap the hub lends for each year it lasts (52 560
-    /// blocks, Mutinynet's 1 051 200): 200 000 is 20% a year, the price of
+    /// blocks, Mutinynet's 1 051 200): 50 000 is 5% a year, the price of
     /// the hub's own bitcoin locked. Its reserve and fee are not counted.
     #[arg(
         long = "contracts-rate",
         value_name = "PPM",
         env = "LICASH_HUB_CONTRACTS_RATE",
-        default_value_t = 200_000,
+        default_value_t = licash_contracts::hub::terms::RANGE.ppm_year,
         requires = "contracts"
     )]
     contracts_rate: u32,
@@ -2492,10 +2492,10 @@ mod tests {
     }
 
     /// Contracts are of terms holders choose, a deposit funding her part,
-    /// the hub lending none of the rest by default, at 20% a year of what
+    /// the hub lending none of the rest by default, at 5% a year of what
     /// it lends.
     #[test]
-    fn contracts_are_chosen_within_a_range_at_twenty_percent_lent_none() {
+    fn contracts_are_chosen_within_a_range_at_five_percent_lent_none() {
         let range = |args: &[&str]| {
             let cli = Cli::try_parse_from([&["licash-hub", "run"], args].concat()).unwrap();
             match cli.command {
@@ -2512,7 +2512,7 @@ mod tests {
                 chosen.ppm_year,
                 chosen.ppm_year_funded
             ),
-            (131_071, 33_554_431, licash_api::YEAR_BLOCKS, 200_000, 0)
+            (131_071, 33_554_431, licash_api::YEAR_BLOCKS, 50_000, 0)
         );
         assert_eq!(range(&["--contracts"]).1, Default::default());
         // Without contracts, the defaults are not an error.

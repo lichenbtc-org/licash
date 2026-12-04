@@ -1476,7 +1476,7 @@ async fn cashed_out(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
 /// protecting the notes there, on credit no longer, nothing left on
 /// Bitcoin. Ending it, it is told to cash out instead.
 async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
-    // hub1's opening fee, and over it 20% a year of the part of the cover
+    // hub1's opening fee, and over it 5% a year of the part of the cover
     // it funds (licash-hub's --contracts-fee and --contracts-rate by
     // default), none of hers: the cost shown. Its reserve, hers, is paid
     // beside it, apart.
@@ -1494,7 +1494,7 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     let cost = |cap: u64, funded: u64, blocks: u32| {
         OPENING
             + licash_api::rate(
-                200_000,
+                50_000,
                 u32::try_from(cap - funded).unwrap_or(u32::MAX),
                 blocks,
                 licash_api::YEAR_BLOCKS,
@@ -1757,7 +1757,7 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     let of = interest.rsplit("a year of").next().map(amount);
     ensure!(
         interest.starts_with(&format!("{} sat", paid - OPENING))
-            && interest.contains("20% a year of")
+            && interest.contains("5% a year of")
             && of == Some(cap - funded),
         "{interest:?} for its interest on {} of {cap}",
         cap - funded
