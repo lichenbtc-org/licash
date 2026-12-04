@@ -47,9 +47,9 @@ const CHALLENGE_PAID: Amount = Amount::from_sat(20_000);
 /// The coin of hers to set aside, at the forced close of a contract, for
 /// a challenge's fee child should the hub's assertion be false: for twice
 /// the challenge's fee at `rate`, her rate, the rate rising meanwhile,
-/// less what the challenge pays of it itself ([`CHALLENGE_PAID`]); and
+/// less what the challenge pays of it itself (`CHALLENGE_PAID`); and
 /// the most the challenge can win at most (`bound`, if known), as her
-/// child never pays more ([`Run::challenge_bound`]).
+/// child never pays more (`Run::challenge_bound`).
 pub fn challenge_reserve(rate: FeeRate, bound: Option<Amount>) -> Amount {
     let twice = rate.fee_vb(CHALLENGE_VB * 2).unwrap_or(Amount::MAX);
     let need = twice.checked_sub(CHALLENGE_PAID).unwrap_or(Amount::ZERO);
