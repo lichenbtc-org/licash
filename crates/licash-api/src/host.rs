@@ -105,6 +105,11 @@ fn public_v6(ip: Ipv6Addr) -> bool {
         let [c, d] = s[7].to_be_bytes();
         return public_v4(Ipv4Addr::new(a, b, c, d));
     }
+    // NAT64 for local use (RFC 8215): a network's own translator, to any
+    // IPv4 address, private ones too, embedded where its prefix says.
+    if s[..3] == [0x64, 0xff9b, 1] {
+        return false;
+    }
     !(ip.is_unspecified()
         || ip.is_loopback()
         || ip.is_multicast()
@@ -136,6 +141,8 @@ mod tests {
             "[fe80::1]",
             "[::ffff:127.0.0.1]",
             "[64:ff9b::a00:1]",
+            "[64:ff9b:1::a00:1]",
+            "[64:ff9b:1:ffff:ffff:ffff:ffff:ffff]",
             "localhost",
             "LOCALHOST.",
             "hub.localhost",
