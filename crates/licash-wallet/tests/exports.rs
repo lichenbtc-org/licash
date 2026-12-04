@@ -184,18 +184,18 @@ async fn cold_storage_withdraws_from_no_hub_frozen() {
     let master = Xpriv::new_master(bitcoin::NetworkKind::Test, &[0xc0; 32]).unwrap();
     let tpub = Xpub::from_priv(&secp, &master).to_string();
     let rules = ColdRules {
-        threshold: 40,
+        threshold: 30,
         keep: 0,
-        max_fee_percent: 50.0,
+        max_fee_percent: 10.0,
     };
     p.set_cold(&tpub, Some(ColdScript::Wpkh), rules, 0).unwrap();
     // Thawed, from the hub holding the most.
-    let due = p.cold_due().unwrap().expect("due past 40");
+    let due = p.cold_due().unwrap().expect("due past 30");
     assert!(due.from.starts_with(HUB), "{due:?}");
 
     p.export_hub(HUB, &laptop.wallet.pairing().unwrap())
         .unwrap();
-    let due = p.cold_due().unwrap().expect("due past 40 at the other hub");
+    let due = p.cold_due().unwrap().expect("due past 30 at the other hub");
     assert!(due.from.starts_with(OTHER), "{due:?}");
     assert!(due.amount <= 50, "{due:?}");
 }

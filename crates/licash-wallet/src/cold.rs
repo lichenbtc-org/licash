@@ -98,7 +98,9 @@ impl ColdRules {
 
     /// The withdrawal due of `total` held, `most` of it at one hub: its
     /// amount and the fees it may cost, if due. Within what that hub
-    /// holds, fees included.
+    /// holds, fees included, and never less than the threshold over what
+    /// is kept, so that cold storage gets no coin smaller: with too little
+    /// at one hub, none is due until there is enough.
     pub fn due(&self, total: u64, most: u64) -> Option<(u64, u64)> {
         if total <= self.threshold {
             return None;
@@ -106,7 +108,8 @@ impl ColdRules {
         let fee_of = |amount: u64| (amount as f64 * self.max_fee_percent / 100.0) as u64;
         let fits = (most as f64 / (1.0 + self.max_fee_percent / 100.0)) as u64;
         let amount = (total - self.keep).min(fits);
-        (amount > 0).then(|| (amount, fee_of(amount)))
+        (amount > 0 && amount >= self.threshold.saturating_sub(self.keep))
+            .then(|| (amount, fee_of(amount)))
     }
 }
 
@@ -501,9 +504,16 @@ mod tests {
         assert_eq!(rules.due(100_000, 100_000), None);
         assert_eq!(rules.due(150_000, 150_000), Some((130_000, 1_300)));
         // Within what the richest hub holds, its fees too.
-        let (amount, fee) = rules.due(150_000, 60_000).unwrap();
-        assert!(amount + fee <= 60_000, "{amount} {fee}");
-        assert_eq!(amount, 59_405);
+        let (amount, fee) = rules.due(150_000, 90_000).unwrap();
+        assert!(amount + fee <= 90_000, "{amount} {fee}");
+        assert_eq!(amount, 89_108);
+        // Never less than the threshold over what is kept: waited for.
+        assert_eq!(rules.due(150_000, 60_000), None);
+        let all_kept = ColdRules {
+            keep: 100_000,
+            ..rules
+        };
+        assert_eq!(all_kept.due(100_001, 100_001), Some((1, 0)));
         assert!(rules.check().is_ok());
         let kept_more = ColdRules {
             keep: 200_000,
