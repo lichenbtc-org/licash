@@ -1170,19 +1170,20 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// The hub URL `url` to reach a hub at, maybe for the first time:
-    /// refused of plain HTTP but to an onion service, which Tor
-    /// authenticates, on regtest, or at a URL the wallet knows a hub at
-    /// already. Anyone on the way would answer for the hub in clear, and
-    /// what it answers first is the hub the wallet trusts.
+    /// refused of plain HTTP across a network ([`bridges::plain_http`]: not
+    /// of an onion service, which Tor authenticates, nor of this machine)
+    /// but on regtest, or at a URL the wallet knows a hub at already.
+    /// Anyone on the way would answer for the hub in clear, and what it
+    /// answers first is the hub the wallet trusts.
     fn new_hub_url(&self, url: &str) -> Result<String, Error> {
         let url = hub_url(url)?;
-        if secure_url(&url).is_none() || self.network == ChainProfile::Core30DefaultRegtest {
+        if !bridges::plain_http(&url) || self.network == ChainProfile::Core30DefaultRegtest {
             return Ok(url);
         }
         if self.hub_urls(&url)?.is_empty() {
             return Err(Error::Invalid(format!(
                 "{url}: a hub is reached over https://, or http:// of an onion \
-                 service: in clear, anyone on the way could answer for it"
+                 service or this machine: in clear, anyone on the way could answer for it"
             )));
         }
         Ok(url)

@@ -12,8 +12,8 @@ licash-wallet pay <code, invoice, Lightning Address or bitcoin: address> [amount
 licash-wallet resume                      # after a payment ended pending
 ```
 
-A hub is added at an `https://` URL, or `http://` of an onion service:
-plain HTTP, where anyone on the way could answer as the hub and be
+A hub is added at an `https://` URL, or `http://` of an onion service or
+this machine: plain HTTP across a network, where anyone on the way could answer as the hub and be
 trusted in its stead, is refused but on regtest, or at a URL the wallet
 already knows a hub at.
 
