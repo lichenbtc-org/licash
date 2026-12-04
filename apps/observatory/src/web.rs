@@ -20,6 +20,7 @@ use std::{
 };
 
 use axum::{
+    body::Bytes,
     extract::{Path, Query, State},
     http::{header, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
@@ -49,7 +50,7 @@ pub struct App {
     pub fresh: i64,
     /// The budget, as the wallet last told it; none without a wallet.
     pub budget: Arc<Mutex<Option<Budget>>>,
-    cache: Mutex<HashMap<&'static str, (Instant, Arc<View>)>>,
+    cache: Mutex<HashMap<&'static str, (Instant, Arc<Computed>)>>,
     /// Held while a range's view is computed, by its key: requests missing
     /// the cache at once wait for the one computing it, rather than each
     /// reading the history again.
@@ -81,13 +82,13 @@ impl App {
     }
 
     /// The view of `range` computed less than [`CACHED`] ago, if any.
-    fn cached(&self, range: Range) -> Option<Arc<View>> {
+    fn cached(&self, range: Range) -> Option<Arc<Computed>> {
         let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         let (at, view) = cache.get(range.key())?;
         (at.elapsed() < CACHED).then(|| view.clone())
     }
 
-    async fn view(self: &Arc<Self>, range: Range) -> Result<Arc<View>, String> {
+    async fn view(self: &Arc<Self>, range: Range) -> Result<Arc<Computed>, String> {
         if let Some(view) = self.cached(range) {
             return Ok(view);
         }
@@ -120,10 +121,55 @@ impl App {
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{e:#}"))?;
-        let view = Arc::new(view);
+        let view = Arc::new(Computed {
+            view,
+            rendered: Mutex::default(),
+        });
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.insert(range.key(), (Instant::now(), view.clone()));
         Ok(view)
+    }
+}
+
+/// A view as computed, and what was answered of it: each answer of the
+/// network's page or its JSON, for each amount, made once while the view
+/// is shown, then the same bytes served to all who ask.
+pub struct Computed {
+    view: View,
+    rendered: Mutex<HashMap<(Answer, Msat), Bytes>>,
+}
+
+/// What [`Computed`] keeps an answer of.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Answer {
+    Page,
+    Json,
+}
+
+impl std::ops::Deref for Computed {
+    type Target = View;
+
+    fn deref(&self) -> &View {
+        &self.view
+    }
+}
+
+impl Computed {
+    /// The answer `answer` for `amount`, made by `make` unless made before:
+    /// one making it at a time, the others waiting to take it.
+    fn answer(
+        &self,
+        answer: Answer,
+        amount: Msat,
+        make: impl FnOnce(&View) -> Result<Bytes, String>,
+    ) -> Result<Bytes, String> {
+        let mut rendered = self.rendered.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(bytes) = rendered.get(&(answer, amount)) {
+            return Ok(bytes.clone());
+        }
+        let bytes = make(&self.view)?;
+        rendered.insert((answer, amount), bytes.clone());
+        Ok(bytes)
     }
 }
 
@@ -234,7 +280,7 @@ impl Asked {
 /// A page, or the page that says why not.
 type Page = Result<Response, Response>;
 
-async fn read(site: &Site, network: &str, asked: &Asked) -> Result<Arc<View>, Response> {
+async fn read(site: &Site, network: &str, asked: &Asked) -> Result<Arc<Computed>, Response> {
     let app = site.app(network)?;
     app.view(asked.range()).await.map_err(|e| {
         tracing::warn!("computing the view: {e}");
@@ -262,19 +308,24 @@ async fn api(
     Path(network): Path<String>,
     Query(asked): Query<Asked>,
 ) -> Page {
-    let view = site.app(&network)?.view(asked.range()).await.map_err(|e| {
+    let failed = |e: String| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": e })),
         )
             .into_response()
-    })?;
-    let market = view.market(asked.amount());
-    Ok(Json(Api {
-        view: &view,
-        market,
-    })
-    .into_response())
+    };
+    let computed = site.app(&network)?.view(asked.range()).await;
+    let computed = computed.map_err(failed)?;
+    let amount = asked.amount();
+    let body = computed.answer(Answer::Json, amount, |view| {
+        let market = view.market(amount);
+        let api = Api { view, market };
+        let json = serde_json::to_vec(&api).map_err(|e| e.to_string())?;
+        Ok(Bytes::from(json))
+    });
+    let body = body.map_err(failed)?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
 async fn overview(
@@ -282,17 +333,22 @@ async fn overview(
     Path(network): Path<String>,
     Query(asked): Query<Asked>,
 ) -> Page {
-    let view = read(&site, &network, &asked).await?;
-    let here = asked.here(&view.network);
-    let market = view.market(here.amount);
-    let body = page::network(&view, &market, here);
-    Ok(html(
-        &site,
-        here,
-        &page::network_name(&view.network),
-        None,
-        &body,
-    ))
+    let computed = read(&site, &network, &asked).await?;
+    let here = asked.here(&computed.network);
+    let page = computed.answer(Answer::Page, here.amount, |view| {
+        let market = view.market(here.amount);
+        let body = page::network(view, &market, here);
+        let title = page::network_name(&view.network);
+        Ok(Bytes::from(page::shell(
+            &site.names,
+            here,
+            &title,
+            None,
+            &body,
+        )))
+    });
+    let page = page.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e).into_response())?;
+    Ok(cached_html(page))
 }
 
 async fn service(
@@ -342,6 +398,10 @@ async fn service(
 
 fn html(site: &Site, here: Here, title: &str, id: Option<&str>, body: &str) -> Response {
     let page = page::shell(&site.names, here, title, id, body);
+    cached_html(Bytes::from(page))
+}
+
+fn cached_html(page: Bytes) -> Response {
     ([(header::CACHE_CONTROL, "no-cache")], Html(page)).into_response()
 }
 
@@ -378,5 +438,33 @@ mod tests {
         assert_eq!(app.computed.load(Ordering::Relaxed), 1);
         app.view(Range::Week).await.unwrap();
         assert_eq!(app.computed.load(Ordering::Relaxed), 2);
+    }
+
+    /// Each answer of a view is made once for each amount, then the same
+    /// bytes served to all who ask while the view is shown.
+    #[tokio::test]
+    async fn an_answer_is_made_once_while_its_view_is_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("o.sqlite")).unwrap());
+        let app = Arc::new(App::new(
+            store,
+            "regtest".into(),
+            false,
+            Duration::from_secs(60),
+            Arc::default(),
+        ));
+        let made = AtomicUsize::new(0);
+        let make = |_: &View| {
+            made.fetch_add(1, Ordering::Relaxed);
+            Ok(Bytes::from_static(b"made"))
+        };
+        let computed = app.view(Range::Day).await.unwrap();
+        let first = computed.answer(Answer::Json, Msat::sats(1), make).unwrap();
+        let again = (app.view(Range::Day).await.unwrap()).answer(Answer::Json, Msat::sats(1), make);
+        assert_eq!(again.unwrap().as_ptr(), first.as_ptr(), "the same bytes");
+        assert_eq!(made.load(Ordering::Relaxed), 1);
+        computed.answer(Answer::Page, Msat::sats(1), make).unwrap();
+        computed.answer(Answer::Json, Msat::sats(2), make).unwrap();
+        assert_eq!(made.load(Ordering::Relaxed), 3);
     }
 }

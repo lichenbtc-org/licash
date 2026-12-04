@@ -62,6 +62,10 @@ const MAX_CONTENT: usize = 8 * 1024;
 const MAX_URLS: usize = 4;
 const MAX_URL: usize = 256;
 
+/// The most characters of an announced name read: a longer one is cut
+/// there, a name to show, not a page.
+pub const MAX_NAME: usize = 64;
+
 /// The most announcements asked of each relay.
 const MAX_EVENTS: usize = 500;
 
@@ -593,6 +597,11 @@ fn read(event: &Event, role: Role, network: &str) -> Option<Found> {
     if announcement.urls.is_empty() {
         return None;
     }
+    if let Some(name) = &mut announcement.name {
+        if let Some((cut, _)) = name.char_indices().nth(MAX_NAME) {
+            name.truncate(cut);
+        }
+    }
     Some(Found {
         key: event.pubkey.to_hex(),
         announcement,
@@ -679,6 +688,20 @@ mod tests {
         };
         assert!(at(0).is_some());
         assert!(at(60).is_some(), "a clock a little off");
+        // A name of more than MAX_NAME characters is cut there.
+        let named = |name: String| {
+            let announcement = Announcement {
+                name: Some(name),
+                ..announcement.clone()
+            };
+            let event = announcer.event(&announcement, Timestamp::now()).unwrap();
+            read(&event, Role::Hub, "regtest")
+                .unwrap()
+                .announcement
+                .name
+        };
+        assert_eq!(named("é".repeat(MAX_NAME)), Some("é".repeat(MAX_NAME)));
+        assert_eq!(named("é".repeat(4_000)), Some("é".repeat(MAX_NAME)));
         assert!(at(MAX_AHEAD.as_secs() + 60).is_none());
         assert!(at(365 * 24 * 3600).is_none());
     }
