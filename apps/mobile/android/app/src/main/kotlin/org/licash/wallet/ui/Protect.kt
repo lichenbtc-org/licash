@@ -159,37 +159,22 @@ internal fun CoverRow(
                 } else {
                     Unfolded(c, cover, developer, end, forceClose, plan, height, network)
                 }
-                details?.let { ContractLayout(it, explorer) }
+                details?.let { ContractLayout(it, explorer, ended = !(cover.held || cover.runs)) }
             }
         }
     }
 }
 
-/** One lock, split into its payout pool and reserves. The claim cap is a
- * limit inside the pool, never another slice of the same bitcoin. */
+/**
+ * Its lock and the rest of what was signed. Once `ended`, the lock is
+ * what it was, not what it holds: behind the technical details, said as
+ * past.
+ */
 @Composable
-private fun ContractLayout(info: ContractInspection, explorer: (String) -> String?) {
-    val colors = MaterialTheme.colorScheme
+private fun ContractLayout(info: ContractInspection, explorer: (String) -> String?, ended: Boolean) {
     val context = LocalContext.current
     var technical by remember(info.address) { mutableStateOf(false) }
-    Line("Locked onchain", sat(info.locked), tag = "contract-locked")
-    Row(Modifier.fillMaxWidth().height(12.dp).testTag("contract-split")) {
-        listOf(info.payoutPool to colors.primary, info.holderReserve to colors.tertiary, info.hubReserve to colors.secondary).forEach { (amount, color) ->
-            if (amount > 0uL) Box(Modifier.weight(amount.toFloat()).fillMaxHeight().background(color))
-        }
-    }
-    Line("Payout pool", sat(info.payoutPool))
-    Line("Your reserve", sat(info.holderReserve))
-    Line("Hub reserve", sat(info.hubReserve))
-    // What the limit means, once asked.
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Line("Maximum claim", sat(info.claimLimit.toULong()), Modifier.weight(1f))
-        Info(
-            "Maximum claim",
-            "The claim limit is inside the pool, not extra bitcoin. The recovery outcome decides how the pool and reserves are paid.",
-            Modifier.testTag("claim-info"),
-        )
-    }
+    if (!ended) Lock(info, ended = false)
     explorer(info.address)?.let { link ->
         Entry("View contract onchain", tag = "contract-explorer", onClick = {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
@@ -199,6 +184,7 @@ private fun ContractLayout(info: ContractInspection, explorer: (String) -> Strin
         Text(if (technical) "Hide technical details" else "Technical details")
     }
     if (technical) {
+        if (ended) Lock(info, ended = true)
         Line("Type", "Native corrected")
         Line("Graph version", digits(info.graphVersion.toULong()))
         Line("Claim note limit", digits(info.noteLimit.toULong()))
@@ -208,6 +194,50 @@ private fun ContractLayout(info: ContractInspection, explorer: (String) -> Strin
         Text(info.address, style = MaterialTheme.typography.bodySmall)
     }
 }
+
+/**
+ * One lock, split into its payout pool and reserves, what each means once
+ * asked; `ended`, as it was. The claim cap is a limit inside the pool,
+ * never another slice of the same bitcoin: said apart only where it is
+ * less than the pool.
+ */
+@Composable
+private fun Lock(info: ContractInspection, ended: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Line(lockedLabel(ended), sat(info.locked), Modifier.weight(1f), tag = "contract-locked")
+        Info(lockedLabel(ended), LOCK_MEANS, Modifier.testTag("lock-info"))
+    }
+    Row(Modifier.fillMaxWidth().height(12.dp).testTag("contract-split")) {
+        listOf(info.payoutPool to colors.primary, info.holderReserve to colors.tertiary, info.hubReserve to colors.secondary).forEach { (amount, color) ->
+            if (amount > 0uL) Box(Modifier.weight(amount.toFloat()).fillMaxHeight().background(color))
+        }
+    }
+    Line("Payout pool", sat(info.payoutPool))
+    Line("Your reserve", sat(info.holderReserve))
+    Line("Hub reserve", sat(info.hubReserve))
+    if (claimApart(info)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Line("Maximum claim", sat(info.claimLimit.toULong()), Modifier.weight(1f))
+            Info("Maximum claim", CLAIM_MEANS, Modifier.testTag("claim-info"))
+        }
+    }
+}
+
+/** What a vault's lock is called: while it runs, or `ended`, as it was. */
+internal fun lockedLabel(ended: Boolean): String = if (ended) "Was locked onchain" else "Locked onchain"
+
+/** Whether its claim limit is said apart from its pool: only when it is less. */
+internal fun claimApart(info: ContractInspection): Boolean = info.claimLimit.toULong() < info.payoutPool
+
+/** What a vault's lock and its parts are, said once asked. */
+internal const val LOCK_MEANS = "The bitcoin your vault locks onchain, mostly the hub's. The payout pool is what a " +
+    "recovery can pay your notes from, up to the vault's cap. Your reserve pays a recovery's Bitcoin fees and " +
+    "otherwise comes back to you. The hub's reserve is yours too if the hub answers a recovery and fails to back its answer."
+
+/** What the claim limit is, beside the pool. */
+internal const val CLAIM_MEANS = "The most a recovery claims, inside the pool, not extra bitcoin. " +
+    "The recovery outcome decides how the pool and reserves are paid."
 
 /** A protection's row unfolded: what it covers and costs; closing it with its hub, forcing it closed in advanced mode. */
 @Composable
@@ -288,7 +318,10 @@ private fun Forced(r: Recovery, developer: Boolean, giveUp: () -> Unit, allowFee
         Line("Owed, the hub says", sat(it), tag = "recovery-corrected")
         Say("Before reserves and Bitcoin fees.")
     }
-    r.received?.let { Line("Back onchain", sat(it), tag = "recovery-received") }
+    r.received?.let {
+        Line("Back onchain", sat(it), tag = "recovery-received")
+        Say(RECEIVED_MEANS)
+    }
     if (r.stage == RecoveryStage.ANSWERED && height > 0) r.deadline?.let {
         Line("Hub's time left to prove", "${it.toLong().minus(height).coerceAtLeast(0)} blocks")
     }
@@ -308,7 +341,8 @@ private fun Forced(r: Recovery, developer: Boolean, giveUp: () -> Unit, allowFee
         r.response?.let { Line("Hub's answer", it.take(16) + "…") }
         r.deadline?.let { Line("Hub proves by", atBlock(it, height, blockSecs, now)) }
         r.assertion?.let { Line("Hub's proof", it.take(16) + "…") }
-        r.payout?.let { Line("Payout", it.take(16) + "…") }
+        // On a timeout, its payback is its payout: said once.
+        r.payout?.takeIf { it != r.timeout }?.let { Line("Payout", it.take(16) + "…") }
         r.sweep?.let { Line("Sweep", it.take(16) + "…") }
         r.fold?.let { Line("Fold", it.take(16) + "…") }
     }
@@ -319,6 +353,9 @@ private fun Forced(r: Recovery, developer: Boolean, giveUp: () -> Unit, allowFee
         TextButton(onClick = giveUp, modifier = Modifier.testTag("give-up-recovery")) { Text("Cancel closing") }
     }
 }
+
+/** What came back onchain is, beside what was claimed. */
+internal const val RECEIVED_MEANS = "Your claim with your reserve, after Bitcoin fees."
 
 /**
  * Let a forced close's claim pay up to a total fee she types, past what

@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.Contract
+import org.licash.core.ContractInspection
 import org.licash.core.ContractState
 import org.licash.core.Rate
 import org.licash.core.Notes
@@ -180,5 +181,17 @@ class CoverTest {
     fun a_payment_link_says_its_amount_in_bitcoin() {
         assertEquals("0.00033000", btc(33_000uL))
         assertEquals("1.00000001", btc(100_000_001uL))
+    }
+
+    @Test
+    fun a_vaults_lock_is_said_as_past_once_it_ended_and_its_claim_limit_only_when_less_than_its_pool() {
+        assertEquals("Locked onchain", lockedLabel(ended = false))
+        assertEquals("Was locked onchain", lockedLabel(ended = true))
+        val signed = ContractInspection(
+            "bc1p...", 310_000uL, 225_000uL, 25_000uL, 60_000uL, 225_000u, 32u, listOf(1uL), "keyset", 1u, "program",
+        )
+        // The claim limit is the pool: said once, as the pool.
+        assertFalse(claimApart(signed))
+        assertTrue(claimApart(signed.copy(claimLimit = 131_071u)))
     }
 }

@@ -771,14 +771,19 @@ Genuine current-image contracts count; unreadable or unsupported openings count 
 total number of held notes.
 
 Unfold a signed contract for its locked value, payout-pool and reserve
-diagram, and a link to the contract address in the configured explorer.
-The claim cap is a limit inside the payout pool, not extra collateral.
+diagram (what each part is, behind an (i)), and a link to the contract
+address in the configured explorer. The claim cap is a limit inside the
+payout pool, not extra collateral, shown apart only when it is less than
+the pool. Once the contract ended, the diagram moves under Technical
+details and says what was locked ("Was locked onchain"), not what is.
 Technical details reveal the signed note limit, denominations, keyset,
 graph version and program identities. Earlier opening stages show progress
 rather than guessed signed details.
 Answered recoveries show what the hub says is owed separately from the
-original claim. Once done, the returned amount is the actual sweep output, including
-the effect of reserves and fees, not the original claimed amount.
+original claim. Once done, the returned amount ("Back onchain") is the actual
+sweep output, said to be the claim with the reserve after Bitcoin fees, not
+the original claimed amount. A payout that is the payback transaction itself
+(a timeout) is listed once.
 
 Before its request is signed, Cancel closing asks for confirmation and
 releases the notes reserved by that attempt. It does not close the contract
