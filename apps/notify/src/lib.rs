@@ -137,6 +137,10 @@ pub fn client() -> anyhow::Result<reqwest::Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     Ok(reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
+        // A target is sent to at its URL alone: a redirect (as to a
+        // service on the operator's own network) fails the send, never
+        // followed with its credentials and message.
+        .redirect(reqwest::redirect::Policy::none())
         // The major version alone: no server learns which release it runs.
         .user_agent(concat!("licash-notify/", env!("CARGO_PKG_VERSION_MAJOR")))
         .build()?)

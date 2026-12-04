@@ -769,6 +769,31 @@ mod tests {
         assert_eq!(seen[1].body["priority"], 0);
     }
 
+    /// A target redirecting is not followed: the send fails, and where
+    /// it points (here another server) is never sent to.
+    #[tokio::test]
+    async fn a_redirect_is_never_followed() {
+        let mock = Mock::start().await;
+        let elsewhere = format!("http://{}/followed", mock.addr);
+        let app = axum::Router::new().fallback(move || {
+            let elsewhere = elsewhere.clone();
+            async move {
+                (
+                    StatusCode::PERMANENT_REDIRECT,
+                    [(axum::http::header::LOCATION, elsewhere)],
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = crate::client().unwrap();
+        let t = target(&format!("gotify://{addr}/AppToken"));
+        let e = t.send(&client, &message(Priority::High)).await.unwrap_err();
+        assert!(e.to_string().contains("308"), "{e}");
+        assert!(mock.take().is_empty());
+    }
+
     #[tokio::test]
     async fn telegram_sends_to_each_chat() {
         let mock = Mock::start().await;
