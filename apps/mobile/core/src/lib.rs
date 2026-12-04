@@ -859,6 +859,10 @@ pub struct DonationAddress {
     /// Whether it answered now: if not, it is shown as last kept, and
     /// payers may be refused until it answers again.
     pub reachable: bool,
+    /// What a new Lightning Address costs at the provider, paid only when
+    /// asked ([`crate::Wallet::buy_donation_address`]): 0 if free.
+    #[uniffi(default = 0)]
+    pub name_fee_msat: u64,
 }
 
 /// A swap provider paying a Lightning invoice from its own node for a lock

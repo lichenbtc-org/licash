@@ -18,7 +18,10 @@
 //! shown and resolved where payers ask, it is kept as such
 //! ([`Pinned::address`]) and shown from then on with its provider. Only
 //! that marker shows it: a provider able to serve it proves nothing of a
-//! name registered.
+//! name registered. Where a new name costs something, it is registered
+//! unpaid only if registered already (another install of the wallet, or
+//! before a restore), and bought only when asked
+//! ([`Wallet::buy_donation_address`]): never paid for unasked.
 
 use std::{
     sync::PoisonError,
@@ -27,7 +30,8 @@ use std::{
 
 use licash_api::swaps::Donations;
 use licash_nostr::wallet::{donation_providers_with, hub_relays, DonationProvider};
-use licash_wallet::LicashCode;
+use licash_wallet::{LicashCode, Msat};
+use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::Wallet;
@@ -59,6 +63,11 @@ pub(crate) struct Pinned {
     /// while it is still the one of this code at this domain ([`Pinned::marked`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// The key the payment for its Lightning Address is made under, in
+    /// hex, kept before it is made: the same payment handed over again,
+    /// never another made ([`Wallet::buy_donation_address`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_send: Option<String>,
 }
 
 impl Pinned {
@@ -71,6 +80,7 @@ impl Pinned {
             failing_since: None,
             code: Some(code.to_string()),
             address: None,
+            name_send: None,
         }
     }
 
@@ -270,6 +280,7 @@ impl Wallet {
                     max_msat: p.address.donations.max.msat(),
                     stocked: p.address.stocked,
                     reachable: true,
+                    name_fee_msat: p.address.donations.name_fee.msat(),
                 };
                 (address, pin)
             }
@@ -285,6 +296,7 @@ impl Wallet {
                     max_msat: pin.donations.max.msat(),
                     stocked: false,
                     reachable: false,
+                    name_fee_msat: pin.donations.name_fee.msat(),
                 };
                 (address, *pin)
             }
@@ -333,25 +345,114 @@ impl Wallet {
         {
             return Ok(Some(expected));
         }
-        match self.register(&pin, &expected, marked.is_some()) {
-            Ok(()) => {}
-            Err(e) => {
-                tracing::info!(provider = %pin.url, "the Lightning Address is not registered: {e}");
-                return Ok(marked);
+        let registered = self
+            .register(&pin, &expected, marked.is_some(), None)
+            .or_else(|unpaid| match self.paid_before(&pin)? {
+                // Paid for already, its answer lost: handed over again.
+                Some(key) => self.register(&pin, &expected, false, Some((key, Msat::MAX))),
+                None => Err(unpaid),
+            });
+        if let Err(e) = registered {
+            tracing::info!(provider = %pin.url, "the Lightning Address is not registered: {e}");
+            return Ok(marked);
+        }
+        self.registered(&pin, &expected, marked.is_some())?;
+        Ok(Some(expected))
+    }
+
+    /// Buy the Lightning Address of the donation address `lnurl`, last
+    /// offered ([`Wallet::donation_address`]), where a new one costs
+    /// something ([`DonationAddress::name_fee_msat`]): paying its provider
+    /// at most `max_fee_msat`, the hub's fee on top, once, however often
+    /// asked. The address, registered and resolved.
+    pub fn buy_donation_address(
+        &self,
+        lnurl: String,
+        max_fee_msat: u64,
+    ) -> Result<String, LicashError> {
+        let _timed = crate::log::timed("buy_donation_address");
+        let offered = self
+            .offered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some((_, pin)) = offered.filter(|(offered, _)| *offered == lnurl) else {
+            return Err(LicashError::invalid("not the donation address offered"));
+        };
+        let expected = pin
+            .expected()
+            .ok_or_else(|| LicashError::invalid("the provider serves no Lightning Addresses"))?;
+        // Its key kept before anything is paid: asked again, the same
+        // payment handed over, never another made.
+        let mut key = None;
+        self.update_kept(|kept| {
+            if kept.donations.as_ref().map(|k| &k.key) != Some(&pin.key) {
+                kept.donations = Some(pin.clone());
+            }
+            if let Some(kept) = kept.donations.as_mut() {
+                let made = kept.name_send.get_or_insert_with(|| {
+                    let mut key = [0u8; 32];
+                    OsRng.fill_bytes(&mut key);
+                    hex::encode(key)
+                });
+                key = Some(made.clone());
+            }
+        })?;
+        let key = key
+            .and_then(|k| hex::decode(k).ok()?.try_into().ok())
+            .ok_or_else(|| LicashError::invalid("no key kept to pay under"))?;
+        let most = Msat::from_msat(max_fee_msat);
+        self.register(&pin, &expected, false, Some((key, most)))?;
+        self.registered(&pin, &expected, false)?;
+        Ok(expected)
+    }
+}
+
+impl Wallet {
+    /// The key a payment for the Lightning Address of `pin` was made
+    /// under, if one was and is done: none made (stopped before it was),
+    /// its key forgotten, so that nothing is paid unasked.
+    fn paid_before(&self, pin: &Pinned) -> Result<Option<[u8; 32]>, LicashError> {
+        let mut kept_key = None;
+        self.update_kept(|kept| {
+            if let Some(kept) = kept.donations.as_ref().filter(|k| k.key == pin.key) {
+                kept_key = kept.name_send.clone();
+            }
+        })?;
+        let Some(key) = kept_key.and_then(|k| <[u8; 32]>::try_from(hex::decode(k).ok()?).ok())
+        else {
+            return Ok(None);
+        };
+        match self.wallet.sent_by_key(&key)? {
+            Some(sent) if sent.state == licash_wallet::State::Done => Ok(Some(key)),
+            Some(_) => Ok(None),
+            None => {
+                self.update_kept(|kept| {
+                    if let Some(kept) = kept.donations.as_mut().filter(|k| k.key == pin.key) {
+                        kept.name_send = None;
+                    }
+                })?;
+                Ok(None)
             }
         }
+    }
+
+    /// `expected`, the Lightning Address of `pin`, registered: known as
+    /// such since opened, and kept unless `marked` already, its payment's
+    /// key forgotten.
+    fn registered(&self, pin: &Pinned, expected: &str, marked: bool) -> Result<(), LicashError> {
         self.named
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(expected.clone());
-        if marked.is_none() {
-            self.update_kept(|kept| {
-                if let Some(kept) = kept.donations.as_mut().filter(|k| k.key == pin.key) {
-                    kept.address = Some(expected.clone());
+            .insert(expected.to_owned());
+        self.update_kept(|kept| {
+            if let Some(kept) = kept.donations.as_mut().filter(|k| k.key == pin.key) {
+                if !marked {
+                    kept.address = Some(expected.to_owned());
                 }
-            })?;
-        }
-        Ok(Some(expected))
+                kept.name_send = None;
+            }
+        })
     }
 }
 
@@ -388,15 +489,28 @@ fn asked_of(
 
 impl Wallet {
     /// Register `expected`, the Lightning Address of `pin`, at its
-    /// provider; unless `known` to resolve, resolved where payers ask, so
-    /// that none is shown that payers cannot reach.
-    fn register(&self, pin: &Pinned, expected: &str, known: bool) -> Result<(), LicashError> {
+    /// provider, paying under the key `buying`, at most so much, if given
+    /// ([`licash_wallet::Wallet::buy_donation_name`]); unless `known` to
+    /// resolve, resolved where payers ask, so that none is shown that
+    /// payers cannot reach.
+    fn register(
+        &self,
+        pin: &Pinned,
+        expected: &str,
+        known: bool,
+        buying: Option<([u8; 32], Msat)>,
+    ) -> Result<(), LicashError> {
         let code: LicashCode = (pin.code.as_deref())
             .and_then(|c| c.parse().ok())
             .ok_or_else(|| LicashError::invalid("no code kept"))?;
         let domain = pin.donations.names.as_deref().unwrap_or_default();
-        let named = self.wallet.register_donation_name(&pin.url, &code, domain);
-        let address = self.operation(named)?;
+        let address = match buying {
+            None => self.operation(self.wallet.register_donation_name(&pin.url, &code, domain)),
+            Some((key, most)) => self.operation(
+                self.wallet
+                    .buy_donation_name(&pin.url, &code, domain, key, most),
+            ),
+        }?;
         if address != expected {
             return Err(LicashError::invalid(format!(
                 "registered {address}, not {expected}"
@@ -459,6 +573,7 @@ mod tests {
             min: Msat::sats(100),
             max: Msat::sats(1_000_000),
             names: None,
+            name_fee: Msat::ZERO,
         }
     }
 

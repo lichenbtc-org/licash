@@ -819,7 +819,11 @@ fn a_phone_finds_its_static_donation_address_at_a_provider_taking_them() {
 fn a_phone_shows_its_lightning_address_once_registered_and_resolved() {
     let hubs = Hubs::start();
     let phone = hubs.phone(1_000);
-    let terms = licash_swaps::DonationTerms::default();
+    // Where names are free: registered unasked.
+    let terms = licash_swaps::DonationTerms {
+        name_fee: Msat::ZERO,
+        ..Default::default()
+    };
     let donating = Swaps::start_naming(&hubs, 0x53, TERMS, (Arc::new(Fake::new()), terms));
     let mut found = None;
     for _ in 0..50 {
@@ -869,6 +873,70 @@ fn a_phone_shows_its_lightning_address_once_registered_and_resolved() {
         phone.keep_donation_address(shown.lnurl).unwrap(),
         Some(address)
     );
+}
+
+/// Where a new name costs something, a phone never pays it unasked: its
+/// Lightning Address is bought once asked, within what it was told, and
+/// kept as one registered.
+#[test]
+fn a_phone_buys_its_lightning_address_only_when_asked() {
+    let hubs = Hubs::start();
+    let phone = hubs.phone(1_000);
+    let terms = licash_swaps::DonationTerms {
+        name_fee: Msat::sats(50),
+        ..Default::default()
+    };
+    let donating = Swaps::start_naming(&hubs, 0x53, TERMS, (Arc::new(Fake::new()), terms));
+    let mut found = None;
+    for _ in 0..50 {
+        found = phone.donation_address().unwrap();
+        if found.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let offered = found.expect("a donation address");
+    assert_eq!(offered.name_fee_msat, 50_000);
+    let held = |phone: &Wallet| -> u64 {
+        let holdings = phone.holdings().unwrap();
+        holdings.iter().map(|h| h.available_msat).sum()
+    };
+    let before = held(&phone);
+    // Shown: not registered, nothing paid.
+    assert_eq!(
+        phone.keep_donation_address(offered.lnurl.clone()).unwrap(),
+        None
+    );
+    assert_eq!(held(&phone), before);
+    // Asked, costing more than told: nothing paid.
+    assert!(phone
+        .buy_donation_address(offered.lnurl.clone(), 49_000)
+        .is_err());
+    assert_eq!(held(&phone), before);
+    // Bought: the fee and the hub's paid once.
+    let address = phone
+        .buy_donation_address(offered.lnurl.clone(), 50_000)
+        .unwrap();
+    let code: PaymentCode = phone.payment_code(None).unwrap().qr.parse().unwrap();
+    let name = licash_wallet::donation_name(&code.licash.unwrap());
+    let domain = donating.url().trim_start_matches("http://").to_owned();
+    assert_eq!(address, format!("{name}@{domain}"));
+    let spent = before - held(&phone);
+    assert!((50_000..55_000).contains(&spent), "{spent}");
+    // Kept, and registered again unpaid once opened.
+    assert_eq!(
+        phone.donation_address().unwrap().unwrap().address,
+        Some(address.clone())
+    );
+    drop(phone);
+    let dir = hubs.dir.path().join("phone").display().to_string();
+    let phone = Wallet::open(dir, None).unwrap();
+    let shown = phone.donation_address().unwrap().unwrap();
+    assert_eq!(
+        phone.keep_donation_address(shown.lnurl).unwrap(),
+        Some(address)
+    );
+    assert_eq!(before - held(&phone), spent);
 }
 
 #[test]

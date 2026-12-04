@@ -165,6 +165,28 @@ class ReceiveTest {
     }
 
     @Test
+    fun a_lightning_address_is_offered_for_its_fee_only_where_none_is_registered() {
+        val address = DonationAddress(
+            lnurl = "LNURL1DP68GURN8GHJ7",
+            provider = "https://swaps.example/",
+            name = null,
+            feeBaseMsat = 2_000u,
+            feePpm = 5_000u,
+            minMsat = 100_000u,
+            maxMsat = 1_000_000_000u,
+            stocked = true,
+            reachable = true,
+            nameFeeMsat = 1_000_000u,
+        )
+        assertEquals("Get a Lightning Address (1,000 sat)", buyNameLabel(address, null))
+        // Free, unreachable, kept or registered when shown: none offered.
+        assertEquals(null, buyNameLabel(address.copy(nameFeeMsat = 0u), null))
+        assertEquals(null, buyNameLabel(address.copy(reachable = false), null))
+        assertEquals(null, buyNameLabel(address.copy(address = "0123456789abcdef@swaps.example"), null))
+        assertEquals(null, buyNameLabel(address, address.lnurl to "0123456789abcdef@swaps.example"))
+    }
+
+    @Test
     fun receive_has_a_tab_for_licash_lightning_and_bitcoin_and_the_rest_under_more() {
         assertEquals(listOf("Licash", "Lightning", "Onchain"), TABS.map { it.second })
         assertEquals(listOf(Way.CODE, Way.LIGHTNING, Way.BITCOIN), TABS.map { it.first })

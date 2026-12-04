@@ -1829,6 +1829,18 @@ class Engine(context: Context) {
      */
     suspend fun keepDonationAddress(lnurl: String): Result<String?> = io { local { it.keepDonationAddress(lnurl) } }
 
+    /**
+     * The Lightning Address of the donation address `lnurl` bought, paying its provider at most
+     * `maxFeeMsat` (the fee shown), the hub's fee on top: once, however often asked.
+     */
+    suspend fun buyDonationAddress(lnurl: String, maxFeeMsat: ULong): Result<String> = io {
+        try {
+            locked { it.buyDonationAddress(lnurl, maxFeeMsat) }
+        } finally {
+            refresh()
+        }
+    }
+
     /** More of a line of the history, as far as the wallet looked. */
     suspend fun details(activity: Activity): Result<Details> =
         io { local { it.details(activity.kind, activity.id) } }

@@ -203,6 +203,15 @@ internal fun donationWords(address: DonationAddress): String {
 internal fun donationName(address: DonationAddress, registered: Pair<String, String?>?): String? =
     registered?.takeIf { it.first == address.lnurl }?.let { it.second } ?: address.address
 
+/**
+ * What buying the Lightning Address of `address` is offered as, if it is: where a new one costs
+ * something, none is registered, and the provider answers.
+ */
+internal fun buyNameLabel(address: DonationAddress, registered: Pair<String, String?>?): String? =
+    "Get a Lightning Address (${msat(address.nameFeeMsat)})".takeIf {
+        address.nameFeeMsat > 0u && address.reachable && donationName(address, registered) == null
+    }
+
 /** The most characters of an invoice's memo, as the hub takes it. */
 internal const val MAX_MEMO = 100
 
@@ -242,6 +251,7 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
     var lookingForDonations by remember { mutableStateOf(true) }
     // Its Lightning Address, as registered once shown: by the LNURL shown.
     var registered by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    var buyingName by remember { mutableStateOf(false) }
     // The Lightning Address of a bridge account, if one is named.
     var address by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -607,6 +617,19 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
                     donationName(shownAddress, registered)?.let {
                         Spacer(Modifier.height(8.dp))
                         Text(it, modifier = Modifier.testTag("donation-address"), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    }
+                    // Never bought unasked: paid only on a tap, at most the fee shown.
+                    buyNameLabel(shownAddress, registered)?.let { label ->
+                        Spacer(Modifier.height(8.dp))
+                        BigButton(label, Modifier.testTag("buy-donation-address"), quiet = true, enabled = !buyingName, busy = buyingName) {
+                            buyingName = true
+                            scope.launch {
+                                engine.buyDonationAddress(shownAddress.lnurl, shownAddress.nameFeeMsat)
+                                    .onSuccess { registered = shownAddress.lnurl to it; error = null }
+                                    .onFailure { error = explain(it) }
+                                buyingName = false
+                            }
+                        }
                     }
                 }
                 way == Way.ADDRESS -> address?.let {

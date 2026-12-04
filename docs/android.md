@@ -369,7 +369,11 @@ takes its place only once it takes no more donations, or has failed to for a
 week while another can. Where the provider serves Lightning Addresses, the
 address is also shown and copied as one, `NAME@HOST`: registered at the
 provider once shown, and the first time resolved as payers resolve it, it
-is kept and shown from then on with that provider (the QR code keeps the
+is kept and shown from then on with that provider. Where a new name costs
+something there, Receive offers "Get a Lightning Address (FEE)" instead,
+paid in notes only on that tap, at most the fee shown plus the hub's, and
+once however often tapped; a name registered already (another install or
+a restore) is shown unpaid (the QR code keeps the
 LNURL, which payers reach without the name). A way not open says why under More, grayed
 out (no hub or provider taking Lightning, no hub indexing silent payments,
 no provider taking donations, or still looking for one). Tapping a hub in Settings lists its fees. Silent payments
