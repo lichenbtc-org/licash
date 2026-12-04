@@ -969,7 +969,7 @@ async fn withdrawn_to_cold(
     phone.tap("Taproot").await?;
     phone.scroll_to_id("cold-threshold").await?;
     phone
-        .fill_id("cold-threshold", &THRESHOLD.to_string())
+        .retype_id("cold-threshold", &THRESHOLD.to_string())
         .await?;
     phone.scroll_to_id("cold-keep").await?;
     phone.retype_id("cold-keep", &KEEP.to_string()).await?;

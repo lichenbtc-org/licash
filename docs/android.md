@@ -285,8 +285,10 @@ directory, moves there once (left where it is if it cannot).
 Cold storage, in advanced mode (or once set up), is a page of its own in
 Settings: the extended public key of an external wallet's account (a zpub,
 or an xpub with native segwit or taproot addresses chosen), a threshold,
-an amount kept and a fee limit in percent, and an optional wallet birthday
-(by default the chain's height then). On each sync, once the notes exceed
+an amount kept and a fee limit in percent (1,000,000 sat, 200,000 and 1% at
+first), and an optional wallet birthday (by default the chain's height
+then). Each withdrawal is at least the threshold over what is kept: with
+less than that at one hub, it waits. On each sync, once the notes exceed
 the threshold, all but what is kept is paid out from the hub holding the
 most (those frozen for a recovery device, below, neither counted nor
 paid out from), through the provider preferred within the fee limit, to an address

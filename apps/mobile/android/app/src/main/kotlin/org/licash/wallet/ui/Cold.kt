@@ -52,6 +52,11 @@ internal fun coldForm(threshold: String, keep: String, percent: String): ColdFor
     return ColdForm(t, k, p)
 }
 
+/** The form's rules until changed: withdrawals of at least 800,000 sat, 1% in fees at most. */
+private const val COLD_THRESHOLD = 1_000_000uL
+private const val COLD_KEEP = 200_000uL
+private const val COLD_FEE_PERCENT = "1"
+
 private const val COLD_MEANS =
     "Once your notes exceed the threshold, all but what you keep is swapped out to your own wallet " +
         "(cold storage) through a swap provider, within your fee limit, each time to a new address of it. " +
@@ -116,9 +121,9 @@ private fun ColdSetup(engine: Engine, before: ColdStorage?, done: () -> Unit) {
     val scope = rememberCoroutineScope()
     var key by remember { mutableStateOf(before?.key ?: "") }
     var script by remember { mutableStateOf(before?.script ?: "wpkh") }
-    var threshold by remember { mutableStateOf(before?.threshold?.toString() ?: "") }
-    var keep by remember { mutableStateOf(before?.keep?.toString() ?: "0") }
-    var percent by remember { mutableStateOf(before?.maxFeePercent?.toString() ?: "1") }
+    var threshold by remember { mutableStateOf((before?.threshold ?: COLD_THRESHOLD).toString()) }
+    var keep by remember { mutableStateOf((before?.keep ?: COLD_KEEP).toString()) }
+    var percent by remember { mutableStateOf(before?.maxFeePercent?.toString() ?: COLD_FEE_PERCENT) }
     var birthday by remember { mutableStateOf(before?.birthday?.toString() ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
     val form = coldForm(threshold, keep, percent)
@@ -134,7 +139,9 @@ private fun ColdSetup(engine: Engine, before: ColdStorage?, done: () -> Unit) {
             Spacer(Modifier.height(8.dp))
         }
         ColdField(threshold, { threshold = it }, "Withdraw past (sat)", "When your notes exceed this", "cold-threshold", number = true)
-        ColdField(keep, { keep = it }, "Keep (sat)", "Left in notes after a withdrawal, at most the threshold", "cold-keep", number = true)
+        // What is withdrawn is at least the threshold over what is kept.
+        val least = form?.let { "Left in notes after a withdrawal: each at least ${sat(it.threshold - it.keep)}" }
+        ColdField(keep, { keep = it }, "Keep (sat)", least ?: "Left in notes after a withdrawal, at most the threshold", "cold-keep", number = true)
         ColdField(percent, { percent = it }, "Most in fees (%)", "Of each withdrawal; skipped while it costs more", "cold-fee", number = true)
         ColdField(
             birthday,
