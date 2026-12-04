@@ -485,10 +485,12 @@ pub const SIGNET_TWO_CLAIMS: bool = true;
 
 /// Whether [`SIGNET`] counts the hub's disclosure only within the
 /// publication window after its response ([`licash::recovery::disclose_by`]),
-/// as [`SIGNET_TWO_CLAIMS`] says of its rule: set in the same change as the
-/// program that does. Hubs quote a graph of id
-/// [`licash::recovery::DISCLOSE_BY_FROM`] only when it is.
-pub const SIGNET_DISCLOSE_BY: bool = false;
+/// as [`SIGNET_TWO_CLAIMS`] says of its rule. [`SIGNET`] was built with the
+/// rule, and sp1/host's tests run it on a disclosure in the window's last
+/// block and on one after it, deciding both as this library does. Hubs
+/// quote a graph of id [`licash::recovery::DISCLOSE_BY_FROM`] only when it
+/// is; contracts opened before keep their graph and its rule.
+pub const SIGNET_DISCLOSE_BY: bool = true;
 
 /// The chain program (`sp1/chain-guest`) whose proofs [`SIGNET`]'s statement
 /// verifies: the id kept in `sp1/hp-guest/chain.id` (its verifying key's

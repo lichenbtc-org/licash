@@ -873,8 +873,8 @@ unlock, a preimage), and waits. Its disclosure is due before her wallet,
 finding none, contests the response (a block before the last she may, its
 margin aside), its fee rising as that nears and a larger fee coin funded
 when it pays too little, up to what a contest would put at stake; once
-contested, before the proof needs it deep enough. From graph 17 (regtest
-now; signet once its program is rebuilt) the statement counts a
+contested, before the proof needs it deep enough. From graph 17 (regtest,
+signet and Mutinynet; contracts opened before keep graph 16) the statement counts a
 disclosure only in a block at most the publication window above the
 response's, so it is due by then too: a later one counts for nothing, so
 the hub posts none, proves nothing, and her contest wins her claim and its
@@ -1683,6 +1683,11 @@ Before starting it:
   lacking one responds to none of its contested claims.
 - Expect no migration: a database or file of an earlier layout is refused
   by name, never read nor replaced.
+- On signet and Mutinynet this release quotes graph id 17 (the hub's
+  disclosure counted only within the publication window), under the same
+  program: no new program to install. Contracts opened before keep graph
+  id 16 and its rule until they end. A wallet of a release before refuses
+  a quote of graph id 17, so upgrade the apps your users run with it.
 - This release proves with SP1, not RISC Zero (docs/sp1.md): its contracts
   open under Base v7, and it reads no contract opened under RISC Zero. It
   refuses to start on a contracts store (format 4 or earlier) holding a

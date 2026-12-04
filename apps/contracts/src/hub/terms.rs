@@ -933,15 +933,15 @@ mod tests {
         let (signet, bounds) = quoted(ChainProfile::Core30Signet);
         assert_eq!(
             signet,
-            "7fe9058d235c12f706f401c338e52e178ed9875224ed5b06020735ff634d70a9"
+            "0595b6f59a414d5be7530b0d162dc22670ef1b3c9243559ca65c38aa28f966ef"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 12));
         let graph = |t: Timing| least(&t, &keyset, &checkpoint).graph.id;
         let signet = Timing::of(ChainProfile::Core30Signet, RANGE).unwrap();
-        assert_eq!(graph(signet), licash::recovery::PI1_ALONE_FROM);
-        // Regtest quotes the graph its mock reads, leaf envelopes, π1
-        // alone and the disclosure within the publication window, and the
-        // signets' or the one before told to.
+        assert_eq!(graph(signet), licash::recovery::DISCLOSE_BY_FROM);
+        // Regtest quotes the same graph, which its mock reads: leaf
+        // envelopes, π1 alone and the disclosure within the publication
+        // window; and the one before told to.
         let regtest = Timing::of(ChainProfile::Core30DefaultRegtest, RANGE).unwrap();
         assert_eq!(graph(regtest), licash::recovery::DISCLOSE_BY_FROM);
         assert_eq!(graph(regtest.with_pair()), licash::recovery::LEAF_FROM);
