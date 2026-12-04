@@ -75,7 +75,10 @@ provider's bridge. Limits bound it:
 Each management request is signed by the account's key and answered once.
 The bridge remembers the recent signatures of keys that hold an account,
 256 per key and 65,536 in all, and refuses more as unavailable until older
-ones expire (10 minutes), rather than forgetting any early. A key without
+ones expire (10 minutes), rather than forgetting any early. It remembers
+them only while it runs, so it refuses, as unavailable, a request signed
+before it started, which a run before may have answered: its client signs
+it again. A key without
 an account is refused whatever it asks except registering, and a refused
 registration may be asked again, so the bridge does not remember what such
 a key signs and strangers cannot fill its places.

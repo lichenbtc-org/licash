@@ -56,17 +56,28 @@ struct Shared<T> {
 }
 
 /// The signatures of the requests answered within [`MAX_SKEW`] of now, by
-/// the key that signed them, and their times.
+/// the key that signed them, and their times, since `started`: kept only
+/// while it runs, so a request signed before is refused, which a run
+/// before may have answered.
 #[derive(Default)]
 struct Seen {
     by: HashMap<[u8; 32], HashMap<Vec<u8>, i64>>,
     total: usize,
+    started: i64,
 }
 
 impl Seen {
+    fn new(started: i64) -> Self {
+        Self {
+            started,
+            ..Self::default()
+        }
+    }
+
     /// Note the request `key` signed `signature` at `at` answered now:
-    /// refused if it was already, or while [`PER_SIGNER`] others of `key`,
-    /// or [`MAX_SEEN`] in all, are kept.
+    /// refused if signed before it started, if it was answered already, or
+    /// while [`PER_SIGNER`] others of `key`, or [`MAX_SEEN`] in all, are
+    /// kept.
     fn admit(
         &mut self,
         key: &[u8; 32],
@@ -74,6 +85,10 @@ impl Seen {
         at: i64,
         now: i64,
     ) -> Result<(), Problem> {
+        let busy = |why: &str| Err(Problem::new(licash_api::Code::Unavailable, why));
+        if at < self.started {
+            return busy("signed before the bridge started: sign it again in a moment");
+        }
         let live = |then: &i64| now.abs_diff(*then) <= 2 * MAX_SKEW.unsigned_abs();
         // Those past their skew let go only once full: a request of theirs
         // is refused by its time anyway.
@@ -93,7 +108,6 @@ impl Seen {
             signed.retain(|_, then| live(then));
             self.total -= before - signed.len();
         }
-        let busy = |why: &str| Err(Problem::new(licash_api::Code::Unavailable, why));
         if signed.len() >= PER_SIGNER {
             return busy("too many requests of this key lately: try again in a few minutes");
         }
@@ -174,7 +188,7 @@ impl IntoResponse for Failure {
 pub fn router<T: Transport + 'static>(bridge: Arc<Bridge<T>>) -> Router {
     let shared = Arc::new(Shared {
         bridge,
-        seen: Mutex::new(Seen::default()),
+        seen: Mutex::new(Seen::new(now())),
     });
     let api = Router::new()
         .route(licash_serve::HEALTH, get(|| async { "ok" }))
@@ -390,6 +404,23 @@ mod tests {
         seen.admit(&key(n), b"d", 1_000, 1_000 + 2 * MAX_SKEW + 1)
             .unwrap();
         assert_eq!(seen.total, 1);
+    }
+
+    /// A request signed before the bridge started may have been answered
+    /// by a run before, its signatures forgotten: refused, as unavailable,
+    /// for its client to sign it again.
+    #[test]
+    fn a_request_signed_before_the_bridge_started_is_refused() {
+        let mut seen = Seen::new(1_000);
+        let before = seen.admit(&key(0), b"a", 999, 1_000).unwrap_err();
+        assert_eq!(before.code, licash_api::Code::Unavailable);
+        assert!(
+            before.message.contains("before the bridge started"),
+            "{before:?}"
+        );
+        assert_eq!(seen.total, 0);
+        seen.admit(&key(0), b"b", 1_000, 1_000).unwrap();
+        seen.admit(&key(0), b"c", 1_200, 1_100).unwrap();
     }
 
     /// A signature let go may be admitted again, and leaves no trace.
