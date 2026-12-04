@@ -1,10 +1,12 @@
 name: ci
 # Main as pushed, and each pull request as opened and as changed: a branch
 # with a pull request runs once, not once for its pushes and once again for
-# its pull request.
+# its pull request. A tag beta-<n> (docs/releases.md) runs it too, and
+# publishes that beta: its images tagged beta-<n>, its app kept.
 on:
   push:
     branches: [main]
+    tags: ['beta-*']
   pull_request:
 # The publishing jobs ask for more, for themselves only.
 permissions:
@@ -307,6 +309,9 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # A beta's tag names the app's version (build.gradle.kts); none on main.
+      LICASH_VERSION: ${{ startsWith(github.ref, 'refs/tags/beta-') && github.ref_name || '' }}
     steps:
       # The core for two targets, then a debug and a release app, filled
       # the runner's disk.
@@ -627,16 +632,16 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" \
             --jq '"\(.active_caches_count) caches, \(.active_caches_size_in_bytes / 1e9) GB"'
 
-  # Publishing, from main only: the services' images to ghcr.io, the app to
-  # the main-build prerelease, once every job above passed. Versioned
-  # releases are left for later.
+  # Publishing, from main and beta tags only, once every job above passed:
+  # the services' images to ghcr.io; the app to the main-build prerelease,
+  # or to a beta's own release, which is kept.
 
   # Each platform's images on a runner of its architecture where there is
   # one, pushed by digest only: images-tag names them once every job above
   # passed. Built from the run's start, beside the tests, as they take over
   # half an hour: nothing names what a failed run built.
   images:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/beta-'))
     strategy:
       matrix:
         include:
@@ -765,8 +770,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Each image's platforms under one name, tagged main and sha-<commit>:
-  # once they are built, and every job above passed.
+  # Each image's platforms under one name, tagged main (or beta-<n>) and
+  # sha-<commit>: once they are built, and every job above passed.
   images-tag:
     needs: [images, rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest]
     runs-on: ubuntu-latest
@@ -796,8 +801,11 @@ jobs:
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
+          # No moving latest: a wallet or hub names main or its beta.
+          flavor: latest=false
           tags: |
             type=ref,event=branch
+            type=ref,event=tag
             type=sha
       - working-directory: ${{ runner.temp }}/digests/${{ matrix.image }}
         run: |
@@ -806,10 +814,11 @@ jobs:
           docker buildx imagetools create "${args[@]}" "${digests[@]/#/$IMAGE@sha256:}"
           docker buildx imagetools inspect "$IMAGE:$DOCKER_METADATA_OUTPUT_VERSION"
 
-  # The app signed, on the main-build prerelease, replaced on each push.
+  # The app signed: on the main-build prerelease, replaced on each push to
+  # main; or, of a tag beta-<n>, on that beta's release, made once and kept.
   publish-app:
     needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/beta-'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -818,7 +827,7 @@ jobs:
     concurrency:
       group: publish-app
     env:
-      APK: licash-main.apk
+      APK: ${{ startsWith(github.ref, 'refs/tags/beta-') && format('licash-{0}.apk', github.ref_name) || 'licash-main.apk' }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -848,6 +857,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          # A beta's release is made once, from its tag, and never replaced:
+          # its app stays downloadable after the next beta (docs/releases.md).
+          if [[ "$GITHUB_REF" == refs/tags/beta-* ]]; then
+            gh release create "$GITHUB_REF_NAME" --prerelease --verify-tag --title "Licash $GITHUB_REF_NAME" \
+              --notes "Built from $GITHUB_SHA, once CI passed. Its images are tagged $GITHUB_REF_NAME. Wallets, hubs and providers of one beta work together; see docs/releases.md." \
+              "$APK" SHA256SUMS
+            exit 0
+          fi
           # Replace the assets of the release in place, so the download link
           # never 404s between a delete and a create.
           notes="Built from $GITHUB_SHA on main, once CI passed. Replaced on each push to main."

@@ -11,6 +11,15 @@ val commit: String = runCatching {
     }.standardOutput.asText.get().trim()
 }.getOrDefault("").ifEmpty { "unknown" }
 
+// A beta's version, from its tag beta-<n> (CI's LICASH_VERSION,
+// docs/releases.md): "beta-<n>", its code n + 1, above main's 1, so a beta
+// installs over the main build and the next beta over it (and the main
+// build over no beta). Main's otherwise.
+val betaTag: String? = System.getenv("LICASH_VERSION")?.takeIf { it.isNotEmpty() }
+val beta: Int? = betaTag?.let {
+    requireNotNull(Regex("beta-(\\d+)").matchEntire(it)) { "LICASH_VERSION $it: not beta-<n>" }
+}?.groupValues?.get(1)?.toInt()
+
 // What ../native.sh builds: the wallet core, its bindings and the chain.
 val native = layout.buildDirectory.dir("native").get().asFile
 
@@ -26,8 +35,8 @@ android {
         applicationId = "org.licash.wallet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = beta?.plus(1) ?: 1
+        versionName = betaTag ?: "0.0.1"
         buildConfigField("String", "COMMIT", "\"$commit\"")
         // The ABIs ../native.sh builds the wallet core for.
         ndk {
