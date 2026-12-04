@@ -169,13 +169,16 @@ mod tests {
 
     /// The pinned program decides each input the statement's tests export
     /// as the library does: none it can't read, nor one it decides
-    /// otherwise. (The chained one verifies a proof of the chain, which a
-    /// GPU makes: docs/sp1.md.)
+    /// otherwise. (`answered-chained` verifies a proof of the chain, which a
+    /// GPU makes: docs/sp1.md. The disclosed ones are chained too, run with
+    /// no proof of their chain: the run defers its verification, and the
+    /// decision is the statement's own.)
     #[tokio::test]
     async fn the_pinned_program_decides_what_the_current_code_exports() {
         let dir = exported();
         let pinned = probe::program(Some(&signet())).unwrap();
         let client = zkvm::light().await;
+        let refused = ["unanswered", "disclosed-late"];
         for name in [
             "answered",
             "unanswered",
@@ -183,6 +186,10 @@ mod tests {
             "answered-rest",
             "worst",
             "worst-alone",
+            // The rule `SIGNET_DISCLOSE_BY` turns on: the Hub's disclosure
+            // counts in the publication window's last block, not after it.
+            "disclosed-in-time",
+            "disclosed-late",
         ] {
             let bytes = read(dir.path().join(format!("{name}.bin"))).unwrap();
             let expected = crate::hp::expected(&bytes);
@@ -190,8 +197,8 @@ mod tests {
                 .await
                 .unwrap();
             zkvm::agrees(run, &expected).unwrap_or_else(|e| panic!("{name}: {e:#}"));
-            // What it proves and refuses, both: unanswered is refused.
-            assert_eq!(expected.is_err(), name == "unanswered", "{name}");
+            // What it proves and refuses, both.
+            assert_eq!(expected.is_err(), refused.contains(&name), "{name}");
         }
     }
 
@@ -207,12 +214,14 @@ mod tests {
         let mut parts = base.parts().clone();
         assert!(!chained(parts.graph.id));
         // The graphs a hub opens contracts on: chained ones (14), of a leaf
-        // carrier (15), and of two claims owed nothing (16).
+        // carrier (15), of two claims owed nothing (16), and of the
+        // disclosure counted within the publication window (17).
         let mut bases = vec![base];
         for id in [
             licash::recovery::SIGNED_FROM,
             licash::recovery::LEAF_FROM,
             licash::recovery::PI1_ALONE_FROM,
+            licash::recovery::DISCLOSE_BY_FROM,
         ] {
             parts.graph.id = id;
             bases.push(Base::new(parts.clone()).unwrap());

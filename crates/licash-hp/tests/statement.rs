@@ -877,9 +877,32 @@ fn a_claim_that_isnt_one_is_owed_nothing() {
 /// discloses the unlock.
 #[test]
 fn evidence_that_needs_a_disclosure_proves_only_with_it() {
+    let (f, cite, needed) = granted_on(graph());
+    let mut x = exit(&f.base, f.b, &f.e, &f.bytes, 78);
+    assert_eq!(
+        check(&input(&f.base, x.clone(), vec![cite.clone()])),
+        Err(Refusal::Undisclosed)
+    );
+    let mut wrong = x.clone();
+    disclose(&mut wrong, &[0; 1024]);
+    assert_eq!(
+        check(&input(&f.base, wrong, vec![cite.clone()])),
+        Err(Refusal::Undisclosed)
+    );
+    disclose(&mut x, &needed);
+    assert_eq!(
+        check(&input(&f.base, x, vec![cite])).unwrap(),
+        contract(&f.base).journal()
+    );
+}
+
+/// [`evidence_that_needs_a_disclosure_proves_only_with_it`]'s claim on a
+/// contract of graph id `id` (owed 78 once the unlock is disclosed), the
+/// Hub's evidence, and the disclosure it needs.
+fn granted_on(id: u32) -> (Filed, Evidence, Vec<u8>) {
     let issuer = IssuerKeys::random(7).unwrap();
     let keyset = issuer.keyset().unwrap();
-    let base = base(keyset.clone(), 53);
+    let base = base_on(keyset.clone(), 53, id);
     let n = derive(SPEND, &hold(), 128, 23, 0);
     let note = mint(&issuer, &keyset, &n);
     let bob = HoldRoot::from_seed(&[9; 32]).unwrap();
@@ -945,23 +968,11 @@ fn evidence_that_needs_a_disclosure_proves_only_with_it() {
         notes: vec![note],
         unlock: Some(unlock),
     };
-    let needed = disclosures(std::slice::from_ref(&cite)).unwrap().to_bytes();
-    let mut x = exit(&f.base, f.b, &f.e, &f.bytes, 78);
-    assert_eq!(
-        check(&input(&f.base, x.clone(), vec![cite.clone()])),
-        Err(Refusal::Undisclosed)
-    );
-    let mut wrong = x.clone();
-    disclose(&mut wrong, &[0; 1024]);
-    assert_eq!(
-        check(&input(&f.base, wrong, vec![cite.clone()])),
-        Err(Refusal::Undisclosed)
-    );
-    disclose(&mut x, &needed);
-    assert_eq!(
-        check(&input(&f.base, x, vec![cite])).unwrap(),
-        contract(&f.base).journal()
-    );
+    let lean = Format::of(&f.base).lean();
+    let needed = disclosures(std::slice::from_ref(&cite))
+        .unwrap()
+        .encode(lean);
+    (f, cite, needed)
 }
 
 /// A response the statement would refuse as conceded (`b′` not below her
@@ -1743,15 +1754,7 @@ mod chained {
         let Ok(dir) = std::env::var("LICASH_HP_INPUTS") else {
             return;
         };
-        let hex = std::env::var("LICASH_CHAIN_ID").unwrap_or_else(|_| {
-            let kept = format!("{}/../../sp1/hp-guest/chain.id", env!("CARGO_MANIFEST_DIR"));
-            std::fs::read_to_string(kept).unwrap()
-        });
-        let hex = hex.trim();
-        let mut chain = [0u8; 32];
-        for (i, byte) in chain.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
-        }
+        let chain = chain_id();
         // On `LICASH_HP_GRAPH` if set, one chained (sp1/host's programs before).
         // Of a graph whose claims are void signed twice, her claim in a
         // leaf's envelope, owed nothing by her other signature on `E`.
@@ -1813,6 +1816,62 @@ mod chained {
             ("answered-chained", input.to_bytes()),
         ] {
             println!("{name}: {} bytes", bytes.len());
+            std::fs::write(format!("{dir}/{name}.bin"), bytes).unwrap();
+        }
+    }
+
+    /// The chain program's id `LICASH_CHAIN_ID`, or the one kept in
+    /// sp1/hp-guest/chain.id, which the pinned statement is built with.
+    fn chain_id() -> [u8; 32] {
+        let hex = std::env::var("LICASH_CHAIN_ID").unwrap_or_else(|_| {
+            let kept = format!("{}/../../sp1/hp-guest/chain.id", env!("CARGO_MANIFEST_DIR"));
+            std::fs::read_to_string(kept).unwrap()
+        });
+        let hex = hex.trim();
+        let mut chain = [0u8; 32];
+        for (i, byte) in chain.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
+        }
+        chain
+    }
+
+    /// With `LICASH_HP_INPUTS` set, the inputs sp1/host runs the pinned
+    /// program on to show it counts the Hub's disclosure only within the
+    /// publication window ([`DISCLOSE_BY_FROM`]): a claim whose evidence
+    /// needs the unlock disclosed, the disclosure in the window's last block
+    /// (`disclosed-in-time.bin`, proven) and in the block after it
+    /// (`disclosed-late.bin`, refused). Each on a chain the program's
+    /// [`chain_id`] proved through the disclosure.
+    ///
+    /// [`DISCLOSE_BY_FROM`]: licash::recovery::DISCLOSE_BY_FROM
+    #[test]
+    fn export_disclosure_inputs() {
+        use licash::recovery::DISCLOSE_BY_FROM;
+        use licash_statement::testing::leaf_published;
+        let Ok(dir) = std::env::var("LICASH_HP_INPUTS") else {
+            return;
+        };
+        let chain = chain_id();
+        let (f, cite, needed) = granted_on(DISCLOSE_BY_FROM);
+        let window = f.base.parts().graph.publication_window as usize;
+        let witness = signed_request(3, &f.e, f.b).1;
+        let program = program_of(chain);
+        for (name, after) in [
+            ("disclosed-in-time", window),
+            ("disclosed-late", window + 1),
+        ] {
+            let mut x = carried_exit(&f.base, &witness, &f.bytes, 78, leaf_published);
+            disclose_after(&mut x, &needed, after, leaf_published);
+            let disclosed = &x.disclosure.as_ref().unwrap().header;
+            let through = lineage(&f.base, &x).height_of(disclosed).unwrap();
+            let (input, _) = on_chain(chain, &f.base, &x, std::slice::from_ref(&cite), through);
+            let checked = licash_hp::check_on(&input, &program);
+            match after > window {
+                true => assert_eq!(checked, Err(Refusal::Undisclosed), "{name}"),
+                false => assert_eq!(checked, Ok(contract(&f.base).journal()), "{name}"),
+            }
+            let bytes = input.to_bytes();
+            println!("{name}: {} bytes, {:?}", bytes.len(), checked.err());
             std::fs::write(format!("{dir}/{name}.bin"), bytes).unwrap();
         }
     }
