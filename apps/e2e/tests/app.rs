@@ -1554,6 +1554,11 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         part > PART && (spent..spent + DUST).contains(&asked),
         "a coin of {asked} for {first}, its reserve and {part} back"
     );
+    // The coin each time offered for what is not protected there: as
+    // first, less what keeping its notes few cost meanwhile, done by
+    // itself once they rested (paid in small amounts, they are many), at
+    // any time from here on.
+    let again = |coin: u64| (asked - NOTES_UPKEEP..=asked).contains(&coin);
     phone.by_id("pay-with-notes", 10).await?;
     phone.tagged("worth", MOCK, 10).await?;
     for gone in [
@@ -1580,7 +1585,7 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     })
     .await?;
     ensure!(
-        dearer > first && coin == asked,
+        dearer > first && again(coin),
         "{dearer} on {coin} to receive, {first} on {asked} to pay"
     );
     phone.tap_id("segment Pay").await?;
@@ -1596,7 +1601,7 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         .await?;
     let words = phone.scroll_to_text("Cash out ").await?;
     ensure!(
-        words.text.ends_with(" to yourself instead") && amount(&words.text) == asked,
+        words.text.ends_with(" to yourself instead") && again(amount(&words.text)),
         "{:?} for {asked}",
         words.text
     );
@@ -1621,10 +1626,6 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // provider found on Nostr, its fees on top. Not paid this way here: the
     // coin cashed out by hand is what the rest opens on.
     provider_pays(eco, asked).await?;
-    // The coin each time offered for what is not protected there: as
-    // first, less what keeping its notes few cost meanwhile, done by
-    // itself once they rested (paid in small amounts, they are many).
-    let again = |coin: u64| (asked - NOTES_UPKEEP..=asked).contains(&coin);
     phone.tap_id("open-contract").await?;
     let offered = amount(&phone.by_id("contract-paid-with", 60).await?.text);
     ensure!(again(offered), "a coin of {offered} for {asked}");
@@ -1635,9 +1636,10 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         words.text
     );
     phone.tap_id("pay-with-notes").await?;
+    // As offered, unless keeping its notes few cost some since.
     let paid_coin = amount(&phone.by_id("paid-coin", 120).await?.text);
     ensure!(
-        (offered..offered + DUST).contains(&paid_coin),
+        (offered - NOTES_UPKEEP..offered + DUST).contains(&paid_coin),
         "a coin of {paid_coin} paid for {offered}"
     );
     let paid_cap = amount(&phone.by_id("paid-cap", 10).await?.text);
