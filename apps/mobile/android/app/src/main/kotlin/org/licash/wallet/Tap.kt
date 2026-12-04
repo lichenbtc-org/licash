@@ -126,22 +126,30 @@ fun tapFrames(blob: ByteArray, size: Int): List<ByteArray> {
         (blob.indices step size).map { blob.copyOfRange(it, minOf(it + size, blob.size)) }
 }
 
-/** Frames as [tapFrames] makes them, put together again; at most [TAP_MOST]. */
+/**
+ * Frames as [tapFrames] makes them, put together again; at most
+ * [TAP_MOST]. Anyone nearby may write them, before anything is checked:
+ * each is copied once into a buffer of the length said, never the whole
+ * again, and an empty one is refused.
+ */
 class TapAssembly {
-    private var want = -1
-    private var got = ByteArray(0)
+    private var got: ByteArray? = null
+    private var filled = 0
 
     /** The blob once whole, else none yet; an error if more than said or allowed. */
     fun add(frame: ByteArray): ByteArray? {
-        if (want < 0) {
+        val got = got ?: run {
             require(frame.size == 4) { "no length first" }
-            want = ByteBuffer.wrap(frame).int
+            val want = ByteBuffer.wrap(frame).int
             require(want in 1..TAP_MOST) { "too large" }
+            got = ByteArray(want)
             return null
         }
-        require(got.size + frame.size <= want) { "more than said" }
-        got += frame
-        return got.takeIf { it.size == want }
+        require(frame.isNotEmpty()) { "empty frame" }
+        require(filled + frame.size <= got.size) { "more than said" }
+        frame.copyInto(got, filled)
+        filled += frame.size
+        return got.takeIf { filled == it.size }
     }
 }
 

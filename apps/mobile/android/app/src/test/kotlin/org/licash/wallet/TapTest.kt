@@ -92,6 +92,13 @@ class TapTest {
         assertThrows(IllegalArgumentException::class.java) { TapAssembly().add(byteArrayOf(1, 2, 3)) }
         val short = TapAssembly().apply { add(byteArrayOf(0, 0, 0, 2)) }
         assertThrows(IllegalArgumentException::class.java) { short.add(byteArrayOf(1, 2, 3)) }
+        assertThrows(IllegalArgumentException::class.java) { short.add(ByteArray(0)) }
+        // The most allowed, a byte a frame: each copied once into its place.
+        val most = ByteArray(TAP_MOST) { (it * 7).toByte() }
+        val bytewise = TapAssembly()
+        val last = tapFrames(most, 4).let { listOf(it[0]) + most.map { b -> byteArrayOf(b) } }
+            .map { bytewise.add(it) }.last()
+        assertArrayEquals(most, last)
     }
 
     @Test
