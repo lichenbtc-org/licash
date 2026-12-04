@@ -256,10 +256,13 @@ and terms:
 - `market`: the ways for `amount` (10,000 sat if not one of the three
   shown): each with every service's quote and 48 points over the range
   (`fee`, the cheapest; `most`, the largest move; `offered`, by how many;
-  none where nothing was measured); `pairs`, each hub into each other; and
-  `pools`, the liquidity of each kind now and over the range, in all and
+  none where nothing was measured); `pairs`, each hub into each other that
+  some provider moves between (a pair absent has none); and `pools`, the liquidity of each kind now and over the range, in all and
   at each hub.
 - `fees`: each way's fees on 10,000 sat, of the services answering.
+
+An answer is made once while its view is shown (20 seconds), then the same
+for all who ask. Announced names are read up to 64 characters.
 
 `GET /health` answers `ok`.
 

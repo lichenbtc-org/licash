@@ -5,7 +5,7 @@
 //! script of the site's own ([`SCRIPT`]) only shows what a chart holds
 //! where the pointer is.
 
-use std::fmt::Write as _;
+use std::{collections::HashMap, fmt::Write as _};
 
 use licash_wallet::Msat;
 
@@ -514,34 +514,51 @@ fn term_words(ms: u64) -> String {
     }
 }
 
-/// Each hub into each other, as a grid: the cheapest provider's fee.
+/// The most hubs the grid of [`pairs`] shows, across and down.
+const MAX_GRID: usize = 24;
+
+/// Each hub into each other that a provider moves between, as a grid: the
+/// cheapest provider's fee. Only hubs some provider moves from or into,
+/// the [`MAX_GRID`] of most pairs, in the order of the view.
 fn pairs(view: &View, market: &Market, here: Here) -> String {
-    if view.hubs.len() < 2 {
+    let mut ways: HashMap<&str, usize> = HashMap::new();
+    for pair in &market.pairs {
+        *ways.entry(&pair.from).or_default() += 1;
+        *ways.entry(&pair.to).or_default() += 1;
+    }
+    let mut hubs: Vec<(usize, &HubView)> = (view.hubs.iter().enumerate())
+        .filter(|(_, h)| ways.contains_key(h.id.as_str()))
+        .collect();
+    let passed_over = hubs.len().saturating_sub(MAX_GRID);
+    hubs.sort_by_key(|(i, h)| (std::cmp::Reverse(ways[h.id.as_str()]), *i));
+    hubs.truncate(MAX_GRID);
+    hubs.sort_by_key(|(i, _)| *i);
+    if hubs.len() < 2 {
         return String::new();
     }
+    let by_ends: HashMap<(&str, &str), &market::Pair> = (market.pairs.iter())
+        .map(|p| ((p.from.as_str(), p.to.as_str()), p))
+        .collect();
     let name = |id: &str| view.name_of(id).unwrap_or_else(|| format::short(id));
     let mut out = format!(
         "<h3 class=\"sub\">Between hubs, for {}</h3><div class=\"grid-wrap\"><table class=\"pairs\">\
          <thead><tr><th>From \\ into</th>",
         format::msat(market.amount)
     );
-    for hub in &view.hubs {
+    for (_, hub) in &hubs {
         let _ = write!(out, "<th>{}</th>", link(here, &hub.id, &name(&hub.id)));
     }
     out.push_str("</tr></thead><tbody>");
-    for from in &view.hubs {
+    for (_, from) in &hubs {
         let _ = write!(
             out,
             "<tr><th>{}</th>",
             link(here, &from.id, &name(&from.id))
         );
-        for to in &view.hubs {
-            let pair = (market.pairs.iter()).find(|p| p.from == from.id && p.to == to.id);
-            let cell = match pair {
-                None => "<td class=\"self\"></td>".to_owned(),
-                Some(p) if p.providers == 0 => {
-                    "<td class=\"none\" title=\"No provider is at both\">–</td>".to_owned()
-                }
+        for (_, to) in &hubs {
+            let cell = match by_ends.get(&(from.id.as_str(), to.id.as_str())) {
+                _ if from.id == to.id => "<td class=\"self\"></td>".to_owned(),
+                None => "<td class=\"none\" title=\"No provider is at both\">–</td>".to_owned(),
                 Some(p) => format!(
                     "<td class=\"{}\" title=\"{} providers; up to {}\">{}</td>",
                     if p.fee.is_some() { "open" } else { "short" },
@@ -558,6 +575,12 @@ fn pairs(view: &View, market: &Market, here: Here) -> String {
         out.push_str("</tr>");
     }
     out.push_str("</tbody></table></div>");
+    if passed_over > 0 {
+        let _ = write!(
+            out,
+            "<p class=\"dim small\">{passed_over} more hubs a provider moves between are not shown.</p>"
+        );
+    }
     out
 }
 

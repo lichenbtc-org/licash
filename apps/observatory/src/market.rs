@@ -688,35 +688,38 @@ pub fn depth(offers: &[Offer], pool: Pool, hub: Option<&str>) -> Msat {
         .fold(Msat::ZERO, |all, d| all.saturating_add(d))
 }
 
-/// Each hub to each other, through the providers at both.
+/// Each hub into each other that some provider at both moves between, in
+/// the order of `hubs`: as many as the providers' swap offers' pairs of
+/// hubs, not every pair of the hubs announced.
 fn pairs(offers: &[Offer], hubs: &[String], amount: Msat) -> Vec<Pair> {
-    let swaps: Vec<&Offer> = offers.iter().filter(|o| o.way == Way::Swap).collect();
-    let mut at: HashMap<&str, HashSet<&str>> = HashMap::new();
-    for swap in &swaps {
-        if let Some(hub) = &swap.hub {
-            at.entry(&swap.service).or_default().insert(hub);
+    let order: HashMap<&str, usize> = (hubs.iter().enumerate())
+        .map(|(i, hub)| (hub.as_str(), i))
+        .collect();
+    // Each provider's swaps, by the hub they move into.
+    let mut at: HashMap<&str, Vec<(usize, &Offer)>> = HashMap::new();
+    for swap in offers.iter().filter(|o| o.way == Way::Swap) {
+        if let Some(&to) = swap.hub.as_deref().and_then(|hub| order.get(hub)) {
+            at.entry(&swap.service).or_default().push((to, swap));
         }
     }
-    let mut out = Vec::new();
-    for from in hubs {
-        for to in hubs.iter().filter(|to| *to != from) {
-            let into: Vec<&&Offer> = (swaps.iter())
-                .filter(|s| s.hub.as_ref() == Some(to))
-                .filter(|s| {
-                    at.get(s.service.as_str())
-                        .is_some_and(|h| h.contains(from.as_str()))
-                })
-                .collect();
-            out.push(Pair {
-                from: from.clone(),
-                to: to.clone(),
-                fee: into.iter().filter_map(|s| s.quote(amount)).min(),
-                most: into.iter().filter_map(|s| s.max).max(),
-                providers: into.len(),
-            });
+    let mut into: BTreeMap<(usize, usize), Vec<&Offer>> = BTreeMap::new();
+    for swaps in at.values() {
+        let froms: HashSet<usize> = swaps.iter().map(|(hub, _)| *hub).collect();
+        for from in froms {
+            for &(to, swap) in swaps.iter().filter(|(to, _)| *to != from) {
+                into.entry((from, to)).or_default().push(swap);
+            }
         }
     }
-    out
+    (into.into_iter())
+        .map(|((from, to), into)| Pair {
+            from: hubs[from].clone(),
+            to: hubs[to].clone(),
+            fee: into.iter().filter_map(|s| s.quote(amount)).min(),
+            most: into.iter().filter_map(|s| s.max).max(),
+            providers: into.len(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -874,6 +877,24 @@ mod tests {
         assert!(offers.iter().any(|o| o.way == Way::LightningIn));
     }
 
+    /// However many hubs are announced, only the pairs a provider moves
+    /// between are priced: not each hub to each other.
+    #[test]
+    fn hubs_no_provider_moves_between_make_no_pairs() {
+        let hubs: Vec<String> = (0..2_000).map(|i| format!("h{i}")).collect();
+        let now = vec![
+            offer(Way::Swap, "p", "h7", 100, 500, 500),
+            offer(Way::Swap, "p", "h3", 100, 500, 500),
+            offer(Way::Swap, "p", "h3", 200, 900, 900),
+            offer(Way::Swap, "q", "h1999", 100, 500, 500),
+        ];
+        let market = Market::price(&now, &[], &hubs, Msat::sats(100));
+        let ends: Vec<_> = (market.pairs.iter())
+            .map(|p| (p.from.as_str(), p.to.as_str(), p.providers))
+            .collect();
+        assert_eq!(ends, [("h3", "h7", 1), ("h7", "h3", 2)], "in the hubs' order");
+    }
+
     #[test]
     fn the_market_says_the_cheapest_that_takes_the_amount_and_each_direction() {
         let now = vec![
@@ -906,7 +927,10 @@ mod tests {
         };
         assert_eq!(pair("a", "b").providers, 2);
         assert_eq!(pair("a", "b").fee, Some(Msat::sats(10)));
-        assert_eq!(pair("a", "c").providers, 0, "no provider is at both");
+        assert_eq!(pair("b", "a").providers, 2);
+        let none = market.pairs.iter().filter(|p| p.from == "c" || p.to == "c");
+        assert_eq!(none.count(), 0, "no provider is at both: no pair");
+        assert_eq!(market.pairs.len(), 2);
         let notes = market.pool(Pool::Notes).unwrap();
         assert_eq!(notes.now, Msat::sats(151_000), "each at each hub, once");
         assert_eq!(notes.series[0].depth, None, "a gap, not none");
