@@ -657,8 +657,9 @@ SOURCE` forgets them (refused while a recovery claims them), for the
 operator to unfreeze the bridge.
 
 A wallet without contracts of its own (on a phone, say) can be protected
-by another of its owner's that has them (on a laptop or a server).
-`device pair [--qr]` on that one shows a pairing code, a new one each time
+by another of its owner's that has them (on a laptop or a server), its
+recovery device (as the Android app calls it). `device pair [--qr]` on
+that one shows a pairing code, a new one each time
 and kept nowhere: its key for it derives from the seed, so a restore
 imports all the same. `device export HUB --to CODE --out FILE --yes` on
 the first freezes HUB there and writes its notes at HUB, and the refunds

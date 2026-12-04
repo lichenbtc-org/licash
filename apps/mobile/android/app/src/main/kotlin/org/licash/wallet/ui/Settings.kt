@@ -74,7 +74,7 @@ import org.licash.wallet.tapPermissions
 internal enum class Page(val title: String, val parent: Page? = null) {
     Hubs("Hubs"),
     Bridges("Connected apps"),
-    Laptop("Protected by a laptop"),
+    RecoveryDevice("Recovery device"),
     Backup("Backup"),
     Cold("Cold storage"),
     Network("Network"),
@@ -147,7 +147,7 @@ fun Settings(engine: Engine, ui: Ui, balance: () -> Unit, guide: () -> Unit, bac
                 when (p) {
                     Page.Hubs -> HubsPage(engine, ui)
                     Page.Bridges -> BridgesPage(engine, bridge) { bridge = it }
-                    Page.Laptop -> LaptopPage(engine, ui)
+                    Page.RecoveryDevice -> RecoveryDevicePage(engine, ui)
                     Page.Backup -> BackupPage(engine, ui)
                     Page.Cold -> ColdPage(engine, ui)
                     Page.Network -> NetworkPage(engine, ui) { page = it }
@@ -181,8 +181,13 @@ private fun Overview(engine: Engine, ui: Ui, tour: () -> Unit, open: (Page) -> U
                 open(Page.Bridges)
             }
             Divider()
-            Entry("Protected by a laptop", sub = "Its contracts claim this phone's notes", icon = Glyphs.shield, tag = "laptop") {
-                open(Page.Laptop)
+            Entry(
+                "Recovery device",
+                sub = "Another wallet's contract protects this phone's notes",
+                icon = Glyphs.shield,
+                tag = "recovery-device",
+            ) {
+                open(Page.RecoveryDevice)
             }
         }
         // An advanced feature: shown in advanced mode, or once set up.

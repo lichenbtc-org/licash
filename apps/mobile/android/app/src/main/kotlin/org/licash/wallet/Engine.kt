@@ -1789,7 +1789,7 @@ class Engine(context: Context) {
 
     /**
      * Freeze the hub at `hub` and export the phone's notes there to the wallet that showed the
-     * pairing `code` (a laptop's, with contracts), for its recoveries to claim.
+     * pairing `code` (a recovery device's, with contracts), for its recoveries to claim.
      */
     suspend fun exportHub(hub: String, code: String): Result<HubExport> = io {
         try {

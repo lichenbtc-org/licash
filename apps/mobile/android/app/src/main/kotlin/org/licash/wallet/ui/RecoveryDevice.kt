@@ -37,25 +37,25 @@ import org.licash.wallet.explain
 import org.licash.wallet.host
 import org.licash.wallet.msat
 
-private const val LAPTOP_MEANS =
-    "A wallet on your laptop or server with a contract at a hub can protect this phone's notes there too: " +
+private const val RECOVERY_DEVICE_MEANS =
+    "Another wallet of yours with a contract at a hub, on a laptop or a server, can protect this phone's notes there: " +
         "show its pairing code (licash-wallet device pair), then export the phone's notes at that hub to it. " +
-        "Should the hub stop cooperating, the laptop's contract claims them on Bitcoin."
+        "Should the hub stop cooperating, that recovery device's contract claims them on Bitcoin."
 
 private const val FROZEN_MEANS =
     "Exported, the hub is frozen here: the phone pays nothing there, and still receives. " +
         "Export again to hand over what arrived since. A backup made before the export does not know of it."
 
 private const val UNFREEZE_MEANS =
-    "Only once the laptop discarded these notes (licash-wallet device discard): " +
-        "a note both wallets claim is void for both, and one spent here is lost to the laptop's claim."
+    "Only once the recovery device discarded these notes (licash-wallet device discard): " +
+        "a note both wallets claim is void for both, and one spent here is lost to its claim."
 
 /**
- * The phone's notes at a hub handed to a laptop's wallet with contracts:
+ * The phone's notes at a hub handed to a recovery device, a wallet with contracts:
  * the hubs frozen, each exported again or unfrozen, and a new export.
  */
 @Composable
-fun LaptopPage(engine: Engine, ui: Ui) {
+fun RecoveryDevicePage(engine: Engine, ui: Ui) {
     val scope = rememberCoroutineScope()
     var frozen by remember { mutableStateOf<List<FrozenHub>>(emptyList()) }
     var exporting by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -65,7 +65,7 @@ fun LaptopPage(engine: Engine, ui: Ui) {
         scope.launch { engine.exportedHubs().onSuccess { frozen = it }.onFailure { error = explain(it) } }
     }
     LaunchedEffect(Unit) { load() }
-    Say(LAPTOP_MEANS)
+    Say(RECOVERY_DEVICE_MEANS)
     if (frozen.isNotEmpty()) {
         Group("Frozen") {
             frozen.forEachIndexed { i, f ->
@@ -81,7 +81,7 @@ fun LaptopPage(engine: Engine, ui: Ui) {
     }
     val open = ui.hubs.filter { h -> frozen.none { it.hub.trimEnd('/') == h.url.trimEnd('/') } }
     if (open.isNotEmpty()) {
-        Group("Export to a laptop") { NewExport(open.map { it.url }) { hub, code -> exporting = hub to code } }
+        Group("Export to a recovery device") { NewExport(open.map { it.url }) { hub, code -> exporting = hub to code } }
     }
     error?.let { Problem(it) }
     exporting?.let { (hub, code) ->
@@ -92,7 +92,7 @@ fun LaptopPage(engine: Engine, ui: Ui) {
     }
 }
 
-/** A hub of `hubs` chosen, and the laptop's pairing code scanned or pasted. */
+/** A hub of `hubs` chosen, and the recovery device's pairing code scanned or pasted. */
 @Composable
 private fun NewExport(hubs: List<String>, chosen: (String, String) -> Unit) {
     val scope = rememberCoroutineScope()
@@ -115,7 +115,7 @@ private fun NewExport(hubs: List<String>, chosen: (String, String) -> Unit) {
         onValueChange = { code = it },
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("pairing-code"),
         singleLine = true,
-        label = { Text("The laptop's pairing code") },
+        label = { Text("The recovery device's pairing code") },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         shape = RoundedCornerShape(14.dp),
     )
@@ -133,7 +133,7 @@ private fun NewExport(hubs: List<String>, chosen: (String, String) -> Unit) {
     ) { Text("Paste") }
     BigButton(
         "Export",
-        Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("export-to-laptop"),
+        Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("export-to-device"),
         enabled = code.isNotBlank(),
     ) { chosen(hub, code.trim()) }
 }
@@ -148,7 +148,7 @@ private fun ExportSheet(engine: Engine, hub: String, code: String, dismiss: () -
     var made by remember { mutableStateOf<HubExport?>(null) }
     var copied by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    Sheet("Export to your laptop", dismiss = dismiss, dismissable = !busy) {
+    Sheet("Export to your recovery device", dismiss = dismiss, dismissable = !busy) {
         when (val done = made) {
             null -> {
                 Say("Freezes ${host(hub)} here until unfrozen: the phone pays nothing there meanwhile.")
@@ -170,14 +170,14 @@ private fun ExportSheet(engine: Engine, hub: String, code: String, dismiss: () -
                 val stuck = if (done.locks > 0u) ", and ${done.locks} stuck payments worth ${msat(done.lockedMsat)}" else ""
                 Text(
                     "${done.notes} notes worth ${msat(done.amountMsat)}$stuck. " +
-                        "Send this to the laptop and import it there (licash-wallet device import).",
+                        "Send this to the recovery device and import it there (licash-wallet device import).",
                     Modifier.testTag("exported"),
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Spacer(Modifier.height(12.dp))
                 BigButton("Share", Modifier.fillMaxWidth().testTag("share-export")) {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, done.export)
-                    runCatching { context.startActivity(Intent.createChooser(send, "Send to your laptop")) }
+                    runCatching { context.startActivity(Intent.createChooser(send, "Send to your recovery device")) }
                 }
                 TextButton(
                     onClick = {
@@ -193,7 +193,7 @@ private fun ExportSheet(engine: Engine, hub: String, code: String, dismiss: () -
     }
 }
 
-/** The hub of `frozen` unfrozen, once confirmed the laptop discarded its notes. */
+/** The hub of `frozen` unfrozen, once confirmed the recovery device discarded its notes. */
 @Composable
 private fun UnfreezeSheet(engine: Engine, frozen: FrozenHub, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -202,7 +202,7 @@ private fun UnfreezeSheet(engine: Engine, frozen: FrozenHub, dismiss: () -> Unit
     Sheet("Unfreeze ${host(frozen.hub)}", dismiss = dismiss, dismissable = !busy) {
         Say(UNFREEZE_MEANS)
         BigButton(
-            "The laptop discarded them",
+            "The recovery device discarded them",
             Modifier.fillMaxWidth().testTag("confirm-unfreeze"),
             danger = true,
             enabled = !busy,

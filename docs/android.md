@@ -576,21 +576,23 @@ claims them only within the cap the app's own notes, locks and funding
 leave. They can be discarded, unless a recovery claims them, for the
 operator to unfreeze the bridge.
 
-### Protected by a laptop
+### Recovery device
 
-Settings, "Protected by a laptop", hands the phone's notes at a hub to a
+Settings, "Recovery device", hands the phone's notes at a hub to a
 wallet of the owner's on a laptop or a server that holds a contract there
 (`licash-wallet device`, [docs/wallet-cli.md](wallet-cli.md)), so the
 phone needs no contract of its own: should the hub stop cooperating, the
-laptop's recovery claims them on Bitcoin. The laptop shows a pairing code
-(`device pair --qr`), scanned or pasted here; "Freeze and export" freezes
-the hub chosen and makes an export of its notes, and the refunds of
-payments stuck there, shared or copied to the laptop, which imports it
-(`device import`). Frozen, the phone pays, unlinks, renews and remakes
-nothing at that hub, nor do its own recoveries claim those notes; it
-still receives there, and "Export again" hands over what arrived since.
-"Unfreeze" is for once the laptop discarded them (`device discard`): a
-note claimed by both wallets is void for both. A backup from before the
+recovery device's contract claims them on Bitcoin. The device shows a
+pairing code (`device pair --qr`), scanned or pasted here; "Freeze and
+export" freezes the hub chosen and makes an export of its notes, and the
+refunds of payments stuck there, shared or copied to the device, which
+imports it (`device import`). Frozen, the phone pays, unlinks, renews and
+remakes nothing at that hub, nor do its own recoveries claim those notes;
+it still receives there, and "Export again" hands over what arrived
+since, by hand: the device's import only adds notes, so the hub stays
+frozen however often it is exported. "Unfreeze" is for once the device
+discarded them (`device discard`): a note claimed by both wallets is void
+for both. A backup from before the
 export knows of no freeze; the next backup after it does.
 
 ### Tor
