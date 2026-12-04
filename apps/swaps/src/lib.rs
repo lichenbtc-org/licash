@@ -617,7 +617,10 @@ pub async fn step<T: Transport + 'static>(provider: Arc<Provider<T>>, every: Dur
                 0
             });
             if forgotten > 0 {
-                tracing::info!(forgotten, "canceled donations, receipts and deposits forgotten");
+                tracing::info!(
+                    forgotten,
+                    "canceled donations, receipts and deposits forgotten"
+                );
             }
             forgot = Some((std::time::Instant::now(), forgotten > 0));
         }

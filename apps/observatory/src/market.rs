@@ -892,7 +892,11 @@ mod tests {
         let ends: Vec<_> = (market.pairs.iter())
             .map(|p| (p.from.as_str(), p.to.as_str(), p.providers))
             .collect();
-        assert_eq!(ends, [("h3", "h7", 1), ("h7", "h3", 2)], "in the hubs' order");
+        assert_eq!(
+            ends,
+            [("h3", "h7", 1), ("h7", "h3", 2)],
+            "in the hubs' order"
+        );
     }
 
     #[test]
