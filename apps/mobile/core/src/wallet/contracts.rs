@@ -22,6 +22,12 @@ use crate::{
     DepositCoin, Details, Kind, LicashError, OpeningStep, PayoutQuote, State, Transfer,
 };
 
+/// The coin on Bitcoin held back, best effort, for the fees of a forced
+/// close while a contract runs ([`Wallet::fee_coin`]): the smallest of
+/// hers of this much at least, as a Lightning node keeps a coin for its
+/// channels' closes.
+const FEE_COIN: u64 = 100_000;
+
 /// How large an instance of a contract's opening is, about: her wallet
 /// uploads each the hub keeps.
 const INSTANCE: u64 = 25_100_000;
@@ -67,7 +73,13 @@ impl Wallet {
         let trust = trust.map_err(|e| LicashError::invalid(format!("{e:#}")))?;
         let range = terms.range;
         let coins = holder::coins(&self.wallet, self.wallet.path()).map_err(failed)?;
-        let largest = coins.first().map(|c| c.value);
+        // Of hers, those to suggest: all but the one held back for fees.
+        let fee_coin = self.fee_coin()?.map(|(coin, _)| coin);
+        let spare: Vec<_> = (coins.iter())
+            .filter(|c| Some(c.outpoint) != fee_coin)
+            .cloned()
+            .collect();
+        let largest = spare.first().map(|c| c.value);
         let (suggested_cap, suggested_blocks) = suggested(&range, largest);
         // Its least contract over the suggested blocks, all of it hers.
         let offer = holder::least_offer(&self.wallet, &hub, &range, suggested_blocks);
@@ -78,7 +90,7 @@ impl Wallet {
         let (denominations, funded_notes) = holder::funding_notes(&offer.quote);
         // The coin that would pay one: the smallest a contract takes whole.
         let coin = holder::smallest_fit(
-            coins.clone(),
+            spare,
             &holder::Pricing::of(&terms),
             blocks,
             offer.quote.graph.dust,
@@ -120,7 +132,8 @@ impl Wallet {
     /// being opened, or forced closed and not over ([`busy`]). Its quote, at first of the suggested terms; opened
     /// only once she accepts them ([`Wallet::open_chosen_contract`]). None
     /// if no hub offers one, no coin pays one for a tenth of it at most
-    /// (`SHARE`), or no hub answers.
+    /// (`SHARE`), or no hub answers. Never of the coin held back for fees
+    /// ([`Wallet::fee_coin`]).
     pub fn contract_offer(&self) -> Result<Option<ContractQuote>, LicashError> {
         let all = holder::list(self.wallet.path()).map_err(failed)?;
         let tip = self.tip();
@@ -132,7 +145,9 @@ impl Wallet {
             .collect();
         let busy = busy(&all, tip, &over);
         let coins = holder::coins(&self.wallet, self.wallet.path()).map_err(failed)?;
-        let Some(coin) = coins.first().map(|c| c.value) else {
+        let fee_coin = fee_coin(&coins, !busy.is_empty()).map(|c| c.outpoint);
+        let mut spare = coins.iter().filter(|c| Some(c.outpoint) != fee_coin);
+        let Some(coin) = spare.next().map(|c| c.value) else {
             return Ok(None);
         };
         let hubs: Vec<Offering> = self
@@ -566,6 +581,38 @@ impl Wallet {
         });
         Ok(opening.map(|c| c.deposit).collect())
     }
+
+    /// The coin on Bitcoin held back for a forced close's fees, with its
+    /// value, if any: while a contract runs, or one forced closed is not
+    /// over ([`busy`]), her smallest free coin of [`FEE_COIN`] at least.
+    /// Best effort and kept nowhere: neither offered for a contract nor
+    /// moved to notes on its own, but hers to spend when she says, and
+    /// the forced close's to pay with.
+    pub(super) fn fee_coin(&self) -> Result<Option<(OutPoint, u64)>, LicashError> {
+        let all = holder::list(self.wallet.path()).map_err(failed)?;
+        if all.is_empty() {
+            return Ok(None);
+        }
+        let over: HashSet<[u8; 32]> = holder::recovery::recoveries(self.wallet.path())
+            .map_err(failed)?
+            .into_iter()
+            .filter(|r| r.stage.over())
+            .map(|r| r.id)
+            .collect();
+        let running = !busy(&all, self.tip(), &over).is_empty();
+        let coins = holder::coins(&self.wallet, self.wallet.path()).map_err(failed)?;
+        Ok(fee_coin(&coins, running).map(|c| (c.outpoint, c.value)))
+    }
+}
+
+/// Of `coins`, the one to hold back for a forced close's fees while a
+/// contract `running`: the smallest of [`FEE_COIN`] at least.
+fn fee_coin(
+    coins: &[licash_wallet::SilentCoin],
+    running: bool,
+) -> Option<&licash_wallet::SilentCoin> {
+    let large = coins.iter().filter(|c| c.value >= FEE_COIN);
+    large.min_by_key(|c| c.value).filter(|_| running)
 }
 
 /// Refuse malformed advertised ranges before choosing or pricing terms.
@@ -883,6 +930,29 @@ mod tests {
         let reason = RISC_ZERO.to_owned();
         assert_eq!(state(&old, 359), ContractState::Failed { reason });
         assert_eq!(state(&old, 500), ContractState::Closed);
+    }
+
+    #[test]
+    fn the_coin_held_back_for_fees_is_the_smallest_large_enough_while_a_contract_runs() {
+        let coin = |n: u8, value| licash_wallet::SilentCoin {
+            outpoint: OutPoint::new(Txid::from_byte_array([n; 32]), 0),
+            value,
+            height: 100,
+            change: false,
+            spending: None,
+        };
+        let coins = [
+            coin(1, 500_000),
+            coin(2, 99_999),
+            coin(3, 100_000),
+            coin(4, 250_000),
+        ];
+        let held = fee_coin(&coins, true).map(|c| c.value);
+        assert_eq!(held, Some(100_000));
+        // None runs: none held back.
+        assert!(fee_coin(&coins, false).is_none());
+        // None large enough: none, best effort.
+        assert!(fee_coin(&coins[1..2], true).is_none());
     }
 
     #[test]

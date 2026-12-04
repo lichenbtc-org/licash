@@ -299,6 +299,7 @@ private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
     // What each is called, how much, and its tag for the tests.
     val rows = listOf(
         Triple("In your wallet", b.onchain, "kept"),
+        Triple("Of it, kept for fees", b.fees, "fees"),
         Triple("Being added", b.moving, "moving"),
         Triple("Change coming back", b.opening, "change"),
         Triple("Arriving", coming, "coming"),

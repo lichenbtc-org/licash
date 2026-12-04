@@ -578,6 +578,11 @@ pub struct Balance {
     /// Not in balance samples, which predate it.
     #[uniffi(default = 0)]
     pub reserved: u64,
+    /// Of `kept`, the coin held back for the fees of a forced close while
+    /// a contract runs, best effort: not offered for a contract nor moved
+    /// to notes on its own. Not in balance samples, which predate it.
+    #[uniffi(default = 0)]
+    pub fees: u64,
 }
 
 /// A recovery contract with a hub, as the wallet keeps it.

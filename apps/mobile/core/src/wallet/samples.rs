@@ -227,6 +227,7 @@ pub(super) fn read(path: &Path) -> Result<Option<Vec<BalanceSample>>> {
                 covered_msat: n(7)?,
                 // Not recorded: samples predate it.
                 reserved: 0,
+                fees: 0,
             },
         })
     })?;

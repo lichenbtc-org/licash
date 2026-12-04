@@ -618,8 +618,16 @@ impl Wallet {
             }
         }
         balance.moving += self.confirmed_moves(&reserved)?;
-        balance.kept = self.kept_coins()?.iter().map(|(_, value)| value).sum();
+        let kept = self.kept_coins()?;
+        balance.kept = kept.iter().map(|(_, value)| value).sum();
         balance.kept += kept_aside;
+        // Held back for fees, kept as well, once.
+        if let Some((coin, value)) = self.fee_coin()? {
+            balance.fees = value;
+            if !kept.iter().any(|(c, _)| *c == coin) {
+                balance.kept += value;
+            }
+        }
         self.contracted(&mut balance, &held, &reserved)?;
         Ok(balance)
     }
@@ -1766,10 +1774,12 @@ impl Wallet {
     /// Move the largest coin paid on Bitcoin, whole and alone, to notes,
     /// at a hub trusted that takes it, broadcasting through `chain`: the
     /// move, under way. The coins the wallet's own payouts paid, cashed
-    /// out to it ([`Balance::kept`]), stay on Bitcoin.
+    /// out to it ([`Balance::kept`]), and the one held back for fees
+    /// ([`Balance::fees`]), stay on Bitcoin.
     pub fn move_to_licash(&self, chain: Arc<dyn ChainSource>) -> Result<Activity, LicashError> {
         let mut keep: Vec<OutPoint> = self.kept_coins()?.into_iter().map(|(c, _)| c).collect();
         keep.extend(self.opening_coins()?);
+        keep.extend(self.fee_coin()?.map(|(coin, _)| coin));
         self.move_keeping(chain, &keep)
     }
 
