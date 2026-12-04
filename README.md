@@ -74,7 +74,9 @@ Licash is in public beta on Mutinynet (**beta 1**,
   ```
 
   More in [apps/wallet-cli](apps/wallet-cli/README.md).
-- **Coins:** from the [Mutinynet faucet](https://faucet.mutinynet.com).
+- **Coins:** from the [Mutinynet faucet](https://faucet.mutinynet.com). To
+  pay or get paid onchain and over Lightning from the other side, use
+  [this Mutinynet web wallet](https://mutinynetdev.sgn.space/).
 - **Everything locally:** `apps/e2e/run.sh` brings up a regtest network
   with hubs, a Lightning gateway, swap providers and wallets in Docker.
 
