@@ -1307,3 +1307,22 @@ impl<T: Transport> Provider<T> {
         }
     }
 }
+
+/// Forget at most [`crate::FORGET_AT_ONCE`] deposits canceled before
+/// `before` never told paid: no coin, lock, preimage or sweep. A coin
+/// paid all the same is its payer's after its timeout, the provider
+/// knowing no preimage to claim it with.
+pub(crate) fn forget(c: &Connection, before: i64) -> Result<usize, Error> {
+    if !kept(c)? {
+        return Ok(0);
+    }
+    Ok(c.execute(
+        "DELETE FROM provider_deposits WHERE hash IN (
+             SELECT hash FROM provider_deposits
+             WHERE state = 'canceled' AND updated_at < ?1
+               AND funding_txid IS NULL AND expiry IS NULL AND lock IS NULL
+               AND preimage IS NULL AND sweep_tx IS NULL
+             LIMIT ?2)",
+        params![before, crate::FORGET_AT_ONCE],
+    )?)
+}

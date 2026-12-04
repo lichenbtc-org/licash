@@ -88,6 +88,15 @@ use serde::{Deserialize, Serialize};
 /// `max_open` alone.
 pub const PER_SOURCE: u32 = 8;
 
+/// Seconds after which a donation, receipt or deposit canceled having
+/// never engaged anything is forgotten ([`Provider::forget_canceled`]): as
+/// never asked, its status unknown from then on.
+pub const FORGET_AFTER: i64 = licash_api::swaps::FORGOTTEN_AFTER;
+
+/// The most rows of each kind one [`Provider::forget_canceled`] forgets,
+/// for no write to hold the file long.
+pub const FORGET_AT_ONCE: i64 = 1_000;
+
 pub use deposits::{Deposit, DepositState, DepositTerms};
 pub use donations::{
     Donation, DonationState, DonationTerms, INVOICE_CLTV, INVOICE_EXPIRY, METADATA, SETTLE_MARGIN,
@@ -632,7 +641,10 @@ fn read_swaps(path: &Path) -> Result<Option<rusqlite::Connection>, Error> {
 /// Any recorded swap, donation, receipt or deposit reserves its hash, even terminal or not
 /// yet locked: a donation's invoice, public, must never back a receipt of
 /// a gateway sharing the provider's node, whose notes its settling would
-/// pay.
+/// pay. Those canceled having engaged nothing are forgotten after
+/// [`FORGET_AFTER`], their hashes with them: a donation's preimage, the
+/// provider's alone, forgotten too, and a receipt's or deposit's never
+/// locked to.
 pub fn holds_hash(path: &Path, hash: &[u8; 32]) -> Result<bool, Error> {
     let Some(conn) = read_swaps(path)? else {
         return Ok(false);
@@ -1178,6 +1190,19 @@ impl<T: Transport> Provider<T> {
 
 /// Swaps taken.
 impl<T: Transport> Provider<T> {
+    /// Forget the donations, receipts and deposits canceled before
+    /// `now - FORGET_AFTER` having engaged nothing, as never asked: none
+    /// paid on, locked to, told paid or swept. At most [`FORGET_AT_ONCE`]
+    /// of each kind, each kind in a write of its own: how many forgotten.
+    /// Asked and never paid, they would fill the provider's file for good.
+    pub fn forget_canceled(&self, now: i64) -> Result<usize, Error> {
+        let before = now.saturating_sub(FORGET_AFTER);
+        let mut forgotten = self.store.write(|tx| donations::forget(tx, before))?;
+        forgotten += self.store.write(|tx| receives::forget(tx, before))?;
+        forgotten += self.store.write(|tx| deposits::forget(tx, before))?;
+        Ok(forgotten)
+    }
+
     /// Take the swap `request` asks for, or answer where it stands if taken
     /// already. Declined unless the client's lock, as its hub holds it,
     /// pays the provider the amount and its fee, unsettled, and leaves the

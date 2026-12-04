@@ -1206,7 +1206,16 @@ impl<T: Transport> Wallet<T> {
             })?;
             tracing::info!(hash = %hex::encode(hash), %provider, "invoice made");
         }
-        let status: ReceiveStatus = self.get(provider, &swaps::receive_state(hash)).await?;
+        let status = self.get(provider, &swaps::receive_state(hash)).await;
+        let status: ReceiveStatus = match status {
+            Err(Error::Refused { problem, .. })
+                if problem.code == licash_api::Code::UnknownLock
+                    && self.invoice_forgotten(hash)? =>
+            {
+                return self.cancel_invoice(hash, "forgotten by its provider, never paid");
+            }
+            status => status?,
+        };
         let lock = status.lock().map_err(|p| unavailable(provider, p))?;
         let lock = match (status.state, lock) {
             (ReceiveState::Open, _) => return Ok(()),
@@ -1242,6 +1251,19 @@ impl<T: Transport> Wallet<T> {
         })?;
         tracing::info!(hash = %hex::encode(hash), %url, %provider, %amount, "invoice paid");
         Ok(())
+    }
+
+    /// Whether the invoice under `hash`, never locked to, was asked before
+    /// a provider forgets the receipts canceled unlocked
+    /// ([`swaps::FORGOTTEN_AFTER`]): one it knows not is one it forgot.
+    fn invoice_forgotten(&self, hash: &[u8; 32]) -> Result<bool, Error> {
+        let before = now().saturating_sub(swaps::FORGOTTEN_AFTER);
+        self.store.read(|c| {
+            Ok(c.prepare(
+                "SELECT 1 FROM invoices WHERE hash = ?1 AND lock IS NULL AND created_at < ?2",
+            )?
+            .exists(params![hash, before])?)
+        })
     }
 
     fn cancel_invoice(&self, hash: &[u8; 32], reason: &str) -> Result<(), Error> {

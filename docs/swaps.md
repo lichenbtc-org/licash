@@ -214,7 +214,11 @@ or its Tor circuit over the onion service) holds at most 8 unpaid at once.
 That only slows a client with many addresses or circuits, which can still
 take every place for free: to keep places for paying donors, also limit
 how often one client may call the callback, at a reverse proxy in front of
-it. A provider with donations under way refuses to start without `--lnurl-url`
+it. Donations, receipts and deposits canceled having engaged nothing (no
+donation paid on, no receipt or deposit locked to or told paid) are
+forgotten 30 days later, checked hourly, so unpaid requests do not fill
+the provider's file: asked where one stands since, the provider knows
+none, and a wallet asking of one that old cancels it. A provider with donations under way refuses to start without `--lnurl-url`
 and `--lnd`. The provider must stay up while donations are under way: down
 past an HTLC's expiry, it may have paid the payee and lose the donation.
 

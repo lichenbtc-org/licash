@@ -145,6 +145,12 @@ pub fn lightning_swap_state(id: &ProposalId) -> String {
     format!("{LIGHTNING_SWAPS}/{}", hex::encode(id.as_bytes()))
 }
 
+/// Seconds after which a provider forgets a receipt or deposit canceled
+/// having never locked anything, as never asked: asked where it stands
+/// since, it knows none ([`crate::Code::UnknownLock`]). A wallet asking
+/// of one older finds it canceled.
+pub const FORGOTTEN_AFTER: i64 = 30 * 24 * 60 * 60;
+
 /// Where the receipt over Lightning under `hash` stands at a provider.
 pub fn receive_state(hash: &[u8; 32]) -> String {
     format!("{RECEIVES}/{}", hex::encode(hash))

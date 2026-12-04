@@ -600,10 +600,27 @@ async fn deposit_swept<T: Transport + 'static, C: Chain>(
     Ok(Json(json!({})))
 }
 
+/// How often the canceled are forgotten ([`Provider::forget_canceled`]).
+const FORGET_EVERY: Duration = Duration::from_secs(60 * 60);
+
 /// Take the swaps of `provider` on every `every`, and alert of the hubs it
 /// holds too little at to swap to, for good.
 pub async fn step<T: Transport + 'static>(provider: Arc<Provider<T>>, every: Duration) {
+    // When the canceled were last forgotten, and whether some were: every
+    // hour, and on each step while a backlog drains.
+    let mut forgot: Option<(std::time::Instant, bool)> = None;
     loop {
+        if forgot.is_none_or(|(at, some)| some || at.elapsed() >= FORGET_EVERY) {
+            let now = licash_store::now();
+            let forgotten = provider.forget_canceled(now).unwrap_or_else(|e| {
+                tracing::warn!("forgetting the canceled: {e}");
+                0
+            });
+            if forgotten > 0 {
+                tracing::info!(forgotten, "canceled donations, receipts and deposits forgotten");
+            }
+            forgot = Some((std::time::Instant::now(), forgotten > 0));
+        }
         match provider.step().await {
             Ok(pending) => {
                 for (id, reason) in pending {

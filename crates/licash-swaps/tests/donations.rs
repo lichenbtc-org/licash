@@ -427,6 +427,31 @@ async fn a_donation_unpaid_or_never_made_an_invoice_of_is_canceled() {
     assert!(eco.provider().wallet().sends().unwrap().is_empty());
 }
 
+/// A donation canceled is forgotten [`licash_swaps::FORGET_AFTER`] later,
+/// its hash with it; one settled is kept.
+#[tokio::test]
+async fn a_donation_canceled_is_forgotten_a_month_later() {
+    let eco = Eco::new().await;
+    let (_, unpaid) = eco.donate(100).await;
+    let (_, paid) = eco.donate(100).await;
+    eco.pay(paid, 40);
+    eco.age(&unpaid, 700);
+    eco.follow().await;
+    assert_eq!(eco.state(&unpaid), DonationState::Canceled);
+    assert_eq!(eco.state(&paid), DonationState::Settled);
+    let now = licash_store::now();
+    let provider = eco.provider();
+    assert_eq!(provider.forget_canceled(now).unwrap(), 0, "not yet");
+    let later = now + licash_swaps::FORGET_AFTER + 60;
+    assert_eq!(provider.forget_canceled(later).unwrap(), 1);
+    assert!(provider.donation(&unpaid).unwrap().is_none());
+    let path = eco.dir.path().join("wallet.sqlite");
+    assert!(!licash_swaps::holds_hash(&path, &unpaid).unwrap());
+    assert_eq!(eco.state(&paid), DonationState::Settled);
+    assert!(licash_swaps::holds_hash(&path, &paid).unwrap());
+    assert_eq!(provider.forget_canceled(later).unwrap(), 0);
+}
+
 #[tokio::test]
 async fn a_donation_paid_too_close_to_its_expiry_is_canceled_unpaid() {
     let eco = Eco::new().await;

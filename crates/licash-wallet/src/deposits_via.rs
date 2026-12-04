@@ -92,6 +92,19 @@ pub struct DepositOffer {
 }
 
 impl<T: Transport> Wallet<T> {
+    /// Whether the deposit under `hash`, never locked to, was asked
+    /// before a provider forgets the deposits canceled unlocked
+    /// ([`swaps::FORGOTTEN_AFTER`]).
+    fn deposit_forgotten(&self, hash: &[u8; 32]) -> Result<bool, Error> {
+        let before = now().saturating_sub(swaps::FORGOTTEN_AFTER);
+        self.store.read(|c| {
+            Ok(c.prepare(
+                "SELECT 1 FROM deposits WHERE hash = ?1 AND lock IS NULL AND created_at < ?2",
+            )?
+            .exists(params![hash, before])?)
+        })
+    }
+
     /// What the provider at `provider` takes for a deposit on Bitcoin at
     /// the hub at `hub`, trusted: refused if it takes none, or none there
     /// now.
@@ -387,7 +400,19 @@ impl<T: Transport> Wallet<T> {
                     Err(e) => return Err(e),
                 }
             }
-            _ => self.get(provider, &path).await?,
+            (txid, ..) => match self.get(provider, &path).await {
+                // Never told paid, and older than a provider keeps a
+                // deposit canceled so: one it knows not is one it forgot.
+                Err(Error::Refused { problem, .. })
+                    if problem.code == Code::UnknownLock
+                        && txid.is_none()
+                        && !locked
+                        && self.deposit_forgotten(hash)? =>
+                {
+                    return self.cancel_deposit(hash, "forgotten by its provider, never paid");
+                }
+                status => status?,
+            },
         };
         let lock = status.lock().map_err(|p| unavailable(provider, p))?;
         let lock = match (status.state, lock) {

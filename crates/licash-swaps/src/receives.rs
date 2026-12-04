@@ -1091,3 +1091,22 @@ fn commits(request: &str) -> Option<[u8; 32]> {
         lightning_invoice::Bolt11InvoiceDescriptionRef::Direct(_) => None,
     }
 }
+
+/// Forget at most [`crate::FORGET_AT_ONCE`] receipts canceled before
+/// `before` never locked to: no lock, none tried (`expiry`, recorded
+/// before the provider locks), no preimage, and not taken over as a swap
+/// of its own.
+pub(crate) fn forget(c: &Connection, before: i64) -> Result<usize, Error> {
+    if !kept(c)? {
+        return Ok(0);
+    }
+    Ok(c.execute(
+        "DELETE FROM provider_receives WHERE hash IN (
+             SELECT hash FROM provider_receives
+             WHERE state = 'canceled' AND updated_at < ?1
+               AND lock IS NULL AND expiry IS NULL AND preimage IS NULL
+               AND NOT EXISTS (SELECT 1 FROM provider_swaps s WHERE s.hash = provider_receives.hash)
+             LIMIT ?2)",
+        params![before, crate::FORGET_AT_ONCE],
+    )?)
+}

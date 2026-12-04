@@ -430,6 +430,14 @@ async fn a_coin_never_told_of_locks_nothing_and_the_deposit_is_given_up() {
         .deposit(&eco.request(1_000, 5), None, &eco.pool)
         .await;
     assert_eq!(again.unwrap_err().code, Code::Declined);
+    // Never told paid: forgotten a month later, as never asked.
+    assert_eq!(
+        eco.provider.forget_canceled(licash_store::now()).unwrap(),
+        0
+    );
+    let later = licash_store::now() + licash_swaps::FORGET_AFTER + 60;
+    assert_eq!(eco.provider.forget_canceled(later).unwrap(), 1);
+    assert!(eco.provider.deposit_status(&hash).unwrap().is_none());
 }
 
 #[tokio::test]
@@ -610,6 +618,10 @@ async fn a_lock_never_claimed_is_refunded_and_the_coin_left_to_its_payer() {
     assert!(eco.pool.waiting().is_empty());
     // The provider holds what it held, but the hub's fees.
     assert!(eco.held() >= Msat::sats(HELD - 2), "{}", eco.held());
+    // Told paid and locked to: never forgotten.
+    let later = licash_store::now() + licash_swaps::FORGET_AFTER + 60;
+    assert_eq!(eco.provider.forget_canceled(later).unwrap(), 0);
+    assert_eq!(eco.state(&hash), DepositState::Canceled);
 }
 
 #[tokio::test]
@@ -900,6 +912,35 @@ async fn a_wallet_deposits_on_bitcoin_through_a_provider_and_claims_its_notes() 
     let (followed, _) = wallet.follow_deposits_through(&eco.pool).await.unwrap();
     assert!(followed.is_empty());
     assert!(wallet.deposits_to_refund(terms.timeout).unwrap().is_empty());
+}
+
+/// A wallet asking where a deposit stands that its provider canceled and
+/// forgot, never paid, finds it canceled once it is older than a provider
+/// keeps one: pending until then, as a provider that lost it.
+#[tokio::test]
+async fn a_deposit_forgotten_by_its_provider_is_canceled_once_that_old() {
+    let eco = Eco::new(TERMS).await;
+    let wallet = eco.client(0x62).await;
+    let deposit = wallet.deposit_through(PROVIDER, A, 1_000).await.unwrap();
+    let hash: [u8; 32] = hex::decode(&deposit.hash).unwrap().try_into().unwrap();
+    eco.mine(TERMS.window + TERMS.depth + RECEIVE_BLOCKS + 1)
+        .await;
+    eco.follow().await;
+    assert_eq!(eco.state(&hash), DepositState::Canceled);
+    let later = licash_store::now() + licash_swaps::FORGET_AFTER + 60;
+    assert_eq!(eco.provider.forget_canceled(later).unwrap(), 1);
+    let (followed, pending) = wallet.follow_deposits_through(&eco.pool).await.unwrap();
+    assert_eq!(followed[0].state, licash_wallet::DepositState::Open);
+    assert!(pending[0].1.contains("UnknownLock"), "{pending:?}");
+    let db = rusqlite::Connection::open(eco._dir.path().join("client-98.sqlite")).unwrap();
+    let aged = licash_store::now() - licash_api::swaps::FORGOTTEN_AFTER - 60;
+    db.execute("UPDATE deposits SET created_at = ?1", [aged])
+        .unwrap();
+    let (followed, _) = wallet.follow_deposits_through(&eco.pool).await.unwrap();
+    assert!(matches!(
+        &followed[0].state,
+        licash_wallet::DepositState::Canceled(why) if why.contains("forgotten")
+    ));
 }
 
 #[tokio::test]

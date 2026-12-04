@@ -281,6 +281,14 @@ async fn a_receipt_paid_once_too_little_is_left_is_failed_back_unlocked() {
     let locks = eco.provider().wallet().locks().unwrap();
     assert_eq!(locks.len(), 1);
     assert!(eco.alerts().is_empty());
+    // Canceled never locked to: forgotten a month later, as never asked.
+    let provider = eco.provider();
+    assert_eq!(provider.forget_canceled(licash_store::now()).unwrap(), 0);
+    let later = licash_store::now() + licash_swaps::FORGET_AFTER + 60;
+    assert_eq!(provider.forget_canceled(later).unwrap(), 1);
+    assert!(provider.receive_status(&second).unwrap().is_none());
+    assert!(!licash_swaps::holds_hash(&eco.path(), &second).unwrap());
+    assert_eq!(eco.state(&first), ReceiptState::Locked);
 }
 
 #[tokio::test]
@@ -304,6 +312,10 @@ async fn a_receipt_never_claimed_is_refunded_then_canceled() {
     assert_eq!(status.state, ReceiveState::Canceled);
     // The provider holds what it held, but the hub's fees.
     assert!(eco.held() >= Msat::sats(HELD - 2), "{}", eco.held());
+    // Locked once: never forgotten.
+    let later = licash_store::now() + licash_swaps::FORGET_AFTER + 60;
+    assert_eq!(eco.provider().forget_canceled(later).unwrap(), 0);
+    assert_eq!(eco.state(&hash), ReceiptState::Canceled);
 }
 
 #[tokio::test]
@@ -860,6 +872,44 @@ async fn an_invoice_asked_of_a_provider_is_resumed_and_checked_as_offered() {
     assert!(resumed.request.is_some(), "{resumed:?}");
     assert_eq!(resumed.state, InvoiceState::Open);
     assert_eq!(eco.provider().open_receives().unwrap(), before + 1);
+}
+
+/// An invoice whose receipt its provider canceled and forgot, never paid,
+/// is canceled once older than a provider keeps one; pending until then.
+#[tokio::test]
+async fn an_invoice_forgotten_by_its_provider_is_canceled_once_that_old() {
+    let eco = Eco::new().await;
+    let (wallet, _) = eco.client(0x64).await;
+    let invoice = wallet
+        .invoice_through(PROVIDER, A, Msat::sats(100), None)
+        .await
+        .unwrap();
+    let hash: [u8; 32] = hex::decode(&invoice.hash).unwrap().try_into().unwrap();
+    let provider = rusqlite::Connection::open(eco.path()).unwrap();
+    provider
+        .execute(
+            "UPDATE provider_receives SET state = 'canceled' WHERE hash = ?1",
+            [hash],
+        )
+        .unwrap();
+    let later = licash_store::now() + licash_swaps::FORGET_AFTER + 60;
+    assert_eq!(eco.provider().forget_canceled(later).unwrap(), 1);
+    let unknown = wallet.follow_invoice(&invoice.hash).await;
+    assert!(
+        format!("{unknown:?}").contains("UnknownLock"),
+        "{unknown:?}"
+    );
+    let client = eco.dir.path().join("client-100.sqlite");
+    let aged = licash_store::now() - licash_api::swaps::FORGOTTEN_AFTER - 60;
+    let client = rusqlite::Connection::open(client).unwrap();
+    client
+        .execute("UPDATE invoices SET created_at = ?1", [aged])
+        .unwrap();
+    let followed = wallet.follow_invoice(&invoice.hash).await.unwrap();
+    assert!(
+        matches!(&followed.state, InvoiceState::Canceled(why) if why.contains("forgotten")),
+        "{followed:?}"
+    );
 }
 
 #[tokio::test]

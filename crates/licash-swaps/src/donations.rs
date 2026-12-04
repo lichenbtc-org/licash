@@ -24,7 +24,9 @@
 //!
 //! The hashes of donations are reserved as swaps' are
 //! ([`crate::holds_hash`]): a gateway sharing the provider's node never
-//! takes a receipt under one, whose notes settling it would pay.
+//! takes a receipt under one, whose notes settling it would pay. A
+//! donation canceled is forgotten after [`crate::FORGET_AFTER`], its
+//! preimage with it: nobody settles it then.
 
 use std::{
     collections::HashSet,
@@ -750,4 +752,16 @@ fn sql(amount: Msat) -> Result<i64, Error> {
 /// A problem with what the provider recorded, as an error of its own.
 fn problem(p: Problem) -> Error {
     Error::Setup(p.message)
+}
+
+/// Forget at most [`crate::FORGET_AT_ONCE`] donations canceled before
+/// `before`: canceled, none was paid on, and its preimage, forgotten with
+/// it, settles nothing.
+pub(crate) fn forget(c: &rusqlite::Connection, before: i64) -> Result<usize, Error> {
+    Ok(c.execute(
+        "DELETE FROM provider_donations WHERE hash IN (
+             SELECT hash FROM provider_donations
+             WHERE state = 'canceled' AND updated_at < ?1 LIMIT ?2)",
+        rusqlite::params![before, crate::FORGET_AT_ONCE],
+    )?)
 }
