@@ -114,6 +114,9 @@ type Through = (u32, BlockHash);
 /// of the state it was loaded from.
 type Loaded = ([u8; 32], Arc<(Hub, HubOpening)>);
 
+/// A coin, by the opening it is of.
+type Coin = ([u8; 32], OutPoint);
+
 /// The caches of the responder: each signed opening as loaded, while its
 /// state is unchanged; each coin's first spend once seen, and how far its
 /// blocks were looked through, by the opening it is of, while it is
@@ -122,7 +125,7 @@ type Loaded = ([u8; 32], Arc<(Hub, HubOpening)>);
 #[derive(Default)]
 pub(super) struct Watch {
     loaded: Mutex<HashMap<[u8; 32], Loaded>>,
-    spends: Mutex<HashMap<([u8; 32], OutPoint), (Through, Spend)>>,
+    spends: Mutex<HashMap<Coin, (Through, Spend)>>,
     headers: Mutex<HashMap<BlockHash, Header>>,
     noted: Mutex<HashSet<([u8; 32], &'static str)>>,
     /// A dishonest hub's, for tests: it asserts proofs of another

@@ -236,8 +236,10 @@ mod tests {
                     let _ = stream.read(&mut [0; 4096]).await;
                     stream.write_all(head.as_bytes()).await?;
                     let chunk = [b"4000\r\n".to_vec(), vec![b'1'; 0x4000], b"\r\n".to_vec()];
-                    while endless {
-                        stream.write_all(&chunk.concat()).await?;
+                    if endless {
+                        loop {
+                            stream.write_all(&chunk.concat()).await?;
+                        }
                     }
                     Ok::<_, std::io::Error>(())
                 });
