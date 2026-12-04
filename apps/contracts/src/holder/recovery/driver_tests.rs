@@ -318,16 +318,19 @@ async fn lifecycle(amount: u32, altered: bool, answer: bool, reorged: bool) {
     let needs = fee_needs(wallet, chain, &dir.path().join("wallet.sqlite"), rate)
         .await
         .unwrap();
-    // No coin of hers for a challenge, none under way: one to pay out.
+    // No coin of hers for a challenge, none under way: one to pay out, of
+    // twice the challenge's fee at 2 sat/vB less what it pays itself, as
+    // the hub's reserve alone makes its stake more.
     assert_eq!(
         needs,
         vec![FeeNeed {
             id,
             purpose: FeeFor::Challenge,
-            amount: challenge_reserve(rate),
+            amount: Amount::from_sat(64_000),
             by: None,
         }]
     );
+    assert_eq!(challenge_reserve(rate, None), Amount::from_sat(64_000));
     let mut mined = assertion.clone();
     if altered {
         let mut witness: Vec<_> = mined.input[0].witness.iter().map(|v| v.to_vec()).collect();

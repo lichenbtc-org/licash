@@ -270,15 +270,20 @@ impl Wallet {
     /// should hold before she forces a contract closed, if she holds none:
     /// should the hub prove falsely, her challenge's fee comes of it, at
     /// the rate of `chain`'s last blocks. Without it, a challenge pays
-    /// what her coins hold, and may come too late.
+    /// what her coins hold, and may come too late. Of contract `id` (in
+    /// hex): no more than its challenge can win.
     pub fn challenge_shortfall(
         &self,
         chain: Arc<dyn ChainSource>,
+        id: String,
     ) -> Result<Option<u64>, LicashError> {
+        let id = contract_id(&id)?;
         let chain = Chain(chain, self.wallet.network());
         let rate = self.runtime.block_on(rate(&chain));
-        let short = recovery::challenge_shortfall(&self.wallet, self.wallet.path(), rate)
-            .map_err(failed)?;
+        let (file, tip) = (self.wallet.path(), self.tip());
+        let bound = recovery::challenge_bound_of(&self.wallet, file, &id, tip);
+        let short =
+            recovery::challenge_shortfall(&self.wallet, file, rate, bound).map_err(failed)?;
         Ok(short.map(|a| a.to_sat()))
     }
 

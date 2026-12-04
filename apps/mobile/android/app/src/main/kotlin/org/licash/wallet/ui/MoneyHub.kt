@@ -365,7 +365,7 @@ internal fun HubPage(
     forcing?.let { c ->
         LaunchedEffect(c.id) {
             exitBlocks = null
-            shortfall = engine.challengeShortfall().getOrNull()
+            shortfall = engine.challengeShortfall(c.id).getOrNull()
             exitBlocks = engine.contractSafety(c.id).getOrNull()?.exitBlocks
         }
         ForceSheet(

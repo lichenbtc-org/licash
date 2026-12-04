@@ -39,11 +39,39 @@ const DUST: Amount = Amount::from_sat(330);
 /// vB measured), and its fee child's.
 const CHALLENGE_VB: u64 = 21_000;
 
+/// What a challenge pays of its own fee, of the contract's funds: its
+/// floor of 1 sat/vB, of a size under its measured one, for her child to
+/// pay no less than the rest.
+const CHALLENGE_PAID: Amount = Amount::from_sat(20_000);
+
 /// The coin of hers to set aside, at the forced close of a contract, for
 /// a challenge's fee child should the hub's assertion be false: for twice
-/// the challenge's fee at `rate`, her rate, the rate rising meanwhile.
-pub fn challenge_reserve(rate: FeeRate) -> Amount {
-    rate.fee_vb(CHALLENGE_VB * 2).unwrap_or(Amount::MAX)
+/// the challenge's fee at `rate`, her rate, the rate rising meanwhile,
+/// less what the challenge pays of it itself ([`CHALLENGE_PAID`]); and
+/// the most the challenge can win at most (`bound`, if known), as her
+/// child never pays more ([`Run::challenge_bound`]).
+pub fn challenge_reserve(rate: FeeRate, bound: Option<Amount>) -> Amount {
+    let twice = rate.fee_vb(CHALLENGE_VB * 2).unwrap_or(Amount::MAX);
+    let need = twice.checked_sub(CHALLENGE_PAID).unwrap_or(Amount::ZERO);
+    bound.map_or(need, |bound| need.min(bound))
+}
+
+/// The most a challenge of contract `id` in `wallet_file` can win before
+/// it is forced closed: its cap claimed whole, and the hub's reserve. None
+/// if its opening cannot be read: no bound.
+pub fn challenge_bound_of<T: Transport>(
+    wallet: &Wallet<T>,
+    wallet_file: &std::path::Path,
+    id: &[u8; 32],
+    tip: u32,
+) -> Option<Amount> {
+    match super::inspect(wallet, wallet_file, id, tip) {
+        Ok(i) => Some(Amount::from_sat(u64::from(i.claim_limit) + i.hub_reserve)),
+        Err(e) => {
+            tracing::warn!(id = %crate::hex_id(id), "a contract's challenge not bounded: {e:#}");
+            None
+        }
+    }
 }
 
 /// The txid of no transaction her coin for the challenge of contract `id`
@@ -57,14 +85,15 @@ pub fn challenge_marker(id: &[u8; 32]) -> Txid {
 }
 
 /// Whether her coins hold one to set aside for a challenge at `rate`
-/// ([`challenge_reserve`]): the least it must hold if not, for her to be
-/// told before she forces a close.
+/// ([`challenge_reserve`]), of a challenge winning `bound` at most: the
+/// least it must hold if not, for her to be told before she forces a close.
 pub fn challenge_shortfall<T: Transport>(
     wallet: &Wallet<T>,
     wallet_file: &std::path::Path,
     rate: FeeRate,
+    bound: Option<Amount>,
 ) -> Result<Option<Amount>> {
-    let need = challenge_reserve(rate);
+    let need = challenge_reserve(rate, bound);
     let coins = super::coins(wallet, wallet_file)?;
     // Her publication may need one of her coins too, the smallest that
     // pays its fee: one besides it.
@@ -2127,7 +2156,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         if (self.wallet.silent_coins()?.iter()).any(|c| c.spending == Some(marker)) {
             return Ok(None);
         }
-        let need = challenge_reserve(self.rate);
+        let need = challenge_reserve(self.rate, self.challenge_bound_or_none(state));
         let free = super::coins(self.wallet, self.wallet_file)?;
         if free.iter().any(|c| c.value >= need.to_sat()) {
             return Ok(None);
@@ -3076,7 +3105,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         if coins.iter().any(|c| c.spending == Some(marker)) {
             return Ok(());
         }
-        let need = challenge_reserve(self.rate);
+        let need = challenge_reserve(self.rate, self.challenge_bound_or_none(state));
         let free = super::coins(self.wallet, self.wallet_file)?;
         match free
             .iter()
@@ -3102,6 +3131,32 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
             ),
         }
         Ok(())
+    }
+
+    /// The most her challenge can win, its fee child's fee at most: its
+    /// stake once the hub responded ([`Self::challenge_stake`]), else her
+    /// whole claim and the hub's reserve. None before her request is made.
+    fn challenge_bound(&self, state: &State) -> Result<Option<Amount>> {
+        if state.response.is_some() {
+            return self.challenge_stake(state).map(Some);
+        }
+        let Some(r) = state.r.as_ref() else {
+            return Ok(None);
+        };
+        let (b, _) = graph::requested(&self.o.base, r)?;
+        let unit = Amount::from_sat(self.o.base.parts().graph.unit_sats);
+        Ok(Some(
+            unit * u64::from(b) + self.o.babe.spec.terms.reserve_hub,
+        ))
+    }
+
+    /// [`Self::challenge_bound`], or none if it cannot be read: the coin
+    /// asked for as large as without it, not a step stopped.
+    fn challenge_bound_or_none(&self, state: &State) -> Option<Amount> {
+        self.challenge_bound(state).unwrap_or_else(|e| {
+            tracing::warn!(id = %crate::hex_id(&self.id), "a challenge not bounded: {e:#}");
+            None
+        })
     }
 
     /// What her challenge wins, its fee child's fee at most: her claim
@@ -3927,6 +3982,24 @@ mod tests {
         // A tip below it, after a reorganization: not deep.
         assert!(!deep(100, 99, 1));
     }
+    #[test]
+    fn a_challenge_coin_is_twice_its_fee_less_what_it_pays_and_never_more_than_it_wins() {
+        let sat = Amount::from_sat;
+        let rate = |vb| FeeRate::from_sat_per_vb(vb).unwrap();
+        // Twice 21,000 vB at the rate, less the 20,000 sat it pays itself.
+        assert_eq!(challenge_reserve(rate(2), None), sat(64_000));
+        assert_eq!(challenge_reserve(rate(9), None), sat(358_000));
+        // At its own floor, it pays most of it.
+        assert_eq!(challenge_reserve(rate(1), None), sat(22_000));
+        // What it wins at most bounds it, whatever the rate.
+        assert_eq!(challenge_reserve(rate(9), Some(sat(285_000))), sat(285_000));
+        assert_eq!(challenge_reserve(rate(2), Some(sat(285_000))), sat(64_000));
+        assert_eq!(challenge_reserve(rate(2), Some(Amount::ZERO)), Amount::ZERO);
+        // A rate past reckoning: the bound, if any.
+        let wild = FeeRate::from_sat_per_kwu(u64::MAX);
+        assert_eq!(challenge_reserve(wild, Some(sat(285_000))), sat(285_000));
+    }
+
     #[test]
     fn every_stage_reads_back_and_only_done_or_lost_is_over() {
         for stage in Stage::ALL {

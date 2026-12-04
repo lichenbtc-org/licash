@@ -2103,13 +2103,13 @@ class Engine(context: Context) {
     suspend fun contractInspection(id: String): Result<org.licash.core.ContractInspection> = io { local { it.contractInspection(id) } }
 
     /**
-     * The least a coin of hers on Bitcoin should hold before she forces a
-     * contract closed, for a challenge's fee, if she holds none: null if she
-     * does, or while not connected to Bitcoin.
+     * The least a coin of hers on Bitcoin should hold before she forces
+     * contract [id] closed, for a challenge's fee, if she holds none: null if
+     * she does, or while not connected to Bitcoin.
      */
-    suspend fun challengeShortfall(): Result<ULong?> = io {
+    suspend fun challengeShortfall(id: String): Result<ULong?> = io {
         val light = light ?: return@io null
-        local { it.challengeShortfall(GoChain(light)) }
+        local { it.challengeShortfall(GoChain(light), id) }
     }
 
     /** Planning from this wallet's signed terms; never starts a close. */

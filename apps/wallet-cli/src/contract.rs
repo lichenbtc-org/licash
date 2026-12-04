@@ -790,7 +790,9 @@ pub async fn force_close(
     let rate = crate::onchain::rate(&chain.0, fee_rate).await?;
     let forcing = recovery::recoveries(path)?.iter().all(|r| r.id != id);
     if forcing {
-        if let Some(need) = recovery::challenge_shortfall(wallet, path, rate)? {
+        let tip = chain.height().await.map_err(|e| anyhow::anyhow!(e))?;
+        let bound = recovery::challenge_bound_of(wallet, path, &id, tip);
+        if let Some(need) = recovery::challenge_shortfall(wallet, path, rate, bound)? {
             eprintln!(
                 "warning: no coin of {} sat on Bitcoin besides the others to set aside for a \
                  challenge's fee: should the hub prove falsely, a challenge pays what the \
