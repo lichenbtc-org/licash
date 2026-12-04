@@ -1175,3 +1175,91 @@ async fn a_hub_keeping_no_payments_releases_without_keeping() {
     let (status, _) = service.call(Method::GET, &inbox::feed(0), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_operator_mints_to_an_address_within_what_the_hub_lent() {
+    use licash_hub_service::minting::{ask, Answer, Minter, Request};
+    let service = service_with(Policy {
+        timing: licash_hub::Timing {
+            window: 20,
+            reaction: 2,
+            min_depth: 1,
+            ..licash_hub::Timing::default()
+        },
+        ..Policy::default()
+    });
+    let mut chain = chain::Chain::new();
+    service.follow(&mut chain, 3);
+    let data = service.dir.path().to_owned();
+    let key = licash_hub::mint_key_of(&data.join("seed")).unwrap();
+    let minter = Minter::new(service.hub.clone(), &data, key, None);
+    let _minting = tokio::spawn(minter.run());
+    let alice = owner(1);
+    let asking = |request: Request| {
+        let data = data.clone();
+        tokio::task::spawn_blocking(move || ask(&data, &request, Duration::from_secs(20)))
+    };
+
+    // A hub that opens no contracts lent nothing to mint against.
+    let request = Request::new(&key, &alice.address(), Msat::sats(21), false);
+    let answer = asking(request).await.unwrap().unwrap();
+    let Answer::Refused { why } = answer else {
+        panic!("minted: {answer:?}")
+    };
+    assert!(why.contains("--beyond-lent"), "{why}");
+    // Nor one asked with another key.
+    let request = Request::new(&[9; 32], &alice.address(), Msat::sats(21), true);
+    let answer = asking(request).await.unwrap().unwrap();
+    assert!(matches!(answer, Answer::Refused { .. }), "{answer:?}");
+    assert_eq!(service.hub.minted_total().unwrap(), Msat::ZERO);
+
+    // On the operator's word, past it.
+    let request = Request::new(&key, &alice.address(), Msat::sats(21), true);
+    let answer = asking(request.clone()).await.unwrap().unwrap();
+    let Answer::Minted {
+        lock,
+        preimage,
+        msat,
+    } = answer
+    else {
+        panic!("not minted: {answer:?}")
+    };
+    assert_eq!((msat, &preimage), (21_000, &request.preimage));
+    // Alice claims it as any settled lock paying her.
+    let mut id = [0u8; 32];
+    hex::decode_to_slice(&lock, &mut id).unwrap();
+    let id = licash::spend::ProposalId::from_bytes(id);
+    let mut secret = [0u8; 32];
+    hex::decode_to_slice(&preimage, &mut secret).unwrap();
+    let state: LockState = service.get(&licash_api::lock_state(&id)).await.unwrap();
+    assert_eq!(state.settled, Some(Settled::Pay));
+    let keyset = &service.keyset;
+    let view = state
+        .decode(|k| (k == keyset.id()).then_some(keyset))
+        .unwrap();
+    let ours = alice.scan_key().receive(&view.proposal).unwrap();
+    let paid: Issued = service
+        .post(licash_api::SETTLE, &Settle::new(&id, &secret))
+        .await;
+    let paid = paid.decode(keyset).unwrap();
+    let notes: Vec<Note> = ours
+        .iter()
+        .map(|r| {
+            paid[r.position as usize]
+                .open(keyset, &r.derivation)
+                .unwrap()
+        })
+        .collect();
+    let sum: Msat = notes.iter().map(|n| n.message().denomination()).sum();
+    assert_eq!(sum, Msat::sats(21));
+
+    // An ask altered after it was tagged mints nothing.
+    let mut more = request;
+    more.id = "00".repeat(16);
+    more.msat *= 2;
+    let answer = asking(more).await.unwrap().unwrap();
+    assert!(matches!(answer, Answer::Refused { .. }), "{answer:?}");
+    assert_eq!(service.hub.minted_total().unwrap(), Msat::sats(21));
+    let left = std::fs::read_dir(data.join("mint")).unwrap().count();
+    assert_eq!(left, 0, "every ask and answer taken");
+}

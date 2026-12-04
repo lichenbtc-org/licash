@@ -1145,6 +1145,26 @@ enum Command {
     /// alert and the ledger first: such notes were made with the hub's
     /// seed outside it, unless its ledger was restored from an older copy.
     ResumePayouts,
+    /// Mint notes to a wallet of the operator's, such as a swap
+    /// provider's, asking the running hub, which mints them fresh as its
+    /// own lock, settled. No more, in all, than the hub lent its contracts
+    /// whose funding is buried and unspent, unless `--beyond-lent`. Prints
+    /// the `licash-wallet lock claim` that takes them.
+    Mint {
+        /// The address to pay, in hex, as `licash-wallet address` shows.
+        #[arg(long)]
+        to: String,
+        /// How much, in sat.
+        #[arg(long)]
+        sat: u64,
+        /// Mint past what the hub lent, on your word: notes no bitcoin of
+        /// the hub's locked in a contract backs.
+        #[arg(long)]
+        beyond_lent: bool,
+        /// How long to wait for the running hub's answer, in seconds.
+        #[arg(long, default_value_t = 60)]
+        wait: u64,
+    },
     /// The x-only public key of the hub's witness key, of its seed, in hex:
     /// what `licash-witness init --hub-key` takes.
     WitnessKey,
@@ -1589,6 +1609,16 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             // Once the files of what backs them are open, and up to date.
             // Responding only, it pays no lock: it says so, and answers.
             check_backed(&hub, &cli.data, allow_unbacked_locks || respond_only)?;
+            // Minting is the hub's with its seed, and leading.
+            let minter = match (&keys, respond_only) {
+                (Keys::Seed(seed), false) => Some(licash_hub_service::minting::Minter::new(
+                    hub.clone(),
+                    &cli.data,
+                    licash_hub::mint_key_of(seed).context("the hub's key to mint with")?,
+                    contracts.clone(),
+                )),
+                _ => None,
+            };
             let announced = announcing.as_ref().map(|a| a.urls.clone());
             let urls = Arc::new(std::sync::RwLock::new(announced.unwrap_or_default()));
             // Sweeping idle openings and playing exits as they come.
@@ -1632,6 +1662,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
                 deposits,
                 announcing,
                 tweaks: tweaks.map(|index| (index, tweaks_from)),
+                minter,
             };
             let serving = serve(hub, router, listen, policy, tasks);
             runtime.block_on(serving)
@@ -1644,6 +1675,15 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             max_authorizations,
         } => audit(&db, json, max_authorizations),
         Command::ResumePayouts => resume_payouts(&cli.data),
+        Command::Mint {
+            to,
+            sat,
+            beyond_lent,
+            wait,
+        } => {
+            let seed = keys.seed("mint")?;
+            mint(&cli.data, seed, &to, sat, beyond_lent, wait)
+        }
         Command::WitnessKey => {
             let secret = keys.witness_secret()?;
             println!("{}", hex::encode(licash_witness::public_key(&secret)?));
@@ -1887,6 +1927,15 @@ fn check_backed(hub: &Hub, data: &Path, allow: bool) -> anyhow::Result<()> {
     read(&db, held);
     let held = licash_swaps::backing_own(&swaps, &hashes).map_err(|e| e.to_string());
     read(&swaps, held);
+    // Minted on the operator's word, which the ledger keeps.
+    let minted: Result<std::collections::HashSet<_>, _> = hashes
+        .iter()
+        .filter_map(|hash| match hub.minted(hash) {
+            Ok(minted) => minted.map(|_| Ok(*hash)),
+            Err(e) => Some(Err(e.to_string())),
+        })
+        .collect();
+    read(&db, minted);
     let unbacked: Vec<String> = live
         .iter()
         .filter_map(|lock| {
@@ -1945,6 +1994,8 @@ struct Tasks {
     announcing: Option<Announcing>,
     /// With the first block to index if the index is new.
     tweaks: Option<(Arc<Tweaks>, Option<u32>)>,
+    /// What mints the operator's asks (`licash-hub mint`).
+    minter: Option<licash_hub_service::minting::Minter>,
 }
 
 async fn serve(
@@ -1963,6 +2014,7 @@ async fn serve(
         deposits,
         announcing,
         tweaks,
+        minter,
     } = tasks;
     let listener = tokio::net::TcpListener::bind(listen)
         .await
@@ -2035,6 +2087,8 @@ async fn serve(
         );
     }
     critical.spawn("the watch over payments out", guard.run(hub.clone()));
+    // Not critical: an ask it fails is answered so, and asked again.
+    let _minting = minter.map(|minter| tokio::spawn(minter.run()));
     if let Some(deposits) = deposits {
         tracing::info!("taking deposits on Bitcoin");
         critical.spawn("the deposits", deposits.run());
@@ -2199,6 +2253,37 @@ impl Critical {
             Some(Err(e)) if e.is_panic() => format!("{} panicked", name(e.id())),
             Some(Err(e)) => format!("{} was cancelled", name(e.id())),
         }
+    }
+}
+
+fn mint(
+    data: &Path,
+    seed: &Path,
+    to: &str,
+    sat: u64,
+    beyond_lent: bool,
+    wait: u64,
+) -> anyhow::Result<()> {
+    use licash_hub_service::minting::{ask, Answer, Request};
+    let bytes = hex::decode(to.trim()).context("an address is hex")?;
+    let to = licash::address::Address::from_bytes(&bytes).context("not an address")?;
+    anyhow::ensure!(sat > 0, "nothing to mint");
+    let key = licash_hub::mint_key_of(seed).context("the hub's seed")?;
+    let request = Request::new(&key, &to, Msat::sats(sat), beyond_lent);
+    match ask(data, &request, Duration::from_secs(wait))? {
+        Answer::Minted {
+            lock,
+            preimage,
+            msat,
+        } => {
+            println!(
+                "Minted {}. Its wallet takes it with:",
+                Msat::from_msat(msat)
+            );
+            println!("licash-wallet lock claim --hub <this hub's URL> {lock} {preimage}");
+            Ok(())
+        }
+        Answer::Refused { why } => anyhow::bail!("the hub minted nothing: {why}"),
     }
 }
 

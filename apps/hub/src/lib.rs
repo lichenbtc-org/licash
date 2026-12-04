@@ -7,6 +7,7 @@ pub mod dashboard;
 pub mod deposit;
 pub mod inbox;
 pub mod lightning;
+pub mod minting;
 pub mod notify;
 pub mod payouts;
 pub mod peer;
@@ -41,6 +42,7 @@ use axum::{
     Json, Router,
 };
 use inbox::Inbox;
+use licash::spend::TimedTerms;
 use licash_api::{
     Code, Deposit, DepositStatus, Depositing, Evidenced, Info, Inquire, Issued, Lock, LockState,
     Locked, Offer, Offered, Problem, Refund, Released, Settle, TweaksQuery, Unlink, Unlinked,
@@ -135,32 +137,39 @@ fn issue_funded(
         Some(lock) => lock,
         None if !new => return Ok(None),
         None => {
-            let (top, _) = hub
-                .scanned()?
-                .ok_or_else(|| anyhow::anyhow!("the hub follows no chain yet"))?;
-            let checkpoint = hub
-                .checkpoint()
-                .ok_or_else(|| anyhow::anyhow!("the hub has no lock checkpoint yet"))?;
-            let t = hub.info().policy.timing;
-            let expiry = t
-                .window
-                .checked_sub(t.min_depth.saturating_add(t.reaction))
-                .filter(|left| *left > 0)
-                .and_then(|left| top.checked_add(left))
-                .ok_or_else(|| anyhow::anyhow!("the hub's window admits no lock"))?;
-            let terms = licash::spend::TimedTerms::new(
-                checkpoint.profile(),
-                checkpoint.commitment(),
-                expiry,
-                t.min_depth,
-                hash,
-            )?;
+            let terms = settled_terms(hub, hash)?;
             hub.lock_own(&issue.keyset, issue.ephemeral, issue.outputs.clone(), terms)?
         }
     };
     let id = lock.proposal.id();
     hub.settle(&id, &issue.preimage)?;
     Ok(Some(*id.as_bytes()))
+}
+
+/// The terms of an own lock of `hub` under `hash` it settles at once: on
+/// its newest checkpoint, expiring as late as it admits, though it never
+/// waits.
+pub(crate) fn settled_terms(hub: &Hub, hash: [u8; 32]) -> anyhow::Result<TimedTerms> {
+    let (top, _) = hub
+        .scanned()?
+        .ok_or_else(|| anyhow::anyhow!("the hub follows no chain yet"))?;
+    let checkpoint = hub
+        .checkpoint()
+        .ok_or_else(|| anyhow::anyhow!("the hub has no lock checkpoint yet"))?;
+    let t = hub.info().policy.timing;
+    let expiry = t
+        .window
+        .checked_sub(t.min_depth.saturating_add(t.reaction))
+        .filter(|left| *left > 0)
+        .and_then(|left| top.checked_add(left))
+        .ok_or_else(|| anyhow::anyhow!("the hub's window admits no lock"))?;
+    Ok(TimedTerms::new(
+        checkpoint.profile(),
+        checkpoint.commitment(),
+        expiry,
+        t.min_depth,
+        hash,
+    )?)
 }
 
 /// New contracts in `openings` opened on `hub`'s lock checkpoints: on a
