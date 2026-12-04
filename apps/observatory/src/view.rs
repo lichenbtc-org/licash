@@ -110,7 +110,7 @@ pub struct View {
 }
 
 impl View {
-    /// The ids of the services that answered their last probe.
+    /// The ids of the services up: a probe of each answered lately.
     fn answering(&self) -> HashSet<&str> {
         let hubs = self.hubs.iter().map(|h| (&h.id, &h.health));
         let providers = self.providers.iter().map(|p| (&p.id, &p.health));
@@ -170,8 +170,8 @@ pub struct Latency {
 /// How a service has been.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Health {
-    /// Whether it answered its last probe, at any of its URLs; none if not
-    /// probed lately.
+    /// Whether a probe of it answered lately, at any of its URLs (see
+    /// [`answering_url`]); none if not probed lately.
     pub up: Option<bool>,
     pub last_probe: Option<i64>,
     /// Of its probes in the range, the share answered, 0 to 1.
@@ -338,7 +338,8 @@ pub struct Context {
     pub tor: bool,
     pub now: i64,
     pub range: Range,
-    /// A service is taken for up or down only if probed this recently.
+    /// A service is taken for up or down only if probed this recently, and
+    /// for up if a probe answered this recently.
     pub fresh: i64,
     pub budget: Option<Budget>,
 }
@@ -526,14 +527,32 @@ fn order(a: &Health, a_host: &str, b: &Health, b_host: &str) -> std::cmp::Orderi
     rank(a).cmp(&rank(b)).then_with(|| a_host.cmp(b_host))
 }
 
+/// The URL of `service` that answered last since `since`, if one did: a
+/// service is up while any of its probes that recent answered, not only
+/// its last, so that a probe lost on the way (over Tor, a circuit that
+/// failed) does not take it down. Only the URLs it has now count.
+pub fn answering_url<'a>(
+    service: &Service,
+    probes: impl IntoIterator<Item = &'a Probe>,
+    since: i64,
+) -> Option<&'a str> {
+    probes
+        .into_iter()
+        .filter(|p| p.ok && p.at >= since && p.service == service.id)
+        .filter(|p| service.urls.contains(&p.url))
+        .max_by_key(|p| p.at)
+        .map(|p| p.url.as_str())
+}
+
 fn health(service: &Service, probes: &[&Probe], actions: &[&Action], cx: &Context) -> Health {
     let mut last: BTreeMap<&str, &Probe> = BTreeMap::new();
     for probe in probes {
         last.insert(&probe.url, probe);
     }
     let last_probe = probes.iter().map(|p| p.at).max();
-    let fresh = last_probe.is_some_and(|at| at >= cx.now - cx.fresh);
-    let up = fresh.then(|| last.values().any(|p| p.ok));
+    let since = cx.now - cx.fresh;
+    let fresh = last_probe.is_some_and(|at| at >= since);
+    let up = fresh.then(|| answering_url(service, probes.iter().copied(), since).is_some());
     let ok: Vec<&Probe> = probes.iter().copied().filter(|p| p.ok).collect();
     let total = u32::try_from(probes.len()).unwrap_or(u32::MAX);
     let answered = u32::try_from(ok.len()).unwrap_or(u32::MAX);
@@ -777,5 +796,44 @@ mod tests {
             assert!(now - start <= range.millis() && now - start > range.millis() - 2 * width);
         }
         assert_eq!(grid(now, Range::Day).1, every);
+    }
+
+    #[test]
+    fn a_service_answers_at_its_url_that_answered_last_lately() {
+        let service = Service {
+            id: "s".into(),
+            role: Role::Hub,
+            key: None,
+            name: None,
+            urls: vec!["https://a.example".into(), "https://b.example".into()],
+            first_seen: 0,
+            last_seen: 0,
+        };
+        let probe = |at, url: &str, ok| Probe {
+            at,
+            service: "s".into(),
+            url: url.into(),
+            ok,
+            open_ms: None,
+            rtt_ms: None,
+            info_ms: None,
+            error: None,
+        };
+        let probes = [
+            probe(10, "https://b.example", true),
+            probe(20, "https://a.example", true),
+            probe(25, "https://gone.example", true),
+            probe(30, "https://a.example", false),
+            probe(40, "https://b.example", false),
+        ];
+        let answering = |since| answering_url(&service, &probes, since);
+        assert_eq!(answering(0), Some("https://a.example"), "the latest answer");
+        assert_eq!(answering(11), Some("https://a.example"));
+        assert_eq!(answering(21), None, "a URL it no longer has counts not");
+        let other = Probe {
+            service: "t".into(),
+            ..probe(50, "https://a.example", true)
+        };
+        assert_eq!(answering_url(&service, [&other], 0), None, "another's");
     }
 }

@@ -1082,7 +1082,8 @@ fn how(view: &View) -> String {
          health, then its terms. <b>Uptime</b> is the share of probes answered. Fees and \
          liquidity are read from the terms each service says, sampled every 30 minutes and \
          priced for the amount chosen; liquidity is what services advertise, not a \
-         reservation. A way counts a service only while it answers.</p><p>The observatory \
+         reservation. A service is up, and a way counts it, while a probe of it answered in \
+         the last three rounds, whether its last did or not.</p><p>The observatory \
          also moves a small balance of its own between hubs, at random times, as often as \
          its monthly budget allows: cheap moves often, onchain payouts seldom. An onchain \
          move is timed by its swap, from asking the provider to its coin being on the \

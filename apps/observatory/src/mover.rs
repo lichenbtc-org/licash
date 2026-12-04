@@ -4,8 +4,8 @@
 //!
 //! Moves are made one at a time, so that what the wallet holds less after
 //! one is what that one cost, its losses included. Only services that
-//! answered their last probe are used: a service down is told by the
-//! probes, without spending on it.
+//! answered a probe lately are used, as the page counts them up: a service
+//! down is told by the probes, without spending on it.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -188,32 +188,28 @@ struct Network {
 }
 
 fn network(store: &Store, fresh: i64) -> anyhow::Result<Network> {
-    let now = store::now();
+    let since = store::now() - fresh;
     let services = store.services()?;
-    let probes = store.probes_since(now - fresh)?;
+    let probes = store.probes_since(since)?;
     let terms: HashMap<String, String> = store
         .latest_terms()?
         .into_iter()
         .map(|(id, _, info)| (id, info))
         .collect();
-    // The last probe of each URL.
-    let mut last: HashMap<(&str, &str), bool> = HashMap::new();
+    let mut by_service: HashMap<&str, Vec<&store::Probe>> = HashMap::new();
     for p in &probes {
-        last.insert((&p.service, &p.url), p.ok);
+        by_service.entry(&p.service).or_default().push(p);
     }
     let mut network = Network::default();
     for service in &services {
-        let Some(url) = service
-            .urls
-            .iter()
-            .find(|u| last.get(&(service.id.as_str(), u.as_str())) == Some(&true))
-        else {
+        let probes = by_service.get(service.id.as_str()).into_iter().flatten();
+        let Some(url) = crate::view::answering_url(service, probes.copied(), since) else {
             continue;
         };
         let Some(info) = terms.get(&service.id) else {
             continue;
         };
-        let (id, url) = (service.id.clone(), url.clone());
+        let (id, url) = (service.id.clone(), url.to_owned());
         match service.role {
             Role::Hub => {
                 if let Some(terms) = terms::hub(info) {
@@ -1275,6 +1271,49 @@ mod tests {
             payout_allowance(quoted, 2_000, 2_100),
             Some(Msat::from_msat(200_500))
         );
+    }
+
+    /// A probe lost over Tor takes no service out of the moves: it is used
+    /// while a probe of it answered lately, at the URL that answered last.
+    #[test]
+    fn a_service_answering_lately_is_used_at_the_url_that_answered_last() {
+        use crate::store::{Probe, Role, Service, Store};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("o.sqlite")).unwrap();
+        let now = store::now();
+        let (a, b) = ("https://a.example", "https://b.example");
+        store
+            .seen(&Service {
+                id: "hub".into(),
+                role: Role::Hub,
+                key: None,
+                name: None,
+                urls: vec![a.into(), b.into()],
+                first_seen: now,
+                last_seen: now,
+            })
+            .unwrap();
+        let info = include_str!("../tests/fixtures/hub.json");
+        store.terms_seen("hub", now - 50_000, info).unwrap();
+        for (ago, url, ok) in [(50_000, a, true), (40_000, b, true), (20_000, a, false)] {
+            store
+                .probed(&Probe {
+                    at: now - ago,
+                    service: "hub".into(),
+                    url: url.into(),
+                    ok,
+                    open_ms: None,
+                    rtt_ms: None,
+                    info_ms: None,
+                    error: None,
+                })
+                .unwrap();
+        }
+        let hubs = network(&store, 60_000).unwrap().hubs;
+        assert_eq!(hubs.len(), 1, "its last probe failed, an earlier answered");
+        assert_eq!(hubs[0].url, b);
+        let hubs = network(&store, 30_000).unwrap().hubs;
+        assert!(hubs.is_empty(), "none answered this recently");
     }
 
     #[test]

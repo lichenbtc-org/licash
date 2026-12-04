@@ -809,6 +809,67 @@ fn the_services_answering_lately_are_those_with_a_probe_ok_since() {
     assert_eq!(answered["honest"], 20);
 }
 
+/// A probe lost on the way (over Tor, a circuit that failed) takes no
+/// service down: it is up, and its offers count now, while a probe of it
+/// answered lately at a URL it still has, whether its last did or not.
+#[test]
+fn a_service_is_up_while_a_probe_answered_lately_not_only_its_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("o.sqlite")).unwrap();
+    let now = store::now();
+    let probe = |ago: i64, service: &str, url: &str, ok| store::Probe {
+        at: now - ago,
+        service: service.into(),
+        url: url.into(),
+        ok,
+        open_ms: None,
+        rtt_ms: None,
+        info_ms: None,
+        error: None,
+    };
+    // `view` takes a minute for lately.
+    let hubs = [
+        (
+            "lost",
+            "https://lost.example",
+            "https://lost.example",
+            50_000,
+        ),
+        ("old", "https://old.example", "https://old.example", 120_000),
+        (
+            "moved",
+            "https://was.example",
+            "https://now.example",
+            50_000,
+        ),
+    ];
+    for (id, answered, url, ago) in hubs {
+        store
+            .seen(&announced(id, Role::Hub, vec![url.into()]))
+            .unwrap();
+        store
+            .terms_seen(id, now - ago, &hub_info().to_string())
+            .unwrap();
+        store.probed(&probe(ago, id, answered, true)).unwrap();
+        store.probed(&probe(10_000, id, url, false)).unwrap();
+    }
+    let view = view(&store, None);
+    let up = |id: &str| view.hubs.iter().find(|h| h.id == id).unwrap().health.up;
+    assert_eq!(
+        up("lost"),
+        Some(true),
+        "its last probe failed, one before answered"
+    );
+    assert_eq!(up("old"), Some(false), "none answered lately");
+    assert_eq!(up("moved"), Some(false), "only at a URL it no longer has");
+    let pay = view
+        .fees
+        .iter()
+        .find(|f| f.what == "Pay in Licash")
+        .unwrap();
+    assert_eq!(pay.offered, 1, "the offers of the one up count now");
+}
+
 /// Answering as the key that announced is as free as announcing: while as
 /// many services of a role as are watched answered so, an announcement of
 /// a new key is passed over all the same.
