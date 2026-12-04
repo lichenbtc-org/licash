@@ -8,6 +8,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -1566,7 +1567,9 @@ class Engine(context: Context) {
         try {
             if (folder != null) {
                 val most = backupFileMost().toLong()
-                for (c in folder.children()) {
+                // Its provider may list files without end, or as large as
+                // it likes: listed up to so many, copied leaving room.
+                for (c in folder.children(MOST_BACKUP_FILES)) {
                     if (c.dir || !c.name.endsWith(".lcb")) continue
                     // Only a plain file name, its copy kept in `copy`.
                     val to = fileIn(copy, c.name)
@@ -1574,7 +1577,10 @@ class Engine(context: Context) {
                         AppLog.warn("a file passed over: not a plain file name")
                         continue
                     }
-                    if (!folder.read(c, to, most)) AppLog.warn("${c.name} passed over: too large for a backup")
+                    val room = roomFor(copy.usableSpace, most)
+                    if (folder.read(c, to, room)) continue
+                    if (room < most) throw IOException("too little space on the phone to look through the backup")
+                    AppLog.warn("${c.name} passed over: too large for a backup")
                 }
                 found = findBackup(phrase, prefs.network, copy.path)
             }

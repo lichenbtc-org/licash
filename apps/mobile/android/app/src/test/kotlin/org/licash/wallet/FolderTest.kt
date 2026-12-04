@@ -25,6 +25,13 @@ class FolderTest {
         assertTrue(to.exists() && to.length() == 0L)
     }
 
+    @Test fun filesAreCopiedInLeavingRoomOnThePhone() {
+        val gib = 1024L * 1024 * 1024
+        assertEquals(64L, roomFor(10 * gib, 64))
+        assertEquals(gib - KEEP_FREE, roomFor(gib, 10 * gib))
+        assertEquals(0L, roomFor(KEEP_FREE / 2, 64))
+    }
+
     @Test fun aStreamPastTheLimitLeavesNothing() {
         val to = File(scratch(), "a.lcb")
         val bytes = ByteArray(20_001)

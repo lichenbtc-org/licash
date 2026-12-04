@@ -883,7 +883,9 @@ fallback address. The app has no screen for it yet.
   the wallet's) or from the recovery words (of the network chosen). It never
   lands over existing wallet state; a backup this build cannot carry on
   ("needs a newer version of the app") or one missing a file a recovery
-  needs is refused before anything is installed.
+  needs is refused before anything is installed. A backup folder listing
+  more than 4,096 files, or whose files would leave less than 256 MiB free
+  on the phone, is not looked through.
 - **Reset chain state**, in advanced mode, after a confirmation: the wallet
   looks for payments again from its first block and the light client's
   blocks are fetched afresh. Notes, contracts, recoveries and payments under

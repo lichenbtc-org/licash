@@ -27,7 +27,12 @@ internal class Folder private constructor(
     /** Its own name. */
     fun name(): String? = query(uri).firstOrNull()?.name
 
-    fun children(): List<Child> = query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id))
+    /**
+     * What it holds: an error if more than `most`, the rest never read, as
+     * a folder's provider may list without end.
+     */
+    fun children(most: Int = Int.MAX_VALUE): List<Child> =
+        query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), most)
 
     /** The folder `name` in it, if there. */
     fun find(name: String): Folder? =
@@ -83,7 +88,7 @@ internal class Folder private constructor(
         }
     }
 
-    private fun query(of: Uri): List<Child> {
+    private fun query(of: Uri, most: Int = Int.MAX_VALUE): List<Child> {
         val columns = arrayOf(
             Document.COLUMN_DOCUMENT_ID,
             Document.COLUMN_DISPLAY_NAME,
@@ -94,6 +99,7 @@ internal class Folder private constructor(
         return cursor.use { c ->
             buildList {
                 while (c.moveToNext()) {
+                    if (size >= most) throw IOException("the folder holds more than $most files")
                     add(
                         Child(
                             id = c.getString(0),
@@ -127,6 +133,19 @@ internal fun fileIn(dir: File, name: String): File? {
     val file = File(dir, name)
     return file.takeIf { it.canonicalFile.parentFile == dir.canonicalFile }
 }
+
+/**
+ * The most bytes a file of a folder may be copied in with, `most` at
+ * most, `usable` bytes free where it goes: never less than [KEEP_FREE]
+ * left free, whatever the folder holds.
+ */
+internal fun roomFor(usable: Long, most: Long): Long = minOf(most, (usable - KEEP_FREE).coerceAtLeast(0))
+
+/** Bytes left free on the phone whatever a folder's files take ([roomFor]). */
+internal const val KEEP_FREE = 256L * 1024 * 1024
+
+/** The most files a backup folder may list for a restore to look through it. */
+internal const val MOST_BACKUP_FILES = 4096
 
 /**
  * `input` copied `to`, if it holds at most `most` bytes: else, or failing,
