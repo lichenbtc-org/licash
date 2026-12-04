@@ -577,7 +577,9 @@ asserted (`asserted`), challenges one that does not verify (`challenging`,
 `sweeping`), collecting what the outcome pays it and its reserve. From the
 publication of its claim until the hub's proof verifies, the wallet sets a
 coin of its own aside for a challenge's fee (for twice a challenge's fee
-at the rate, about 42,000 vB): `contract force-close` warns first if it holds none
+at the rate, about 42,000 vB, less the 20,000 sat the challenge pays of
+the contract's funds, and never more than the challenge can win: the claim
+and the hub's reserve): `contract force-close` warns first if it holds none
 besides the others. A challenge is posted with a fee child spending its
 anchor and that coin, at the chain's estimate for the blocks left before
 the hub's payout becomes valid, made again at a higher rate while it is in

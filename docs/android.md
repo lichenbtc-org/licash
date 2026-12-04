@@ -730,10 +730,20 @@ borne out). A hub that answers instead
 says what the claim is owed, and must prove it on Bitcoin by a deadline the
 row shows: the app checks the hub's proof, challenges one that does not
 verify, and is paid what the outcome says. Its publication's
-fees come from the contract's reserve alone (paying more past it is allowed
-on the command line only). A coin for a challenge's fee, when the wallet
+fees come from the contract's reserve, more only once she allows it (see
+below). A coin for a challenge's fee, when the wallet
 holds none to set aside, is cashed out of notes at the richest hub to the
-wallet's own silent payment address through a swap provider. The phone proves nothing, and no
+wallet's own silent payment address through a swap provider. Before she
+forces a close, the sheet checks its fees against the rates the explorer
+chosen in Settings recommends now (`/api/v1/fees/recommended`, asked over
+Tor when it is on): it warns when her reserve pays the claim, or her
+largest coin a challenge, below the least rate relayed (insufficient) or
+below the rate to confirm within the hour (tight), says when the rates
+could not be checked, and tells of the coin a challenge needs if she holds
+none, promising a cash-out for it only from notes at other hubs. It warns,
+never refuses. A contract forced closed past giving up reads as ended at
+once, whatever its fate on Bitcoin says, and no new contract is offered at
+its hub until its recovery is over. The phone proves nothing, and no
 root key of the wallet is revealed: the claim's notes are tied to no key
 that owns the contract. The contracts are kept beside the wallet's file, made
 only once one is asked for.
@@ -758,6 +768,13 @@ Before its request is signed, Cancel closing asks for confirmation and
 releases the notes reserved by that attempt. It does not close the contract
 or recover Bitcoin; another attempt is possible while the contract permits
 it. Once signed, even an unconfirmed request cannot be canceled.
+
+While a contract runs or a forced close is under way, the wallet holds
+back, best effort, its smallest coin on Bitcoin of 100,000 sat at least for
+a forced close's fees, as a Lightning node keeps a coin for its channels'
+closes: it is not offered for a new contract nor added to the balance on
+its own, and the Money screen shows it as kept for fees. Nothing records
+it: a forced close may spend it, and so may she, by choosing it.
 
 A forced close's claim pays its fee from the contract's reserve, never
 more on its own. Should fees on Bitcoin outrun it, the row says so, a
