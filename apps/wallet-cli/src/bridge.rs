@@ -591,9 +591,14 @@ pub(crate) fn show_imported(wallet: &Wallet<Http>, json: bool) -> anyhow::Result
         false => (sources.iter())
             .map(|s| {
                 format!(
-                    "{}  {} notes, {} sat, {} locks' refunds, {} sat, {} claimed, \
-                     {} dropped",
-                    s.source, s.notes, s.amount, s.locks, s.locked, s.claimed, s.void
+                    "{}  {} notes, {}, {} locks' refunds, {}, {} claimed, {} dropped",
+                    s.source,
+                    s.notes,
+                    say::sat(s.amount),
+                    s.locks,
+                    say::sat(s.locked),
+                    s.claimed,
+                    s.void
                 )
             })
             .collect::<Vec<_>>()

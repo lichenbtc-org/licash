@@ -3124,6 +3124,11 @@ fn a_phone_s_notes_go_to_a_laptop_s_wallet_and_stay_frozen_on_the_phone_until_un
 
     let source = imported["source"].as_str().unwrap().to_owned();
     assert_eq!(json(&laptop, &["device", "imported"])[0]["amount"], 100);
+    let said = ok(wallet(&laptop, &["device", "imported"], None));
+    assert!(
+        said.contains("notes, 100 sat, 0 locks' refunds, 0 sat, 0 claimed"),
+        "{said}"
+    );
     failed(
         wallet(&phone, &["device", "unfreeze", &url], None),
         1,
