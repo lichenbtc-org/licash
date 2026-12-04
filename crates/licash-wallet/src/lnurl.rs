@@ -109,12 +109,15 @@ fn onion(host: &str) -> bool {
 }
 
 /// `url`, if the wallet asks it: over HTTPS, or HTTP to an onion service
-/// or on regtest.
+/// or on regtest; never naming credentials.
 fn reachable(url: &str, network: ChainProfile) -> Result<(), Error> {
-    let lower = url.to_ascii_lowercase();
-    let host = host_of(url).ok_or_else(|| Error::Invalid(format!("not a URL: {url}")))?;
-    let plain = lower.starts_with("http://");
-    if lower.starts_with("https://")
+    let parsed = url::Url::parse(url).map_err(|_| Error::Invalid(format!("not a URL: {url}")))?;
+    let host = parsed.host_str().unwrap_or_default();
+    if !parsed.username().is_empty() || parsed.password().is_some() || host.is_empty() {
+        return Err(Error::Invalid(format!("not an LNURL: {url}")));
+    }
+    let plain = parsed.scheme() == "http";
+    if parsed.scheme() == "https"
         || (plain && (onion(host) || network == ChainProfile::Core30DefaultRegtest))
     {
         return Ok(());
@@ -122,6 +125,28 @@ fn reachable(url: &str, network: ChainProfile) -> Result<(), Error> {
     Err(Error::Invalid(format!(
         "an LNURL must be asked over HTTPS, or HTTP to an onion service: not {url}"
     )))
+}
+
+/// Whether the service asked at `asked` may have the wallet ask its
+/// `callback` for an invoice: at its own host, or (as a service may answer
+/// elsewhere) a public one ([`licash_api::host::public_host`]); never this
+/// machine or its network, which the payer did not name. Any on regtest.
+fn callback_allowed(callback: &str, asked: &str, network: ChainProfile) -> bool {
+    let host = |url: &str| {
+        let parsed = url::Url::parse(url).ok()?;
+        Some(
+            parsed
+                .host_str()?
+                .trim_end_matches('.')
+                .to_ascii_lowercase(),
+        )
+    };
+    let Some(callback) = host(callback) else {
+        return false;
+    };
+    network == ChainProfile::Core30DefaultRegtest
+        || host(asked).as_ref() == Some(&callback)
+        || licash_api::host::public_host(&callback)
 }
 
 /// An LNURL answer: what was asked, or why not.
@@ -169,6 +194,12 @@ impl<T: Transport> Wallet<T> {
             )));
         }
         reachable(&asked.callback, self.network())?;
+        if !callback_allowed(&asked.callback, &url, self.network()) {
+            return Err(Error::Invalid(format!(
+                "{payee} would be paid at {}, neither its own host nor a public one",
+                asked.callback
+            )));
+        }
         Ok(PayRequest {
             description: described(&asked.metadata),
             callback: asked.callback,
@@ -323,6 +354,41 @@ mod tests {
         assert!(reachable("http://pay.example/x", main).is_err());
         assert!(reachable("ftp://pay.example/x", main).is_err());
         assert!(reachable("http://bridge:8080/x", ChainProfile::Core30DefaultRegtest).is_ok());
+        assert!(reachable("https://me:pw@pay.example/x", main).is_err());
+    }
+
+    /// A service's callback is asked at its own host or a public one,
+    /// never at this machine or its network, which the payer did not name.
+    #[test]
+    fn a_callback_leads_to_the_services_host_or_a_public_one() {
+        let main = ChainProfile::Core30Mainnet;
+        let asked = "https://pay.example/.well-known/lnurlp/alice";
+        for callback in [
+            "https://pay.example/cb",
+            "https://PAY.example./cb?x=1",
+            "https://other.example/cb",
+            "https://1.1.1.1/cb",
+        ] {
+            assert!(callback_allowed(callback, asked, main), "{callback}");
+        }
+        for callback in [
+            "https://127.0.0.1/cb",
+            "https://localhost/cb",
+            "https://[::1]/cb",
+            "https://10.0.0.1/cb",
+            "https://192.168.1.1/cb",
+            "https://router/cb",
+            "https://nas.local/cb",
+            "not a url",
+        ] {
+            assert!(!callback_allowed(callback, asked, main), "{callback}");
+        }
+        // A service on the payer's own network, as the payer named it.
+        let lan = "https://lnbits.lan/lnurlp/1";
+        assert!(callback_allowed("https://lnbits.lan/cb", lan, main));
+        assert!(!callback_allowed("https://10.0.0.1/cb", lan, main));
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        assert!(callback_allowed("http://swaps:8080/cb", asked, regtest));
     }
 
     #[test]
