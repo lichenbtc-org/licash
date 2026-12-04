@@ -10,7 +10,7 @@ use licash_wallet::{Pairing, Wallet};
 use serde_json::json;
 
 use crate::{
-    bridge::{imported_json, imported_text, show_imported},
+    bridge::{discarded_text, imported_json, imported_text, show_imported},
     say, show, show_qr,
 };
 
@@ -46,7 +46,8 @@ pub enum DeviceCommand {
     Imported,
     /// Forget the notes imported under SOURCE, as `device imported` lists
     /// it, for the wallet they came from to be unfrozen: refused while a
-    /// recovery claims them.
+    /// recovery not yet over (done or lost) claims some. Those a finished
+    /// one claimed stay, that wallet's no longer.
     Discard { source: String },
     /// The hubs this wallet's notes were exported at, frozen.
     Exported,
@@ -125,11 +126,11 @@ pub async fn run(wallet: &Wallet<Http>, command: DeviceCommand, json: bool) -> a
         }
         DeviceCommand::Imported => show_imported(wallet, json)?,
         DeviceCommand::Discard { source } => {
-            let gone = wallet.discard_imported(&source)?;
+            let gone = licash_contracts::holder::recovery::discard_import(wallet, &source)?;
             show(
                 json,
                 json!({ "discarded": gone }),
-                format!("{gone} notes and locks imported forgotten: their wallet may unfreeze"),
+                discarded_text(wallet, &source, gone, "their wallet may unfreeze")?,
             );
         }
         DeviceCommand::Exported => {

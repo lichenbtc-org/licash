@@ -657,8 +657,10 @@ at depth on Bitcoin. Imported notes and refunds are never in the balance
 nor spent: a recovery contract at their hub claims them only within the
 cap its own notes, locks and funding leave, leaving them out if they would
 make the claim unsound. `bridge imported` lists them, and `bridge discard
-SOURCE` forgets them (refused while a recovery claims them), for the
-operator to unfreeze the bridge.
+SOURCE` forgets them, for the operator to unfreeze the bridge: refused
+while a recovery that is not over (done or lost) claims some. Those a
+finished recovery claimed stay, listed as claimed: no longer the bridge's,
+their hub refuses them there.
 
 A wallet without contracts of its own (on a phone, say) can be protected
 by another of its owner's that has them (on a laptop or a server), its

@@ -135,7 +135,8 @@ pub enum BridgeCommand {
     /// The notes imported, by bridge, and those a recovery claims.
     Imported,
     /// Forget the notes imported from the bridge of Nostr key SOURCE, for
-    /// it to be unfrozen: refused while a recovery claims them.
+    /// it to be unfrozen: refused while a recovery not yet over (done or
+    /// lost) claims some. Those a finished one claimed stay.
     Discard { source: String },
     /// Forget the bridge: its account stays there, found again by adding it.
     Remove { url: String },
@@ -364,11 +365,11 @@ pub async fn run(wallet: &Wallet<Http>, command: BridgeCommand, json: bool) -> a
         }
         BridgeCommand::Imported => show_imported(wallet, json)?,
         BridgeCommand::Discard { source } => {
-            let gone = wallet.discard_imported(&source)?;
+            let gone = licash_contracts::holder::recovery::discard_import(wallet, &source)?;
             show(
                 json,
                 json!({ "discarded": gone }),
-                format!("{gone} notes and locks imported forgotten: the bridge may be unfrozen"),
+                discarded_text(wallet, &source, gone, "the bridge may be unfrozen")?,
             );
         }
         BridgeCommand::Remove { url } => wallet.remove_bridge(&url)?,
@@ -567,6 +568,27 @@ fn top_up_text(topped: &BridgeTopUp) -> String {
         say::sat(topped.fee),
         topped.id
     )
+}
+
+/// What a discard of what `source` exported says, `gone` notes and locks
+/// forgotten, then `may`: and the notes a finished recovery claimed, kept.
+pub(crate) fn discarded_text(
+    wallet: &Wallet<Http>,
+    source: &str,
+    gone: usize,
+    may: &str,
+) -> anyhow::Result<String> {
+    let mut text = format!("{gone} notes and locks imported forgotten: {may}");
+    let claimed = (wallet.imported_notes()?.into_iter())
+        .find(|s| s.source == source)
+        .map_or(0, |s| s.claimed);
+    if claimed > 0 {
+        text += &format!(
+            "\n{claimed} notes a finished recovery claimed stay here: no longer \
+             that wallet's, their hub refuses them there"
+        );
+    }
+    Ok(text)
 }
 
 /// The notes imported, by the wallet or bridge they came from, and those

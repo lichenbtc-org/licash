@@ -432,10 +432,13 @@ impl Wallet {
             .collect())
     }
 
-    /// Forget the notes imported of the bridge of key `source`, for it to
-    /// be unfrozen: refused while a recovery claims them.
+    /// Forget the notes imported of the bridge of key `source` that no
+    /// recovery claims, for it to be unfrozen: refused while one not yet
+    /// over claims some.
     pub fn discard_imported(&self, source: String) -> Result<u32, LicashError> {
-        Ok(count(self.wallet.discard_imported(&source)?))
+        let gone = licash_contracts::holder::recovery::discard_import(&self.wallet, &source)
+            .map_err(|e| LicashError::from_any(e, |reason| LicashError::Failed { reason }))?;
+        Ok(count(gone))
     }
 }
 

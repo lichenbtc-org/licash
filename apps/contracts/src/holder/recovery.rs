@@ -920,6 +920,19 @@ pub fn recoveries(wallet_file: &std::path::Path) -> Result<Vec<Recovery>> {
         None => Ok(vec![]),
     }
 }
+/// Forget what the bridge answering as `source` exported to this wallet
+/// that no recovery claims, for it to spend there again: how many notes and
+/// locks ([`Wallet::discard_imported_over`]). Refused while one claims some
+/// and is not over (done or lost): until then it may still file them, or
+/// give them back. Those a finished one claimed stay, the bridge's no
+/// longer.
+pub fn discard_import<T: Transport>(wallet: &Wallet<T>, source: &str) -> Result<usize> {
+    let over = (recoveries(wallet.path())?.into_iter())
+        .filter(|r| r.stage.over())
+        .map(|r| r.id)
+        .collect();
+    Ok(wallet.discard_imported_over(source, &over)?)
+}
 pub fn give_up<T: Transport>(
     wallet: &Wallet<T>,
     wallet_file: &std::path::Path,

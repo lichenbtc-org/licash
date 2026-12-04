@@ -1645,8 +1645,11 @@ async fn a_holder_claims_the_notes_a_frozen_bridge_exported_her_on_a_silent_hub(
             && sources[0].void == 0,
         "{sources:?}"
     );
-    // Claimed, not discarded: the bridge stays frozen.
+    // Claimed, not discarded: the bridge stays frozen, its recovery
+    // published but not over.
     let refused = wallet.discard_imported(&sources[0].source);
+    ensure!(refused.is_err(), "{refused:?}");
+    let refused = recovery::discard_import(&wallet, &sources[0].source);
     ensure!(refused.is_err(), "{refused:?}");
 
     // Through to the sweep, as with her own notes alone.
@@ -1685,6 +1688,14 @@ async fn a_holder_claims_the_notes_a_frozen_bridge_exported_her_on_a_silent_hub(
     ensure!(
         paid > 2_560 + 25_000 && paid < 5_000 + 25_000,
         "{paid} swept"
+    );
+    // Over: discarded, every note and lock claimed and kept, the bridge's
+    // no longer.
+    ensure!(recovery::discard_import(&wallet, &sources[0].source)? == 0);
+    let kept = wallet.imported_notes()?;
+    ensure!(
+        kept.len() == 1 && kept[0].claimed == sources[0].claimed,
+        "{kept:?}"
     );
     Ok(())
 }

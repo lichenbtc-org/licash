@@ -201,8 +201,9 @@ which claims them with its own:
    `licash-wallet bridge imported` shows them.
 
 Should the hub carry on after all, the wallet forgets them with
-`licash-wallet bridge discard SOURCE` (refused while a recovery claims
-them), and the operator unfreezes the bridge with `licash-bridge unfreeze
+`licash-wallet bridge discard SOURCE` (refused while a recovery that is
+not over, done or lost, claims some; those a finished one claimed stay,
+the bridge's no longer), and the operator unfreezes the bridge with `licash-bridge unfreeze
 --yes`. A note claimed by both is lost to both: unfreeze only once the
 wallet discarded the import. The signed export is the owner's only: the
 key that last registered with the pairing code, holding the bridge's one

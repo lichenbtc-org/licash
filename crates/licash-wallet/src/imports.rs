@@ -979,34 +979,63 @@ impl<T: Transport> Wallet<T> {
 
     /// Forget the notes and locks imported from the bridge answering as
     /// `source`, in hex, for it to spend them again: how many. Refused
-    /// while a recovery claims one, which may file it yet.
+    /// while a recovery claims one, which may file it yet: as
+    /// [`Wallet::discard_imported_over`] with no recovery over.
     pub fn discard_imported(&self, source: &str) -> Result<usize, Error> {
+        self.discard_imported_over(source, &HashSet::new())
+    }
+
+    /// Forget the notes and locks imported from the bridge answering as
+    /// `source`, in hex, that no recovery claims, for it to spend them
+    /// again: how many. Refused while a recovery not in `over`, those
+    /// finished (paid or lost, never to claim anew nor give back), claims
+    /// one. Those finished ones claimed stay, the bridge's no longer: kept
+    /// so no later import of their locks' refunds is claimed again.
+    pub fn discard_imported_over(
+        &self,
+        source: &str,
+        over: &HashSet<[u8; 32]>,
+    ) -> Result<usize, Error> {
         let mut key = [0u8; 32];
         hex::decode_to_slice(source, &mut key)
             .map_err(|_| Error::Invalid("not a bridge's Nostr key".into()))?;
         self.store.write(|t| {
             let (notes, locks) = (present(t)?, locks_present(t)?);
-            let claimed = |table: &str| -> Result<bool, Error> {
-                Ok(t.query_row(
-                    &format!(
-                        "SELECT EXISTS (SELECT 1 FROM {table}
-                            WHERE source = ?1 AND claimed_by IS NOT NULL)"
-                    ),
-                    [key],
-                    |r| r.get(0),
-                )?)
+            let claimers = |table: &str| -> Result<Vec<Vec<u8>>, Error> {
+                let mut stmt = t.prepare(&format!(
+                    "SELECT DISTINCT claimed_by FROM {table}
+                     WHERE source = ?1 AND claimed_by IS NOT NULL"
+                ))?;
+                let rows = stmt.query_map([key], |r| r.get(0))?;
+                Ok(rows.collect::<Result<_, _>>()?)
             };
-            if (notes && claimed("imported_notes")?) || (locks && claimed("imported_locks")?) {
+            let mut by = Vec::new();
+            if notes {
+                by.extend(claimers("imported_notes")?);
+            }
+            if locks {
+                by.extend(claimers("imported_locks")?);
+            }
+            let finished = |id: &Vec<u8>| {
+                <[u8; 32]>::try_from(id.as_slice()).is_ok_and(|id| over.contains(&id))
+            };
+            if !by.iter().all(finished) {
                 return Err(Error::Invalid(
                     "a recovery claims notes of this bridge: they stay".into(),
                 ));
             }
             let mut gone = 0;
             if notes {
-                gone += t.execute("DELETE FROM imported_notes WHERE source = ?1", [key])?;
+                gone += t.execute(
+                    "DELETE FROM imported_notes WHERE source = ?1 AND claimed_by IS NULL",
+                    [key],
+                )?;
             }
             if locks {
-                gone += t.execute("DELETE FROM imported_locks WHERE source = ?1", [key])?;
+                gone += t.execute(
+                    "DELETE FROM imported_locks WHERE source = ?1 AND claimed_by IS NULL",
+                    [key],
+                )?;
             }
             Ok(gone)
         })

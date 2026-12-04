@@ -5,7 +5,7 @@
 mod net;
 use licash_wallet::Msat;
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use licash::{
     claim::Source,
@@ -183,6 +183,52 @@ async fn a_bridge_s_notes_fill_what_her_own_leave_of_a_claim() {
     assert!(w.imported_notes().unwrap().is_empty());
 }
 
+/// Discarded once the recoveries claiming some are over: what none claims
+/// forgotten, what they claimed kept, theirs and no other's.
+#[tokio::test]
+async fn a_discard_forgets_what_no_recovery_claims_once_those_that_do_are_over() {
+    let net = Net::new();
+    net.start(HUB, FEE);
+    // The bridge holds 64 + 32 + 4; she holds 4 of her own.
+    let bridge = party(&net, 3, &[100]).await;
+    let her = party(&net, 1, &[4]).await;
+    let w = &her.wallet;
+    let source = hex::encode(SOURCE);
+    let sealed = bridge
+        .wallet
+        .export_notes(&SOURCE, &key_at_bridge(w))
+        .unwrap();
+    w.import_notes(&sealed.sealed).unwrap();
+    let slots = [slot(&her, ID, 50)];
+    w.claim_notes(&ID, &slots).unwrap();
+    let filled = w.claim_imported(&ID, &her.keyset, 46, 31).unwrap();
+    assert_eq!(denominations(&filled), [Msat::sats(64)]);
+
+    // Refused, nothing forgotten, while the recovery claiming is not over.
+    let listed = || w.imported_notes().unwrap();
+    assert!(w.discard_imported(&source).is_err());
+    let others = HashSet::from([[8; 32]]);
+    assert!(w.discard_imported_over(&source, &others).is_err());
+    assert_eq!((listed()[0].notes, listed()[0].claimed), (3, 1));
+
+    let over = HashSet::from([ID, [8; 32]]);
+    assert_eq!(w.discard_imported_over(&source, &over).unwrap(), 2);
+    let left = &listed()[0];
+    assert_eq!(
+        (left.notes, left.amount, left.claimed),
+        (1, Msat::sats(64), 1)
+    );
+    let claimed = w.claimed_notes(&ID, &her.keyset).unwrap();
+    assert_eq!(denominations(&claimed), [Msat::sats(4), Msat::sats(64)]);
+    // No other recovery takes anything of it.
+    assert!(w
+        .claim_imported(&[9; 32], &her.keyset, 1_000, 32)
+        .unwrap()
+        .is_empty());
+    // Discarded again: nothing more.
+    assert_eq!(w.discard_imported_over(&source, &over).unwrap(), 0);
+}
+
 fn signed_by_their_keys(locks: &[LockClaim]) {
     for lock in locks {
         for (message, key) in &lock.keys {
@@ -311,6 +357,13 @@ async fn a_bridge_s_unsettled_locks_are_exported_and_claimed_once_owed() {
     taken.sort();
     assert_eq!(again, taken);
     assert!(w.discard_imported(&hex::encode(SOURCE)).is_err());
+    // Its recovery over: the notes none claims forgotten, the locks it
+    // claimed kept, guarding their refund's notes still (below).
+    let over = HashSet::from([ID]);
+    let gone = w.discard_imported_over(&hex::encode(SOURCE), &over);
+    assert_eq!(gone.unwrap(), sealed.notes);
+    let listed = &w.imported_notes().unwrap()[0];
+    assert_eq!((listed.notes, listed.locks), (0, 2));
 
     // Refunded by its hub once expired at depth: its refund's notes, at
     // the points its claim has, exported as notes. Claimed by no other

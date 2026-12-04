@@ -585,8 +585,9 @@ imported". The export holds the refunds of the bridge's payments stuck on
 the hub too, claimable once their locks expired on Bitcoin. They
 are never in the balance nor spent: a recovery contract at their hub
 claims them only within the cap the app's own notes, locks and funding
-leave. They can be discarded, unless a recovery claims them, for the
-operator to unfreeze the bridge.
+leave. They can be discarded, unless a recovery not yet over claims
+some, for the operator to unfreeze the bridge; those a finished one
+claimed stay, the bridge's no longer.
 
 ### Recovery device
 
@@ -605,7 +606,10 @@ remakes nothing at that hub, nor do its own recoveries claim those notes;
 it still receives there, and "Export again" hands over what arrived
 since, by hand: the device's import only adds notes, so the hub stays
 frozen however often it is exported. "Unfreeze" is for once the device
-discarded them (`device discard`): a note claimed by both wallets is void
+discarded them (`device discard`, refused while a recovery of its that is
+not over claims some; once over, it forgets the rest and keeps what it
+claimed, which the hub then refuses the phone, one payment failing
+before the phone drops them): a note claimed by both wallets is void
 for both. A backup from before the
 export knows of no freeze; the next backup after it does.
 
