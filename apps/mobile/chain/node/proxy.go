@@ -130,14 +130,34 @@ func (p *Proxy) resolve(conn net.Conn, host string) (net.IP, error) {
 	return ip, nil
 }
 
+// maxRedirects is the most redirects followed for one request.
+const maxRedirects = 5
+
+// sameOrigin follows a redirect only within the origin first asked (its
+// scheme, host and port), a few times at most: a server, the CDN's own
+// included, never leads the wallet elsewhere, as to its phone's network
+// or over plain HTTP.
+func sameOrigin(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("more than %d redirects", maxRedirects)
+	}
+	first := via[0].URL
+	if req.URL.Scheme != first.Scheme || req.URL.Host != first.Host || req.URL.User != nil {
+		return fmt.Errorf("a redirect away from %s://%s", first.Scheme, first.Host)
+	}
+	return nil
+}
+
 // httpClient is a client of timeout, through proxy if set: the
-// environment's proxy settings are never read then.
+// environment's proxy settings are never read then. It follows redirects
+// within the origin asked only ([sameOrigin]).
 func httpClient(proxy *Proxy, timeout time.Duration) *http.Client {
 	if proxy == nil {
-		return &http.Client{Timeout: timeout}
+		return &http.Client{Timeout: timeout, CheckRedirect: sameOrigin}
 	}
 	return &http.Client{
-		Timeout: timeout,
+		Timeout:       timeout,
+		CheckRedirect: sameOrigin,
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
 				return proxy.Dial(addr)

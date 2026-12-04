@@ -213,3 +213,46 @@ func TestOnionPeersAreReachedByNameThroughTheProxy(t *testing.T) {
 	}
 	t.Fatalf("the proxy was asked %v", f.askedOf())
 }
+
+// A redirect is followed within the origin asked only: one to another
+// host or port (as the phone's network) fails the request, never asked.
+func TestRedirectsStayWithinTheOriginAsked(t *testing.T) {
+	var elsewhere sync.Mutex
+	asked := 0
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere.Lock()
+		asked++
+		elsewhere.Unlock()
+	}))
+	defer other.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/away":
+			http.Redirect(w, r, other.URL+"/x", http.StatusFound)
+		case "/moved":
+			http.Redirect(w, r, "/status", http.StatusMovedPermanently)
+		case "/loop":
+			http.Redirect(w, r, "/loop", http.StatusFound)
+		default:
+			w.Write([]byte("ok"))
+		}
+	}))
+	defer server.Close()
+	client := httpClient(nil, 5*time.Second)
+	resp, err := client.Get(server.URL + "/moved")
+	if err != nil {
+		t.Fatalf("a redirect within the origin: %v", err)
+	}
+	resp.Body.Close()
+	for _, path := range []string{"/away", "/loop"} {
+		if resp, err := client.Get(server.URL + path); err == nil {
+			resp.Body.Close()
+			t.Fatalf("%s followed", path)
+		}
+	}
+	elsewhere.Lock()
+	defer elsewhere.Unlock()
+	if asked != 0 {
+		t.Fatalf("another origin asked %d times", asked)
+	}
+}
