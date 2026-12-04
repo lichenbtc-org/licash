@@ -9,7 +9,7 @@
 //! made only once a first contract is asked for.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{atomic::Ordering, Arc, PoisonError},
 };
 
@@ -117,23 +117,20 @@ impl Wallet {
     /// The contract to offer the wallet, if any: for its largest coin on
     /// Bitcoin, at the trusted hub letting it choose terms that protects
     /// the most for the least (`best`), none at a hub it has one live or
-    /// being opened. Its quote, at first of the suggested terms; opened
+    /// being opened, or forced closed and not over ([`busy`]). Its quote, at first of the suggested terms; opened
     /// only once she accepts them ([`Wallet::open_chosen_contract`]). None
     /// if no hub offers one, no coin pays one for a tenth of it at most
     /// (`SHARE`), or no hub answers.
     pub fn contract_offer(&self) -> Result<Option<ContractQuote>, LicashError> {
         let all = holder::list(self.wallet.path()).map_err(failed)?;
         let tip = self.tip();
-        let busy: Vec<&str> = all
-            .iter()
-            .filter(|c| {
-                matches!(
-                    state(c, tip),
-                    ContractState::Opening | ContractState::Confirming | ContractState::Protecting
-                )
-            })
-            .map(|c| c.hub.trim_end_matches('/'))
+        let over: HashSet<[u8; 32]> = holder::recovery::recoveries(self.wallet.path())
+            .map_err(failed)?
+            .into_iter()
+            .filter(|r| r.stage.over())
+            .map(|r| r.id)
             .collect();
+        let busy = busy(&all, tip, &over);
         let coins = holder::coins(&self.wallet, self.wallet.path()).map_err(failed)?;
         let Some(coin) = coins.first().map(|c| c.value) else {
             return Ok(None);
@@ -617,6 +614,24 @@ fn absorbing(range: &licash_api::ContractRange, blocks: u32, coin: u64) -> Optio
     )
 }
 
+/// The hubs of `contracts`, by URL, to offer no contract at, at `tip`:
+/// those with one being opened or protecting, and those with one forced
+/// closed whose recovery is not among `over` (read as over), as its fees
+/// may still need her coins there. A recovery not read is not over.
+fn busy<'a>(contracts: &'a [holder::Contract], tip: u32, over: &HashSet<[u8; 32]>) -> Vec<&'a str> {
+    contracts
+        .iter()
+        .filter(|c| {
+            let running = matches!(
+                state(c, tip),
+                ContractState::Opening | ContractState::Confirming | ContractState::Protecting
+            );
+            running || (c.forced && !over.contains(&c.id))
+        })
+        .map(|c| c.hub.trim_end_matches('/'))
+        .collect()
+}
+
 /// A hub letting the wallet choose terms: its URL and its range.
 type Offering = (String, licash_api::ContractRange);
 
@@ -755,6 +770,10 @@ fn state(c: &holder::Contract, tip: u32) -> ContractState {
             reason: RISC_ZERO.into(),
         };
     }
+    // Forced closed past giving up: its recovery, not it, carries on.
+    if c.forced {
+        return ContractState::Closed;
+    }
     match c.fate {
         Some(Fate::Dead) => ContractState::Failed {
             reason: DEAD.into(),
@@ -835,6 +854,7 @@ mod tests {
             funded: 0,
             funded_received: false,
             risc_zero: false,
+            forced: false,
         }
     }
 
@@ -863,6 +883,53 @@ mod tests {
         let reason = RISC_ZERO.to_owned();
         assert_eq!(state(&old, 359), ContractState::Failed { reason });
         assert_eq!(state(&old, 500), ContractState::Closed);
+    }
+
+    #[test]
+    fn a_contract_forced_closed_past_giving_up_protects_nothing_again() {
+        let mut forced = contract(1, Phase::Funded, Some(Fate::Live));
+        forced.forced = true;
+        // Before its assertion, past it, and past its close: ended.
+        assert_eq!(state(&forced, 359), ContractState::Closed);
+        assert_eq!(state(&forced, 360), ContractState::Closed);
+        assert_eq!(state(&forced, 500), ContractState::Closed);
+        // Opened under RISC Zero: failed, as before, until its close.
+        forced.risc_zero = true;
+        let reason = RISC_ZERO.to_owned();
+        assert_eq!(state(&forced, 359), ContractState::Failed { reason });
+        // Given up or folded: as it says.
+        let mut given_up = contract(2, Phase::Committed, None);
+        given_up.abandoned = Some("refused".into());
+        given_up.forced = true;
+        let reason = "refused".to_owned();
+        assert_eq!(state(&given_up, 300), ContractState::Failed { reason });
+    }
+
+    #[test]
+    fn no_contract_is_offered_at_a_hub_while_one_there_runs_or_its_forced_close_does() {
+        let other = |id, fate| holder::Contract {
+            hub: "https://other.example/".into(),
+            ..contract(id, Phase::Funded, fate)
+        };
+        // Protecting at one, ended at the other: the first busy.
+        let all = [
+            contract(1, Phase::Funded, Some(Fate::Live)),
+            other(2, Some(Fate::Dead)),
+        ];
+        assert_eq!(busy(&all, 300, &HashSet::new()), [HUB]);
+        // Forced closed, its recovery under way, or not read: busy.
+        let mut forced = other(3, Some(Fate::Live));
+        forced.forced = true;
+        let all = [forced];
+        assert_eq!(busy(&all, 300, &HashSet::new()), ["https://other.example"]);
+        // Its recovery over: free, as are others'.
+        assert!(busy(&all, 300, &HashSet::from([[3; 32]])).is_empty());
+        // Being opened, and confirming: busy.
+        let all = [contract(4, Phase::Consented, None), other(5, None)];
+        assert_eq!(
+            busy(&all, 300, &HashSet::new()),
+            [HUB, "https://other.example"]
+        );
     }
 
     #[test]

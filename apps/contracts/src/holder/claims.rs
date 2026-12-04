@@ -171,6 +171,7 @@ mod tests {
             funded: 0,
             funded_received: false,
             risc_zero: false,
+            forced: false,
         }
     }
 

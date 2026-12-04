@@ -1372,6 +1372,7 @@ mod tests {
                 funded: 0,
                 funded_received: false,
                 risc_zero: false,
+                forced: false,
             },
             deadlines: Some(Deadlines::new(Some(request_by), DAY, LEAD)),
             recovering: false,

@@ -1793,6 +1793,7 @@ mod tests {
             funded: 0,
             funded_received: false,
             risc_zero: false,
+            forced: false,
         };
         let none = HashSet::new();
         let holds = |c: &Contract, tip| holds_reserve(c, tip, &none, &[]);
@@ -1847,6 +1848,7 @@ mod tests {
             funded: 0,
             funded_received: false,
             risc_zero: false,
+            forced: false,
         };
         let mut other = contract(5, 320, Fate::Live);
         other.hub = "http://other.example".into();

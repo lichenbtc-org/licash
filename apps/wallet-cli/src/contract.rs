@@ -1047,6 +1047,7 @@ mod tests {
             funded: 0,
             funded_received: false,
             risc_zero: false,
+            forced: false,
         };
         assert_eq!(state(&c), "live");
         c.risc_zero = true;

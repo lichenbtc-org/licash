@@ -241,6 +241,9 @@ pub struct Contract {
     /// Opened under RISC Zero, by a release before: this one neither reads
     /// nor plays it, the release before does to its end.
     pub risc_zero: bool,
+    /// Forced closed past giving up: its recovery irrevocable, whatever
+    /// stage it is at. It protects nothing again, as one folded.
+    pub forced: bool,
 }
 
 impl Contract {
@@ -772,7 +775,9 @@ impl Store {
                     (SELECT amount FROM contract_funded WHERE contract_funded.id = contracts.id),
                     (SELECT received_at IS NOT NULL FROM contract_funded
                      WHERE contract_funded.id = contracts.id),
-                    CAST(substr(state, 1, 6) AS BLOB)
+                    CAST(substr(state, 1, 6) AS BLOB),
+                    EXISTS (SELECT 1 FROM contract_recoveries
+                            WHERE contract_recoveries.id = contracts.id AND irrevocable = 1)
              FROM contracts ORDER BY created_at DESC, id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -797,6 +802,7 @@ impl Store {
                     r.get::<_, Option<i64>>(16)?,
                     r.get::<_, Option<bool>>(17)?,
                     r.get::<_, Option<Vec<u8>>>(18)?,
+                    r.get::<_, bool>(19)?,
                 ),
             ))
         })?;
@@ -815,7 +821,7 @@ impl Store {
                 abandoned,
                 created_at,
                 (since, folded),
-                (funded, received, header),
+                (funded, received, header, forced),
             ) = row?;
             let phase = *Phase::ALL
                 .get(usize::from(phase))
@@ -840,6 +846,7 @@ impl Store {
                 funded: funded.map_or(0, |f| f as u64),
                 funded_received: received.unwrap_or(false),
                 risc_zero: header.is_some_and(|h| licash_contract::opening::risc_zero(&h)),
+                forced,
             });
         }
         Ok(all)
@@ -1197,6 +1204,30 @@ mod tests {
         store.fold(&[1; 32], &again).unwrap();
         assert_eq!(store.list().unwrap()[0].folded, Some(again));
         assert!(!store.list().unwrap()[0].live(300));
+    }
+
+    #[test]
+    fn a_contract_is_forced_once_its_recovery_is_past_giving_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&crate::testing::wallet_file(dir.path())).unwrap();
+        store.insert(&new(1, coin(0))).unwrap();
+        store.set_fate(&[1; 32], Fate::Live).unwrap();
+        let forced = |store: &Store| store.list().unwrap()[0].forced;
+        // None started, then one that may still be given up: not forced.
+        assert!(!forced(&store));
+        assert!(store.start_recovery(&[1; 32], 2, "claimed", b"s").unwrap());
+        assert!(!forced(&store));
+        // Past giving up: forced, at any stage after, and for good.
+        assert!(store
+            .save_recovery(&[1; 32], ("claimed", b"s"), "requested", true, b"t")
+            .unwrap());
+        assert!(forced(&store));
+        assert!(store
+            .save_recovery(&[1; 32], ("requested", b"t"), "done", false, b"u")
+            .unwrap());
+        assert!(forced(&store));
+        assert!(!store.drop_recovery(&[1; 32]).unwrap());
+        assert!(forced(&store));
     }
 
     /// Openings paid for with notes are kept in a component of their own,

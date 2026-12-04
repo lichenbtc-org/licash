@@ -1211,6 +1211,16 @@ async fn forced_closed_on_a_silent_hub(leaf: bool) -> Result<()> {
     )
     .await?;
     ensure!(again == forced, "{again:?}");
+    // It may still be given up: not forced yet.
+    let forced_now = || -> Result<bool> {
+        let all = holder::list(&mine.join("wallet.sqlite"))?;
+        Ok(all
+            .iter()
+            .find(|c| c.id == opened.id)
+            .context("no contract")?
+            .forced)
+    };
+    ensure!(!forced_now()?);
 
     rt.mine_to_height(lock_end - 2)?;
     let held = recovery::advance(&wallet, &chain, &mine.join("wallet.sqlite"), rate).await?;
@@ -1228,6 +1238,8 @@ async fn forced_closed_on_a_silent_hub(leaf: bool) -> Result<()> {
     ensure!(sent[0].error.is_none(), "{sent:?}");
     let given_up = recovery::give_up(&wallet, &mine.join("wallet.sqlite"), &opened.id);
     ensure!(format!("{:#}", given_up.unwrap_err()).contains("past giving up"));
+    // Past giving up: forced, its fate still live.
+    ensure!(forced_now()?);
 
     // R and P in a block: the hub's window runs.
     rt.mine(1)?;
@@ -1351,6 +1363,15 @@ async fn forced_closed_on_a_silent_hub(leaf: bool) -> Result<()> {
     ensure!(
         done.stage == Stage::Done && done.swept_at == Some(rt.height()?),
         "{done:?}"
+    );
+    // Done: forced still, live as its F is, but protecting nothing.
+    let contract = holder::list(&mine.join("wallet.sqlite"))?
+        .into_iter()
+        .find(|c| c.id == opened.id)
+        .context("no contract")?;
+    ensure!(
+        contract.forced && contract.fate == Some(Fate::Live),
+        "{contract:?}"
     );
     let found: serde_json::Value = chain
         .0
