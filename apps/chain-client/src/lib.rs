@@ -908,7 +908,10 @@ impl Source {
             if let Some(wait) = throttled(&response, backoff) {
                 // Checked: a `Retry-After` as long as any number is no
                 // panic, but a wait longer than allowed.
-                if waited.checked_add(wait).is_some_and(|w| w <= MOST_THROTTLED) {
+                if waited
+                    .checked_add(wait)
+                    .is_some_and(|w| w <= MOST_THROTTLED)
+                {
                     tokio::time::sleep(wait).await;
                     waited += wait.max(Duration::from_secs(1));
                     backoff = (backoff * 2).min(MOST_BACKOFF);

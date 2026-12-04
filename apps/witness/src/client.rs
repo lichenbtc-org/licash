@@ -290,7 +290,10 @@ mod tests {
             .route(
                 STATUS,
                 get(|| async {
-                    (StatusCode::TEMPORARY_REDIRECT, [(header::LOCATION, "/followed")])
+                    (
+                        StatusCode::TEMPORARY_REDIRECT,
+                        [(header::LOCATION, "/followed")],
+                    )
                         .into_response()
                 }),
             )
@@ -309,11 +312,20 @@ mod tests {
         let (_dir, witness) = serve_app(app).await;
         let why = format!("{:#}", witness.status().await.unwrap_err());
         assert!(why.contains("never followed"), "{why}");
-        let why = format!("{:#}", witness.read(&[1; 32], slot::RESPOND).await.unwrap_err());
-        assert!(why.contains(&format!("more than {MAX_ANSWER} bytes")), "{why}");
+        let why = format!(
+            "{:#}",
+            witness.read(&[1; 32], slot::RESPOND).await.unwrap_err()
+        );
+        assert!(
+            why.contains(&format!("more than {MAX_ANSWER} bytes")),
+            "{why}"
+        );
         let write = signed(&SECRET, &SET, &[1; 32], slot::RESPOND, vec![]).unwrap();
         let why = format!("{:#}", witness.write(&write).await.unwrap_err());
-        assert!(why.contains(&format!("more than {MAX_ANSWER} bytes")), "{why}");
+        assert!(
+            why.contains(&format!("more than {MAX_ANSWER} bytes")),
+            "{why}"
+        );
     }
 
     #[tokio::test]
