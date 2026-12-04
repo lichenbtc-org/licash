@@ -34,7 +34,8 @@ pub struct NoteSpan {
     /// When the operation spending it ended: none while it is held, or if
     /// a contract's recovery claimed it (which records no time).
     pub spent_at: Option<i64>,
-    /// When its hub showed a copy of the wallet spent it, if it did.
+    /// When its hub showed a copy of the wallet spent it, or the wallet
+    /// forgot it, worth less than renewing it costs, if either.
     pub gone_at: Option<i64>,
     /// When it finished unlinking, if it did.
     pub unlinked_at: Option<i64>,

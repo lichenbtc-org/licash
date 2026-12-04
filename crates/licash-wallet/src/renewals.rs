@@ -10,6 +10,11 @@
 //! did not record are never renewed. A renewal is recorded and its notes
 //! taken before their hub hears of it, as a payment is, and only
 //! [`Wallet::unlink`] takes it on: [`Wallet::resume`] leaves it.
+//!
+//! Notes of a payment worth a tenth of a sat at most that renewing would
+//! leave nothing of (a millisatoshi of change, say, each paying a hub's
+//! fee on a note made) are forgotten instead: gone, as a note a copy of
+//! the wallet spent is, never tried again on each sync.
 
 use licash::{
     address::Ephemeral,
@@ -29,6 +34,26 @@ use crate::{
 
 /// Notes renewed together, of one keyset: `(y, denomination)` each.
 type Batch = (Keyset, Vec<([u8; 33], Msat)>);
+
+/// The most notes of one payment are worth for the wallet to forget them
+/// once renewing them would leave nothing: a hub raising its fees makes it
+/// forget a tenth of a sat of each payment's at most.
+const DUST: Msat = Msat::from_msat(100);
+
+/// Why notes stay linked while their hub charges more than agreed: never
+/// a reason to forget them.
+const CHARGES_MORE: &str = "their hub charges more than agreed";
+
+/// What became of a batch of notes to renew.
+enum Outcome {
+    Renewed,
+    /// Not renewed, for now or for good.
+    No,
+    /// Refused, worth `total`: kept, linked.
+    Refused(&'static str, Msat),
+    /// Worth less than renewing them costs, at most [`DUST`]: forgotten.
+    Dust(Vec<[u8; 33]>, Msat),
+}
 
 /// How a renewal taken on ended for now.
 enum Renewed {
@@ -60,10 +85,51 @@ impl<T: Transport> Wallet<T> {
             let ys = self.inputs_of(&id)?;
             renewed |= matches!(self.advance_renewal(url, &id, &ys).await?, Renewed::Done);
         }
+        // Told once for all, not each batch on each sync: a wallet may hold
+        // thousands of payments' notes no renewal is worth.
+        let mut stay: Vec<(&'static str, usize, Msat)> = Vec::new();
+        let (mut dust, mut forgotten) = (Vec::new(), Msat::ZERO);
         for (keyset, batch) in self.renewable(hub)? {
-            renewed |= self.renew_batch(hub, url, &keyset, &batch).await?;
+            match self.renew_batch(hub, url, &keyset, &batch).await? {
+                Outcome::Renewed => renewed = true,
+                Outcome::No => {}
+                Outcome::Refused(why, total) => match stay.iter_mut().find(|s| s.0 == why) {
+                    Some(s) => (s.1, s.2) = (s.1 + 1, s.2.saturating_add(total)),
+                    None => stay.push((why, 1, total)),
+                },
+                Outcome::Dust(ys, total) => {
+                    dust.extend(ys);
+                    forgotten = forgotten.saturating_add(total);
+                }
+            }
+        }
+        for (why, payments, total) in stay {
+            tracing::info!(%url, payments, %total, "notes stay linked: {why}");
+        }
+        if !dust.is_empty() {
+            let notes = self.forget_dust(&dust)?;
+            tracing::info!(
+                %url, notes, total = %forgotten,
+                "notes forgotten: renewing them would leave nothing"
+            );
         }
         Ok(renewed)
+    }
+
+    /// Forget the notes `ys`, still held and none of an operation's: gone,
+    /// as a note a copy of the wallet spent is. How many.
+    fn forget_dust(&self, ys: &[[u8; 33]]) -> Result<usize, Error> {
+        self.store.write(|tx| {
+            let mut gone = 0;
+            for y in ys {
+                gone += tx.execute(
+                    "UPDATE notes SET gone_at = ?2
+                     WHERE y = ?1 AND spent_by IS NULL AND gone_at IS NULL AND session IS NULL",
+                    params![y, now()],
+                )?;
+            }
+            Ok(gone)
+        })
     }
 
     /// The notes held at the hub `hub` it no longer unlinks, but a
@@ -108,15 +174,16 @@ impl<T: Transport> Wallet<T> {
 
     /// Renew the notes `batch` of `keyset`, `(y, denomination)`, at the
     /// hub `hub`, reached at `url`, if its fee on them is within the limit:
-    /// its fees asked again once if it refuses the fee it advertised.
-    /// Whether the renewal finished.
+    /// its fees asked again once if it refuses the fee it advertised. Notes
+    /// worth [`DUST`] at most that renewing would leave nothing of, at fees
+    /// within what was agreed, are dust.
     async fn renew_batch(
         &self,
         hub: i64,
         url: &str,
         keyset: &Keyset,
         batch: &[([u8; 33], Msat)],
-    ) -> Result<bool, Error> {
+    ) -> Result<Outcome, Error> {
         let ys: Vec<[u8; 33]> = batch.iter().map(|n| n.0).collect();
         let total = batch
             .iter()
@@ -124,27 +191,28 @@ impl<T: Transport> Wallet<T> {
         for asked in [false, true] {
             let info = self.hub(url)?.1;
             let (fee, refused) = self.renewal_price(hub, keyset, total, &info);
-            let limit = self.renew_limit();
             if let Some(why) = refused {
-                tracing::info!(%url, %total, %fee, limit, "notes stay linked: {why}");
-                return Ok(false);
+                return Ok(match why != CHARGES_MORE && fee >= total && total <= DUST {
+                    true => Outcome::Dust(ys, total),
+                    false => Outcome::Refused(why, total),
+                });
             }
             let Some(id) = self.start_renewal(hub, keyset, &ys, total, fee, &info)? else {
-                return Ok(false);
+                return Ok(Outcome::No);
             };
             let key = hex::encode(id.as_bytes());
             tracing::info!(id = %key, %url, %total, %fee, "renewing notes their hub no longer unlinks");
             match self.advance_renewal(url, &id, &ys).await? {
-                Renewed::Done => return Ok(true),
+                Renewed::Done => return Ok(Outcome::Renewed),
                 Renewed::Fee if !asked => {}
                 Renewed::Fee => {
                     self.renewal_refused(&ys)?;
-                    return Ok(false);
+                    return Ok(Outcome::No);
                 }
-                Renewed::No => return Ok(false),
+                Renewed::No => return Ok(Outcome::No),
             }
         }
-        Ok(false)
+        Ok(Outcome::No)
     }
 
     /// The same batches and fee decision as execution, without starting a
@@ -170,7 +238,7 @@ impl<T: Transport> Wallet<T> {
         })
         .unwrap_or_else(|due| due);
         let refused = match self.ceilings_of(hub) {
-            Some(agreed) if info.fees.above(&agreed) => Some("their hub charges more than agreed"),
+            Some(agreed) if info.fees.above(&agreed) => Some(CHARGES_MORE),
             Some(_) if fee >= total => Some("renewing them would leave nothing"),
             Some(_) => None,
             None if !allowed(fee, total, self.renew_limit(), &info.fees) => {

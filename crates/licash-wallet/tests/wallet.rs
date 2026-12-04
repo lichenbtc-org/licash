@@ -1178,6 +1178,46 @@ async fn a_renewal_pays_its_hub_within_the_limit_only() {
 }
 
 #[tokio::test]
+async fn notes_renewing_would_leave_nothing_of_are_forgotten_up_to_a_tenth_of_a_sat() {
+    // A millisatoshi on each spend, and 100 on each note made.
+    let net = Net::new();
+    net.start_per_note(
+        HUB,
+        Fee {
+            base: Msat::ZERO,
+            ppm: 1,
+        },
+        100,
+    );
+    let alice = party(&net, 1).await;
+    let dust = alice
+        .receive(&net.pay_msat(HUB, &alice.address(), Msat::from_msat(1)))
+        .unwrap();
+    let small = alice
+        .receive(&net.pay_msat(HUB, &alice.address(), Msat::from_msat(150)))
+        .unwrap();
+    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
+    net.restart(HUB);
+    alice.unlink().await.unwrap();
+    let renewals = renewals(&alice);
+    assert_eq!(renewals.len(), 1, "{renewals:?}");
+    let gone = |id: &str| -> Vec<bool> {
+        let made = alice.operation_notes(id).unwrap().made;
+        made.iter().map(|n| n.gone).collect()
+    };
+    // The millisatoshi forgotten; 150 msat, more than a tenth of a sat,
+    // kept though no renewal is worth it.
+    assert_eq!(gone(&dust.id), [true]);
+    assert!(gone(&small.id).iter().all(|g| !g), "{:?}", gone(&small.id));
+    let kept = renewals[0].amount + Msat::from_msat(150);
+    assert_eq!(available(&alice), (kept, Msat::ZERO));
+    // Nothing tried again.
+    assert_eq!(alice.unlink().await.unwrap(), 0);
+    assert_eq!(alice.sends().unwrap().len(), 1);
+    assert_eq!(available(&alice), (kept, Msat::ZERO));
+}
+
+#[tokio::test]
 async fn a_payment_pays_for_the_notes_it_makes_for_its_payee_and_as_change() {
     // 1, and a sat for each note made for others than the hub.
     let net = Net::new();

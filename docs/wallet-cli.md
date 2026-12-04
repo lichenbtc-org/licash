@@ -71,7 +71,10 @@ the hub's fee on them is at most `--renew-ppm` parts per million of their
 value, or its spending schedule is at most 1 sat base, that relative rate,
 and 0.1 sat per output (`LICASH_WALLET_RENEW_PPM`, 1000 by default, 0 for
 free renewals only). Live contract ceilings take precedence. `history`
-lists a renewal as a payment to the wallet's own address.
+lists a renewal as a payment to the wallet's own address. A payment's notes
+worth a tenth of a sat at most that renewing would leave nothing of (a
+millisatoshi of change, say) are forgotten instead, as gone, rather than
+tried again on each sync.
 
 Ordinary payments opportunistically consolidate already unlinked notes and
 shape their change toward 18 to 24 notes, using the smallest feasible
