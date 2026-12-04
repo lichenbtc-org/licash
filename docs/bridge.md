@@ -69,13 +69,18 @@ provider's bridge. Limits bound it:
   deposit in notes counts what its payment pays, not what was asked, and
   past it is refused untaken, to be handed over again once there is room;
 - `--max-payment` sat any one payment pays;
-- `--max-accounts` accounts in all;
+- `--max-accounts` accounts in all (10,000 by default: each is kept for
+  good, with up to 256 connections, so an open bridge is always bounded;
+  one holding more already keeps them, and registers no more);
 - `--registrations-per-hour` new accounts in any hour (60 by default).
 
 Each management request is signed by the account's key and answered once.
 The bridge remembers the recent signatures of keys that hold an account,
-256 per key and 65,536 in all, and refuses more as unavailable until older
-ones expire (10 minutes), rather than forgetting any early. It remembers
+256 per key, with room for all of every account it may hold (those it
+holds, or `--max-accounts`), and refuses more of a key as unavailable
+until older ones expire (10 minutes), rather than forgetting any early:
+however many accounts others register, an account's requests are
+answered. It remembers
 them only while it runs, so it refuses, as unavailable, a request signed
 before it started, which a run before may have answered: its client signs
 it again. A key without

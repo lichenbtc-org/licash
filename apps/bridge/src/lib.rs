@@ -139,8 +139,9 @@ pub struct Config {
     /// Where it is reached publicly, `https://domain`, if it serves
     /// Lightning Addresses there: at `name@domain`.
     pub public_url: Option<String>,
-    /// Open, the most accounts it keeps, and registers in any hour, if
-    /// bounded: anyone else is refused until then.
+    /// Open, the most accounts it keeps ([`MAX_ACCOUNTS`] if not given),
+    /// and registers in any hour, if bounded: anyone else is refused until
+    /// then.
     pub max_accounts: Option<u64>,
     pub registrations_per_hour: Option<u64>,
 }
@@ -186,6 +187,11 @@ pub const MAX_PENDING: u32 = 256;
 /// forgets it ([`Bridge::round`]), so that invoices asked and never paid
 /// do not pile up for good.
 pub const FORGET_EXPIRED: Duration = Duration::from_secs(30 * 24 * 3600);
+
+/// Open, the most accounts it keeps unless configured otherwise: each is
+/// kept for good, with its connections ([`MAX_CONNECTIONS`]) and the
+/// signatures of its recent requests.
+pub const MAX_ACCOUNTS: u64 = 10_000;
 
 /// The most connections one account makes, revoked or expired included:
 /// each is kept, and listed with the account, for good.
@@ -677,7 +683,8 @@ impl<T: Transport> Bridge<T> {
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )?;
                 let (accounts, lately) = (accounts.unsigned_abs(), lately.unsigned_abs());
-                if let Some(max) = self.config.max_accounts.filter(|max| accounts >= *max) {
+                let max = self.config.max_accounts.unwrap_or(MAX_ACCOUNTS);
+                if accounts >= max {
                     return Err(Error::Quota(format!(
                         "the bridge keeps {max} accounts at most"
                     )));
@@ -715,6 +722,18 @@ impl<T: Transport> Bridge<T> {
             Ok(())
         })?;
         self.account(key)
+    }
+
+    /// The most accounts it holds while it runs: those it holds, or, if
+    /// more, what it may register, one by the pairing code closed.
+    pub(crate) fn most_accounts(&self) -> Result<u64, Error> {
+        let held: i64 = (self.store)
+            .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM bridge_accounts", [], |r| r.get(0))?))?;
+        let may = match self.config.open {
+            true => self.config.max_accounts.unwrap_or(MAX_ACCOUNTS),
+            false => 1,
+        };
+        Ok(may.max(held.unsigned_abs()))
     }
 
     /// `key`'s account as it stands.

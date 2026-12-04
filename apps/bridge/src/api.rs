@@ -41,13 +41,12 @@ pub const MAX_DEPOSITING: usize = 8;
 /// without bound.
 pub const MAX_SERVING: usize = 256;
 
-/// The most signatures of requests answered kept, for [`MAX_SKEW`] twice:
-/// more are refused until older ones are let go, never forgotten early,
-/// which would let them be replayed.
-const MAX_SEEN: usize = 65_536;
-
-/// The most of those one key's: a wallet asks a few a minute at most, so
-/// that one account fills no more than its share of [`MAX_SEEN`].
+/// The most signatures of requests answered one key's are kept, for
+/// [`MAX_SKEW`] twice: more are refused until older ones are let go, never
+/// forgotten early, which would let them be replayed. A wallet asks a few
+/// a minute at most. Only keys holding an account keep theirs, so that
+/// [`Seen`] holds room for all of every account the bridge may hold
+/// ([`Bridge::most_accounts`]): none fills another's.
 const PER_SIGNER: usize = 256;
 
 struct Shared<T> {
@@ -59,25 +58,33 @@ struct Shared<T> {
 /// the key that signed them, and their times, since `started`: kept only
 /// while it runs, so a request signed before is refused, which a run
 /// before may have answered.
-#[derive(Default)]
+/// A signature is kept as the first bytes of its hash: a request
+/// replayed is the same, and two others of a key alike by chance never
+/// are.
 struct Seen {
-    by: HashMap<[u8; 32], HashMap<Vec<u8>, i64>>,
+    by: HashMap<[u8; 32], HashMap<[u8; 16], i64>>,
     total: usize,
+    most: usize,
     started: i64,
 }
 
 impl Seen {
-    fn new(started: i64) -> Self {
+    /// Kept for `accounts` at most, and the requests of keys without one
+    /// being answered, since `started`.
+    fn new(started: i64, accounts: u64) -> Self {
+        let keys = usize::try_from(accounts).unwrap_or(usize::MAX);
+        let strangers = MAX_SERVING + MAX_DEPOSITING;
         Self {
+            by: HashMap::new(),
+            total: 0,
+            most: keys.saturating_mul(PER_SIGNER).saturating_add(strangers),
             started,
-            ..Self::default()
         }
     }
 
     /// Note the request `key` signed `signature` at `at` answered now:
     /// refused if signed before it started, if it was answered already, or
-    /// while [`PER_SIGNER`] others of `key`, or [`MAX_SEEN`] in all, are
-    /// kept.
+    /// while [`PER_SIGNER`] others of `key`, or its most in all, are kept.
     fn admit(
         &mut self,
         key: &[u8; 32],
@@ -92,15 +99,16 @@ impl Seen {
         let live = |then: &i64| now.abs_diff(*then) <= 2 * MAX_SKEW.unsigned_abs();
         // Those past their skew let go only once full: a request of theirs
         // is refused by its time anyway.
-        if self.total >= MAX_SEEN {
+        if self.total >= self.most {
             self.by.retain(|_, signed| {
                 signed.retain(|_, then| live(then));
                 !signed.is_empty()
             });
             self.total = self.by.values().map(HashMap::len).sum();
         }
+        let signature = digest(signature);
         let signed = self.by.entry(*key).or_default();
-        if signed.contains_key(signature) {
+        if signed.contains_key(&signature) {
             return Err(Problem::invalid("a request answered already"));
         }
         if signed.len() >= PER_SIGNER {
@@ -111,13 +119,13 @@ impl Seen {
         if signed.len() >= PER_SIGNER {
             return busy("too many requests of this key lately: try again in a few minutes");
         }
-        if self.total >= MAX_SEEN {
+        if self.total >= self.most {
             if signed.is_empty() {
                 self.by.remove(key);
             }
             return busy("too many requests lately: try again in a few minutes");
         }
-        signed.insert(signature.to_vec(), at);
+        signed.insert(signature, at);
         self.total += 1;
         Ok(())
     }
@@ -127,13 +135,19 @@ impl Seen {
         let Some(signed) = self.by.get_mut(key) else {
             return;
         };
-        if signed.remove(signature).is_some() {
+        if signed.remove(&digest(signature)).is_some() {
             self.total -= 1;
         }
         if signed.is_empty() {
             self.by.remove(key);
         }
     }
+}
+
+fn digest(signature: &[u8]) -> [u8; 16] {
+    let mut kept = [0; 16];
+    kept.copy_from_slice(&crate::sha256(signature)[..16]);
+    kept
 }
 
 /// A signed request admitted, under way: once answered (or given up), its
@@ -186,9 +200,13 @@ impl IntoResponse for Failure {
 /// arrived, one still arriving [`licash_serve::BODY_TIME`] after its head
 /// refused ([`licash_serve::shed`]).
 pub fn router<T: Transport + 'static>(bridge: Arc<Bridge<T>>) -> Router {
+    let most_accounts = bridge.most_accounts().unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "its accounts uncounted: room kept for its most");
+        crate::MAX_ACCOUNTS
+    });
     let shared = Arc::new(Shared {
         bridge,
-        seen: Mutex::new(Seen::new(now())),
+        seen: Mutex::new(Seen::new(now(), most_accounts)),
     });
     let api = Router::new()
         .route(licash_serve::HEALTH, get(|| async { "ok" }))
@@ -363,11 +381,11 @@ mod tests {
     }
 
     /// Each signature is answered once; past [`PER_SIGNER`] of one key or
-    /// [`MAX_SEEN`] in all, more are refused until older ones are past
+    /// its most in all, more are refused until older ones are past
     /// their skew twice, and none is forgotten early.
     #[test]
     fn a_request_is_answered_once_and_none_past_the_most_kept() {
-        let mut seen = Seen::default();
+        let mut seen = Seen::new(0, 3);
         let (a, b) = (key(0), key(1));
         seen.admit(&a, b"a", 100, 100).unwrap();
         let again = seen.admit(&a, b"a", 100, 101).unwrap_err();
@@ -389,8 +407,8 @@ mod tests {
         seen.admit(&b, b"c", 1_000, 1_000).unwrap();
         // ... until every place is taken, in all.
         let mut n = 2;
-        while seen.total < MAX_SEEN {
-            for i in 0..PER_SIGNER.min(MAX_SEEN - seen.total) {
+        while seen.total < seen.most {
+            for i in 0..PER_SIGNER.min(seen.most - seen.total) {
                 seen.admit(&key(n), &i.to_be_bytes(), 1_000, 1_000).unwrap();
             }
             n += 1;
@@ -411,7 +429,7 @@ mod tests {
     /// for its client to sign it again.
     #[test]
     fn a_request_signed_before_the_bridge_started_is_refused() {
-        let mut seen = Seen::new(1_000);
+        let mut seen = Seen::new(1_000, 1);
         let before = seen.admit(&key(0), b"a", 999, 1_000).unwrap_err();
         assert_eq!(before.code, licash_api::Code::Unavailable);
         assert!(
@@ -423,10 +441,29 @@ mod tests {
         seen.admit(&key(0), b"c", 1_200, 1_100).unwrap();
     }
 
+    /// Every account the bridge may hold has room for all its requests,
+    /// whatever all others ask: none waits on another's.
+    #[test]
+    fn every_account_keeps_its_share_of_the_signatures_kept() {
+        let accounts = 4;
+        let mut seen = Seen::new(0, accounts);
+        for n in 0..accounts as usize {
+            for i in 0..PER_SIGNER {
+                seen.admit(&key(n), &i.to_be_bytes(), 1_000, 1_000).unwrap();
+            }
+        }
+        // Keys of no account, being answered, still have room.
+        for n in 0..MAX_SERVING + MAX_DEPOSITING {
+            seen.admit(&key(1_000 + n), b"r", 1_000, 1_000).unwrap();
+        }
+        // Past those, the bridge holds no more accounts to keep room for.
+        assert_eq!(seen.total, seen.most);
+    }
+
     /// A signature let go may be admitted again, and leaves no trace.
     #[test]
     fn a_signature_forgotten_is_as_never_answered() {
-        let mut seen = Seen::default();
+        let mut seen = Seen::new(0, 1);
         seen.admit(&key(0), b"a", 100, 100).unwrap();
         seen.forget(&key(0), b"a");
         seen.forget(&key(0), b"a");

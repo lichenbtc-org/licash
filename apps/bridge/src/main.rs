@@ -77,7 +77,7 @@ enum Command {
         /// its accounts' Lightning Addresses, name@domain, and zaps there.
         #[arg(long, env = "LICASH_BRIDGE_PUBLIC_URL")]
         public_url: Option<String>,
-        /// Open, the most accounts it keeps.
+        /// Open, the most accounts it keeps [default: 10000].
         #[arg(long, requires = "open")]
         max_accounts: Option<u64>,
         /// Open, the most accounts it registers in any hour.
