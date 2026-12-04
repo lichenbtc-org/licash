@@ -463,6 +463,7 @@ jobs:
           - the_app_is_paid_and_pays_on_bitcoin_and_in_licash
           - the_app_outlasts_its_hub_and_pays_at_other_hubs_and_bridges
           - the_app_protects_its_notes_and_comes_back_from_its_backup
+          - the_app_withdraws_to_cold_storage_and_hands_its_notes_to_a_recovery_device
     name: app-e2e (${{ matrix.test }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
