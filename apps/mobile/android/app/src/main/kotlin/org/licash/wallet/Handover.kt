@@ -4,9 +4,15 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Parcelable
 import androidx.core.content.FileProvider
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -64,28 +70,76 @@ internal fun handed(head: ByteArray, more: Boolean = false): Handed {
     return if (text.startsWith("{") && parts.all { it in text }) Handed.Payment(text) else Handed.Other
 }
 
-/** What the file at `uri` holds, read on the caller's thread. */
-internal fun handed(resolver: ContentResolver, uri: Uri): Handed {
-    val input: InputStream = resolver.openInputStream(uri) ?: return Handed.Other
-    return input.use {
-        val head = ByteArray(MOST_READ)
-        var read = 0
-        while (read < head.size) {
-            val n = it.read(head, read, head.size - read)
-            if (n < 0) break
-            read += n
-        }
-        handed(head.copyOf(read), more = read == head.size && it.read() != -1)
+/** How long a file handed to the app is read at most: its provider stalling, it is no file. */
+internal const val READ_MS = 10_000L
+
+/** One file handed to the app read at a time: the others while it is, left ([handedAlone]). */
+private val reading = Semaphore(1)
+
+/** Closes the files read past [READ_MS], their reads failing then. */
+private val stopper = Executors.newSingleThreadScheduledExecutor { Thread(it, "file-read-deadline").apply { isDaemon = true } }
+
+/**
+ * What the file at `uri` holds, read on the caller's thread, if no other
+ * is: null while one is. Any app may hand the app files, as many as it
+ * likes, of providers that never answer: one read at a time, for at most
+ * [READ_MS], holds what they take of the app.
+ */
+internal fun handedAlone(resolver: ContentResolver, uri: Uri): Handed? {
+    if (!reading.tryAcquire()) return null
+    try {
+        return handedWithin(resolver, uri)
+    } finally {
+        reading.release()
     }
 }
 
-/** The file a `VIEW` or `SEND` intent hands the app, if one. */
-@Suppress("DEPRECATION")
-internal fun fileOf(intent: Intent): Uri? = when (intent.action) {
-    Intent.ACTION_VIEW -> intent.data?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
-    Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM)
-    else -> null
+/** What the file at `uri` holds, read on the caller's thread for at most [READ_MS]. */
+internal fun handedWithin(resolver: ContentResolver, uri: Uri): Handed {
+    val input = resolver.openInputStream(uri) ?: return Handed.Other
+    // Closed from another thread, a read blocked on it fails at once.
+    val stop = stopper.schedule({ runCatching { input.close() } }, READ_MS, TimeUnit.MILLISECONDS)
+    try {
+        return input.use { handed(it) }
+    } finally {
+        stop.cancel(false)
+    }
 }
+
+/** What `input` holds, read up to [MOST_READ] bytes and one more, as they come. */
+internal fun handed(input: InputStream): Handed {
+    val head = ByteArrayOutputStream()
+    val chunk = ByteArray(8 * 1024)
+    while (head.size() <= MOST_READ) {
+        val n = input.read(chunk, 0, minOf(chunk.size, MOST_READ + 1 - head.size()))
+        if (n < 0) break
+        head.write(chunk, 0, n)
+    }
+    val bytes = head.toByteArray()
+    val more = bytes.size > MOST_READ
+    return handed(if (more) bytes.copyOf(MOST_READ) else bytes, more = more)
+}
+
+/**
+ * The file a `VIEW` or `SEND` intent hands the app, if one: none of an
+ * intent whose extras are malformed or of another type, as any app may
+ * send one.
+ */
+internal fun fileOf(intent: Intent): Uri? = runCatching {
+    when (intent.action) {
+        Intent.ACTION_VIEW -> intent.data?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
+        Intent.ACTION_SEND -> streamOf(intent)
+        else -> null
+    }
+}.getOrNull()
+
+private fun streamOf(intent: Intent): Uri? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    } else {
+        @Suppress("DEPRECATION")
+        intent.getParcelableExtra<Parcelable>(Intent.EXTRA_STREAM) as? Uri
+    }
 
 /**
  * A chooser sharing `payment` as a `.licash` file in the app's cache,

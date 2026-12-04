@@ -34,6 +34,31 @@ class HandoverTest {
     }
 
     @Test
+    fun a_file_is_read_as_it_comes_up_to_what_a_payment_may_be() {
+        // In pieces, as a provider may hand it.
+        val trickled = object : java.io.InputStream() {
+            val bytes = payment.toByteArray()
+            var at = 0
+            override fun read(): Int = if (at < bytes.size) bytes[at++].toInt() and 0xff else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int =
+                if (at >= bytes.size) -1 else read().also { b[off] = it.toByte() }.let { 1 }
+        }
+        assertEquals(Handed.Payment(payment.trim()), handed(trickled))
+        // Past MOST_READ: more than a payment, never all read.
+        var served = 0L
+        val endless = object : java.io.InputStream() {
+            override fun read(): Int = 0x20.also { served++ }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                b.fill(0x20, off, off + len)
+                served += len
+                return len
+            }
+        }
+        assertEquals(Handed.Other, handed(endless))
+        assertEquals(MOST_READ + 1L, served)
+    }
+
+    @Test
     fun a_payment_held_already_is_told_apart_from_a_failure() {
         // The wallet's words for it (licash-wallet's AlreadyReceived), as the core passes them on.
         assertTrue(alreadyReceived(LicashException.Invalid("the payment is received already")))

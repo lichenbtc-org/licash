@@ -64,7 +64,7 @@ import org.licash.wallet.Engine
 import org.licash.wallet.Handed
 import org.licash.wallet.NOT_LICASH
 import org.licash.wallet.explain
-import org.licash.wallet.handed
+import org.licash.wallet.handedWithin
 import org.licash.wallet.msat
 import org.licash.wallet.percent
 import org.licash.wallet.sat
@@ -252,7 +252,7 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val held = withContext(Dispatchers.IO) {
-                runCatching { handed(context.contentResolver, uri) }
+                runCatching { handedWithin(context.contentResolver, uri) }
                     .onFailure { AppLog.warn("reading a file chosen", it) }
                     .getOrDefault(Handed.Other)
             }

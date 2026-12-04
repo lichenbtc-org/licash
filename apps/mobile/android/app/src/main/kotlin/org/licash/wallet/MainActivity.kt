@@ -196,16 +196,18 @@ class MainActivity : ComponentActivity() {
         intent ?: return
         val file = fileOf(intent)
         if (file == null) {
-            linkOf(intent)?.let { link = it }
+            // Any app may send one: extras malformed are none.
+            runCatching { linkOf(intent) }.getOrNull()?.let { link = it }
             return
         }
         lifecycleScope.launch {
             val held = withContext(Dispatchers.IO) {
-                runCatching { handed(contentResolver, file) }
+                runCatching { handedAlone(contentResolver, file) }
                     .onFailure { AppLog.warn("reading a file opened", it) }
                     .getOrDefault(Handed.Other)
             }
             when (held) {
+                null -> AppLog.warn("a file opened while another is read: left")
                 is Handed.Payment -> link = held.json
                 Handed.Backup -> notice = BACKUP_OPENED
                 Handed.Other -> notice = NOT_LICASH
