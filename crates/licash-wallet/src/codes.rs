@@ -136,7 +136,7 @@ impl<T: Transport> Wallet<T> {
         })?;
         let wallet = self.code_wallet(index)?;
         for (url, _) in self.hubs()? {
-            if let Err(e) = wallet.add_hub(&url).await {
+            if let Err(e) = wallet.add_trusted_hub(&url).await {
                 tracing::warn!(%url, index, "a hub of an extra code not added yet: {e}");
             }
         }
@@ -195,7 +195,7 @@ impl<T: Transport> Wallet<T> {
             let wallet = self.code_wallet(code.index)?;
             let received = match wallet.receive(payment) {
                 Err(Error::UnknownHub(_)) => {
-                    wallet.add_hub(&url).await?;
+                    wallet.add_trusted_hub(&url).await?;
                     wallet.receive(payment)
                 }
                 received => received,
@@ -222,7 +222,7 @@ impl<T: Transport> Wallet<T> {
         let added: Vec<String> = wallet.hubs()?.into_iter().map(|(url, _)| url).collect();
         for (url, _) in hubs {
             if !added.contains(url) {
-                if let Err(e) = wallet.add_hub(url).await {
+                if let Err(e) = wallet.add_trusted_hub(url).await {
                     tracing::warn!(%url, index, "a hub of an extra code not added yet: {e}");
                 }
             }
@@ -298,7 +298,7 @@ impl<T: Transport> Wallet<T> {
         let _alone = self.code_wallets.lock().await;
         let wallet = self.code_wallet(index)?;
         if !wallet.hubs()?.iter().any(|(u, _)| *u == url) {
-            wallet.add_hub(&url).await?;
+            wallet.add_trusted_hub(&url).await?;
         }
         wallet.invoice_through(provider, &url, amount, memo).await
     }

@@ -921,7 +921,17 @@ impl<T: Transport> Wallet<T> {
     /// same hub there is reached there from then on, and still known at
     /// the other URL.
     pub async fn add_hub(&self, url: &str) -> Result<Info, Error> {
-        let url = hub_url(url)?;
+        self.add_hub_at(self.new_hub_url(url)?).await
+    }
+
+    /// [`Wallet::add_hub`], `url` a hub's that the wallet of the extra
+    /// code this wallet is of trusts already: reached at once over plain
+    /// HTTP if that wallet reaches it so.
+    pub(crate) async fn add_trusted_hub(&self, url: &str) -> Result<Info, Error> {
+        self.add_hub_at(hub_url(url)?).await
+    }
+
+    async fn add_hub_at(&self, url: String) -> Result<Info, Error> {
         let refreshed = self.learn(&url, Keep::Add).await;
         // Added anew, as a wallet restored from its seed does: the
         // deposits it asked there before, if any, found.
@@ -1148,7 +1158,7 @@ impl<T: Transport> Wallet<T> {
     /// payment is taken there until the owner adds it; a hub added stays
     /// so.
     pub async fn visit(&self, url: &str, id: HubId) -> Result<Info, Error> {
-        let url = hub_url(url)?;
+        let url = self.new_hub_url(url)?;
         Ok(self.learn(&url, Keep::Visit(id)).await?.1)
     }
 
@@ -1156,7 +1166,26 @@ impl<T: Transport> Wallet<T> {
     /// adding it. Refused as [`Wallet::add_hub`] refuses it, if it follows
     /// another network or proves another identity.
     pub async fn hub_info(&self, url: &str) -> Result<Info, Error> {
-        self.info(&hub_url(url)?).await
+        self.info(&self.new_hub_url(url)?).await
+    }
+
+    /// The hub URL `url` to reach a hub at, maybe for the first time:
+    /// refused of plain HTTP but to an onion service, which Tor
+    /// authenticates, on regtest, or at a URL the wallet knows a hub at
+    /// already. Anyone on the way would answer for the hub in clear, and
+    /// what it answers first is the hub the wallet trusts.
+    fn new_hub_url(&self, url: &str) -> Result<String, Error> {
+        let url = hub_url(url)?;
+        if secure_url(&url).is_none() || self.network == ChainProfile::Core30DefaultRegtest {
+            return Ok(url);
+        }
+        if self.hub_urls(&url)?.is_empty() {
+            return Err(Error::Invalid(format!(
+                "{url}: a hub is reached over https://, or http:// of an onion \
+                 service: in clear, anyone on the way could answer for it"
+            )));
+        }
+        Ok(url)
     }
 
     /// What the hub at `url` says of itself, kept: its id and info.

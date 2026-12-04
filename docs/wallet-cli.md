@@ -12,6 +12,11 @@ licash-wallet pay <code, invoice, Lightning Address or bitcoin: address> [amount
 licash-wallet resume                      # after a payment ended pending
 ```
 
+A hub is added at an `https://` URL, or `http://` of an onion service:
+plain HTTP, where anyone on the way could answer as the hub and be
+trusted in its stead, is refused but on regtest, or at a URL the wallet
+already knows a hub at.
+
 `pay TARGET [AMOUNT]` reads TARGET as the Android app reads what it scans,
 and pays it the way it asks: a payment code in notes (below), a Lightning
 invoice, Lightning Address or LNURL-pay code through a swap provider

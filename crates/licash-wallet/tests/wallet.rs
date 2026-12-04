@@ -2105,11 +2105,20 @@ async fn a_wallet_trusts_hubs_of_its_network_only() {
         ChainProfile::Core30Signet,
         ChainProfile::Mutinynet,
     ];
+    // The regtest hub over HTTPS too, which other networks' wallets reach
+    // it at: plain HTTP is regtest's alone.
+    let secure = "https://hub.test";
+    net.alias(secure, HUB);
     for profile in others {
         let path = dir.path().join(profile.name());
         let wallet = Wallet::create(&path, &[1; 32], profile, link()).unwrap();
         assert_eq!(wallet.network(), profile);
         match wallet.add_hub(HUB).await {
+            Err(Error::Invalid(reason)) => assert!(reason.contains("in clear"), "{reason}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(wallet.hub_info(HUB).await.is_err());
+        match wallet.add_hub(secure).await {
             Err(Error::Invalid(reason)) => assert!(reason.contains("follows regtest"), "{reason}"),
             other => panic!("{other:?}"),
         }
