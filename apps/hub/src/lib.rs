@@ -74,6 +74,17 @@ pub const MAX_SERVING: usize = 256;
 /// never changing: no reorganization reaches so deep.
 pub const IMMUTABLE_DEPTH: u32 = 144;
 
+/// The most tweak answers ([`licash_api::TWEAKS`]) held at once, from
+/// their reading until sent: each is up to [`licash_api::MAX_TWEAK_BLOCKS`]
+/// blocks of tweaks, megabytes of JSON on a busy chain, for anyone to ask.
+/// Those past it are answered unavailable at once; a cache in front of the
+/// hub serves settled ranges without asking it.
+pub const TWEAK_ANSWERS: usize = 4;
+
+/// How long a tweak answer holds its place unsent, for a client slow to
+/// read it.
+const TWEAK_SEND: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Holders' claims in `openings` answered from `hub`'s ledger: decided
 /// against the spends and locks it holds, and the notes of each published
 /// claim retired, spent by nobody else, since she may be paid for them on
@@ -305,10 +316,12 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
         );
     }
     if let Some(index) = tweaks {
+        let answering = Arc::new(tokio::sync::Semaphore::new(TWEAK_ANSWERS));
         api = api.merge(
             Router::new()
                 .route(licash_api::TWEAKS, get(chain_tweaks))
-                .with_state(index),
+                .with_state(index)
+                .layer(axum::middleware::from_fn_with_state(answering, few_answers)),
         );
     }
     let api = api.layer(DefaultBodyLimit::max(BODY_LIMIT));
@@ -669,6 +682,64 @@ async fn chain_tweaks(
     Ok(([(header::CACHE_CONTROL, cache)], Json(blocks)).into_response())
 }
 
+/// A request answered only while `answering` has a place free (else
+/// unavailable at once), held from its reading until its answer is sent,
+/// or [`TWEAK_SEND`] passed: what is held in memory is bounded however
+/// slowly clients read.
+async fn few_answers(
+    State(answering): State<Arc<tokio::sync::Semaphore>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let Ok(permit) = answering.try_acquire_owned() else {
+        let busy = Problem::new(Code::Unavailable, "too many tweak requests now: later");
+        return Failure(busy).into_response();
+    };
+    let response = next.run(request).await;
+    held_until_sent(response, permit, tokio::time::Instant::now() + TWEAK_SEND)
+}
+
+/// `response`, `permit` held until it is sent (its body dropped) or until
+/// `until`, whichever is first.
+fn held_until_sent(
+    response: Response,
+    permit: tokio::sync::OwnedSemaphorePermit,
+    until: tokio::time::Instant,
+) -> Response {
+    use futures_util::StreamExt as _;
+    use std::sync::{Mutex, PoisonError};
+    /// The permit, given back once its answer is dropped or its time is up.
+    struct Held {
+        permit: Arc<Mutex<Option<tokio::sync::OwnedSemaphorePermit>>>,
+        _sent: tokio::sync::oneshot::Sender<()>,
+    }
+    impl Drop for Held {
+        fn drop(&mut self) {
+            self.permit
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+        }
+    }
+    let permit = Arc::new(Mutex::new(Some(permit)));
+    let (sent, dropped) = tokio::sync::oneshot::channel::<()>();
+    let timed = permit.clone();
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout_at(until, dropped).await;
+        timed.lock().unwrap_or_else(PoisonError::into_inner).take();
+    });
+    let held = Held {
+        permit,
+        _sent: sent,
+    };
+    response.map(|body| {
+        axum::body::Body::from_stream(body.into_data_stream().map(move |chunk| {
+            let _held = &held;
+            chunk
+        }))
+    })
+}
+
 /// Run `op` on the inbox, off the async workers: it waits on its fsync.
 async fn inboxed<T: Send + 'static>(
     inbox: Arc<Inbox>,
@@ -750,6 +821,35 @@ async fn inbox_acks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tweak answers are held from their reading until sent: those past
+    /// [`TWEAK_ANSWERS`] unsent are refused at once, and one sent, or
+    /// unsent past its time, gives its place back.
+    #[tokio::test(start_paused = true)]
+    async fn tweak_answers_are_few_at_once_until_sent() {
+        use tower::ServiceExt;
+        let answering = Arc::new(tokio::sync::Semaphore::new(TWEAK_ANSWERS));
+        let app = Router::new().route("/", get(|| async { "tweaks" })).layer(
+            axum::middleware::from_fn_with_state(answering.clone(), few_answers),
+        );
+        let ask = || {
+            let request = axum::http::Request::get("/").body(axum::body::Body::empty());
+            app.clone().oneshot(request.unwrap())
+        };
+        let mut unsent = Vec::new();
+        for _ in 0..TWEAK_ANSWERS {
+            let answer = ask().await.unwrap();
+            assert_eq!(answer.status(), StatusCode::OK);
+            unsent.push(answer);
+        }
+        let refused = ask().await.unwrap();
+        assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+        drop(unsent.pop());
+        assert_eq!(answering.available_permits(), 1);
+        assert_eq!(ask().await.unwrap().status(), StatusCode::OK);
+        tokio::time::sleep(TWEAK_SEND + std::time::Duration::from_secs(1)).await;
+        assert_eq!(answering.available_permits(), TWEAK_ANSWERS);
+    }
 
     #[test]
     fn a_claim_of_a_lock_waits_for_the_scan_of_its_block() {

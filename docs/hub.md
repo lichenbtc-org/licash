@@ -334,6 +334,9 @@ With `--tweaks` (and `--chain`), the hub indexes the silent payment
 (BIP352) tweaks of the chain's blocks from `--tweaks-from` (by default, the
 tip at the first start) in `<data>/tweaks.sqlite`, and serves them to light
 wallets at `/v1/chain/tweaks`. Deleting the file only loses the index.
+It holds at most 4 tweak answers at once, from their reading until sent
+(or 2 minutes), and answers the rest unavailable: put a cache in front of
+it, which serves settled ranges without asking.
 A block the index fails on is tried again after a wait that doubles each
 time, up to 5 minutes; stuck at one block for 30 minutes, the hub alerts
 its operator (`--notify`). An Esplora that tells part of a transaction's
