@@ -981,8 +981,10 @@ the app itself. The end-to-end tests drive the app on the emulator or phone adb
 picks, among the regtest ecosystem of `apps/e2e`, each from a fresh app: paid
 and paying (`the_app_is_paid_and_pays_on_bitcoin_and_in_licash`), its hub down
 and other hubs and bridges (`the_app_outlasts_its_hub_and_pays_at_other_hubs_and_bridges`),
-and protected and restored (`the_app_protects_its_notes_and_comes_back_from_its_backup`).
-CI runs each on a runner of its own; locally, one by name, or all three one
+and protected and restored (`the_app_protects_its_notes_and_comes_back_from_its_backup`),
+and its savings in cold storage and its notes with a recovery device
+(`the_app_withdraws_to_cold_storage_and_hands_its_notes_to_a_recovery_device`).
+CI runs each on a runner of its own; locally, one by name, or all four one
 after another:
 
 ```sh

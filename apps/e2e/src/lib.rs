@@ -331,6 +331,40 @@ impl Eco {
         self.rpc("", method, params).await
     }
 
+    /// Call the wallet `wallet` of Bitcoin Core's.
+    pub async fn in_wallet(
+        &self,
+        wallet: &str,
+        method: &str,
+        params: Value,
+    ) -> anyhow::Result<Value> {
+        self.rpc(&format!("/wallet/{wallet}"), method, params).await
+    }
+
+    /// A new wallet of Bitcoin Core's, named `name` and a random suffix (a
+    /// stack kept up keeps those of runs before): its name, and the
+    /// extended public key of its account of descriptor `kind`, such as
+    /// "tr" or "wpkh", whose receiving addresses are its `0/*`.
+    pub async fn core_wallet(&self, name: &str, kind: &str) -> anyhow::Result<(String, String)> {
+        let name = format!("{name}-{:08x}", OsRng.next_u32());
+        self.core("createwallet", json!([name])).await?;
+        let listed = self.in_wallet(&name, "listdescriptors", json!([])).await?;
+        let receiving = (listed["descriptors"]
+            .as_array()
+            .context("descriptors")?
+            .iter())
+        .filter(|d| d["internal"] == false)
+        .filter_map(|d| d["desc"].as_str())
+        .find(|d| d.starts_with(&format!("{kind}([")))
+        .with_context(|| format!("a receiving descriptor {kind} in {listed}"))?;
+        // `kind([fingerprint/path]key/0/*)#checksum`.
+        let key = (receiving.split_once(']'))
+            .and_then(|(_, rest)| rest.split_once('/'))
+            .map(|(key, _)| key.to_owned())
+            .with_context(|| format!("the key of {receiving}"))?;
+        Ok((name, key))
+    }
+
     /// Pay `sat` to `address` from the miner's wallet, unconfirmed: the
     /// transaction's id.
     pub async fn send_to(&self, address: &str, sat: u64) -> anyhow::Result<String> {

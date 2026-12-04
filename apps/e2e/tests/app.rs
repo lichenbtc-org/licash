@@ -24,7 +24,7 @@ use serde_json::json;
 /// so between reading a balance and looking again, a few sat may go.
 const NOTES_UPKEEP: u64 = 50;
 
-// Three tests, each from a fresh app, so that CI runs them side by side,
+// Four tests, each from a fresh app, so that CI runs them side by side,
 // each on a runner of its own: one after another they take over half an
 // hour.
 
@@ -55,6 +55,17 @@ async fn the_app_protects_its_notes_and_comes_back_from_its_backup() -> anyhow::
         return Ok(());
     };
     let used = protected_and_restored(&eco, &phone).await;
+    kept(&phone, used).await
+}
+
+#[tokio::test]
+#[ignore = "needs the stack of apps/e2e/run.sh and an Android device"]
+async fn the_app_withdraws_to_cold_storage_and_hands_its_notes_to_a_recovery_device(
+) -> anyhow::Result<()> {
+    let Some((eco, phone)) = started().await? else {
+        return Ok(());
+    };
+    let used = cold_and_recovery_device(&eco, &phone).await;
     kept(&phone, used).await
 }
 
@@ -867,6 +878,303 @@ async fn protected_and_restored(eco: &Eco, phone: &Phone) -> anyhow::Result<()> 
     mark(since, "started again, logs, network, tour");
     restored(phone, hub, &silent).await?;
     mark(since, "restored");
+    Ok(())
+}
+
+/// An app in use, its savings withdrawn to cold storage twice, each time
+/// to a new address of it; then its notes at its hub handed to a recovery
+/// device, a wallet of its owner's with contracts, frozen there until the
+/// device discards them.
+async fn cold_and_recovery_device(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
+    let since = Instant::now();
+    let hub = eco.hub(1);
+    funded(eco, phone).await?;
+    mark(since, "funded");
+    let bob = eco.wallet("bob")?;
+    eco.pay_in(&bob, hub, 40_000).await?;
+    let bobs = bob.payment_code(&[hub.to_owned()])?;
+    withdrawn_to_cold(eco, phone, &bob).await?;
+    mark(since, "withdrawn to cold storage");
+    handed_to_device(eco, phone, &bob, &bobs).await?;
+    mark(since, "handed to a recovery device");
+    Ok(())
+}
+
+/// What the wallet `wallet` of Bitcoin Core's received at `address`,
+/// confirmed, in sat.
+async fn received_at(eco: &Eco, wallet: &str, address: &str) -> anyhow::Result<u64> {
+    let btc = eco
+        .in_wallet(wallet, "getreceivedbyaddress", json!([address, 1]))
+        .await?;
+    let btc = btc.as_f64().context("an amount")?;
+    Ok(bitcoin::Amount::from_btc(btc)?.to_sat())
+}
+
+/// Wait for the address `address` of the wallet `wallet` of Bitcoin
+/// Core's to be paid, mining what the withdrawal puts in the mempool: what
+/// it received.
+async fn withdrawn(eco: &Eco, wallet: &str, address: &str) -> anyhow::Result<u64> {
+    until(&format!("a withdrawal to {address}"), 600, || async {
+        mine(eco).await?;
+        let paid = received_at(eco, wallet, address).await?;
+        Ok((paid > 0).then_some(paid))
+    })
+    .await
+}
+
+/// Wait for the cold storage page to count `sat` there.
+async fn counted(phone: &Phone, sat: u64) -> anyhow::Result<()> {
+    let shown = std::cell::RefCell::new(String::new());
+    until(&format!("{sat} counted in cold storage"), 120, || async {
+        let view = phone.by_id("cold-balance", 30).await?;
+        let counted = amount(&view.text) == sat;
+        *shown.borrow_mut() = view.text;
+        Ok(counted.then_some(()))
+    })
+    .await
+    .with_context(|| format!("{:?} counted", shown.borrow()))
+}
+
+/// Cold storage set up with the account key of a taproot wallet of Bitcoin
+/// Core's, a tpub, its kind of address chosen: past the threshold, all but
+/// what is kept withdrawn to the wallet's first address, found paid by
+/// Core and counted by the app; past it again once Bob pays, to its
+/// second, the first never paid again. Then stopped.
+async fn withdrawn_to_cold(
+    eco: &Eco,
+    phone: &Phone,
+    bob: &licash_e2e::Wallet,
+) -> anyhow::Result<()> {
+    const THRESHOLD: u64 = 30_000;
+    const KEEP: u64 = 10_000;
+    provider_pays(eco, 100_000).await?;
+    let (cold, key) = eco.core_wallet("cold", "tr").await?;
+    let mut addresses = Vec::new();
+    for _ in 0..2 {
+        let address = eco
+            .in_wallet(&cold, "getnewaddress", json!(["", "bech32m"]))
+            .await?;
+        addresses.push(address.as_str().context("an address")?.to_owned());
+    }
+    let [first, second] = &addresses[..] else {
+        unreachable!()
+    };
+    let held = phone.balance().await?;
+    ensure!(held > THRESHOLD, "{held} held, not past {THRESHOLD}");
+
+    phone.tap("Settings").await?;
+    let entry = phone.scroll_to_id("cold").await?;
+    phone.tap_view(&entry).await?;
+    phone.fill_id("cold-key", &key).await?;
+    phone.tap("Taproot").await?;
+    phone.scroll_to_id("cold-threshold").await?;
+    phone
+        .fill_id("cold-threshold", &THRESHOLD.to_string())
+        .await?;
+    phone.scroll_to_id("cold-keep").await?;
+    phone.retype_id("cold-keep", &KEEP.to_string()).await?;
+    phone.scroll_to_id("cold-fee").await?;
+    phone.retype_id("cold-fee", "20").await?;
+    let save = phone.scroll_to_id("cold-save").await?;
+    phone.tap_view(&save).await?;
+    // Set, and withdrawing at once past the threshold: the next address
+    // Core's first, or its second once the withdrawal to the first is
+    // under way, the app's taproot addresses of the key Core's.
+    let next = until("an address of Core's next", 60, || async {
+        let shown = phone.by_id("cold-next", 30).await?.text;
+        Ok([first, second].contains(&&shown).then_some(shown))
+    })
+    .await?;
+    eprintln!("cold storage set, next address {next}");
+
+    // Withdrawn on a sync: all but what is kept, less what keeping its
+    // notes few may cost meanwhile.
+    let paid = withdrawn(eco, &cold, first).await?;
+    eprintln!("withdrawn to cold storage: {paid} of {held} held");
+    ensure!(
+        (held - KEEP - NOTES_UPKEEP..=held - KEEP).contains(&paid),
+        "{paid} withdrawn of {held}, keeping {KEEP}"
+    );
+    // Its fee paid from what is kept.
+    phone.back_to("cold").await?;
+    phone.back_to("receive").await?;
+    phone.wait_balance(KEEP / 2..=KEEP, 120).await?;
+    let kept = phone.balance().await?;
+    phone.tap("Settings").await?;
+    let entry = phone.scroll_to_id("cold").await?;
+    phone.tap_view(&entry).await?;
+    counted(phone, paid).await?;
+    phone.tagged("cold-next", second, 60).await?;
+    phone.gone("cold-pending", 60).await?;
+    phone.back_to("cold").await?;
+    phone.back_to("receive").await?;
+
+    // Bob pays it past the threshold again: withdrawn to the second
+    // address, the first paid once.
+    let code: PaymentCode = phone.code().await?.parse()?;
+    let paying = Msat::sats(30_000);
+    let bobs = wallet::pay(bob, &code, Some(paying), &PaymentNote::default()).await?;
+    ensure!(bobs.paid.kept, "not kept at the hub: {bobs:?}");
+    phone.tap("Settings").await?;
+    let entry = phone.scroll_to_id("cold").await?;
+    phone.tap_view(&entry).await?;
+    let again = withdrawn(eco, &cold, second).await?;
+    eprintln!("withdrawn to cold storage again: {again}, {kept} kept before");
+    let due = kept + 30_000 - KEEP;
+    ensure!(
+        (due - NOTES_UPKEEP..=due).contains(&again),
+        "{again} withdrawn again, {due} due"
+    );
+    ensure!(
+        received_at(eco, &cold, first).await? == paid,
+        "the first address paid again"
+    );
+    counted(phone, paid + again).await?;
+
+    // Stopped: its form shown again, what it holds left there.
+    let stop = phone.scroll_to_id("cold-clear").await?;
+    phone.tap_view(&stop).await?;
+    phone.by_id("cold-save", 30).await?;
+    phone.back_to("cold").await?;
+    phone.back_to("receive").await?;
+    Ok(())
+}
+
+/// The export the sheet open makes once confirmed, copied, pasted where the
+/// test reads it (the field for exports of Connected apps, left without
+/// importing), and imported by `device`: what the app said it exported, in
+/// notes and msat, and what the device imported. Back on the recovery
+/// device's page, the hub frozen.
+async fn imported_by(
+    phone: &Phone,
+    device: &licash_e2e::Wallet,
+) -> anyhow::Result<(usize, u64, licash_wallet::Imported)> {
+    phone.tap_id("confirm-export").await?;
+    let said = phone.by_id("exported", 120).await?;
+    // "N notes worth X sat. Send this to the recovery device ..."
+    let (notes, worth) = (said.text.split_once(" notes worth "))
+        .and_then(|(notes, rest)| Some((notes.parse().ok()?, rest.split_once(" sat")?.0)))
+        .with_context(|| format!("{:?} said of the export", said.text))?;
+    let worth = msat_amount(worth);
+    phone.tap_id("copy-export").await?;
+    phone.copied().await?;
+    phone.tap_id("export-done").await?;
+    phone.by_id("frozen-hub", 30).await?;
+    // Settings' first page, then Connected apps.
+    phone.back_to("recovery-device").await?;
+    phone.tap_id("bridges").await?;
+    phone.scroll_to_id("import-text").await?;
+    let pasted = phone.paste_id("import-text").await?;
+    phone.back_past_sheet_to("recovery-device").await?;
+    phone.tap_id("recovery-device").await?;
+    phone.by_id("frozen-hub", 30).await?;
+    let imported = device.import_notes(&hex::decode(pasted.trim())?)?;
+    Ok((notes, worth, imported))
+}
+
+/// Its notes at its hub handed to a recovery device by the pairing code
+/// the device shows: imported there whole. Frozen, the app pays nothing
+/// there, and still receives: exported again, what arrived since is
+/// imported. Started again, still frozen; unfrozen once the device
+/// discarded them, it pays there again.
+async fn handed_to_device(
+    eco: &Eco,
+    phone: &Phone,
+    bob: &licash_e2e::Wallet,
+    bobs: &PaymentCode,
+) -> anyhow::Result<()> {
+    let hub = eco.hub(1);
+    let device = eco.wallet("device")?;
+    // The hub's keysets known, to import its notes.
+    device.add_hub(hub).await?;
+    let pairing = device.pairing()?.code();
+    phone.tap("Settings").await?;
+    let entry = phone.scroll_to_id("recovery-device").await?;
+    phone.tap_view(&entry).await?;
+    phone.scroll_to_id("pairing-code").await?;
+    phone.fill_id("pairing-code", &pairing).await?;
+    phone.tap_id("export-to-device").await?;
+    let (notes, worth, imported) = imported_by(phone, &device).await?;
+    eprintln!("exported {notes} notes worth {worth} msat, imported {imported:?}");
+    ensure!(
+        imported.added == notes && imported.amount.msat() == worth && imported.unknown == 0,
+        "{imported:?} imported, {notes} notes worth {worth} msat exported"
+    );
+    phone.back_to("recovery-device").await?;
+    phone.back_to("receive").await?;
+
+    // Frozen: paying at its hub refused, nothing spent.
+    let held = phone.balance().await?;
+    let mut asking = bobs.clone();
+    asking.amount = Some(Msat::sats(1_000));
+    phone.link(&asking.to_string()).await?;
+    phone.tap_id("confirm").await?;
+    let told = until("what became of paying at a frozen hub", 60, || async {
+        let views = phone.views().await?;
+        Ok(views
+            .into_iter()
+            .find(|v| v.id == "ask" || v.id == "result"))
+    })
+    .await?;
+    eprintln!(
+        "paying at a frozen hub, told {:?}: {:?}",
+        told.id, told.text
+    );
+    ensure!(
+        told.id == "ask",
+        "told {:?} paying at a frozen hub",
+        told.text
+    );
+    phone.tap_id("cancel").await?;
+    phone.home(10).await?;
+    ensure!(phone.balance().await? == held, "spent at a frozen hub");
+
+    // Received there all the same, and exported again: what arrived since
+    // imported, nothing else new.
+    let code: PaymentCode = phone.code().await?.parse()?;
+    let paid = wallet::pay(bob, &code, Some(Msat::sats(2_000)), &PaymentNote::default()).await?;
+    ensure!(paid.paid.kept, "not kept at the hub: {paid:?}");
+    phone.wait_balance(held + 2_000..=held + 2_000, 120).await?;
+    phone.tap("Settings").await?;
+    let entry = phone.scroll_to_id("recovery-device").await?;
+    phone.tap_view(&entry).await?;
+    phone.tap_id("export-again").await?;
+    let (_, again, more) = imported_by(phone, &device).await?;
+    ensure!(
+        again == worth + 2_000_000 && more.amount == Msat::sats(2_000),
+        "{more:?} imported again of {again} msat exported, {worth} before"
+    );
+    phone.back_to("recovery-device").await?;
+    phone.back_to("receive").await?;
+
+    // Started again: still frozen.
+    phone.launch().await?;
+    phone.home(30).await?;
+    phone.tap("Settings").await?;
+    let entry = phone.scroll_to_id("recovery-device").await?;
+    phone.tap_view(&entry).await?;
+    phone.by_id("frozen-hub", 30).await?;
+
+    // Discarded on the device, then unfrozen: it pays there again.
+    ensure!(
+        device.discard_imported(&imported.source)? > 0,
+        "nothing discarded on the device"
+    );
+    phone.tap_id("unfreeze").await?;
+    phone.tap_id("confirm-unfreeze").await?;
+    phone.gone("frozen-hub", 30).await?;
+    phone.by_id("pairing-code", 30).await?;
+    phone.back_to("recovery-device").await?;
+    phone.back_to("receive").await?;
+    phone.link(&asking.to_string()).await?;
+    phone.tap_id("confirm").await?;
+    phone.tagged("result", "Sent", 60).await?;
+    phone.tap_id("done").await?;
+    ensure!(
+        collected(bob, 60).await? == Msat::sats(1_000),
+        "Bob got other than 1000"
+    );
+    phone.home(10).await?;
     Ok(())
 }
 

@@ -76,12 +76,12 @@ internal fun ColdPage(engine: Engine, ui: Ui) {
     Group("") {
         Line("Balance", sat(cold.balance), tag = "cold-balance")
         Divider()
-        Line("Coins", "${cold.coins}")
+        Line("Coins", "${cold.coins}", tag = "cold-coins")
         Divider()
         Line("Checked", cold.scanned?.let { "from block ${cold.birthday} to $it" } ?: "Not yet, on the next sync")
         cold.pending?.let {
             Divider()
-            Line("Withdrawal", "Under way")
+            Line("Withdrawal", "Under way", tag = "cold-pending")
         }
     }
     val clipboard = LocalClipboard.current
@@ -97,7 +97,7 @@ internal fun ColdPage(engine: Engine, ui: Ui) {
         Line("Most in fees", "${cold.maxFeePercent}%")
         Divider()
         // Too long for a line's end: whole, under their names.
-        Fact("Next address", cold.next, copy)
+        Fact("Next address", cold.next, copy, tag = "cold-next")
         Divider()
         Fact("Key", cold.key, copy)
     }
@@ -126,21 +126,22 @@ private fun ColdSetup(engine: Engine, before: ColdStorage?, done: () -> Unit) {
     val bornOk = birthday.isBlank() || born != null
     Say(COLD_MEANS)
     Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        ColdField(key, { key = it; error = null }, "Extended public key", "zpub, or xpub with its kind of address")
+        ColdField(key, { key = it; error = null }, "Extended public key", "zpub, or xpub with its kind of address", "cold-key")
         if (needsScript(key)) {
             Segmented(COLD_SCRIPTS.map { it.second }, COLD_SCRIPTS.indexOfFirst { it.first == script }.coerceAtLeast(0)) {
                 script = COLD_SCRIPTS[it].first
             }
             Spacer(Modifier.height(8.dp))
         }
-        ColdField(threshold, { threshold = it }, "Withdraw past (sat)", "When your notes exceed this", number = true)
-        ColdField(keep, { keep = it }, "Keep (sat)", "Left in notes after a withdrawal, at most the threshold", number = true)
-        ColdField(percent, { percent = it }, "Most in fees (%)", "Of each withdrawal; skipped while it costs more", number = true)
+        ColdField(threshold, { threshold = it }, "Withdraw past (sat)", "When your notes exceed this", "cold-threshold", number = true)
+        ColdField(keep, { keep = it }, "Keep (sat)", "Left in notes after a withdrawal, at most the threshold", "cold-keep", number = true)
+        ColdField(percent, { percent = it }, "Most in fees (%)", "Of each withdrawal; skipped while it costs more", "cold-fee", number = true)
         ColdField(
             birthday,
             { birthday = it },
             "Wallet birthday (block, optional)",
             "Where to start counting its coins; empty for now",
+            "cold-birthday",
             number = true,
             failed = !bornOk,
         )
@@ -171,13 +172,14 @@ private fun ColdField(
     change: (String) -> Unit,
     label: String,
     hint: String,
+    tag: String,
     number: Boolean = false,
     failed: Boolean = false,
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = change,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag(tag),
         singleLine = true,
         label = { Text(label) },
         supportingText = { Text(hint) },

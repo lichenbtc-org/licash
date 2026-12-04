@@ -413,6 +413,26 @@ impl Phone {
         Ok(())
     }
 
+    /// Tap the field tagged `id`, holding some text already, and type
+    /// `text` in its place, the keyboard hidden after.
+    pub async fn retype_id(&self, id: &str, text: &str) -> anyhow::Result<()> {
+        let held = self.by_id(id, 30).await?.text.chars().count();
+        self.tap_id(id).await?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // To its end (KEYCODE_MOVE_END), then deleted back to its start.
+        let deletes = vec!["67"; held + 1].join(" ");
+        self.shell(&format!("input keyevent 123 {deletes}")).await?;
+        self.type_text(text).await?;
+        self.hide_keyboard().await?;
+        let typed = self.by_id(id, 10).await?;
+        ensure!(
+            typed.text == text,
+            "{:?} in {id:?}, {text:?} typed",
+            typed.text
+        );
+        Ok(())
+    }
+
     /// Tap the field tagged `id` and paste what was copied into it, as a
     /// keyboard's paste key does: what the field then holds, the keyboard
     /// hidden after.
