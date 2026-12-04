@@ -77,7 +77,7 @@ pub struct DonationTerms {
     pub max: Msat,
     /// The most donations whose invoices are open at once.
     pub max_open: u64,
-    /// What a new Lightning Address costs ([`crate::names`]), paid to the
+    /// What a new Lightning Address costs (`crate::names`), paid to the
     /// provider in notes: none if free.
     pub name_fee: Msat,
 }
