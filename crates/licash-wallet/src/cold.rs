@@ -382,9 +382,7 @@ impl<T: Transport> Wallet<T> {
         if cold.pending.is_some() {
             return Ok(None);
         }
-        let frozen: Vec<String> = (self.exported_hubs()?.into_iter())
-            .map(|h| h.hub)
-            .collect();
+        let frozen: Vec<String> = (self.exported_hubs()?.into_iter()).map(|h| h.hub).collect();
         let balance: Vec<_> = (self.balance()?.into_iter())
             .filter(|b| !frozen.contains(&b.hub))
             .collect();

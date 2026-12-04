@@ -193,7 +193,8 @@ async fn cold_storage_withdraws_from_no_hub_frozen() {
     let due = p.cold_due().unwrap().expect("due past 40");
     assert!(due.from.starts_with(HUB), "{due:?}");
 
-    p.export_hub(HUB, &laptop.wallet.pairing().unwrap()).unwrap();
+    p.export_hub(HUB, &laptop.wallet.pairing().unwrap())
+        .unwrap();
     let due = p.cold_due().unwrap().expect("due past 40 at the other hub");
     assert!(due.from.starts_with(OTHER), "{due:?}");
     assert!(due.amount <= 50, "{due:?}");
