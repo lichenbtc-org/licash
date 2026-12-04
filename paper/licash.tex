@@ -286,7 +286,7 @@ The treatment here discusses the most important security concerns, but not all o
 \item[A2 (hashes and signatures).] Tagged hashes are random oracles, and
   BIP340 signatures are unforgeable~\cite{bip340}.
 \item[A3 (proofs).] The hub's statement is proven by a complete and
-  knowledge-sound zkVM with a Groth16 wrapper~\cite{risc0,groth16} whose
+  knowledge-sound zkVM with a Groth16 wrapper~\cite{sp1,groth16} whose
   setup had at least one honest contributor, and BABE is sound for both
   sides~\cite{babe}: a false proof loses to a challenge, and a valid one
   wins against any challenge.
@@ -310,12 +310,12 @@ We consider two security properties for the user: redeemability, the ability to 
 
 \paragraph{Redeemability of notes}
 
-The user's security against an adversarial hub rests on its ability to prove the validity of its note(s) to the Risc Zero statement and have this translate to the \emph{inability} of the hub to generate a valid Groth16 proof of spentness. This itself rests on (a) the inability of the hub to present a forged claim, which rests on the unforgeability of the Winternitz one time signature scheme (A5), (b) the unforgeability of the Groth16 proof (A3) by the hub, (c) the unforgeability of the user's secp256k1 signatures (using the spend and hold keys $P,Q$) (A2), (d) the inability of the adversary to mine a private fork invalidating the inclusion proof (A4).
+The user's security against an adversarial hub rests on its ability to prove the validity of its note(s) to the SP1 statement and have this translate to the \emph{inability} of the hub to generate a valid Groth16 proof of spentness. This itself rests on (a) the inability of the hub to present a forged claim, which rests on the unforgeability of the Winternitz one time signature scheme (A5), (b) the unforgeability of the Groth16 proof (A3) by the hub, (c) the unforgeability of the user's secp256k1 signatures (using the spend and hold keys $P,Q$) (A2), (d) the inability of the adversary to mine a private fork invalidating the inclusion proof (A4).
 
 \subsubsection{Payment atomicity}
 \label{sec:payatom}
 
-This atomicity property protects both sides. If the hub can prove a note that was in the claim was spent, then to prevent its redemption it must reveal the secret $t$ onchain which allows the claim of the note(s) the spend created; see Appendix~\ref{app:graph} for how $t$ is forced to be revealed in dispute.
+This atomicity property protects both sides. If the hub can prove a note that was in the claim was spent, then to prevent its redemption it must reveal the secret $t$ onchain, within $\wP$ blocks of its response, which allows the claim of the note(s) the spend created; see Appendix~\ref{app:graph} for how $t$ is forced to be revealed in dispute.
 
 The sealed note $\tilde C_j = k_{d_j}B_j + tU_j$ is accompanied by a standard $\Sigma$-protocol for the relation:
 
