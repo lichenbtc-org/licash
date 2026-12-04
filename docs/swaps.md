@@ -229,7 +229,16 @@ domain under `donations.names` in its info. A wallet registers its code
 (`POST /v1/names` with `{"code": CODE}`), answered `{"name": NAME}`: 16 hex
 digits of a hash of the code, made by the provider itself, so that no one
 registers a name paying another wallet. Registering again is answered the
-same. `GET /.well-known/lnurlp/NAME` and its `/callback` then answer as the
+same. A new name costs `--name-fee` sat (`LICASH_SWAPS_NAME_FEE`, 1,000 by
+default, 0 for free), said as `donations.name_fee_msat` in the info: the
+request carries a payment of at least that much to the provider's address
+(`{"code": CODE, "payment": PAYMENT}`, as a note payment is handed over),
+and is declined, nothing taken, without one. Each payment is bound to its
+name before it is taken, so the same request again (a lost answer) resumes
+and registers the same name, never another. Names registered before stay
+free, as does registering one again; a provider upgraded from a version
+without the fee charges new names 1,000 sat unless `--name-fee 0` is set,
+and older wallets that cannot pay show their LNURL instead. `GET /.well-known/lnurlp/NAME` and its `/callback` then answer as the
 code's LNURL does, the metadata naming the address too (`text/identifier`).
 Names are kept in the provider's database; one source registers at most 8
 new ones an hour, and 100,000 in all, past which wallets show their LNURL

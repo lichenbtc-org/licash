@@ -247,7 +247,7 @@ async fn register_name<T: Transport + 'static>(
     let Json(request) = body?;
     let source = source.as_ref().map(AdmissionSource::as_bytes);
     let name = provider
-        .register_name(&request.code, source)
+        .register_name(&request.code, request.payment.as_ref(), source)
         .inspect_err(|p| {
             tracing::debug!(code = ?p.code, message = %p.message, "name declined");
         })?;

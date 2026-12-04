@@ -612,6 +612,12 @@ struct DonationArgs {
     #[arg(long, env = "LICASH_SWAPS_DONATION_MAX_OPEN",
           default_value_t = DonationTerms::default().max_open)]
     donation_max_open: u64,
+    /// What a new Lightning Address of donations costs, in satoshis, paid
+    /// to the provider in notes as it is registered: 0 for free. Free,
+    /// anyone may take every name with codes made up.
+    #[arg(long, env = "LICASH_SWAPS_NAME_FEE",
+          default_value_t = Sat(DonationTerms::default().name_fee))]
+    name_fee: Sat,
 }
 
 /// Receipts over Lightning for wallets, with `--receive`.
@@ -748,6 +754,7 @@ impl DonationArgs {
                 min: self.donation_min.0,
                 max: self.donation_max.0,
                 max_open: self.donation_max_open,
+                name_fee: self.name_fee.0,
             },
         )))
     }

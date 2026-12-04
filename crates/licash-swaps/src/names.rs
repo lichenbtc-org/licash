@@ -7,10 +7,18 @@
 //! so no one registers a name paying another wallet. Registering only makes
 //! the code known under its name; any code's LNURL takes donations without.
 //! New names are bounded by source and in all ([`MAX_NAMES`]): past those,
-//! a wallet shows its LNURL instead.
+//! a wallet shows its LNURL instead. A new name costs the provider's
+//! [`crate::DonationTerms::name_fee`], paid in notes to its address with
+//! the request: anyone may make codes, so names for free would let one
+//! client with many sources take them all.
+//!
+//! A payment is released by its hub before the provider sees it, so no
+//! refusal after it is taken may strand it: each payment is bound to one
+//! name before it is taken (`provider_name_fees`), and the same request
+//! again resumes where the last stopped.
 
-use licash::spend::ChainProfile;
-use licash_api::Problem;
+use licash::{amount::Msat, spend::ChainProfile};
+use licash_api::{Payment, Problem};
 use licash_wallet::{donation_name, Transport};
 use rusqlite::{params, OptionalExtension};
 
@@ -31,6 +39,21 @@ CREATE TABLE provider_names (
     created_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX provider_names_source ON provider_names (source, created_at);
+";
+
+/// The component of the payments for names, and its version: apart from
+/// [`COMPONENT`], which files of older providers keep at its version.
+const FEES_COMPONENT: &str = "provider_name_fees";
+const FEES_VERSION: i64 = 1;
+
+const FEES_SCHEMA: &str = "
+-- The payments taken for names: each, by its id, for the name `name` alone,
+-- recorded before it is taken.
+CREATE TABLE provider_name_fees (
+    payment BLOB PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+) STRICT;
 ";
 
 /// The most names registered in all: past it, none new.
@@ -74,7 +97,9 @@ impl<T: Transport> Provider<T> {
     /// The names' table, made if missing: with donations taken.
     pub(crate) fn keep_names(&self) -> Result<(), crate::Error> {
         self.store.write(|tx| {
-            licash_store::component_in(tx, COMPONENT, VERSION, SCHEMA).map_err(store::setup)
+            licash_store::component_in(tx, COMPONENT, VERSION, SCHEMA).map_err(store::setup)?;
+            licash_store::component_in(tx, FEES_COMPONENT, FEES_VERSION, FEES_SCHEMA)
+                .map_err(store::setup)
         })
     }
 
@@ -86,11 +111,19 @@ impl<T: Transport> Provider<T> {
     }
 
     /// Register the name of the Lightning Address of donations to the
-    /// wallet of `code`, asked from `source`, if known: its name. Again
-    /// and again, as kept. Unavailable past [`crate::PER_SOURCE`] new from
-    /// `source` within an hour, or [`MAX_NAMES`] in all; refused if the
-    /// provider serves no names, or another code has the name.
-    pub fn register_name(&self, code: &str, source: Option<&[u8]>) -> Result<String, Problem> {
+    /// wallet of `code`, asked from `source`, if known, paid by `payment`
+    /// if a new name costs anything: its name. Again and again, as kept,
+    /// paid nothing more. Unavailable past [`crate::PER_SOURCE`] new from
+    /// `source` within an hour, or [`MAX_NAMES`] in all, nothing taken;
+    /// declined, nothing taken, unpaid or paid too little, or paid by a
+    /// payment for another name; refused if the provider serves no names,
+    /// or another code has the name.
+    pub fn register_name(
+        &self,
+        code: &str,
+        payment: Option<&Payment>,
+        source: Option<&[u8]>,
+    ) -> Result<String, Problem> {
         if self.names_domain().is_none() {
             return Err(crate::declined(
                 "the provider serves no Lightning Addresses",
@@ -99,22 +132,53 @@ impl<T: Transport> Provider<T> {
         let code = self.payee(code)?;
         let name = donation_name(&code);
         let text = code.to_string();
+        let fee = self.donation_terms().map_or(Msat::ZERO, |t| t.name_fee);
         let at = store::now();
-        let registered = self
+        if self.kept_name(&name, &text)? {
+            return Ok(name);
+        }
+        // Checked as it would be taken, nothing taken: refused, its payer
+        // may hand it over again.
+        let paid = match (fee.is_zero(), payment) {
+            (true, _) => None,
+            (false, None) => {
+                return Err(crate::declined(format!(
+                    "a Lightning Address costs {fee} here"
+                )))
+            }
+            (false, Some(payment)) => {
+                let (id, amount) = self.wallet.preview_payment(payment).map_err(|e| {
+                    crate::declined(format!("a payment the provider cannot take: {e}"))
+                })?;
+                if amount < fee {
+                    return Err(crate::declined(format!(
+                        "a Lightning Address costs {fee} here, paid {amount}"
+                    )));
+                }
+                Some((hex::decode(id).map_err(unavailable)?, payment))
+            }
+        };
+        let pid = paid.as_ref().map(|(id, _)| id.as_slice());
+        let claimed = self
             .store
             .write(|tx| {
-                let kept: Option<String> = tx
-                    .query_row(
-                        "SELECT code FROM provider_names WHERE name = ?1",
-                        [&name],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                match kept {
-                    Some(kept) if kept == text => return Ok(Ok(())),
+                // A payment bound to this name already: resumed, past the
+                // bounds it was checked against then.
+                let bound: Option<String> = match pid {
+                    Some(pid) => tx
+                        .query_row(
+                            "SELECT name FROM provider_name_fees WHERE payment = ?1",
+                            [pid],
+                            |r| r.get(0),
+                        )
+                        .optional()?,
+                    None => None,
+                };
+                match bound {
+                    Some(bound) if bound == name => return Ok(Ok(())),
                     Some(_) => {
-                        return Ok(Err(Problem::invalid(
-                            "another code has the name of this one",
+                        return Ok(Err(crate::declined(
+                            "a payment taken for another Lightning Address",
                         )))
                     }
                     None => {}
@@ -136,15 +200,65 @@ impl<T: Transport> Provider<T> {
                         )));
                     }
                 }
-                tx.execute(
-                    "INSERT INTO provider_names (name, code, source, created_at)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![name, text, source, at],
-                )?;
+                if let Some(pid) = pid {
+                    tx.execute(
+                        "INSERT INTO provider_name_fees (payment, name, created_at)
+                         VALUES (?1, ?2, ?3)",
+                        params![pid, name, at],
+                    )?;
+                }
                 Ok(Ok(()))
             })
             .map_err(unavailable)?;
-        registered.map(|()| name)
+        claimed?;
+        if let Some((_, payment)) = paid {
+            // Bound to this name, it pays for no other whatever happens
+            // now; failing, the same request takes it again.
+            self.wallet
+                .receive_once(payment)
+                .map_err(|e| unavailable(format!("the payment not taken yet: {e}")))?;
+        }
+        let registered = self
+            .store
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO provider_names (name, code, source, created_at)
+                     VALUES (?1, ?2, ?3, ?4) ON CONFLICT (name) DO NOTHING",
+                    params![name, text, source, at],
+                )?;
+                let kept: String = tx.query_row(
+                    "SELECT code FROM provider_names WHERE name = ?1",
+                    [&name],
+                    |r| r.get(0),
+                )?;
+                Ok(kept == text)
+            })
+            .map_err(unavailable)?;
+        match registered {
+            true => Ok(name),
+            false => Err(Problem::invalid("another code has the name of this one")),
+        }
+    }
+
+    /// Whether `name` is registered to the code `text`: an error if to
+    /// another.
+    fn kept_name(&self, name: &str, text: &str) -> Result<bool, Problem> {
+        let kept: Option<String> = self
+            .store
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT code FROM provider_names WHERE name = ?1",
+                    [name],
+                    |r| r.get(0),
+                )
+                .optional()?)
+            })
+            .map_err(unavailable)?;
+        match kept {
+            Some(kept) if kept == text => Ok(true),
+            Some(_) => Err(Problem::invalid("another code has the name of this one")),
+            None => Ok(false),
+        }
     }
 
     /// The code registered under `name`, as written in an address, and the

@@ -77,6 +77,9 @@ pub struct DonationTerms {
     pub max: Msat,
     /// The most donations whose invoices are open at once.
     pub max_open: u64,
+    /// What a new Lightning Address costs ([`crate::names`]), paid to the
+    /// provider in notes: none if free.
+    pub name_fee: Msat,
 }
 
 impl Default for DonationTerms {
@@ -92,6 +95,9 @@ impl Default for DonationTerms {
             min: Msat::sats(100),
             max: Msat::sats(1_000_000),
             max_open: 100,
+            // Little to a wallet asking one name, much to one asking the
+            // tens of thousands that would leave none for others.
+            name_fee: Msat::sats(1_000),
         }
     }
 }
@@ -221,6 +227,7 @@ impl<T: Transport> Provider<T> {
                 min: r.terms.min,
                 max: r.terms.max,
                 names: crate::names_domain(&r.url, self.wallet.network()),
+                name_fee: r.terms.name_fee,
             })
     }
 

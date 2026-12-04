@@ -34,6 +34,7 @@ const TERMS: DonationTerms = DonationTerms {
     min: Msat::sats(10),
     max: Msat::sats(2_000),
     max_open: 3,
+    name_fee: Msat::ZERO,
 };
 /// What the provider holds at A to start with.
 const HELD: u64 = 1_000;
@@ -726,10 +727,16 @@ async fn a_lightning_address_of_donations_is_a_codes_own_name() {
     // Unknown until registered.
     let unknown = eco.provider().named(&name).unwrap_err();
     assert_eq!(unknown.code, Code::Invalid);
-    assert_eq!(eco.provider().register_name(&eco.code, None).unwrap(), name);
+    assert_eq!(
+        eco.provider().register_name(&eco.code, None, None).unwrap(),
+        name
+    );
     // Again, as written in upper case too: the same, kept.
     let upper = eco.code.to_uppercase();
-    assert_eq!(eco.provider().register_name(&upper, None).unwrap(), name);
+    assert_eq!(
+        eco.provider().register_name(&upper, None, None).unwrap(),
+        name
+    );
     eco.restart();
     let (named, metadata) = eco.provider().named(&name.to_uppercase()).unwrap();
     assert_eq!(named, eco.code);
@@ -751,8 +758,77 @@ async fn a_lightning_address_of_donations_is_a_codes_own_name() {
     // Not a code: refused, nothing registered.
     assert!(eco
         .provider()
-        .register_name("licash1nonsense", None)
+        .register_name("licash1nonsense", None, None)
         .is_err());
+}
+
+/// A new name costs the provider's fee, paid in notes with the request:
+/// refused untaken if unpaid or paid too little, taken once and bound to
+/// its name, the same request again resuming, a name registered answered
+/// unpaid.
+#[tokio::test]
+async fn a_new_name_is_paid_for_once() {
+    let mut eco = Eco::new().await;
+    eco.restart_with(DonationTerms {
+        name_fee: Msat::sats(50),
+        ..TERMS
+    });
+    let donations = eco.provider().info().unwrap().donations.unwrap();
+    assert_eq!(donations.name_fee, Msat::sats(50));
+    let code: licash_wallet::LicashCode = eco.code.parse().unwrap();
+    let name = licash_wallet::donation_name(&code);
+    let to = eco.provider().wallet().address();
+    let before = eco.held();
+    // Unpaid, or paid too little: declined, nothing taken.
+    let unpaid = eco.provider().register_name(&eco.code, None, None);
+    assert_eq!(unpaid.unwrap_err().code, Code::Declined);
+    let little = eco.net.pay(A, &to, 40);
+    let short = eco.provider().register_name(&eco.code, Some(&little), None);
+    assert_eq!(short.unwrap_err().code, Code::Declined);
+    assert_eq!(eco.held(), before);
+    assert!(eco.provider().named(&name).is_err());
+    // Paid: registered, the fee taken once however often handed over.
+    let paid = eco.net.pay(A, &to, 50);
+    let registered = eco.provider().register_name(&eco.code, Some(&paid), None);
+    assert_eq!(registered.unwrap(), name);
+    assert_eq!(eco.held(), before + Msat::sats(50));
+    let again = eco.provider().register_name(&eco.code, Some(&paid), None);
+    assert_eq!(again.unwrap(), name);
+    assert_eq!(eco.held(), before + Msat::sats(50));
+    // Registered: answered unpaid.
+    let unpaid = eco.provider().register_name(&eco.code, None, None);
+    assert_eq!(unpaid.unwrap(), name);
+    // The same payment for another code: declined.
+    let other = {
+        let owner = licash::address::OwnerKeys::from_seed(&[0x33; 32]).unwrap();
+        licash_wallet::LicashCode {
+            address: owner.address(),
+            ..code.clone()
+        }
+    };
+    let reused = eco
+        .provider()
+        .register_name(&other.to_string(), Some(&paid), None);
+    assert_eq!(reused.unwrap_err().code, Code::Declined);
+    // Stopped once the payment was taken, before the name was kept: the
+    // same request again keeps it, past the bounds of a new one.
+    let db = rusqlite::Connection::open(eco.dir.path().join("wallet.sqlite")).unwrap();
+    db.execute("DELETE FROM provider_names", []).unwrap();
+    let source = [7u8; 16];
+    for seed in 0..licash_swaps::PER_SOURCE as u8 {
+        db.execute(
+            "INSERT INTO provider_names (name, code, source, created_at)
+             VALUES (?1, 'x', ?2, unixepoch())",
+            rusqlite::params![format!("n{seed}"), source],
+        )
+        .unwrap();
+    }
+    let resumed = eco
+        .provider()
+        .register_name(&eco.code, Some(&paid), Some(&source));
+    assert_eq!(resumed.unwrap(), name);
+    assert_eq!(eco.held(), before + Msat::sats(50));
+    assert_eq!(eco.provider().named(&name).unwrap().0, eco.code);
 }
 
 /// New names are bounded by source: past those, unavailable to it, others
@@ -774,19 +850,19 @@ async fn a_source_registers_few_new_names() {
     };
     for seed in 0..licash_swaps::PER_SOURCE as u8 {
         eco.provider()
-            .register_name(&code(seed), Some(&source))
+            .register_name(&code(seed), None, Some(&source))
             .unwrap();
     }
     let past = eco
         .provider()
-        .register_name(&code(200), Some(&source))
+        .register_name(&code(200), None, Some(&source))
         .unwrap_err();
     assert_eq!(past.code, Code::Unavailable);
     eco.provider()
-        .register_name(&code(0), Some(&source))
+        .register_name(&code(0), None, Some(&source))
         .unwrap();
     eco.provider()
-        .register_name(&code(200), Some(&[8u8; 16]))
+        .register_name(&code(200), None, Some(&[8u8; 16]))
         .unwrap();
 }
 
@@ -808,6 +884,6 @@ async fn a_provider_under_a_path_serves_no_names() {
         .take_donations(eco.node.clone(), TERMS, "https://swaps.test/donate")
         .unwrap();
     assert_eq!(provider.info().unwrap().donations.unwrap().names, None);
-    let refused = provider.register_name(&eco.code, None).unwrap_err();
+    let refused = provider.register_name(&eco.code, None, None).unwrap_err();
     assert_eq!(refused.code, Code::Declined);
 }

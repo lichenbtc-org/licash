@@ -951,6 +951,7 @@ fn a_provider_taking_donations_says_where_payers_reach_it() {
             min: Msat::sats(100),
             max: Msat::sats(1_000_000),
             names: None,
+            name_fee: Msat::ZERO,
         }),
         ..info
     };
@@ -982,9 +983,10 @@ fn a_provider_says_the_domain_of_the_lightning_addresses_it_serves() {
     // As a provider of an older version answers: none.
     let older: swaps::Donations = serde_json::from_value(donations.clone()).unwrap();
     assert_eq!(older.names, None);
+    assert_eq!(older.name_fee, Msat::ZERO);
     let serving = swaps::Donations {
         names: Some("swaps.example".into()),
-        ..older
+        ..older.clone()
     };
     let mut expected = donations;
     expected["names"] = json!("swaps.example");
@@ -1001,13 +1003,25 @@ fn a_provider_says_the_domain_of_the_lightning_addresses_it_serves() {
             "/.well-known/lnurlp/{name}/callback"
         )
     );
+    // Names for a fee: said, and none where free, as before.
+    let paid = swaps::Donations {
+        name_fee: Msat::sats(1_000),
+        ..serving.clone()
+    };
+    let value = serde_json::to_value(&paid).unwrap();
+    assert_eq!(value["name_fee_msat"], json!(1_000_000));
+    assert_eq!(json(&paid), paid);
     let asked = swaps::NameRequest {
         code: "licash1abc".into(),
+        payment: None,
     };
     assert_eq!(
         serde_json::to_value(&asked).unwrap(),
         json!({"code": "licash1abc"})
     );
+    let older: swaps::NameRequest = serde_json::from_value(json!({"code": "licash1abc"})).unwrap();
+    assert_eq!(older.code, asked.code);
+    assert!(older.payment.is_none());
     let named: swaps::Named = serde_json::from_value(json!({"name": "0123456789abcdef"})).unwrap();
     assert_eq!(named.name, "0123456789abcdef");
 }

@@ -647,6 +647,11 @@ impl Client {
         let provider = &self.provider;
         match (path, body) {
             (swaps::SWAPS_INFO, None) => Ok(json(&provider.info().unwrap())),
+            (swaps::NAMES, Some(body)) => {
+                let request: swaps::NameRequest = serde_json::from_slice(&body).unwrap();
+                let name = provider.register_name(&request.code, request.payment.as_ref(), None)?;
+                Ok(json(&swaps::Named { name }))
+            }
             (swaps::RECEIVES, Some(body)) => {
                 let request: ReceiveRequest = serde_json::from_slice(&body).unwrap();
                 let receiving = provider.receive(&request, None).await?;
@@ -712,6 +717,80 @@ impl Eco {
         wallet.add_hub(A).await.unwrap();
         (wallet, client)
     }
+}
+
+/// A wallet buys the Lightning Address of its code where a new one costs
+/// something: never past what it was told, paid once under its key
+/// however often asked, and registered unpaid since.
+#[tokio::test]
+async fn a_wallet_buys_its_lightning_address_once() {
+    let mut eco = Eco::new().await;
+    drop(eco.provider.take());
+    let wallet =
+        Wallet::open(&eco.dir.path().join("wallet.sqlite"), Link(eco.net.clone())).unwrap();
+    let provider = Provider::open(wallet, Config::default())
+        .unwrap()
+        .take_donations(
+            eco.node.clone(),
+            DonationTerms {
+                name_fee: Msat::sats(50),
+                ..DonationTerms::default()
+            },
+            "https://swaps.test",
+        )
+        .unwrap();
+    eco.provider = Some(Arc::new(provider));
+    let (wallet, _) = eco.client(0x65).await;
+    wallet
+        .receive(&eco.net.pay(A, &wallet.address(), 500))
+        .unwrap();
+    let code = wallet.payment_code(&[A.into()]).unwrap().licash.unwrap();
+    let name = licash_wallet::donation_name(&code);
+    let address = format!("{name}@swaps.test");
+    let held = || -> Msat { wallet.balance().unwrap().iter().map(|b| b.available).sum() };
+    let provider_held = || -> Msat {
+        let balance = eco.provider().wallet().balance().unwrap();
+        balance.iter().map(|b| b.available).sum()
+    };
+    let (before, theirs) = (held(), provider_held());
+    // Unpaid: declined.
+    let unpaid = wallet
+        .register_donation_name(PROVIDER, &code, "swaps.test")
+        .await;
+    assert!(format!("{unpaid:?}").contains("costs"), "{unpaid:?}");
+    // Costing more than told: nothing paid.
+    let key = [0x42; 32];
+    let dear = wallet
+        .buy_donation_name(PROVIDER, &code, "swaps.test", key, Msat::sats(49))
+        .await;
+    assert!(
+        matches!(dear, Err(licash_wallet::Error::FeeRose { .. })),
+        "{dear:?}"
+    );
+    assert_eq!(held(), before);
+    // Bought: paid once, the hub's fee on top.
+    let bought = wallet
+        .buy_donation_name(PROVIDER, &code, "swaps.test", key, Msat::sats(50))
+        .await
+        .unwrap();
+    assert_eq!(bought, address);
+    let spent = before - held();
+    assert!(spent > Msat::sats(50) && spent < Msat::sats(55), "{spent}");
+    assert_eq!(provider_held(), theirs + Msat::sats(50));
+    // Again under its key, as after a lost answer: handed over, not paid.
+    let again = wallet
+        .buy_donation_name(PROVIDER, &code, "swaps.test", key, Msat::sats(50))
+        .await
+        .unwrap();
+    assert_eq!(again, address);
+    assert_eq!(before - held(), spent);
+    // Registered: answered unpaid.
+    let registered = wallet
+        .register_donation_name(PROVIDER, &code, "swaps.test")
+        .await
+        .unwrap();
+    assert_eq!(registered, address);
+    assert_eq!(provider_held(), theirs + Msat::sats(50));
 }
 
 #[tokio::test]

@@ -47,7 +47,7 @@ use bitcoin::{
 use licash::{address::Address, amount::Msat, crypto::tagged_hash, spend::ChainProfile};
 use licash_onchain::silent::SpAddress;
 
-use crate::{Error, Transport, Wallet};
+use crate::{unavailable, Error, Transport, Wallet};
 
 /// The most hubs a code names that a payer reads.
 pub const MAX_HUBS: usize = 8;
@@ -730,16 +730,93 @@ impl<T: Transport> Wallet<T> {
     /// wallet's, at the provider at `provider` serving them under `domain`
     /// ([`licash_api::swaps::Donations::names`]): `name@domain`, its name
     /// [`donation_name`]. Again and again, as the provider keeps it already:
-    /// refused if it answers another name.
+    /// refused if it answers another name. Paying nothing, it is declined
+    /// where a new name costs something ([`Wallet::buy_donation_name`]),
+    /// and answered all the same for a name registered already.
     pub async fn register_donation_name(
         &self,
         provider: &str,
         code: &LicashCode,
         domain: &str,
     ) -> Result<String, Error> {
+        self.ask_donation_name(provider, code, domain, None).await
+    }
+
+    /// [`Wallet::register_donation_name`], paying the provider what a new
+    /// name costs there ([`licash_api::swaps::Donations::name_fee`]), at
+    /// most `most`, the hub's fee on top: paid once under `key`, which the
+    /// caller keeps before calling, and handed over again by any call
+    /// under it, never paid twice. Paid at a hub the provider swaps at
+    /// that this wallet trusts and holds that much at; nothing paid where
+    /// names are free.
+    pub async fn buy_donation_name(
+        &self,
+        provider: &str,
+        code: &LicashCode,
+        domain: &str,
+        key: [u8; 32],
+        most: Msat,
+    ) -> Result<String, Error> {
+        let provider = crate::hub_url(provider)?;
+        if self.sent_by_key(&key)?.is_none() {
+            let info: licash_api::swaps::Info =
+                self.get(&provider, licash_api::swaps::SWAPS_INFO).await?;
+            let fee = info.donations.as_ref().map_or(Msat::ZERO, |d| d.name_fee);
+            if fee.is_zero() {
+                return self.ask_donation_name(&provider, code, domain, None).await;
+            }
+            if fee > most {
+                return Err(Error::FeeRose {
+                    who: provider.clone(),
+                    agreed: most,
+                    asked: fee,
+                    reason: format!("{provider} asks {fee} for a Lightning Address, not {most}"),
+                });
+            }
+            let swapped: Vec<HubId> = info.hubs.iter().map(|h| HubId::of(&h.address)).collect();
+            for (url, hub) in self.hubs()? {
+                if !swapped.contains(&HubId::of(&hub.address)) {
+                    continue;
+                }
+                let paid = self
+                    .send_once(&url, &info.address, fee, None, Some(key), None, None)
+                    .await;
+                match paid {
+                    Err(Error::Insufficient { .. }) => continue,
+                    paid => {
+                        paid?;
+                        break;
+                    }
+                }
+            }
+        }
+        let Some(sent) = self.sent_by_key(&key)? else {
+            return Err(Error::Invalid(format!(
+                "not enough notes to pay {provider} for a Lightning Address at a hub it takes"
+            )));
+        };
+        if sent.state != crate::State::Done {
+            return Err(unavailable(
+                &provider,
+                "the payment for the Lightning Address is still under way",
+            ));
+        }
+        let payment = self.payment(&sent.id)?;
+        self.ask_donation_name(&provider, code, domain, Some(payment))
+            .await
+    }
+
+    async fn ask_donation_name(
+        &self,
+        provider: &str,
+        code: &LicashCode,
+        domain: &str,
+        payment: Option<licash_api::Payment>,
+    ) -> Result<String, Error> {
         let provider = crate::hub_url(provider)?;
         let asked = licash_api::swaps::NameRequest {
             code: code.to_string(),
+            payment,
         };
         let named: licash_api::swaps::Named = self
             .post(&provider, licash_api::swaps::NAMES, &asked)

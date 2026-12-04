@@ -100,7 +100,7 @@ pub const DONATE_CALLBACK: &str = "/v1/lnurlp/{code}/callback";
 
 /// Where a wallet registers the name of its Lightning Address of donations
 /// at a provider serving them ([`Donations::names`]): [`NameRequest`],
-/// answered [`Named`].
+/// answered [`Named`]. A new name costs [`Donations::name_fee`], if any.
 pub const NAMES: &str = "/v1/names";
 /// Where a provider serves the LNURL-pay request (LUD-16) of the Lightning
 /// Address `{name}@` its [`Donations::names`], and its invoices.
@@ -109,9 +109,15 @@ pub const NAMED_CALLBACK: &str = "/.well-known/lnurlp/{name}/callback";
 
 /// A wallet's code, to be paid donations at the Lightning Address of the
 /// name made of it ([`NAMES`]).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NameRequest {
     pub code: String,
+    /// A payment to the provider's address of at least its
+    /// [`Donations::name_fee`], for a new name: none for one registered
+    /// already, or where names are free. The same payment again registers
+    /// the same name, never another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment: Option<crate::Payment>,
 }
 
 /// The name a code's Lightning Address of donations is under, registered.
@@ -336,6 +342,14 @@ pub struct Donations {
     /// provider of an older version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<String>,
+    /// What a new name costs ([`NameRequest::payment`]): none if free, as
+    /// of a provider of an older version.
+    #[serde(rename = "name_fee_msat", default, skip_serializing_if = "is_free")]
+    pub name_fee: Msat,
+}
+
+fn is_free(fee: &Msat) -> bool {
+    fee.is_zero()
 }
 
 /// What a provider takes over Lightning for a wallet that asks

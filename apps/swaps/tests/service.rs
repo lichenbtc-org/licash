@@ -577,7 +577,10 @@ async fn a_codes_lightning_address_is_registered_and_answered_through_the_api() 
         .unwrap()
         .take_donations(
             Arc::new(Fake::new()),
-            licash_swaps::DonationTerms::default(),
+            licash_swaps::DonationTerms {
+                name_fee: Msat::ZERO,
+                ..Default::default()
+            },
             "https://swaps.test/",
         )
         .unwrap();
@@ -585,6 +588,7 @@ async fn a_codes_lightning_address_is_registered_and_answered_through_the_api() 
     let (_, info) = call(&router, swaps::SWAPS_INFO, None).await;
     let info: serde_json::Value = serde_json::from_slice(&info).unwrap();
     assert_eq!(info["donations"]["names"], "swaps.test", "{info}");
+    assert!(info["donations"].get("name_fee_msat").is_none(), "{info}");
     let lnurl = |path: String| {
         let router = router.clone();
         async move {
@@ -600,7 +604,11 @@ async fn a_codes_lightning_address_is_registered_and_answered_through_the_api() 
         answer["reason"].as_str().unwrap().contains("no such"),
         "{answer}"
     );
-    let body = serde_json::to_string(&swaps::NameRequest { code: code.clone() }).unwrap();
+    let body = serde_json::to_string(&swaps::NameRequest {
+        code: code.clone(),
+        payment: None,
+    })
+    .unwrap();
     let (status, named) = call(&router, swaps::NAMES, Some(&body)).await;
     assert_eq!(
         status,
@@ -627,10 +635,47 @@ async fn a_codes_lightning_address_is_registered_and_answered_through_the_api() 
     // Not a code.
     let body = serde_json::to_string(&swaps::NameRequest {
         code: "nonsense".into(),
+        payment: None,
     })
     .unwrap();
     let (status, _) = call(&router, swaps::NAMES, Some(&body)).await;
     assert!(status.is_client_error(), "{status}");
+}
+
+/// By default a new name costs 1,000 sat, as its info says: unpaid, it is
+/// declined, nothing registered.
+#[tokio::test]
+async fn a_new_lightning_address_is_paid_for_by_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let wallet = Wallet::create(
+        &dir.path().join("wallet.sqlite"),
+        &[6; 32],
+        ChainProfile::Core30DefaultRegtest,
+        Offline,
+    )
+    .unwrap();
+    let code = a_code(&wallet);
+    let provider = Provider::create(wallet, Config::default())
+        .unwrap()
+        .take_donations(
+            Arc::new(Fake::new()),
+            licash_swaps::DonationTerms::default(),
+            "https://swaps.test/",
+        )
+        .unwrap();
+    let router = licash_swaps_service::router(Arc::new(provider), Default::default());
+    let (_, info) = call(&router, swaps::SWAPS_INFO, None).await;
+    let info: serde_json::Value = serde_json::from_slice(&info).unwrap();
+    assert_eq!(info["donations"]["name_fee_msat"], 1_000_000, "{info}");
+    let body = serde_json::to_string(&swaps::NameRequest {
+        code,
+        payment: None,
+    })
+    .unwrap();
+    let (status, answer) = call(&router, swaps::NAMES, Some(&body)).await;
+    assert!(status.is_client_error(), "{status}");
+    let answer = String::from_utf8_lossy(&answer);
+    assert!(answer.contains("costs 1000"), "{answer}");
 }
 
 #[tokio::test]
