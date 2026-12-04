@@ -11,6 +11,7 @@ export LICASH_WALLET=./swaps/wallet.sqlite LICASH_WALLET_CHAIN=URL
 licash-wallet hub add https://hub-a.example
 licash-wallet hub add https://hub-b.example
 licash-wallet receive payment.json              # fund it at each hub
+licash-wallet lock claim --hub URL LOCK PREIMAGE  # or as `licash-hub mint` prints
 licash-swaps --data ./swaps address --chain URL # fund it on Bitcoin
 licash-wallet contract open https://hub-a.example  # protect its notes there
 licash-wallet contract open https://hub-b.example
@@ -474,6 +475,14 @@ Clients are as safe as with any provider; they may read the trust from the
 short margin `/v1/swaps/info` gives for that hub. Nothing of it is kept:
 dropped, swaps under way keep their expiries, and new ones take the full
 lead again.
+
+The operator of a hub funds its own provider there with no contract and no
+payment in: `licash-hub mint --to ADDRESS --sat N` (the provider's address,
+as `licash-swaps init` printed it) has the hub mint the notes, up to what it
+lent its contracts (see [the hub's reference](hub.md)), and prints the
+`licash-wallet lock claim` the provider's wallet takes them with, the
+provider stopped or beside it. Such notes are held on trust as any beyond
+what contracts protect, so `--trust-hub` covers them.
 
 With `--nostr-relay URL --announce-url URL`, the provider announces itself on
 Nostr relays for wallets to discover, under the key `/v1/swaps/info` names.

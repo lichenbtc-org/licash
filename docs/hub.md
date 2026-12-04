@@ -578,6 +578,27 @@ paying it. A hub that takes no deposits (`--deposit-sweep-address`) opens
 no contract and says so at startup: every contract's default returns the
 holder's reserve to a deposit of the hub's (below).
 
+What the hub lent, its operator may have it mint: `licash-hub mint --to
+ADDRESS --sat N` (with the hub's seed, beside the running hub) has it issue
+N sat of fresh notes to a wallet's address, such as its own swap
+provider's, as an own lock settled at once, and prints the `licash-wallet
+lock claim` that wallet takes them with. It mints no more, in all, than it
+lent its contracts whose F is buried (3 blocks and its funding depth) and
+unspent, the parts of their caps their holders did not fund; what it minted
+counts for good, so contracts ending lower what it may mint again, and none
+is clawed back. A hub that opens no contracts, or lends nothing (the
+default), mints only with `--beyond-lent`: notes no bitcoin of its own in a
+contract backs, on the operator's word. Nothing is minted when it opens a
+contract: only on this ask. The command writes the ask in `<data>/mint/`,
+tagged with a key of the seed, and the running hub (not a standby, not
+responding only) takes it within 2 seconds, unless it is older than 10
+minutes, and answers there; the ask is withdrawn if the hub does not take
+it in `--wait` seconds (60). What it minted is in `hub.sqlite` (`minted`,
+with each lock and preimage): asked again under that preimage, as after a
+restart midway, it mints nothing more, and a lock it minted and did not
+settle yet is settled when it starts. The ledger counts the notes as issued
+to holders, as the payouts watch does.
+
 For a wallet to choose a hub by before it pays a deposit, `/v1/info` also
 says, under `contracts`, `funds`: the most it lends of one contract's cap
 now, and `full: true` while a new opening is refused (as many contracts
@@ -1711,6 +1732,9 @@ Before starting it:
   time it cited the spend. Nothing else of the ledger changes, and a
   release of before still opens the file; the unlocks of what it releases
   meanwhile are kept at the next start of this one.
+- The first start of this release adds to `hub.sqlite` the component
+  `minted`, empty: no release before minted (`licash-hub mint`). A release
+  before still opens the file, and ignores it.
 - A Core login of the hub's limited by `-rpcwhitelist` needs, with
   `--contracts`, `listtransactions`, `getmempoolentry` and
   `abandontransaction` too (above). Without `listtransactions` its operator
