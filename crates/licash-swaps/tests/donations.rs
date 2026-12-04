@@ -306,7 +306,7 @@ async fn donations_are_asked_within_the_terms_and_what_the_provider_holds() {
         Code::Invalid
     );
     assert!(provider.donation_range(&foreign.to_string()).is_err());
-    // A provider asking no fee pays the hub's itself: the payee gets all.
+    // A provider asking no fee would pay the hub's itself: declined.
     let mut free = Eco::new().await;
     free.restart_with(DonationTerms {
         fee: Fee {
@@ -315,26 +315,19 @@ async fn donations_are_asked_within_the_terms_and_what_the_provider_holds() {
         },
         ..TERMS
     });
-    let (_, hash) = free.donate(100).await;
-    free.pay(hash, 40);
-    free.follow().await;
-    assert_eq!(free.state(&hash), DonationState::Settled);
-    assert_eq!(free.held(), Msat::sats(HELD - 100 - 1));
-    assert_eq!(free.collected().await, Msat::sats(100));
-    // All it holds, which leaves nothing for the hub's fee on top.
-    let all = Msat::sats(HELD - 100 - 1);
-    assert_eq!(free.provider().donation_range(&free.code).unwrap().1, all);
-    let short = free
-        .provider()
-        .donate(&free.code, all, None)
-        .await
-        .unwrap_err();
-    assert_eq!(short.code, Code::Declined);
+    let costly = free.provider().donate(&free.code, Msat::sats(100), None);
+    let costly = costly.await.unwrap_err();
+    assert_eq!(costly.code, Code::Declined);
     assert_eq!(
-        short.message,
-        "the provider holds too little at the hubs of this code to pay 899 sat now: \
-         give less, or try again later"
+        costly.message,
+        "the hub's fee on paying 100 sat to this code, 1 sat, is more than the \
+         provider's fee of 0 sat on a donation of 100 sat: give more"
     );
+    assert_eq!(free.held(), Msat::sats(HELD));
+    // All it holds, its fee paying the hub's on what is left.
+    let all = Msat::sats(HELD);
+    assert_eq!(eco.provider().donation_range(&eco.code).unwrap().1, all);
+    eco.provider().donate(&eco.code, all, None).await.unwrap();
     // A provider taking no donations declines them.
     let wallet = Wallet::create(
         &eco.dir.path().join("none.sqlite"),
@@ -358,10 +351,12 @@ async fn donations_are_asked_within_the_terms_and_what_the_provider_holds() {
     assert!(refused.is_err());
 }
 
-/// A hub charging more on paying the payee than the provider's fee: the
-/// donation is paid on all the same, the difference the provider's.
+/// The provider never pays the hub more than its fee on a donation: one
+/// whose hub asks more on paying the payee is declined, and one whose hub
+/// raised its fee past it since is canceled before it is paid, its payer's
+/// HTLCs given back.
 #[tokio::test]
-async fn a_donation_is_paid_on_when_the_hubs_fee_is_more_than_the_providers() {
+async fn a_donation_is_never_paid_on_for_more_than_the_providers_fee() {
     let mut eco = Eco::new().await;
     // 0.5 sat and 0.1%: 0.6 sat of 100, under the hub's 1.
     eco.restart_with(DonationTerms {
@@ -371,19 +366,24 @@ async fn a_donation_is_paid_on_when_the_hubs_fee_is_more_than_the_providers() {
         },
         ..TERMS
     });
+    let costly = eco.provider().donate(&eco.code, Msat::sats(100), None);
+    assert_eq!(costly.await.unwrap_err().code, Code::Declined);
+    // 2 sat, over the hub's 1, until the hub asks 3.
+    eco.restart();
     let (_, hash) = eco.donate(100).await;
-    let donation = eco.provider().donation(&hash).unwrap().unwrap();
-    assert_eq!(donation.amount, Msat::from_msat(99_400));
+    eco.net.refee(
+        A,
+        Fee {
+            base: Msat::sats(3),
+            ppm: 0,
+        },
+    );
     eco.pay(hash, 40);
     eco.follow().await;
-    assert_eq!(eco.state(&hash), DonationState::Settled);
-    assert_eq!(eco.node.held(hash), Some((HeldState::Settled, 100_000)));
-    // The payee collects it whole; the provider paid the hub's fee.
-    assert_eq!(eco.collected().await, Msat::from_msat(99_400));
-    assert_eq!(
-        eco.held(),
-        Msat::sats(HELD) - Msat::from_msat(99_400) - Msat::sats(1)
-    );
+    assert_eq!(eco.state(&hash), DonationState::Canceled);
+    assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Canceled);
+    assert_eq!(eco.held(), Msat::sats(HELD));
+    assert_eq!(eco.collected().await, Msat::ZERO);
 }
 
 #[tokio::test]

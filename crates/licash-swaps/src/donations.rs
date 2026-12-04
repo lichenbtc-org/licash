@@ -67,9 +67,8 @@ pub const METADATA: &str = r#"[["text/plain","A donation to a Licash wallet"]]"#
 /// What the provider takes donations on, as its operator set it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DonationTerms {
-    /// Its fee on each donation, taken from it. The hub's fee on paying
-    /// the payee is the provider's, whatever it comes to: this fee is
-    /// what pays for it.
+    /// Its fee on each donation, taken from it: what pays the hub's fee on
+    /// paying the payee, a donation whose hub asks more refused.
     pub fee: Fee,
     /// The least and the most donated at once.
     pub min: Msat,
@@ -81,8 +80,11 @@ pub struct DonationTerms {
 impl Default for DonationTerms {
     fn default() -> Self {
         Self {
+            // Over a default hub's 2 sat to keep a payment, its fees on
+            // the notes spent and made, and its rate on a few thousand sat
+            // spent.
             fee: Fee {
-                base: Msat::sats(2),
+                base: Msat::sats(3),
                 ppm: 5_000,
             },
             min: Msat::sats(100),
@@ -532,12 +534,20 @@ impl<T: Transport> Provider<T> {
                 Ok(url) => url,
                 Err(why) => return self.cancel(receiver, hash, &why.message).await,
             };
-            if let Err(e) = self
+            // Never more to the hub than the provider's fee: a hub raising
+            // its fee since is refused, and the payer's HTLCs given back.
+            let paid = self
                 .wallet
-                .pay_code_keyed(&url, &payee, donation.amount, *hash)
-                .await
-            {
-                tracing::info!(hash = %hex::encode(hash), "donation payment not done yet: {e}");
+                .pay_code_keyed_within(&url, &payee, donation.amount, *hash, Some(fee))
+                .await;
+            match paid {
+                Err(e @ licash_wallet::Error::FeeRose { .. }) => {
+                    return self.cancel(receiver, hash, &e.to_string()).await;
+                }
+                Err(e) => {
+                    tracing::info!(hash = %hex::encode(hash), "donation payment not done yet: {e}");
+                }
+                Ok(_) => {}
             }
             // As the wallet recorded it, whatever the call returned.
             return match self.wallet.sent_by_key(hash)?.map(|s| s.state) {
@@ -588,9 +598,10 @@ impl<T: Transport> Provider<T> {
     }
 
     /// The hub to pay `amount` at to the payee of `code`, the donation of
-    /// `asks` its fee `fee` taken: refused if that leaves nothing, or if
-    /// the provider holds too little at the code's hubs. The hub's fee on
-    /// paying is the provider's, whatever it comes to.
+    /// `asks` its fee `fee` taken: refused if that leaves nothing, if the
+    /// provider holds too little at the code's hubs, or if the hub's fee on
+    /// paying it, what it asks to keep the payment included, is more than
+    /// `fee`, which pays it: the provider never pays more than it took.
     fn payable(
         &self,
         code: &LicashCode,
@@ -614,6 +625,15 @@ impl<T: Transport> Provider<T> {
                      give less, or try again later"
                 ))
             })?;
+        let hub_fee = (self.wallet)
+            .send_fee(&url, amount)
+            .map_err(crate::refused)?;
+        if hub_fee > fee {
+            return Err(declined(format!(
+                "the hub's fee on paying {amount} to this code, {hub_fee}, is more than the \
+                 provider's fee of {fee} on a donation of {asks}: give more"
+            )));
+        }
         Ok(url)
     }
 

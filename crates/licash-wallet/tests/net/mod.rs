@@ -266,6 +266,18 @@ impl Net {
         site.hub = Some(Arc::new(hub));
     }
 
+    /// Restart the hub at `url`, charging `fee` on spends and in each
+    /// branch of a lock from now on.
+    #[allow(dead_code)]
+    pub fn refee(&self, url: &str, fee: Fee) {
+        {
+            let mut sites = self.sites.lock().unwrap();
+            let policy = &mut sites.get_mut(url).unwrap().policy;
+            (policy.spend, policy.lock, policy.refund) = (fee, fee, fee);
+        }
+        self.restart(url);
+    }
+
     /// The next request to `path` fails so.
     pub fn fail(&self, path: &'static str, fault: Fault) {
         self.faults.lock().unwrap().push((path, fault));
