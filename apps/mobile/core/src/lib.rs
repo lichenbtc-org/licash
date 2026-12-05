@@ -5,15 +5,30 @@
 //! What a user sees is notes at hubs, and coins paid on Bitcoin to the
 //! wallet's silent payment address, which [`Wallet::move_to_licash`] turns
 //! into notes. One payment code ([`Wallet::payment_code`]) takes both.
+//!
+//! The `native` feature (on by default) is the wallet object, the Tor and
+//! relay networking and the UniFFI bindings. Without it the crate is the
+//! records and the [`history`] alone, over the SDK's wallet on any
+//! transport, to build for a browser (wasm32).
 
+pub mod history;
+
+#[cfg(feature = "native")]
 mod chain;
+#[cfg(feature = "native")]
 mod log;
+#[cfg(feature = "native")]
 mod tor;
+#[cfg(feature = "native")]
 mod wallet;
 
+#[cfg(feature = "native")]
 pub use chain::{ChainError, ChainSource};
+#[cfg(feature = "native")]
 pub use log::{set_logger, Logger};
+#[cfg(feature = "native")]
 pub use tor::TorClient;
+#[cfg(feature = "native")]
 pub use wallet::{
     backup_file_most, find_backup, state_bundle_most, wallet_exists, AppTerms, BalancePoint,
     BalanceSample, Bridge, BridgeAccount, BridgeApp, BridgeLine, BridgeTopUp, BudgetPeriod,
@@ -21,10 +36,12 @@ pub use wallet::{
     HubExport, ImportSource, ImportedNotes, StatEvent, Stats, TopUpRules, Unlink, Wallet, Way,
 };
 
+#[cfg(feature = "native")]
 uniffi::setup_scaffolding!();
 
 /// The networks a wallet can be of. Every one but Bitcoin is for testing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum Network {
     Bitcoin,
@@ -44,6 +61,7 @@ impl Network {
         }
     }
 
+    #[cfg(feature = "native")]
     fn of(profile: licash::spend::ChainProfile) -> Self {
         use licash::spend::ChainProfile::*;
         match profile {
@@ -56,7 +74,7 @@ impl Network {
 }
 
 /// The name the light client knows `network` by.
-#[uniffi::export]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn chain_name(network: Network) -> String {
     match network {
         Network::Bitcoin => "bitcoin",
@@ -70,13 +88,14 @@ pub fn chain_name(network: Network) -> String {
 /// The seconds a block of `network` takes: what the app says a count of
 /// blocks lasts in. 600 on Bitcoin's networks, 30 on Mutinynet. Protocol
 /// windows and margins are counted in blocks, the same on each.
-#[uniffi::export]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn block_seconds(network: Network) -> u32 {
     network.profile().block_seconds()
 }
 
 /// What went wrong, as the app tells its user.
-#[derive(Debug, thiserror::Error, uniffi::Error, serde::Serialize)]
+#[derive(Debug, thiserror::Error, serde::Serialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Error))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LicashError {
     /// Not something the wallet can do: as the user asked it, never.
@@ -160,6 +179,7 @@ impl From<licash_wallet::Error> for LicashError {
 
 impl LicashError {
     /// `e`, a wallet's error if it is one, else as `other`.
+    #[cfg(feature = "native")]
     fn from_any(e: anyhow::Error, other: fn(String) -> Self) -> Self {
         match e.downcast::<licash_wallet::Error>() {
             Ok(e) => e.into(),
@@ -173,6 +193,7 @@ impl LicashError {
         }
     }
 
+    #[cfg(feature = "native")]
     fn failed(reason: impl ToString) -> Self {
         Self::Failed {
             reason: reason.to_string(),
@@ -181,7 +202,8 @@ impl LicashError {
 }
 
 /// A hub the wallet trusts.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Hub {
     pub url: String,
     /// Its fee on a payment: `base` plus `ppm` millionths of it.
@@ -209,9 +231,8 @@ pub struct Hub {
 /// The recovery contracts a hub opens, as its info says. A contract locks
 /// the hub's collateral on Bitcoin behind the wallet's notes there, up to
 /// `cap`: if the hub fails them, the wallet recovers them from it.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct ContractTerms {
     /// The least of the notes at the hub one protects, in sat: its
     /// range's least cap.
@@ -228,21 +249,22 @@ pub struct ContractTerms {
     pub range: Option<ContractRange>,
     /// The most of a contract's cap the hub lends now, in sat, as it last
     /// said: none if it did not, as hubs before any did.
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub funds: Option<u64>,
     /// Whether it refuses new contracts now, as it last said.
-    #[uniffi(default = false)]
+    #[cfg_attr(feature = "native", uniffi(default = false))]
     pub full: bool,
     /// The most blocks a recovery without the hub takes, its windows as
     /// the hub chose them ([`licash_api::ContractWindows::exit_blocks`]):
     /// none if it did not say, as hubs before any chose them.
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub exit_blocks: Option<u32>,
 }
 
 /// Whether a hub has room for a new contract, as it last said
 /// ([`contract_room`]): a hint to choose a hub by, not a promise.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum HubRoom {
     /// It opens them, as far as it says, or says nothing of it.
@@ -257,7 +279,7 @@ pub enum HubRoom {
 /// Whether the hub offering `terms` has room for a new contract now, as
 /// it last said: what a wallet goes by before a deposit is paid for one.
 /// Open unless it says otherwise.
-#[uniffi::export]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn contract_room(terms: ContractTerms) -> HubRoom {
     let sat = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
     match licash_api::Room::of(terms.full, terms.funds.map(sat)) {
@@ -269,9 +291,8 @@ pub fn contract_room(terms: ContractTerms) -> HubRoom {
 
 /// The caps and durations a hub lets a wallet choose for a contract, and
 /// what each costs ([`contract_price`]).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct ContractRange {
     /// The most of the notes at the hub one protects, in sat: at least,
     /// at most.
@@ -337,7 +358,7 @@ impl ContractRange {
 /// and 100 sat ([`licash_wallet::SwapLimits::usual`]). Payments asked by
 /// the owner may cost more, once she sees it said so; those the wallet
 /// makes by itself never do.
-#[uniffi::export]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn usual_fee_msat(amount_msat: u64) -> u64 {
     licash_wallet::SwapLimits::usual(msat(amount_msat))
         .fee
@@ -362,6 +383,7 @@ pub(crate) const fn onchain(sat: u64) -> licash_wallet::Msat {
 
 /// Refused for holding `held` at a hub, which pays nothing of what was
 /// asked.
+#[cfg(feature = "native")]
 pub(crate) fn insufficient(held: licash_wallet::Msat) -> LicashError {
     LicashError::Insufficient {
         needed_msat: held.msat().saturating_add(1),
@@ -372,15 +394,14 @@ pub(crate) fn insufficient(held: licash_wallet::Msat) -> LicashError {
 /// What opening a contract within `range` protecting up to `cap` sat over
 /// `blocks` costs, in sat, `funded` of it hers: as its hub prices it (her
 /// part, paid beside it, is not in it).
-#[uniffi::export]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn contract_price(range: ContractRange, cap: u64, blocks: u32, funded: u64) -> u64 {
     range.api().price(sat32(cap), blocks, sat32(funded))
 }
 
 /// What opening a contract costs besides its holder's reserve, itemized.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct ContractFee {
     /// The hub's fixed fee.
     pub opening: u64,
@@ -393,7 +414,7 @@ pub struct ContractFee {
 
 /// What opening a contract within `range` of `cap` sat over `blocks`,
 /// `funded` of it hers, costs besides her reserve, itemized.
-#[uniffi::export]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn contract_fee(range: ContractRange, cap: u64, blocks: u32, funded: u64) -> ContractFee {
     let fee = range.api().fee(sat32(cap), blocks, sat32(funded));
     ContractFee {
@@ -406,22 +427,21 @@ pub fn contract_fee(range: ContractRange, cap: u64, blocks: u32, funded: u64) ->
 /// The smallest cap a contract within `range` may have of `sat` at least,
 /// in sat: `sat` itself, or the least, or under 512 sat more (a cap whose
 /// payout pays exactly what the hub locks). None past the most.
-#[uniffi::export]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn contract_cap_at_least(range: ContractRange, sat: u64) -> Option<u64> {
     range.api().cap_at_least(sat).map(u64::from)
 }
 
 /// The most a contract within `range` protects, paid from a coin of
 /// `coin` sat: the largest cap it covers, none if less than the least.
-#[uniffi::export]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn contract_max_cap(range: ContractRange, coin: u64) -> Option<u64> {
     range.api().max_cap_for(coin).map(u64::from)
 }
 
 /// The contract a coin pays for whole: its cap, and her part of it.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct ContractFit {
     pub cap: u64,
     pub funded: u64,
@@ -436,8 +456,9 @@ pub struct ContractFit {
 /// nothing of it but what makes a cap. No change comes back from a coin,
 /// so what its contract does not take, it does not take. None if no
 /// contract does.
+#[cfg(feature = "native")]
 #[allow(clippy::too_many_arguments)]
-#[uniffi::export]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn contract_fit(
     range: ContractRange,
     blocks: u32,
@@ -471,7 +492,8 @@ pub fn contract_fit(
 /// What a holder's funding of `wanted` sat rounds down to: as much as her
 /// hub's `denominations` make in `notes` notes, those a claim names should
 /// the hub never issue them.
-#[uniffi::export]
+#[cfg(feature = "native")]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn contract_fundable(denominations: Vec<u64>, notes: u32, wanted: u64) -> u64 {
     let notes = usize::try_from(notes).unwrap_or(usize::MAX);
     licash_contracts::holder::fundable(&denominations, notes, wanted)
@@ -483,9 +505,8 @@ fn sat32(sat: u64) -> u32 {
 }
 
 /// A fee: `base_msat` plus `ppm` millionths of what it is on.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Rate {
     pub base_msat: u64,
     pub ppm: u64,
@@ -494,9 +515,8 @@ pub struct Rate {
 /// All a hub charges on notes: on a payment and in each branch of a lock,
 /// and for each note it makes for others than the hub, in thousandths of
 /// a sat.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Fees {
     pub spend: Rate,
     pub lock: Rate,
@@ -506,7 +526,8 @@ pub struct Fees {
 
 /// A hub charging more than the wallet agreed to pay it
 /// ([`Wallet::fees_raised`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct FeesRaised {
     pub hub: String,
     /// What it charges now, as the wallet last heard.
@@ -518,7 +539,8 @@ pub struct FeesRaised {
 
 /// A note optimization, previewed with no `id` or completed with one.
 /// `value` is reminted, not paid away; only `fee` leaves the balance.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct NoteOptimization {
     pub id: Option<String>,
     pub hub: String,
@@ -528,16 +550,16 @@ pub struct NoteOptimization {
     pub notes_after: u64,
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Range {
     pub min: u64,
     pub max: u64,
 }
 
 /// A hub announced on Nostr, not used yet.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct FoundHub {
     /// The name it announced itself under, if any.
     pub name: Option<String>,
@@ -546,7 +568,8 @@ pub struct FoundHub {
 }
 
 /// What looking for hubs on Nostr found ([`Wallet::find_hubs`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct HubsFound {
     /// Those answering, not used yet.
     pub hubs: Vec<FoundHub>,
@@ -560,15 +583,15 @@ pub struct HubsFound {
 /// The relays to look for hubs and swap providers on besides those the
 /// hubs used name: relays that serve readers over Tor, the onion services
 /// among them only if `tor`. None on regtest, whose services are local.
-#[uniffi::export]
+#[cfg(feature = "native")]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn default_relays(network: Network, tor: bool) -> Vec<String> {
     licash_nostr::default_relays(network.profile().name(), tor)
 }
 
 /// What the wallet holds: in notes in msat, on Bitcoin in sat.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Balance {
     /// In notes, to pay with.
     pub notes_msat: u64,
@@ -595,17 +618,18 @@ pub struct Balance {
     /// spend until it ends. Counted from when its price is paid until it
     /// is over or a forced close of it spends the reserve on its fees.
     /// Not in balance samples, which predate it.
-    #[uniffi(default = 0)]
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
     pub reserved: u64,
     /// Of `kept`, the coin held back for the fees of a forced close while
     /// a contract runs, best effort: not offered for a contract nor moved
     /// to notes on its own. Not in balance samples, which predate it.
-    #[uniffi(default = 0)]
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
     pub fees: u64,
 }
 
 /// A recovery contract with a hub, as the wallet keeps it.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Contract {
     /// Its id, in hex.
     pub id: String,
@@ -627,7 +651,7 @@ pub struct Contract {
     pub price: u64,
     /// Her reserve in it, of its price, in sat, as its terms quote it:
     /// hers, not a fee. None if its stored terms cannot be read here.
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub reserve: Option<u64>,
     /// What she funded of it herself, in sat, paid from that coin beside
     /// the price: issued her as notes at its hub once its funding is
@@ -656,9 +680,8 @@ pub struct Contract {
 
 /// What an opening sent to and got from its hub so far: `bytes` in
 /// `seconds`, of about `expected` in all.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Transfer {
     pub bytes: u64,
     pub seconds: u64,
@@ -667,7 +690,8 @@ pub struct Transfer {
 
 /// What a contract being opened waits on now, in order: each step done
 /// as the wallet last saw it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OpeningStep {
     /// The hub's terms, for the wallet's open.
@@ -690,7 +714,8 @@ pub enum OpeningStep {
 }
 
 /// How far a payout has come, step by step, as the wallet last saw it.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct PayoutSteps {
     /// The wallet's notes locked for the provider at the hub: none before.
     pub lock: Option<LockStep>,
@@ -717,7 +742,8 @@ pub struct PayoutSteps {
 }
 
 /// Where the notes a payout locked stand.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum LockStep {
     /// Asked of the hub, not certified yet.
@@ -733,7 +759,8 @@ pub enum LockStep {
 }
 
 /// Where a contract stands.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContractState {
     /// Being opened with its hub.
@@ -752,7 +779,8 @@ pub enum ContractState {
 }
 
 /// Signed financial layout and technical details, fetched on request.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct ContractInspection {
     pub address: String,
     pub locked: u64,
@@ -769,7 +797,8 @@ pub struct ContractInspection {
 }
 
 /// What opening a contract at a hub costs now, and what pays it.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct ContractQuote {
     pub hub: String,
     /// In sat, from one coin of the wallet's on Bitcoin.
@@ -819,7 +848,8 @@ pub struct ContractQuote {
 
 /// The contract offered for the wallet's bitcoin, or why none is
 /// ([`Wallet::contract_offer`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContractOffer {
     Quoted { quote: ContractQuote },
@@ -829,7 +859,8 @@ pub enum ContractOffer {
 /// Why no contract is offered for the wallet's largest free coin on
 /// Bitcoin, as far as the wallet knows: what the app may say of it, and
 /// nothing it did not find.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NoOffer {
     /// No free coin: the only one is held back for a forced close's fees.
@@ -853,7 +884,8 @@ pub enum NoOffer {
 }
 
 /// A coin of the wallet's on Bitcoin.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct DepositCoin {
     /// As `txid:vout`.
     pub outpoint: String,
@@ -861,7 +893,8 @@ pub struct DepositCoin {
 }
 
 /// What the wallet holds at one hub it trusts, in msat.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Holding {
     pub hub: String,
     /// To pay with.
@@ -871,7 +904,8 @@ pub struct Holding {
 }
 
 /// How many notes of one denomination the wallet can pay with at a hub.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Notes {
     pub hub: String,
     pub denomination_msat: u64,
@@ -881,7 +915,8 @@ pub struct Notes {
 /// A Lightning invoice to pay from notes at `hub`: `amount` it asks, and
 /// `fee`, all paying it costs on top, with the notes held now. Paid by
 /// `provider` for a lock of notes at `hub`: hubs pay no invoices.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct InvoiceQuote {
     pub hub: String,
     pub amount_msat: u64,
@@ -893,14 +928,15 @@ pub struct InvoiceQuote {
 /// The wallet's static address of donations ([`crate::Wallet::
 /// donation_address`]): an LNURL any Lightning wallet pays, through a swap
 /// provider that pays each donation in notes, less its fee.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct DonationAddress {
     /// The LNURL, upper case, as a QR code holds it best.
     pub lnurl: String,
     /// The same address as a Lightning Address, `name@domain`, to write
     /// or copy: once registered at the provider and resolved there
     /// ([`crate::Wallet::keep_donation_address`]), else none.
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub address: Option<String>,
     /// The provider's URL, and the name it announced, if any.
     pub provider: String,
@@ -919,13 +955,14 @@ pub struct DonationAddress {
     pub reachable: bool,
     /// What a new Lightning Address costs at the provider, paid only when
     /// asked ([`crate::Wallet::buy_donation_address`]): 0 if free.
-    #[uniffi(default = 0)]
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
     pub name_fee_msat: u64,
 }
 
 /// A swap provider paying a Lightning invoice from its own node for a lock
 /// of notes ([`InvoiceQuote`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct ViaProvider {
     /// Its URL, and the name it announced, if any.
     pub url: String,
@@ -944,7 +981,8 @@ pub struct ViaProvider {
 /// it costs on top: the miners of the claim of the provider's coin, the
 /// provider's fee, its coin's miners in it, and the hub's
 /// ([`Wallet::payout_quote`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct PayoutQuote {
     pub address: String,
     pub amount: u64,
@@ -967,7 +1005,8 @@ pub struct PayoutQuote {
 /// What moving notes from one of the wallet's hubs to another costs
 /// through `provider` ([`Wallet::move_offers`]): `amount` reaching `to`,
 /// and `fee` on top, the provider's and `lock_fee`, the hub's at `from`.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct MoveQuote {
     pub from: String,
     pub to: String,
@@ -986,7 +1025,8 @@ pub struct MoveQuote {
 /// at `hub`, with `fee`, all it costs on top: the hub's, and on a swap
 /// bringing notes there first, `swapped` from `swap_from`, the provider's
 /// and the lock's.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct PayQuote {
     pub hub: String,
     pub amount_msat: u64,
@@ -1006,7 +1046,8 @@ pub struct PayQuote {
 /// A way of paying a payment code ([`Wallet::pay_offers`]): through the
 /// swap provider at `provider`, if a swap brings what the wallet lacks at
 /// the payee's hub first.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct PayOffer {
     pub provider: Option<String>,
     /// The name it announced itself under, if any.
@@ -1020,7 +1061,8 @@ pub struct PayOffer {
 /// plain address on Bitcoin in it, for payers that take no codes, and
 /// `silent`, its silent payment address, if a hub trusted finds payments
 /// to it.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Code {
     pub text: String,
     pub qr: String,
@@ -1029,7 +1071,8 @@ pub struct Code {
 }
 
 /// What a text scanned or pasted is.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Scanned {
     /// A payment code: to pay, `amount` if it says.
@@ -1067,7 +1110,8 @@ pub enum Scanned {
 /// What the payee of an LNURL-pay code or a Lightning Address takes, as its
 /// service answered ([`Wallet::lnurl_pay`]): handed back as is to ask it for
 /// an invoice ([`Wallet::lnurl_invoice`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct LnurlPay {
     /// The Lightning Address, or the service's host.
     pub payee: String,
@@ -1082,6 +1126,7 @@ pub struct LnurlPay {
 }
 
 impl LnurlPay {
+    #[cfg(feature = "native")]
     fn of(pay: licash_wallet::LnurlPayRequest) -> Self {
         LnurlPay {
             min_msat: pay.min_msat,
@@ -1093,6 +1138,7 @@ impl LnurlPay {
         }
     }
 
+    #[cfg(feature = "native")]
     fn request(&self) -> licash_wallet::LnurlPayRequest {
         licash_wallet::LnurlPayRequest {
             callback: self.callback.clone(),
@@ -1107,7 +1153,8 @@ impl LnurlPay {
 
 /// A Lightning invoice the wallet asked a hub for, to be paid with
 /// ([`Wallet::ask_invoice`]), and where it stands.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct LightningInvoice {
     /// Its payment hash, in hex: to follow it by.
     pub hash: String,
@@ -1127,9 +1174,8 @@ pub struct LightningInvoice {
 /// The notes one line of the history spent, and those it made the
 /// wallet's ([`Wallet::notes_of`]), the largest first, and whom those spent
 /// paid.
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct NotesOf {
     pub spent: Vec<NoteLine>,
     pub made: Vec<NoteLine>,
@@ -1139,7 +1185,8 @@ pub struct NotesOf {
 }
 
 /// Part of what the notes a line of the history spent pay.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct NotesPaid {
     pub to: PaidTo,
     pub hub: String,
@@ -1149,7 +1196,8 @@ pub struct NotesPaid {
 }
 
 /// Whom a part of a payment pays.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum PaidTo {
     /// Its payee: a person, a provider, or the hub paying an invoice.
@@ -1163,7 +1211,8 @@ pub enum PaidTo {
 }
 
 /// A note the wallet holds or held.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct NoteLine {
     /// Its identifier at its hub, in hex: the same once unlinked.
     pub id: String,
@@ -1185,7 +1234,8 @@ pub struct NoteLine {
 
 /// Whether a note's hub can tell which payment it came from when it is
 /// spent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum Linking {
     /// As issued: its hub can tell. The wallet unlinks it next time.
@@ -1197,7 +1247,8 @@ pub enum Linking {
 }
 
 /// A payment made.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Paid {
     pub id: String,
     pub amount_msat: u64,
@@ -1213,7 +1264,8 @@ pub struct Paid {
 }
 
 /// One line of the wallet's history.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Activity {
     pub id: String,
     pub kind: Kind,
@@ -1227,22 +1279,23 @@ pub struct Activity {
     pub at: Option<i64>,
     /// What it says it was for: the memo of an invoice paid or asked for,
     /// or the note of a payment made or taken.
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub memo: Option<String>,
     /// Who paid it, as they proved to this wallet alone: their payment
     /// code, of a payment taken whose note shared it. A contact's if
     /// [`Wallet::contact_of`] finds one.
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub from: Option<String>,
     /// The label of the extra code it was paid at ([`Wallet::codes`]),
     /// whence it was paid on to the wallet, its hub's fee taken.
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub code: Option<String>,
 }
 
 /// An extra code of the wallet ([`Wallet::add_code`]): a code of keys of
 /// its own, that no one can tell is the wallet's or another code's.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct ExtraCode {
     /// Its number, from 1: the same code again, from the same seed.
     pub index: u32,
@@ -1258,7 +1311,8 @@ pub struct ExtraCode {
     pub fees_msat: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Sent,
@@ -1290,7 +1344,8 @@ pub enum Kind {
     Closed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Done,
@@ -1299,7 +1354,8 @@ pub enum State {
 }
 
 /// More of one line of the history ([`Wallet::details`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Details {
     /// A payment in notes, at `hub`.
@@ -1404,7 +1460,8 @@ pub enum Details {
 }
 
 /// A transaction on Bitcoin, as far as the wallet looked.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Onchain {
     pub txid: String,
     /// Paid to its miners, if the wallet knows.
@@ -1419,7 +1476,7 @@ pub struct Onchain {
 /// [`Details`] and its [`NotesOf`], `null` where not known. It holds its
 /// ids, hubs, invoice, address and payer, and its notes' ids: whoever
 /// reads it can tell it is this wallet's.
-#[uniffi::export]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn activity_json(
     activity: Activity,
     details: Option<Details>,
@@ -1442,7 +1499,7 @@ pub fn activity_json(
 
 /// The block explorer of `network`, to show a transaction at
 /// `{explorer}/tx/{txid}`: none for regtest.
-#[uniffi::export]
+#[cfg_attr(feature = "native", uniffi::export)]
 pub fn explorer(network: Network) -> Option<String> {
     match network {
         Network::Bitcoin => Some("https://mempool.space".into()),
@@ -1453,7 +1510,8 @@ pub fn explorer(network: Network) -> Option<String> {
 }
 
 /// How far the app's Tor client is in connecting to the Tor network.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct TorStatus {
     /// Of the way, 0 to 100.
     pub percent: u8,
@@ -1466,9 +1524,8 @@ pub struct TorStatus {
 }
 
 /// How far looking for payments on Bitcoin got.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Scan {
     /// The wallet's first block, where looking started: 0 if unknown.
     pub from: u32,

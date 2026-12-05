@@ -5,11 +5,10 @@
 use std::sync::PoisonError;
 
 use licash_nostr::wallet::{hub_relays, swap_providers_with, SwapProvider};
-use licash_transport::Http;
 use licash_wallet::{Msat, Swap, SwapLimits, SwapQuote, SwapState};
 
 use super::Wallet;
-use crate::{insufficient, Activity, Details, Kind, LicashError, MoveQuote, State};
+use crate::{history::swap_activity, insufficient, Activity, LicashError, MoveQuote};
 
 /// Rounds of asking a provider again to fit a move of all the notes at a
 /// hub to what its lock spends there.
@@ -104,7 +103,7 @@ impl Wallet {
                 Some(crate::msat(most)),
             );
             match self.operation(moving) {
-                Ok(swap) => return Ok(activity(&swap, self.swap_lock_fee(&swap)?)),
+                Ok(swap) => return Ok(swap_activity(&swap, self.swap_lock_fee(&swap)?)),
                 Err(e) => {
                     // Newest first: the one this attempt recorded, if any.
                     let swaps = self.wallet.swaps()?;
@@ -113,7 +112,7 @@ impl Wallet {
                         // Under way: it is followed, never replaced.
                         Some(swap) if swap.state == SwapState::Open => {
                             tracing::info!(hash = %swap.hash, "moving, pending: {e}");
-                            return Ok(activity(&swap, self.swap_lock_fee(&swap)?));
+                            return Ok(swap_activity(&swap, self.swap_lock_fee(&swap)?));
                         }
                         // A lock made: its notes are tied up until it
                         // expires, so the move is not tried again.
@@ -227,79 +226,5 @@ impl Wallet {
             .iter()
             .find(|l| &l.id == id)
             .map_or(Msat::ZERO, |l| l.fee))
-    }
-}
-
-/// The moves, as lines of the history.
-pub(super) fn activities(
-    wallet: &licash_wallet::Wallet<Http>,
-) -> Result<Vec<Activity>, LicashError> {
-    let locks = wallet.locks()?;
-    let fee = |s: &Swap| {
-        let lock = s
-            .lock
-            .as_ref()
-            .and_then(|id| locks.iter().find(|l| &l.id == id));
-        lock.map_or(Msat::ZERO, |l| l.fee)
-    };
-    Ok(wallet
-        .swaps()?
-        .iter()
-        .map(|s| activity(s, fee(s)))
-        .collect())
-}
-
-/// More of the move of `hash`.
-pub(super) fn details(
-    wallet: &licash_wallet::Wallet<Http>,
-    hash: &str,
-) -> Result<Details, LicashError> {
-    let swap = wallet.swaps()?.into_iter().find(|s| s.hash == hash);
-    let swap =
-        swap.ok_or_else(|| LicashError::invalid(format!("nothing in the history is {hash}")))?;
-    let failure = match &swap.state {
-        SwapState::Failed(why) => Some(why.clone()),
-        _ => None,
-    };
-    let locks = wallet.locks()?;
-    let lock = (swap.lock.as_ref()).and_then(|id| locks.iter().find(|l| &l.id == id));
-    let lock_fee = lock.map_or(Msat::ZERO, |l| l.fee);
-    Ok(Details::Swap {
-        from: swap.from,
-        to: swap.to,
-        provider: swap.provider,
-        lock: swap.lock,
-        theirs: swap.theirs,
-        failure,
-        provider_fee_msat: swap.fee.msat(),
-        lock_fee_msat: lock_fee.msat(),
-        expiry: lock.map(|l| l.expiry),
-    })
-}
-
-/// The line of the history of `swap`: what reaches the other hub, and
-/// what it costs on top, `lock_fee` the hub's; nothing once it failed, its
-/// notes back once its lock expires.
-fn activity(swap: &Swap, lock_fee: Msat) -> Activity {
-    let (state, detail) = match &swap.state {
-        SwapState::Done => (State::Done, swap.to.clone()),
-        SwapState::Failed(why) => (State::Failed, why.clone()),
-        _ => (State::Pending, swap.to.clone()),
-    };
-    let fee = match state {
-        State::Failed => Msat::ZERO,
-        _ => swap.fee.saturating_add(lock_fee),
-    };
-    Activity {
-        id: swap.hash.clone(),
-        kind: Kind::Swap,
-        state,
-        amount_msat: swap.amount.msat(),
-        fee_msat: fee.msat(),
-        detail,
-        at: Some(swap.created_at),
-        memo: None,
-        from: None,
-        code: None,
     }
 }

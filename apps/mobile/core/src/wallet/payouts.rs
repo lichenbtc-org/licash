@@ -5,13 +5,11 @@ use std::sync::Arc;
 
 use bitcoin::FeeRate;
 use licash_nostr::wallet::{hub_relays, payout_providers_with};
-use licash_transport::Http;
-use licash_wallet::{payout_depth, LockState, Msat, Payout, PayoutProgress, PayoutState};
+use licash_wallet::{payout_depth, Msat, Payout, PayoutState};
 
 use super::Wallet;
 use crate::{
-    chain::Chain, Activity, ChainSource, Details, Kind, LicashError, LockStep, PayoutQuote,
-    PayoutSteps, State,
+    chain::Chain, history::payout_activity, Activity, ChainSource, LicashError, PayoutQuote,
 };
 
 /// The fee rate a claim confirms at soon, in sat/vB, as the app judges it
@@ -205,7 +203,7 @@ impl Wallet {
     fn pay_ticketed(&self, quote: &licash_wallet::PayoutQuote) -> Result<Activity, LicashError> {
         let payout = self.operation(self.wallet.payout(quote))?;
         tracing::info!(hash = %payout.hash, address = %payout.address, "paying out");
-        Ok(activity(&payout, self.lock_fee(&payout)?))
+        Ok(payout_activity(&payout, self.lock_fee(&payout)?))
     }
 
     /// The payout asked for, and the providers announced that quote it,
@@ -467,7 +465,7 @@ impl Wallet {
             // Under way: it is followed, never replaced.
             Some(payout) if matches!(payout.state, PayoutState::Open | PayoutState::Claimed) => {
                 tracing::info!(hash = %payout.hash, "paying out, pending: {e}");
-                Ok(Ok(activity(&payout, self.lock_fee(&payout)?)))
+                Ok(Ok(payout_activity(&payout, self.lock_fee(&payout)?)))
             }
             Some(payout) if payout.lock.is_some() => Err(e),
             _ => {
@@ -487,113 +485,5 @@ impl Wallet {
             .iter()
             .find(|l| &l.id == id)
             .map_or(Msat::ZERO, |l| l.fee))
-    }
-}
-
-/// The payouts, as lines of the history.
-pub(super) fn activities(
-    wallet: &licash_wallet::Wallet<Http>,
-) -> Result<Vec<Activity>, LicashError> {
-    let locks = wallet.locks()?;
-    let fee = |p: &Payout| {
-        let lock = p
-            .lock
-            .as_ref()
-            .and_then(|id| locks.iter().find(|l| &l.id == id));
-        lock.map_or(Msat::ZERO, |l| l.fee)
-    };
-    Ok(wallet
-        .payouts()?
-        .iter()
-        .map(|p| activity(p, fee(p)))
-        .collect())
-}
-
-/// More of the payout of `hash`, `tip` the chain's height as last seen.
-pub(super) fn details(
-    wallet: &licash_wallet::Wallet<Http>,
-    hash: &str,
-    tip: u32,
-) -> Result<Details, LicashError> {
-    let payout = wallet.payouts()?.into_iter().find(|p| p.hash == hash);
-    let payout =
-        payout.ok_or_else(|| LicashError::invalid(format!("nothing in the history is {hash}")))?;
-    let failure = match &payout.state {
-        PayoutState::Failed(why) => Some(why.clone()),
-        _ => None,
-    };
-    let locks = wallet.locks()?;
-    let lock = payout.lock.as_ref();
-    let lock_fee = lock
-        .and_then(|id| locks.iter().find(|l| &l.id == id))
-        .map_or(Msat::ZERO, |l| l.fee);
-    Ok(Details::Payout {
-        hub: payout.from,
-        provider: payout.provider,
-        address: payout.address,
-        coin: payout.funding.map(|o| o.txid.to_string()),
-        claim: payout.claim.map(|t| t.to_string()),
-        failure,
-        progress: steps(wallet.payout_progress(hash)?, tip),
-        provider_fee_msat: payout.fee.msat(),
-        claim_fee: payout.budget,
-        lock_fee_msat: lock_fee.msat(),
-    })
-}
-
-/// The steps of `progress`, `tip` the chain's height as last seen.
-fn steps(progress: PayoutProgress, tip: u32) -> PayoutSteps {
-    let (lock, lock_expiry) = match progress.lock {
-        Some((state, expiry)) => {
-            let step = match state {
-                LockState::Requested => LockStep::Requested,
-                LockState::Locked => LockStep::Locked,
-                LockState::Paid(_) => LockStep::Paid,
-                LockState::Refunded => LockStep::Refunded,
-                LockState::Abandoned(_) => LockStep::Abandoned,
-                // A state of a later library: under way still.
-                _ => LockStep::Requested,
-            };
-            (Some(step), Some(expiry))
-        }
-        None => (None, None),
-    };
-    PayoutSteps {
-        lock,
-        lock_expiry,
-        timeout: progress.timeout,
-        claim_by: progress.claim_by,
-        coin: progress.coin.map(|t| t.to_string()),
-        coin_height: progress.coin_height,
-        claim: progress.claim.map(|t| t.to_string()),
-        claim_height: progress.claim_height,
-        depth: progress.depth,
-        tip,
-    }
-}
-
-/// The line of the history of `payout`: what the address gets, and what
-/// it costs on top, `lock_fee` the hub's; nothing once it failed, its
-/// notes back once its lock expires.
-fn activity(payout: &Payout, lock_fee: Msat) -> Activity {
-    let fee = crate::onchain(payout.budget)
-        .saturating_add(payout.fee)
-        .saturating_add(lock_fee);
-    let (state, detail, fee) = match &payout.state {
-        PayoutState::Done => (State::Done, payout.address.clone(), fee),
-        PayoutState::Failed(why) => (State::Failed, why.clone(), Msat::ZERO),
-        _ => (State::Pending, payout.address.clone(), fee),
-    };
-    Activity {
-        id: payout.hash.clone(),
-        kind: Kind::Payout,
-        state,
-        amount_msat: crate::onchain_msat(payout.amount),
-        fee_msat: fee.msat(),
-        detail,
-        at: Some(payout.created_at),
-        memo: None,
-        from: None,
-        code: None,
     }
 }

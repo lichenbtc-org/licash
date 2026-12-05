@@ -18,6 +18,9 @@ use std::{
 use bitcoin::Txid;
 use licash_wallet::{Journal, LockState, Msat};
 
+#[cfg(test)]
+use crate::history::issued_receipts;
+
 use super::Wallet;
 use crate::{onchain_msat, Activity, ChainSource, Kind, LicashError, State};
 
@@ -375,35 +378,6 @@ impl Wallet {
         }
         Ok(events)
     }
-}
-
-/// The receipts among `history`'s lines that are the notes a contract's hub
-/// issued the wallet of the coin it funded the contract with: its funded
-/// part, back as notes. Of `funded`, each contract whose notes were
-/// received, as its hub, what she funded and when it began. Nothing the
-/// wallet keeps says which receipt it is, so each contract takes the
-/// earliest after it began that is of its hub and of exactly its amount
-/// (in sat), none twice.
-pub(super) fn issued_receipts<'a>(
-    history: &[Activity],
-    funded: impl IntoIterator<Item = (&'a str, u64, i64)>,
-) -> HashSet<String> {
-    let mut taken = HashSet::new();
-    for (hub, amount, began) in funded.into_iter().filter(|(_, amount, _)| *amount > 0) {
-        let hub = hub.trim_end_matches('/');
-        let found = history
-            .iter()
-            .filter(|a| a.kind == Kind::Received && a.state == State::Done)
-            .filter(|a| a.amount_msat == onchain_msat(amount))
-            .filter(|a| a.detail.trim_end_matches('/') == hub)
-            .filter(|a| a.at.is_some_and(|at| at >= began))
-            .filter(|a| !taken.contains(&a.id))
-            .min_by_key(|a| a.at);
-        if let Some(found) = found {
-            taken.insert(found.id.clone());
-        }
-    }
-    taken
 }
 
 /// Seconds from `began` to `ended`, of what is `state`: only if done.

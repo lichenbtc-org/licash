@@ -93,7 +93,7 @@ impl Wallet {
             self.operation(pay)
         };
         let e = match pay(&provider, &hub, max_fee) {
-            Ok(lock) => return Ok(super::lightning_activity(&lock, &invoice.request)),
+            Ok(lock) => return Ok(crate::history::lightning_activity(&lock, &invoice.request)),
             Err(e) => e,
         };
         if matches!(e, licash_wallet::Error::FeeRose { .. }) || locked()? != before {
@@ -112,7 +112,7 @@ impl Wallet {
                 &other.hub,
                 crate::msat(other.provider.fee_msat),
             ) {
-                Ok(lock) => return Ok(super::lightning_activity(&lock, &invoice.request)),
+                Ok(lock) => return Ok(crate::history::lightning_activity(&lock, &invoice.request)),
                 Err(again) if locked()? != before => return Err(again.into()),
                 Err(again) => {
                     let through = &other.provider.url;

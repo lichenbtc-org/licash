@@ -15,35 +15,43 @@ name = "uniffi-bindgen"
 path = "uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
+[[test]]
+name = "wallet"
+required-features = ["native"]
+
+[[test]]
+name = "moves"
+required-features = ["native"]
+
 [dependencies]
 licash.workspace = true
 licash-api.workspace = true
 licash-wallet.workspace = true
-licash-store.workspace = true
+licash-store = { workspace = true, optional = true }
 # The holder's side only: the phone brings its own chain.
-licash-contracts = { path = "../../contracts", default-features = false }
-licash-nostr = { workspace = true, features = ["tor", "wallet"] }
-licash-tor.workspace = true
-licash-transport = { workspace = true, features = ["tor"] }
-anyhow.workspace = true
+licash-contracts = { path = "../../contracts", default-features = false, optional = true }
+licash-nostr = { workspace = true, features = ["tor", "wallet"], optional = true }
+licash-tor = { workspace = true, optional = true }
+licash-transport = { workspace = true, features = ["tor"], optional = true }
+anyhow = { workspace = true, optional = true }
 bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }
-bip39 = "2.2"
-chacha20poly1305 = "0.10"
-flate2 = "1"
-futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+bip39 = { version = "2.2", optional = true }
+chacha20poly1305 = { version = "0.10", optional = true }
+flate2 = { version = "1", optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"], optional = true }
 hex = "0.4"
-rand_core = { version = "0.6", features = ["getrandom"] }
-rusqlite = { version = "0.40", features = ["bundled", "limits"] }
+rand_core = { version = "0.6", features = ["getrandom"], optional = true }
+rusqlite = { version = "0.40", features = ["bundled", "limits"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
-tar = "0.4"
-tempfile = "3.27"
+sha2 = { version = "0.10", optional = true }
+tar = { version = "0.4", optional = true }
+tempfile = { version = "3.27", optional = true }
 thiserror = "2"
-tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
-tracing.workspace = true
-tracing-subscriber.workspace = true
-uniffi = "0.32.2"
+tokio = { workspace = true, features = ["rt-multi-thread", "time"], optional = true }
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+uniffi = { version = "0.32.2", optional = true }
 
 [dev-dependencies]
 licash-bridge = { path = "../../bridge" }
@@ -59,5 +67,31 @@ axum.workspace = true
 nostr-sdk = { version = "0.45.6", features = ["local-relay"] }
 
 [features]
+default = ["native"]
+# The wallet object of the apps, with its Tor and relay networking and the
+# UniFFI bindings. Without it, the crate builds for wasm32-unknown-unknown:
+# the records and the `history` over the SDK's wallet, for a browser's to
+# share.
+native = [
+    "dep:anyhow",
+    "dep:bip39",
+    "dep:chacha20poly1305",
+    "dep:flate2",
+    "dep:futures-util",
+    "dep:licash-contracts",
+    "dep:licash-nostr",
+    "dep:licash-store",
+    "dep:licash-tor",
+    "dep:licash-transport",
+    "dep:rand_core",
+    "dep:rusqlite",
+    "dep:sha2",
+    "dep:tar",
+    "dep:tempfile",
+    "dep:tokio",
+    "dep:tracing",
+    "dep:tracing-subscriber",
+    "dep:uniffi",
+]
 # The binary generating the Kotlin and Swift bindings.
-bindgen = ["uniffi/cli"]
+bindgen = ["native", "uniffi/cli"]

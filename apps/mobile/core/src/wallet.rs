@@ -13,17 +13,18 @@ use licash_nostr::{
     Route,
 };
 use licash_transport::Http;
-use licash_wallet::{
-    in_lane, DepositState, Lane, Msat, PartTo, PaymentCode, PaymentNote, Unlinking,
-};
+use licash_wallet::{in_lane, DepositState, Lane, Msat, PaymentCode, PaymentNote};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    chain::Chain, msat, onchain_msat, Activity, Balance, ChainError, ChainSource, Code,
-    ContractTerms, Details, FoundHub, Holding, Hub, HubsFound, InvoiceQuote, Kind, LicashError,
-    LightningInvoice, Linking, Network, NoteLine, Notes, NotesOf, NotesPaid, Onchain, Paid, PaidTo,
-    PayOffer, PayQuote, Range, Rate, Scan, Scanned, State, TorClient,
+    chain::Chain,
+    history::{
+        self, lightning_invoice, moved_activity, received_activity, DetailsParts, HistoryParts,
+    },
+    msat, onchain_msat, Activity, Balance, ChainError, ChainSource, Code, ContractTerms, Details,
+    FoundHub, Holding, Hub, HubsFound, InvoiceQuote, Kind, LicashError, LightningInvoice, Network,
+    Notes, NotesOf, Paid, PayOffer, PayQuote, Range, Rate, Scan, Scanned, State, TorClient,
 };
 
 /// The rate deposits are paid at, in sat/vB: above what nodes relay.
@@ -1301,116 +1302,11 @@ impl Wallet {
     /// Everything paid and received, coins on Bitcoin not moved yet
     /// first, then the newest first.
     pub fn history(&self) -> Result<Vec<Activity>, LicashError> {
-        let mut history = Vec::new();
-        let me = self.wallet.address();
-        let notes = self.wallet.payment_notes()?;
-        // Exact-note normalization stays hidden. Explicit/background
-        // optimizations are visible, including their fee and progress.
-        let sends = self
-            .wallet
-            .sends()?
-            .into_iter()
-            .filter(|s| s.payee != me || s.is_optimization(&me));
-        for sent in sends {
-            let kind = if sent.is_optimization(&me) {
-                Kind::Optimized
-            } else {
-                Kind::Sent
-            };
-            let (state, detail) = match sent.state {
-                licash_wallet::State::Done => (State::Done, sent.hub),
-                licash_wallet::State::Abandoned(why) => (State::Failed, why),
-                _ => (State::Pending, sent.hub),
-            };
-            let memo = notes.get(&sent.id).and_then(|n| n.text.clone());
-            history.push(Activity {
-                id: sent.id,
-                kind,
-                state,
-                amount_msat: sent.amount.msat(),
-                fee_msat: sent.fee.msat(),
-                detail,
-                at: Some(sent.created_at),
-                memo,
-                from: None,
-                code: None,
-            });
-        }
-        let deposits = self.wallet.deposits()?;
-        let invoices = self.wallet.invoices()?;
-        // A move's notes, and an invoice's, are received under its lock:
-        // shown as the move or the invoice.
-        let locks = deposits.iter().filter_map(|d| d.lock.as_ref());
-        let locks = locks.chain(invoices.iter().filter_map(|i| i.lock.as_ref()));
-        let locks: Vec<&String> = locks.collect();
-        let receipts = self.wallet.receipts()?.into_iter();
-        let receipts = receipts.filter(|r| !locks.contains(&&r.id));
-        history.extend(receipts.map(|r| received_activity(&r, notes.get(&r.id))));
-        // An invoice is a payment once paid: its hub locked notes to it.
-        let paid = invoices.iter().filter(|i| i.lock.is_some());
-        history.extend(paid.map(invoice_activity));
-        // A move its hub never answered moved nothing; one for a
-        // contract's reserve, paid only once it closes, is part of the
-        // contract until paid.
-        let answered = deposits
-            .iter()
-            .filter(|d| d.terms.is_some() || d.state == DepositState::Open)
-            .filter(|d| !(d.close && d.funding.is_none() && d.state == DepositState::Open));
-        history.extend(answered.map(|d| {
-            let mut activity = moved_activity(d);
-            // Its refund made, not yet found in a block.
-            if let DepositState::Refunded(txid) = &d.state {
-                if !self.refund_found(*txid) {
-                    activity.detail = format!("refund {txid} on its way");
-                }
-            }
-            activity
-        }));
-        for lock in self.wallet.locks()? {
-            let via = lock.via.as_ref().map(|v| &v.invoice);
-            if let Some(invoice) = lock.invoice.as_ref().or(via) {
-                history.push(lightning_activity(&lock, invoice));
-            }
-        }
-        history.extend(payouts::activities(&self.wallet)?);
-        history.extend(moves::activities(&self.wallet)?);
-        history.extend(self.contract_activities()?);
         let times = self
             .times
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let aside = self.set_aside()?;
-        // A contract's money back: said as such, not as a payment.
-        let returning = self.returning()?;
-        for coin in self.wallet.silent_coins()? {
-            let state = match coin.spending {
-                Some(by) if !aside.contains(&by) => State::Pending,
-                _ => State::Done,
-            };
-            let (kind, detail) = match returning.get(&coin.outpoint.txid) {
-                Some(hub) => (Kind::Closed, hub.clone()),
-                None => (Kind::Onchain, format!("block {}", coin.height)),
-            };
-            history.push(Activity {
-                id: coin.outpoint.to_string(),
-                kind,
-                state,
-                amount_msat: onchain_msat(coin.value),
-                fee_msat: 0,
-                detail,
-                // Its block's: until learned, with those under way first.
-                at: times.get(&coin.height).copied(),
-                memo: None,
-                from: None,
-                code: None,
-            });
-        }
-        // A payment an extra code took, rather than what it paid on.
-        let (at_codes, swept) = self.code_lines()?;
-        history.retain(|a| a.kind != Kind::Received || !swept.contains(&a.id));
-        history.extend(at_codes);
-        // Her part of a coin a contract took, back as notes: not a payment.
         let contracts = licash_contracts::holder::list(self.wallet.path()).map_err(|e| {
             LicashError::Failed {
                 reason: format!("{e:#}"),
@@ -1419,202 +1315,40 @@ impl Wallet {
         let funded = contracts
             .iter()
             .filter(|c| c.funded_received)
-            .map(|c| (c.hub.as_str(), c.funded, c.created_at));
-        let issued = stats::issued_receipts(&history, funded);
-        for line in history.iter_mut().filter(|a| issued.contains(&a.id)) {
-            line.kind = Kind::Funded;
-        }
-        history.sort_by_key(|a| (a.at.is_some(), std::cmp::Reverse(a.at)));
-        Ok(history)
+            .map(|c| (c.hub.clone(), c.funded, c.created_at))
+            .collect();
+        let refund_found = |txid| self.refund_found(txid);
+        let parts = HistoryParts {
+            times,
+            aside: self.set_aside()?,
+            returning: self.returning()?,
+            contracts: self.contract_activities()?,
+            code_lines: self.code_lines()?,
+            funded,
+            refund_found: &refund_found,
+        };
+        history::history(&self.wallet, parts)
     }
 
     /// The notes the line of the history of `kind` and `id` spent, and
     /// those it made the wallet's: none for a line on Bitcoin alone, nor
     /// before its notes are locked or taken.
     pub fn notes_of(&self, kind: Kind, id: String) -> Result<NotesOf, LicashError> {
-        let unknown = || LicashError::invalid(format!("nothing in the history is {id}"));
-        let operations: Vec<String> = match kind {
-            Kind::Sent | Kind::Received | Kind::Funded | Kind::Lightning | Kind::Optimized => {
-                vec![id.clone()]
-            }
-            Kind::Moved => {
-                let deposit = self.wallet.deposits()?.into_iter().find(|d| d.hash == id);
-                deposit.ok_or_else(unknown)?.lock.into_iter().collect()
-            }
-            Kind::Invoice => {
-                let invoice = self.wallet.invoices()?.into_iter().find(|i| i.hash == id);
-                invoice.ok_or_else(unknown)?.lock.into_iter().collect()
-            }
-            Kind::Payout => {
-                let payout = self.wallet.payouts()?.into_iter().find(|p| p.hash == id);
-                payout.ok_or_else(unknown)?.lock.into_iter().collect()
-            }
-            // Its lock spends at one hub, the provider's lock it claims
-            // makes notes at the other.
-            Kind::Swap => {
-                let swap = self.wallet.swaps()?.into_iter().find(|s| s.hash == id);
-                let swap = swap.ok_or_else(unknown)?;
-                swap.lock.into_iter().chain(swap.theirs).collect()
-            }
-            Kind::Onchain | Kind::Closed | Kind::Contract => Vec::new(),
-        };
-        let me = self.wallet.address();
-        let mut notes = licash_wallet::OperationNotes::default();
-        let mut paid = Vec::new();
-        for operation in &operations {
-            let of = self.wallet.operation_notes(operation)?;
-            // Its notes spent are at its hub.
-            if let Some(hub) = of.spent.first().map(|n| n.hub.clone()) {
-                for part in self.wallet.operation_parts(operation)? {
-                    let to = match &part.to {
-                        PartTo::Payee(payee) if *payee == me => PaidTo::Itself,
-                        PartTo::Payee(_) => PaidTo::Payee,
-                        PartTo::Hub => PaidTo::Hub,
-                        _ => PaidTo::Kept,
-                    };
-                    paid.push(NotesPaid {
-                        to,
-                        hub: hub.clone(),
-                        amount_msat: part.amount.msat(),
-                        notes_msat: part.notes.iter().map(|n| n.msat()).collect(),
-                    });
-                }
-            }
-            notes.spent.extend(of.spent);
-            notes.made.extend(of.made);
-        }
-        let itself: Vec<String> = self
-            .wallet
-            .sends()?
-            .into_iter()
-            .filter(|s| s.payee == me)
-            .map(|s| s.id)
-            .collect();
-        let line = |n: licash_wallet::NoteRecord| NoteLine {
-            made_by_itself: itself.contains(&n.made_by),
-            linking: match n.unlinked {
-                Unlinking::Unlinked => Linking::Unlinked,
-                Unlinking::StaysLinked => Linking::StaysLinked,
-                _ => Linking::Linked,
-            },
-            id: n.id,
-            hub: n.hub,
-            amount_msat: n.amount.msat(),
-            made_by: n.made_by,
-            spent_by: n.spent_by,
-            gone: n.gone,
-            added_at: n.added_at,
-        };
-        Ok(NotesOf {
-            spent: notes.spent.into_iter().map(line).collect(),
-            made: notes.made.into_iter().map(line).collect(),
-            paid,
-        })
+        history::notes_of(&self.wallet, kind, id)
     }
 
     /// More of the line of the history of `kind` and `id`: what it cost
     /// and where it stands on Bitcoin, as far as the wallet looked. A coin
     /// the wallet does not hold is one on its way, in no block yet.
     pub fn details(&self, kind: Kind, id: String) -> Result<Details, LicashError> {
-        let unknown = || LicashError::invalid(format!("nothing in the history is {id}"));
-        match kind {
-            Kind::Sent | Kind::Optimized => {
-                let sent = self.wallet.sends()?.into_iter().find(|s| s.id == id);
-                let hub = sent.ok_or_else(unknown)?.hub;
-                Ok(Details::Notes { hub })
-            }
-            Kind::Received | Kind::Funded => {
-                let got = self.wallet.receipts()?.into_iter().find(|r| r.id == id);
-                // Else one an extra code took.
-                let got = match got {
-                    Some(got) => Some(got),
-                    None => (self.wallet.code_activity()?.into_iter())
-                        .flat_map(|at| at.received)
-                        .find(|r| r.id == id),
-                };
-                let hub = got.ok_or_else(unknown)?.hub;
-                Ok(Details::Notes { hub })
-            }
-            Kind::Lightning => {
-                let lock = self.wallet.locks()?.into_iter().find(|l| l.id == id);
-                let lock = lock
-                    .filter(|l| l.invoice.is_some() || l.via.is_some())
-                    .ok_or_else(unknown)?;
-                let (preimage, failure) = match &lock.state {
-                    licash_wallet::LockState::Paid(p) => (Some(hex::encode(p)), None),
-                    licash_wallet::LockState::Abandoned(why) => (None, Some(why.clone())),
-                    _ => (None, lock.failure.clone()),
-                };
-                let (provider, invoice) = match lock.via {
-                    Some(via) => (Some(via.provider), via.invoice),
-                    None => (None, lock.invoice.unwrap_or_default()),
-                };
-                let expiry = provider.is_some().then_some(lock.expiry);
-                // Only a provider's payment waits for its lock to expire.
-                let under_way = matches!(
-                    lock.state,
-                    licash_wallet::LockState::Requested | licash_wallet::LockState::Locked
-                );
-                let refund_blocks = match (&provider, under_way) {
-                    (Some(_), true) => (self.wallet.hubs()?.into_iter())
-                        .find(|(url, _)| *url == lock.hub)
-                        .map(|(_, info)| licash_wallet::refund_blocks(&info, lock.expiry)),
-                    _ => None,
-                };
-                Ok(Details::Lightning {
-                    hub: lock.hub,
-                    invoice,
-                    preimage,
-                    failure,
-                    provider,
-                    expiry,
-                    refund_blocks,
-                })
-            }
-            Kind::Moved => {
-                let deposit = self.wallet.deposits()?.into_iter().find(|d| d.hash == id);
-                self.moved_details(deposit.ok_or_else(unknown)?)
-            }
-            Kind::Invoice => {
-                let invoice = self.wallet.invoices()?.into_iter().find(|i| i.hash == id);
-                let invoice = lightning_invoice(&invoice.ok_or_else(unknown)?, None);
-                Ok(Details::Invoice {
-                    hub: invoice.hub,
-                    invoice: invoice.request,
-                    asks_msat: invoice.asks_msat,
-                    failure: invoice.reason,
-                })
-            }
-            Kind::Payout => payouts::details(&self.wallet, &id, self.tip()),
-            Kind::Swap => moves::details(&self.wallet, &id),
-            Kind::Contract => self.contract_details(&id)?.ok_or_else(unknown),
-            Kind::Onchain | Kind::Closed => {
-                let outpoint: OutPoint = id.parse().map_err(|_| unknown())?;
-                let mut coins = self.wallet.silent_coins()?.into_iter();
-                let mut coin = coins.find(|c| c.outpoint == outpoint);
-                // Held for a challenge's fee: no transaction moves it.
-                let aside = self.set_aside()?;
-                if let Some(c) = coin
-                    .as_mut()
-                    .filter(|c| c.spending.is_some_and(|by| aside.contains(&by)))
-                {
-                    c.spending = None;
-                }
-                let height = coin.as_ref().map(|c| c.height);
-                let tx = Onchain {
-                    txid: outpoint.txid.to_string(),
-                    fee: None,
-                    height,
-                    confirmations: confirmations(height, self.wallet.silent_next()?),
-                };
-                Ok(Details::Coin {
-                    tx,
-                    vout: outpoint.vout,
-                    change: coin.as_ref().is_some_and(|c| c.change),
-                    moving: coin.and_then(|c| c.spending).map(|t| t.to_string()),
-                })
-            }
-        }
+        let aside = || self.set_aside();
+        let contract = |id: &str| self.contract_details(id);
+        let parts = DetailsParts {
+            tip: self.tip(),
+            aside: &aside,
+            contract: &contract,
+        };
+        history::details(&self.wallet, kind, id, parts)
     }
 
     /// Look for payments on Bitcoin in the next blocks of `chain`, and
@@ -2023,67 +1757,6 @@ impl Wallet {
         }
     }
 
-    /// A move's terms, and its payment: the wallet's own transaction paying
-    /// its address, unless its hub saw another pay it.
-    fn moved_details(&self, deposit: licash_wallet::Deposit) -> Result<Details, LicashError> {
-        let next = self.wallet.silent_next()?;
-        let hubs = self.wallet.hubs()?.into_iter();
-        let mut hubs = hubs.filter(|(url, _)| *url == deposit.hub);
-        let depth = match deposit.provider {
-            Some(_) => None,
-            None => hubs.next().and_then(|(_, i)| i.deposits.map(|d| d.depth)),
-        };
-        let terms = deposit.terms.as_ref();
-        // Checked against the network when the hub answered.
-        let script = terms
-            .and_then(|t| t.address.parse::<bitcoin::Address<_>>().ok())
-            .map(|a| a.assume_checked().script_pubkey());
-        let spends = match &script {
-            Some(script) => self.wallet.silent_spends_paying(script)?,
-            None => Vec::new(),
-        };
-        let funding = deposit.funding;
-        let spend = spends
-            .into_iter()
-            .rev()
-            .find(|s| funding.is_none_or(|(outpoint, _)| outpoint.txid == s.tx.compute_txid()));
-        let payment = match (spend, funding) {
-            (Some(spend), _) => {
-                // Its hub may have seen it confirm before the wallet looked.
-                let height = spend.height.or(funding.map(|(_, height)| height));
-                Some(Onchain {
-                    txid: spend.tx.compute_txid().to_string(),
-                    fee: spend.fee,
-                    height,
-                    confirmations: confirmations(height, next),
-                })
-            }
-            (None, Some((outpoint, height))) => Some(Onchain {
-                txid: outpoint.txid.to_string(),
-                fee: None,
-                height: Some(height),
-                confirmations: confirmations(Some(height), next),
-            }),
-            (None, None) => None,
-        };
-        let refund = match &deposit.state {
-            DepositState::Refunded(txid) => Some(txid.to_string()),
-            _ => None,
-        };
-        Ok(Details::Moved {
-            pays: terms.map(|t| t.pays),
-            address: terms.map(|t| t.address.clone()),
-            fund_by: terms.map(|t| t.fund_by),
-            timeout: terms.map(|t| t.timeout),
-            hub: deposit.hub,
-            hash: deposit.hash,
-            provider: deposit.provider,
-            payment,
-            depth,
-            refund,
-        })
-    }
-
     fn delivering(&self) -> MutexGuard<'_, ()> {
         self.delivering
             .lock()
@@ -2261,129 +1934,6 @@ fn said(memo: Option<String>) -> Result<Option<String>, LicashError> {
 pub(crate) const NO_PAYER: &str =
     "no swap provider pays Lightning invoices from a hub you trust now";
 
-/// The line of the history of `received`, saying what its `note` says.
-fn received_activity(received: &licash_wallet::Received, note: Option<&PaymentNote>) -> Activity {
-    let from = note.and_then(|n| n.from.clone()).map(|licash| PaymentCode {
-        address: None,
-        amount: None,
-        silent: None,
-        licash: Some(licash),
-    });
-    Activity {
-        id: received.id.clone(),
-        kind: Kind::Received,
-        state: State::Done,
-        amount_msat: received.amount.msat(),
-        fee_msat: 0,
-        detail: received.hub.clone(),
-        at: Some(received.received_at),
-        memo: note.and_then(|n| n.text.clone()),
-        from: from.map(|code| code.to_string()),
-        code: None,
-    }
-}
-
-/// The line of the history of `lock`, paying `invoice`: what the invoice
-/// asks, and the fee: the gateway's, or the provider's and the hub's, on
-/// top once paid, or while under way; the hub's refund fee once refunded;
-/// none if given up. A provider's payment that failed is under way until
-/// its lock expires, and says so.
-fn lightning_activity(lock: &licash_wallet::Lock, invoice: &str) -> Activity {
-    use licash_wallet::LockState;
-    let payable = licash_wallet::Payable::read(invoice).ok();
-    let asked = payable.as_ref().map_or(lock.amount, |p| p.amount);
-    let asked = asked.min(lock.amount);
-    let expected = lock.amount - asked + lock.fee;
-    let (state, detail, fee) = match &lock.state {
-        LockState::Paid(_) => (
-            State::Done,
-            lock.hub.clone(),
-            lock.cost.map_or(expected, |c| c.saturating_sub(asked)),
-        ),
-        LockState::Refunded => (
-            State::Failed,
-            lock.failure.clone().unwrap_or_else(|| "refunded".into()),
-            lock.cost.unwrap_or_default(),
-        ),
-        LockState::Abandoned(why) => (State::Failed, why.clone(), Msat::ZERO),
-        LockState::Locked if lock.via.is_some() && lock.failure.is_some() => (
-            State::Pending,
-            format!(
-                "not paid ({}): back after block {}",
-                lock.failure.as_deref().unwrap_or_default(),
-                lock.expiry
-            ),
-            expected,
-        ),
-        _ => (State::Pending, lock.hub.clone(), expected),
-    };
-    Activity {
-        id: lock.id.clone(),
-        kind: Kind::Lightning,
-        state,
-        amount_msat: asked.msat(),
-        fee_msat: fee.msat(),
-        detail,
-        at: Some(lock.created_at),
-        memo: payable.and_then(|p| p.description),
-        from: None,
-        code: None,
-    }
-}
-
-/// An invoice the wallet asked for, as it stands; `waiting`, why its hub
-/// is yet to answer, if it is.
-fn lightning_invoice(
-    invoice: &licash_wallet::Invoice,
-    waiting: Option<String>,
-) -> LightningInvoice {
-    use licash_wallet::InvoiceState;
-    let (state, reason) = match &invoice.state {
-        InvoiceState::Received => (State::Done, None),
-        InvoiceState::Canceled(why) => (State::Failed, Some(why.clone())),
-        _ => (State::Pending, waiting),
-    };
-    let request = invoice.request.clone();
-    let asks = request.as_deref().map(licash_wallet::Payable::read);
-    LightningInvoice {
-        hash: invoice.hash.clone(),
-        hub: invoice.hub.clone(),
-        amount_msat: invoice.amount.msat(),
-        asks_msat: asks.and_then(Result::ok).map(|p| p.amount.msat()),
-        request,
-        state,
-        reason,
-    }
-}
-
-/// The line of the history of an invoice paid to the wallet: its notes,
-/// when they came, and no fee, which the payer pays.
-fn invoice_activity(invoice: &licash_wallet::Invoice) -> Activity {
-    let shown = lightning_invoice(invoice, None);
-    Activity {
-        id: shown.hash,
-        kind: Kind::Invoice,
-        state: shown.state,
-        amount_msat: shown.amount_msat,
-        fee_msat: 0,
-        detail: shown.reason.unwrap_or(shown.hub),
-        at: Some(invoice.received_at.unwrap_or(invoice.created_at)),
-        memo: invoice.memo.clone(),
-        from: None,
-        code: None,
-    }
-}
-
-/// The blocks confirming a transaction in block `height`, the wallet
-/// having looked in those before `next`.
-fn confirmations(height: Option<u32>, next: Option<u32>) -> u32 {
-    match (height, next) {
-        (Some(height), Some(next)) => next.saturating_sub(height).max(1),
-        (Some(_), None) => 1,
-        (None, _) => 0,
-    }
-}
-
 /// Whether `deposit` was paid in a block, as its hub saw, by a
 /// transaction spending no coin of the wallet's still shown (`reserved`,
 /// as moving or being opened): another's, such as a contract's F paying
@@ -2391,28 +1941,6 @@ fn confirmations(height: Option<u32>, next: Option<u32>) -> u32 {
 fn seen_paid(deposit: &licash_wallet::Deposit, reserved: &[(bitcoin::Txid, u64)]) -> bool {
     let shown = |paid: &OutPoint| reserved.iter().any(|(by, _)| *by == paid.txid);
     deposit.funding.is_some_and(|(paid, _)| !shown(&paid))
-}
-
-fn moved_activity(deposit: &licash_wallet::Deposit) -> Activity {
-    let (state, detail) = match &deposit.state {
-        DepositState::Received => (State::Done, deposit.hub.clone()),
-        DepositState::Canceled(why) => (State::Failed, why.clone()),
-        DepositState::Refunded(txid) => (State::Failed, format!("refunded in {txid}")),
-        _ => (State::Pending, deposit.hub.clone()),
-    };
-    let pays = deposit.terms.as_ref().map_or(deposit.amount, |t| t.pays);
-    Activity {
-        id: deposit.hash.clone(),
-        kind: Kind::Moved,
-        state,
-        amount_msat: onchain_msat(deposit.amount),
-        fee_msat: onchain_msat(pays.saturating_sub(deposit.amount)),
-        detail,
-        at: Some(deposit.created_at),
-        memo: None,
-        from: None,
-        code: None,
-    }
 }
 
 /// What paying as `plan` says costs, as quoted.
