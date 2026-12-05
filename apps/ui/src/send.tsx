@@ -43,6 +43,7 @@ import type {
   Activity,
   Balance,
   ContractOffer,
+  ContractQuote,
   Contract,
   Failure,
   FeesRaised,
@@ -63,7 +64,7 @@ type Step =
   /** A code to pay in notes asking no amount: typed, with what it will cost; `visit` at a hub not added. */
   | { at: "paying"; visit: boolean }
   /** Too little to pay with, but bitcoin held or coming: added first, protected if a vault is offered. */
-  | { at: "short"; why: string; notes: number; canAdd: boolean; offeredHub: string | null }
+  | { at: "short"; why: string; notes: number; canAdd: boolean; offered: ContractQuote | null }
   /** Too little to pay with, and nothing held at all. */
   | { at: "nothing"; why: string }
   /** No provider pays out as much as asked: about `most` sat instead. */
@@ -177,7 +178,7 @@ export function Send() {
           why,
           notes: b.notes_msat,
           canAdd: core.caps.onchain && addable(b, opening),
-          offeredHub: offer?.type === "quoted" && !opening ? offer.quote.hub : null,
+          offered: offer?.type === "quoted" && !opening ? offer.quote : null,
         };
       case "nothing":
         return { at: "nothing", why };
@@ -591,7 +592,7 @@ export function Send() {
           why={step.why}
           notes={step.notes}
           canAdd={step.canAdd}
-          offeredHub={step.offeredHub}
+          offered={step.offered}
           cancel={back}
           add={() =>
             attempt(async () => {

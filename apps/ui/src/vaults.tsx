@@ -6,8 +6,8 @@
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useAnswer, useCore, useDesktop, useHostState } from "./app";
-import { MOCK, SETUP_TAKES, fitting, offerDeclined, openingOf, type Refused } from "./choose-logic";
-import { ChooseSheet, OfferSheet, keepIntent, keptIntent, useCaughtUp, useDeclined } from "./choose";
+import { MOCK, SETUP_TAKES, offerDeclined, openingOf, type Refused } from "./choose-logic";
+import { ChooseSheet, OfferSheet, keepIntent, keptIntent, useCaughtUp, useDeclined, useFitting } from "./choose";
 import { failureOf } from "./core";
 import { ExplorerLink } from "./explorer";
 import { FeeLine } from "./fee-sheet";
@@ -733,7 +733,8 @@ function Fund() {
   const offer = useAnswer<ContractOffer | null>("contract_offer");
   const [offering, setOffering] = useState(false);
   // The protection offered for the bitcoin that arrived, if a vault takes a coin of it whole.
-  const offered = offer?.type === "quoted" && fitting(offer.quote).length > 0;
+  const fits = useFitting(offer?.type === "quoted" ? offer.quote : null);
+  const offered = !!fits && fits.length > 0;
   const deposit = FIRST_DEPOSIT;
   const coming = Math.floor((state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0) / 1000);
   const at: FundingStage = fundingStage(contracts ?? [], balance, coming, false);

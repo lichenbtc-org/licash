@@ -7,9 +7,9 @@
 // load: that file loads this one through scenarios-u11.
 
 import type { Page } from "playwright";
-import { contractPrice, termsOf } from "../../src/choose-logic";
 import type { ContractQuote, ContractRange } from "../../src/types";
 import { contractQuote, paidQuote } from "../fixtures";
+import { fit, price, pricing } from "./pricing-stand-in";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
 
@@ -95,8 +95,8 @@ const opened = { id: "c-new", hub: "https://hub.mutinynet.example.org" };
 function chosenCall(q: ContractQuote, hub: string) {
   const blocks = q.suggested_blocks;
   const coin = q.coins[0]!;
-  const own = termsOf(q, range, blocks).fit(coin.value, 0)!;
-  return { name: "open_chosen_contract", args: { hub, cap: own.cap, blocks, max_price: contractPrice(range, own.cap, blocks, own.funded), coin: coin.outpoint } };
+  const own = fit(range, blocks, coin.value, 0)!;
+  return { name: "open_chosen_contract", args: { hub, cap: own.cap, blocks, max_price: price(range, own.cap, blocks, own.funded), coin: coin.outpoint } };
 }
 
 
@@ -203,6 +203,12 @@ export const scenariosU12: Record<string, Scenario> = {
     await click(page, "next-step-go");
     await click(page, "decline-offer");
     await page.waitForTimeout(100);
+  }),
+  // Send with too little in notes but bitcoin held: the protection offered, in the same sheet.
+  "choose-send-offer": over("send-add-first-protect", { ...pricing, contract_offer: { type: "quoted", quote: quoteOf() }, holdings: [], contracts: [] }, async (page) => {
+    await base("send-add-first-protect").script!(page);
+    await click(page, "protect-it");
+    await page.getByTestId("quote-cap").waitFor();
   }),
   // Money's Onchain page: the offer, or why none is and where to see what each hub asks.
   "choose-onchain-offer": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() } }, async (page) => {

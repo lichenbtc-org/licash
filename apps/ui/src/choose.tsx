@@ -7,7 +7,7 @@
 // asked by the caller (`ProtectSheet` in vaults.tsx).
 
 import type { ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useAnswer, useCore, useHostState } from "./app";
 import {
@@ -28,28 +28,29 @@ import {
   blocksAt,
   capAt,
   contractCost,
-  contractFee,
-  contractPrice,
   dayOf,
   duty,
   exitTint,
   exitWarning,
   feeCost,
-  fitOf,
   fitting,
   intentOf,
   offeredCoin,
   openingOf,
   paidWith,
   readKept,
-  sized,
+  memoized,
+  plan,
   termsOf,
   writeKept,
+  type Ask,
   type Chosen,
   type Intent,
+  type Plan,
   type IntentId,
   type Refused,
 } from "./choose-logic";
+import { failureOf } from "./core";
 import { FeeLine } from "./fee-sheet";
 import { INTEREST_MEANS, RESERVE_MEANS } from "./fees";
 import { digits, percent, sat, shortHost } from "./format";
@@ -97,6 +98,30 @@ export function useDeclined(): [string | null, (q: ContractQuote) => void] {
 }
 
 // ---- Pieces ----
+
+/** The host's pricing, its answers kept for as long as the view lives (they depend on their arguments only). */
+export function useAsk(): Ask {
+  const core = useCore();
+  return useMemo(() => memoized((method, args) => core.call(method, args)), [core]);
+}
+
+/** The coins of `q` a vault takes whole at its suggested length: none while it is worked out, or if it has no range. */
+export function useFitting(q: ContractQuote | null): DepositCoin[] | null {
+  const ask = useAsk();
+  const [found, setFound] = useState<{ q: ContractQuote; coins: DepositCoin[] } | null>(null);
+  useEffect(() => {
+    if (!q) return;
+    let live = true;
+    fitting(ask, q).then(
+      (coins) => live && setFound({ q, coins }),
+      () => live && setFound({ q, coins: [] }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [ask, q]);
+  return q && found?.q === q ? found.coins : null;
+}
 
 /** A hub's cover as a bar: covered, then missing, then the room left, each to scale of the largest of what is held and what its vaults could cover. */
 export function CoverBar(props: { cover: HubCover }) {
@@ -184,12 +209,29 @@ export function Choosing(props: ChoosingProps) {
   const [chosenCap, setChosenCap] = useState<number | null>(null);
   const [picked, setPicked] = useState<Intent>(props.intent ?? INTENTS[0]!);
   const [less, setLess] = useState(false);
-  const terms = termsOf(q, range, blocks);
-  // The coins a contract of her part takes whole, the smallest first: it at first, or once the one chosen is not.
-  const payers = coins.filter((c) => fitOf(q, range, blocks, c) !== null).sort((a, b) => a.value - b.value);
-  const coin = payers.find((c) => c.outpoint === chosenCoin) ?? payers[0] ?? null;
-  const size = (asLess: boolean) => sized(terms, range.min_cap, range.max_cap, coin, cover.missing, !!props.payWithNotes, picked, chosenCap, asLess);
-  const s = size(less);
+  const ask = useAsk();
+  // What it is, worked out by the core's arithmetic (asked of the host, a moment after the last change: a slider drags).
+  const [planned, setPlanned] = useState<Plan | null>(null);
+  const [broke, setBroke] = useState<string | null>(null);
+  const buys = !!props.payWithNotes;
+  const asked = props.refused != null;
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(() => {
+      plan(termsOf(ask, q, range, blocks), { range, coins, coin: chosenCoin, cap: chosenCap, missing: cover.missing, buys, intent: picked, less, refused: asked }).then(
+        (p) => {
+          if (!live) return;
+          setPlanned(p);
+          setBroke(null);
+        },
+        (e) => live && setBroke(failureOf(e).message),
+      );
+    }, 40);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [ask, q, range, coins, blocks, chosenCoin, chosenCap, cover.missing, buys, picked, less, asked]);
   // It stops protecting a little before it ends.
   const protectsFor = blocks > q.after_assert ? blocks - q.after_assert : 0;
   const warned = exitWarning(q.exit_blocks, blockSecs) !== null;
@@ -208,6 +250,17 @@ export function Choosing(props: ChoosingProps) {
       />
     </label>
   );
+  if (!planned) {
+    return (
+      <div class="choose">
+        <p class={broke ? "hint error" : "hint"} data-testid={broke ? "contract-problem" : "choose-working"}>
+          {broke ?? "Working out the terms…"}
+        </p>
+        {props.decline ? <Button label="Not now" kind="quiet" onClick={props.decline} testid="decline-offer" /> : null}
+      </div>
+    );
+  }
+  const { payers, coin, s, price, fee, smaller } = planned;
   const declineButton = props.decline ? <Button label="Not now" kind="quiet" onClick={props.decline} testid="decline-offer" /> : null;
   if (!s) {
     return (
@@ -233,14 +286,11 @@ export function Choosing(props: ChoosingProps) {
     );
   }
   // What the hub is paid: its fee and interest, then the reserve, hers.
-  const price = contractPrice(range, s.cap, blocks, s.funded);
-  const fee = contractFee(range, s.cap, blocks, s.funded);
-  const cost = feeCost(fee);
+  const cost = feeCost(fee!);
   const then = after(s, cover);
   const now = Math.floor(Date.now() / 1000);
   const room = s.high > s.low;
   const refused = props.refused && s.bought && props.refused.coin === s.value ? props.refused : null;
-  const smaller = refused && !less ? size(true) : null;
   return (
     <div class="choose">
       <div class="choose-cover">
@@ -278,7 +328,7 @@ export function Choosing(props: ChoosingProps) {
         <Line label="Covers up to" value={sat(s.cap)} testid="quote-cap" />
         <Line label="Lasts" value={blocksSpan(protectsFor, blockSecs)} testid="quote-for" />
         <div class="line-with-info">
-          <FeeLine label="Cost" fee={cost * 1000} amount={s.cap * 1000} value={sat(cost)} parts={contractCost(range, s.cap, fee, s.funded)} testid="quote-price" />
+          <FeeLine label="Cost" fee={cost * 1000} amount={s.cap * 1000} value={sat(cost)} parts={contractCost(range, s.cap, fee!, s.funded)} testid="quote-price" />
           <Info title="Interest" text={INTEREST_MEANS} />
         </div>
         <div class="line-with-info">
@@ -296,10 +346,10 @@ export function Choosing(props: ChoosingProps) {
         <More>
           {lasting ? Lasting : null}
           <Line label="The hub's part" value={sat(s.cap - s.funded)} testid="contract-hub-part" />
-          <Line label="Opening fee" value={sat(fee.opening)} testid="contract-opening-fee" />
-          <Line label="Interest" value={`${sat(fee.interest)} · ${percent(range.ppm_year)} a year of ${digits(s.cap - s.funded)}`} testid="contract-interest" />
-          {s.funded > 0 && (range.ppm_year_funded > 0 || fee.interest_funded > 0) ? (
-            <Line label="Interest on yours" value={`${sat(fee.interest_funded)} · ${percent(range.ppm_year_funded)} a year`} testid="contract-interest-funded" />
+          <Line label="Opening fee" value={sat(fee!.opening)} testid="contract-opening-fee" />
+          <Line label="Interest" value={`${sat(fee!.interest)} · ${percent(range.ppm_year)} a year of ${digits(s.cap - s.funded)}`} testid="contract-interest" />
+          {s.funded > 0 && (range.ppm_year_funded > 0 || fee!.interest_funded > 0) ? (
+            <Line label="Interest on yours" value={`${sat(fee!.interest_funded)} · ${percent(range.ppm_year_funded)} a year`} testid="contract-interest-funded" />
           ) : null}
           {room ? (
             <label class="slider">
@@ -309,7 +359,7 @@ export function Choosing(props: ChoosingProps) {
                 min={s.low}
                 max={s.high}
                 step={1}
-                value={Math.min(Math.max(s.cap, s.low), s.high)}
+                value={Math.min(Math.max(chosenCap ?? s.cap, s.low), s.high)}
                 onInput={(e) => setChosenCap(capAt(Number(e.currentTarget.value), s.low, s.high))}
                 data-testid="contract-cap"
               />
@@ -405,7 +455,8 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () =
   const [, decline] = useDeclined();
   const act = useAction();
   const range = q.range;
-  if (!range || fitting(q).length === 0) return null;
+  const fits = useFitting(q);
+  if (!range || !fits || fits.length === 0) return null;
   const name = shortHost(q.hub);
   const cover = hubCover(q.hub, holdings?.find((h) => h.hub.replace(/\/+$/, "") === q.hub.replace(/\/+$/, "")), contracts ?? [], []);
   return (

@@ -1,189 +1,77 @@
 // Protection of terms chosen within what a hub allows, worked out (after
-// Android's Choose.kt, and the core's contract_price, contract_fee,
-// contract_fit, contract_cap_at_least and contract_max_cap, which the
-// desktop host does not call: ported here, tested against the same cases).
-// Nothing here draws or asks. Amounts are whole sat; a cap or a block count
-// is a u32 in the core, so past 4,294,967,295 it is saturated as there.
+// Android's Choose.kt). The numbers of a contract's price, fee, cap and fit
+// are the core's, asked of the host (`contract_price`, `contract_fee`,
+// `contract_fit`, `contract_cap_at_least`, `contract_max_cap`): the view has
+// no copy of that arithmetic. What is here is what Android's Choose.kt does
+// in Kotlin on top of them: sizing a contract for what it is for, from a coin
+// or one bought, and what it says. Nothing here draws.
 
 import { breakdown, feeParts, type FeeBreakdown } from "./fees";
 import { digits, percent, sat, share } from "./format";
 import { FIXED_PART } from "./send-logic";
 import { coverAfter, type HubCover } from "./vault-logic";
-import type { ContractQuote, ContractRange, DepositCoin } from "./types";
+import type { ContractFee, ContractFit, ContractQuote, ContractRange, DepositCoin } from "./types";
 
-// ---- The core's pricing of a range ----
+// ---- The core's pricing, asked ----
 
-const U32_MAX = 4_294_967_295;
-/** The least and the most a contract protects, and the least its payout's last output pays (licash-api). */
-const MIN_CAP = 131_071;
-const MAX_CAP = 2_147_483_647;
-const MIN_REST = 512;
+/** A call of the host: `core.call`. */
+export type Ask = <T>(method: string, args: Record<string, unknown>) => Promise<T>;
 
-const sat32 = (v: number): number => Math.min(Math.max(0, Math.floor(v)), U32_MAX);
-
-/** What the payout's binary outputs leave of a contract of `cap` sat, paid by one output more. */
-function payoutRest(cap: number): number {
-  let bits = 0;
-  while (2 ** (bits + 1) <= cap + 1) bits++;
-  return cap - (2 ** bits - 1);
-}
-
-/** The smallest cap of at least `want` sat the payout pays exactly, none past the most a contract has. */
-function capAtLeastApi(want: number): number | null {
-  if (want > U32_MAX) return null;
-  let cap = Math.max(want, MIN_CAP);
-  const rest = payoutRest(cap);
-  if (rest > 0 && rest < MIN_REST) cap = cap - rest + MIN_REST;
-  return cap <= MAX_CAP ? cap : null;
-}
-
-/** The largest such cap of at most `want` sat, none below the least. */
-function capAtMostApi(want: number): number | null {
-  let cap = Math.min(want, MAX_CAP);
-  const rest = payoutRest(cap);
-  if (rest > 0 && rest < MIN_REST) cap -= rest;
-  return cap >= MIN_CAP ? cap : null;
-}
-
-/** The smallest cap of `sat` at least a contract within `range` may have, none past its most (`contract_cap_at_least`). */
-export function capAtLeast(range: ContractRange, want: number): number | null {
-  const cap = capAtLeastApi(Math.max(want, sat32(range.min_cap)));
-  return cap !== null && cap <= sat32(range.max_cap) ? cap : null;
-}
-
-/** The largest cap a contract within `range` has, paid from a coin of `coin` sat, none if less than the least (`contract_max_cap`). */
-export function maxCap(range: ContractRange, coin: number): number | null {
-  const most = Math.min(coin * range.per_coin, sat32(range.max_cap));
-  const cap = capAtMostApi(most);
-  return cap !== null && cap >= sat32(range.min_cap) ? cap : null;
-}
-
-/** `ppm` millionths of `cap` for each year of `blocks`, a year being `yearBlocks`, rounded down. */
-function rate(ppm: number, cap: number, blocks: number, yearBlocks: number): number {
-  const n = BigInt(ppm) * BigInt(cap) * BigInt(blocks);
-  return Number(n / (1_000_000n * BigInt(Math.max(yearBlocks, 1))));
-}
-
-export interface ContractFee {
-  opening: number;
-  interest: number;
-  interest_funded: number;
-}
-
-/** What opening a contract of `cap` sat over `blocks`, `funded` of it hers, costs besides her reserve, itemized (`contract_fee`). */
-export function contractFee(range: ContractRange, cap: number, blocks: number, funded: number): ContractFee {
-  const c = sat32(cap);
-  const f = Math.min(sat32(funded), c);
-  return {
-    opening: range.fee,
-    interest: rate(range.ppm_year, c - f, blocks, range.year_blocks),
-    interest_funded: rate(range.ppm_year_funded, f, blocks, range.year_blocks),
+/**
+ * `ask`, its answers kept: what the core prices and fits is a function of
+ * its arguments, so a slider moved back to where it was asks nothing. Kept
+ * up to `most` answers, then begun again.
+ */
+export function memoized(ask: Ask, most = 500): Ask {
+  let kept = new Map<string, Promise<unknown>>();
+  return <T,>(method: string, args: Record<string, unknown>) => {
+    const key = `${method} ${JSON.stringify(args)}`;
+    let answer = kept.get(key);
+    if (!answer) {
+      if (kept.size >= most) kept = new Map();
+      answer = ask<T>(method, args);
+      kept.set(key, answer);
+      // A failure is not kept: asked again next time.
+      answer.catch(() => kept.get(key) === answer && kept.delete(key));
+    }
+    return answer as Promise<T>;
   };
 }
 
 /** The cost of a vault besides its reserve (Fees.kt `ContractFee.cost`). */
 export const feeCost = (fee: ContractFee): number => fee.opening + fee.interest + fee.interest_funded;
 
-/** What opening a contract costs in all: her reserve and the hub's fee (`contract_price`). */
-export const contractPrice = (range: ContractRange, cap: number, blocks: number, funded: number): number =>
-  range.reserve + feeCost(contractFee(range, cap, blocks, funded));
-
-/** The most of `wanted` sat her hub's `denominations` make in `notes` notes (`contract_fundable`). */
-export function fundable(denominations: number[], notes: number, wanted: number): number {
-  let left = wanted;
-  let taken = 0;
-  let made = 0;
-  for (const denom of [...denominations].sort((a, b) => b - a).filter((d) => d > 0)) {
-    while (left >= denom && made < notes) {
-      left -= denom;
-      taken += denom;
-      made++;
-    }
-  }
-  return taken;
-}
-
-export interface ContractFit {
-  cap: number;
-  funded: number;
-}
-
-/** A hub's contracts over some blocks, as the core prices and fits them: for a quote, `termsOf`. */
+/** A hub's contracts over some blocks, as the core prices and fits them. */
 export interface Terms {
-  /** The contract a coin of `coin` sat pays for whole, of `least` sat at least (`contract_fit`). */
-  fit(coin: number, least: number): ContractFit | null;
-  price(cap: number, funded: number): number;
-  capAtLeast(sat: number): number | null;
-  maxCap(coin: number): number | null;
+  /** The contract a coin of `coin` sat pays for whole, of `least` sat at least. */
+  fit(coin: number, least: number): Promise<ContractFit | null>;
+  /** What a cap of `cap` sat costs, `funded` of it hers, the reserve with it. */
+  price(cap: number, funded: number): Promise<number>;
+  fee(cap: number, funded: number): Promise<ContractFee>;
+  /** The smallest cap of `sat` at least. */
+  capAtLeast(sat: number): Promise<number | null>;
+  /** The largest cap a coin of `coin` sat pays for. */
+  maxCap(coin: number): Promise<number | null>;
 }
 
-/**
- * The contract within `range` over `blocks` that a coin of `coin` sat pays
- * for whole, with no inbound asked and no bound on what the hub lends
- * (`contract_fit`, as the app calls it): her part the most her coin pays
- * beside the price that her hub's notes make exactly, leaving less than
- * `dust`; its cap the smallest of her part, `least` at least.
- */
-export function contractFit(
-  range: ContractRange,
-  blocks: number,
-  coin: number,
-  least: number,
-  dust: number,
-  denominations: number[],
-  notes: number,
-): ContractFit | null {
-  const capFor = (funded: number): number | null => {
-    const cap = capAtLeast(range, Math.max(funded, least));
-    // Its cap at most so many times her coin, but the least, which any coin may take.
-    return cap !== null && (cap === range.min_cap || cap <= coin * range.per_coin) ? cap : null;
-  };
-  const pays = (funded: number): number | null => {
-    const cap = capFor(funded);
-    return cap === null ? null : funded + contractPrice(range, cap, blocks, funded);
-  };
-  const affords = (funded: number): boolean => {
-    const paid = pays(funded);
-    return paid !== null && paid <= coin;
-  };
-  if (!affords(1)) return null;
-  let low = 1;
-  let high = sat32(coin);
-  while (low < high) {
-    const mid = low + Math.ceil((high - low) / 2);
-    if (affords(mid)) low = mid;
-    else high = mid - 1;
-  }
-  for (let funded = low; funded >= 1; funded--) {
-    const paid = pays(funded);
-    // A hub's interest may fall faster than her part rises: a smaller part may cost more than her coin.
-    if (paid === null || paid > coin) continue;
-    // Less of her part leaves more of her coin.
-    if (coin - paid >= dust) break;
-    const cap = capFor(funded);
-    if (cap === null) continue;
-    if (fundable(denominations, notes, funded) === funded) return { cap, funded };
-  }
-  return null;
-}
-
-/** The terms of `range` over `blocks`, as `q` quotes them. */
-export const termsOf = (q: ContractQuote, range: ContractRange, blocks: number): Terms => ({
-  fit: (coin, least) => contractFit(range, blocks, coin, least, q.dust, q.denominations, q.funded_notes),
-  price: (cap, funded) => contractPrice(range, cap, blocks, funded),
-  capAtLeast: (want) => capAtLeast(range, want),
-  maxCap: (coin) => maxCap(range, coin),
+/** The terms of `range` over `blocks`, as `q` quotes them, no inbound asked of the hub. */
+export const termsOf = (ask: Ask, q: ContractQuote, range: ContractRange, blocks: number): Terms => ({
+  fit: (coin, least) => ask("contract_fit", { range, blocks, coin, least_cap: least, inbound: 0, dust: q.dust, denominations: q.denominations, notes: q.funded_notes }),
+  price: (cap, funded) => ask("contract_price", { range, cap, blocks, funded }),
+  fee: (cap, funded) => ask("contract_fee", { range, cap, blocks, funded }),
+  capAtLeast: (want) => ask("contract_cap_at_least", { range, sat: want }),
+  maxCap: (coin) => ask("contract_max_cap", { range, coin }),
 });
 
 // ---- What a coin pays, and what it is for ----
 
-/** The contract that takes `coin` whole of her part only, if one does. */
-export const fitOf = (q: ContractQuote, range: ContractRange, blocks: number, coin: DepositCoin): ContractFit | null => termsOf(q, range, blocks).fit(coin.value, 0);
-
 /** The coins of `q` a contract within its hub's range takes whole at its suggested length: none if it has no range. */
-export function fitting(q: ContractQuote): DepositCoin[] {
+export async function fitting(ask: Ask, q: ContractQuote): Promise<DepositCoin[]> {
   const range = q.range;
-  return range ? q.coins.filter((c) => fitOf(q, range, q.suggested_blocks, c) !== null) : [];
+  if (!range) return [];
+  const terms = termsOf(ask, q, range, q.suggested_blocks);
+  const fits = await Promise.all(q.coins.map((c) => terms.fit(c.value, 0)));
+  return q.coins.filter((_, i) => fits[i] !== null);
 }
 
 export type IntentId = "PAY" | "BOTH" | "RECEIVE";
@@ -209,11 +97,11 @@ export const intentOf = (saved: string | null | undefined): Intent => INTENTS.fi
 export const intentLeast = (coin: number, missing: number, intent: Intent): number => Math.floor(((coin + missing) * intent.halves) / 2);
 
 /** The contract offered of a coin, `fit` of a least cap, with `least` sat asked: of that cap, else of the largest the hub allows (`most`), else of her part only. */
-export const fitFor = (least: number, most: number, fit: (least: number) => ContractFit | null): ContractFit | null =>
-  fit(least) ?? fit(Math.min(least, most)) ?? fit(0);
+export const fitFor = async (least: number, most: number, fit: (least: number) => Promise<ContractFit | null>): Promise<ContractFit | null> =>
+  (await fit(least)) ?? (await fit(Math.min(least, most))) ?? (await fit(0));
 
 /** The contract offered at first of a coin of `coin` sat, `missing` sat at its hub not protected yet. */
-export const intentFit = (coin: number, missing: number, intent: Intent, most: number, fit: (least: number) => ContractFit | null): ContractFit | null =>
+export const intentFit = (coin: number, missing: number, intent: Intent, most: number, fit: (least: number) => Promise<ContractFit | null>): Promise<ContractFit | null> =>
   fitFor(intentLeast(coin, missing, intent), most, fit);
 
 const CAP_STEP = 1_000;
@@ -243,8 +131,8 @@ export interface CashOut {
 /** What is left at a hub of what a coin cashed out of it takes for the cash-out's own fees: a hundredth and 5,000 sat. */
 export const cashOutRoom = (missing: number): number => Math.min(missing, Math.floor(missing / 100) + 5_000);
 
-type Price = (cap: number, funded: number) => number;
-type Fit = (coin: number, least: number) => ContractFit | null;
+type Price = (cap: number, funded: number) => Promise<number>;
+type Fit = (coin: number, least: number) => Promise<ContractFit | null>;
 
 /**
  * With no coin on Bitcoin that pays for it, the coin to cash out to herself
@@ -253,14 +141,14 @@ type Fit = (coin: number, least: number) => ContractFit | null;
  * rest her part. At least what the smallest takes, {@link FIXED_PART} hers;
  * at most what the `largest` cap takes, all hers.
  */
-export function cashOutOwn(least: number, largest: number, missing: number, price: Price, fit: Fit): CashOut | null {
+export async function cashOutOwn(least: number, largest: number, missing: number, price: Price, fit: Fit): Promise<CashOut | null> {
   if (missing === 0 || largest < least) return null;
   const own = missing - cashOutRoom(missing);
-  const low = price(least, FIXED_PART) + FIXED_PART;
-  const high = price(largest, largest) + largest;
+  const low = (await price(least, FIXED_PART)) + FIXED_PART;
+  const high = (await price(largest, largest)) + largest;
   if (low > high) return null;
   const coin = Math.min(Math.max(own, low), high);
-  const fitted = fit(coin, least);
+  const fitted = await fit(coin, least);
   return fitted ? { cap: fitted.cap, coin, funded: fitted.funded } : null;
 }
 
@@ -270,12 +158,12 @@ export function cashOutOwn(least: number, largest: number, missing: number, pric
  * `largest`) and {@link FIXED_PART}, her part. If that cap does not take it
  * whole, the `least`.
  */
-export function cashOutAt(least: number, largest: number, missing: number, price: Price, capAtLeastOf: (sat: number) => number | null, asked: number, fit: Fit): CashOut | null {
+export async function cashOutAt(least: number, largest: number, missing: number, price: Price, capAtLeastOf: (sat: number) => Promise<number | null>, asked: number, fit: Fit): Promise<CashOut | null> {
   if (missing === 0 || largest < least) return null;
-  const wanted = capAtLeastOf(asked) ?? largest;
+  const wanted = (await capAtLeastOf(asked)) ?? largest;
   for (const cap of [...new Set([wanted, least])]) {
-    const coin = price(cap, FIXED_PART) + FIXED_PART;
-    const fitted = fit(coin, cap);
+    const coin = (await price(cap, FIXED_PART)) + FIXED_PART;
+    const fitted = await fit(coin, cap);
     if (fitted && fitted.cap === cap) return { cap, coin, funded: fitted.funded };
   }
   return null;
@@ -308,32 +196,71 @@ export function after(s: Sized, now: HubCover): HubCover {
  * balance or once that fits none, the coin of {@link cashOutAt}. None if
  * nothing pays one.
  */
-export function sized(terms: Terms, least: number, largest: number, coin: DepositCoin | null, missing: number, buys: boolean, intent: Intent, asked: number | null, less: boolean): Sized | null {
-  const make = (c: DepositCoin | null, value: number, own: number, fit: ContractFit): Sized => {
-    const most = terms.maxCap(value) ?? least;
+export async function sized(terms: Terms, least: number, largest: number, coin: DepositCoin | null, missing: number, buys: boolean, intent: Intent, asked: number | null, less: boolean): Promise<Sized | null> {
+  const make = async (c: DepositCoin | null, value: number, own: number, fit: ContractFit): Promise<Sized> => {
+    const most = (await terms.maxCap(value)) ?? least;
     return { coin: c, value, cap: fit.cap, funded: fit.funded, low: own, high: Math.max(own, Math.min(most, largest)), bought: c === null };
   };
   if (coin) {
-    const own = terms.fit(coin.value, 0);
+    const own = await terms.fit(coin.value, 0);
     if (!own) return null;
-    const most = terms.maxCap(coin.value) ?? least;
+    const most = (await terms.maxCap(coin.value)) ?? least;
     const at = (l: number) => terms.fit(coin.value, l);
-    const fit = (asked !== null ? fitFor(asked, most, at) : null) ?? intentFit(coin.value, missing, intent, most, at);
+    const fit = (asked !== null ? await fitFor(asked, most, at) : null) ?? (await intentFit(coin.value, missing, intent, most, at));
     return fit ? make(coin, coin.value, own.cap, fit) : null;
   }
   if (!buys) return null;
   const wanted = asked ?? intentLeast(0, missing, intent);
-  const ownCash = cashOutOwn(least, largest, missing, terms.price, terms.fit);
+  const ownCash = await cashOutOwn(least, largest, missing, terms.price, terms.fit);
   let own: Sized | null = null;
   if (ownCash) {
-    const most = terms.maxCap(ownCash.coin) ?? least;
-    const fit = fitFor(wanted, most, (l) => terms.fit(ownCash.coin, l));
-    own = fit ? make(null, ownCash.coin, ownCash.cap, fit) : null;
+    const most = (await terms.maxCap(ownCash.coin)) ?? least;
+    const fit = await fitFor(wanted, most, (l) => terms.fit(ownCash.coin, l));
+    own = fit ? await make(null, ownCash.coin, ownCash.cap, fit) : null;
   }
   if (own && !less) return own;
-  const first = cashOutAt(least, largest, missing, terms.price, terms.capAtLeast, ownCash?.cap ?? wanted, terms.fit);
+  const first = await cashOutAt(least, largest, missing, terms.price, terms.capAtLeast, ownCash?.cap ?? wanted, terms.fit);
   if (!first) return null;
   return { coin: null, value: first.coin, cap: first.cap, funded: first.funded, low: least, high: Math.max(least, largest), bought: true };
+}
+
+/** What a sheet choosing a contract shows, worked out of what is chosen. */
+export interface Plan {
+  /** The coins a contract of her part takes whole, the smallest first. */
+  payers: DepositCoin[];
+  /** The one paying: the one chosen if it still takes one whole, else the smallest. */
+  coin: DepositCoin | null;
+  s: Sized | null;
+  price: number;
+  fee: ContractFee | null;
+  /** Once paying with her balance was refused: a smaller coin to move out, if the hub lets one. */
+  smaller: Sized | null;
+}
+
+export interface Chose {
+  range: ContractRange;
+  coins: DepositCoin[];
+  /** The outpoint chosen of the coins, if she chose one. */
+  coin: string | null;
+  /** The cover she asked herself, past her intent. */
+  cap: number | null;
+  missing: number;
+  buys: boolean;
+  intent: Intent;
+  less: boolean;
+  refused: boolean;
+}
+
+/** The contract of what is chosen (Choose.kt `Choosing`, up to what it draws), each number the core's. */
+export async function plan(terms: Terms, c: Chose): Promise<Plan> {
+  const fits = await Promise.all(c.coins.map((coin) => terms.fit(coin.value, 0)));
+  const payers = c.coins.filter((_, i) => fits[i] !== null).sort((a, b) => a.value - b.value);
+  const coin = payers.find((p) => p.outpoint === c.coin) ?? payers[0] ?? null;
+  const size = (less: boolean) => sized(terms, c.range.min_cap, c.range.max_cap, coin, c.missing, c.buys, c.intent, c.cap, less);
+  const s = await size(c.less);
+  if (!s) return { payers, coin, s, price: 0, fee: null, smaller: null };
+  const [price, fee, smaller] = await Promise.all([terms.price(s.cap, s.funded), terms.fee(s.cap, s.funded), c.refused && s.bought && !c.less ? size(true) : null]);
+  return { payers, coin, s, price, fee, smaller };
 }
 
 /** Paying for a contract with her balance refused, of a coin of `coin` sat: `why`, said under it while asked of that coin. */

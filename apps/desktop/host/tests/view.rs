@@ -172,7 +172,7 @@ fn the_view_reads_what_the_host_answers() {
          // what the host answers, typed as the view reads it. Not by hand.\n\n\
          import type {\n  Activity,\n  AppTerms,\n  Balance,\n  BalancePoint,\n  BalanceSample,\n  \
          BackupFound,\n  BackupStep,\n  Bridge,\n  BridgeAccount,\n  BridgeTopUp,\n  Code,\n  ColdStorage,\n  \
-         ConnectedApp,\n  Contact,\n  Contract,\n  ContractExit,\n  ContractInspection,\n  \
+         ConnectedApp,\n  Contact,\n  Contract,\n  ContractExit,\n  ContractFee,\n  ContractFit,\n  ContractInspection,\n  \
          ContractOffer,\n  ContractQuote,\n  ContractSafety,\n  DonationAddress,\n  ExitConsent,\n  \
          ExportedNotes,\n  ExtraCode,\n  Failure,\n  FeesRaised,\n  ForceCloseFees,\n  FoundBridge,\n  \
          FoundHub,\n  FrozenHub,\n  Holding,\n  HostState,\n  HubExport,\n  HubKeys,\n  \
@@ -463,6 +463,26 @@ fn more() -> String {
         "step": {"type": "preparing", "seconds": 4}, "transfer": {"bytes": 10, "seconds": 2, "expected": 100}}),
     );
     add("contractQuote", "ContractQuote", quote.clone());
+    let pow2: Vec<u64> = (0..32).map(|i| 1u64 << i).collect();
+    add(
+        "contractFee",
+        "ContractFee",
+        answered(
+            &host,
+            "contract_fee",
+            json!({"range": range, "cap": 100_000, "blocks": 4_320, "funded": 50_000}),
+        ),
+    );
+    add(
+        "contractFit",
+        "ContractFit",
+        answered(
+            &host,
+            "contract_fit",
+            json!({"range": range, "blocks": 4_320, "coin": 300_000, "least_cap": 0,
+            "inbound": 0, "dust": 330, "denominations": pow2, "notes": 32}),
+        ),
+    );
     add(
         "contractOffers",
         "ContractOffer[]",
@@ -626,4 +646,72 @@ fn more() -> String {
 
 fn payout_json() -> Value {
     serde_json::to_value(payout()).unwrap()
+}
+
+/// The calls the sheet choosing a vault's terms sizes it with answer as the
+/// core does (its own tests, `a_contract_chosen_is_of_her_part_its_coin_takes_whole`
+/// and `the_app_prices_a_contract_chosen_as_its_hub_does`, say the same):
+/// the view has no copy of this arithmetic to drift from them.
+#[test]
+fn the_host_prices_and_fits_a_contract_as_the_core_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = licash_desktop::Host::new(dir.path(), |_: &State| {}).unwrap();
+    answered(&host, "create", json!({"network": "regtest"}));
+    let range = json!({"min_cap": 131_071, "max_cap": 67_108_863, "min_blocks": 432,
+        "max_blocks": 26_280, "per_coin": 2, "reserve": 20_000, "fee": 3_000,
+        "ppm_year": 10_000, "ppm_year_funded": 0, "year_blocks": 52_560});
+    let at = |method: &str, args: Value| answered(&host, method, args);
+    let price = |cap: u64, blocks: u32, funded: u64| {
+        at(
+            "contract_price",
+            json!({"range": range, "cap": cap, "blocks": blocks, "funded": funded}),
+        )
+    };
+    assert_eq!(price(16_777_215, 26_280, 0), json!(106_886));
+    assert_eq!(price(131_071, 1_000, 0), json!(23_024));
+    assert_eq!(
+        price(16_777_215, 26_280, 8_388_607),
+        json!(20_000 + 3_000 + 41_943)
+    );
+    // A cap past what a hub could offer: priced as the most.
+    assert_eq!(
+        price(u64::MAX, 26_280, 0),
+        price(u64::from(u32::MAX), 26_280, 0)
+    );
+    assert_eq!(
+        at(
+            "contract_fee",
+            json!({"range": range, "cap": 16_777_215, "blocks": 26_280, "funded": 8_388_607})
+        ),
+        json!({"opening": 3_000, "interest": 41_943, "interest_funded": 0})
+    );
+    let cap_at_least = |sat: u64| at("contract_cap_at_least", json!({"range": range, "sat": sat}));
+    assert_eq!(cap_at_least(0), json!(131_071));
+    assert_eq!(cap_at_least(131_100), json!(131_583));
+    assert_eq!(cap_at_least(5_000_000), json!(5_000_000));
+    assert_eq!(cap_at_least(67_108_864), Value::Null);
+    let max_cap = |coin: u64| at("contract_max_cap", json!({"range": range, "coin": coin}));
+    assert_eq!(max_cap(10_000_000), json!(20_000_000));
+    assert_eq!(max_cap(65_535), Value::Null);
+    let wide: Vec<u64> = (0..32).map(|i| 1u64 << i).collect();
+    let fit = |coin: u64, least: u64| {
+        at(
+            "contract_fit",
+            json!({"range": range, "blocks": 26_280, "coin": coin, "least_cap": least,
+            "inbound": 0, "dust": 330, "denominations": wide, "notes": 32}),
+        )
+    };
+    let small = fit(70_000, 131_071);
+    assert_eq!(small["cap"], json!(131_071));
+    let paid = small["funded"].as_u64().unwrap()
+        + price(131_071, 26_280, small["funded"].as_u64().unwrap())
+            .as_u64()
+            .unwrap();
+    assert!(70_000 - paid < 330);
+    assert_eq!(fit(10_000_000, 16_777_215)["cap"], json!(16_777_215));
+    assert_eq!(fit(23_000, 131_071), Value::Null);
+    assert_eq!(fit(1_000_000_000, 131_071), Value::Null);
+    // Arguments are named as the view names them, and no others.
+    let refused = host.call("contract_price", json!({"range": range, "cap": 1}));
+    assert!(refused.is_err());
 }

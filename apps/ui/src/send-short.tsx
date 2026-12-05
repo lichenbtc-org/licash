@@ -9,8 +9,8 @@ import { breakdown } from "./fees";
 import { msatExact, parseSats, sat, shortHost } from "./format";
 import { Actions, AmountField, Button, Group, Line, More, Outcome } from "./parts";
 import { RECEIVE_FIRST, addFirst, notEnough, payingUpTo } from "./send-logic";
-import { ProtectSheet } from "./vaults";
-import type { Hub } from "./types";
+import { OfferSheet } from "./choose";
+import type { ContractQuote, Hub } from "./types";
 
 /**
  * A code to pay in notes with no amount: one typed straight in. What paying
@@ -95,7 +95,7 @@ export function TypedAmount(props: {
 
 /**
  * Too little to pay with, but bitcoin held or on its way, not in the
- * balance yet: added now if `canAdd`, or protected first if `offeredHub`.
+ * balance yet: added now if `canAdd`, or protected first if a vault is `offered`.
  */
 export function AddFirst(props: {
   header: preact.JSX.Element;
@@ -103,13 +103,13 @@ export function AddFirst(props: {
   why: string;
   notes: number;
   canAdd: boolean;
-  /** The hub of a vault a coin held pays for, if one is offered. */
-  offeredHub: string | null;
+  /** The vault a coin held pays for, if one is offered (the sheet of Android's `OfferSheet`). */
+  offered: ContractQuote | null;
   add: () => Promise<void>;
   cancel: () => void;
 }) {
   const [protecting, setProtecting] = useState(false);
-  const protectable = props.offeredHub !== null;
+  const protectable = props.offered !== null;
   const add = (
     <Button
       label={protectable ? "Add without protection" : "Add to balance"}
@@ -131,7 +131,7 @@ export function AddFirst(props: {
         <Button label="Cancel" kind="quiet" onClick={props.cancel} testid="cancel" />
       </Outcome>
       {props.problem}
-      {protecting && props.offeredHub ? <ProtectSheet hub={props.offeredHub} close={props.cancel} /> : null}
+      {protecting && props.offered ? <OfferSheet q={props.offered} close={() => setProtecting(false)} /> : null}
     </main>
   );
 }

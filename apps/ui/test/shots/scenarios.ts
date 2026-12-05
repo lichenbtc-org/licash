@@ -4,6 +4,7 @@
 // that bring Playwright to the screen. Read by src/mock.tsx (the data) and
 // shots.ts (the script).
 
+import { pricing } from "./pricing-stand-in";
 import type { Page } from "playwright";
 import {
   appTerms,
@@ -491,6 +492,7 @@ const vaulted = {
   contract_inspection: inspection,
   contract_offer: { type: "not_offered", why: { type: "no_coin" } },
   contract_quote: contractQuote,
+  ...pricing,
   paid_contract_quote: paidQuote,
   force_close_fees: forceFees,
   exit_consent: null,

@@ -13,8 +13,7 @@ import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
 import { sendSub } from "./send-logic";
 import { hubSub } from "./settings-hubs";
-import { fitting } from "./choose-logic";
-import { OfferSheet } from "./choose";
+import { OfferSheet, useFitting } from "./choose";
 import { heldOf, heldSub, hubCover, notOffered, suggestProtecting } from "./vault-logic";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
@@ -181,6 +180,8 @@ function OnBitcoin() {
   const [choosing, setChoosing] = useState(false);
   const offer = useAnswer<ContractOffer | null>("contract_offer");
   const hubs = useAnswer<Hub[]>("hubs");
+  const offered = core.caps.vaults && offer?.type === "quoted" ? offer.quote : null;
+  const fits = useFitting(offered);
   const back = () => router.pop();
   if (!balance) return <main class="page" data-testid="money-onchain"><TopBar title="Onchain" back={back}><Info title="Onchain" text={ON_BITCOIN_MEANS} /></TopBar></main>;
   const coming = Math.floor((state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0) / 1000);
@@ -195,7 +196,7 @@ function OnBitcoin() {
   ).filter((r) => r[1] > 0);
   const canAdd = core.caps.onchain && balance.onchain > 0 && balance.moving === 0;
   // What a vault is offered for it, as Android's Money.kt: the offer, else why none is and where to see what each hub asks.
-  const quoted = core.caps.vaults && offer?.type === "quoted" && fitting(offer.quote).length > 0 ? offer.quote : null;
+  const quoted = offered && fits && fits.length > 0 ? offered : null;
   const hubsOpening = core.caps.vaults ? (hubs ?? []).filter((h) => h.contracts) : [];
   return (
     <main class="page" data-testid="money-onchain">

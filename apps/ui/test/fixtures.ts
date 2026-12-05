@@ -18,6 +18,8 @@ import type {
   Contact,
   Contract,
   ContractExit,
+  ContractFee,
+  ContractFit,
   ContractInspection,
   ContractOffer,
   ContractQuote,
@@ -546,6 +548,15 @@ export const contractQuote: ContractQuote = {
   },
   "suggested_blocks": 4320,
   "suggested_cap": 100000
+};
+export const contractFee: ContractFee = {
+  "interest": 82,
+  "interest_funded": 41,
+  "opening": 500
+};
+export const contractFit: ContractFit = {
+  "cap": 298255,
+  "funded": 298255
 };
 export const contractOffers: ContractOffer[] = [
   {

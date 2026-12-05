@@ -435,6 +435,19 @@ export interface ContractRange {
   year_blocks: number;
 }
 
+/** What opening a contract costs besides its holder's reserve, itemized (the host's `contract_fee`). */
+export interface ContractFee {
+  opening: number;
+  interest: number;
+  interest_funded: number;
+}
+
+/** The contract a coin pays for whole: its cap and her part of it (the host's `contract_fit`). */
+export interface ContractFit {
+  cap: number;
+  funded: number;
+}
+
 export interface DepositCoin {
   outpoint: string;
   value: number;

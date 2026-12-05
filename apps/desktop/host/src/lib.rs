@@ -31,8 +31,8 @@ use std::{
 
 use licash_chain_client::Source;
 use licash_mobile::{
-    wallet_exists, Activity, AppTerms, ChainSource, DisputeTrial, Fees, Kind, LicashError,
-    LnurlPay, MoveQuote, Network, PayoutQuote, Scan, TopUpRules, TorClient, Wallet,
+    wallet_exists, Activity, AppTerms, ChainSource, ContractRange, DisputeTrial, Fees, Kind,
+    LicashError, LnurlPay, MoveQuote, Network, PayoutQuote, Scan, TopUpRules, TorClient, Wallet,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -838,6 +838,30 @@ impl Host {
             "contracts" false () => w.contracts();
             "contract_quote" false (hub: String) => w.contract_quote(hub);
             "contract_offer" false () => w.contract_offer();
+            // How a hub prices a contract of the terms a range lets the wallet
+            // choose: the core's own arithmetic (the apps' sheets choosing
+            // them size a contract with these), pure, so asked as often as
+            // the terms change.
+            "contract_price" false (range: ContractRange, cap: u64, blocks: u32, funded: u64) =>
+                Ok::<_, LicashError>(licash_mobile::contract_price(range, cap, blocks, funded));
+            "contract_fee" false (range: ContractRange, cap: u64, blocks: u32, funded: u64) =>
+                Ok::<_, LicashError>(licash_mobile::contract_fee(range, cap, blocks, funded));
+            "contract_cap_at_least" false (range: ContractRange, sat: u64) =>
+                Ok::<_, LicashError>(licash_mobile::contract_cap_at_least(range, sat));
+            "contract_max_cap" false (range: ContractRange, coin: u64) =>
+                Ok::<_, LicashError>(licash_mobile::contract_max_cap(range, coin));
+            "contract_fit" false (
+                range: ContractRange,
+                blocks: u32,
+                coin: u64,
+                least_cap: u64,
+                inbound: u64,
+                dust: u64,
+                denominations: Vec<u64>,
+                notes: u32
+            ) => Ok::<_, LicashError>(licash_mobile::contract_fit(
+                range, blocks, coin, least_cap, inbound, dust, denominations, notes
+            ));
             "open_contract" false (hub: String, blocks: Option<u32>, max_price: Option<u64>) =>
                 self.settled(chain().and_then(|c| w.open_contract(c, hub, blocks, max_price)));
             "open_chosen_contract" false (
