@@ -11,12 +11,16 @@
 mod backups;
 mod chain;
 mod connections;
+mod keeping;
+mod log;
 mod rounds;
 
 use backups::NotInstalled;
 pub use backups::{Bundle, Prepared, Staged};
 pub use chain::{default_source, Chain};
 pub use connections::{Connection, Kind as ConnectionKind, Reach};
+pub use keeping::Storage;
+pub use log::Log;
 
 use std::{
     fs::File,
@@ -112,6 +116,8 @@ pub struct Host {
     refreshes: std::sync::atomic::AtomicU64,
     /// What the rounds start on threads of their own ([`rounds::Background`]).
     background: Mutex<rounds::Background>,
+    /// What the app logged, for the Settings page and its export.
+    log: Arc<Log>,
 }
 
 /// A call refused or failed, as the view reads it: the wallet's error
@@ -259,6 +265,13 @@ struct Renewing {
     ppm: u32,
 }
 
+/// What `delete_wallet` is asked: the word typed to confirm.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Deleting {
+    confirm: String,
+}
+
 /// The days of exit margin the Android app starts with, in blocks (144 a
 /// day on every network).
 const DEFAULT_EXIT_MARGIN: u32 = 14 * 144;
@@ -291,6 +304,19 @@ impl Host {
         told: impl Fn(&State) + Send + Sync + 'static,
     ) -> Result<Arc<Self>, Failure> {
         let dir = dir.into();
+        let log = Arc::new(Log::in_dir(&dir));
+        Self::with_log(dir, told, log)
+    }
+
+    /// [`Host::new`] with the `log` the app's tracing writes to, which it
+    /// made in `dir` ([`Log::in_dir`]) before the host, to miss none of what
+    /// the host logs as it opens.
+    pub fn with_log(
+        dir: impl Into<PathBuf>,
+        told: impl Fn(&State) + Send + Sync + 'static,
+        log: Arc<Log>,
+    ) -> Result<Arc<Self>, Failure> {
+        let dir = dir.into();
         std::fs::create_dir_all(&dir).map_err(|e| invalid(format!("{}: {e}", dir.display())))?;
         let lock = File::create(dir.join("desktop.lock"))
             .map_err(|e| invalid(format!("{}: {e}", dir.display())))?;
@@ -314,6 +340,7 @@ impl Host {
             health: Mutex::default(),
             refreshes: Default::default(),
             background: Mutex::default(),
+            log,
         });
         if wallet_exists(host.dir.display().to_string()) {
             if let Err(e) = host.reopen() {
@@ -395,6 +422,20 @@ impl Host {
                 answer(())
             }
             "tor_status" => answer(lock(&self.tor).as_ref().map(|tor| tor.status())),
+            // Settings' About and Advanced: what the host keeps, its log, a
+            // wallet deleted, Tor started afresh.
+            "storage" => answer(self.storage()),
+            "logs" => answer(self.recent_logs()),
+            "export_logs" => answer(self.export_logs()),
+            "reset_tor" => {
+                self.reset_tor()?;
+                answer(self.state())
+            }
+            "delete_wallet" => {
+                let Deleting { confirm } = args_of(args)?;
+                self.delete_wallet(&confirm)?;
+                answer(self.state())
+            }
             _ => self.wallet_call(method, args),
         }
     }

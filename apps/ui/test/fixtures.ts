@@ -55,6 +55,7 @@ import type {
   Scanned,
   StateBundle,
   Stats,
+  Storage,
   TorStatus,
 } from "../src/types";
 
@@ -448,6 +449,15 @@ export const torStatus: TorStatus | null = {
   "ready": true,
   "summary": "ready"
 };
+export const storage: Storage = {
+  "logs": 100000,
+  "tor": 4000000,
+  "total": 5300000,
+  "wallet": 1200000
+};
+export const logLines: string[] = [
+  "2026-12-05T10:00:00.000000Z  INFO licash_desktop: opened a wallet of mutinynet"
+];
 export const frozen: FrozenHub[] = [
   {
     "frozen_at": 1700000000,

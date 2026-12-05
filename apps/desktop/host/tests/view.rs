@@ -179,7 +179,7 @@ fn the_view_reads_what_the_host_answers() {
          ImportedNotes,\n  ImportSource,\n  InvoiceQuote,\n  LightningInvoice,\n  LnurlPay,\n  \
          MoveQuote,\n  NoteOptimization,\n  Notes,\n  Paid,\n  PaidContract,\n  PaidContractQuote,\n  \
          PayoutQuote,\n  PayQuote,\n  PreparedBackup,\n  Recovery,\n  RecoveredClose,\n  Scanned,\n  \
-         StateBundle,\n  Stats,\n  TorStatus,\n} from \"../src/types\";\n\n",
+         StateBundle,\n  Stats,\n  Storage,\n  TorStatus,\n} from \"../src/types\";\n\n",
     );
     fixtures += &constant("state", "HostState", &state);
     fixtures += &constant("history", "Activity[]", [activity()]);
@@ -421,6 +421,17 @@ fn more() -> String {
         "TorStatus | null",
         json!({"percent": 100, "ready": true,
         "summary": "ready", "blocked": null}),
+    );
+    // What the host keeps: sizes depend on the machine, the shape does not.
+    add(
+        "storage",
+        "Storage",
+        json!({"total": 5_300_000, "wallet": 1_200_000, "tor": 4_000_000, "logs": 100_000}),
+    );
+    add(
+        "logLines",
+        "string[]",
+        json!(["2026-12-05T10:00:00.000000Z  INFO licash_desktop: opened a wallet of mutinynet"]),
     );
     add(
         "frozen",

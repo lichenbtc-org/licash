@@ -654,3 +654,119 @@ fn a_wallet_is_restored_from_the_files_of_its_backup() {
         assert!(!net.dir("from-backup").join(name).exists(), "{name}");
     }
 }
+
+/// The word `delete` removes the wallet's files, those of the directory
+/// the host holds and no others; the host is then as before a wallet was
+/// made, and makes another. The log and the lock stay.
+#[test]
+fn a_wallet_is_deleted_after_its_word_and_nothing_outside_its_directory() {
+    let outer = tempfile::tempdir().unwrap();
+    let dir = outer.path().join("data");
+    let neighbor = outer.path().join("neighbor.txt");
+    std::fs::write(&neighbor, "keep").unwrap();
+    let (host, _) = start(&dir);
+    assert_eq!(
+        refused(&host, "delete_wallet", json!({"confirm": "delete"}))["kind"],
+        "invalid",
+        "no wallet yet"
+    );
+    call(&host, "create", json!({"network": "regtest"}));
+    assert!(licash_mobile_exists(&dir));
+    let storage = call(&host, "storage", Value::Null);
+    assert!(storage["wallet"].as_u64().unwrap() > 0, "{storage}");
+
+    for args in [
+        json!({}),
+        json!({"confirm": ""}),
+        json!({"confirm": "erase"}),
+    ] {
+        let asked = refused(&host, "delete_wallet", args);
+        assert_eq!(asked["kind"], "invalid", "{asked}");
+        assert!(host.state().open && licash_mobile_exists(&dir));
+    }
+    let state = call(&host, "delete_wallet", json!({"confirm": "delete"}));
+    assert_eq!(state["open"], false, "{state}");
+    assert!(!licash_mobile_exists(&dir));
+    assert!(!dir.join("desktop.json").exists());
+    let left: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, ["desktop.lock"], "only the host's lock stays");
+    assert_eq!(std::fs::read(&neighbor).unwrap(), b"keep");
+    let none = refused(&host, "words", Value::Null);
+    assert!(none["message"].as_str().unwrap().contains("no wallet"));
+
+    // Over again, in the same directory, with the same host.
+    call(&host, "create", json!({"network": "regtest"}));
+    assert!(host.state().open);
+}
+
+fn licash_mobile_exists(dir: &std::path::Path) -> bool {
+    dir.join("wallet.sqlite").exists()
+}
+
+/// What the app logged is read back, its secrets cut out, and exported as
+/// a file with a header; the log file stays under the wallet's directory.
+#[test]
+fn the_log_is_read_and_exported_without_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = Arc::new(licash_desktop::Log::in_dir(dir.path()));
+    let host = Host::with_log(dir.path(), |_: &State| {}, log.clone()).unwrap();
+    log.record("2026-12-05T10:00:00Z  INFO licash: sending id=ab hub=https://hub.example");
+    log.record("2026-12-05T10:00:01Z  WARN licash: chain https://user:hunter2@esplora.example/api");
+    log.record("2026-12-05T10:00:02Z  INFO licash: restoring words=abandon ability able");
+    let lines = call(&host, "logs", Value::Null);
+    let lines: Vec<&str> = lines
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap())
+        .collect();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    let exported = call(&host, "export_logs", Value::Null);
+    assert_eq!(exported["name"], "licash-logs.txt");
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(exported["base64"].as_str().unwrap())
+        .unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    assert!(text.starts_with("Licash "), "{text}");
+    assert!(
+        text.contains("sending id=ab hub=https://hub.example"),
+        "{text}"
+    );
+    for secret in ["hunter2", "abandon", "able"] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+        assert!(!lines.iter().any(|l| l.contains(secret)), "{secret}");
+    }
+    assert!(dir.path().join("logs/app.log").is_file());
+}
+
+/// Tor started afresh forgets what it learned (its state and cache) and
+/// opens the wallet again; off, or with no wallet, it is refused.
+#[test]
+fn tor_is_reset_by_forgetting_its_state_and_opening_the_wallet_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, _) = start(dir.path());
+    let none = refused(&host, "reset_tor", Value::Null);
+    assert_eq!(none["kind"], "invalid", "{none}");
+    call(&host, "create", json!({"network": "regtest", "tor": true}));
+    assert!(host.state().tor);
+    let tor = dir.path().join("tor");
+    for part in ["state", "cache"] {
+        std::fs::create_dir_all(tor.join(part)).unwrap();
+    }
+    std::fs::write(tor.join("state/learned"), "x").unwrap();
+    std::fs::write(tor.join("cache/consensus"), "x").unwrap();
+    let state = call(&host, "reset_tor", Value::Null);
+    assert_eq!(state["open"], true, "{state}");
+    assert!(!tor.join("state/learned").exists());
+    assert!(!tor.join("cache/consensus").exists());
+    assert!(host.state().tor);
+    assert!(call(&host, "words", Value::Null).is_string());
+
+    call(&host, "settings", json!({"tor": false}));
+    let off = refused(&host, "reset_tor", Value::Null);
+    assert!(off["message"].as_str().unwrap().contains("off"), "{off}");
+}

@@ -883,3 +883,13 @@ export interface NotesOf {
   made: NoteLine[];
   paid: { to: "payee" | "itself" | "hub" | "closed"; hub: string; amount_msat: number; notes_msat: number[] }[];
 }
+
+// ---- What the desktop host keeps (U9) ----
+
+/** The bytes the desktop host keeps, by what keeps them (`storage`). */
+export interface Storage {
+  total: number;
+  wallet: number;
+  tor: number;
+  logs: number;
+}

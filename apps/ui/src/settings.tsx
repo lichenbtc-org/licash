@@ -16,6 +16,7 @@ import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { BridgePage, Bridges, Cold, RecoveryDevice } from "./settings-apps";
 import { Backup } from "./settings-backup";
+import { DeleteWallet, DeviceRows, ResetTor, ShowLog } from "./settings-device";
 import { HubPage, Hubs } from "./settings-hubs";
 import { Tour } from "./tour";
 import type { ColdStorage, Failure, HostState, Hub, TorStatus } from "./types";
@@ -331,24 +332,28 @@ function ResetChain(props: { close: () => void }) {
 
 /** How Tor stands: how far it is in connecting, what it is doing, and why it seems stuck. */
 function TorPage(props: { state: HostState }) {
+  const core = useCore();
   const tor = useTorStatus(props.state.tor);
   return (
-    <Group>
-      {!props.state.tor ? <Line label="Status" value="Off" /> : null}
-      {props.state.tor ? (
-        <>
-          <Line label="Status" value={tor?.ready ? "Connected" : "Connecting"} testid="tor-state" />
-          <Line label="Progress" value={tor ? `${tor.percent}%` : "…"} testid="tor-percent" />
-          {tor && !tor.ready ? <progress class="bar" max={100} value={tor.percent} /> : null}
-          {tor ? (
-            <div class="stack">
-              <p class="hint" data-testid="tor-summary">{tor.summary}</p>
-              {tor.blocked ? <Problem title="Stuck" failure={tor.blocked} /> : null}
-            </div>
-          ) : null}
-        </>
-      ) : null}
-    </Group>
+    <>
+      <Group>
+        {!props.state.tor ? <Line label="Status" value="Off" /> : null}
+        {props.state.tor ? (
+          <>
+            <Line label="Status" value={tor?.ready ? "Connected" : "Connecting"} testid="tor-state" />
+            <Line label="Progress" value={tor ? `${tor.percent}%` : "…"} testid="tor-percent" />
+            {tor && !tor.ready ? <progress class="bar" max={100} value={tor.percent} /> : null}
+            {tor ? (
+              <div class="stack">
+                <p class="hint" data-testid="tor-summary">{tor.summary}</p>
+                {tor.blocked ? <Problem title="Stuck" failure={tor.blocked} /> : null}
+              </div>
+            ) : null}
+          </>
+        ) : null}
+      </Group>
+      {core.kind === "desktop" && props.state.tor ? <ResetTor /> : null}
+    </>
   );
 }
 
@@ -364,6 +369,7 @@ function About(props: { state: HostState }) {
         <Line label="Runs as" value={core.kind === "desktop" ? "The desktop app" : "A web page"} />
         <Line label="Kept" value={core.caps.persistent ? "On this device" : "For this session only"} />
       </Group>
+      {core.kind === "desktop" ? <DeviceRows /> : null}
       {advanced ? (
         <Group title="Advanced">
           {props.state.chain ? <Line label="Bitcoin from" value={<Host url={props.state.chain.replace(/^esplora\+/, "")} />} /> : null}
@@ -377,10 +383,12 @@ function About(props: { state: HostState }) {
 
 /** For those testing the wallet: the notes held, and what renewing them may cost. */
 function Advanced() {
+  const core = useCore();
   const notes = useAnswer<{ hub: string; denomination_msat: number; count: number }[]>("notes");
   const state = useHostState();
   return (
     <>
+      {core.kind === "desktop" ? <ShowLog /> : null}
       <Group title="Notes held">
         {(notes ?? []).map((n) => (
           <Line key={`${n.hub}${n.denomination_msat}`} label={`${shortHost(n.hub)} · ${sat(n.denomination_msat / 1000)}`} value={`× ${n.count}`} />
@@ -391,6 +399,7 @@ function Advanced() {
         <RenewLimit />
       </Group>
       {state?.problem ? <Problem title="Something is wrong" failure={state.problem} /> : null}
+      {core.kind === "desktop" ? <DeleteWallet /> : null}
     </>
   );
 }

@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
 };
 
-use licash_desktop::{Failure, Host};
+use licash_desktop::{Failure, Host, Log};
 use serde_json::{json, Value};
 use tauri::{webview::DownloadEvent, Emitter, Manager, Url};
 
@@ -208,13 +208,35 @@ fn open_window(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-fn main() {
+/// Where the app's `tracing` output goes: the standard error, and the host's
+/// log ([`Log`]), which keeps it for Settings and caps its file.
+struct Tee(Arc<Log>);
+
+impl std::io::Write for Tee {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let _ = std::io::stderr().write_all(buf);
+        self.0.record(&String::from_utf8_lossy(buf));
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        std::io::stderr().flush()
+    }
+}
+
+/// Log to `log` and the standard error from now on, at the level
+/// `RUST_LOG` says, `info` if none.
+fn start_logging(log: Arc<Log>) {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
-        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_writer(move || Tee(log.clone()))
         .init();
+}
+
+fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
@@ -228,7 +250,9 @@ fn main() {
             let told = move |state: &licash_desktop::State| {
                 let _ = handle.emit("state", state);
             };
-            let host = Host::new(dir, told).map_err(|e| {
+            let log = Arc::new(Log::in_dir(&dir));
+            start_logging(log.clone());
+            let host = Host::with_log(dir, told, log).map_err(|e| {
                 let message = e["message"].as_str().unwrap_or("the wallet");
                 std::io::Error::other(message.to_owned())
             })?;
