@@ -103,6 +103,25 @@ impl FromStr for Source {
     }
 }
 
+impl Source {
+    /// The source reached through the SOCKS5 proxy `proxy`, such as a Tor
+    /// client's (`socks5h://user:pass@127.0.0.1:9050`): names resolved by
+    /// the proxy, never locally, whichever SOCKS5 scheme it is given as.
+    pub fn through(mut self, proxy: &str) -> anyhow::Result<Self> {
+        let proxy = match proxy.strip_prefix("socks5://") {
+            Some(rest) => format!("socks5h://{rest}"),
+            None => proxy.to_owned(),
+        };
+        ensure!(
+            proxy.starts_with("socks5h://"),
+            "chain proxy: a SOCKS5 proxy, socks5h://host:port"
+        );
+        let proxy = reqwest::Proxy::all(&proxy).context("chain proxy")?;
+        self.client = builder().proxy(proxy).build()?;
+        Ok(self)
+    }
+}
+
 fn decode(part: &str) -> String {
     percent_encoding::percent_decode_str(part)
         .decode_utf8_lossy()
@@ -182,8 +201,12 @@ const MAX_SHORT: usize = 64 * 1024;
 const MAX_LARGE: usize = 128 * 1024 * 1024;
 
 fn client() -> anyhow::Result<reqwest::Client> {
+    Ok(builder().build()?)
+}
+
+fn builder() -> reqwest::ClientBuilder {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    Ok(reqwest::Client::builder()
+    reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         // A source is asked at its URL alone: one redirecting elsewhere
         // (another host, a private one, plain HTTP) is answered as an
@@ -194,7 +217,6 @@ fn client() -> anyhow::Result<reqwest::Client> {
             "licash-chain-client/",
             env!("CARGO_PKG_VERSION_MAJOR")
         ))
-        .build()?)
 }
 
 /// A request's failure with its causes, which reqwest's own words leave

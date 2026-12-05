@@ -1327,3 +1327,72 @@ async fn an_answer_too_long_is_refused_never_held_whole() {
     let error = format!("{:#}", node.tip().await.unwrap_err());
     assert!(error.contains("more than 134217728 bytes"), "{error}");
 }
+
+/// A SOCKS5 proxy taking no credentials, passing every connection on to
+/// `to`: the address, and the hosts asked of it, as clients named them.
+async fn socks(to: String) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let named = asked.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut client, _) = listener.accept().await.unwrap();
+            let (to, named) = (to.clone(), named.clone());
+            tokio::spawn(async move {
+                let mut greeting = [0; 2];
+                client.read_exact(&mut greeting).await.unwrap();
+                let mut methods = vec![0; greeting[1] as usize];
+                client.read_exact(&mut methods).await.unwrap();
+                client.write_all(&[5, 0]).await.unwrap();
+                let mut request = [0; 4];
+                client.read_exact(&mut request).await.unwrap();
+                let host = match request[3] {
+                    3 => {
+                        let mut name = vec![0; client.read_u8().await.unwrap() as usize];
+                        client.read_exact(&mut name).await.unwrap();
+                        String::from_utf8(name).unwrap()
+                    }
+                    1 => {
+                        let mut ip = [0; 4];
+                        client.read_exact(&mut ip).await.unwrap();
+                        std::net::Ipv4Addr::from(ip).to_string()
+                    }
+                    other => panic!("address type {other}"),
+                };
+                let port = client.read_u16().await.unwrap();
+                named.lock().unwrap().push(format!("{host}:{port}"));
+                client
+                    .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+                    .await
+                    .unwrap();
+                let mut server = tokio::net::TcpStream::connect(to).await.unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+            });
+        }
+    });
+    (address, asked)
+}
+
+/// Through a proxy, as a Tor client's, a source names its host to the
+/// proxy, never resolving it itself, even given `socks5://`; a proxy of
+/// another kind is refused.
+#[tokio::test]
+async fn a_source_through_a_proxy_leaves_names_to_it() {
+    let blocks = mine(3);
+    let address = serve(blocks.clone(), PASSWORD, None).await;
+    let (proxy, asked) = socks(address).await;
+    let source: Source = "esplora+http://chain.invalid:3000/api".parse().unwrap();
+    let source = source.through(&format!("socks5://{proxy}")).unwrap();
+    assert_eq!(source.tip().await.unwrap().hash, blocks[3].block_hash());
+    assert!(!asked.lock().unwrap().is_empty());
+    assert!(asked
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|a| a == "chain.invalid:3000"));
+    let plain: Source = "esplora+http://chain.invalid/api".parse().unwrap();
+    let refused = plain.through("http://127.0.0.1:8080").unwrap_err();
+    assert!(format!("{refused:#}").contains("SOCKS5"), "{refused:#}");
+}
