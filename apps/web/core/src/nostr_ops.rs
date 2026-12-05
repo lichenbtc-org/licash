@@ -23,6 +23,7 @@ use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::{
     found,
+    health::Relays,
     mail::{self, Budget, Looking, Seen, LOOK},
     operations::WebWallet,
     relay::{within, Relay},
@@ -178,18 +179,22 @@ impl Nostr {
 
     /// The payments in the wallet's mailbox on the relays its hubs name,
     /// taken as `Wallet::collect` takes them, each once, whatever relays hold
-    /// them: those taken, and what went wrong.
-    pub async fn collect_mail(&self, wallet: &WebWallet) -> (Vec<Received>, Vec<String>) {
-        let mut problems = Vec::new();
+    /// them: those taken, what went wrong that the person must know, and how
+    /// the relays answered (`None` if the wallet has none to look in). A relay
+    /// not answering is not a problem: it is said by the connections.
+    pub async fn collect_mail(
+        &self,
+        wallet: &WebWallet,
+    ) -> (Vec<Received>, Vec<String>, Option<Relays>) {
         let relays = match hub_relays(wallet) {
             Ok(relays) => relays,
-            Err(error) => return (Vec::new(), vec![error.to_string()]),
+            Err(error) => return (Vec::new(), vec![error.to_string()], None),
         };
         if relays.is_empty() {
-            return (Vec::new(), problems);
+            return (Vec::new(), Vec::new(), None);
         }
         let Ok(secret) = SecretKey::from_slice(&wallet.mailbox_secret()) else {
-            return (Vec::new(), vec!["no mailbox key".into()]);
+            return (Vec::new(), vec!["no mailbox key".into()], None);
         };
         let keys = Keys::new(secret);
         let (budget, at) = (Budget::usual(), now());
@@ -197,21 +202,23 @@ impl Nostr {
             .iter()
             .map(|url| look(url, &keys, at, budget.clone()));
         let mut events = std::collections::BTreeSet::new();
-        let mut answered = false;
-        for (url, looked) in relays.iter().zip(join_all(looks).await) {
+        let asked = Instant::now();
+        let looked = join_all(looks).await;
+        let took = u64::try_from(asked.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let mut answers = Vec::new();
+        for looked in looked {
             match looked {
                 Ok((found, full)) => {
-                    answered = true;
                     events.extend(found);
-                    if full {
-                        problems.push(format!("{url}: more mail than a look reads"));
-                    }
+                    answers.push(Some(full));
                 }
-                Err(error) => problems.push(error),
+                Err(_) => answers.push(None),
             }
         }
-        if !answered {
-            return (Vec::new(), problems);
+        let standing = Relays::of(answers, took);
+        let problems = Vec::new();
+        if !standing.answered {
+            return (Vec::new(), problems, Some(standing));
         }
         let mail = mail::payments(events, &keys, &mut self.seen.borrow_mut(), at);
         let mut received = Vec::new();
@@ -234,7 +241,7 @@ impl Nostr {
                 Err(_) => {}
             }
         }
-        (received, problems)
+        (received, problems, Some(standing))
     }
 }
 

@@ -1,59 +1,60 @@
 // What the wallet is connected to, after Android's Connections (Sync.kt): a
-// dot beside the wordmark, green when all is well, and a sheet saying each
-// link's state: Bitcoin (the chain source and how far it caught up), the
-// hubs, Tor when on, and what went wrong last.
+// dot beside the wordmark, green when all is well, amber while connecting or
+// when one of several hubs does not answer, red when what matters is not
+// reached; and a sheet saying each connection's state and how long it took to
+// answer, with a retry on those that can be asked again and a refresh that
+// makes a round now. A connection not answering is said here, never as a
+// "Couldn't catch up" problem.
 
 import { useState } from "preact/hooks";
-import { useAnswer } from "./app";
-import { digits, host } from "./format";
-import { Problem, Sheet } from "./parts";
-import type { HostState, Hub } from "./types";
+import { useCore } from "./app";
+import { healthOf, said, type Health } from "./health";
+import { Button, Problem, Sheet } from "./parts";
+import type { Connection, HostState } from "./types";
 
-type Reach = "up" | "going" | "down";
-interface Link {
-  name: string;
-  detail: string;
-  reach: Reach;
-}
+const DOT: Record<Health, string> = { ok: "dot", trying: "dot going", partial: "dot partial", down: "dot bad" };
+const ROW: Record<Connection["state"], string> = { ok: "dot", trying: "dot going", down: "dot bad" };
 
-/** The links of `state`, each as well as the state says it. */
-export function linksOf(state: HostState, hubs: number | null): Link[] {
-  const links: Link[] = [];
-  const scan = state.scan;
-  const behind = scan !== null && scan.height > 0 && scan.next < scan.height;
-  links.push({
-    name: "Bitcoin",
-    detail: behind ? `Catching up: block ${digits(scan!.next)} of ${digits(scan!.height)}` : state.chain ? `Up to date, ${host(state.chain)}` : "Up to date",
-    reach: behind ? "going" : "up",
-  });
-  links.push({ name: "Hubs", detail: hubs === null ? "Reading" : hubs === 0 ? "None added" : hubs === 1 ? "1 hub" : `${hubs} hubs`, reach: state.problem ? "down" : "up" });
-  if (state.tor) links.push({ name: "Tor", detail: "On: hubs and Bitcoin are reached through it", reach: "up" });
-  return links;
-}
+/** Whether `connection` can be asked again from its row. */
+const askable = (c: Connection) => c.kind === "hub" || c.kind === "relays";
 
-export function Connections(props: { state: HostState; well: boolean }) {
+export function Connections(props: { state: HostState }) {
+  const core = useCore();
   const [open, setOpen] = useState(false);
-  const hubs = useAnswer<Hub[]>("hubs");
-  const links = linksOf(props.state, hubs ? hubs.length : null);
-  const worst: Reach = props.well ? (links.some((l) => l.reach === "going") ? "going" : "up") : "down";
-  const said = worst === "up" ? "up to date" : worst === "going" ? "connecting" : "a problem";
+  const { connections, checking } = props.state;
+  const health = healthOf(connections);
+  // The round asked for runs on its own: said while it does.
+  const refresh = async () => {
+    await core.call("refresh").catch(() => {});
+  };
   return (
     <>
-      <button class="dot-button" aria-label={`Connections: ${said}`} onClick={() => setOpen(true)} data-testid="connections">
-        <span class={worst === "up" ? "dot" : worst === "going" ? "dot going" : "dot bad"} role="img" aria-label={worst === "down" ? "Not connected" : "Connected"} />
+      <button class="dot-button" aria-label={`Connections: ${said(health)}`} onClick={() => setOpen(true)} data-testid="connections">
+        <span class={DOT[health]} role="img" aria-label={health === "down" ? "Not connected" : health === "ok" ? "Connected" : "Connecting"} data-testid="connections-dot" data-health={health} />
       </button>
       {open ? (
         <Sheet title="Connections" close={() => setOpen(false)}>
-          {links.map((l) => (
-            <div class="link-row" key={l.name} data-testid={`link-${l.name.toLowerCase()}`}>
-              <span class={l.reach === "up" ? "dot" : l.reach === "going" ? "dot going" : "dot bad"} aria-hidden="true" />
-              <span class="entry-text">
-                <span class="entry-title">{l.name}</span>
-                <span class="entry-sub wrap">{l.detail}</span>
-              </span>
-            </div>
-          ))}
+          {connections.length ? (
+            connections.map((c) => (
+              <div class="link-row" key={`${c.kind}-${c.url ?? c.name}`} data-testid={`link-${c.kind}`}>
+                <span class={ROW[c.state]} aria-hidden="true" />
+                <span class="entry-text">
+                  <span class="entry-title">{c.name}</span>
+                  <span class="entry-sub wrap">{c.detail}</span>
+                </span>
+                {c.ms !== null ? <span class="link-ms">{c.ms} ms</span> : null}
+                {askable(c) ? (
+                  <Button label={checking ? "Checking…" : "Retry"} kind="quiet" small disabled={checking} onClick={refresh} testid={`retry-${c.kind}`} />
+                ) : null}
+              </div>
+            ))
+          ) : (
+            <p class="quiet">Nothing to connect to yet. Add a hub to start.</p>
+          )}
           {props.state.problem ? <Problem title="Couldn't catch up" failure={props.state.problem} /> : null}
+          <div class="link-refresh">
+            <Button label={checking ? "Checking…" : "Refresh"} kind="quiet" disabled={checking} onClick={refresh} testid="refresh" />
+          </div>
         </Sheet>
       ) : null}
     </>

@@ -3,7 +3,7 @@
 // and in Licash, unlocking it, and opening it twice. One story, in order.
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { helper, invoice, invoiceState, OUTSIDE, pay, RELAY } from "../stack";
+import { helper, invoice, invoiceState, OUTSIDE, pay, relay, RELAY } from "../stack";
 
 const HUB = "http://127.0.0.1:38338";
 const PASSWORD = "correct horse battery";
@@ -235,4 +235,33 @@ test("10. the wallet's code names its mailbox", async () => {
   const code = (await b.getByTestId("address").textContent()) ?? "";
   await b.getByTestId("back").click();
   helper("a_web_wallets_code_names_its_mailbox", code);
+});
+
+test("11. a relay not answering is a red dot and a row, not a problem", async () => {
+  test.setTimeout(6 * MINUTE);
+  // The stack's relay stopped: the hub still names it for mailboxes, and the
+  // wallet's sockets to it are refused. Its own unwatched context, for the
+  // browser logs each refused socket as a console error.
+  const dave = await browser.newContext();
+  relay(false);
+  try {
+    const d = await dave.newPage();
+    await createWallet(d);
+    await addHub(d);
+    await d.getByTestId("connections").first().click();
+    const relays = d.getByTestId("link-relays");
+    await expect(relays).toContainText("None reached", { timeout: 2 * MINUTE });
+    await expect(d.getByTestId("link-hub")).toContainText("Reached");
+    await expect(d.getByTestId("connections-dot").first()).toHaveAttribute("data-health", "down");
+    // Retry asks again; the answer is the same, and still no problem.
+    await d.getByTestId("retry-relays").click();
+    await expect(d.getByTestId("refresh")).toHaveText("Refresh", { timeout: MINUTE });
+    await expect(relays).toContainText("None reached");
+    await expect(d.getByTestId("problem")).toHaveCount(0);
+    await d.keyboard.press("Escape");
+    await expect(d.getByTestId("problem")).toHaveCount(0);
+  } finally {
+    relay(true);
+    await dave.close();
+  }
 });

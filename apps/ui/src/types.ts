@@ -43,6 +43,19 @@ export interface Activity {
   code: string | null;
 }
 
+/** One of the wallet's connections, as the Connections sheet lists it (after Android's). */
+export interface Connection {
+  kind: "bitcoin" | "hub" | "relays" | "tor";
+  name: string;
+  state: "ok" | "trying" | "down";
+  /** In Android's words: "Reached", "Not answering", "None reached: …". */
+  detail: string;
+  /** How long it took to answer, if it did. */
+  ms: number | null;
+  /** The hub's URL (a hub's row only). */
+  url: string | null;
+}
+
 /** What the host or the web worker says of itself, pushed as it changes. */
 export interface HostState {
   open: boolean;
@@ -54,7 +67,11 @@ export interface HostState {
   incoming: Activity[];
   /** Where the vaults being protected stand on leaving (the desktop host only). */
   exits?: ContractExit[];
+  /** Only what the person must act on: a connection not answering is in `connections`. */
   problem: string | null;
+  connections: Connection[];
+  /** A refresh was asked and the round it asks for is not over. */
+  checking: boolean;
   revision: number;
 }
 

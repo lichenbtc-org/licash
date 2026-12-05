@@ -10,11 +10,13 @@
 
 mod backups;
 mod chain;
+mod connections;
 mod rounds;
 
 use backups::NotInstalled;
 pub use backups::{Bundle, Prepared, Staged};
 pub use chain::{default_source, Chain};
+pub use connections::{Connection, Kind as ConnectionKind, Reach};
 
 use std::{
     fs::File,
@@ -51,6 +53,11 @@ pub struct State {
     pub exits: Vec<Value>,
     /// Why the last round, or the opening, fell short.
     pub problem: Option<String>,
+    /// How each connection stands, as the last rounds found: Bitcoin, the
+    /// hubs, the mailbox's relays, Tor if on.
+    pub connections: Vec<connections::Connection>,
+    /// Whether a refresh was asked and the round it asks for is not over.
+    pub checking: bool,
     /// Counted up whenever what the wallet holds may have changed: the
     /// view then asks again for what it shows.
     pub revision: u64,
@@ -98,6 +105,11 @@ pub struct Host {
     stopped: std::sync::atomic::AtomicBool,
     /// When the hubs were last asked what they serve.
     learned: Mutex<Option<Instant>>,
+    /// How the hubs, the relays and Bitcoin answered the last rounds.
+    health: Mutex<connections::Health>,
+    /// How many refreshes were asked: a round that began before the last
+    /// one does not end the checking.
+    refreshes: std::sync::atomic::AtomicU64,
     /// What the rounds start on threads of their own ([`rounds::Background`]).
     background: Mutex<rounds::Background>,
 }
@@ -299,6 +311,8 @@ impl Host {
             wake: (Mutex::new(false), Condvar::new()),
             stopped: Default::default(),
             learned: Mutex::default(),
+            health: Mutex::default(),
+            refreshes: Default::default(),
             background: Mutex::default(),
         });
         if wallet_exists(host.dir.display().to_string()) {
@@ -337,6 +351,12 @@ impl Host {
             }
             "wake" => {
                 self.wake();
+                answer(())
+            }
+            // Asked from a connection's retry or the sheet's refresh: the
+            // hubs are asked what they serve in a round now, not in ten minutes.
+            "refresh" => {
+                self.refresh();
                 answer(())
             }
             "from_state_bundle" => {
@@ -383,6 +403,16 @@ impl Host {
     pub fn wake(&self) {
         *lock(&self.wake.0) = true;
         self.wake.1.notify_all();
+    }
+
+    /// Start a round now that asks the hubs again, `state.checking` until
+    /// it is over.
+    pub fn refresh(&self) {
+        self.refreshes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *lock(&self.learned) = None;
+        self.update(|state| state.checking = true);
+        self.wake();
     }
 
     fn current(&self) -> Option<Arc<Open>> {
@@ -474,9 +504,12 @@ impl Host {
             checked: Mutex::new(checked),
         }));
         *lock(&self.learned) = None;
+        *lock(&self.health) = Default::default();
         *lock(&self.background) = Default::default();
         self.update(|state| {
             state.open = true;
+            state.connections.clear();
+            state.checking = false;
             state.network = Some(network);
             state.chain = shown;
             state.tor = tor;

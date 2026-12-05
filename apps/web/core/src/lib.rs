@@ -21,6 +21,11 @@ mod found;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod health;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod mail;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),

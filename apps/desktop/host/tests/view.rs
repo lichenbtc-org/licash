@@ -3,7 +3,7 @@
 //! which the view's type check then reads against `apps/ui/src/types.ts`.
 //! Changed here, the file is written again with `LICASH_BLESS=1`.
 
-use licash_desktop::{failure, State};
+use licash_desktop::{failure, Connection, ConnectionKind, Reach, State};
 use licash_mobile::{
     Activity, Balance, Code, FoundHub, Hub, InvoiceQuote, Kind, LicashError, LightningInvoice,
     LnurlPay, Network, Paid, PayQuote, PayoutQuote, Range, Rate, Scan, Scanned, State as Stage,
@@ -101,6 +101,41 @@ fn the_view_reads_what_the_host_answers() {
         incoming: vec![activity()],
         exits: vec![],
         problem: Some("the mailbox: unreachable".into()),
+        connections: vec![
+            Connection {
+                kind: ConnectionKind::Bitcoin,
+                name: "Bitcoin".into(),
+                state: Reach::Trying,
+                detail: "Catching up: block 21 of 20".into(),
+                ms: None,
+                url: None,
+            },
+            Connection {
+                kind: ConnectionKind::Hub,
+                name: "hub.example".into(),
+                state: Reach::Ok,
+                detail: "Reached".into(),
+                ms: Some(241),
+                url: Some("https://hub.example".into()),
+            },
+            Connection {
+                kind: ConnectionKind::Relays,
+                name: "Mailbox relays".into(),
+                state: Reach::Down,
+                detail: "None reached: payments to you wait there until one is".into(),
+                ms: None,
+                url: None,
+            },
+            Connection {
+                kind: ConnectionKind::Tor,
+                name: "Tor".into(),
+                state: Reach::Down,
+                detail: "Stuck: no route".into(),
+                ms: None,
+                url: None,
+            },
+        ],
+        checking: false,
         revision: 7,
     };
     let scanned = [

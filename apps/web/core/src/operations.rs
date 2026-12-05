@@ -3,7 +3,9 @@
 use licash_wallet::{Background, Error, Msat, Payable, PaymentCode, PaymentNote, Wallet};
 use serde_json::{json, Value};
 
-use crate::{fetch::Fetch, nostr_ops::Nostr, views::*};
+use web_time::Instant;
+
+use crate::{fetch::Fetch, health::Looked, nostr_ops::Nostr, views::*};
 
 pub type WebWallet = Wallet<Fetch>;
 pub const NO_PAYER: &str = "no swap provider pays Lightning invoices from a hub you trust now";
@@ -259,22 +261,24 @@ pub async fn receive(wallet: &WebWallet, payment: &str, trust: bool) -> Result<A
     ))
 }
 
+/// The payments the hubs and the mailbox hold for the wallet, what went wrong
+/// that the person must know, and how the connections answered.
 pub async fn collect(
     wallet: &WebWallet,
     nostr: &Nostr,
-) -> Result<(Vec<Activity>, Vec<String>), Failure> {
+) -> Result<(Vec<Activity>, Vec<String>, Looked), Failure> {
     if wallet.hubs()?.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok((Vec::new(), Vec::new(), Looked::default()));
     }
     let mut inbox = wallet.collect_inbox().await?;
-    let mut errors: Vec<_> = inbox
-        .failed
-        .into_iter()
-        .map(|(hub, reason)| format!("{hub}: {reason}"))
-        .collect();
+    let mut errors = Vec::new();
+    // A hub not answering is not a problem: the connections say, as the
+    // hubs are asked again what they serve, which hubs answer.
+    let mut looked = Looked::default();
     // Then the mailbox: what hubs did not keep for the wallet, mailed to it.
-    let (mailed, problems) = nostr.collect_mail(wallet).await;
+    let (mailed, problems, relays) = nostr.collect_mail(wallet).await;
     errors.extend(problems.into_iter().map(|p| format!("mailbox: {p}")));
+    looked.relays = relays;
     inbox.received.extend(mailed);
     if !inbox.received.is_empty() {
         if let Err(error) = wallet.unlink().await {
@@ -287,7 +291,7 @@ pub async fn collect(
         .iter()
         .map(|r| received_activity(r, notes.get(&r.id)))
         .collect();
-    Ok((received, errors))
+    Ok((received, errors, looked))
 }
 
 pub async fn invoice_offers(
@@ -487,17 +491,27 @@ fn snapshot(wallet: &WebWallet) -> Result<Value, Failure> {
     ]))
 }
 
-pub async fn round(wallet: &WebWallet, nostr: &Nostr, relearn: bool) -> (bool, Option<String>) {
+/// What a round made of the wallet: whether it changed, the problem the
+/// person must know of, if any, and how the connections answered.
+pub struct Round {
+    pub changed: bool,
+    pub problem: Option<String>,
+    pub looked: Looked,
+}
+
+pub async fn round(wallet: &WebWallet, nostr: &Nostr, relearn: bool) -> Round {
     let _background = Background::enter();
     let mut errors = Vec::new();
+    let mut looked = Looked::default();
     let before = snapshot(wallet);
     if relearn {
         match wallet.hubs() {
             Ok(hubs) => {
                 for (hub, _) in hubs {
-                    if let Err(error) = wallet.refresh_hub(&hub).await {
-                        errors.push(error.to_string());
-                    }
+                    let asked = Instant::now();
+                    let answered = wallet.refresh_hub(&hub).await.is_ok();
+                    let took = u64::try_from(asked.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    looked.hubs.push((hub, answered.then_some(took)));
                 }
             }
             Err(error) => errors.push(error.to_string()),
@@ -512,9 +526,10 @@ pub async fn round(wallet: &WebWallet, nostr: &Nostr, relearn: bool) -> (bool, O
         Err(error) => errors.push(error.to_string()),
     }
     match collect(wallet, nostr).await {
-        Ok((received, failed)) => {
+        Ok((received, failed, answered)) => {
             changed |= !received.is_empty();
             errors.extend(failed);
+            looked.relays = answered.relays;
         }
         Err(error) => errors.push(error.to_string()),
     }
@@ -531,5 +546,9 @@ pub async fn round(wallet: &WebWallet, nostr: &Nostr, relearn: bool) -> (bool, O
         (Ok(before), Ok(after)) => changed |= before != after,
         (Err(error), _) | (_, Err(error)) => errors.push(error.to_string()),
     }
-    (changed, (!errors.is_empty()).then(|| errors.join("\n")))
+    Round {
+        changed,
+        problem: (!errors.is_empty()).then(|| errors.join("\n")),
+        looked,
+    }
 }

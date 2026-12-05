@@ -87,6 +87,41 @@ export const state: HostState = {
   ],
   "exits": [],
   "problem": "the mailbox: unreachable",
+  "connections": [
+    {
+      "kind": "bitcoin",
+      "name": "Bitcoin",
+      "state": "trying",
+      "detail": "Catching up: block 21 of 20",
+      "ms": null,
+      "url": null
+    },
+    {
+      "kind": "hub",
+      "name": "hub.example",
+      "state": "ok",
+      "detail": "Reached",
+      "ms": 241,
+      "url": "https://hub.example"
+    },
+    {
+      "kind": "relays",
+      "name": "Mailbox relays",
+      "state": "down",
+      "detail": "None reached: payments to you wait there until one is",
+      "ms": null,
+      "url": null
+    },
+    {
+      "kind": "tor",
+      "name": "Tor",
+      "state": "down",
+      "detail": "Stuck: no route",
+      "ms": null,
+      "url": null
+    }
+  ],
+  "checking": false,
   "revision": 7
 };
 export const history: Activity[] = [

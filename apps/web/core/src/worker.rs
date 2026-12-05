@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     fetch::Fetch,
+    health::Health,
     metadata::{self, Metadata, Stored},
     nostr_ops::Nostr,
     operations::{self as ops, WebWallet},
@@ -67,6 +68,10 @@ struct Worker {
     // What Nostr found or took, while a wallet is open.
     nostr: Rc<Nostr>,
     problem: Option<String>,
+    // How the hubs and relays answered, as the connections say.
+    health: Health,
+    // A refresh was asked and its round has not finished.
+    checking: bool,
     revision: u64,
     relearned: Option<Instant>,
 }
@@ -96,9 +101,16 @@ impl Worker {
         } else {
             (Stored::None, self.problem.as_deref())
         };
+        let hubs: Vec<String> = self
+            .wallet
+            .as_ref()
+            .and_then(|wallet| wallet.hubs().ok())
+            .map(|hubs| hubs.into_iter().map(|(url, _)| url).collect())
+            .unwrap_or_default();
         json!({
             "open": network.is_some(), "network": network, "chain": null, "tor": false,
             "scan": null, "incoming": [], "problem": problem,
+            "connections": self.health.connections(&hubs), "checking": self.checking,
             "revision": self.revision, "stored": stored,
         })
     }
@@ -107,17 +119,22 @@ impl Worker {
         self.wallet = Some(Rc::new(wallet));
         self.seed = Some(seed);
         self.user_providers = settings;
-        self.problem = None;
-        self.relearned = None;
-        self.nostr.reset();
+        self.forget_looks();
     }
 
     fn close(&mut self) {
         self.wallet = None;
         self.seed = None;
         self.user_providers.clear();
+        self.forget_looks();
+    }
+
+    /// Forget what the rounds of the wallet that was open found.
+    fn forget_looks(&mut self) {
         self.problem = None;
         self.relearned = None;
+        self.health.forget();
+        self.checking = false;
         self.nostr.reset();
     }
 }
@@ -229,12 +246,19 @@ pub async fn round() {
         due
     });
     let nostr = WORKER.with_borrow(|worker| worker.nostr.clone());
-    let (progress, problem) = ops::round(&wallet, &nostr, relearn).await;
+    let round = ops::round(&wallet, &nostr, relearn).await;
     WORKER.with_borrow_mut(|worker| {
-        if progress || worker.problem != problem {
+        let health = worker.health.clone();
+        worker.health.apply(round.looked);
+        if round.changed
+            || worker.problem != round.problem
+            || worker.health != health
+            || worker.checking
+        {
             worker.revision = worker.revision.saturating_add(1);
         }
-        worker.problem = problem;
+        worker.problem = round.problem;
+        worker.checking = false;
     });
 }
 
@@ -464,6 +488,13 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "settings" false (providers: Option<Vec<String>>) => settings(providers)?;
         "providers" false () => providers();
         "wake" false () => ();
+        // Asked again from a connection's retry: the hubs are asked what they
+        // serve in the round that follows, not after ten minutes.
+        "refresh" false () => WORKER.with_borrow_mut(|worker| {
+            worker.relearned = None;
+            worker.checking = true;
+            worker.revision = worker.revision.saturating_add(1);
+        });
         "words" false () => WORKER.with_borrow(|worker| {
             let seed = worker.seed.as_ref().ok_or_else(|| Failure::invalid(NO_WALLET))?;
             metadata::words(seed)
@@ -486,9 +517,12 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             ops::pay(w()?.as_ref(), &code, amount_msat, note, share).await?;
         "receive" true (payment: String, trust: bool) => ops::receive(w()?.as_ref(), &payment, trust).await?;
         "collect" true () => {
-            let (received, errors) = ops::collect(w()?.as_ref(), &nostr()).await?;
+            let (received, errors, looked) = ops::collect(w()?.as_ref(), &nostr()).await?;
             let problem = (!errors.is_empty()).then(|| errors.join("\n"));
-            WORKER.with_borrow_mut(|worker| worker.problem = problem);
+            WORKER.with_borrow_mut(|worker| {
+                worker.problem = problem;
+                worker.health.apply(looked);
+            });
             received
         };
         "invoice_quote" false (text: String) => {

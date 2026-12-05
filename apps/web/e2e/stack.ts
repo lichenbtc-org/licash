@@ -52,6 +52,11 @@ export function invoiceState(node: string, hash: string): string {
 /** The stack's Nostr relay, as the browser reaches it. */
 export const RELAY = "ws://127.0.0.1:38390";
 
+/** Stop the stack's relay (so that it refuses connections), or start it again. */
+export function relay(up: boolean): void {
+  compose([up ? "start" : "stop", "relay"]);
+}
+
 /**
  * Run the stack's helper test `name` (apps/e2e/tests/web.rs), which takes
  * the payment `code` of a web wallet: it fails if the helper does.

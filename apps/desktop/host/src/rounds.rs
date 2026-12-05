@@ -9,7 +9,10 @@ use std::{
 
 use licash_mobile::{ChainSource, ContractState, LicashError};
 
-use crate::{lock, Host, Open};
+use crate::{
+    connections::{connections, Bitcoin, Look, Relays},
+    lock, Host, Open,
+};
 
 /// Between rounds, unless woken.
 pub const ROUND: Duration = Duration::from_secs(20);
@@ -132,28 +135,37 @@ impl Host {
         let Some(open) = self.current() else { return };
         let w = &open.wallet;
         let mut problems = Vec::new();
+        // Refreshes asked before this round began are answered by it.
+        let asked = self.refreshes.load(Ordering::SeqCst);
         let hubs = match w.hubs() {
             Ok(hubs) => hubs,
             Err(e) => {
                 said(&mut problems, "the hubs trusted", e);
-                return self.finish(problems);
+                return self.finish(&open, asked, &[], problems);
             }
         };
+        let urls: Vec<String> = hubs.iter().map(|hub| hub.url.clone()).collect();
         if hubs.is_empty() {
-            return self.finish(problems);
+            return self.finish(&open, asked, &urls, problems);
         }
         let due = lock(&self.learned).is_none_or(|at| at.elapsed() > RELEARN);
         if due {
             for hub in &hubs {
                 let _held = self.hold();
-                if let Err(e) = w.relearn_hub(hub.url.clone()) {
-                    tracing::warn!("learning what {} serves: {e}", hub.url);
-                }
+                let look = match w.relearn_hub(hub.url.clone()) {
+                    Ok(_) => Look::Up(w.hub_answers_ms(hub.url.clone())),
+                    Err(e) => {
+                        tracing::warn!("learning what {} serves: {e}", hub.url);
+                        Look::Down
+                    }
+                };
+                lock(&self.health).hubs.insert(hub.url.clone(), look);
             }
             *lock(&self.learned) = Some(Instant::now());
         }
         let mut chain_problems = Vec::new();
         let chain = self.checked_chain(&open, &mut chain_problems);
+        lock(&self.health).chain = chain_problems.into_iter().next();
         let mut caught_up = false;
         if let Some(chain) = &chain {
             let mut before = None;
@@ -214,17 +226,45 @@ impl Host {
         if let Some(chain) = &chain {
             self.carry_on_contracts(&open, chain.clone());
         }
-        if hubs.iter().any(|hub| hub.mailbox) {
+        let relays = if hubs.iter().any(|hub| hub.mailbox) {
+            let asked = Instant::now();
             let received = {
                 let _held = self.hold();
                 w.clone().collect_now()
             };
-            match received {
-                Ok(received) if !received.is_empty() => self.changed(),
-                Ok(_) => {}
-                Err(e) => said(&mut problems, "the mailbox", e),
-            }
-        }
+            let took = u64::try_from(asked.elapsed().as_millis()).ok();
+            // Not answering is said by the relays' connection, not a problem.
+            Some(match received {
+                Ok(received) => {
+                    if !received.is_empty() {
+                        self.changed();
+                    }
+                    // A look finding payments also redeems them at the hub:
+                    // seconds that are not the relays'.
+                    let ms = if received.is_empty() {
+                        took
+                    } else {
+                        lock(&self.health).relays.as_ref().and_then(|r| r.ms)
+                    };
+                    Relays {
+                        answered: true,
+                        full: !w.mailbox_full().is_empty(),
+                        ms,
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("the mailbox: {e}");
+                    Relays {
+                        answered: false,
+                        full: false,
+                        ms: None,
+                    }
+                }
+            })
+        } else {
+            None
+        };
+        lock(&self.health).relays = relays;
         {
             let _held = self.hold();
             if let Err(e) = w.maintain_notes() {
@@ -244,8 +284,7 @@ impl Host {
             tracing::info!("writing the balance down: {e}");
         }
         self.find_providers(&open);
-        problems.extend(chain_problems);
-        self.finish(problems);
+        self.finish(&open, asked, &urls, problems);
     }
 
     /// Carry on with the vaults being opened, watch the funding of those
@@ -356,11 +395,29 @@ impl Host {
         });
     }
 
-    /// The round over: its first problem said, or none, and the view told
-    /// to ask again.
-    fn finish(&self, problems: Vec<String>) {
+    /// The round over: its first problem said, or none, how the connections
+    /// stand, and the view told to ask again. `asked` is the refreshes asked
+    /// when the round began: one asked since keeps the checking.
+    fn finish(&self, open: &Open, asked: u64, hubs: &[String], problems: Vec<String>) {
+        let tor = lock(&self.state)
+            .tor
+            .then(|| lock(&self.tor).as_ref().map(|tor| tor.status()))
+            .flatten();
+        let scan = lock(&self.state).scan.as_ref().map(|s| (s.next, s.height));
+        let mut health = lock(&self.health);
+        // Hubs no longer trusted are forgotten.
+        health.hubs.retain(|url, _| hubs.contains(url));
+        let rows = connections(
+            &health,
+            hubs,
+            open.chain.as_ref().map(|_| Bitcoin { scan }),
+            tor.as_ref(),
+        );
+        drop(health);
         self.update(|state| {
             state.problem = problems.into_iter().next();
+            state.connections = rows;
+            state.checking = self.refreshes.load(Ordering::SeqCst) != asked;
             state.revision += 1;
         });
     }

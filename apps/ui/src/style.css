@@ -1700,12 +1700,33 @@ textarea:focus {
   background: var(--secondary);
 }
 
+/* One of several hubs not answering: trouble, not yet a problem. */
+.dot.partial {
+  background: #e0a000;
+}
+
 .link-row {
   display: flex;
   align-items: center;
   gap: 16px;
   padding: 10px 0;
   min-width: 0;
+}
+
+.link-row .entry-text {
+  flex: 1;
+}
+
+.link-ms {
+  flex: none;
+  color: var(--secondary);
+  font-size: 13px;
+}
+
+.link-refresh {
+  display: flex;
+  justify-content: center;
+  margin-top: 16px;
 }
 
 /* Vaults */

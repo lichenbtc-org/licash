@@ -45,7 +45,7 @@ async function answer({ id, method, args }: Request) {
   } finally {
     post({ state: state() });
   }
-  if (method === "wake") await catchUp();
+  if (method === "wake" || method === "refresh") await catchUp();
 }
 
 async function start() {

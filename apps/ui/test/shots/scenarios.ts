@@ -35,7 +35,7 @@ import {
   state,
   torStatus,
 } from "../fixtures";
-import type { Activity, Details, HostState } from "../../src/types";
+import type { Activity, Connection, Details, HostState } from "../../src/types";
 
 const vaultTerms = { mock: false, range: contractQuote.range! };
 const ONION = "http://qydin6isfw7h6h53pawobstqyag3y2yt4dr4e3mmsliarjku4pnrtid.onion";
@@ -60,7 +60,12 @@ const funded: Activity[] = [
   activity({ id: "5", kind: "moved", amount_msat: 50_000_000, at: at(800_000) }),
 ];
 
-const open: HostState = { ...state, open: true, network: "mutinynet", problem: null, incoming: [], tor: false };
+const tor: Connection = { kind: "tor", name: "Tor", state: "ok", detail: "Connected", ms: null, url: null };
+const bitcoinUp: Connection = { kind: "bitcoin", name: "Bitcoin", state: "ok", detail: "Up to date", ms: null, url: null };
+const hubUp: Connection = { kind: "hub", name: "hub.mutinynet.example.org", state: "ok", detail: "Reached", ms: 241, url: "https://hub.mutinynet.example.org" };
+const relaysUp: Connection = { kind: "relays", name: "Mailbox relays", state: "ok", detail: "Reached", ms: 100, url: null };
+
+const open: HostState = { ...state, open: true, network: "mutinynet", problem: null, incoming: [], tor: false, connections: [], checking: false };
 
 export interface Scenario {
   state: HostState;
@@ -441,7 +446,25 @@ Object.assign(scenarios, {
     answers: { ...everyday, balance: { ...balance, notes_msat: 1_234_567_000, onchain: 50_000 } },
   },
   "home-connections-sheet": {
-    state: { ...open, tor: true, scan: { from: 2_400_000, next: 2_450_000, height: 2_500_000, tweaks: false, found: 0, found_value: 0 } },
+    state: { ...open, tor: true, connections: [tor, bitcoinUp, hubUp, relaysUp] },
+    answers: everyday,
+    script: (page: Page) => page.getByTestId("connections").first().click(),
+  },
+  // One of two hubs not answering: amber, the sheet tells which.
+  "connections-partial": {
+    state: { ...open, connections: [bitcoinUp, hubUp, { ...hubUp, name: "hub2.mutinynet.example.org", url: "https://hub2.mutinynet.example.org", state: "down", detail: "Not answering", ms: null }, relaysUp] },
+    answers: everyday,
+    script: (page: Page) => page.getByTestId("connections").first().click(),
+  },
+  // Bitcoin not read and no relay answering: red.
+  "connections-down": {
+    state: { ...open, tor: true, connections: [{ ...tor, state: "down", detail: "Stuck: no route to the Tor network" }, { ...bitcoinUp, state: "down", detail: "Not reached: timed out" }, { ...hubUp, state: "down", detail: "Not answering", ms: null }, { ...relaysUp, state: "down", detail: "None reached: payments to you wait there until one is", ms: null }] },
+    answers: everyday,
+    script: (page: Page) => page.getByTestId("connections").first().click(),
+  },
+  // A refresh asked, its round not over.
+  "connections-checking": {
+    state: { ...open, checking: true, connections: [bitcoinUp, hubUp, relaysUp] },
     answers: everyday,
     script: (page: Page) => page.getByTestId("connections").first().click(),
   },

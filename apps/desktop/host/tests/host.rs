@@ -20,7 +20,7 @@ use bitcoin::{
 use licash::amount::Msat;
 use licash_api::Fee;
 use licash_chain_client::Source;
-use licash_desktop::{Host, State};
+use licash_desktop::{ConnectionKind, Host, Reach, State};
 use licash_hub::{Hub, Policy, Timing};
 use licash_hub_service::{
     tweaks::{step, Tweaks},
@@ -389,6 +389,44 @@ fn wallet_at(net: &Net, name: &str) -> Arc<Host> {
     call(&host, "create", json!({"network": "regtest"}));
     call(&host, "add_hub", json!({"url": net.url}));
     host
+}
+
+/// A round says how Bitcoin and each hub answered, as connections and not as
+/// a problem; a refresh is checking until the round it asks for is over.
+#[test]
+fn connections_are_told_by_the_rounds_and_a_refresh_checks_until_one_ends() {
+    let net = Net::new();
+    let (host, _) = start(&net.dir("connections"));
+    call(
+        &host,
+        "create",
+        json!({"network": "regtest", "chain": net.esplora}),
+    );
+    call(&host, "add_hub", json!({"url": net.url}));
+    assert!(host.state().connections.is_empty());
+
+    host.round();
+    let state = host.state();
+    assert!(state.problem.is_none(), "{:?}", state.problem);
+    let said: Vec<_> = state
+        .connections
+        .iter()
+        .map(|c| (c.kind, c.state, c.detail.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (ConnectionKind::Bitcoin, Reach::Ok, "Up to date"),
+            (ConnectionKind::Hub, Reach::Ok, "Reached"),
+        ]
+    );
+    assert_eq!(state.connections[1].url.as_deref(), Some(net.url.as_str()));
+    assert!(!state.checking);
+
+    call(&host, "refresh", Value::Null);
+    assert!(host.state().checking);
+    host.round();
+    assert!(!host.state().checking);
 }
 
 /// Contacts are saved by name with a payment code, found by the code, and

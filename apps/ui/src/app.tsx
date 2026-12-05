@@ -147,10 +147,9 @@ function Shell({ state }: { state: HostState }) {
   );
 }
 
-/** The connection, in a dot: the wallet's problem, if it has one, else well; a tap says each link's. */
+/** The connection, in a dot: how the connections that matter stand (health.ts); a tap says each one's. */
 export function ConnectionDot({ state }: { state: HostState }) {
-  const well = !state.problem;
-  return <Connections state={state} well={well} />;
+  return <Connections state={state} />;
 }
 
 const RAIL: { page: Page; label: string; icon: IconName }[] = [
