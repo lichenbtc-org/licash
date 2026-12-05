@@ -1,0 +1,71 @@
+// Screenshots of the view in every scenario, phone and desktop, light and
+// dark: `bun run shots [scenario...]` writes tmp/shots/ui/<scenario>-<phone|desktop>-<light|dark>.png
+// at the repository root. Phone is 412x915 at 2.625 (Android's 1080 px
+// wide shots), desktop 1280x800. Needs `bun run build.ts mock` first (the
+// script does it).
+
+import { mkdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { chromium } from "playwright";
+import { scenarios } from "./scenarios";
+
+const root = resolve(import.meta.dir, "../../../..");
+const out = join(root, "tmp/shots/ui");
+const dist = resolve(import.meta.dir, "../../dist/mock");
+
+const built = Bun.spawnSync(["bun", "run", "build.ts", "mock"], { cwd: resolve(import.meta.dir, "../.."), stdout: "inherit", stderr: "inherit" });
+if (built.exitCode !== 0) process.exit(1);
+
+const server = Bun.serve({
+  port: 0,
+  async fetch(request) {
+    const path = new URL(request.url).pathname;
+    const file = Bun.file(join(dist, path === "/" ? "index.html" : path));
+    return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
+  },
+});
+
+const sizes = {
+  phone: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625 },
+  desktop: { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 },
+} as const;
+
+const wanted = process.argv.slice(2);
+const names = Object.keys(scenarios).filter((name) => !wanted.length || wanted.includes(name));
+if (!names.length) throw new Error(`no such scenario: ${wanted.join(", ")}`);
+
+await mkdir(out, { recursive: true });
+const browser = await chromium.launch();
+let failed = 0;
+for (const name of names) {
+  for (const [size, options] of Object.entries(sizes)) {
+    for (const scheme of ["light", "dark"] as const) {
+      const context = await browser.newContext({ ...options, colorScheme: scheme });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+      try {
+        await page.goto(`http://localhost:${server.port}/index.html?scenario=${name}`);
+        await page.locator("#app > *").first().waitFor();
+        await scenarios[name]!.script?.(page);
+        await page.waitForTimeout(150);
+        // Nothing may run wider than the window: the overflow the shots are to catch.
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+        if (wide) errors.push("the page scrolls sideways");
+        await page.screenshot({ path: join(out, `${name}-${size}-${scheme}.png`) });
+      } catch (e) {
+        errors.push(String(e));
+      }
+      if (errors.length) {
+        failed++;
+        console.error(`${name} ${size} ${scheme}: ${errors.join("; ")}`);
+      }
+      await context.close();
+    }
+  }
+}
+await browser.close();
+server.stop();
+console.log(`${names.length * 4} shots in ${out}${failed ? `, ${failed} with problems` : ""}`);
+process.exit(failed ? 1 : 0);

@@ -6,7 +6,8 @@ import { useCore } from "./app";
 import { failureOf } from "./core";
 import { host } from "./format";
 import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
-import { Button, Group, Problem, TestOnly, TopBar } from "./parts";
+import { Icon } from "./icons";
+import { Actions, Button, Field, Group, Host, More, Problem, Segmented, TestOnly, Toggle, TopBar, Wordmark } from "./parts";
 import type { Failure, FoundHub, Hub, HostState, Network } from "./types";
 
 type Page = "welcome" | "restore" | "words" | "hub";
@@ -42,26 +43,27 @@ export function StoredWallet(props: { state: HostState; page: "unlock" | "partia
   }
   if (props.page === "partial") {
     return (
-      <main class="setup" data-testid="partial-wallet">
+      <main class="page" data-testid="partial-wallet">
         <TopBar title="Restore your wallet" />
         <Problem title="Couldn't open the wallet" failure={props.state.problem ?? "Part of the saved wallet is missing."} />
-        <Button label="Restore with the 24 words" onClick={restore} />
-        {core.caps.lock ? <EraseWallet /> : null}
+        <Actions>
+          <Button label="Restore with the 24 words" onClick={restore} />
+        </Actions>
+        {core.caps.lock ? <Group><div class="stack"><EraseWallet /></div></Group> : null}
       </main>
     );
   }
   return (
-    <main class="setup" data-testid="unlock">
+    <main class="page" data-testid="unlock">
       <TopBar title="Unlock your wallet" />
-      <label class="field">
-        Password
+      <Field label="Password">
         <input type="password" autoComplete="current-password" value={password} onInput={(e) => setPassword(e.currentTarget.value)} data-testid="password" />
-      </label>
+      </Field>
       {failure ? <Problem title="Couldn't unlock the wallet" failure={failure} /> : null}
-      <div class="buttons">
+      <Actions>
         <Button label="Unlock" onClick={unlock} disabled={!password} testid="unlock-button" />
         <Button label="Forgot the password? Restore with the 24 words" kind="quiet" onClick={restore} />
-      </div>
+      </Actions>
     </main>
   );
 }
@@ -74,16 +76,13 @@ const NETWORKS: { network: Network; label: string }[] = [
 
 function NetworkChoices({ network, select }: { network: Network; select: (network: Network) => void }) {
   return (
-    <Group title="Network">
-      <div class="choices" role="radiogroup">
-        {NETWORKS.map((n) => (
-          <label key={n.network} class="choice">
-            <input type="radio" name="network" checked={network === n.network} onChange={() => select(n.network)} data-testid={`network-${n.network}`} />
-            {n.label}
-          </label>
-        ))}
-      </div>
-    </Group>
+    <Segmented
+      name="network"
+      label="Network"
+      options={NETWORKS.map((n) => ({ value: n.network, label: n.label, testid: `network-${n.network}` }))}
+      chosen={network}
+      choose={select}
+    />
   );
 }
 
@@ -127,43 +126,47 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
       return <AddHub onDone={props.onDone} />;
   }
   return (
-    <main class="setup" data-testid="welcome">
-      <TopBar title="Licash" />
+    <main class="page" data-testid="welcome">
+      <header class="top home-top">
+        <Wordmark />
+      </header>
+      <div class="hero">
+        <div class="hero-mark" aria-hidden="true">
+          <Icon name="vault" size={72} />
+        </div>
+        <h1 class="hero-title">Your vault protects your tokens</h1>
+        <p class="hero-line">You choose how much it protects. Your hub holds the rest.</p>
+      </div>
+      <NetworkChoices network={network} select={setNetwork} />
       <TestOnly network={null} />
       {!core.caps.persistent ? <NotSaved /> : null}
-      <NetworkChoices network={network} select={setNetwork} />
       {core.caps.onchain || core.caps.tor ? (
-        <details class="more">
-          <summary>Advanced</summary>
-          {core.caps.onchain ? (
-            <label class="field">
-              Bitcoin from (Esplora or node URL)
-              <input
-                value={chain}
-                onInput={(e) => setChain(e.currentTarget.value)}
-                placeholder={network === "mutinynet" ? "Mutinynet's own" : "esplora+https://host/api"}
-                data-testid="chain"
-              />
-            </label>
-          ) : null}
-          {core.caps.tor ? (
-            <label class="toggle">
-              <input type="checkbox" checked={tor} onChange={(e) => setTor(e.currentTarget.checked)} data-testid="tor" />
-              Through Tor
-            </label>
-          ) : null}
-        </details>
+        <More label="Advanced">
+          <div class="stack">
+            {core.caps.onchain ? (
+              <Field label="Bitcoin from (Esplora or node URL)">
+                <input
+                  value={chain}
+                  onInput={(e) => setChain(e.currentTarget.value)}
+                  placeholder={network === "mutinynet" ? "Mutinynet's own" : "esplora+https://host/api"}
+                  data-testid="chain"
+                />
+              </Field>
+            ) : null}
+            {core.caps.tor ? <Toggle title="Through Tor" on={tor} set={setTor} testid="tor" /> : null}
+          </div>
+        </More>
       ) : null}
       {core.caps.lock ? <PasswordFields {...{ password, repeated, setPassword, setRepeated }} /> : null}
       {failure ? <Problem title="Couldn't make the wallet" failure={failure} /> : null}
-      <div class="buttons">
-        <Button label="Create a wallet" onClick={create} disabled={core.caps.lock && !validPassword(password, repeated)} testid="create" />
-        <Button label="Restore with 24 words" kind="quiet" onClick={() => {
+      <Actions>
+        <Button label="Create wallet" onClick={create} disabled={core.caps.lock && !validPassword(password, repeated)} testid="create" />
+        <Button label="Restore a wallet" kind="quiet" onClick={() => {
           setPassword("");
           setRepeated("");
           setPage("restore");
         }} testid="to-restore" />
-      </div>
+      </Actions>
     </main>
   );
 }
@@ -205,26 +208,24 @@ function Restore(props: {
     }
   };
   return (
-    <main class="setup" data-testid="restore">
+    <main class="page" data-testid="restore">
       <TopBar title="Restore" back={props.back} />
       <p class="hint">{props.reset
         ? "Use this wallet's 24 words to set a new password."
         : "The 24 words bring back the wallet's coins onchain. Balances at hubs come back from a backup only."}</p>
       {props.reset && !props.reset.network ? <NetworkChoices network={network} select={setNetwork} /> : null}
       <textarea rows={6} value={words} onInput={(e) => setWords(e.currentTarget.value)} placeholder="24 words" aria-label="24 words" spellcheck={false} autoComplete="off" data-testid="words-input" />
-      {core.caps.onchain ? <details class="more">
-        <summary>Advanced</summary>
-        <label class="field">
-          Look for coins from block
+      {core.caps.onchain ? <More label="Advanced">
+        <Field label="Look for coins from block">
           <input inputMode="numeric" value={birthday} onInput={(e) => setBirthday(e.currentTarget.value)} placeholder="its first" />
-        </label>
-      </details> : null}
+        </Field>
+      </More> : null}
       {core.caps.lock ? <PasswordFields {...{ password, repeated, setPassword, setRepeated }} /> : null}
       {failure ? <Problem title="Couldn't restore" failure={failure} /> : null}
-      <div class="buttons">
+      <Actions>
         <Button label={props.reset ? "Set a new password" : "Restore"} onClick={restore}
           disabled={count !== 24 || (core.caps.lock && !validPassword(password, repeated))} testid="restore-button" />
-      </div>
+      </Actions>
     </main>
   );
 }
@@ -240,18 +241,20 @@ function Words(props: { onDone: () => void }) {
     );
   }, [core]);
   return (
-    <main class="setup" data-testid="words">
+    <main class="page" data-testid="words">
       <TopBar title="Your 24 words" />
       <p class="hint">Write them down, in order, and keep them offline. Anyone with them takes the coins onchain.</p>
       {failure ? <Problem title="Couldn't show the words" failure={failure} /> : null}
-      <ol class="words">
-        {(words ?? []).map((word, i) => (
-          <li key={i}>{word}</li>
-        ))}
-      </ol>
-      <div class="buttons">
+      <Group>
+        <ol class="words" data-testid="words-list">
+          {(words ?? []).map((word, i) => (
+            <li key={i}>{word}</li>
+          ))}
+        </ol>
+      </Group>
+      <Actions>
         <Button label="I wrote them down" onClick={props.onDone} disabled={!words} testid="wrote-them" />
-      </div>
+      </Actions>
     </main>
   );
 }
@@ -282,25 +285,24 @@ export function AddHub(props: { onDone: () => void; back?: () => void }) {
     }
   };
   return (
-    <main class="setup" data-testid="add-hub">
+    <main class="page" data-testid="add-hub">
       <TopBar title="Add a hub" back={props.back} />
       <p class="hint">A hub holds your balance. Add one you trust, by its address or from those announced.</p>
-      <label class="field">
-        Hub address
-        <input value={url} onInput={(e) => setUrl(e.currentTarget.value)} placeholder="https://hub.example" data-testid="hub-url" />
-      </label>
-      <div class="buttons row">
+      <Field label="Hub address">
+        <input value={url} onInput={(e) => setUrl(e.currentTarget.value)} placeholder="https://hub.example" autoComplete="off" spellcheck={false} data-testid="hub-url" />
+      </Field>
+      <div class="actions row inline">
         <Button label="Add" kind="quiet" onClick={() => add(url)} disabled={!url.trim()} testid="add-hub-button" />
         <Button label="Find hubs" kind="quiet" onClick={find} testid="find-hubs" />
       </div>
       {failure ? <Problem title="Couldn't add the hub" failure={failure} /> : null}
       {found ? (
         <Group title="Announced">
-          {found.length === 0 ? <p class="hint">None found.</p> : null}
+          {found.length === 0 ? <p class="empty">None found</p> : null}
           {found.map((f) => (
-            <div class="line" key={f.hub.url}>
-              <span class="label">{f.name ?? host(f.hub.url)}</span>
-              <Button label="Add" kind="quiet" onClick={() => add(f.hub.url)} />
+            <div class="line" key={f.hub.url} title={host(f.hub.url)}>
+              <span class="label">{f.name ?? <Host url={f.hub.url} />}</span>
+              <Button label="Add" kind="quiet" small onClick={() => add(f.hub.url)} />
             </div>
           ))}
         </Group>
@@ -308,15 +310,17 @@ export function AddHub(props: { onDone: () => void; back?: () => void }) {
       {added.length ? (
         <Group title="Added">
           {added.map((h) => (
-            <div class="line" key={h.url} data-testid="hub-added">
-              {host(h.url)}
+            <div class="line" key={h.url} data-testid="hub-added" title={host(h.url)}>
+              <span class="label">
+                <Host url={h.url} />
+              </span>
             </div>
           ))}
         </Group>
       ) : null}
-      <div class="buttons">
+      <Actions>
         <Button label={added.length ? "Done" : "Later"} kind={added.length ? "primary" : "quiet"} onClick={props.onDone} testid="hubs-done" />
-      </div>
+      </Actions>
     </main>
   );
 }

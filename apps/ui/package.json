@@ -5,7 +5,8 @@
   "scripts": {
     "build": "bun run build.ts",
     "check": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "shots": "bun test/shots/shots.ts"
   },
   "dependencies": {
     "preact": "^11.3.0",
@@ -13,6 +14,7 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
+    "playwright": "1.65.2",
     "typescript": "^7.0.2"
   }
 }

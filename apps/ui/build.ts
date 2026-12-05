@@ -1,5 +1,6 @@
 // Build the view for the desktop app and the web page: `bun run build.ts
-// [desktop|web]...`, into dist/<target>, its index, script and style.
+// [desktop|web|mock]...`, into dist/<target>, its index, script and style.
+// `mock` is the screenshot harness's page (test/shots), not shipped.
 
 import { cp, mkdir, readFile, rm } from "node:fs/promises";
 import type { BunPlugin } from "bun";
@@ -27,8 +28,8 @@ const noRawHTML: BunPlugin = {
 
 const targets = process.argv.slice(2);
 for (const target of targets.length ? targets : ["desktop"]) {
-  if (target !== "desktop" && target !== "web") {
-    console.error(`Unknown build target: ${target}. Choose desktop or web.`);
+  if (target !== "desktop" && target !== "web" && target !== "mock") {
+    console.error(`Unknown build target: ${target}. Choose desktop, web or mock.`);
     process.exit(1);
   }
   const web = target === "web";

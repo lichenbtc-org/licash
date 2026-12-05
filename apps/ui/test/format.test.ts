@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ago, feeOf, host, msat, parseSats, sat, share } from "../src/format";
+import { ago, feeOf, host, middle, msat, parseSats, sat, share, shortHost } from "../src/format";
 
 describe("amounts", () => {
   test("grouped, the unit said, msat rounded up as paid", () => {
@@ -47,4 +47,22 @@ test("times as spans", () => {
   expect(ago(now - 300, now)).toBe("5 min ago");
   expect(ago(now - 3600, now)).toBe("1 hour ago");
   expect(ago(now - 3 * 86400, now)).toBe("3 days ago");
+});
+
+describe("long text", () => {
+  const onion = "qydin6isfw7h6h53pawobstqyag3y2yt4dr4e3mmsliarjku4pnrtid.onion";
+  test("an onion host by its first eight letters, its port kept", () => {
+    expect(shortHost(`http://${onion}`)).toBe("qydin6is….onion");
+    expect(shortHost(`http://${onion}:8080/`)).toBe("qydin6is….onion:8080");
+  });
+  test("other hosts whole, short onions too", () => {
+    expect(shortHost("https://hub.mutinynet.example.org/api")).toBe("hub.mutinynet.example.org");
+    expect(shortHost("http://abcdefgh.onion")).toBe("abcdefgh.onion");
+    expect(shortHost("not a url")).toBe("not a url");
+  });
+  test("a code by its first 10 and last 8, short ones whole", () => {
+    expect(middle("tb1ptq9yxmabcdefghijklmnopq2qk2cdej")).toBe("tb1ptq9yxm…2qk2cdej");
+    expect(middle("0123456789ABCDEFGH")).toBe("0123456789ABCDEFGH");
+    expect(middle("0123456789ABCDEFGHIJ")).toBe("0123456789…CDEFGHIJ");
+  });
 });

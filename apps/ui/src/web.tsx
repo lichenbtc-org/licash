@@ -19,7 +19,7 @@ const reload = () => location.reload();
 
 function stopped(title: string, message: string | undefined, button: string) {
   render(
-    <main>
+    <main class="page">
       <Outcome mark="failed" title={title} line={message}>
         <Button label={button} onClick={reload} />
       </Outcome>
@@ -93,7 +93,7 @@ function start() {
 }
 
 async function open() {
-  render(<main class="loading">Opening…</main>, root);
+  render(<main class="page loading">Opening…</main>, root);
   if (!navigator.locks) return start();
   await navigator.locks.request("licash-wallet", { ifAvailable: true }, (lock) => {
     if (!lock) return stopped("Licash is open in another tab", undefined, "Try again");

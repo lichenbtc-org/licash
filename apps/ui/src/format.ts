@@ -39,6 +39,25 @@ export function host(url: string): string {
   }
 }
 
+/**
+ * A hub or provider by its host, an onion service's by its first letters
+ * (the rest tells nobody anything), as the Android app says it
+ * (Words.kt `name`): `qydin6is….onion:8080`. The whole host stays in a
+ * tooltip and in Copy.
+ */
+export function shortHost(url: string): string {
+  const full = host(url);
+  const name = full.replace(/:\d+$/, "");
+  const port = full.slice(name.length);
+  const onion = name.replace(/\.onion$/i, "");
+  return name.toLowerCase().endsWith(".onion") && onion.length > 12 ? `${onion.slice(0, 8)}….onion${port}` : full;
+}
+
+/** A long code or invoice as it is shown: its first 10 characters and last 8 (Android's). */
+export function middle(text: string, head = 10, tail = 8): string {
+  return text.length <= head + tail + 1 ? text : `${text.slice(0, head)}…${text.slice(-tail)}`;
+}
+
 /** A span from now to `seconds` since 1970, past: `just now`, `5 min ago`, `3 days ago`. */
 export function ago(seconds: number, now = Date.now() / 1000): string {
   const span = Math.max(0, now - seconds);

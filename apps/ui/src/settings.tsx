@@ -1,32 +1,135 @@
-// Settings: the hubs trusted, where Bitcoin is read from and whether
-// through Tor, and the 24 words, behind a warning.
+// Settings: a list of what can be set, each a sub-page of the same router
+// (route `settings` + `sub`): the hubs trusted, where Bitcoin is read from
+// and whether through Tor, the 24 words, behind a warning; on the web, the
+// swap providers and this browser's lock. U2 adds the Android pages beside
+// these: a page is a `sub` here and a case in `Settings`.
 
 import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore } from "./app";
 import { EraseWallet } from "./browser-controls";
 import { failureOf } from "./core";
-import { host } from "./format";
-import { Button, Group, Line, Problem, TestOnly, TopBar } from "./parts";
+import { host, shortHost } from "./format";
+import { Button, Entry, Field, Group, Host, Problem, Toggle, TopBar } from "./parts";
+import { useRouter } from "./router";
 import { AddHub } from "./setup";
 import type { Failure, HostState, Hub } from "./types";
 
-export function Settings(props: { back: () => void; state: HostState }) {
+const TITLES: Record<string, string> = {
+  hubs: "Hubs",
+  "hub-add": "Add a hub",
+  backup: "Backup",
+  network: "Network",
+  providers: "Swap providers",
+  browser: "This browser",
+};
+
+export function Settings(props: { state: HostState }) {
   const core = useCore();
-  const [adding, setAdding] = useState(false);
-  const [added, setAdded] = useState(0);
-  const hubs = useAnswer<Hub[]>("hubs", undefined, added);
-  const [chain, setChain] = useState(props.state.chain ?? "");
+  const router = useRouter();
+  const sub = router.route.sub;
+  const open = (to: string) => router.push({ page: "settings", sub: to });
+  const back = () => router.pop();
+  if (!sub) {
+    return <SettingsList state={props.state} open={open} back={back} />;
+  }
+  if (sub === "hub-add") return <AddHub onDone={back} back={back} />;
+  return (
+    <main class="page" data-testid={`settings-${sub}`}>
+      <TopBar title={TITLES[sub] ?? "Settings"} back={back} />
+      {sub === "hubs" ? <Hubs open={open} /> : null}
+      {sub === "backup" ? <Backup /> : null}
+      {sub === "network" ? <Network state={props.state} /> : null}
+      {sub === "providers" && core.caps.providers ? <Providers /> : null}
+      {sub === "browser" && core.caps.lock ? <Browser /> : null}
+    </main>
+  );
+}
+
+function SettingsList(props: { state: HostState; open: (sub: string) => void; back: () => void }) {
+  const core = useCore();
+  const hubs = useAnswer<Hub[]>("hubs");
+  return (
+    <main class="page" data-testid="settings">
+      <TopBar title="Settings" back={props.back} />
+      <Group>
+        <Entry title="Backup" icon="key" onClick={() => props.open("backup")} testid="to-backup" />
+        <Entry title="Hubs" icon="bank" value={hubs ? `${hubs.length}` : ""} onClick={() => props.open("hubs")} testid="to-hubs" />
+        {core.caps.providers ? <Entry title="Swap providers" icon="swap" onClick={() => props.open("providers")} testid="to-providers" /> : null}
+      </Group>
+      <Group>
+        <Entry
+          title="Network"
+          sub={core.caps.onchain ? "Bitcoin and Tor" : "Tor"}
+          icon="globe"
+          value={core.caps.tor ? (props.state.tor ? "Tor on" : "Tor off") : undefined}
+          onClick={() => props.open("network")}
+          testid="to-network"
+        />
+      </Group>
+      {core.caps.lock ? (
+        <Group>
+          <Entry title="This browser" sub="Lock, or erase the wallet" icon="lock" onClick={() => props.open("browser")} testid="to-browser" />
+        </Group>
+      ) : null}
+    </main>
+  );
+}
+
+function Hubs(props: { open: (sub: string) => void }) {
+  const hubs = useAnswer<Hub[]>("hubs");
+  return (
+    <>
+      <Group>
+        {(hubs ?? []).map((h) => (
+          <Entry key={h.url} title={shortHost(h.url)} tooltip={host(h.url)} sub={h.mailbox ? "Mailbox" : undefined} icon="bank" testid="hub" />
+        ))}
+        {hubs && !hubs.length ? <p class="empty">No hubs yet</p> : null}
+      </Group>
+      <Group title="Add a hub">
+        <Entry title="Add a hub" icon="bank" onClick={() => props.open("hub-add")} testid="to-add-hub" />
+      </Group>
+    </>
+  );
+}
+
+function Backup() {
+  const core = useCore();
   const [words, setWords] = useState<string | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
+  return (
+    <Group>
+      {words ? (
+        <ol class="words" data-testid="words">
+          {words.split(/\s+/).map((word, i) => (
+            <li key={i}>{word}</li>
+          ))}
+        </ol>
+      ) : (
+        <div class="stack">
+          <p class="hint">Anyone who sees the 24 words takes the coins onchain. Balances at hubs are not in them.</p>
+          {failure ? <Problem title="Couldn't show the words" failure={failure} /> : null}
+          <Button
+            label="Show the 24 words"
+            kind="danger"
+            onClick={async () => {
+              try {
+                setWords(await core.call<string>("words"));
+              } catch (e) {
+                setFailure(failureOf(e));
+              }
+            }}
+            testid="show-words"
+          />
+        </div>
+      )}
+    </Group>
+  );
+}
 
-  if (adding) {
-    const done = () => {
-      setAdding(false);
-      setAdded((n) => n + 1);
-    };
-    return <AddHub onDone={done} back={done} />;
-  }
-
+function Network(props: { state: HostState }) {
+  const core = useCore();
+  const [chain, setChain] = useState(props.state.chain ?? "");
+  const [failure, setFailure] = useState<Failure | null>(null);
   const change = async (args: Record<string, unknown>) => {
     setFailure(null);
     try {
@@ -35,64 +138,65 @@ export function Settings(props: { back: () => void; state: HostState }) {
       setFailure(failureOf(e));
     }
   };
-
   return (
-    <main data-testid="settings">
-      <TopBar title="Settings" back={props.back} />
-      <TestOnly network={props.state.network} />
-      <Group title="Hubs">
-        {(hubs ?? []).map((h) => (
-          <Line key={h.url} label={host(h.url)} value={h.mailbox ? "Mailbox" : ""} testid="hub" />
-        ))}
-        <Button label="Add a hub" kind="quiet" onClick={() => setAdding(true)} testid="to-add-hub" />
-      </Group>
+    <>
+      {core.caps.tor ? (
+        <Group>
+          <Toggle
+            title="Through Tor"
+            icon="shield"
+            on={props.state.tor}
+            set={(on) => change({ tor: on })}
+            means="Hubs, relays and Bitcoin are reached through Tor: slower, and no one sees where you connect from."
+            testid="tor"
+          />
+        </Group>
+      ) : null}
       {core.caps.onchain ? (
         <Group title="Bitcoin">
-          <label class="field">
-            Read from (Esplora or node URL)
-            <input value={chain} onInput={(e) => setChain(e.currentTarget.value)} placeholder="the network's default" data-testid="chain" />
-          </label>
-          <Button label="Save" kind="quiet" onClick={() => change({ chain: chain.trim() })} testid="save-chain" />
-        </Group>
-      ) : null}
-      {core.caps.tor ? (
-        <Group title="Privacy">
-          <label class="toggle">
-            <input type="checkbox" checked={props.state.tor} onChange={(e) => change({ tor: e.currentTarget.checked })} data-testid="tor" />
-            Through Tor
-          </label>
-        </Group>
-      ) : null}
-      {core.caps.providers ? <Providers /> : null}
-      {core.caps.lock ? (
-        <Group title="This browser">
-          <Button label="Lock" kind="quiet" onClick={async () => {
-            setFailure(null);
-            try {
-              await core.call("lock");
-            } catch (e) {
-              setFailure(failureOf(e));
-            }
-          }} testid="lock" />
-          <EraseWallet />
+          <div class="stack">
+            <Field label="Read from (Esplora or node URL)">
+              <input value={chain} onInput={(e) => setChain(e.currentTarget.value)} placeholder="the network's default" data-testid="chain" />
+            </Field>
+            <Button label="Save" kind="quiet" onClick={() => change({ chain: chain.trim() })} testid="save-chain" />
+          </div>
         </Group>
       ) : null}
       {failure ? <Problem title="Couldn't change it" failure={failure} /> : null}
-      <Group title="Backup">
-        {words ? (
-          <ol class="words" data-testid="words">
-            {words.split(/\s+/).map((word, i) => (
-              <li key={i}>{word}</li>
-            ))}
-          </ol>
-        ) : (
-          <>
-            <p class="hint">Anyone who sees the 24 words takes the coins onchain. Balances at hubs are not in them.</p>
-            <Button label="Show the 24 words" kind="danger" onClick={async () => setWords(await core.call<string>("words"))} testid="show-words" />
-          </>
-        )}
+    </>
+  );
+}
+
+function Browser() {
+  const core = useCore();
+  const [failure, setFailure] = useState<Failure | null>(null);
+  return (
+    <>
+      <Group>
+        <div class="stack">
+          <p class="hint">Locking asks for the password again. The wallet stays in this browser.</p>
+          <Button
+            label="Lock"
+            kind="quiet"
+            onClick={async () => {
+              setFailure(null);
+              try {
+                await core.call("lock");
+              } catch (e) {
+                setFailure(failureOf(e));
+              }
+            }}
+            testid="lock"
+          />
+        </div>
       </Group>
-    </main>
+      {failure ? <Problem title="Couldn't lock" failure={failure} /> : null}
+      <Group title="Erase">
+        <div class="stack">
+          <EraseWallet />
+        </div>
+      </Group>
+    </>
   );
 }
 
@@ -146,26 +250,34 @@ function Providers() {
   const duplicate = providers?.some((provider) => providerURL(provider) === endpoint);
 
   return (
-    <Group title="Swap providers">
-      {providers?.map((provider) => (
-        <div class="line" key={provider}>
-          <span class="label provider-address">{provider}</span>
-          <Button label="Remove" kind="quiet" disabled={saving} onClick={() => replace(providers.filter((p) => p !== provider))} />
+    <>
+      <Group>
+        {providers?.map((provider) => (
+          <div class="line" key={provider}>
+            <span class="label">
+              <Host url={provider} />
+            </span>
+            <Button label="Remove" kind="quiet" small disabled={saving} onClick={() => replace(providers.filter((p) => p !== provider))} />
+          </div>
+        ))}
+        {providers && !providers.length ? <p class="empty">None yet</p> : null}
+      </Group>
+      <Group title="Add a provider">
+        <div class="stack">
+          <Field label="Provider URL">
+            <input type="url" value={url} onInput={(e) => setURL(e.currentTarget.value)} placeholder="https://swap.example" />
+          </Field>
+          {url.trim() && !endpoint ? <p class="hint">Use an HTTPS URL or an HTTP .onion URL, without credentials, a query, or a fragment.</p> : null}
+          <Button label="Add provider" kind="quiet" disabled={!providers || !endpoint || duplicate || saving}
+            onClick={() => providers && endpoint ? replace([...providers, endpoint]) : undefined} />
         </div>
-      ))}
-      <label class="field">
-        Provider URL
-        <input type="url" value={url} onInput={(e) => setURL(e.currentTarget.value)} placeholder="https://swap.example" />
-      </label>
-      {url.trim() && !endpoint ? <p class="hint">Use an HTTPS URL or an HTTP .onion URL, without credentials, a query, or a fragment.</p> : null}
-      <Button label="Add provider" kind="quiet" disabled={!providers || !endpoint || duplicate || saving}
-        onClick={() => providers && endpoint ? replace([...providers, endpoint]) : undefined} />
+      </Group>
       {failure ? <Problem title="Couldn't update swap providers" failure={failure}>
         {!providers ? <Button label="Try again" kind="quiet" onClick={async () => {
           setFailure(null);
           await load();
         }} /> : null}
       </Problem> : null}
-    </Group>
+    </>
   );
 }

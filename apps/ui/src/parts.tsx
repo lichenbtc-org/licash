@@ -1,59 +1,170 @@
-// The shared parts every screen is made of (apps/DESIGN.md, "One look"):
-// a top bar, groups of lines, one primary button, a failure said in a
-// title and a line, a wait that says how long it has lasted.
+// The shared parts every screen is made of, after the Android app's
+// (apps/mobile/.../ui/Parts.kt) and apps/DESIGN.md, "One look": a top bar,
+// groups of entries and lines, one primary button, a failure said in a
+// title and a line, a wait that says how long it has lasted. Styled in
+// style.css by class; long text ellipsizes or wraps there, never overflows.
 
-import type { ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import type { ComponentChildren, JSX } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
+import { host, middle, shortHost } from "./format";
+import { Icon, type IconName } from "./icons";
 import type { Failure } from "./types";
 
+export function Wordmark() {
+  return <span class="wordmark">licash</span>;
+}
+
+/** The network, unless Bitcoin's own: a pill of its name. */
+export function NetworkChip(props: { network: string | null }) {
+  if (!props.network || props.network === "bitcoin") return null;
+  return (
+    <span class="chip" data-testid="network">
+      {props.network}
+    </span>
+  );
+}
+
+/** A screen's way back and title (one line, ellipsized); `children` is what else it offers. */
 export function TopBar(props: { title: string; back?: () => void; children?: ComponentChildren }) {
   return (
     <header class="top">
       {props.back ? (
-        <button class="back" aria-label="Back" onClick={props.back} data-testid="back">
-          ‹
+        <button class="icon-button" aria-label="Back" onClick={props.back} data-testid="back">
+          <Icon name="back" />
         </button>
-      ) : (
-        <span />
-      )}
-      <h1>{props.title}</h1>
-      <span>{props.children}</span>
+      ) : null}
+      <h1 class={props.back ? "" : "lone"}>{props.title}</h1>
+      {props.children}
     </header>
   );
 }
 
+/** A titled card of rows; untitled on a page whose title says it. */
 export function Group(props: { title?: string; children: ComponentChildren }) {
   return (
     <section class="group">
       {props.title ? <h2>{props.title}</h2> : null}
-      {props.children}
+      <div class="card">{props.children}</div>
     </section>
   );
 }
 
-/** A fact: its label, its value, a quieter part after it (a fee's share). */
+/** What a row is about, a glyph on a tile of its color. */
+export function Tile(props: { icon: IconName; tone?: "primary" | "secondary" | "error" }) {
+  return (
+    <span class={`tile ${props.tone ?? "primary"}`}>
+      <Icon name={props.icon} size={18} />
+    </span>
+  );
+}
+
+/**
+ * A row of a list: its title (one line), a line under it, its value at the
+ * end; with `onClick` it opens something, and says so with a chevron.
+ */
+export function Entry(props: {
+  title: string;
+  sub?: string;
+  value?: ComponentChildren;
+  icon?: IconName;
+  tone?: "primary" | "secondary" | "error";
+  danger?: boolean;
+  /** The whole of what the title shortens. */
+  tooltip?: string;
+  onClick?: () => void;
+  testid?: string;
+  valueTestid?: string;
+}) {
+  const body = (
+    <>
+      {props.icon ? <Tile icon={props.icon} tone={props.tone} /> : null}
+      <span class="entry-text">
+        <span class={props.danger ? "entry-title danger" : "entry-title"}>{props.title}</span>
+        {props.sub ? <span class="entry-sub">{props.sub}</span> : null}
+      </span>
+      {props.value != null ? (
+        <span class="entry-value" data-testid={props.valueTestid}>
+          {props.value}
+        </span>
+      ) : null}
+      {props.onClick ? <Icon name="chevron" size={20} class="chevron" /> : null}
+    </>
+  );
+  return props.onClick ? (
+    <button class="entry" title={props.tooltip} onClick={props.onClick} data-testid={props.testid}>
+      {body}
+    </button>
+  ) : (
+    <div class="entry" title={props.tooltip} data-testid={props.testid}>
+      {body}
+    </div>
+  );
+}
+
+/** A fact: its label, its value at the end, a quieter part after it (a fee's share). */
 export function Line(props: { label: string; value: ComponentChildren; quiet?: string; testid?: string }) {
   return (
     <div class="line" data-testid={props.testid}>
       <span class="label">{props.label}</span>
       <span class="value">
         {props.value}
-        {props.quiet ? <span class="quiet"> · {props.quiet}</span> : null}
+        {props.quiet ? <span class="quiet-part"> · {props.quiet}</span> : null}
       </span>
     </div>
   );
 }
 
+/** A hub or provider by its short name, the whole host in a tooltip. */
+export function Host(props: { url: string }) {
+  return (
+    <span class="host" title={host(props.url)}>
+      {shortHost(props.url)}
+    </span>
+  );
+}
+
+/** Something on or off, as a row with a switch (a real checkbox with the role of one). */
+export function Toggle(props: {
+  title: string;
+  on: boolean;
+  set: (on: boolean) => void;
+  sub?: string;
+  icon?: IconName;
+  means?: string;
+  testid?: string;
+}) {
+  return (
+    <div class="entry toggle">
+      {props.icon ? <Tile icon={props.icon} /> : null}
+      <label class="entry-text">
+        <span class="entry-title">{props.title}</span>
+        {props.sub ? <span class="entry-sub wrap">{props.sub}</span> : null}
+        <input
+          type="checkbox"
+          role="switch"
+          class="switch"
+          checked={props.on}
+          onChange={(e) => props.set(e.currentTarget.checked)}
+          data-testid={props.testid}
+        />
+      </label>
+      {props.means ? <Info title={props.title} text={props.means} /> : null}
+    </div>
+  );
+}
+
 /**
- * A button that is its own wait: busy, it says so and cannot be pressed
- * again. `kind` is primary (one a screen), quiet, or danger.
+ * The one thing to do on a screen (`primary`), another beside it (`quiet`,
+ * tonal), or what destroys (`danger`). A button that is its own wait: busy,
+ * it says so and cannot be pressed again.
  */
 export function Button(props: {
   label: string;
   onClick: () => void | Promise<void>;
   kind?: "primary" | "quiet" | "danger";
   disabled?: boolean;
+  small?: boolean;
   testid?: string;
 }) {
   const [busy, setBusy] = useState(false);
@@ -68,17 +179,22 @@ export function Button(props: {
   };
   return (
     <button
-      class={`button ${props.kind ?? "primary"}`}
+      class={`button ${props.kind ?? "primary"}${props.small ? " small" : ""}`}
       disabled={props.disabled || busy}
       aria-busy={busy}
       onClick={press}
       data-testid={props.testid}
     >
       {busy ? <span class="spinner" aria-hidden="true" /> : null}
-      {props.label}
+      <span class="button-label">{props.label}</span>
       {busy ? <Waited /> : null}
     </button>
   );
+}
+
+/** The buttons of a screen: pinned to the bottom of a phone, under the content on a desktop. */
+export function Actions(props: { children: ComponentChildren; row?: boolean }) {
+  return <div class={props.row ? "actions row" : "actions"}>{props.children}</div>;
 }
 
 /** The seconds a wait has lasted, once past a few. */
@@ -90,6 +206,114 @@ export function Waited() {
     return () => clearInterval(timer);
   }, []);
   return seconds >= 3 ? <span class="waited"> {seconds} s</span> : null;
+}
+
+/** A state in a glyph and a word or two. */
+export function Pill(props: { icon: IconName; text: string; tone?: "ok" | "warn"; testid?: string }) {
+  return (
+    <span class={`pill ${props.tone ?? ""}`} data-testid={props.testid}>
+      <Icon name={props.icon} size={18} />
+      <span class="pill-text">{props.text}</span>
+    </span>
+  );
+}
+
+/**
+ * One of a few, side by side, the one chosen standing out: radio inputs
+ * (so a keyboard, a screen reader and a test all drive it as a group).
+ */
+export function Segmented<T extends string>(props: {
+  name: string;
+  options: { value: T; label: string; testid?: string }[];
+  chosen: T;
+  choose: (value: T) => void;
+  label?: string;
+}) {
+  return (
+    <div class="segmented" role="radiogroup" aria-label={props.label ?? props.name}>
+      {props.options.map((o) => (
+        <label key={o.value} class={o.value === props.chosen ? "segment on" : "segment"}>
+          <input
+            type="radio"
+            name={props.name}
+            checked={o.value === props.chosen}
+            onChange={() => props.choose(o.value)}
+            data-testid={o.testid}
+          />
+          <span>{o.label}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** What a word means, in a sheet, behind an (i). */
+export function Info(props: { title: string; text: string }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <>
+      <button class="icon-button small" aria-label={`About ${props.title}`} onClick={() => setShown(true)}>
+        <Icon name="info" size={20} />
+      </button>
+      {shown ? (
+        <Sheet title={props.title} close={() => setShown(false)}>
+          <Say text={props.text} />
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+/** A paragraph of a sheet. */
+export function Say(props: { text: string }) {
+  return <p class="say">{props.text}</p>;
+}
+
+/**
+ * What a tap asked for, over the page: from the bottom on a phone, in the
+ * middle on a desktop. Focus stays inside it, Escape or a tap outside
+ * closes it, unless `busy` (what it started is under way).
+ */
+export function Sheet(props: { title: string; close: () => void; busy?: boolean; children: ComponentChildren }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const busy = useRef(props.busy);
+  busy.current = props.busy;
+  const close = useRef(props.close);
+  close.current = props.close;
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    const node = panel.current!;
+    node.focus();
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy.current) {
+        e.stopPropagation();
+        close.current();
+      } else if (e.key === "Tab") {
+        const items = [...node.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), textarea, select, a[href]")];
+        if (!items.length) return e.preventDefault();
+        const first = items[0]!;
+        const last = items[items.length - 1]!;
+        const at = document.activeElement;
+        if (e.shiftKey && (at === first || at === node)) (e.preventDefault(), last.focus());
+        else if (!e.shiftKey && at === last) (e.preventDefault(), first.focus());
+        else if (!node.contains(at)) (e.preventDefault(), first.focus());
+      }
+    };
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("keydown", key, true);
+      before?.focus?.();
+    };
+  }, []);
+  return (
+    <div class="scrim" onClick={(e) => e.target === e.currentTarget && !props.busy && props.close()}>
+      <div class="sheet" role="dialog" aria-modal="true" aria-label={props.title} tabIndex={-1} ref={panel}>
+        <div class="grab" aria-hidden="true" />
+        <h2>{props.title}</h2>
+        {props.children}
+      </div>
+    </div>
+  );
 }
 
 /** What failed (a title), why (a line), and what to do, if anything. */
@@ -111,20 +335,109 @@ export function Outcome(props: {
   line?: string;
   children?: ComponentChildren;
 }) {
-  const glyph = { done: "✓", waiting: "…", failed: "!" }[props.mark];
+  const icon: IconName = { done: "check", waiting: "history", failed: "warning" }[props.mark] as IconName;
   return (
     <div class={`outcome ${props.mark}`} data-testid="outcome">
       <div class="disc" aria-hidden="true">
-        {glyph}
+        <Icon name={icon} size={40} />
       </div>
       <h2 aria-live="polite">{props.title}</h2>
-      {props.line ? <p>{props.line}</p> : null}
+      {props.line ? <p class="line-text">{props.line}</p> : null}
       <div class="buttons">{props.children}</div>
     </div>
   );
 }
 
-/** A QR code of `text`, drawn as SVG: no markup made of strings. */
+/** A step of a timeline: a mark, its title and what it says. */
+export function Step(props: { mark: "done" | "now" | "next"; title: string; detail?: string; last?: boolean; children?: ComponentChildren }) {
+  return (
+    <div class={`step ${props.mark}${props.last ? " last" : ""}`}>
+      <span class="mark" aria-hidden="true">
+        {props.mark === "done" ? <Icon name="check" size={14} /> : null}
+      </span>
+      <div class="step-text">
+        <span class="entry-title">{props.title}</span>
+        {props.detail ? <span class="entry-sub wrap">{props.detail}</span> : null}
+        {props.children}
+      </div>
+    </div>
+  );
+}
+
+/** What to do next, in a card of its own: a tile, a title and a line, one tonal button. */
+export function StepCard(props: { icon: IconName; title: string; sub: string; children: ComponentChildren; testid?: string }) {
+  return (
+    <section class="step-card" data-testid={props.testid}>
+      <div class="step-card-head">
+        <Tile icon={props.icon} />
+        <span class="entry-text">
+          <span class="entry-title">{props.title}</span>
+          <span class="entry-sub wrap">{props.sub}</span>
+        </span>
+      </div>
+      {props.children}
+    </section>
+  );
+}
+
+/** An amount as a figure: the number big, its unit small beside it. */
+export function Figures(props: { sats: number | null; testid?: string; heading?: boolean }) {
+  const text = props.sats === null ? "…" : Math.round(props.sats).toLocaleString("en-US");
+  return (
+    <div class={props.heading ? "figures heading" : "figures"} data-testid={props.testid}>
+      <span class="figure-number">{text}</span>
+      {props.sats === null ? null : <span class="figure-unit"> sat</span>}
+    </div>
+  );
+}
+
+/** An amount in sats typed by a person, big and centered, digits grouped as typed. */
+export function AmountField(props: { value: string; set: (value: string) => void; testid?: string; label: string }) {
+  const grouped = (text: string) => {
+    const digits = text.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 15);
+    return digits ? Number(digits).toLocaleString("en-US") : "";
+  };
+  return (
+    <label class="amount-field">
+      <span class="sr">{props.label}</span>
+      <span class="amount-row">
+        <input
+          inputMode="numeric"
+          autoComplete="off"
+          value={props.value}
+          placeholder="0"
+          onInput={(e) => props.set(grouped(e.currentTarget.value))}
+          data-testid={props.testid}
+          size={Math.max(1, props.value.length)}
+        />
+        <span class="figure-unit">sat</span>
+      </span>
+    </label>
+  );
+}
+
+/** A labelled text field of a form. */
+export function Field(props: { label: string; children: JSX.Element; hint?: string }) {
+  return (
+    <label class="field">
+      <span class="field-label">{props.label}</span>
+      {props.children}
+      {props.hint ? <span class="hint">{props.hint}</span> : null}
+    </label>
+  );
+}
+
+/** Folded under a word until tapped (what few ask for). */
+export function More(props: { label?: string; children: ComponentChildren }) {
+  return (
+    <details class="more">
+      <summary>{props.label ?? "More"}</summary>
+      {props.children}
+    </details>
+  );
+}
+
+/** A QR code of `text`, drawn as SVG on its white card: no markup made of strings. */
 export function Qr(props: { text: string }) {
   const code = qrcode(0, "M");
   code.addData(props.text);
@@ -138,15 +451,21 @@ export function Qr(props: { text: string }) {
   }
   const size = count + 4;
   return (
-    <svg class="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label="QR code" shape-rendering="crispEdges">
-      <rect width={size} height={size} fill="#fff" />
-      <path d={path} fill="#000" />
-    </svg>
+    <div class="qr-card">
+      <svg class="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label="QR code" shape-rendering="crispEdges">
+        <rect width={size} height={size} fill="#fff" />
+        <path d={path} fill="#000" />
+      </svg>
+    </div>
   );
 }
 
-/** Text to copy, and a button copying it. */
-export function Copy(props: { text: string; testid?: string }) {
+/**
+ * A code or invoice, shortened as Android shows it (10 characters, "…", 8),
+ * and a button copying the whole. The whole is in the page for tests and
+ * screen readers (`testid`), and in the tooltip.
+ */
+export function Copy(props: { text: string; testid?: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     await navigator.clipboard.writeText(props.text);
@@ -155,9 +474,16 @@ export function Copy(props: { text: string; testid?: string }) {
   };
   return (
     <div class="copy">
-      <code data-testid={props.testid}>{props.text}</code>
+      <code title={props.text}>
+        {props.label ? <span class="copy-label">{props.label}</span> : null}
+        <span aria-hidden="true">{middle(props.text)}</span>
+        <span class="sr" data-testid={props.testid}>
+          {props.text}
+        </span>
+      </code>
       <button class="button quiet small" onClick={copy}>
-        {copied ? "Copied" : "Copy"}
+        <Icon name={copied ? "check" : "copy"} size={18} />
+        <span class="button-label">{copied ? "Copied" : "Copy"}</span>
       </button>
     </div>
   );
@@ -166,7 +492,7 @@ export function Copy(props: { text: string; testid?: string }) {
 /** A note that this wallet is for test coins only, never hidden. */
 export function TestOnly(props: { network: string | null }) {
   return (
-    <p class="test-only" data-testid="test-only">
+    <p class="notice" data-testid="test-only">
       Test coins only{props.network ? ` (${props.network})` : ""}: worth nothing.
     </p>
   );

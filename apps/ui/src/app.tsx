@@ -2,13 +2,17 @@
 // first run's pages until a wallet is open, then Home and what it opens.
 
 import { createContext } from "preact";
-import { useContext, useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useMemo, useState } from "preact/hooks";
+import { Activity } from "./activity";
 import type { Core } from "./core";
 import { Home } from "./home";
+import { Icon, type IconName } from "./icons";
+import { Router, RouterProvider, useRouter, type Page } from "./router";
 import { Receive } from "./receive";
 import { Send } from "./send";
 import { Settings } from "./settings";
 import { Setup, StoredWallet, setupPage } from "./setup";
+import { NetworkChip, Wordmark } from "./parts";
 import type { HostState } from "./types";
 
 const CoreContext = createContext<Core | null>(null);
@@ -51,7 +55,19 @@ export function useAnswer<T>(method: string, args?: Record<string, unknown>, aga
   return answer;
 }
 
-export type Screen = "home" | "receive" | "send" | "settings";
+/** Whether the window is wide enough for the desktop layout: a rail, the page beside it. */
+export function useDesktop(): boolean {
+  const query = "(min-width: 960px)";
+  const [wide, setWide] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const media = matchMedia(query);
+    const change = () => setWide(media.matches);
+    media.addEventListener("change", change);
+    change();
+    return () => media.removeEventListener("change", change);
+  }, []);
+  return wide;
+}
 
 export function App(props: { core: Core }) {
   return (
@@ -65,7 +81,7 @@ function Screens() {
   const state = useHostState();
   // A first run ends on the page adding a hub, not at once on Home.
   const [settingUp, setSettingUp] = useState(false);
-  if (!state) return <main class="loading">Opening…</main>;
+  if (!state) return <main class="page loading">Opening…</main>;
   const page = setupPage(state);
   if (page === "unlock" || page === "partial") {
     return <StoredWallet key={page} state={state} page={page} />;
@@ -76,17 +92,79 @@ function Screens() {
   return <OpenScreens state={state} />;
 }
 
+/** Home and what it opens, as the router says, with the desktop's rail beside them. */
 function OpenScreens({ state }: { state: HostState }) {
-  const [screen, setScreen] = useState<Screen>("home");
-  const home = () => setScreen("home");
-  switch (screen) {
-    case "receive":
-      return <Receive back={home} />;
-    case "send":
-      return <Send back={home} />;
-    case "settings":
-      return <Settings back={home} state={state} />;
-    default:
-      return <Home state={state} go={setScreen} />;
-  }
+  const router = useMemo(() => new Router(window), []);
+  useEffect(() => () => router.dispose(), [router]);
+  return (
+    <RouterProvider router={router}>
+      <Shell state={state} />
+    </RouterProvider>
+  );
+}
+
+function Shell({ state }: { state: HostState }) {
+  const router = useRouter();
+  const desktop = useDesktop();
+  const { page } = router.route;
+  const screen = (() => {
+    switch (page) {
+      case "receive":
+        return <Receive />;
+      case "send":
+        return <Send />;
+      case "activity":
+        return <Activity />;
+      case "settings":
+        return <Settings state={state} />;
+      default:
+        return <Home state={state} />;
+    }
+  })();
+  if (!desktop) return screen;
+  return (
+    <div class="shell">
+      <Rail state={state} />
+      <div class="stage">{screen}</div>
+    </div>
+  );
+}
+
+/** The connection, in a dot: the wallet's problem, if it has one, else well. */
+export function ConnectionDot({ state }: { state: HostState }) {
+  const well = !state.problem;
+  return <span class={well ? "dot" : "dot bad"} role="img" aria-label={well ? "Connected" : "Not connected"} title={well ? "Connected" : state.problem ?? ""} />;
+}
+
+const RAIL: { page: Page; label: string; icon: IconName }[] = [
+  { page: "home", label: "Home", icon: "home" },
+  { page: "activity", label: "Activity", icon: "history" },
+  { page: "send", label: "Send", icon: "up" },
+  { page: "receive", label: "Receive", icon: "down" },
+  { page: "settings", label: "Settings", icon: "settings" },
+];
+
+function Rail({ state }: { state: HostState }) {
+  const router = useRouter();
+  return (
+    <nav class="rail" aria-label="Wallet">
+      <div class="rail-head">
+        <Wordmark />
+        <NetworkChip network={state.network} />
+        <ConnectionDot state={state} />
+      </div>
+      {RAIL.map((item) => (
+        <button
+          key={item.page}
+          class={router.route.page === item.page ? "rail-item on" : "rail-item"}
+          aria-current={router.route.page === item.page ? "page" : undefined}
+          onClick={() => router.switchTo({ page: item.page })}
+          data-testid={`rail-${item.page}`}
+        >
+          <Icon name={item.icon} size={22} />
+          <span>{item.label}</span>
+        </button>
+      ))}
+    </nav>
+  );
 }
