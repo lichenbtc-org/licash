@@ -266,7 +266,8 @@ pub fn responding(hub: Arc<Hub>) -> Router {
     Router::new().route(HEALTH, get(health)).with_state(hub)
 }
 
-/// The API of `hub`, with the paths of its `services`.
+/// The API of `hub`, with the paths of its `services`, readable by wallets
+/// in a web page of any origin ([`licash_serve::for_browsers`]).
 pub fn router(hub: Arc<Hub>, services: Services) -> Router {
     let Services {
         deposits,
@@ -336,8 +337,10 @@ pub fn router(hub: Arc<Hub>, services: Services) -> Router {
             ));
         api = api.merge(contracts);
     }
-    // Each request's source, resolved once, before any handler admits by it.
-    licash_serve::resolving(api, ingress).layer(TraceLayer::new_for_http())
+    // Each request's source, resolved once, before any handler admits by it;
+    // read by wallets in a web page too.
+    licash_serve::for_browsers(licash_serve::resolving(api, ingress))
+        .layer(TraceLayer::new_for_http())
 }
 
 /// A [`Problem`] answered with its status.

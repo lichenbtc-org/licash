@@ -496,6 +496,41 @@ async fn malformed_bodies_are_invalid() {
     assert_eq!(problem.code, Code::Invalid);
 }
 
+/// A wallet in a web page of another origin is told it may post its JSON,
+/// and may read the answers, a refusal's too.
+#[tokio::test]
+async fn a_wallet_in_a_web_page_may_ask_and_read() {
+    let service = service(0);
+    let origin = "https://wallet.example";
+    let ask = |request: axum::http::request::Builder, body: Body| {
+        let app = service.app.clone();
+        let request = request.header(header::ORIGIN, origin).body(body).unwrap();
+        async move { app.oneshot(request).await.unwrap() }
+    };
+    let preflight = ask(
+        Request::options(licash_api::OFFER)
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type"),
+        Body::empty(),
+    )
+    .await;
+    assert!(preflight.status().is_success(), "{}", preflight.status());
+    assert_eq!(
+        preflight.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "*"
+    );
+    let info = ask(Request::get(licash_api::INFO), Body::empty()).await;
+    assert_eq!(info.status(), StatusCode::OK);
+    assert_eq!(info.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    let refused = ask(
+        Request::post(licash_api::UNLINK).header(header::CONTENT_TYPE, "application/json"),
+        Body::from("not json"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(refused.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+}
+
 #[tokio::test]
 async fn a_halted_hub_is_unhealthy_and_serves_nothing() {
     let service = service(0);

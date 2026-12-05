@@ -513,6 +513,10 @@ up `<data>/tor/state` to keep the address. Under load, the service asks its
 clients for a proof of work (Tor's onion service defense) unless
 `--onion-pow false`.
 
+Its API answers wallets in a web page of any origin as the hub's does (see
+`docs/hub.md`): `Access-Control-Allow-Origin: *`, no credentials, a
+preflight of a JSON POST answered before its limits.
+
 Sources are counted as the hub counts them (see its `--trusted-proxy` in
 `docs/hub.md`): an onion service's circuit, or else a client's IP address.
 Behind a reverse proxy, name it with `--trusted-proxy`

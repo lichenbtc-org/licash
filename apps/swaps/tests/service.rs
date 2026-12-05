@@ -528,8 +528,9 @@ async fn donations_over_lnurl_answer_as_lnurl_asks() {
             let request = Request::get(path).body(Body::empty()).unwrap();
             let response = router.oneshot(request).await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
-            let origin = response.headers()["access-control-allow-origin"].clone();
-            assert_eq!(origin, "*");
+            // Said once, though the API says it to every origin too.
+            let origins = response.headers().get_all("access-control-allow-origin");
+            assert_eq!(origins.iter().collect::<Vec<_>>(), ["*"]);
             let body = response.into_body().collect().await.unwrap().to_bytes();
             serde_json::from_slice::<serde_json::Value>(&body).unwrap()
         }
@@ -545,6 +546,16 @@ async fn donations_over_lnurl_answer_as_lnurl_asks() {
     let info: serde_json::Value = serde_json::from_slice(&info).unwrap();
     assert_eq!(info["donations"]["url"], "https://swaps.test", "{info}");
     assert_eq!(info["donations"]["min_msat"], 100_000, "{info}");
+    // Wallets in a web page may post their swaps to it.
+    let preflight = Request::options(swaps::SWAPS)
+        .header("origin", "https://wallet.example")
+        .header("access-control-request-method", "POST")
+        .header("access-control-request-headers", "content-type")
+        .body(Body::empty())
+        .unwrap();
+    let preflight = router.clone().oneshot(preflight).await.unwrap();
+    assert!(preflight.status().is_success(), "{}", preflight.status());
+    assert_eq!(preflight.headers()["access-control-allow-origin"], "*");
     // Not a code.
     let answer = ask("/v1/lnurlp/nonsense".into()).await;
     refused(&answer, "not a Licash code");

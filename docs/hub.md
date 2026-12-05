@@ -459,6 +459,17 @@ is refused, so stalled uploads keep no place for longer. A swap provider
 serving on its own bounds its requests alike. Contract requests
 are outside those 256, under budgets and times of their own.
 
+Wallets running in a web page reach the hub from another origin, so its
+API (and a swap provider's) answers any origin (`Access-Control-Allow-Origin:
+*`), refusals included, and answers a browser's preflight of a JSON POST
+itself, before the limits above, for a day. Nothing is allowed with
+credentials, and no method or header beyond GET, POST and `Content-Type`:
+the API trusts nothing ambient (no cookie, no `Authorization`, no
+address), so a page asks only what any program can. Uploads of a
+contract's setup parts, which carry headers of their own, stay out of a
+page's reach. A reverse proxy in front of the hub must pass these headers
+on and add none of its own.
+
 Contract HTTP requests have separate admission budgets for new openings,
 progress and instance downloads; excess requests receive 503 before body
 buffering or node RPC. One source (an onion circuit, an address, or a trusted

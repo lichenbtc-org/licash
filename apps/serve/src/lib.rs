@@ -11,8 +11,11 @@
 //! - [`resolving`] tells each request's [`AdmissionSource`], an onion
 //!   circuit or a client's address, behind proxies the operator trusts
 //!   ([`Ingress`]), for the handlers that count what is asked and not paid
-//!   by it ([`Admission`]).
+//!   by it ([`Admission`]);
+//! - [`for_browsers`] lets wallets in a web page of any origin read its
+//!   answers.
 
+mod cors;
 mod listen;
 mod shed;
 mod source;
@@ -24,6 +27,7 @@ use axum::{
 };
 use licash_api::Problem;
 
+pub use cors::{for_browsers, PREFLIGHT_KEPT};
 pub use listen::{listen, listen_tls, HEADERS, MAX_CONNECTIONS};
 pub use shed::{bodies_within, shed, ARRIVING_PER_SERVED, BODY_TIME, HEALTH};
 pub use source::{

@@ -109,7 +109,8 @@ pub struct Serving {
 /// (`lnurl`) if it takes them, and [`HEALTH`]: at most [`MAX_SERVING`]
 /// requests at once, each served once its body arrived, one still arriving
 /// [`licash_serve::BODY_TIME`] after its head refused, each request's
-/// source resolved before any handler.
+/// source resolved before any handler; readable by wallets in a web page
+/// of any origin ([`licash_serve::for_browsers`]).
 pub fn router<T: Transport + 'static>(provider: Arc<Provider<T>>, serving: Serving) -> Router {
     let Serving {
         nostr,
@@ -126,7 +127,8 @@ pub fn router<T: Transport + 'static>(provider: Arc<Provider<T>>, serving: Servi
         BODY_LIMIT,
         "the provider is too busy now",
     );
-    licash_serve::resolving(routes, ingress).layer(TraceLayer::new_for_http())
+    licash_serve::for_browsers(licash_serve::resolving(routes, ingress))
+        .layer(TraceLayer::new_for_http())
 }
 
 /// The paths of [`router`] alone, without [`HEALTH`], donations, limits
