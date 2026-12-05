@@ -23,203 +23,47 @@
 //! before a restore), and bought only when asked
 //! ([`Wallet::buy_donation_address`]): never paid for unasked.
 
-use std::{
-    sync::PoisonError,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use licash_api::swaps::Donations;
-use licash_nostr::wallet::{donation_providers_with, hub_relays, DonationProvider};
-use licash_wallet::{LicashCode, Msat};
+use licash_nostr::wallet::{donation_providers_with, hub_relays};
+use licash_wallet::LicashCode;
 use rand_core::{OsRng, RngCore};
-use serde::{Deserialize, Deserializer, Serialize};
 
 use super::Wallet;
-use crate::{DonationAddress, LicashError};
+use crate::{
+    donations::{Donate, DonationProvider, Keeping},
+    DonationAddress, LicashError,
+};
 
-/// How long a provider kept fails to take donations, unheard or holding
-/// too little, before another able to now takes its place: a phone asking
-/// now and then is not to move its address over one bad hour.
-pub(crate) const PATIENCE: u64 = 7 * 24 * 3600;
+// What the browser's wallet shares: the rules of choosing, keeping and
+// registering ([`crate::donations`]).
+pub(crate) use crate::donations::{lenient, Pinned};
+#[cfg(test)]
+use {
+    crate::donations::{asked_of, choose, Asked, Choice, Shown},
+    licash_api::swaps::Donations,
+};
 
-/// The provider of the donation address shown, as the app keeps it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Pinned {
-    /// Where the wallet asks it, and the key that announced it.
-    pub url: String,
-    pub key: String,
-    pub name: Option<String>,
-    /// What it last said it takes donations on: its public URL is in the
-    /// address.
-    pub donations: Donations,
-    /// Since when it has failed to take donations, unheard or holding too
-    /// little, if it does now (unix seconds).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failing_since: Option<u64>,
-    /// The code in the address, as text: none, the one the wallet shows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code: Option<String>,
-    /// Its Lightning Address, once registered and resolved: shown only
-    /// while it is still the one of this code at this domain ([`Pinned::marked`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub address: Option<String>,
-    /// The key the payment for its Lightning Address is made under, in
-    /// hex, kept before it is made: the same payment handed over again,
-    /// never another made ([`Wallet::buy_donation_address`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name_send: Option<String>,
-}
-
-impl Pinned {
-    fn of(found: &DonationProvider, code: &LicashCode) -> Self {
-        Self {
-            url: found.url.clone(),
-            key: found.key.clone(),
-            name: found.name.clone(),
-            donations: found.address.donations.clone(),
-            failing_since: None,
-            code: Some(code.to_string()),
-            address: None,
-            name_send: None,
-        }
+impl Keeping for Wallet {
+    fn pinned(&self) -> Option<Pinned> {
+        self.kept().donations
     }
 
-    /// Its Lightning Address, as made of its code at the domain it last
-    /// said it serves them under: none if it serves none.
-    fn expected(&self) -> Option<String> {
-        let domain = self.donations.names.as_deref()?;
-        let code: LicashCode = self.code.as_deref()?.parse().ok()?;
-        let name = licash_wallet::donation_name(&code);
-        Some(format!("{name}@{}", domain.to_ascii_lowercase()))
+    fn change(&self, change: &mut dyn FnMut(&mut Option<Pinned>)) -> Result<(), LicashError> {
+        self.update_kept(|kept| change(&mut kept.donations))
     }
 
-    /// Its Lightning Address registered, while still the one expected.
-    pub(crate) fn marked(&self) -> Option<String> {
-        self.address
-            .clone()
-            .filter(|a| Some(a) == self.expected().as_ref())
+    fn now(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
     }
 
-    fn tired(&self, now: u64) -> bool {
-        self.failing_since
-            .is_some_and(|since| now.saturating_sub(since) >= PATIENCE)
+    fn random(&self) -> [u8; 32] {
+        let mut key = [0u8; 32];
+        OsRng.fill_bytes(&mut key);
+        key
     }
-}
-
-/// A [`Pinned`] that no longer reads as one is none, rather than costing
-/// the rest of what the app keeps.
-pub(crate) fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Pinned>, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value(value).ok())
-}
-
-/// What the provider kept answered, asked at its URL.
-pub(crate) enum Asked {
-    /// A donation address, holding enough to take one or not.
-    Took(Box<licash_wallet::DonationAddress>),
-    /// That it takes no donations, or none at the hubs of the code.
-    Refused,
-    /// Nothing that says: unreachable, or failing.
-    Unheard,
-}
-
-/// What to show.
-#[derive(Debug)]
-pub(crate) enum Shown {
-    /// An address a provider gave now.
-    Live(Box<DonationProvider>),
-    /// The kept provider's, as kept: it was not heard.
-    Kept(Box<Pinned>),
-}
-
-/// What to show, and the provider to keep from now on.
-#[derive(Debug)]
-pub(crate) struct Choice {
-    pub shown: Option<Shown>,
-    pub pin: Option<Pinned>,
-}
-
-/// The donation address to show, given the provider kept and what it
-/// answered, if one is, the providers `found` (asked for only if needed,
-/// the best first) and the time `now`.
-pub(crate) fn choose(
-    kept: Option<(Pinned, Asked)>,
-    found: impl FnOnce() -> Vec<DonationProvider>,
-    now: u64,
-) -> Choice {
-    let best = |found: Vec<DonationProvider>| Choice {
-        shown: found.into_iter().next().map(|p| Shown::Live(Box::new(p))),
-        pin: None,
-    };
-    // Another holding enough now, once the kept one has failed too long.
-    let instead = |pin: &Pinned, found: Vec<DonationProvider>| {
-        let other = found
-            .into_iter()
-            .find(|p| p.key != pin.key && p.address.stocked);
-        other.map(|p| Choice {
-            shown: Some(Shown::Live(Box::new(p))),
-            pin: None,
-        })
-    };
-    let Some((mut pin, asked)) = kept else {
-        return best(found());
-    };
-    match asked {
-        Asked::Took(address) => {
-            pin.donations = address.donations.clone();
-            pin.failing_since = match address.stocked {
-                true => None,
-                false => pin.failing_since.or(Some(now)),
-            };
-            if pin.tired(now) {
-                if let Some(choice) = instead(&pin, found()) {
-                    return choice;
-                }
-            }
-            let live = DonationProvider {
-                url: pin.url.clone(),
-                key: pin.key.clone(),
-                name: pin.name.clone(),
-                address: *address,
-            };
-            Choice {
-                shown: Some(Shown::Live(Box::new(live))),
-                pin: Some(pin),
-            }
-        }
-        Asked::Refused => best(found()),
-        Asked::Unheard => {
-            pin.failing_since = pin.failing_since.or(Some(now));
-            let found = found();
-            // Moved: announced at another URL by the same key.
-            if let Some(moved) = found.iter().find(|p| p.key == pin.key) {
-                pin.url = moved.url.clone();
-                pin.donations = moved.address.donations.clone();
-                if moved.address.stocked {
-                    pin.failing_since = None;
-                }
-                return Choice {
-                    shown: Some(Shown::Live(Box::new(moved.clone()))),
-                    pin: Some(pin),
-                };
-            }
-            if pin.tired(now) {
-                if let Some(choice) = instead(&pin, found) {
-                    return choice;
-                }
-            }
-            Choice {
-                shown: Some(Shown::Kept(Box::new(pin.clone()))),
-                pin: Some(pin),
-            }
-        }
-    }
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 #[uniffi::export]
@@ -232,80 +76,9 @@ impl Wallet {
     /// ([`Wallet::keep_donation_address`]).
     pub fn donation_address(&self) -> Result<Option<DonationAddress>, LicashError> {
         let _timed = crate::log::timed("donation_address");
-        let pinned = self.kept().donations;
-        let kept_code = pinned.as_ref().and_then(|p| p.code.clone());
         let hubs = self.code_hubs()?;
-        let code = match self.wallet.donation_code(kept_code.as_deref(), &hubs) {
-            Ok(code) => code,
-            // No hub, no donations.
-            Err(licash_wallet::Error::Invalid(_)) => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
-        let had = pinned.clone();
-        let mut choice = self.offer(pinned, &code);
-        // None at the hubs of the code kept: the one the wallet shows now.
-        let mut code = code;
-        if choice.shown.is_none() && kept_code.is_some() {
-            let now = self.wallet.donation_code(None, &hubs)?;
-            if now != code {
-                choice = self.offer(None, &now);
-                code = now;
-            }
-        }
-        if choice.pin != had {
-            let pin = choice.pin.clone();
-            self.update_kept(|kept| kept.donations = pin)?;
-        }
-        // The Lightning Address registered with the provider kept.
-        let marker = choice
-            .pin
-            .as_ref()
-            .map(|p| (p.key.clone(), p.address.clone()));
-        let shown = choice.shown.map(|shown| match shown {
-            Shown::Live(p) => {
-                let mut pin = Pinned::of(&p, &code);
-                if let Some((key, address)) = &marker {
-                    if *key == pin.key {
-                        pin.address = address.clone();
-                    }
-                }
-                let address = DonationAddress {
-                    lnurl: p.address.lnurl.clone(),
-                    address: pin.marked(),
-                    provider: p.url.clone(),
-                    name: p.name.clone(),
-                    fee_base_msat: p.address.donations.fee.base.msat(),
-                    fee_ppm: p.address.donations.fee.ppm,
-                    min_msat: p.address.donations.min.msat(),
-                    max_msat: p.address.donations.max.msat(),
-                    stocked: p.address.stocked,
-                    reachable: true,
-                    name_fee_msat: p.address.donations.name_fee.msat(),
-                };
-                (address, pin)
-            }
-            Shown::Kept(pin) => {
-                let address = DonationAddress {
-                    lnurl: code.lnurl(&pin.donations.url),
-                    address: pin.marked(),
-                    provider: pin.url.clone(),
-                    name: pin.name.clone(),
-                    fee_base_msat: pin.donations.fee.base.msat(),
-                    fee_ppm: pin.donations.fee.ppm,
-                    min_msat: pin.donations.min.msat(),
-                    max_msat: pin.donations.max.msat(),
-                    stocked: false,
-                    reachable: false,
-                    name_fee_msat: pin.donations.name_fee.msat(),
-                };
-                (address, *pin)
-            }
-        });
-        let mut offered = self.offered.lock().unwrap_or_else(PoisonError::into_inner);
-        *offered = shown
-            .as_ref()
-            .map(|(address, pin)| (address.lnurl.clone(), pin.clone()));
-        Ok(shown.map(|(address, _)| address))
+        let found = |code: LicashCode| async move { self.donation_providers(&code).await };
+        self.operation(self.donate().address(&hubs, found))
     }
 
     /// Keep the provider of the donation address `lnurl`, last offered
@@ -316,48 +89,7 @@ impl Wallet {
     /// address to show, if any: the one kept, should registering fail.
     pub fn keep_donation_address(&self, lnurl: String) -> Result<Option<String>, LicashError> {
         let _timed = crate::log::timed("keep_donation_address");
-        let offered = self
-            .offered
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let Some((_, pin)) = offered.filter(|(offered, _)| *offered == lnurl) else {
-            return Err(LicashError::invalid("not the donation address offered"));
-        };
-        let mut kept_pin = None;
-        self.update_kept(|kept| {
-            if kept.donations.as_ref().map(|k| &k.key) != Some(&pin.key) {
-                kept.donations = Some(pin.clone());
-            }
-            kept_pin = kept.donations.clone();
-        })?;
-        let Some(expected) = pin.expected() else {
-            return Ok(None);
-        };
-        // Its marker, if kept with this provider, as the code and domain
-        // offered now make it.
-        let marked = kept_pin.and_then(|k| k.address).filter(|a| *a == expected);
-        if self
-            .named
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(&expected)
-        {
-            return Ok(Some(expected));
-        }
-        let registered = self
-            .register(&pin, &expected, marked.is_some(), None)
-            .or_else(|unpaid| match self.paid_before(&pin)? {
-                // Paid for already, its answer lost: handed over again.
-                Some(key) => self.register(&pin, &expected, false, Some((key, Msat::MAX))),
-                None => Err(unpaid),
-            });
-        if let Err(e) = registered {
-            tracing::info!(provider = %pin.url, "the Lightning Address is not registered: {e}");
-            return Ok(marked);
-        }
-        self.registered(&pin, &expected, marked.is_some())?;
-        Ok(Some(expected))
+        self.operation(self.donate().keep(&lnurl))
     }
 
     /// Buy the Lightning Address of the donation address `lnurl`, last
@@ -371,173 +103,23 @@ impl Wallet {
         max_fee_msat: u64,
     ) -> Result<String, LicashError> {
         let _timed = crate::log::timed("buy_donation_address");
-        let offered = self
-            .offered
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let Some((_, pin)) = offered.filter(|(offered, _)| *offered == lnurl) else {
-            return Err(LicashError::invalid("not the donation address offered"));
-        };
-        let expected = pin
-            .expected()
-            .ok_or_else(|| LicashError::invalid("the provider serves no Lightning Addresses"))?;
-        // Its key kept before anything is paid: asked again, the same
-        // payment handed over, never another made.
-        let mut key = None;
-        self.update_kept(|kept| {
-            if kept.donations.as_ref().map(|k| &k.key) != Some(&pin.key) {
-                kept.donations = Some(pin.clone());
-            }
-            if let Some(kept) = kept.donations.as_mut() {
-                let made = kept.name_send.get_or_insert_with(|| {
-                    let mut key = [0u8; 32];
-                    OsRng.fill_bytes(&mut key);
-                    hex::encode(key)
-                });
-                key = Some(made.clone());
-            }
-        })?;
-        let key = key
-            .and_then(|k| hex::decode(k).ok()?.try_into().ok())
-            .ok_or_else(|| LicashError::invalid("no key kept to pay under"))?;
-        let most = Msat::from_msat(max_fee_msat);
-        self.register(&pin, &expected, false, Some((key, most)))?;
-        self.registered(&pin, &expected, false)?;
-        Ok(expected)
+        self.operation(self.donate().buy(&lnurl, max_fee_msat))
     }
 }
 
 impl Wallet {
-    /// The key a payment for the Lightning Address of `pin` was made
-    /// under, if one was and is done: none made (stopped before it was),
-    /// its key forgotten, so that nothing is paid unasked.
-    fn paid_before(&self, pin: &Pinned) -> Result<Option<[u8; 32]>, LicashError> {
-        let mut kept_key = None;
-        self.update_kept(|kept| {
-            if let Some(kept) = kept.donations.as_ref().filter(|k| k.key == pin.key) {
-                kept_key = kept.name_send.clone();
-            }
-        })?;
-        let Some(key) = kept_key.and_then(|k| <[u8; 32]>::try_from(hex::decode(k).ok()?).ok())
-        else {
-            return Ok(None);
-        };
-        match self.wallet.sent_by_key(&key)? {
-            Some(sent) if sent.state == licash_wallet::State::Done => Ok(Some(key)),
-            Some(_) => Ok(None),
-            None => {
-                self.update_kept(|kept| {
-                    if let Some(kept) = kept.donations.as_mut().filter(|k| k.key == pin.key) {
-                        kept.name_send = None;
-                    }
-                })?;
-                Ok(None)
-            }
+    fn donate(&self) -> Donate<'_, impl licash_wallet::Transport, Self> {
+        Donate {
+            wallet: &self.wallet,
+            keeping: self,
+            offered: &self.offered,
+            named: &self.named,
         }
-    }
-
-    /// `expected`, the Lightning Address of `pin`, registered: known as
-    /// such since opened, and kept unless `marked` already, its payment's
-    /// key forgotten.
-    fn registered(&self, pin: &Pinned, expected: &str, marked: bool) -> Result<(), LicashError> {
-        self.named
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(expected.to_owned());
-        self.update_kept(|kept| {
-            if let Some(kept) = kept.donations.as_mut().filter(|k| k.key == pin.key) {
-                if !marked {
-                    kept.address = Some(expected.to_owned());
-                }
-                kept.name_send = None;
-            }
-        })
-    }
-}
-
-/// What the provider `pin` answered at its URL: its answer only if it
-/// answers as the key that announced it, else unheard there, as one that
-/// moved (another there now, its URL taken over, or on the way to it):
-/// found again only where that key announces it.
-fn asked_of(
-    pin: &Pinned,
-    asked: Result<licash_wallet::DonationAddress, licash_wallet::Error>,
-) -> Asked {
-    match asked {
-        Ok(address) => {
-            let key = address.info.nostr.as_deref();
-            if key.is_some_and(|key| key.eq_ignore_ascii_case(&pin.key)) {
-                return Asked::Took(Box::new(address));
-            }
-            tracing::warn!(
-                provider = %pin.url, ?key, pinned = %pin.key,
-                "the donation provider kept answers as another key: unheard"
-            );
-            Asked::Unheard
-        }
-        Err(licash_wallet::Error::Invalid(why)) => {
-            tracing::info!(provider = %pin.url, "the donation address kept gives way: {why}");
-            Asked::Refused
-        }
-        Err(e) => {
-            tracing::info!(provider = %pin.url, "the donation address kept is unheard: {e}");
-            Asked::Unheard
-        }
-    }
-}
-
-impl Wallet {
-    /// Register `expected`, the Lightning Address of `pin`, at its
-    /// provider, paying under the key `buying`, at most so much, if given
-    /// ([`licash_wallet::Wallet::buy_donation_name`]); unless `known` to
-    /// resolve, resolved where payers ask, so that none is shown that
-    /// payers cannot reach.
-    fn register(
-        &self,
-        pin: &Pinned,
-        expected: &str,
-        known: bool,
-        buying: Option<([u8; 32], Msat)>,
-    ) -> Result<(), LicashError> {
-        let code: LicashCode = (pin.code.as_deref())
-            .and_then(|c| c.parse().ok())
-            .ok_or_else(|| LicashError::invalid("no code kept"))?;
-        let domain = pin.donations.names.as_deref().unwrap_or_default();
-        let address = match buying {
-            None => self.operation(self.wallet.register_donation_name(&pin.url, &code, domain)),
-            Some((key, most)) => self.operation(
-                self.wallet
-                    .buy_donation_name(&pin.url, &code, domain, key, most),
-            ),
-        }?;
-        if address != expected {
-            return Err(LicashError::invalid(format!(
-                "registered {address}, not {expected}"
-            )));
-        }
-        if !known {
-            let resolved = self.operation(self.wallet.lnurl_pay_request(expected))?;
-            tracing::debug!(min = resolved.min_msat, "the Lightning Address resolves");
-        }
-        Ok(())
-    }
-
-    /// What to show of donations to `code`, given the provider `pinned`,
-    /// asked first at its URL.
-    fn offer(&self, pinned: Option<Pinned>, code: &LicashCode) -> Choice {
-        let kept = pinned.map(|mut pin| {
-            pin.code = Some(code.to_string());
-            let asked = self.operation(self.wallet.donation_address(&pin.url, code));
-            let asked = asked_of(&pin, asked);
-            (pin, asked)
-        });
-        choose(kept, || self.donation_providers(code), now())
     }
 
     /// The providers announced on the relays the hubs name that take
     /// donations to `code`, the best first: none if they are not reached.
-    fn donation_providers(&self, code: &LicashCode) -> Vec<DonationProvider> {
+    async fn donation_providers(&self, code: &LicashCode) -> Vec<DonationProvider> {
         let Ok(relays) = hub_relays(&self.wallet) else {
             return Vec::new();
         };
@@ -546,10 +128,21 @@ impl Wallet {
         }
         let on = (&relays[..], &self.route);
         let found = donation_providers_with(&self.wallet, &self.announced, on, code);
-        self.operation(found).unwrap_or_else(|e| {
-            tracing::info!("no provider found taking donations: {e:#}");
-            Vec::new()
-        })
+        match found.await {
+            Ok(found) => found
+                .into_iter()
+                .map(|p| DonationProvider {
+                    url: p.url,
+                    key: p.key,
+                    name: p.name,
+                    address: p.address,
+                })
+                .collect(),
+            Err(e) => {
+                tracing::info!("no provider found taking donations: {e:#}");
+                Vec::new()
+            }
+        }
     }
 }
 

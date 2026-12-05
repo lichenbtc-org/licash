@@ -12,6 +12,7 @@
 //! and [`stats`], over the SDK's wallet on any transport, to build for a
 //! browser (wasm32).
 
+pub mod donations;
 pub mod history;
 pub mod payouts;
 
