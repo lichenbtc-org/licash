@@ -6,7 +6,9 @@ const listen = "127.0.0.1:38380";
 
 // The server of the web wallet, on the stack of apps/e2e/run.sh: its hub 1
 // and swap provider as the site's defaults, the stack's endpoints allowed
-// to connect (the CSP otherwise takes only https: and onion ones).
+// to connect (the CSP otherwise takes only https: and onion ones), and the
+// stack's Nostr relay, which the hubs name for mailboxes and the deploy names
+// for finding hubs and providers announced.
 const serve = [
   "cargo run --locked --manifest-path apps/Cargo.toml -p licash-web-serve --",
   "--root apps/ui/dist/web",
@@ -15,6 +17,8 @@ const serve = [
   "--hub http://127.0.0.1:38338",
   "--provider http://127.0.0.1:38340",
   ...["38338", "38339", "38340"].map((port) => `--connect http://127.0.0.1:${port}`),
+  "--connect ws://127.0.0.1:38390",
+  "--relay ws://127.0.0.1:38390",
 ].join(" ");
 
 export default defineConfig({

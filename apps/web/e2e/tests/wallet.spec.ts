@@ -3,7 +3,7 @@
 // and in Licash, unlocking it, and opening it twice. One story, in order.
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { invoice, invoiceState, OUTSIDE, pay } from "../stack";
+import { helper, invoice, invoiceState, OUTSIDE, pay, RELAY } from "../stack";
 
 const HUB = "http://127.0.0.1:38338";
 const PASSWORD = "correct horse battery";
@@ -44,8 +44,8 @@ async function balanceOf(page: Page): Promise<number> {
 /** What the wallet at `balance` has spent since flow 2's. */
 const spent = (balance: number) => aliceBalance - balance;
 
-/** A wallet made on regtest in `page`, with hub 1 added, on Home. */
-async function makeWallet(page: Page) {
+/** A wallet made on regtest in `page`, its words written down, on the screen to add a hub. */
+async function createWallet(page: Page) {
   await page.goto("/");
   await page.getByTestId("network-regtest").check();
   await page.getByTestId("password").fill(PASSWORD);
@@ -56,6 +56,16 @@ async function makeWallet(page: Page) {
   expect(words).toHaveLength(24);
   expect(words.every((w) => /^[a-z]+$/.test(w))).toBe(true);
   await page.getByTestId("wrote-them").click();
+}
+
+/** A wallet made on regtest in `page`, with hub 1 added, on Home. */
+async function makeWallet(page: Page) {
+  await createWallet(page);
+  await addHub(page);
+}
+
+/** Hub 1 typed in and added on the screen to add a hub, then Home. */
+async function addHub(page: Page) {
   await page.getByTestId("hub-url").fill(HUB);
   await page.getByTestId("add-hub-button").click();
   await expect(page.getByTestId("hub-added")).toContainText("127.0.0.1:38338");
@@ -173,4 +183,56 @@ test("6. a wallet open in a tab is not opened in another", async () => {
 
 test("7. no page broke its content security policy", async () => {
   expect(problems).toEqual([]);
+});
+
+test("8. hubs and swap providers are found announced on Nostr", async () => {
+  test.setTimeout(6 * MINUTE);
+  // A deploy that names no hub and no provider, only a relay to look on.
+  const carol = await browser.newContext();
+  await watch(carol, "carol");
+  await carol.route("**/config.json", (route) =>
+    route.fulfill({ json: { network: "regtest", hubs: [], providers: [], relays: [RELAY] } }),
+  );
+  const c = await carol.newPage();
+  await createWallet(c);
+  await c.getByTestId("find-hubs").click();
+  await expect(c.getByText("hub1")).toBeVisible({ timeout: MINUTE });
+  await expect(c.getByText("hub2")).toBeVisible();
+  await addHub(c);
+  await expect
+    .poll(
+      async () => {
+        await c.getByRole("button", { name: "Settings" }).click();
+        await c.getByTestId("to-providers").click();
+        // The list loads once the worker's round, which may be at its
+        // discovery, lets the call through.
+        await expect(c.getByTestId("settings-providers")).toContainText(/None yet|127\.0\.0\.1/, { timeout: 2 * MINUTE });
+        const text = (await c.getByTestId("settings-providers").textContent()) ?? "";
+        await c.getByRole("button", { name: "Home" }).click();
+        return text;
+      },
+      { timeout: 3 * MINUTE, intervals: [5_000] },
+    )
+    .toContain("127.0.0.1:38340");
+  await carol.close();
+});
+
+test("9. a payment mailed to the wallet's mailbox is collected", async () => {
+  test.setTimeout(10 * MINUTE);
+  await b.getByTestId("to-receive").click();
+  const code = (await b.getByTestId("address").textContent()) ?? "";
+  await b.getByTestId("back").click();
+  await expect.poll(() => balanceOf(b)).toBeGreaterThan(0);
+  const before = await balanceOf(b);
+  // A payer whose hub does not keep the payment, as the stack's helper is,
+  // mails it: 1,500 sat to the wallet's mailbox on the relay.
+  helper("a_payment_is_mailed_to_a_web_wallet", code);
+  await expect.poll(() => balanceOf(b), { timeout: 3 * MINUTE }).toBe(before + 1_500);
+});
+
+test("10. the wallet's code names its mailbox", async () => {
+  await b.getByTestId("to-receive").click();
+  const code = (await b.getByTestId("address").textContent()) ?? "";
+  await b.getByTestId("back").click();
+  helper("a_web_wallets_code_names_its_mailbox", code);
 });

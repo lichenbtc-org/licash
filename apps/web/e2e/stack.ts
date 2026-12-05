@@ -48,3 +48,20 @@ export async function pay(node: string, request: string): Promise<boolean> {
 export function invoiceState(node: string, hash: string): string {
   return JSON.parse(lncli(node, ["lookupinvoice", hash])).state;
 }
+
+/** The stack's Nostr relay, as the browser reaches it. */
+export const RELAY = "ws://127.0.0.1:38390";
+
+/**
+ * Run the stack's helper test `name` (apps/e2e/tests/web.rs), which takes
+ * the payment `code` of a web wallet: it fails if the helper does.
+ */
+export function helper(name: string, code: string): void {
+  const root = fileURLToPath(new URL("../../..", import.meta.url));
+  execFileSync(
+    "cargo",
+    ["test", "--locked", "--manifest-path", "apps/Cargo.toml", "-p", "licash-e2e", "--test", "web",
+      "--", "--ignored", "--exact", name, "--nocapture"],
+    { cwd: root, env: { ...process.env, LICASH_WEB_PAYEE: code }, encoding: "utf8", stdio: "inherit", timeout: 10 * 60_000 },
+  );
+}
