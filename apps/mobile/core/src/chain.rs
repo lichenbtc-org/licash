@@ -28,7 +28,9 @@ pub trait ChainSource: Send + Sync {
     /// serialized: from the light client's headers, no block fetched.
     fn header(&self, height: u32) -> Result<Vec<u8>, ChainError>;
     /// The basic compact filter (BIP158) of the block of `hash`, checked
-    /// against the chain's filter headers.
+    /// against the chain's filter headers; or nothing (no bytes, which no
+    /// filter is: one starts with its count) from a source serving none,
+    /// as an Esplora server, whose blocks the wallet then looks in whole.
     fn filter(&self, hash: Vec<u8>) -> Result<Vec<u8>, ChainError>;
     /// The block of `hash`, checked against its header.
     fn block(&self, hash: Vec<u8>) -> Result<Vec<u8>, ChainError>;
@@ -99,7 +101,7 @@ impl licash_wallet::Blocks for Chain {
     ) -> impl Future<Output = Result<Option<Vec<u8>>, String>> + Send {
         let hash = hash.to_byte_array().to_vec();
         let filter = blocking(&self.0, move |c| c.filter(hash));
-        async move { filter.await.map(Some) }
+        async move { filter.await.map(|f| (!f.is_empty()).then_some(f)) }
     }
 
     fn block(&self, hash: &BlockHash) -> impl Future<Output = Result<Block, String>> + Send {
@@ -218,6 +220,52 @@ mod tests {
         fn unconfirmed(&self, _: Vec<u8>) -> Result<Vec<u8>, ChainError> {
             unreachable!()
         }
+    }
+
+    /// Filters of a block's hash's first byte's length: none for a block
+    /// whose hash starts with 0, as a source serving no filters answers.
+    struct Filters;
+
+    impl ChainSource for Filters {
+        fn height(&self) -> Result<u32, ChainError> {
+            unreachable!()
+        }
+        fn hash(&self, _: u32) -> Result<Vec<u8>, ChainError> {
+            unreachable!()
+        }
+        fn time(&self, _: u32) -> Result<i64, ChainError> {
+            unreachable!()
+        }
+        fn header(&self, _: u32) -> Result<Vec<u8>, ChainError> {
+            unreachable!()
+        }
+        fn filter(&self, hash: Vec<u8>) -> Result<Vec<u8>, ChainError> {
+            Ok(vec![1; hash[0] as usize])
+        }
+        fn block(&self, _: Vec<u8>) -> Result<Vec<u8>, ChainError> {
+            unreachable!()
+        }
+        fn broadcast(&self, _: Vec<u8>) -> Result<(), ChainError> {
+            unreachable!()
+        }
+        fn unconfirmed(&self, _: Vec<u8>) -> Result<Vec<u8>, ChainError> {
+            unreachable!()
+        }
+    }
+
+    /// A source serving no filters answers none, and the wallet looks in
+    /// the block whole; one serving them is read as it serves them.
+    #[test]
+    fn no_bytes_are_no_filter() {
+        let chain = Chain(Arc::new(Filters), ChainProfile::Core30DefaultRegtest);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let none = BlockHash::from_byte_array([0; 32]);
+            assert_eq!(licash_wallet::Blocks::filter(&chain, &none).await, Ok(None));
+            let some = BlockHash::from_byte_array([2; 32]);
+            let filter = licash_wallet::Blocks::filter(&chain, &some).await;
+            assert_eq!(filter, Ok(Some(vec![1, 1])));
+        });
     }
 
     /// A checkpoint and the headers a forced close's statement reads come
