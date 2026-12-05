@@ -1,0 +1,42 @@
+# Build from the repository root:
+#   docker build -f apps/web/serve/Dockerfile -t licash-web-serve .
+FROM --platform=$BUILDPLATFORM rust:1-slim-trixie AS wasm
+WORKDIR /src
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends clang ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup target add wasm32-unknown-unknown
+COPY apps/web/core/Cargo.lock apps/web/core/Cargo.lock
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    version="$(awk -F '"' '/^name = "wasm-bindgen"$/ { getline; print $2; exit }' apps/web/core/Cargo.lock)" \
+    && test -n "$version" \
+    && cargo install --locked wasm-bindgen-cli --version "=$version"
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    apps/web/core/build.sh /src/apps/web/core/pkg
+
+FROM --platform=$BUILDPLATFORM oven/bun:1 AS view
+WORKDIR /src/apps/ui
+COPY apps/ui/package.json apps/ui/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY apps/ui/build.ts apps/ui/index.html ./
+COPY apps/ui/src ./src
+COPY --from=wasm /src/apps/web/core/pkg /src/apps/web/core/pkg
+RUN bun run build.ts web
+
+FROM --platform=$BUILDPLATFORM rust:1-slim-trixie AS server
+ARG TARGETPLATFORM
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/src/apps/target,sharing=locked \
+    apps/image-build.sh licash-web-serve:licash-web-serve
+
+FROM debian:trixie-slim
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin licash
+COPY --from=server /usr/local/bin/licash-web-serve /usr/local/bin/
+COPY --from=view /src/apps/ui/dist/web/ /srv/licash-web/
+USER 10001
+ENV LICASH_WEB_ROOT=/srv/licash-web LICASH_WEB_LISTEN=0.0.0.0:8080
+EXPOSE 8080
+ENTRYPOINT ["licash-web-serve"]
