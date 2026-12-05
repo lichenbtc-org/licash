@@ -32,6 +32,10 @@ tauri = { version = "2", features = [] }
 tauri-plugin-notification = "2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+# The Linux web view's own settings (the camera), the version Tauri uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "3", features = ["v2_40"] }
+
 [profile.release]
 lto = true
 codegen-units = 1

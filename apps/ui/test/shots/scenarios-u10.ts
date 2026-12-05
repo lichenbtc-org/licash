@@ -7,6 +7,7 @@ import type { Page } from "playwright";
 import { png, qrPng } from "../u10-qr-png";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
+import { scenariosU11 } from "./scenarios-u11";
 
 const INVOICE = "lnbc200u1pjk3x5ypp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzjccqpjrzjq0ql5yr2kd3tx0nd4";
 // Made when a script runs, in Node: the page that bundles this file has no Buffer.
@@ -125,3 +126,4 @@ export const scenariosU10: Record<string, Scenario> = {
     await page.getByTestId("problem").waitFor();
   }),
 };
+Object.assign(scenariosU10, scenariosU11);

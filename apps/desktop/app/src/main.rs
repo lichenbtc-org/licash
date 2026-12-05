@@ -6,6 +6,8 @@
 //! host's calls do (the notification plugin is used from here, never
 //! granted to the page). A link the page opens in a new window (a block
 //! explorer's) is opened by the system browser, if it is plain `https:`.
+//! Of the web view's permissions only the camera (QR scanning) is granted,
+//! to the app's own page; all others are denied.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -16,7 +18,10 @@ use std::{
 
 use licash_desktop::{Failure, Host, Log};
 use serde_json::{json, Value};
-use tauri::{webview::DownloadEvent, Emitter, Manager, Url};
+use tauri::{
+    webview::{DownloadEvent, PermissionKind, PermissionResponse},
+    Emitter, Manager, Url,
+};
 
 /// The host's answer to `method`, on a thread that may block.
 #[tauri::command]
@@ -75,6 +80,20 @@ fn is_app_origin(url: &Url) -> bool {
         (url.scheme(), url.host_str()),
         ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
     )
+}
+
+/// What the web view is told to a permission `kind` asked by the page at
+/// `origin` (None if unknown): allowed for the camera of the app's own page,
+/// denied for all else, explicitly (the web view's own default is to ask
+/// the user, or on macOS to grant). The wallet reads QR codes with a
+/// video-only `getUserMedia`; the web view asks audio and video apart (wry
+/// splits a request for both into Microphone and Camera, any denial
+/// denying the whole), so a request for sound is refused as Microphone.
+fn permission_answer(kind: PermissionKind, origin: Option<&Url>) -> PermissionResponse {
+    match kind {
+        PermissionKind::Camera if origin.is_some_and(is_app_origin) => PermissionResponse::Allow,
+        _ => PermissionResponse::Deny,
+    }
 }
 
 /// Whether `url` may be opened in the user's browser: an `https:` address
@@ -172,39 +191,61 @@ fn downloads_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
 /// address opens in the system browser, any other is dropped.
 fn open_window(app: &tauri::App) -> tauri::Result<()> {
     let handle = app.handle().clone();
-    tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
-        .on_navigation(is_app_origin)
-        .on_new_window(|url, _| {
-            open_in_browser(&url);
-            tauri::webview::NewWindowResponse::Deny
-        })
-        .on_download(move |_, event| match event {
-            DownloadEvent::Requested { url, destination } => {
-                if !is_own_blob(&url) {
-                    eprintln!("refused a download from outside the app");
-                    return false;
+    let window =
+        tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
+            .on_navigation(is_app_origin)
+            .on_permission_request(|webview, kind| {
+                permission_answer(kind, webview.url().ok().as_ref())
+            })
+            .on_new_window(|url, _| {
+                open_in_browser(&url);
+                tauri::webview::NewWindowResponse::Deny
+            })
+            .on_download(move |_, event| match event {
+                DownloadEvent::Requested { url, destination } => {
+                    if !is_own_blob(&url) {
+                        eprintln!("refused a download from outside the app");
+                        return false;
+                    }
+                    let Some(dir) = downloads_dir(&handle) else {
+                        eprintln!("refused a download: no Downloads directory");
+                        return false;
+                    };
+                    let suggested = destination.file_name().map(|n| n.to_string_lossy());
+                    let name = sanitize_name(suggested.as_deref().unwrap_or_default());
+                    *destination = free_path(&dir, &name, |p| p.exists());
+                    eprintln!("saving a download to {}", destination.display());
+                    true
                 }
-                let Some(dir) = downloads_dir(&handle) else {
-                    eprintln!("refused a download: no Downloads directory");
-                    return false;
-                };
-                let suggested = destination.file_name().map(|n| n.to_string_lossy());
-                let name = sanitize_name(suggested.as_deref().unwrap_or_default());
-                *destination = free_path(&dir, &name, |p| p.exists());
-                eprintln!("saving a download to {}", destination.display());
-                true
-            }
-            DownloadEvent::Finished { path, success, .. } => {
-                match (success, path) {
-                    (true, Some(path)) => eprintln!("saved {}", path.display()),
-                    (true, None) => eprintln!("saved a download"),
-                    (false, _) => eprintln!("a download failed"),
+                DownloadEvent::Finished { path, success, .. } => {
+                    match (success, path) {
+                        (true, Some(path)) => eprintln!("saved {}", path.display()),
+                        (true, None) => eprintln!("saved a download"),
+                        (false, _) => eprintln!("a download failed"),
+                    }
+                    true
                 }
-                true
-            }
-            _ => true,
-        })
-        .build()?;
+                _ => true,
+            })
+            .build()?;
+    allow_media_stream(&window)?;
+    Ok(())
+}
+
+/// On Linux, switch on WebKitGTK's media stream support (`getUserMedia`),
+/// which it may have off; who may use the camera is `permission_answer`'s.
+#[cfg(target_os = "linux")]
+fn allow_media_stream(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use webkit2gtk::{SettingsExt, WebViewExt};
+    window.with_webview(|webview| {
+        if let Some(settings) = webview.inner().settings() {
+            settings.set_enable_media_stream(true);
+        }
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn allow_media_stream(_window: &tauri::WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
@@ -289,6 +330,55 @@ mod tests {
         assert!(!is_own_blob(&url("https://example.com/file")));
         assert!(!is_own_blob(&url("tauri://localhost/file")));
         assert!(!is_own_blob(&url("blob:null/0a1b-2c")));
+    }
+
+    #[test]
+    fn only_the_camera_of_the_apps_own_page_is_allowed() {
+        use PermissionKind::*;
+        let own = [
+            url("tauri://localhost/index.html"),
+            url("http://tauri.localhost/"),
+            url("https://tauri.localhost/"),
+        ];
+        for origin in &own {
+            assert_eq!(
+                permission_answer(Camera, Some(origin)),
+                PermissionResponse::Allow
+            );
+            for kind in [
+                Microphone,
+                Geolocation,
+                Notifications,
+                ClipboardRead,
+                DisplayCapture,
+                Midi,
+                Sensors,
+                MediaKeySystemAccess,
+                LocalFonts,
+                WindowManagement,
+                PointerLock,
+                AutomaticDownloads,
+                FileSystemAccess,
+                Autoplay,
+                Other,
+            ] {
+                assert_eq!(
+                    permission_answer(kind, Some(origin)),
+                    PermissionResponse::Deny
+                );
+            }
+        }
+        for origin in [
+            Some(url("https://example.com/")),
+            Some(url("http://localhost:1420/")),
+            Some(url("file:///etc/passwd")),
+            None,
+        ] {
+            assert_eq!(
+                permission_answer(Camera, origin.as_ref()),
+                PermissionResponse::Deny
+            );
+        }
     }
 
     #[test]

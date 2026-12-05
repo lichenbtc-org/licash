@@ -4396,6 +4396,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-notification",
  "tracing-subscriber 0.3.23",
+ "webkit2gtk",
 ]
 
 [[package]]

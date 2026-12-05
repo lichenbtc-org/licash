@@ -10,6 +10,7 @@ import { saveFile } from "./files";
 import { charge, host, msat, paying, shortHost, span } from "./format";
 import { Button, Copy, Entry, Field, Group, Line, Problem, Say, Sheet, Toggle } from "./parts";
 import { useAdvanced } from "./prefs";
+import { ScanSheet } from "./scanner";
 import type { FeesRaised, FoundHub, FrozenHub, Hub, HubExport, HubsFound, NoteOptimization } from "./types";
 
 export const HUB_MEANS =
@@ -276,6 +277,7 @@ export function ExportSheet(props: { hub: string; code: string; close: () => voi
   const core = useCore();
   const [code, setCode] = useState(props.code);
   const [exported, setExported] = useState<HubExport | null>(null);
+  const [scanning, setScanning] = useState(false);
   const { failure, run } = useAction();
   return (
     <Sheet title="Export to your recovery device" close={props.close}>
@@ -291,6 +293,8 @@ export function ExportSheet(props: { hub: string; code: string; close: () => voi
           <Field label="The recovery device's pairing code">
             <input value={code} onInput={(e) => setCode(e.currentTarget.value)} autoComplete="off" spellcheck={false} data-testid="export-code" />
           </Field>
+          <Button label="Scan a QR code" kind="quiet" onClick={() => setScanning(true)} testid="scan-pairing" />
+          {scanning ? <ScanSheet close={() => setScanning(false)} onText={(text) => setCode(text.trim())} what="Scan the pairing code" /> : null}
           {failure ? <Problem title="Couldn't export" failure={failure} /> : null}
           <Button
             label="Freeze and export"
