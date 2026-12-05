@@ -131,6 +131,18 @@ fn args_of<T: DeserializeOwned>(args: Value) -> Result<T, Failure> {
     serde_json::from_value(args).map_err(|e| invalid(format!("arguments: {e}")))
 }
 
+/// The relays asked, then the network's default ones (for Tor, its
+/// onion services), as the Android app always looks on them: a wallet
+/// whose hubs name no relay still finds hubs and bridges.
+fn with_default_relays(w: &Wallet, mut relays: Vec<String>) -> Vec<String> {
+    for relay in licash_mobile::default_relays(w.network(), w.tor()) {
+        if !relays.contains(&relay) {
+            relays.push(relay);
+        }
+    }
+    relays
+}
+
 fn answer(value: impl Serialize) -> Result<Value, Failure> {
     serde_json::to_value(value).map_err(|e| {
         failure(LicashError::Failed {
@@ -644,7 +656,7 @@ impl Host {
             "add_hub" true (url: String) => w.add_hub(url);
             "relearn_hub" true (url: String) => w.relearn_hub(url);
             "discover_hubs" false () => w.discover_hubs();
-            "find_hubs" false (relays: Vec<String>) => w.find_hubs(relays);
+            "find_hubs" false (relays: Vec<String>) => w.find_hubs(with_default_relays(w, relays));
             "balance" false () => w.balance();
             "history" false () => w.history();
             "details" false (kind: Kind, id: String) => w.details(kind, id);
@@ -818,7 +830,8 @@ impl Host {
             "bridges" false () => w.bridges();
             "add_bridge" true (url: String, pairing: Option<String>, allow_http: bool) =>
                 w.add_bridge(url, pairing, allow_http);
-            "find_bridges" false (relays: Vec<String>) => w.find_bridges(relays);
+            "find_bridges" false (relays: Vec<String>) =>
+                w.find_bridges(with_default_relays(w, relays));
             "remove_bridge" true (url: String) => w.remove_bridge(url);
             "set_bridge_rules" true (url: String, rules: Option<TopUpRules>) =>
                 w.set_bridge_rules(url, rules);
