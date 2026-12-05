@@ -68,6 +68,58 @@ jobs:
         run: cargo doc --locked --no-deps --workspace
         env:
           RUSTDOCFLAGS: -D warnings
+  # The wallet view shared by the desktop app and the web page (apps/ui):
+  # its types against the host's answers (apps/ui/test/fixtures.ts, which
+  # the apps job's tests check against the host), its tests, its build.
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - run: bun x tsc --noEmit -p .
+      - run: bun test
+      - run: bun run build.ts desktop
+  # The desktop app (apps/desktop/app, a workspace of its own for the web
+  # view's system libraries) builds on each system it is for.
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libsoup-3.0-dev librsvg2-dev
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # master, toolchain stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop/app
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The view first: the app embeds it as it is built.
+      - working-directory: apps/ui
+        run: bun install --frozen-lockfile && bun run build.ts desktop
+      - working-directory: apps/desktop/app
+        run: cargo fmt -- --check
+      - working-directory: apps/desktop/app
+        run: cargo clippy --locked -- -D warnings
   # The end-to-end stack's own images (apps/e2e/docker-compose.yml: the
   # hub's runtime, swaps and the bridge), built once for e2e and the app's
   # jobs, which load them: each on a runner of its own, as one after

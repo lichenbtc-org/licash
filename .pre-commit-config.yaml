@@ -21,7 +21,7 @@ repos:
         files: ^\.github/.*\.ya?ml$
       - id: cargo-fmt
         name: cargo fmt
-        entry: sh -c 'cargo fmt --all -- --check && cargo fmt --manifest-path sp1/hp-guest/Cargo.toml -- --check && cargo fmt --manifest-path sp1/chain-guest/Cargo.toml -- --check && cargo fmt --manifest-path sp1/host/Cargo.toml -- --check && cargo fmt --manifest-path regtest/Cargo.toml -p licash-contract -p licash-hp -- --check'
+        entry: sh -c 'cargo fmt --all -- --check && cargo fmt --manifest-path sp1/hp-guest/Cargo.toml -- --check && cargo fmt --manifest-path sp1/chain-guest/Cargo.toml -- --check && cargo fmt --manifest-path sp1/host/Cargo.toml -- --check && cargo fmt --manifest-path regtest/Cargo.toml -p licash-contract -p licash-hp -- --check && cargo fmt --manifest-path apps/desktop/app/Cargo.toml -- --check'
         language: system
         types: [rust]
         pass_filenames: false

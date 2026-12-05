@@ -1,0 +1,36 @@
+[package]
+name = "licash-desktop-app"
+description = "The Licash desktop wallet: the shared wallet view in a Tauri window over licash-desktop."
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Its own workspace: Tauri needs a web view's system libraries (WebKitGTK
+# on Linux) the rest of apps/ builds without.
+[workspace]
+
+[[bin]]
+name = "licash-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+licash-desktop = { path = "../host" }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 2

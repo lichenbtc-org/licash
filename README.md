@@ -91,6 +91,7 @@ Security problems go privately, see [SECURITY.md](SECURITY.md).
   contract ends.
 - Components: [Wallet CLI](apps/wallet-cli/README.md) ·
   [Android app](apps/mobile/android/README.md) ·
+  [Desktop app](docs/desktop.md) (test networks) ·
   [Hub](apps/hub/README.md) · [Swap provider](apps/swaps/README.md) ·
   [NWC bridge](apps/bridge/README.md) ·
   [Observatory](apps/observatory/README.md) · [Proving](docs/sp1.md) ·

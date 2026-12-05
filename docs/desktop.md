@@ -1,0 +1,82 @@
+# Desktop app reference
+
+The Licash wallet for Linux, macOS and Windows, for test networks only
+(Mutinynet, Signet, Regtest): the Android app's wallet core
+(`apps/mobile/core`) run natively by a host (`apps/desktop/host`), under
+the wallet view shared with the web page (`apps/ui`) in a Tauri window
+(`apps/desktop/app`).
+
+## How it is made
+
+- **The view** (`apps/ui`, Preact and TypeScript, built with Bun) is the
+  same in the desktop app and the web page. It knows the wallet only as a
+  `Core`: calls by name with JSON arguments, a state pushed as it changes,
+  and what the wallet can do there (Tor, Bitcoin onchain, kept on disk).
+- **The host** (`licash-desktop`, in the apps workspace) owns the wallet
+  directory and everything that runs: the calls (`Host::call`, one name
+  each for what the Android app's screens do), and the rounds the Android
+  app's engine makes, every 20 seconds or sooner when a call changes the
+  wallet: blocks looked in for payments, what is under way finished, the
+  mailbox looked in, notes kept in shape. Its tests run it against an
+  in-process hub and a mock Esplora server.
+- **The app** (`apps/desktop/app`, its own Cargo workspace, as Tauri needs
+  the system's web view libraries) gives the view one command, `call`, and
+  one event, `state`. No plugin is loaded: the view has no file, shell,
+  network or updater access of its own. Its content security policy lets
+  it load only its own files and talk only to the app over IPC.
+
+The host's answers are checked against the view's types: its tests
+(`apps/desktop/host/tests/view.rs`) write one of each as typed TypeScript
+(`apps/ui/test/fixtures.ts`), which the view's type check reads. A change
+on either side that the other does not follow fails one of them; after a
+deliberate change, write the fixtures again with
+`LICASH_BLESS=1 cargo test -p licash-desktop --test view`.
+
+## Where it keeps the wallet
+
+In the app's data directory (`org.licash.desktop` under the system's
+usual place), or the one `LICASH_DESKTOP_DATA` names:
+
+- the wallet's database, as on Android, with its seed in it, unencrypted:
+  anyone who can read the directory can take the wallet's money. This is
+  why the app is for test networks only, and refuses to make or open a
+  wallet on Bitcoin.
+- `desktop.json`: where Bitcoin is read from and whether through Tor.
+  Absent, the defaults (the network's usual source, no Tor). Unreadable,
+  the wallet stays closed with the problem shown, and the file is never
+  written over.
+- `desktop.lock`: held while the app runs. A second window on the same
+  directory is refused, as two live copies of a wallet can lose its money.
+
+## Bitcoin and Tor
+
+Bitcoin is read from an Esplora server or a Bitcoin Core node
+(`esplora+https://host/api`, `core+http://user:pass@host:port`), by
+default Mutinynet's own Esplora server. Signet and Regtest have none: the
+user names one. The source is trusted for the chain, as there is no light
+client on the desktop yet: it could hide payments or show some that are
+not there. A new wallet asks it for its network and height first, and is
+refused if it does not serve that network.
+
+With Tor on, hubs, swap providers, Nostr relays and the chain source are
+all reached through the wallet's own Tor client (onion services
+included), and the chain source's names are resolved through Tor too.
+
+## What the 24 words bring back
+
+The same as on Android: the wallet's keys and what it holds on Bitcoin,
+but not its balance at hubs (notes), which only a backup holds. Two
+copies of one wallet running at once can lose money.
+
+## Building
+
+```sh
+cd apps/ui && bun install && bun run build.ts desktop
+cd ../desktop/app && cargo run
+```
+
+On Linux, Tauri needs WebKitGTK and libsoup (`libwebkit2gtk-4.1-dev`,
+`libsoup-3.0-dev`, `librsvg2-dev` on Debian and Ubuntu). Installers are
+made with Tauri's CLI: `bunx @tauri-apps/cli@2 build` in
+`apps/desktop/app`. CI builds and lints the app on Linux, macOS and
+Windows.
