@@ -38,10 +38,24 @@ pub struct Store<'a> {
 }
 
 impl Store<'_> {
-    fn text(&self) -> Option<String> {
+    /// The provider kept, as the text it is kept as.
+    pub fn text(&self) -> Option<String> {
         match self.file {
             Some(path) => metadata::setting(path, KEY).ok().flatten(),
             None => self.session.memory.borrow().clone(),
+        }
+    }
+}
+
+impl Store<'_> {
+    /// Keep `text`, a provider as JSON, as the one shown.
+    pub fn put(&self, text: &str) -> Result<(), Failure> {
+        match self.file {
+            Some(path) => metadata::set_setting(path, KEY, Some(text)),
+            None => {
+                *self.session.memory.borrow_mut() = Some(text.to_owned());
+                Ok(())
+            }
         }
     }
 }

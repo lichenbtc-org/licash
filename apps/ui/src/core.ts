@@ -23,6 +23,8 @@ export interface Capabilities {
   cold: boolean;
   /** Backup files and state bundles, saved and restored as files. */
   backupFiles: boolean;
+  /** The full, unencrypted backup file of the wallet's state (`export_state_bundle`, `from_state_bundle`): with `backupFiles`, the encrypted files alone are not it. */
+  stateBundle: boolean;
   /** Advanced mode's extras: the renew limit, rescanning, the notes. */
   advanced: boolean;
   /** A payment's details and notes (`details`, `notes_of`, `handover`). */

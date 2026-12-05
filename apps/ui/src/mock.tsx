@@ -13,8 +13,8 @@ const kind = query.get("caps") ?? scenario.caps ?? "desktop";
 
 const caps: Capabilities =
   kind === "web"
-    ? { tor: false, onchain: false, persistent: false, lock: true, providers: true, vaults: false, bridges: false, cold: false, backupFiles: false, advanced: false, details: false, stats: false, contacts: false, holdings: false, receiveWays: false }
-    : { tor: true, onchain: true, persistent: true, lock: false, providers: false, vaults: true, bridges: true, cold: true, backupFiles: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true };
+    ? { tor: false, onchain: false, persistent: false, lock: true, providers: true, vaults: false, bridges: false, cold: false, backupFiles: false, stateBundle: false, advanced: false, details: false, stats: false, contacts: false, holdings: false, receiveWays: false }
+    : { tor: true, onchain: true, persistent: true, lock: false, providers: false, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true };
 
 const watchers = new Watchers();
 const core: Core = {

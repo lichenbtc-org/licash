@@ -6,6 +6,7 @@
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useCore } from "./app";
+import { PasswordFields, validPassword } from "./browser-controls";
 import { PickFile, readFile, saveFile } from "./files";
 import { Actions, Button, Entry, Group, Problem, Say, Sheet, TopBar } from "./parts";
 import type { BackupFound, PreparedBackup, Network, StateBundle, Staged } from "./types";
@@ -22,7 +23,7 @@ export function Backup() {
         <Entry title="Recovery words" sub="Your keys, on paper" icon="key" onClick={() => setSheet("words")} testid="backup-words" />
         {core.caps.backupFiles ? (
           <>
-            <Entry title="Backup file" sub="Everything, as of now" icon="down" onClick={() => setSheet("file")} testid="backup-file" />
+            {core.caps.stateBundle ? <Entry title="Backup file" sub="Everything, as of now" icon="down" onClick={() => setSheet("file")} testid="backup-file" /> : null}
             <Entry title="Encrypted backup" sub="Everything, encrypted with your words" icon="lock" onClick={() => setSheet("files")} testid="backup-files" />
           </>
         ) : null}
@@ -164,6 +165,9 @@ export function RestoreFromFile(props: {
   const [files, setFiles] = useState<Staged[]>([]);
   const [words, setWords] = useState("");
   const [found, setFound] = useState<BackupFound | null>(null);
+  // A browser wallet is unlocked by a password of its own, set as it is restored.
+  const [password, setPassword] = useState("");
+  const [repeated, setRepeated] = useState("");
   const picking = useAction();
   const restoring = useAction();
   const count = words.trim().split(/\s+/).filter(Boolean).length;
@@ -181,7 +185,7 @@ export function RestoreFromFile(props: {
   return (
     <main class="page" data-testid="restore-file">
       <TopBar title="Restore from a backup" back={props.back} />
-      <Group title="Backup file">
+      {core.caps.stateBundle ? <Group title="Backup file">
         <div class="stack">
           <p class="hint">Everything, as saved.</p>
           <PickFile
@@ -196,7 +200,7 @@ export function RestoreFromFile(props: {
             }}
           />
         </div>
-      </Group>
+      </Group> : null}
       <Group title="Encrypted backup files">
         <div class="stack">
           <p class="hint">Your 24 words open the backup files.</p>
@@ -220,12 +224,14 @@ export function RestoreFromFile(props: {
               {found.writers > 1 ? <Say text={`Backups of ${found.writers} wallets are in these files: this is the newest, so use it on one device only.`} /> : null}
             </>
           ) : null}
+          {found && core.caps.lock ? <PasswordFields {...{ password, repeated, setPassword, setRepeated }} /> : null}
           {restoring.failure ? <Problem title="Couldn't restore" failure={restoring.failure} /> : null}
           <Actions>
             {found ? (
               <Button
                 label="Restore"
-                onClick={() => started(() => core.call("from_backup", { phrase, network, files, generation: found.generation, ...chainAndTor() }))}
+                disabled={core.caps.lock && !validPassword(password, repeated)}
+                onClick={() => started(() => core.call("from_backup", { phrase, network, files, generation: found.generation, ...(core.caps.lock ? { password } : {}), ...chainAndTor() }))}
                 testid="restore-files-go"
               />
             ) : (

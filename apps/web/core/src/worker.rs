@@ -15,7 +15,7 @@ use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 use crate::{
-    donations,
+    backups, donations,
     esplora::{self, Esplora},
     fetch::Fetch,
     health::{Bitcoin, Health},
@@ -406,6 +406,7 @@ fn write_balance_down(wallet: &WebWallet) {
     }
 }
 
+const THERE_ALREADY: &str = "a wallet is there already; nothing was overwritten";
 const WRONG_WORDS: &str = "these words are not this wallet's: erase it first";
 
 fn check_closed() -> Result<(), Failure> {
@@ -616,6 +617,166 @@ async fn settings(providers: Option<Vec<String>>, chain: Option<String>) -> Resu
         let chain = worker.chain_base().map(|base| format!("esplora+{base}"));
         json!({"providers": worker.user_providers, "chain": chain})
     }))
+}
+
+/// The most bytes of a backup's file, sealed.
+fn snapshot_most() -> u64 {
+    licash_mobile::snapshot::SEALED_MOST as u64
+}
+
+/// A scratch SQLite in the worker's memory, apart from the wallet's file: a
+/// backup is made and checked in it.
+struct Mem;
+
+const SCRATCH: &str = "/scratch.sqlite";
+
+impl backups::Scratch for Mem {
+    fn open(&self, bytes: &[u8]) -> Result<rusqlite::Connection, Failure> {
+        let util = MemVfsUtil::<WasmOsCallback>::new();
+        // One database at a time: what was there before is gone.
+        util.delete_db(SCRATCH);
+        util.import_db(SCRATCH, bytes).map_err(Failure::failed)?;
+        Ok(rusqlite::Connection::open_with_flags_and_vfs(
+            SCRATCH,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+            "memvfs",
+        )?)
+    }
+
+    fn read(&self) -> Result<Vec<u8>, Failure> {
+        MemVfsUtil::<WasmOsCallback>::new()
+            .export_db(SCRATCH)
+            .map_err(Failure::failed)
+    }
+
+    fn discard(&self) {
+        MemVfsUtil::<WasmOsCallback>::new().delete_db(SCRATCH);
+    }
+}
+
+/// The bytes of the wallet's database file as the browser holds it.
+fn wallet_bytes(storage: &Storage) -> Result<Vec<u8>, Failure> {
+    match storage {
+        Storage::Memory => MemVfsUtil::<WasmOsCallback>::new()
+            .export_db(WALLET)
+            .map_err(Failure::failed),
+        Storage::Opfs(pool) => pool.export_db(WALLET).map_err(Failure::failed),
+    }
+}
+
+/// The backup file of the wallet, to keep: its snapshot made of its database,
+/// contacts and what else the web keeps, sealed under its seed.
+fn prepare_backup() -> Result<backups::Prepared, Failure> {
+    let wallet = current_wallet()?;
+    let storage = storage_mode()?;
+    let (seed, birthday, session) = WORKER.with_borrow(|worker| {
+        let seed = worker.seed.clone();
+        (seed, worker.birthday, worker.donations.clone())
+    });
+    let seed = seed.ok_or_else(|| Failure::invalid(NO_WALLET))?;
+    let contacts = kept_contacts()?;
+    let store = donations::Store {
+        file: donations_file()?,
+        session: &session,
+        now: now(),
+    };
+    let donations = store.text();
+    let mut random = [0u8; 4 + 24];
+    OsRng.try_fill_bytes(&mut random).map_err(Failure::failed)?;
+    let (writer, nonce) = random.split_at(4);
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let making = backups::Making {
+        seed: &seed,
+        network: wallet.network().name(),
+        contacts: contacts.as_deref(),
+        birthday,
+        donations: donations.as_deref(),
+        generation: u64::try_from(millis).map_err(Failure::failed)?,
+        made_at: now(),
+        writer: writer.try_into().map_err(Failure::failed)?,
+        nonce: nonce.try_into().map_err(Failure::failed)?,
+    };
+    backups::export(&Mem, &wallet_bytes(&storage)?, &making)
+}
+
+/// The wallet of a backup, installed where none is: verified whole before
+/// anything is written, its seed sealed under `password` as a wallet made
+/// from words, its contacts and donation provider kept as the web keeps them.
+async fn from_backup(
+    phrase: String,
+    network: Network,
+    files: Vec<backups::Staged>,
+    generation: u64,
+    password: Option<String>,
+    chain: Option<String>,
+) -> Result<(), Failure> {
+    let words = Zeroizing::new(phrase);
+    let password = password.map(Zeroizing::new);
+    check_closed()?;
+    let storage = storage_mode()?;
+    let seed = metadata::seed_of(&words)?;
+    let restored = backups::restore(&Mem, &files, &seed, network.name(), generation)?;
+    let wallet = match storage.as_ref() {
+        Storage::Memory => {
+            let util = MemVfsUtil::<WasmOsCallback>::new();
+            if util.exists(WALLET) {
+                return Err(Failure::invalid(THERE_ALREADY));
+            }
+            util.import_db(WALLET, &restored.db)
+                .map_err(Failure::failed)?;
+            let wallet = Wallet::open_with_seed(Path::new(WALLET), &seed, Fetch)?;
+            Network::of(wallet.network())?;
+            wallet
+        }
+        Storage::Opfs(pool) => {
+            let (metadata, exists) = persisted(pool)?;
+            if exists || !matches!(metadata, Metadata::Absent) {
+                return Err(Failure::invalid(THERE_ALREADY));
+            }
+            let created_at = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs()
+                .try_into()
+                .map_err(Failure::failed)?;
+            let password = password.as_deref().map(String::as_str).unwrap_or_default();
+            let blob = metadata::Sealed::seal(&seed, network, password, created_at)?;
+            metadata::save(SETTINGS, &blob, true)?;
+            if let Err(error) = pool.import_db(WALLET, &restored.db) {
+                storage.delete(SETTINGS)?;
+                return Err(Failure::failed(error));
+            }
+            match open_seed_wallet(&seed) {
+                Ok(wallet) => wallet,
+                Err(error) => {
+                    storage.delete(WALLET)?;
+                    storage.delete(SETTINGS)?;
+                    return Err(error);
+                }
+            }
+        }
+    };
+    WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed, Vec::new()));
+    // What the backup kept beside the database: apart from it, never failing it.
+    if let Some(contacts) = &restored.contacts {
+        let _ = keep_contacts(contacts);
+    }
+    if let Some(pin) = &restored.donations {
+        let session = WORKER.with_borrow(|worker| worker.donations.clone());
+        let store = donations::Store {
+            file: donations_file()?,
+            session: &session,
+            now: now(),
+        };
+        let _ = store.put(pin);
+    }
+    if chain.is_some() {
+        let _ = settings(None, chain).await;
+    }
+    Ok(())
 }
 
 /// The settings file donations are kept in, none for a wallet kept in memory.
@@ -991,6 +1152,20 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             chain_source()?;
             payouts::pay_out(w()?.as_ref(), &quote).await?
         };
+        "backup_file_most" false () => snapshot_most();
+        "prepare_backup" false (present: Value, force: bool, others: Vec<backups::Staged>) => {
+            // Each file is written once, under a name of its own: nothing is asked of the folder.
+            let _ = (present, force, others);
+            prepare_backup()?
+        };
+        "backup_published" true (generation: u64) => { let _ = generation; };
+        "find_backup" false (phrase: String, network: Network, files: Vec<backups::Staged>) => {
+            let phrase = Zeroizing::new(phrase);
+            let seed = metadata::seed_of(&phrase)?;
+            backups::find(&Mem, &files, &seed, network.name())?
+        };
+        "from_backup" true (phrase: String, network: Network, files: Vec<backups::Staged>, generation: u64, password: Option<String>, chain: Option<String>) =>
+            from_backup(phrase, network, files, generation, password, chain).await?;
         "silent_address" true () => {
             // Found once the wallet looks from here: as asking for a Bitcoin code begins it.
             watching(None).await?;
@@ -1070,6 +1245,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             ops::pay_invoice(wallet.as_ref(), &providers, &wallet.read_invoice(&text)?, &hub,
                 &provider, Msat::from_msat(max_fee_msat), Msat::from_msat(lock_fee_msat)).await?
         };
+        "provider_takes_lightning" false () => ops::takes_lightning(w()?.as_ref(), &providers()).await?;
         "ask_invoice" true (amount_msat: u64, memo: Option<String>) =>
             ops::ask_invoice(w()?.as_ref(), &providers(), Msat::from_msat(amount_msat), memo, false, None).await?;
         "ask_invoice_for" true (invoiced_msat: u64, memo: Option<String>) =>

@@ -360,6 +360,19 @@ fn before_fee(fee: licash_api::Fee, total: Msat) -> Msat {
     Msat::from_msat(low)
 }
 
+/// Whether any of `providers` takes payments over Lightning for the wallet at a
+/// hub it trusts now: what Receive asks to offer Lightning.
+pub async fn takes_lightning(wallet: &WebWallet, providers: &[String]) -> Result<bool, Failure> {
+    for (hub, _) in wallet.hubs()? {
+        for provider in providers {
+            if wallet.receive_offer(provider, &hub).await.is_ok() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 pub async fn ask_invoice(
     wallet: &WebWallet,
     providers: &[String],

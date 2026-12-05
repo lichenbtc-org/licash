@@ -1219,6 +1219,7 @@ name = "licash-web"
 version = "0.0.1"
 dependencies = [
  "argon2",
+ "base64",
  "bip39",
  "bitcoin",
  "chacha20poly1305",

@@ -64,6 +64,25 @@ describe("the web wallet's payment details", () => {
     expect(more).toContain("core.caps.bridges");
   });
 
+  test("encrypted backup files are served by the web core, the unencrypted state bundle is not", async () => {
+    const web = await Bun.file("src/web.tsx").text();
+    expect(web).toContain("backupFiles: true, stateBundle: false");
+    expect(await Bun.file("src/desktop.tsx").text()).toContain("stateBundle: true");
+    const dispatch = await Bun.file("../web/core/src/worker.rs").text();
+    const host = await Bun.file("../desktop/host/src/lib.rs").text();
+    for (const call of ["prepare_backup", "backup_published", "find_backup", "backup_file_most"]) {
+      expect(dispatch).toContain(`"${call}" `);
+      expect(host).toContain(`"${call}"`);
+    }
+    expect(host).toContain('"from_backup"');
+    expect(dispatch).toContain('"from_backup" true');
+    for (const call of ["export_state_bundle", "from_state_bundle"]) expect(dispatch).not.toContain(`"${call}"`);
+    // The view hides the bundle where the cap is off, and asks the web for the password it seals the seed under.
+    const page = await Bun.file("src/settings-backup.tsx").text();
+    expect(page).toContain("core.caps.stateBundle");
+    expect(page).toContain("core.caps.lock ? { password }");
+  });
+
   test("Save contact is shown only where contacts are", async () => {
     const page = await Bun.file("src/details.tsx").text();
     expect(page).toContain("activity.from && core.caps.contacts ? <SaveContact");

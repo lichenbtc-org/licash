@@ -496,3 +496,59 @@ test("12. a wallet is paid on Bitcoin, sees the coin arrive, and moves it into L
     esplora.close();
   }
 });
+
+test("13. the wallet is saved as an encrypted backup file, erased, and restored from the file and its words", async () => {
+  test.setTimeout(6 * MINUTE);
+  const before = await balanceOf(a);
+  expect(before).toBeGreaterThan(0);
+
+  // Its words, then its encrypted backup, saved as a download.
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByTestId("to-backup").click();
+  await a.getByTestId("backup-words").click();
+  await a.getByTestId("show-words").click();
+  await expect(a.getByTestId("words").locator("li")).toHaveCount(24);
+  const words = (await a.getByTestId("words").locator("li").allTextContents()).join(" ");
+  expect(words.split(" ")).toHaveLength(24);
+  await a.getByTestId("words-done").click();
+  // The unencrypted state bundle is the desktop's: not offered here.
+  await expect(a.getByTestId("backup-file")).toHaveCount(0);
+  await a.getByTestId("backup-files").click();
+  const saved = a.waitForEvent("download");
+  await a.getByTestId("backup-save-files").click();
+  const download = await saved;
+  const file = test.info().outputPath("backup.lcb");
+  await download.saveAs(file);
+  await expect(a.getByTestId("backup-done")).toBeVisible();
+  await a.getByTestId("backup-done").click();
+
+  // Erased from this browser.
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByTestId("to-browser").click();
+  await a.getByText("Erase this wallet from this browser").first().click();
+  await a.getByLabel(/Type erase to confirm/).fill("erase");
+  await a.getByRole("button", { name: "Erase this wallet from this browser" }).click();
+  await expect(a.getByTestId("welcome")).toBeVisible({ timeout: MINUTE });
+
+  // Restored from the file and the words: the notes are back.
+  await a.getByTestId("network-regtest").check();
+  await a.getByTestId("to-restore").click();
+  await a.getByTestId("to-restore-file").click();
+  await a.getByTestId("restore-files-pick-input").setInputFiles(file);
+  await a.getByTestId("restore-files-words").fill(words);
+  await a.getByTestId("restore-files-find").click();
+  await expect(a.getByTestId("restore-files-go")).toBeVisible({ timeout: MINUTE });
+  await a.getByTestId("password").fill(PASSWORD);
+  await a.getByTestId("password-repeat").fill(PASSWORD);
+  await a.getByTestId("restore-files-go").click();
+  await a.getByTestId("hubs-done").click({ timeout: 2 * MINUTE });
+  await expect(a.getByTestId("home")).toBeVisible({ timeout: MINUTE });
+  await expect.poll(() => balanceOf(a), { timeout: MINUTE }).toBe(before);
+  // The wallet is a wallet again: locked, and opened by its password.
+  await a.reload();
+  await expect(a.getByTestId("unlock")).toBeVisible({ timeout: MINUTE });
+  await a.getByTestId("password").fill(PASSWORD);
+  await a.getByTestId("unlock-button").click();
+  await expect(a.getByTestId("home")).toBeVisible({ timeout: MINUTE });
+  await expect.poll(() => balanceOf(a), { timeout: MINUTE }).toBe(before);
+});

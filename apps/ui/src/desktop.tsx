@@ -28,6 +28,7 @@ const core: Core = {
     bridges: true,
     cold: true,
     backupFiles: true,
+    stateBundle: true,
     advanced: true,
     details: true,
     stats: true,

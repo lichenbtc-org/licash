@@ -16,6 +16,11 @@ mod views;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod backups;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod contacts;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),
