@@ -70,3 +70,25 @@ export function helper(name: string, code: string): void {
     { cwd: root, env: { ...process.env, LICASH_WEB_PAYEE: code }, encoding: "utf8", stdio: "inherit", timeout: 10 * 60_000 },
   );
 }
+
+/** Bitcoin Core's answer to `method` of the stack's regtest node, through its wallet `wallet` if one. */
+function core(method: string, params: (string | number)[] = [], wallet?: string): string {
+  return compose(["exec", "-T", "bitcoind", "bitcoin-cli", "-regtest", "-rpcuser=licash", "-rpcpassword=licash",
+    ...(wallet ? [`-rpcwallet=${wallet}`] : []), method, ...params.map(String)]).trim();
+}
+
+/** Mine `blocks` blocks on the stack's regtest chain. */
+export function mine(blocks = 1): void {
+  const address = core("getnewaddress", [], "miner");
+  core("generatetoaddress", [blocks, address]);
+}
+
+/** Pay `sat` to `address` from the miner's wallet, in no block yet: the transaction's id. */
+export function sendTo(address: string, sat: number): string {
+  return core("sendtoaddress", [address, (sat / 1e8).toFixed(8)], "miner");
+}
+
+/** The stack's Bitcoin Core as `host:port` of the JSON-RPC, as the host reaches it. */
+export function coreRpc(): string {
+  return compose(["port", "bitcoind", "18443"]).trim().replace(/^0\.0\.0\.0/, "127.0.0.1");
+}

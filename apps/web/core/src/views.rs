@@ -79,6 +79,12 @@ impl Failure {
         }
     }
 
+    pub fn unavailable(reason: impl ToString) -> Self {
+        Self::Unavailable {
+            reason: reason.to_string(),
+        }
+    }
+
     pub fn failed(reason: impl ToString) -> Self {
         Self::Failed {
             reason: reason.to_string(),
@@ -142,6 +148,22 @@ pub enum Kind {
     Lightning,
     Invoice,
     Optimized,
+    /// Bitcoin moved into notes.
+    Moved,
+    /// A coin found on Bitcoin.
+    Onchain,
+}
+
+/// The last look in blocks for payments, as the desktop host tells it
+/// (`Scan` in `types.ts`).
+#[derive(Clone, Serialize)]
+pub struct Scan {
+    pub from: u32,
+    pub next: u32,
+    pub height: u32,
+    pub tweaks: bool,
+    pub found: u32,
+    pub found_value: u64,
 }
 
 #[derive(Clone, Serialize)]
@@ -245,7 +267,7 @@ pub struct FoundHub {
     pub hub: Hub,
 }
 
-#[derive(Default, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Code {
     pub text: String,
     pub qr: String,

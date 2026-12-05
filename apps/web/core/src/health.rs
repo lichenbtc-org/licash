@@ -20,8 +20,15 @@ pub enum Reach {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
+    Bitcoin,
     Hub,
     Relays,
+}
+
+/// How far Bitcoin is caught up, if a chain source is read at all.
+pub struct Bitcoin {
+    /// The last look in blocks: the next block to look in, and the tip.
+    pub scan: Option<(u32, u32)>,
 }
 
 /// A connection as the view reads it (`Connection` in `types.ts`).
@@ -63,6 +70,8 @@ impl Relays {
 pub struct Health {
     hubs: BTreeMap<String, Option<u64>>,
     relays: Option<Relays>,
+    /// Why Bitcoin cannot be read, if it cannot.
+    pub chain: Option<String>,
 }
 
 /// What a round or a collecting looked at.
@@ -82,26 +91,59 @@ impl Health {
         *self = Self::default();
     }
 
-    /// The connections of a wallet trusting `hubs`, in that order.
-    pub fn connections(&self, hubs: &[String]) -> Vec<Connection> {
-        let mut out: Vec<Connection> = hubs
-            .iter()
-            .map(|url| {
-                let (state, detail, ms) = match self.hubs.get(url) {
-                    Some(Some(ms)) => (Reach::Ok, "Reached", Some(*ms)),
-                    Some(None) => (Reach::Down, "Not answering", None),
-                    None => (Reach::Trying, "Not asked yet", None),
-                };
-                Connection {
-                    kind: Kind::Hub,
-                    name: name(url),
-                    state,
-                    detail: detail.into(),
-                    ms,
-                    url: Some(url.clone()),
-                }
-            })
-            .collect();
+    /// The connections of a wallet trusting `hubs`, in that order, after
+    /// Bitcoin's (`bitcoin` is `None` if no chain source is read), in the
+    /// desktop host's words.
+    pub fn connections(&self, hubs: &[String], bitcoin: Option<Bitcoin>) -> Vec<Connection> {
+        let mut out: Vec<Connection> = Vec::new();
+        if let Some(bitcoin) = bitcoin {
+            let (state, detail) = match (&self.chain, bitcoin.scan) {
+                (Some(why), _) => (Reach::Down, format!("Not reached: {why}")),
+                // Looking from a block the chain has not reached: its source
+                // is behind, or serves another chain than the one the wallet
+                // started on.
+                (None, Some((next, height))) if next > height.saturating_add(1) => (
+                    Reach::Down,
+                    format!(
+                        "Not reached: the source is at block {}, behind block {}",
+                        thousands(height),
+                        thousands(next)
+                    ),
+                ),
+                (None, Some((next, height))) if height > 0 && next < height => (
+                    Reach::Trying,
+                    format!(
+                        "Catching up: block {} of {}",
+                        thousands(next),
+                        thousands(height)
+                    ),
+                ),
+                _ => (Reach::Ok, "Up to date".to_owned()),
+            };
+            out.push(Connection {
+                kind: Kind::Bitcoin,
+                name: "Bitcoin".into(),
+                state,
+                detail,
+                ms: None,
+                url: None,
+            });
+        }
+        out.extend(hubs.iter().map(|url| {
+            let (state, detail, ms) = match self.hubs.get(url) {
+                Some(Some(ms)) => (Reach::Ok, "Reached", Some(*ms)),
+                Some(None) => (Reach::Down, "Not answering", None),
+                None => (Reach::Trying, "Not asked yet", None),
+            };
+            Connection {
+                kind: Kind::Hub,
+                name: name(url),
+                state,
+                detail: detail.into(),
+                ms,
+                url: Some(url.clone()),
+            }
+        }));
         if let Some(relays) = &self.relays {
             let (state, detail) = match (relays.answered, relays.full) {
                 (true, false) => (Reach::Ok, "Reached"),
@@ -125,6 +167,19 @@ impl Health {
         }
         out
     }
+}
+
+/// A block number with thousands separated by commas.
+fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// A hub's connection is named for its host and port.
@@ -155,7 +210,7 @@ mod tests {
             hubs: vec![(HUB.into(), Some(40))],
             relays: Some(relays),
         });
-        let rows = health.connections(&[HUB.into()]);
+        let rows = health.connections(&[HUB.into()], None);
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].state, rows[0].ms), (Reach::Ok, Some(40)));
         assert_eq!(rows[0].name, "hub.example:8443");
@@ -172,7 +227,7 @@ mod tests {
             hubs: vec![],
             relays: Some(relays),
         });
-        let rows = health.connections(&[]);
+        let rows = health.connections(&[], None);
         assert_eq!((rows[0].state, rows[0].ms), (Reach::Down, None));
         assert!(rows[0].detail.starts_with("None reached"));
     }
@@ -185,7 +240,7 @@ mod tests {
                 hubs: vec![],
                 relays: Some(Relays::of([Some(true), None], 80)),
             });
-            health.connections(&[])
+            health.connections(&[], None)
         };
         assert_eq!(rows[0].state, Reach::Down);
         assert!(rows[0].detail.starts_with("Full of mail"));
@@ -195,15 +250,50 @@ mod tests {
     fn a_hub_not_asked_is_trying_and_one_not_answering_is_down() {
         let mut health = Health::default();
         let hubs = [HUB.to_owned(), "https://other.example".to_owned()];
-        assert_eq!(health.connections(&hubs)[0].state, Reach::Trying);
+        assert_eq!(health.connections(&hubs, None)[0].state, Reach::Trying);
         health.apply(Looked {
             hubs: vec![(HUB.into(), None)],
             relays: None,
         });
-        let rows = health.connections(&hubs);
+        let rows = health.connections(&hubs, None);
         assert_eq!(rows[0].state, Reach::Down);
         assert_eq!(rows[1].state, Reach::Trying);
         // A relay look never made is no row, and a hub gone is no row.
-        assert_eq!(health.connections(&hubs[1..]).len(), 1);
+        assert_eq!(health.connections(&hubs[1..], None).len(), 1);
+    }
+
+    #[test]
+    fn bitcoin_is_the_first_row_in_the_desktop_hosts_words() {
+        let mut health = Health::default();
+        let hubs = [HUB.to_owned()];
+        let at = |scan| health.connections(&hubs, Some(Bitcoin { scan }));
+        let rows = at(Some((1_234, 3_648_302)));
+        assert_eq!(rows[0].kind, Kind::Bitcoin);
+        assert_eq!(
+            (rows[0].state, rows[0].name.as_str()),
+            (Reach::Trying, "Bitcoin")
+        );
+        assert_eq!(rows[0].detail, "Catching up: block 1,234 of 3,648,302");
+        assert_eq!(rows[1].kind, Kind::Hub);
+        let rows = at(Some((10, 9)));
+        assert_eq!(
+            (rows[0].state, rows[0].detail.as_str()),
+            (Reach::Ok, "Up to date")
+        );
+        assert_eq!(at(None)[0].detail, "Up to date");
+        let rows = at(Some((105, 100)));
+        assert_eq!(rows[0].state, Reach::Down);
+        assert_eq!(
+            rows[0].detail,
+            "Not reached: the source is at block 100, behind block 105"
+        );
+        // One block past the tip is caught up.
+        assert_eq!(at(Some((101, 100)))[0].state, Reach::Ok);
+        health.chain = Some("reading Bitcoin: no answer".into());
+        let rows = health.connections(&hubs, Some(Bitcoin { scan: None }));
+        assert_eq!(rows[0].state, Reach::Down);
+        assert_eq!(rows[0].detail, "Not reached: reading Bitcoin: no answer");
+        // No chain source, no row.
+        assert_eq!(health.connections(&hubs, None).len(), 1);
     }
 }

@@ -662,7 +662,8 @@ jobs:
   # hubs, providers and relays are the repository variables
   # LICASH_PAGES_HUBS, LICASH_PAGES_PROVIDERS and LICASH_PAGES_RELAYS (URLs
   # separated by spaces, commas or lines); none set, the wallet finds them
-  # on Nostr.
+  # on Nostr. LICASH_PAGES_CHAIN names an Esplora API other than the
+  # network's usual one.
   pages:
     needs: [web, web-e2e]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
@@ -692,11 +693,13 @@ jobs:
           HUBS: ${{ vars.LICASH_PAGES_HUBS }}
           PROVIDERS: ${{ vars.LICASH_PAGES_PROVIDERS }}
           RELAYS: ${{ vars.LICASH_PAGES_RELAYS }}
+          CHAIN: ${{ vars.LICASH_PAGES_CHAIN }}
         run: |
-          jq -n --arg hubs "$HUBS" --arg providers "$PROVIDERS" --arg relays "$RELAYS" '
+          jq -n --arg hubs "$HUBS" --arg providers "$PROVIDERS" --arg relays "$RELAYS" --arg chain "$CHAIN" '
             def urls: [split("[ ,\n]+"; "g")[] | select(length > 0)];
             {network: "mutinynet", hubs: ($hubs | urls), providers: ($providers | urls)}
             + (($relays | urls) as $r | if ($r | length) > 0 then {relays: $r} else {} end)
+            + (if ($chain | length) > 0 then {chain: $chain} else {} end)
           ' > site/config.json
           cat site/config.json
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

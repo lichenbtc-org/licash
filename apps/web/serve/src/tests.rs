@@ -130,6 +130,8 @@ async fn generated_config_uses_ordered_public_defaults() {
         "wss://relay.example",
         "--relay",
         "ws://127.0.0.1:38390",
+        "--chain",
+        "https://esplora.example/api",
     ]);
     for (app, expected) in [
         (
@@ -139,6 +141,7 @@ async fn generated_config_uses_ordered_public_defaults() {
                 "hubs": ["https://hub.example", "http://example.onion"],
                 "providers": ["https://swap.example/api"],
                 "relays": ["wss://relay.example", "ws://127.0.0.1:38390"],
+                "chain": "https://esplora.example/api",
             }),
         ),
         {

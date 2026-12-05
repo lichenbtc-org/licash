@@ -1,6 +1,6 @@
 //! Single-worker lifecycle and JSON dispatch.
 
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc};
 
 use licash::{address::OwnerKeys, spend::ChainProfile};
 use licash_wallet::{Msat, Wallet};
@@ -15,10 +15,12 @@ use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 use crate::{
+    esplora::{self, Esplora},
     fetch::Fetch,
-    health::Health,
+    health::{Bitcoin, Health},
     metadata::{self, Metadata, Stored},
     nostr_ops::Nostr,
+    onchain,
     operations::{self as ops, WebWallet},
     views::*,
 };
@@ -26,6 +28,11 @@ use crate::{
 const WALLET: &str = "/licash/wallet.sqlite";
 const SETTINGS: &str = "/licash/web.sqlite";
 const NO_WALLET: &str = "no wallet is open";
+const NO_CHAIN: &str = "no chain source: name one in the settings";
+
+/// How long a round may go on looking in blocks: the rounds are twenty
+/// seconds apart, and what the page is told comes between slices.
+const SCAN_BUDGET: Duration = Duration::from_secs(10);
 
 enum Storage {
     Memory,
@@ -65,6 +72,25 @@ struct Worker {
     deploy_hubs: Vec<String>,
     deploy_providers: Vec<String>,
     user_providers: Vec<String>,
+    // Where Bitcoin is read: the deploy's, the person's (kept in the settings
+    // file), else the network's default. Both as an Esplora's API base.
+    deploy_chain: Option<String>,
+    chain: Option<String>,
+    // The first block the wallet looked in for payments, kept in the
+    // settings file once known.
+    birthday: Option<u32>,
+    // Whether the chain source was found to serve the wallet's network.
+    chain_checked: bool,
+    // The last look in blocks, the coins on their way, and the times of the
+    // blocks of the coins found. A look that failed is said by the Bitcoin
+    // connection (`health.chain`), not as a problem.
+    scan: Option<Scan>,
+    incoming: Vec<Activity>,
+    times: HashMap<u32, i64>,
+    // The blocks of deposits looked at, and when, as rounds go.
+    refunds_looked: HashMap<String, u32>,
+    // A look in blocks is under way: one at a time.
+    scanning: bool,
     // What Nostr found or took, while a wallet is open.
     nostr: Rc<Nostr>,
     problem: Option<String>,
@@ -81,6 +107,14 @@ impl Worker {
         // The person's, the deploy's, then those announced on Nostr.
         let known = merge_providers(&self.user_providers, &self.deploy_providers);
         merge_providers(&known, &self.nostr.providers())
+    }
+
+    /// The base of the Esplora the wallet reads Bitcoin from, if it has one.
+    fn chain_base(&self) -> Option<String> {
+        let wallet = self.wallet.as_ref()?;
+        let named = self.chain.as_deref().or(self.deploy_chain.as_deref());
+        let url = named.or_else(|| esplora::default_source(wallet.network()))?;
+        esplora::base(url).ok()
     }
 
     fn state(&self) -> Value {
@@ -107,10 +141,22 @@ impl Worker {
             .and_then(|wallet| wallet.hubs().ok())
             .map(|hubs| hubs.into_iter().map(|(url, _)| url).collect())
             .unwrap_or_default();
+        let chain = self.chain_base();
+        // Nothing reads Bitcoin until the person asks (a Bitcoin code, a
+        // restore naming a block, a reset): until then, no connection to it.
+        let used = self.birthday.is_some()
+            || self
+                .wallet
+                .as_ref()
+                .is_some_and(|wallet| wallet.silent_next().ok().flatten().is_some());
+        let bitcoin = chain.as_ref().filter(|_| used).map(|_| Bitcoin {
+            scan: self.scan.as_ref().map(|s| (s.next, s.height)),
+        });
         json!({
-            "open": network.is_some(), "network": network, "chain": null, "tor": false,
-            "scan": null, "incoming": [], "problem": problem,
-            "connections": self.health.connections(&hubs), "checking": self.checking,
+            "open": network.is_some(), "network": network,
+            "chain": chain.map(|base| format!("esplora+{base}")), "tor": false,
+            "scan": self.scan, "incoming": self.incoming, "problem": problem,
+            "connections": self.health.connections(&hubs, bitcoin), "checking": self.checking,
             "revision": self.revision, "stored": stored,
         })
     }
@@ -120,12 +166,20 @@ impl Worker {
         self.seed = Some(seed);
         self.user_providers = settings;
         self.forget_looks();
+        if matches!(self.storage.as_deref(), Some(Storage::Opfs(_))) {
+            let chain = metadata::setting(SETTINGS, "chain").ok().flatten();
+            self.chain = chain.and_then(|c| esplora::base(&c).ok());
+            let birthday = metadata::setting(SETTINGS, "birthday").ok().flatten();
+            self.birthday = birthday.and_then(|b| b.parse().ok());
+        }
     }
 
     fn close(&mut self) {
         self.wallet = None;
         self.seed = None;
         self.user_providers.clear();
+        self.chain = None;
+        self.birthday = None;
         self.forget_looks();
     }
 
@@ -135,6 +189,11 @@ impl Worker {
         self.relearned = None;
         self.health.forget();
         self.checking = false;
+        self.chain_checked = false;
+        self.scan = None;
+        self.incoming.clear();
+        self.times.clear();
+        self.refunds_looked.clear();
         self.nostr.reset();
     }
 }
@@ -232,8 +291,17 @@ pub async fn call(method: String, args: JsValue) -> Result<JsValue, JsValue> {
         .map_err(|error| to_js(&error.json()))
 }
 
+/// One round: what is under way finished, the hubs and the mailbox looked
+/// in, then the blocks, a slice at a time for up to [`SCAN_BUDGET`] with
+/// the wallet free between slices. `progress`, if given, is called after
+/// each slice, for the page to be told how far the look in blocks is.
 #[wasm_bindgen]
-pub async fn round() {
+pub async fn round(progress: Option<js_sys::Function>) {
+    round_of_the_wallet().await;
+    catch_up(progress.as_ref()).await;
+}
+
+async fn round_of_the_wallet() {
     let _busy = BUSY.lock().await;
     let Ok(wallet) = current_wallet() else { return };
     let relearn = WORKER.with_borrow_mut(|worker| {
@@ -407,7 +475,12 @@ fn configure(
     hubs: Vec<String>,
     providers: Vec<String>,
     relays: Vec<String>,
+    chain: Option<String>,
 ) -> Result<(), Failure> {
+    let chain = chain
+        .filter(|c| !c.trim().is_empty())
+        .map(|c| esplora::base(&c).map_err(Failure::invalid))
+        .transpose()?;
     let hubs = hubs
         .iter()
         .map(|u| hub_url(u))
@@ -419,13 +492,14 @@ fn configure(
     WORKER.with_borrow_mut(|worker| {
         worker.deploy_hubs = merge_providers(&[], &hubs);
         worker.deploy_providers = merge_providers(&[], &providers);
+        worker.deploy_chain = chain;
         worker.nostr.set_relays(relays);
     });
     Ok(())
 }
 
-fn settings(providers: Option<Vec<String>>) -> Result<Value, Failure> {
-    current_wallet()?;
+async fn settings(providers: Option<Vec<String>>, chain: Option<String>) -> Result<Value, Failure> {
+    let wallet = current_wallet()?;
     if let Some(providers) = providers {
         let providers = providers
             .iter()
@@ -437,7 +511,249 @@ fn settings(providers: Option<Vec<String>>) -> Result<Value, Failure> {
         WORKER.with_borrow_mut(|worker| worker.user_providers = providers);
         changed();
     }
-    Ok(WORKER.with_borrow(|worker| json!({"providers": worker.user_providers})))
+    if let Some(chain) = chain {
+        // Empty: the deploy's or the network's again. Named: only once it
+        // is found to serve the wallet's network.
+        let named = match chain.trim() {
+            "" => None,
+            text => Some(esplora::base(text).map_err(Failure::invalid)?),
+        };
+        if let Some(base) = &named {
+            Esplora::new(base.clone(), wallet.network(), Fetch)
+                .serves()
+                .await
+                .map_err(Failure::unavailable)?;
+        }
+        keep("chain", named.as_deref())?;
+        WORKER.with_borrow_mut(|worker| {
+            // A source named was just found to serve the wallet's network; a
+            // cleared one falls back to the deploy's or the network's, which
+            // are asked once, when read.
+            worker.chain_checked = named.is_some();
+            worker.chain = named;
+            worker.scan = None;
+            worker.health.chain = None;
+        });
+        changed();
+    }
+    Ok(WORKER.with_borrow(|worker| {
+        let chain = worker.chain_base().map(|base| format!("esplora+{base}"));
+        json!({"providers": worker.user_providers, "chain": chain})
+    }))
+}
+
+/// Keep the setting `key` in the settings file, if the wallet has one.
+fn keep(key: &str, value: Option<&str>) -> Result<(), Failure> {
+    if matches!(storage_mode()?.as_ref(), Storage::Opfs(_)) {
+        metadata::set_setting(SETTINGS, key, value)?;
+    }
+    Ok(())
+}
+
+/// The first block looked in for payments is `block`, or earlier than the
+/// one kept: kept, as restoring from the words looks from there.
+fn remember_birthday(block: u32) {
+    let known = WORKER.with_borrow(|worker| worker.birthday);
+    if known.is_some_and(|known| known <= block) {
+        return;
+    }
+    // A failure to keep it costs only the line in the settings.
+    let _ = keep("birthday", Some(&block.to_string()));
+    WORKER.with_borrow_mut(|worker| worker.birthday = Some(block));
+}
+
+/// An Esplora of where the wallet reads Bitcoin.
+fn chain_source() -> Result<Esplora<Fetch>, Failure> {
+    let wallet = current_wallet()?;
+    let base = WORKER.with_borrow(Worker::chain_base);
+    Ok(Esplora::new(
+        base.ok_or_else(|| Failure::invalid(NO_CHAIN))?,
+        wallet.network(),
+        Fetch,
+    ))
+}
+
+/// Make sure the wallet looks for payments on Bitcoin, from the first block
+/// it chooses once ([`onchain::begin`]), `from` or the birthday kept, else
+/// the tip: kept as the wallet's birthday. Only the person's asking comes
+/// here (a Bitcoin code, a restore naming a block, a reset), and the source
+/// is asked what it serves first.
+async fn watching(from: Option<u32>) -> Result<(), Failure> {
+    let wallet = current_wallet()?;
+    if wallet.silent_next()?.is_some() {
+        return Ok(());
+    }
+    let (birthday, checked) =
+        WORKER.with_borrow(|worker| (from.or(worker.birthday), worker.chain_checked));
+    let began = onchain::begin(&wallet, &chain_source()?, birthday, checked).await?;
+    WORKER.with_borrow_mut(|worker| worker.chain_checked = true);
+    if let Some(from) = began {
+        remember_birthday(from);
+    }
+    Ok(())
+}
+
+/// A wallet restored from its words watches every fallback address its copy
+/// may have handed out, and, if the person named a block, looks from there:
+/// kept first, so that a source not answering now is asked again by the
+/// rounds. Without a block, nothing looks at Bitcoin until a Bitcoin code is
+/// asked for.
+async fn restored(birthday: Option<u32>) -> Result<(), Failure> {
+    let wallet = current_wallet()?;
+    onchain::restored(&wallet)?;
+    let Some(block) = birthday else { return Ok(()) };
+    // The words of a wallet that looked already: look back from there.
+    if wallet.silent_next()?.is_some() {
+        onchain::rescan(&wallet, None, Some(block))?;
+        remember_birthday(block);
+        return Ok(());
+    }
+    remember_birthday(block);
+    // The source may not be named, or not answer: the rounds begin it.
+    let _ = watching(None).await;
+    Ok(())
+}
+
+/// Look in blocks, a slice at a time: each with the wallet to itself, none
+/// holding up a call for longer than a slice takes.
+async fn catch_up(progress: Option<&js_sys::Function>) {
+    if WORKER.with_borrow_mut(|worker| std::mem::replace(&mut worker.scanning, true)) {
+        return;
+    }
+    let started = Instant::now();
+    loop {
+        let more = {
+            let _busy = BUSY.lock().await;
+            scan_step().await
+        };
+        if let Some(progress) = progress {
+            let _ = progress.call0(&JsValue::NULL);
+        }
+        if !more || started.elapsed() >= SCAN_BUDGET {
+            break;
+        }
+    }
+    WORKER.with_borrow_mut(|worker| worker.scanning = false);
+}
+
+/// What a slice did.
+struct Slice {
+    scan: Scan,
+    /// Blocks were looked in, and more are to look in now.
+    more: bool,
+    incoming: Option<Vec<Activity>>,
+}
+
+/// One slice of the look in blocks. Whether more are to look in now. Nothing
+/// is asked of the chain's source unless the wallet looks for payments
+/// already, or a restore named a block to look from.
+async fn scan_step() -> bool {
+    let Ok(wallet) = current_wallet() else {
+        return false;
+    };
+    let (base, birthday, checked) =
+        WORKER.with_borrow(|worker| (worker.chain_base(), worker.birthday, worker.chain_checked));
+    let marker = wallet.silent_next().ok().flatten().is_some();
+    if !marker && birthday.is_none() {
+        return false;
+    }
+    // Nothing to read Bitcoin from, or no hub yet to find payments with.
+    let Some(base) = base else { return false };
+    if wallet.hubs().map_or(true, |hubs| hubs.is_empty()) {
+        return false;
+    }
+    let chain = Esplora::new(base, wallet.network(), Fetch);
+    let mut looked = WORKER.with_borrow_mut(|worker| std::mem::take(&mut worker.refunds_looked));
+    let slice = slice_of(&wallet, &chain, (birthday, checked), &mut looked).await;
+    let (learned, times) = match slice {
+        Ok(_) => learn_times(&wallet, &chain).await,
+        Err(_) => (false, HashMap::new()),
+    };
+    WORKER.with_borrow_mut(|worker| {
+        worker.refunds_looked = looked;
+        worker.times.extend(times);
+        let before = worker.scan.as_ref().map(|s| (s.next, s.height, s.found));
+        match slice {
+            Ok(slice) => {
+                worker.chain_checked = true;
+                worker.health.chain = None;
+                if let Some(incoming) = slice.incoming {
+                    worker.incoming = incoming;
+                }
+                let after = (slice.scan.next, slice.scan.height, slice.scan.found);
+                if before != Some(after) || slice.scan.found > 0 || learned {
+                    worker.revision = worker.revision.saturating_add(1);
+                }
+                worker.scan = Some(slice.scan);
+                slice.more
+            }
+            Err(why) => {
+                // A source, a hub or a block not answering is how the
+                // Bitcoin connection stands, not a problem to act on.
+                let said = Some(why.to_string());
+                if worker.health.chain != said {
+                    worker.revision = worker.revision.saturating_add(1);
+                }
+                worker.health.chain = said;
+                false
+            }
+        }
+    })
+}
+
+async fn slice_of(
+    wallet: &WebWallet,
+    chain: &Esplora<Fetch>,
+    (birthday, checked): (Option<u32>, bool),
+    looked: &mut HashMap<String, u32>,
+) -> Result<Slice, Failure> {
+    // Asked what the source serves unless it was, and begun if the wallet
+    // does not look yet: both before any block is looked in.
+    if let Some(from) = onchain::begin(wallet, chain, birthday, checked).await? {
+        remember_birthday(from);
+    }
+    let birthday = WORKER.with_borrow(|worker| worker.birthday);
+    let before = wallet.silent_next()?;
+    let scan = onchain::scan(wallet, chain, birthday, onchain::SCAN_BATCH).await?;
+    let caught_up = scan.next > scan.height;
+    let mut incoming = None;
+    if caught_up {
+        // A server that cannot list its mempool is no failure of the scan.
+        incoming = onchain::incoming(wallet, chain).await.ok();
+        onchain::caught_up(wallet, chain, scan.height, looked).await;
+    }
+    // Progress, and not caught up: another slice now. The hubs' tweaks may
+    // lag the chain, which the next round finds out.
+    let more = !caught_up && before.is_none_or(|before| scan.next > before);
+    Ok(Slice {
+        scan,
+        more,
+        incoming,
+    })
+}
+
+/// Learn the times of the blocks of the coins found whose time is not known,
+/// for the history to place them among the rest: at most a few at a time,
+/// the rest asked again on the next slice. Whether any was learned.
+async fn learn_times(wallet: &WebWallet, chain: &Esplora<Fetch>) -> (bool, HashMap<u32, i64>) {
+    let known = WORKER.with_borrow(|worker| worker.times.clone());
+    let Ok(coins) = wallet.silent_coins() else {
+        return (false, HashMap::new());
+    };
+    let mut heights: Vec<u32> = coins.iter().map(|c| c.height).collect();
+    heights.sort_unstable();
+    heights.dedup();
+    let mut learned = HashMap::new();
+    for height in heights
+        .into_iter()
+        .filter(|h| !known.contains_key(h))
+        .take(8)
+    {
+        if let Ok(time) = chain.time(height).await {
+            learned.insert(height, time);
+        }
+    }
+    (!learned.is_empty(), learned)
 }
 
 async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
@@ -466,10 +782,14 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
     let nostr = || WORKER.with_borrow(|worker| worker.nostr.clone());
     calls! {
         "state" false () => WORKER.with_borrow(Worker::state);
-        "configure" true (hubs: Vec<String>, providers: Vec<String>, relays: Option<Vec<String>>) =>
-            configure(hubs, providers, relays.unwrap_or_default())?;
-        "create" true (network: Network, password: Option<String>) => make_wallet(network, password, None)?;
-        "restore" true (network: Network, words: String, password: Option<String>) => make_wallet(network, password, Some(words))?;
+        "configure" true (hubs: Vec<String>, providers: Vec<String>, relays: Option<Vec<String>>, chain: Option<String>) =>
+            configure(hubs, providers, relays.unwrap_or_default(), chain)?;
+        "create" true (network: Network, password: Option<String>) =>
+            make_wallet(network, password, None)?;
+        "restore" true (network: Network, words: String, password: Option<String>, birthday: Option<u32>) => {
+            make_wallet(network, password, Some(words))?;
+            restored(birthday).await?;
+        };
         "unlock" true (password: String) => unlock(password)?;
         "lock" true () => {
             w()?;
@@ -485,7 +805,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             storage.delete(SETTINGS)?;
             storage.delete(WALLET)?;
         };
-        "settings" false (providers: Option<Vec<String>>) => settings(providers)?;
+        "settings" false (providers: Option<Vec<String>>, chain: Option<String>) => settings(providers, chain).await?;
         "providers" false () => providers();
         "wake" false () => ();
         // Asked again from a connection's retry: the hubs are asked what they
@@ -509,7 +829,31 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "find_hubs" false (relays: Vec<String>) =>
             ops::discover(w()?.as_ref(), &deploy(), &nostr(), &relays).await;
         "balance" false () => ops::balance(w()?.as_ref())?;
-        "history" false () => ops::history(w()?.as_ref())?;
+        "history" false () => {
+            let times = WORKER.with_borrow(|worker| worker.times.clone());
+            ops::history(w()?.as_ref(), &times)?
+        };
+        "bitcoin_code" true (amount: Option<u64>) => {
+            watching(None).await?;
+            onchain::bitcoin_code(w()?.as_ref(), amount)?
+        };
+        "move_to_licash" true () => {
+            let wallet = w()?;
+            onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers()).await?
+        };
+        "birthday" false () => WORKER.with_borrow(|worker| worker.birthday);
+        "rescan_chain" true (from: Option<u32>) => {
+            // Asking to look again is asking to look: a wallet that never did
+            // begins, from the block named else the tip.
+            watching(from).await?;
+            let birthday = WORKER.with_borrow(|worker| worker.birthday);
+            let looking = onchain::rescan(w()?.as_ref(), birthday, from)?;
+            if let Some(block) = looking {
+                remember_birthday(block);
+                WORKER.with_borrow_mut(|worker| worker.scan = None);
+            }
+            looking
+        };
         "payment_code" false (amount_msat: Option<u64>) => ops::payment_code(w()?.as_ref(), amount_msat)?;
         "scanned" false (text: String) => Scanned::from(w()?.target(&text)?);
         "pay_quote" false (code: String, amount_msat: Option<u64>) => ops::pay_quote(w()?.as_ref(), &code, amount_msat)?;

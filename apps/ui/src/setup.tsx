@@ -217,12 +217,14 @@ function Restore(props: {
       <TopBar title="Restore" back={props.back} />
       <p class="hint">{props.reset
         ? "Use this wallet's 24 words to set a new password."
-        : "The 24 words bring back the wallet's coins onchain. Balances at hubs come back from a backup only."}</p>
+        : core.kind === "web"
+          ? "The 24 words bring back the wallet's keys. Onchain coins received before come back only if you name a block to look from; with none, it looks from now. Balances at hubs come back from a backup only."
+          : "The 24 words bring back the wallet's coins onchain. Balances at hubs come back from a backup only."}</p>
       {props.reset && !props.reset.network ? <NetworkChoices network={network} select={setNetwork} /> : null}
       <textarea rows={6} value={words} onInput={(e) => setWords(e.currentTarget.value)} placeholder="24 words" aria-label="24 words" spellcheck={false} autoComplete="off" data-testid="words-input" />
       {core.caps.onchain ? <More label="Advanced">
-        <Field label="Look for coins from block">
-          <input inputMode="numeric" value={birthday} onInput={(e) => setBirthday(e.currentTarget.value)} placeholder="its first" />
+        <Field label={core.kind === "web" ? "Look for onchain coins from block" : "Look for coins from block"}>
+          <input inputMode="numeric" value={birthday} onInput={(e) => setBirthday(e.currentTarget.value)} placeholder={core.kind === "web" ? "now" : "its first"} data-testid="restore-from" />
         </Field>
       </More> : null}
       {core.caps.lock ? <PasswordFields {...{ password, repeated, setPassword, setRepeated }} /> : null}

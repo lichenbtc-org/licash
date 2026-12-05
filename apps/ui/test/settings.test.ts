@@ -60,6 +60,7 @@ describe("network words", () => {
   test("says how far Bitcoin is followed", () => {
     const scan = { from: 1, next: 5, height: 20, tweaks: true, found: 0, found_value: 0 };
     expect(bitcoinStatus({ scan: null }, false)).toEqual({ word: "Connecting" });
+    expect(bitcoinStatus({ scan: null }, false, false)).toEqual({ word: "Not used yet" });
     expect(bitcoinStatus({ scan }, false)).toEqual({ word: "Checking", detail: undefined });
     expect(bitcoinStatus({ scan }, true)).toEqual({ word: "Checking", detail: "Block 5 of 20" });
     expect(bitcoinStatus({ scan: { ...scan, next: 21 } }, true)).toEqual({ word: "Up to date", detail: "Block 20" });

@@ -30,10 +30,41 @@ hubs and swap providers on onion services too.
   most every 15 minutes and kept in memory only.
 - Lightning: pay and receive through those providers (Settings, Swap
   providers lists the user's own). LNURL-pay.
-- Not yet: payments to a payee at another hub (cross-hub swaps), Bitcoin
-  onchain, vaults, deposits and payouts. They need the desktop or Android
-  app; the onchain ones also need a chain source and long-running work a
-  tab does not give.
+- Onchain receive: a Bitcoin code (a taproot fallback address, and a
+  silent payment address when a hub serves tweaks), coins found by reading
+  the chain, and "Move to Licash" through a swap provider or a hub. See
+  [Bitcoin](#bitcoin).
+- Not yet: payments to a payee at another hub (cross-hub swaps), onchain
+  sending (payouts), vaults and deposits. They need the desktop or Android
+  app; vaults also need a watcher that a closed tab cannot be.
+
+## Bitcoin
+
+The wallet reads Bitcoin from an Esplora API over `fetch`, trusted for the
+chain as the desktop app trusts its source: a lying server can hide or
+invent payments to the wallet, but cannot spend its coins. Mutinynet
+defaults to `https://mutinynet.com/api`; elsewhere name one with
+`licash-web-serve --chain URL` (`chain` in `/config.json`) or in Settings,
+Network, Bitcoin, which comes first. A source is checked to serve the
+wallet's network (its genesis block) before it is used. The server must
+send `access-control-allow-origin: *`, and its origin must be allowed by
+the page's `connect-src` (`https:` and `http://*.onion` already are).
+
+Esplora has no compact block filters, so the wallet reads whole blocks,
+several at a time, in slices of 36 blocks between its other work; the
+progress is shown, and the wallet stays usable meanwhile.
+
+A web wallet does not look at Bitcoin until asked to: no request goes to
+the chain source, and the Connections sheet has no Bitcoin row, until a
+Bitcoin code is shown in Receive, a restore names a block, or "Reset chain
+state" is used. The first of these checks that the source serves the
+wallet's network, then starts looking from the block named, else the
+current one (never from the first block, however old the wallet is). A wallet restored from its
+words watches every address its earlier copy could have handed out, but
+sees payments only from the block it starts at: to find coins received
+before the restore, name a block to look from when restoring, or use
+"Reset chain state" with a block. How far it looked is saved after each
+batch of blocks, so a closed page resumes where it stopped.
 
 ## Nostr
 
@@ -163,7 +194,8 @@ security policy of `licash-web-serve` (read from its source) as a
 `<meta>` tag, and a `config.json` for Mutinynet written by the job. The
 repository variables `LICASH_PAGES_HUBS`, `LICASH_PAGES_PROVIDERS` and
 `LICASH_PAGES_RELAYS` (URLs separated by spaces, commas or lines) set its
-defaults; with none, the wallet finds hubs and providers on Nostr. The job
+defaults; with none, the wallet finds hubs and providers on Nostr.
+`LICASH_PAGES_CHAIN` names an Esplora API other than mutinynet.com's. The job
 runs for a push to `main` or a manual run, after the web wallet's tests
 pass, never for a pull request. One manual step, once: Settings, Pages,
 Source: GitHub Actions.

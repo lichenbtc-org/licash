@@ -19,20 +19,26 @@ async function config() {
   try {
     const response = await fetch(configURL(import.meta.url), { mode: "same-origin", credentials: "omit" });
     if (response.ok) {
-      const { hubs, providers, relays } = await response.json();
+      const { hubs, providers, relays, chain } = await response.json();
       const strings = (value: unknown) =>
         Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : [];
-      return { hubs: strings(hubs), providers: strings(providers), relays: strings(relays) };
+      return {
+        hubs: strings(hubs),
+        providers: strings(providers),
+        relays: strings(relays),
+        chain: typeof chain === "string" ? chain : null,
+      };
     }
   } catch {
     // The deploy's defaults are optional.
   }
-  return { hubs: [], providers: [], relays: [] };
+  return { hubs: [], providers: [], relays: [], chain: null };
 }
 
 async function catchUp() {
   try {
-    await round();
+    // The page hears of each slice of a long chain scan, not only the round's end.
+    await round(() => post({ state: state() }));
   } finally {
     post({ state: state() });
   }

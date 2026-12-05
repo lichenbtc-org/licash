@@ -51,9 +51,14 @@ export function titleOf(sub: string): string {
 }
 
 /** How far the wallet follows Bitcoin, in a word and (advanced) the block it is at (Android's `status`). */
-export function bitcoinStatus(state: Pick<HostState, "scan">, advanced: boolean): { word: string; detail?: string } {
+/** Whether the wallet reads Bitcoin yet: the web wallet does only once asked (a Bitcoin code, a restore naming a block, a reset), and then says so as a connection. */
+export const readsBitcoin = (kind: string, state: Pick<HostState, "connections">): boolean =>
+  kind !== "web" || state.connections.some((c) => c.kind === "bitcoin");
+
+/** `used` is false for the web wallet before anything asked it to look at Bitcoin: nothing connects until then. */
+export function bitcoinStatus(state: Pick<HostState, "scan">, advanced: boolean, used = true): { word: string; detail?: string } {
   const scan = state.scan;
-  if (!scan) return { word: "Connecting" };
+  if (!scan) return { word: used ? "Connecting" : "Not used yet" };
   if (scan.next <= scan.height) return { word: "Checking", detail: advanced ? `Block ${scan.next} of ${scan.height}` : undefined };
   return { word: "Up to date", detail: advanced ? `Block ${scan.height}` : undefined };
 }
@@ -204,7 +209,7 @@ function Network(props: { state: HostState; open: (sub: string) => void }) {
   const [advanced] = useAdvanced();
   const tor = useTorStatus(props.state.tor);
   const { failure, run } = useAction();
-  const bitcoin = bitcoinStatus(props.state, advanced);
+  const bitcoin = bitcoinStatus(props.state, advanced, readsBitcoin(core.kind, props.state));
   return (
     <>
       <Group>
@@ -246,10 +251,18 @@ function Bitcoin(props: { state: HostState }) {
   const [asking, setAsking] = useState(false);
   const change = useAction();
   const scan = props.state.scan;
-  const status = bitcoinStatus(props.state, advanced);
+  const used = readsBitcoin(core.kind, props.state);
+  const status = bitcoinStatus(props.state, advanced, used);
   const checking = status.word === "Checking";
   return (
     <>
+      {!used ? (
+        <Group>
+          <div class="stack">
+            <p class="hint" data-testid="bitcoin-unused">Nothing here looks at Bitcoin until you ask for a Bitcoin address in Receive, or reset the chain state below. Then it looks from the current block on.</p>
+          </div>
+        </Group>
+      ) : (
       <Group>
         <div class="steps">
           <Step mark={scan ? "done" : "now"} title="Connecting" detail={scan ? undefined : "Reaching the Bitcoin source"} />
@@ -257,6 +270,7 @@ function Bitcoin(props: { state: HostState }) {
           <Step mark={scan && !checking ? "done" : "next"} title="Up to date" last />
         </div>
       </Group>
+      )}
       {props.state.problem ? <Problem title="Something is wrong" failure={props.state.problem} /> : null}
       <Group>
         <Line label="Network" value={props.state.network ?? "None"} />
@@ -264,17 +278,17 @@ function Bitcoin(props: { state: HostState }) {
         <Line label="Wallet birthday" value={birthday ? `Block ${birthday.toLocaleString("en-US")}` : "Not known yet"} testid="birthday" />
         {scan ? <Line label="Payments looked for up to" value={`Block ${Math.max(0, scan.next - 1).toLocaleString("en-US")}`} /> : null}
       </Group>
-      {advanced ? (
+      {advanced || core.kind === "web" ? (
         <>
           <Group title="Bitcoin source">
             <div class="stack">
-              <Field label="Read from (Esplora or node URL)">
+              <Field label={core.kind === "web" ? "Read from (Esplora URL)" : "Read from (Esplora or node URL)"}>
                 <input value={chain} onInput={(e) => setChain(e.currentTarget.value)} placeholder="the network's default" data-testid="chain" />
               </Field>
               <Button label="Save" kind="quiet" onClick={() => change.run(() => core.call("settings", { chain: chain.trim() }))} testid="save-chain" />
             </div>
           </Group>
-          {core.caps.advanced ? (
+          {core.caps.advanced || core.kind === "web" ? (
             <Group>
               <Entry title="Reset chain state" onClick={() => setAsking(true)} testid="reset-chain" />
             </Group>
@@ -290,14 +304,23 @@ function Bitcoin(props: { state: HostState }) {
 function ResetChain(props: { close: () => void }) {
   const core = useCore();
   const { failure, run } = useAction();
+  // The web page looks from the wallet's first block unless told another: its words may have been paid onchain before.
+  const [from, setFrom] = useState("");
+  const web = core.kind === "web";
   return (
     <Sheet title="Reset chain state?" close={props.close}>
-      <Say text="Downloads Bitcoin's blocks again and looks for your payments from the start. Nothing you hold is lost; it can take a while." />
+      <Say text={web
+        ? "Looks for your payments again from the block you name, or from where this wallet first looked (the current block, if it never did). Nothing you hold is lost; it can take a while."
+        : "Downloads Bitcoin's blocks again and looks for your payments from the start. Nothing you hold is lost; it can take a while."} />
+      {web ? (
+        <Field label="Look from block"><input inputMode="numeric" value={from} onInput={(e) => setFrom(e.currentTarget.value)} placeholder="where it first looked" data-testid="reset-from" /></Field>
+      ) : null}
       {failure ? <Problem title="Couldn't reset" failure={failure} /> : null}
       <Button
         label="Reset"
         onClick={async () => {
-          if ((await run(() => core.call("rescan_chain"))) !== undefined) props.close();
+          const args = web && from.trim() ? { from: Number(from.trim()) } : {};
+          if ((await run(() => core.call("rescan_chain", args))) !== undefined) props.close();
         }}
         testid="reset"
       />

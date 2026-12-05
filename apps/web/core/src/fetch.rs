@@ -38,6 +38,21 @@ impl Transport for Fetch {
     }
 }
 
+impl crate::esplora::Wire for Fetch {
+    fn post_text(
+        &self,
+        url: &str,
+        body: String,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        SendWrapper::new(fetch_as(
+            url.to_owned(),
+            Some(body.into_bytes()),
+            "text/plain",
+            MAX_ANSWER,
+        ))
+    }
+}
+
 fn scope() -> WorkerGlobalScope {
     js_sys::global().unchecked_into()
 }
@@ -53,14 +68,23 @@ fn said(e: JsValue) -> String {
 
 /// GET `url`, or POST `body` as JSON, its answer of up to `max` bytes.
 pub async fn fetch(url: String, body: Option<Vec<u8>>, max: usize) -> Result<Response, String> {
+    fetch_as(url, body, "application/json", max).await
+}
+
+/// As [`fetch`], a body sent as `content_type`: a chain source takes a
+/// transaction's hex as plain text alone.
+pub async fn fetch_as(
+    url: String,
+    body: Option<Vec<u8>>,
+    content_type: &str,
+    max: usize,
+) -> Result<Response, String> {
     let init = RequestInit::new();
     let headers = Headers::new().map_err(said)?;
     headers.set("Accept", "application/json").map_err(said)?;
     if let Some(body) = &body {
         init.set_method("POST");
-        headers
-            .set("Content-Type", "application/json")
-            .map_err(said)?;
+        headers.set("Content-Type", content_type).map_err(said)?;
         init.set_body(&Uint8Array::from(body.as_slice()));
     }
     init.set_headers(&headers);

@@ -18,6 +18,8 @@ const serve = [
   "--provider http://127.0.0.1:38340",
   ...["38338", "38339", "38340"].map((port) => `--connect http://127.0.0.1:${port}`),
   "--connect ws://127.0.0.1:38390",
+  // The Esplora API the browser tests serve over the stack's Bitcoin Core.
+  "--connect http://127.0.0.1:38391",
   "--relay ws://127.0.0.1:38390",
 ].join(" ");
 
@@ -29,7 +31,7 @@ export default defineConfig({
   timeout: 15 * 60_000,
   expect: { timeout: 10_000 },
   reporter: [["list"]],
-  use: { baseURL: `http://${listen}`, trace: "retain-on-failure" },
+  use: { baseURL: `http://${listen}`, trace: "retain-on-failure", actionTimeout: 2 * 60_000 },
   projects: [{ name: "chromium", use: { browserName: "chromium" } }],
   webServer: {
     command: serve,

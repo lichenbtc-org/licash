@@ -3,7 +3,8 @@
 // and in Licash, unlocking it, and opening it twice. One story, in order.
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { helper, invoice, invoiceState, OUTSIDE, pay, relay, RELAY } from "../stack";
+import { ESPLORA, serveEsplora } from "../esplora";
+import { helper, invoice, invoiceState, mine, OUTSIDE, pay, relay, RELAY, sendTo } from "../stack";
 
 const HUB = "http://127.0.0.1:38338";
 const PASSWORD = "correct horse battery";
@@ -263,5 +264,58 @@ test("11. a relay not answering is a red dot and a row, not a problem", async ()
   } finally {
     relay(true);
     await dave.close();
+  }
+});
+
+test("12. a wallet is paid on Bitcoin, sees the coin arrive, and moves it into Licash", async () => {
+  test.setTimeout(15 * MINUTE);
+  const esplora = await serveEsplora();
+  const erin = await browser.newContext();
+  await watch(erin, "erin");
+  try {
+    const e = await erin.newPage();
+    await makeWallet(e);
+    // No Bitcoin source yet: the regtest has no default, and the person names one.
+    await e.getByTestId("to-receive").click();
+    await e.getByTestId("way-onchain").click();
+    await expect(e.getByTestId("problem")).toContainText("no chain source");
+    await e.getByTestId("back").click();
+    await e.getByRole("button", { name: "Settings" }).click();
+    await e.getByTestId("to-network").click();
+    await e.getByTestId("to-bitcoin").click();
+    await e.getByTestId("chain").fill(ESPLORA);
+    await e.getByTestId("save-chain").click();
+    await expect(e.getByTestId("problem")).toHaveCount(0);
+    // Named, but nothing asked it to look: no connection to Bitcoin yet.
+    await expect(e.getByTestId("bitcoin-unused")).toBeVisible();
+    await e.getByTestId("connections").first().click();
+    await expect(e.getByTestId("link-hub")).toBeVisible();
+    await expect(e.getByTestId("link-bitcoin")).toHaveCount(0);
+    await e.locator(".scrim").click({ position: { x: 4, y: 4 } });
+    await e.getByRole("button", { name: "Home" }).click();
+    // The Bitcoin code: an address, shown once the wallet looks from the tip.
+    await e.getByTestId("to-receive").click();
+    await e.getByTestId("way-onchain").click();
+    await expect.poll(async () => (await e.getByTestId("address").textContent()) ?? "", { timeout: 2 * MINUTE }).toMatch(/bcrt1p/);
+    const code = (await e.getByTestId("address").textContent()) ?? "";
+    const address = code.match(/bcrt1p[0-9a-z]+/)![0];
+    await e.getByTestId("back").click();
+    sendTo(address, 12_000);
+    mine(1);
+    // The scan finds it: the coin is in the balance, the Bitcoin row is up to date.
+    await expect.poll(() => balanceOf(e), { timeout: 3 * MINUTE }).toBe(12_000);
+    await e.getByTestId("connections").first().click();
+    await expect(e.getByTestId("link-bitcoin")).toContainText("Up to date");
+    await e.locator(".scrim").click({ position: { x: 4, y: 4 } });
+    await expect(e.getByRole("dialog")).toHaveCount(0);
+    // Moved into Licash through the stack's swap provider, a block at a time.
+    await e.getByTestId("move").click();
+    await expect
+      .poll(async () => (mine(1), await balanceOf(e)), { timeout: 8 * MINUTE, intervals: [10_000] })
+      .toBeGreaterThan(9_000);
+    await expect(e.getByTestId("problem")).toHaveCount(0);
+  } finally {
+    await erin.close();
+    esplora.close();
   }
 });

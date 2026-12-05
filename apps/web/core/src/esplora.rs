@@ -1,0 +1,814 @@
+//! Bitcoin as the web wallet reads it: an Esplora server over fetch, which
+//! the wallet trusts for the chain as the desktop app does (the phones'
+//! light client trusts none). The server serves no BIP158 filters, so the
+//! wallet looks in blocks whole; they are fetched ahead, several at once,
+//! once a scan reads them one after another.
+
+use std::{collections::BTreeMap, collections::HashMap, future::Future, sync::Mutex};
+
+#[cfg(test)]
+use bitcoin::consensus::serialize;
+use bitcoin::{block::Header, consensus::deserialize, hashes::Hash};
+use bitcoin::{Address, Block, BlockHash, Network, ScriptBuf, Transaction};
+use futures_util::future::join_all;
+use licash::spend::ChainProfile;
+use licash_wallet::{Blocks, Response, Transport};
+use serde::Deserialize;
+
+/// What the chain source needs besides the wallet's transport: a body sent
+/// as plain text, which is how Esplora takes a transaction.
+pub trait Wire: Transport {
+    fn post_text(
+        &self,
+        url: &str,
+        body: String,
+    ) -> impl Future<Output = Result<Response, String>> + Send;
+}
+
+/// Blocks an Esplora lists at once (`/blocks/:height`).
+const PAGE: u32 = 10;
+
+/// The most blocks fetched at once.
+const MAX_WINDOW: usize = 8;
+
+/// The most a raw block is: 4,000,000 bytes, its weight's limit were it all
+/// witness.
+const MAX_BLOCK: usize = 4_000_000;
+
+/// The most a short answer is.
+const MAX_SHORT: usize = 1 << 20;
+
+/// The most transactions one address's mempool lists, an Esplora's own
+/// bound being 50.
+const MAX_MEMPOOL: usize = 50;
+
+/// What a refusal of a transaction says when the source has it already.
+const KNOWN: [&str; 4] = [
+    "already in block chain",
+    "already known",
+    "txn-already-in-mempool",
+    "already in the mempool",
+];
+
+/// `url` as the base of an Esplora's API: `esplora+` as the desktop app
+/// names one is optional; http or https, with no credentials.
+pub fn base(url: &str) -> Result<String, String> {
+    let text = url.trim();
+    let text = text.strip_prefix("esplora+").unwrap_or(text);
+    let parsed = url::Url::parse(text).map_err(|e| format!("chain source URL: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("chain source URL: an Esplora API at http or https".into());
+    }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.host_str().is_none()
+    {
+        return Err("chain source URL: no credentials, parameters or fragment".into());
+    }
+    Ok(text.trim_end_matches('/').to_owned())
+}
+
+/// Where a wallet of `profile` reads Bitcoin unless told: Mutinynet's own
+/// Esplora, as the desktop app does; none elsewhere, the person naming one.
+pub fn default_source(profile: ChainProfile) -> Option<&'static str> {
+    match profile {
+        ChainProfile::Mutinynet => Some("https://mutinynet.com/api"),
+        _ => None,
+    }
+}
+
+/// The network of a chain profile, for the addresses of its coins.
+fn network(profile: ChainProfile) -> Network {
+    match profile {
+        ChainProfile::Core30Mainnet => Network::Bitcoin,
+        ChainProfile::Core30DefaultRegtest => Network::Regtest,
+        ChainProfile::Core30Signet | ChainProfile::Mutinynet => Network::Signet,
+    }
+}
+
+#[derive(Default)]
+struct Cache {
+    tip: Option<u32>,
+    hashes: BTreeMap<u32, BlockHash>,
+    /// Raw blocks fetched ahead, taken once read.
+    blocks: HashMap<BlockHash, Vec<u8>>,
+    /// The height of the block read last, and how many are fetched at once
+    /// from it: one, until blocks are read one after another.
+    last: Option<u32>,
+    window: usize,
+}
+
+/// What reading a block takes.
+enum Plan {
+    /// It was fetched ahead: its bytes.
+    Fetched(Vec<u8>),
+    /// Fetch these together, the block first.
+    Ask(Vec<BlockHash>),
+}
+
+/// An Esplora server, read for one slice of a scan: what it learns of the
+/// chain is kept for that slice only, so that a reorganization is seen by
+/// the next.
+pub struct Esplora<W> {
+    base: String,
+    profile: ChainProfile,
+    wire: W,
+    cache: Mutex<Cache>,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    id: String,
+    height: u32,
+}
+
+#[derive(Deserialize)]
+struct Pending {
+    txid: String,
+}
+
+impl<W: Wire> Esplora<W> {
+    pub fn new(base: String, profile: ChainProfile, wire: W) -> Self {
+        Self {
+            base,
+            profile,
+            wire,
+            cache: Mutex::new(Cache::default()),
+        }
+    }
+
+    pub fn shown(&self) -> String {
+        format!("esplora+{}", self.base)
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
+        self.cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn get(&self, path: &str, max: usize) -> Result<Vec<u8>, String> {
+        let url = format!("{}/{path}", self.base);
+        let answer = self.wire.download(&url, max).await?;
+        if answer.status != 200 {
+            let said = String::from_utf8_lossy(&answer.body);
+            let said: String = said.chars().take(120).collect();
+            return Err(format!("{path}: HTTP {} {said}", answer.status));
+        }
+        Ok(answer.body)
+    }
+
+    async fn text(&self, path: &str) -> Result<String, String> {
+        let body = self.get(path, MAX_SHORT).await?;
+        String::from_utf8(body)
+            .map(|t| t.trim().to_owned())
+            .map_err(|_| format!("{path}: not text"))
+    }
+
+    /// The hash of the best chain's block at `height`, read with the nine
+    /// after it: a scan asks for each in turn.
+    async fn hash_at(&self, height: u32) -> Result<BlockHash, String> {
+        if let Some(hash) = self.cache().hashes.get(&height) {
+            return Ok(*hash);
+        }
+        let cached = self.cache().tip;
+        let tip = match cached {
+            Some(tip) => tip,
+            None => self.height().await?,
+        };
+        if height > tip {
+            return Err(format!("block {height} is past the chain's tip {tip}"));
+        }
+        let start = height.saturating_add(PAGE - 1).min(tip);
+        let page = self.get(&format!("blocks/{start}"), MAX_SHORT).await?;
+        let listed: Vec<Listed> =
+            serde_json::from_slice(&page).map_err(|e| format!("blocks/{start}: {e}"))?;
+        for block in listed {
+            let hash = block
+                .id
+                .parse::<BlockHash>()
+                .map_err(|e| format!("blocks/{start}: a block hash: {e}"))?;
+            self.cache().hashes.insert(block.height, hash);
+        }
+        if let Some(hash) = self.cache().hashes.get(&height) {
+            return Ok(*hash);
+        }
+        let hash = self.text(&format!("block-height/{height}")).await?;
+        let hash = hash
+            .parse::<BlockHash>()
+            .map_err(|e| format!("block {height}: {e}"))?;
+        self.cache().hashes.insert(height, hash);
+        Ok(hash)
+    }
+
+    async fn raw(&self, hash: &BlockHash) -> Result<Vec<u8>, String> {
+        self.get(&format!("block/{hash}/raw"), MAX_BLOCK).await
+    }
+
+    fn decode(hash: &BlockHash, raw: &[u8]) -> Result<Block, String> {
+        let block: Block = deserialize(raw).map_err(|e| format!("not a block: {e}"))?;
+        if block.block_hash() != *hash {
+            return Err(format!("block {} for {hash}", block.block_hash()));
+        }
+        if !block.check_merkle_root() {
+            return Err(format!(
+                "block {hash}: its transactions are not its header's"
+            ));
+        }
+        Ok(block)
+    }
+
+    /// The hashes of the blocks to fetch with `hash`, which is read now:
+    /// those after it that are known and not fetched, as many as the scan
+    /// reading blocks one after another has come to read at once.
+    fn plan(&self, hash: &BlockHash) -> Plan {
+        let mut cache = self.cache();
+        let height = cache
+            .hashes
+            .iter()
+            .find_map(|(height, known)| (known == hash).then_some(*height));
+        cache.window = match (height, cache.last) {
+            (Some(height), Some(last)) if height == last.wrapping_add(1) => {
+                (cache.window * 2).clamp(1, MAX_WINDOW)
+            }
+            _ => 1,
+        };
+        cache.last = height;
+        if let Some(raw) = cache.blocks.remove(hash) {
+            return Plan::Fetched(raw);
+        }
+        let mut list = vec![*hash];
+        if let Some(height) = height {
+            let tip = cache.tip.unwrap_or(height);
+            for next in (height + 1)..=tip.min(height.saturating_add(cache.window as u32 - 1)) {
+                match cache.hashes.get(&next) {
+                    Some(hash) if !cache.blocks.contains_key(hash) => list.push(*hash),
+                    _ => break,
+                }
+            }
+        }
+        Plan::Ask(list)
+    }
+
+    /// The time the block at `height` claims, from its header alone.
+    pub async fn time(&self, height: u32) -> Result<i64, String> {
+        let hash = self.hash_at(height).await?;
+        let hex = self.text(&format!("block/{hash}/header")).await?;
+        let bytes = hex::decode(hex).map_err(|e| format!("a header: {e}"))?;
+        let header: Header = deserialize(&bytes).map_err(|e| format!("a header: {e}"))?;
+        if header.block_hash() != hash {
+            return Err(format!("header {hash} does not hash to itself"));
+        }
+        Ok(header.time.into())
+    }
+
+    /// Whether the server serves the chain of the wallet: an error if it
+    /// serves another, or could not be asked.
+    pub async fn serves(&self) -> Result<(), String> {
+        let genesis = self.hash_at(0).await?.to_byte_array();
+        let first = match self.height().await? {
+            0 => None,
+            _ => Some(self.hash_at(1).await?.to_byte_array()),
+        };
+        match ChainProfile::identify(&genesis, first.as_ref()) {
+            Some(found) if found == self.profile => Ok(()),
+            Some(found) => Err(format!(
+                "{} serves {found:?}, not the wallet's {:?}",
+                self.shown(),
+                self.profile
+            )),
+            None => Err(format!(
+                "{} serves a chain Licash has none for",
+                self.shown()
+            )),
+        }
+    }
+
+    /// Hand the transaction `tx` to the network. One the server has
+    /// already is no failure.
+    pub async fn broadcast(&self, tx: &Transaction) -> Result<(), String> {
+        let hex = bitcoin::consensus::encode::serialize_hex(tx);
+        let url = format!("{}/tx", self.base);
+        let answer = self.wire.post_text(&url, hex).await?;
+        if (200..300).contains(&answer.status) {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&answer.body).into_owned();
+        if KNOWN.iter().any(|known| said.contains(known)) {
+            return Ok(());
+        }
+        let said: String = said.chars().take(200).collect();
+        Err(format!("broadcast: HTTP {} {said}", answer.status))
+    }
+
+    /// The transactions in the server's mempool paying the output script
+    /// `script`: hints, which a server may make up. A script no address
+    /// names has none.
+    pub async fn unconfirmed(&self, script: &ScriptBuf) -> Result<Vec<Transaction>, String> {
+        let Ok(address) = Address::from_script(script, network(self.profile)) else {
+            return Ok(Vec::new());
+        };
+        let listed = self
+            .get(&format!("address/{address}/txs/mempool"), MAX_SHORT)
+            .await?;
+        let listed: Vec<Pending> =
+            serde_json::from_slice(&listed).map_err(|e| format!("the mempool: {e}"))?;
+        let mut txs = Vec::new();
+        for pending in listed.into_iter().take(MAX_MEMPOOL) {
+            let raw = self
+                .get(&format!("tx/{}/raw", pending.txid), MAX_SHORT)
+                .await?;
+            let tx: Transaction =
+                deserialize(&raw).map_err(|e| format!("a relayed transaction: {e}"))?;
+            if tx.compute_txid().to_string() != pending.txid {
+                return Err(format!(
+                    "transaction {} for {}",
+                    tx.compute_txid(),
+                    pending.txid
+                ));
+            }
+            txs.push(tx);
+        }
+        Ok(txs)
+    }
+}
+
+impl<W: Wire> Blocks for Esplora<W> {
+    async fn height(&self) -> Result<u32, String> {
+        let height = self.text("blocks/tip/height").await?;
+        let height = height
+            .parse::<u32>()
+            .map_err(|e| format!("the tip's height: {e}"))?;
+        self.cache().tip = Some(height);
+        Ok(height)
+    }
+
+    async fn hash(&self, height: u32) -> Result<BlockHash, String> {
+        self.hash_at(height).await
+    }
+
+    /// None: an Esplora serves no filters, and the wallet looks in the
+    /// block whole.
+    async fn filter(&self, _hash: &BlockHash) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+
+    async fn block(&self, hash: &BlockHash) -> Result<Block, String> {
+        let list = match self.plan(hash) {
+            Plan::Fetched(raw) => return Self::decode(hash, &raw),
+            Plan::Ask(list) => list,
+        };
+        let mut answers = join_all(list.iter().map(|h| self.raw(h))).await.into_iter();
+        let first = answers.next().ok_or("no block fetched")??;
+        // Those fetched ahead that failed are asked again when read.
+        for (ahead, answer) in list.iter().skip(1).zip(answers) {
+            if let Ok(raw) = answer {
+                self.cache().blocks.insert(*ahead, raw);
+            }
+        }
+        Self::decode(hash, &first)
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::{
+        pin::Pin,
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        },
+        task::{Context, Poll},
+    };
+
+    use bitcoin::{
+        absolute::LockTime, block::Version, blockdata::constants::genesis_block, transaction,
+        Amount, CompactTarget, OutPoint, Sequence, TxIn, TxMerkleNode, TxOut, Witness,
+    };
+
+    use super::*;
+
+    /// Pending once, so that requests made together are in flight together.
+    struct Yield(bool);
+
+    impl Future for Yield {
+        type Output = ();
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+            if self.0 {
+                return Poll::Ready(());
+            }
+            self.0 = true;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    }
+
+    /// A regtest chain: block `i` is at height `i`, the first with the
+    /// genesis block's header, each paying `pays` (if any) in a transaction
+    /// of its own.
+    pub struct Chain {
+        pub blocks: Vec<Block>,
+    }
+
+    pub fn paying(script: &ScriptBuf, value: u64, nonce: u32) -> Transaction {
+        Transaction {
+            version: transaction::Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: OutPoint::null(),
+                script_sig: ScriptBuf::from_bytes(nonce.to_le_bytes().to_vec()),
+                sequence: Sequence::MAX,
+                witness: Witness::new(),
+            }],
+            output: vec![TxOut {
+                value: Amount::from_sat(value),
+                script_pubkey: script.clone(),
+            }],
+        }
+    }
+
+    pub fn block(prev: &Block, txs: Vec<Transaction>) -> Block {
+        let mut block = Block {
+            header: Header {
+                version: Version::from_consensus(4),
+                prev_blockhash: prev.block_hash(),
+                merkle_root: TxMerkleNode::all_zeros(),
+                time: prev.header.time + 600,
+                bits: CompactTarget::from_consensus(0x207f_ffff),
+                nonce: 0,
+            },
+            txdata: txs,
+        };
+        block.header.merkle_root = block
+            .compute_merkle_root()
+            .unwrap_or(TxMerkleNode::all_zeros());
+        block
+    }
+
+    impl Chain {
+        pub fn new(n: usize) -> Self {
+            let mut blocks = vec![genesis_block(Network::Regtest)];
+            while blocks.len() < n {
+                let tx = paying(&ScriptBuf::new(), 0, blocks.len() as u32);
+                let next = block(blocks.last().unwrap(), vec![tx]);
+                blocks.push(next);
+            }
+            Self { blocks }
+        }
+
+        pub fn mine(&mut self, txs: Vec<Transaction>) {
+            let next = block(self.blocks.last().unwrap(), txs);
+            self.blocks.push(next);
+        }
+    }
+
+    /// An Esplora's answers over a chain, counting what it is asked.
+    #[derive(Clone)]
+    pub struct Fake {
+        pub chain: Arc<Mutex<Chain>>,
+        pub asked: Arc<Mutex<Vec<String>>>,
+        pub in_flight: Arc<AtomicUsize>,
+        pub most: Arc<AtomicUsize>,
+        pub broken: Arc<Mutex<Option<u32>>>,
+        pub posted: Arc<Mutex<Vec<String>>>,
+        /// What the mempool holds, listed for any address.
+        pub mempool: Arc<Mutex<Vec<Transaction>>>,
+    }
+
+    impl Fake {
+        pub fn new(chain: Chain) -> Self {
+            Self {
+                chain: Arc::new(Mutex::new(chain)),
+                asked: Arc::default(),
+                in_flight: Arc::default(),
+                most: Arc::default(),
+                broken: Arc::default(),
+                posted: Arc::default(),
+                mempool: Arc::default(),
+            }
+        }
+
+        fn answer(&self, path: &str) -> Response {
+            let chain = self.chain.lock().unwrap();
+            let ok = |body: Vec<u8>| Response { status: 200, body };
+            let missing = Response {
+                status: 404,
+                body: b"Block not found".to_vec(),
+            };
+            let tip = chain.blocks.len() as u32 - 1;
+            if path == "blocks/tip/height" {
+                return ok(tip.to_string().into_bytes());
+            }
+            if path.starts_with("address/") && path.ends_with("/txs/mempool") {
+                let listed: Vec<_> = (self.mempool.lock().unwrap().iter())
+                    .map(|tx| serde_json::json!({"txid": tx.compute_txid().to_string()}))
+                    .collect();
+                return ok(serde_json::to_vec(&listed).unwrap());
+            }
+            if let Some(txid) = path
+                .strip_prefix("tx/")
+                .and_then(|p| p.strip_suffix("/raw"))
+            {
+                let pool = self.mempool.lock().unwrap();
+                return match pool.iter().find(|tx| tx.compute_txid().to_string() == txid) {
+                    Some(tx) => ok(serialize(tx)),
+                    None => missing,
+                };
+            }
+            if let Some(start) = path.strip_prefix("blocks/") {
+                let start: u32 = start.parse().unwrap();
+                let listed: Vec<_> = (0..=start.min(tip))
+                    .rev()
+                    .take(PAGE as usize)
+                    .map(|h| {
+                        serde_json::json!({
+                            "id": chain.blocks[h as usize].block_hash().to_string(),
+                            "height": h,
+                        })
+                    })
+                    .collect();
+                return ok(serde_json::to_vec(&listed).unwrap());
+            }
+            if let Some(height) = path.strip_prefix("block-height/") {
+                return match chain.blocks.get(height.parse::<usize>().unwrap()) {
+                    Some(block) => ok(block.block_hash().to_string().into_bytes()),
+                    None => missing,
+                };
+            }
+            let Some(rest) = path.strip_prefix("block/") else {
+                return missing;
+            };
+            let (hash, what) = rest.split_once('/').unwrap();
+            let Some(height) = chain
+                .blocks
+                .iter()
+                .position(|b| b.block_hash().to_string() == hash)
+            else {
+                return missing;
+            };
+            if *self.broken.lock().unwrap() == Some(height as u32) {
+                return Response {
+                    status: 500,
+                    body: b"broken".to_vec(),
+                };
+            }
+            match what {
+                "raw" => ok(serialize(&chain.blocks[height])),
+                "header" => ok(hex::encode(serialize(&chain.blocks[height].header)).into_bytes()),
+                _ => missing,
+            }
+        }
+    }
+
+    impl Transport for Fake {
+        async fn request(&self, _url: &str, _body: Option<Vec<u8>>) -> Result<Response, String> {
+            Err("no hub".to_owned())
+        }
+
+        fn download(
+            &self,
+            url: &str,
+            _max: usize,
+        ) -> impl Future<Output = Result<Response, String>> + Send {
+            let path = url
+                .strip_prefix("https://esplora.test/api/")
+                .unwrap()
+                .to_owned();
+            let this = self.clone();
+            async move {
+                this.asked.lock().unwrap().push(path.clone());
+                let now = this.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                this.most.fetch_max(now, Ordering::SeqCst);
+                Yield(false).await;
+                this.in_flight.fetch_sub(1, Ordering::SeqCst);
+                Ok(this.answer(&path))
+            }
+        }
+    }
+
+    impl Wire for Fake {
+        fn post_text(
+            &self,
+            _url: &str,
+            body: String,
+        ) -> impl Future<Output = Result<Response, String>> + Send {
+            let posted = self.posted.clone();
+            async move {
+                posted.lock().unwrap().push(body.clone());
+                if body == "known" {
+                    return Ok(Response {
+                        status: 400,
+                        body: b"sendrawtransaction RPC error: Transaction already in block chain"
+                            .to_vec(),
+                    });
+                }
+                Ok(Response {
+                    status: 200,
+                    body: b"txid".to_vec(),
+                })
+            }
+        }
+    }
+
+    pub fn esplora(fake: &Fake) -> Esplora<Fake> {
+        Esplora::new(
+            "https://esplora.test/api".into(),
+            ChainProfile::Core30DefaultRegtest,
+            fake.clone(),
+        )
+    }
+
+    #[test]
+    fn a_source_is_an_http_url_without_credentials() {
+        assert_eq!(
+            base("esplora+https://mutinynet.com/api/").unwrap(),
+            "https://mutinynet.com/api"
+        );
+        assert_eq!(
+            base(" http://localhost:3000 ").unwrap(),
+            "http://localhost:3000"
+        );
+        for bad in [
+            "ftp://x.test",
+            "https://u:p@x.test",
+            "https://x.test/?a=1",
+            "nonsense",
+        ] {
+            assert!(base(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn mutinynet_has_a_default_and_other_chains_name_theirs() {
+        assert_eq!(
+            default_source(ChainProfile::Mutinynet),
+            Some("https://mutinynet.com/api")
+        );
+        assert_eq!(default_source(ChainProfile::Core30DefaultRegtest), None);
+        assert_eq!(default_source(ChainProfile::Core30Signet), None);
+    }
+
+    #[tokio::test]
+    async fn hashes_are_read_ten_to_a_request() {
+        let fake = Fake::new(Chain::new(30));
+        let chain = esplora(&fake);
+        assert_eq!(chain.height().await.unwrap(), 29);
+        for height in 0..25 {
+            let want = fake.chain.lock().unwrap().blocks[height as usize].block_hash();
+            assert_eq!(chain.hash(height).await.unwrap(), want);
+        }
+        let asked = fake.asked.lock().unwrap().clone();
+        let pages = asked
+            .iter()
+            .filter(|p| p.starts_with("blocks/") && *p != "blocks/tip/height");
+        // 25 hashes: three pages, not 25 requests.
+        assert_eq!(pages.count(), 3, "{asked:?}");
+        assert!(chain
+            .hash(30)
+            .await
+            .unwrap_err()
+            .contains("past the chain's tip"));
+    }
+
+    #[tokio::test]
+    async fn blocks_read_in_turn_are_fetched_ahead_within_a_window() {
+        let fake = Fake::new(Chain::new(40));
+        let chain = esplora(&fake);
+        chain.height().await.unwrap();
+        for height in 1..=30u32 {
+            let hash = chain.hash(height).await.unwrap();
+            let block = chain.block(&hash).await.unwrap();
+            assert_eq!(block.block_hash(), hash);
+        }
+        let asked = fake.asked.lock().unwrap().clone();
+        let mut raw: Vec<_> = asked.iter().filter(|p| p.ends_with("/raw")).collect();
+        // Each block fetched once, some of them together, a few ahead of
+        // the last read.
+        assert!(raw.len() >= 30, "{}", raw.len());
+        raw.sort();
+        raw.dedup();
+        assert_eq!(
+            raw.len(),
+            asked.iter().filter(|p| p.ends_with("/raw")).count()
+        );
+        let most = fake.most.load(Ordering::SeqCst);
+        assert!(most > 1 && most <= MAX_WINDOW, "{most} in flight");
+    }
+
+    #[tokio::test]
+    async fn blocks_read_apart_are_fetched_alone() {
+        let fake = Fake::new(Chain::new(40));
+        let chain = esplora(&fake);
+        chain.height().await.unwrap();
+        for height in [3u32, 9, 15, 21] {
+            let hash = chain.hash(height).await.unwrap();
+            chain.block(&hash).await.unwrap();
+        }
+        let raw = fake
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.ends_with("/raw"))
+            .count();
+        assert_eq!(raw, 4);
+        assert_eq!(fake.most.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_block_that_cannot_be_fetched_is_an_error_and_one_ahead_is_asked_again() {
+        let fake = Fake::new(Chain::new(30));
+        let chain = esplora(&fake);
+        chain.height().await.unwrap();
+        for height in 1..=3u32 {
+            let hash = chain.hash(height).await.unwrap();
+            chain.block(&hash).await.unwrap();
+        }
+        // Block 6 is within the window of block 4, which is fetched with it.
+        *fake.broken.lock().unwrap() = Some(6);
+        let hash = chain.hash(4).await.unwrap();
+        chain.block(&hash).await.unwrap();
+        let hash = chain.hash(5).await.unwrap();
+        chain.block(&hash).await.unwrap();
+        let hash = chain.hash(6).await.unwrap();
+        let error = chain.block(&hash).await.unwrap_err();
+        assert!(error.contains("HTTP 500"), "{error}");
+        *fake.broken.lock().unwrap() = None;
+        assert_eq!(chain.block(&hash).await.unwrap().block_hash(), hash);
+    }
+
+    #[tokio::test]
+    async fn a_block_that_is_not_the_one_asked_for_is_refused() {
+        let fake = Fake::new(Chain::new(10));
+        let chain = esplora(&fake);
+        chain.height().await.unwrap();
+        let other = fake.chain.lock().unwrap().blocks[5].clone();
+        fake.chain.lock().unwrap().blocks[4] = other;
+        let hash = BlockHash::from_byte_array([7; 32]);
+        assert!(chain.block(&hash).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_block_whose_transactions_are_not_its_headers_is_refused() {
+        let fake = Fake::new(Chain::new(10));
+        let chain = esplora(&fake);
+        chain.height().await.unwrap();
+        let hash = chain.hash(4).await.unwrap();
+        // Same header, so the same hash, with another transaction in it.
+        fake.chain.lock().unwrap().blocks[4].txdata[0].output[0].value = Amount::from_sat(5);
+        let error = chain.block(&hash).await.unwrap_err();
+        assert!(error.contains("not its header's"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn filters_are_none_and_the_chain_is_checked_against_the_wallets() {
+        let fake = Fake::new(Chain::new(5));
+        let chain = esplora(&fake);
+        assert_eq!(
+            chain.filter(&BlockHash::from_byte_array([1; 32])).await,
+            Ok(None)
+        );
+        chain.serves().await.unwrap();
+        let wrong = Esplora::new(
+            "https://esplora.test/api".into(),
+            ChainProfile::Mutinynet,
+            fake.clone(),
+        );
+        assert!(wrong
+            .serves()
+            .await
+            .unwrap_err()
+            .contains("not the wallet's"));
+    }
+
+    #[tokio::test]
+    async fn a_header_tells_the_time_of_its_block() {
+        let fake = Fake::new(Chain::new(5));
+        let chain = esplora(&fake);
+        chain.height().await.unwrap();
+        let want = i64::from(fake.chain.lock().unwrap().blocks[3].header.time);
+        assert_eq!(chain.time(3).await.unwrap(), want);
+    }
+
+    #[tokio::test]
+    async fn a_transaction_the_source_has_is_broadcast_all_the_same() {
+        let fake = Fake::new(Chain::new(2));
+        let chain = esplora(&fake);
+        let tx = paying(&ScriptBuf::new(), 1, 1);
+        chain.broadcast(&tx).await.unwrap();
+        assert_eq!(fake.posted.lock().unwrap()[0], hex::encode(serialize(&tx)));
+        let known = Fake::new(Chain::new(2));
+        // The fake says it has the transaction when its hex is `known`.
+        let refusal = esplora(&known)
+            .wire
+            .post_text("x", "known".into())
+            .await
+            .unwrap();
+        assert_eq!(refusal.status, 400);
+        assert!(KNOWN
+            .iter()
+            .any(|k| String::from_utf8_lossy(&refusal.body).contains(k)));
+    }
+}

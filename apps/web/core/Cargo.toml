@@ -22,6 +22,8 @@ licash-wallet = { path = "../../../crates/licash-wallet" }
 licash-nostr = { path = "../../nostr", default-features = false }
 nostr = { version = "=0.45.9", default-features = false, features = ["std", "os-rng"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+# The wallet's own version: blocks, transactions and addresses of its chain.
+bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }
 bip39 = { version = "2.2", features = ["zeroize"] }
 argon2 = { version = "0.5", features = ["zeroize"] }
 chacha20poly1305 = "0.10"

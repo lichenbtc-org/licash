@@ -248,6 +248,32 @@ fn durable(conn: &Connection) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The setting `key` of the wallet's settings file: none if never set.
+pub fn setting(path: &str, key: &str) -> Result<Option<String>, Failure> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    verify(&conn)?;
+    Ok(conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+            r.get(0)
+        })
+        .optional()?)
+}
+
+/// Set the setting `key` durably, or unset it.
+pub fn set_setting(path: &str, key: &str, value: Option<&str>) -> Result<(), Failure> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    verify(&conn)?;
+    durable(&conn)?;
+    match value {
+        Some(value) => conn.execute(
+            "INSERT OR REPLACE INTO settings VALUES (?1, ?2)",
+            params![key, value],
+        )?,
+        None => conn.execute("DELETE FROM settings WHERE key = ?1", [key])?,
+    };
+    Ok(())
+}
+
 pub fn providers(path: &str, update: Option<&[String]>) -> Result<Vec<String>, Failure> {
     let flags = if update.is_some() {
         OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -368,5 +394,25 @@ mod tests {
         };
         assert_eq!(saved.created_at, blob.created_at);
         assert_eq!(providers(path, None).unwrap(), url);
+    }
+
+    #[test]
+    fn a_setting_is_kept_until_unset_beside_the_others() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.sqlite");
+        let path = path.to_str().unwrap();
+        save(path, &sealed(), true).unwrap();
+        assert_eq!(setting(path, "chain").unwrap(), None);
+        set_setting(path, "chain", Some("https://esplora.example/api")).unwrap();
+        set_setting(path, "birthday", Some("1234")).unwrap();
+        providers(path, Some(&["https://swap.example".to_owned()])).unwrap();
+        assert_eq!(
+            setting(path, "chain").unwrap().as_deref(),
+            Some("https://esplora.example/api")
+        );
+        assert_eq!(setting(path, "birthday").unwrap().as_deref(), Some("1234"));
+        set_setting(path, "chain", None).unwrap();
+        assert_eq!(setting(path, "chain").unwrap(), None);
+        assert_eq!(providers(path, None).unwrap(), ["https://swap.example"]);
     }
 }

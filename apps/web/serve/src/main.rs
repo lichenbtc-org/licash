@@ -51,6 +51,13 @@ struct Args {
     /// Default swap provider URL (repeatable).
     #[arg(long = "provider", value_name = "URL", value_parser = default_endpoint)]
     providers: Vec<String>,
+    /// Esplora API the wallet reads Bitcoin from, in place of its network's
+    /// default (Mutinynet's own; none on other networks). The server it
+    /// names is trusted for the chain, and must answer cross-origin
+    /// requests (`access-control-allow-origin: *`). Add its origin to
+    /// --connect if the policy does not allow it already.
+    #[arg(long, env = "LICASH_WEB_CHAIN", value_name = "URL", value_parser = default_endpoint)]
+    chain: Option<String>,
     /// Nostr relay (ws:// or wss://) to look for hubs and swap providers
     /// announced on, besides those the hubs name (repeatable). Add its origin
     /// to --connect if the policy does not allow it already.
@@ -161,6 +168,8 @@ struct Config {
     providers: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     relays: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chain: Option<String>,
 }
 
 struct Site {
@@ -185,6 +194,7 @@ fn router(args: Args) -> Result<Router> {
         hubs: args.hubs,
         providers: args.providers,
         relays: args.relays,
+        chain: args.chain,
     })?);
     let config_etag = format!("W/\"{:x}\"", Sha256::digest(&config));
     let mut csp = format!("{CSP_START}{CONNECT}");

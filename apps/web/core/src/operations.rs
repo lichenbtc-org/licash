@@ -5,7 +5,9 @@ use serde_json::{json, Value};
 
 use web_time::Instant;
 
-use crate::{fetch::Fetch, health::Looked, nostr_ops::Nostr, views::*};
+use std::collections::HashMap;
+
+use crate::{fetch::Fetch, health::Looked, nostr_ops::Nostr, onchain, views::*};
 
 pub type WebWallet = Wallet<Fetch>;
 pub const NO_PAYER: &str = "no swap provider pays Lightning invoices from a hub you trust now";
@@ -65,10 +67,13 @@ pub fn balance(wallet: &WebWallet) -> Result<Balance, Failure> {
             .notes_pending_msat
             .saturating_add(hub.pending.msat());
     }
+    onchain::count_coins(wallet, &mut balance)?;
     Ok(balance)
 }
 
-pub fn history(wallet: &WebWallet) -> Result<Vec<Activity>, Failure> {
+/// Everything paid and received, coins on Bitcoin not moved yet first, then
+/// the newest first; `times` are the times of the blocks of the coins found.
+pub fn history(wallet: &WebWallet, times: &HashMap<u32, i64>) -> Result<Vec<Activity>, Failure> {
     let me = wallet.address();
     let notes = wallet.payment_notes()?;
     let mut history = Vec::new();
@@ -100,8 +105,14 @@ pub fn history(wallet: &WebWallet) -> Result<Vec<Activity>, Failure> {
         });
     }
     let invoices = wallet.invoices()?;
-    let locks: std::collections::HashSet<_> =
-        invoices.iter().filter_map(|i| i.lock.as_ref()).collect();
+    // A move's notes, and an invoice's, are received under its lock: shown as
+    // the move or the invoice.
+    let moves = onchain::move_locks(wallet)?;
+    let locks: std::collections::HashSet<_> = invoices
+        .iter()
+        .filter_map(|i| i.lock.as_ref())
+        .chain(moves.iter())
+        .collect();
     history.extend(
         wallet
             .receipts()?
@@ -124,6 +135,7 @@ pub fn history(wallet: &WebWallet) -> Result<Vec<Activity>, Failure> {
             history.push(lightning_activity(&lock, invoice));
         }
     }
+    history.extend(onchain::activities(wallet, times)?);
     history.sort_by_key(|activity| (activity.at.is_some(), std::cmp::Reverse(activity.at)));
     Ok(history)
 }
@@ -486,7 +498,7 @@ fn snapshot(wallet: &WebWallet) -> Result<Value, Failure> {
     Ok(json!([
         balance(wallet)?,
         hubs(wallet)?,
-        history(wallet)?,
+        history(wallet, &HashMap::new())?,
         invoices
     ]))
 }

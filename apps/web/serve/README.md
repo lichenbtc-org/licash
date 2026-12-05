@@ -13,11 +13,14 @@ licash-web-serve --root apps/ui/dist/web --listen 127.0.0.1:8080 \
 multiple HTTP or HTTPS defaults. The wallet advertises these as defaults and
 lets users select their own endpoints. Repeat `--relay URL` (`ws://` or
 `wss://`) for Nostr relays to look for announced hubs and providers on,
-listed as `relays` in `/config.json` when given. Use `--connect SRC` once per
+listed as `relays` in `/config.json` when given. `--chain URL` names the
+Esplora API the wallet reads Bitcoin from instead of its network's default
+(`chain` in `/config.json`); it is trusted for the chain and must send
+`access-control-allow-origin: *`. Use `--connect SRC` once per
 additional CSP source, such as `http://127.0.0.1:8340` or
 `ws://127.0.0.1:8080` for local testing; `connect-src` allows `https:`,
 `wss:`, `http://*.onion` and `ws://*.onion` already.
-`LICASH_WEB_ROOT`, `LICASH_WEB_LISTEN`, `LICASH_WEB_NETWORK`, `LICASH_WEB_ONION`,
+`LICASH_WEB_ROOT`, `LICASH_WEB_LISTEN`, `LICASH_WEB_NETWORK`, `LICASH_WEB_CHAIN`, `LICASH_WEB_ONION`,
 and `LICASH_WEB_HSTS` are environment equivalents.
 
 Point `--root` at a dedicated, trusted bundle directory containing `index.html`.
