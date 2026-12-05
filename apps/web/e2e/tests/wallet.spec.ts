@@ -39,7 +39,8 @@ async function watch(context: BrowserContext, who: string) {
 
 async function balanceOf(page: Page): Promise<number> {
   const text = (await page.getByTestId("balance").textContent()) ?? "";
-  return /\d/.test(text) ? Number(text.replace(/\D/g, "")) : Number.NaN;
+  // Whole sats: the page may show a fraction of one ("17,984.7").
+  return /\d/.test(text) ? Math.round(Number(text.replace(/[^\d.]/g, ""))) : Number.NaN;
 }
 
 /** What the wallet at `balance` has spent since flow 2's. */
@@ -159,6 +160,36 @@ test("4. a wallet pays another in Licash", async () => {
     .poll(async () => aliceBalance - (await balanceOf(a)), { timeout: MINUTE })
     .toBeGreaterThanOrEqual(3_000);
   aliceBalance = await balanceOf(a);
+});
+
+test("4b. an activity entry opens its details, and Advanced mode its notes", async () => {
+  // The payment of flow 4, the newest line of the wallet that sent it.
+  await a.getByRole("button", { name: "Home" }).click();
+  await a.getByTestId("activity").first().click();
+  await expect(a.getByTestId("details")).toBeVisible({ timeout: MINUTE });
+  await expect(a.getByTestId("amount")).toContainText("3");
+  await expect(a.getByTestId("state")).toBeVisible();
+  await expect(a.getByTestId("fee")).toBeVisible();
+  await expect(a.getByTestId("date")).toBeVisible();
+  // The payment to hand over again is the wallet's to say.
+  await a.getByTestId("hand-over").click();
+  await expect(a.getByTestId("handover")).toBeVisible();
+  // Without Advanced mode, no notes.
+  await expect(a.getByTestId("notes-breakdown")).toHaveCount(0);
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByTestId("advanced-mode").click();
+  await a.getByRole("button", { name: "Home" }).click();
+  await a.getByTestId("activity").first().click();
+  await expect(a.getByTestId("details")).toBeVisible({ timeout: MINUTE });
+  await a.getByText("Notes", { exact: true }).click();
+  await expect(a.getByTestId("notes-breakdown")).toBeVisible({ timeout: MINUTE });
+  await expect(a.getByTestId("note-spent").first()).toBeVisible();
+  await expect(a.getByTestId("note-paid").first()).toBeVisible();
+  // Advanced mode is left as it was found.
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByTestId("advanced-mode").click();
+  await a.getByRole("button", { name: "Home" }).click();
+  await expect(a.getByTestId("home")).toBeVisible();
 });
 
 test("5. a locked wallet opens only with its password", async () => {

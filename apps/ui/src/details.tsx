@@ -162,11 +162,16 @@ export function DetailsPage() {
       <Group>
         <Summary activity={activity} details={details} contact={contact} advanced={advanced} notes={notes} noted={noted} explorer={explorer} />
       </Group>
-      {activity.kind === "received" && activity.from ? <SaveContact code={activity.from} payer /> : null}
+      {activity.kind === "received" && activity.from && core.caps.contacts ? <SaveContact code={activity.from} payer /> : null}
       {activity.kind === "sent" && activity.state === "done" && core.caps.details ? <HandOver id={activity.id} /> : null}
       {details?.type === "payout" ? (
         <More label="Steps">
           <PayoutTimeline activity={activity} payout={details} />
+        </More>
+      ) : null}
+      {advanced && notes && (notes.spent.length > 0 || notes.made.length > 0) ? (
+        <More label="Notes">
+          <NotesBreakdown notes={notes} />
         </More>
       ) : null}
       {advanced ? (
@@ -387,6 +392,34 @@ function PayoutTimeline(props: { activity: Activity; payout: Extract<Details, { 
         detail={done ? (p.claim_height !== null ? `In block ${digits(p.claim_height)}` : undefined) : p.claim_height !== null ? `${depthOf(p.claim_height)} of ${p.depth} confirmations` : claim && !failed ? "About 10 min" : undefined}
         last
       />
+    </div>
+  );
+}
+
+/** What each part of a payment spent in notes paid, and the notes it spent and made, the largest first (Android's notes breakdown). */
+const PAID_TO: Record<string, string> = { payee: "Payee", itself: "Your own notes", hub: "Hub fee", kept: "Kept by you" };
+
+function NotesBreakdown(props: { notes: NotesOf }) {
+  const { spent, made, paid } = props.notes;
+  const notes = (title: string, list: NotesOf["spent"], testid: string) =>
+    list.length ? (
+      <Group title={`${title} (${list.length})`}>
+        {list.map((n) => (
+          <Line key={n.id} label={<Host url={n.hub} />} value={msatExact(n.amount_msat)} testid={testid} />
+        ))}
+      </Group>
+    ) : null;
+  return (
+    <div class="stack" data-testid="notes-breakdown">
+      {notes("Notes spent", spent, "note-spent")}
+      {notes("Notes made", made, "note-made")}
+      {paid.length ? (
+        <Group title="What they paid">
+          {paid.map((p, i) => (
+            <Line key={i} label={PAID_TO[p.to] ?? p.to} value={msatExact(p.amount_msat)} quiet={p.notes_msat.length ? `${p.notes_msat.length} ${p.notes_msat.length === 1 ? "note" : "notes"}` : undefined} testid="note-paid" />
+          ))}
+        </Group>
+      ) : null}
     </div>
   );
 }

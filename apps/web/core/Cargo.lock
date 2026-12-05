@@ -1102,6 +1102,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "licash-mobile"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "bitcoin",
+ "hex",
+ "licash",
+ "licash-api",
+ "licash-store",
+ "licash-wallet",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "licash-nostr"
 version = "0.0.1"
 dependencies = [
@@ -1172,6 +1190,7 @@ dependencies = [
  "js-sys",
  "licash",
  "licash-api",
+ "licash-mobile",
  "licash-nostr",
  "licash-wallet",
  "nostr",

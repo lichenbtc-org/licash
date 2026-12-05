@@ -13,8 +13,11 @@ use std::collections::HashMap;
 
 use bitcoin::{FeeRate, OutPoint, Txid};
 use licash_wallet::{
-    least_deposited, least_deposited_through, Blocks, Deposit, DepositState, Msat, Wallet,
+    least_deposited, least_deposited_through, Blocks, Deposit, DepositState, Msat, Transport,
+    Wallet,
 };
+
+use licash_mobile::history::moved_activity;
 
 use crate::{
     esplora::{Esplora, Wire},
@@ -161,7 +164,7 @@ pub async fn incoming<W: Wire>(
         .map(|(outpoint, value)| Activity {
             id: outpoint.to_string(),
             kind: Kind::Onchain,
-            state: Stage::Pending,
+            state: State::Pending,
             amount_msat: onchain_msat(value),
             fee_msat: 0,
             detail: "waiting for a block".into(),
@@ -299,7 +302,7 @@ async fn deposit_paid<W: Wire>(
 
 /// Whether the refund `txid` made of a deposit was found in a block: its coin
 /// the wallet's, spent since or not.
-fn refund_found<W: Wire>(wallet: &Wallet<W>, txid: Txid) -> bool {
+pub fn refund_found<T: Transport>(wallet: &Wallet<T>, txid: Txid) -> bool {
     let coin = OutPoint::new(txid, 0);
     matches!(wallet.silent_coin_output(&coin), Ok(Some(_)))
         || matches!(wallet.silent_spent_at(&coin), Ok(Some(_)))
@@ -365,85 +368,6 @@ pub fn count_coins<W: Wire>(wallet: &Wallet<W>, balance: &mut Balance) -> Result
     }
     balance.moving += confirmed_moves(wallet, &reserved)?;
     Ok(())
-}
-
-/// The lines of the history on Bitcoin: each coin found (`times` has the time
-/// of its block, if learned), and each move to notes.
-pub fn activities<W: Wire>(
-    wallet: &Wallet<W>,
-    times: &HashMap<u32, i64>,
-) -> Result<Vec<Activity>, Failure> {
-    let mut lines = Vec::new();
-    for coin in wallet.silent_coins()? {
-        lines.push(Activity {
-            id: coin.outpoint.to_string(),
-            kind: Kind::Onchain,
-            state: if coin.spending.is_some() {
-                Stage::Pending
-            } else {
-                Stage::Done
-            },
-            amount_msat: onchain_msat(coin.value),
-            fee_msat: 0,
-            detail: format!("block {}", coin.height),
-            // Its block's: until learned, with those under way first.
-            at: times.get(&coin.height).copied(),
-            memo: None,
-            from: None,
-            code: None,
-        });
-    }
-    // A move its hub never answered moved nothing.
-    for deposit in wallet.deposits()? {
-        if deposit.terms.is_none() && deposit.state != DepositState::Open {
-            continue;
-        }
-        if deposit.close && deposit.funding.is_none() && deposit.state == DepositState::Open {
-            continue;
-        }
-        let mut line = moved_activity(&deposit);
-        // Its refund made, not yet found in a block.
-        if let DepositState::Refunded(txid) = &deposit.state {
-            if !refund_found(wallet, *txid) {
-                line.detail = format!("refund {txid} on its way");
-            }
-        }
-        lines.push(line);
-    }
-    Ok(lines)
-}
-
-/// The ids of the notes' receipts that moves to notes made: shown as the
-/// move, not as a payment received.
-pub fn move_locks<W: Wire>(wallet: &Wallet<W>) -> Result<Vec<String>, Failure> {
-    Ok(wallet
-        .deposits()?
-        .into_iter()
-        .filter_map(|d| d.lock)
-        .collect())
-}
-
-/// The line of the history of a move of Bitcoin to notes.
-fn moved_activity(deposit: &Deposit) -> Activity {
-    let (state, detail) = match &deposit.state {
-        DepositState::Received => (Stage::Done, deposit.hub.clone()),
-        DepositState::Canceled(why) => (Stage::Failed, why.clone()),
-        DepositState::Refunded(txid) => (Stage::Failed, format!("refunded in {txid}")),
-        _ => (Stage::Pending, deposit.hub.clone()),
-    };
-    let pays = deposit.terms.as_ref().map_or(deposit.amount, |t| t.pays);
-    Activity {
-        id: deposit.hash.clone(),
-        kind: Kind::Moved,
-        state,
-        amount_msat: onchain_msat(deposit.amount),
-        fee_msat: onchain_msat(pays.saturating_sub(deposit.amount)),
-        detail,
-        at: Some(deposit.created_at),
-        memo: None,
-        from: None,
-        code: None,
-    }
 }
 
 /// Move the largest coin paid on Bitcoin, whole and alone, to notes: through
@@ -732,7 +656,8 @@ mod tests {
         let mut balance = Balance::default();
         count_coins(&wallet, &mut balance).unwrap();
         assert_eq!((balance.onchain, balance.moving), (50_000, 0));
-        let lines = activities(&wallet, &HashMap::from([(20, 1_700_000_000)])).unwrap();
+        let lines =
+            crate::history::history(&wallet, &HashMap::from([(20, 1_700_000_000)])).unwrap();
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].amount_msat, 50_000_000);
         assert_eq!(lines[0].detail, "block 20");
@@ -741,6 +666,64 @@ mod tests {
         // Nothing is found twice.
         let again = scan(&wallet, &chain, Some(5), SCAN_BATCH).await.unwrap();
         assert_eq!(again.found, 0);
+    }
+
+    /// The page reads what the desktop host serializes: the records are the
+    /// Android core's, so a line, its details and its notes are JSON as in
+    /// `apps/ui/test/fixtures.ts` (written from the same records).
+    #[tokio::test]
+    async fn a_coins_line_details_and_notes_serialize_as_the_desktop_host_does() {
+        use serde_json::json;
+
+        use crate::history::{details, history, notes_of};
+
+        let fake = Fake::new(Chain::new(10));
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        let chain = esplora(&fake);
+        wallet.watch_silent(None, 5).unwrap();
+        bitcoin_code(&wallet, None).unwrap();
+        assert!(history(&wallet, &HashMap::new()).unwrap().is_empty());
+        for _ in 0..4 {
+            fill(&fake);
+        }
+        pay_to(&wallet, &fake, 50_000);
+        for _ in 0..4 {
+            fill(&fake);
+        }
+        while scan(&wallet, &chain, Some(5), SCAN_BATCH)
+            .await
+            .unwrap()
+            .next
+            <= 18
+        {}
+        let lines = history(&wallet, &HashMap::from([(14, 1_700_000_000)])).unwrap();
+        assert_eq!(lines.len(), 1);
+        let id = lines[0].id.clone();
+        assert_eq!(
+            serde_json::to_value(&lines[0]).unwrap(),
+            json!({
+                "id": id, "kind": "onchain", "state": "done",
+                "amount_msat": 50_000_000, "fee_msat": 0, "detail": "block 14",
+                "at": 1_700_000_000, "memo": null, "from": null, "code": null,
+            })
+        );
+        let shown = details(&wallet, Kind::Onchain, id.clone(), 18).unwrap();
+        let value = serde_json::to_value(&shown).unwrap();
+        assert_eq!(value["type"], "coin");
+        assert_eq!(value["tx"]["height"], 14);
+        assert_eq!(value["vout"], 0);
+        assert_eq!(value["change"], false);
+        assert_eq!(value["moving"], json!(null));
+        let notes = notes_of(&wallet, Kind::Onchain, id).unwrap();
+        assert_eq!(
+            serde_json::to_value(&notes).unwrap(),
+            json!({"spent": [], "made": [], "paid": []})
+        );
+        // What is no line of the history is told as the host does.
+        let missing = details(&wallet, Kind::Sent, "none".into(), 0).unwrap_err();
+        assert_eq!(missing.json()["kind"], "invalid");
+        assert_eq!(missing.json()["message"], "nothing in the history is none");
     }
 
     #[tokio::test]
@@ -776,7 +759,7 @@ mod tests {
         let waiting = incoming(&wallet, &chain).await.unwrap();
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].amount_msat, 7_000_000);
-        assert!(matches!(waiting[0].state, Stage::Pending));
+        assert!(matches!(waiting[0].state, State::Pending));
         assert_eq!(waiting[0].id, format!("{}:0", tx.compute_txid()));
         // Once a block has it and a scan finds it, it is a coin, not a hint.
         fake.chain.lock().unwrap().mine(vec![tx]);

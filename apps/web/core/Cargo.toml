@@ -20,6 +20,9 @@ licash-wallet = { path = "../../../crates/licash-wallet" }
 # The Nostr protocol alone (announcements, mailboxes): the relays are reached
 # over the browser's WebSocket (src/relay.rs).
 licash-nostr = { path = "../../nostr", default-features = false }
+# The Android core's records and history, details and notes: its wallet
+# object, Tor and UniFFI stay out.
+licash-mobile = { path = "../../mobile/core", default-features = false }
 nostr = { version = "=0.45.9", default-features = false, features = ["std", "os-rng"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 # The wallet's own version: blocks, transactions and addresses of its chain.

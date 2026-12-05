@@ -831,8 +831,17 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "balance" false () => ops::balance(w()?.as_ref())?;
         "history" false () => {
             let times = WORKER.with_borrow(|worker| worker.times.clone());
-            ops::history(w()?.as_ref(), &times)?
+            crate::history::history(w()?.as_ref(), &times)?
         };
+        "details" false (kind: Kind, id: String) => {
+            let tip = WORKER.with_borrow(|worker| worker.scan.as_ref().map_or(0, |s| s.height));
+            crate::history::details(w()?.as_ref(), kind, id, tip)?
+        };
+        // The payment `id` made, to hand its payee again.
+        "handover" false (id: String) => {
+            serde_json::to_string(&w()?.payment(&id)?).map_err(Failure::failed)?
+        };
+        "notes_of" false (kind: Kind, id: String) => crate::history::notes_of(w()?.as_ref(), kind, id)?;
         "bitcoin_code" true (amount: Option<u64>) => {
             watching(None).await?;
             onchain::bitcoin_code(w()?.as_ref(), amount)?

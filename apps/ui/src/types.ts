@@ -876,12 +876,18 @@ export interface NoteLine {
   made_by: string;
   made_by_itself: boolean;
   spent_by: string | null;
+  /** Whether its hub can tell which payment it came from when it is spent. */
+  linking: "linked" | "unlinked" | "stays_linked";
+  /** Spent by a copy of the wallet, as its hub showed: never here. */
+  gone: boolean;
+  /** When the wallet got it, in seconds since the Unix epoch. */
+  added_at: number;
 }
 
 export interface NotesOf {
   spent: NoteLine[];
   made: NoteLine[];
-  paid: { to: "payee" | "itself" | "hub" | "closed"; hub: string; amount_msat: number; notes_msat: number[] }[];
+  paid: { to: "payee" | "itself" | "hub" | "kept"; hub: string; amount_msat: number; notes_msat: number[] }[];
 }
 
 // ---- What the desktop host keeps (U9) ----

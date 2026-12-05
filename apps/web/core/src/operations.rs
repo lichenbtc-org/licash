@@ -1,5 +1,9 @@
 //! Notes and Lightning operations of the worker's open wallet.
 
+use licash_mobile::{
+    history::{lightning_activity, lightning_invoice, received_activity},
+    LightningInvoice,
+};
 use licash_wallet::{Background, Error, Msat, Payable, PaymentCode, PaymentNote, Wallet};
 use serde_json::{json, Value};
 
@@ -7,7 +11,7 @@ use web_time::Instant;
 
 use std::collections::HashMap;
 
-use crate::{fetch::Fetch, health::Looked, nostr_ops::Nostr, onchain, views::*};
+use crate::{fetch::Fetch, health::Looked, history::history, nostr_ops::Nostr, onchain, views::*};
 
 pub type WebWallet = Wallet<Fetch>;
 pub const NO_PAYER: &str = "no swap provider pays Lightning invoices from a hub you trust now";
@@ -69,75 +73,6 @@ pub fn balance(wallet: &WebWallet) -> Result<Balance, Failure> {
     }
     onchain::count_coins(wallet, &mut balance)?;
     Ok(balance)
-}
-
-/// Everything paid and received, coins on Bitcoin not moved yet first, then
-/// the newest first; `times` are the times of the blocks of the coins found.
-pub fn history(wallet: &WebWallet, times: &HashMap<u32, i64>) -> Result<Vec<Activity>, Failure> {
-    let me = wallet.address();
-    let notes = wallet.payment_notes()?;
-    let mut history = Vec::new();
-    for sent in wallet.sends()? {
-        let kind = if sent.is_optimization(&me) {
-            Kind::Optimized
-        } else if sent.payee != me {
-            Kind::Sent
-        } else {
-            continue;
-        };
-        let (state, detail) = match sent.state {
-            licash_wallet::State::Done => (Stage::Done, sent.hub),
-            licash_wallet::State::Abandoned(why) => (Stage::Failed, why),
-            _ => (Stage::Pending, sent.hub),
-        };
-        let memo = notes.get(&sent.id).and_then(|n| n.text.clone());
-        history.push(Activity {
-            id: sent.id,
-            kind,
-            state,
-            amount_msat: sent.amount.msat(),
-            fee_msat: sent.fee.msat(),
-            detail,
-            at: Some(sent.created_at),
-            memo,
-            from: None,
-            code: None,
-        });
-    }
-    let invoices = wallet.invoices()?;
-    // A move's notes, and an invoice's, are received under its lock: shown as
-    // the move or the invoice.
-    let moves = onchain::move_locks(wallet)?;
-    let locks: std::collections::HashSet<_> = invoices
-        .iter()
-        .filter_map(|i| i.lock.as_ref())
-        .chain(moves.iter())
-        .collect();
-    history.extend(
-        wallet
-            .receipts()?
-            .iter()
-            .filter(|r| !locks.contains(&r.id))
-            .map(|r| received_activity(r, notes.get(&r.id))),
-    );
-    history.extend(
-        invoices
-            .iter()
-            .filter(|i| i.lock.is_some())
-            .map(invoice_activity),
-    );
-    for lock in wallet.locks()? {
-        if let Some(invoice) = lock
-            .invoice
-            .as_ref()
-            .or_else(|| lock.via.as_ref().map(|v| &v.invoice))
-        {
-            history.push(lightning_activity(&lock, invoice));
-        }
-    }
-    history.extend(onchain::activities(wallet, times)?);
-    history.sort_by_key(|activity| (activity.at.is_some(), std::cmp::Reverse(activity.at)));
-    Ok(history)
 }
 
 pub fn payment_code(wallet: &WebWallet, amount_msat: Option<u64>) -> Result<Code, Failure> {

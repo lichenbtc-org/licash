@@ -3,7 +3,9 @@
 use std::collections::HashSet;
 
 use licash::spend::ChainProfile;
-use licash_wallet::{Msat, PaymentCode, PaymentNote};
+use licash_wallet::{Msat, PaymentCode};
+
+pub use licash_mobile::{Activity, Details, Kind, LicashError, NotesOf, State};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use url::Url;
@@ -98,6 +100,41 @@ impl Failure {
     }
 }
 
+impl From<LicashError> for Failure {
+    fn from(error: LicashError) -> Self {
+        let reason = error.to_string();
+        match error {
+            LicashError::Invalid { .. } => Self::Invalid { reason },
+            LicashError::Unavailable { .. } => Self::Unavailable { reason },
+            LicashError::Pending { .. } => Self::Pending { reason },
+            LicashError::Insufficient {
+                needed_msat,
+                available_msat,
+            } => Self::Insufficient {
+                needed_msat,
+                available_msat,
+            },
+            LicashError::UnknownHub { url } => Self::UnknownHub { url },
+            LicashError::FeesRaised { hub } => Self::FeesRaised { hub },
+            LicashError::FeeRose {
+                who,
+                agreed_msat,
+                asked_msat,
+                reason,
+            } => Self::FeeRose {
+                who,
+                agreed_msat,
+                asked_msat,
+                reason,
+            },
+            LicashError::NoteUnkept { hub } => Self::NoteUnkept { hub },
+            LicashError::Failed { .. } => Self::Failed { reason },
+            // The web wallet has no Tor: nothing it does is meant to need it.
+            LicashError::NeedsTor => Self::Invalid { reason },
+        }
+    }
+}
+
 impl From<rusqlite::Error> for Failure {
     fn from(error: rusqlite::Error) -> Self {
         Self::failed(error)
@@ -132,28 +169,6 @@ impl From<licash_wallet::Error> for Failure {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Stage {
-    Done,
-    Pending,
-    Failed,
-}
-
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    Sent,
-    Received,
-    Lightning,
-    Invoice,
-    Optimized,
-    /// Bitcoin moved into notes.
-    Moved,
-    /// A coin found on Bitcoin.
-    Onchain,
-}
-
 /// The last look in blocks for payments, as the desktop host tells it
 /// (`Scan` in `types.ts`).
 #[derive(Clone, Serialize)]
@@ -164,20 +179,6 @@ pub struct Scan {
     pub tweaks: bool,
     pub found: u32,
     pub found_value: u64,
-}
-
-#[derive(Clone, Serialize)]
-pub struct Activity {
-    pub id: String,
-    pub kind: Kind,
-    pub state: Stage,
-    pub amount_msat: u64,
-    pub fee_msat: u64,
-    pub detail: String,
-    pub at: Option<i64>,
-    pub memo: Option<String>,
-    pub from: Option<String>,
-    pub code: Option<String>,
 }
 
 #[derive(Default, Serialize)]
@@ -372,17 +373,6 @@ pub struct ViaProvider {
     pub refund_blocks: u32,
 }
 
-#[derive(Serialize)]
-pub struct LightningInvoice {
-    pub hash: String,
-    pub hub: String,
-    pub amount_msat: u64,
-    pub request: Option<String>,
-    pub asks_msat: Option<u64>,
-    pub state: Stage,
-    pub reason: Option<String>,
-}
-
 #[derive(Default, Deserialize, Serialize)]
 pub struct LnurlPay {
     pub payee: String,
@@ -416,117 +406,6 @@ impl From<LnurlPay> for licash_wallet::LnurlPayRequest {
             callback: pay.callback,
             metadata: pay.metadata,
         }
-    }
-}
-
-pub fn received_activity(
-    received: &licash_wallet::Received,
-    note: Option<&PaymentNote>,
-) -> Activity {
-    let from = note.and_then(|n| n.from.clone()).map(|licash| PaymentCode {
-        address: None,
-        amount: None,
-        silent: None,
-        licash: Some(licash),
-    });
-    Activity {
-        id: received.id.clone(),
-        kind: Kind::Received,
-        state: Stage::Done,
-        amount_msat: received.amount.msat(),
-        fee_msat: 0,
-        detail: received.hub.clone(),
-        at: Some(received.received_at),
-        memo: note.and_then(|n| n.text.clone()),
-        from: from.map(|code| code.to_string()),
-        code: None,
-    }
-}
-
-pub fn lightning_activity(lock: &licash_wallet::Lock, invoice: &str) -> Activity {
-    use licash_wallet::LockState;
-    let payable = licash_wallet::Payable::read(invoice).ok();
-    let asked = payable
-        .as_ref()
-        .map_or(lock.amount, |p| p.amount)
-        .min(lock.amount);
-    let expected = lock.amount - asked + lock.fee;
-    let (state, detail, fee) = match &lock.state {
-        LockState::Paid(_) => (
-            Stage::Done,
-            lock.hub.clone(),
-            lock.cost.map_or(expected, |c| c.saturating_sub(asked)),
-        ),
-        LockState::Refunded => (
-            Stage::Failed,
-            lock.failure.clone().unwrap_or_else(|| "refunded".into()),
-            lock.cost.unwrap_or_default(),
-        ),
-        LockState::Abandoned(why) => (Stage::Failed, why.clone(), Msat::ZERO),
-        LockState::Locked if lock.via.is_some() && lock.failure.is_some() => (
-            Stage::Pending,
-            format!(
-                "not paid ({}): back after block {}",
-                lock.failure.as_deref().unwrap_or_default(),
-                lock.expiry
-            ),
-            expected,
-        ),
-        _ => (Stage::Pending, lock.hub.clone(), expected),
-    };
-    Activity {
-        id: lock.id.clone(),
-        kind: Kind::Lightning,
-        state,
-        amount_msat: asked.msat(),
-        fee_msat: fee.msat(),
-        detail,
-        at: Some(lock.created_at),
-        memo: payable.and_then(|p| p.description),
-        from: None,
-        code: None,
-    }
-}
-
-pub fn lightning_invoice(
-    invoice: &licash_wallet::Invoice,
-    waiting: Option<String>,
-) -> LightningInvoice {
-    use licash_wallet::InvoiceState;
-    let (state, reason) = match &invoice.state {
-        InvoiceState::Received => (Stage::Done, None),
-        InvoiceState::Canceled(why) => (Stage::Failed, Some(why.clone())),
-        _ => (Stage::Pending, waiting),
-    };
-    let request = invoice.request.clone();
-    let asks_msat = request
-        .as_deref()
-        .and_then(|s| licash_wallet::Payable::read(s).ok())
-        .map(|p| p.amount.msat());
-    LightningInvoice {
-        hash: invoice.hash.clone(),
-        hub: invoice.hub.clone(),
-        amount_msat: invoice.amount.msat(),
-        request,
-        asks_msat,
-        state,
-        reason,
-    }
-}
-
-pub fn invoice_activity(invoice: &licash_wallet::Invoice) -> Activity {
-    let shown = lightning_invoice(invoice, None);
-    Activity {
-        id: shown.hash,
-        kind: Kind::Invoice,
-        state: shown.state,
-        amount_msat: shown.amount_msat,
-        fee_msat: 0,
-        detail: shown.reason.unwrap_or(shown.hub),
-        at: Some(invoice.received_at.unwrap_or(invoice.created_at)),
-        memo: invoice.memo.clone(),
-        from: None,
-        code: None,
     }
 }
 
@@ -588,27 +467,6 @@ mod tests {
 
     #[test]
     fn view_keys_match_the_ui() {
-        let receipt = licash_wallet::Received {
-            id: "p".into(),
-            hub: "hub".into(),
-            amount: Msat::from_msat(3),
-            received_at: 21,
-        };
-        keys(
-            received_activity(&receipt, None),
-            &[
-                "id",
-                "kind",
-                "state",
-                "amount_msat",
-                "fee_msat",
-                "detail",
-                "at",
-                "memo",
-                "from",
-                "code",
-            ],
-        );
         keys(
             Balance::default(),
             &[
@@ -688,26 +546,6 @@ mod tests {
         keys(
             ViaProvider::default(),
             &["url", "name", "fee_msat", "lock_fee_msat", "refund_blocks"],
-        );
-        keys(
-            LightningInvoice {
-                hash: "hash".into(),
-                hub: "hub".into(),
-                amount_msat: 2,
-                request: None,
-                asks_msat: None,
-                state: Stage::Pending,
-                reason: None,
-            },
-            &[
-                "hash",
-                "hub",
-                "amount_msat",
-                "request",
-                "asks_msat",
-                "state",
-                "reason",
-            ],
         );
         keys(
             LnurlPay::default(),
