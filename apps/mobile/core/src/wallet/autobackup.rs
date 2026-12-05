@@ -1092,6 +1092,60 @@ mod tests {
         );
     }
 
+    /// The browser's wallet reads and writes these files with the functions of
+    /// `crate::snapshot`: what this wallet writes they unpack, and what they
+    /// pack and seal this wallet finds and restores.
+    #[test]
+    fn the_files_are_those_of_the_shared_snapshot_functions_both_ways() {
+        let dir = tempfile::tempdir().unwrap();
+        let (outbox, folder) = (dir.path().join("outbox"), dir.path().join("folder"));
+        fs::create_dir_all(&folder).unwrap();
+        let w = wallet(&dir.path().join("w"));
+        let phrase = w.backup_phrase().unwrap();
+        fs::write(w.dir.join("contacts.json"), b"[]").unwrap();
+        let run = publish(&w, &outbox, &folder, 1_000).unwrap();
+        let seed = seed_of(&phrase).unwrap();
+        let keys = Keys::of(&seed, "regtest");
+
+        // Written here, read by the shared functions: its database whole.
+        let written = fs::read(folder.join(run.write.last().unwrap())).unwrap();
+        let unpacked = crate::snapshot::unpack(&keys, &written, "regtest", 1 << 30).unwrap();
+        assert_eq!(unpacked.manifest.generation, run.generation);
+        assert_eq!(unpacked.files["contacts.json"], b"[]");
+        assert!(unpacked.files["wallet.sqlite"].starts_with(b"SQLite format 3"));
+
+        // Packed and sealed by them, as the web writes one: found and restored here.
+        let files: Vec<(String, Vec<u8>)> = unpacked.files.into_iter().collect();
+        let generation = run.generation + 1;
+        let plain = pack(&files, "regtest", generation, 2, Vec::new()).unwrap();
+        let writer = [4, 3, 2, 1];
+        let sealed = keys
+            .seal_with(SNAPSHOT, generation, writer, [6; NONCE], &plain)
+            .unwrap();
+        fs::write(folder.join(snapshot_name(generation, &writer)), sealed).unwrap();
+        let found = find_backup(
+            phrase.clone(),
+            Network::Regtest,
+            folder.display().to_string(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (found.generation, found.made_at, found.writers),
+            (generation, 2, 2)
+        );
+        let restored = Wallet::from_backup(
+            dir.path().join("restored").display().to_string(),
+            phrase.clone(),
+            Network::Regtest,
+            folder.display().to_string(),
+            generation,
+            None,
+        )
+        .unwrap();
+        assert_eq!(restored.backup_phrase().unwrap(), phrase);
+    }
+
     #[test]
     fn an_interrupted_run_never_reuses_its_generation_nor_counts_as_published() {
         let dir = tempfile::tempdir().unwrap();
