@@ -55,11 +55,11 @@ export function StoredWallet(props: { state: HostState; page: "unlock" | "partia
       <TopBar title="Unlock your wallet" />
       <label class="field">
         Password
-        <input type="password" autoComplete="current-password" value={password} onInput={(e) => setPassword(e.currentTarget.value)} />
+        <input type="password" autoComplete="current-password" value={password} onInput={(e) => setPassword(e.currentTarget.value)} data-testid="password" />
       </label>
       {failure ? <Problem title="Couldn't unlock the wallet" failure={failure} /> : null}
       <div class="buttons">
-        <Button label="Unlock" onClick={unlock} disabled={!password} />
+        <Button label="Unlock" onClick={unlock} disabled={!password} testid="unlock-button" />
         <Button label="Forgot the password? Restore with the 24 words" kind="quiet" onClick={restore} />
       </div>
     </main>

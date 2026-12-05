@@ -1,0 +1,50 @@
+// The regtest stack of apps/e2e/docker-compose.yml, as the browser tests
+// reach what lies outside the wallet: the Lightning node paying and
+// being paid, and the chain.
+
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+const file = fileURLToPath(new URL("../../e2e/docker-compose.yml", import.meta.url));
+const project = process.env.LICASH_E2E_PROJECT ?? "licash-e2e";
+
+function compose(args: string[]): string {
+  return execFileSync("docker", ["compose", "-p", project, "-f", file, ...args], {
+    encoding: "utf8",
+    maxBuffer: 16 << 20,
+  });
+}
+
+function lncli(node: string, args: string[]): string {
+  return compose(["exec", "-T", node, "lncli", "--network=regtest", ...args]);
+}
+
+export const OUTSIDE = "outside-ln";
+
+/** An invoice of `node` for `sat`: its request and hash. */
+export function invoice(node: string, sat: number): { request: string; hash: string } {
+  const added = JSON.parse(lncli(node, ["addinvoice", "--amt", String(sat)]));
+  return { request: added.payment_request, hash: added.r_hash };
+}
+
+/**
+ * Whether `node` paid `request`, in the background: the payment waits for
+ * the wallet to take it, which the page does meanwhile.
+ */
+export async function pay(node: string, request: string): Promise<boolean> {
+  const args = ["compose", "-p", project, "-f", file, "exec", "-T", node, "lncli", "--network=regtest",
+    "payinvoice", "--force", "--json", "--timeout=3m", request];
+  try {
+    const { stdout } = await promisify(execFile)("docker", args, { maxBuffer: 16 << 20 });
+    return stdout.includes('"SUCCEEDED"');
+  } catch (e) {
+    // lncli exits non-zero on a failed payment, with its answer on stdout.
+    return String((e as { stdout?: string }).stdout ?? "").includes('"SUCCEEDED"');
+  }
+}
+
+/** Where `node`'s invoice of `hash` stands, such as SETTLED. */
+export function invoiceState(node: string, hash: string): string {
+  return JSON.parse(lncli(node, ["lookupinvoice", hash])).state;
+}

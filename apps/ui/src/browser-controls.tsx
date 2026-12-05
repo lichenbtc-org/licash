@@ -27,11 +27,11 @@ export function PasswordFields(props: {
       <p class="hint">This password unlocks the wallet in this browser. Only your 24 words can reset it.</p>
       <label class="field">
         Password (at least 8 characters)
-        <input type="password" autoComplete="new-password" value={props.password} onInput={(e) => props.setPassword(e.currentTarget.value)} />
+        <input type="password" autoComplete="new-password" value={props.password} onInput={(e) => props.setPassword(e.currentTarget.value)} data-testid="password" />
       </label>
       <label class="field">
         Repeat the password
-        <input type="password" autoComplete="new-password" value={props.repeated} onInput={(e) => props.setRepeated(e.currentTarget.value)} />
+        <input type="password" autoComplete="new-password" value={props.repeated} onInput={(e) => props.setRepeated(e.currentTarget.value)} data-testid="password-repeat" />
       </label>
       {props.repeated && props.password !== props.repeated ? <p class="hint">The passwords must match.</p> : null}
     </Group>

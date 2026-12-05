@@ -1,0 +1,176 @@
+// The web wallet in a browser, against the regtest stack of apps/e2e: what
+// a person sees creating a wallet, getting paid and paying over Lightning
+// and in Licash, unlocking it, and opening it twice. One story, in order.
+
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { invoice, invoiceState, OUTSIDE, pay } from "../stack";
+
+const HUB = "http://127.0.0.1:38338";
+const PASSWORD = "correct horse battery";
+const MINUTE = 60_000;
+
+test.describe.configure({ mode: "serial" });
+
+let browser: Browser;
+let alice: BrowserContext;
+let bob: BrowserContext;
+let a: Page;
+let b: Page;
+let aliceBalance = 0;
+/** What the pages said wrong: CSP violations, console errors, uncaught errors. */
+const problems: string[] = [];
+
+/** Watch `page` and its workers for what no page of the wallet should say. */
+async function watch(context: BrowserContext, who: string) {
+  await context.addInitScript(() => {
+    // The worker has its own scope: its violations come through its console.
+    addEventListener("securitypolicyviolation", (e) =>
+      console.error(`CSP violation: ${e.violatedDirective} blocked ${e.blockedURI}`),
+    );
+  });
+  const note = (what: string) => problems.push(`${who}: ${what}`);
+  context.on("page", (page) => {
+    page.on("console", (m) => m.type() === "error" && note(`console: ${m.text()}`));
+    page.on("pageerror", (e) => note(`page error: ${e.message}`));
+    page.on("worker", (w) => w.on("console", (m) => m.type() === "error" && note(`worker console: ${m.text()}`)));
+  });
+}
+
+async function balanceOf(page: Page): Promise<number> {
+  const text = (await page.getByTestId("balance").textContent()) ?? "";
+  return /\d/.test(text) ? Number(text.replace(/\D/g, "")) : Number.NaN;
+}
+
+/** What the wallet at `balance` has spent since flow 2's. */
+const spent = (balance: number) => aliceBalance - balance;
+
+/** A wallet made on regtest in `page`, with hub 1 added, on Home. */
+async function makeWallet(page: Page) {
+  await page.goto("/");
+  await page.getByTestId("network-regtest").check();
+  await page.getByTestId("password").fill(PASSWORD);
+  await page.getByTestId("password-repeat").fill(PASSWORD);
+  await page.getByTestId("create").click();
+  await expect(page.getByTestId("words")).toBeVisible({ timeout: MINUTE });
+  const words = await page.getByTestId("words").locator("li").allTextContents();
+  expect(words).toHaveLength(24);
+  expect(words.every((w) => /^[a-z]+$/.test(w))).toBe(true);
+  await page.getByTestId("wrote-them").click();
+  await page.getByTestId("hub-url").fill(HUB);
+  await page.getByTestId("add-hub-button").click();
+  await expect(page.getByTestId("hub-added")).toContainText("127.0.0.1:38338");
+  await page.getByTestId("hubs-done").click();
+  await expect(page.getByTestId("home")).toBeVisible();
+  await expect(page.getByTestId("test-only")).toContainText("regtest");
+}
+
+test.beforeAll(async ({ browser: launched }) => {
+  browser = launched;
+  alice = await browser.newContext();
+  bob = await browser.newContext();
+  await watch(alice, "alice");
+  await watch(bob, "bob");
+  a = await alice.newPage();
+  b = await bob.newPage();
+});
+
+test.afterAll(async () => {
+  await alice.close();
+  await bob.close();
+});
+
+test.afterEach(() => {
+  expect(problems).toEqual([]);
+});
+
+test("1. a wallet is made on regtest, its words shown, a hub added", async () => {
+  await makeWallet(a);
+  await expect.poll(() => balanceOf(a)).toBe(0);
+});
+
+test("2. a wallet is paid over Lightning", async () => {
+  test.setTimeout(6 * MINUTE);
+  await a.getByTestId("to-receive").click();
+  await a.getByTestId("way-lightning").click();
+  await a.getByTestId("amount").fill("20000");
+  await a.getByTestId("ask-invoice").click();
+  const request = (await a.getByTestId("invoice-text").textContent()) ?? "";
+  expect(request).toMatch(/^lnbcrt/);
+  const paying = pay(OUTSIDE, request);
+  await expect(a.getByTestId("outcome")).toContainText("Received", { timeout: 4 * MINUTE });
+  expect(await paying, "the outside node's payment").toBe(true);
+  await a.getByTestId("back").click();
+  await expect.poll(() => balanceOf(a), { timeout: 3 * MINUTE }).toBeGreaterThan(19_000);
+  aliceBalance = await balanceOf(a);
+  expect(aliceBalance).toBeLessThanOrEqual(20_000);
+});
+
+test("3. a wallet pays a Lightning invoice", async () => {
+  test.setTimeout(6 * MINUTE);
+  const { request, hash } = invoice(OUTSIDE, 2_000);
+  await a.getByTestId("to-send").click();
+  await a.getByTestId("pay-to").fill(request);
+  await a.getByTestId("continue").click();
+  await expect(a.getByTestId("send-review")).toBeVisible({ timeout: MINUTE });
+  await a.getByTestId("pay").click();
+  await expect(a.getByTestId("send-done")).toBeVisible({ timeout: 2 * MINUTE });
+  await expect.poll(() => invoiceState(OUTSIDE, hash), { timeout: 3 * MINUTE }).toBe("SETTLED");
+  await a.getByTestId("done").click();
+  // The note locked is whole: its change is back once the swap settles.
+  await expect
+    .poll(async () => spent(await balanceOf(a)), { timeout: 3 * MINUTE })
+    .toBeGreaterThanOrEqual(2_000);
+  await expect.poll(async () => spent(await balanceOf(a)), { timeout: 3 * MINUTE }).toBeLessThanOrEqual(2_100);
+  aliceBalance -= spent(await balanceOf(a));
+});
+
+test("4. a wallet pays another in Licash", async () => {
+  test.setTimeout(6 * MINUTE);
+  await makeWallet(b);
+  await b.getByTestId("to-receive").click();
+  const code = (await b.getByTestId("address").textContent()) ?? "";
+  expect(code.length).toBeGreaterThan(20);
+
+  await a.getByTestId("to-send").click();
+  await a.getByTestId("pay-to").fill(code);
+  await a.getByTestId("continue").click();
+  await a.getByTestId("amount").fill("3000");
+  await a.getByTestId("review").click();
+  await expect(a.getByTestId("send-review")).toBeVisible({ timeout: MINUTE });
+  await a.getByTestId("pay").click();
+  await expect(a.getByTestId("send-done")).toBeVisible({ timeout: 2 * MINUTE });
+  await expect(a.getByTestId("outcome")).toContainText("Sent");
+  await a.getByTestId("done").click();
+
+  await b.getByTestId("back").click();
+  await expect.poll(() => balanceOf(b), { timeout: 3 * MINUTE }).toBe(3_000);
+  await expect
+    .poll(async () => aliceBalance - (await balanceOf(a)), { timeout: MINUTE })
+    .toBeGreaterThanOrEqual(3_000);
+  aliceBalance = await balanceOf(a);
+});
+
+test("5. a locked wallet opens only with its password", async () => {
+  await a.reload();
+  await expect(a.getByTestId("unlock")).toBeVisible({ timeout: MINUTE });
+  await a.getByTestId("password").fill("not the password");
+  await a.getByTestId("unlock-button").click();
+  await expect(a.getByTestId("problem")).toContainText("wrong password");
+  await expect(a.getByTestId("home")).toHaveCount(0);
+  await a.getByTestId("password").fill(PASSWORD);
+  await a.getByTestId("unlock-button").click();
+  await expect(a.getByTestId("home")).toBeVisible({ timeout: MINUTE });
+  await expect.poll(() => balanceOf(a)).toBe(aliceBalance);
+});
+
+test("6. a wallet open in a tab is not opened in another", async () => {
+  const second = await alice.newPage();
+  await second.goto("/");
+  await expect(second.getByRole("heading", { name: "Licash is open in another tab" })).toBeVisible();
+  await second.close();
+  await expect(a.getByTestId("home")).toBeVisible();
+});
+
+test("7. no page broke its content security policy", async () => {
+  expect(problems).toEqual([]);
+});

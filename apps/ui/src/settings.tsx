@@ -73,7 +73,7 @@ export function Settings(props: { back: () => void; state: HostState }) {
             } catch (e) {
               setFailure(failureOf(e));
             }
-          }} />
+          }} testid="lock" />
           <EraseWallet />
         </Group>
       ) : null}

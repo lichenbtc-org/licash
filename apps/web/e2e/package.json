@@ -1,0 +1,14 @@
+{
+  "name": "licash-web-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "^24.0.0",
+    "typescript": "^7.0.2"
+  }
+}
