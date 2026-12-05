@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { contract, contractQuote, exits, forceFees, recovery, safety } from "./fixtures";
+import { contract, contractQuote, exits, forceFees, hubWithFixedVault, hubWithVaults, recovery, safety } from "./fixtures";
 import {
   balanceHub,
   blocksSpan,
@@ -18,18 +18,21 @@ import {
   notOffered,
   renewing,
   safetyStatus,
+  smallestContract,
   setupStep,
   suggestProtecting,
   transferred,
   vaultStep,
   DEFAULT_EXIT_MARGIN,
 } from "../src/vault-logic";
-import type { Balance, Contract, Hub } from "../src/types";
+import type { Balance, Contract, Contracts, ContractRange, Hub } from "../src/types";
 import { balance, found } from "./fixtures";
 
 const protecting = (over: Partial<Contract> = {}): Contract => ({ ...contract, state: { type: "protecting" }, step: null, transfer: null, ...over });
 const range = contractQuote.range!;
-const hubWith = (over: Partial<Hub> = {}): Hub => ({ ...found[0]!.hub, url: "https://hub.example", contracts: { mock: false, range }, ...over });
+/** A hub's vaults as the host sends them (the Rust record, tests/view.rs), of `range`. */
+const terms = (r: ContractRange, over: Partial<Contracts> = {}): Contracts => ({ ...hubWithVaults.contracts!, range: r, ...over });
+const hubWith = (over: Partial<Hub> = {}): Hub => ({ ...found[0]!.hub, url: "https://hub.example", contracts: terms(range), ...over });
 
 describe("a vault as a card", () => {
   test("says where it stands and how long it has", () => {
@@ -119,11 +122,18 @@ describe("coverage", () => {
     const after = coverAfter(now, 100_000, 20_000);
     expect(after).toMatchObject({ held: 100_000, covered: 100_000, missing: 0, caps: 100_000 });
   });
+  test("the smallest vault is the range's least cap, else the one fixed vault's (Coverage.kt smallestContract)", () => {
+    expect(smallestContract(hubWithVaults)).toBe(10_000);
+    expect(smallestContract(hubWithFixedVault)).toBe(10_000);
+    expect(smallestContract({ ...hubWithFixedVault, contracts: { ...hubWithFixedVault.contracts!, cap: 77_000 } })).toBe(77_000);
+    expect(smallestContract({ ...hubWithVaults, contracts: null })).toBeNull();
+    expect(smallestContract(undefined)).toBeNull();
+  });
   test("protecting is suggested from the smallest vault, unless dismissed", () => {
     const c = hubCover("h", { ...holding, hub: "h" }, [], []);
-    expect(suggestProtecting(c, hubWith({ contracts: { mock: false, range: { ...range, min_cap: 50_000 } } }), null)).toBe(true);
-    expect(suggestProtecting(c, hubWith({ contracts: { mock: false, range: { ...range, min_cap: 90_000 } } }), null)).toBe(false);
-    expect(suggestProtecting(c, hubWith({ contracts: { mock: false, range: { ...range, min_cap: 50_000 } } }), 80_000)).toBe(false);
+    expect(suggestProtecting(c, hubWith({ contracts: terms({ ...range, min_cap: 50_000 }) }), null)).toBe(true);
+    expect(suggestProtecting(c, hubWith({ contracts: terms({ ...range, min_cap: 90_000 }) }), null)).toBe(false);
+    expect(suggestProtecting(c, hubWith({ contracts: terms({ ...range, min_cap: 50_000 }) }), 80_000)).toBe(false);
     expect(suggestProtecting(c, hubWith({ contracts: null }), null)).toBe(false);
   });
 });
@@ -137,8 +147,12 @@ describe("a first vault", () => {
     const need = (range.reserve + range.fee) * 1000;
     expect(balanceHub([hubWith()], need + 1)).toBe("https://hub.example");
     expect(balanceHub([hubWith()], need)).toBeNull();
-    expect(balanceHub([hubWith({ contracts: { mock: false, range, full: true } })], need * 10)).toBeNull();
+    expect(balanceHub([hubWith({ contracts: terms(range, { full: true }) })], need * 10)).toBeNull();
     expect(balanceHub([hubWith({ contracts: null })], need * 10)).toBeNull();
+  });
+  test("a hub fixing its terms has no range to pay for a vault from the balance with (Funding.kt balanceHub)", () => {
+    expect(balanceHub([hubWithFixedVault], 10_000_000)).toBeNull();
+    expect(balanceHub([hubWithFixedVault, hubWith()], (range.reserve + range.fee) * 1000 + 1)).toBe("https://hub.example");
   });
   test("where the funding stands", () => {
     const b = (over: Partial<Balance>): Balance => ({ ...balance, onchain: 0, kept: 0, ...over });

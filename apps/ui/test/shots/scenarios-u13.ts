@@ -9,6 +9,7 @@ import { history as lines, moveQuote } from "../fixtures";
 import type { HostState } from "../../src/types";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
+import { scenariosU14 } from "./scenarios-u14";
 
 const HUB = "https://hub.mutinynet.example.org";
 const HUB2 = "https://hub2.mutinynet.example.org";
@@ -151,3 +152,5 @@ export const scenariosU13: Record<string, Scenario> = {
     await page.getByTestId("protection-reserve").waitFor();
   }),
 };
+
+Object.assign(scenariosU13, scenariosU14);

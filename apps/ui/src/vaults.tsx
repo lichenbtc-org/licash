@@ -22,6 +22,7 @@ import { FIXED_PART, bitcoinLink, explorerAddressLink, sendSub } from "./send-lo
 import {
   FIRST_DEPOSIT,
   SETUP_STEPS,
+  atBlock,
   balanceHub,
   blockSeconds,
   blocksSpan,
@@ -43,6 +44,7 @@ import {
   marginOf,
   notOffered,
   safetyStatus,
+  sameHub,
   setupStep,
   stageSays,
   suggestProtecting,
@@ -188,10 +190,13 @@ export function Vaults() {
 // ---- Cards ----
 
 /** The vaults, one card each, those protecting first; nothing while there are none. */
-export function VaultCards() {
-  const contracts = useAnswer<Contract[]>("contracts");
+export function VaultCards(props: { hub?: string } = {}) {
+  const all = useAnswer<Contract[]>("contracts");
   const recoveries = useAnswer<Recovery[]>("recoveries");
+  const contracts = all && props.hub ? all.filter((c) => sameHub(c.hub, props.hub!)) : all;
   if (!contracts) return null;
+  // Of one hub, as its page shows them: none, nothing said.
+  if (props.hub && !contracts.length) return null;
   const order = (c: Contract) => (isLive(c) ? 0 : c.state.type === "ending" ? 1 : 2);
   const shown = [...contracts].sort((a, b) => order(a) - order(b) || b.created_at - a.created_at);
   if (!shown.length) {
@@ -291,8 +296,8 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
               {advanced ? (
                 <>
                   <Line label="Paid from" value={`A coin of ${sat(c.paid_from)}`} />
-                  <Line label="Protects until" value={`Block ${digits(c.protects_until)}`} />
-                  <Line label="Closes at" value={`Block ${digits(c.closes_at)}`} />
+                  <Line label="Protects until" value={atBlock(c.protects_until, height, secs, Date.now() / 1000)} />
+                  <Line label="Closes at" value={atBlock(c.closes_at, height, secs, Date.now() / 1000)} />
                   {c.funding ? <Line label="Funding" value={<span class="mono">{c.funding.slice(0, 16)}…</span>} /> : null}
                   <Line label="Id" value={<span class="mono">{c.id.slice(0, 16)}…</span>} />
                 </>
@@ -384,25 +389,42 @@ function Forced(props: { r: Recovery; advanced: boolean; height: number; secs: n
   return (
     <>
       <Line label="Claimed" value={sat(r.claimed)} testid="recovery-claimed" />
-      {r.corrected !== null ? <Line label="Owed, the hub says" value={sat(r.corrected)} testid="recovery-corrected" /> : null}
+      {r.corrected !== null ? (
+        <>
+          <Line label="Owed, the hub says" value={sat(r.corrected)} testid="recovery-corrected" />
+          <Say text="Before reserves and Bitcoin fees." />
+        </>
+      ) : null}
       {r.received !== null ? (
         <>
           <Line label="Back onchain" value={sat(r.received)} testid="recovery-received" />
           <Say text="Your claim with your reserve, after Bitcoin fees." />
         </>
       ) : null}
-      {r.fee_capped ? <Line label="Stopped by" value="The fee its reserve pays" testid="recovery-fee-capped" /> : r.error ? <Line label="Stopped by" value={r.error} /> : null}
-      {props.advanced
-        ? ([
-            ["Request", r.request],
-            ["Claim", r.publication],
-            ["Payback", r.timeout],
-            ["Hub's answer", r.response],
-            ["Hub's proof", r.assertion],
-            ["Sweep", r.sweep],
-            ["Fold", r.fold],
-          ] as const).map(([label, v]) => (v ? <Line key={label} label={label} value={short(v)} /> : null))
-        : null}
+      {r.stage === "answered" && props.height > 0 && r.deadline !== null ? <Line label="Hub's time left to prove" value={`${Math.max(0, r.deadline - props.height)} blocks`} /> : null}
+      {r.fee_capped ? (
+        <>
+          <Line label="Stopped by" value="The fee its reserve pays" testid="recovery-fee-capped" />
+          {props.advanced && r.error ? <Say text={r.error} /> : null}
+        </>
+      ) : r.error ? (
+        <Line label="Stopped by" value={r.error} />
+      ) : null}
+      {props.advanced ? (
+        <>
+          {r.next_at !== null ? <Line label="Next step at" value={atBlock(r.next_at, props.height, props.secs, Date.now() / 1000)} /> : null}
+          {r.request ? <Line label="Request" value={short(r.request)} /> : null}
+          {r.publication ? <Line label="Claim" value={short(r.publication)} /> : null}
+          {r.timeout ? <Line label="Payback" value={short(r.timeout)} /> : null}
+          {r.response ? <Line label="Hub's answer" value={short(r.response)} /> : null}
+          {r.deadline !== null ? <Line label="Hub proves by" value={atBlock(r.deadline, props.height, props.secs, Date.now() / 1000)} /> : null}
+          {r.assertion ? <Line label="Hub's proof" value={short(r.assertion)} /> : null}
+          {/* On a timeout, its payback is its payout: said once. */}
+          {r.payout && r.payout !== r.timeout ? <Line label="Payout" value={short(r.payout)} /> : null}
+          {r.sweep ? <Line label="Sweep" value={short(r.sweep)} /> : null}
+          {r.fold ? <Line label="Fold" value={short(r.fold)} /> : null}
+        </>
+      ) : null}
       <div class="vault-actions">
         {r.fee_capped ? <Button label="Allow a higher fee" kind="quiet" small onClick={() => props.sheet("allow")} testid="allow-publication-fee" /> : null}
         {plain.revocable ? <Button label="Cancel closing" kind="danger" small onClick={() => props.sheet("giveup")} testid="give-up-recovery" /> : null}
@@ -591,7 +613,7 @@ function Protect() {
         {(hubs ?? []).map((h) => {
           const t = h.contracts;
           const c = hubCover(h.url, holdings?.find((x) => x.hub === h.url), contracts ?? [], notes ?? []);
-          const why = !t ? "It opens no vaults." : t.full ? "Full right now: it opens no more." : (c.says ?? `Covers ${digits(t.range.min_cap)} to ${digits(t.range.max_cap)} sat`);
+          const why = !t ? "It opens no vaults." : t.full ? "Full right now: it opens no more." : (c.says ?? (t.range ? `Covers ${digits(t.range.min_cap)} to ${digits(t.range.max_cap)} sat` : `Covers up to ${digits(t.cap)} sat`));
           return <Entry key={h.url} title={shortHost(h.url)} tooltip={host(h.url)} sub={why} icon="bank" onClick={t && !t.full ? () => setPicked(h.url) : undefined} testid="protect-hub" />;
         })}
       </Group>
@@ -747,7 +769,7 @@ function Fund() {
   const deposit = FIRST_DEPOSIT;
   const coming = Math.floor((state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0) / 1000);
   const at: FundingStage = fundingStage(contracts ?? [], balance, coming, false);
-  const range = hubs?.find((h) => h.contracts)?.contracts?.range ?? null;
+  const range = hubs?.find((h) => h.contracts?.range)?.contracts?.range ?? null;
   const split = range ? depositSplit(deposit, range) : null;
   const from = balanceHub(hubs ?? [], balance?.notes_msat ?? 0);
   const marks: [FundingStage, string][] = [

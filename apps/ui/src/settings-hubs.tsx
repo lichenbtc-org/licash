@@ -183,11 +183,21 @@ function VaultTerms(props: { contracts: Contracts; secs: number }) {
   const { range, exit_blocks: exit } = props.contracts;
   return (
     <Group title="Vaults">
-      <Entry title="Opening fee" sub="Flat, the same for any size" value={sat(range.fee)} testid="protection-price" />
-      <Entry title="Interest" value={interestOf(range)} testid="protection-interest" />
-      <Entry title="Reserve, stays yours" value={sat(range.reserve)} testid="protection-reserve" />
-      <Entry title="Covers" value={`${digits(range.min_cap)} to ${sat(range.max_cap)}`} testid="protection-cap" />
-      <Entry title="For" value={`${blocksSpan(range.min_blocks, props.secs)} to ${blocksSpan(range.max_blocks, props.secs)}`} testid="protection-for" />
+      {range ? (
+        <>
+          <Entry title="Opening fee" sub="Flat, the same for any size" value={sat(range.fee)} testid="protection-price" />
+          <Entry title="Interest" value={interestOf(range)} testid="protection-interest" />
+          <Entry title="Reserve, stays yours" value={sat(range.reserve)} testid="protection-reserve" />
+          <Entry title="Covers" value={`${digits(range.min_cap)} to ${sat(range.max_cap)}`} testid="protection-cap" />
+          <Entry title="For" value={`${blocksSpan(range.min_blocks, props.secs)} to ${blocksSpan(range.max_blocks, props.secs)}`} testid="protection-for" />
+        </>
+      ) : (
+        <>
+          <Entry title="Price" value={feeOf(props.contracts.price * 1000, props.contracts.cap * 1000)} testid="protection-price" />
+          <Entry title="Covers up to" value={sat(props.contracts.cap)} testid="protection-cap" />
+          <Entry title="For" value={blocksSpan(props.contracts.blocks, props.secs)} testid="protection-for" />
+        </>
+      )}
       {exit ? <Entry title="If it goes silent" sub="Your money is back onchain within" value={blocksSpan(exit, props.secs)} testid="protection-exit" /> : null}
     </Group>
   );

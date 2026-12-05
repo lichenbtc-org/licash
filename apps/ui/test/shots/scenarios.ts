@@ -39,7 +39,7 @@ import {
 import type { Activity, Connection, Details, HostState } from "../../src/types";
 import { scenariosU5 } from "./scenarios-u5";
 
-const vaultTerms = { mock: false, range: contractQuote.range! };
+const vaultTerms = { cap: 10_000, price: 1_500, blocks: 144, mock: false, range: contractQuote.range!, funds: 500_000, full: false, exit_blocks: 2_016 };
 const ONION = "http://qydin6isfw7h6h53pawobstqyag3y2yt4dr4e3mmsliarjku4pnrtid.onion";
 const LICASH = "licash1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx7wl9pslzf3u4ehjtmm7c3sh9fqm8v2q4xtq9hw3kxm6uqvfk7mw8";
 const INVOICE =

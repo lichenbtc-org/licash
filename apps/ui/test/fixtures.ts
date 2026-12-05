@@ -36,6 +36,7 @@ import type {
   FrozenHub,
   Holding,
   HostState,
+  Hub,
   HubExport,
   HubKeys,
   ImportedNotes,
@@ -548,6 +549,85 @@ export const contractQuote: ContractQuote = {
   },
   "suggested_blocks": 4320,
   "suggested_cap": 100000
+};
+export const hubWithVaults: Hub = {
+  "contracts": {
+    "blocks": 144,
+    "cap": 10000,
+    "exit_blocks": 2016,
+    "full": false,
+    "funds": 500000,
+    "mock": false,
+    "price": 1500,
+    "range": {
+      "fee": 500,
+      "max_blocks": 52560,
+      "max_cap": 1000000,
+      "min_blocks": 144,
+      "min_cap": 10000,
+      "per_coin": 10,
+      "ppm_year": 20000,
+      "ppm_year_funded": 10000,
+      "reserve": 1000,
+      "year_blocks": 52560
+    }
+  },
+  "deposit_fee": {
+    "base_msat": 1000,
+    "ppm": 100
+  },
+  "deposits": {
+    "max": 4000,
+    "min": 1000
+  },
+  "fee_base_msat": 1000,
+  "fee_output_msat": 0,
+  "fee_ppm": 0,
+  "lock_fee": {
+    "base_msat": 1000,
+    "ppm": 100
+  },
+  "mailbox": true,
+  "refund_fee": {
+    "base_msat": 1000,
+    "ppm": 100
+  },
+  "silent": true,
+  "url": "https://hub.example"
+};
+export const hubWithFixedVault: Hub = {
+  "contracts": {
+    "blocks": 144,
+    "cap": 10000,
+    "exit_blocks": null,
+    "full": false,
+    "funds": null,
+    "mock": false,
+    "price": 1500,
+    "range": null
+  },
+  "deposit_fee": {
+    "base_msat": 1000,
+    "ppm": 100
+  },
+  "deposits": {
+    "max": 4000,
+    "min": 1000
+  },
+  "fee_base_msat": 1000,
+  "fee_output_msat": 0,
+  "fee_ppm": 0,
+  "lock_fee": {
+    "base_msat": 1000,
+    "ppm": 100
+  },
+  "mailbox": true,
+  "refund_fee": {
+    "base_msat": 1000,
+    "ppm": 100
+  },
+  "silent": true,
+  "url": "https://hub.example"
 };
 export const contractFee: ContractFee = {
   "interest": 82,

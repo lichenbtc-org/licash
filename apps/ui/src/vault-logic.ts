@@ -40,6 +40,27 @@ export function blocksSpan(blocks: number, blockSecs = 600): string {
   return `${Math.floor((seconds + 43_200) / 86_400)} days`;
 }
 
+/**
+ * A timelock's block `height`, for advanced mode: the block, then, from the
+ * `tip` the chain reached (0 if not yet known: the block alone), `blockSecs` a
+ * block, about when it comes and how long until then: `Block 912,345 · about
+ * Dec 3, 2:20 PM · in 6 days`. Once reached, `Block 912,345 · passed` (Words.kt `atBlock`).
+ */
+export function atBlock(height: number, tip: number, blockSecs: number, now: number): string {
+  const block = `Block ${digits(height)}`;
+  if (tip <= 0) return block;
+  const left = height - tip;
+  if (left <= 0) return `${block} · passed`;
+  const at = new Date((now + left * blockSecs) * 1000);
+  const sameYear = at.getFullYear() === new Date(now * 1000).getFullYear();
+  const date = at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+  const time = at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return `${block} · about ${date}, ${time} · in ${blocksSpan(left, blockSecs)}`;
+}
+
+/** What a vault paid for with notes waits for: its coin of `value` sat onchain (Protect.kt `paidWaits`). */
+export const paidWaits = (value: number): string => `Paid with notes: set up once its coin of ${sat(value)} is onchain`;
+
 /** The hours between check-ins for a window of `blocks`, at least one (Safety.kt). */
 export const checkInHours = (blocks: number, blockSecs: number): number => Math.max(1, Math.floor((blocks * blockSecs) / 3600));
 
@@ -281,8 +302,8 @@ export function heldOf(sub: string | undefined): { url: string; protect: boolean
   return { url: decodeURIComponent(url), protect: flag === "protect" };
 }
 
-/** The least a vault at `hub` protects, if it opens them. */
-export const smallestContract = (hub: Hub | undefined): number | null => hub?.contracts?.range.min_cap ?? null;
+/** The least a vault at `hub` protects, if it opens them: its range's least cap, else its one fixed vault's (Coverage.kt `smallestContract`). */
+export const smallestContract = (hub: Hub | undefined): number | null => (hub?.contracts ? (hub.contracts.range?.min_cap ?? hub.contracts.cap) : null);
 
 /** Whether to suggest protecting what a hub's vaults leave out: once it reaches the smallest vault, unless dismissed at that much or more. */
 export function suggestProtecting(c: HubCover, hub: Hub | undefined, dismissed: number | null): boolean {
@@ -303,7 +324,8 @@ export function balanceHub(hubs: Hub[], notesMsat: number): string | null {
   return (
     hubs.find((h) => {
       const t = h.contracts;
-      return t && !t.full && notesMsat > (t.range.reserve + t.range.fee) * 1000;
+      // A hub fixing its terms has no range to price a vault from here (Funding.kt `balanceHub`).
+      return t?.range && !t.full && notesMsat > (t.range.reserve + t.range.fee) * 1000;
     })?.url ?? null
   );
 }

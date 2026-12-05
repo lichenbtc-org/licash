@@ -22,6 +22,8 @@ import type {
   FoundBridge,
   FrozenHub,
   Hub,
+  ImportedNotes,
+  ImportSource,
   Recovery,
   TopUpRules,
 } from "./types";
@@ -80,6 +82,79 @@ export function Bridges(props: { open: (sub: string) => void }) {
       <Group title="Add a bridge">
         <AddBridge open={props.open} />
       </Group>
+      <Group title="Notes imported">
+        <ImportedPage />
+      </Group>
+    </>
+  );
+}
+
+/** Notes imported, in words (Bridges.kt `importedWords`). */
+export function importedWords(imported: ImportedNotes): string {
+  const said = `${imported.added} notes worth ${msat(imported.amount_msat)} imported`;
+  const locks = imported.locks > 0 ? `, and ${imported.locks} stuck payments worth ${msat(imported.locked_msat)}, claimable once expired` : "";
+  const known = imported.known > 0 ? `, ${imported.known} imported before` : "";
+  const unknown = imported.unknown > 0 ? `, ${imported.unknown} of a hub you don't use left out` : "";
+  return said + locks + known + unknown;
+}
+
+/** What one source of imported notes holds, in a line (Bridges.kt `ImportedPage`). */
+export function importedSays(s: ImportSource): string {
+  const stuck = s.locks > 0 ? `, ${s.locks} stuck payments, ${msat(s.locked_msat)}` : "";
+  return `${s.notes} notes, ${msat(s.amount_msat)}${stuck}${s.claimed > 0 ? `, ${s.claimed} claimed` : ""}`;
+}
+
+/**
+ * The notes imported of a bridge's operator, whose hub was frozen to a bridge
+ * (an export to import): each source, tapped to discard; one more pasted to
+ * import, and what came of it.
+ */
+function ImportedPage() {
+  const core = useCore();
+  const [again, setAgain] = useState(0);
+  const sources = useAnswer<ImportSource[]>("imported_notes", undefined, again) ?? [];
+  const [discarding, setDiscarding] = useState<ImportSource | null>(null);
+  const [typed, setTyped] = useState("");
+  const [said, setSaid] = useState<string | null>(null);
+  const { failure, run } = useAction();
+  return (
+    <>
+      {sources.map((s) => (
+        <Entry key={s.source} title={`${s.source.slice(0, 16)}…`} sub={importedSays(s)} onClick={() => setDiscarding(s)} testid="imported" />
+      ))}
+      <div class="stack">
+        <Field label="Export from a bridge's operator">
+          <input value={typed} onInput={(e) => setTyped(e.currentTarget.value)} autoComplete="off" spellcheck={false} data-testid="import-text" />
+        </Field>
+        <Button
+          label="Import"
+          kind="quiet"
+          disabled={!typed.trim()}
+          onClick={async () => {
+            setSaid(null);
+            const done = await run(() => core.call<ImportedNotes>("import_notes", { export: typed.trim() }));
+            if (!done) return;
+            setSaid(importedWords(done));
+            setTyped("");
+            setAgain((n) => n + 1);
+          }}
+          testid="import-notes"
+        />
+        {said ? <p class="hint" data-testid="imported-said">{said}</p> : null}
+        {failure ? <Problem title="Couldn't import" failure={failure} /> : null}
+      </div>
+      {discarding ? (
+        <Confirm
+          title="Discard notes imported"
+          text="Forgets them here, for the bridge to be unfrozen: a note claimed in two vaults is void in both."
+          action="Discard"
+          close={() => {
+            setDiscarding(null);
+            setAgain((n) => n + 1);
+          }}
+          run={async () => `${await core.call<number>("discard_imported", { source: discarding.source })} notes forgotten`}
+        />
+      ) : null}
     </>
   );
 }

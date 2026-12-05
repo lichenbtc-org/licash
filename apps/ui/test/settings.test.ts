@@ -4,9 +4,9 @@ import { appWords, needsScript, rulesOf, rulesWords } from "../src/settings-apps
 import { aboutHub, hubSub, noRoom, raises } from "../src/settings-hubs";
 import { bitcoinStatus, titleOf, torWord } from "../src/settings";
 import { SLIDES } from "../src/tour";
-import { contractQuote, feesRaised, found } from "./fixtures";
+import { contractQuote, feesRaised, found, hubWithVaults } from "./fixtures";
 
-const terms = { mock: false, range: contractQuote.range! };
+const terms = { ...hubWithVaults.contracts!, range: contractQuote.range! };
 
 describe("what a hub charges", () => {
   test("words rates as Android does", () => {

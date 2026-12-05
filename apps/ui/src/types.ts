@@ -107,15 +107,26 @@ export interface Hub {
   contracts: Contracts | null;
 }
 
-/** What a hub says of the vaults it opens (crates/licash-api `Contracts`). */
+/**
+ * The vaults a hub opens, as the wallet reads them (the core's `ContractTerms`,
+ * whose every field the host sends): the least one by `cap`, `price` and `blocks`,
+ * and the terms chosen within `range`, which a hub that fixes them does not say.
+ */
 export interface Contracts {
+  /** The least of the notes at the hub one protects, in sat. */
+  cap: number;
+  /** What opening the least one costs, in sat, paid from a coin: its reserve and the hub's fee. */
+  price: number;
+  /** Blocks from opening the least one to its close. */
+  blocks: number;
   mock: boolean;
-  range: ContractRange;
-  funds?: number;
-  full?: boolean;
+  range: ContractRange | null;
+  /** The most of a contract's cap the hub lends now, as it last said. */
+  funds: number | null;
+  /** Whether it refuses new contracts now. */
+  full: boolean;
   /** The most blocks a recovery without the hub takes, its windows as it chose them; none for hubs before any did. */
-  exit_blocks?: number | null;
-  windows?: { response: number; contest: number; assert: number; challenge: number };
+  exit_blocks: number | null;
 }
 
 export interface FoundHub {

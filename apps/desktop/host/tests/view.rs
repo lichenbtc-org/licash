@@ -5,9 +5,9 @@
 
 use licash_desktop::{failure, Connection, ConnectionKind, Reach, State};
 use licash_mobile::{
-    Activity, Balance, Code, FoundHub, Hub, InvoiceQuote, Kind, LicashError, LightningInvoice,
-    LnurlPay, Network, Paid, PayQuote, PayoutQuote, Range, Rate, Scan, Scanned, State as Stage,
-    ViaProvider,
+    Activity, Balance, Code, ContractRange, ContractTerms, FoundHub, Hub, InvoiceQuote, Kind,
+    LicashError, LightningInvoice, LnurlPay, Network, Paid, PayQuote, PayoutQuote, Range, Rate,
+    Scan, Scanned, State as Stage, ViaProvider,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
@@ -175,7 +175,7 @@ fn the_view_reads_what_the_host_answers() {
          ConnectedApp,\n  Contact,\n  Contract,\n  ContractExit,\n  ContractFee,\n  ContractFit,\n  ContractInspection,\n  \
          ContractOffer,\n  ContractQuote,\n  ContractSafety,\n  DonationAddress,\n  ExitConsent,\n  \
          ExportedNotes,\n  ExtraCode,\n  Failure,\n  FeesRaised,\n  ForceCloseFees,\n  FoundBridge,\n  \
-         FoundHub,\n  FrozenHub,\n  Holding,\n  HostState,\n  HubExport,\n  HubKeys,\n  \
+         FoundHub,\n  FrozenHub,\n  Holding,\n  HostState,\n  Hub,\n  HubExport,\n  HubKeys,\n  \
          ImportedNotes,\n  ImportSource,\n  InvoiceQuote,\n  LightningInvoice,\n  LnurlPay,\n  \
          MoveQuote,\n  NoteOptimization,\n  Notes,\n  Paid,\n  PaidContract,\n  PaidContractQuote,\n  \
          PayoutQuote,\n  PayQuote,\n  PreparedBackup,\n  Recovery,\n  RecoveredClose,\n  Scanned,\n  \
@@ -463,6 +463,38 @@ fn more() -> String {
         "step": {"type": "preparing", "seconds": 4}, "transfer": {"bytes": 10, "seconds": 2, "expected": 100}}),
     );
     add("contractQuote", "ContractQuote", quote.clone());
+    // A hub's vaults as the wallet reads them: of a range to choose within, and fixed.
+    let ranged = ContractTerms {
+        cap: 10_000,
+        price: 1_500,
+        blocks: 144,
+        mock: false,
+        range: Some(of::<ContractRange>(range.clone())),
+        funds: Some(500_000),
+        full: false,
+        exit_blocks: Some(2_016),
+    };
+    add(
+        "hubWithVaults",
+        "Hub",
+        json!(Hub {
+            contracts: Some(ranged),
+            ..hub()
+        }),
+    );
+    add(
+        "hubWithFixedVault",
+        "Hub",
+        json!(Hub {
+            contracts: Some(ContractTerms {
+                range: None,
+                funds: None,
+                exit_blocks: None,
+                ..ranged
+            }),
+            ..hub()
+        }),
+    );
     let pow2: Vec<u64> = (0..32).map(|i| 1u64 << i).collect();
     add(
         "contractFee",

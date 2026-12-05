@@ -9,18 +9,19 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { RESERVE_MEANS } from "./fees";
 import { exposed, keyOf, percent, protection } from "./everyday";
-import { msat, msatExact, sat, shortHost } from "./format";
+import { digits, msat, msatExact, sat, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
 import { sendSub } from "./send-logic";
 import { hubSub } from "./settings-hubs";
-import { OfferSheet, useFitting } from "./choose";
+import { CoverBar, OfferSheet, useFitting } from "./choose";
 import { MoveSheet } from "./move";
-import { heldOf, heldSub, hubCover, notOffered, suggestProtecting } from "./vault-logic";
+import { msatDigits } from "./home-logic";
+import { heldOf, heldSub, hubCover, notOffered, paidWaits, suggestProtecting } from "./vault-logic";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { ProtectSheet, VaultCards } from "./vaults";
-import type { Balance, Contract, ContractOffer, Holding, Hub, Notes } from "./types";
+import type { Balance, Contract, ContractOffer, Holding, Hub, Notes, PaidContract } from "./types";
 
 const PROTECTED_MEANS =
   "Notes claimable from a live vault, should their hub fail you. Coverage counts whole eligible notes within each vault's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the vault's deadline.";
@@ -274,6 +275,8 @@ function HubHeld(props: { url: string; protect: boolean }) {
   const hubs = useAnswer<Hub[]>("hubs");
   const contracts = useAnswer<Contract[]>("contracts");
   const notes = useAnswer<Notes[]>("notes");
+  // Paid for with notes, waiting for its coin onchain to be set up on (MoneyHub.kt `paidHere`).
+  const paid = useAnswer<PaidContract[]>("paid_contracts");
   // Asked for from a step: its protection at once, as if Protect were tapped (MoneyHub.kt `protectNow`).
   const [protecting, setProtecting] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -295,6 +298,9 @@ function HubHeld(props: { url: string; protect: boolean }) {
   }, [auto, canProtect]);
   const cashOut = (amount?: number) => router.push({ page: "send", sub: sendSub({ cashOut: props.url, amount }) });
   const available = holding?.available_msat ?? 0;
+  const held = available + (holding?.pending_msat ?? 0);
+  const paidHere = (paid ?? []).filter((p) => same(p.hub, props.url));
+  const protectedHere = (contracts ?? []).filter((c) => same(c.hub, props.url) && c.state.type === "protecting").reduce((n, c) => n + c.covers_msat, 0);
   // As Android's MoneyHub.kt: in advanced mode, with notes here and another hub holding some.
   const canMove = core.caps.advanced && advanced && (holdings ?? []).length >= 2 && available > 0 && !!holding;
   return (
@@ -306,9 +312,13 @@ function HubHeld(props: { url: string; protect: boolean }) {
       </div>
       {holding && holding.pending_msat > 0 ? <Line label="Settling" value={msat(holding.pending_msat)} testid="hub-settling" /> : null}
       {core.caps.vaults && cover.says ? (
-        <p class="quiet" data-testid="hub-cover">
-          {cover.says}
-        </p>
+        <>
+          <CoverBar cover={cover} />
+          <p class="quiet" data-testid="hub-cover">
+            {/* Its notes counted in advanced mode only. */}
+            {advanced ? `${cover.says} · ${cover.notes === 1 ? "1 note" : `${digits(cover.notes)} notes`}` : cover.says}
+          </p>
+        </>
       ) : null}
       <Actions inline row>
         <Button label="Cash out" kind="quiet" disabled={available <= 0} onClick={() => cashOut()} testid="cash-out" />
@@ -324,6 +334,20 @@ function HubHeld(props: { url: string; protect: boolean }) {
             </Actions>
           </div>
         </Group>
+      ) : null}
+      {core.caps.vaults && (paidHere.length || (contracts ?? []).some((c) => same(c.hub, props.url))) ? (
+        <>
+          {/* Of what is held here, how much those running protect. */}
+          {protectedHere > 0 ? <Line label="Protected now" value={`${msatDigits(protectedHere)} of ${msat(held)}`} testid="hub-covered" /> : null}
+          <VaultCards hub={props.url} />
+          {paidHere.length ? (
+            <Group>
+              {paidHere.map((p) => (
+                <Entry key={p.ticket} title="Setting up" sub={paidWaits(p.value)} testid="opening-paid" />
+              ))}
+            </Group>
+          ) : null}
+        </>
       ) : null}
       <Group>
         <Entry title="About this hub" sub="Its fees and what it offers" icon="bank" onClick={() => router.push({ page: "settings", sub: hubSub(props.url) })} testid="hub-terms" />
