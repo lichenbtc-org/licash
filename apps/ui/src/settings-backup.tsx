@@ -34,7 +34,7 @@ export function Backup() {
   );
 }
 
-function Phrase(props: { close: () => void }) {
+export function Phrase(props: { close: () => void }) {
   const core = useCore();
   const [words, setWords] = useState<string[] | null>(null);
   const [birthday, setBirthday] = useState<number | null>(null);

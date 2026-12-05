@@ -6,6 +6,7 @@ import { useEffect, useState } from "preact/hooks";
 import { VaultStepCard, useVaultStep } from "./vaults";
 import { ConnectionDot, useAnswer, useCore, useDesktop } from "./app";
 import { ActivityRow } from "./activity";
+import { FirstCatchUp } from "./catching-up";
 import { NotSaved } from "./browser-controls";
 import { failureOf } from "./core";
 import { useContactNames } from "./contacts";
@@ -155,6 +156,7 @@ export function Home(props: { state: HostState }) {
           {moveFailure ? <Problem title="Couldn't move" failure={moveFailure} /> : null}
         </StepCard>
       ) : null}
+      {core.caps.holdings ? <FirstCatchUp state={props.state} /> : null}
       {!core.caps.persistent ? <NotSaved /> : null}
     </div>
   );

@@ -3,8 +3,8 @@
 // the one line of what is going on (Glance.kt).
 
 import { keyOf } from "./everyday";
-import { msat } from "./format";
-import type { Activity, Balance, Contract } from "./types";
+import { digits, msat } from "./format";
+import type { Activity, Balance, Connection, Contract, Scan, TorStatus } from "./types";
 
 // ---- Total and protection ----
 
@@ -159,4 +159,83 @@ export function glance(input: GlanceInput): Glance | null {
   if (opening !== null) return { type: "protecting", text: "Opening a vault", hub: opening };
   if (input.problem) return { type: "behind", text: "Not up to date", reason: input.problem };
   return null;
+}
+
+// ---- A new wallet's first catching up (Sync.kt `stages`, `firstCatchingUp`, `said`) ----
+
+export type CatchProgress = "done" | "doing" | "waiting";
+
+/** A step of catching up with Bitcoin: what it is, where it stands, what it is doing in a few words, and how far (0 to 1) when what it counts to is known. */
+export interface CatchStage {
+  name: string;
+  state: CatchProgress;
+  detail: string;
+  fraction: number | null;
+}
+
+export const TOR_STEP = "Tor";
+export const BITCOIN_STEP = "Bitcoin";
+export const PAYMENTS_STEP = "Your payments";
+const NEXT_BLOCK = "checking block";
+
+/** How far `done` is of the way from `from` to `to`, if that way is known and `done` is on it. */
+export const fractionOf = (from: number, done: number, to: number): number | null => (to > from && done >= from && done <= to ? (done - from) / (to - from) : null);
+
+const shown = (f: number | null): string => (f === null ? "" : ` (${Math.floor(f * 100)}%)`);
+
+/**
+ * The steps of catching up for the desktop wallet, in their order: Tor if on,
+ * Bitcoin as its connection says, then the wallet's payments, looked for
+ * block by block. A step waits for the one before it. (The Android app's
+ * light client has more steps, headers and filters: a desktop reads Bitcoin
+ * through a chain source, which says only how it stands.)
+ */
+export function catchStages(input: { tor: boolean; torStatus: TorStatus | null; connections: Connection[]; hubs: number; scan: Scan | null }): CatchStage[] {
+  const out: CatchStage[] = [];
+  let before = true;
+  // A step waiting says so, not where it would be.
+  const add = (name: string, done: boolean, doing: string, finished: string, fraction: number | null = null, waiting = "Waiting") => {
+    const state: CatchProgress = !before ? "waiting" : done ? "done" : "doing";
+    out.push({ name, state, detail: state === "done" ? finished : state === "doing" ? doing : waiting, fraction: state === "doing" ? fraction : null });
+    before = before && done;
+  };
+  if (input.tor) {
+    const t = input.torStatus;
+    const doing = !t ? "Starting" : t.blocked ? `Stuck: ${t.blocked}` : t.summary;
+    add(TOR_STEP, t?.ready === true, doing, "Connected", t ? t.percent / 100 : null);
+  }
+  const bitcoin = input.connections.find((c) => c.kind === "bitcoin");
+  add(BITCOIN_STEP, !bitcoin || bitcoin.state === "ok", bitcoin?.detail ?? "Looking for Bitcoin", "Up to date");
+  if (input.hubs === 0) {
+    add(PAYMENTS_STEP, false, "Choose a hub first", "", null, "Choose a hub first");
+    return out;
+  }
+  const scan = input.scan;
+  if (!scan) {
+    add(PAYMENTS_STEP, false, "Starting", "");
+    return out;
+  }
+  const from = scan.from >= 1 && scan.from <= scan.next ? scan.from : scan.next;
+  const reachable = scan.height;
+  const looked = scan.next > reachable;
+  const fraction = fractionOf(from, scan.next, reachable + 1);
+  const doing = `Block ${digits(scan.next)} of ${digits(reachable)}, ${digits(reachable - scan.next + 1)} to go${shown(fraction)}`;
+  add(PAYMENTS_STEP, looked, doing, `Up to date${scan.tweaks ? "" : ", fallback addresses only"}`, looked ? null : fraction);
+  return out;
+}
+
+/** Whether a step is under way, the wallet catching up. */
+export const catchingUp = (stages: CatchStage[]): boolean => stages.some((s) => s.state !== "done");
+
+/** Whether Home shows each step of catching up: a new wallet's first only, later ones told by the connections dot. */
+export const firstCatchingUp = (stages: CatchStage[], caughtUp: boolean, historyEmpty: boolean): boolean => !caughtUp && historyEmpty && catchingUp(stages);
+
+/** A step under way in a few plain words; in advanced mode, its name and where it is. */
+export function catchSaid(stage: CatchStage, developer: boolean): string {
+  if (developer) return `${stage.name}: ${stage.detail}`;
+  if (stage.state === "waiting") return "Waiting for Tor";
+  if (stage.name === TOR_STEP) return stage.detail;
+  if (stage.name === PAYMENTS_STEP && stage.detail.includes(NEXT_BLOCK)) return "Checking the newest block";
+  if (stage.name === PAYMENTS_STEP) return `Looking for your payments${shown(stage.fraction)}`;
+  return `Catching up with Bitcoin${shown(stage.fraction)}`;
 }

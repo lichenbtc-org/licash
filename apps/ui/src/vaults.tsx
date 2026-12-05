@@ -14,8 +14,10 @@ import { FeeLine } from "./fee-sheet";
 import { setupCost } from "./fees";
 import { digits, host, msat, sat, shortHost } from "./format";
 import { Button, Copy, Entry, Field, Group, Info, Line, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
+import { totalMsat } from "./home-logic";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
+import { Phrase } from "./settings-backup";
 import { FIXED_PART, bitcoinLink, explorerAddressLink, sendSub } from "./send-logic";
 import {
   FIRST_DEPOSIT,
@@ -88,6 +90,8 @@ export function useVaultStep(): Next | null {
   const notes = useAnswer<Notes[]>("notes");
   const offer = useAnswer<ContractOffer | null>("contract_offer");
   const [declined] = useDeclined();
+  // A wallet made here whose words were never shown (the host's `words_due`): none asked of one that cannot say.
+  const wordsDue = useAnswer<boolean>("words_due");
   if (!core.caps.vaults || !balance) return null;
   // Not told yet which vaults there are: only what is onchain can be said.
   if (!contracts || !hubs) return balance.onchain > 0 ? { type: "onchain", coin: balance.onchain, why: null } : null;
@@ -102,7 +106,7 @@ export function useVaultStep(): Next | null {
   }
   // An offer declined is not offered again unasked (NextStep.kt).
   const offered = offer?.type === "quoted" && !offerDeclined(offer.quote, declined);
-  const step = vaultStep({ contracts, balance, offered, why, height, protect });
+  const step = vaultStep({ contracts, balance, offered, why, height, protect, backup: wordsDue === true && totalMsat(balance) > 0 });
   if (step) return step;
   // No vault yet, nothing held: Home guides the first funding.
   return hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0 ? { type: "fund" } : null;
@@ -117,6 +121,8 @@ export function stepWords(next: Next): { title: string; line: string; action: st
       return { title: "Your bitcoin arrived", line: "Open a vault for it to pay with it, protected.", action: "Review" };
     case "onchain":
       return { title: `${sat(next.coin)} onchain`, line: notOffered(next.why, shortHost), action: "See it" };
+    case "backup":
+      return { title: "Back up your wallet", line: "Save your 24 recovery words. Without them, a lost phone is lost money.", action: "Back up" };
     case "renew":
       return { title: `Your vault at ${shortHost(next.hub)} ends in ${blocksSpanOf(next.blocks)}`, line: "Open a new one to stay protected.", action: "Renew" };
     case "protect":
@@ -135,6 +141,7 @@ export function VaultStepCard(props: { next: Next }) {
   const router = useRouter();
   const offer = useAnswer<ContractOffer | null>("contract_offer");
   const [offering, setOffering] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
   const words = stepWords(props.next);
   // As Android's Home: the protection offered opens in a sheet over it; a vault to renew or to protect is its hub's page (the latter asking its cost at once).
   const go = () => {
@@ -142,15 +149,17 @@ export function VaultStepCard(props: { next: Next }) {
     if (n.type === "fund") router.push({ page: "vaults", sub: "fund" });
     else if (n.type === "onchain") router.push({ page: "money", sub: "onchain" });
     else if (n.type === "confirm") setOffering(true);
+    else if (n.type === "backup") setBackingUp(true);
     else if (n.type === "renew") router.push({ page: "money", sub: heldSub(n.hub) });
     else router.push({ page: "money", sub: heldSub(n.hub, true) });
   };
   return (
     <>
-      <StepCard icon={props.next.type === "onchain" ? "bitcoin" : "shield"} title={words.title} sub={words.line} testid="next-step">
+      <StepCard icon={props.next.type === "onchain" ? "bitcoin" : props.next.type === "backup" ? "key" : "shield"} title={words.title} sub={words.line} testid="next-step">
         <Button label={words.action} kind="quiet" onClick={go} testid="next-step-go" />
       </StepCard>
       {offering && offer?.type === "quoted" ? <OfferSheet q={offer.quote} close={() => setOffering(false)} /> : null}
+      {backingUp ? <Phrase close={() => setBackingUp(false)} /> : null}
     </>
   );
 }

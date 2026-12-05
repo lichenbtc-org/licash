@@ -7,13 +7,15 @@
 import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
-import { exposed, percent, protection } from "./everyday";
+import { RESERVE_MEANS } from "./fees";
+import { exposed, keyOf, percent, protection } from "./everyday";
 import { msat, msatExact, sat, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
 import { sendSub } from "./send-logic";
 import { hubSub } from "./settings-hubs";
 import { OfferSheet, useFitting } from "./choose";
+import { MoveSheet } from "./move";
 import { heldOf, heldSub, hubCover, notOffered, suggestProtecting } from "./vault-logic";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
@@ -101,7 +103,7 @@ function Summary() {
           </div>
           {bitcoinSafe > 0 ? <Share icon="bitcoin" tone="primary" label="Onchain" amount={bitcoinSafe} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
           <Share icon="shield" tone="primary" label="Protected by vaults" amount={contracts} testid="protected" means={PROTECTED_MEANS} />
-          {p.reserved > 0 ? <Share icon="vault" tone="tertiary" label="Reserve held" amount={p.reserved} testid="reserve-held" means="Your reserve in each vault: yours, on Bitcoin, not to spend until it ends." /> : null}
+          {p.reserved > 0 ? <Share icon="vault" tone="tertiary" label="Reserve held" amount={p.reserved} testid="reserve-held" means={RESERVE_MEANS} /> : null}
           <Share icon="warning" tone="muted" label="Not protected" amount={exposed(p)} testid="credit" means={NOT_PROTECTED_MEANS} />
         </div>
       ) : null}
@@ -274,6 +276,8 @@ function HubHeld(props: { url: string; protect: boolean }) {
   const notes = useAnswer<Notes[]>("notes");
   // Asked for from a step: its protection at once, as if Protect were tapped (MoneyHub.kt `protectNow`).
   const [protecting, setProtecting] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [advanced] = useAdvanced();
   const [auto, setAuto] = useState(props.protect);
   const back = () => router.pop();
   const holding = holdings?.find((h) => same(h.hub, props.url));
@@ -291,6 +295,8 @@ function HubHeld(props: { url: string; protect: boolean }) {
   }, [auto, canProtect]);
   const cashOut = (amount?: number) => router.push({ page: "send", sub: sendSub({ cashOut: props.url, amount }) });
   const available = holding?.available_msat ?? 0;
+  // As Android's MoneyHub.kt: in advanced mode, with notes here and another hub holding some.
+  const canMove = core.caps.advanced && advanced && (holdings ?? []).length >= 2 && available > 0 && !!holding;
   return (
     <main class="page hub-held" data-testid="money-hub">
       <TopBar title={shortHost(props.url)} back={back} />
@@ -321,7 +327,20 @@ function HubHeld(props: { url: string; protect: boolean }) {
       ) : null}
       <Group>
         <Entry title="About this hub" sub="Its fees and what it offers" icon="bank" onClick={() => router.push({ page: "settings", sub: hubSub(props.url) })} testid="hub-terms" />
+        {canMove ? <Entry title="Move to another hub" icon="swap" onClick={() => setMoving(true)} testid="move" /> : null}
       </Group>
+      {moving && holding ? (
+        <MoveSheet
+          from={holding}
+          hubs={holdings ?? []}
+          close={() => setMoving(false)}
+          // Under way: its line of the history shows how it goes, to the end.
+          moved={(line) => {
+            setMoving(false);
+            if (core.caps.details) router.push({ page: "details", sub: keyOf(line) });
+          }}
+        />
+      ) : null}
       {protecting ? <ProtectSheet hub={props.url} close={() => setProtecting(false)} /> : null}
     </main>
   );

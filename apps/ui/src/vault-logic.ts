@@ -359,6 +359,8 @@ export type Next =
   | { type: "fund" }
   | { type: "confirm" }
   | { type: "onchain"; coin: number; why: NoOffer | null }
+  /** A wallet made here, never backed up, holding something (NextStep.kt `Backup`). */
+  | { type: "backup" }
   | { type: "renew"; hub: string; blocks: number }
   | { type: "protect"; hub: string; missing: number; first: boolean };
 
@@ -395,14 +397,17 @@ export function notOffered(why: NoOffer | null, name: (hub: string) => string): 
 
 /**
  * Home's next step about vaults, the most pressing first: a vault offered
- * for bitcoin that arrived; bitcoin no vault is offered for; a vault to
+ * for bitcoin that arrived; bitcoin no vault is offered for; the recovery
+ * words of a wallet made here, `backup` while due and something is held; a vault to
  * renew; what a hub holds beyond its vaults (`protect`, as {@link suggestProtecting}
  * says). The first funding is guided on the Vaults page, not a step here.
  */
-export function vaultStep(input: { contracts: Contract[]; balance: Balance | null; offered: boolean; why: NoOffer | null; height: number; protect: Extract<Next, { type: "protect" }> | null }): Next | null {
+export function vaultStep(input: { contracts: Contract[]; balance: Balance | null; offered: boolean; why: NoOffer | null; height: number; protect: Extract<Next, { type: "protect" }> | null; backup?: boolean }): Next | null {
   const { balance } = input;
   if (!balance) return null;
   if (balance.onchain > 0) return input.offered ? { type: "confirm" } : { type: "onchain", coin: balance.onchain, why: input.why };
+  // Back up a wallet made here that holds something, before a vault is renewed or what a hub holds is protected.
+  if (input.backup) return { type: "backup" };
   return renewing(input.contracts, input.height) ?? input.protect;
 }
 

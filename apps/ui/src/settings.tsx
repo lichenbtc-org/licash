@@ -226,7 +226,7 @@ function Network(props: { state: HostState; open: (sub: string) => void }) {
 }
 
 /** Tor's status, asked again every two seconds while Tor is on. */
-function useTorStatus(on: boolean): TorStatus | null {
+export function useTorStatus(on: boolean): TorStatus | null {
   const core = useCore();
   const [status, setStatus] = useState<TorStatus | null>(null);
   useEffect(() => {

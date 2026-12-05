@@ -80,6 +80,11 @@ struct Settings {
     /// ([`Wallet::set_renew_limit`], which keeps it only while open): the
     /// wallet's own default if none.
     renew_ppm: Option<u32>,
+    /// Whether the wallet was made here and its recovery words never shown
+    /// since: Home suggests saving them (the Android app's `wordsDue`).
+    /// Absent, as in the settings of a wallet of an earlier version, or of
+    /// one restored: not due, and nothing is suggested.
+    words_due: bool,
 }
 
 /// The wallet open, and what it reads Bitcoin through.
@@ -574,6 +579,7 @@ impl Host {
             chain: making.chain.filter(|c| !c.trim().is_empty()),
             tor: making.tor,
             renew_ppm: None,
+            words_due: making.words.is_none(),
         };
         let tor = match settings.tor {
             true => Some(self.tor_client()?),
@@ -618,6 +624,7 @@ impl Host {
             chain: chain.filter(|c| !c.trim().is_empty()),
             tor,
             renew_ppm: None,
+            words_due: false,
         };
         write_settings(&self.dir, &settings)?;
         if let Err(NotInstalled { error, partial }) = install(self) {
@@ -629,6 +636,24 @@ impl Host {
             return Err(failure(error));
         }
         self.reopen()
+    }
+
+    /// The recovery words, which once shown are no longer due to be saved (held, as the settings are written).
+    fn words(&self, w: &Wallet) -> Result<String, LicashError> {
+        let words = w.backup_phrase()?;
+        // Kept as shown if the settings cannot be written: it is asked again, not lost.
+        if let Ok(mut settings) = read_settings(&self.dir) {
+            if settings.words_due {
+                settings.words_due = false;
+                let _ = write_settings(&self.dir, &settings);
+            }
+        }
+        Ok(words)
+    }
+
+    /// Whether the wallet was made here and its words never shown since.
+    fn words_due(&self) -> bool {
+        read_settings(&self.dir).is_ok_and(|settings| settings.words_due)
     }
 
     /// The renew limit kept, for this wallet and the ones opened after.
@@ -725,7 +750,9 @@ impl Host {
             };
         }
         calls! {
-            "words" false () => w.backup_phrase();
+            // Changing: once shown they are no longer due, and the view asks again.
+            "words" true () => self.words(w);
+            "words_due" false () => Ok::<_, LicashError>(self.words_due());
             "hubs" false () => w.hubs();
             "add_hub" true (url: String) => w.add_hub(url);
             "relearn_hub" true (url: String) => w.relearn_hub(url);

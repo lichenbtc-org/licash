@@ -2440,3 +2440,84 @@ textarea.dropping {
     grid-column: 2;
   }
 }
+
+/* ---- U13: moving notes between hubs (Android's Move.kt), a new wallet's first catching up (Home.kt) ---- */
+
+.choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 4px;
+  cursor: pointer;
+}
+
+.choice input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.choice-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.choice-sub {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--on-var);
+}
+
+.choice-value {
+  flex: none;
+  color: var(--on-var);
+  font-variant-numeric: tabular-nums;
+}
+
+.catching {
+  width: 100%;
+  margin-top: 16px;
+  padding: 8px 16px;
+  border-radius: 16px;
+  background: var(--card);
+}
+
+.catch-said {
+  margin-top: 8px;
+}
+
+.catching .bar {
+  width: 100%;
+  margin: 6px 0 4px;
+}
+
+.catching .hint {
+  margin: 4px 0 8px;
+}
+
+.catch-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  padding: 8px 0;
+}
+
+.catch-row .catch-detail {
+  text-align: right;
+  color: var(--on-var);
+  overflow-wrap: anywhere;
+}
+
+.catch-row .bar {
+  grid-column: 1 / -1;
+}
+
+.catch-row.waiting {
+  opacity: 0.6;
+}

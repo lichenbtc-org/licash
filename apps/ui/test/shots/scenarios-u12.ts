@@ -10,6 +10,7 @@ import type { Page } from "playwright";
 import type { ContractQuote, ContractRange } from "../../src/types";
 import { contractQuote, paidQuote } from "../fixtures";
 import { fit, price, pricing } from "./pricing-stand-in";
+import { scenariosU13 } from "./scenarios-u13";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
 
@@ -229,3 +230,5 @@ async function toOnchain(page: Page) {
   await click(page, "onchain");
   await page.getByTestId("money-onchain").waitFor();
 }
+
+Object.assign(scenariosU12, scenariosU13);

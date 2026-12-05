@@ -113,6 +113,8 @@ export interface Contracts {
   range: ContractRange;
   funds?: number;
   full?: boolean;
+  /** The most blocks a recovery without the hub takes, its windows as it chose them; none for hubs before any did. */
+  exit_blocks?: number | null;
   windows?: { response: number; contest: number; assert: number; challenge: number };
 }
 

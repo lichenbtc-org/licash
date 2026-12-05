@@ -770,3 +770,40 @@ fn tor_is_reset_by_forgetting_its_state_and_opening_the_wallet_again() {
     let off = refused(&host, "reset_tor", Value::Null);
     assert!(off["message"].as_str().unwrap().contains("off"), "{off}");
 }
+
+/// A wallet made here has its words due until they are shown; one of an
+/// earlier version (settings without the field), and one restored, have
+/// none due, so nothing is suggested of them.
+#[test]
+fn the_words_of_a_wallet_made_here_are_due_until_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, _) = start(dir.path());
+    call(&host, "create", json!({"network": "regtest"}));
+    assert_eq!(call(&host, "words_due", Value::Null), json!(true));
+    // Kept across openings, until shown.
+    drop(host);
+    let (host, _) = start(dir.path());
+    assert_eq!(call(&host, "words_due", Value::Null), json!(true));
+    let words = call(&host, "words", Value::Null);
+    assert_eq!(words.as_str().unwrap().split_whitespace().count(), 24);
+    assert_eq!(call(&host, "words_due", Value::Null), json!(false));
+    // Neither an earlier version's settings nor a restore suggest it.
+    let earlier = tempfile::tempdir().unwrap();
+    let (old, _) = start(earlier.path());
+    call(&old, "create", json!({"network": "regtest"}));
+    drop(old);
+    let file = earlier.path().join("desktop.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    settings.as_object_mut().unwrap().remove("words_due");
+    std::fs::write(&file, serde_json::to_vec(&settings).unwrap()).unwrap();
+    let (old, _) = start(earlier.path());
+    assert_eq!(call(&old, "words_due", Value::Null), json!(false));
+    let restored = tempfile::tempdir().unwrap();
+    let (host, _) = start(restored.path());
+    call(
+        &host,
+        "restore",
+        json!({"network": "regtest", "words": words.as_str().unwrap()}),
+    );
+    assert_eq!(call(&host, "words_due", Value::Null), json!(false));
+}
