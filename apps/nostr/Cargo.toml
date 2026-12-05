@@ -7,19 +7,19 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-async-wsocket = { version = "0.17", default-features = false }
+async-wsocket = { version = "0.17", default-features = false, optional = true }
 bitcoin = { version = "=0.32.102", default-features = false, features = ["std"], optional = true }
-futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"], optional = true }
 licash-api.workspace = true
 licash-tor = { workspace = true, optional = true }
 licash-wallet = { workspace = true, optional = true }
-nostr = { version = "0.45.7", default-features = false, features = ["std", "os-rng", "nip59"] }
-nostr-sdk = "0.45.6"
+nostr = { version = "0.45.7", default-features = false, features = ["std", "os-rng", "nip44", "nip59"] }
+nostr-sdk = { version = "0.45.6", optional = true }
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["net", "sync", "time"] }
-tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
-tracing.workspace = true
+tokio = { workspace = true, features = ["net", "sync", "time"], optional = true }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"], optional = true }
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 nostr-sdk = { version = "0.45.6", features = ["local-relay"] }
@@ -27,7 +27,28 @@ tempfile = "3.27"
 tokio = { workspace = true, features = ["test-util"] }
 
 [features]
+default = ["relays"]
+# Reach relays from a native application: the Nostr client, WebSockets,
+# runtime and watches. Without it, the crate is the protocol alone, on the
+# `nostr` crate, for a browser (wasm32) to reuse over its own WebSocket.
+relays = [
+    "dep:async-wsocket",
+    "dep:futures-util",
+    "dep:nostr-sdk",
+    "dep:tokio",
+    "dep:tokio-tungstenite",
+    "dep:tracing",
+]
 # Reach relays through a Tor client of the application's own.
-tor = ["dep:licash-tor"]
+tor = ["relays", "dep:licash-tor"]
 # Pay payment codes and take the mailbox's payments with a Licash wallet.
-wallet = ["dep:bitcoin", "dep:licash-wallet"]
+wallet = ["relays", "dep:bitcoin", "dep:licash-wallet"]
+
+# The tests run against relays of their own.
+[[test]]
+name = "mailbox"
+required-features = ["relays"]
+
+[[test]]
+name = "relay"
+required-features = ["relays"]

@@ -9,10 +9,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nostr_sdk::prelude::{
-    Client, ClientNotification, Filter, Kind, Relay, RelayStatus, RelayUrl, StreamExt,
+    Client, ClientNotification, Relay, RelayStatus, RelayUrl, StreamExt, Timestamp,
 };
 
-use crate::{ask_each, client, read, Found, Role, Route, KIND, LIFETIME, MAX_EVENTS, MIN_GRACE};
+use crate::announce::{self, read, MAX_EVENTS};
+use crate::relays::{ask_each, client, Route, MIN_GRACE};
+use crate::{Found, Role, LIFETIME};
 
 /// How long what the relays pushed is taken as all there is, while one
 /// of those pushing is connected: then they are asked for all again, in
@@ -104,7 +106,7 @@ impl Watch {
         let listening = tokio::spawn(async move {
             while let Some(notification) = notifications.next().await {
                 if let ClientNotification::Event { event, .. } = notification {
-                    if let Some(found) = read(&event, role, &owned) {
+                    if let Some(found) = read(&event, role, &owned, Timestamp::now()) {
                         lock(&into).take(found);
                     }
                 }
@@ -148,11 +150,7 @@ impl Watch {
                 }
                 relays.retain(|(_, r)| connected(r));
             }
-            let all = Filter::new()
-                .kind(Kind::Custom(KIND))
-                .identifier(self.role.id())
-                .hashtag(self.role.topic())
-                .limit(MAX_EVENTS);
+            let all = announce::filter(self.role);
             // None held already: those from now on.
             let new = all.clone().limit(0);
             let asked = Instant::now();
@@ -173,7 +171,9 @@ impl Watch {
             match fetched {
                 Ok(fetched) => {
                     for event in fetched.into_iter().flatten() {
-                        if let Some(found) = read(&event, self.role, &self.network) {
+                        if let Some(found) =
+                            read(&event, self.role, &self.network, Timestamp::now())
+                        {
                             kept.take(found);
                         }
                     }
