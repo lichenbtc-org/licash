@@ -19,7 +19,7 @@ FROM --platform=$BUILDPLATFORM oven/bun:1 AS view
 WORKDIR /src/apps/ui
 COPY apps/ui/package.json apps/ui/bun.lock ./
 RUN bun install --frozen-lockfile
-COPY apps/ui/build.ts apps/ui/index.html apps/ui/icon.svg ./
+COPY apps/ui/build.ts apps/ui/index.html apps/ui/icon.svg apps/ui/tsconfig.json ./
 COPY apps/ui/src ./src
 COPY --from=wasm /src/apps/web/core/pkg /src/apps/web/core/pkg
 RUN bun run build.ts web
