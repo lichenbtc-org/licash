@@ -7,7 +7,7 @@ import { useState } from "preact/hooks";
 import { useCore } from "./app";
 import { failureOf } from "./core";
 import { feeOf, host, msat, parseSats, sat } from "./format";
-import { Button, Group, Line, Outcome, Problem, TopBar } from "./parts";
+import { Button, Copy, Group, Line, Outcome, Problem, TopBar } from "./parts";
 import type {
   Activity,
   Failure,
@@ -27,7 +27,7 @@ type Step =
   | { at: "invoice"; invoice: string; quote: InvoiceQuote }
   | { at: "payout"; quote: PayoutQuote }
   | { at: "trust"; hub: string }
-  | { at: "done"; title: string; line: string; waiting?: boolean };
+  | { at: "done"; title: string; line: string; waiting?: boolean; handover?: string | null; kept?: boolean };
 
 export function Send(props: { back: () => void }) {
   const core = useCore();
@@ -147,7 +147,7 @@ export function Send(props: { back: () => void }) {
       const pay = () =>
         attempt(async () => {
           const paid = await core.call<Paid>("pay", { code: pasted, amount_msat: step.amountMsat, note: note.trim() || null, share: null });
-          setStep({ at: "done", title: "Sent", line: msat(paid.amount_msat) });
+          setStep({ at: "done", title: "Sent", line: msat(paid.amount_msat), handover: paid.handover, kept: paid.kept });
         });
       return (
         <Review header={header} problem={problem} onPay={pay} amountMsat={q.amount_msat} feeMsat={q.fee_msat + q.swap_fee_msat} from={host(q.hub)}>
@@ -206,6 +206,12 @@ export function Send(props: { back: () => void }) {
         <main data-testid="send-done">
           {header}
           <Outcome mark={step.waiting ? "waiting" : "done"} title={step.title} line={step.line}>
+            {step.kept ? <p>Kept at their hub for them to collect</p> : null}
+            {step.handover != null ? (
+              <Group title="Hand this to the payee">
+                <Copy text={step.handover} testid="handover" />
+              </Group>
+            ) : null}
             <Button label="Done" onClick={props.back} testid="done" />
           </Outcome>
         </main>

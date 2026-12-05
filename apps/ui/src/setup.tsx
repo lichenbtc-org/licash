@@ -5,16 +5,87 @@ import { useEffect, useState } from "preact/hooks";
 import { useCore } from "./app";
 import { failureOf } from "./core";
 import { host } from "./format";
+import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
 import { Button, Group, Problem, TestOnly, TopBar } from "./parts";
 import type { Failure, FoundHub, Hub, HostState, Network } from "./types";
 
 type Page = "welcome" | "restore" | "words" | "hub";
+
+export function setupPage(state: Pick<HostState, "open" | "stored">) {
+  if (state.open) return "home";
+  if (state.stored === "locked") return "unlock";
+  if (state.stored === "partial") return "partial";
+  return "welcome";
+}
+
+export function StoredWallet(props: { state: HostState; page: "unlock" | "partial" }) {
+  const core = useCore();
+  const [reset, setReset] = useState(false);
+  const [password, setPassword] = useState("");
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const restore = () => {
+    setPassword("");
+    setFailure(null);
+    setReset(true);
+  };
+  const unlock = async () => {
+    setFailure(null);
+    try {
+      await core.call("unlock", { password });
+      setPassword("");
+    } catch (e) {
+      setFailure(failureOf(e));
+    }
+  };
+  if (reset) {
+    return <Restore back={() => setReset(false)} reset={{ network: props.state.network }} />;
+  }
+  if (props.page === "partial") {
+    return (
+      <main class="setup" data-testid="partial-wallet">
+        <TopBar title="Restore your wallet" />
+        <Problem title="Couldn't open the wallet" failure={props.state.problem ?? "Part of the saved wallet is missing."} />
+        <Button label="Restore with the 24 words" onClick={restore} />
+        {core.caps.lock ? <EraseWallet /> : null}
+      </main>
+    );
+  }
+  return (
+    <main class="setup" data-testid="unlock">
+      <TopBar title="Unlock your wallet" />
+      <label class="field">
+        Password
+        <input type="password" autoComplete="current-password" value={password} onInput={(e) => setPassword(e.currentTarget.value)} />
+      </label>
+      {failure ? <Problem title="Couldn't unlock the wallet" failure={failure} /> : null}
+      <div class="buttons">
+        <Button label="Unlock" onClick={unlock} disabled={!password} />
+        <Button label="Forgot the password? Restore with the 24 words" kind="quiet" onClick={restore} />
+      </div>
+    </main>
+  );
+}
 
 const NETWORKS: { network: Network; label: string }[] = [
   { network: "mutinynet", label: "Mutinynet" },
   { network: "signet", label: "Signet" },
   { network: "regtest", label: "Regtest" },
 ];
+
+function NetworkChoices({ network, select }: { network: Network; select: (network: Network) => void }) {
+  return (
+    <Group title="Network">
+      <div class="choices" role="radiogroup">
+        {NETWORKS.map((n) => (
+          <label key={n.network} class="choice">
+            <input type="radio" name="network" checked={network === n.network} onChange={() => select(n.network)} data-testid={`network-${n.network}`} />
+            {n.label}
+          </label>
+        ))}
+      </div>
+    </Group>
+  );
+}
 
 export function Setup(props: { state: HostState; onStarted: () => void; onDone: () => void }) {
   const core = useCore();
@@ -24,6 +95,8 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
   const [chain, setChain] = useState("");
   const [tor, setTor] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [password, setPassword] = useState("");
+  const [repeated, setRepeated] = useState("");
 
   const making = () => ({
     network,
@@ -35,7 +108,9 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
     setFailure(null);
     props.onStarted();
     try {
-      await core.call("create", making());
+      await core.call("create", { ...making(), ...(core.caps.lock ? { password } : {}) });
+      setPassword("");
+      setRepeated("");
       setPage("words");
     } catch (e) {
       props.onDone();
@@ -55,16 +130,8 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
     <main class="setup" data-testid="welcome">
       <TopBar title="Licash" />
       <TestOnly network={null} />
-      <Group title="Network">
-        <div class="choices" role="radiogroup">
-          {NETWORKS.map((n) => (
-            <label key={n.network} class="choice">
-              <input type="radio" name="network" checked={network === n.network} onChange={() => setNetwork(n.network)} data-testid={`network-${n.network}`} />
-              {n.label}
-            </label>
-          ))}
-        </div>
-      </Group>
+      {!core.caps.persistent ? <NotSaved /> : null}
+      <NetworkChoices network={network} select={setNetwork} />
       {core.caps.onchain || core.caps.tor ? (
         <details class="more">
           <summary>Advanced</summary>
@@ -87,10 +154,15 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
           ) : null}
         </details>
       ) : null}
+      {core.caps.lock ? <PasswordFields {...{ password, repeated, setPassword, setRepeated }} /> : null}
       {failure ? <Problem title="Couldn't make the wallet" failure={failure} /> : null}
       <div class="buttons">
-        <Button label="Create a wallet" onClick={create} testid="create" />
-        <Button label="Restore with 24 words" kind="quiet" onClick={() => setPage("restore")} testid="to-restore" />
+        <Button label="Create a wallet" onClick={create} disabled={core.caps.lock && !validPassword(password, repeated)} testid="create" />
+        <Button label="Restore with 24 words" kind="quiet" onClick={() => {
+          setPassword("");
+          setRepeated("");
+          setPage("restore");
+        }} testid="to-restore" />
       </div>
     </main>
   );
@@ -98,43 +170,60 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
 
 function Restore(props: {
   back: () => void;
+} & ({
+  reset: { network: Network | null };
+} | {
+  reset?: never;
   making: () => Record<string, unknown>;
   onStarted: () => void;
   onRestored: () => void;
   onFailed: () => void;
-}) {
+})) {
   const core = useCore();
   const [words, setWords] = useState("");
   const [birthday, setBirthday] = useState("");
+  const [network, setNetwork] = useState<Network>("mutinynet");
+  const [password, setPassword] = useState("");
+  const [repeated, setRepeated] = useState("");
   const [failure, setFailure] = useState<Failure | null>(null);
   const count = words.trim().split(/\s+/).filter(Boolean).length;
   const restore = async () => {
     setFailure(null);
-    props.onStarted();
+    if (!props.reset) props.onStarted();
     try {
       const from = birthday.trim() ? { birthday: Number(birthday.trim()) } : {};
-      await core.call("restore", { ...props.making(), words: words.trim().toLowerCase(), ...from });
-      props.onRestored();
+      await core.call("restore", {
+        ...(props.reset ? { network: props.reset.network ?? network } : props.making()),
+        words: words.trim().toLowerCase(),
+        ...from,
+        ...(core.caps.lock ? { password } : {}),
+      });
+      if (!props.reset) props.onRestored();
     } catch (e) {
-      props.onFailed();
+      if (!props.reset) props.onFailed();
       setFailure(failureOf(e));
     }
   };
   return (
     <main class="setup" data-testid="restore">
       <TopBar title="Restore" back={props.back} />
-      <p class="hint">The 24 words bring back the wallet's coins onchain. Balances at hubs come back from a backup only.</p>
-      <textarea rows={6} value={words} onInput={(e) => setWords(e.currentTarget.value)} placeholder="24 words" data-testid="words-input" />
-      <details class="more">
+      <p class="hint">{props.reset
+        ? "Use this wallet's 24 words to set a new password."
+        : "The 24 words bring back the wallet's coins onchain. Balances at hubs come back from a backup only."}</p>
+      {props.reset && !props.reset.network ? <NetworkChoices network={network} select={setNetwork} /> : null}
+      <textarea rows={6} value={words} onInput={(e) => setWords(e.currentTarget.value)} placeholder="24 words" aria-label="24 words" spellcheck={false} autoComplete="off" data-testid="words-input" />
+      {core.caps.onchain ? <details class="more">
         <summary>Advanced</summary>
         <label class="field">
           Look for coins from block
           <input inputMode="numeric" value={birthday} onInput={(e) => setBirthday(e.currentTarget.value)} placeholder="its first" />
         </label>
-      </details>
+      </details> : null}
+      {core.caps.lock ? <PasswordFields {...{ password, repeated, setPassword, setRepeated }} /> : null}
       {failure ? <Problem title="Couldn't restore" failure={failure} /> : null}
       <div class="buttons">
-        <Button label="Restore" onClick={restore} disabled={count !== 24} testid="restore-button" />
+        <Button label={props.reset ? "Set a new password" : "Restore"} onClick={restore}
+          disabled={count !== 24 || (core.caps.lock && !validPassword(password, repeated))} testid="restore-button" />
       </div>
     </main>
   );

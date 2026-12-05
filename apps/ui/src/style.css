@@ -101,6 +101,11 @@ main {
   border-bottom: none;
 }
 
+.provider-address {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .value {
   text-align: right;
   font-variant-numeric: tabular-nums;

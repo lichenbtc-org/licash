@@ -3,6 +3,7 @@
 import { useAnswer, useCore, type Screen } from "./app";
 import { failureOf } from "./core";
 import { ago, msat, sat, satsOf } from "./format";
+import { NotSaved } from "./browser-controls";
 import { Button, Group, Problem, TestOnly, TopBar } from "./parts";
 import type { Activity, Balance, HostState, Kind, Stage } from "./types";
 import { useState } from "preact/hooks";
@@ -67,6 +68,7 @@ export function Home(props: { state: HostState; go: (screen: Screen) => void }) 
         </Group>
       ) : null}
       {props.state.problem ? <Problem title="Couldn't catch up" failure={props.state.problem} /> : null}
+      {!core.caps.persistent ? <NotSaved /> : null}
       <div class="buttons row">
         <Button label="Receive" onClick={() => props.go("receive")} testid="to-receive" />
         <Button label="Send" kind="quiet" onClick={() => props.go("send")} testid="to-send" />

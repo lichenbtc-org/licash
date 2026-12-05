@@ -46,6 +46,7 @@ export interface Activity {
 /** What the host or the web worker says of itself, pushed as it changes. */
 export interface HostState {
   open: boolean;
+  stored?: "none" | "locked" | "partial" | "open";
   network: Network | null;
   chain: string | null;
   tor: boolean;

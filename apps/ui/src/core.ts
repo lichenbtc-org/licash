@@ -11,6 +11,10 @@ export interface Capabilities {
   onchain: boolean;
   /** The wallet kept between visits: false for a web page's session. */
   persistent: boolean;
+  /** This host supports password protection, locking and erasing. */
+  lock: boolean;
+  /** The user can manage swap provider URLs. */
+  providers: boolean;
 }
 
 export interface Core {

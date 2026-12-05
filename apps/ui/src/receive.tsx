@@ -68,6 +68,9 @@ function Lightning() {
   const [invoice, setInvoice] = useState<LightningInvoice | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const sats = parseSats(amount);
+  const message = failure?.message ?? invoice?.reason ?? "";
+  const providerHint = core.caps.providers && /\bno\b[^.!?\n]*\bproviders?\b/i.test(message)
+    ? <p>Add a swap provider in Settings</p> : null;
 
   useEffect(() => {
     if (!invoice || invoice.state !== "pending") return;
@@ -91,7 +94,9 @@ function Lightning() {
     return <Outcome mark="done" title="Received" line={msat(invoice.amount_msat)} />;
   }
   if (invoice?.state === "failed") {
-    return <Outcome mark="failed" title="Couldn't receive" line={invoice.reason ?? undefined} />;
+    return <Outcome mark="failed" title="Couldn't receive" line={invoice.reason ?? undefined}>
+      {providerHint}
+    </Outcome>;
   }
   if (invoice) {
     return (
@@ -122,7 +127,9 @@ function Lightning() {
         What for (optional)
         <input value={memo} maxLength={140} onInput={(e) => setMemo(e.currentTarget.value)} />
       </label>
-      {failure ? <Problem title="Couldn't make an invoice" failure={failure} /> : null}
+      {failure ? <Problem title="Couldn't make an invoice" failure={failure}>
+        {providerHint}
+      </Problem> : null}
       <div class="buttons">
         <Button label="Make invoice" onClick={ask} disabled={!sats} testid="ask-invoice" />
       </div>

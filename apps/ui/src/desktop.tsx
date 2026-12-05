@@ -18,7 +18,7 @@ const watchers = new Watchers();
 
 const core: Core = {
   kind: "desktop",
-  caps: { tor: true, onchain: true, persistent: true },
+  caps: { tor: true, onchain: true, persistent: true, lock: false, providers: false },
   call: (method, args) => tauri.core.invoke("call", { method, args: args ?? {} }),
   watch: (listener) => watchers.watch(listener),
 };

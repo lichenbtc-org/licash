@@ -8,7 +8,7 @@ import { Home } from "./home";
 import { Receive } from "./receive";
 import { Send } from "./send";
 import { Settings } from "./settings";
-import { Setup } from "./setup";
+import { Setup, StoredWallet, setupPage } from "./setup";
 import type { HostState } from "./types";
 
 const CoreContext = createContext<Core | null>(null);
@@ -63,13 +63,21 @@ export function App(props: { core: Core }) {
 
 function Screens() {
   const state = useHostState();
-  const [screen, setScreen] = useState<Screen>("home");
   // A first run ends on the page adding a hub, not at once on Home.
   const [settingUp, setSettingUp] = useState(false);
   if (!state) return <main class="loading">Opening…</main>;
-  if (!state.open || settingUp) {
+  const page = setupPage(state);
+  if (page === "unlock" || page === "partial") {
+    return <StoredWallet key={page} state={state} page={page} />;
+  }
+  if (page === "welcome" || settingUp) {
     return <Setup state={state} onStarted={() => setSettingUp(true)} onDone={() => setSettingUp(false)} />;
   }
+  return <OpenScreens state={state} />;
+}
+
+function OpenScreens({ state }: { state: HostState }) {
+  const [screen, setScreen] = useState<Screen>("home");
   const home = () => setScreen("home");
   switch (screen) {
     case "receive":

@@ -1,10 +1,41 @@
 // Build the view for the desktop app and the web page: `bun run build.ts
 // [desktop|web]...`, into dist/<target>, its index, script and style.
 
-import { cp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, rm } from "node:fs/promises";
+import type { BunPlugin } from "bun";
+
+const wasmFiles = ["licash_web.js", "licash_web_bg.wasm"];
+const wasmPackage = "../web/core/pkg";
+
+// Preact's generic renderer ships a raw HTML fast path. The web wallet
+// only renders nodes and text. Disable that branch in the pinned build,
+// and require review if an update changes it.
+const noRawHTML: BunPlugin = {
+  name: "no-raw-html",
+  setup(builder) {
+    builder.onLoad({ filter: /[/\\]preact[/\\]dist[/\\]preact\.mjs$/ }, async ({ path }) => {
+      const source = await readFile(path, "utf8");
+      const branch = '(l||y&&(h.__html==y.__html||h.__html==t.innerHTML)||(t.innerHTML=h.__html),r.__k=[])';
+      if (!source.includes(branch)) throw new Error("Preact changed its raw HTML branch. Review the web wallet build.");
+      return {
+        contents: source.replace(branch, '(()=>{throw new Error("Raw HTML is disabled")})()'),
+        loader: "js",
+      };
+    });
+  },
+};
 
 const targets = process.argv.slice(2);
 for (const target of targets.length ? targets : ["desktop"]) {
+  if (target !== "desktop" && target !== "web") {
+    console.error(`Unknown build target: ${target}. Choose desktop or web.`);
+    process.exit(1);
+  }
+  const web = target === "web";
+  if (web && !(await Promise.all(wasmFiles.map((file) => Bun.file(`${wasmPackage}/${file}`).exists()))).every(Boolean)) {
+    console.error("WebAssembly package missing. Run apps/web/core/build.sh from the repository root.");
+    process.exit(1);
+  }
   const out = `dist/${target}`;
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
@@ -13,13 +44,44 @@ for (const target of targets.length ? targets : ["desktop"]) {
     outdir: out,
     naming: "app.js",
     target: "browser",
+    format: "esm",
     minify: true,
+    plugins: web ? [noRawHTML] : [],
   });
   if (!built.success) {
     for (const log of built.logs) console.error(log);
     process.exit(1);
   }
+  if (web) {
+    const worker = await Bun.build({
+      entrypoints: ["src/worker.ts"],
+      outdir: out,
+      naming: "worker.js",
+      target: "browser",
+      format: "esm",
+      minify: true,
+      plugins: [{
+        name: "wasm-bindgen-import",
+        setup(builder) {
+          builder.onResolve({ filter: /^\.\/licash_web\.js$/ }, ({ path }) => ({ path, external: true }));
+        },
+      }],
+    });
+    if (!worker.success) {
+      for (const log of worker.logs) console.error(log);
+      process.exit(1);
+    }
+    for (const file of wasmFiles) await cp(`${wasmPackage}/${file}`, `${out}/${file}`);
+    for (const file of ["app.js", "worker.js", "licash_web.js"]) {
+      const source = await readFile(`${out}/${file}`, "utf8");
+      if (/innerHTML|\beval\s*\(|\bnew\s+Function\b/.test(source)) {
+        console.error(`${out}/${file} contains a code path incompatible with the web wallet CSP.`);
+        process.exit(1);
+      }
+    }
+  }
   await cp("index.html", `${out}/index.html`);
   await cp("src/style.css", `${out}/style.css`);
-  console.log(`${out}: ${built.outputs.map((o) => o.path.split("/").pop()).join(", ")}`);
+  await cp("icon.svg", `${out}/icon.svg`);
+  console.log(`${out}: ${web ? ["app.js", "worker.js", ...wasmFiles].join(", ") : "app.js"}`);
 }
