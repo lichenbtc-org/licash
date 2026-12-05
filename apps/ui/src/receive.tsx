@@ -7,11 +7,13 @@ import { ArrivedLine } from "./cheer";
 import { failureOf } from "./core";
 import { msat, parseSats } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
+import { MoreWayView, MoreWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
+import type { MoreWay } from "./receive-logic";
 import { Actions, AmountField, Button, Copy, Entry, Field, Group, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
 import { useRouter } from "./router";
 import type { Code, Failure, LightningInvoice } from "./types";
 
-type Way = "licash" | "lightning" | "onchain";
+type Way = "licash" | "lightning" | "onchain" | MoreWay;
 
 export function Receive() {
   const core = useCore();
@@ -21,6 +23,10 @@ export function Receive() {
   const [index, setIndex] = useState(0);
   const [picking, setPicking] = useState(false);
   const [naming, setNaming] = useState(false);
+  const [more, setMore] = useState(false);
+  const others = useMoreWays();
+  const unprotected = useUnprotected();
+  const note = unprotected ? <Unprotected /> : null;
   const { codes, add } = useCodes();
   const identity = hasIdentities(core) ? (
     <Group>
@@ -43,9 +49,16 @@ export function Receive() {
         choose={setWay}
       />
       <ArrivedLine />
-      {way === "licash" ? <Address method={index ? "extra_code" : "payment_code"} args={index ? { index, amount_msat: null } : {}} label="Licash address">{identity}</Address> : null}
-      {way === "lightning" ? <Lightning index={index} identity={identity} /> : null}
+      {way === "licash" ? <Address method={index ? "extra_code" : "payment_code"} args={index ? { index, amount_msat: null } : {}} label="Licash address">{identity}{note}</Address> : null}
+      {way === "lightning" ? <Lightning index={index} identity={identity} note={note} /> : null}
       {way === "onchain" ? <Address method="bitcoin_code" args={{}} label="Bitcoin address" /> : null}
+      {way === "silent" || way === "donations" || way === "address" ? <MoreWayView way={way} more={others} unprotected={unprotected} /> : null}
+      {others.served ? (
+        <Actions>
+          <Button label="More" kind="quiet" onClick={() => setMore(true)} testid="other-ways" />
+        </Actions>
+      ) : null}
+      {more ? <MoreWays more={others} close={() => setMore(false)} pick={(w) => (setWay(w), setMore(false))} /> : null}
       {picking ? (
         <WhichIdentity
           codes={codes}
@@ -82,7 +95,7 @@ function Address(props: { method: string; args: Record<string, unknown>; label: 
   );
 }
 
-function Lightning(props: { index: number; identity: preact.JSX.Element | null }) {
+function Lightning(props: { index: number; identity: preact.JSX.Element | null; note: preact.JSX.Element | null }) {
   const core = useCore();
   const [amount, setAmount] = useState("");
   const [memo, setMemo] = useState("");
@@ -142,6 +155,7 @@ function Lightning(props: { index: number; identity: preact.JSX.Element | null }
           <p class="loading">Making the invoice…</p>
         )}
         <p class="quiet center">Waiting for the payment…</p>
+        {props.note}
       </div>
     );
   }
@@ -152,6 +166,7 @@ function Lightning(props: { index: number; identity: preact.JSX.Element | null }
         <input value={memo} maxLength={140} onInput={(e) => setMemo(e.currentTarget.value)} />
       </Field>
       {props.identity}
+      {props.note}
       {failure ? <Problem title="Couldn't make an invoice" failure={failure}>
         {providerHint}
       </Problem> : null}

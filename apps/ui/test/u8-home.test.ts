@@ -1,0 +1,104 @@
+import { describe, expect, test } from "bun:test";
+import { STALE_SECS, doing, figureSize, gaugeShare, glance, held, msatDigits, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
+import { balance, contract, history } from "./fixtures";
+import type { Activity, Balance, Contract } from "../src/types";
+
+const NOW = 1_800_000_000;
+const b = (more: Partial<Balance>): Balance => ({ ...balance, notes_msat: 0, notes_pending_msat: 0, onchain: 0, moving: 0, opening: 0, reserved: 0, covered_msat: 0, ...more });
+const line = (a: Partial<Activity> & Pick<Activity, "id">): Activity => ({ ...history[0]!, kind: "sent", state: "pending", amount_msat: 42_000_000, at: NOW - 60, ...a });
+const vault = (state: Contract["state"], more: Partial<Contract> = {}): Contract => ({ ...contract, state, ...more });
+const input = (more: Partial<Parameters<typeof glance>[0]> = {}) => ({ incoming: [], history: [], contracts: [], unpaid: new Set<string>(), problem: null, now: NOW, ...more });
+
+describe("the total and how much of it is protected", () => {
+  test("all the wallet holds: notes, bitcoin, and its reserves in vaults", () => {
+    expect(totalMsat(b({ notes_msat: 1_000_000, notes_pending_msat: 500, onchain: 2, moving: 3, opening: 4, reserved: 5 }))).toBe(1_000_500 + 14_000);
+  });
+
+  test("the shield: none with nothing held, all when nothing is exposed, none when nothing is covered", () => {
+    expect(shieldOf(held(b({})))).toBeNull();
+    expect(shieldOf(held(b({ notes_msat: 5_000_000, covered_msat: 5_000_000 })))).toBe("all");
+    expect(shieldOf(held(b({ notes_msat: 5_000_000 })))).toBe("none");
+    expect(shieldOf(held(b({ notes_msat: 5_000_000, covered_msat: 2_000_000 })))).toBe("some");
+    // Bitcoin is the wallet's own: protected.
+    expect(shieldOf(held(b({ onchain: 100 })))).toBe("all");
+  });
+
+  test("the words under the gauge", () => {
+    expect(protectionLabel(held(b({})))).toBeNull();
+    expect(protectionLabel(held(b({ notes_msat: 5_000_000, covered_msat: 5_000_000 })))).toBe("Protected");
+    expect(protectionLabel(held(b({ notes_msat: 5_000_000 })))).toBe("Not protected");
+    expect(protectionLabel(held(b({ notes_msat: 5_000_000, covered_msat: 2_000_000 })))).toBe("40% protected");
+  });
+
+  test("a part of a sat on credit beside protected money is not said", () => {
+    const h = held(b({ notes_msat: 5_000_500, covered_msat: 5_000_000 }));
+    expect(shieldOf(h)).toBe("all");
+    expect(gaugeShare(h)).toBe(1);
+  });
+
+  test("never 0% with some protected, nor 100% with some not", () => {
+    expect(percentOf({ protected: 1_000, open: 999_000_000 })).toBe(1);
+    expect(percentOf({ protected: 999_000_000, open: 2_000 })).toBe(99);
+    expect(percentOf({ protected: 0, open: 0 })).toBe(0);
+  });
+
+  test("the figure in sat, a part of one to three decimals; smaller once long", () => {
+    expect(msatDigits(1_234_567_000)).toBe("1,234,567");
+    expect(msatDigits(1_500)).toBe("1.5");
+    expect(msatDigits(1_001)).toBe("1.001");
+    expect(figureSize("123,456")).toBe("large");
+    expect(figureSize("12,345,678")).toBe("medium");
+    expect(figureSize("123,456,789,012")).toBe("small");
+  });
+});
+
+describe("what is going on", () => {
+  test("nothing under way, nothing said", () => {
+    expect(glance(input({ history: [line({ id: "a", state: "done" })] }))).toBeNull();
+  });
+
+  test("one payment under way is itself, said by what it does", () => {
+    const sent = line({ id: "a" });
+    expect(glance(input({ history: [sent] }))).toEqual({ type: "one", text: "Sending 42,000 sat", activity: sent, coming: false });
+    expect(glance(input({ history: [line({ id: "b", kind: "invoice" })] }))).toMatchObject({ text: "Receiving 42,000 sat" });
+    expect(glance(input({ history: [line({ id: "c", kind: "swap" })] }))).toMatchObject({ text: "Moving 42,000 sat" });
+    expect(glance(input({ history: [line({ id: "d", kind: "optimized" })] }))).toMatchObject({ text: "Optimizing notes" });
+  });
+
+  test("a payment seen coming on Bitcoin is receiving, whatever its kind", () => {
+    const coming = line({ id: "x", kind: "onchain", state: "pending", amount_msat: 150_000_000 });
+    expect(glance(input({ incoming: [coming] }))).toEqual({ type: "one", text: "Receiving 150,000 sat", activity: coming, coming: true });
+    expect(doing({ kind: "sent", amount_msat: 1000 }, true)).toBe("Receiving 1 sat");
+  });
+
+  test("several are counted, those coming with those under way", () => {
+    expect(glance(input({ incoming: [line({ id: "x", kind: "onchain" })], history: [line({ id: "a" })] }))).toEqual({ type: "many", text: "2 in progress", count: 2 });
+  });
+
+  test("left out: older than a week, and a deposit never paid", () => {
+    const old = line({ id: "old", at: NOW - STALE_SECS - 1 });
+    const unpaid = line({ id: "m", kind: "moved" });
+    expect(glance(input({ history: [old] }))).toBeNull();
+    expect(glance(input({ history: [unpaid], unpaid: new Set(["moved:m"]) }))).toBeNull();
+    expect(glance(input({ history: [unpaid] }))).toMatchObject({ type: "one" });
+    // No time known: as new as now.
+    expect(glance(input({ history: [line({ id: "n", at: null })] }))).toMatchObject({ type: "one" });
+  });
+
+  test("a vault being opened: its line is left out for it, after payments under way", () => {
+    const opening = vault({ type: "opening" }, { id: "c2", hub: "https://h.example", step: { type: "uploading" } });
+    const row = line({ id: "c2", kind: "contract" });
+    expect(openingHub([opening])).toBe("https://h.example");
+    expect(glance(input({ contracts: [opening], history: [row] }))).toEqual({ type: "protecting", text: "Opening a vault", hub: "https://h.example" });
+    expect(glance(input({ contracts: [opening], history: [row, line({ id: "a" })] }))).toMatchObject({ type: "one", text: "Sending 42,000 sat" });
+    // One that reports no step is not the app opening it: its line says so.
+    const quiet = { ...opening, step: null };
+    expect(openingHub([quiet])).toBeNull();
+    expect(glance(input({ contracts: [quiet], history: [row] }))).toMatchObject({ type: "one", text: "Opening a vault" });
+  });
+
+  test("a look that fell short comes last", () => {
+    expect(glance(input({ problem: "Bitcoin did not answer" }))).toEqual({ type: "behind", text: "Not up to date", reason: "Bitcoin did not answer" });
+    expect(glance(input({ problem: "x", history: [line({ id: "a" })] }))).toMatchObject({ type: "one" });
+  });
+});

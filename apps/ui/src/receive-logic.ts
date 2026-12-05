@@ -1,0 +1,70 @@
+// What Receive offers beyond its tabs, and says of it, apart from how it
+// draws it (Receive.kt `Way`, `closedWays`, `donationWords`, `buyNameLabel`).
+
+import { msat, percent } from "./format";
+import type { DonationAddress } from "./types";
+
+/** The ways under More: each its label, who pays it and a testid (Receive.kt `Way`). */
+export type MoreWay = "silent" | "donations" | "address";
+
+export const MORE: Record<MoreWay, { label: string; says: string }> = {
+  silent: { label: "Silent payment address", says: "Wallets paying silent payments, onchain" },
+  donations: { label: "Donation address", says: "Any Lightning wallet, again and again, even while you're offline" },
+  address: { label: "Lightning Address", says: "Any Lightning wallet, again and again, into your bridge account" },
+};
+
+export interface Offer {
+  /** A hub of the wallet indexes silent payments. */
+  silent: boolean;
+  /** A swap provider takes donations to the wallet. */
+  donations: boolean;
+  /** An account at a bridge has a Lightning Address. */
+  address: boolean;
+}
+
+/** The ways to be paid under More, in Android's order. */
+export const openWays = (offer: Offer): MoreWay[] => [...(offer.silent ? (["silent"] as const) : []), ...(offer.donations ? (["donations"] as const) : []), ...(offer.address ? (["address"] as const) : [])];
+
+/**
+ * The ways not open now, each with why: said grayed out under the others,
+ * so none is a mystery. `looking` while providers are still asked for
+ * donations. (A bridge's address is offered only if there is one.)
+ */
+export function closedWays(offer: Offer, looking: boolean): { way: MoreWay; why: string }[] {
+  const closed: { way: MoreWay; why: string }[] = [];
+  if (!offer.silent) closed.push({ way: "silent", why: "Your hubs don't index silent payments" });
+  if (!offer.donations) closed.push({ way: "donations", why: looking ? "Looking for a provider…" : "No provider takes donations now" });
+  return closed;
+}
+
+/**
+ * Whether what is received `way` is held on a hub's word alone: paid into a
+ * hub, as notes, with no vault protecting or being set up. Not what is paid
+ * onchain, hers, nor into a bridge account (Receive.kt `unprotectedWay`).
+ */
+export const unprotectedWay = (way: string, vault: boolean): boolean => (way === "licash" || way === "lightning" || way === "donations") && !vault;
+
+/** Said under the address of a way that is held on a hub's word (Funding.kt `RECEIVED_UNPROTECTED`). */
+export const RECEIVED_UNPROTECTED = "No vault yet: what you receive is held by your hub, not protected.";
+
+/** What a donation address takes and costs, and who pays it on, in words. */
+export function donationWords(a: DonationAddress): string {
+  const by = a.name ?? a.provider.replace(/^[a-z]+:\/\//, "").replace(/\/+$/, "");
+  const fee = [a.fee_base_msat > 0 ? msat(a.fee_base_msat) : null, a.fee_ppm > 0 ? percent(a.fee_ppm) : null].filter(Boolean).join(" + ");
+  const paid = fee ? `Paid to you in notes by ${by}, less its fee of ${fee}.` : `Paid to you in notes by ${by}, with no fee.`;
+  if (!a.reachable) return `${paid} It isn't answering right now: payers may be refused until it does.`;
+  return a.stocked ? paid : `${paid} It can't take donations right now: payers are refused until it can.`;
+}
+
+/** A name registered for an LNURL: shown only for the address it was registered for. */
+export type Registered = { lnurl: string; name: string | null };
+
+/** The Lightning Address of `a` to show and copy: as registered when shown, else as kept. The QR keeps the LNURL. */
+export const donationName = (a: DonationAddress, registered: Registered | null): string | null => (registered?.lnurl === a.lnurl ? registered.name : null) ?? a.address;
+
+/** What buying the Lightning Address of `a` is offered as, if it is: a new one costs something, none is registered, the provider answers. */
+export const buyNameLabel = (a: DonationAddress, registered: Registered | null): string | null =>
+  a.name_fee_msat > 0 && a.reachable && donationName(a, registered) === null ? `Get a Lightning Address (${msat(a.name_fee_msat)})` : null;
+
+/** What a donation address takes at once, as a range. */
+export const donationRange = (a: DonationAddress): string => `${msat(a.min_msat)} to ${msat(a.max_msat)}`;

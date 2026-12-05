@@ -2,7 +2,7 @@
 // A phone's Home is Android's (the balance, the two buttons pinned below,
 // an Activity handle); a desktop's puts recent activity beside the balance.
 
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { VaultStepCard, useVaultStep } from "./vaults";
 import { ConnectionDot, useAnswer, useCore, useDesktop } from "./app";
 import { ActivityRow } from "./activity";
@@ -10,14 +10,115 @@ import { NotSaved } from "./browser-controls";
 import { failureOf } from "./core";
 import { useContactNames } from "./contacts";
 import { keyOf, nextStep } from "./everyday";
-import { msat, sat, satsOf } from "./format";
+import { sat } from "./format";
 import { Icon } from "./icons";
-import { Actions, Button, Figures, Group, NetworkChip, Problem, StepCard, TestOnly, Wordmark } from "./parts";
+import { type Glance, figureSize, glance, gaugeShare, held, maybeUnpaid, msatDigits, openingHub, protectionLabel, totalMsat } from "./home-logic";
+import { Actions, Button, Group, NetworkChip, Problem, Say, Sheet, StepCard, TestOnly, Wordmark } from "./parts";
 import { useRouter } from "./router";
-import type { Activity, Balance, HostState } from "./types";
+import type { Activity, Balance, Contract, Details, HostState } from "./types";
 
 const NOT_IN_BALANCE = "Not in your balance yet. Protect it with a vault, or add it to pay with it.";
 const NO_VAULTS = "Not in your balance yet. Add it to pay with it.";
+
+/** The `moved` lines under way whose payment on Bitcoin was never sent: Home leaves them out (Watch.kt `unpaid`). */
+function useUnpaid(history: Activity[] | null): ReadonlySet<string> {
+  const core = useCore();
+  const [unpaid, setUnpaid] = useState<ReadonlySet<string>>(new Set());
+  const asked = (history ?? []).filter(maybeUnpaid).slice(0, 8);
+  const key = asked.map(keyOf).join(",");
+  useEffect(() => {
+    if (!core.caps.details || !asked.length) return setUnpaid(new Set());
+    let current = true;
+    Promise.all(asked.map((a) => core.call<Details>("details", { kind: a.kind, id: a.id }).then((d) => (d.type === "moved" && d.payment === null ? keyOf(a) : null), () => null))).then(
+      (keys) => current && setUnpaid(new Set(keys.filter((k): k is string => k !== null))),
+    );
+    return () => {
+      current = false;
+    };
+  }, [core, key]);
+  return unpaid;
+}
+
+/** What is going on, in a pill: a payment under way, a vault being opened, or a look that fell short (Home.kt `Going`). */
+function Going(props: { going: Glance }) {
+  const core = useCore();
+  const router = useRouter();
+  const [why, setWhy] = useState<string | null>(null);
+  const g = props.going;
+  const open = (): (() => void) | undefined => {
+    switch (g.type) {
+      case "one":
+        return core.caps.details ? () => router.push({ page: "details", sub: keyOf(g.activity) }) : undefined;
+      case "many":
+        return () => router.push({ page: "activity" });
+      case "protecting":
+        return core.caps.holdings ? () => router.push({ page: "money", sub: `hub:${encodeURIComponent(g.hub)}` }) : undefined;
+      case "behind":
+        return () => setWhy(g.reason);
+    }
+  };
+  const go = open();
+  const inner = (
+    <>
+      {g.type === "behind" ? <Icon name="warning" size={18} /> : <span class="spinner" aria-hidden="true" />}
+      <span class="pill-text" data-testid="status">{g.text}</span>
+      {go ? <Icon name="chevron" size={20} class="chevron" /> : null}
+    </>
+  );
+  return (
+    <>
+      {go ? (
+        <button class="pill going" onClick={go} data-testid="going">{inner}</button>
+      ) : (
+        <span class="pill going" data-testid="going">{inner}</span>
+      )}
+      {why !== null ? (
+        <Sheet title="Not up to date" close={() => setWhy(null)}>
+          <Say text={why} />
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+/** What the wallet holds, and how much of it is protected: both open where the money is (Home.kt `Total`). */
+function Total(props: { balance: Balance | null; opening: boolean }) {
+  const core = useCore();
+  const router = useRouter();
+  const figure = props.balance ? msatDigits(totalMsat(props.balance)) : null;
+  const heldNow = props.balance ? held(props.balance) : null;
+  // Said beside the balance only where vaults are: with none, all of it is on a hub's word. Not while one is being set up.
+  const label = heldNow && core.caps.vaults && !props.opening ? protectionLabel(heldNow) : null;
+  const to = core.caps.holdings ? () => router.push({ page: "money" }) : undefined;
+  const figures = (
+    <div class="figures" data-testid="balance">
+      <span class={`figure-number ${figure ? figureSize(figure) : "large"}`}>{figure ?? "…"}</span>
+      {figure ? <span class="figure-unit"> sat</span> : null}
+    </div>
+  );
+  return (
+    <>
+      {to ? (
+        <button class="balance-button" onClick={to} aria-label="Where the money is" data-testid="to-money">
+          {figures}
+        </button>
+      ) : (
+        figures
+      )}
+      {label && heldNow ? (
+        <button class="gauge-button" onClick={to} disabled={!to} data-testid="gauge">
+          <span class="home-gauge" role="img" aria-label={label}>
+            <span class="home-gauge-fill" style={{ width: `${gaugeShare(heldNow) * 100}%` }} />
+          </span>
+          <span class={protectionLabel(heldNow) === "Protected" ? "gauge-label on" : "gauge-label"}>
+            <Icon name={protectionLabel(heldNow) === "Not protected" ? "warning" : "shield"} size={16} />
+            <span data-testid="protection">{label}</span>
+          </span>
+        </button>
+      ) : null}
+    </>
+  );
+}
 
 export function Home(props: { state: HostState }) {
   const core = useCore();
@@ -28,7 +129,9 @@ export function Home(props: { state: HostState }) {
   const next = nextStep(balance);
   const vaultNext = useVaultStep();
   const [moveFailure, setMoveFailure] = useState<string | null>(null);
-  const total = balance ? satsOf(balance.notes_msat) + balance.onchain : null;
+  const contracts = useAnswer<Contract[]>("contracts") ?? [];
+  const unpaid = useUnpaid(history);
+  const going = glance({ incoming: props.state.incoming, history: history ?? [], contracts, unpaid, problem: props.state.problem, now: Date.now() / 1000 });
   const move = async () => {
     setMoveFailure(null);
     try {
@@ -41,14 +144,8 @@ export function Home(props: { state: HostState }) {
   const names = useContactNames(history);
   const balanceArea = (
     <div class="balance-area">
-      {core.caps.holdings ? (
-        <button class="balance-button" onClick={() => router.push({ page: "money" })} aria-label="Where the money is" data-testid="to-money">
-          <Figures sats={total} testid="balance" />
-        </button>
-      ) : (
-        <Figures sats={total} testid="balance" />
-      )}
-      {balance && balance.notes_pending_msat > 0 ? <p class="quiet center">{msat(balance.notes_pending_msat)} on its way</p> : null}
+      <Total balance={balance} opening={openingHub(contracts) !== null} />
+      {going ? <Going going={going} /> : null}
       <TestOnly network={props.state.network} />
       {core.caps.vaults && vaultNext ? <VaultStepCard next={vaultNext} /> : null}
       {!core.caps.vaults && next ? (
@@ -58,7 +155,6 @@ export function Home(props: { state: HostState }) {
           {moveFailure ? <Problem title="Couldn't move" failure={moveFailure} /> : null}
         </StepCard>
       ) : null}
-      {props.state.problem ? <Problem title="Couldn't catch up" failure={props.state.problem} /> : null}
       {!core.caps.persistent ? <NotSaved /> : null}
     </div>
   );

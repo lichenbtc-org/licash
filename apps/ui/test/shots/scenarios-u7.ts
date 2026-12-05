@@ -7,6 +7,7 @@ import type { Page } from "playwright";
 import { balance, contractQuote, payout } from "../fixtures";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
+import { scenariosU8 } from "./scenarios-u8";
 
 const ADDRESS = "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh";
 const OWN = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
@@ -169,3 +170,4 @@ export const scenariosU7: Record<string, Scenario> = {
     },
   ),
 };
+Object.assign(scenariosU7, scenariosU8);
