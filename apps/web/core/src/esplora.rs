@@ -143,6 +143,11 @@ impl<W: Wire> Esplora<W> {
         format!("esplora+{}", self.base)
     }
 
+    /// The chain's height as last read through this source, if it was.
+    pub fn cached_tip(&self) -> Option<u32> {
+        self.cache().tip
+    }
+
     fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
         self.cache
             .lock()

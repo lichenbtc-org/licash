@@ -72,6 +72,9 @@ pub struct Health {
     relays: Option<Relays>,
     /// Why Bitcoin cannot be read, if it cannot.
     pub chain: Option<String>,
+    /// Why the last follow of a payout under way failed, if it did: tried
+    /// again by the next round, so said on Bitcoin's row, never a problem.
+    pub follow: Option<String>,
 }
 
 /// What a round or a collecting looked at.
@@ -108,6 +111,16 @@ impl Health {
                         "Not reached: the source is at block {}, behind block {}",
                         thousands(height),
                         thousands(next)
+                    ),
+                ),
+                // Not red: the next round follows again. Said after what
+                // the scan says is down, so scan and follow do not take
+                // turns on the row.
+                (None, _) if self.follow.is_some() => (
+                    Reach::Trying,
+                    format!(
+                        "Following a payout: {}",
+                        self.follow.as_deref().unwrap_or_default()
                     ),
                 ),
                 (None, Some((next, height))) if height > 0 && next < height => (
@@ -295,5 +308,37 @@ mod tests {
         assert_eq!(rows[0].detail, "Not reached: reading Bitcoin: no answer");
         // No chain source, no row.
         assert_eq!(health.connections(&hubs, None).len(), 1);
+    }
+
+    #[test]
+    fn a_payout_not_followed_is_amber_on_bitcoins_row_and_below_what_the_scan_says_is_down() {
+        let mut health = Health {
+            follow: Some("a block not served".into()),
+            ..Health::default()
+        };
+        let hubs = [HUB.to_owned()];
+        let row =
+            |health: &Health, scan| health.connections(&hubs, Some(Bitcoin { scan })).remove(0);
+        // Up to date or catching up, the same words: no flicker between them.
+        for scan in [None, Some((10, 9)), Some((1_234, 3_648_302))] {
+            let shown = row(&health, scan);
+            assert_eq!(shown.state, Reach::Trying);
+            assert_eq!(shown.detail, "Following a payout: a block not served");
+        }
+        // What the scan says is down keeps the row.
+        let behind = row(&health, Some((105, 100)));
+        assert_eq!(behind.state, Reach::Down);
+        assert!(behind
+            .detail
+            .starts_with("Not reached: the source is at block"));
+        health.chain = Some("no answer".into());
+        assert_eq!(row(&health, None).detail, "Not reached: no answer");
+        // Followed well, or nothing under way, or the wallet forgotten: it is gone.
+        health.chain = None;
+        health.follow = None;
+        assert_eq!(row(&health, None).detail, "Up to date");
+        health.follow = Some("again".into());
+        health.forget();
+        assert_eq!(row(&health, None).detail, "Up to date");
     }
 }

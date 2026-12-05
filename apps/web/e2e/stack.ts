@@ -88,6 +88,34 @@ export function sendTo(address: string, sat: number): string {
   return core("sendtoaddress", [address, (sat / 1e8).toFixed(8)], "miner");
 }
 
+/**
+ * The swap provider funded on Bitcoin, if need be, to pay out `atLeast` sat
+ * (its largest coin, `chain.max` of its info): once its own wallet found the
+ * coins.
+ */
+export async function fundProvider(atLeast: number): Promise<void> {
+  const max = async (): Promise<number> => {
+    const info = (await (await fetch("http://127.0.0.1:38340/v1/swaps/info")).json()) as { chain?: { max: number } };
+    return info.chain?.max ?? 0;
+  };
+  if ((await max()) >= atLeast) return;
+  sendTo(compose(["exec", "-T", "swaps", "licash-swaps", "address"]).trim(), 300_000);
+  for (let tries = 0; tries < 60 && (await max()) < atLeast; tries++) {
+    mine(1);
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+}
+
+/** A new address of the miner's wallet, to be paid on Bitcoin. */
+export function newAddress(): string {
+  return core("getnewaddress", [], "miner");
+}
+
+/** What `address` of the miner's wallet was paid in blocks, in sat. */
+export function receivedBy(address: string): number {
+  return Math.round(Number(core("getreceivedbyaddress", [address, 1], "miner")) * 1e8);
+}
+
 /** The stack's Bitcoin Core as `host:port` of the JSON-RPC, as the host reaches it. */
 export function coreRpc(): string {
   return compose(["port", "bitcoind", "18443"]).trim().replace(/^0\.0\.0\.0/, "127.0.0.1");

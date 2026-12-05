@@ -38,6 +38,15 @@ describe("the web wallet's payment details", () => {
     }
   });
 
+  test("the core answers the calls of paying out to a Bitcoin address, named as the desktop host's", async () => {
+    const dispatch = await Bun.file("../web/core/src/worker.rs").text();
+    const host = await Bun.file("../desktop/host/src/lib.rs").text();
+    for (const call of ["payout_quote", "payout_offers", "payout_most", "pay_out"]) {
+      expect(dispatch).toContain(`"${call}" `);
+      expect(host).toContain(`"${call}" `);
+    }
+  });
+
   test("Save contact is shown only where contacts are", async () => {
     const page = await Bun.file("src/details.tsx").text();
     expect(page).toContain("activity.from && core.caps.contacts ? <SaveContact");

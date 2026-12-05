@@ -4,7 +4,7 @@
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { ESPLORA, serveEsplora } from "../esplora";
-import { helper, invoice, invoiceState, mine, OUTSIDE, pay, relay, RELAY, sendTo } from "../stack";
+import { fundProvider, helper, invoice, invoiceState, mine, newAddress, OUTSIDE, pay, receivedBy, relay, RELAY, sendTo } from "../stack";
 
 const HUB = "http://127.0.0.1:38338";
 const PASSWORD = "correct horse battery";
@@ -274,6 +274,52 @@ test("5c. an anonymous identity is paid, and the payment shows in its history", 
   await expect(b.getByTestId("details")).toBeVisible();
   await expect(b.getByTestId("code")).toBeVisible();
   await b.getByTestId("back").click();
+});
+
+test("5d. notes are paid out on Bitcoin through a swap provider, and the payout is done in the history", async () => {
+  test.setTimeout(15 * MINUTE);
+  const address = newAddress();
+  // As the stack's own payout tests: the provider holds coins on Bitcoin to pay out.
+  await fundProvider(20_000);
+  const send = async () => {
+    await a.getByRole("button", { name: "Home" }).click();
+    await a.getByTestId("to-send").click();
+    await a.getByTestId("pay-to").fill(address);
+    await a.getByTestId("continue").click();
+    await a.getByTestId("amount").fill("5000");
+    await a.getByTestId("continue").click();
+    await expect(a.getByTestId("send-review")).toBeVisible({ timeout: 2 * MINUTE });
+    await a.getByTestId("pay").click();
+  };
+  // Its provider's coin is claimed through a chain source: with none, nothing is paid.
+  await send();
+  await expect(a.getByTestId("problem")).toContainText(/no chain source/i, { timeout: MINUTE });
+  const esplora = await serveEsplora();
+  try {
+    await a.getByRole("button", { name: "Settings" }).click();
+    await a.getByTestId("to-network").click();
+    await a.getByTestId("to-bitcoin").click();
+    await a.getByTestId("chain").fill(ESPLORA);
+    await a.getByTestId("save-chain").click();
+    await expect(a.getByTestId("problem")).toHaveCount(0);
+    await send();
+    await expect(a.getByTestId("send-done")).toBeVisible({ timeout: 2 * MINUTE });
+    await a.getByTestId("done").click();
+    // The provider's coin confirms, the wallet claims it, the claim confirms: a block at a time.
+    await expect
+      .poll(async () => (mine(1), receivedBy(address)), { timeout: 10 * MINUTE, intervals: [10_000] })
+      .toBe(5_000);
+    await a.getByRole("button", { name: "Home" }).click();
+    await expect
+      .poll(async () => (mine(1), (await a.getByTestId("activity").first().textContent()) ?? ""), { timeout: 5 * MINUTE, intervals: [10_000] })
+      .not.toContain("Pending");
+    await a.getByTestId("activity").first().click();
+    await expect(a.getByTestId("details")).toBeVisible();
+    await expect(a.getByTestId("state")).toContainText("Arrived");
+    await a.getByTestId("back").click();
+  } finally {
+    esplora.close();
+  }
 });
 
 test("6. a wallet open in a tab is not opened in another", async () => {

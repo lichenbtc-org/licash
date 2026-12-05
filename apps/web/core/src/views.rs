@@ -5,7 +5,9 @@ use std::collections::HashSet;
 use licash::spend::ChainProfile;
 use licash_wallet::{Msat, PaymentCode};
 
-pub use licash_mobile::{Activity, Balance, Details, Kind, LicashError, NotesOf, State};
+pub use licash_mobile::{
+    Activity, Balance, Details, Kind, LicashError, NotesOf, PayoutQuote, State,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use url::Url;

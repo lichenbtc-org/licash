@@ -4,8 +4,8 @@
 //! beside it (`<wallet>.codes/<number>.sqlite`), which collects what is paid
 //! to it and pays it on to the wallet in the rounds (`collect_inbox`).
 //!
-//! The code lines of the history are the Android core's rule, kept here as
-//! its module is native only.
+//! The code lines of the history are the Android core's rule
+//! (`licash_mobile::history::code_lines`).
 
 use std::collections::HashSet;
 
@@ -88,64 +88,7 @@ pub async fn add_code<T: Transport>(wallet: &Wallet<T>, label: &str) -> Result<E
 pub fn code_lines<T: Transport>(
     wallet: &Wallet<T>,
 ) -> Result<(Vec<Activity>, HashSet<String>), Failure> {
-    lines_of(&wallet.code_activity()?)
-}
-
-fn lines_of(activity: &[CodeActivity]) -> Result<(Vec<Activity>, HashSet<String>), Failure> {
-    let swept = activity.iter().flat_map(|at| at.swept.iter());
-    let swept = swept.map(|s| s.id.clone()).collect();
-    Ok((activity.iter().flat_map(lines).collect(), swept))
-}
-
-/// The lines of the payments taken at the code of `at`: each paid on to the
-/// wallet with those taken before it and not yet paid on, the fee of paying
-/// them on said with the last of them; pending until the payment on is done.
-fn lines(at: &CodeActivity) -> Vec<Activity> {
-    let mut received: Vec<_> = at.received.iter().collect();
-    received.sort_by_key(|r| r.received_at);
-    let mut swept: Vec<_> = at.swept.iter().collect();
-    swept.sort_by_key(|s| s.created_at);
-    let mut lines = Vec::new();
-    let mut taken = received.into_iter().peekable();
-    for sweep in swept {
-        let mut group = Vec::new();
-        while let Some(r) = taken.next_if(|r| r.received_at <= sweep.created_at) {
-            group.push(r);
-        }
-        let done = sweep.state == licash_wallet::State::Done;
-        let last = group.len().saturating_sub(1);
-        for (i, r) in group.into_iter().enumerate() {
-            let fee = if i == last { sweep.fee } else { Msat::ZERO };
-            lines.push(line(at, r, fee, done));
-        }
-    }
-    lines.extend(taken.map(|r| line(at, r, Msat::ZERO, false)));
-    lines
-}
-
-fn line(at: &CodeActivity, received: &licash_wallet::Received, fee: Msat, done: bool) -> Activity {
-    let note = at.notes.get(&received.id);
-    let from = note.and_then(|n| n.from.clone()).map(|licash| {
-        licash_wallet::PaymentCode {
-            address: None,
-            amount: None,
-            silent: None,
-            licash: Some(licash),
-        }
-        .to_string()
-    });
-    Activity {
-        id: received.id.clone(),
-        kind: Kind::Received,
-        state: if done { State::Done } else { State::Pending },
-        amount_msat: received.amount.msat(),
-        fee_msat: fee.msat(),
-        detail: received.hub.clone(),
-        at: Some(received.received_at),
-        memo: note.and_then(|n| n.text.clone()),
-        from,
-        code: Some(at.code.label.clone()),
-    }
+    Ok(licash_mobile::history::code_lines(&wallet.code_activity()?))
 }
 
 #[cfg(test)]
@@ -207,7 +150,7 @@ mod tests {
             amount: Msat::from_msat(7_000),
             received_at: 50,
         }];
-        let (shown, _) = lines_of(&[at]).unwrap();
+        let (shown, _) = licash_mobile::history::code_lines(&[at]);
         assert_eq!(shown.len(), 1);
         assert_eq!(
             serde_json::to_value(&shown[0]).unwrap(),

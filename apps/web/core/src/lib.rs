@@ -46,6 +46,11 @@ mod mail;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod payouts;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod stats;
 // Bitcoin: an Esplora over fetch, and the wallet's work on it, tested natively.
 #[cfg_attr(

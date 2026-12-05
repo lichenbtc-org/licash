@@ -23,6 +23,7 @@ use crate::{
     nostr_ops::Nostr,
     onchain,
     operations::{self as ops, WebWallet},
+    payouts,
     views::*,
 };
 
@@ -129,6 +130,8 @@ struct Worker {
     // The contacts, as the settings file keeps them, where there is none
     // (a wallet kept in memory): gone with the wallet.
     contacts_in_memory: Option<String>,
+    // The chain's height as last read while following payouts: 0 before.
+    tip: u32,
 }
 
 impl Worker {
@@ -223,6 +226,7 @@ impl Worker {
         self.scan = None;
         self.incoming.clear();
         self.times.clear();
+        self.tip = 0;
         self.refunds_looked.clear();
         self.nostr.reset();
     }
@@ -359,7 +363,31 @@ async fn round_of_the_wallet() {
         worker.problem = round.problem;
         worker.checking = false;
     });
+    follow_payouts(&wallet).await;
     write_balance_down(&wallet);
+}
+
+/// Take the payouts under way on, once a round: the chain source's, as the
+/// claims are made and broadcast through it. The page is told as they go.
+async fn follow_payouts(wallet: &WebWallet) {
+    if !payouts::under_way(wallet).unwrap_or(false) {
+        WORKER.with_borrow_mut(|worker| worker.health.follow = None);
+        return;
+    }
+    let Ok(chain) = chain_source() else { return };
+    let followed = payouts::follow(wallet, &chain).await;
+    WORKER.with_borrow_mut(|worker| {
+        // A failure is tried again next round: said on Bitcoin's row, not
+        // as a problem.
+        match followed {
+            Ok((tip, _)) => {
+                worker.tip = tip.unwrap_or(worker.tip);
+                worker.health.follow = None;
+            }
+            Err(error) => worker.health.follow = Some(error.to_string()),
+        }
+        worker.revision = worker.revision.saturating_add(1);
+    });
 }
 
 /// Write the balance down for Stats, as Android does after each look at the
@@ -902,7 +930,10 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             crate::history::history(w()?.as_ref(), &times)?
         };
         "details" false (kind: Kind, id: String) => {
-            let tip = WORKER.with_borrow(|worker| worker.scan.as_ref().map_or(0, |s| s.height));
+            let tip = WORKER.with_borrow(|worker| {
+                let scanned = worker.scan.as_ref().map_or(0, |s| s.height);
+                scanned.max(worker.tip)
+            });
             crate::history::details(w()?.as_ref(), kind, id, tip)?
         };
         // The payment `id` made, to hand its payee again.
@@ -933,6 +964,17 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             crate::stats::balance_over(w()?.as_ref(), &times, instants)?
         };
         "balance_samples" false () => crate::stats::samples(w()?.as_ref())?;
+        "payout_quote" false (address: String, amount: Option<u64>, hub: Option<String>) =>
+            payouts::quote(w()?.as_ref(), &providers(), &address, amount, hub).await?;
+        "payout_offers" false (address: String, amount: Option<u64>, hub: Option<String>) =>
+            payouts::offers(w()?.as_ref(), &providers(), &address, amount, hub).await?;
+        "payout_most" false (address: String, hub: Option<String>) =>
+            payouts::most(w()?.as_ref(), &providers(), &address, hub).await?;
+        "pay_out" true (quote: PayoutQuote) => {
+            // Its provider's coin is claimed through the chain source: none, nothing paid.
+            chain_source()?;
+            payouts::pay_out(w()?.as_ref(), &quote).await?
+        };
         "bitcoin_code" true (amount: Option<u64>) => {
             watching(None).await?;
             onchain::bitcoin_code(w()?.as_ref(), amount)?
