@@ -316,18 +316,98 @@ impl reqwest::dns::Resolve for Vetted {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();
         Box::pin(async move {
-            // The port is the URL's, set as it connects.
-            let found = tokio::net::lookup_host((host.as_str(), 0)).await?;
+            let found = lookup_but_onion(&host, || system_lookup(&host)).await?;
             let vetted = licash_api::host::vetted(&host, found)?;
             Ok(Box::new(vetted.into_iter()) as reqwest::dns::Addrs)
         })
     }
 }
 
+type Found = Result<Vec<std::net::SocketAddr>, Box<dyn std::error::Error + Send + Sync>>;
+
+/// `host` resolved by the system. The port is the URL's, set as it connects.
+async fn system_lookup(host: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+    Ok(tokio::net::lookup_host((host, 0)).await?.collect())
+}
+
+/// What `lookup` finds of `host`, unless it is an onion address
+/// ([`needs_tor`]): then `lookup` is never called, the one place a name
+/// reaches the system's resolver.
+async fn lookup_but_onion<F, Fut>(host: &str, lookup: F) -> Found
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<Vec<std::net::SocketAddr>>>,
+{
+    needs_tor(host)?;
+    Ok(lookup().await?)
+}
+
+/// Resolves a host's name as the system does, for a `socks5://` or
+/// `socks4://` proxy, which leaves the name to the client: but never an
+/// onion service's, which no system resolver knows, and which a lookup would
+/// tell the network the name of.
+struct Local;
+
+impl reqwest::dns::Resolve for Local {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let found = lookup_but_onion(&host, || system_lookup(&host)).await?;
+            Ok(Box::new(found.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// An onion address asked for where its name would be resolved here, by
+/// the system: not looked up, nor connected to.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NeedsTor(String);
+
+impl std::fmt::Display for NeedsTor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} is an onion address, it needs Tor or a socks5h:// proxy, and is never looked up through the system's DNS",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for NeedsTor {}
+
+/// Whether `host` is an onion service's: any subdomain of `onion`, in any
+/// case, with or without a trailing dot.
+fn is_onion(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "onion" || host.ends_with(".onion")
+}
+
+/// An error if `host` is an onion address, which only Tor, or a proxy
+/// resolving names itself, can reach.
+fn needs_tor(host: &str) -> Result<(), NeedsTor> {
+    match is_onion(host) {
+        true => Err(NeedsTor(host.to_owned())),
+        false => Ok(()),
+    }
+}
+
 enum Route {
-    Direct(reqwest::Client),
+    Direct {
+        client: reqwest::Client,
+        /// Whether names are resolved here (directly, or through a `socks5://`
+        /// proxy) rather than by the proxy.
+        local_names: bool,
+    },
     #[cfg(feature = "tor")]
     Tor(licash_tor::Tor),
+}
+
+/// Whether a request through `proxy` has its host resolved here: SOCKS
+/// proxies given by `socks5://` and `socks4://` leave it to the client, and
+/// `socks5h://`, `socks4a://` and HTTP proxies to the proxy.
+fn resolves_locally(proxy: &str) -> bool {
+    let scheme = proxy.split("://").next().unwrap_or_default();
+    matches!(scheme.to_ascii_lowercase().as_str(), "socks5" | "socks4")
 }
 
 impl Http {
@@ -340,8 +420,13 @@ impl Http {
             .timeout(Duration::from_secs(90))
             .redirect(redirects())
             .user_agent(USER_AGENT);
+        let local_names = proxy.is_none_or(resolves_locally);
         client = match proxy {
-            Some(proxy) => client.proxy(reqwest::Proxy::all(proxy).context("the proxy URL")?),
+            Some(proxy) => {
+                let proxy = reqwest::Proxy::all(proxy).context("the proxy URL")?;
+                // Used for the names a socks5:// proxy leaves to the client.
+                client.proxy(proxy).dns_resolver(Local)
+            }
             None => client.no_proxy().dns_resolver(Vetted),
         };
         // Android's verifier needs the application's Java side: Mozilla's
@@ -357,7 +442,10 @@ impl Http {
             client = client.tls_backend_preconfigured(tls);
         }
         Ok(Self {
-            route: Route::Direct(client.build()?),
+            route: Route::Direct {
+                client: client.build()?,
+                local_names,
+            },
             onions: Onions::default(),
             hosts: Hosts::default(),
         })
@@ -385,7 +473,7 @@ impl Http {
     /// stand in for the hub. One that opens but is not the hub's stays
     /// until set otherwise, its answers going to the caller.
     pub fn set_onion(&self, base: &str, onion: Option<&str>) -> bool {
-        !matches!(self.route, Route::Direct(_)) && self.onions.set(base, onion)
+        !matches!(self.route, Route::Direct { .. }) && self.onions.set(base, onion)
     }
 
     /// How much longer the host of `url` is passed over in the background,
@@ -489,8 +577,21 @@ impl Http {
         timeout: Option<Duration>,
         apart: bool,
     ) -> impl std::future::Future<Output = Result<Response, String>> + Send + '_ {
+        let mut refused = None;
         let client = match &self.route {
-            Route::Direct(client) => client,
+            Route::Direct {
+                client,
+                local_names,
+            } => {
+                // Told before any lookup or connection.
+                if *local_names {
+                    let host = reqwest::Url::parse(url)
+                        .ok()
+                        .and_then(|url| url.host_str().map(str::to_owned));
+                    refused = host.and_then(|host| needs_tor(&host).err());
+                }
+                client
+            }
             #[cfg(feature = "tor")]
             Route::Tor(tor) => {
                 let tor = if apart { tor.apart() } else { tor.clone() };
@@ -536,6 +637,9 @@ impl Http {
             request = request.timeout(timeout);
         }
         let direct = async move {
+            if let Some(refused) = refused {
+                return Err(refused.to_string());
+            }
             // Read as it is sent, in the task it is sent from.
             if let Ok(chain) = FORWARDED_FOR.try_with(String::clone) {
                 request = request.header("x-forwarded-for", chain);
@@ -1051,6 +1155,138 @@ mod tests {
         assert!(passed.contains("did not answer lately"), "{passed}");
         assert_eq!(http.request(&url, None).await.unwrap().status, 200);
         assert_eq!(http.resting(&url), None);
+    }
+
+    #[test]
+    fn an_onion_host_is_any_case_subdomain_and_trailing_dot() {
+        let host = v3();
+        for onion in [
+            host.clone(),
+            host.to_uppercase(),
+            format!("{host}."),
+            format!("www.{host}"),
+            "onion".into(),
+        ] {
+            assert!(is_onion(&onion), "{onion}");
+            assert!(needs_tor(&onion).is_err(), "{onion}");
+        }
+        for clear in [
+            "hub.example",
+            "onion.example",
+            "example.org",
+            "notonion",
+            "",
+        ] {
+            assert!(!is_onion(clear), "{clear}");
+            assert_eq!(needs_tor(clear), Ok(()), "{clear}");
+        }
+        let said = needs_tor(&host).unwrap_err().to_string();
+        assert!(said.contains("needs Tor"), "{said}");
+    }
+
+    /// The system's resolver is never asked an onion address's name: the
+    /// lookup it stands for is not called, whatever the form of the name.
+    #[tokio::test]
+    async fn an_onion_name_is_never_looked_up() {
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let counting = || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { Ok(vec!["192.0.2.1:0".parse().unwrap()]) }
+        };
+        for onion in [
+            v3(),
+            v3().to_uppercase(),
+            format!("{}.", v3()),
+            format!("www.{}", v3()),
+        ] {
+            let refused = lookup_but_onion(&onion, counting).await.unwrap_err();
+            assert!(refused.to_string().contains("needs Tor"), "{refused}");
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let found = lookup_but_onion("hub.example", counting).await.unwrap();
+        assert_eq!(found, vec!["192.0.2.1:0".parse().unwrap()]);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// Both resolvers the client may be given refuse an onion name, as a
+    /// redirect's host would reach them; a name to resolve, here, resolves.
+    #[tokio::test]
+    async fn the_clients_resolvers_refuse_an_onion_name() {
+        use reqwest::dns::Resolve;
+        let name = |host: &str| host.parse::<reqwest::dns::Name>().unwrap();
+        for resolver in [&Vetted as &dyn Resolve, &Local] {
+            let refused = resolver.resolve(name(&v3())).await.err().unwrap();
+            assert!(refused.to_string().contains("needs Tor"), "{refused}");
+            let found = resolver.resolve(name("localhost")).await.unwrap();
+            assert!(found.count() > 0);
+        }
+    }
+
+    /// An onion hub asked for directly, or through a proxy leaving names
+    /// to the client, is refused with why, before a connection is made.
+    #[tokio::test]
+    async fn an_onion_hub_asked_directly_is_refused_before_any_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/v1/info", v3().to_uppercase());
+        let routes = [
+            Http::new(None).unwrap(),
+            Http::new(Some(&format!("socks5://{proxy}"))).unwrap(),
+        ];
+        for http in routes {
+            let refused = http.request(&url, None).await.unwrap_err();
+            assert!(refused.contains("onion address"), "{refused}");
+            assert!(refused.contains("needs Tor"), "{refused}");
+            let refused = http.download(&url, 10).await.unwrap_err();
+            assert!(refused.contains("needs Tor"), "{refused}");
+        }
+        assert!(listener.accept().is_err(), "a connection was made");
+    }
+
+    /// Through a `socks5h://` proxy an onion hub is asked for, its name
+    /// given to the proxy to resolve.
+    #[tokio::test]
+    async fn an_onion_hub_asked_through_a_socks5h_proxy_is_named_to_it() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = listener.local_addr().unwrap();
+        let named = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut greeting = [0; 3];
+            stream.read_exact(&mut greeting).await.unwrap();
+            stream.write_all(&[5, 0]).await.unwrap();
+            let mut head = [0; 5];
+            stream.read_exact(&mut head).await.unwrap();
+            assert_eq!(head[..4], [5, 1, 0, 3], "a name, not an address");
+            let mut name = vec![0; usize::from(head[4])];
+            stream.read_exact(&mut name).await.unwrap();
+            String::from_utf8(name).unwrap()
+        });
+        let http = Http::new(Some(&format!("socks5h://{proxy}"))).unwrap();
+        let url = format!("http://{}/v1/info", v3());
+        let refused = http.request(&url, None).await.unwrap_err();
+        assert!(!refused.contains("needs Tor"), "{refused}");
+        assert_eq!(named.await.unwrap(), v3());
+    }
+
+    #[test]
+    fn only_socks_proxies_leaving_names_to_the_client_resolve_them_here() {
+        for local in [
+            "socks5://127.0.0.1:9050",
+            "SOCKS4://h:1",
+            "socks5://u:p@h:1",
+        ] {
+            assert!(resolves_locally(local), "{local}");
+        }
+        for remote in [
+            "socks5h://127.0.0.1:9050",
+            "socks4a://h:1",
+            "http://h:3128",
+            "https://h:3128",
+        ] {
+            assert!(!resolves_locally(remote), "{remote}");
+        }
     }
 
     #[test]
