@@ -198,8 +198,9 @@ export const scenariosU6: Record<string, Scenario> = {
   }),
   "vault-explorer-link": over("vault-protected", () => ({}), async (page) => {
     await unfold(page);
-    await page.getByTestId("contract-explorer").click();
-    await page.getByTestId("explorer-url").waitFor({ state: "attached" });
+    const link = page.getByTestId("contract-explorer");
+    await link.waitFor();
+    if (!/^https:\/\//.test((await link.getAttribute("href")) ?? "")) throw new Error("the explorer link is not https");
   }),
   "vault-quote-notes-cash-out": over("vault-quote-notes", () => ({ bitcoin_address: OWN, scanned: { type: "bitcoin", address: OWN, amount: 2_900 }, payout_quote: { ...payoutQuote, address: OWN, amount: 2_900 } }), async (page) => {
     await scenarios["vault-quote-notes"]!.script!(page);

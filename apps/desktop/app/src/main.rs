@@ -4,7 +4,8 @@
 //! system notification while the window is out of focus. No other command,
 //! plugin or file access is given to the view: what it can do is what the
 //! host's calls do (the notification plugin is used from here, never
-//! granted to the page).
+//! granted to the page). A link the page opens in a new window (a block
+//! explorer's) is opened by the system browser, if it is plain `https:`.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -76,6 +77,31 @@ fn is_app_origin(url: &Url) -> bool {
     )
 }
 
+/// Whether `url` may be opened in the user's browser: an `https:` address
+/// with a host and no credentials, outside the app's own origin. Nothing
+/// else (`http:`, `file:`, `data:`, `javascript:`, custom schemes) ever
+/// reaches the operating system's opener.
+fn is_openable_link(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str().is_some_and(|host| !host.is_empty())
+        && url.username().is_empty()
+        && url.password().is_none()
+        && !is_app_origin(url)
+}
+
+/// The operating system's browser opens `url` if it is an openable link:
+/// what a "View onchain" link (a new-window request from the page, which
+/// needs a user's click to be allowed by the web view) comes to.
+fn open_in_browser(url: &Url) {
+    if !is_openable_link(url) {
+        eprintln!("refused to open a link outside https");
+        return;
+    }
+    if let Err(e) = open::that_detached(url.as_str()) {
+        eprintln!("a link was not opened: {e}");
+    }
+}
+
 /// Whether `url` is a `blob:` URL the app's own page made, `blob:<origin>/<id>`.
 fn is_own_blob(url: &Url) -> bool {
     url.scheme() == "blob" && Url::parse(url.path()).is_ok_and(|inner| is_app_origin(&inner))
@@ -141,11 +167,17 @@ fn downloads_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
 
 /// The main window, made here (`create: false` in tauri.conf.json) to carry
 /// two guards: it never leaves the app's own origin, and the only thing it
-/// saves is a blob it made, to Downloads.
+/// saves is a blob it made, to Downloads. A link that asks for a new window
+/// (`target=_blank`, `window.open`) is never shown in one: an `https:`
+/// address opens in the system browser, any other is dropped.
 fn open_window(app: &tauri::App) -> tauri::Result<()> {
     let handle = app.handle().clone();
     tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
         .on_navigation(is_app_origin)
+        .on_new_window(|url, _| {
+            open_in_browser(&url);
+            tauri::webview::NewWindowResponse::Deny
+        })
         .on_download(move |_, event| match event {
             DownloadEvent::Requested { url, destination } => {
                 if !is_own_blob(&url) {
@@ -233,6 +265,25 @@ mod tests {
         assert!(!is_own_blob(&url("https://example.com/file")));
         assert!(!is_own_blob(&url("tauri://localhost/file")));
         assert!(!is_own_blob(&url("blob:null/0a1b-2c")));
+    }
+
+    #[test]
+    fn only_plain_https_links_outside_the_app_are_opened() {
+        assert!(is_openable_link(&url("https://explorer.example.org/tx/abc")));
+        assert!(is_openable_link(&url("https://example.com:8443/a?b=c#d")));
+        assert!(!is_openable_link(&url("http://example.com/")));
+        assert!(!is_openable_link(&url("file:///etc/passwd")));
+        assert!(!is_openable_link(&url("data:text/html,hi")));
+        assert!(!is_openable_link(&url("javascript:alert(1)")));
+        assert!(!is_openable_link(&url("ftp://example.com/")));
+        assert!(!is_openable_link(&url("mailto:a@example.com")));
+        assert!(!is_openable_link(&url("blob:https://example.com/0a1b")));
+        assert!(!is_openable_link(&url("tauri://localhost/")));
+        assert!(!is_openable_link(&url("https://tauri.localhost/")));
+        assert!(!is_openable_link(&url("http://tauri.localhost/")));
+        assert!(!is_openable_link(&url("https://user@example.com/")));
+        assert!(!is_openable_link(&url("https://user:pw@example.com/")));
+        assert!(!is_openable_link(&url("https://:pw@example.com/")));
     }
 
     #[test]
