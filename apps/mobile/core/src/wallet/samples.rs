@@ -14,25 +14,33 @@
 //! if that is under a minute old), an unchanged one only once a day, so an
 //! idle wallet adds no more than the backup that is already made daily. Its
 //! table is in backups, and no reason for one: [`TABLES`].
+//!
+//! The rules and the table, over the wallet file's path (the SDK's own
+//! `licash_store`, which a browser's wallet uses too), are portable; the
+//! wallet's calls are native.
 
 use std::path::Path;
+#[cfg(feature = "native")]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context as _, Result};
 use licash_store::Kind;
 use rusqlite::{params, Connection, OptionalExtension as _};
 
+#[cfg(feature = "native")]
 use super::{backup::failed, Wallet};
-use crate::{Balance, LicashError};
+use crate::Balance;
+#[cfg(feature = "native")]
+use crate::LicashError;
 
-const COMPONENT: &str = "stats";
+pub const COMPONENT: &str = "stats";
 /// 2 counts notes in msat. No wallet file holds a 1, which counted them in
 /// sat: those files, of the wallet's schema before 7, are refused whole.
-const VERSION: i64 = 2;
+pub const VERSION: i64 = 2;
 
 /// No foreign keys, indexes or triggers: nothing an earlier build writing the
 /// wallet's tables could ever trip over.
-const SCHEMA: &str = "
+pub const SCHEMA: &str = "
 -- What the wallet held at `at`, seconds since 1970: a `Balance`, as of its
 -- last change or the day's first look. Notes in msat, Bitcoin in sat.
 CREATE TABLE balance_samples (
@@ -49,20 +57,19 @@ CREATE TABLE balance_samples (
 
 /// The tables of this component: kept in a backup, but their rows alone are
 /// no reason for one.
-pub(super) const TABLES: [&str; 1] = ["balance_samples"];
+pub const TABLES: [&str; 1] = ["balance_samples"];
 
 /// An unchanged balance is written again once this old: proof the wallet was
 /// looked at.
-const HEARTBEAT: i64 = 24 * 60 * 60;
+pub const HEARTBEAT: i64 = 24 * 60 * 60;
 
 /// A change within this of the last sample replaces it: a payment and its
 /// settling are one.
-const COALESCE: i64 = 60;
+pub const COALESCE: i64 = 60;
 
 /// What the wallet held at a time.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct BalanceSample {
     /// Seconds since 1970.
     pub at: i64,
@@ -71,13 +78,14 @@ pub struct BalanceSample {
 
 /// What a call did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Wrote {
+pub enum Wrote {
     Nothing,
     Added,
     Replaced,
 }
 
 /// Balance samples.
+#[cfg(feature = "native")]
 #[uniffi::export]
 impl Wallet {
     /// Write down `balance` as the wallet's now, if it changed or it is a
@@ -97,6 +105,7 @@ impl Wallet {
     }
 }
 
+#[cfg(feature = "native")]
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -146,7 +155,7 @@ fn present(c: &Connection) -> Result<bool> {
 }
 
 /// Write `balance` as of `at` if the rules say so ([`Wrote`]).
-pub(super) fn record(path: &Path, balance: &Balance, at: i64) -> Result<Wrote> {
+pub fn record(path: &Path, balance: &Balance, at: i64) -> Result<Wrote> {
     let new = values(balance)?;
     // An unchanged balance asks nothing of the file: no write is opened.
     if let Some(c) = licash_store::inspect(path, Kind::Wallet)? {
@@ -205,7 +214,7 @@ pub(super) fn record(path: &Path, balance: &Balance, at: i64) -> Result<Wrote> {
 
 /// The samples of the file at `path`, oldest first, none if there are none.
 /// Reads, and makes nothing.
-pub(super) fn read(path: &Path) -> Result<Option<Vec<BalanceSample>>> {
+pub fn read(path: &Path) -> Result<Option<Vec<BalanceSample>>> {
     let Some(c) = licash_store::inspect(path, Kind::Wallet)? else {
         return Ok(None);
     };
@@ -236,7 +245,7 @@ pub(super) fn read(path: &Path) -> Result<Option<Vec<BalanceSample>>> {
     Ok(Some(rows.collect::<rusqlite::Result<_>>()?))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 mod tests {
     use std::{fs, path::PathBuf};
 

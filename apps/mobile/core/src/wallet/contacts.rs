@@ -3,9 +3,14 @@
 //! its code says. Kept in `contacts.json` in the wallet's directory, gone
 //! with it, written whole, aside first: no file, none kept. One that cannot
 //! be read is never written over.
+//!
+//! The rules (what a name and a code must be, which contact a payer or a
+//! payee is, how one is kept in the list) are over plain values, for the
+//! browser's wallet to share; the file and the wallet's calls are native.
 
+use std::collections::HashMap;
+#[cfg(feature = "native")]
 use std::{
-    collections::HashMap,
     fs::File,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -16,31 +21,36 @@ use licash::{address::Address, spend::ChainProfile};
 use licash_wallet::PaymentCode;
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "native")]
 use super::Wallet;
 use crate::{Activity, Kind, LicashError};
 
 /// The most characters a name may have.
-const MAX_NAME: usize = 64;
+pub const MAX_NAME: usize = 64;
 
 /// The most contacts kept.
-const MAX_CONTACTS: usize = 1_000;
+pub const MAX_CONTACTS: usize = 1_000;
 
 /// Held while the contacts change: read, changed and written whole.
+#[cfg(feature = "native")]
 static CHANGING: Mutex<()> = Mutex::new(());
 
 /// Someone the wallet pays, by name.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Contact {
     pub name: String,
     /// Their payment code, asking no amount.
     pub code: String,
 }
 
+#[cfg(feature = "native")]
 fn file(dir: &Path) -> PathBuf {
     dir.join("contacts.json")
 }
 
 /// The contacts kept in `dir`: refused if unreadable, never none instead.
+#[cfg(feature = "native")]
 fn load(dir: &Path) -> Result<Vec<Contact>, LicashError> {
     let unreadable = |e: &dyn std::fmt::Display| {
         LicashError::failed(format!("the contacts kept are unreadable: {e}"))
@@ -54,6 +64,7 @@ fn load(dir: &Path) -> Result<Vec<Contact>, LicashError> {
 
 /// Keep `contacts` in `dir` in place of those kept: written aside, then
 /// moved over them.
+#[cfg(feature = "native")]
 fn save(dir: &Path, contacts: &[Contact]) -> Result<(), LicashError> {
     let path = file(dir);
     let aside = path.with_extension("json.new");
@@ -68,7 +79,7 @@ fn save(dir: &Path, contacts: &[Contact]) -> Result<(), LicashError> {
 
 /// `text` as a contact keeps it: a code paying in notes on `network`,
 /// asking no amount.
-fn kept_code(text: &str, network: ChainProfile) -> Result<PaymentCode, LicashError> {
+pub fn kept_code(text: &str, network: ChainProfile) -> Result<PaymentCode, LicashError> {
     let code: PaymentCode = text.trim().parse().map_err(LicashError::invalid)?;
     code.check(network)?;
     let Some(licash) = code.licash else {
@@ -85,7 +96,7 @@ fn kept_code(text: &str, network: ChainProfile) -> Result<PaymentCode, LicashErr
 }
 
 /// Whether the code `text` pays the same Licash wallet as `code`.
-fn pays_same(text: &str, code: &PaymentCode) -> bool {
+pub fn pays_same(text: &str, code: &PaymentCode) -> bool {
     let Ok(other) = text.parse::<PaymentCode>() else {
         return false;
     };
@@ -95,11 +106,9 @@ fn pays_same(text: &str, code: &PaymentCode) -> bool {
     }
 }
 
-/// The contacts kept in `dir`, as the Licash wallet each code pays on
-/// `network` and its name: none if unreadable, a line of the history
-/// going without a name rather than failing.
-pub(super) fn names(dir: &Path, network: ChainProfile) -> Vec<(Address, String)> {
-    let all = load(dir).unwrap_or_default();
+/// The contacts of `all`, as the Licash wallet each code pays on `network`
+/// and its name.
+pub fn names(all: Vec<Contact>, network: ChainProfile) -> Vec<(Address, String)> {
     all.into_iter()
         .filter_map(|c| {
             let licash = c.code.parse::<PaymentCode>().ok()?.licash?;
@@ -109,7 +118,7 @@ pub(super) fn names(dir: &Path, network: ChainProfile) -> Vec<(Address, String)>
 }
 
 /// The name of the contact of `names` whose code pays `address`, if any.
-pub(super) fn name_of(names: &[(Address, String)], address: &Address) -> Option<String> {
+pub fn name_of(names: &[(Address, String)], address: &Address) -> Option<String> {
     names
         .iter()
         .find(|(a, _)| a == address)
@@ -117,13 +126,13 @@ pub(super) fn name_of(names: &[(Address, String)], address: &Address) -> Option<
 }
 
 /// The name of the contact of `names` paid by the code `code`, if any.
-pub(super) fn name_of_code(names: &[(Address, String)], code: &str) -> Option<String> {
+pub fn name_of_code(names: &[(Address, String)], code: &str) -> Option<String> {
     let licash = code.trim().parse::<PaymentCode>().ok()?.licash?;
     name_of(names, &licash.address)
 }
 
 /// `name`, trimmed: refused if empty or too long.
-fn named(name: &str) -> Result<String, LicashError> {
+pub fn named(name: &str) -> Result<String, LicashError> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     if name.is_empty() || name.chars().count() > MAX_NAME {
         return Err(LicashError::invalid(format!(
@@ -135,7 +144,7 @@ fn named(name: &str) -> Result<String, LicashError> {
 
 /// `all`, `code` kept as `name`'s in place of the contact paying the same
 /// wallet: renamed, or its code made new. Refused for another's name.
-fn keep(
+pub fn keep(
     mut all: Vec<Contact>,
     name: String,
     code: &PaymentCode,
@@ -162,11 +171,31 @@ fn keep(
     Ok((all, contact))
 }
 
+#[cfg(feature = "native")]
 fn changing() -> std::sync::MutexGuard<'static, ()> {
     CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The contact each of `lines` of the history was paid to (a payment made
+/// to a contact's wallet, by `payees`: the payee of each payment sent, by
+/// its id) or by (its `from` a contact's code), in their order: none where
+/// neither is known.
+pub fn of_lines(
+    names: &[(Address, String)],
+    lines: &[Activity],
+    payees: &HashMap<String, Address>,
+) -> Vec<Option<String>> {
+    lines
+        .iter()
+        .map(|line| match line.kind {
+            Kind::Sent => payees.get(&line.id).and_then(|p| name_of(names, p)),
+            _ => line.from.as_deref().and_then(|f| name_of_code(names, f)),
+        })
+        .collect()
+}
+
 /// Contacts: the people the wallet pays, by name.
+#[cfg(feature = "native")]
 #[uniffi::export]
 impl Wallet {
     /// The contacts, by name.
@@ -206,7 +235,9 @@ impl Wallet {
     /// their order: none where neither is known. Apart from the history,
     /// which says who paid as proved, not as named.
     pub fn contacts_of(&self, lines: Vec<Activity>) -> Result<Vec<Option<String>>, LicashError> {
-        let names = names(&self.dir, self.wallet.network());
+        // An unreadable file names none: a line goes without a name rather
+        // than failing.
+        let names = names(load(&self.dir).unwrap_or_default(), self.wallet.network());
         if names.is_empty() {
             return Ok(vec![None; lines.len()]);
         }
@@ -216,13 +247,7 @@ impl Wallet {
             .into_iter()
             .map(|s| (s.id, s.payee))
             .collect();
-        Ok(lines
-            .iter()
-            .map(|line| match line.kind {
-                Kind::Sent => payees.get(&line.id).and_then(|p| name_of(&names, p)),
-                _ => line.from.as_deref().and_then(|f| name_of_code(&names, f)),
-            })
-            .collect())
+        Ok(of_lines(&names, &lines, &payees))
     }
 
     /// The contact the payment code `code` pays, if one does: whom a
@@ -236,7 +261,7 @@ impl Wallet {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 mod tests {
     use super::*;
 

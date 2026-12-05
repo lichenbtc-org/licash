@@ -8,10 +8,22 @@
 //!
 //! The `native` feature (on by default) is the wallet object, the Tor and
 //! relay networking and the UniFFI bindings. Without it the crate is the
-//! records and the [`history`] alone, over the SDK's wallet on any
-//! transport, to build for a browser (wasm32).
+//! records, the [`history`] and the rules of [`contacts`], [`samples`]
+//! and [`stats`], over the SDK's wallet on any transport, to build for a
+//! browser (wasm32).
 
 pub mod history;
+
+// The modules the browser's wallet shares keep the paths they have in the
+// native wallet's: UniFFI's checksums hash a type's path, and the apps'
+// bindings are not to change with the features the crate is built with.
+#[cfg(not(feature = "native"))]
+mod wallet {
+    pub mod contacts;
+    pub mod samples;
+    pub mod stats;
+}
+pub use wallet::{contacts, samples, stats};
 
 #[cfg(feature = "native")]
 mod chain;

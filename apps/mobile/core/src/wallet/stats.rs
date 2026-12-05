@@ -10,22 +10,44 @@
 //! records. Nothing here writes, and nothing is stored: a wallet from an
 //! earlier version has all of it at once.
 
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    sync::{Arc, PoisonError},
-};
+//!
+//! The records and the replay over the SDK's wallet are portable, for the
+//! browser's wallet to share, with what only an app can tell (the history,
+//! the contracts, the times of blocks) in [`StatsParts`]; the wallet's
+//! calls are native.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+#[cfg(feature = "native")]
+use std::sync::{Arc, PoisonError};
 
 use bitcoin::Txid;
-use licash_wallet::{Journal, LockState, Msat};
+use licash_wallet::{Journal, LockState, Msat, Transport};
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 use crate::history::issued_receipts;
 
+#[cfg(feature = "native")]
 use super::Wallet;
-use crate::{onchain_msat, Activity, ChainSource, Kind, LicashError, State};
+#[cfg(feature = "native")]
+use crate::ChainSource;
+use crate::{onchain_msat, Activity, Kind, LicashError, State};
+
+/// What [`stats`] cannot read from the wallet.
+pub struct StatsParts<'a> {
+    /// The history, as [`crate::history::history`] tells it.
+    pub history: Vec<Activity>,
+    /// What each contract protects (its cap) and costs (its price), in sat,
+    /// by its id.
+    pub contracts: HashMap<String, (u64, u64)>,
+    /// The transactions funding contracts, those signed.
+    pub fundings: Vec<Txid>,
+    /// The time of the block at a height, if it can be told.
+    pub time_of: &'a dyn Fn(u32) -> Option<i64>,
+}
 
 /// How a payment was made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum Way {
     /// In notes.
@@ -37,7 +59,8 @@ pub enum Way {
 }
 
 /// What a thing was for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum Flow {
     /// Money that came to the wallet.
@@ -58,7 +81,8 @@ pub enum Flow {
 }
 
 /// One thing that happened.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct StatEvent {
     /// Its id in the history, in hex, or the coin's transaction.
     pub id: String,
@@ -87,7 +111,8 @@ pub struct StatEvent {
 }
 
 /// Notes that finished unlinking.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Unlink {
     /// When, in seconds since 1970.
     pub at: i64,
@@ -97,16 +122,16 @@ pub struct Unlink {
 }
 
 /// All of it.
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Stats {
     pub events: Vec<StatEvent>,
     pub unlinks: Vec<Unlink>,
 }
 
 /// What the wallet held at a time, in msat.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct BalancePoint {
     pub at: i64,
     /// In notes, at every hub, under way included.
@@ -117,7 +142,8 @@ pub struct BalancePoint {
     pub hubs: Vec<HubAmount>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct HubAmount {
     pub hub: String,
     pub amount_msat: u64,
@@ -140,86 +166,253 @@ struct Records {
     own: HashSet<String>,
 }
 
+/// Everything that happened, newest first as the history is, of the
+/// wallet and what `parts` tell of it.
+pub fn stats<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    parts: StatsParts<'_>,
+) -> Result<Stats, LicashError> {
+    let StatsParts {
+        history,
+        contracts,
+        fundings,
+        time_of,
+    } = parts;
+    let records = Records {
+        journal: wallet.journal()?,
+        locks: wallet
+            .locks()?
+            .into_iter()
+            .map(|l| (l.id.clone(), l))
+            .collect(),
+        payouts: wallet
+            .payouts()?
+            .into_iter()
+            .map(|p| (p.hash.clone(), p))
+            .collect(),
+        swaps: wallet
+            .swaps()?
+            .into_iter()
+            .map(|s| (s.hash.clone(), s))
+            .collect(),
+        deposits: wallet
+            .deposits()?
+            .into_iter()
+            .map(|d| (d.hash.clone(), d))
+            .collect(),
+        spends: HashSet::new(),
+        contracts,
+        own: HashSet::new(),
+    };
+    let spends = records
+        .journal
+        .coins
+        .iter()
+        .filter_map(|c| c.spent_by)
+        .collect();
+    let own: HashSet<String> = records
+        .swaps
+        .values()
+        .filter_map(|s| s.theirs.clone())
+        .collect();
+    let records = Records {
+        spends,
+        own,
+        ..records
+    };
+    let mut events = Vec::new();
+    for line in history {
+        if let Some(event) = line_event(&line, &records) {
+            events.push(event);
+        }
+    }
+    events.extend(hidden_sends(wallet, &records)?);
+    events.extend(coin_events(&records, fundings, time_of));
+    let unlinks = records
+        .journal
+        .notes
+        .iter()
+        .filter_map(|n| {
+            let at = n.unlinked_at?;
+            Some(Unlink {
+                at,
+                waited: at.saturating_sub(n.added_at).max(0) as u64,
+                amount_msat: n.amount.msat(),
+            })
+        })
+        .collect();
+    Ok(Stats { events, unlinks })
+}
+
+/// What the wallet held at each of `instants` (seconds since 1970),
+/// replayed from when its notes came and were spent and its coins were
+/// found and spent. A note counts from its arrival until what spent
+/// it ended; a coin from the time of its block until the block that
+/// spent it. A moment between a coin's spend and the notes it made is
+/// in neither: about, not exact. `time_of` tells the time of the block at
+/// a height, if it can be told.
+pub fn balance_over<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    instants: Vec<i64>,
+    time_of: &dyn Fn(u32) -> Option<i64>,
+) -> Result<Vec<BalancePoint>, LicashError> {
+    let journal = wallet.journal()?;
+    // A coin spent on a move is no longer a coin once its notes came,
+    // whether or not the scan has seen its spend in a block yet.
+    let mut moved_at: HashMap<Txid, i64> = HashMap::new();
+    for deposit in wallet.deposits()? {
+        let paid = deposit.funding.map(|(paid, _)| paid.txid);
+        let came = journal.ended.get(&deposit.hash);
+        if let Some((txid, at)) = paid.zip(came) {
+            moved_at.insert(txid, *at);
+        }
+    }
+    // Each coin from its block's time until the first of its spend's
+    // block and its move's notes; one whose block's time is not known
+    // is not placed.
+    let mut coins = Vec::new();
+    for coin in &journal.coins {
+        let Some(from) = time_of(coin.height) else {
+            continue;
+        };
+        let spent = coin.spent_height.and_then(time_of);
+        let moved = coin.spent_by.and_then(|by| moved_at.get(&by).copied());
+        if coin.spent_height.is_some() && spent.is_none() && moved.is_none() {
+            continue;
+        }
+        let until = spent.into_iter().chain(moved).min();
+        coins.push((coin.value, from, until));
+    }
+    Ok(instants
+        .into_iter()
+        .map(|at| {
+            let mut hubs: BTreeMap<&str, Msat> = BTreeMap::new();
+            for n in &journal.notes {
+                let held = n.added_at <= at
+                    && n.spent_at.is_none_or(|s| s > at)
+                    && n.gone_at.is_none_or(|g| g > at);
+                if held {
+                    *hubs.entry(&n.hub).or_default() += n.amount;
+                }
+            }
+            let bitcoin: u64 = coins
+                .iter()
+                .filter(|(_, from, until)| *from <= at && until.is_none_or(|u| u > at))
+                .map(|(value, ..)| value)
+                .sum();
+            BalancePoint {
+                at,
+                licash_msat: hubs.values().copied().sum::<Msat>().msat(),
+                bitcoin_msat: onchain_msat(bitcoin),
+                hubs: hubs
+                    .into_iter()
+                    .map(|(hub, amount)| HubAmount {
+                        hub: hub.to_owned(),
+                        amount_msat: amount.msat(),
+                    })
+                    .collect(),
+            }
+        })
+        .collect())
+}
+
+/// The payments to itself the history hides: renewals and notes paid
+/// for the amounts a payment needs. Each costs its hub's fee.
+fn hidden_sends<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    records: &Records,
+) -> Result<Vec<StatEvent>, LicashError> {
+    let me = wallet.address();
+    let mut events = Vec::new();
+    for sent in wallet.sends()? {
+        if sent.payee != me || sent.is_optimization(&me) {
+            continue;
+        }
+        let flow = match records.journal.renewals.contains(&sent.id) {
+            true => Flow::Renewed,
+            false => Flow::Normalized,
+        };
+        let state = match sent.state {
+            licash_wallet::State::Done => State::Done,
+            licash_wallet::State::Abandoned(_) => State::Failed,
+            _ => State::Pending,
+        };
+        let fee = if state == State::Done {
+            sent.fee.msat()
+        } else {
+            0
+        };
+        events.push(StatEvent {
+            took: took(state, sent.created_at, records.journal.ended.get(&sent.id)),
+            id: sent.id,
+            flow,
+            way: Way::Licash,
+            state,
+            at: Some(sent.created_at),
+            amount_msat: sent.amount.msat(),
+            fee_msat: fee,
+            hub_fee_msat: Some(fee),
+            provider_fee_msat: None,
+            network_fee_msat: None,
+        });
+    }
+    Ok(events)
+}
+
+/// The coins paid to the wallet on Bitcoin, spent or not, but its own
+/// change and what its payouts and contracts paid back to it.
+fn coin_events(
+    records: &Records,
+    fundings: Vec<Txid>,
+    time_of: &dyn Fn(u32) -> Option<i64>,
+) -> Vec<StatEvent> {
+    let mut own: HashSet<Txid> = records.payouts.values().filter_map(|p| p.claim).collect();
+    own.extend(fundings);
+    let mut events = Vec::new();
+    for coin in &records.journal.coins {
+        if coin.change || own.contains(&coin.txid) {
+            continue;
+        }
+        events.push(StatEvent {
+            id: coin.txid.to_string(),
+            flow: Flow::Received,
+            way: Way::Bitcoin,
+            state: State::Done,
+            at: time_of(coin.height),
+            took: None,
+            amount_msat: onchain_msat(coin.value),
+            fee_msat: 0,
+            hub_fee_msat: None,
+            provider_fee_msat: None,
+            network_fee_msat: None,
+        });
+    }
+    events
+}
+
 /// Statistics.
+#[cfg(feature = "native")]
 #[uniffi::export]
 impl Wallet {
     /// Everything that happened, newest first as the history is.
     /// Blocks' times are asked of `chain` where not known yet.
     pub fn stats(&self, chain: Arc<dyn ChainSource>) -> Result<Stats, LicashError> {
         let _timed = crate::log::timed("stats");
-        let contracts = self.contracts()?;
-        let records = Records {
-            journal: self.wallet.journal()?,
-            locks: self
-                .wallet
-                .locks()?
-                .into_iter()
-                .map(|l| (l.id.clone(), l))
-                .collect(),
-            payouts: self
-                .wallet
-                .payouts()?
-                .into_iter()
-                .map(|p| (p.hash.clone(), p))
-                .collect(),
-            swaps: self
-                .wallet
-                .swaps()?
-                .into_iter()
-                .map(|s| (s.hash.clone(), s))
-                .collect(),
-            deposits: self
-                .wallet
-                .deposits()?
-                .into_iter()
-                .map(|d| (d.hash.clone(), d))
-                .collect(),
-            spends: HashSet::new(),
-            contracts: contracts
-                .iter()
-                .map(|c| (c.id.clone(), (c.cap, c.price)))
-                .collect(),
-            own: HashSet::new(),
-        };
-        let spends = records
-            .journal
-            .coins
+        let contracts = self
+            .contracts()?
             .iter()
-            .filter_map(|c| c.spent_by)
+            .map(|c| (c.id.clone(), (c.cap, c.price)))
             .collect();
         let history = self.history()?;
-        let own: HashSet<String> = records
-            .swaps
-            .values()
-            .filter_map(|s| s.theirs.clone())
-            .collect();
-        let records = Records {
-            spends,
-            own,
-            ..records
+        let fundings = self.fundings()?;
+        let time_of = |height| self.block_time(chain.as_ref(), height);
+        let parts = StatsParts {
+            history,
+            contracts,
+            fundings,
+            time_of: &time_of,
         };
-        let mut events = Vec::new();
-        for line in history {
-            if let Some(event) = line_event(&line, &records) {
-                events.push(event);
-            }
-        }
-        events.extend(self.hidden_sends(&records)?);
-        events.extend(self.coin_events(&records, chain.as_ref())?);
-        let unlinks = records
-            .journal
-            .notes
-            .iter()
-            .filter_map(|n| {
-                let at = n.unlinked_at?;
-                Some(Unlink {
-                    at,
-                    waited: at.saturating_sub(n.added_at).max(0) as u64,
-                    amount_msat: n.amount.msat(),
-                })
-            })
-            .collect();
-        Ok(Stats { events, unlinks })
+        stats(&self.wallet, parts)
     }
 
     /// What the wallet held at each of `instants` (seconds since 1970),
@@ -233,69 +426,12 @@ impl Wallet {
         instants: Vec<i64>,
         chain: Arc<dyn ChainSource>,
     ) -> Result<Vec<BalancePoint>, LicashError> {
-        let journal = self.wallet.journal()?;
-        // A coin spent on a move is no longer a coin once its notes came,
-        // whether or not the scan has seen its spend in a block yet.
-        let mut moved_at: HashMap<Txid, i64> = HashMap::new();
-        for deposit in self.wallet.deposits()? {
-            let paid = deposit.funding.map(|(paid, _)| paid.txid);
-            let came = journal.ended.get(&deposit.hash);
-            if let Some((txid, at)) = paid.zip(came) {
-                moved_at.insert(txid, *at);
-            }
-        }
-        // Each coin from its block's time until the first of its spend's
-        // block and its move's notes; one whose block's time is not known
-        // is not placed.
-        let mut coins = Vec::new();
-        for coin in &journal.coins {
-            let Some(from) = self.block_time(chain.as_ref(), coin.height) else {
-                continue;
-            };
-            let spent = coin
-                .spent_height
-                .and_then(|h| self.block_time(chain.as_ref(), h));
-            let moved = coin.spent_by.and_then(|by| moved_at.get(&by).copied());
-            if coin.spent_height.is_some() && spent.is_none() && moved.is_none() {
-                continue;
-            }
-            let until = spent.into_iter().chain(moved).min();
-            coins.push((coin.value, from, until));
-        }
-        Ok(instants
-            .into_iter()
-            .map(|at| {
-                let mut hubs: BTreeMap<&str, Msat> = BTreeMap::new();
-                for n in &journal.notes {
-                    let held = n.added_at <= at
-                        && n.spent_at.is_none_or(|s| s > at)
-                        && n.gone_at.is_none_or(|g| g > at);
-                    if held {
-                        *hubs.entry(&n.hub).or_default() += n.amount;
-                    }
-                }
-                let bitcoin: u64 = coins
-                    .iter()
-                    .filter(|(_, from, until)| *from <= at && until.is_none_or(|u| u > at))
-                    .map(|(value, ..)| value)
-                    .sum();
-                BalancePoint {
-                    at,
-                    licash_msat: hubs.values().copied().sum::<Msat>().msat(),
-                    bitcoin_msat: onchain_msat(bitcoin),
-                    hubs: hubs
-                        .into_iter()
-                        .map(|(hub, amount)| HubAmount {
-                            hub: hub.to_owned(),
-                            amount_msat: amount.msat(),
-                        })
-                        .collect(),
-                }
-            })
-            .collect())
+        let time_of = |height| self.block_time(chain.as_ref(), height);
+        balance_over(&self.wallet, instants, &time_of)
     }
 }
 
+#[cfg(feature = "native")]
 impl Wallet {
     /// The time of the block at `height`, as known or as `chain` tells.
     fn block_time(&self, chain: &dyn ChainSource, height: u32) -> Option<i64> {
@@ -306,77 +442,6 @@ impl Wallet {
         let time = chain.time(height).ok()?;
         times.insert(height, time);
         Some(time)
-    }
-
-    /// The payments to itself the history hides: renewals and notes paid
-    /// for the amounts a payment needs. Each costs its hub's fee.
-    fn hidden_sends(&self, records: &Records) -> Result<Vec<StatEvent>, LicashError> {
-        let me = self.wallet.address();
-        let mut events = Vec::new();
-        for sent in self.wallet.sends()? {
-            if sent.payee != me || sent.is_optimization(&me) {
-                continue;
-            }
-            let flow = match records.journal.renewals.contains(&sent.id) {
-                true => Flow::Renewed,
-                false => Flow::Normalized,
-            };
-            let state = match sent.state {
-                licash_wallet::State::Done => State::Done,
-                licash_wallet::State::Abandoned(_) => State::Failed,
-                _ => State::Pending,
-            };
-            let fee = if state == State::Done {
-                sent.fee.msat()
-            } else {
-                0
-            };
-            events.push(StatEvent {
-                took: took(state, sent.created_at, records.journal.ended.get(&sent.id)),
-                id: sent.id,
-                flow,
-                way: Way::Licash,
-                state,
-                at: Some(sent.created_at),
-                amount_msat: sent.amount.msat(),
-                fee_msat: fee,
-                hub_fee_msat: Some(fee),
-                provider_fee_msat: None,
-                network_fee_msat: None,
-            });
-        }
-        Ok(events)
-    }
-
-    /// The coins paid to the wallet on Bitcoin, spent or not, but its own
-    /// change and what its payouts and contracts paid back to it.
-    fn coin_events(
-        &self,
-        records: &Records,
-        chain: &dyn ChainSource,
-    ) -> Result<Vec<StatEvent>, LicashError> {
-        let mut own: HashSet<Txid> = records.payouts.values().filter_map(|p| p.claim).collect();
-        own.extend(self.fundings()?);
-        let mut events = Vec::new();
-        for coin in &records.journal.coins {
-            if coin.change || own.contains(&coin.txid) {
-                continue;
-            }
-            events.push(StatEvent {
-                id: coin.txid.to_string(),
-                flow: Flow::Received,
-                way: Way::Bitcoin,
-                state: State::Done,
-                at: self.block_time(chain, coin.height),
-                took: None,
-                amount_msat: onchain_msat(coin.value),
-                fee_msat: 0,
-                hub_fee_msat: None,
-                provider_fee_msat: None,
-                network_fee_msat: None,
-            });
-        }
-        Ok(events)
     }
 }
 
@@ -509,7 +574,7 @@ fn lock_fee(records: &Records, id: Option<&String>) -> u64 {
         .map_or(0, |l| l.fee.msat())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 mod tests {
     use super::*;
     use crate::{Contract, ContractState};
