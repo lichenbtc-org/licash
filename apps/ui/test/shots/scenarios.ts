@@ -509,12 +509,15 @@ const unfold = (...then: string[]) => async (page: Page) => {
   await go(...then)(page);
 };
 const chooseHub = async (page: Page) => {
+  // Home's step opens the hub's page, which asks its protection at once (Android's protectNow): the sheet choosing it.
   await go("next-step-go")(page);
-  await page.getByTestId("protect-hub").nth(1).click();
+  await page.getByTestId("quote-cap").waitFor();
 };
 const protecting = (over: Record<string, unknown>) => ({ ...vaulted, contracts: [vault(over)] });
 const forced = (over: Record<string, unknown>) => ({ ...vaulted, recoveries: [{ ...recovery, id: "c1", claimed: 80_000, notes: 6, ...over }] });
 const noVault = { ...vaulted, contracts: [] };
+// A hub choosing terms, whose keyset makes any part of a coin (the fixture's three notes do not): the sheet choosing them.
+const ranged = { ...contractQuote, denominations: Array.from({ length: 32 }, (_, i) => 2 ** i), funded_notes: 32, coins: [{ outpoint: "ab".repeat(32) + ":0", value: 300_000 }], suggested_blocks: 4320 };
 
 Object.assign(scenarios, {
   "vault-next-fund": { state: open, answers: empty },
@@ -525,9 +528,9 @@ Object.assign(scenarios, {
   "vault-next-renew": { state: scanned, answers: protecting({ protects_until: HEIGHT + 1_000 }) },
   "vault-next-protect": { state: scanned, answers: noVault },
   "vault-choose-hub": { state: scanned, answers: noVault, script: go("next-step-go") },
-  "vault-quote": { state: scanned, answers: noVault, script: chooseHub },
-  "vault-quote-notes": { state: scanned, answers: { ...noVault, contract_quote: { ...contractQuote, coin: null } }, script: chooseHub },
-  "vault-pay-with-notes": { state: scanned, answers: { ...noVault, contract_quote: { ...contractQuote, coin: null } }, script: async (page: Page) => {
+  "vault-quote": { state: scanned, answers: { ...noVault, contract_quote: ranged }, script: chooseHub },
+  "vault-quote-notes": { state: scanned, answers: { ...noVault, contract_quote: { ...ranged, coin: null, coins: [] } }, script: chooseHub },
+  "vault-pay-with-notes": { state: scanned, answers: { ...noVault, contract_quote: { ...ranged, coin: null, coins: [] } }, script: async (page: Page) => {
     await chooseHub(page);
     await go("pay-with-notes")(page);
   } },

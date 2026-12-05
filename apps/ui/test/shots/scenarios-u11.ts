@@ -7,6 +7,7 @@ import type { Page } from "playwright";
 import { qrPng } from "../u10-qr-png";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
+import { scenariosU12 } from "./scenarios-u12";
 
 const CODE = "licashpair1" + "q".repeat(40);
 
@@ -39,3 +40,5 @@ export const scenariosU11: Record<string, Scenario> = {
     await page.waitForFunction((code) => (document.querySelector('[data-testid="export-code"]') as HTMLInputElement | null)?.value === code, CODE);
   }),
 };
+
+Object.assign(scenariosU11, scenariosU12);

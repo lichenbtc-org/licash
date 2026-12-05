@@ -206,6 +206,7 @@ export const scenariosU6: Record<string, Scenario> = {
   }),
   "vault-quote-notes-cash-out": over("vault-quote-notes", () => ({ bitcoin_address: OWN, scanned: { type: "bitcoin", address: OWN, amount: 2_900 }, payout_quote: { ...payoutQuote, address: OWN, amount: 2_900 } }), async (page) => {
     await scenarios["vault-quote-notes"]!.script!(page);
+    await page.getByTestId("contract-more").locator("summary").click();
     await page.getByTestId("cash-out-first").waitFor();
   }),
   "details-view-onchain": over(

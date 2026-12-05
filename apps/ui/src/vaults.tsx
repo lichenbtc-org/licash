@@ -6,6 +6,9 @@
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useAnswer, useCore, useDesktop, useHostState } from "./app";
+import { MOCK, SETUP_TAKES, fitting, offerDeclined, openingOf, type Refused } from "./choose-logic";
+import { ChooseSheet, OfferSheet, keepIntent, keptIntent, useCaughtUp, useDeclined } from "./choose";
+import { failureOf } from "./core";
 import { ExplorerLink } from "./explorer";
 import { FeeLine } from "./fee-sheet";
 import { setupCost } from "./fees";
@@ -31,6 +34,7 @@ import {
   forcing,
   fundingStage,
   hasVault,
+  heldSub,
   hubCover,
   isLive,
   markOf,
@@ -64,9 +68,7 @@ import type {
 } from "./types";
 
 const VAULT_MEANS = "A vault locks bitcoin onchain beside yours at a hub. If the hub ever stops, the app claims what you hold there from it, up to what the vault covers.";
-const MOCK = "This vault is a test one: it protects nothing.";
 const PAY_WITH_NOTES = "Pay for your vault from your balance: no deposit needed. A swap provider turns part of it into the vault's coin, and the vault opens on it by itself.";
-const SETUP_TAKES = "A few minutes, then a confirmation onchain";
 const LOCK_MEANS =
   "The bitcoin your vault locks onchain, mostly the hub's. The payout pool is what a recovery can pay your notes from, up to the vault's cap. Your reserve pays a recovery's Bitcoin fees and otherwise comes back to you. The hub's reserve is yours too if the hub answers a recovery and fails to back its answer.";
 
@@ -85,6 +87,7 @@ export function useVaultStep(): Next | null {
   const holdings = useAnswer<Holding[]>("holdings");
   const notes = useAnswer<Notes[]>("notes");
   const offer = useAnswer<ContractOffer | null>("contract_offer");
+  const [declined] = useDeclined();
   if (!core.caps.vaults || !balance) return null;
   // Not told yet which vaults there are: only what is onchain can be said.
   if (!contracts || !hubs) return balance.onchain > 0 ? { type: "onchain", coin: balance.onchain, why: null } : null;
@@ -97,7 +100,9 @@ export function useVaultStep(): Next | null {
       break;
     }
   }
-  const step = vaultStep({ contracts, balance, offered: offer?.type === "quoted", why, height, protect });
+  // An offer declined is not offered again unasked (NextStep.kt).
+  const offered = offer?.type === "quoted" && !offerDeclined(offer.quote, declined);
+  const step = vaultStep({ contracts, balance, offered, why, height, protect });
   if (step) return step;
   // No vault yet, nothing held: Home guides the first funding.
   return hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0 ? { type: "fund" } : null;
@@ -128,17 +133,25 @@ const blocksSpanOf = (blocks: number) => blocksSpan(blocks);
 /** Home's card for a vault step, its button going where the step says. */
 export function VaultStepCard(props: { next: Next }) {
   const router = useRouter();
+  const offer = useAnswer<ContractOffer | null>("contract_offer");
+  const [offering, setOffering] = useState(false);
   const words = stepWords(props.next);
+  // As Android's Home: the protection offered opens in a sheet over it; a vault to renew or to protect is its hub's page (the latter asking its cost at once).
   const go = () => {
     const n = props.next;
     if (n.type === "fund") router.push({ page: "vaults", sub: "fund" });
     else if (n.type === "onchain") router.push({ page: "money", sub: "onchain" });
-    else router.push({ page: "vaults", sub: "protect" });
+    else if (n.type === "confirm") setOffering(true);
+    else if (n.type === "renew") router.push({ page: "money", sub: heldSub(n.hub) });
+    else router.push({ page: "money", sub: heldSub(n.hub, true) });
   };
   return (
-    <StepCard icon={props.next.type === "onchain" ? "bitcoin" : "shield"} title={words.title} sub={words.line} testid="next-step">
-      <Button label={words.action} kind="quiet" onClick={go} testid="next-step-go" />
-    </StepCard>
+    <>
+      <StepCard icon={props.next.type === "onchain" ? "bitcoin" : "shield"} title={words.title} sub={words.line} testid="next-step">
+        <Button label={words.action} kind="quiet" onClick={go} testid="next-step-go" />
+      </StepCard>
+      {offering && offer?.type === "quoted" ? <OfferSheet q={offer.quote} close={() => setOffering(false)} /> : null}
+    </>
   );
 }
 
@@ -578,13 +591,25 @@ function Protect() {
   );
 }
 
-/** What protecting at a hub covers, lasts and costs, before it is paid: to pay it from a coin, or from notes. */
+/**
+ * What protecting at a hub covers, lasts and costs, before it is paid, as
+ * Android's MoneyHub.kt asks it: a hub that lets the terms be chosen (its
+ * quote has a range) gets the sheet choosing them, paid from a coin or from
+ * notes; one with fixed terms, only what they are.
+ */
 export function ProtectSheet(props: { hub: string; close: () => void }) {
   const core = useCore();
   const router = useRouter();
+  const caught = useCaughtUp();
+  const holdings = useAnswer<Holding[]>("holdings");
+  const contracts = useAnswer<Contract[]>("contracts");
+  const notes = useAnswer<Notes[]>("notes");
   const [quote, setQuote] = useState<ContractQuote | null>(null);
   const [paid, setPaid] = useState<PaidContractQuote | null>(null);
   const [asked, setAsked] = useState(false);
+  // Paying with notes from the sheet choosing it: asked, and refused if it was.
+  const [buying, setBuying] = useState(false);
+  const [refused, setRefused] = useState<Refused | null>(null);
   const ask = useAction();
   const act = useAction();
   const name = shortHost(props.hub);
@@ -595,6 +620,18 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
   const done = () => {
     props.close();
     router.push({ page: "vaults" });
+  };
+  const open = async (price: number, chosen: { cap: number; blocks: number; coin: string } | null) => {
+    if (!quote) return;
+    const opening = openingOf(quote, price, chosen);
+    if ((await act.run(() => core.call(opening.call, opening.args))) !== undefined) done();
+  };
+  // Cash out to herself first, to pay it: her own address, as Send's own-address cash out.
+  const cashOutTo = async (coin: number) => {
+    const own = await act.run(() => core.call<string>("bitcoin_address"));
+    if (own === undefined) return;
+    props.close();
+    router.push({ page: "send", sub: sendSub({ link: bitcoinLink(own, coin), own }) });
   };
   if (paid) {
     const total = paid.value * 1000 + paid.payout.fee_msat;
@@ -614,6 +651,40 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
     );
   }
   const q = quote;
+  if (q?.range) {
+    const same = (a: string) => a.replace(/\/+$/, "") === props.hub.replace(/\/+$/, "");
+    return (
+      <ChooseSheet
+        title={`Protect at ${name}`}
+        dismiss={props.close}
+        busy={buying}
+        q={q}
+        range={q.range}
+        coins={q.coins}
+        ready={caught}
+        cover={hubCover(props.hub, holdings?.find((h) => same(h.hub)), contracts ?? [], notes ?? [])}
+        hub={name}
+        intent={keptIntent()}
+        chooseIntent={keepIntent}
+        asking={buying}
+        refused={refused}
+        problem={act.failure ? <Problem title="Couldn't open it" failure={act.failure} /> : null}
+        open={(chosen, price) => open(price, chosen)}
+        payWithNotes={async (cap, blocks, coin) => {
+          setBuying(true);
+          setRefused(null);
+          try {
+            setPaid(await core.call<PaidContractQuote>("paid_contract_quote", { hub: props.hub, from: props.hub, cap, blocks, worth: coin }));
+          } catch (e) {
+            setRefused({ coin, why: failureOf(e).message });
+          } finally {
+            setBuying(false);
+          }
+        }}
+        cashOut={cashOutTo}
+      />
+    );
+  }
   return (
     <Sheet title={`Protect at ${name}`} close={props.close}>
       {ask.failure ? <Problem title="Couldn't ask the hub" failure={ask.failure} /> : null}
@@ -630,28 +701,16 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
               <Line label="Paid with" value={`${sat(q.coin)} onchain`} testid="contract-paid-with" />
               <Line label="Into your balance" value={sat(Math.max(0, q.coin - q.price))} testid="contract-funded" />
               {act.failure ? <Problem title="Couldn't open it" failure={act.failure} /> : null}
-              <Button label={`Protect for ${sat(q.price)}`} onClick={async () => {
-                if ((await act.run(() => core.call("open_contract", { hub: props.hub, max_price: q.price }))) !== undefined) done();
-              }} testid="protect" />
+              <Button label={`Protect for ${sat(q.price)}`} onClick={() => open(q.price, null)} testid="protect" />
             </>
           ) : (
             <>
               <Say text="Paid from one onchain coin you hold, spent whole, and none you hold pays for it." />
               <Say text={PAY_WITH_NOTES} />
               {act.failure ? <Problem title="Couldn't get the quote" failure={act.failure} /> : null}
-              <Button label={`Pay ${sat(q.price + FIXED_PART)} from notes`} onClick={async () => { const p = await act.run(() => core.call<PaidContractQuote>("paid_contract_quote", { hub: props.hub })); if (p) setPaid(p); }} testid="pay-with-notes" />
+              <Button label={`Pay ${sat(q.price + FIXED_PART)} from notes`} onClick={async () => { const p = await act.run(() => core.call<PaidContractQuote>("paid_contract_quote", { hub: props.hub, from: props.hub })); if (p) setPaid(p); }} testid="pay-with-notes" />
               <Say text="Or cash out to yourself first, then protect." />
-              <Button
-                label={`Cash out ${sat(q.price + FIXED_PART)}`}
-                kind="quiet"
-                onClick={async () => {
-                  const own = await act.run(() => core.call<string>("bitcoin_address"));
-                  if (own === undefined) return;
-                  props.close();
-                  router.push({ page: "send", sub: sendSub({ link: bitcoinLink(own, q.price + FIXED_PART), own }) });
-                }}
-                testid="cash-out-first"
-              />
+              <Button label={`Cash out ${sat(q.price + FIXED_PART)}`} kind="quiet" onClick={() => cashOutTo(q.price + FIXED_PART)} testid="cash-out-first" />
             </>
           )}
         </>
@@ -664,7 +723,6 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
 
 /** The guide to a first vault: the address to send to, how much, the steps to a protected balance. */
 function Fund() {
-  const core = useCore();
   const router = useRouter();
   const state = useHostState();
   const desktop = useDesktop();
@@ -672,9 +730,11 @@ function Fund() {
   const contracts = useAnswer<Contract[]>("contracts");
   const hubs = useAnswer<Hub[]>("hubs");
   const code = useAnswer<Code>("bitcoin_code");
-  const [using, setUsing] = useState<PaidContractQuote | null>(null);
+  const offer = useAnswer<ContractOffer | null>("contract_offer");
+  const [offering, setOffering] = useState(false);
+  // The protection offered for the bitcoin that arrived, if a vault takes a coin of it whole.
+  const offered = offer?.type === "quoted" && fitting(offer.quote).length > 0;
   const deposit = FIRST_DEPOSIT;
-  const quote = useAction();
   const coming = Math.floor((state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0) / 1000);
   const at: FundingStage = fundingStage(contracts ?? [], balance, coming, false);
   const range = hubs?.find((h) => h.contracts)?.contracts?.range ?? null;
@@ -714,14 +774,13 @@ function Fund() {
         <Group>
           <div class="stack">
             <Say text={PAY_WITH_NOTES} />
-            {quote.failure ? <Problem title="Couldn't ask the hub" failure={quote.failure} /> : null}
-            <Button label="Use your balance" kind="quiet" onClick={async () => { const q = await quote.run(() => core.call<PaidContractQuote>("paid_contract_quote", { hub: from })); if (q) setUsing(q); }} testid="use-balance" />
+            <Button label="Use your balance" kind="quiet" onClick={() => router.push({ page: "money", sub: heldSub(from, true) })} testid="use-balance" />
           </div>
         </Group>
       ) : null}
       {at === "in_block" ? (
         <div class="stack">
-          <Button label="Open your vault" onClick={() => router.push({ page: "vaults", sub: "protect" })} testid="open-vault-now" />
+          <Button label="Open your vault" onClick={() => (offered ? setOffering(true) : router.push({ page: "vaults", sub: "protect" }))} testid="open-vault-now" />
         </div>
       ) : null}
       {at === "ready" ? (
@@ -729,31 +788,8 @@ function Fund() {
           <Button label="Done" onClick={() => router.home()} testid="setup-done" />
         </div>
       ) : null}
-      {using ? <PaidFromBalance quote={using} close={() => setUsing(null)} /> : null}
+      {offering && offer?.type === "quoted" ? <OfferSheet q={offer.quote} verb="Open" close={() => setOffering(false)} /> : null}
     </main>
-  );
-}
-
-function PaidFromBalance(props: { quote: PaidContractQuote; close: () => void }) {
-  const core = useCore();
-  const { failure, run } = useAction();
-  const q = props.quote;
-  return (
-    <Sheet title={`Protect at ${shortHost(q.hub)}`} close={props.close}>
-      <Line label="Covers up to" value={sat(q.cap)} />
-      <Line label="Onchain coin bought" value={sat(q.value)} />
-      <Line label="Of it back into your balance" value={sat(q.funded)} />
-      <Line label="Swap fee" value={msat(q.payout.fee_msat)} />
-      <Say text={`Paid from your balance here. The vault opens on the coin once it confirms, ${SETUP_TAKES.charAt(0).toLowerCase()}${SETUP_TAKES.slice(1)}. Should it not be, the coin stays yours.`} />
-      {failure ? <Problem title="Couldn't pay for it" failure={failure} /> : null}
-      <Button
-        label={`Pay ${msat(q.value * 1000 + q.payout.fee_msat)}`}
-        onClick={async () => {
-          if ((await run(() => core.call("open_paid_contract", { quote: q }))) !== undefined) props.close();
-        }}
-        testid="pay-paid"
-      />
-    </Sheet>
   );
 }
 

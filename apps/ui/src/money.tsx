@@ -4,7 +4,7 @@
 // its terms in Settings; Onchain has its own page. The vault flows
 // (protecting, offers) are in vaults.tsx.
 
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { exposed, percent, protection } from "./everyday";
@@ -13,11 +13,13 @@ import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
 import { sendSub } from "./send-logic";
 import { hubSub } from "./settings-hubs";
-import { hubCover, suggestProtecting } from "./vault-logic";
+import { fitting } from "./choose-logic";
+import { OfferSheet } from "./choose";
+import { heldOf, heldSub, hubCover, notOffered, suggestProtecting } from "./vault-logic";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { ProtectSheet, VaultCards } from "./vaults";
-import type { Balance, Contract, Holding, Hub, Notes } from "./types";
+import type { Balance, Contract, ContractOffer, Holding, Hub, Notes } from "./types";
 
 const PROTECTED_MEANS =
   "Notes claimable from a live vault, should their hub fail you. Coverage counts whole eligible notes within each vault's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the vault's deadline.";
@@ -27,6 +29,7 @@ const SAFE_ONCHAIN_MEANS =
   "Bitcoin you hold yourself: safe whatever a hub does. Paying for a vault with a coin of it protects your notes at that hub, and adds the rest of the coin to your balance.";
 const ON_BITCOIN_MEANS = "Bitcoin held onchain is yours alone. Add it to your balance to pay with it, protected by a vault or not.";
 const ADD_ONCHAIN = "Add it to your balance, protected or not";
+const SEE_VAULT = "See what a vault costs there";
 const NOTHING_ONCHAIN = "Receive at an onchain address, then add it here";
 const ADD_UNPROTECTED = "Held by a hub on its word alone, until you protect it with a vault.";
 const UNPROTECTED_MOVE = "Added to your balance, it is held by a hub on its word alone: if the hub fails you, it is lost. Protect it with a vault to claim it back.";
@@ -37,7 +40,8 @@ const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$
 export function Money() {
   const router = useRouter();
   const at = router.route.sub;
-  if (at?.startsWith("hub:")) return <HubHeld url={decodeURIComponent(at.slice(4))} />;
+  const held = heldOf(at);
+  if (held) return <HubHeld url={held.url} protect={held.protect} />;
   return at === "onchain" ? <OnBitcoin /> : <Summary />;
 }
 
@@ -110,7 +114,7 @@ function Summary() {
             title={<Host url={h.hub} />}
             value={msat(h.available_msat + h.pending_msat)}
             icon="bank"
-            onClick={() => router.push({ page: "money", sub: `hub:${encodeURIComponent(h.hub)}` })}
+            onClick={() => router.push({ page: "money", sub: heldSub(h.hub) })}
             testid="holding"
           />
         ))}
@@ -174,6 +178,9 @@ function OnBitcoin() {
   const [warned, setWarned] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const offer = useAnswer<ContractOffer | null>("contract_offer");
+  const hubs = useAnswer<Hub[]>("hubs");
   const back = () => router.pop();
   if (!balance) return <main class="page" data-testid="money-onchain"><TopBar title="Onchain" back={back}><Info title="Onchain" text={ON_BITCOIN_MEANS} /></TopBar></main>;
   const coming = Math.floor((state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0) / 1000);
@@ -187,6 +194,9 @@ function OnBitcoin() {
     ] as [string, number, string][]
   ).filter((r) => r[1] > 0);
   const canAdd = core.caps.onchain && balance.onchain > 0 && balance.moving === 0;
+  // What a vault is offered for it, as Android's Money.kt: the offer, else why none is and where to see what each hub asks.
+  const quoted = core.caps.vaults && offer?.type === "quoted" && fitting(offer.quote).length > 0 ? offer.quote : null;
+  const hubsOpening = core.caps.vaults ? (hubs ?? []).filter((h) => h.contracts) : [];
   return (
     <main class="page" data-testid="money-onchain">
       <TopBar title="Onchain" back={back}>
@@ -199,6 +209,25 @@ function OnBitcoin() {
       <Group>
         {rows.length ? rows.map(([label, amount, tag]) => <Line key={tag} label={label} value={sat(amount)} testid={tag} />) : <Entry title="Nothing here" sub={NOTHING_ONCHAIN} />}
       </Group>
+      {quoted ? (
+        <Actions>
+          <Button label="Add to balance, protected" onClick={() => setChoosing(true)} testid="offer-protect" />
+        </Actions>
+      ) : core.caps.vaults && balance.onchain > 0 ? (
+        <>
+          <p class="quiet wrap" data-testid="not-offered">
+            {notOffered(offer?.type === "not_offered" ? offer.why : null, shortHost)}
+          </p>
+          {hubsOpening.length ? (
+            <Group title="Protect at">
+              {hubsOpening.map((h) => (
+                <Entry key={h.url} title={shortHost(h.url)} sub={SEE_VAULT} icon="bank" onClick={() => router.push({ page: "money", sub: heldSub(h.url) })} testid="protect-at" />
+              ))}
+            </Group>
+          ) : null}
+        </>
+      ) : null}
+      {choosing && quoted ? <OfferSheet q={quoted} close={() => setChoosing(false)} /> : null}
       {canAdd ? (
         <>
           <Actions>
@@ -235,14 +264,16 @@ function OnBitcoin() {
 }
 
 /** What is held at one hub, and what to do with it: cash it out, protect it (MoneyHub.kt `HubPage`). */
-function HubHeld(props: { url: string }) {
+function HubHeld(props: { url: string; protect: boolean }) {
   const core = useCore();
   const router = useRouter();
   const holdings = useAnswer<Holding[]>("holdings");
   const hubs = useAnswer<Hub[]>("hubs");
   const contracts = useAnswer<Contract[]>("contracts");
   const notes = useAnswer<Notes[]>("notes");
+  // Asked for from a step: its protection at once, as if Protect were tapped (MoneyHub.kt `protectNow`).
   const [protecting, setProtecting] = useState(false);
+  const [auto, setAuto] = useState(props.protect);
   const back = () => router.pop();
   const holding = holdings?.find((h) => same(h.hub, props.url));
   const hub = hubs?.find((h) => same(h.url, props.url));
@@ -251,6 +282,12 @@ function HubHeld(props: { url: string }) {
   const opening = (contracts ?? []).some((c) => same(c.hub, props.url) && c.state.type === "opening");
   const canProtect = core.caps.vaults && !!hub?.contracts && !opening;
   const suggest = core.caps.vaults && !opening && suggestProtecting(cover, hub, null);
+  useEffect(() => {
+    if (auto && canProtect) {
+      setAuto(false);
+      setProtecting(true);
+    }
+  }, [auto, canProtect]);
   const cashOut = (amount?: number) => router.push({ page: "send", sub: sendSub({ cashOut: props.url, amount }) });
   const available = holding?.available_msat ?? 0;
   return (

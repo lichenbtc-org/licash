@@ -2304,3 +2304,139 @@ textarea.dropping {
 .sheet > .button + .say {
   margin-top: 12px;
 }
+
+/* ---- U12: choosing a vault's terms (Android's Choose.kt): the sheet, its cover bar, sliders and coin chips ---- */
+
+.cover-bar {
+  display: flex;
+  height: 6px;
+  margin: 4px 0 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--highest);
+}
+
+.cover-covered {
+  background: var(--primary);
+}
+
+.cover-missing {
+  background: var(--error);
+}
+
+.cover-room {
+  background: var(--primary-c);
+}
+
+.choose {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.choose-ask {
+  margin-top: 4px;
+  font-size: 16px;
+}
+
+.choose .hint {
+  margin: 2px 0 8px;
+}
+
+.line-with-info {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.line-with-info > .line,
+.line-with-info > .fee-line {
+  flex: 1;
+  min-width: 0;
+}
+
+.slider {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.slider-label {
+  font-size: 16px;
+}
+
+.slider input[type="range"] {
+  width: 100%;
+  accent-color: var(--primary);
+}
+
+.coins {
+  margin-top: 8px;
+}
+
+.chips {
+  display: flex;
+  gap: 8px;
+  padding: 4px 0;
+  overflow-x: auto;
+}
+
+.chip {
+  flex: none;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--on-var);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.chip.on {
+  border-color: transparent;
+  background: var(--primary-c);
+  color: var(--on-primary-c);
+  font-weight: 600;
+}
+
+.choose-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.choose-actions .hint {
+  margin: 0;
+}
+
+/* A desktop's sheet is wider: what the vault is and costs beside what it is for and the rest. */
+@media (min-width: 960px) {
+  .sheet:has(.choose) {
+    width: 760px;
+  }
+  .choose {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 40px;
+    align-items: start;
+  }
+  .choose > .choose-cover,
+  .choose > .hint,
+  .choose > .choose-actions,
+  .choose > .say,
+  .choose > .button {
+    grid-column: 1 / -1;
+  }
+  .choose > .choose-lines {
+    grid-column: 1;
+    grid-row: 2 / span 3;
+  }
+  .choose > .choose-intent,
+  .choose > .choose-more {
+    grid-column: 2;
+  }
+}

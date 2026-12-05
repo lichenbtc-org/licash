@@ -243,6 +243,11 @@ export function hubCover(hub: string, holding: Holding | undefined, contracts: C
   const protecting = contracts.filter((c) => sameHub(c.hub, hub) && c.state.type === "protecting");
   const covered = Math.min(held, Math.floor(protecting.reduce((n, c) => n + c.covers_msat, 0) / 1000));
   const caps = protecting.reduce((n, c) => n + c.cap, 0);
+  return coverOf(held, covered, caps, notes.filter((n) => sameHub(n.hub, hub)).reduce((n, x) => n + x.count, 0));
+}
+
+/** A hub's cover from what is held, covered and capped, in whole sat: what is missing, the room left and how it reads. */
+function coverOf(held: number, covered: number, caps: number, notes: number): HubCover {
   const missing = Math.max(0, held - covered);
   const room = Math.max(0, caps - covered);
   const says =
@@ -257,15 +262,23 @@ export function hubCover(hub: string, holding: Holding | undefined, contracts: C
             : room > 0
               ? `All protected, room for ${sat(room)} more`
               : "All protected, no room for more";
-  return { held, covered, caps, notes: notes.filter((n) => sameHub(n.hub, hub)).reduce((n, x) => n + x.count, 0), missing, room, says };
+  return { held, covered, caps, notes, missing, room, says };
 }
 
 /** What a hub's vaults cover once one of `cap` opens with `funded` of it the person's own. */
 export function coverAfter(now: HubCover, cap: number, funded: number): HubCover {
   const held = now.held + funded;
-  const covered = Math.min(held, now.covered + cap);
-  const caps = now.caps + cap;
-  return { ...now, held, covered, caps, missing: Math.max(0, held - covered), room: Math.max(0, caps - covered) };
+  return coverOf(held, Math.min(held, now.covered + cap), now.caps + cap, now.notes);
+}
+
+/** The sub-page of Money for what is held at `hub`; `protect`, to ask what protecting it costs at once (Android's `protectNow`). */
+export const heldSub = (hub: string, protect = false): string => `hub:${encodeURIComponent(hub)}${protect ? "#protect" : ""}`;
+
+/** The hub a Money sub-page is of, and whether it asks to protect at once; null if it is not of one. */
+export function heldOf(sub: string | undefined): { url: string; protect: boolean } | null {
+  if (!sub?.startsWith("hub:")) return null;
+  const [url = "", flag] = sub.slice(4).split("#");
+  return { url: decodeURIComponent(url), protect: flag === "protect" };
 }
 
 /** The least a vault at `hub` protects, if it opens them. */
