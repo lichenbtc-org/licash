@@ -4,6 +4,7 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useMemo, useState } from "preact/hooks";
 import { Activity } from "./activity";
+import { Arrivals } from "./arrivals-view";
 import { Connections } from "./connections";
 import { Contacts } from "./contacts";
 import { DetailsPage } from "./details";
@@ -105,6 +106,7 @@ function OpenScreens({ state }: { state: HostState }) {
   return (
     <RouterProvider router={router}>
       <Shell state={state} />
+      <Arrivals />
     </RouterProvider>
   );
 }

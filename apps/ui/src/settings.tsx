@@ -11,6 +11,7 @@ import { EraseWallet } from "./browser-controls";
 import { failureOf } from "./core";
 import { sat, shortHost } from "./format";
 import { Button, Entry, Field, Group, Host, Line, Problem, Say, Sheet, Step, Toggle, TopBar } from "./parts";
+import { useNotify } from "./notify";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { BridgePage, Bridges, Cold, RecoveryDevice } from "./settings-apps";
@@ -118,6 +119,7 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
   const core = useCore();
   const router = useRouter();
   const [advanced, setAdvanced] = useAdvanced();
+  const notify = useNotify();
   const hubs = useAnswer<Hub[]>("hubs");
   const network = core.caps.tor || core.caps.onchain;
   return (
@@ -132,6 +134,19 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
         {core.caps.cold ? <ColdEntry open={props.open} advanced={advanced} /> : null}
         {core.caps.providers ? <Entry title="Swap providers" icon="swap" onClick={() => props.open("providers")} testid="to-providers" /> : null}
       </Group>
+      {notify ? (
+        <Group>
+          <Toggle
+            title="Notify about payments"
+            sub="Money received while the window is out of sight"
+            icon="bolt"
+            on={notify[0]}
+            set={(on) => void notify[1](on)}
+            means="Shows a notification with the amount, nothing more, when money arrives while this window is in the background."
+            testid="notify"
+          />
+        </Group>
+      ) : null}
       <Group>
         <Entry title="How Licash works" sub="The tour" icon="vault" onClick={() => props.open("tour")} testid="to-tour" />
         <Entry title="About" icon="info" onClick={() => props.open("about")} testid="to-about" />

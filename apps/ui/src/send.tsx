@@ -7,8 +7,10 @@ import { useState } from "preact/hooks";
 import { useCore } from "./app";
 import { failureOf } from "./core";
 import { feeOf, msat, parseSats, sat, satsOf } from "./format";
-import { ContactPicker } from "./contacts";
-import { Actions, AmountField, Button, Copy, Field, Figures, Group, Host, Line, Outcome, Problem, TopBar } from "./parts";
+import { ContactPicker, SaveContact } from "./contacts";
+import { HandoverActions } from "./handover";
+import { ShareWhich, codeName, hasIdentities, useCodes } from "./identities";
+import { Actions, AmountField, Button, Copy, Entry, Field, Figures, Group, Host, Line, Outcome, Problem, TopBar, Toggle } from "./parts";
 import { useRouter } from "./router";
 import type {
   Activity,
@@ -29,7 +31,7 @@ type Step =
   | { at: "invoice"; invoice: string; quote: InvoiceQuote }
   | { at: "payout"; quote: PayoutQuote }
   | { at: "trust"; hub: string }
-  | { at: "done"; title: string; line: string; waiting?: boolean; handover?: string | null; kept?: boolean };
+  | { at: "done"; title: string; line: string; waiting?: boolean; handover?: string | null; kept?: boolean; id?: string; code?: string };
 
 export function Send() {
   const core = useCore();
@@ -39,6 +41,11 @@ export function Send() {
   const [step, setStep] = useState<Step>({ at: "paste" });
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  // Telling the payee a code of this wallet's: which (0 its own, else an extra code's number).
+  const [share, setShare] = useState(false);
+  const [shareAs, setShareAs] = useState(0);
+  const [choosing, setChoosing] = useState(false);
+  const { codes } = useCodes();
   const [failure, setFailure] = useState<Failure | null>(null);
   const pasted = text.trim();
 
@@ -149,14 +156,28 @@ export function Send() {
       const q = step.quote;
       const pay = () =>
         attempt(async () => {
-          const paid = await core.call<Paid>("pay", { code: pasted, amount_msat: step.amountMsat, note: note.trim() || null, share: null });
-          setStep({ at: "done", title: "Sent", line: msat(paid.amount_msat), handover: paid.handover, kept: paid.kept });
+          const paid = await core.call<Paid>("pay", { code: pasted, amount_msat: step.amountMsat, note: note.trim() || null, share: share ? shareAs : null });
+          setStep({ at: "done", title: "Sent", line: msat(paid.amount_msat), handover: paid.handover, kept: paid.kept, id: paid.id, code: pasted });
         });
       return (
         <Review header={header} problem={problem} onPay={pay} amountMsat={q.amount_msat} feeMsat={q.fee_msat + q.swap_fee_msat} from={q.hub}>
           <Field label="A note for them (optional)">
             <input value={note} maxLength={140} onInput={(e) => setNote(e.currentTarget.value)} />
           </Field>
+          {hasIdentities(core) ? (
+            <>
+              <Toggle
+                title="Share my address"
+                sub={share ? "They'll know it's you" : "They won't know who paid"}
+                on={share}
+                set={setShare}
+                means="Tells them your Licash address, so they know the payment is from you and can pay you back. Anyone they show it to can link it to you."
+                testid="share-address"
+              />
+              {share && codes.length ? <Entry title="Share as" value={codeName(shareAs, codes)} onClick={() => setChoosing(true)} testid="share-as" /> : null}
+              {choosing ? <ShareWhich codes={codes} close={() => setChoosing(false)} pick={(i) => (setShareAs(i), setChoosing(false))} /> : null}
+            </>
+          ) : null}
         </Review>
       );
     }
@@ -210,13 +231,17 @@ export function Send() {
       return (
         <main class="page" data-testid="send-done">
           {header}
-          <Outcome mark={step.waiting ? "waiting" : "done"} title={step.title} line={step.line}>
+          <Outcome mark={step.waiting ? "waiting" : "done"} title={step.title} line={step.line} cheer>
             {step.kept ? <p class="line-text">Kept at their hub for them to collect</p> : null}
             {step.handover != null ? (
               <Group title="Hand this to the payee">
-                <Copy text={step.handover} testid="handover" />
+                <div class="stack">
+                  <Copy text={step.handover} testid="handover" />
+                  <HandoverActions id={step.id ?? "payment"} text={step.handover} />
+                </div>
               </Group>
             ) : null}
+            {step.code ? <SaveContact code={step.code} /> : null}
             <Button label="Done" onClick={back} testid="done" />
           </Outcome>
         </main>

@@ -7,6 +7,7 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
+import { Cheer } from "./cheer";
 import { host, middle, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import type { Failure } from "./types";
@@ -193,8 +194,8 @@ export function Button(props: {
 }
 
 /** The buttons of a screen: pinned to the bottom of a phone, under the content on a desktop. */
-export function Actions(props: { children: ComponentChildren; row?: boolean }) {
-  return <div class={props.row ? "actions row" : "actions"}>{props.children}</div>;
+export function Actions(props: { children: ComponentChildren; row?: boolean; inline?: boolean }) {
+  return <div class={`actions${props.row ? " row" : ""}${props.inline ? " inline" : ""}`}>{props.children}</div>;
 }
 
 /** The seconds a wait has lasted, once past a few. */
@@ -333,14 +334,22 @@ export function Outcome(props: {
   mark: "done" | "waiting" | "failed";
   title: string;
   line?: string;
+  /** A done outcome that draws its check as a cheer, where something was reached. */
+  cheer?: boolean;
   children?: ComponentChildren;
 }) {
   const icon: IconName = { done: "check", waiting: "history", failed: "warning" }[props.mark] as IconName;
   return (
     <div class={`outcome ${props.mark}`} data-testid="outcome">
-      <div class="disc" aria-hidden="true">
-        <Icon name={icon} size={40} />
-      </div>
+      {props.cheer && props.mark === "done" ? (
+        <div class="disc cheered">
+          <Cheer size={80} />
+        </div>
+      ) : (
+        <div class="disc" aria-hidden="true">
+          <Icon name={icon} size={40} />
+        </div>
+      )}
       <h2 aria-live="polite">{props.title}</h2>
       {props.line ? <p class="line-text">{props.line}</p> : null}
       <div class="buttons">{props.children}</div>

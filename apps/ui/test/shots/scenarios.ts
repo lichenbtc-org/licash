@@ -36,6 +36,7 @@ import {
   torStatus,
 } from "../fixtures";
 import type { Activity, Connection, Details, HostState } from "../../src/types";
+import { scenariosU5 } from "./scenarios-u5";
 
 const vaultTerms = { mock: false, range: contractQuote.range! };
 const ONION = "http://qydin6isfw7h6h53pawobstqyag3y2yt4dr4e3mmsliarjku4pnrtid.onion";
@@ -556,3 +557,4 @@ Object.assign(scenarios, {
   "vault-recovery-giveup": { state: scanned, answers: forced({ stage: "claimed", next_at: HEIGHT + 20 }), script: unfold("give-up-recovery") },
   "vault-recovery-done": { state: scanned, answers: forced({ stage: "done", received: 78_500 }), script: unfold() },
 } satisfies Record<string, Scenario>);
+Object.assign(scenarios, scenariosU5);

@@ -9,7 +9,7 @@ import { titleOf, optimizationCost } from "./activity";
 import { SaveContact, useContactNames } from "./contacts";
 import { failureOf } from "./core";
 import { keyOf, paidOut, signOf } from "./everyday";
-import { saveFile, toBase64 } from "./files";
+import { HandoverActions } from "./handover";
 import { digits, middle, msatExact, sat, share } from "./format";
 import { useAdvanced } from "./prefs";
 import { Button, Copy, Group, Host, Line, More, Problem, Step, TopBar } from "./parts";
@@ -313,7 +313,7 @@ function HandOver(props: { id: string }) {
         <Group title="Hand this to the payee">
           <div class="stack">
             <Copy text={text} testid="handover" />
-            <Button label="Save as a file" kind="quiet" small onClick={() => saveFile(`licash-payment-${props.id.slice(0, 8)}.txt`, toBase64(new TextEncoder().encode(text)), "text/plain")} testid="handover-file" />
+            <HandoverActions id={props.id} text={text} />
           </div>
         </Group>
       ) : null}

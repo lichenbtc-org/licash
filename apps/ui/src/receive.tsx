@@ -3,9 +3,11 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { useCore } from "./app";
+import { ArrivedLine } from "./cheer";
 import { failureOf } from "./core";
 import { msat, parseSats } from "./format";
-import { Actions, AmountField, Button, Copy, Field, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
+import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
+import { Actions, AmountField, Button, Copy, Entry, Field, Group, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
 import { useRouter } from "./router";
 import type { Code, Failure, LightningInvoice } from "./types";
 
@@ -15,6 +17,16 @@ export function Receive() {
   const core = useCore();
   const router = useRouter();
   const [way, setWay] = useState<Way>("licash");
+  // Which identity is paid at: 0 the wallet's own, else an extra code's number.
+  const [index, setIndex] = useState(0);
+  const [picking, setPicking] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const { codes, add } = useCodes();
+  const identity = hasIdentities(core) ? (
+    <Group>
+      <Entry title="Identity" value={codeName(index, codes)} onClick={() => setPicking(true)} testid="which-code" />
+    </Group>
+  ) : null;
   const ways: { way: Way; label: string }[] = [
     { way: "licash", label: "Licash" },
     { way: "lightning", label: "Lightning" },
@@ -30,34 +42,47 @@ export function Receive() {
         chosen={way}
         choose={setWay}
       />
-      {way === "licash" ? <Address method="payment_code" label="Licash address" /> : null}
-      {way === "lightning" ? <Lightning /> : null}
-      {way === "onchain" ? <Address method="bitcoin_code" label="Bitcoin address" /> : null}
+      <ArrivedLine />
+      {way === "licash" ? <Address method={index ? "extra_code" : "payment_code"} args={index ? { index, amount_msat: null } : {}} label="Licash address">{identity}</Address> : null}
+      {way === "lightning" ? <Lightning index={index} identity={identity} /> : null}
+      {way === "onchain" ? <Address method="bitcoin_code" args={{}} label="Bitcoin address" /> : null}
+      {picking ? (
+        <WhichIdentity
+          codes={codes}
+          close={() => setPicking(false)}
+          pick={(i) => (setIndex(i), setPicking(false))}
+          makeNew={() => (setPicking(false), setNaming(true))}
+        />
+      ) : null}
+      {naming ? (
+        <NewIdentity add={add} close={() => setNaming(false)} made={(made) => (setIndex(made.index), setNaming(false))} />
+      ) : null}
     </main>
   );
 }
 
-function Address(props: { method: string; label: string }) {
+function Address(props: { method: string; args: Record<string, unknown>; label: string; children?: preact.ComponentChildren }) {
   const core = useCore();
   const [code, setCode] = useState<Code | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   useEffect(() => {
     setCode(null);
     setFailure(null);
-    core.call<Code>(props.method, {}).then(setCode, (e) => setFailure(failureOf(e)));
-  }, [core, props.method]);
-  if (failure) return <Problem title="Couldn't show the address" failure={failure} />;
-  if (!code) return <p class="loading">Asking…</p>;
+    core.call<Code>(props.method, props.args).then(setCode, (e) => setFailure(failureOf(e)));
+  }, [core, props.method, JSON.stringify(props.args)]);
+  if (failure) return <><Problem title="Couldn't show the address" failure={failure} />{props.children}</>;
+  if (!code) return <><p class="loading">Asking…</p>{props.children}</>;
   return (
     <div class="address">
       <Qr text={code.qr} />
       <p class="address-label">{props.label}</p>
       <Copy text={code.text} testid="address" />
+      {props.children}
     </div>
   );
 }
 
-function Lightning() {
+function Lightning(props: { index: number; identity: preact.JSX.Element | null }) {
   const core = useCore();
   const [amount, setAmount] = useState("");
   const [memo, setMemo] = useState("");
@@ -71,7 +96,8 @@ function Lightning() {
   useEffect(() => {
     if (!invoice || invoice.state !== "pending") return;
     const timer = setInterval(() => {
-      core.call<LightningInvoice>("follow_invoice", { hash: invoice.hash }).then(setInvoice, () => {});
+      const follow = props.index ? core.call<LightningInvoice>("follow_code_invoice", { index: props.index, hash: invoice.hash }) : core.call<LightningInvoice>("follow_invoice", { hash: invoice.hash });
+      follow.then(setInvoice, () => {});
     }, 2000);
     return () => clearInterval(timer);
   }, [core, invoice?.hash, invoice?.state]);
@@ -79,15 +105,20 @@ function Lightning() {
   const ask = async () => {
     setFailure(null);
     try {
-      const args = { amount_msat: (sats ?? 0) * 1000, memo: memo.trim() || null };
-      setInvoice(await core.call<LightningInvoice>("ask_invoice", args));
+      const msats = (sats ?? 0) * 1000;
+      const memoText = memo.trim() || null;
+      setInvoice(
+        props.index
+          ? await core.call<LightningInvoice>("ask_code_invoice_for", { index: props.index, invoiced_msat: msats, memo: memoText })
+          : await core.call<LightningInvoice>("ask_invoice", { amount_msat: msats, memo: memoText }),
+      );
     } catch (e) {
       setFailure(failureOf(e));
     }
   };
 
   if (invoice?.state === "done") {
-    return <Outcome mark="done" title="Received" line={msat(invoice.amount_msat)} />;
+    return <Outcome mark="done" title="Received" line={msat(invoice.amount_msat)} cheer />;
   }
   if (invoice?.state === "failed") {
     return <Outcome mark="failed" title="Couldn't receive" line={invoice.reason ?? undefined}>
@@ -120,6 +151,7 @@ function Lightning() {
       <Field label="What for (optional)">
         <input value={memo} maxLength={140} onInput={(e) => setMemo(e.currentTarget.value)} />
       </Field>
+      {props.identity}
       {failure ? <Problem title="Couldn't make an invoice" failure={failure}>
         {providerHint}
       </Problem> : null}
