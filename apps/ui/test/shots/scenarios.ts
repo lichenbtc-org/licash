@@ -5,7 +5,25 @@
 // shots.ts (the script).
 
 import type { Page } from "playwright";
-import { balance, code, history, invoice, invoiceQuote, paid, payQuote, state } from "../fixtures";
+import {
+  appTerms,
+  balance,
+  bridgeAccount,
+  bridges,
+  code,
+  cold,
+  feesRaised,
+  found,
+  history,
+  invoice,
+  invoiceQuote,
+  notes,
+  paid,
+  payQuote,
+  recovery,
+  state,
+  torStatus,
+} from "../fixtures";
 import type { Activity, HostState } from "../../src/types";
 
 const ONION = "http://qydin6isfw7h6h53pawobstqyag3y2yt4dr4e3mmsliarjku4pnrtid.onion";
@@ -51,13 +69,65 @@ const wallet = {
   balance: { ...balance, notes_msat: 1_234_567_000, onchain: 0 },
   history: funded,
   hubs: [
-    { ...invoiceQuote.provider, url: ONION, mailbox: false, fee_base_msat: 0, fee_ppm: 0 },
-    { ...invoiceQuote.provider, url: "https://hub.mutinynet.example.org", mailbox: true },
+    { ...found[0]!.hub, url: ONION, mailbox: false, fee_base_msat: 0, fee_ppm: 0 },
+    { ...found[0]!.hub, url: "https://hub.mutinynet.example.org", mailbox: true, contracts: {} },
   ],
   providers: [ONION + ":8080", "https://swaps.mutinynet.example.org"],
   payment_code: { ...code, text: LICASH, qr: LICASH.toUpperCase() },
   bitcoin_code: { ...code, text: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", qr: "bitcoin:bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh" },
   words: Array.from({ length: 24 }, (_, i) => ["abandon", "ability", "able", "about", "above", "absent"][i % 6]).join(" "),
+};
+
+/** Click each of `ids` in turn (a path through Settings). */
+const go = (...ids: string[]) => async (page: Page) => {
+  for (const id of ids) {
+    await page.getByTestId(id).first().click();
+    await page.waitForTimeout(60);
+  }
+};
+
+/** The path to `ids` with advanced mode on. */
+const advanced = (...ids: string[]) => async (page: Page) => {
+  await nav(page, "settings");
+  await page.getByTestId("advanced-mode").click({ force: true });
+  await page.waitForTimeout(100);
+  await go(...ids)(page);
+};
+
+/** A path from Settings, as `go` after opening it. */
+const settings = (...ids: string[]) => async (page: Page) => {
+  await nav(page, "settings");
+  await go(...ids)(page);
+};
+
+const FOUND = [
+  { name: "Example hub", hub: { ...found[0]!.hub, url: "https://hub.mutinynet.example.org", mailbox: true, contracts: {} } },
+  { name: null, hub: { ...found[0]!.hub, url: ONION + ":8080", mailbox: false, contracts: null } },
+];
+
+const hubAnswers = {
+  find_hubs: { hubs: FOUND, silent: 2, silent_onion: 1 },
+  hub_says: (args: Record<string, unknown>) => wallet.hubs.find((h) => h.url === args.url) ?? wallet.hubs[0],
+  hub_resting_ms: 3_600_000,
+  hub_answers_ms: 850,
+  fees_raised: [],
+  exported_hubs: [],
+};
+
+const more = {
+  ...hubAnswers,
+  birthday: 2_500_123,
+  renew_limit: 1000,
+  notes,
+  cold,
+  tor_status: { ...torStatus, ready: false, percent: 45, summary: "Building circuits: 45%" },
+  pairing_code: "licashpair1" + "q".repeat(120),
+  recoveries: [{ ...recovery, stage: "claimed", id: "c0ffee".repeat(10) }],
+  bridges: bridges.map((b) => ({ ...b, url: ONION + ":8080/nwc", name: "Alby Hub bridge" })),
+  bridge_account: { ...bridgeAccount, apps: [{ ...bridgeAccount.apps[0]!, name: "Damus" }, { ...bridgeAccount.apps[0]!, name: "Zeus", key: "k2", revoked: true }] },
+  find_bridges: [],
+  export_state_bundle: { name: "licash-state-mutinynet.bundle", base64: "AAAA" },
+  prepare_backup: { step: { type: "unchanged" }, files: [] },
 };
 
 export const scenarios: Record<string, Scenario> = {
@@ -136,13 +206,65 @@ export const scenarios: Record<string, Scenario> = {
     answers: wallet,
     script: (page) => nav(page, "settings"),
   },
-  "settings-hubs": {
+  "settings-hubs": { state: open, answers: { ...wallet, ...more }, script: settings("to-hubs") },
+  "settings-advanced-on": { state: open, answers: { ...wallet, ...more }, script: advanced() },
+  "settings-advanced-info": {
     state: open,
-    answers: wallet,
+    answers: { ...wallet, ...more },
     script: async (page) => {
       await nav(page, "settings");
-      await page.getByTestId("to-hubs").click();
+      await page.getByRole("button", { name: "About Advanced mode" }).click();
     },
+  },
+  "settings-advanced": { state: open, answers: { ...wallet, ...more }, script: advanced("to-advanced") },
+  "settings-backup": { state: open, answers: { ...wallet, ...more }, script: settings("to-backup") },
+  "settings-backup-words": { state: open, answers: { ...wallet, ...more }, script: settings("to-backup", "backup-words") },
+  "settings-backup-words-shown": { state: open, answers: { ...wallet, ...more }, script: settings("to-backup", "backup-words", "show-words") },
+  "settings-backup-file": { state: open, answers: { ...wallet, ...more }, script: settings("to-backup", "backup-file") },
+  "settings-hubs-advanced": { state: open, answers: { ...wallet, ...more }, script: advanced("to-hubs") },
+  "hub-page": { state: open, answers: { ...wallet, ...more }, script: settings("to-hubs", "hub") },
+  "hub-page-raised": {
+    state: open,
+    answers: { ...wallet, ...more, fees_raised: [{ ...feesRaised[0]!, hub: ONION }] },
+    script: settings("to-hubs", "hub"),
+  },
+  "hub-page-advanced": { state: open, answers: { ...wallet, ...more }, script: advanced("to-hubs", "hub") },
+  "hubs-find-list": { state: open, answers: { ...wallet, ...more }, script: settings("to-hubs", "find-hubs") },
+  "hubs-found-hub-sheet": { state: open, answers: { ...wallet, ...more }, script: settings("to-hubs", "find-hubs", "add-found") },
+  "hubs-found-onion-sheet": {
+    state: open,
+    answers: { ...wallet, ...more },
+    script: async (page) => {
+      await settings("to-hubs", "find-hubs")(page);
+      await page.getByTestId("add-found").nth(1).click();
+    },
+  },
+  "settings-network": { state: { ...open, tor: true }, answers: { ...wallet, ...more }, script: settings("to-network") },
+  "settings-bitcoin": { state: open, answers: { ...wallet, ...more }, script: settings("to-network", "to-bitcoin") },
+  "settings-bitcoin-advanced": { state: open, answers: { ...wallet, ...more }, script: advanced("to-network", "to-bitcoin") },
+  "settings-tor": { state: { ...open, tor: true }, answers: { ...wallet, ...more }, script: settings("to-network", "to-tor") },
+  "settings-connected-apps": { state: open, answers: { ...wallet, ...more }, script: settings("to-bridges") },
+  "bridge-page": { state: open, answers: { ...wallet, ...more }, script: settings("to-bridges", "bridge") },
+  "bridge-connect-app": {
+    state: open,
+    answers: { ...wallet, ...more, connect_app: { uri: "nostr+walletconnect://" + "ab".repeat(32) + "?relay=wss%3A%2F%2Frelay.example&secret=" + "cd".repeat(32), app: { ...appTerms, key: "k", pay: true, receive: false, revoked: false, spent_msat: 0, created_at: 0 } } },
+    script: async (page) => {
+      await settings("to-bridges", "bridge", "connect-app")(page);
+      await page.getByTestId("app-name").fill("Damus");
+      await page.getByTestId("connect").click();
+      await page.getByTestId("connection-uri").waitFor({ state: "attached" });
+    },
+  },
+  "settings-recovery-device": { state: open, answers: { ...wallet, ...more }, script: settings("to-recovery") },
+  "settings-cold-storage": { state: open, answers: { ...wallet, ...more }, script: advanced("to-cold") },
+  "settings-cold-setup": { state: open, answers: { ...wallet, ...more, cold: null }, script: advanced("to-cold") },
+  "settings-how-licash-works": { state: open, answers: wallet, script: settings("to-tour", "tour-next", "tour-next") },
+  "settings-about": { state: open, answers: wallet, script: settings("to-about") },
+  "settings-about-advanced": { state: open, answers: wallet, script: advanced("to-about") },
+  "restore-file": {
+    state: { ...open, open: false, stored: "none", network: null } as HostState,
+    answers: {},
+    script: go("to-restore", "to-restore-file"),
   },
   "not-saved": {
     state: open,

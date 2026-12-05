@@ -1373,3 +1373,72 @@ textarea:focus {
   color: var(--on-primary-c);
   font-weight: 600;
 }
+
+/* ---- Settings pages ---- */
+
+.copy code .copy-full {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.copy:has(.copy-full) code {
+  overflow: visible;
+}
+
+.mono {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 13px;
+  color: var(--on-var);
+  overflow-wrap: anywhere;
+  margin: 0 0 8px;
+}
+
+.tour {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dots {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--outline);
+}
+
+.dot.on {
+  width: 20px;
+  background: var(--primary);
+}
+
+.bar {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--primary);
+}
+
+.steps {
+  padding: 8px 16px;
+}
+
+.stack > .copy + .hint,
+.stack > .hint + .copy {
+  margin-top: 0;
+}
+
+.entry-title,
+.entry-sub {
+  overflow-wrap: anywhere;
+}
+
+.sheet > .button {
+  width: 100%;
+}

@@ -1,0 +1,343 @@
+// Settings, Hubs: the hubs used, each opening what it says and charges
+// (Android's Hubs.kt: `HubsPage`, `HubFees`, `FoundHubs`), one added by
+// its address or found announced, and the recovery-device sheets of a hub
+// (export while frozen, unfreeze).
+
+import { useState } from "preact/hooks";
+import { useAction } from "./action";
+import { useAnswer, useCore } from "./app";
+import { saveFile } from "./files";
+import { charge, host, msat, paying, shortHost, span } from "./format";
+import { Button, Copy, Entry, Field, Group, Line, Problem, Say, Sheet, Toggle } from "./parts";
+import { useAdvanced } from "./prefs";
+import type { FeesRaised, FoundHub, FrozenHub, Hub, HubExport, HubsFound, NoteOptimization } from "./types";
+
+export const HUB_MEANS =
+  "A hub holds your balance and moves it for you. Up to what you protect, you can take it back onchain without the hub. You can add more hubs later.";
+
+/** A hub's route: its address is the rest of the sub-page. */
+export const hubSub = (url: string) => `hub:${encodeURIComponent(url)}`;
+
+/** What a hub charges, in a line: `Fee 1 sat + 0.1% · Vaults`, as Android's `about`. */
+export function aboutHub(hub: Hub): string {
+  const fee = paying(hub);
+  return [fee === "None" ? "No fee" : `Fee ${fee}`, hub.contracts ? "Vaults" : null].filter(Boolean).join(" · ");
+}
+
+/** Why a hub is no place for a new vault, if it says so (Android's `noRoom`); only where vaults are made. */
+export function noRoom(hub: Hub, vaults: boolean): string | null {
+  return vaults && !hub.contracts ? "It opens no vaults." : null;
+}
+
+/** The raised fees of a hub, one row each: what, now, was. */
+export function raises(r: FeesRaised): { what: string; now: string; agreed: string }[] {
+  const rows = [
+    { what: "Paying", now: charge(r.charged.spend), agreed: charge(r.agreed.spend) },
+    { what: "Holding a payment", now: charge(r.charged.lock), agreed: charge(r.agreed.lock) },
+    { what: "Refunding a payment", now: charge(r.charged.refund), agreed: charge(r.agreed.refund) },
+    { what: "Each note made", now: msat(r.charged.output_msat), agreed: msat(r.agreed.output_msat) },
+  ];
+  return rows.filter((row) => row.now !== row.agreed);
+}
+
+export function Hubs(props: { open: (sub: string) => void }) {
+  const hubs = useAnswer<Hub[]>("hubs");
+  const raised = useAnswer<FeesRaised[]>("fees_raised");
+  return (
+    <>
+      {hubs?.length ? (
+        <Group>
+          {hubs.map((h) => (
+            <Entry
+              key={h.url}
+              title={shortHost(h.url)}
+              tooltip={host(h.url)}
+              sub={raised?.some((r) => r.hub === h.url) ? "Raised its fees: approve to pay there" : h.mailbox ? `Mailbox · ${aboutHub(h)}` : aboutHub(h)}
+              icon="bank"
+              onClick={() => props.open(hubSub(h.url))}
+              testid="hub"
+            />
+          ))}
+        </Group>
+      ) : hubs ? (
+        <Group>
+          <p class="empty">No hubs yet</p>
+        </Group>
+      ) : null}
+      <Group title="Add a hub">
+        <AddByAddress />
+      </Group>
+      <Group title="More hubs">
+        <FoundHubs hubs={hubs} />
+      </Group>
+    </>
+  );
+}
+
+function AddByAddress() {
+  const core = useCore();
+  const [url, setURL] = useState("");
+  const { failure, run } = useAction();
+  return (
+    <div class="stack">
+      <Field label="Hub address">
+        <input value={url} onInput={(e) => setURL(e.currentTarget.value)} placeholder="https://hub.example" autoComplete="off" spellcheck={false} data-testid="hub-address" />
+      </Field>
+      <Button
+        label="Add"
+        kind="quiet"
+        disabled={!url.trim()}
+        onClick={async () => {
+          if ((await run(() => core.call("add_hub", { url: url.trim() }))) !== undefined) setURL("");
+        }}
+        testid="add-address"
+      />
+      {failure ? <Problem title="Couldn't add the hub" failure={failure} /> : null}
+    </div>
+  );
+}
+
+/** Those announced, to look for and add: the sheet of one says what it charges. */
+function FoundHubs(props: { hubs: Hub[] | null }) {
+  const core = useCore();
+  const [found, setFound] = useState<HubsFound | null>(null);
+  const [picked, setPicked] = useState<FoundHub | null>(null);
+  const [joined, setJoined] = useState<string | null>(null);
+  const look = useAction();
+  const join = useAction();
+  const shown = found?.hubs.filter((f) => !props.hubs?.some((h) => h.url === f.hub.url));
+  const find = async () => {
+    const answer = await look.run(async () => {
+      try {
+        return await core.call<HubsFound>("find_hubs", { relays: [] });
+      } catch (e) {
+        // A host without relays of its own to ask: the announced ones.
+        const hubs = await core.call<FoundHub[]>("discover_hubs").catch(() => Promise.reject(e));
+        return { hubs, silent: 0, silent_onion: 0 };
+      }
+    });
+    if (answer) setFound(answer);
+  };
+  const silent = found?.silent ? `${found.silent === 1 ? "1 more did not answer" : `${found.silent} more did not answer`}${!core.caps.tor || found.silent_onion === 0 ? "" : ": try with Tor on"}` : null;
+  return (
+    <>
+      {shown?.map((f) => (
+        <Entry
+          key={f.hub.url}
+          title={f.name ?? shortHost(f.hub.url)}
+          tooltip={host(f.hub.url)}
+          sub={noRoom(f.hub, core.caps.vaults) ?? aboutHub(f.hub)}
+          icon="bank"
+          onClick={() => {
+            join.clear();
+            setPicked(f);
+          }}
+          testid="add-found"
+        />
+      ))}
+      {shown && !shown.length ? <Entry title="None found" testid="none-found" /> : null}
+      <div class="stack">
+        {silent ? <p class="hint">{silent}</p> : null}
+        {look.failure ? <Problem title="Couldn't look for hubs" failure={look.failure} /> : null}
+        <Button label={found ? "Look again" : "Find hubs"} kind="quiet" onClick={find} testid="find-hubs" />
+        {joined ? (
+          <p class="hint" data-testid="joined">
+            Added {joined}
+          </p>
+        ) : null}
+      </div>
+      {picked ? (
+        <Sheet title={picked.name ?? shortHost(picked.hub.url)} close={() => setPicked(null)} busy={false}>
+          <p class="mono" data-testid="found-url">
+            {picked.hub.url}
+          </p>
+          <Line label="Paying" value={paying(picked.hub)} />
+          {noRoom(picked.hub, core.caps.vaults) ? <p class="hint error">{noRoom(picked.hub, core.caps.vaults)}</p> : null}
+          <Say text="Up to what you protect, your balance here can be taken back onchain without the hub. Above it, it rests on the hub's word." />
+          <Button
+            label="Add hub"
+            onClick={async () => {
+              if ((await join.run(() => core.call("add_hub", { url: picked.hub.url }))) !== undefined) {
+                setJoined(picked.name ?? shortHost(picked.hub.url));
+                setPicked(null);
+              }
+            }}
+            testid="add-hub"
+          />
+          {join.failure ? <Problem title="Couldn't add the hub" failure={join.failure} /> : null}
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+/** One hub: where it is, what it says and charges now, and what can be done with it. */
+export function HubPage(props: { url: string }) {
+  const core = useCore();
+  const [advanced] = useAdvanced();
+  const [again, setAgain] = useState(0);
+  const listed = useAnswer<Hub[]>("hubs")?.find((h) => h.url === props.url) ?? null;
+  const says = useAnswer<Hub>("hub_says", { url: props.url }, again);
+  const resting = useAnswer<number | null>("hub_resting_ms", { url: props.url }, again);
+  const answers = useAnswer<number | null>("hub_answers_ms", { url: props.url }, again);
+  const raised = useAnswer<FeesRaised[]>("fees_raised")?.find((r) => r.hub === props.url) ?? null;
+  const frozen = useAnswer<FrozenHub[]>("exported_hubs")?.find((f) => f.hub === props.url) ?? null;
+  const hub = says ?? listed;
+  const action = useAction();
+  const [sheet, setSheet] = useState<"unfreeze" | "export" | "optimize" | null>(null);
+  return (
+    <>
+      <Group>
+        <div class="stack">
+          <Copy text={props.url} full testid="hub-url-full" />
+        </div>
+      </Group>
+      {raised ? (
+        <Group title="Raised fees">
+          {raises(raised).map((r) => (
+            <Entry key={r.what} title={r.what} value={r.now} sub={`Was ${r.agreed}`} testid="raised" />
+          ))}
+          <div class="stack">
+            <p class="hint error">The hub raised fees you agreed to. Approving lets you pay there again at the new ones.</p>
+            <Button label="Approve fees" onClick={() => action.run(() => core.call("approve_fees", { hub: props.url, charged: raised.charged }))} testid="approve-fees" />
+          </div>
+        </Group>
+      ) : null}
+      {frozen ? (
+        <Group title="Frozen">
+          <Entry title="Exported to a recovery device" sub={`Pays nothing here until unfrozen · ${frozen.pairing.slice(-8)}`} icon="shield" />
+          <div class="stack">
+            <Button label="Unfreeze" kind="quiet" onClick={() => setSheet("unfreeze")} testid="unfreeze" />
+          </div>
+        </Group>
+      ) : null}
+      {hub ? (
+        <>
+          <Group title="Paying">
+            <Entry title="In Licash" value={paying(hub)} testid="fee-pay" />
+          </Group>
+          {hub.deposits ? (
+            <Group title="Receiving">
+              <Entry
+                title="Onchain"
+                value={hub.deposit_fee ? charge(hub.deposit_fee) : "Yes"}
+                sub={`${hub.deposits.min.toLocaleString("en-US")} to ${hub.deposits.max.toLocaleString("en-US")} sat`}
+              />
+            </Group>
+          ) : null}
+          <Group title="Held payments">
+            <Entry title="Holding one" value={charge(hub.lock_fee)} />
+            <Entry title="Refunding one" value={charge(hub.refund_fee)} />
+          </Group>
+          <Group title="This hub">
+            <Line label="Mailbox" value={hub.mailbox ? "Yes" : "No"} testid="hub-mailbox" />
+            {core.caps.vaults ? <Line label="Vaults" value={hub.contracts ? "It opens them" : "It opens none"} /> : null}
+            {typeof resting === "number" ? <Line label="Rests notes" value={span(resting)} testid="hub-resting" /> : null}
+            {typeof answers === "number" ? <Line label="Answers in" value={span(answers)} testid="hub-answers" /> : null}
+          </Group>
+        </>
+      ) : null}
+      {action.failure ? <Problem title="Couldn't do it" failure={action.failure} /> : null}
+      <Group>
+        <Entry title="Ask the hub again" sub="Learn its fees afresh" icon="history" onClick={() => action.run(async () => { await core.call("relearn_hub", { url: props.url }); setAgain((n) => n + 1); })} testid="relearn-hub" />
+        {advanced && core.caps.vaults && !frozen ? <Entry title="Export to a recovery device" icon="shield" onClick={() => setSheet("export")} testid="export-hub" /> : null}
+        {advanced && core.caps.advanced ? <Entry title="Optimize notes" icon="swap" onClick={() => setSheet("optimize")} testid="optimize-notes" /> : null}
+      </Group>
+      {sheet === "unfreeze" && frozen ? <UnfreezeSheet hub={props.url} close={() => setSheet(null)} /> : null}
+      {sheet === "export" ? <ExportSheet hub={props.url} code="" close={() => setSheet(null)} /> : null}
+      {sheet === "optimize" ? <OptimizeNotes hub={props.url} close={() => setSheet(null)} /> : null}
+    </>
+  );
+}
+
+export function UnfreezeSheet(props: { hub: string; close: () => void }) {
+  const core = useCore();
+  const [sure, setSure] = useState(false);
+  const { failure, run } = useAction();
+  return (
+    <Sheet title={`Unfreeze ${shortHost(props.hub)}`} close={props.close}>
+      <Say text="Only once the recovery device discarded these notes (licash-wallet device discard): the same notes at two vaults are void in both." />
+      <Toggle title="The recovery device discarded them" on={sure} set={setSure} testid="unfreeze-sure" />
+      {failure ? <Problem title="Couldn't unfreeze" failure={failure} /> : null}
+      <Button
+        label="Unfreeze"
+        disabled={!sure}
+        onClick={async () => {
+          if ((await run(() => core.call("unfreeze_hub", { hub: props.hub }))) !== undefined) props.close();
+        }}
+        testid="unfreeze-confirm"
+      />
+    </Sheet>
+  );
+}
+
+/** Freeze a hub's notes into a file for a recovery device: asked its pairing code, then the file to save. */
+export function ExportSheet(props: { hub: string; code: string; close: () => void }) {
+  const core = useCore();
+  const [code, setCode] = useState(props.code);
+  const [exported, setExported] = useState<HubExport | null>(null);
+  const { failure, run } = useAction();
+  return (
+    <Sheet title="Export to your recovery device" close={props.close}>
+      {exported ? (
+        <>
+          <Say text="Send this file to the recovery device and import it there (licash-wallet device import FILE)." />
+          <Button label="Save file" onClick={() => saveFile(`${host(exported.hub)}.licash-export`, btoa(exported.export), "text/plain")} testid="save-export" />
+          <Button label="Done" kind="quiet" onClick={props.close} testid="export-done" />
+        </>
+      ) : (
+        <>
+          <Say text={`Freezes ${host(props.hub)} here until unfrozen: this wallet pays nothing there meanwhile, and still receives.`} />
+          <Field label="The recovery device's pairing code">
+            <input value={code} onInput={(e) => setCode(e.currentTarget.value)} autoComplete="off" spellcheck={false} data-testid="export-code" />
+          </Field>
+          {failure ? <Problem title="Couldn't export" failure={failure} /> : null}
+          <Button
+            label="Freeze and export"
+            disabled={!code.trim()}
+            onClick={async () => {
+              const made = await run(() => core.call<HubExport>("export_hub", { hub: props.hub, code: code.trim() }));
+              if (made) setExported(made);
+            }}
+            testid="export-confirm"
+          />
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+function OptimizeNotes(props: { hub: string; close: () => void }) {
+  const core = useCore();
+  const [again, setAgain] = useState(0);
+  const quote = useAnswer<NoteOptimization | null>("optimization_quote", { hub: props.hub }, again);
+  const { failure, run } = useAction();
+  return (
+    <Sheet title="Optimize notes" close={props.close}>
+      <Say text="Smaller notes leave receiving room and help recovery fit its note limit. Automatic shaping normally handles this." />
+      <Say text="Doing it manually bypasses privacy rest and the daily fee budget, but not the fees you agreed to." />
+      {quote === null ? <Say text="No optimization is available, or one is still pending." /> : null}
+      {quote ? (
+        <>
+          <Line label="Notes" value={`${quote.notes_before} to ${quote.notes_after}`} />
+          <Line label="Reminting" value={msat(quote.value_msat)} />
+          <Line label="Fee" value={msat(quote.fee_msat)} />
+          {quote.id ? (
+            <Say text="Optimized. Its fee is recorded in History." />
+          ) : (
+            <Button
+              label={`Optimize for ${msat(quote.fee_msat)}`}
+              onClick={async () => {
+                await run(() => core.call("optimize_notes", { hub: props.hub, max_fee_msat: quote.fee_msat }));
+                setAgain((n) => n + 1);
+              }}
+              testid="confirm-optimize"
+            />
+          )}
+        </>
+      ) : null}
+      {failure ? <Problem title="Couldn't optimize" failure={failure} /> : null}
+      <Button label="Done" kind="quiet" onClick={props.close} />
+    </Sheet>
+  );
+}

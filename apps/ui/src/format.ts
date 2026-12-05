@@ -78,3 +78,37 @@ export function parseSats(text: string): number | null {
   const sats = Number(digits);
   return sats > 0 ? sats : null;
 }
+
+/** Parts per million as a percent: `0.1%`, `2%`, `1.5%`. */
+export function percent(ppm: number): string {
+  return `${Number((ppm / 10_000).toPrecision(2))}%`;
+}
+
+/** What a rate charges, as Android words it (Words.kt `charge`): `None`, `1 sat`, `0.1%`, `1 sat + 0.1%`. */
+export function charge(rate: { base_msat: number; ppm: number }): string {
+  if (rate.base_msat === 0 && rate.ppm === 0) return "None";
+  if (rate.ppm === 0) return msat(rate.base_msat);
+  if (rate.base_msat === 0) return percent(rate.ppm);
+  return `${msat(rate.base_msat)} + ${percent(rate.ppm)}`;
+}
+
+/** What a hub charges a payment in Licash: its rate, and a fee for each note it makes. */
+export function paying(hub: { fee_base_msat: number; fee_ppm: number; fee_output_msat: number }): string {
+  const rate = charge({ base_msat: hub.fee_base_msat, ppm: hub.fee_ppm });
+  if (hub.fee_output_msat === 0) return rate;
+  const each = msat(hub.fee_output_msat);
+  return rate === "None" ? `${each} a note` : `${rate} + ${each} a note`;
+}
+
+/** A span of milliseconds as the largest unit it fills: `45 s`, `12 min`, `3 hours`, `2 days`. */
+export function span(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min`;
+  if (seconds < 86_400) {
+    const hours = Math.round(seconds / 3600);
+    return `${hours} hour${hours === 1 ? "" : "s"}`;
+  }
+  const days = Math.round(seconds / 86_400);
+  return `${days} day${days === 1 ? "" : "s"}`;
+}

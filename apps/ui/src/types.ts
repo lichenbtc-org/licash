@@ -742,3 +742,12 @@ export interface ImportSource {
   locks: number;
   locked_msat: number;
 }
+
+// ---- Added by the Settings pages ----
+
+/** What `find_hubs` answers: those answering, and how many others did not. */
+export interface HubsFound {
+  hubs: FoundHub[];
+  silent: number;
+  silent_onion: number;
+}

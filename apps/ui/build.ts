@@ -26,6 +26,10 @@ const noRawHTML: BunPlugin = {
   },
 };
 
+// The version and commit the About page says, read at build time.
+const version = /^version\s*=\s*"([^"]+)"/m.exec(await Bun.file("../desktop/app/Cargo.toml").text())?.[1] ?? "unknown";
+const commit = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"]).stdout.toString().trim() || "unknown";
+
 const targets = process.argv.slice(2);
 for (const target of targets.length ? targets : ["desktop"]) {
   if (target !== "desktop" && target !== "web" && target !== "mock") {
@@ -47,6 +51,7 @@ for (const target of targets.length ? targets : ["desktop"]) {
     target: "browser",
     format: "esm",
     minify: true,
+    define: { __VERSION__: JSON.stringify(version), __COMMIT__: JSON.stringify(commit) },
     plugins: web ? [noRawHTML] : [],
   });
   if (!built.success) {

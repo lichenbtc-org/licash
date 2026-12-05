@@ -15,6 +15,16 @@ export interface Capabilities {
   lock: boolean;
   /** The user can manage swap provider URLs. */
   providers: boolean;
+  /** Vaults and the recovery device that claims for them. */
+  vaults: boolean;
+  /** Connected apps: bridges, and the notes imported through them. */
+  bridges: boolean;
+  /** Cold storage: coins swept to a key of the person's own. */
+  cold: boolean;
+  /** Backup files and state bundles, saved and restored as files. */
+  backupFiles: boolean;
+  /** Advanced mode's extras: the renew limit, rescanning, the notes. */
+  advanced: boolean;
 }
 
 export interface Core {

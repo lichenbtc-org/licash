@@ -463,9 +463,10 @@ export function Qr(props: { text: string }) {
 /**
  * A code or invoice, shortened as Android shows it (10 characters, "…", 8),
  * and a button copying the whole. The whole is in the page for tests and
- * screen readers (`testid`), and in the tooltip.
+ * screen readers (`testid`), and in the tooltip; with `full`, the whole is
+ * shown, wrapping wherever it must (a hub's address).
  */
-export function Copy(props: { text: string; testid?: string; label?: string }) {
+export function Copy(props: { text: string; testid?: string; label?: string; full?: boolean }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     await navigator.clipboard.writeText(props.text);
@@ -476,10 +477,18 @@ export function Copy(props: { text: string; testid?: string; label?: string }) {
     <div class="copy">
       <code title={props.text}>
         {props.label ? <span class="copy-label">{props.label}</span> : null}
-        <span aria-hidden="true">{middle(props.text)}</span>
-        <span class="sr" data-testid={props.testid}>
-          {props.text}
-        </span>
+        {props.full ? (
+          <span class="copy-full" data-testid={props.testid}>
+            {props.text}
+          </span>
+        ) : (
+          <>
+            <span aria-hidden="true">{middle(props.text)}</span>
+            <span class="sr" data-testid={props.testid}>
+              {props.text}
+            </span>
+          </>
+        )}
       </code>
       <button class="button quiet small" onClick={copy}>
         <Icon name={copied ? "check" : "copy"} size={18} />

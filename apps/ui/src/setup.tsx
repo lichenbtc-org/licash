@@ -7,6 +7,7 @@ import { failureOf } from "./core";
 import { host } from "./format";
 import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
 import { Icon } from "./icons";
+import { RestoreFromFile } from "./settings-backup";
 import { Actions, Button, Field, Group, Host, More, Problem, Segmented, TestOnly, Toggle, TopBar, Wordmark } from "./parts";
 import type { Failure, FoundHub, Hub, HostState, Network } from "./types";
 
@@ -189,6 +190,7 @@ function Restore(props: {
   const [password, setPassword] = useState("");
   const [repeated, setRepeated] = useState("");
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [fromFile, setFromFile] = useState(false);
   const count = words.trim().split(/\s+/).filter(Boolean).length;
   const restore = async () => {
     setFailure(null);
@@ -207,6 +209,9 @@ function Restore(props: {
       setFailure(failureOf(e));
     }
   };
+  if (fromFile && !props.reset) {
+    return <RestoreFromFile back={() => setFromFile(false)} making={props.making} onStarted={props.onStarted} onRestored={props.onRestored} onFailed={props.onFailed} />;
+  }
   return (
     <main class="page" data-testid="restore">
       <TopBar title="Restore" back={props.back} />
@@ -225,6 +230,7 @@ function Restore(props: {
       <Actions>
         <Button label={props.reset ? "Set a new password" : "Restore"} onClick={restore}
           disabled={count !== 24 || (core.caps.lock && !validPassword(password, repeated))} testid="restore-button" />
+        {core.caps.backupFiles && !props.reset ? <Button label="Restore from a backup file" kind="quiet" onClick={() => setFromFile(true)} testid="to-restore-file" /> : null}
       </Actions>
     </main>
   );
