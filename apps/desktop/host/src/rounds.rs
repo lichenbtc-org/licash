@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use licash_mobile::{ChainSource, LicashError};
+use licash_mobile::{ChainSource, ContractState, LicashError};
 
 use crate::{lock, Host, Open};
 
@@ -16,6 +16,26 @@ pub const ROUND: Duration = Duration::from_secs(20);
 
 /// How often the hubs are asked again what they serve.
 const RELEARN: Duration = Duration::from_secs(10 * 60);
+
+/// How often the swap providers announced are looked for again, and
+/// after a failure to.
+const PROVIDERS: Duration = Duration::from_secs(15 * 60);
+const PROVIDERS_RETRY: Duration = Duration::from_secs(2 * 60);
+
+/// How often those found are asked ahead, for a quote to find their
+/// connections open.
+const WARM: Duration = Duration::from_secs(4 * 60);
+
+/// What the rounds start on a thread of their own, as the Android engine
+/// does in coroutines: not to hold up the rounds, one of each at a time,
+/// for the wallet open.
+#[derive(Default)]
+pub struct Background {
+    providers_due: Option<Instant>,
+    warm_due: Option<Instant>,
+    finding_providers: bool,
+    contracting: bool,
+}
 
 /// How long a wait for the mailbox's relays to push lasts at most.
 const PUSH_WAIT_S: u32 = 20;
@@ -108,7 +128,7 @@ impl Host {
     }
 
     /// One round: each step on its own, its failure said, the rest made.
-    pub fn round(&self) {
+    pub fn round(self: &Arc<Self>) {
         let Some(open) = self.current() else { return };
         let w = &open.wallet;
         let mut problems = Vec::new();
@@ -187,12 +207,12 @@ impl Host {
             if let Err(e) = w.follow_payouts(chain.clone()) {
                 said(&mut problems, "paying out on Bitcoin", e);
             }
-            if let Err(e) = w.resume_contracts(chain.clone()) {
-                said(&mut problems, "the vaults", e);
-            }
             if let Err(e) = w.run_cold(chain.clone()) {
                 tracing::info!("cold storage deferred: {e}");
             }
+        }
+        if let Some(chain) = &chain {
+            self.carry_on_contracts(&open, chain.clone());
         }
         if hubs.iter().any(|hub| hub.mailbox) {
             let received = {
@@ -219,8 +239,121 @@ impl Host {
                 Err(e) => tracing::info!("bridge top-ups deferred: {e}"),
             }
         }
+        // Written down as it changes, for the stats: a failure costs only that history.
+        if let Err(e) = w.balance().and_then(|balance| w.record_balance(balance)) {
+            tracing::info!("writing the balance down: {e}");
+        }
+        self.find_providers(&open);
         problems.extend(chain_problems);
         self.finish(problems);
+    }
+
+    /// Carry on with the vaults being opened, watch the funding of those
+    /// signed and carry on those forced closed, on a thread of its own: an
+    /// opening carried on downloads for minutes. Nothing to do once each
+    /// is confirmed or given up. Those protecting are driven out as the
+    /// user consented, else only told (`state.exits`).
+    fn carry_on_contracts(self: &Arc<Self>, open: &Arc<Open>, chain: Arc<dyn ChainSource>) {
+        let w = &open.wallet;
+        let contracts = w.contracts().unwrap_or_default();
+        let waiting = contracts.iter().any(|c| match c.state {
+            ContractState::Opening | ContractState::Confirming => true,
+            ContractState::Protecting => c.funded > 0 && !c.funded_received,
+            _ => false,
+        }) || w.recoveries().unwrap_or_default().iter().any(|r| {
+            !matches!(
+                serde_json::to_value(r)
+                    .ok()
+                    .and_then(|r| r["stage"].as_str().map(str::to_owned))
+                    .as_deref(),
+                Some("done" | "lost")
+            )
+        }) || !w.paid_contracts().unwrap_or_default().is_empty();
+        let protecting = contracts
+            .iter()
+            .any(|c| c.state == ContractState::Protecting);
+        if !(waiting || protecting) {
+            return;
+        }
+        {
+            let mut background = lock(&self.background);
+            if background.contracting {
+                return;
+            }
+            background.contracting = true;
+        }
+        let (host, open) = (self.clone(), open.clone());
+        std::thread::spawn(move || {
+            let w = &open.wallet;
+            if waiting {
+                if let Err(e) = w.resume_contracts(chain.clone()) {
+                    tracing::warn!("carrying on with contracts: {e}");
+                }
+            }
+            if protecting {
+                let exits = host
+                    .exit_margin(w)
+                    .and_then(|margin| w.drive_exits(chain, margin));
+                match exits {
+                    Ok(exits) => {
+                        for e in exits.iter().filter(|e| e.error.is_some()) {
+                            tracing::warn!("exit of contract {}: {:?}", e.id, e.error);
+                        }
+                        let exits = exits.iter().filter_map(|e| serde_json::to_value(e).ok());
+                        host.update(|state| state.exits = exits.collect());
+                    }
+                    Err(e) => tracing::warn!("exiting contracts ending: {e}"),
+                }
+            }
+            lock(&host.background).contracting = false;
+            host.changed();
+        });
+    }
+
+    /// Look for the swap providers announced, every [`PROVIDERS`] once
+    /// looked for ([`PROVIDERS_RETRY`] after failing to; at once for a
+    /// wallet opened since), and ask those found ahead every [`WARM`], on
+    /// a thread of its own: a quote then finds them without waiting on
+    /// relays.
+    fn find_providers(self: &Arc<Self>, open: &Arc<Open>) {
+        let now = Instant::now();
+        let (look, warm) = {
+            let mut background = lock(&self.background);
+            let look = background.providers_due.is_none_or(|due| now >= due);
+            let warm = background.warm_due.is_none_or(|due| now >= due);
+            if background.finding_providers || !(look || warm) {
+                return;
+            }
+            background.finding_providers = true;
+            (look, warm)
+        };
+        let (host, open) = (self.clone(), open.clone());
+        std::thread::spawn(move || {
+            let w = &open.wallet;
+            let mut due = None;
+            if look {
+                due = Some(match w.refresh_providers() {
+                    Ok(_) => PROVIDERS,
+                    Err(e) => {
+                        tracing::warn!("looking for swap providers: {e}");
+                        PROVIDERS_RETRY
+                    }
+                });
+            }
+            let warmed = warm.then(|| w.warm_providers());
+            if let Some(Err(e)) = &warmed {
+                tracing::info!("asking swap providers ahead: {e}");
+            }
+            let mut background = lock(&host.background);
+            let now = Instant::now();
+            if let Some(due) = due {
+                background.providers_due = Some(now + due);
+            }
+            if warmed.is_some() {
+                background.warm_due = Some(now + WARM);
+            }
+            background.finding_providers = false;
+        });
     }
 
     /// The round over: its first problem said, or none, and the view told

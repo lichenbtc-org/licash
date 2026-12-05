@@ -15,10 +15,10 @@ pub use chain::{ChainError, ChainSource};
 pub use log::{set_logger, Logger};
 pub use tor::TorClient;
 pub use wallet::{
-    wallet_exists, AppTerms, BalancePoint, BalanceSample, Bridge, BridgeAccount, BridgeApp,
-    BridgeLine, BridgeTopUp, BudgetPeriod, ConnectedApp, Contact, DisputeTrial, ExportedNotes,
-    Flow, FoundBridge, FrozenHub, HubAmount, HubExport, ImportSource, ImportedNotes, StatEvent,
-    Stats, TopUpRules, Unlink, Wallet, Way,
+    backup_file_most, find_backup, state_bundle_most, wallet_exists, AppTerms, BalancePoint,
+    BalanceSample, Bridge, BridgeAccount, BridgeApp, BridgeLine, BridgeTopUp, BudgetPeriod,
+    ConnectedApp, Contact, DisputeTrial, ExportedNotes, Flow, FoundBridge, FrozenHub, HubAmount,
+    HubExport, ImportSource, ImportedNotes, StatEvent, Stats, TopUpRules, Unlink, Wallet, Way,
 };
 
 uniffi::setup_scaffolding!();

@@ -9,7 +9,8 @@ use licash_mobile::{
     LnurlPay, Network, Paid, PayQuote, PayoutQuote, Range, Rate, Scan, Scanned, State as Stage,
     ViaProvider,
 };
-use serde::Serialize;
+use serde::{de::DeserializeOwned, Serialize};
+use serde_json::{json, Value};
 
 fn activity() -> Activity {
     Activity {
@@ -64,6 +65,18 @@ fn payout() -> PayoutQuote {
     }
 }
 
+/// `value` as the wallet's own type: its fields all named, as its type
+/// has them, and written as that type writes them.
+fn of<T: Serialize + DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).expect("a value of the wallet's type")
+}
+
+/// A host's answer to `method`, for a fixture.
+fn answered(host: &licash_desktop::Host, method: &str, args: Value) -> Value {
+    host.call(method, args)
+        .unwrap_or_else(|e| panic!("{method}: {e}"))
+}
+
 /// `export const name: Type = json;`, a line of the fixtures.
 fn constant(name: &str, ty: &str, value: impl Serialize) -> String {
     let json = serde_json::to_string_pretty(&value).unwrap();
@@ -86,6 +99,7 @@ fn the_view_reads_what_the_host_answers() {
             found_value: 50_000,
         }),
         incoming: vec![activity()],
+        exits: vec![],
         problem: Some("the mailbox: unreachable".into()),
         revision: 7,
     };
@@ -121,9 +135,16 @@ fn the_view_reads_what_the_host_answers() {
     let mut fixtures = String::from(
         "// Written by licash-desktop's tests (apps/desktop/host/tests/view.rs):\n\
          // what the host answers, typed as the view reads it. Not by hand.\n\n\
-         import type {\n  Activity,\n  Balance,\n  Code,\n  Failure,\n  FoundHub,\n  HostState,\n  \
-         InvoiceQuote,\n  LightningInvoice,\n  LnurlPay,\n  Paid,\n  PayoutQuote,\n  PayQuote,\n  \
-         Scanned,\n} from \"../src/types\";\n\n",
+         import type {\n  Activity,\n  AppTerms,\n  Balance,\n  BalancePoint,\n  BalanceSample,\n  \
+         BackupFound,\n  BackupStep,\n  Bridge,\n  BridgeAccount,\n  BridgeTopUp,\n  Code,\n  ColdStorage,\n  \
+         ConnectedApp,\n  Contact,\n  Contract,\n  ContractExit,\n  ContractInspection,\n  \
+         ContractOffer,\n  ContractQuote,\n  ContractSafety,\n  DonationAddress,\n  ExitConsent,\n  \
+         ExportedNotes,\n  ExtraCode,\n  Failure,\n  FeesRaised,\n  ForceCloseFees,\n  FoundBridge,\n  \
+         FoundHub,\n  FrozenHub,\n  Holding,\n  HostState,\n  HubExport,\n  HubKeys,\n  \
+         ImportedNotes,\n  ImportSource,\n  InvoiceQuote,\n  LightningInvoice,\n  LnurlPay,\n  \
+         MoveQuote,\n  NoteOptimization,\n  Notes,\n  Paid,\n  PaidContract,\n  PaidContractQuote,\n  \
+         PayoutQuote,\n  PayQuote,\n  PreparedBackup,\n  Recovery,\n  RecoveredClose,\n  Scanned,\n  \
+         StateBundle,\n  Stats,\n  TorStatus,\n} from \"../src/types\";\n\n",
     );
     fixtures += &constant("state", "HostState", &state);
     fixtures += &constant("history", "Activity[]", [activity()]);
@@ -231,6 +252,7 @@ fn the_view_reads_what_the_host_answers() {
     );
     fixtures += &constant("payout", "PayoutQuote", payout());
     fixtures += &constant("failures", "Failure[]", failures);
+    fixtures += &more();
 
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ui/test/fixtures.ts");
     if std::env::var_os("LICASH_BLESS").is_some() {
@@ -241,4 +263,321 @@ fn the_view_reads_what_the_host_answers() {
         written == fixtures,
         "{path} is not what the host answers: write it again with LICASH_BLESS=1"
     );
+}
+
+/// What the calls beyond a payment answer, one of each: from a real host
+/// where one is at hand without a network, else a value of the wallet's
+/// type with every field named.
+fn more() -> String {
+    let mut out = String::new();
+    let (dir, rate) = (
+        tempfile::tempdir().unwrap(),
+        json!({"base_msat": 1000, "ppm": 100}),
+    );
+    let host = licash_desktop::Host::new(dir.path(), |_: &State| {}).unwrap();
+    answered(&host, "create", json!({"network": "regtest"}));
+    let fees = json!({"spend": rate, "lock": rate, "refund": rate, "output_msat": 0});
+    let coin = json!({"outpoint": "00".repeat(32) + ":0", "value": 100_000});
+    let range = json!({"min_cap": 10_000, "max_cap": 1_000_000, "min_blocks": 144,
+        "max_blocks": 52_560, "per_coin": 10, "reserve": 1_000, "fee": 500,
+        "ppm_year": 20_000, "ppm_year_funded": 10_000, "year_blocks": 52_560});
+    let quote = json!({"hub": "https://hub.example", "price": 900, "cap": 100_000,
+        "blocks": 4_320, "protects_for": 4_000, "mock": false, "coin": 120_000,
+        "download": 1_000_000, "range": range, "after_assert": 144, "coins": [coin],
+        "suggested_cap": 100_000, "suggested_blocks": 4_320, "dust": 330,
+        "denominations": [1, 2, 4], "funded_notes": 3, "exit_blocks": 2_016});
+    let app = json!({"key": "ab".repeat(32), "name": "Wallet app", "pay": true,
+        "receive": true, "max_payment_msat": 1_000_000, "budget_msat": 10_000_000,
+        "period": "monthly", "spent_msat": 5_000, "expires_at": null, "revoked": false,
+        "created_at": 1_700_000_000});
+    let imported = json!({"source": "bridge", "added": 3, "amount_msat": 7_000, "known": 1,
+        "unknown": 0, "locks": 0, "locked_msat": 0});
+    let tpub = {
+        use bitcoin::bip32::{Xpriv, Xpub};
+        let master = Xpriv::new_master(bitcoin::NetworkKind::Test, &[0xc0; 32]).unwrap();
+        Xpub::from_priv(&bitcoin::secp256k1::Secp256k1::new(), &master).to_string()
+    };
+    let cold = answered(
+        &host,
+        "set_cold",
+        json!({"key": tpub, "script": "tr", "threshold": 50_000, "keep": 0,
+               "max_fee_percent": 1.0, "birthday": 1}),
+    );
+    let mut add = |name: &str, ty: &str, value: Value| out += &constant(name, ty, value);
+    // Everyday.
+    add(
+        "contacts",
+        "Contact[]",
+        json!([of::<licash_mobile::Contact>(
+            json!({"name": "Alice", "code": "licash1..."})
+        )]),
+    );
+    add(
+        "holdings",
+        "Holding[]",
+        json!([{"hub": "https://hub.example",
+        "available_msat": 5_000, "pending_msat": 0}]),
+    );
+    add(
+        "notes",
+        "Notes[]",
+        json!([{"hub": "https://hub.example",
+        "denomination_msat": 1_000, "count": 5}]),
+    );
+    add(
+        "stats",
+        "Stats",
+        json!(of::<licash_mobile::Stats>(json!({
+        "events": [{"id": "e1", "flow": "sent", "way": "licash", "state": "done",
+            "at": 1_700_000_000, "took": 2, "amount_msat": 1_000, "fee_msat": 10,
+            "hub_fee_msat": 5, "provider_fee_msat": null, "network_fee_msat": null}],
+        "unlinks": [{"at": 1_700_000_000, "waited": 60, "amount_msat": 1_000}]}))),
+    );
+    add(
+        "balancePoints",
+        "BalancePoint[]",
+        json!([of::<licash_mobile::BalancePoint>(json!({
+        "at": 1_700_000_000, "licash_msat": 5_000, "bitcoin_msat": 1_000,
+        "hubs": [{"hub": "https://hub.example", "amount_msat": 5_000}]}))]),
+    );
+    let balance = answered(&host, "balance", Value::Null);
+    add(
+        "balanceSamples",
+        "BalanceSample[]",
+        json!([of::<licash_mobile::BalanceSample>(
+            json!({"at": 1_700_000_000, "balance": balance})
+        )]),
+    );
+    add(
+        "feesRaised",
+        "FeesRaised[]",
+        json!([{"hub": "https://hub.example",
+        "charged": fees, "agreed": fees}]),
+    );
+    add(
+        "optimization",
+        "NoteOptimization",
+        json!({"id": null, "hub": "https://hub.example",
+        "value_msat": 5_000, "fee_msat": 20, "notes_before": 9, "notes_after": 3}),
+    );
+    add(
+        "extraCodes",
+        "ExtraCode[]",
+        json!([{"index": 1, "label": "Shop", "created_at": 1_700_000_000,
+        "code": null, "received_msat": 2_000, "payments": 2, "fees_msat": 4}]),
+    );
+    add(
+        "donation",
+        "DonationAddress",
+        json!({"lnurl": "lnurl1...", "address": "me@example.com",
+        "provider": "https://swaps.example", "name": null, "fee_base_msat": 1_000,
+        "fee_ppm": 100, "min_msat": 1_000, "max_msat": 1_000_000, "stocked": true,
+        "reachable": true, "name_fee_msat": 0}),
+    );
+    add(
+        "moveQuote",
+        "MoveQuote[]",
+        json!([{"from": "https://a.example", "to": "https://b.example",
+        "amount_msat": 5_000, "fee_msat": 30, "lock_fee_msat": 1, "margin": 6,
+        "provider": "https://swaps.example", "provider_name": null}]),
+    );
+    add(
+        "torStatus",
+        "TorStatus | null",
+        json!({"percent": 100, "ready": true,
+        "summary": "ready", "blocked": null}),
+    );
+    add(
+        "frozen",
+        "FrozenHub[]",
+        json!([of::<licash_mobile::FrozenHub>(json!({
+        "hub": "https://hub.example", "pairing": "pair", "frozen_at": 1_700_000_000}))]),
+    );
+    add(
+        "hubExport",
+        "HubExport",
+        json!(of::<licash_mobile::HubExport>(json!({
+        "hub": "https://hub.example", "export": "notes...", "notes": 3,
+        "amount_msat": 3_000, "locks": 0, "locked_msat": 0}))),
+    );
+    add(
+        "hubKeys",
+        "HubKeys[]",
+        json!([{"url": "https://hub.example",
+        "address": "bcrt1q...", "close_root": null}]),
+    );
+    // Vaults.
+    add(
+        "contract",
+        "Contract",
+        json!({"id": "c1", "hub": "https://hub.example",
+        "state": {"type": "protecting"}, "mock": false, "cap": 100_000, "covers_msat": 100_000_000,
+        "price": 900, "reserve": 1_000, "funded": 0, "funded_received": false, "paid_from": 0,
+        "protects_until": 900_000, "closes_at": 901_000, "funding": null, "created_at": 1_700_000_000,
+        "step": {"type": "preparing", "seconds": 4}, "transfer": {"bytes": 10, "seconds": 2, "expected": 100}}),
+    );
+    add("contractQuote", "ContractQuote", quote.clone());
+    add(
+        "contractOffers",
+        "ContractOffer[]",
+        json!([{"type": "quoted", "quote": quote},
+        {"type": "not_offered", "why": {"type": "busy", "hub": "https://hub.example", "closing": false}}]),
+    );
+    add(
+        "inspection",
+        "ContractInspection",
+        json!({"address": "bcrt1p...", "locked": 100_000,
+        "payout_pool": 0, "holder_reserve": 1_000, "hub_reserve": 1_000, "claim_limit": 10,
+        "note_limit": 100, "denominations": [1, 2], "keyset": "ks", "graph_version": 1, "program": "p"}),
+    );
+    add(
+        "paidQuote",
+        "PaidContractQuote",
+        json!({"hub": "https://hub.example", "blocks": 4_320,
+        "least": null, "value": 50_000, "price": 900, "cap": 100_000, "funded": 50_000,
+        "payout": payout_json()}),
+    );
+    add(
+        "paidContracts",
+        "PaidContract[]",
+        json!([{"ticket": "t1", "hub": "https://hub.example", "value": 50_000}]),
+    );
+    add(
+        "forceFees",
+        "ForceCloseFees",
+        json!({"minimum_rate": 1.0, "hour_rate": 5.0,
+        "publication_rate": 4.0, "publication": "enough", "challenge_rate": 4.0,
+        "challenge": "tight", "challenge_shortfall": null}),
+    );
+    add(
+        "recovery",
+        "Recovery",
+        json!({"id": "r1", "stage": "requesting", "irrevocable": false,
+        "claimed": 0, "notes": 0, "request": null, "publication": null, "timeout": null,
+        "sweep": null, "next_at": 100, "error": null, "response": null, "deadline": null,
+        "proved": false, "assertion": null, "payout": null, "corrected": null,
+        "received": null, "fold": null, "fee_capped": false}),
+    );
+    add(
+        "recoveredClose",
+        "RecoveredClose[]",
+        json!([{"coin": "c", "attempt": 0,
+        "outpoint": "00:0", "value": 1_000, "height": 10, "refundable_after": 20,
+        "spent_by": null, "refund": null}]),
+    );
+    add(
+        "safety",
+        "ContractSafety",
+        json!({"request_by": 100, "assert_height": 90,
+        "response_window": 10, "exit_margin": 2_016, "timeout_slack": 6,
+        "challenge_window": 144, "exit_blocks": 2_016}),
+    );
+    add(
+        "exitConsent",
+        "ExitConsent",
+        json!({"address": "bcrt1q...", "exit_margin": 2_016,
+        "given_at": 1_700_000_000}),
+    );
+    add(
+        "exits",
+        "ContractExit[]",
+        json!([{"id": "c1", "hub": "https://hub.example",
+        "step": "needs_consent", "cash_at": 10, "force_at": 20, "uncovered": 5, "error": null, "owed": 0}]),
+    );
+    // Cold storage: a real answer.
+    add("cold", "ColdStorage", cold);
+    // Backups.
+    add(
+        "backupStep",
+        "BackupStep",
+        json!({"type": "write", "run": {"folder": "f",
+        "generation": 3, "write": ["a.blob"], "delete": []}}),
+    );
+    add(
+        "backupFound",
+        "BackupFound",
+        json!({"generation": 3, "made_at": 1_700_000_000, "newer_unusable": 0, "writers": 1}),
+    );
+    add(
+        "preparedBackup",
+        "PreparedBackup",
+        json!({"step": {"type": "unchanged"}, "files": [
+        {"name": "a.blob", "base64": "AAAA"}]}),
+    );
+    add(
+        "stateBundle",
+        "StateBundle",
+        json!({"name": "licash-state-regtest.bundle", "base64": "AAAA"}),
+    );
+    // Bridges.
+    let bridge = json!({"url": "https://bridge.example", "name": "Bridge", "hub": "https://hub.example",
+        "open": true, "max_balance_msat": null, "max_payment_msat": 1_000_000, "addresses": true,
+        "rules": {"below_msat": 1_000, "up_to_msat": 5_000, "daily_msat": 10_000, "max_fee_msat": null},
+        "created_at": 1_700_000_000});
+    add(
+        "bridges",
+        "Bridge[]",
+        json!([of::<licash_mobile::Bridge>(bridge)]),
+    );
+    add(
+        "bridgeAccount",
+        "BridgeAccount",
+        json!(of::<licash_mobile::BridgeAccount>(json!({
+        "balance_msat": 5_000, "reserved_msat": 0, "apps": [app.clone()],
+        "activity": [{"incoming": true, "state": "done", "amount_msat": 1_000, "fee_msat": 0,
+            "app": null, "description": "top up", "created_at": 1_700_000_000, "settled_at": null}],
+        "lightning_address": "me@bridge.example"}))),
+    );
+    add(
+        "appTerms",
+        "AppTerms",
+        json!(of::<licash_mobile::AppTerms>(json!({
+        "name": "Wallet app", "pay": true, "receive": true, "max_payment_msat": null,
+        "budget_msat": 10_000_000, "period": "monthly", "expires_at": null}))),
+    );
+    add(
+        "connectedApp",
+        "ConnectedApp",
+        json!(of::<licash_mobile::ConnectedApp>(
+            json!({"uri": "nostr+walletconnect://...", "app": app})
+        )),
+    );
+    add(
+        "bridgeTopUps",
+        "BridgeTopUp[]",
+        json!([of::<licash_mobile::BridgeTopUp>(
+            json!({"url": "https://bridge.example", "credits_msat": 1_000, "error": null})
+        )]),
+    );
+    add(
+        "foundBridges",
+        "FoundBridge[]",
+        json!([of::<licash_mobile::FoundBridge>(json!({
+        "url": "https://bridge.example", "name": null, "hub": "https://hub.example",
+        "trusted_hub": true, "max_balance_msat": null, "max_payment_msat": null, "addresses": false}))]),
+    );
+    add(
+        "exportedNotes",
+        "ExportedNotes",
+        json!(of::<licash_mobile::ExportedNotes>(
+            json!({"imported": imported, "export": "notes..."})
+        )),
+    );
+    add(
+        "importedNotes",
+        "ImportedNotes",
+        json!(of::<licash_mobile::ImportedNotes>(imported.clone())),
+    );
+    add(
+        "importSources",
+        "ImportSource[]",
+        json!([of::<licash_mobile::ImportSource>(json!({
+        "source": "bridge", "notes": 3, "amount_msat": 7_000, "claimed": 0, "dropped": 0,
+        "locks": 0, "locked_msat": 0}))]),
+    );
+    out
+}
+
+fn payout_json() -> Value {
+    serde_json::to_value(payout()).unwrap()
 }

@@ -382,3 +382,237 @@ fn rounds_run_until_stopped() {
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert_eq!(host.state().revision, stopped);
 }
+
+/// A wallet with a hub trusted, in a directory of `net`.
+fn wallet_at(net: &Net, name: &str) -> Arc<Host> {
+    let (host, _) = start(&net.dir(name));
+    call(&host, "create", json!({"network": "regtest"}));
+    call(&host, "add_hub", json!({"url": net.url}));
+    host
+}
+
+/// Contacts are saved by name with a payment code, found by the code, and
+/// removed.
+#[test]
+fn contacts_are_saved_found_and_removed() {
+    let net = Net::new();
+    let host = wallet_at(&net, "contacts");
+    assert_eq!(call(&host, "contacts", Value::Null), json!([]));
+    let code = call(&host, "payment_code", json!({}))["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let saved = call(
+        &host,
+        "save_contact",
+        json!({"name": "Alice", "code": code}),
+    );
+    assert_eq!(saved["name"], "Alice", "{saved}");
+    let all = call(&host, "contacts", Value::Null);
+    assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+    let found = call(&host, "contact_of", json!({"code": code}));
+    assert_eq!(found["name"], "Alice", "{found}");
+    call(&host, "remove_contact", json!({"name": "Alice"}));
+    assert_eq!(call(&host, "contacts", Value::Null), json!([]));
+    let none = call(&host, "contact_of", json!({"code": code}));
+    assert!(none.is_null(), "{none}");
+}
+
+/// The hub of the harness opens no vaults: asked for one, the wallet
+/// refuses clearly, and holds none; the vault calls answer their empty.
+#[test]
+fn a_hub_without_vaults_is_refused_a_quote() {
+    let net = Net::new();
+    let host = wallet_at(&net, "vaults");
+    assert_eq!(call(&host, "contracts", Value::Null), json!([]));
+    assert_eq!(call(&host, "recoveries", Value::Null), json!([]));
+    assert_eq!(call(&host, "paid_contracts", Value::Null), json!([]));
+    assert!(call(&host, "exit_consent", Value::Null).is_null());
+    assert_eq!(call(&host, "renew_limit", Value::Null), 1000);
+    let quote = refused(&host, "contract_quote", json!({"hub": net.url}));
+    assert!(quote["message"].is_string(), "{quote}");
+    let open = refused(&host, "open_contract", json!({"hub": net.url}));
+    assert!(
+        open["message"].as_str().unwrap().contains("chain"),
+        "{open}"
+    );
+    let paid = refused(&host, "open_paid_contract", json!({"quote": {"hub": 1}}));
+    assert_eq!(paid["kind"], "invalid", "{paid}");
+
+    // The limit stays across opening again.
+    call(&host, "set_renew_limit", json!({"ppm": 250}));
+    assert_eq!(call(&host, "renew_limit", Value::Null), 250);
+    drop(host);
+    let (host, _) = start(&net.dir("vaults"));
+    assert_eq!(call(&host, "renew_limit", Value::Null), 250);
+}
+
+/// Cold storage is set, shown and cleared; a bad key is refused.
+#[test]
+fn cold_storage_is_set_and_cleared() {
+    use bitcoin::bip32::{Xpriv, Xpub};
+    let dir = tempfile::tempdir().unwrap();
+    let (host, _) = start(dir.path());
+    call(&host, "create", json!({"network": "regtest"}));
+    assert!(call(&host, "cold", Value::Null).is_null());
+    let args = |key: &str| {
+        json!({"key": key, "script": "tr", "threshold": 50_000, "keep": 0,
+               "max_fee_percent": 1.0, "birthday": 1})
+    };
+    let bad = refused(&host, "set_cold", args("not a key"));
+    assert_eq!(bad["kind"], "invalid", "{bad}");
+    let master = Xpriv::new_master(bitcoin::NetworkKind::Test, &[0xc0; 32]).unwrap();
+    let tpub = Xpub::from_priv(&Secp256k1::new(), &master).to_string();
+    let set = call(&host, "set_cold", args(&tpub));
+    assert!(set["next"].as_str().unwrap().starts_with("bcrt1p"), "{set}");
+    assert_eq!(call(&host, "cold", Value::Null)["key"], tpub.as_str());
+    call(&host, "clear_cold", Value::Null);
+    assert!(call(&host, "cold", Value::Null).is_null());
+}
+
+/// A backup is prepared with its files given back as base64, and the
+/// wallet's state bundle restores into a directory of another host.
+#[test]
+fn a_backup_is_prepared_and_a_state_bundle_restores_elsewhere() {
+    let net = Net::new();
+    let host = wallet_at(&net, "original");
+    let words = call(&host, "words", Value::Null);
+    let prepared = call(
+        &host,
+        "prepare_backup",
+        json!({"present": [], "force": true, "others": []}),
+    );
+    assert_eq!(prepared["step"]["type"], "write", "{prepared}");
+    let written = prepared["step"]["run"]["write"].as_array().unwrap();
+    assert!(!written.is_empty());
+    let files = prepared["files"].as_array().unwrap();
+    assert_eq!(files.len(), written.len());
+    assert!(files
+        .iter()
+        .all(|f| f["base64"].as_str().unwrap().len() > 8));
+    let generation = prepared["step"]["run"]["generation"].clone();
+    call(&host, "backup_published", json!({"generation": generation}));
+    assert!(call(&host, "backup_stamp", Value::Null).is_string());
+    let unsafe_name = refused(
+        &host,
+        "prepare_backup",
+        json!({"present": [], "force": true,
+               "others": [{"name": "../x", "base64": "AA=="}]}),
+    );
+    assert_eq!(unsafe_name["kind"], "invalid", "{unsafe_name}");
+
+    let bundle = call(&host, "export_state_bundle", Value::Null);
+    let base64 = bundle["base64"].as_str().unwrap();
+    assert!(!base64.is_empty());
+    // Only the wallet's files stay, none of the staging.
+    assert!(!net.dir("original").join("exports").exists());
+
+    let (fresh, _) = start(&net.dir("elsewhere"));
+    let bad = refused(&fresh, "from_state_bundle", json!({"bundle": "AAAA"}));
+    assert!(bad["message"].is_string(), "{bad}");
+    assert!(!fresh.state().open);
+    let state = call(&fresh, "from_state_bundle", json!({"bundle": base64}));
+    assert_eq!(state["open"], true, "{state}");
+    assert_eq!(state["network"], "regtest");
+    assert_eq!(call(&fresh, "words", Value::Null), words);
+    let hubs = call(&fresh, "hubs", Value::Null);
+    assert_eq!(hubs[0]["url"], net.url.as_str(), "{hubs}");
+}
+
+/// Bridges are listed, and one not reached is refused, nothing added.
+#[test]
+fn a_bridge_not_reached_is_refused_and_none_is_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, _) = start(dir.path());
+    call(&host, "create", json!({"network": "regtest"}));
+    assert_eq!(call(&host, "bridges", Value::Null), json!([]));
+    let added = refused(
+        &host,
+        "add_bridge",
+        json!({"url": "http://127.0.0.1:9", "allow_http": true}),
+    );
+    assert!(added["message"].is_string(), "{added}");
+    assert_eq!(call(&host, "bridges", Value::Null), json!([]));
+    assert_eq!(call(&host, "imported_notes", Value::Null), json!([]));
+    let tor = call(&host, "tor_status", Value::Null);
+    assert!(tor.is_null(), "{tor}");
+}
+
+/// A wallet is restored from the files of its backup: found first, then
+/// installed in a fresh host's directory, as a bundle is; a wallet here,
+/// or one of Bitcoin, is refused and leaves nothing behind.
+#[test]
+fn a_wallet_is_restored_from_the_files_of_its_backup() {
+    let net = Net::new();
+    let host = wallet_at(&net, "backed");
+    let words = call(&host, "words", Value::Null);
+    let prepared = call(
+        &host,
+        "prepare_backup",
+        json!({"present": [], "force": true, "others": []}),
+    );
+    let files = prepared["files"].clone();
+    let (fresh, _) = start(&net.dir("from-backup"));
+
+    let nothing = call(
+        &fresh,
+        "find_backup",
+        json!({"phrase": words, "network": "regtest", "files": []}),
+    );
+    assert!(nothing.is_null(), "{nothing}");
+    let found = call(
+        &fresh,
+        "find_backup",
+        json!({"phrase": words, "network": "regtest", "files": files}),
+    );
+    let generation = found["generation"].clone();
+    assert!(generation.is_number(), "{found}");
+
+    let mainnet = refused(
+        &fresh,
+        "from_backup",
+        json!({"phrase": words, "network": "bitcoin", "files": files, "generation": generation}),
+    );
+    assert!(
+        mainnet["message"]
+            .as_str()
+            .unwrap()
+            .contains("test networks"),
+        "{mainnet}"
+    );
+    assert!(!net.dir("from-backup").join("desktop.json").exists());
+    let wrong = refused(
+        &fresh,
+        "from_backup",
+        json!({"phrase": words, "network": "regtest", "files": files, "generation": 999}),
+    );
+    assert!(wrong["message"].is_string(), "{wrong}");
+    assert!(!net.dir("from-backup").join("desktop.json").exists());
+    assert!(!fresh.state().open);
+
+    let state = call(
+        &fresh,
+        "from_backup",
+        json!({"phrase": words, "network": "regtest", "files": files, "generation": generation}),
+    );
+    assert_eq!(state["open"], true, "{state}");
+    assert_eq!(call(&fresh, "words", Value::Null), words);
+    let again = refused(
+        &fresh,
+        "from_backup",
+        json!({"phrase": words, "network": "regtest", "files": files, "generation": generation}),
+    );
+    assert!(
+        again["message"].as_str().unwrap().contains("already"),
+        "{again}"
+    );
+    // None of the staging stays.
+    for name in [
+        "restoring",
+        "restoring-files",
+        "backup-outbox",
+        "backup-others",
+    ] {
+        assert!(!net.dir("from-backup").join(name).exists(), "{name}");
+    }
+}

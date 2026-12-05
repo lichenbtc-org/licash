@@ -52,6 +52,8 @@ export interface HostState {
   tor: boolean;
   scan: Scan | null;
   incoming: Activity[];
+  /** Where the vaults being protected stand on leaving (the desktop host only). */
+  exits?: ContractExit[];
   problem: string | null;
   revision: number;
 }
@@ -180,4 +182,563 @@ export interface Failure {
   kind: string;
   message: string;
   [field: string]: unknown;
+}
+
+// ---- Everyday: contacts, holdings, stats, fees, notes ----
+
+export interface Contact {
+  name: string;
+  code: string;
+}
+
+export interface Holding {
+  hub: string;
+  available_msat: number;
+  pending_msat: number;
+}
+
+export interface Notes {
+  hub: string;
+  denomination_msat: number;
+  count: number;
+}
+
+export type Flow =
+  | "received"
+  | "sent"
+  | "moved"
+  | "optimized"
+  | "renewed"
+  | "normalized"
+  | "protection";
+
+export type Way = "licash" | "lightning" | "bitcoin";
+
+export interface StatEvent {
+  id: string;
+  flow: Flow;
+  way: Way;
+  state: Stage;
+  at: number | null;
+  took: number | null;
+  amount_msat: number;
+  fee_msat: number;
+  hub_fee_msat: number | null;
+  provider_fee_msat: number | null;
+  network_fee_msat: number | null;
+}
+
+export interface Unlink {
+  at: number;
+  waited: number;
+  amount_msat: number;
+}
+
+export interface Stats {
+  events: StatEvent[];
+  unlinks: Unlink[];
+}
+
+export interface HubAmount {
+  hub: string;
+  amount_msat: number;
+}
+
+export interface BalancePoint {
+  at: number;
+  licash_msat: number;
+  bitcoin_msat: number;
+  hubs: HubAmount[];
+}
+
+export interface BalanceSample {
+  at: number;
+  balance: Balance;
+}
+
+export interface Fees {
+  spend: Rate;
+  lock: Rate;
+  refund: Rate;
+  output_msat: number;
+}
+
+export interface FeesRaised {
+  hub: string;
+  charged: Fees;
+  agreed: Fees;
+}
+
+export interface NoteOptimization {
+  id: string | null;
+  hub: string;
+  value_msat: number;
+  fee_msat: number;
+  notes_before: number;
+  notes_after: number;
+}
+
+export interface ExtraCode {
+  index: number;
+  label: string;
+  created_at: number;
+  code: Code | null;
+  received_msat: number;
+  payments: number;
+  fees_msat: number;
+}
+
+export interface DonationAddress {
+  lnurl: string;
+  address: string | null;
+  provider: string;
+  name: string | null;
+  fee_base_msat: number;
+  fee_ppm: number;
+  min_msat: number;
+  max_msat: number;
+  stocked: boolean;
+  reachable: boolean;
+  name_fee_msat: number;
+}
+
+export interface MoveQuote {
+  from: string;
+  to: string;
+  amount_msat: number;
+  fee_msat: number;
+  lock_fee_msat: number;
+  margin: number;
+  provider: string;
+  provider_name: string | null;
+}
+
+export interface TorStatus {
+  percent: number;
+  ready: boolean;
+  summary: string;
+  blocked: string | null;
+}
+
+export interface FrozenHub {
+  hub: string;
+  pairing: string;
+  frozen_at: number;
+}
+
+export interface HubExport {
+  hub: string;
+  export: string;
+  notes: number;
+  amount_msat: number;
+  locks: number;
+  locked_msat: number;
+}
+
+export interface HubKeys {
+  url: string;
+  address: string;
+  close_root: string | null;
+}
+
+// ---- Vaults (contracts) ----
+
+export type ContractState =
+  | { type: "opening" }
+  | { type: "confirming" }
+  | { type: "protecting" }
+  | { type: "ending" }
+  | { type: "closed" }
+  | { type: "failed"; reason: string };
+
+export type OpeningStep =
+  | { type: "terms" }
+  | { type: "preparing"; seconds: number }
+  | { type: "choosing" }
+  | { type: "uploading" }
+  | { type: "signatures" }
+  | { type: "signing" }
+  | { type: "confirming"; confirmations: number };
+
+export interface Transfer {
+  bytes: number;
+  seconds: number;
+  expected: number;
+}
+
+export interface Contract {
+  id: string;
+  hub: string;
+  state: ContractState;
+  mock: boolean;
+  cap: number;
+  covers_msat: number;
+  price: number;
+  reserve: number | null;
+  funded: number;
+  funded_received: boolean;
+  paid_from: number;
+  protects_until: number;
+  closes_at: number;
+  funding: string | null;
+  created_at: number;
+  step: OpeningStep | null;
+  transfer: Transfer | null;
+}
+
+export interface ContractRange {
+  min_cap: number;
+  max_cap: number;
+  min_blocks: number;
+  max_blocks: number;
+  per_coin: number;
+  reserve: number;
+  fee: number;
+  ppm_year: number;
+  ppm_year_funded: number;
+  year_blocks: number;
+}
+
+export interface DepositCoin {
+  outpoint: string;
+  value: number;
+}
+
+export interface ContractQuote {
+  hub: string;
+  price: number;
+  cap: number;
+  blocks: number;
+  protects_for: number;
+  mock: boolean;
+  coin: number | null;
+  download: number;
+  range: ContractRange | null;
+  after_assert: number;
+  coins: DepositCoin[];
+  suggested_cap: number;
+  suggested_blocks: number;
+  dust: number;
+  denominations: number[];
+  funded_notes: number;
+  exit_blocks: number;
+}
+
+export type NoOffer =
+  | { type: "no_coin" }
+  | { type: "no_hub" }
+  | { type: "busy"; hub: string; closing: boolean }
+  | { type: "too_little" }
+  | { type: "costly" }
+  | { type: "no_fit" }
+  | { type: "unanswered"; hub: string };
+
+export type ContractOffer =
+  | { type: "quoted"; quote: ContractQuote }
+  | { type: "not_offered"; why: NoOffer };
+
+export interface ContractInspection {
+  address: string;
+  locked: number;
+  payout_pool: number;
+  holder_reserve: number;
+  hub_reserve: number;
+  claim_limit: number;
+  note_limit: number;
+  denominations: number[];
+  keyset: string;
+  graph_version: number;
+  program: string;
+}
+
+export interface PaidContractQuote {
+  hub: string;
+  blocks: number;
+  least: number | null;
+  value: number;
+  price: number;
+  cap: number;
+  funded: number;
+  payout: PayoutQuote;
+}
+
+export interface PaidContract {
+  ticket: string;
+  hub: string;
+  value: number;
+}
+
+export type FeeCheck = "unchecked" | "enough" | "tight" | "insufficient";
+
+export interface ForceCloseFees {
+  minimum_rate: number | null;
+  hour_rate: number | null;
+  publication_rate: number;
+  publication: FeeCheck;
+  challenge_rate: number;
+  challenge: FeeCheck;
+  challenge_shortfall: number | null;
+}
+
+export type RecoveryStage =
+  | "folding"
+  | "claimed"
+  | "requesting"
+  | "requested"
+  | "timing_out"
+  | "sweeping"
+  | "done"
+  | "answered"
+  | "lost"
+  | "asserted"
+  | "challenging"
+  | "challenged"
+  | "paid";
+
+export interface Recovery {
+  id: string;
+  stage: RecoveryStage;
+  irrevocable: boolean;
+  claimed: number;
+  notes: number;
+  request: string | null;
+  publication: string | null;
+  timeout: string | null;
+  sweep: string | null;
+  next_at: number | null;
+  error: string | null;
+  response: string | null;
+  deadline: number | null;
+  proved: boolean;
+  assertion: string | null;
+  payout: string | null;
+  corrected: number | null;
+  received: number | null;
+  fold: string | null;
+  fee_capped: boolean;
+}
+
+export interface DisputeTrial {
+  dispute: boolean;
+  overclaim: boolean;
+  contest_anyway: boolean;
+}
+
+export interface RecoveredClose {
+  coin: string;
+  attempt: number;
+  outpoint: string;
+  value: number;
+  height: number;
+  refundable_after: number;
+  spent_by: string | null;
+  refund: string | null;
+}
+
+export interface ContractSafety {
+  request_by: number | null;
+  assert_height: number;
+  response_window: number;
+  exit_margin: number;
+  timeout_slack: number;
+  challenge_window: number;
+  exit_blocks: number;
+}
+
+export interface ExitConsent {
+  address: string;
+  exit_margin: number;
+  given_at: number;
+}
+
+export type ExitStep =
+  | "waiting"
+  | "covered"
+  | "needs_consent"
+  | "never_fitted"
+  | "cashing_out"
+  | "paying"
+  | "folding"
+  | "force_closing";
+
+export interface ContractExit {
+  id: string;
+  hub: string;
+  step: ExitStep;
+  cash_at: number;
+  force_at: number;
+  uncovered: number;
+  error: string | null;
+  owed: number;
+}
+
+// ---- Cold storage ----
+
+export interface ColdStorage {
+  key: string;
+  script: string;
+  threshold: number;
+  keep: number;
+  max_fee_percent: number;
+  birthday: number;
+  scanned: number | null;
+  balance: number;
+  coins: number;
+  next: string;
+  pending: string | null;
+}
+
+// ---- Backups: files go in and out as base64, never as paths ----
+
+export interface FolderFile {
+  name: string;
+  bytes: number | null;
+}
+
+/** A file of a backup, its bytes base64. */
+export interface Staged {
+  name: string;
+  base64: string;
+}
+
+export interface BackupRun {
+  folder: string;
+  generation: number;
+  write: string[];
+  delete: string[];
+}
+
+export type BackupStep =
+  | { type: "unchanged" }
+  | { type: "busy" }
+  | { type: "write"; run: BackupRun };
+
+/** The newest backup `find_backup` found that restores whole. */
+export interface BackupFound {
+  generation: number;
+  made_at: number;
+  newer_unusable: number;
+  writers: number;
+}
+
+export interface PreparedBackup {
+  step: BackupStep;
+  files: Staged[];
+}
+
+export interface StateBundle {
+  name: string;
+  base64: string;
+}
+
+// ---- Bridges (connected apps) ----
+
+export type BudgetPeriod = "daily" | "weekly" | "monthly" | "yearly" | "never";
+
+export interface TopUpRules {
+  below_msat: number;
+  up_to_msat: number;
+  daily_msat: number;
+  max_fee_msat: number | null;
+}
+
+export interface Bridge {
+  url: string;
+  name: string | null;
+  hub: string;
+  open: boolean;
+  max_balance_msat: number | null;
+  max_payment_msat: number | null;
+  addresses: boolean;
+  rules: TopUpRules | null;
+  created_at: number;
+}
+
+export interface BridgeApp {
+  key: string;
+  name: string;
+  pay: boolean;
+  receive: boolean;
+  max_payment_msat: number | null;
+  budget_msat: number | null;
+  period: BudgetPeriod | null;
+  spent_msat: number;
+  expires_at: number | null;
+  revoked: boolean;
+  created_at: number;
+}
+
+export interface BridgeLine {
+  incoming: boolean;
+  state: Stage;
+  amount_msat: number;
+  fee_msat: number;
+  app: string | null;
+  description: string | null;
+  created_at: number;
+  settled_at: number | null;
+}
+
+export interface BridgeAccount {
+  balance_msat: number;
+  reserved_msat: number;
+  apps: BridgeApp[];
+  activity: BridgeLine[];
+  lightning_address: string | null;
+}
+
+export interface AppTerms {
+  name: string;
+  pay: boolean;
+  receive: boolean;
+  max_payment_msat: number | null;
+  budget_msat: number | null;
+  period: BudgetPeriod;
+  expires_at: number | null;
+}
+
+export interface ConnectedApp {
+  uri: string;
+  app: BridgeApp;
+}
+
+export interface BridgeTopUp {
+  url: string;
+  credits_msat: number;
+  error: string | null;
+}
+
+export interface FoundBridge {
+  url: string;
+  name: string | null;
+  hub: string;
+  trusted_hub: boolean;
+  max_balance_msat: number | null;
+  max_payment_msat: number | null;
+  addresses: boolean;
+}
+
+export interface ImportedNotes {
+  source: string;
+  added: number;
+  amount_msat: number;
+  known: number;
+  unknown: number;
+  locks: number;
+  locked_msat: number;
+}
+
+export interface ExportedNotes {
+  imported: ImportedNotes;
+  export: string;
+}
+
+export interface ImportSource {
+  source: string;
+  notes: number;
+  amount_msat: number;
+  claimed: number;
+  dropped: number;
+  locks: number;
+  locked_msat: number;
 }

@@ -8,9 +8,12 @@
 //! opened. Bitcoin is read from an Esplora server or a node, trusted for
 //! the chain ([`Chain`]), through Tor if the wallet goes through it.
 
+mod backups;
 mod chain;
 mod rounds;
 
+use backups::NotInstalled;
+pub use backups::{Bundle, Prepared, Staged};
 pub use chain::{default_source, Chain};
 
 use std::{
@@ -22,8 +25,8 @@ use std::{
 
 use licash_chain_client::Source;
 use licash_mobile::{
-    wallet_exists, Activity, ChainSource, Kind, LicashError, LnurlPay, Network, PayoutQuote, Scan,
-    TorClient, Wallet,
+    wallet_exists, Activity, AppTerms, ChainSource, DisputeTrial, Fees, Kind, LicashError,
+    LnurlPay, MoveQuote, Network, PayoutQuote, Scan, TopUpRules, TorClient, Wallet,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -43,6 +46,9 @@ pub struct State {
     pub scan: Option<Scan>,
     /// Payments on Bitcoin on their way to the wallet.
     pub incoming: Vec<Activity>,
+    /// Where the vaults being protected stand on leaving, as the last round
+    /// found (`ContractExit`s): the user's consent says what it did.
+    pub exits: Vec<Value>,
     /// Why the last round, or the opening, fell short.
     pub problem: Option<String>,
     /// Counted up whenever what the wallet holds may have changed: the
@@ -59,6 +65,10 @@ struct Settings {
     /// default ([`default_source`]) if none.
     chain: Option<String>,
     tor: bool,
+    /// The most, in parts per million, the wallet pays to renew notes
+    /// ([`Wallet::set_renew_limit`], which keeps it only while open): the
+    /// wallet's own default if none.
+    renew_ppm: Option<u32>,
 }
 
 /// The wallet open, and what it reads Bitcoin through.
@@ -88,6 +98,8 @@ pub struct Host {
     stopped: std::sync::atomic::AtomicBool,
     /// When the hubs were last asked what they serve.
     learned: Mutex<Option<Instant>>,
+    /// What the rounds start on threads of their own ([`rounds::Background`]).
+    background: Mutex<rounds::Background>,
 }
 
 /// A call refused or failed, as the view reads it: the wallet's error
@@ -179,6 +191,62 @@ struct Making {
     tor: bool,
 }
 
+/// What `from_state_bundle` is asked: the bundle `export_state_bundle`
+/// answered (base64), and the chain and Tor as `create` takes them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bundled {
+    bundle: String,
+    #[serde(default)]
+    chain: Option<String>,
+    #[serde(default)]
+    tor: bool,
+}
+
+/// What `from_backup` is asked: the wallet's words and network, the files
+/// of its backup folder as `prepare_backup` answered them, the generation
+/// `find_backup` found, and the chain and Tor as `create` takes them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Backed {
+    phrase: String,
+    network: Network,
+    files: Vec<Staged>,
+    generation: u64,
+    #[serde(default)]
+    chain: Option<String>,
+    #[serde(default)]
+    tor: bool,
+}
+
+/// What `find_backup` is asked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Finding {
+    phrase: String,
+    network: Network,
+    files: Vec<Staged>,
+}
+
+/// What `set_renew_limit` is asked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Renewing {
+    ppm: u32,
+}
+
+/// The days of exit margin the Android app starts with, in blocks (144 a
+/// day on every network).
+const DEFAULT_EXIT_MARGIN: u32 = 14 * 144;
+
+/// `value` as the wallet's own type, for the arguments the mobile core
+/// takes of types it does not export.
+fn read<T: DeserializeOwned>(value: Value) -> Result<T, LicashError> {
+    serde_json::from_value(value).map_err(|e| LicashError::Invalid {
+        reason: format!("arguments: {e}"),
+    })
+}
+
 /// What `settings` is asked: each left as it is if absent, the chain
 /// source back to its default if empty.
 #[derive(Deserialize)]
@@ -219,6 +287,7 @@ impl Host {
             wake: (Mutex::new(false), Condvar::new()),
             stopped: Default::default(),
             learned: Mutex::default(),
+            background: Mutex::default(),
         });
         if wallet_exists(host.dir.display().to_string()) {
             if let Err(e) = host.reopen() {
@@ -258,6 +327,42 @@ impl Host {
                 self.wake();
                 answer(())
             }
+            "from_state_bundle" => {
+                let bundled: Bundled = args_of(args)?;
+                self.make_from(bundled.chain, bundled.tor, |host| {
+                    host.install_bundle(&bundled.bundle)
+                })?;
+                answer(self.state())
+            }
+            // The most bytes of a backup's file, and of a state bundle.
+            "backup_file_most" => answer(licash_mobile::backup_file_most()),
+            "state_bundle_most" => answer(licash_mobile::state_bundle_most()),
+            "find_backup" => {
+                let Finding {
+                    phrase,
+                    network,
+                    files,
+                } = args_of(args)?;
+                answer(self.find_backup(phrase, network, files).map_err(failure)?)
+            }
+            "from_backup" => {
+                let backed: Backed = args_of(args)?;
+                self.make_from(backed.chain, backed.tor, |host| {
+                    host.install_backup(
+                        backed.phrase,
+                        backed.network,
+                        backed.files,
+                        backed.generation,
+                    )
+                })?;
+                answer(self.state())
+            }
+            "set_renew_limit" => {
+                let Renewing { ppm } = args_of(args)?;
+                self.set_renew_limit(ppm)?;
+                answer(())
+            }
+            "tor_status" => answer(lock(&self.tor).as_ref().map(|tor| tor.status())),
             _ => self.wallet_call(method, args),
         }
     }
@@ -347,6 +452,9 @@ impl Host {
 
     fn install(&self, wallet: Arc<Wallet>, chain: Option<Arc<Chain>>, tor: bool, checked: bool) {
         let network = wallet.network();
+        if let Some(ppm) = read_settings(&self.dir).ok().and_then(|s| s.renew_ppm) {
+            wallet.set_renew_limit(ppm);
+        }
         let shown = chain.as_ref().map(|c| c.shown());
         *lock(&self.open) = Some(Arc::new(Open {
             wallet,
@@ -354,6 +462,7 @@ impl Host {
             checked: Mutex::new(checked),
         }));
         *lock(&self.learned) = None;
+        *lock(&self.background) = Default::default();
         self.update(|state| {
             state.open = true;
             state.network = Some(network);
@@ -361,6 +470,7 @@ impl Host {
             state.tor = tor;
             state.scan = None;
             state.incoming.clear();
+            state.exits.clear();
             state.problem = None;
         });
         self.changed();
@@ -377,6 +487,7 @@ impl Host {
         let settings = Settings {
             chain: making.chain.filter(|c| !c.trim().is_empty()),
             tor: making.tor,
+            renew_ppm: None,
         };
         let tor = match settings.tor {
             true => Some(self.tor_client()?),
@@ -402,6 +513,63 @@ impl Host {
         .map_err(failure)?;
         self.install(wallet, chain, settings.tor, true);
         Ok(())
+    }
+
+    /// A wallet restored by `install`, and opened: refused when one is
+    /// here, the settings written first as for `make`, and removed again
+    /// if nothing was installed.
+    fn make_from(
+        &self,
+        chain: Option<String>,
+        tor: bool,
+        install: impl FnOnce(&Self) -> Result<(), NotInstalled>,
+    ) -> Result<(), Failure> {
+        let _held = self.hold();
+        if self.current().is_some() || wallet_exists(self.dir.display().to_string()) {
+            return Err(invalid("a wallet is here already"));
+        }
+        let settings = Settings {
+            chain: chain.filter(|c| !c.trim().is_empty()),
+            tor,
+            renew_ppm: None,
+        };
+        write_settings(&self.dir, &settings)?;
+        if let Err(NotInstalled { error, partial }) = install(self) {
+            // Kept if files of the wallet are here: they are not to be
+            // opened without the settings that go with them.
+            if !partial {
+                let _ = std::fs::remove_file(settings_file(&self.dir));
+            }
+            return Err(failure(error));
+        }
+        self.reopen()
+    }
+
+    /// The renew limit kept, for this wallet and the ones opened after.
+    fn set_renew_limit(&self, ppm: u32) -> Result<(), Failure> {
+        let _held = self.hold();
+        let open = self
+            .current()
+            .ok_or_else(|| invalid("there is no wallet yet"))?;
+        let mut settings = read_settings(&self.dir)?;
+        settings.renew_ppm = Some(ppm);
+        write_settings(&self.dir, &settings)?;
+        open.wallet.set_renew_limit(ppm);
+        Ok(())
+    }
+
+    /// The days of margin the wallet leaves itself before a vault's end:
+    /// as the exit consent says, else the usual.
+    fn exit_margin(&self, w: &Wallet) -> Result<u32, LicashError> {
+        Ok(w.exit_consent()?
+            .map_or(DEFAULT_EXIT_MARGIN, |consent| consent.exit_margin))
+    }
+
+    /// What a long call that changes what the wallet holds without holding
+    /// it answered: the view asks again after, answered or not.
+    fn settled<T>(&self, answered: Result<T, LicashError>) -> Result<T, LicashError> {
+        self.changed();
+        answered
     }
 
     /// The settings changed, and the wallet opened again as they say.
@@ -522,6 +690,164 @@ impl Host {
             "payout_offers" false (address: String, amount: Option<u64>, hub: Option<String>) =>
                 w.payout_offers(address, amount, hub);
             "pay_out" true (quote: PayoutQuote) => w.pay_out(quote);
+
+            // Everyday: contacts, what the wallet holds and has done, hubs'
+            // fees, notes' shape, where it looks from.
+            "contacts" false () => w.contacts();
+            "contacts_of" false (lines: Vec<Activity>) => w.contacts_of(lines);
+            "contact_of" false (code: String) => w.contact_of(code);
+            "save_contact" true (name: String, code: String) => w.save_contact(name, code);
+            "remove_contact" true (name: String) => w.remove_contact(name);
+            "stats" false () => chain().and_then(|c| w.stats(c));
+            "balance_over" false (instants: Vec<i64>) =>
+                chain().and_then(|c| w.balance_over(instants, c));
+            "balance_samples" false () => w.balance_samples();
+            "holdings" false () => w.holdings();
+            "visited" false () => w.visited();
+            "notes" false () => w.notes();
+            "notes_of" false (kind: Kind, id: String) => w.notes_of(kind, id);
+            "hub_says" false (url: String) => w.hub_says(url);
+            "hub_resting_ms" false (url: String) => Ok::<_, LicashError>(w.hub_resting_ms(url));
+            "hub_answers_ms" false (url: String) => Ok::<_, LicashError>(w.hub_answers_ms(url));
+            "unfreeze_hub" true (hub: String) => w.unfreeze_hub(hub);
+            "export_hub" true (hub: String, code: String) => w.export_hub(hub, code);
+            "exported_hubs" false () => w.exported_hubs();
+            "hub_keys" false () => w.hub_keys();
+            "fees_raised" false () => w.fees_raised();
+            "approve_fees" true (hub: String, charged: Fees) => w.approve_fees(hub, charged);
+            "pay_fee" false (code: String, amount_msat: Option<u64>) =>
+                w.pay_fee(code, amount_msat);
+            "optimization_quote" false (hub: String) => w.optimization_quote(hub);
+            "optimize_notes" true (hub: String, max_fee_msat: u64) =>
+                w.optimize_notes(hub, max_fee_msat);
+            "note_maintenance_needed" false () => w.note_maintenance_needed();
+            "maintain_notes" true () => w.maintain_notes();
+            "birthday" false () => Ok::<_, LicashError>(w.birthday());
+            "rescan_chain" true () => chain().and_then(|c| w.rescan_chain(c));
+            "donation_address" false () => w.donation_address();
+            "keep_donation_address" true (lnurl: String) => w.keep_donation_address(lnurl);
+            "buy_donation_address" true (lnurl: String, max_fee_msat: u64) =>
+                w.buy_donation_address(lnurl, max_fee_msat);
+            "handover" false (id: String) => w.handover(id);
+            "codes" false () => w.codes();
+            "add_code" true (label: String) => w.add_code(label);
+            "extra_code" false (index: u32, amount_msat: Option<u64>) =>
+                w.extra_code(index, amount_msat);
+            "ask_code_invoice_for" false (index: u32, invoiced_msat: u64, memo: Option<String>) =>
+                w.ask_code_invoice_for(index, invoiced_msat, memo);
+            "follow_code_invoice" false (index: u32, hash: String) =>
+                w.follow_code_invoice(index, hash);
+            "silent_address" false () => Ok::<_, LicashError>(w.silent_address());
+            "on_their_way" false () => w.on_their_way();
+            "mailbox_full" false () => Ok::<_, LicashError>(w.mailbox_full());
+            "move_offers" false (from: String, to: String, amount_msat: Option<u64>) =>
+                w.move_offers(from, to, amount_msat);
+            "move_notes" true (offers: Vec<MoveQuote>) => w.move_notes(offers);
+            "provider_takes_lightning" false () => w.provider_takes_lightning();
+
+            // Vaults (contracts). The long ones, which download for minutes,
+            // do not hold the wallet: the wallet serializes them itself.
+            "contracts" false () => w.contracts();
+            "contract_quote" false (hub: String) => w.contract_quote(hub);
+            "contract_offer" false () => w.contract_offer();
+            "open_contract" false (hub: String, blocks: Option<u32>, max_price: Option<u64>) =>
+                self.settled(chain().and_then(|c| w.open_contract(c, hub, blocks, max_price)));
+            "open_chosen_contract" false (
+                hub: String,
+                cap: u64,
+                blocks: u32,
+                max_price: u64,
+                coin: Option<String>
+            ) => self.settled(
+                chain().and_then(|c| w.open_chosen_contract(c, hub, cap, blocks, max_price, coin))
+            );
+            "paid_contract_quote" false (
+                hub: String,
+                from: Option<String>,
+                cap: Option<u64>,
+                blocks: Option<u32>,
+                worth: Option<u64>
+            ) => w.paid_contract_quote(hub, from, cap, blocks, worth);
+            // The quote as `paid_contract_quote` answered it.
+            "open_paid_contract" false (quote: Value) =>
+                self.settled(read(quote).and_then(|q| w.open_paid_contract(q)));
+            "paid_contracts" false () => w.paid_contracts();
+            "close_contract" false (id: String) =>
+                self.settled(chain().and_then(|c| w.close_contract(c, id)));
+            "force_close_fees" false (id: String, explorer: Option<String>) =>
+                chain().and_then(|c| w.force_close_fees(c, id, explorer));
+            "force_close_contract" false (id: String, trial: DisputeTrial) =>
+                self.settled(chain().and_then(|c| w.force_close_contract(c, id, trial)));
+            "contract_safety" false (
+                id: String,
+                exit_margin: Option<u32>,
+                timeout_slack: Option<u32>
+            ) => exit_margin.map_or_else(|| self.exit_margin(w), Ok)
+                .and_then(|margin| w.contract_safety(id, margin, timeout_slack.unwrap_or(6)));
+            "contract_inspection" false (id: String) => w.contract_inspection(id);
+            "renew_limit" false () => Ok::<_, LicashError>(w.renew_limit());
+            "allow_publication_fee" true (id: String, sats: u64) =>
+                w.allow_publication_fee(id, sats);
+            "exit_consent" false () => w.exit_consent();
+            "consent_to_exit" true (address: String, exit_margin: Option<u32>) =>
+                w.consent_to_exit(address, exit_margin.unwrap_or(DEFAULT_EXIT_MARGIN));
+            "revoke_exit_consent" true () => w.revoke_exit_consent();
+            "drive_exits" false () => self.settled(
+                self.exit_margin(w).and_then(|margin| chain().and_then(|c| w.drive_exits(c, margin)))
+            );
+            "recoveries" false () => w.recoveries();
+            "give_up_recovery" true (id: String) => w.give_up_recovery(id);
+            "recover_closes" false (hub_address: String, close_root: String, from: u32) =>
+                chain().and_then(|c| w.recover_closes(c, hub_address, close_root, from));
+
+            // Cold storage.
+            "cold" false () => w.cold();
+            "set_cold" true (
+                key: String,
+                script: Option<String>,
+                threshold: u64,
+                keep: u64,
+                max_fee_percent: f64,
+                birthday: Option<u32>
+            ) => w.set_cold(key, script, threshold, keep, max_fee_percent, birthday);
+            "clear_cold" true () => w.clear_cold();
+            "run_cold" true () => chain().and_then(|c| w.run_cold(c));
+            "pairing_code" false () => w.pairing_code();
+
+            // Bridges (connected apps over Nostr Wallet Connect).
+            "bridges" false () => w.bridges();
+            "add_bridge" true (url: String, pairing: Option<String>, allow_http: bool) =>
+                w.add_bridge(url, pairing, allow_http);
+            "find_bridges" false (relays: Vec<String>) => w.find_bridges(relays);
+            "remove_bridge" true (url: String) => w.remove_bridge(url);
+            "set_bridge_rules" true (url: String, rules: Option<TopUpRules>) =>
+                w.set_bridge_rules(url, rules);
+            "bridge_account" false (url: String) => w.bridge_account(url);
+            "connect_app" true (url: String, terms: AppTerms) => w.connect_app(url, terms);
+            "revoke_app" true (url: String, key: String) => w.revoke_app(url, key);
+            "bridge_address" true (url: String, name: Option<String>) =>
+                w.bridge_address(url, name);
+            "top_up_bridge" true (url: String, amount_msat: u64, max_fee_msat: Option<u64>) =>
+                w.top_up_bridge(url, amount_msat, max_fee_msat);
+            "withdraw_bridge" true (url: String, amount_msat: u64) =>
+                w.withdraw_bridge(url, amount_msat);
+            "top_up_bridges" true () => w.top_up_bridges();
+            // The notes of the bridge as text to import elsewhere.
+            "export_bridge" true (url: String) => w.export_bridge(url);
+            "import_notes" true (export: String) => w.import_notes(export);
+            "imported_notes" false () => w.imported_notes();
+            "discard_imported" true (source: String) => w.discard_imported(source);
+
+            // Backups. Files go in and out as base64 in the answers and
+            // arguments, never as paths of the view's choosing: the host
+            // stages them in directories of the wallet's own.
+            "backup_stamp" false () => Ok::<_, LicashError>(w.backup_stamp());
+            "backup_unread" false (present: Value) =>
+                read(present).and_then(|p| w.backup_unread(p));
+            "backup_published" true (generation: u64) => w.backup_published(generation);
+            "prepare_backup" false (present: Value, force: bool, others: Vec<Staged>) =>
+                self.prepare_backup(w, present, force, others);
+            "export_state_bundle" false () => self.export_state_bundle(w);
         }
     }
 }

@@ -56,6 +56,8 @@ mod shaping;
 mod stats;
 mod vias;
 
+pub use autobackup::{backup_file_most, find_backup};
+pub use backup::state_bundle_most;
 pub use bridges::{
     AppTerms, Bridge, BridgeAccount, BridgeApp, BridgeLine, BridgeTopUp, BudgetPeriod,
     ConnectedApp, ExportedNotes, FoundBridge, ImportSource, ImportedNotes, TopUpRules,
