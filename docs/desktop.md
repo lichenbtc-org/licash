@@ -47,6 +47,18 @@ usual place), or the one `LICASH_DESKTOP_DATA` names:
   written over.
 - `desktop.lock`: held while the app runs. A second window on the same
   directory is refused, as two live copies of a wallet can lose its money.
+- `logs/app.log` (and `app.log.1`): the app's log, at most about 2 MiB,
+  readable by the user only. Hub URLs, amounts, ids and errors; URL
+  credentials and anything named as a seed, phrase, password, secret,
+  preimage or token are cut. Settings, About, Export logs saves it with a
+  short header; Advanced, Show the log shows the newest lines.
+- `tor/`: the Tor client's state and cache, which Settings, Tor, Reset Tor
+  deletes and makes again.
+
+Settings, Advanced, Delete wallet (typing `delete`) removes everything in
+the directory except `desktop.lock`, `logs` and `tor`, only if it is a real
+directory holding `desktop.lock` (links inside it are removed, never
+followed). Settings, About, Storage shows what each part takes.
 
 ## Bitcoin and Tor
 
