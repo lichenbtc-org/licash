@@ -13,6 +13,7 @@
 //! browser (wasm32).
 
 pub mod history;
+pub mod payouts;
 
 // The modules the browser's wallet shares keep the paths they have in the
 // native wallet's: UniFFI's checksums hash a type's path, and the apps'
@@ -395,7 +396,6 @@ pub(crate) const fn onchain(sat: u64) -> licash_wallet::Msat {
 
 /// Refused for holding `held` at a hub, which pays nothing of what was
 /// asked.
-#[cfg(feature = "native")]
 pub(crate) fn insufficient(held: licash_wallet::Msat) -> LicashError {
     LicashError::Insufficient {
         needed_msat: held.msat().saturating_add(1),

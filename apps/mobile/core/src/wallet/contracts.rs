@@ -296,7 +296,7 @@ impl Wallet {
         let to = self.wallet.fallback_address()?.to_string();
         let floor = match &from {
             Some(from) => self.payout_least(&to, from)?,
-            None => self.payout_least(&to, &self.richest()?)?,
+            None => self.payout_least(&to, &crate::payouts::richest(&self.wallet)?)?,
         };
         let floor = floor.unwrap_or(0).max(worth.unwrap_or(0));
         let coin = holder::paid::coin(&self.wallet, &hub, ask.clone(), floor);

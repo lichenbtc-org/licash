@@ -10,8 +10,8 @@ use std::collections::{HashMap, HashSet};
 
 use bitcoin::{OutPoint, Txid};
 use licash_wallet::{
-    DepositState, Msat, PartTo, PaymentCode, PaymentNote, PayoutProgress, PayoutState, Swap,
-    SwapState, Transport, Unlinking,
+    CodeActivity, DepositState, Msat, PartTo, PaymentCode, PaymentNote, PayoutProgress,
+    PayoutState, Swap, SwapState, Transport, Unlinking,
 };
 
 use crate::{
@@ -786,5 +786,66 @@ pub fn moved_activity(deposit: &licash_wallet::Deposit) -> Activity {
         memo: None,
         from: None,
         code: None,
+    }
+}
+
+/// The lines of the history of the payments taken at the extra codes of
+/// `activity`, and the ids of the payments they paid on to the wallet, not
+/// shown themselves.
+pub fn code_lines(activity: &[CodeActivity]) -> (Vec<Activity>, HashSet<String>) {
+    let swept = activity.iter().flat_map(|at| at.swept.iter());
+    let swept = swept.map(|s| s.id.clone()).collect();
+    (activity.iter().flat_map(lines).collect(), swept)
+}
+
+/// The lines of the payments taken at the code of `at`: each paid on to
+/// the wallet with those taken before it and not yet paid on, the fee of
+/// paying them on said with the last of them; pending until the payment
+/// on is done.
+fn lines(at: &CodeActivity) -> Vec<Activity> {
+    let mut received: Vec<_> = at.received.iter().collect();
+    received.sort_by_key(|r| r.received_at);
+    let mut swept: Vec<_> = at.swept.iter().collect();
+    swept.sort_by_key(|s| s.created_at);
+    let mut lines = Vec::new();
+    let mut taken = received.into_iter().peekable();
+    for sweep in swept {
+        let mut group = Vec::new();
+        while let Some(r) = taken.next_if(|r| r.received_at <= sweep.created_at) {
+            group.push(r);
+        }
+        let done = sweep.state == licash_wallet::State::Done;
+        let last = group.len().saturating_sub(1);
+        for (i, r) in group.into_iter().enumerate() {
+            let fee = if i == last { sweep.fee } else { Msat::ZERO };
+            lines.push(line(at, r, fee, done));
+        }
+    }
+    lines.extend(taken.map(|r| line(at, r, Msat::ZERO, false)));
+    lines
+}
+
+fn line(at: &CodeActivity, received: &licash_wallet::Received, fee: Msat, done: bool) -> Activity {
+    let note = at.notes.get(&received.id);
+    let from = note.and_then(|n| n.from.clone()).map(|licash| {
+        licash_wallet::PaymentCode {
+            address: None,
+            amount: None,
+            silent: None,
+            licash: Some(licash),
+        }
+        .to_string()
+    });
+    Activity {
+        id: received.id.clone(),
+        kind: Kind::Received,
+        state: if done { State::Done } else { State::Pending },
+        amount_msat: received.amount.msat(),
+        fee_msat: fee.msat(),
+        detail: received.hub.clone(),
+        at: Some(received.received_at),
+        memo: note.and_then(|n| n.text.clone()),
+        from,
+        code: Some(at.code.label.clone()),
     }
 }

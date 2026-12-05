@@ -1,0 +1,262 @@
+//! Notes paid out to addresses on Bitcoin through swap providers: what a
+//! payout may cost, which hub it is paid from, the quote of paying all a
+//! hub's notes out, fitted to what its lock spends, and the quotes the app
+//! shows. Over the SDK's wallet on any transport, for the native wallet
+//! (`crate::Wallet`) and the browser's to share; how the providers are
+//! found, and the payouts followed, are the app's.
+
+use bitcoin::FeeRate;
+use licash_api::swaps::Info;
+use licash_wallet::{payout_depth, Msat, Payout, Transport};
+
+use crate::{insufficient, onchain, LicashError, PayoutQuote};
+
+/// The fee rate a claim confirms at soon, in sat/vB, as the app judges it
+/// knowing no estimates: a claim is budgeted at a few times this or the
+/// provider's rate, the higher.
+const CLAIM_RATE: u64 = 2;
+
+/// Quotes fitted again at most, to pay out all a hub's notes pay.
+const FIT_ROUNDS: usize = 6;
+
+pub fn claim_rate() -> FeeRate {
+    FeeRate::from_sat_per_vb(CLAIM_RATE).expect("a rate")
+}
+
+/// What a payout of `amount` may cost on top to be quoted at all: 5% and
+/// 5000 sat. The user sees what it costs before paying.
+pub fn max_fee(amount: u64) -> Msat {
+    onchain(amount / 20 + 5_000)
+}
+
+/// A first guess at what `held` pays out, in whole sat, fees aside: 2% and
+/// 2000 less.
+fn all_but_fees(held: Msat) -> u64 {
+    let held = held.sat_floor();
+    held.saturating_sub(held / 50 + 2_000)
+}
+
+/// What the lock of a payout quoted pays its provider: the coin's value
+/// and the provider's fee.
+fn locked(quote: &licash_wallet::PayoutQuote) -> Msat {
+    onchain(quote.value()).saturating_add(quote.fee)
+}
+
+/// A payout asked for.
+pub struct Asked {
+    pub address: String,
+    pub amount: Option<u64>,
+    pub hub: String,
+    pub held: Msat,
+    /// What the providers were asked to pay out first: `amount`, else all
+    /// the notes pay, fees aside.
+    pub first: u64,
+}
+
+/// The payout of `amount` (all the notes at the hub, if none) to `address`
+/// from notes at `hub`, else at the hub trusted holding the most: refused
+/// as insufficient if the hub's notes pay nothing.
+pub fn asked<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    address: &str,
+    amount: Option<u64>,
+    hub: Option<String>,
+) -> Result<Asked, LicashError> {
+    let hub = hub_of(wallet, hub)?;
+    let held = held(wallet, &hub)?;
+    let first = amount.unwrap_or_else(|| all_but_fees(held));
+    if first == 0 {
+        return Err(insufficient(held));
+    }
+    Ok(Asked {
+        address: address.trim().to_owned(),
+        amount,
+        hub,
+        held,
+        first,
+    })
+}
+
+pub fn no_provider(amount: u64) -> LicashError {
+    LicashError::invalid(format!(
+        "no swap provider found pays {amount} sat out on Bitcoin now"
+    ))
+}
+
+/// `hub`, else the hub trusted holding the most.
+pub fn hub_of<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    hub: Option<String>,
+) -> Result<String, LicashError> {
+    match hub {
+        Some(hub) => Ok(hub),
+        None => richest(wallet),
+    }
+}
+
+/// The hub trusted holding the most.
+pub fn richest<T: Transport>(wallet: &licash_wallet::Wallet<T>) -> Result<String, LicashError> {
+    let balance = wallet.balance()?.into_iter();
+    let richest = balance.max_by_key(|b| b.available).map(|b| b.hub);
+    richest.ok_or_else(|| LicashError::invalid("no hub trusted holds notes"))
+}
+
+/// What the wallet holds at `hub` to pay with.
+pub fn held<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    hub: &str,
+) -> Result<Msat, LicashError> {
+    let balance = wallet.balance()?.into_iter();
+    let held = balance.filter(|b| b.hub == hub).map(|b| b.available);
+    held.max()
+        .ok_or_else(|| LicashError::invalid(format!("no hub trusted is {hub}")))
+}
+
+/// About the most a payout to `address` from `hub` pays out: the most of
+/// the providers saying `infos` of themselves, by their own terms, and no
+/// more than all the notes there pay. None if none pays out from there.
+pub fn most<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    infos: &[Info],
+    hub: &str,
+    address: &str,
+) -> Result<Option<u64>, LicashError> {
+    let held = all_but_fees(held(wallet, hub)?);
+    let mut most = None;
+    for info in infos {
+        let one = wallet.payout_most(info, hub, address.trim(), claim_rate())?;
+        most = most.max(one);
+    }
+    Ok(most.map(|m| m.min(held)).filter(|m| *m > 0))
+}
+
+/// The wallet's quote of `quote`, asked again, under a ticket of its own:
+/// what pays it out, once.
+pub async fn ticketed<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    quote: &PayoutQuote,
+) -> Result<licash_wallet::PayoutQuote, LicashError> {
+    Ok(wallet
+        .payout_quote(
+            &quote.provider,
+            &quote.hub,
+            &quote.address,
+            quote.amount,
+            crate::msat(quote.fee_msat),
+            claim_rate(),
+        )
+        .await?)
+}
+
+/// The quote of paying out as `asked` through the provider at `url`, called
+/// `name`, whose own quote is `quote`: all the notes at the hub pay, fitted
+/// to them, if no amount was asked. Refused if it costs more than it may.
+pub async fn offer<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    asked: &Asked,
+    (url, name): (String, Option<String>),
+    quote: licash_wallet::PayoutQuote,
+) -> Result<PayoutQuote, LicashError> {
+    let hub = &asked.hub;
+    let mut quote = match asked.amount {
+        Some(_) => quote,
+        None => fit(wallet, &url, (hub, asked.held), &asked.address, quote).await?,
+    };
+    // The hub charges on the selected notes, which can exceed the value
+    // locked to the provider. Include that fee before consent.
+    let selected_fee = wallet.lock_fee(hub, locked(&quote))?;
+    quote.lock_fee = quote.lock_fee.max(selected_fee);
+    let fee = quote.costs();
+    if fee > quote.max_fee {
+        return Err(LicashError::invalid(format!(
+            "payout costs {fee}, more than {}",
+            quote.max_fee
+        )));
+    }
+    Ok(PayoutQuote {
+        address: asked.address.clone(),
+        amount: quote.amount,
+        fee_msat: fee.msat(),
+        provider_fee_msat: quote.fee.msat(),
+        claim_fee: quote.budget,
+        lock_fee_msat: quote.lock_fee.msat(),
+        hub: hub.clone(),
+        provider: url,
+        provider_name: name,
+        depth: payout_depth(wallet.network()),
+    })
+}
+
+/// The quote of `provider` paying out the most the notes `held` at `hub`
+/// pay with its fees: from `quote`, fitted again to what the lock spends.
+async fn fit<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    provider: &str,
+    (hub, held): (&str, Msat),
+    address: &str,
+    mut quote: licash_wallet::PayoutQuote,
+) -> Result<licash_wallet::PayoutQuote, LicashError> {
+    let mut best: Option<licash_wallet::PayoutQuote> = None;
+    let mut short = None;
+    for _ in 0..FIT_ROUNDS {
+        let amount = match wallet.lock_fee(hub, locked(&quote)) {
+            Ok(lock_fee) => {
+                let spends = locked(&quote).saturating_add(lock_fee);
+                // On Bitcoin, in whole sat.
+                let room = held.saturating_sub(spends).sat_floor();
+                if best.as_ref().is_none_or(|b| b.amount < quote.amount) {
+                    best = Some(quote.clone());
+                }
+                quote.amount + room
+            }
+            Err(licash_wallet::Error::Insufficient { needed, available }) => {
+                short = Some(licash_wallet::Error::Insufficient { needed, available });
+                let over = needed.saturating_sub(available).sat_ceil().max(1);
+                quote.amount.saturating_sub(over)
+            }
+            Err(e) => return Err(e.into()),
+        };
+        // No more to find: what fits already pays as much.
+        let fitting = best.as_ref().is_some_and(|b| b.amount >= amount);
+        if amount == quote.amount || amount == 0 || fitting {
+            break;
+        }
+        let asked = wallet.payout_quote(
+            provider,
+            hub,
+            address,
+            amount,
+            max_fee(amount),
+            claim_rate(),
+        );
+        quote = match asked.await {
+            Ok(quote) => quote,
+            // Past what the provider pays out, say.
+            Err(e) if best.is_some() => {
+                tracing::debug!(amount, %e, "paying out all: no more");
+                break;
+            }
+            Err(e) => return Err(e.into()),
+        };
+    }
+    match (best, short) {
+        (Some(best), _) => Ok(best),
+        (None, Some(short)) => Err(short.into()),
+        (None, None) => Err(insufficient(held)),
+    }
+}
+
+/// The hub's fee on the lock of `payout`, once made.
+pub fn lock_fee<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    payout: &Payout,
+) -> Result<Msat, LicashError> {
+    let Some(id) = &payout.lock else {
+        return Ok(Msat::ZERO);
+    };
+    let locks = wallet.locks()?;
+    Ok(locks
+        .iter()
+        .find(|l| &l.id == id)
+        .map_or(Msat::ZERO, |l| l.fee))
+}

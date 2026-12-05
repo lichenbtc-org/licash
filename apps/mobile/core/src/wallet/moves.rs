@@ -34,8 +34,8 @@ impl Wallet {
         if from == to {
             return Err(LicashError::invalid("a move is between two hubs"));
         }
-        self.held(&to)?;
-        let held = self.held(&from)?;
+        crate::payouts::held(&self.wallet, &to)?;
+        let held = crate::payouts::held(&self.wallet, &from)?;
         let first = amount.unwrap_or_else(|| held.saturating_sub(SwapLimits::usual(held).fee));
         if first.is_zero() {
             return Err(insufficient(held));
