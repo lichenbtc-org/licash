@@ -2516,6 +2516,83 @@ fn a_background_collection_failure_is_warned_on_the_next_command() {
     );
 }
 
+/// What `history` of a wallet with no hubs (so, a background pass that
+/// saves nothing) tells on stderr, `args` before it, when the wallet's
+/// saved background warnings hold `saved` (none if None), and what is left
+/// of them.
+fn told_of_saved_warnings(name: &str, saved: Option<&[u8]>, args: &[&str]) -> (String, u64) {
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = party(dir.path(), name, None);
+    let status = alice.with_extension("sqlite.collect");
+    if let Some(saved) = saved {
+        let mut options = std::fs::File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        std::io::Write::write_all(&mut options.open(&status).unwrap(), saved).unwrap();
+    }
+    let all: Vec<&str> = args.iter().copied().chain(["history"]).collect();
+    let result = support::wallet_command(&alice, &all, None, true);
+    let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
+    assert!(result.status.success(), "{stderr}");
+    let left = std::fs::metadata(&status).map_or(0, |meta| meta.len());
+    (stderr, left)
+}
+
+const KEPT: &str =
+    "the payments kept at http://example.onion not looked through (hub is unavailable): looked through again next time";
+
+/// A warning a background pass saved is told by a command of the route the
+/// pass had, each of its states: none saved, a file of the previous version
+/// (no route), one of the current, one unreadable.
+#[test]
+fn a_saved_background_warning_is_told_only_on_the_route_it_came_from() {
+    let proxy = ["--proxy", "socks5h://127.0.0.1:9"];
+    let credentials = ["--proxy", "socks5h://user:secret@127.0.0.1:9"];
+
+    // Absent: nothing to tell.
+    let (stderr, _) = told_of_saved_warnings("absent", None, &[]);
+    assert!(!stderr.contains("warning:"), "{stderr}");
+
+    // Written by the previous version: no route, told as from an earlier check.
+    let old = format!("{KEPT}\n");
+    for (name, args) in [("old-direct", &[][..]), ("old-proxy", &proxy[..])] {
+        let (stderr, left) = told_of_saved_warnings(name, Some(old.as_bytes()), args);
+        assert!(
+            stderr.contains(&format!("warning: from an earlier check: {KEPT}")),
+            "{stderr}"
+        );
+        assert_eq!(left, 0, "told, so no longer saved");
+    }
+
+    // Written by this version: told on its own route, as it is.
+    let direct = format!("#route direct\n{KEPT}\n");
+    let (stderr, left) = told_of_saved_warnings("same", Some(direct.as_bytes()), &[]);
+    assert!(stderr.contains(&format!("warning: {KEPT}")), "{stderr}");
+    assert_eq!(left, 0);
+    let proxied = format!("#route proxy socks5h://127.0.0.1:9\n{KEPT}\n");
+    let (stderr, _) = told_of_saved_warnings("same-proxy", Some(proxied.as_bytes()), &credentials);
+    assert!(stderr.contains(&format!("warning: {KEPT}")), "{stderr}");
+
+    // Of another route: dropped without a word, and no longer saved.
+    for (name, saved, args) in [
+        ("other-proxy", &direct, &proxy[..]),
+        ("other-direct", &proxied, &[][..]),
+    ] {
+        let (stderr, left) = told_of_saved_warnings(name, Some(saved.as_bytes()), args);
+        assert!(!stderr.contains("warning:"), "{stderr}");
+        assert!(!stderr.contains("onion"), "{stderr}");
+        assert_eq!(left, 0);
+    }
+
+    // Not text: told as it is read, no worse than before, never failing.
+    let (stderr, _) = told_of_saved_warnings("corrupt", Some(&[0xff, 0xfe, 0, 1]), &[]);
+    assert!(!stderr.contains("could not read"), "{stderr}");
+}
+
 #[test]
 fn a_foreground_command_skips_a_busy_collector() {
     let dir = tempfile::tempdir().unwrap();

@@ -158,7 +158,9 @@ one handed over whatever it pays); `watch` keeps receiving and delivering, every
 stopped. Other commands that open an existing wallet start a one-shot
 collection as they exit, with one collection pass per wallet at a time.
 The next command can see any receipts it collected and reports collection
-failures on stderr. Use `--no-collect` or
+failures on stderr, only those of a pass that reached hubs the way the
+command does (directly, `--tor` or the same `--proxy`); one saved by an
+earlier version is told as from an earlier check. Use `--no-collect` or
 `LICASH_WALLET_NO_COLLECT=true` to skip the background check. Run `notes collect`
 to wait for collection to finish now. Keep `watch` running, or schedule
 `payment deliver`, to send fallback mail while the wallet is otherwise idle.
@@ -688,4 +690,6 @@ from an inbox, each payment on from an extra code, each check of whether a
 payee collected a payment and each unlinking at a hub runs on circuits and
 connections of its own; the rest shares one circuit per host. `--proxy
 socks5h://127.0.0.1:9050` goes through a Tor daemon instead, without
-that split.
+that split. A hub that is an onion service needs `--tor` or such a
+proxy: without one it is refused with an error, never looked up through
+the system's DNS.
