@@ -73,10 +73,16 @@ export interface Protection {
   total: number;
 }
 
-/** How much of the balance is protected (Words.kt `protection`): what its vaults cover, the rest on credit. */
+/**
+ * How much of the balance is protected (Words.kt `protection`): its total
+ * counts what is on Bitcoin, being added or opening, and the reserves in
+ * vaults (Format.kt `Balance.total`); what vaults do not cover of what hubs
+ * hold, pending included, is on credit (`Balance.credit`); the rest is protected.
+ */
 export function protection(b: Balance): Protection {
-  const credit = Math.max(0, b.notes_msat - b.covered_msat) + b.notes_pending_msat;
-  const total = b.notes_msat + b.notes_pending_msat + (b.onchain + b.moving) * 1000;
+  const held = b.notes_msat + b.notes_pending_msat;
+  const credit = Math.max(0, held - b.covered_msat);
+  const total = held + (b.onchain + b.moving + b.opening + b.reserved) * 1000;
   return { protected: total - credit, open: credit, reserved: b.reserved * 1000, total };
 }
 

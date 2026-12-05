@@ -8,7 +8,8 @@ import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { RESERVE_MEANS } from "./fees";
-import { exposed, keyOf, percent, protection } from "./everyday";
+import { exposed, keyOf, ownShare, percent, protection } from "./everyday";
+import { openingHub } from "./home-logic";
 import { digits, msat, msatExact, sat, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
@@ -72,22 +73,26 @@ function Summary() {
   const holdings = useAnswer<Holding[]>("holdings", undefined, again);
   const visited = useAnswer<Holding[]>("visited", undefined, again);
   const notes = useAnswer<Notes[]>("notes");
+  const allContracts = useAnswer<Contract[]>("contracts");
   const [adding, setAdding] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
   const back = () => router.pop();
   if (!balance) return <main class="page" data-testid="money"><TopBar title="Balance" back={back} /></main>;
   const p = protection(balance);
-  const safe = p.total === 0 ? 0 : (p.protected / p.total) * 100;
-  const own = safe * (p.protected === 0 ? 0 : Math.max(0, p.protected - p.reserved) / p.protected);
+  // Of the share protected, its reserves apart, in the color Home draws them in (Money.kt `Summary`).
+  const safe = percent(p);
+  const own = safe * ownShare(p);
   const onchain = balance.onchain + balance.moving + balance.opening;
   const held = [
     ...(hubs ?? []).map((h) => ({ hub: h.url, ...(holdings?.find((x) => same(x.hub, h.url)) ?? { available_msat: 0, pending_msat: 0 }) })),
     ...(holdings ?? []).filter((h) => !(hubs ?? []).some((x) => same(x.url, h.hub))).map((h) => ({ ...h })),
   ];
   const noteCount = (notes ?? []).reduce((n, x) => n + x.count, 0);
-  const bitcoinSafe = (balance.onchain + balance.moving + balance.opening) * 1000;
-  const contracts = Math.max(0, p.protected - bitcoinSafe - p.reserved);
+  // Of what is protected, what is reserved in vaults, what is on Bitcoin and what vaults cover (Words.kt `safeSplit`).
+  const mine = p.protected - p.reserved;
+  const bitcoinSafe = Math.min(mine, onchain * 1000);
+  const contracts = mine - bitcoinSafe;
   return (
     <main class="page" data-testid="money">
       <TopBar title="Balance" back={back} />
@@ -105,21 +110,33 @@ function Summary() {
           {bitcoinSafe > 0 ? <Share icon="bitcoin" tone="primary" label="Onchain" amount={bitcoinSafe} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
           <Share icon="shield" tone="primary" label="Protected by vaults" amount={contracts} testid="protected" means={PROTECTED_MEANS} />
           {p.reserved > 0 ? <Share icon="vault" tone="tertiary" label="Reserve held" amount={p.reserved} testid="reserve-held" means={RESERVE_MEANS} /> : null}
-          <Share icon="warning" tone="muted" label="Not protected" amount={exposed(p)} testid="credit" means={NOT_PROTECTED_MEANS} />
+          <Share icon="warning" tone="muted" label="Not protected" amount={p.open} testid="credit" means={NOT_PROTECTED_MEANS} />
+          {/* Not while a vault is set up: it is that coin's being protected, as Onchain says. */}
+          {exposed(p) > 0 && balance.onchain > 0 && openingHub(allContracts ?? []) === null ? (
+            <Entry title="Protect it with your bitcoin" sub="A vault paid with an onchain coin covers notes here" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="protect-with-bitcoin" />
+          ) : null}
         </div>
       ) : null}
       {advanced && notes ? <Line label="Notes" value={String(noteCount)} testid="note-count" /> : null}
       <Group>
-        {held.map((h) => (
-          <Entry
-            key={h.hub}
-            title={<Host url={h.hub} />}
-            value={msat(h.available_msat + h.pending_msat)}
-            icon="bank"
-            onClick={() => router.push({ page: "money", sub: heldSub(h.hub) })}
-            testid="holding"
-          />
-        ))}
+        {held.map((h) => {
+          // How much of it its vaults cover, and the notes it is in (counted in advanced mode only).
+          const cover = hubCover(h.hub, h, allContracts ?? [], notes ?? []);
+          const sub = [cover.says, advanced && cover.notes > 0 ? `${cover.notes === 1 ? "1 note" : `${digits(cover.notes)} notes`}` : null].filter(Boolean).join(" · ");
+          return (
+            <div key={h.hub}>
+              <Entry
+                title={<Host url={h.hub} />}
+                value={msat(h.available_msat + h.pending_msat)}
+                sub={core.caps.vaults && sub ? sub : undefined}
+                icon="bank"
+                onClick={() => router.push({ page: "money", sub: heldSub(h.hub) })}
+                testid="holding"
+              />
+              {core.caps.vaults ? <CoverBar cover={cover} /> : null}
+            </div>
+          );
+        })}
         <Entry
           title="Onchain"
           icon="bitcoin"

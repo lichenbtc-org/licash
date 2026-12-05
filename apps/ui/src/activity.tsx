@@ -117,7 +117,7 @@ export function Activity() {
           ))}
         </Group>
       ))}
-      {history && !history.length && !incoming.length ? <p class="empty" data-testid="history-none">Nothing yet</p> : null}
+      {history && !history.length && !incoming.length ? <p class="empty start" data-testid="history-none">Nothing yet</p> : null}
     </main>
   );
 }

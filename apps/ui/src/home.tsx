@@ -16,6 +16,7 @@ import { Icon } from "./icons";
 import { type Glance, figureSize, glance, gaugeShare, held, maybeUnpaid, msatDigits, openingHub, protectionLabel, totalMsat } from "./home-logic";
 import { Actions, Button, Group, NetworkChip, Problem, Say, Sheet, StepCard, TestOnly, Wordmark } from "./parts";
 import { useRouter } from "./router";
+import { hasVault } from "./vault-logic";
 import type { Activity, Balance, Contract, Details, HostState } from "./types";
 
 const NOT_IN_BALANCE = "Not in your balance yet. Protect it with a vault, or add it to pay with it.";
@@ -141,6 +142,8 @@ export function Home(props: { state: HostState }) {
       setMoveFailure(failureOf(e).message);
     }
   };
+  // Grayed with nothing to send, but still taking a tap: it says what is missing (Funding.kt `canSend`).
+  const canSend = !balance || totalMsat(balance) > 0 || hasVault(contracts);
   const recent = [...props.state.incoming, ...(history ?? [])];
   const names = useContactNames(history);
   const balanceArea = (
@@ -163,7 +166,7 @@ export function Home(props: { state: HostState }) {
   const buttons = (
     <Actions row>
       <Button label="Receive" onClick={() => router.push({ page: "receive" })} testid="to-receive" />
-      <Button label="Send" kind="quiet" onClick={() => router.push({ page: "send" })} testid="to-send" />
+      <Button label="Send" grayed={!canSend} onClick={() => router.push({ page: "send" })} testid="to-send" />
     </Actions>
   );
 

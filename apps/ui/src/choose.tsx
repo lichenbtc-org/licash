@@ -376,7 +376,7 @@ export function Choosing(props: ChoosingProps) {
               <span class="slider-label">Paid with</span>
               <div class="chips">
                 {payers.map((c) => (
-                  <button key={c.outpoint} class={c.outpoint === coin?.outpoint ? "chip on" : "chip"} aria-pressed={c.outpoint === coin?.outpoint} onClick={() => setChosenCoin(c.outpoint)} data-testid="contract-coin">
+                  <button key={c.outpoint} class={c.outpoint === coin?.outpoint ? "coin-chip on" : "coin-chip"} aria-pressed={c.outpoint === coin?.outpoint} onClick={() => setChosenCoin(c.outpoint)} data-testid="contract-coin">
                     {sat(c.value)}
                   </button>
                 ))}

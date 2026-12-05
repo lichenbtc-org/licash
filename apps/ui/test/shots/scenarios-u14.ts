@@ -10,6 +10,7 @@ import type { Hub, Recovery } from "../../src/types";
 import { hubWithFixedVault, importSources, importedNotes } from "../fixtures";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
+import { scenariosU15 } from "./scenarios-u15";
 
 const HUB = "https://hub.mutinynet.example.org";
 
@@ -114,3 +115,5 @@ export const scenariosU14: Record<string, Scenario> = {
     await page.getByTestId("confirmed").waitFor();
   }),
 };
+
+Object.assign(scenariosU14, scenariosU15);

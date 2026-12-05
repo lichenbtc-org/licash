@@ -25,6 +25,7 @@ import {
   atBlock,
   balanceHub,
   blockSeconds,
+  carriedOn,
   blocksSpan,
   checkInHours,
   consentProblem,
@@ -45,6 +46,7 @@ import {
   notOffered,
   safetyStatus,
   sameHub,
+  shownContract,
   setupStep,
   stageSays,
   suggestProtecting,
@@ -193,7 +195,11 @@ export function Vaults() {
 export function VaultCards(props: { hub?: string } = {}) {
   const all = useAnswer<Contract[]>("contracts");
   const recoveries = useAnswer<Recovery[]>("recoveries");
-  const contracts = all && props.hub ? all.filter((c) => sameHub(c.hub, props.hub!)) : all;
+  const [advanced] = useAdvanced();
+  const now = Date.now() / 1000;
+  // One closed with its hub still shows while its fold is awaited; the rest of the ended only in advanced mode (MoneyHub.kt).
+  const wanted = (c: Contract) => (!props.hub || sameHub(c.hub, props.hub)) && (advanced || shownContract(c, now) || (recoveries ?? []).some((r) => r.id === c.id && carriedOn(r)));
+  const contracts = all ? all.filter(wanted) : all;
   if (!contracts) return null;
   // Of one hub, as its page shows them: none, nothing said.
   if (props.hub && !contracts.length) return null;

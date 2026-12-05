@@ -38,6 +38,19 @@ export function closedWays(offer: Offer, looking: boolean): { way: MoreWay; why:
 }
 
 /**
+ * Whether Lightning is offered, `found` saying whether a provider takes it: while
+ * still unknown (null) it is, so that a tap on it asks the amount at once rather
+ * than waiting on providers; closed once none is found (Receive.kt `lightningOpen`).
+ */
+export const lightningOpen = (found: boolean | null): boolean => found !== false;
+
+/** Said in place of Lightning's tab once no provider takes it (Receive.kt `closedWays`). */
+export const NO_LIGHTNING = "No provider takes Lightning now";
+
+/** What a payment file chosen says when it holds no payment (Handover.kt `NOT_LICASH`). */
+export const NOT_LICASH = "Not a Licash file: it holds no payment.";
+
+/**
  * Whether what is received `way` is held on a hub's word alone: paid into a
  * hub, as notes, with no vault protecting or being set up. Not what is paid
  * onchain, hers, nor into a bridge account (Receive.kt `unprotectedWay`).

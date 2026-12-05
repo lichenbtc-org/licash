@@ -2,16 +2,17 @@
 // invoice a provider makes, or onchain.
 
 import { useEffect, useState } from "preact/hooks";
+import { PickFile } from "./files";
 import { useCore } from "./app";
 import { ArrivedLine } from "./cheer";
 import { failureOf } from "./core";
 import { msat, parseSats } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
 import { MoreWayView, MoreWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
-import type { MoreWay } from "./receive-logic";
+import { NOT_LICASH, NO_LIGHTNING, lightningOpen, type MoreWay } from "./receive-logic";
 import { Actions, AmountField, Button, Copy, Entry, Field, Group, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
 import { useRouter } from "./router";
-import type { Code, Failure, LightningInvoice } from "./types";
+import type { Activity, Code, Failure, LightningInvoice, Scanned } from "./types";
 
 type Way = "licash" | "lightning" | "onchain" | MoreWay;
 
@@ -24,6 +25,26 @@ export function Receive() {
   const [picking, setPicking] = useState(false);
   const [naming, setNaming] = useState(false);
   const [more, setMore] = useState(false);
+  // Whether a swap provider takes Lightning now: asked once, out of sight; unknown until it answers (Receive.kt `providerLightning`).
+  const [provider, setProvider] = useState<boolean | null>(null);
+  const [closed, setClosed] = useState<string | null>(null);
+  const [file, setFile] = useState<{ said: string } | { failure: Failure | string } | null>(null);
+  useEffect(() => {
+    if (!core.caps.receiveWays) return setProvider(true);
+    let live = true;
+    core.call<boolean>("provider_takes_lightning").then(
+      (takes) => live && setProvider(takes),
+      () => live && setProvider(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [core]);
+  const lightning = lightningOpen(provider);
+  // Lightning chosen, then found closed: back to the wallet's code.
+  useEffect(() => {
+    if (!lightning && way === "lightning") setWay("licash");
+  }, [lightning, way]);
   const others = useMoreWays();
   const unprotected = useUnprotected();
   const note = unprotected ? <Unprotected /> : null;
@@ -46,18 +67,49 @@ export function Receive() {
         label="Way to receive"
         options={ways.map((w) => ({ value: w.way, label: w.label, testid: `way-${w.way}` }))}
         chosen={way}
-        choose={setWay}
+        choose={(w) => {
+          // Not open now: why, in place of it.
+          if (w === "lightning" && !lightning) return setClosed(NO_LIGHTNING);
+          setClosed(null);
+          setWay(w);
+        }}
       />
+      {closed ? (
+        <p class="hint error" data-testid="way-closed">
+          {closed}
+        </p>
+      ) : null}
       <ArrivedLine />
       {way === "licash" ? <Address method={index ? "extra_code" : "payment_code"} args={index ? { index, amount_msat: null } : {}} label="Licash address">{identity}{note}</Address> : null}
       {way === "lightning" ? <Lightning index={index} identity={identity} note={note} /> : null}
       {way === "onchain" ? <Address method="bitcoin_code" args={{}} label="Bitcoin address" /> : null}
       {way === "silent" || way === "donations" || way === "address" ? <MoreWayView way={way} more={others} unprotected={unprotected} /> : null}
-      {others.served ? (
-        <Actions>
-          <Button label="More" kind="quiet" onClick={() => setMore(true)} testid="other-ways" />
-        </Actions>
+      <Actions>
+        {others.served ? <Button label="More" kind="quiet" onClick={() => setMore(true)} testid="other-ways" /> : null}
+        {/* A payment handed over as a file: taken as one opened from another app (Receive.kt `openFile`). */}
+        <PickFile
+          label="Open a payment file"
+          testid="open-file"
+          chosen={async ([chosen]) => {
+            setFile(null);
+            const text = (await chosen!.text()).trim();
+            try {
+              const kind = await core.call<Scanned>("scanned", { text });
+              if (kind.type !== "payment") return setFile({ failure: NOT_LICASH });
+              const taken = await core.call<Activity>("receive", { payment: text, trust: false });
+              setFile({ said: `Received ${msat(taken.amount_msat)}` });
+            } catch (e) {
+              setFile({ failure: failureOf(e) });
+            }
+          }}
+        />
+      </Actions>
+      {file && "said" in file ? (
+        <p class="hint" data-testid="file-said">
+          {file.said}
+        </p>
       ) : null}
+      {file && "failure" in file ? <Problem title="Couldn't open it" failure={file.failure} /> : null}
       {more ? <MoreWays more={others} close={() => setMore(false)} pick={(w) => (setWay(w), setMore(false))} /> : null}
       {picking ? (
         <WhichIdentity

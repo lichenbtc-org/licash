@@ -166,6 +166,8 @@ export function Button(props: {
   kind?: "primary" | "quiet" | "danger";
   disabled?: boolean;
   small?: boolean;
+  /** Drawn faint, as what is grayed but still taps. */
+  grayed?: boolean;
   testid?: string;
 }) {
   const [busy, setBusy] = useState(false);
@@ -180,7 +182,7 @@ export function Button(props: {
   };
   return (
     <button
-      class={`button ${props.kind ?? "primary"}${props.small ? " small" : ""}`}
+      class={`button ${props.kind ?? "primary"}${props.small ? " small" : ""}${props.grayed ? " grayed" : ""}`}
       disabled={props.disabled || busy}
       aria-busy={busy}
       onClick={press}

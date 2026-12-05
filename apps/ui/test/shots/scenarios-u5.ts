@@ -29,6 +29,8 @@ const wallet = {
   contacts: [],
   contact_of: null,
   contacts_of: [],
+  // A provider takes Lightning: Receive offers it (closed once none does, Receive.kt).
+  provider_takes_lightning: true,
 };
 
 const toReceive = (page: Page) => page.getByTestId("to-receive").click();

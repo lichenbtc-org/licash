@@ -801,6 +801,8 @@ textarea:focus {
 }
 
 .amount-row input {
+  /* As wide as what is typed (or its placeholder), so the unit stays beside it. */
+  field-sizing: content;
   font-size: 56px;
   line-height: 60px;
   font-weight: 600;
@@ -2383,7 +2385,7 @@ textarea.dropping {
   overflow-x: auto;
 }
 
-.chip {
+.coin-chip {
   flex: none;
   min-height: 36px;
   padding: 0 16px;
@@ -2395,7 +2397,7 @@ textarea.dropping {
   cursor: pointer;
 }
 
-.chip.on {
+.coin-chip.on {
   border-color: transparent;
   background: var(--primary-c);
   color: var(--on-primary-c);
@@ -2520,4 +2522,17 @@ textarea.dropping {
 
 .catch-row.waiting {
   opacity: 0.6;
+}
+
+/* ---- U15: what the visual pass against Android found ---- */
+
+/* Nothing to send yet: Send is drawn faint but still taps, and says what is missing (Home.kt `GRAYED`). */
+.button.grayed {
+  opacity: 0.38;
+}
+
+/* An empty list reads from the left, as Android's does ("Nothing yet" under the title). */
+.empty.start {
+  text-align: left;
+  padding: 16px 4px;
 }

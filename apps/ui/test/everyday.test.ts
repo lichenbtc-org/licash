@@ -135,10 +135,11 @@ describe("the balance chart", () => {
 
 describe("protection", () => {
   test("what vaults cover is protected, the rest and what is pending is on credit", () => {
-    const p = protection({ ...balance, notes_msat: 10_000_000, covered_msat: 4_000_000, notes_pending_msat: 1_000_000, onchain: 5, moving: 0, reserved: 2 });
-    expect(p.total).toBe(10_000_000 + 1_000_000 + 5000);
+    const p = protection({ ...balance, notes_msat: 10_000_000, covered_msat: 4_000_000, notes_pending_msat: 1_000_000, onchain: 5, moving: 0, opening: 3, reserved: 2 });
+    // Format.kt `Balance.total`: what is on Bitcoin, being added or opening, and the reserves in vaults, in all.
+    expect(p.total).toBe(10_000_000 + 1_000_000 + (5 + 3 + 2) * 1000);
     expect(p.open).toBe(7_000_000);
-    expect(p.protected).toBe(4_005_000);
+    expect(p.protected).toBe(4_010_000);
     expect(p.reserved).toBe(2000);
   });
   test("never 0% with some protected nor 100% with some not", () => {

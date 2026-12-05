@@ -110,6 +110,16 @@ export function cover(contract: Contract, height: number, blockSecs = 600): Cove
   };
 }
 
+/** Whether `contract` shows outside advanced mode at `now`, seconds since 1970: not once ended, nor failed over a day ago (Words.kt `shown`). */
+export function shownContract(contract: Contract, now: number): boolean {
+  if (contract.state.type === "closed") return false;
+  if (contract.state.type === "failed") return now - contract.created_at < 86_400;
+  return true;
+}
+
+/** Whether a forced close still has steps to carry on: not done, nor lost (Watch.kt `carriedOn`). */
+export const carriedOn = (r: Recovery): boolean => r.stage !== "done" && r.stage !== "lost";
+
 /** The steps of setting a vault up, the last its payment confirming. */
 export const SETUP_STEPS = 7;
 

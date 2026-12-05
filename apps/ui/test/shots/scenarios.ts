@@ -92,6 +92,8 @@ const wallet = {
     { ...found[0]!.hub, url: "https://hub.mutinynet.example.org", mailbox: true, contracts: vaultTerms },
   ],
   providers: [ONION + ":8080", "https://swaps.mutinynet.example.org"],
+  // A provider takes Lightning: Receive offers it (closed once none does, Receive.kt).
+  provider_takes_lightning: true,
   payment_code: { ...code, text: LICASH, qr: LICASH.toUpperCase() },
   bitcoin_code: { ...code, text: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", qr: "bitcoin:bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh" },
   words: Array.from({ length: 24 }, (_, i) => ["abandon", "ability", "able", "about", "above", "absent"][i % 6]).join(" "),
@@ -541,7 +543,7 @@ Object.assign(scenarios, {
   "vaults-page": { state: scanned, answers: vaulted, script: toVaults },
   "vault-protected": { state: scanned, answers: vaulted, script: unfold() },
   "vault-close": { state: scanned, answers: vaulted, script: unfold("close-contract") },
-  "vault-failed": { state: scanned, answers: protecting({ state: { type: "failed", reason: "The hub did not sign the funding transaction within the time it asked for." } }), script: unfold() },
+  "vault-failed": { state: scanned, answers: protecting({ created_at: Math.floor(Date.now() / 1000), state: { type: "failed", reason: "The hub did not sign the funding transaction within the time it asked for." } }), script: unfold() },
   "money-vaults": { state: scanned, answers: { ...vaulted, balance: { ...balance, notes_msat: 1_234_567_000, covered_msat: 800_000_000, onchain: 0, reserved: 1000 } }, script: (page: Page) => page.getByTestId("to-money").click() },
   "vault-force-close": { state: scanned, answers: vaulted, script: async (page: Page) => {
     await nav(page, "settings");
