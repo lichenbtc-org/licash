@@ -1,0 +1,309 @@
+//! What the wallet does on Nostr relays, through the browser's WebSocket
+//! (relay.rs): find hubs and swap providers announced, take the payments
+//! mailed to its mailbox and mail those it owes. The protocol and the bounds
+//! are licash-nostr's; what is decided apart from the sockets is in found.rs
+//! and mail.rs, tested natively.
+//!
+//! Nothing here is kept on disk but by the wallet: a payment taken is
+//! recorded as received (so that it is never taken twice, whatever relay or
+//! how often it is read), and one to mail as a delivery (`Wallet::due`,
+//! `Wallet::mailed`), mailed again later if no relay took it.
+
+use std::cell::{Cell, RefCell};
+
+use futures_util::future::join_all;
+use licash_api::{swaps, Info, Payment};
+use licash_nostr::{
+    announce::{self, Found, Role},
+    mailbox::{self, COMMON_MAX_EVENT},
+};
+use licash_wallet::{Error, Received};
+use nostr::prelude::{Event, Keys, PublicKey, SecretKey, Timestamp};
+use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::{
+    found,
+    mail::{self, Budget, Looking, Seen, LOOK},
+    operations::WebWallet,
+    relay::{within, Relay},
+};
+
+/// How long a service announced is given to answer for its URL.
+const ANSWER: Duration = Duration::from_secs(15);
+
+/// How long discovered providers are kept before announcements are read
+/// again, or after a try that reached no relay.
+const PROVIDERS_EVERY: Duration = Duration::from_secs(15 * 60);
+const PROVIDERS_RETRY: Duration = Duration::from_secs(60);
+
+/// The bytes of announcements a look takes from a relay.
+const ANNOUNCEMENTS_HELD: usize = 8 << 20;
+
+fn now() -> Timestamp {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    Timestamp::from_secs(secs)
+}
+
+/// What the worker keeps of Nostr while a wallet is open.
+#[derive(Default)]
+pub struct Nostr {
+    /// Relays to look for announcements on besides those the hubs name: the
+    /// deploy's.
+    asked: RefCell<Vec<String>>,
+    /// The mail dealt with, not opened again.
+    seen: RefCell<Seen>,
+    /// The swap providers found announced, those that answered as the key
+    /// that announced them: never written to disk.
+    providers: RefCell<Vec<String>>,
+    providers_next: Cell<Option<Instant>>,
+}
+
+/// What mailing the payments due came to.
+#[derive(Default)]
+pub struct Delivered {
+    pub mailed: Vec<String>,
+    pub failed: Vec<(String, String)>,
+}
+
+/// The relays the hubs `wallet` trusts name for mailboxes, each once.
+fn hub_relays(wallet: &WebWallet) -> Result<Vec<String>, Error> {
+    let mut relays = Vec::new();
+    for (_, info) in wallet.hubs()? {
+        relays.extend(info.mailbox_relays(wallet.network()));
+    }
+    Ok(mail::usable(relays))
+}
+
+/// The events `filter` asks of the relay at `url`.
+async fn ask(url: &str, filter: nostr::prelude::Filter) -> Result<Vec<Event>, String> {
+    let mut relay = Relay::connect(url, LOOK, None).await?;
+    Ok(relay.events(&filter, ANNOUNCEMENTS_HELD).await?.0)
+}
+
+impl Nostr {
+    pub fn set_relays(&self, relays: Vec<String>) {
+        *self.asked.borrow_mut() = mail::usable(relays);
+    }
+
+    /// Forget what a wallet that is closed or opened anew left.
+    pub fn reset(&self) {
+        *self.seen.borrow_mut() = Seen::default();
+        self.providers.borrow_mut().clear();
+        self.providers_next.set(None);
+    }
+
+    /// The swap providers found announced.
+    pub fn providers(&self) -> Vec<String> {
+        self.providers.borrow().clone()
+    }
+
+    /// The announcements of `role` on the relays asked, and those `more`,
+    /// the hubs' and the network's defaults, newest of each key first; none
+    /// if no relay answered.
+    async fn announcements(
+        &self,
+        wallet: &WebWallet,
+        role: Role,
+        more: &[String],
+    ) -> Option<Vec<Found>> {
+        let network = wallet.network().name();
+        let mut asked = self.asked.borrow().clone();
+        asked.extend(more.iter().cloned());
+        let relays = mail::announcing_relays(network, &asked, &hub_relays(wallet).ok()?);
+        if relays.is_empty() {
+            return None;
+        }
+        let looks = relays.iter().map(|url| ask(url, announce::filter(role)));
+        let answers: Vec<_> = join_all(looks).await.into_iter().flatten().collect();
+        if answers.is_empty() {
+            return None;
+        }
+        let events: Vec<Event> = answers.into_iter().flatten().collect();
+        Some(found::announced(&events, role, network, now()))
+    }
+
+    /// The hubs announced on Nostr that answer as the key that announced
+    /// them, on the relays `more` too: each with its URL and what its
+    /// announcement names it.
+    pub async fn hubs(
+        &self,
+        wallet: &WebWallet,
+        more: &[String],
+    ) -> Vec<(Option<String>, String, Info)> {
+        let Some(announced) = self.announcements(wallet, Role::Hub, more).await else {
+            return Vec::new();
+        };
+        let answers = found::answering(
+            announced,
+            |url| async move { within(ANSWER, wallet.hub_info(&url)).await?.ok() },
+            |info: &Info| info.nostr.as_deref(),
+        )
+        .await;
+        answers
+            .into_iter()
+            .map(|(service, url, info)| (service.announcement.name, url, info))
+            .collect()
+    }
+
+    /// Read the swap providers announced again if it is time. The providers
+    /// found are kept in memory only.
+    pub async fn refresh_providers(&self, wallet: &WebWallet) {
+        if self
+            .providers_next
+            .get()
+            .is_some_and(|next| Instant::now() < next)
+        {
+            return;
+        }
+        let Some(announced) = self.announcements(wallet, Role::Swaps, &[]).await else {
+            self.providers_next
+                .set(Some(Instant::now() + PROVIDERS_RETRY));
+            return;
+        };
+        self.providers_next
+            .set(Some(Instant::now() + PROVIDERS_EVERY));
+        let answers = found::answering(
+            announced,
+            |url| async move { within(ANSWER, wallet.provider_info(&url)).await?.ok() },
+            |info: &swaps::Info| info.nostr.as_deref(),
+        )
+        .await;
+        *self.providers.borrow_mut() = answers
+            .into_iter()
+            .map(|(_, url, _)| url.trim_end_matches('/').to_owned())
+            .collect();
+    }
+
+    /// The payments in the wallet's mailbox on the relays its hubs name,
+    /// taken as `Wallet::collect` takes them, each once, whatever relays hold
+    /// them: those taken, and what went wrong.
+    pub async fn collect_mail(&self, wallet: &WebWallet) -> (Vec<Received>, Vec<String>) {
+        let mut problems = Vec::new();
+        let relays = match hub_relays(wallet) {
+            Ok(relays) => relays,
+            Err(error) => return (Vec::new(), vec![error.to_string()]),
+        };
+        if relays.is_empty() {
+            return (Vec::new(), problems);
+        }
+        let Ok(secret) = SecretKey::from_slice(&wallet.mailbox_secret()) else {
+            return (Vec::new(), vec!["no mailbox key".into()]);
+        };
+        let keys = Keys::new(secret);
+        let (budget, at) = (Budget::usual(), now());
+        let looks = relays
+            .iter()
+            .map(|url| look(url, &keys, at, budget.clone()));
+        let mut events = std::collections::BTreeSet::new();
+        let mut answered = false;
+        for (url, looked) in relays.iter().zip(join_all(looks).await) {
+            match looked {
+                Ok((found, full)) => {
+                    answered = true;
+                    events.extend(found);
+                    if full {
+                        problems.push(format!("{url}: more mail than a look reads"));
+                    }
+                }
+                Err(error) => problems.push(error),
+            }
+        }
+        if !answered {
+            return (Vec::new(), problems);
+        }
+        let mail = mail::payments(events, &keys, &mut self.seen.borrow_mut(), at);
+        let mut received = Vec::new();
+        for mail in mail {
+            let Ok(id) = nostr::prelude::EventId::from_hex(&mail.id) else {
+                continue;
+            };
+            let Ok(payment) = serde_json::from_str::<Payment>(&mail.content) else {
+                self.seen.borrow_mut().insert(id);
+                continue;
+            };
+            match wallet.collect(&payment) {
+                Ok(Some(one)) => {
+                    self.seen.borrow_mut().insert(id);
+                    received.push(one);
+                }
+                // Less than the least taken, or taken before.
+                Ok(None) | Err(Error::AlreadyReceived) => self.seen.borrow_mut().insert(id),
+                // Perhaps once its hub is trusted: looked at again.
+                Err(_) => {}
+            }
+        }
+        (received, problems)
+    }
+}
+
+/// All of the mail of `keys` the relay at `url` holds, as a look reads it, and
+/// whether it holds more than that.
+async fn look(
+    url: &str,
+    keys: &Keys,
+    at: Timestamp,
+    budget: Budget,
+) -> Result<(std::collections::BTreeSet<Event>, bool), String> {
+    let mut relay = Relay::connect(url, LOOK, Some(keys.clone())).await?;
+    let mut looking = Looking::new(keys.public_key(), at, budget.clone());
+    loop {
+        let (page, _) = relay.events(&looking.page(), budget.left()).await?;
+        if let Some(full) = looking.answered(page, relay.elapsed(), relay.timeout()) {
+            return Ok((looking.into_events(), full));
+        }
+    }
+}
+
+/// Mail the payments `wallet` has due to their payees' mailboxes, on the
+/// relays their hubs name, and record how it went: a payment that no relay
+/// took is mailed again later.
+pub async fn deliver(wallet: &WebWallet) -> Result<Delivered, Error> {
+    let mut delivered = Delivered::default();
+    for due in wallet.due().await? {
+        let outcome = mail_one(&due).await;
+        wallet.mailed(&due.id, outcome.clone())?;
+        match outcome {
+            Ok(_) => delivered.mailed.push(due.id),
+            Err(why) => delivered.failed.push((due.id, why)),
+        }
+    }
+    Ok(delivered)
+}
+
+/// How many relays took the payment of `due`; an error says why none did.
+async fn mail_one(due: &licash_wallet::Due) -> Result<usize, String> {
+    let to = PublicKey::from_slice(&due.mailbox).map_err(|e| e.to_string())?;
+    let content = serde_json::to_string(&due.payment).map_err(|e| e.to_string())?;
+    // Mined here, 12 bits: a moment.
+    let wrapped =
+        mailbox::wrap(to, &content, &Keys::generate(), now()).map_err(|e| format!("{e:#}"))?;
+    let relays = mail::usable(due.relays.clone());
+    if relays.is_empty() {
+        return Err("its hub names no mailbox relay this page reaches".into());
+    }
+    let sends = relays.iter().map(|url| {
+        let wrapped = &wrapped;
+        async move {
+            Relay::connect(url, LOOK, None)
+                .await?
+                .publish(wrapped)
+                .await
+        }
+    });
+    let results = join_all(sends).await;
+    let taken = results.iter().filter(|r| r.is_ok()).count();
+    if taken > 0 {
+        return Ok(taken);
+    }
+    let size = mailbox::size(&wrapped);
+    Err(if size > COMMON_MAX_EVENT {
+        mailbox::too_large(size)
+    } else {
+        results
+            .into_iter()
+            .find_map(Result::err)
+            .unwrap_or_else(|| "no relay took the payment".into())
+    })
+}

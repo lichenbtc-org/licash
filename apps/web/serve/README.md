@@ -11,8 +11,12 @@ licash-web-serve --root apps/ui/dist/web --listen 127.0.0.1:8080 \
 `--root DIR` and `--listen ADDR` are required. The optional `--network` accepts
 `mutinynet`, `signet`, or `regtest`. Repeat `--hub URL` and `--provider URL` for
 multiple HTTP or HTTPS defaults. The wallet advertises these as defaults and
-lets users select their own endpoints. Use `--connect SRC` once per additional
-CSP source, such as `http://127.0.0.1:8340` for local testing.
+lets users select their own endpoints. Repeat `--relay URL` (`ws://` or
+`wss://`) for Nostr relays to look for announced hubs and providers on,
+listed as `relays` in `/config.json` when given. Use `--connect SRC` once per
+additional CSP source, such as `http://127.0.0.1:8340` or
+`ws://127.0.0.1:8080` for local testing; `connect-src` allows `https:`,
+`wss:`, `http://*.onion` and `ws://*.onion` already.
 `LICASH_WEB_ROOT`, `LICASH_WEB_LISTEN`, `LICASH_WEB_NETWORK`, `LICASH_WEB_ONION`,
 and `LICASH_WEB_HSTS` are environment equivalents.
 
@@ -25,7 +29,7 @@ when switching the whole directory.
 
 The CSP limits script and worker execution to this origin, permits WebAssembly,
 and blocks unlisted connection destinations. The wallet supports arbitrary HTTPS
-hubs and providers and HTTP onion endpoints, so those destinations remain
+hubs and providers, HTTP onion endpoints and `wss:` or onion relays, so those destinations remain
 available to any code that runs in the wallet. Trusted Types reduces DOM injection
 risk in supporting browsers. `frame-ancestors` and `X-Frame-Options` prevent
 framing and clickjacking. COOP isolates the wallet from cross-origin openers,

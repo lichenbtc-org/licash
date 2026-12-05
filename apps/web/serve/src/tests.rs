@@ -7,7 +7,7 @@ use tower::ServiceExt;
 
 use super::*;
 
-const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; connect-src 'self' https: http://*.onion; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types licash";
+const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; connect-src 'self' https: wss: http://*.onion ws://*.onion; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types licash";
 
 fn args(directory: &TempDir, options: &[&str]) -> Result<Args, clap::Error> {
     Args::try_parse_from(
@@ -92,8 +92,8 @@ async fn defaults_and_opt_in_headers() {
         "http://127.0.0.1:8340",
     ]);
     let csp = CSP.replace(
-        "http://*.onion;",
-        "http://*.onion wss://node.example http://127.0.0.1:8340;",
+        "ws://*.onion;",
+        "ws://*.onion wss://node.example http://127.0.0.1:8340;",
     );
     let response = request(&app, "/worker.js?private=ignored").await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -126,6 +126,10 @@ async fn generated_config_uses_ordered_public_defaults() {
         "http://example.onion",
         "--provider",
         "https://swap.example/api",
+        "--relay",
+        "wss://relay.example",
+        "--relay",
+        "ws://127.0.0.1:38390",
     ]);
     for (app, expected) in [
         (
@@ -134,6 +138,7 @@ async fn generated_config_uses_ordered_public_defaults() {
                 "network": "mutinynet",
                 "hubs": ["https://hub.example", "http://example.onion"],
                 "providers": ["https://swap.example/api"],
+                "relays": ["wss://relay.example", "ws://127.0.0.1:38390"],
             }),
         ),
         {
@@ -334,6 +339,11 @@ fn malformed_cli_values_fail_before_listening() {
         ["--hub", "https:///example.com"],
         ["--hub", "http://"],
         ["--provider", "no-url"],
+        ["--relay", "https://relay.example"],
+        ["--relay", "relay.example"],
+        ["--relay", "wss://user:pass@relay.example"],
+        ["--relay", "wss://relay.example/?a=b"],
+        ["--relay", "wss:///relay.example"],
         ["--provider", "https://user:pass@example.com"],
         ["--onion", "https://example.onion"],
         ["--onion", "http://example.com"],

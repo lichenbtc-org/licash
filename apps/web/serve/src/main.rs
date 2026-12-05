@@ -29,7 +29,7 @@ use tower_http::compression::CompressionLayer;
 use tracing_subscriber::EnvFilter;
 use url::Url;
 
-const CONNECT: &str = "connect-src 'self' https: http://*.onion";
+const CONNECT: &str = "connect-src 'self' https: wss: http://*.onion ws://*.onion";
 const CSP_START: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; ";
 const CSP_END: &str = "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types licash";
 
@@ -51,6 +51,11 @@ struct Args {
     /// Default swap provider URL (repeatable).
     #[arg(long = "provider", value_name = "URL", value_parser = default_endpoint)]
     providers: Vec<String>,
+    /// Nostr relay (ws:// or wss://) to look for hubs and swap providers
+    /// announced on, besides those the hubs name (repeatable). Add its origin
+    /// to --connect if the policy does not allow it already.
+    #[arg(long = "relay", value_name = "URL", value_parser = relay_url)]
+    relays: Vec<String>,
     /// HTTP onion service origin advertised in Onion-Location.
     #[arg(long, env = "LICASH_WEB_ONION", value_name = "ORIGIN", value_parser = onion_origin)]
     onion: Option<String>,
@@ -93,6 +98,28 @@ fn default_endpoint(raw: &str) -> Result<String> {
     Ok(raw.to_owned())
 }
 
+fn relay_url(raw: &str) -> Result<String> {
+    let (scheme, address) = raw.split_once("://").context("expected an absolute URL")?;
+    ensure!(
+        (scheme.eq_ignore_ascii_case("wss") || scheme.eq_ignore_ascii_case("ws"))
+            && !address.is_empty()
+            && !address.starts_with('/')
+            && !raw.contains('\\')
+            && !raw.chars().any(|ch| ch.is_whitespace() || ch.is_control()),
+        "expected an absolute ws:// or wss:// URL"
+    );
+    let url = Url::parse(raw)?;
+    ensure!(
+        url.host().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "expected a host and no credentials, query or fragment"
+    );
+    Ok(raw.to_owned())
+}
+
 fn onion_origin(raw: &str) -> Result<String> {
     let url = endpoint(raw)?;
     ensure!(
@@ -132,6 +159,8 @@ struct Config {
     network: Option<Network>,
     hubs: Vec<String>,
     providers: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    relays: Vec<String>,
 }
 
 struct Site {
@@ -155,6 +184,7 @@ fn router(args: Args) -> Result<Router> {
         network: args.network,
         hubs: args.hubs,
         providers: args.providers,
+        relays: args.relays,
     })?);
     let config_etag = format!("W/\"{:x}\"", Sha256::digest(&config));
     let mut csp = format!("{CSP_START}{CONNECT}");

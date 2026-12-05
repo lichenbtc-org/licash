@@ -12,17 +12,50 @@ hubs and swap providers on onion services too.
 
 ## What it does, and does not, yet
 
-- Hubs by URL, or from those the deploy names (`--hub`).
+- Hubs by URL, from those the deploy names (`--hub`), or found announced
+  on Nostr ("Find hubs"): a hub found is shown only if it answers at an
+  announced URL naming the key that announced it. Adding it is the
+  person's call.
 - Licash addresses: a payment to one at a hub both wallets trust is kept
-  there for the payee, who collects it from the hub's inbox. A payment
-  the hub does not keep is shown to hand over (copy and send it).
-- Lightning: pay and receive through swap providers, the deploy's
-  (`--provider`) and the user's own (Settings, Swap providers). LNURL-pay.
-- No Nostr yet: no hubs or providers found there, no mailbox. Payments to
-  a payee at another hub, and payments mailed to this wallet, need the
-  desktop or Android app for now.
-- No Bitcoin onchain, vaults, deposits or payouts: they need a chain
-  source and long-running work a tab does not give.
+  there for the payee, who collects it from the hub's inbox. The address
+  names the wallet's Nostr mailbox when a hub it trusts names relays. A
+  payment the hub does not keep is mailed to the payee's mailbox, on the
+  relays its hub names, at once; one no relay took is mailed again by the
+  rounds, and shown to hand over (copy and send it) meanwhile.
+- Payments mailed to the wallet's mailbox are collected, each once, with
+  those the hubs keep: every round (20 s) looks through the mailbox on the
+  relays the trusted hubs name.
+- Swap providers: the user's, the deploy's (`--provider`), and those
+  announced on Nostr that answer as the key that announced them, read at
+  most every 15 minutes and kept in memory only.
+- Lightning: pay and receive through those providers (Settings, Swap
+  providers lists the user's own). LNURL-pay.
+- Not yet: payments to a payee at another hub (cross-hub swaps), Bitcoin
+  onchain, vaults, deposits and payouts. They need the desktop or Android
+  app; the onchain ones also need a chain source and long-running work a
+  tab does not give.
+
+## Nostr
+
+Relays are reached from the worker over the browser's WebSocket, with
+licash-nostr's protocol code (announcements, gift wraps, paging) built
+without its relay client (`apps/web/core/src/relay.rs`). Nothing stays
+connected: a look or a publication connects, asks, and closes. Messages
+and the bytes one look takes are bounded as the native wallet's are; a
+relay that asks for authentication (NIP-42) is answered with the mailbox
+key.
+
+Relays used: those the trusted hubs name for mailboxes, the deploy's
+`--relay` ones (`relays` in `/config.json`), and the network's defaults
+(none on Regtest). A page reaches `wss://` relays, and `ws://` ones only
+on a local host or an onion service. The server's `connect-src` allows
+`wss:` and `ws://*.onion`; a `ws://` relay on a local host needs `--connect`.
+
+What is kept: nothing but by the wallet itself. A payment taken is
+recorded as received (so it is never taken twice, from any relay, after any
+restart), and one to mail as a delivery (`due`, `mailed`), tried again with
+a growing delay until a relay takes it or its hub's days to keep it pass.
+The mail already dealt with, and the providers found, are in memory only.
 
 ## Where it keeps the wallet
 
@@ -74,7 +107,8 @@ and what it cannot:
   page's own scripts, no inline script or `eval`; WebAssembly allowed),
   Trusted Types (only the worker's own URL is ever turned into script),
   and the view never writing HTML from data. `connect-src` must allow any
-  `https:` origin and `http://*.onion`, as hubs and providers are any.
+  `https:` origin and `http://*.onion`, as hubs and providers are any, and
+  `wss:` and `ws://*.onion`, as relays are.
 - **Clickjacking and window tricks**: `frame-ancestors 'none'`,
   `Cross-Origin-Opener-Policy: same-origin`.
 - **Leaks**: no referrer, no cookies or credentials sent to hubs and
@@ -97,6 +131,10 @@ and what it cannot:
 - Onion hubs and providers are reached from the page as any other: an
   `https://` page may fetch `http://*.onion`. Served as an onion service
   itself (`--onion`, `Onion-Location`), the page stays within Tor.
+- Relays: a `ws://` relay on an onion service works only from a page served
+  by an onion service (`--onion`); from an `https://` page only `wss://`
+  relays do, and the network's default relays are `wss://`. Hubs that name
+  only onion relays are mailed and read from the onion page.
 - Tor Browser keeps no OPFS: the wallet is "Not saved" there. Write the
   24 words down before receiving anything.
 
@@ -123,4 +161,6 @@ apps/web/core/Cargo.toml`). `apps/web/e2e/run.sh` drives two web wallets
 in Chromium against the regtest stack of `apps/e2e`: created under a
 password, paid and paying over Lightning, paying each other at one hub,
 unlocked after a reload, refused in a second tab, with no content
-security policy violation. CI runs both.
+security policy violation, then hubs and providers found announced on
+Nostr, and a payment mailed to a web wallet (by a helper test of
+`apps/e2e`) collected, the wallet's code naming its mailbox. CI runs both.

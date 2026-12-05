@@ -11,10 +11,33 @@ mod metadata;
 )]
 mod views;
 
+// Nostr's side, apart from the WebSocket: tested natively.
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
+mod found;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
+mod mail;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
+mod wire;
+
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+mod clock;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 mod fetch;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+mod nostr_ops;
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
 mod operations;
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+mod relay;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 mod worker;
 

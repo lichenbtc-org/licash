@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 use crate::{
     fetch::Fetch,
     metadata::{self, Metadata, Stored},
+    nostr_ops::Nostr,
     operations::{self as ops, WebWallet},
     views::*,
 };
@@ -63,6 +64,8 @@ struct Worker {
     deploy_hubs: Vec<String>,
     deploy_providers: Vec<String>,
     user_providers: Vec<String>,
+    // What Nostr found or took, while a wallet is open.
+    nostr: Rc<Nostr>,
     problem: Option<String>,
     revision: u64,
     relearned: Option<Instant>,
@@ -70,7 +73,9 @@ struct Worker {
 
 impl Worker {
     fn provider_list(&self) -> Vec<String> {
-        merge_providers(&self.user_providers, &self.deploy_providers)
+        // The person's, the deploy's, then those announced on Nostr.
+        let known = merge_providers(&self.user_providers, &self.deploy_providers);
+        merge_providers(&known, &self.nostr.providers())
     }
 
     fn state(&self) -> Value {
@@ -104,6 +109,7 @@ impl Worker {
         self.user_providers = settings;
         self.problem = None;
         self.relearned = None;
+        self.nostr.reset();
     }
 
     fn close(&mut self) {
@@ -112,6 +118,7 @@ impl Worker {
         self.user_providers.clear();
         self.problem = None;
         self.relearned = None;
+        self.nostr.reset();
     }
 }
 
@@ -221,7 +228,8 @@ pub async fn round() {
         }
         due
     });
-    let (progress, problem) = ops::round(&wallet, relearn).await;
+    let nostr = WORKER.with_borrow(|worker| worker.nostr.clone());
+    let (progress, problem) = ops::round(&wallet, &nostr, relearn).await;
     WORKER.with_borrow_mut(|worker| {
         if progress || worker.problem != problem {
             worker.revision = worker.revision.saturating_add(1);
@@ -371,7 +379,11 @@ fn unlock(password: String) -> Result<(), Failure> {
     Ok(())
 }
 
-fn configure(hubs: Vec<String>, providers: Vec<String>) -> Result<(), Failure> {
+fn configure(
+    hubs: Vec<String>,
+    providers: Vec<String>,
+    relays: Vec<String>,
+) -> Result<(), Failure> {
     let hubs = hubs
         .iter()
         .map(|u| hub_url(u))
@@ -383,6 +395,7 @@ fn configure(hubs: Vec<String>, providers: Vec<String>) -> Result<(), Failure> {
     WORKER.with_borrow_mut(|worker| {
         worker.deploy_hubs = merge_providers(&[], &hubs);
         worker.deploy_providers = merge_providers(&[], &providers);
+        worker.nostr.set_relays(relays);
     });
     Ok(())
 }
@@ -426,9 +439,11 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
     let w = || current_wallet();
     let providers = || WORKER.with_borrow(Worker::provider_list);
     let deploy = || WORKER.with_borrow(|worker| worker.deploy_hubs.clone());
+    let nostr = || WORKER.with_borrow(|worker| worker.nostr.clone());
     calls! {
         "state" false () => WORKER.with_borrow(Worker::state);
-        "configure" true (hubs: Vec<String>, providers: Vec<String>) => configure(hubs, providers)?;
+        "configure" true (hubs: Vec<String>, providers: Vec<String>, relays: Option<Vec<String>>) =>
+            configure(hubs, providers, relays.unwrap_or_default())?;
         "create" true (network: Network, password: Option<String>) => make_wallet(network, password, None)?;
         "restore" true (network: Network, words: String, password: Option<String>) => make_wallet(network, password, Some(words))?;
         "unlock" true (password: String) => unlock(password)?;
@@ -459,11 +474,9 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             let url = hub_url(&url)?;
             Hub::of(url.clone(), &wallet.add_hub(&url).await?, wallet.network())
         };
-        "discover_hubs" false () => ops::discover(w()?.as_ref(), &deploy()).await;
-        "find_hubs" false (relays: Vec<String>) => {
-            drop(relays);
-            ops::discover(w()?.as_ref(), &deploy()).await
-        };
+        "discover_hubs" false () => ops::discover(w()?.as_ref(), &deploy(), &nostr(), &[]).await;
+        "find_hubs" false (relays: Vec<String>) =>
+            ops::discover(w()?.as_ref(), &deploy(), &nostr(), &relays).await;
         "balance" false () => ops::balance(w()?.as_ref())?;
         "history" false () => ops::history(w()?.as_ref())?;
         "payment_code" false (amount_msat: Option<u64>) => ops::payment_code(w()?.as_ref(), amount_msat)?;
@@ -473,7 +486,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             ops::pay(w()?.as_ref(), &code, amount_msat, note, share).await?;
         "receive" true (payment: String, trust: bool) => ops::receive(w()?.as_ref(), &payment, trust).await?;
         "collect" true () => {
-            let (received, errors) = ops::collect(w()?.as_ref()).await?;
+            let (received, errors) = ops::collect(w()?.as_ref(), &nostr()).await?;
             let problem = (!errors.is_empty()).then(|| errors.join("\n"));
             WORKER.with_borrow_mut(|worker| worker.problem = problem);
             received

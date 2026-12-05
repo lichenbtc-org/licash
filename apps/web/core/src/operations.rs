@@ -3,7 +3,7 @@
 use licash_wallet::{Background, Error, Msat, Payable, PaymentCode, PaymentNote, Wallet};
 use serde_json::{json, Value};
 
-use crate::{fetch::Fetch, views::*};
+use crate::{fetch::Fetch, nostr_ops::Nostr, views::*};
 
 pub type WebWallet = Wallet<Fetch>;
 pub const NO_PAYER: &str = "no swap provider pays Lightning invoices from a hub you trust now";
@@ -16,20 +16,43 @@ pub fn hubs(wallet: &WebWallet) -> Result<Vec<Hub>, Failure> {
         .collect())
 }
 
-pub async fn discover(wallet: &WebWallet, deploy: &[String]) -> Vec<FoundHub> {
+/// The hubs the deploy names that answer, then those announced on Nostr
+/// (also on the relays `relays`) that answer as the key that announced them,
+/// each hub once.
+pub async fn discover(
+    wallet: &WebWallet,
+    deploy: &[String],
+    nostr: &Nostr,
+    relays: &[String],
+) -> Vec<FoundHub> {
     let mut found = Vec::new();
+    let mut addresses = Vec::new();
     for url in deploy {
         if let Ok(info) = wallet.hub_info(url).await {
-            let name = url::Url::parse(url)
-                .ok()
-                .and_then(|u| u.host_str().map(str::to_owned));
+            addresses.push(info.address);
             found.push(FoundHub {
-                name,
+                name: host(url),
                 hub: Hub::of(url.clone(), &info, wallet.network()),
             });
         }
     }
+    for (name, url, info) in nostr.hubs(wallet, relays).await {
+        if addresses.contains(&info.address) {
+            continue;
+        }
+        addresses.push(info.address);
+        found.push(FoundHub {
+            name: name.or_else(|| host(&url)),
+            hub: Hub::of(url, &info, wallet.network()),
+        });
+    }
     found
+}
+
+fn host(url: &str) -> Option<String> {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
 }
 
 pub fn balance(wallet: &WebWallet) -> Result<Balance, Failure> {
@@ -109,7 +132,7 @@ pub fn payment_code(wallet: &WebWallet, amount_msat: Option<u64>) -> Result<Code
         .into_iter()
         .map(|(url, _)| url)
         .collect::<Vec<_>>();
-    let mut code = without_mailbox(wallet.payment_code(&hubs)?);
+    let mut code = wallet.payment_code(&hubs)?;
     code.amount = amount_msat.filter(|n| *n != 0).map(Msat::from_msat);
     Ok(code.into())
 }
@@ -187,7 +210,23 @@ pub async fn pay(
     let paid = wallet
         .pay_code_saying(&hub, &code, amount, &PaymentNote { text, from: None })
         .await?;
-    let handover = if paid.kept {
+    // A payment its hub does not keep is mailed to its payee's mailbox at
+    // once, if the code names one; else, or if no relay takes it, mailed
+    // again by the rounds, and handed over meanwhile.
+    let (mut delivered, mut undelivered) = (false, None);
+    if !paid.kept {
+        match crate::nostr_ops::deliver(wallet).await {
+            Ok(mailing) => {
+                delivered = mailing.mailed.contains(&paid.id);
+                undelivered = mailing
+                    .failed
+                    .into_iter()
+                    .find_map(|(id, why)| (id == paid.id).then_some(why));
+            }
+            Err(error) => undelivered = Some(error.to_string()),
+        }
+    }
+    let handover = if paid.kept || delivered {
         None
     } else {
         Some(serde_json::to_string(&paid.payment).map_err(Failure::failed)?)
@@ -197,8 +236,9 @@ pub async fn pay(
         amount_msat: amount.msat(),
         hub,
         kept: paid.kept,
+        delivered,
         handover,
-        ..Paid::default()
+        undelivered,
     })
 }
 
@@ -219,16 +259,23 @@ pub async fn receive(wallet: &WebWallet, payment: &str, trust: bool) -> Result<A
     ))
 }
 
-pub async fn collect(wallet: &WebWallet) -> Result<(Vec<Activity>, Vec<String>), Failure> {
+pub async fn collect(
+    wallet: &WebWallet,
+    nostr: &Nostr,
+) -> Result<(Vec<Activity>, Vec<String>), Failure> {
     if wallet.hubs()?.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
-    let inbox = wallet.collect_inbox().await?;
+    let mut inbox = wallet.collect_inbox().await?;
     let mut errors: Vec<_> = inbox
         .failed
         .into_iter()
         .map(|(hub, reason)| format!("{hub}: {reason}"))
         .collect();
+    // Then the mailbox: what hubs did not keep for the wallet, mailed to it.
+    let (mailed, problems) = nostr.collect_mail(wallet).await;
+    errors.extend(problems.into_iter().map(|p| format!("mailbox: {p}")));
+    inbox.received.extend(mailed);
     if !inbox.received.is_empty() {
         if let Err(error) = wallet.unlink().await {
             errors.push(error.to_string());
@@ -440,7 +487,7 @@ fn snapshot(wallet: &WebWallet) -> Result<Value, Failure> {
     ]))
 }
 
-pub async fn round(wallet: &WebWallet, relearn: bool) -> (bool, Option<String>) {
+pub async fn round(wallet: &WebWallet, nostr: &Nostr, relearn: bool) -> (bool, Option<String>) {
     let _background = Background::enter();
     let mut errors = Vec::new();
     let before = snapshot(wallet);
@@ -464,13 +511,22 @@ pub async fn round(wallet: &WebWallet, relearn: bool) -> (bool, Option<String>) 
         }
         Err(error) => errors.push(error.to_string()),
     }
-    match collect(wallet).await {
+    match collect(wallet, nostr).await {
         Ok((received, failed)) => {
             changed |= !received.is_empty();
             errors.extend(failed);
         }
         Err(error) => errors.push(error.to_string()),
     }
+    // Payments owed mailboxes that no relay took yet, or that their payees
+    // did not collect from hubs in time (the wallet's own records say which).
+    if wallet.delivering().is_ok_and(|due| due > 0) {
+        match crate::nostr_ops::deliver(wallet).await {
+            Ok(mailing) => changed |= !mailing.mailed.is_empty(),
+            Err(error) => errors.push(error.to_string()),
+        }
+    }
+    nostr.refresh_providers(wallet).await;
     match (before, snapshot(wallet)) {
         (Ok(before), Ok(after)) => changed |= before != after,
         (Err(error), _) | (_, Err(error)) => errors.push(error.to_string()),

@@ -18,15 +18,15 @@ async function config() {
   try {
     const response = await fetch("/config.json", { mode: "same-origin", credentials: "omit" });
     if (response.ok) {
-      const { hubs, providers } = await response.json();
+      const { hubs, providers, relays } = await response.json();
       const strings = (value: unknown) =>
         Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : [];
-      return { hubs: strings(hubs), providers: strings(providers) };
+      return { hubs: strings(hubs), providers: strings(providers), relays: strings(relays) };
     }
   } catch {
     // The deploy's defaults are optional.
   }
-  return { hubs: [], providers: [] };
+  return { hubs: [], providers: [], relays: [] };
 }
 
 async function catchUp() {

@@ -17,6 +17,11 @@ crate-type = ["cdylib", "rlib"]
 licash = { path = "../../../crates/licash" }
 licash-api = { path = "../../../crates/licash-api" }
 licash-wallet = { path = "../../../crates/licash-wallet" }
+# The Nostr protocol alone (announcements, mailboxes): the relays are reached
+# over the browser's WebSocket (src/relay.rs).
+licash-nostr = { path = "../../nostr", default-features = false }
+nostr = { version = "=0.45.9", default-features = false, features = ["std", "os-rng"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 bip39 = { version = "2.2", features = ["zeroize"] }
 argon2 = { version = "0.5", features = ["zeroize"] }
 chacha20poly1305 = "0.10"
@@ -31,12 +36,15 @@ zeroize = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1.54", features = ["rt", "macros"] }
 
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
 getrandom = { version = "0.2", features = ["js"] }
+getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 console_error_panic_hook = "0.1"
 js-sys = "0.3"
 send_wrapper = { version = "0.6", features = ["futures"] }
+universal-time = "0.3"
 sqlite-wasm-rs = "0.5.5"
 sqlite-wasm-vfs = "0.2"
 tokio = { version = "1.54", features = ["sync"] }
@@ -46,13 +54,19 @@ web-time = "1"
 web-sys = { version = "0.3", features = [
   "AbortController",
   "AbortSignal",
+  "BinaryType",
+  "CloseEvent",
+  "Event",
   "Headers",
+  "MessageEvent",
+  "Performance",
   "ReferrerPolicy",
   "Request",
   "RequestCredentials",
   "RequestInit",
   "RequestMode",
   "Response",
+  "WebSocket",
   "WorkerGlobalScope",
 ] }
 
