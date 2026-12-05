@@ -3,6 +3,7 @@
 // an Activity handle); a desktop's puts recent activity beside the balance.
 
 import { useState } from "preact/hooks";
+import { VaultStepCard, useVaultStep } from "./vaults";
 import { ConnectionDot, useAnswer, useCore, useDesktop } from "./app";
 import { ActivityRow } from "./activity";
 import { NotSaved } from "./browser-controls";
@@ -25,6 +26,7 @@ export function Home(props: { state: HostState }) {
   const balance = useAnswer<Balance>("balance");
   const history = useAnswer<Activity[]>("history");
   const next = nextStep(balance);
+  const vaultNext = useVaultStep();
   const [moveFailure, setMoveFailure] = useState<string | null>(null);
   const total = balance ? satsOf(balance.notes_msat) + balance.onchain : null;
   const move = async () => {
@@ -48,7 +50,8 @@ export function Home(props: { state: HostState }) {
       )}
       {balance && balance.notes_pending_msat > 0 ? <p class="quiet center">{msat(balance.notes_pending_msat)} on its way</p> : null}
       <TestOnly network={props.state.network} />
-      {next ? (
+      {core.caps.vaults && vaultNext ? <VaultStepCard next={vaultNext} /> : null}
+      {!core.caps.vaults && next ? (
         <StepCard icon="bitcoin" title={`${sat(next.coin)} onchain`} sub={core.caps.vaults ? NOT_IN_BALANCE : NO_VAULTS} testid="next-step">
           {core.caps.holdings ? <Button label="See it" kind="quiet" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="next-step-go" /> : null}
           {!core.caps.holdings && core.caps.onchain ? <Button label="Move to Licash" kind="quiet" onClick={move} testid="move" /> : null}

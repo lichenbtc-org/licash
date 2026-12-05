@@ -1707,3 +1707,119 @@ textarea:focus {
   padding: 10px 0;
   min-width: 0;
 }
+
+/* Vaults */
+.vault {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-bottom: 1px solid var(--outline-var, rgba(128, 128, 128, 0.2));
+}
+.vault:last-child {
+  border-bottom: none;
+}
+.vault-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 16px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  min-width: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.vault-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--on-var);
+}
+.vault-mark.primary,
+.vault-state.primary {
+  color: var(--primary);
+}
+.vault-mark.tertiary,
+.vault-state.tertiary {
+  color: var(--tertiary, var(--primary));
+}
+.vault-mark.error,
+.vault-state.error {
+  color: var(--error);
+}
+.vault-state {
+  flex: none;
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: var(--on-var);
+}
+.vault-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 16px 12px;
+  min-width: 0;
+}
+.vault-body .wrap,
+.vault-body .mono {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.vault-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+}
+.bar {
+  width: calc(100% - 32px);
+  margin: 0 16px 8px;
+  height: 6px;
+  accent-color: var(--primary);
+}
+.split {
+  display: flex;
+  height: 12px;
+  border-radius: 6px;
+  overflow: hidden;
+  margin: 4px 0;
+  background: var(--card);
+}
+.split-pool {
+  background: var(--primary);
+}
+.split-mine {
+  background: var(--tertiary, var(--primary));
+  opacity: 0.7;
+}
+.split-hub {
+  background: var(--secondary, var(--on-var));
+  opacity: 0.6;
+}
+.link {
+  align-self: flex-start;
+  border: none;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.fund-code {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  padding: 16px;
+  min-width: 0;
+}
+.fund-code > * {
+  max-width: 240px;
+}
+.fund-code .copy {
+  max-width: 100%;
+}

@@ -1,0 +1,797 @@
+// Vaults (desktop): setting one up, funding it, how it protects, closing it
+// and forcing it closed, the exits and the consent they need, and the
+// recoveries that claim for them. After Android's Protect.kt, Funding.kt,
+// Coverage.kt and Setup.kt; the words are Android's.
+
+import { useState } from "preact/hooks";
+import { useAction } from "./action";
+import { useAnswer, useCore, useDesktop, useHostState } from "./app";
+import { digits, host, msat, sat, shortHost } from "./format";
+import { Button, Copy, Entry, Field, Group, Info, Line, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
+import { useAdvanced } from "./prefs";
+import { useRouter } from "./router";
+import {
+  FIRST_DEPOSIT,
+  SETUP_STEPS,
+  balanceHub,
+  blockSeconds,
+  blocksSpan,
+  checkInHours,
+  consentProblem,
+  cover,
+  costOf,
+  costShare,
+  depositSplit,
+  exitNeedsYou,
+  exitSays,
+  forceFeeWarnings,
+  forcing,
+  fundingStage,
+  hasVault,
+  hubCover,
+  isLive,
+  markOf,
+  marginOf,
+  notOffered,
+  safetyStatus,
+  setupStep,
+  stageSays,
+  suggestProtecting,
+  transferred,
+  vaultStep,
+  type FundingStage,
+  type Next,
+} from "./vault-logic";
+import type {
+  Balance,
+  Code,
+  Contract,
+  ContractInspection,
+  ContractOffer,
+  ContractQuote,
+  ContractSafety,
+  DisputeTrial,
+  ExitConsent,
+  ForceCloseFees,
+  Holding,
+  Hub,
+  Notes,
+  PaidContractQuote,
+  Recovery,
+} from "./types";
+
+const VAULT_MEANS = "A vault locks bitcoin onchain beside yours at a hub. If the hub ever stops, the app claims what you hold there from it, up to what the vault covers.";
+const MOCK = "This vault is a test one: it protects nothing.";
+const PAY_WITH_NOTES = "Pay for your vault from your balance: no deposit needed. A swap provider turns part of it into the vault's coin, and the vault opens on it by itself.";
+const SETUP_TAKES = "A few minutes, then a confirmation onchain";
+const LOCK_MEANS =
+  "The bitcoin your vault locks onchain, mostly the hub's. The payout pool is what a recovery can pay your notes from, up to the vault's cap. Your reserve pays a recovery's Bitcoin fees and otherwise comes back to you. The hub's reserve is yours too if the hub answers a recovery and fails to back its answer.";
+
+/** The chain's height as far as the wallet says (0 while unknown). */
+export function useHeight(): number {
+  return useHostState()?.scan?.height ?? 0;
+}
+
+/** Home's next step about vaults, from what the wallet answers; null when none or not asked yet. */
+export function useVaultStep(): Next | null {
+  const core = useCore();
+  const height = useHeight();
+  const balance = useAnswer<Balance>("balance");
+  const contracts = useAnswer<Contract[]>("contracts");
+  const hubs = useAnswer<Hub[]>("hubs");
+  const holdings = useAnswer<Holding[]>("holdings");
+  const notes = useAnswer<Notes[]>("notes");
+  const offer = useAnswer<ContractOffer | null>("contract_offer");
+  if (!core.caps.vaults || !balance) return null;
+  // Not told yet which vaults there are: only what is onchain can be said.
+  if (!contracts || !hubs) return balance.onchain > 0 ? { type: "onchain", coin: balance.onchain, why: null } : null;
+  const why = offer?.type === "not_offered" ? offer.why : null;
+  let protect: Extract<Next, { type: "protect" }> | null = null;
+  for (const hub of hubs) {
+    const c = hubCover(hub.url, holdings?.find((h) => h.hub === hub.url), contracts, notes ?? []);
+    if (suggestProtecting(c, hub, null)) {
+      protect = { type: "protect", hub: hub.url, missing: c.missing, first: !hasVault(contracts) };
+      break;
+    }
+  }
+  const step = vaultStep({ contracts, balance, offered: offer?.type === "quoted", why, height, protect });
+  if (step) return step;
+  // No vault yet, nothing held: Home guides the first funding.
+  return hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0 ? { type: "fund" } : null;
+}
+
+/** What a step says: its title, a line under it and its button (NextStep.kt `stepWords`). */
+export function stepWords(next: Next): { title: string; line: string; action: string } {
+  switch (next.type) {
+    case "fund":
+      return { title: "Set up your vault", line: "Send bitcoin to open it. It protects what you hold.", action: "Continue" };
+    case "confirm":
+      return { title: "Your bitcoin arrived", line: "Open a vault for it to pay with it, protected.", action: "Review" };
+    case "onchain":
+      return { title: `${sat(next.coin)} onchain`, line: notOffered(next.why, shortHost), action: "See it" };
+    case "renew":
+      return { title: `Your vault at ${shortHost(next.hub)} ends in ${blocksSpanOf(next.blocks)}`, line: "Open a new one to stay protected.", action: "Renew" };
+    case "protect":
+      return {
+        title: `${sat(next.missing)} at ${shortHost(next.hub)} not protected`,
+        line: next.first ? "Open a vault paid from your balance: no deposit needed." : "Beyond your vault, you trust the hub.",
+        action: "Protect",
+      };
+  }
+}
+
+const blocksSpanOf = (blocks: number) => blocksSpan(blocks);
+
+/** Home's card for a vault step, its button going where the step says. */
+export function VaultStepCard(props: { next: Next }) {
+  const router = useRouter();
+  const words = stepWords(props.next);
+  const go = () => {
+    const n = props.next;
+    if (n.type === "fund") router.push({ page: "vaults", sub: "fund" });
+    else if (n.type === "onchain") router.push({ page: "money", sub: "onchain" });
+    else router.push({ page: "vaults", sub: "protect" });
+  };
+  return (
+    <StepCard icon={props.next.type === "onchain" ? "bitcoin" : "shield"} title={words.title} sub={words.line} testid="next-step">
+      <Button label={words.action} kind="quiet" onClick={go} testid="next-step-go" />
+    </StepCard>
+  );
+}
+
+// ---- The page ----
+
+export function Vaults() {
+  const router = useRouter();
+  const sub = router.route.sub;
+  if (sub === "fund") return <Fund />;
+  if (sub === "protect") return <Protect />;
+  return (
+    <main class="page" data-testid="vaults">
+      <TopBar title="Vaults" back={() => router.pop()}>
+        <Info title="Vaults" text={VAULT_MEANS} />
+      </TopBar>
+      <VaultCards />
+      <Group>
+        <Entry title="Open a vault" sub="Protect what a hub holds for you" icon="shield" onClick={() => router.push({ page: "vaults", sub: "protect" })} testid="open-vault" />
+      </Group>
+      <Exits />
+    </main>
+  );
+}
+
+// ---- Cards ----
+
+/** The vaults, one card each, those protecting first; nothing while there are none. */
+export function VaultCards() {
+  const contracts = useAnswer<Contract[]>("contracts");
+  const recoveries = useAnswer<Recovery[]>("recoveries");
+  if (!contracts) return null;
+  const order = (c: Contract) => (isLive(c) ? 0 : c.state.type === "ending" ? 1 : 2);
+  const shown = [...contracts].sort((a, b) => order(a) - order(b) || b.created_at - a.created_at);
+  if (!shown.length) {
+    return (
+      <Group title="Your vaults">
+        <p class="empty" data-testid="no-vaults">No vaults yet</p>
+      </Group>
+    );
+  }
+  return (
+    <Group title="Your vaults">
+      {shown.map((c) => (
+        <VaultCard key={c.id} c={c} recovery={recoveries?.find((r) => r.id === c.id) ?? null} />
+      ))}
+    </Group>
+  );
+}
+
+type Sheets = "end" | "force" | "allow" | "giveup" | null;
+
+/** A vault in a row, how much it covers, how long it has left and where it stands; a tap unfolds the rest. */
+function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
+  const { c, recovery } = props;
+  const state = useHostState();
+  const [advanced] = useAdvanced();
+  const height = useHeight();
+  const secs = blockSeconds(state?.network ?? null);
+  const [open, setOpen] = useState(false);
+  const [sheet, setSheet] = useState<Sheets>(null);
+  const [planning, setPlanning] = useState(false);
+  const here = cover(c, height, secs);
+  const forced = props.recovery ? forcing(props.recovery, height, secs) : null;
+  const step = c.step ? setupStep(c.step) : null;
+  const plan = useAnswer<ContractSafety>("contract_safety", { id: c.id }, open && !recovery ? 1 : 0);
+  const details = useAnswer<ContractInspection>("contract_inspection", { id: c.id }, open ? 1 : 0);
+  const tone = forced ? (forced.failed ? "error" : "tertiary") : here.failed ? "error" : here.on ? "primary" : "muted";
+  const cost = costOf(c);
+  return (
+    <div class="vault" data-testid="contract">
+      <button class="vault-head" onClick={() => setOpen(!open)} aria-expanded={open} data-testid="contract-toggle">
+        <span class={`vault-mark ${tone}`} aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+            <path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3z" opacity={here.on || forced ? 1 : 0.45} />
+          </svg>
+        </span>
+        <span class="entry-text">
+          <span class="entry-title">Up to {sat(c.cap)}</span>
+          {(forced?.says ?? step?.says ?? here.left) ? (
+            <span class="entry-sub wrap" data-testid={step ? "contract-step" : undefined}>
+              {forced?.says ?? step?.says ?? here.left}
+            </span>
+          ) : null}
+          {c.transfer && !forced && step ? (
+            <span class="entry-sub wrap" data-testid="contract-transfer">
+              {transferred(c.transfer, c.step?.type === "preparing")}
+            </span>
+          ) : null}
+        </span>
+        <span class={`vault-state ${tone}`} data-testid="contract-state">
+          {forced?.stands ?? here.stands}
+        </span>
+      </button>
+      {step ? <progress class="bar" value={step.done} max={SETUP_STEPS} aria-label="Setting up" /> : null}
+      {here.runs && !recovery && c.mock ? (
+        <p class="hint error" data-testid="worth">
+          {MOCK}
+        </p>
+      ) : null}
+      {open ? (
+        <div class="vault-body">
+          {recovery ? (
+            <Forced r={recovery} advanced={advanced} height={height} secs={secs} sheet={(s) => setSheet(s)} />
+          ) : (
+            <>
+              {c.state.type === "failed" ? <Line label="Why" value={c.state.reason} /> : null}
+              {here.on ? <Line label="Covers now" value={msat(c.covers_msat)} testid="covers" /> : null}
+              {here.ends ? <Line label="Ends by itself in" value={here.ends} /> : null}
+              {!here.failed ? (
+                cost ? (
+                  <>
+                    <Line label="Cost" value={sat(cost.cost)} quiet={costShare(c.cap, cost.cost)} />
+                    {cost.reserve > 0 ? <Line label="Reserve, stays yours" value={sat(cost.reserve)} testid="contract-reserve" /> : null}
+                  </>
+                ) : (
+                  <Line label="Paid" value={sat(c.price)} testid="contract-paid" />
+                )
+              ) : null}
+              {c.funded > 0 && !here.failed ? <Line label="You funded" value={`${sat(c.funded)} · ${c.funded_received ? "in your balance" : "on its way"}`} testid="contract-funded" /> : null}
+              {here.held && plan ? (
+                <>
+                  <Line label="Recovery planning" value={safetyStatus(plan, height)} testid="planning" />
+                  <button class="link" onClick={() => setPlanning(true)} data-testid="planning-more">
+                    About recovery planning
+                  </button>
+                </>
+              ) : null}
+              {advanced ? (
+                <>
+                  <Line label="Paid from" value={`A coin of ${sat(c.paid_from)}`} />
+                  <Line label="Protects until" value={`Block ${digits(c.protects_until)}`} />
+                  <Line label="Closes at" value={`Block ${digits(c.closes_at)}`} />
+                  {c.funding ? <Line label="Funding" value={<span class="mono">{c.funding.slice(0, 16)}…</span>} /> : null}
+                  <Line label="Id" value={<span class="mono">{c.id.slice(0, 16)}…</span>} />
+                </>
+              ) : null}
+              {here.held ? (
+                <div class="vault-actions">
+                  <Button label="Close vault" kind="quiet" small onClick={() => setSheet("end")} testid="close-contract" />
+                  {advanced && here.on ? <Button label="Force close vault" kind="danger" small onClick={() => setSheet("force")} testid="force-close" /> : null}
+                </div>
+              ) : null}
+            </>
+          )}
+          {details ? <Layout info={details} ended={!(here.held || here.runs)} /> : null}
+        </div>
+      ) : null}
+      {sheet === "end" ? <EndSheet c={c} height={height} secs={secs} close={() => setSheet(null)} /> : null}
+      {sheet === "force" ? <ForceSheet c={c} close={() => setSheet(null)} /> : null}
+      {sheet === "allow" && recovery ? <AllowFeeSheet r={recovery} close={() => setSheet(null)} /> : null}
+      {sheet === "giveup" && recovery ? <GiveUpSheet r={recovery} close={() => setSheet(null)} /> : null}
+      {planning && plan ? (
+        <Sheet title="Recovery planning" close={() => setPlanning(false)}>
+          <Line label="Your exit margin" value={`${plan.exit_margin} blocks`} />
+          <Line label="During a forced close" value={`Come online at least every ${checkInHours(plan.challenge_window, secs)} hours`} />
+          <Say text={`Planning only. Start earlier for confirmation time. Stay online: the wallet checks the hub's proof and must challenge a bad one within ${plan.challenge_window} blocks.`} />
+        </Sheet>
+      ) : null}
+    </div>
+  );
+}
+
+/** A vault's lock and the rest of what was signed; once `ended`, as it was. */
+function Layout(props: { info: ContractInspection; ended: boolean }) {
+  const { info } = props;
+  const [technical, setTechnical] = useState(false);
+  const parts = [
+    ["Payout pool", info.payout_pool, "pool"],
+    ["Your reserve", info.holder_reserve, "mine"],
+    ["Hub reserve", info.hub_reserve, "hub"],
+  ] as const;
+  const lock = (
+    <>
+      <div class="line">
+        <span class="label">
+          {props.ended ? "Was locked onchain" : "Locked onchain"} <Info title="Locked onchain" text={LOCK_MEANS} />
+        </span>
+        <span class="value" data-testid="contract-locked">
+          {sat(info.locked)}
+        </span>
+      </div>
+      <div class="split" data-testid="contract-split" role="img" aria-label="How the lock splits">
+        {parts.map(([label, amount, tone]) => (amount > 0 ? <span key={label} class={`split-${tone}`} style={{ flex: amount }} /> : null))}
+      </div>
+      {parts.map(([label, amount]) => (
+        <Line key={label} label={label} value={sat(amount)} />
+      ))}
+      {info.claim_limit < info.payout_pool ? <Line label="Maximum claim" value={sat(info.claim_limit)} /> : null}
+    </>
+  );
+  return (
+    <>
+      {props.ended ? null : lock}
+      <button class="link" onClick={() => setTechnical(!technical)} data-testid="contract-technical">
+        {technical ? "Hide technical details" : "Technical details"}
+      </button>
+      {technical ? (
+        <>
+          {props.ended ? lock : null}
+          <Line label="Type" value="Native corrected" />
+          <Line label="Graph version" value={digits(info.graph_version)} />
+          <Line label="Claim note limit" value={digits(info.note_limit)} />
+          <Line label="Denominations (sat)" value={info.denominations.map(digits).join(", ")} />
+          <Line label="Keyset" value={<span class="mono wrap">{info.keyset}</span>} />
+          <Line label="Hub program" value={<span class="mono wrap">{info.program}</span>} />
+          <p class="mono wrap">{info.address}</p>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+/** A vault forced closed, unfolded: what it claimed, what stopped it, giving it up, a higher fee. */
+function Forced(props: { r: Recovery; advanced: boolean; height: number; secs: number; sheet: (s: Sheets) => void }) {
+  const { r } = props;
+  const plain = forcing(r, props.height, props.secs);
+  const short = (v: string | null) => (v ? <span class="mono">{v.slice(0, 16)}…</span> : null);
+  return (
+    <>
+      <Line label="Claimed" value={sat(r.claimed)} testid="recovery-claimed" />
+      {r.corrected !== null ? <Line label="Owed, the hub says" value={sat(r.corrected)} testid="recovery-corrected" /> : null}
+      {r.received !== null ? (
+        <>
+          <Line label="Back onchain" value={sat(r.received)} testid="recovery-received" />
+          <Say text="Your claim with your reserve, after Bitcoin fees." />
+        </>
+      ) : null}
+      {r.fee_capped ? <Line label="Stopped by" value="The fee its reserve pays" testid="recovery-fee-capped" /> : r.error ? <Line label="Stopped by" value={r.error} /> : null}
+      {props.advanced
+        ? ([
+            ["Request", r.request],
+            ["Claim", r.publication],
+            ["Payback", r.timeout],
+            ["Hub's answer", r.response],
+            ["Hub's proof", r.assertion],
+            ["Sweep", r.sweep],
+            ["Fold", r.fold],
+          ] as const).map(([label, v]) => (v ? <Line key={label} label={label} value={short(v)} /> : null))
+        : null}
+      <div class="vault-actions">
+        {r.fee_capped ? <Button label="Allow a higher fee" kind="quiet" small onClick={() => props.sheet("allow")} testid="allow-publication-fee" /> : null}
+        {plain.revocable ? <Button label="Cancel closing" kind="danger" small onClick={() => props.sheet("giveup")} testid="give-up-recovery" /> : null}
+      </div>
+    </>
+  );
+}
+
+// ---- Sheets ----
+
+/** Closing a vault early with its hub: what you hold there, up to what it covers, comes to you onchain. */
+function EndSheet(props: { c: Contract; height: number; secs: number; close: () => void }) {
+  const { c } = props;
+  const core = useCore();
+  const holdings = useAnswer<Holding[]>("holdings");
+  const { failure, run } = useAction();
+  const held = Math.floor(((holdings?.find((h) => h.hub === c.hub)?.available_msat ?? 0) / 1000));
+  const claimed = Math.min(held, c.cap);
+  const ends = cover(c, props.height, props.secs).ends;
+  const name = shortHost(c.hub);
+  return (
+    <Sheet title={`Close vault with ${name}`} close={props.close}>
+      <Say
+        text={
+          claimed > 0
+            ? `${name} pays you what you hold there, up to ${sat(c.cap)}, and your part of the vault's cost comes back with it: about ${sat(claimed)} onchain, in one transaction. It protects nothing from then on.`
+            : `You hold nothing at ${name}: closing brings your part of the vault's cost back onchain, and it protects nothing from then on.`
+        }
+      />
+      {held > claimed ? <Say text={`${sat(held - claimed)} of what you hold there is beyond what it covers: it stays at ${name}, unprotected. Cash out first to take it too.`} /> : null}
+      {ends ? <Say text={`Otherwise it ends by itself in ${ends}.`} /> : null}
+      {failure ? <Problem title="Couldn't close it" failure={failure} /> : null}
+      <Button
+        label="Close and receive"
+        onClick={async () => {
+          if ((await run(() => core.call("close_contract", { id: c.id }))) !== undefined) props.close();
+        }}
+        testid="end-close"
+      />
+      <Button label="Not now" kind="quiet" onClick={props.close} />
+    </Sheet>
+  );
+}
+
+/** Forcing a vault closed, for a hub that stopped answering: final once its request is signed. */
+function ForceSheet(props: { c: Contract; close: () => void }) {
+  const { c } = props;
+  const core = useCore();
+  const state = useHostState();
+  const [advanced] = useAdvanced();
+  const holdings = useAnswer<Holding[]>("holdings");
+  const [fees, setFees] = useState<{ read: boolean; fees: ForceCloseFees | null }>({ read: false, fees: null });
+  const [trial, setTrial] = useState<DisputeTrial>({ dispute: false, overclaim: false, contest_anyway: false });
+  const [started, setStarted] = useState(false);
+  const { failure, run } = useAction();
+  if (!started) {
+    setStarted(true);
+    run(async () => {
+      try {
+        setFees({ read: true, fees: await core.call<ForceCloseFees>("force_close_fees", { id: c.id }) });
+      } catch {
+        setFees({ read: true, fees: null });
+      }
+    });
+  }
+  const elsewhere = Math.floor((holdings ?? []).filter((h) => h.hub !== c.hub).reduce((n, h) => n + h.available_msat, 0) / 1000);
+  const held = Math.floor((holdings?.find((h) => h.hub === c.hub)?.available_msat ?? 0) / 1000);
+  const claimed = Math.min(held, c.cap);
+  const trying = advanced && state?.network !== "bitcoin";
+  return (
+    <Sheet title="Force close vault" close={props.close}>
+      <Say text={`Only if ${shortHost(c.hub)} stopped answering: while it answers, close with it instead, which pays the same. Your ${sat(claimed)} there leave your balance and are claimed onchain, back onchain in days if the hub stays silent. Its fees come from your reserve in the vault.`} />
+      {fees.read ? forceFeeWarnings(fees.fees, elsewhere).map((w) => <Say key={w} text={w} />) : <Say text="Checking the network's fees…" />}
+      <Say text="Once its request is signed, it cannot be canceled, even before it is onchain." />
+      {trying ? (
+        <>
+          <Toggle title="Ask the hub to dispute" on={trial.dispute} set={(v) => setTrial({ ...trial, dispute: v })} sub="Only a hub built for tests of disputes agrees" testid="trial-dispute" />
+          <Toggle title="Overclaim" on={trial.overclaim} set={(v) => setTrial({ ...trial, overclaim: v })} sub="Also claim notes you already spent" testid="trial-overclaim" />
+          <Toggle title="Contest anyway" on={trial.contest_anyway} set={(v) => setTrial({ ...trial, contest_anyway: v })} sub="Even an answer your wallet finds right" testid="trial-contest" />
+        </>
+      ) : null}
+      {failure ? <Problem title="Couldn't force it closed" failure={failure} /> : null}
+      <Button
+        label="Force close"
+        kind="danger"
+        onClick={async () => {
+          const done = await run(() => core.call("force_close_contract", { id: c.id, trial: trying ? trial : { dispute: false, overclaim: false, contest_anyway: false } }));
+          if (done !== undefined) props.close();
+        }}
+        testid="force-close-confirm"
+      />
+      <Button label="Not now" kind="quiet" onClick={props.close} />
+    </Sheet>
+  );
+}
+
+/** Let a forced close's claim pay up to a total fee typed, past what its reserve pays. */
+function AllowFeeSheet(props: { r: Recovery; close: () => void }) {
+  const core = useCore();
+  const [amount, setAmount] = useState("");
+  const { failure, run } = useAction();
+  const sats = /^\d+$/.test(amount.trim()) ? Number(amount) : null;
+  return (
+    <Sheet title="Allow a higher fee" close={props.close}>
+      <Say text="Fees on Bitcoin are higher than this vault's reserve pays for publishing its claim. Allow a total fee for it: what the reserve does not cover comes from your onchain coins." />
+      <Say text="It must be in a block soon, within about an hour, or the close fails and the notes it claimed are lost." />
+      <Field label="Total fee, in sat">
+        <input inputMode="numeric" value={amount} onInput={(e) => setAmount(e.currentTarget.value)} autoComplete="off" data-testid="allow-fee-amount" />
+      </Field>
+      {failure ? <Problem title="Couldn't allow it" failure={failure} /> : null}
+      <Button
+        label="Allow"
+        disabled={!sats}
+        onClick={async () => {
+          if ((await run(() => core.call("allow_publication_fee", { id: props.r.id, sats }))) !== undefined) props.close();
+        }}
+        testid="allow-publication-fee-confirm"
+      />
+      <Button label="Not now" kind="quiet" onClick={props.close} />
+    </Sheet>
+  );
+}
+
+/** Cancel only this unsigned attempt, not the vault or the right to try again. */
+function GiveUpSheet(props: { r: Recovery; close: () => void }) {
+  const core = useCore();
+  const height = useHeight();
+  const allowed = forcing(props.r, height).revocable;
+  const { failure, run } = useAction();
+  return (
+    <Sheet title={allowed ? "Cancel closing?" : "Closing changed"} close={props.close}>
+      {allowed ? (
+        <>
+          <Line label="Back to wallet" value={sat(props.r.claimed)} />
+          <Line label="Notes" value={digits(props.r.notes)} />
+          <Say text="Stops this attempt and releases its reserved notes. It does not close the vault or recover anything onchain." />
+          <Say text="You can force close again while the vault allows it. An offline hub still cannot pay you." />
+          {failure ? <Problem title="Couldn't cancel it" failure={failure} /> : null}
+          <Button
+            label="Stop this attempt"
+            kind="danger"
+            onClick={async () => {
+              if ((await run(() => core.call("give_up_recovery", { id: props.r.id }))) !== undefined) props.close();
+            }}
+            testid="give-up-recovery-confirm"
+          />
+          <Button label="Keep closing" kind="quiet" onClick={props.close} />
+        </>
+      ) : (
+        <>
+          <Say text="This attempt has moved on. It can no longer be canceled here." />
+          <Button label="Done" onClick={props.close} />
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+// ---- Open a vault ----
+
+/** Choose a hub for a vault: each says what it covers; one is asked for its quote. */
+function Protect() {
+  const router = useRouter();
+  const hubs = useAnswer<Hub[]>("hubs");
+  const contracts = useAnswer<Contract[]>("contracts");
+  const holdings = useAnswer<Holding[]>("holdings");
+  const notes = useAnswer<Notes[]>("notes");
+  const [picked, setPicked] = useState<string | null>(null);
+  return (
+    <main class="page" data-testid="vaults-protect">
+      <TopBar title="Protect at a hub" back={() => router.pop()} />
+      <Say text="Choose the hub to protect your balance at. Only hubs that open vaults are listed as open." />
+      <Group>
+        {(hubs ?? []).map((h) => {
+          const t = h.contracts;
+          const c = hubCover(h.url, holdings?.find((x) => x.hub === h.url), contracts ?? [], notes ?? []);
+          const why = !t ? "It opens no vaults." : t.full ? "Full right now: it opens no more." : (c.says ?? `Covers ${digits(t.range.min_cap)} to ${digits(t.range.max_cap)} sat`);
+          return <Entry key={h.url} title={shortHost(h.url)} tooltip={host(h.url)} sub={why} icon="bank" onClick={t && !t.full ? () => setPicked(h.url) : undefined} testid="protect-hub" />;
+        })}
+      </Group>
+      {picked ? <ProtectSheet hub={picked} close={() => setPicked(null)} /> : null}
+    </main>
+  );
+}
+
+/** What protecting at a hub covers, lasts and costs, before it is paid: to pay it from a coin, or from notes. */
+export function ProtectSheet(props: { hub: string; close: () => void }) {
+  const core = useCore();
+  const router = useRouter();
+  const [quote, setQuote] = useState<ContractQuote | null>(null);
+  const [paid, setPaid] = useState<PaidContractQuote | null>(null);
+  const [asked, setAsked] = useState(false);
+  const ask = useAction();
+  const act = useAction();
+  const name = shortHost(props.hub);
+  if (!asked) {
+    setAsked(true);
+    ask.run(async () => setQuote(await core.call<ContractQuote>("contract_quote", { hub: props.hub })));
+  }
+  const done = () => {
+    props.close();
+    router.push({ page: "vaults" });
+  };
+  if (paid) {
+    const total = paid.value * 1000 + paid.payout.fee_msat;
+    return (
+      <Sheet title={`Protect at ${name}`} close={props.close}>
+        <Line label="Covers up to" value={sat(paid.cap)} testid="paid-cap" />
+        <Line label="Onchain coin bought" value={sat(paid.value)} testid="paid-coin" />
+        <Line label="Of it back into your balance" value={sat(paid.funded)} testid="paid-funded" />
+        <Line label="Swap fee" value={msat(paid.payout.fee_msat)} testid="paid-fees" />
+        <Line label="Swap provider" value={paid.payout.provider_name ?? shortHost(paid.payout.provider)} testid="paid-provider" />
+        <Say text={`Paid from your balance here. The vault opens on the coin once it confirms, ${SETUP_TAKES.charAt(0).toLowerCase()}${SETUP_TAKES.slice(1)}. Should it not be, the coin stays yours.`} />
+        {act.failure ? <Problem title="Couldn't pay for it" failure={act.failure} /> : null}
+        <Button label={`Pay ${msat(total)}`} onClick={async () => {
+            if ((await act.run(() => core.call("open_paid_contract", { quote: paid }))) !== undefined) done();
+          }} testid="pay-paid" />
+      </Sheet>
+    );
+  }
+  const q = quote;
+  return (
+    <Sheet title={`Protect at ${name}`} close={props.close}>
+      {ask.failure ? <Problem title="Couldn't ask the hub" failure={ask.failure} /> : null}
+      {!q && !ask.failure ? <Say text="Asking the hub…" /> : null}
+      {q ? (
+        <>
+          <Line label="Covers up to" value={sat(q.cap)} testid="quote-cap" />
+          <Line label="For" value={blocksSpanOf(q.protects_for)} testid="quote-for" />
+          <Line label="Cost" value={sat(q.price)} quiet={costShare(q.cap, q.price)} testid="quote-price" />
+          <Line label="Takes" value={`${SETUP_TAKES} · ${(q.download / 1_000_000).toFixed(1)} MB`} />
+          {q.mock ? <p class="hint error">{MOCK}</p> : null}
+          {q.coin !== null ? (
+            <>
+              <Line label="Paid with" value={`${sat(q.coin)} onchain`} testid="contract-paid-with" />
+              <Line label="Into your balance" value={sat(Math.max(0, q.coin - q.price))} testid="contract-funded" />
+              {act.failure ? <Problem title="Couldn't open it" failure={act.failure} /> : null}
+              <Button label={`Protect for ${sat(q.price)}`} onClick={async () => {
+                if ((await act.run(() => core.call("open_contract", { hub: props.hub, max_price: q.price }))) !== undefined) done();
+              }} testid="protect" />
+            </>
+          ) : (
+            <>
+              <Say text="Paid from one onchain coin you hold, spent whole, and none you hold pays for it." />
+              <Say text={PAY_WITH_NOTES} />
+              {act.failure ? <Problem title="Couldn't get the quote" failure={act.failure} /> : null}
+              <Button label={`Pay ${sat(q.price + 1000)} from notes`} onClick={async () => { const p = await act.run(() => core.call<PaidContractQuote>("paid_contract_quote", { hub: props.hub })); if (p) setPaid(p); }} testid="pay-with-notes" />
+            </>
+          )}
+        </>
+      ) : null}
+    </Sheet>
+  );
+}
+
+// ---- Funding a first vault ----
+
+/** The guide to a first vault: the address to send to, how much, the steps to a protected balance. */
+function Fund() {
+  const core = useCore();
+  const router = useRouter();
+  const state = useHostState();
+  const desktop = useDesktop();
+  const balance = useAnswer<Balance>("balance");
+  const contracts = useAnswer<Contract[]>("contracts");
+  const hubs = useAnswer<Hub[]>("hubs");
+  const code = useAnswer<Code>("bitcoin_code");
+  const [using, setUsing] = useState<PaidContractQuote | null>(null);
+  const deposit = FIRST_DEPOSIT;
+  const quote = useAction();
+  const coming = Math.floor((state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0) / 1000);
+  const at: FundingStage = fundingStage(contracts ?? [], balance, coming, false);
+  const range = hubs?.find((h) => h.contracts)?.contracts?.range ?? null;
+  const split = range ? depositSplit(deposit, range) : null;
+  const from = balanceHub(hubs ?? [], balance?.notes_msat ?? 0);
+  const marks: [FundingStage, string][] = [
+    ["waiting", "Send bitcoin"],
+    ["seen", "On its way"],
+    ["in_block", "In a block"],
+    ["opening", "Opening your vault"],
+    ["ready", "Protected"],
+  ];
+  return (
+    <main class="page" data-testid="vaults-fund">
+      <TopBar title="Set up your vault" back={() => router.pop()}>
+        <Info title="Vault" text={VAULT_MEANS} />
+      </TopBar>
+      <Group>
+        {marks.map(([stage, title], i) => (
+          <Step key={stage} mark={markOf(stage, at)} title={title} detail={stage === at ? stageSays(stage, coming) : undefined} last={i === marks.length - 1} />
+        ))}
+      </Group>
+      {at === "waiting" || at === "seen" ? (
+        <Group title="Send bitcoin to">
+          <div class={desktop ? "fund-code wide" : "fund-code"}>
+            {code ? <Qr text={code.qr} /> : <p class="empty">Making an address…</p>}
+            {code?.address ? <Copy text={code.address} full testid="fund-address" /> : null}
+          </div>
+          <p class="hint wrap" data-testid="how-much">
+            Send at least {sat(FIRST_DEPOSIT)}. It opens your vault and covers its reserve and fees.
+          </p>
+          {split ? <p class="hint wrap" data-testid="deposit-split">{split}</p> : null}
+          <p class="hint wrap">Send a bit more than you expect to spend. Your vault is sized to your deposit, so the extra leaves room to swap some out later if you need more room to receive.</p>
+        </Group>
+      ) : null}
+      {at === "waiting" && from ? (
+        <Group>
+          <div class="stack">
+            <Say text={PAY_WITH_NOTES} />
+            {quote.failure ? <Problem title="Couldn't ask the hub" failure={quote.failure} /> : null}
+            <Button label="Use your balance" kind="quiet" onClick={async () => { const q = await quote.run(() => core.call<PaidContractQuote>("paid_contract_quote", { hub: from })); if (q) setUsing(q); }} testid="use-balance" />
+          </div>
+        </Group>
+      ) : null}
+      {at === "in_block" ? (
+        <div class="stack">
+          <Button label="Open your vault" onClick={() => router.push({ page: "vaults", sub: "protect" })} testid="open-vault-now" />
+        </div>
+      ) : null}
+      {at === "ready" ? (
+        <div class="stack">
+          <Button label="Done" onClick={() => router.home()} testid="setup-done" />
+        </div>
+      ) : null}
+      {using ? <PaidFromBalance quote={using} close={() => setUsing(null)} /> : null}
+    </main>
+  );
+}
+
+function PaidFromBalance(props: { quote: PaidContractQuote; close: () => void }) {
+  const core = useCore();
+  const { failure, run } = useAction();
+  const q = props.quote;
+  return (
+    <Sheet title={`Protect at ${shortHost(q.hub)}`} close={props.close}>
+      <Line label="Covers up to" value={sat(q.cap)} />
+      <Line label="Onchain coin bought" value={sat(q.value)} />
+      <Line label="Of it back into your balance" value={sat(q.funded)} />
+      <Line label="Swap fee" value={msat(q.payout.fee_msat)} />
+      <Say text={`Paid from your balance here. The vault opens on the coin once it confirms, ${SETUP_TAKES.charAt(0).toLowerCase()}${SETUP_TAKES.slice(1)}. Should it not be, the coin stays yours.`} />
+      {failure ? <Problem title="Couldn't pay for it" failure={failure} /> : null}
+      <Button
+        label={`Pay ${msat(q.value * 1000 + q.payout.fee_msat)}`}
+        onClick={async () => {
+          if ((await run(() => core.call("open_paid_contract", { quote: q }))) !== undefined) props.close();
+        }}
+        testid="pay-paid"
+      />
+    </Sheet>
+  );
+}
+
+// ---- Exits and consent ----
+
+/** Where the vaults being protected stand on leaving, and the consent to exit them. */
+function Exits() {
+  const core = useCore();
+  const state = useHostState();
+  const height = useHeight();
+  const consent = useAnswer<ExitConsent | null>("exit_consent", undefined, state?.revision);
+  const [sheet, setSheet] = useState(false);
+  const revoke = useAction();
+  const secs = blockSeconds(state?.network ?? null);
+  const exits = state?.exits ?? [];
+  return (
+    <>
+      <Group title="Leaving a vault">
+        {exits.map((e) => (
+          <Entry key={e.id} title={shortHost(e.hub)} sub={e.error ?? exitSays(e, height, secs)} icon={exitNeedsYou(e) ? "warning" : "shield"} tone={exitNeedsYou(e) ? "error" : undefined} testid="exit" />
+        ))}
+        {!exits.length ? <p class="empty">Nothing is leaving</p> : null}
+        <Entry
+          title="Consent to exit"
+          sub={consent ? `Back to ${consent.address}` : "Not given: a vault that needs it waits for you"}
+          icon="check"
+          onClick={() => setSheet(true)}
+          testid="exit-consent"
+        />
+        {consent ? (
+          <div class="stack">
+            <Button label="Revoke consent" kind="quiet" small onClick={() => revoke.run(() => core.call("revoke_exit_consent"))} testid="revoke-consent" />
+          </div>
+        ) : null}
+        {revoke.failure ? <Problem title="Couldn't revoke it" failure={revoke.failure} /> : null}
+      </Group>
+      {sheet ? <ConsentSheet current={consent} close={() => setSheet(false)} /> : null}
+    </>
+  );
+}
+
+/** Consent to a vault's exit: the address its bitcoin comes back to, and how many blocks before it ends the exit starts. */
+function ConsentSheet(props: { current: ExitConsent | null; close: () => void }) {
+  const core = useCore();
+  const [address, setAddress] = useState(props.current?.address ?? "");
+  const [margin, setMargin] = useState(props.current ? String(props.current.exit_margin) : "");
+  const { failure, run } = useAction();
+  const problem = consentProblem(address, margin);
+  return (
+    <Sheet title="Consent to exit" close={props.close}>
+      <Say text="If a vault is about to end and its notes cannot all be covered, the wallet cashes out what it can and brings the rest back onchain to this address, without asking again." />
+      <Field label="Bitcoin address">
+        <input value={address} onInput={(e) => setAddress(e.currentTarget.value)} autoComplete="off" spellcheck={false} data-testid="consent-address" />
+      </Field>
+      <Field label="Exit margin, in blocks" hint="Blank for the usual two weeks">
+        <input inputMode="numeric" value={margin} onInput={(e) => setMargin(e.currentTarget.value)} autoComplete="off" data-testid="consent-margin" />
+      </Field>
+      {address && problem ? <p class="hint error" data-testid="consent-problem">{problem}</p> : null}
+      {failure ? <Problem title="Couldn't give consent" failure={failure} /> : null}
+      <Button
+        label="Consent"
+        disabled={problem !== null}
+        onClick={async () => {
+          if ((await run(() => core.call("consent_to_exit", { address: address.trim(), exit_margin: marginOf(margin) }))) !== undefined) props.close();
+        }}
+        testid="consent-confirm"
+      />
+      <Button label="Not now" kind="quiet" onClick={props.close} />
+    </Sheet>
+  );
+}

@@ -1,0 +1,442 @@
+// What the vault pages say, worked out from what the wallet answers:
+// a vault as a card (Words.kt `cover`, `forcing`, `setup`), how much of
+// a hub's notes it covers (Coverage.kt), the fees a forced close warns of
+// (Protect.kt), what the funding guide says (Funding.kt) and Home's next
+// step about vaults (NextStep.kt). Nothing here draws or asks.
+
+import { digits, sat } from "./format";
+import type {
+  Balance,
+  Contract,
+  ContractExit,
+  ContractRange,
+  ContractSafety,
+  ExitStep,
+  FeeCheck,
+  ForceCloseFees,
+  Holding,
+  Hub,
+  Network,
+  NoOffer,
+  Notes,
+  OpeningStep,
+  Recovery,
+  Transfer,
+} from "./types";
+
+// ---- Time in blocks ----
+
+/** Seconds a block takes: Bitcoin's ten minutes, Mutinynet's thirty seconds. */
+export const blockSeconds = (network: Network | null): number => (network === "mutinynet" ? 30 : 600);
+
+/** `blocks` as the time they take, the unit that fits (Words.kt `span`). */
+export function blocksSpan(blocks: number, blockSecs = 600): string {
+  const seconds = blocks * blockSecs;
+  if (blocks <= 0) return "now";
+  if (seconds < 60) return `${seconds} sec`;
+  if (seconds < 3600) return `${Math.floor((seconds + 30) / 60)} min`;
+  const hours = Math.floor((seconds + 1800) / 3600);
+  if (hours < 48) return hours === 1 ? "1 hour" : `${hours} hours`;
+  return `${Math.floor((seconds + 43_200) / 86_400)} days`;
+}
+
+/** The hours between check-ins for a window of `blocks`, at least one (Safety.kt). */
+export const checkInHours = (blocks: number, blockSecs: number): number => Math.max(1, Math.floor((blocks * blockSecs) / 3600));
+
+/** A fee rate in sat/vB: whole, or to a tenth. */
+export const feeRate = (rate: number): string => (Number.isInteger(rate) ? `${rate} sat/vB` : `${rate.toFixed(1)} sat/vB`);
+
+/** Two hub addresses are the same hub, a trailing slash aside. */
+export const sameHub = (a: string, b: string): boolean => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
+
+// ---- A vault as a card ----
+
+export interface Cover {
+  stands: string;
+  on: boolean;
+  /** Protecting or being set up. */
+  runs: boolean;
+  failed: boolean;
+  /** Holding what is the person's: protecting, confirming or ending. */
+  held: boolean;
+  left: string | null;
+  ends: string | null;
+}
+
+/** `contract` in words at the chain's `height` (0 while unknown). */
+export function cover(contract: Contract, height: number, blockSecs = 600): Cover {
+  const type = contract.state.type;
+  const on = type === "protecting";
+  const runs = on || type === "opening" || type === "confirming";
+  const held = on || type === "confirming" || type === "ending";
+  const known = height > 0;
+  const stands = {
+    opening: "Setting up",
+    confirming: "Confirming",
+    protecting: contract.mock ? "Protecting" : "Live",
+    ending: "Ending",
+    closed: "Ended",
+    failed: "Failed",
+  }[type];
+  return {
+    stands,
+    on,
+    runs,
+    failed: type === "failed",
+    held,
+    left: runs && known ? `${blocksSpan(contract.protects_until - height, blockSecs)} left` : null,
+    ends: (runs || held) && known ? blocksSpan(contract.closes_at - height, blockSecs) : null,
+  };
+}
+
+/** The steps of setting a vault up, the last its payment confirming. */
+export const SETUP_STEPS = 7;
+
+/** `seconds` as a clock ticks them: `45 s`, `2 min 05 s`. */
+export function ticking(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return m === 0 ? `${s} s` : `${m} min ${String(s).padStart(2, "0")} s`;
+}
+
+/** How far setting up is, in steps of {@link SETUP_STEPS}, and what it waits on. */
+export function setupStep(step: OpeningStep): { done: number; says: string } {
+  switch (step.type) {
+    case "terms":
+      return { done: 0, says: "Asking the hub" };
+    case "preparing":
+      return { done: 0.75, says: `Preparing it, a few minutes · ${ticking(step.seconds)}` };
+    case "choosing":
+      return { done: 1.5, says: "The hub is choosing" };
+    case "uploading":
+      return { done: 3, says: "Sending to the hub" };
+    case "signatures":
+      return { done: 4, says: "Waiting for the hub" };
+    case "signing":
+      return { done: 5, says: "Signing" };
+    case "confirming":
+      return { done: 6, says: step.confirmations === 0 ? "Waiting for Bitcoin" : "Confirming" };
+  }
+}
+
+const megabytes = (bytes: number): string => `${(bytes / 1_000_000).toFixed(1)} MB`;
+
+/** What setting up sent and got so far, its speed and the time left (Words.kt `transferred`). */
+export function transferred(t: Transfer, busy = false): string {
+  const parts = [`${megabytes(t.bytes)} of about ${megabytes(t.expected)}`];
+  if (!busy && t.seconds > 0 && t.bytes > 0) {
+    const rate = Math.floor(t.bytes / t.seconds);
+    parts.push(rate < 100_000 ? `${Math.floor(rate / 1000)} kB/s` : `${megabytes(rate)}/s`);
+    if (t.expected > t.bytes && rate > 0) {
+      const left = Math.floor((t.expected - t.bytes) / rate);
+      parts.push(left === 0 ? "almost done" : left < 60 ? `about ${left} s left` : left < 90 * 60 ? `about ${Math.floor((left + 59) / 60)} min left` : `about ${Math.floor((left + 1800) / 3600)} h left`);
+    }
+  }
+  return parts.join(" · ");
+}
+
+export interface Forcing {
+  stands: string;
+  says: string | null;
+  revocable: boolean;
+  failed: boolean;
+}
+
+const owed = (r: Recovery): string => (r.corrected !== null ? `The hub says ${sat(r.corrected)} is owed` : "The hub answered");
+
+/** A forced close in words, at the chain's `height` (Words.kt `forcing`). */
+export function forcing(r: Recovery, height: number, blockSecs = 600): Forcing {
+  const wait = r.next_at !== null && height > 0 ? blocksSpan(r.next_at - height, blockSecs) : null;
+  const revocable = r.stage === "claimed" && !r.irrevocable;
+  const [stands, says]: [string, string | null] = (() => {
+    switch (r.stage) {
+      case "folding":
+        return ["Closing", "Waiting for the hub's transaction: your notes and reserve come back onchain together"];
+      case "claimed":
+        return ["Forcing closed", wait ? `Final in ${wait}: it can be given up until then` : null];
+      case "requesting":
+        return ["Requesting", "Asking onchain for what the hub holds"];
+      case "requested":
+        return ["Requested", wait ? `The hub has ${wait} to answer` : "The hub may answer"];
+      case "timing_out":
+        return ["Paying back", wait ? `Back onchain in ${wait}` : "The hub did not answer"];
+      case "sweeping":
+        return ["Sweeping", "To your onchain address, once in a block"];
+      case "done":
+        return ["Recovered", `${sat(r.received ?? r.claimed)} back onchain`];
+      case "answered": {
+        const left = r.deadline !== null && height > 0 ? blocksSpan(r.deadline - height, blockSecs) : null;
+        return ["Answered", left ? `${owed(r)}: it must prove so within ${left}, or you are paid your claim` : `${owed(r)}: it must prove so, or you are paid your claim`];
+      }
+      case "lost":
+        return ["Lost", "Its bitcoin went elsewhere"];
+      case "asserted":
+        return ["Hub proved", wait ? `${owed(r)}: paid in ${wait}` : "Being paid"];
+      case "challenging":
+        return ["Challenging", "The hub's proof does not check: challenging it onchain"];
+      case "challenged":
+        return ["Challenged", wait ? `The hub has ${wait} to answer the challenge` : "Being paid"];
+      case "paid":
+        return ["Paying back", wait ? `Back onchain in ${wait}` : "Paid onchain"];
+    }
+  })();
+  return { stands, says, revocable, failed: r.stage === "lost" };
+}
+
+// ---- Fees of a forced close ----
+
+/** What to warn of before forcing a vault closed, of its fees as checked (Protect.kt). */
+export function forceFeeWarnings(fees: ForceCloseFees | null, elsewhere = 0): string[] {
+  if (!fees) return ["Fees could not be checked now."];
+  const out: string[] = [];
+  const least = fees.minimum_rate === null ? null : feeRate(fees.minimum_rate);
+  const hour = fees.hour_rate === null ? null : feeRate(fees.hour_rate);
+  const claim = feeRate(fees.publication_rate);
+  const byCheck: Record<FeeCheck, string | null> = {
+    insufficient: `Fees are high now: your reserve pays the claim up to ${claim}, below the least the network takes (${least}). It waits for fees to fall, unless coins of yours onchain add to it.`,
+    tight: `Fees are high now: your reserve pays the claim up to ${claim}, below the ${hour} to confirm within the hour. It may confirm slowly, unless coins of yours onchain add to it.`,
+    unchecked: `Network fees could not be checked now: your reserve pays the claim up to ${claim}.`,
+    enough: null,
+  };
+  const publication = byCheck[fees.publication];
+  if (publication) out.push(publication);
+  const challenge = feeRate(fees.challenge_rate);
+  if (fees.challenge === "insufficient") out.push(`Should the hub prove falsely, a challenge paid from your largest coin pays up to ${challenge}, below the least the network takes now (${least}).`);
+  if (fees.challenge === "tight") out.push(`Should the hub prove falsely, a challenge paid from your largest coin pays up to ${challenge}, below the ${hour} to confirm within the hour now.`);
+  if (fees.challenge_shortfall !== null) {
+    const without =
+      elsewhere >= fees.challenge_shortfall
+        ? "Without it, notes of yours at other hubs are cashed out for it while you are online, else a challenge pays what your coins hold, and may come too late."
+        : "Without it, a challenge pays what your coins hold, and may come too late.";
+    out.push(`Keep a coin of at least ${sat(fees.challenge_shortfall)} onchain besides your others first: should the hub prove falsely, your challenge's fee comes from it, set aside until the close is over. ${without}`);
+  }
+  return out;
+}
+
+/** A vault's cost as a share of what it covers: `0.9% of what it covers`. */
+export function costShare(cap: number, cost: number): string {
+  if (cap <= 0) return "";
+  return `${Number(((cost * 100) / cap).toPrecision(2))}% of what it covers`;
+}
+
+/** What a vault paid splits into, its reserve (the person's own, if its terms are read) and the cost besides it. */
+export function costOf(c: Contract): { cost: number; reserve: number } | null {
+  const reserve = c.reserve !== null && c.reserve <= c.price ? c.reserve : null;
+  return reserve === null ? null : { cost: c.price - reserve, reserve };
+}
+
+// ---- How well a hub's notes are covered ----
+
+export interface HubCover {
+  held: number;
+  covered: number;
+  caps: number;
+  notes: number;
+  missing: number;
+  room: number;
+  says: string | null;
+}
+
+/** What `contracts` protect at `hub` of what `holding` holds there, in whole sat (Coverage.kt `hubCover`). */
+export function hubCover(hub: string, holding: Holding | undefined, contracts: Contract[], notes: Notes[]): HubCover {
+  const held = holding ? Math.floor((holding.available_msat + holding.pending_msat) / 1000) : 0;
+  const protecting = contracts.filter((c) => sameHub(c.hub, hub) && c.state.type === "protecting");
+  const covered = Math.min(held, Math.floor(protecting.reduce((n, c) => n + c.covers_msat, 0) / 1000));
+  const caps = protecting.reduce((n, c) => n + c.cap, 0);
+  const missing = Math.max(0, held - covered);
+  const room = Math.max(0, caps - covered);
+  const says =
+    held === 0 && caps === 0
+      ? null
+      : caps === 0
+        ? "Not protected"
+        : missing > 0 && covered === 0
+          ? `${sat(missing)} not protected`
+          : missing > 0
+            ? `${digits(covered)} of ${sat(held)} protected, ${sat(missing)} not`
+            : room > 0
+              ? `All protected, room for ${sat(room)} more`
+              : "All protected, no room for more";
+  return { held, covered, caps, notes: notes.filter((n) => sameHub(n.hub, hub)).reduce((n, x) => n + x.count, 0), missing, room, says };
+}
+
+/** What a hub's vaults cover once one of `cap` opens with `funded` of it the person's own. */
+export function coverAfter(now: HubCover, cap: number, funded: number): HubCover {
+  const held = now.held + funded;
+  const covered = Math.min(held, now.covered + cap);
+  const caps = now.caps + cap;
+  return { ...now, held, covered, caps, missing: Math.max(0, held - covered), room: Math.max(0, caps - covered) };
+}
+
+/** The least a vault at `hub` protects, if it opens them. */
+export const smallestContract = (hub: Hub | undefined): number | null => hub?.contracts?.range.min_cap ?? null;
+
+/** Whether to suggest protecting what a hub's vaults leave out: once it reaches the smallest vault, unless dismissed at that much or more. */
+export function suggestProtecting(c: HubCover, hub: Hub | undefined, dismissed: number | null): boolean {
+  const smallest = smallestContract(hub);
+  return smallest !== null && c.missing >= smallest && (dismissed === null || c.missing > dismissed);
+}
+
+// ---- A first vault: where it is paid from, and the funding guide ----
+
+/** Whether a vault protects or is being set up. */
+export const isLive = (c: Contract): boolean => ["opening", "confirming", "protecting"].includes(c.state.type);
+
+/** Whether any vault of `contracts` protects or is being set up. */
+export const hasVault = (contracts: Contract[]): boolean => contracts.some(isLive);
+
+/** The hub a first vault can be paid for from the balance, with no deposit: the first that opens them, not full, while the notes held cover its reserve and fee. */
+export function balanceHub(hubs: Hub[], notesMsat: number): string | null {
+  return (
+    hubs.find((h) => {
+      const t = h.contracts;
+      return t && !t.full && notesMsat > (t.range.reserve + t.range.fee) * 1000;
+    })?.url ?? null
+  );
+}
+
+/** What a first deposit is asked to be, at least, in sat (Funding.kt `FIRST_DEPOSIT`). */
+export const FIRST_DEPOSIT = 50_000;
+
+/** Where a first deposit of `deposit` sat goes at a hub of `range`; null if it pays for no more than the reserve and fee. */
+export function depositSplit(deposit: number, range: ContractRange): string | null {
+  const kept = range.reserve + range.fee;
+  if (deposit <= kept) return null;
+  const interest = range.ppm_year_funded > 0 ? " Interest on it comes off too." : "";
+  return `Of ${sat(deposit)}, about ${sat(deposit - range.fee)} joins your balance: about ${sat(deposit - kept)} to spend and ${sat(range.reserve)} in reserve until the vault ends. ${sat(range.fee)} is the hub's opening fee, the same for any size, so sending more puts more of it into your balance.${interest}`;
+}
+
+export type FundingStage = "waiting" | "seen" | "in_block" | "opening" | "ready";
+const STAGES: FundingStage[] = ["waiting", "seen", "in_block", "opening", "ready"];
+
+/** Where a first funding stands: its vault set up or protecting once there is one, else what is paid on Bitcoin (Funding.kt `stage`). */
+export function fundingStage(contracts: Contract[], balance: Balance | null, incoming: number, opening: boolean): FundingStage {
+  const vault = [...contracts].sort((a, b) => b.created_at - a.created_at).find(isLive);
+  if (vault?.state.type === "protecting") return "ready";
+  if (opening || vault) return "opening";
+  if (balance && balance.onchain > balance.kept) return "in_block";
+  if (incoming > 0) return "seen";
+  return "waiting";
+}
+
+/** The mark of `step` once the funding is at `at`: done before it, to come after, under way at it (a block and ready are the end). */
+export function markOf(step: FundingStage, at: FundingStage): "done" | "now" | "next" {
+  const [i, j] = [STAGES.indexOf(step), STAGES.indexOf(at)];
+  if (i < j) return "done";
+  if (i !== j) return "next";
+  return step === "in_block" || step === "ready" ? "done" : "now";
+}
+
+/** What a stage says under its title, `coming` sat on their way. */
+export function stageSays(stage: FundingStage, coming: number): string {
+  return {
+    waiting: "Send bitcoin to this address, from any wallet or exchange.",
+    seen: `${sat(coming)} on its way. One block is enough, about 10 minutes.`,
+    in_block: "Your bitcoin is here. Open your vault to pay with it.",
+    opening: "This takes a few minutes. You can leave the app.",
+    ready: "Protected. Pay and receive in a tap.",
+  }[stage];
+}
+
+// ---- Home's next step ----
+
+export const RENEW_BLOCKS = 2016;
+
+export type Next =
+  | { type: "fund" }
+  | { type: "confirm" }
+  | { type: "onchain"; coin: number; why: NoOffer | null }
+  | { type: "renew"; hub: string; blocks: number }
+  | { type: "protect"; hub: string; missing: number; first: boolean };
+
+/** The vault to renew: one protecting that stops within `within` blocks, at a hub with no other protecting longer nor one being opened. */
+export function renewing(contracts: Contract[], height: number, within = RENEW_BLOCKS): Extract<Next, { type: "renew" }> | null {
+  if (height === 0) return null;
+  const renewed = (hub: string) =>
+    contracts.some((c) => sameHub(c.hub, hub) && (c.state.type === "opening" || c.state.type === "confirming" || (c.state.type === "protecting" && c.protects_until > height + within)));
+  const due = contracts
+    .filter((c) => c.state.type === "protecting" && c.protects_until > height && c.protects_until - height <= within)
+    .filter((c) => !renewed(c.hub))
+    .sort((a, b) => a.protects_until - b.protects_until)[0];
+  return due ? { type: "renew", hub: due.hub, blocks: due.protects_until - height } : null;
+}
+
+/** What is said of bitcoin onchain that no vault is offered for (NextStep.kt `notOffered`). */
+export function notOffered(why: NoOffer | null, name: (hub: string) => string): string {
+  if (!why || why.type === "no_coin") return "Not in your balance yet. Protect it with a vault, or add it to pay with it.";
+  switch (why.type) {
+    case "no_hub":
+      return "None of your hubs opens vaults. Add it to your balance to pay with it.";
+    case "busy":
+      return why.closing ? `Your vault at ${name(why.hub)} is still closing. Add it to your balance, or protect it once that is over.` : `You have a vault at ${name(why.hub)} already. Add it to your balance to pay with it.`;
+    case "too_little":
+      return "Too little for a vault. Add it to your balance to pay with it.";
+    case "costly":
+      return "A vault would cost more than half of it. Add it to your balance to pay with it.";
+    case "no_fit":
+      return "No vault takes this coin whole. See what each hub offers.";
+    case "unanswered":
+      return `${name(why.hub)} offers no vault right now. Try later, or add it to your balance.`;
+  }
+}
+
+/**
+ * Home's next step about vaults, the most pressing first: a vault offered
+ * for bitcoin that arrived; bitcoin no vault is offered for; a vault to
+ * renew; what a hub holds beyond its vaults (`protect`, as {@link suggestProtecting}
+ * says). The first funding is guided on the Vaults page, not a step here.
+ */
+export function vaultStep(input: { contracts: Contract[]; balance: Balance | null; offered: boolean; why: NoOffer | null; height: number; protect: Extract<Next, { type: "protect" }> | null }): Next | null {
+  const { balance } = input;
+  if (!balance) return null;
+  if (balance.onchain > 0) return input.offered ? { type: "confirm" } : { type: "onchain", coin: balance.onchain, why: input.why };
+  return renewing(input.contracts, input.height) ?? input.protect;
+}
+
+// ---- Exits and consent ----
+
+/** The blocks before a vault ends that a wallet starts to exit it: two weeks of Bitcoin's. */
+export const DEFAULT_EXIT_MARGIN = 2016;
+
+const ADDRESS = /^(bc1|tb1|bcrt1)[02-9ac-hj-np-z]{6,87}$|^[mn2][1-9A-HJ-NP-Za-km-z]{25,34}$|^[13][1-9A-HJ-NP-Za-km-z]{25,34}$/i;
+
+/** Why `address` and `margin` are no consent to exit with, or null (the host checks the address against the network). */
+export function consentProblem(address: string, margin: string): string | null {
+  const a = address.trim();
+  const m = margin.trim();
+  if (!a) return "Type the address your bitcoin is to come back to.";
+  if (!ADDRESS.test(a)) return "That is not a Bitcoin address.";
+  if (m !== "" && !/^\d+$/.test(m)) return "The margin is a whole number of blocks.";
+  if (m !== "" && Number(m) < 1) return "The margin is at least one block.";
+  return null;
+}
+
+/** The margin typed, or the default if none. */
+export const marginOf = (margin: string): number => (margin.trim() === "" ? DEFAULT_EXIT_MARGIN : Number(margin.trim()));
+
+/** What an exit waits for, in a line. */
+export function exitSays(e: ContractExit, height: number, blockSecs: number): string {
+  const when = (at: number) => (height > 0 ? blocksSpan(at - height, blockSecs) : null);
+  const says: Record<ExitStep, string> = {
+    waiting: when(e.cash_at) ? `Starts to close in ${when(e.cash_at)}` : "Waits for its time",
+    covered: "Covered: nothing to do",
+    needs_consent: `Needs your consent to exit: ${sat(e.uncovered)} of it is not covered`,
+    never_fitted: "No exit fits this vault: close it with the hub, or renew it",
+    cashing_out: "Cashing out its notes",
+    paying: "Paying back onchain",
+    folding: "Closing with the hub",
+    force_closing: "Forcing closed",
+  };
+  return says[e.step];
+}
+
+/** Whether an exit waits for the person. */
+export const exitNeedsYou = (e: ContractExit): boolean => e.step === "needs_consent" || e.step === "never_fitted";
+
+/** The status of her recovery planning (Safety.kt `safetyStatus`). */
+export function safetyStatus(s: ContractSafety, height: number): string {
+  if (height <= 0) return "Chain height unknown";
+  if (s.request_by === null) return "Margin does not fit this vault";
+  if (height > s.request_by) return "Inside your recovery margin";
+  return `Request should confirm by block ${s.request_by}`;
+}

@@ -9,6 +9,7 @@ import { Contacts } from "./contacts";
 import { DetailsPage } from "./details";
 import { Money } from "./money";
 import { Stats } from "./stats";
+import { Vaults } from "./vaults";
 import type { Core } from "./core";
 import { Home } from "./home";
 import { Icon, type IconName } from "./icons";
@@ -127,6 +128,8 @@ function Shell({ state }: { state: HostState }) {
         return core.caps.stats ? <Stats /> : <Activity />;
       case "money":
         return core.caps.holdings ? <Money /> : <Home state={state} />;
+      case "vaults":
+        return core.caps.vaults ? <Vaults /> : <Home state={state} />;
       case "contacts":
         return core.caps.contacts ? <Contacts /> : <Home state={state} />;
       case "settings":

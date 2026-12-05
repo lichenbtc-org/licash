@@ -16,6 +16,13 @@ import {
   bridges,
   code,
   cold,
+  contract,
+  contractQuote,
+  exitConsent,
+  exits,
+  forceFees,
+  paidQuote,
+  safety,
   feesRaised,
   found,
   history,
@@ -30,6 +37,7 @@ import {
 } from "../fixtures";
 import type { Activity, Details, HostState } from "../../src/types";
 
+const vaultTerms = { mock: false, range: contractQuote.range! };
 const ONION = "http://qydin6isfw7h6h53pawobstqyag3y2yt4dr4e3mmsliarjku4pnrtid.onion";
 const LICASH = "licash1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx7wl9pslzf3u4ehjtmm7c3sh9fqm8v2q4xtq9hw3kxm6uqvfk7mw8";
 const INVOICE =
@@ -74,7 +82,7 @@ const wallet = {
   history: funded,
   hubs: [
     { ...found[0]!.hub, url: ONION, mailbox: false, fee_base_msat: 0, fee_ppm: 0 },
-    { ...found[0]!.hub, url: "https://hub.mutinynet.example.org", mailbox: true, contracts: {} },
+    { ...found[0]!.hub, url: "https://hub.mutinynet.example.org", mailbox: true, contracts: vaultTerms },
   ],
   providers: [ONION + ":8080", "https://swaps.mutinynet.example.org"],
   payment_code: { ...code, text: LICASH, qr: LICASH.toUpperCase() },
@@ -105,7 +113,7 @@ const settings = (...ids: string[]) => async (page: Page) => {
 };
 
 const FOUND = [
-  { name: "Example hub", hub: { ...found[0]!.hub, url: "https://hub.mutinynet.example.org", mailbox: true, contracts: {} } },
+  { name: "Example hub", hub: { ...found[0]!.hub, url: "https://hub2.mutinynet.example.org", mailbox: true, contracts: vaultTerms } },
   { name: null, hub: { ...found[0]!.hub, url: ONION + ":8080", mailbox: false, contracts: null } },
 ];
 
@@ -437,4 +445,91 @@ Object.assign(scenarios, {
     answers: everyday,
     script: (page: Page) => page.getByTestId("connections").first().click(),
   },
+} satisfies Record<string, Scenario>);
+
+// ---- Vaults ----
+
+const HEIGHT = 899_000;
+const scanned = { ...open, scan: { from: 0, next: HEIGHT, height: HEIGHT, tweaks: false, found: 0, found_value: 0 } } as HostState;
+const HUB = "https://hub.mutinynet.example.org";
+const vault = (over: Record<string, unknown> = {}) => ({ ...contract, hub: HUB, state: { type: "protecting" }, step: null, transfer: null, mock: false, reserve: 1000, price: 1900, funded: 20_000, funded_received: true, covers_msat: 100_000_000, protects_until: HEIGHT + 20_000, closes_at: HEIGHT + 22_000, ...over });
+const inspection = { address: "bcrt1q" + "x".repeat(60), locked: 250_000, payout_pool: 100_000, holder_reserve: 1000, hub_reserve: 149_000, claim_limit: 90_000, note_limit: 64, denominations: [1, 2, 4, 8], keyset: "00" + "ab".repeat(30), graph_version: 2, program: "cd".repeat(40) };
+const bitcoinCode = { ...code, text: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", qr: "bitcoin:bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", address: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh" };
+const vaulted = {
+  ...wallet,
+  ...more,
+  hubs: wallet.hubs.map((h, i) => (i === 1 ? { ...h, contracts: vaultTerms } : h)),
+  holdings: [{ hub: HUB, available_msat: 80_000_000, pending_msat: 0 }],
+  visited: [],
+  contracts: [vault()],
+  recoveries: [],
+  contract_safety: safety,
+  contract_inspection: inspection,
+  contract_offer: { type: "not_offered", why: { type: "no_coin" } },
+  contract_quote: contractQuote,
+  paid_contract_quote: paidQuote,
+  force_close_fees: forceFees,
+  exit_consent: null,
+  bitcoin_code: bitcoinCode,
+};
+const empty = { ...vaulted, balance: { ...balance, notes_msat: 0, onchain: 0 }, history: [], contracts: [], holdings: [] };
+const toVaults = async (page: Page) => {
+  await page.getByTestId("to-money").click();
+  await page.getByTestId("to-vaults").click();
+  await page.getByTestId("vaults").waitFor();
+};
+const unfold = (...then: string[]) => async (page: Page) => {
+  await toVaults(page);
+  await page.getByTestId("contract-toggle").first().click();
+  await page.waitForTimeout(100);
+  await go(...then)(page);
+};
+const chooseHub = async (page: Page) => {
+  await go("next-step-go")(page);
+  await page.getByTestId("protect-hub").nth(1).click();
+};
+const protecting = (over: Record<string, unknown>) => ({ ...vaulted, contracts: [vault(over)] });
+const forced = (over: Record<string, unknown>) => ({ ...vaulted, recoveries: [{ ...recovery, id: "c1", claimed: 80_000, notes: 6, ...over }] });
+const noVault = { ...vaulted, contracts: [] };
+
+Object.assign(scenarios, {
+  "vault-next-fund": { state: open, answers: empty },
+  "vault-fund-page": { state: open, answers: empty, script: go("next-step-go") },
+  "vault-fund-seen": { state: { ...open, incoming: [activity({ id: "i1", kind: "onchain", amount_msat: 120_000_000, state: "pending" })] }, answers: empty, script: go("next-step-go") },
+  "vault-next-confirm": { state: open, answers: { ...vaulted, balance: { ...balance, notes_msat: 0, onchain: 120_000, kept: 0 }, contract_offer: { type: "quoted", quote: contractQuote } } },
+  "vault-next-onchain-busy": { state: open, answers: { ...vaulted, balance: { ...balance, notes_msat: 0, onchain: 20_000, kept: 0 }, contract_offer: { type: "not_offered", why: { type: "busy", hub: ONION, closing: false } } } },
+  "vault-next-renew": { state: scanned, answers: protecting({ protects_until: HEIGHT + 1_000 }) },
+  "vault-next-protect": { state: scanned, answers: noVault },
+  "vault-choose-hub": { state: scanned, answers: noVault, script: go("next-step-go") },
+  "vault-quote": { state: scanned, answers: noVault, script: chooseHub },
+  "vault-quote-notes": { state: scanned, answers: { ...noVault, contract_quote: { ...contractQuote, coin: null } }, script: chooseHub },
+  "vault-pay-with-notes": { state: scanned, answers: { ...noVault, contract_quote: { ...contractQuote, coin: null } }, script: async (page: Page) => {
+    await chooseHub(page);
+    await go("pay-with-notes")(page);
+  } },
+  "vault-opening": { state: scanned, answers: protecting({ state: { type: "opening" }, step: { type: "preparing", seconds: 95 }, transfer: { bytes: 12_000_000, expected: 100_000_000, seconds: 8 } }), script: toVaults },
+  "vault-confirming": { state: scanned, answers: protecting({ state: { type: "confirming" }, step: { type: "confirming", confirmations: 0 } }), script: toVaults },
+  "vaults-page": { state: scanned, answers: vaulted, script: toVaults },
+  "vault-protected": { state: scanned, answers: vaulted, script: unfold() },
+  "vault-close": { state: scanned, answers: vaulted, script: unfold("close-contract") },
+  "vault-failed": { state: scanned, answers: protecting({ state: { type: "failed", reason: "The hub did not sign the funding transaction within the time it asked for." } }), script: unfold() },
+  "money-vaults": { state: scanned, answers: { ...vaulted, balance: { ...balance, notes_msat: 1_234_567_000, covered_msat: 800_000_000, onchain: 0, reserved: 1000 } }, script: (page: Page) => page.getByTestId("to-money").click() },
+  "vault-force-close": { state: scanned, answers: vaulted, script: async (page: Page) => {
+    await nav(page, "settings");
+    await page.getByTestId("advanced-mode").click({ force: true });
+    await page.waitForTimeout(100);
+    await (await page.getByTestId("back").count() ? page.getByTestId("back").first() : page.getByTestId("rail-home")).click();
+    await unfold("force-close")(page);
+  } },
+  "vault-exits": { state: { ...scanned, exits: [{ ...exits[0]!, hub: ONION, id: "c9", step: "needs_consent", uncovered: 42_000 }, { ...exits[0]!, id: "c1", step: "waiting", cash_at: HEIGHT + 500 }] }, answers: vaulted, script: toVaults },
+  "vault-consent": { state: { ...scanned, exits: [{ ...exits[0]!, step: "needs_consent" }] }, answers: vaulted, script: async (page: Page) => {
+    await toVaults(page);
+    await page.getByTestId("exit-consent").click();
+    await page.getByTestId("consent-address").fill("not an address");
+  } },
+  "vault-consent-given": { state: scanned, answers: { ...vaulted, exit_consent: exitConsent }, script: toVaults },
+  "vault-recovery": { state: scanned, answers: forced({ stage: "requested", next_at: HEIGHT + 300, request: "ab".repeat(32) }), script: unfold() },
+  "vault-recovery-fee": { state: scanned, answers: forced({ stage: "claimed", fee_capped: true, error: "fee rate too low for the reserve" }), script: unfold("allow-publication-fee") },
+  "vault-recovery-giveup": { state: scanned, answers: forced({ stage: "claimed", next_at: HEIGHT + 20 }), script: unfold("give-up-recovery") },
+  "vault-recovery-done": { state: scanned, answers: forced({ stage: "done", received: 78_500 }), script: unfold() },
 } satisfies Record<string, Scenario>);

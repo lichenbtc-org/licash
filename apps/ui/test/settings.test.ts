@@ -4,7 +4,9 @@ import { appWords, needsScript, rulesOf, rulesWords } from "../src/settings-apps
 import { aboutHub, hubSub, noRoom, raises } from "../src/settings-hubs";
 import { bitcoinStatus, titleOf, torWord } from "../src/settings";
 import { SLIDES } from "../src/tour";
-import { feesRaised, found } from "./fixtures";
+import { contractQuote, feesRaised, found } from "./fixtures";
+
+const terms = { mock: false, range: contractQuote.range! };
 
 describe("what a hub charges", () => {
   test("words rates as Android does", () => {
@@ -23,14 +25,14 @@ describe("what a hub charges", () => {
   test("summarizes a hub in a line", () => {
     const hub = found[0]!.hub;
     expect(aboutHub({ ...hub, fee_base_msat: 0, fee_ppm: 0, contracts: null })).toBe("No fee");
-    expect(aboutHub({ ...hub, fee_base_msat: 1000, fee_ppm: 0, contracts: {} })).toBe("Fee 1 sat · Vaults");
+    expect(aboutHub({ ...hub, fee_base_msat: 1000, fee_ppm: 0, contracts: terms })).toBe("Fee 1 sat · Vaults");
   });
 
   test("says why a hub is no place for a vault, only where vaults are made", () => {
     const hub = { ...found[0]!.hub, contracts: null };
     expect(noRoom(hub, true)).toBe("It opens no vaults.");
     expect(noRoom(hub, false)).toBeNull();
-    expect(noRoom({ ...hub, contracts: {} }, true)).toBeNull();
+    expect(noRoom({ ...hub, contracts: terms }, true)).toBeNull();
   });
 
   test("lists only the fees a hub raised", () => {

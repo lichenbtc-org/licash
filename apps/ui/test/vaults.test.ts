@@ -1,0 +1,223 @@
+import { describe, expect, test } from "bun:test";
+import { contract, contractQuote, exits, forceFees, recovery, safety } from "./fixtures";
+import {
+  balanceHub,
+  blocksSpan,
+  consentProblem,
+  coverAfter,
+  cover,
+  depositSplit,
+  exitNeedsYou,
+  exitSays,
+  forceFeeWarnings,
+  forcing,
+  fundingStage,
+  hubCover,
+  markOf,
+  marginOf,
+  notOffered,
+  renewing,
+  safetyStatus,
+  setupStep,
+  suggestProtecting,
+  transferred,
+  vaultStep,
+  DEFAULT_EXIT_MARGIN,
+} from "../src/vault-logic";
+import type { Balance, Contract, Hub } from "../src/types";
+import { balance, found } from "./fixtures";
+
+const protecting = (over: Partial<Contract> = {}): Contract => ({ ...contract, state: { type: "protecting" }, step: null, transfer: null, ...over });
+const range = contractQuote.range!;
+const hubWith = (over: Partial<Hub> = {}): Hub => ({ ...found[0]!.hub, url: "https://hub.example", contracts: { mock: false, range }, ...over });
+
+describe("a vault as a card", () => {
+  test("says where it stands and how long it has", () => {
+    const c = cover(protecting({ protects_until: 900_000, closes_at: 902_016 }), 899_000);
+    expect(c).toMatchObject({ stands: "Live", on: true, runs: true, held: true, failed: false });
+    expect(c.left).toBe("7 days left");
+    expect(c.ends).toBe("21 days");
+  });
+  test("says nothing of time while the chain is unknown", () => {
+    expect(cover(protecting(), 0)).toMatchObject({ left: null, ends: null });
+  });
+  test("a vault being set up, ended or failed holds nothing of its own", () => {
+    expect(cover(protecting({ state: { type: "opening" } }), 1)).toMatchObject({ stands: "Setting up", runs: true, held: false });
+    expect(cover(protecting({ state: { type: "closed" } }), 1)).toMatchObject({ stands: "Ended", runs: false, held: false });
+    expect(cover(protecting({ state: { type: "failed", reason: "x" } }), 1)).toMatchObject({ failed: true, stands: "Failed" });
+    expect(cover(protecting({ state: { type: "ending" } }), 1)).toMatchObject({ held: true, on: false });
+  });
+  test("a test vault is told apart", () => {
+    expect(cover(protecting({ mock: true }), 1).stands).toBe("Protecting");
+  });
+  test("steps of setting up", () => {
+    expect(setupStep({ type: "preparing", seconds: 125 })).toEqual({ done: 0.75, says: "Preparing it, a few minutes · 2 min 05 s" });
+    expect(setupStep({ type: "confirming", confirmations: 0 }).says).toBe("Waiting for Bitcoin");
+    expect(setupStep({ type: "confirming", confirmations: 1 }).says).toBe("Confirming");
+  });
+  test("what a transfer says", () => {
+    expect(transferred({ bytes: 12_000_000, expected: 100_000_000, seconds: 8 })).toBe("12.0 MB of about 100.0 MB · 1.5 MB/s · about 58 s left");
+    expect(transferred({ bytes: 12_000_000, expected: 100_000_000, seconds: 8 }, true)).toBe("12.0 MB of about 100.0 MB");
+  });
+  test("spans of blocks", () => {
+    expect(blocksSpan(0)).toBe("now");
+    expect(blocksSpan(6)).toBe("1 hour");
+    expect(blocksSpan(2016)).toBe("14 days");
+    expect(blocksSpan(2, 30)).toBe("1 min");
+  });
+});
+
+describe("a forced close", () => {
+  test("may be given up only while claimed and not final", () => {
+    expect(forcing({ ...recovery, stage: "claimed" }, 100).revocable).toBe(true);
+    expect(forcing({ ...recovery, stage: "claimed", irrevocable: true }, 100).revocable).toBe(false);
+    expect(forcing({ ...recovery, stage: "requested" }, 100).revocable).toBe(false);
+  });
+  test("says what it waits for", () => {
+    expect(forcing({ ...recovery, stage: "requested", next_at: 244 }, 100).says).toBe("The hub has 24 hours to answer");
+    expect(forcing({ ...recovery, stage: "done", received: 500 }, 0)).toMatchObject({ stands: "Recovered", says: "500 sat back onchain" });
+    expect(forcing({ ...recovery, stage: "lost" }, 0).failed).toBe(true);
+  });
+});
+
+describe("fees of a forced close", () => {
+  test("warns that they could not be checked", () => {
+    expect(forceFeeWarnings(null)).toEqual(["Fees could not be checked now."]);
+  });
+  test("warns only of what is tight or short", () => {
+    expect(forceFeeWarnings({ ...forceFees, publication: "enough", challenge: "enough", challenge_shortfall: null })).toEqual([]);
+    const w = forceFeeWarnings({ ...forceFees, publication: "insufficient", challenge: "tight", challenge_shortfall: 20_000 }, 30_000);
+    expect(w).toHaveLength(3);
+    expect(w[0]).toContain("below the least the network takes (1 sat/vB)");
+    expect(w[1]).toContain("below the 5 sat/vB to confirm within the hour");
+    expect(w[2]).toContain("20,000 sat");
+    expect(w[2]).toContain("notes of yours at other hubs are cashed out");
+  });
+  test("a coin short is not made up by notes that are not there", () => {
+    expect(forceFeeWarnings({ ...forceFees, challenge_shortfall: 20_000 }, 0).at(-1)).toContain("a challenge pays what your coins hold");
+  });
+  test("rates to a tenth", () => {
+    expect(forceFeeWarnings({ ...forceFees, publication: "unchecked", publication_rate: 2.5 })[0]).toContain("2.5 sat/vB");
+  });
+});
+
+describe("coverage", () => {
+  const holding = { hub: "https://hub.example", available_msat: 80_000_000, pending_msat: 0 };
+  test("what a hub's vaults cover of what it holds", () => {
+    const c = hubCover("https://hub.example/", holding, [protecting({ hub: "https://hub.example", cap: 50_000, covers_msat: 50_000_000 })], []);
+    expect(c).toMatchObject({ held: 80_000, covered: 50_000, missing: 30_000, room: 0 });
+    expect(c.says).toBe("50,000 of 80,000 sat protected, 30,000 sat not");
+  });
+  test("room left and no vault", () => {
+    expect(hubCover("h", holding, [], []).says).toBe("Not protected");
+    expect(hubCover("h", undefined, [], []).says).toBeNull();
+    const c = hubCover("h", { ...holding, hub: "h", available_msat: 10_000_000 }, [protecting({ hub: "h", cap: 100_000, covers_msat: 10_000_000 })], []);
+    expect(c.says).toBe("All protected, room for 90,000 sat more");
+  });
+  test("a vault opening adds to what is covered, capped by what is held", () => {
+    const now = hubCover("h", { ...holding, hub: "h" }, [], []);
+    const after = coverAfter(now, 100_000, 20_000);
+    expect(after).toMatchObject({ held: 100_000, covered: 100_000, missing: 0, caps: 100_000 });
+  });
+  test("protecting is suggested from the smallest vault, unless dismissed", () => {
+    const c = hubCover("h", { ...holding, hub: "h" }, [], []);
+    expect(suggestProtecting(c, hubWith({ contracts: { mock: false, range: { ...range, min_cap: 50_000 } } }), null)).toBe(true);
+    expect(suggestProtecting(c, hubWith({ contracts: { mock: false, range: { ...range, min_cap: 90_000 } } }), null)).toBe(false);
+    expect(suggestProtecting(c, hubWith({ contracts: { mock: false, range: { ...range, min_cap: 50_000 } } }), 80_000)).toBe(false);
+    expect(suggestProtecting(c, hubWith({ contracts: null }), null)).toBe(false);
+  });
+});
+
+describe("a first vault", () => {
+  test("the deposit's split, none while it pays for no more than reserve and fee", () => {
+    expect(depositSplit(1_000, range)).toBeNull();
+    expect(depositSplit(50_000, range)).toContain("about 49,500 sat joins your balance");
+  });
+  test("a vault is paid for from the balance at a hub that is not full and while the notes cover reserve and fee", () => {
+    const need = (range.reserve + range.fee) * 1000;
+    expect(balanceHub([hubWith()], need + 1)).toBe("https://hub.example");
+    expect(balanceHub([hubWith()], need)).toBeNull();
+    expect(balanceHub([hubWith({ contracts: { mock: false, range, full: true } })], need * 10)).toBeNull();
+    expect(balanceHub([hubWith({ contracts: null })], need * 10)).toBeNull();
+  });
+  test("where the funding stands", () => {
+    const b = (over: Partial<Balance>): Balance => ({ ...balance, onchain: 0, kept: 0, ...over });
+    expect(fundingStage([], b({}), 0, false)).toBe("waiting");
+    expect(fundingStage([], b({}), 5, false)).toBe("seen");
+    expect(fundingStage([], b({ onchain: 100 }), 0, false)).toBe("in_block");
+    expect(fundingStage([], b({ onchain: 100, kept: 100 }), 0, false)).toBe("waiting");
+    expect(fundingStage([protecting({ state: { type: "opening" } })], b({}), 0, false)).toBe("opening");
+    expect(fundingStage([protecting()], b({ onchain: 100 }), 0, false)).toBe("ready");
+  });
+  test("marks: done before, now at, next after; a block and ready are the end", () => {
+    expect(markOf("waiting", "seen")).toBe("done");
+    expect(markOf("seen", "seen")).toBe("now");
+    expect(markOf("opening", "seen")).toBe("next");
+    expect(markOf("in_block", "in_block")).toBe("done");
+    expect(markOf("ready", "ready")).toBe("done");
+  });
+});
+
+describe("Home's next step about vaults", () => {
+  const bal = (over: Partial<Balance> = {}): Balance => ({ ...balance, onchain: 0, ...over });
+  const base = { contracts: [] as Contract[], offered: false, why: null, height: 0, protect: null };
+  test("nothing before the balance is known", () => {
+    expect(vaultStep({ ...base, balance: null })).toBeNull();
+  });
+  test("bitcoin that arrived: a vault offered, or why none is", () => {
+    expect(vaultStep({ ...base, balance: bal({ onchain: 5000 }), offered: true })).toEqual({ type: "confirm" });
+    expect(vaultStep({ ...base, balance: bal({ onchain: 5000 }), why: { type: "too_little" } })).toEqual({ type: "onchain", coin: 5000, why: { type: "too_little" } });
+  });
+  test("renew a vault ending within two weeks of blocks, unless renewed", () => {
+    const c = protecting({ hub: "https://hub.example", protects_until: 1000 + 1500 });
+    expect(renewing([c], 1000)).toEqual({ type: "renew", hub: "https://hub.example", blocks: 1500 });
+    expect(renewing([c], 0)).toBeNull();
+    expect(renewing([c, protecting({ id: "b", hub: "https://hub.example/", protects_until: 1000 + 9000 })], 1000)).toBeNull();
+    expect(renewing([c, protecting({ id: "b", hub: "https://hub.example", state: { type: "opening" } })], 1000)).toBeNull();
+    expect(renewing([protecting({ protects_until: 1000 + 5000 })], 1000)).toBeNull();
+  });
+  test("the soonest to end first", () => {
+    const a = protecting({ id: "a", hub: "https://a", protects_until: 1800 });
+    const b = protecting({ id: "b", hub: "https://b", protects_until: 1200 });
+    expect(renewing([a, b], 1000)?.hub).toBe("https://b");
+  });
+  test("then what a hub holds beyond its vaults", () => {
+    const protect = { type: "protect", hub: "https://h", missing: 5000, first: false } as const;
+    expect(vaultStep({ ...base, balance: bal(), protect })).toEqual(protect);
+  });
+  test("words for why no vault is offered", () => {
+    const name = (h: string) => h;
+    expect(notOffered(null, name)).toContain("Protect it with a vault");
+    expect(notOffered({ type: "busy", hub: "x", closing: true }, name)).toContain("still closing");
+    expect(notOffered({ type: "costly" }, name)).toContain("more than half");
+  });
+});
+
+describe("exits and consent", () => {
+  test("an address and a margin", () => {
+    expect(consentProblem("", "")).toContain("Type the address");
+    expect(consentProblem("hello", "")).toBe("That is not a Bitcoin address.");
+    expect(consentProblem("bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", "")).toBeNull();
+    expect(consentProblem("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", "100")).toBeNull();
+    expect(consentProblem("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", "1.5")).toContain("whole number");
+    expect(consentProblem("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", "0")).toContain("at least one");
+    expect(consentProblem("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", "-3")).toContain("whole number");
+  });
+  test("a blank margin is the default", () => {
+    expect(marginOf("")).toBe(DEFAULT_EXIT_MARGIN);
+    expect(marginOf(" 144 ")).toBe(144);
+  });
+  test("what an exit waits for", () => {
+    const e = exits[0]!;
+    expect(exitNeedsYou({ ...e, step: "needs_consent" })).toBe(true);
+    expect(exitNeedsYou({ ...e, step: "waiting" })).toBe(false);
+    expect(exitSays({ ...e, step: "needs_consent", uncovered: 5000 }, 0, 600)).toContain("5,000 sat");
+    expect(exitSays({ ...e, step: "waiting", cash_at: 244 }, 100, 600)).toBe("Starts to close in 24 hours");
+  });
+  test("recovery planning", () => {
+    expect(safetyStatus(safety, 0)).toBe("Chain height unknown");
+    expect(safetyStatus({ ...safety, request_by: null }, 5)).toBe("Margin does not fit this vault");
+    expect(safetyStatus({ ...safety, request_by: 100 }, 101)).toBe("Inside your recovery margin");
+    expect(safetyStatus({ ...safety, request_by: 100 }, 50)).toBe("Request should confirm by block 100");
+  });
+});

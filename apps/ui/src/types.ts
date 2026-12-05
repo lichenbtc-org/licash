@@ -86,7 +86,17 @@ export interface Hub {
   lock_fee: Rate;
   refund_fee: Rate;
   deposit_fee: Rate | null;
-  contracts: unknown;
+  /** The vaults the hub opens, as it offers them now; null if it opens none (crates/licash-api `Info::contracts`). */
+  contracts: Contracts | null;
+}
+
+/** What a hub says of the vaults it opens (crates/licash-api `Contracts`). */
+export interface Contracts {
+  mock: boolean;
+  range: ContractRange;
+  funds?: number;
+  full?: boolean;
+  windows?: { response: number; contest: number; assert: number; challenge: number };
 }
 
 export interface FoundHub {

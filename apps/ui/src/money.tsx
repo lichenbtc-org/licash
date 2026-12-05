@@ -12,6 +12,7 @@ import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
+import { VaultCards } from "./vaults";
 import type { Balance, Holding, Hub, Notes } from "./types";
 
 const PROTECTED_MEANS =
@@ -117,6 +118,14 @@ function Summary() {
           testid="onchain"
         />
       </Group>
+      {core.caps.vaults ? (
+        <>
+          <VaultCards />
+          <Group>
+            <Entry title="Vaults" sub="Open, close and plan your vaults" icon="shield" onClick={() => router.push({ page: "vaults" })} testid="to-vaults" />
+          </Group>
+        </>
+      ) : null}
       {visited && visited.length ? (
         <Group title="Not in your balance">
           {visited.map((h) => (

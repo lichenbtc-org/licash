@@ -9,13 +9,14 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
 
-export type Page = "home" | "activity" | "send" | "receive" | "settings" | "details" | "stats" | "money" | "contacts";
+export type Page = "home" | "activity" | "send" | "receive" | "settings" | "details" | "stats" | "money" | "contacts" | "vaults";
 
 export interface Route {
   page: Page;
   /**
    * The sub-page of `page`, if it has them: `settings` / `hubs`; for
-   * `details`, the line of the history, `kind:id`; for `money`, `onchain`.
+   * `details`, the line of the history, `kind:id`; for `money`, `onchain`;
+   * for `vaults`, `fund` (the guide to a first vault) or `protect` (open one).
    */
   sub?: string;
 }
