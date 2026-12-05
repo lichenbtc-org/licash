@@ -7,11 +7,16 @@ import { ConnectionDot, useAnswer, useCore, useDesktop } from "./app";
 import { ActivityRow } from "./activity";
 import { NotSaved } from "./browser-controls";
 import { failureOf } from "./core";
+import { useContactNames } from "./contacts";
+import { keyOf, nextStep } from "./everyday";
 import { msat, sat, satsOf } from "./format";
 import { Icon } from "./icons";
 import { Actions, Button, Figures, Group, NetworkChip, Problem, StepCard, TestOnly, Wordmark } from "./parts";
 import { useRouter } from "./router";
 import type { Activity, Balance, HostState } from "./types";
+
+const NOT_IN_BALANCE = "Not in your balance yet. Protect it with a vault, or add it to pay with it.";
+const NO_VAULTS = "Not in your balance yet. Add it to pay with it.";
 
 export function Home(props: { state: HostState }) {
   const core = useCore();
@@ -19,6 +24,7 @@ export function Home(props: { state: HostState }) {
   const desktop = useDesktop();
   const balance = useAnswer<Balance>("balance");
   const history = useAnswer<Activity[]>("history");
+  const next = nextStep(balance);
   const [moveFailure, setMoveFailure] = useState<string | null>(null);
   const total = balance ? satsOf(balance.notes_msat) + balance.onchain : null;
   const move = async () => {
@@ -30,17 +36,22 @@ export function Home(props: { state: HostState }) {
     }
   };
   const recent = [...props.state.incoming, ...(history ?? [])];
+  const names = useContactNames(history);
   const balanceArea = (
     <div class="balance-area">
-      <Figures sats={total} testid="balance" />
+      {core.caps.holdings ? (
+        <button class="balance-button" onClick={() => router.push({ page: "money" })} aria-label="Where the money is" data-testid="to-money">
+          <Figures sats={total} testid="balance" />
+        </button>
+      ) : (
+        <Figures sats={total} testid="balance" />
+      )}
       {balance && balance.notes_pending_msat > 0 ? <p class="quiet center">{msat(balance.notes_pending_msat)} on its way</p> : null}
       <TestOnly network={props.state.network} />
-      {balance && balance.onchain > 0 ? (
-        <StepCard icon="bitcoin" title="Onchain" sub="Not in Licash yet: move it to pay with it.">
-          <p class="card-figure" data-testid="onchain">
-            {sat(balance.onchain)}
-          </p>
-          {core.caps.onchain ? <Button label="Move to Licash" kind="quiet" onClick={move} testid="move" /> : null}
+      {next ? (
+        <StepCard icon="bitcoin" title={`${sat(next.coin)} onchain`} sub={core.caps.vaults ? NOT_IN_BALANCE : NO_VAULTS} testid="next-step">
+          {core.caps.holdings ? <Button label="See it" kind="quiet" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="next-step-go" /> : null}
+          {!core.caps.holdings && core.caps.onchain ? <Button label="Move to Licash" kind="quiet" onClick={move} testid="move" /> : null}
           {moveFailure ? <Problem title="Couldn't move" failure={moveFailure} /> : null}
         </StepCard>
       ) : null}
@@ -69,7 +80,13 @@ export function Home(props: { state: HostState }) {
             {recent.length ? (
               <Group>
                 {recent.slice(0, 8).map((a) => (
-                  <ActivityRow key={`${a.kind}-${a.id}`} activity={a} />
+                  <ActivityRow
+                    key={`${a.kind}-${a.id}`}
+                    activity={a}
+                    coming={props.state.incoming.includes(a)}
+                    contact={names[keyOf(a)]}
+                    open={core.caps.details ? () => router.push({ page: "details", sub: keyOf(a) }) : undefined}
+                  />
                 ))}
               </Group>
             ) : (

@@ -7,6 +7,7 @@ import { useState } from "preact/hooks";
 import { useCore } from "./app";
 import { failureOf } from "./core";
 import { feeOf, msat, parseSats, sat, satsOf } from "./format";
+import { ContactPicker } from "./contacts";
 import { Actions, AmountField, Button, Copy, Field, Figures, Group, Host, Line, Outcome, Problem, TopBar } from "./parts";
 import { useRouter } from "./router";
 import type {
@@ -125,6 +126,7 @@ export function Send() {
           <Actions>
             <Button label="Continue" onClick={read} disabled={!pasted} testid="continue" />
           </Actions>
+          <ContactPicker pick={(c) => setText(c.code)} />
         </main>
       );
     case "amount": {

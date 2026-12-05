@@ -25,6 +25,14 @@ export interface Capabilities {
   backupFiles: boolean;
   /** Advanced mode's extras: the renew limit, rescanning, the notes. */
   advanced: boolean;
+  /** A payment's details and notes (`details`, `notes_of`, `handover`). */
+  details: boolean;
+  /** Stats and the balance's past (`stats`, `balance_over`, `balance_samples`). */
+  stats: boolean;
+  /** Contacts, kept by name (`contacts` and its calls). */
+  contacts: boolean;
+  /** What each hub holds (`holdings`, `visited`): Money's pages. */
+  holdings: boolean;
 }
 
 export interface Core {

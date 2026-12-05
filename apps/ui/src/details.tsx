@@ -1,0 +1,429 @@
+// One line of the history on its own, after Android's Details.kt: its amount
+// and where it stands, what it cost, where it went or came from and when;
+// for a payout, its steps; in advanced mode everything known of it. Reads
+// `details`, `notes_of` and `handover` of the host.
+
+import { useEffect, useState } from "preact/hooks";
+import { useAnswer, useCore, useHostState } from "./app";
+import { titleOf, optimizationCost } from "./activity";
+import { SaveContact, useContactNames } from "./contacts";
+import { failureOf } from "./core";
+import { keyOf, paidOut, signOf } from "./everyday";
+import { saveFile, toBase64 } from "./files";
+import { digits, middle, msatExact, sat, share } from "./format";
+import { useAdvanced } from "./prefs";
+import { Button, Copy, Group, Host, Line, More, Problem, Step, TopBar } from "./parts";
+import { useRouter } from "./router";
+import type { Activity, Details, NotesOf, PayoutSteps } from "./types";
+
+const FUNDED_MEANS =
+  "The rest of your onchain coin, after the cost and reserve of its vault: added to your balance to spend once it confirmed. The reserve is in your balance too, held until the vault ends.";
+const CONFIRMING = "Confirming, about 10 min";
+
+/** How long `blocks` take, `secs` each, as a clock says it: `6 days`. Never a block's height. */
+export function blocksSpan(blocks: number, secs = 600): string {
+  const seconds = blocks * secs;
+  const minutes = Math.floor((seconds + 30) / 60);
+  const hours = Math.floor((seconds + 1800) / 3600);
+  const days = Math.floor((seconds + 43_200) / 86_400);
+  if (blocks <= 0) return "now";
+  if (seconds < 60) return `${seconds} sec`;
+  if (seconds < 3600) return `${minutes} min`;
+  if (hours < 48) return hours === 1 ? "1 hour" : `${hours} hours`;
+  return `${days} days`;
+}
+
+const notPaid = (blocks: number | null, secs: number) =>
+  !blocks ? "Not paid. Your money comes back by itself." : `Not paid. Your money comes back by itself in about ${blocksSpan(blocks, secs)}.`;
+
+/** Where it stands, in a few words: what a newcomer asks of a payment, not how it is made. */
+export function statusOf(a: Activity, coming: boolean, d: Details | null, secs = 600): string {
+  if (coming) return CONFIRMING;
+  if (a.state === "failed") {
+    if (d?.type === "payout") return `${a.detail}. ${d.progress.lock === "locked" ? "Your money comes back by itself." : "Nothing was taken."}`;
+    if (d?.type === "swap") return `${a.detail}. ${d.lock === null ? "Nothing was taken." : "Your money comes back by itself."}`;
+    if (d?.type === "contract" && d.funding === null) return `${a.detail}. Nothing was taken.`;
+    return a.detail;
+  }
+  if (a.state === "pending" && d?.type === "lightning" && d.provider !== null && d.failure !== null) return notPaid(d.refund_blocks, secs);
+  const done = a.state === "done";
+  switch (d?.type) {
+    case "payout":
+      return done ? "Arrived" : d.progress.claim !== null ? `Sent. ${CONFIRMING}` : "On its way";
+    case "swap":
+      return done ? "Done" : "Moving";
+    case "moved": {
+      if (done) return "In your balance";
+      if (!d.payment) return "Waiting for its payment";
+      const left = (d.depth ?? 1) - d.payment.confirmations;
+      return left > 0 ? `Confirming, about ${Math.max(1, Math.round((left * secs) / 60))} min` : "Almost there";
+    }
+    case "coin":
+      return d.moving !== null ? "Being added to your balance" : "Yours, onchain";
+    case "invoice":
+      return done ? "In your balance" : "Paid, arriving";
+    case "contract":
+      return done ? "Set up" : d.funding === null ? "Being set up" : CONFIRMING;
+    default:
+      return a.state === "pending" ? "Under way" : paidOut(a.kind) ? "Paid" : "Received";
+  }
+}
+
+/** What a payout under way needs of its owner, if anything: the app open before its time runs out. */
+export function needsOf(a: Activity, p: PayoutSteps, advanced: boolean, secs = 600): string | null {
+  const by = p.claim_by;
+  if (by === null || a.state !== "pending" || p.claim !== null) return null;
+  const block = advanced ? ` (block ${by})` : "";
+  if (p.tip === 0) return `Keep the app open to finish it${block}`;
+  if (p.tip > by) return `Too late to finish${block}: your money comes back by itself`;
+  return `Open the app within ${blocksSpan(by - p.tip, secs)} to finish it${block}`;
+}
+
+const at = (seconds: number) => new Date(seconds * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+const shorten = (address: string) => (address.length <= 20 ? address : `${address.slice(0, 10)}…${address.slice(-8)}`);
+
+/** A fee line: its amount and its share of what it is charged on. */
+function Fee(props: { label: string; fee: number; of: number; testid?: string }) {
+  return <Line label={props.label} value={props.fee > 0 ? msatExact(props.fee) : "None"} quiet={share(props.fee, props.of) ?? undefined} testid={props.testid} />;
+}
+
+export function DetailsPage() {
+  const core = useCore();
+  const router = useRouter();
+  const state = useHostState();
+  const [advanced] = useAdvanced();
+  const sub = router.route.sub ?? "";
+  const kind = sub.slice(0, sub.indexOf(":"));
+  const id = sub.slice(sub.indexOf(":") + 1);
+  const history = useAnswer<Activity[]>("history");
+  const coming = state?.incoming.find((a) => a.id === id) ?? null;
+  const activity = coming ?? history?.find((a) => a.kind === kind && a.id === id) ?? null;
+  const names = useContactNames(activity ? [activity] : null);
+  const [details, setDetails] = useState<Details | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const notes = useAnswer<NotesOf>("notes_of", { kind, id });
+  const revision = state?.revision ?? -1;
+  useEffect(() => {
+    let current = true;
+    core.call<Details>("details", { kind, id }).then(
+      (d) => current && (setDetails(d), setFailure(null)),
+      (e) => current && setFailure(failureOf(e).message),
+    );
+    return () => {
+      current = false;
+    };
+  }, [core, kind, id, revision]);
+
+  const back = () => router.pop();
+  if (!activity) {
+    return (
+      <main class="page" data-testid="details">
+        <TopBar title="Payment" back={back} />
+        {history ? <p class="empty">Not found</p> : null}
+      </main>
+    );
+  }
+  const secs = state?.network === "mutinynet" ? 30 : 600;
+  const isComing = coming !== null;
+  const failed = activity.state === "failed";
+  const sign = isComing ? "+" : signOf(activity.kind);
+  const needs = details?.type === "payout" ? needsOf(activity, details.progress, advanced, secs) : null;
+  const contact = names[keyOf(activity)];
+  const noted = activity.kind === "sent" || activity.kind === "received";
+  return (
+    <main class="page" data-testid="details">
+      <TopBar title={titleOf(activity, isComing)} back={back} />
+      <div class="figures heading" data-testid="amount">
+        {activity.kind === "optimized" ? (
+          <span class="figure-number small">{optimizationCost(activity.fee_msat, failed)}</span>
+        ) : (
+          <>
+            <span class="figure-number">
+              {sign}
+              {msatExact(activity.amount_msat).replace(/ sat$/, "")}
+            </span>
+            <span class="figure-unit"> sat</span>
+          </>
+        )}
+      </div>
+      <p class={failed ? "state failed" : "state"} data-testid="state">
+        {statusOf(activity, isComing, details, secs)}
+      </p>
+      {needs ? <p class="needs" data-testid="needs">{needs}</p> : null}
+      {failure ? <Problem title="Couldn't read it" failure={failure} /> : null}
+      <Group>
+        <Summary activity={activity} details={details} contact={contact} advanced={advanced} notes={notes} noted={noted} />
+      </Group>
+      {activity.kind === "received" && activity.from ? <SaveContact code={activity.from} payer /> : null}
+      {activity.kind === "sent" && activity.state === "done" && core.caps.details ? <HandOver id={activity.id} /> : null}
+      {details?.type === "payout" ? (
+        <More label="Steps">
+          <PayoutTimeline activity={activity} payout={details} />
+        </More>
+      ) : null}
+      {advanced ? (
+        <More label="Advanced">
+          <Technical activity={activity} details={details} />
+        </More>
+      ) : null}
+    </main>
+  );
+}
+
+/** What it cost, where it went or came from, and when: its amount is above. */
+function Summary(props: { activity: Activity; details: Details | null; contact?: string; advanced: boolean; notes: NotesOf | null; noted: boolean }) {
+  const { activity: a, details: d, advanced } = props;
+  const failed = a.state === "failed";
+  const costs = (fee = a.fee_msat) =>
+    failed ? null : (
+      <>
+        <Fee label="Fee" fee={fee} of={a.amount_msat} testid="fee" />
+        {fee > 0 ? <Line label="Total" value={msatExact(a.amount_msat + fee)} testid="total" /> : null}
+      </>
+    );
+  const hub = (label: string, url: string, testid?: string) => <Line label={label} value={<Host url={url} />} testid={testid} />;
+  let rows: preact.ComponentChildren = null;
+  if (a.kind === "closed") {
+    rows = (
+      <>
+        <Line label="From" value={`Vault at ${a.detail}`} />
+        <Line label="To" value="Onchain" />
+      </>
+    );
+  } else {
+    switch (d?.type) {
+      case "moved":
+        rows = (
+          <>
+            <Fee label={d.provider ? "Provider fee" : "Hub fee"} fee={a.fee_msat} of={a.amount_msat} testid={d.provider ? "fee-provider" : "fee-hub"} />
+            {d.payment?.fee ? <Fee label="Network fee" fee={d.payment.fee * 1000} of={a.amount_msat} testid="fee-network" /> : null}
+            {hub("At", d.hub)}
+            {d.provider ? <Line label="Through" value={<Host url={d.provider} />} testid="through" /> : null}
+          </>
+        );
+        break;
+      case "coin":
+        rows = <Line label="From" value={d.change ? "Your own change" : "Onchain"} />;
+        break;
+      case "lightning":
+        rows = (
+          <>
+            {failed ? <Fee label="Refund fee" fee={a.fee_msat} of={a.amount_msat} /> : costs()}
+            {hub("From", d.hub)}
+            {d.provider ? <Line label="Through" value={<Host url={d.provider} />} testid="through" /> : null}
+          </>
+        );
+        break;
+      case "payout":
+        rows = (
+          <>
+            {costs()}
+            <Line label="To" value={shorten(d.address)} testid="to" />
+            {hub("From", d.hub)}
+            {advanced ? <Line label="Through" value={<Host url={d.provider} />} /> : null}
+          </>
+        );
+        break;
+      case "invoice": {
+        const asks = d.asks_msat !== null && d.asks_msat > a.amount_msat ? d.asks_msat - a.amount_msat : 0;
+        rows = (
+          <>
+            {asks ? <Fee label="Payer's fee" fee={asks} of={a.amount_msat} /> : null}
+            {hub("At", d.hub)}
+          </>
+        );
+        break;
+      }
+      case "contract":
+        rows = (
+          <>
+            <Line label="Paid from" value="Onchain" testid="paid-from" />
+            {hub("At", d.hub, "at")}
+          </>
+        );
+        break;
+      case "swap":
+        rows = (
+          <>
+            {costs()}
+            {hub("From", d.from)}
+            {hub("To", d.to)}
+            {advanced ? <Line label="Through" value={<Host url={d.provider} />} /> : null}
+          </>
+        );
+        break;
+      default:
+        if (a.kind === "sent") {
+          rows = (
+            <>
+              {costs()}
+              {d?.type === "notes" ? hub("From", d.hub) : null}
+            </>
+          );
+        } else {
+          rows = (
+            <>
+              {d?.type === "notes" ? hub("At", d.hub) : null}
+              {a.kind === "funded" ? <p class="say">{FUNDED_MEANS}</p> : null}
+              {a.kind === "optimized" ? (
+                <>
+                  {advanced && !failed && props.notes ? <Line label="Notes" value={`${props.notes.spent.length} in, ${props.notes.made.length} out`} testid="optimized-notes" /> : null}
+                  <p class="say">Smaller notes leave room for receiving and help recovery fit its note limit.</p>
+                </>
+              ) : null}
+            </>
+          );
+        }
+    }
+  }
+  return (
+    <>
+      {rows}
+      {props.contact && a.kind === "sent" ? <Line label="To" value={props.contact} testid="contact" /> : null}
+      {a.memo ? <Line label={props.noted ? "Note" : "Memo"} value={a.memo} testid="memo" /> : null}
+      {a.code ? (
+        <>
+          <Line label="To" value={<span title={a.code}>{middle(a.code)}</span>} testid="code" />
+          {a.fee_msat > 0 ? <Fee label="Fee to move it to your balance" fee={a.fee_msat} of={a.amount_msat} /> : null}
+        </>
+      ) : null}
+      {advanced && d?.type === "coin" ? <Line label="Confirmations" value={`${d.tx.confirmations}`} /> : null}
+      {a.at ? <Line label="Date" value={at(a.at)} testid="date" /> : null}
+    </>
+  );
+}
+
+/** The payment of a sent line, to hand its payee again should they not have it. */
+function HandOver(props: { id: string }) {
+  const core = useCore();
+  const [text, setText] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const show = async () => {
+    try {
+      setText(await core.call<string>("handover", { id: props.id }));
+      setFailure(null);
+    } catch (e) {
+      setFailure(failureOf(e).message);
+    }
+  };
+  return (
+    <div class="stack">
+      {text === null ? <Button label="Hand over again" kind="quiet" onClick={show} testid="hand-over" /> : null}
+      {text !== null ? (
+        <Group title="Hand this to the payee">
+          <div class="stack">
+            <Copy text={text} testid="handover" />
+            <Button label="Save as a file" kind="quiet" small onClick={() => saveFile(`licash-payment-${props.id.slice(0, 8)}.txt`, toBase64(new TextEncoder().encode(text)), "text/plain")} testid="handover-file" />
+          </div>
+        </Group>
+      ) : null}
+      {failure ? <Problem title="Couldn't read it" failure={failure} /> : null}
+    </div>
+  );
+}
+
+/** Each step of a payout: its notes set aside, the provider's coin, its confirmation, the claim, its arrival. */
+function PayoutTimeline(props: { activity: Activity; payout: Extract<Details, { type: "payout" }> }) {
+  const { activity: a, payout } = props;
+  const p = payout.progress;
+  const failed = a.state === "failed";
+  const done = a.state === "done";
+  const coin = p.coin ?? payout.coin;
+  const claim = p.claim ?? payout.claim;
+  const coinConfirmed = p.coin_height !== null;
+  const depthOf = (height: number | null) => (height !== null && p.tip >= height ? p.tip - height + 1 : 0);
+  const now = (ok: boolean) => (failed ? "next" : ok ? "now" : "next");
+  const lock = ((): ["done" | "now" | "next", string] => {
+    const where = shorten(payout.hub);
+    switch (p.lock) {
+      case null:
+        return [failed ? "next" : "now", "Locking them at the hub"];
+      case "requested":
+        return [failed ? "next" : "now", "Waiting for the hub to certify the lock"];
+      case "locked":
+        return ["done", `At the hub. The provider gets them only once you claim its coin; else they come back to you after block ${p.lock_expiry ?? "?"}.`];
+      case "paid":
+        return ["done", "Paid to the provider"];
+      case "refunded":
+        return ["next", "Given back to you"];
+      case "abandoned":
+        return ["next", "Never made: your notes stayed yours"];
+    }
+    return ["next", where];
+  })();
+  return (
+    <div class="timeline" data-testid="payout-steps">
+      <Step mark={lock[0]} title="Set aside" detail={lock[1]} />
+      <Step mark={coin ? "done" : now(p.lock === "locked")} title="Coin ready onchain" detail={coin ? `Transaction ${middle(coin)}` : undefined} />
+      <Step
+        mark={coinConfirmed ? "done" : failed || !coin ? "next" : "now"}
+        title="Confirmed"
+        detail={coinConfirmed ? (p.coin_height !== null ? `In block ${digits(p.coin_height)}` : undefined) : coin && !failed ? "About 10 min" : undefined}
+      />
+      <Step mark={claim ? "done" : failed || !coinConfirmed ? "next" : "now"} title="Sent to the address" detail={claim ? `Transaction ${middle(claim)}` : coinConfirmed && !failed ? "Claiming it" : undefined} />
+      <Step
+        mark={done ? "done" : failed || !claim ? "next" : "now"}
+        title="Arrived"
+        detail={done ? (p.claim_height !== null ? `In block ${digits(p.claim_height)}` : undefined) : p.claim_height !== null ? `${depthOf(p.claim_height)} of ${p.depth} confirmations` : claim && !failed ? "About 10 min" : undefined}
+        last
+      />
+    </div>
+  );
+}
+
+/** Everything known of it, in advanced mode: a tap copies a value. */
+function Technical(props: { activity: Activity; details: Details | null }) {
+  const { activity: a, details: d } = props;
+  const facts: [string, string | number | null][] = [];
+  switch (d?.type) {
+    case "notes":
+      facts.push(["Payment", a.id], ["Hub", d.hub]);
+      break;
+    case "moved":
+      facts.push(["Deposit hash", d.hash], ["Hub", d.hub], ["Address", d.address], ["Pays", d.pays === null ? null : sat(d.pays)], ["Transaction", d.payment?.txid ?? null], ["Block", d.payment?.height ?? null], ["Confirmations needed", d.depth], ["Confirmed by block", d.fund_by], ["Refundable after block", d.timeout], ["Refund", d.refund]);
+      break;
+    case "coin":
+      facts.push(["Transaction", d.tx.txid], ["Output", d.vout], ["Block", d.tx.height], ["Spent by", d.moving]);
+      break;
+    case "lightning":
+      facts.push(["Lock", a.id], ["Hub", d.hub], ["Invoice", d.invoice], ["Preimage", d.preimage], ["Failure", d.failure], ["Provider", d.provider], ["Lock expires, your notes back if unpaid", d.expiry]);
+      break;
+    case "payout":
+      facts.push(["Payout hash", a.id], ["Address", d.address], ["Hub", d.hub], ["Provider", d.provider], ["Provider's coin", d.progress.coin], ["Claim", d.progress.claim], ["Failure", d.failure], ["Confirmations needed", d.progress.depth]);
+      break;
+    case "invoice":
+      facts.push(["Payment hash", a.id], ["Hub", d.hub], ["Invoice", d.invoice], ["Failure", d.failure]);
+      break;
+    case "contract":
+      facts.push(["Vault", a.id], ["Hub", d.hub], ["Funding", d.funding]);
+      break;
+    case "swap":
+      facts.push(["Swap hash", a.id], ["From", d.from], ["To", d.to], ["Provider", d.provider], ["Your lock", d.lock], ["The provider's lock", d.theirs], ["Failure", d.failure]);
+      break;
+    default:
+      facts.push(["Id", a.id]);
+  }
+  return (
+    <div class="facts">
+      {facts.map(([label, value]) => (value === null ? null : <Fact key={label} label={label} value={String(value)} />))}
+    </div>
+  );
+}
+
+/** A long value under its label, whole (an id, an address), copied on a tap. */
+function Fact(props: { label: string; value: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      class="fact"
+      onClick={async () => {
+        await navigator.clipboard.writeText(props.value);
+        setDone(true);
+        setTimeout(() => setDone(false), 1500);
+      }}
+    >
+      <span class="fact-label">{done ? `${props.label} · Copied` : props.label}</span>
+      <span class="fact-value">{props.value}</span>
+    </button>
+  );
+}

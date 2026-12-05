@@ -112,3 +112,16 @@ export function span(ms: number): string {
   const days = Math.round(seconds / 86_400);
   return `${days} day${days === 1 ? "" : "s"}`;
 }
+
+/** `12,345.5 sat`: msat in sat with up to three decimals, as Android shows a fee or a note (Format.kt `msat`). */
+export function msatExact(amount: number): string {
+  const whole = Math.floor(amount / 1000);
+  const rest = Math.round(amount % 1000);
+  const decimals = rest === 0 ? "" : `.${String(rest).padStart(3, "0").replace(/0+$/, "")}`;
+  return `${whole.toLocaleString("en-US")}${decimals} sat`;
+}
+
+/** A count with its digits grouped: `12,345`. */
+export function digits(n: number): string {
+  return Math.round(n).toLocaleString("en-US");
+}

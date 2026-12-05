@@ -1,0 +1,221 @@
+// Where the money is, after Android's Money.kt: the balance, how much of it is
+// protected and how much is not, what each hub holds and what is on Bitcoin.
+// A hub's row opens its page in Settings; Onchain has its own page here. The
+// vault flows (protecting, offers) are not here yet.
+
+import { useState } from "preact/hooks";
+import { useAnswer, useCore, useHostState } from "./app";
+import { failureOf } from "./core";
+import { exposed, percent, protection } from "./everyday";
+import { msat, msatExact, sat } from "./format";
+import { Icon, type IconName } from "./icons";
+import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
+import { useAdvanced } from "./prefs";
+import { useRouter } from "./router";
+import type { Balance, Holding, Hub, Notes } from "./types";
+
+const PROTECTED_MEANS =
+  "Notes claimable from a live vault, should their hub fail you. Coverage counts whole eligible notes within each vault's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the vault's deadline.";
+const NOT_PROTECTED_MEANS =
+  "Held on credit: a hub owes it to you, on its word alone. Protect it with a vault, paid with a coin you hold onchain, or cash it out onchain.";
+const SAFE_ONCHAIN_MEANS =
+  "Bitcoin you hold yourself: safe whatever a hub does. Paying for a vault with a coin of it protects your notes at that hub, and adds the rest of the coin to your balance.";
+const ON_BITCOIN_MEANS = "Bitcoin held onchain is yours alone. Add it to your balance to pay with it, protected by a vault or not.";
+const ADD_ONCHAIN = "Add it to your balance, protected or not";
+const NOTHING_ONCHAIN = "Receive at an onchain address, then add it here";
+const ADD_UNPROTECTED = "Held by a hub on its word alone, until you protect it with a vault.";
+const UNPROTECTED_MOVE = "Added to your balance, it is held by a hub on its word alone: if the hub fails you, it is lost. Protect it with a vault to claim it back.";
+
+const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
+
+/** What a hub holds, with what its hub says is held at it. */
+export function Money() {
+  const router = useRouter();
+  const at = router.route.sub;
+  return at === "onchain" ? <OnBitcoin /> : <Summary />;
+}
+
+function Share(props: { icon: IconName; tone: string; label: string; amount: number; testid: string; means: string }) {
+  return (
+    <div class="share-row">
+      <span class={`share-icon ${props.tone}`}>
+        <Icon name={props.icon} size={20} />
+      </span>
+      <span class="share-label">{props.label}</span>
+      <Info title={props.label} text={props.means} />
+      <span class="share-amount" data-testid={props.testid}>
+        {msatExact(props.amount)}
+      </span>
+    </div>
+  );
+}
+
+function Summary() {
+  const core = useCore();
+  const router = useRouter();
+  const [advanced] = useAdvanced();
+  const [again, setAgain] = useState(0);
+  const balance = useAnswer<Balance>("balance");
+  const hubs = useAnswer<Hub[]>("hubs");
+  const holdings = useAnswer<Holding[]>("holdings", undefined, again);
+  const visited = useAnswer<Holding[]>("visited", undefined, again);
+  const notes = useAnswer<Notes[]>("notes");
+  const [adding, setAdding] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [joining, setJoining] = useState(false);
+  const back = () => router.pop();
+  if (!balance) return <main class="page" data-testid="money"><TopBar title="Balance" back={back} /></main>;
+  const p = protection(balance);
+  const safe = p.total === 0 ? 0 : (p.protected / p.total) * 100;
+  const own = safe * (p.protected === 0 ? 0 : Math.max(0, p.protected - p.reserved) / p.protected);
+  const onchain = balance.onchain + balance.moving + balance.opening;
+  const held = [
+    ...(hubs ?? []).map((h) => ({ hub: h.url, ...(holdings?.find((x) => same(x.hub, h.url)) ?? { available_msat: 0, pending_msat: 0 }) })),
+    ...(holdings ?? []).filter((h) => !(hubs ?? []).some((x) => same(x.url, h.hub))).map((h) => ({ ...h })),
+  ];
+  const noteCount = (notes ?? []).reduce((n, x) => n + x.count, 0);
+  const bitcoinSafe = (balance.onchain + balance.moving + balance.opening) * 1000;
+  const contracts = Math.max(0, p.protected - bitcoinSafe - p.reserved);
+  return (
+    <main class="page" data-testid="money">
+      <TopBar title="Balance" back={back} />
+      <div class="figures heading" data-testid="money-total">
+        <span class="figure-number">{msatExact(p.total).replace(/ sat$/, "")}</span>
+        <span class="figure-unit"> sat</span>
+      </div>
+      {p.total > 0 && core.caps.vaults ? (
+        <div class="shares">
+          <div class="gauge" role="img" aria-label={`${percent(p)}% protected`}>
+            {own > 0 ? <span class="gauge-own" style={{ flex: own }} /> : null}
+            {safe > own ? <span class="gauge-reserve" style={{ flex: safe - own }} /> : null}
+            {safe < 100 ? <span class="gauge-open" style={{ flex: 100 - safe }} /> : null}
+          </div>
+          {bitcoinSafe > 0 ? <Share icon="bitcoin" tone="primary" label="Onchain" amount={bitcoinSafe} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
+          <Share icon="shield" tone="primary" label="Protected by vaults" amount={contracts} testid="protected" means={PROTECTED_MEANS} />
+          {p.reserved > 0 ? <Share icon="vault" tone="tertiary" label="Reserve held" amount={p.reserved} testid="reserve-held" means="Your reserve in each vault: yours, on Bitcoin, not to spend until it ends." /> : null}
+          <Share icon="warning" tone="muted" label="Not protected" amount={exposed(p)} testid="credit" means={NOT_PROTECTED_MEANS} />
+        </div>
+      ) : null}
+      {advanced && notes ? <Line label="Notes" value={String(noteCount)} testid="note-count" /> : null}
+      <Group>
+        {held.map((h) => (
+          <Entry
+            key={h.hub}
+            title={<Host url={h.hub} />}
+            value={msat(h.available_msat + h.pending_msat)}
+            icon="bank"
+            onClick={() => router.push({ page: "settings", sub: `hub:${encodeURIComponent(h.hub)}` })}
+            testid="holding"
+          />
+        ))}
+        <Entry
+          title="Onchain"
+          icon="bitcoin"
+          value={sat(onchain)}
+          sub={balance.onchain > 0 && balance.moving === 0 ? ADD_ONCHAIN : undefined}
+          onClick={() => router.push({ page: "money", sub: "onchain" })}
+          testid="onchain"
+        />
+      </Group>
+      {visited && visited.length ? (
+        <Group title="Not in your balance">
+          {visited.map((h) => (
+            <Entry key={h.hub} title={<Host url={h.hub} />} value={msat(h.available_msat + h.pending_msat)} icon="bank" onClick={() => setAdding(h.hub)} testid="visited" />
+          ))}
+        </Group>
+      ) : null}
+      {adding ? (
+        <Sheet title="Add this hub" close={() => setAdding(null)} busy={joining}>
+          <Say text="Left over from paying someone at this hub. Add the hub to use it." />
+          <Button
+            label="Add hub"
+            testid="add-visited"
+            onClick={async () => {
+              setJoining(true);
+              setFailure(null);
+              try {
+                await core.call("add_hub", { url: adding });
+                setAdding(null);
+                setAgain((n) => n + 1);
+              } catch (e) {
+                setFailure(failureOf(e).message);
+              } finally {
+                setJoining(false);
+              }
+            }}
+          />
+          {failure ? <Problem title="Couldn't add it" failure={failure} /> : null}
+        </Sheet>
+      ) : null}
+    </main>
+  );
+}
+
+/** What is held on Bitcoin, by where it stands, and what is on its way. */
+function OnBitcoin() {
+  const core = useCore();
+  const router = useRouter();
+  const state = useHostState();
+  const balance = useAnswer<Balance>("balance");
+  const [warned, setWarned] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const back = () => router.pop();
+  if (!balance) return <main class="page" data-testid="money-onchain"><TopBar title="Onchain" back={back}><Info title="Onchain" text={ON_BITCOIN_MEANS} /></TopBar></main>;
+  const coming = Math.floor((state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0) / 1000);
+  const rows: [string, number, string][] = (
+    [
+      ["In your wallet", balance.onchain, "kept"],
+      ["Of it, kept for fees", balance.fees, "fees"],
+      ["Being added", balance.moving, "moving"],
+      ["Change coming back", balance.opening, "change"],
+      ["Arriving", coming, "coming"],
+    ] as [string, number, string][]
+  ).filter((r) => r[1] > 0);
+  const canAdd = core.caps.onchain && balance.onchain > 0 && balance.moving === 0;
+  return (
+    <main class="page" data-testid="money-onchain">
+      <TopBar title="Onchain" back={back}>
+        <Info title="Onchain" text={ON_BITCOIN_MEANS} />
+      </TopBar>
+      <div class="figures heading" data-testid="money-total">
+        <span class="figure-number">{(balance.onchain + balance.moving + balance.opening).toLocaleString("en-US")}</span>
+        <span class="figure-unit"> sat</span>
+      </div>
+      <Group>
+        {rows.length ? rows.map(([label, amount, tag]) => <Line key={tag} label={label} value={sat(amount)} testid={tag} />) : <Entry title="Nothing here" sub={NOTHING_ONCHAIN} />}
+      </Group>
+      {canAdd ? (
+        <>
+          <Actions>
+            <Button label="Add without protection" kind="quiet" onClick={() => setWarned(true)} testid="move-in" />
+          </Actions>
+          <p class="quiet center wrap">{ADD_UNPROTECTED}</p>
+        </>
+      ) : null}
+      {warned ? (
+        <Sheet title="Not protected" close={() => setWarned(false)} busy={adding}>
+          <Say text={UNPROTECTED_MOVE} />
+          <Button
+            label="Add anyway"
+            kind="danger"
+            testid="move-in-anyway"
+            onClick={async () => {
+              setAdding(true);
+              setFailure(null);
+              try {
+                await core.call("move_to_licash");
+                setWarned(false);
+              } catch (e) {
+                setFailure(failureOf(e).message);
+              } finally {
+                setAdding(false);
+              }
+            }}
+          />
+          {failure ? <Problem title="Couldn't add it" failure={failure} /> : null}
+        </Sheet>
+      ) : null}
+    </main>
+  );
+}

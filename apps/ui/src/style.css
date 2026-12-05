@@ -1407,14 +1407,14 @@ textarea:focus {
   padding: 8px 0;
 }
 
-.dot {
+.dots .dot {
   width: 8px;
   height: 8px;
   border-radius: 4px;
   background: var(--outline);
 }
 
-.dot.on {
+.dots .dot.on {
   width: 20px;
   background: var(--primary);
 }
@@ -1441,4 +1441,269 @@ textarea:focus {
 
 .sheet > .button {
   width: 100%;
+}
+
+/* ---- Activity, Details, Stats, Money, Contacts (U3) ---- */
+
+.state {
+  margin: 0;
+  padding: 0 4px;
+  color: var(--on-var);
+  overflow-wrap: anywhere;
+}
+
+.state.failed {
+  color: var(--error);
+}
+
+.needs {
+  margin: 4px 0 0;
+  padding: 0 4px;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+
+.figures.heading {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  padding: 8px 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.figures.heading .figure-number {
+  font-size: 36px;
+  line-height: 44px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.figures.heading .figure-number.small {
+  font-size: 28px;
+}
+
+.timeline {
+  padding: 8px 0;
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 0;
+  border: none;
+  background: none;
+  text-align: left;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--on);
+}
+
+.fact-label {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-var);
+}
+
+.fact-value {
+  font-family: ui-monospace, "Roboto Mono", monospace;
+  font-size: 13px;
+  line-height: 18px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.contact-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.contact-row > .entry {
+  flex: 1;
+  min-width: 0;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.stepper-label {
+  flex: 1;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.icon-button:disabled {
+  opacity: 0.38;
+}
+
+.icon .flip,
+.icon.flip {
+  scale: -1 1;
+}
+
+.overview {
+  padding: 16px 0 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.overline {
+  padding: 0 4px;
+  color: var(--on-var);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.chart {
+  display: block;
+  width: 100%;
+  height: 120px;
+  margin: 12px 0;
+  overflow: visible;
+}
+
+.chart-area {
+  fill: var(--primary);
+  opacity: 0.14;
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cost-row {
+  min-width: 0;
+}
+
+.cost-bar {
+  height: 4px;
+  margin: 0 0 8px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
+.stats-cols {
+  display: block;
+}
+
+@media (min-width: 960px) {
+  .page.wide-stats {
+    max-width: 1040px;
+  }
+  .stats-cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0 48px;
+    align-items: start;
+  }
+}
+
+.shares {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.gauge {
+  display: flex;
+  height: 10px;
+  margin: 8px 0 4px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--highest);
+}
+
+.gauge-own {
+  background: var(--primary);
+}
+
+.gauge-reserve {
+  background: var(--secondary);
+}
+
+.gauge-open {
+  background: var(--outline);
+}
+
+.share-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding-left: 4px;
+  min-width: 0;
+}
+
+.share-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.share-amount {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.share-icon {
+  display: inline-flex;
+  color: var(--primary);
+}
+
+.share-icon.tertiary {
+  color: var(--secondary);
+}
+
+.share-icon.muted {
+  color: var(--on-var);
+}
+
+.balance-button {
+  border: none;
+  background: none;
+  color: inherit;
+  padding: 0 8px;
+  border-radius: 16px;
+  max-width: 100%;
+}
+
+.dot-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  padding: 0;
+}
+
+.dot.going {
+  background: var(--secondary);
+}
+
+.link-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0;
+  min-width: 0;
 }

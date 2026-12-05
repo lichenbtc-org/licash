@@ -1,89 +1,123 @@
-// What happened: the wallet's activity as rows, newest first, and the
-// payments on their way. U3 grows this into the Android History screen
-// (grouping, details, stats); the row is the part Home shares.
+// What happened, after Android's History: the payments on their way first,
+// then the history newest first, cut into days; a line says what, whom, what
+// for, when and how much, and opens its Details. Stats is an icon of the top
+// bar. The row is shared with Home.
 
-import { useAnswer, useHostState } from "./app";
-import { ago, msat } from "./format";
-import type { IconName } from "./icons";
+import { useAnswer, useCore, useHostState } from "./app";
+import { useContactNames } from "./contacts";
+import { groupByDay, keyOf, signOf, timeOf } from "./everyday";
+import { msatExact, middle } from "./format";
+import { Icon, type IconName } from "./icons";
 import { Entry, Group, TopBar } from "./parts";
 import { useRouter } from "./router";
-import type { Activity as Item, Kind, Stage } from "./types";
+import type { Activity as Item, Kind } from "./types";
 
-const KIND_WORDS: Record<Kind, string> = {
-  sent: "Sent",
-  received: "Received",
-  moved: "Moved to Licash",
-  onchain: "Received onchain",
-  lightning: "Paid over Lightning",
-  invoice: "Received over Lightning",
-  payout: "Sent onchain",
-  contract: "Vault",
-  swap: "Swapped",
-  optimized: "Tidied up",
-  funded: "Vault set up",
-  closed: "Vault ended",
-};
+/** What a line is called (Details.kt `title`); one on its way is `Arriving`. */
+export function titleOf(a: Pick<Item, "kind">, coming = false): string {
+  if (coming && a.kind !== "closed") return "Arriving";
+  const words: Record<Kind, string> = {
+    sent: "Sent",
+    received: "Received",
+    moved: "From onchain",
+    funded: "From onchain, protected",
+    onchain: "Onchain",
+    lightning: "Paid over Lightning",
+    invoice: "Received over Lightning",
+    payout: "Sent onchain",
+    contract: "Vault",
+    swap: "Moved",
+    optimized: "Optimized notes",
+    closed: "Vault closed",
+  };
+  return words[a.kind];
+}
 
-const KIND_ICONS: Record<Kind, IconName> = {
-  sent: "up",
-  received: "down",
-  moved: "swap",
-  onchain: "bitcoin",
-  lightning: "bolt",
-  invoice: "bolt",
-  payout: "bitcoin",
-  contract: "vault",
-  swap: "swap",
-  optimized: "swap",
-  funded: "vault",
-  closed: "vault",
-};
+function glyph(a: Item, coming: boolean): IconName {
+  if (a.state === "failed" && !coming) return "warning";
+  if (coming) return "down";
+  switch (a.kind) {
+    case "lightning":
+    case "invoice":
+      return "bolt";
+    case "swap":
+    case "optimized":
+      return "swap";
+    case "contract":
+    case "closed":
+      return "shield";
+    case "sent":
+    case "payout":
+      return "up";
+    default:
+      return "down";
+  }
+}
 
-const INCOMING: Kind[] = ["received", "onchain", "invoice"];
-const OUTGOING: Kind[] = ["sent", "lightning", "payout"];
-const STAGE_WORDS: Record<Stage, string> = { done: "", pending: "Pending", failed: "Failed" };
+/** What an optimization cost, said as Android says it. */
+export function optimizationCost(fee: number, failed: boolean): string {
+  return failed ? "Not charged" : fee === 0 ? "Free" : `Fee ${msatExact(fee)}`;
+}
 
-/** One thing that happened: what, when (and how it stands), the memo after, the amount at the end. */
-export function ActivityRow(props: { activity: Item }) {
+/**
+ * One thing that happened: what it was, whom it was with, what it said it was
+ * for, the code it was paid at, where it stands or when, and the amount at the end.
+ */
+export function ActivityRow(props: { activity: Item; contact?: string | null; coming?: boolean; open?: () => void; now?: number }) {
   const a = props.activity;
-  const sign = INCOMING.includes(a.kind) ? "+" : OUTGOING.includes(a.kind) ? "−" : "";
-  const sub = [STAGE_WORDS[a.state], a.at ? ago(a.at) : "", a.memo ?? ""].filter(Boolean).join(" · ");
+  const coming = props.coming ?? false;
+  const failed = !coming && a.state === "failed";
+  const under = coming || a.state === "pending";
+  const sign = coming ? "+" : signOf(a.kind);
+  const who = props.contact ? `${a.kind === "sent" ? "To" : "From"} ${props.contact}` : "";
+  const when = failed ? "Failed" : under ? "Pending" : a.at ? timeOf(a.at) : "";
+  const sub = [who, a.memo ?? "", a.code ? `To ${middle(a.code)}` : "", when].filter(Boolean);
   return (
     <Entry
-      title={KIND_WORDS[a.kind]}
-      sub={sub}
-      icon={KIND_ICONS[a.kind]}
-      tone={a.state === "failed" ? "error" : INCOMING.includes(a.kind) ? "primary" : "secondary"}
-      value={`${sign}${msat(a.amount_msat)}`}
+      title={titleOf(a, coming)}
+      sub={sub.join(" · ")}
+      icon={glyph(a, coming)}
+      tone={failed ? "error" : sign === "+" && !under ? "primary" : a.kind === "swap" ? "secondary" : "secondary"}
+      value={a.kind === "optimized" ? optimizationCost(a.fee_msat, failed) : `${sign}${msatExact(a.amount_msat)}`}
+      onClick={props.open}
       testid="activity"
     />
   );
 }
 
 export function Activity() {
+  const core = useCore();
   const router = useRouter();
   const state = useHostState();
   const history = useAnswer<Item[]>("history");
   const incoming = state?.incoming ?? [];
+  const names = useContactNames(history);
+  const now = Date.now() / 1000;
+  const open = core.caps.details ? (a: Item) => () => router.push({ page: "details", sub: keyOf(a) }) : () => undefined;
+  const days = groupByDay(history ?? [], now);
   return (
     <main class="page" data-testid="activity-page">
-      <TopBar title="Activity" back={() => router.pop()} />
+      <TopBar title="Activity" back={() => router.pop()}>
+        {core.caps.stats ? (
+          <button class="icon-button" aria-label="Stats" onClick={() => router.push({ page: "stats" })} data-testid="stats-open">
+            <Icon name="stats" />
+          </button>
+        ) : null}
+      </TopBar>
       {incoming.length ? (
         <Group title="On their way">
           {incoming.map((a) => (
-            <ActivityRow key={a.id} activity={a} />
+            <ActivityRow key={`coming-${a.id}`} activity={a} coming open={open(a)} />
           ))}
         </Group>
       ) : null}
-      {history && history.length ? (
-        <Group>
-          {history.map((a) => (
-            <ActivityRow key={`${a.kind}-${a.id}`} activity={a} />
+      {days.map((day) => (
+        <Group key={day.label} title={day.label}>
+          {day.items.map((a) => (
+            <ActivityRow key={keyOf(a)} activity={a} contact={names[keyOf(a)]} open={open(a)} />
           ))}
         </Group>
-      ) : history && !incoming.length ? (
-        <p class="empty">Nothing yet</p>
-      ) : null}
+      ))}
+      {history && !history.length && !incoming.length ? <p class="empty" data-testid="history-none">Nothing yet</p> : null}
     </main>
   );
 }

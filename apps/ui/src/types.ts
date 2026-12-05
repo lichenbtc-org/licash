@@ -751,3 +751,99 @@ export interface HubsFound {
   silent: number;
   silent_onion: number;
 }
+
+// ---- One line of the history: its details and its notes ----
+
+/** A transaction on Bitcoin, as far as the wallet looked. */
+export interface Onchain {
+  txid: string;
+  fee: number | null;
+  height: number | null;
+  confirmations: number;
+}
+
+export type LockStep = "requested" | "locked" | "paid" | "refunded" | "abandoned";
+
+/** How far a payout has come, step by step. */
+export interface PayoutSteps {
+  lock: LockStep | null;
+  lock_expiry: number | null;
+  timeout: number | null;
+  claim_by: number | null;
+  coin: string | null;
+  coin_height: number | null;
+  claim: string | null;
+  claim_height: number | null;
+  depth: number;
+  tip: number;
+}
+
+/** More of one line of the history (`details`), tagged by `type`. */
+export type Details =
+  | { type: "notes"; hub: string }
+  | {
+      type: "moved";
+      hub: string;
+      hash: string;
+      provider: string | null;
+      pays: number | null;
+      address: string | null;
+      payment: Onchain | null;
+      depth: number | null;
+      fund_by: number | null;
+      timeout: number | null;
+      refund: string | null;
+    }
+  | {
+      type: "lightning";
+      hub: string;
+      invoice: string;
+      preimage: string | null;
+      failure: string | null;
+      provider: string | null;
+      expiry: number | null;
+      refund_blocks: number | null;
+    }
+  | { type: "invoice"; hub: string; invoice: string | null; asks_msat: number | null; failure: string | null }
+  | {
+      type: "swap";
+      from: string;
+      to: string;
+      provider: string;
+      lock: string | null;
+      theirs: string | null;
+      failure: string | null;
+      provider_fee_msat: number;
+      lock_fee_msat: number;
+      expiry: number | null;
+    }
+  | {
+      type: "payout";
+      hub: string;
+      provider: string;
+      address: string;
+      coin: string | null;
+      claim: string | null;
+      failure: string | null;
+      progress: PayoutSteps;
+      provider_fee_msat: number;
+      claim_fee: number;
+      lock_fee_msat: number;
+    }
+  | { type: "contract"; hub: string; funding: string | null }
+  | { type: "coin"; tx: Onchain; vout: number; change: boolean; moving: string | null };
+
+export interface NoteLine {
+  id: string;
+  hub: string;
+  amount_msat: number;
+  made_by: string;
+  made_by_itself: boolean;
+  spent_by: string | null;
+}
+
+export interface NotesOf {
+  spent: NoteLine[];
+  made: NoteLine[];
+  paid: { to: "payee" | "itself" | "hub" | "closed"; hub: string; amount_msat: number; notes_msat: number[] }[];
+}

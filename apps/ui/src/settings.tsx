@@ -116,6 +116,7 @@ export function Settings(props: { state: HostState }) {
 
 function SettingsList(props: { state: HostState; open: (sub: string) => void; back: () => void }) {
   const core = useCore();
+  const router = useRouter();
   const [advanced, setAdvanced] = useAdvanced();
   const hubs = useAnswer<Hub[]>("hubs");
   const network = core.caps.tor || core.caps.onchain;
@@ -124,6 +125,7 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
       <TopBar title="Settings" back={props.back} />
       <Group>
         <Entry title="Backup" icon="key" onClick={() => props.open("backup")} testid="to-backup" />
+        {core.caps.contacts ? <Entry title="Contacts" sub="The people you pay, by name" icon="person" onClick={() => router.push({ page: "contacts" })} testid="to-contacts" /> : null}
         <Entry title="Hubs" icon="bank" value={hubs ? `${hubs.length}` : ""} onClick={() => props.open("hubs")} testid="to-hubs" />
         {core.caps.bridges ? <Entry title="Connected apps" sub="Nostr Wallet Connect, through a bridge" icon="code" onClick={() => props.open("bridges")} testid="to-bridges" /> : null}
         {core.caps.vaults ? <Entry title="Recovery device" sub="Another wallet's vault protects this wallet's notes" icon="shield" onClick={() => props.open("recovery")} testid="to-recovery" /> : null}

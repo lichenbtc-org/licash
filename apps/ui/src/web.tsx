@@ -64,7 +64,7 @@ function start() {
         if (persistent) void navigator.storage.persist?.().catch(() => {});
         const core: Core = {
           kind: "web",
-          caps: { tor: false, onchain: false, persistent, lock: persistent, providers: true, vaults: false, bridges: false, cold: false, backupFiles: false, advanced: false },
+          caps: { tor: false, onchain: false, persistent, lock: persistent, providers: true, vaults: false, bridges: false, cold: false, backupFiles: false, advanced: false, details: false, stats: false, contacts: false, holdings: false },
           async call<T>(method: string, args = {}) {
             if (failure) throw failure;
             const id = ++next;

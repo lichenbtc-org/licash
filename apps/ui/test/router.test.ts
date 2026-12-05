@@ -148,3 +148,13 @@ describe("the router", () => {
     expect(heard).toBe(2);
   });
 });
+
+describe("U3 pages", () => {
+  test("a payment's details and Stats go up to Activity, Money and Contacts to Home", () => {
+    expect(parentOf({ page: "details", sub: "sent:abc" })).toEqual({ page: "activity" });
+    expect(parentOf({ page: "stats" })).toEqual({ page: "activity" });
+    expect(parentOf({ page: "money", sub: "onchain" })).toEqual({ page: "money" });
+    expect(parentOf({ page: "money" })).toEqual({ page: "home" });
+    expect(parentOf({ page: "contacts" })).toEqual({ page: "home" });
+  });
+});

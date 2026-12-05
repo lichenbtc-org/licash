@@ -8,6 +8,10 @@ import type { Page } from "playwright";
 import {
   appTerms,
   balance,
+  balancePoints,
+  balanceSamples,
+  holdings,
+  stats,
   bridgeAccount,
   bridges,
   code,
@@ -24,7 +28,7 @@ import {
   state,
   torStatus,
 } from "../fixtures";
-import type { Activity, HostState } from "../../src/types";
+import type { Activity, Details, HostState } from "../../src/types";
 
 const ONION = "http://qydin6isfw7h6h53pawobstqyag3y2yt4dr4e3mmsliarjku4pnrtid.onion";
 const LICASH = "licash1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx7wl9pslzf3u4ehjtmm7c3sh9fqm8v2q4xtq9hw3kxm6uqvfk7mw8";
@@ -272,3 +276,165 @@ export const scenarios: Record<string, Scenario> = {
     answers: wallet,
   },
 };
+
+// ---- Activity, Details, Stats, Money, Contacts, Home's next step (U3) ----
+
+const LONG_MEMO =
+  "Rent for the flat, December, with the deposit and everything the landlord asked to be written in this long line of a memo that goes on and on";
+const days = 86_400;
+const many: Activity[] = [
+  activity({ id: "a1", kind: "received", amount_msat: 250_000_000, at: at(120), memo: LONG_MEMO, from: LICASH }),
+  activity({ id: "a2", kind: "lightning", amount_msat: 42_000_000, fee_msat: 840_000, at: at(7200), state: "pending", memo: "Coffee" }),
+  activity({ id: "a3", kind: "sent", amount_msat: 12_345_500, fee_msat: 123_000, at: at(5 * 3600), memo: LONG_MEMO }),
+  activity({ id: "a4", kind: "invoice", amount_msat: 1_500_000, at: at(days + 3600) }),
+  activity({ id: "a5", kind: "moved", amount_msat: 50_000_000, fee_msat: 250_000, at: at(3 * days) }),
+  activity({ id: "a6", kind: "payout", amount_msat: 80_000_000, fee_msat: 1_200_000, state: "failed", detail: "The provider could not pay it out", at: at(4 * days) }),
+  activity({ id: "a7", kind: "optimized", amount_msat: 0, fee_msat: 0, at: at(9 * days) }),
+  activity({ id: "a8", kind: "swap", amount_msat: 30_000_000, fee_msat: 90_000, at: at(40 * days) }),
+  activity({ id: "a9", kind: "sent", amount_msat: 5_000_000, at: at(400 * days) }),
+];
+const detailsOf = (a: Activity): Details => {
+  const hub = ONION + ":8080";
+  switch (a.kind) {
+    case "lightning":
+      return { type: "lightning", hub, invoice: INVOICE, preimage: null, failure: null, provider: ONION + ":8080", expiry: 2_500_100, refund_blocks: 12 };
+    case "payout":
+      return {
+        type: "payout",
+        hub,
+        provider: ONION + ":8080",
+        address: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
+        coin: null,
+        claim: null,
+        failure: null,
+        provider_fee_msat: 1_000_000,
+        claim_fee: 100,
+        lock_fee_msat: 100_000,
+        progress: { lock: "locked", lock_expiry: 2_500_300, timeout: null, claim_by: 2_500_100, coin: "ab".repeat(32), coin_height: null, claim: null, claim_height: null, depth: 1, tip: 2_500_000 },
+      };
+    case "invoice":
+      return { type: "invoice", hub, invoice: INVOICE, asks_msat: 1_520_000, failure: null };
+    case "moved":
+      return { type: "moved", hub, hash: "cd".repeat(32), provider: ONION + ":8080", pays: 50_300, address: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", payment: { txid: "ef".repeat(32), fee: 150, height: 100, confirmations: 1 }, depth: 3, fund_by: null, timeout: null, refund: null };
+    case "swap":
+      return { type: "swap", from: hub, to: "https://hub.mutinynet.example.org", provider: ONION + ":8080", lock: null, theirs: null, failure: null, provider_fee_msat: 60_000, lock_fee_msat: 30_000, expiry: null };
+    default:
+      return { type: "notes", hub };
+  }
+};
+const everyday = {
+  ...wallet,
+  history: many,
+  contacts_of: (args: Record<string, unknown>) => (args.lines as Activity[]).map((l) => (l.id === "a3" ? "Alice" : l.id === "a1" ? "Bob" : null)),
+  contacts: [
+    { name: "Alice", code: LICASH },
+    { name: "Bob, who has a very long name that must not run off the screen at all", code: LICASH.replace("licash1q", "licash1p") },
+  ],
+  contact_of: (args: Record<string, unknown>) => (args.code === LICASH ? { name: "Alice", code: LICASH } : null),
+  details: (args: Record<string, unknown>) => detailsOf(many.find((a) => a.id === args.id) ?? many[0]!),
+  notes_of: { spent: [], made: [], paid: [] },
+  handover: "licashpay1" + "q".repeat(180),
+  stats,
+  balance_over: (args: Record<string, unknown>) =>
+    (args.instants as number[]).map((t, i) => ({ ...balancePoints[0]!, at: t, licash_msat: 1_000_000_000 + ((i * 37) % 11) * 40_000_000 - i * 9_000_000, bitcoin_msat: 0, hubs: [{ hub: ONION, amount_msat: 900_000_000 }] })),
+  balance_samples: balanceSamples,
+  holdings: [{ ...holdings[0]!, hub: ONION, available_msat: 1_000_000_000, pending_msat: 0 }, { ...holdings[0]!, hub: "https://hub.mutinynet.example.org", available_msat: 234_567_000, pending_msat: 0 }],
+  visited: [{ ...holdings[0]!, hub: "https://visited.example.org", available_msat: 3_000, pending_msat: 0 }],
+  notes,
+};
+/** Activity: by Home's handle on a phone, by the rail on a desktop. */
+const toActivity = async (page: Page) => {
+  const rail = page.getByTestId("rail-activity");
+  if (await rail.count()) await rail.click();
+  else await page.getByTestId("to-activity").first().click();
+};
+const openRow = (index: number) => async (page: Page) => {
+  await toActivity(page);
+  await page.getByTestId("activity").nth(index).click();
+  await page.getByTestId("details").waitFor();
+};
+
+Object.assign(scenarios, {
+  "activity-empty": { state: open, answers: { ...wallet, history: [] }, script: toActivity },
+  "activity-many": {
+    state: { ...open, incoming: [{ ...many[1]!, id: "c1", kind: "onchain", memo: null, state: "pending" }] },
+    answers: everyday,
+    script: toActivity,
+  },
+  "details-sent": { state: open, answers: everyday, script: openRow(2) },
+  "details-received-pending": {
+    state: { ...open, incoming: [{ ...many[0]!, id: "c2", kind: "onchain", amount_msat: 75_000_000, memo: null, state: "pending", from: null }] },
+    answers: { ...everyday, details: { type: "coin", tx: { txid: "ef".repeat(32), fee: 150, height: null, confirmations: 0 }, vout: 0, change: false, moving: null } },
+    script: async (page: Page) => {
+      await toActivity(page);
+      await page.getByTestId("activity").first().click();
+      await page.getByTestId("details").waitFor();
+    },
+  },
+  "details-undelivered-handover": {
+    state: open,
+    answers: everyday,
+    script: async (page: Page) => {
+      await openRow(2)(page);
+      await page.getByTestId("hand-over").click();
+      await page.getByTestId("handover").waitFor({ state: "attached" });
+    },
+  },
+  "details-payout-failed": { state: open, answers: everyday, script: openRow(5) },
+  "details-advanced": {
+    state: open,
+    answers: everyday,
+    script: async (page: Page) => {
+      await nav(page, "settings");
+      await page.getByTestId("advanced-mode").click({ force: true });
+      await page.waitForTimeout(100);
+      await page.getByTestId("back").first().click();
+      await openRow(2)(page);
+    },
+  },
+  stats: {
+    state: open,
+    answers: everyday,
+    script: async (page: Page) => {
+      await toActivity(page);
+      await page.getByTestId("stats-open").click();
+      await page.getByTestId("stats").waitFor();
+      await page.getByTestId("period-all").click({ force: true });
+      await page.waitForTimeout(150);
+    },
+  },
+  money: {
+    state: { ...open, incoming: [] },
+    answers: { ...everyday, balance: { ...balance, notes_msat: 1_234_567_000, covered_msat: 800_000_000, onchain: 50_000, reserved: 10_000 } },
+    script: async (page: Page) => {
+      await page.getByTestId("to-money").click();
+      await page.getByTestId("money").waitFor();
+    },
+  },
+  "money-onchain": {
+    state: open,
+    answers: { ...everyday, balance: { ...balance, notes_msat: 0, onchain: 50_000, fees: 5_000, kept: 0 } },
+    script: async (page: Page) => {
+      await page.getByTestId("to-money").click();
+      await page.getByTestId("onchain").click();
+    },
+  },
+  contacts: {
+    state: open,
+    answers: everyday,
+    script: async (page: Page) => {
+      await nav(page, "settings");
+      await page.getByTestId("to-contacts").click();
+      await page.getByTestId("contacts-page").waitFor();
+    },
+  },
+  "home-next-step": {
+    state: { ...open, problem: "The hub at hub.mutinynet.example.org did not answer: timed out" },
+    answers: { ...everyday, balance: { ...balance, notes_msat: 1_234_567_000, onchain: 50_000 } },
+  },
+  "home-connections-sheet": {
+    state: { ...open, tor: true, scan: { from: 2_400_000, next: 2_450_000, height: 2_500_000, tweaks: false, found: 0, found_value: 0 } },
+    answers: everyday,
+    script: (page: Page) => page.getByTestId("connections").first().click(),
+  },
+} satisfies Record<string, Scenario>);

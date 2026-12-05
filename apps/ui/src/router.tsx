@@ -9,11 +9,14 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
 
-export type Page = "home" | "activity" | "send" | "receive" | "settings";
+export type Page = "home" | "activity" | "send" | "receive" | "settings" | "details" | "stats" | "money" | "contacts";
 
 export interface Route {
   page: Page;
-  /** The sub-page of `page`, if it has them: `settings` / `hubs`. */
+  /**
+   * The sub-page of `page`, if it has them: `settings` / `hubs`; for
+   * `details`, the line of the history, `kind:id`; for `money`, `onchain`.
+   */
   sub?: string;
 }
 
@@ -22,6 +25,7 @@ export interface Route {
  * reload deep in the app): a sub-page's page, then Home; none for Home.
  */
 export function parentOf(route: Route): Route | null {
+  if (route.page === "details" || route.page === "stats") return { page: "activity" };
   if (route.sub) return { page: route.page };
   return route.page === "home" ? null : { page: "home" };
 }

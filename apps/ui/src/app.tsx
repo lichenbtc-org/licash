@@ -4,6 +4,11 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useMemo, useState } from "preact/hooks";
 import { Activity } from "./activity";
+import { Connections } from "./connections";
+import { Contacts } from "./contacts";
+import { DetailsPage } from "./details";
+import { Money } from "./money";
+import { Stats } from "./stats";
 import type { Core } from "./core";
 import { Home } from "./home";
 import { Icon, type IconName } from "./icons";
@@ -105,6 +110,7 @@ function OpenScreens({ state }: { state: HostState }) {
 
 function Shell({ state }: { state: HostState }) {
   const router = useRouter();
+  const core = useCore();
   const desktop = useDesktop();
   const { page } = router.route;
   const screen = (() => {
@@ -115,6 +121,14 @@ function Shell({ state }: { state: HostState }) {
         return <Send />;
       case "activity":
         return <Activity />;
+      case "details":
+        return core.caps.details ? <DetailsPage /> : <Activity />;
+      case "stats":
+        return core.caps.stats ? <Stats /> : <Activity />;
+      case "money":
+        return core.caps.holdings ? <Money /> : <Home state={state} />;
+      case "contacts":
+        return core.caps.contacts ? <Contacts /> : <Home state={state} />;
       case "settings":
         return <Settings state={state} />;
       default:
@@ -130,10 +144,10 @@ function Shell({ state }: { state: HostState }) {
   );
 }
 
-/** The connection, in a dot: the wallet's problem, if it has one, else well. */
+/** The connection, in a dot: the wallet's problem, if it has one, else well; a tap says each link's. */
 export function ConnectionDot({ state }: { state: HostState }) {
   const well = !state.problem;
-  return <span class={well ? "dot" : "dot bad"} role="img" aria-label={well ? "Connected" : "Not connected"} title={well ? "Connected" : state.problem ?? ""} />;
+  return <Connections state={state} well={well} />;
 }
 
 const RAIL: { page: Page; label: string; icon: IconName }[] = [

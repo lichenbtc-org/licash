@@ -66,3 +66,14 @@ describe("long text", () => {
     expect(middle("0123456789ABCDEFGHIJ")).toBe("0123456789…CDEFGHIJ");
   });
 });
+
+describe("exact amounts", () => {
+  test("msatExact keeps up to three decimals, drops trailing zeros", async () => {
+    const { msatExact, digits } = await import("../src/format");
+    expect(msatExact(12_345_500)).toBe("12,345.5 sat");
+    expect(msatExact(1_000)).toBe("1 sat");
+    expect(msatExact(1)).toBe("0.001 sat");
+    expect(msatExact(0)).toBe("0 sat");
+    expect(digits(1234567)).toBe("1,234,567");
+  });
+});

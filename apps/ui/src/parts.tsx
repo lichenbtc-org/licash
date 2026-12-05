@@ -64,7 +64,7 @@ export function Tile(props: { icon: IconName; tone?: "primary" | "secondary" | "
  * end; with `onClick` it opens something, and says so with a chevron.
  */
 export function Entry(props: {
-  title: string;
+  title: ComponentChildren;
   sub?: string;
   value?: ComponentChildren;
   icon?: IconName;
@@ -103,7 +103,7 @@ export function Entry(props: {
 }
 
 /** A fact: its label, its value at the end, a quieter part after it (a fee's share). */
-export function Line(props: { label: string; value: ComponentChildren; quiet?: string; testid?: string }) {
+export function Line(props: { label: ComponentChildren; value: ComponentChildren; quiet?: string; testid?: string }) {
   return (
     <div class="line" data-testid={props.testid}>
       <span class="label">{props.label}</span>
