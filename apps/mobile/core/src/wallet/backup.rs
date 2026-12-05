@@ -8,7 +8,7 @@ use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    path::{Component, Path},
+    path::Path,
     sync::Arc,
 };
 
@@ -18,13 +18,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{kept_file, wallet_file, Kept, Wallet};
+use crate::snapshot::{allowed, Entry};
 use crate::{ChainSource, LicashError, Network, TorClient};
 
 /// The bundle's format: 2 keeps the contracts in `wallet.sqlite`, where
 /// format 1 kept them in a `contracts.sqlite` of their own, which this
 /// version restores no more.
 const FORMAT: u32 = 2;
-const MAX_FILES: usize = 100_000;
+use crate::snapshot::MAX_FILES;
 pub(super) const MAX_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 /// The most bytes a state bundle takes: its files and their archive.
 const BUNDLE_MOST: u64 = MAX_BYTES + 16 * 1024 * 1024;
@@ -34,13 +35,6 @@ const BUNDLE_MOST: u64 = MAX_BYTES + 16 * 1024 * 1024;
 #[uniffi::export]
 pub fn state_bundle_most() -> u64 {
     BUNDLE_MOST
-}
-
-#[derive(Serialize, Deserialize, PartialEq, Eq, Debug)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Entry {
-    pub(super) bytes: u64,
-    pub(super) sha256: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -328,26 +322,6 @@ fn holds_state(dir: &Path) -> bool {
     ]
     .iter()
     .any(|name| dir.join(name).exists())
-}
-
-fn allowed(path: &Path) -> bool {
-    if !path
-        .components()
-        .all(|part| matches!(part, Component::Normal(_)))
-    {
-        return false;
-    }
-    let parts = path.iter().filter_map(|p| p.to_str()).collect::<Vec<_>>();
-    match parts.as_slice() {
-        ["wallet.sqlite" | "app.json" | "contacts.json" | "contracts-change"] => true,
-        ["contracts", id, file] => {
-            id.len() == 64
-                && id.bytes().all(|b| b.is_ascii_hexdigit())
-                && file.len() <= 128
-                && !file.ends_with(".new")
-        }
-        _ => false,
-    }
 }
 
 pub(super) fn collect_contracts(root: &Path, relative: &Path, out: &mut Vec<String>) -> Result<()> {

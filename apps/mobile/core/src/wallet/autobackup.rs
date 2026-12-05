@@ -41,42 +41,41 @@ use std::{
 };
 
 use anyhow::{anyhow, ensure, Context as _, Result};
-use chacha20poly1305::{
-    aead::{Aead, KeyInit, Payload},
-    XChaCha20Poly1305, XNonce,
-};
 use rand_core::{OsRng, RngCore};
 use rusqlite::{types::ValueRef, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    backup::{self, failed, seed_of, Entry},
+    backup::{self, failed, seed_of},
     wallet_file, Wallet,
 };
+// The format of the files, which the browser's wallet reads and writes too.
+use crate::snapshot::{
+    pack, parse_snapshot, sealed_len, snapshot_name, Detached, Keys, Manifest, BLOB, FORMAT,
+    HEADER, KIND, MOST, NONCE, SEALED_MOST, SNAPSHOT, TAG,
+};
 use crate::{LicashError, Network, TorClient};
+// What the tests below read of the format.
+#[cfg(test)]
+use crate::snapshot::{MOST_GENERATION, VERSION};
 
-const MAGIC: &[u8; 4] = b"LCAB";
-const VERSION: u8 = 1;
-const SNAPSHOT: u8 = 1;
-const BLOB: u8 = 2;
-const HEADER: usize = 4 + 1 + 1 + 8 + 8 + 4;
-const NONCE: usize = 24;
-const TAG: usize = 16;
+impl Keys {
+    /// `plain` sealed under a nonce drawn now.
+    fn seal(&self, kind: u8, generation: u64, writer: [u8; 4], plain: &[u8]) -> Result<Vec<u8>> {
+        let mut nonce = [0u8; NONCE];
+        OsRng.fill_bytes(&mut nonce);
+        self.seal_with(kind, generation, writer, nonce, plain)
+    }
+}
+
 /// A contract state this long or longer is a blob of its own.
 const DETACH_AT: usize = 64 * 1024;
-/// The most bytes one file holds, sealed in one piece.
-const MOST: usize = 64 * 1024 * 1024;
-/// The most bytes a file of the folder takes, sealed: one larger is none
-/// of a backup's.
-const SEALED_MOST: usize = MOST + HEADER + NONCE + TAG;
 /// Snapshots of this install kept in the folder.
 const KEEP: usize = 3;
 /// A backup unchanged this long is written again: proof it is current.
 const REFRESH_SECS: u64 = 24 * 3600;
 const RECORD: &str = "autobackup.json";
-const KIND: &str = "licash-auto-backup";
-const FORMAT: u32 = 1;
 /// Rows that change as Bitcoin is looked through, and are found again by
 /// looking again: a change of theirs alone is no reason for a backup.
 const SCANNING: [&str; 2] = ["silent_scan", "silent_blocks"];
@@ -493,134 +492,6 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-fn tagged(tag: &str, parts: &[&[u8]]) -> [u8; 32] {
-    let t = Sha256::digest(tag.as_bytes());
-    let mut h = Sha256::new();
-    h.update(t);
-    h.update(t);
-    for p in parts {
-        h.update(p);
-    }
-    h.finalize().into()
-}
-
-/// The keys of a wallet's backups, of its seed and network.
-struct Keys {
-    id: [u8; 8],
-    key: [u8; 32],
-}
-
-/// A file opened: its header's kind and generation, and its contents.
-struct Opened {
-    kind: u8,
-    generation: u64,
-    plain: Vec<u8>,
-}
-
-impl Keys {
-    fn of(seed: &[u8; 32], network: &str) -> Self {
-        let id = tagged("licash/backup/folder", &[seed, network.as_bytes()]);
-        Self {
-            id: id[..8].try_into().expect("8 bytes"),
-            key: tagged("licash/backup/key", &[seed, network.as_bytes()]),
-        }
-    }
-
-    fn folder(&self) -> String {
-        format!("Licash-{}", hex::encode(self.id))
-    }
-
-    fn blob_name(&self, sha256: &[u8; 32]) -> String {
-        let name = tagged("licash/backup/blob", &[&self.key, sha256]);
-        format!("b-{}.lcb", hex::encode(&name[..16]))
-    }
-
-    fn header(&self, kind: u8, generation: u64, writer: [u8; 4]) -> Vec<u8> {
-        let mut h = Vec::with_capacity(HEADER + NONCE);
-        h.extend_from_slice(MAGIC);
-        h.push(VERSION);
-        h.push(kind);
-        h.extend_from_slice(&self.id);
-        h.extend_from_slice(&generation.to_be_bytes());
-        h.extend_from_slice(&writer);
-        h
-    }
-
-    fn seal(&self, kind: u8, generation: u64, writer: [u8; 4], plain: &[u8]) -> Result<Vec<u8>> {
-        ensure!(plain.len() <= MOST, "too large to back up");
-        let mut out = self.header(kind, generation, writer);
-        let mut nonce = [0u8; NONCE];
-        OsRng.fill_bytes(&mut nonce);
-        let sealed = XChaCha20Poly1305::new((&self.key).into())
-            .encrypt(
-                &XNonce::from(nonce),
-                Payload {
-                    msg: plain,
-                    aad: &out,
-                },
-            )
-            .map_err(|_| anyhow!("sealing a backup"))?;
-        out.extend_from_slice(&nonce);
-        out.extend_from_slice(&sealed);
-        Ok(out)
-    }
-
-    /// The header of `bytes` if a file of these keys', unchecked else.
-    fn peek(&self, bytes: &[u8]) -> Option<(u8, u64, [u8; 4])> {
-        if bytes.len() < HEADER + NONCE + TAG || &bytes[..4] != MAGIC || bytes[6..14] != self.id {
-            return None;
-        }
-        let generation = u64::from_be_bytes(bytes[14..22].try_into().ok()?);
-        Some((bytes[5], generation, bytes[22..26].try_into().ok()?))
-    }
-
-    fn open(&self, bytes: &[u8]) -> Result<Opened> {
-        let (kind, generation, _) = self.peek(bytes).context("not a backup of this wallet")?;
-        ensure!(
-            bytes[4] == VERSION,
-            "a backup of a newer version of the app"
-        );
-        let (header, rest) = bytes.split_at(HEADER);
-        let (nonce, sealed) = rest.split_at(NONCE);
-        let nonce: [u8; NONCE] = nonce.try_into()?;
-        let plain = XChaCha20Poly1305::new((&self.key).into())
-            .decrypt(
-                &XNonce::from(nonce),
-                Payload {
-                    msg: sealed,
-                    aad: header,
-                },
-            )
-            .map_err(|_| anyhow!("a backup file cut short or altered"))?;
-        Ok(Opened {
-            kind,
-            generation,
-            plain,
-        })
-    }
-}
-
-fn sealed_len(plain: u64) -> u64 {
-    (HEADER + NONCE + TAG) as u64 + plain
-}
-
-fn snapshot_name(generation: u64, writer: &[u8; 4]) -> String {
-    format!("s-{generation:020}-{}.lcb", hex::encode(writer))
-}
-
-/// The most a snapshot's name says its generation is, for it to be read
-/// as one: generations are a clock's milliseconds, far below it. Names are
-/// anyone's who writes to the folder; one past it is no snapshot's.
-const MOST_GENERATION: u64 = 1 << 53;
-
-fn parse_snapshot(name: &str) -> Option<(u64, &str)> {
-    let rest = name.strip_prefix("s-")?.strip_suffix(".lcb")?;
-    let (generation, writer) = rest.split_once('-')?;
-    (writer.len() == 8).then_some(())?;
-    let generation = generation.parse().ok()?;
-    (generation <= MOST_GENERATION).then_some((generation, writer))
-}
-
 /// The snapshots of `keys` in `files`, newest first, by their headers
 /// whatever their names: generation, name and writer.
 fn snapshots(keys: &Keys, files: &Path) -> Result<Vec<(u64, String, [u8; 4])>> {
@@ -736,36 +607,6 @@ fn read_most(path: &Path) -> Result<Vec<u8>> {
         .read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= SEALED_MOST, "too large");
     Ok(bytes)
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    kind: String,
-    format: u32,
-    network: String,
-    generation: u64,
-    /// When made, in seconds since the epoch.
-    made_at: u64,
-    files: BTreeMap<String, Entry>,
-    detached: Vec<Detached>,
-}
-
-/// A contract state kept as a blob: emptied in the snapshot's database.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Detached {
-    table: String,
-    /// The row's `id`, in hex.
-    id: String,
-    sha256: String,
-    bytes: u64,
-}
-
-impl Detached {
-    fn key(&self) -> (String, String) {
-        (self.table.clone(), self.id.clone())
-    }
 }
 
 /// The wallet's files copied, its large contract states set apart.
@@ -919,46 +760,14 @@ impl<'a> Snapshot<'a> {
     fn archive(&self, network: &str, generation: u64, made_at: u64) -> Result<Vec<u8>> {
         // What the copy holds of rows deleted since is not backed up.
         Connection::open(wallet_file(self.dir))?.execute_batch("VACUUM")?;
-        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        let mut listed = BTreeMap::new();
-        {
-            let mut tar = tar::Builder::new(&mut gz);
-            let mut names = vec!["wallet.sqlite".to_owned()];
-            names.extend(self.files.iter().cloned());
-            for name in names {
-                let bytes = fs::read(self.dir.join(&name))?;
-                listed.insert(
-                    name.clone(),
-                    Entry {
-                        bytes: bytes.len() as u64,
-                        sha256: hex::encode(Sha256::digest(&bytes)),
-                    },
-                );
-                append(&mut tar, &name, &bytes)?;
-            }
-            let manifest = serde_json::to_vec(&Manifest {
-                kind: KIND.into(),
-                format: FORMAT,
-                network: network.into(),
-                generation,
-                made_at,
-                files: listed,
-                detached: self.detached.clone(),
-            })?;
-            append(&mut tar, "manifest.json", &manifest)?;
-            tar.finish()?;
+        let mut names = vec!["wallet.sqlite".to_owned()];
+        names.extend(self.files.iter().cloned());
+        let mut files = Vec::new();
+        for name in names {
+            files.push((name.clone(), fs::read(self.dir.join(&name))?));
         }
-        Ok(gz.finish()?)
+        pack(&files, network, generation, made_at, self.detached.clone())
     }
-}
-
-fn append<W: Write>(tar: &mut tar::Builder<W>, name: &str, bytes: &[u8]) -> Result<()> {
-    let mut header = tar::Header::new_gnu();
-    header.set_size(bytes.len() as u64);
-    header.set_mode(0o600);
-    header.set_cksum();
-    tar.append_data(&mut header, name, bytes)?;
-    Ok(())
 }
 
 /// What this install recorded of its automatic backups.

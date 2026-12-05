@@ -15,6 +15,7 @@
 pub mod donations;
 pub mod history;
 pub mod payouts;
+pub mod snapshot;
 
 // The modules the browser's wallet shares keep the paths they have in the
 // native wallet's: UniFFI's checksums hash a type's path, and the apps'
