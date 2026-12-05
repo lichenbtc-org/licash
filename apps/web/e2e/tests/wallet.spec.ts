@@ -322,6 +322,35 @@ test("5d. notes are paid out on Bitcoin through a swap provider, and the payout 
   }
 });
 
+test("5e. the silent payment address is shown under More, and a payment to it is found in a block", async () => {
+  test.setTimeout(10 * MINUTE);
+  const esplora = await serveEsplora();
+  try {
+    await a.getByRole("button", { name: "Home" }).click();
+    await a.getByTestId("to-receive").click();
+    await a.getByTestId("other-ways").click();
+    await a.getByTestId("way-silent").click();
+    await expect(a.getByTestId("silent")).toContainText(/^tsp1/i, { timeout: MINUTE });
+    const silent = ((await a.getByTestId("silent").textContent()) ?? "").trim();
+    expect(silent.length).toBeGreaterThan(60);
+    // The stack's provider takes donations: its address, kept once shown. A bridge's Lightning Address is not offered on the web.
+    await a.getByTestId("other-ways").click();
+    await expect(a.getByTestId("way-address")).toHaveCount(0);
+    await expect(a.getByTestId("way-address-closed")).toHaveCount(0);
+    await a.getByTestId("way-donations").click({ timeout: 2 * MINUTE });
+    await expect(a.getByTestId("donation-address")).toBeVisible({ timeout: MINUTE });
+    await expect(a.getByTestId("donation-address")).toContainText(/^lnurl1/i);
+    await a.getByRole("button", { name: "Home" }).click();
+    helper("a_payment_is_made_to_a_web_wallets_silent_address", silent);
+    // The scan finds the coin in a block, and Home says it is on Bitcoin.
+    await expect
+      .poll(async () => (mine(1), (await a.getByTestId("next-step").textContent().catch(() => "")) ?? ""), { timeout: 5 * MINUTE, intervals: [10_000] })
+      .toContain("20,000 sat onchain");
+  } finally {
+    esplora.close();
+  }
+});
+
 test("6. a wallet open in a tab is not opened in another", async () => {
   const second = await alice.newPage();
   await second.goto("/");

@@ -33,6 +33,8 @@ export interface Capabilities {
   contacts: boolean;
   /** What each hub holds (`holdings`, `visited`): Money's pages. */
   holdings: boolean;
+  /** Receive's more ways (`silent_address`, `donation_address` and its calls). */
+  receiveWays: boolean;
 }
 
 export interface Core {

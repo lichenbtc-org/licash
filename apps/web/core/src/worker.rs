@@ -15,6 +15,7 @@ use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 use crate::{
+    donations,
     esplora::{self, Esplora},
     fetch::Fetch,
     health::{Bitcoin, Health},
@@ -130,6 +131,8 @@ struct Worker {
     // The contacts, as the settings file keeps them, where there is none
     // (a wallet kept in memory): gone with the wallet.
     contacts_in_memory: Option<String>,
+    // What donations remember while the wallet is open.
+    donations: Rc<donations::Session>,
     // The chain's height as last read while following payouts: 0 before.
     tip: u32,
 }
@@ -208,6 +211,7 @@ impl Worker {
 
     fn close(&mut self) {
         self.contacts_in_memory = None;
+        self.donations = Rc::default();
         self.wallet = None;
         self.seed = None;
         self.user_providers.clear();
@@ -614,6 +618,18 @@ async fn settings(providers: Option<Vec<String>>, chain: Option<String>) -> Resu
     }))
 }
 
+/// The settings file donations are kept in, none for a wallet kept in memory.
+fn donations_file() -> Result<Option<&'static str>, Failure> {
+    Ok(matches!(storage_mode()?.as_ref(), Storage::Opfs(_)).then_some(SETTINGS))
+}
+
+/// The time, in seconds since 1970.
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 /// The contacts as kept: the value of the settings file's key, none if never
 /// set.
 fn kept_contacts() -> Result<Option<String>, Failure> {
@@ -974,6 +990,29 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             // Its provider's coin is claimed through the chain source: none, nothing paid.
             chain_source()?;
             payouts::pay_out(w()?.as_ref(), &quote).await?
+        };
+        "silent_address" true () => {
+            // Found once the wallet looks from here: as asking for a Bitcoin code begins it.
+            watching(None).await?;
+            w()?.silent_keys().address().to_string()
+        };
+        "donation_address" false () => {
+            let session = WORKER.with_borrow(|worker| worker.donations.clone());
+            let file = donations_file()?;
+            let store = donations::Store { file, session: &session, now: now() };
+            donations::address(w()?.as_ref(), &store, &providers()).await?
+        };
+        "keep_donation_address" true (lnurl: String) => {
+            let session = WORKER.with_borrow(|worker| worker.donations.clone());
+            let file = donations_file()?;
+            let store = donations::Store { file, session: &session, now: now() };
+            donations::keep(w()?.as_ref(), &store, &lnurl).await?
+        };
+        "buy_donation_address" true (lnurl: String, max_fee_msat: u64) => {
+            let session = WORKER.with_borrow(|worker| worker.donations.clone());
+            let file = donations_file()?;
+            let store = donations::Store { file, session: &session, now: now() };
+            donations::buy(w()?.as_ref(), &store, &lnurl, max_fee_msat).await?
         };
         "bitcoin_code" true (amount: Option<u64>) => {
             watching(None).await?;

@@ -21,6 +21,11 @@ mod contacts;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod donations;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod found;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),

@@ -23,9 +23,6 @@ import {
 } from "./receive-logic";
 import type { Bridge, BridgeAccount, Contract, DonationAddress, Failure, Hub } from "./types";
 
-/** What these ways are answered by: the desktop host's calls; the web core gains them later (change this one line then). */
-const serves = (kind: "desktop" | "web"): boolean => kind === "desktop";
-
 export interface More {
   /** The core answers these calls at all: with none, there is no More. */
   served: boolean;
@@ -41,7 +38,9 @@ export interface More {
 /** The more ways the wallet offers now: each looked for out of sight, a way only if found. */
 export function useMoreWays(): More {
   const core = useCore();
-  const on = serves(core.kind);
+  const on = core.caps.receiveWays;
+  // Lightning Addresses are accounts at bridges, which the core manages: the web's does not (yet).
+  const bridged = on && core.caps.bridges;
   const hubs = useAnswer<Hub[]>("hubs");
   const [donation, setDonation] = useState<DonationAddress | null>(null);
   const [looking, setLooking] = useState(true);
@@ -60,7 +59,7 @@ export function useMoreWays(): More {
     };
   }, [core, on, hubKey]);
   useEffect(() => {
-    if (!on) return;
+    if (!bridged) return;
     let current = true;
     // The first Lightning Address of an account at a bridge serving them.
     (async () => {
@@ -77,9 +76,9 @@ export function useMoreWays(): More {
     return () => {
       current = false;
     };
-  }, [core, on]);
+  }, [core, bridged]);
   const silent = on && (hubs ?? []).some((h) => h.silent);
-  return { served: on, offer: { silent, donations: on && donation !== null, address: on && address !== null }, donation, looking: on && looking, address };
+  return { served: on, offer: { silent, donations: on && donation !== null, address: bridged && address !== null }, donation, looking: on && looking, address };
 }
 
 /** Whether what a hub holds for the wallet has no vault under it: said under the addresses paid in notes (Funding.kt `RECEIVED_UNPROTECTED`). */

@@ -47,6 +47,23 @@ describe("the web wallet's payment details", () => {
     }
   });
 
+  test("Receive's more ways are a cap the web and desktop set, and the core answers their calls", async () => {
+    expect(await Bun.file("src/web.tsx").text()).toContain("receiveWays: true");
+    expect(await Bun.file("src/desktop.tsx").text()).toContain("receiveWays: true");
+    const more = await Bun.file("src/receive-more.tsx").text();
+    expect(more).toContain("core.caps.receiveWays");
+    expect(more).not.toContain("core.kind");
+    const dispatch = await Bun.file("../web/core/src/worker.rs").text();
+    const host = await Bun.file("../desktop/host/src/lib.rs").text();
+    for (const call of ["silent_address", "donation_address", "keep_donation_address", "buy_donation_address"]) {
+      expect(dispatch).toContain(`"${call}" `);
+      expect(host).toContain(`"${call}" `);
+    }
+    // A bridge's Lightning Address needs an account the web cannot make yet: not served, and not offered.
+    expect(dispatch).not.toContain('"bridge_account"');
+    expect(more).toContain("core.caps.bridges");
+  });
+
   test("Save contact is shown only where contacts are", async () => {
     const page = await Bun.file("src/details.tsx").text();
     expect(page).toContain("activity.from && core.caps.contacts ? <SaveContact");

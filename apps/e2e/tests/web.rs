@@ -62,3 +62,16 @@ async fn a_payment_is_mailed_to_a_web_wallet() -> anyhow::Result<()> {
     ensure!(sent >= 1, "taken by {sent} relays");
     Ok(())
 }
+
+/// A payment on Bitcoin to the silent payment address of the web wallet
+/// under test (`LICASH_WEB_PAYEE`), from a key of its own the miner's wallet
+/// funds, unconfirmed: the browser test mines it and sees the wallet find it.
+#[tokio::test]
+#[ignore = "run by apps/web/e2e: needs the stack and LICASH_WEB_PAYEE"]
+async fn a_payment_is_made_to_a_web_wallets_silent_address() -> anyhow::Result<()> {
+    let silent = std::env::var("LICASH_WEB_PAYEE")
+        .context("LICASH_WEB_PAYEE: the web wallet's silent payment address")?;
+    let eco = Eco::up().await?;
+    eco.pay_silent(silent.trim(), 20_000).await?;
+    Ok(())
+}
