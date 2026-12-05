@@ -8,6 +8,7 @@ import { balance, contract, donation } from "../fixtures";
 import type { Activity, HostState } from "../../src/types";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
+import { scenariosU10 } from "./scenarios-u10";
 
 const at = (secondsAgo: number) => Math.floor(Date.now() / 1000) - secondsAgo;
 const line = (a: Partial<Activity> & Pick<Activity, "id" | "kind" | "amount_msat">): Activity => ({
@@ -94,3 +95,4 @@ export const scenariosU8: Record<string, Scenario> = {
     await page.getByTestId("receive-unprotected").waitFor();
   }),
 };
+Object.assign(scenariosU8, scenariosU10);

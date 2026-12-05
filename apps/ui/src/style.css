@@ -2214,3 +2214,93 @@ button.pill.going {
   overflow-wrap: anywhere;
   user-select: text;
 }
+
+/* ---- U10: the scanner sheet (Android's Scanner: a square, 24 dp corners, a bar of Zoom and Light under a 35% black) ---- */
+
+.scan-view {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  margin-bottom: 16px;
+  overflow: hidden;
+  border-radius: 24px;
+  background: #000;
+}
+
+.scan-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.scan-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 20px;
+  color: #fff;
+}
+
+.scan-controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: rgb(0 0 0 / 0.35);
+  color: #fff;
+}
+
+.scan-controls input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  accent-color: #fff;
+}
+
+.scan-label {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.scan-spacer {
+  flex: 1;
+}
+
+.scan-light {
+  flex: none;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid rgb(255 255 255 / 0.6);
+  border-radius: 8px;
+  background: transparent;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.scan-light.on {
+  background: rgb(255 255 255 / 0.3);
+}
+
+/* An image held over the Pay to field. */
+textarea.dropping {
+  border-color: var(--primary);
+  outline: 2px dashed var(--primary);
+  outline-offset: -1px;
+}
+
+.sheet > .button + .say {
+  margin-top: 12px;
+}

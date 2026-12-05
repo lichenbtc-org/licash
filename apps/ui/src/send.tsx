@@ -15,6 +15,8 @@ import { HandoverActions } from "./handover";
 import { ShareWhich, codeName, hasIdentities, useCodes } from "./identities";
 import { Actions, AmountField, Button, Copy, Entry, Field, Figures, Group, Host, Line, Outcome, Problem, Qr, TopBar, Toggle } from "./parts";
 import { Providers } from "./providers";
+import { NO_QR, readImage } from "./qr-decode";
+import { ScanSheet, useImageTarget } from "./scanner";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import {
@@ -275,6 +277,21 @@ export function Send() {
     if (reading) void read();
   }, [reading]);
 
+  /** What a QR code said (scanned, or in an image): read as if pasted, then Continue. */
+  const fromScan = (found: string) => {
+    setText(found.trim());
+    setReading((n) => n + 1);
+  };
+
+  // An image pasted into the field or dropped on it: its code read; null, something else dropped.
+  const [scanning, setScanning] = useState(false);
+  const image = useImageTarget(async (file) => {
+    setFailure(null);
+    const found = file ? await readImage(file) : null;
+    if (found) return fromScan(found);
+    fail({ kind: "invalid", message: file ? NO_QR : "Drop an image of a QR code." }, "Couldn't read it");
+  });
+
   // Whom a code pays, to check before paying: a contact's name, else the code shortened.
   const code = step.at === "code" || (step.at === "paying" && !step.visit) ? pasted : null;
   useEffect(() => {
@@ -318,11 +335,14 @@ export function Send() {
               spellcheck={false}
               autoComplete="off"
               data-testid="pay-to"
+              class={image.dropping ? "dropping" : undefined}
+              {...image.target}
             />
           </Field>
           {problem}
           <Actions>
             <Button label="Continue" onClick={read} disabled={!pasted} testid="continue" />
+            <Button label="Scan a QR code" kind="quiet" onClick={() => setScanning(true)} testid="scan" />
             {cashOut ? null : (
               <PickFile
                 label="Open a payment file"
@@ -335,6 +355,7 @@ export function Send() {
             )}
           </Actions>
           {cashOut ? null : <ContactPicker pick={(c) => setText(c.code)} />}
+          {scanning ? <ScanSheet close={() => setScanning(false)} onText={fromScan} what={cashOut ? "Scan an address" : "Scan"} /> : null}
         </main>
       );
     case "amount": {
