@@ -22,7 +22,7 @@ export const SEPARATE_WORDS =
 export const MAX_LABEL = 40;
 
 /** Whether this core has identities. The desktop host does; the web core gains the calls later: change this one line then. */
-export const hasIdentities = (core: Core): boolean => core.caps.contacts;
+export const hasIdentities = (core: Core): boolean => core.caps.contacts && core.kind !== "web";
 
 /** What is typed as an identity's name: its words one space apart, null if blank. */
 export function labelOf(typed: string): string | null {

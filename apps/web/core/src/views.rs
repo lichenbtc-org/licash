@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use licash::spend::ChainProfile;
 use licash_wallet::{Msat, PaymentCode};
 
-pub use licash_mobile::{Activity, Details, Kind, LicashError, NotesOf, State};
+pub use licash_mobile::{Activity, Balance, Details, Kind, LicashError, NotesOf, State};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use url::Url;
@@ -179,19 +179,6 @@ pub struct Scan {
     pub tweaks: bool,
     pub found: u32,
     pub found_value: u64,
-}
-
-#[derive(Default, Serialize)]
-pub struct Balance {
-    pub notes_msat: u64,
-    pub notes_pending_msat: u64,
-    pub onchain: u64,
-    pub moving: u64,
-    pub kept: u64,
-    pub opening: u64,
-    pub covered_msat: u64,
-    pub reserved: u64,
-    pub fees: u64,
 }
 
 #[derive(Serialize)]

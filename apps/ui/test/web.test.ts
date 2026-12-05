@@ -6,12 +6,30 @@ describe("the web wallet's payment details", () => {
   test("its caps open the Details page and Advanced mode, no desktop-only parts", async () => {
     const web = await Bun.file("src/web.tsx").text();
     expect(web).toMatch(/advanced: true, details: true/);
-    expect(web).toMatch(/contacts: false/);
+    expect(web).toMatch(/stats: true, contacts: true/);
   });
 
   test("the core answers the calls the Details page makes", async () => {
     const dispatch = await Bun.file("../web/core/src/worker.rs").text();
     for (const call of ["details", "notes_of", "handover", "history"]) expect(dispatch).toContain(`"${call}" false`);
+  });
+
+  test("the core answers the contacts' and Stats' calls, named as the desktop host's", async () => {
+    const dispatch = await Bun.file("../web/core/src/worker.rs").text();
+    const host = await Bun.file("../desktop/host/src/lib.rs").text();
+    for (const call of ["contacts", "contacts_of", "contact_of", "stats", "balance_over", "balance_samples"]) {
+      expect(dispatch).toContain(`"${call}" false`);
+      expect(host).toContain(`"${call}" false`);
+    }
+    for (const call of ["save_contact", "remove_contact"]) {
+      expect(dispatch).toContain(`"${call}" true`);
+      expect(host).toContain(`"${call}" true`);
+    }
+  });
+
+  test("identities stay off the web until its core has their calls", async () => {
+    const page = await Bun.file("src/identities.tsx").text();
+    expect(page).toContain('core.caps.contacts && core.kind !== "web"');
   });
 
   test("Save contact is shown only where contacts are", async () => {

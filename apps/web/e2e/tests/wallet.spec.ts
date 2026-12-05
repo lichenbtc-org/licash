@@ -18,6 +18,8 @@ let bob: BrowserContext;
 let a: Page;
 let b: Page;
 let aliceBalance = 0;
+/** The Licash code of the second wallet, which the first pays in flow 4. */
+let bobCode = "";
 /** What the pages said wrong: CSP violations, console errors, uncaught errors. */
 const problems: string[] = [];
 
@@ -142,6 +144,7 @@ test("4. a wallet pays another in Licash", async () => {
   await b.getByTestId("to-receive").click();
   const code = (await b.getByTestId("address").textContent()) ?? "";
   expect(code.length).toBeGreaterThan(20);
+  bobCode = code;
 
   await a.getByTestId("to-send").click();
   await a.getByTestId("pay-to").fill(code);
@@ -192,6 +195,30 @@ test("4b. an activity entry opens its details, and Advanced mode its notes", asy
   await expect(a.getByTestId("home")).toBeVisible();
 });
 
+test("4c. a contact is named after paying, and Stats has figures", async () => {
+  test.setTimeout(4 * MINUTE);
+  await a.getByRole("button", { name: "Home" }).click();
+  await expect(a.getByTestId("activity").first()).not.toContainText("To Bob");
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByTestId("to-contacts").click();
+  await a.getByTestId("add-contact").click();
+  await a.getByTestId("contact-name").fill("Bob");
+  await a.getByTestId("contact-code").fill(bobCode);
+  await a.getByTestId("save-contact-name").click();
+  await expect(a.getByTestId("contact Bob")).toBeVisible();
+  // The line of the payment to the code says whom it was paid to.
+  await a.getByRole("button", { name: "Home" }).click();
+  await expect(a.getByTestId("activity").first()).toContainText("To Bob");
+  // Stats: the payments, and the balance written down by the rounds.
+  await a.getByTestId("rail-activity").click();
+  await a.getByTestId("stats-open").click();
+  await expect(a.getByTestId("stats")).toBeVisible();
+  await expect(a.getByTestId("stats-none")).toHaveCount(0);
+  await expect(a.getByTestId("stats-chart")).toBeVisible({ timeout: MINUTE });
+  await expect(a.getByTestId("stats-unprotected")).toBeVisible({ timeout: 2 * MINUTE });
+  await a.getByRole("button", { name: "Home" }).click();
+});
+
 test("5. a locked wallet opens only with its password", async () => {
   await a.reload();
   await expect(a.getByTestId("unlock")).toBeVisible({ timeout: MINUTE });
@@ -203,6 +230,14 @@ test("5. a locked wallet opens only with its password", async () => {
   await a.getByTestId("unlock-button").click();
   await expect(a.getByTestId("home")).toBeVisible({ timeout: MINUTE });
   await expect.poll(() => balanceOf(a)).toBe(aliceBalance);
+});
+
+test("5b. the contacts are kept with the wallet", async () => {
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByTestId("to-contacts").click();
+  await expect(a.getByTestId("contact Bob")).toBeVisible();
+  await a.getByRole("button", { name: "Home" }).click();
+  await expect(a.getByTestId("activity").first()).toContainText("To Bob");
 });
 
 test("6. a wallet open in a tab is not opened in another", async () => {

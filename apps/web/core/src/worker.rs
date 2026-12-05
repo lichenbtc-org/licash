@@ -100,6 +100,9 @@ struct Worker {
     checking: bool,
     revision: u64,
     relearned: Option<Instant>,
+    // The contacts, as the settings file keeps them, where there is none
+    // (a wallet kept in memory): gone with the wallet.
+    contacts_in_memory: Option<String>,
 }
 
 impl Worker {
@@ -175,6 +178,7 @@ impl Worker {
     }
 
     fn close(&mut self) {
+        self.contacts_in_memory = None;
         self.wallet = None;
         self.seed = None;
         self.user_providers.clear();
@@ -328,6 +332,19 @@ async fn round_of_the_wallet() {
         worker.problem = round.problem;
         worker.checking = false;
     });
+    write_balance_down(&wallet);
+}
+
+/// Write the balance down for Stats, as Android does after each look at the
+/// wallet: it asks nothing of the file unless the balance changed or a day
+/// passed. A failure costs only that history.
+fn write_balance_down(wallet: &WebWallet) {
+    let at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs().try_into().unwrap_or(i64::MAX));
+    if let Ok(balance) = ops::balance(wallet) {
+        let _ = crate::stats::record(wallet, &balance, at);
+    }
 }
 
 const WRONG_WORDS: &str = "these words are not this wallet's: erase it first";
@@ -540,6 +557,24 @@ async fn settings(providers: Option<Vec<String>>, chain: Option<String>) -> Resu
         let chain = worker.chain_base().map(|base| format!("esplora+{base}"));
         json!({"providers": worker.user_providers, "chain": chain})
     }))
+}
+
+/// The contacts as kept: the value of the settings file's key, none if never
+/// set.
+fn kept_contacts() -> Result<Option<String>, Failure> {
+    if matches!(storage_mode()?.as_ref(), Storage::Opfs(_)) {
+        metadata::setting(SETTINGS, crate::contacts::KEY)
+    } else {
+        Ok(WORKER.with_borrow(|worker| worker.contacts_in_memory.clone()))
+    }
+}
+
+fn keep_contacts(value: &str) -> Result<(), Failure> {
+    if matches!(storage_mode()?.as_ref(), Storage::Opfs(_)) {
+        return keep(crate::contacts::KEY, Some(value));
+    }
+    WORKER.with_borrow_mut(|worker| worker.contacts_in_memory = Some(value.to_owned()));
+    Ok(())
 }
 
 /// Keep the setting `key` in the settings file, if the wallet has one.
@@ -842,6 +877,29 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             serde_json::to_string(&w()?.payment(&id)?).map_err(Failure::failed)?
         };
         "notes_of" false (kind: Kind, id: String) => crate::history::notes_of(w()?.as_ref(), kind, id)?;
+        "contacts" false () => crate::contacts::list(kept_contacts()?.as_deref())?;
+        "contacts_of" false (lines: Vec<Activity>) =>
+            crate::contacts::of_lines(w()?.as_ref(), kept_contacts()?.as_deref(), &lines)?;
+        "contact_of" false (code: String) => crate::contacts::of_code(kept_contacts()?.as_deref(), &code)?;
+        "save_contact" true (name: String, code: String) => {
+            let (contact, value) = crate::contacts::save(w()?.as_ref(), kept_contacts()?.as_deref(), &name, &code)?;
+            keep_contacts(&value)?;
+            contact
+        };
+        "remove_contact" true (name: String) => {
+            if let Some(value) = crate::contacts::remove(kept_contacts()?.as_deref(), &name)? {
+                keep_contacts(&value)?;
+            }
+        };
+        "stats" false () => {
+            let times = WORKER.with_borrow(|worker| worker.times.clone());
+            crate::stats::stats(w()?.as_ref(), &times)?
+        };
+        "balance_over" false (instants: Vec<i64>) => {
+            let times = WORKER.with_borrow(|worker| worker.times.clone());
+            crate::stats::balance_over(w()?.as_ref(), &times, instants)?
+        };
+        "balance_samples" false () => crate::stats::samples(w()?.as_ref())?;
         "bitcoin_code" true (amount: Option<u64>) => {
             watching(None).await?;
             onchain::bitcoin_code(w()?.as_ref(), amount)?

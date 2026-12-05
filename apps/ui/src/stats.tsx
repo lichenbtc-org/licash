@@ -89,7 +89,7 @@ export function Stats() {
   return (
     <main class={wide ? "page wide-stats" : "page"} data-testid="stats">
       <TopBar title="Stats" back={() => router.pop()}>
-        <Info title="Stats" text="Worked out on your computer from your own payments. Fees count once paid; a payment that failed costs nothing. Usual is the middle of them, so one odd payment does not move it; the average is in the details." />
+        <Info title="Stats" text={`Worked out ${core.kind === "web" ? "in this browser" : "on your computer"} from your own payments. Fees count once paid; a payment that failed costs nothing. Usual is the middle of them, so one odd payment does not move it; the average is in the details.`} />
       </TopBar>
       <Segmented name="period" label="Period" chosen={period} choose={choose} options={PERIODS.map((p) => ({ value: p.value, label: p.word, testid: `period-${p.value}` }))} />
       {period !== "all" ? (
