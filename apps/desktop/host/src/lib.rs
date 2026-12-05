@@ -94,7 +94,8 @@ pub struct Host {
 /// ([`LicashError`]), tagged by `kind`, with its `message`.
 pub type Failure = Value;
 
-fn failure(e: LicashError) -> Failure {
+/// The wallet's error `e`, as the view reads it.
+pub fn failure(e: LicashError) -> Failure {
     let message = e.to_string();
     let mut value = serde_json::to_value(&e).unwrap_or_else(|_| json!({"kind": "failed"}));
     value["message"] = message.into();

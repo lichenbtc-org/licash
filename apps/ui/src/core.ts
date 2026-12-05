@@ -1,0 +1,51 @@
+// The wallet behind the view: the desktop host over Tauri's IPC, or the
+// web worker running the wallet compiled to WebAssembly. One shape for
+// both, what one cannot do said by its capabilities.
+
+import type { Failure, HostState } from "./types";
+
+export interface Capabilities {
+  /** Hubs, relays and the chain reached through Tor, at the user's choice. */
+  tor: boolean;
+  /** A chain source of the user's choosing, and coins onchain. */
+  onchain: boolean;
+  /** The wallet kept between visits: false for a web page's session. */
+  persistent: boolean;
+}
+
+export interface Core {
+  readonly kind: "desktop" | "web";
+  readonly caps: Capabilities;
+  /** Answer the call `method`, rejected with a {@link Failure}. */
+  call<T>(method: string, args?: Record<string, unknown>): Promise<T>;
+  /** Be told the state as it changes, at once with the current one. */
+  watch(listener: (state: HostState) => void): () => void;
+}
+
+/** What a rejected call carries, whatever threw it. */
+export function failureOf(e: unknown): Failure {
+  if (e && typeof e === "object" && "message" in e) {
+    const failure = e as Partial<Failure>;
+    return { ...failure, kind: failure.kind ?? "failed", message: String(failure.message) };
+  }
+  return { kind: "failed", message: String(e) };
+}
+
+/** A list of listeners and the last state, for a core to tell. */
+export class Watchers {
+  private listeners = new Set<(state: HostState) => void>();
+  private last: HostState | null = null;
+
+  /** Tell `state`, unless older than the last told (asked and pushed may cross). */
+  tell(state: HostState): void {
+    if (this.last && state.revision < this.last.revision) return;
+    this.last = state;
+    for (const listener of this.listeners) listener(state);
+  }
+
+  watch(listener: (state: HostState) => void): () => void {
+    this.listeners.add(listener);
+    if (this.last) listener(this.last);
+    return () => this.listeners.delete(listener);
+  }
+}

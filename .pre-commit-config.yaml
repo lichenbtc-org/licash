@@ -32,6 +32,12 @@ repos:
         files: ^(apps/|crates/licash(-api|-hub)?/)
         exclude: ^apps/mobile/
         pass_filenames: false
+      - id: ui-check
+        name: wallet view type check and tests
+        entry: sh -c 'cd apps/ui && bun install --frozen-lockfile --silent && bun x tsc --noEmit -p . && bun test'
+        language: system
+        files: ^apps/ui/
+        pass_filenames: false
       - id: gofmt
         name: gofmt
         entry: sh -c 'test -z "$(gofmt -l "$@")" || { gofmt -l "$@"; exit 1; }' gofmt
