@@ -1,8 +1,10 @@
 //! The Licash desktop wallet: the shared wallet view (apps/ui) in a Tauri
 //! window, calling the host (licash-desktop) through one command, `call`,
-//! and told its state by one event, `state`. No other command, plugin or
-//! file access is given to the view: what it can do is what the host's
-//! calls do.
+//! and told its state by one event, `state`; and `notify`, an operating
+//! system notification while the window is out of focus. No other command,
+//! plugin or file access is given to the view: what it can do is what the
+//! host's calls do (the notification plugin is used from here, never
+//! granted to the page).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -25,6 +27,44 @@ async fn call(
     let host = host.inner().clone();
     let answered = tauri::async_runtime::spawn_blocking(move || host.call(&method, args)).await;
     answered.unwrap_or_else(|e| Err(json!({"kind": "failed", "message": e.to_string()})))
+}
+
+/// The most characters of a notification's title and of its body.
+const TITLE_LIMIT: usize = 60;
+const BODY_LIMIT: usize = 140;
+
+/// `text` on one line, of at most `limit` characters, with `…` if cut.
+fn clipped(text: &str, limit: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= limit {
+        return line;
+    }
+    let kept: String = line.chars().take(limit.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// An operating system notification of `title` and `body`, only while the
+/// main window is not the one in focus: what is told on screen otherwise.
+/// The view's one use of the notification plugin, which it cannot call by
+/// itself: no capability gives it the plugin's own commands.
+#[tauri::command]
+fn notify(app: tauri::AppHandle, title: String, body: String) {
+    use tauri_plugin_notification::NotificationExt;
+    let focused = app
+        .get_webview_window("main")
+        .is_some_and(|window| window.is_focused().unwrap_or(false));
+    if focused {
+        return;
+    }
+    let shown = app
+        .notification()
+        .builder()
+        .title(clipped(&title, TITLE_LIMIT))
+        .body(clipped(&body, BODY_LIMIT))
+        .show();
+    if let Err(e) = shown {
+        eprintln!("a notification was not shown: {e}");
+    }
 }
 
 /// Whether `url` is the app's own origin: how the view is served, `tauri://`
@@ -144,6 +184,7 @@ fn main() {
         .with_writer(std::io::stderr)
         .init();
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // The wallet's directory: the app's data directory, unless
             // LICASH_DESKTOP_DATA names another (a second wallet, a test).
@@ -164,7 +205,7 @@ fn main() {
             open_window(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![call])
+        .invoke_handler(tauri::generate_handler![call, notify])
         .run(tauri::generate_context!())
         .expect("the Licash window");
 }
@@ -210,6 +251,15 @@ mod tests {
         assert_eq!(sanitize_name("console.txt"), "console.txt");
         assert_eq!(sanitize_name("tab\there\n.txt"), "tab_here_.txt");
         assert_eq!(sanitize_name(&"x".repeat(500)).chars().count(), NAME_LIMIT);
+    }
+
+    #[test]
+    fn a_notification_is_one_short_line() {
+        assert_eq!(clipped("Received 1,000 sat", 60), "Received 1,000 sat");
+        assert_eq!(clipped("a\n  b\tc", 60), "a b c");
+        assert_eq!(clipped("", 60), "");
+        let long = clipped(&"word ".repeat(100), 20);
+        assert!(long.chars().count() <= 20 && long.ends_with('…'));
     }
 
     #[test]
