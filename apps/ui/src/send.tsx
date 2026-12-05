@@ -341,7 +341,7 @@ export function Send() {
             />
           </Field>
           {problem}
-          <Actions>
+          <Actions follow>
             <Button label="Continue" onClick={read} disabled={!pasted} testid="continue" />
             <Button label="Scan a QR code" kind="quiet" onClick={() => setScanning(true)} testid="scan" />
             {cashOut ? null : (
@@ -375,7 +375,7 @@ export function Send() {
             </p>
           ) : null}
           {problem}
-          <Actions>
+          <Actions follow>
             <Button label="Review" onClick={() => quote(step.scanned, sats, lnurl)} disabled={!ok} testid="review" />
           </Actions>
         </main>
@@ -406,7 +406,7 @@ export function Send() {
             {mine ? "To this wallet" : `To ${shortAddress(step.address)}`}
           </p>
           {problem}
-          <Actions>
+          <Actions follow>
             <Button label="Continue" onClick={() => attempt(() => payoutStep(step.address, sats, true))} disabled={!sats} testid="continue" />
             <Button label={cashOut ? "Cash out all" : "Send all"} kind="quiet" onClick={() => attempt(() => payoutStep(step.address, null, true))} testid="all" />
           </Actions>
@@ -614,10 +614,11 @@ export function Send() {
       return (
         <main class="page" data-testid="send-ask">
           {header}
-          <Outcome mark="ask" title={step.title}>
-            <p class="line-text pre" data-testid="ask">
+          <Outcome mark="ask" title={step.title} detail={
+              <p class="line-text pre" data-testid="ask">
               {step.why}
             </p>
+            }>
             <Button label={step.action} onClick={step.act} testid="confirm" />
             <Button label="Cancel" kind="quiet" onClick={back} testid="cancel" />
           </Outcome>
@@ -710,7 +711,7 @@ function Review(props: {
       {props.foot}
       {props.providers}
       {props.problem}
-      <Actions>
+      <Actions follow>
         <Button label={props.action ?? "Pay"} onClick={props.onPay} testid="pay" />
       </Actions>
     </main>

@@ -180,7 +180,7 @@ export const scenarios: Record<string, Scenario> = {
       await page.getByTestId("to-receive").click();
       await page.getByTestId("way-lightning").click();
       await page.getByTestId("amount").fill("20000");
-      await page.getByTestId("ask-invoice").click();
+      await page.getByTestId("done").click();
       await page.getByTestId("invoice").waitFor();
     },
   },

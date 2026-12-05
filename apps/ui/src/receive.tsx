@@ -1,20 +1,28 @@
-// Receive: in Licash at the wallet's address, over Lightning with an
-// invoice a provider makes, or onchain.
+// Receive, after Android's Receive.kt: the way to be paid as a tab (in Licash
+// at the wallet's code, over Lightning with an invoice a provider makes, or
+// onchain), its QR code, what it is and the amount asked under it, what is
+// said of it; More and Open a payment file as text beside; and, at the
+// bottom, Amount and Copy (Cancel and Done while an amount is typed). The ways
+// under More have their own pages (receive-more.tsx).
 
 import { useEffect, useState } from "preact/hooks";
-import { PickFile } from "./files";
 import { useCore } from "./app";
 import { ArrivedLine } from "./cheer";
 import { failureOf } from "./core";
-import { msat, parseSats } from "./format";
+import { PickFile } from "./files";
+import { msat, parseSats, sat } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
+import { Actions, AmountField, Button, Entry, Field, Group, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
+import { MAX_MEMO, NOT_LICASH, NO_LIGHTNING, invoiceWords, lightningOpen, memoOf, type MoreWay } from "./receive-logic";
 import { MoreWayView, MoreWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
-import { NOT_LICASH, NO_LIGHTNING, lightningOpen, type MoreWay } from "./receive-logic";
-import { Actions, AmountField, Button, Copy, Entry, Field, Group, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
 import { useRouter } from "./router";
 import type { Activity, Code, Failure, LightningInvoice, Scanned } from "./types";
 
-type Way = "licash" | "lightning" | "onchain" | MoreWay;
+type Main = "licash" | "lightning" | "onchain";
+type Way = Main | MoreWay;
+
+/** What each of the main ways is called under its code (Receive.kt `Way.label`). */
+const LABEL: Record<Main, string> = { licash: "Licash address", lightning: "Lightning invoice", onchain: "Bitcoin address" };
 
 export function Receive() {
   const core = useCore();
@@ -25,6 +33,12 @@ export function Receive() {
   const [picking, setPicking] = useState(false);
   const [naming, setNaming] = useState(false);
   const [more, setMore] = useState(false);
+  // The amount asked, in sat, and the memo of an invoice: typed in place of the QR code, kept once done.
+  const [amount, setAmount] = useState<number | null>(null);
+  const [memo, setMemo] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [typedMemo, setTypedMemo] = useState("");
   // Whether a swap provider takes Lightning now: asked once, out of sight; unknown until it answers (Receive.kt `providerLightning`).
   const [provider, setProvider] = useState<boolean | null>(null);
   const [closed, setClosed] = useState<string | null>(null);
@@ -47,7 +61,6 @@ export function Receive() {
   }, [lightning, way]);
   const others = useMoreWays();
   const unprotected = useUnprotected();
-  const note = unprotected ? <Unprotected /> : null;
   const { codes, add } = useCodes();
   const identity = hasIdentities(core) ? (
     <Group>
@@ -59,20 +72,64 @@ export function Receive() {
     { way: "lightning", label: "Lightning" },
     ...(core.caps.onchain ? [{ way: "onchain" as Way, label: "Onchain" }] : []),
   ];
+  const edit = () => {
+    setTyped(amount ? amount.toLocaleString("en-US") : "");
+    setTypedMemo(memo ?? "");
+    setEditing(true);
+  };
+  const choose = (w: Way) => {
+    // Not open now: why, in place of it.
+    if (w === "lightning" && !lightning) return setClosed(NO_LIGHTNING);
+    setClosed(null);
+    setWay(w);
+    // An invoice asks for an amount.
+    if (w === "lightning" && amount === null) edit();
+    else setEditing(false);
+  };
+  const done = () => {
+    setAmount(parseSats(typed));
+    setMemo(memoOf(typedMemo));
+    setEditing(false);
+  };
+  // Beside the code, always: the other ways, and a payment handed over as a file (Receive.kt `openFile`).
+  const beside = (
+    <div class="receive-text-actions">
+      {others.served ? <Button label="More" kind="text" onClick={() => setMore(true)} testid="other-ways" /> : null}
+      <PickFile
+        label="Open a payment file"
+        kind="text"
+        testid="open-file"
+        chosen={async ([chosen]) => {
+          setFile(null);
+          const text = (await chosen!.text()).trim();
+          try {
+            const kind = await core.call<Scanned>("scanned", { text });
+            if (kind.type !== "payment") return setFile({ failure: NOT_LICASH });
+            const taken = await core.call<Activity>("receive", { payment: text, trust: false });
+            setFile({ said: `Received ${msat(taken.amount_msat)}` });
+          } catch (e) {
+            setFile({ failure: failureOf(e) });
+          }
+        }}
+      />
+      {file && "said" in file ? (
+        <p class="hint" data-testid="file-said">
+          {file.said}
+        </p>
+      ) : null}
+      {file && "failure" in file ? <Problem title="Couldn't open it" failure={file.failure} /> : null}
+    </div>
+  );
+  const isMain = way === "licash" || way === "lightning" || way === "onchain";
   return (
-    <main class="page" data-testid="receive">
+    <main class="page receive" data-testid="receive">
       <TopBar title="Receive" back={() => router.pop()} />
       <Segmented
         name="way"
         label="Way to receive"
         options={ways.map((w) => ({ value: w.way, label: w.label, testid: `way-${w.way}` }))}
         chosen={way}
-        choose={(w) => {
-          // Not open now: why, in place of it.
-          if (w === "lightning" && !lightning) return setClosed(NO_LIGHTNING);
-          setClosed(null);
-          setWay(w);
-        }}
+        choose={choose}
       />
       {closed ? (
         <p class="hint error" data-testid="way-closed">
@@ -80,37 +137,31 @@ export function Receive() {
         </p>
       ) : null}
       <ArrivedLine />
-      {way === "licash" ? <Address method={index ? "extra_code" : "payment_code"} args={index ? { index, amount_msat: null } : {}} label="Licash address">{identity}{note}</Address> : null}
-      {way === "lightning" ? <Lightning index={index} identity={identity} note={note} /> : null}
-      {way === "onchain" ? <Address method="bitcoin_code" args={{}} label="Bitcoin address" /> : null}
-      {way === "silent" || way === "donations" || way === "address" ? <MoreWayView way={way} more={others} unprotected={unprotected} /> : null}
-      <Actions>
-        {others.served ? <Button label="More" kind="quiet" onClick={() => setMore(true)} testid="other-ways" /> : null}
-        {/* A payment handed over as a file: taken as one opened from another app (Receive.kt `openFile`). */}
-        <PickFile
-          label="Open a payment file"
-          testid="open-file"
-          chosen={async ([chosen]) => {
-            setFile(null);
-            const text = (await chosen!.text()).trim();
-            try {
-              const kind = await core.call<Scanned>("scanned", { text });
-              if (kind.type !== "payment") return setFile({ failure: NOT_LICASH });
-              const taken = await core.call<Activity>("receive", { payment: text, trust: false });
-              setFile({ said: `Received ${msat(taken.amount_msat)}` });
-            } catch (e) {
-              setFile({ failure: failureOf(e) });
-            }
-          }}
+      {isMain ? (
+        <MainWay
+          way={way}
+          index={index}
+          amount={amount}
+          memo={memo}
+          editing={editing}
+          typed={typed}
+          typedMemo={typedMemo}
+          setTyped={setTyped}
+          setTypedMemo={setTypedMemo}
+          edit={edit}
+          cancel={() => setEditing(false)}
+          done={done}
+          note={unprotected && way !== "onchain" ? <Unprotected /> : null}
+          beside={beside}
+          identity={way === "licash" ? identity : null}
         />
-      </Actions>
-      {file && "said" in file ? (
-        <p class="hint" data-testid="file-said">
-          {file.said}
-        </p>
-      ) : null}
-      {file && "failure" in file ? <Problem title="Couldn't open it" failure={file.failure} /> : null}
-      {more ? <MoreWays more={others} close={() => setMore(false)} pick={(w) => (setWay(w), setMore(false))} /> : null}
+      ) : (
+        <>
+          <MoreWayView way={way} more={others} unprotected={unprotected} />
+          {beside}
+        </>
+      )}
+      {more ? <MoreWays more={others} close={() => setMore(false)} pick={(w) => (setWay(w), setMore(false), setEditing(false))} /> : null}
       {picking ? (
         <WhichIdentity
           codes={codes}
@@ -126,105 +177,176 @@ export function Receive() {
   );
 }
 
-function Address(props: { method: string; args: Record<string, unknown>; label: string; children?: preact.ComponentChildren }) {
+/**
+ * One of the three ways, as Android lays it out: the code, what it is and the
+ * amount asked; Amount and Copy under it (Cancel and Done while an amount is
+ * typed, with its memo for an invoice).
+ */
+function MainWay(props: {
+  way: Main;
+  index: number;
+  amount: number | null;
+  memo: string | null;
+  editing: boolean;
+  typed: string;
+  typedMemo: string;
+  setTyped: (typed: string) => void;
+  setTypedMemo: (memo: string) => void;
+  edit: () => void;
+  cancel: () => void;
+  done: () => void;
+  note: preact.JSX.Element | null;
+  beside: preact.JSX.Element;
+  identity: preact.JSX.Element | null;
+}) {
   const core = useCore();
+  const { way, amount, memo, editing, index } = props;
+  const lightning = way === "lightning";
   const [code, setCode] = useState<Code | null>(null);
-  const [failure, setFailure] = useState<Failure | null>(null);
-  useEffect(() => {
-    setCode(null);
-    setFailure(null);
-    core.call<Code>(props.method, props.args).then(setCode, (e) => setFailure(failureOf(e)));
-  }, [core, props.method, JSON.stringify(props.args)]);
-  if (failure) return <><Problem title="Couldn't show the address" failure={failure} />{props.children}</>;
-  if (!code) return <><p class="loading">Asking…</p>{props.children}</>;
-  return (
-    <div class="address">
-      <Qr text={code.qr} />
-      <p class="address-label">{props.label}</p>
-      <Copy text={code.text} testid="address" />
-      {props.children}
-    </div>
-  );
-}
-
-function Lightning(props: { index: number; identity: preact.JSX.Element | null; note: preact.JSX.Element | null }) {
-  const core = useCore();
-  const [amount, setAmount] = useState("");
-  const [memo, setMemo] = useState("");
   const [invoice, setInvoice] = useState<LightningInvoice | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const sats = parseSats(amount);
-  const message = failure?.message ?? invoice?.reason ?? "";
-  const providerHint = core.caps.providers && /\bno\b[^.!?\n]*\bproviders?\b/i.test(message)
-    ? <p class="line-text">Add a swap provider in Settings</p> : null;
+  const [copied, setCopied] = useState(false);
+
+  // The wallet's code, or an address onchain: asked again for another amount or identity.
+  useEffect(() => {
+    if (lightning) return;
+    setCode(null);
+    setFailure(null);
+    const asked =
+      way === "onchain"
+        ? core.call<Code>("bitcoin_code", { amount })
+        : index
+          ? core.call<Code>("extra_code", { index, amount_msat: amount === null ? null : amount * 1000 })
+          : core.call<Code>("payment_code", amount === null ? {} : { amount_msat: amount * 1000 });
+    let live = true;
+    asked.then(
+      (made) => live && setCode(made),
+      (e) => live && setFailure(failureOf(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [core, way, index, amount]);
+
+  // An invoice, for an amount and a memo, once typed.
+  useEffect(() => {
+    setInvoice(null);
+    setFailure(null);
+    if (!lightning || editing || !amount) return;
+    let live = true;
+    const msats = amount * 1000;
+    (index
+      ? core.call<LightningInvoice>("ask_code_invoice_for", { index, invoiced_msat: msats, memo })
+      : core.call<LightningInvoice>("ask_invoice", { amount_msat: msats, memo })
+    ).then(
+      (made) => live && setInvoice(made),
+      (e) => live && setFailure(failureOf(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [core, lightning, editing, amount, memo, index]);
 
   useEffect(() => {
     if (!invoice || invoice.state !== "pending") return;
     const timer = setInterval(() => {
-      const follow = props.index ? core.call<LightningInvoice>("follow_code_invoice", { index: props.index, hash: invoice.hash }) : core.call<LightningInvoice>("follow_invoice", { hash: invoice.hash });
+      const follow = index ? core.call<LightningInvoice>("follow_code_invoice", { index, hash: invoice.hash }) : core.call<LightningInvoice>("follow_invoice", { hash: invoice.hash });
       follow.then(setInvoice, () => {});
     }, 2000);
     return () => clearInterval(timer);
-  }, [core, invoice?.hash, invoice?.state]);
+  }, [core, invoice?.hash, invoice?.state, index]);
 
-  const ask = async () => {
-    setFailure(null);
-    try {
-      const msats = (sats ?? 0) * 1000;
-      const memoText = memo.trim() || null;
-      setInvoice(
-        props.index
-          ? await core.call<LightningInvoice>("ask_code_invoice_for", { index: props.index, invoiced_msat: msats, memo: memoText })
-          : await core.call<LightningInvoice>("ask_invoice", { amount_msat: msats, memo: memoText }),
-      );
-    } catch (e) {
-      setFailure(failureOf(e));
-    }
-  };
-
-  if (invoice?.state === "done") {
-    return <Outcome mark="done" title="Received" line={msat(invoice.amount_msat)} cheer />;
-  }
-  if (invoice?.state === "failed") {
-    return <Outcome mark="failed" title="Couldn't receive" line={invoice.reason ?? undefined}>
-      {providerHint}
-    </Outcome>;
-  }
-  if (invoice) {
+  const message = failure?.message ?? invoice?.reason ?? "";
+  const providerHint = core.caps.providers && /\bno\b[^.!?\n]*\bproviders?\b/i.test(message) ? <p class="line-text">Add a swap provider in Settings</p> : null;
+  if (!editing && invoice?.state === "done") return <Outcome mark="done" title="Received" line={msat(invoice.amount_msat)} cheer />;
+  if (!editing && invoice?.state === "failed") {
     return (
-      <div class="address" data-testid="invoice">
-        {invoice.request ? (
-          <>
-            <Qr text={invoice.request.toUpperCase()} />
-            <p class="address-label">Lightning invoice</p>
-            <Copy text={invoice.request} testid="invoice-text" />
-            <p class="quiet center">
-              You get {msat(invoice.amount_msat)}
-              {invoice.asks_msat ? `, they pay ${msat(invoice.asks_msat)}` : ""}
-            </p>
-          </>
-        ) : (
-          <p class="loading">Making the invoice…</p>
-        )}
-        <p class="quiet center">Waiting for the payment…</p>
-        {props.note}
-      </div>
+      <Outcome mark="failed" title="Couldn't receive" line={invoice.reason ?? undefined}>
+        {providerHint}
+      </Outcome>
     );
   }
+
+  const request = lightning ? invoice?.request : null;
+  // What is shown and copied.
+  const shown = lightning ? request : code?.text;
+  const waiting = !editing && !failure && (lightning ? amount !== null && !request : !code);
+  const asking = lightning ? (amount !== null ? msat(amount * 1000) : "Choose an amount") : amount !== null ? (way === "onchain" ? sat(amount) : msat(amount * 1000)) : "Any amount";
+  const paying = invoice?.request && amount ? invoiceWords(amount * 1000, invoice.asks_msat ?? amount * 1000, invoice.amount_msat) : null;
+  const says = way === "onchain" ? "Any Bitcoin wallet or exchange. Arrives once in a block, about 10 minutes." : paying ?? (lightning && amount !== null && !request ? invoice?.reason : null);
+  const copy = async () => {
+    if (!shown) return;
+    await navigator.clipboard.writeText(shown);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  const ok = !lightning || !!parseSats(props.typed);
   return (
-    <div class="form">
-      <AmountField label="Amount" value={amount} set={setAmount} testid="amount" />
-      <Field label="What for (optional)">
-        <input value={memo} maxLength={140} onInput={(e) => setMemo(e.currentTarget.value)} />
-      </Field>
-      {props.identity}
-      {props.note}
-      {failure ? <Problem title="Couldn't make an invoice" failure={failure}>
-        {providerHint}
-      </Problem> : null}
-      <Actions>
-        <Button label="Make invoice" onClick={ask} disabled={!sats} testid="ask-invoice" />
+    <>
+      <div class="receive-body">
+        {editing ? (
+          <>
+            <AmountField label="Amount" value={props.typed} set={props.setTyped} testid="amount" />
+            {lightning ? (
+              <>
+                <Field label="Memo (optional)">
+                  <input value={props.typedMemo} maxLength={MAX_MEMO} onInput={(e) => props.setTypedMemo(e.currentTarget.value)} data-testid="memo-field" />
+                </Field>
+                <p class="hint center">The payer sees it, and so do the provider and its Lightning node.</p>
+              </>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {request ? (
+              <div data-testid="invoice">
+                <Qr text={request.toUpperCase()} />
+              </div>
+            ) : code && !lightning ? (
+              <Qr text={code.qr} />
+            ) : waiting ? (
+              <p class="loading" data-testid="receive-waiting">
+                {lightning ? "Making the invoice…" : "Asking…"}
+              </p>
+            ) : null}
+            {way === "onchain" && code ? <p class="receive-code">{code.text}</p> : null}
+            {shown ? <span class="sr" data-testid={lightning ? "invoice-text" : "address"}>{shown}</span> : null}
+            {failure ? (
+              <Problem title={lightning ? "Couldn't make an invoice" : "Couldn't show the address"} failure={failure}>
+                {providerHint}
+              </Problem>
+            ) : null}
+            <p class="address-label" data-testid="way">
+              {LABEL[way]}
+            </p>
+            <p class="way-asking" data-testid="asking">
+              {asking}
+            </p>
+            {memo && lightning ? (
+              <p class="receive-memo" data-testid="memo">
+                {`\u201c${memo}\u201d`}
+              </p>
+            ) : null}
+            {says ? <p class="receive-says" data-testid="receive-says">{says}</p> : null}
+            {props.note}
+            {props.beside}
+            {props.identity}
+          </>
+        )}
+      </div>
+      <Actions row>
+        {editing ? (
+          <>
+            <Button label="Cancel" kind="quiet" onClick={props.cancel} testid="cancel-amount" />
+            <Button label="Done" disabled={!ok} onClick={props.done} testid="done" />
+          </>
+        ) : (
+          <>
+            <Button label="Amount" kind="quiet" onClick={props.edit} testid="set-amount" />
+            <Button label={copied ? "Copied" : "Copy"} disabled={!shown} onClick={copy} testid="copy" />
+          </>
+        )}
       </Actions>
-    </div>
+    </>
   );
 }

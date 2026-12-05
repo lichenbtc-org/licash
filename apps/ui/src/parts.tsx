@@ -163,7 +163,7 @@ export function Toggle(props: {
 export function Button(props: {
   label: string;
   onClick: () => void | Promise<void>;
-  kind?: "primary" | "quiet" | "danger";
+  kind?: "primary" | "quiet" | "danger" | "text";
   disabled?: boolean;
   small?: boolean;
   /** Drawn faint, as what is grayed but still taps. */
@@ -195,9 +195,9 @@ export function Button(props: {
   );
 }
 
-/** The buttons of a screen: pinned to the bottom of a phone, under the content on a desktop. */
-export function Actions(props: { children: ComponentChildren; row?: boolean; inline?: boolean }) {
-  return <div class={`actions${props.row ? " row" : ""}${props.inline ? " inline" : ""}`}>{props.children}</div>;
+/** The buttons of a screen: pinned to the bottom of a phone (Android's Receive), or following the content as Android's do on `follow`; under the content on a desktop. */
+export function Actions(props: { children: ComponentChildren; row?: boolean; inline?: boolean; follow?: boolean }) {
+  return <div class={`actions${props.row ? " row" : ""}${props.inline ? " inline" : ""}${props.follow ? " follow" : ""}`}>{props.children}</div>;
 }
 
 /** The seconds a wait has lasted, once past a few. */
@@ -338,6 +338,8 @@ export function Outcome(props: {
   line?: string;
   /** A done outcome that draws its check as a cheer, where something was reached. */
   cheer?: boolean;
+  /** What is said under the title, more than a line: before the buttons. */
+  detail?: ComponentChildren;
   children?: ComponentChildren;
 }) {
   const icon: IconName = { done: "check", waiting: "history", ask: "info", failed: "warning" }[props.mark] as IconName;
@@ -354,6 +356,7 @@ export function Outcome(props: {
       )}
       <h2 aria-live="polite">{props.title}</h2>
       {props.line ? <p class="line-text">{props.line}</p> : null}
+      {props.detail}
       <div class="buttons">{props.children}</div>
     </div>
   );
@@ -375,12 +378,14 @@ export function Step(props: { mark: "done" | "now" | "next"; title: string; deta
   );
 }
 
-/** What to do next, in a card of its own: a tile, a title and a line, one tonal button. */
+/** What to do next, in a card of its own: a bare glyph in the primary color (as Android draws it), a title and a line, one tonal button. */
 export function StepCard(props: { icon: IconName; title: string; sub: string; children: ComponentChildren; testid?: string }) {
   return (
     <section class="step-card" data-testid={props.testid}>
       <div class="step-card-head">
-        <Tile icon={props.icon} />
+        <span class="step-icon" aria-hidden="true">
+          <Icon name={props.icon} size={24} />
+        </span>
         <span class="entry-text">
           <span class="entry-title">{props.title}</span>
           <span class="entry-sub wrap">{props.sub}</span>

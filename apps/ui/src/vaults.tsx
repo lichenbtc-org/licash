@@ -10,6 +10,7 @@ import { MOCK, SETUP_TAKES, offerDeclined, openingOf, type Refused } from "./cho
 import { ChooseSheet, OfferSheet, keepIntent, keptIntent, useCaughtUp, useDeclined, useFitting } from "./choose";
 import { failureOf } from "./core";
 import { ExplorerLink } from "./explorer";
+import type { IconName } from "./icons";
 import { FeeLine } from "./fee-sheet";
 import { setupCost } from "./fees";
 import { digits, host, msat, sat, shortHost } from "./format";
@@ -140,6 +141,9 @@ export function stepWords(next: Next): { title: string; line: string; action: st
 
 const blocksSpanOf = (blocks: number) => blocksSpan(blocks);
 
+/** The glyph of a step's card (Home.kt: the vault for the first funding and an offer, Bitcoin's sign, a key, a shield, one empty). */
+export const stepIcon = (next: Next): IconName => ({ fund: "vault", confirm: "vault", onchain: "bitcoin", backup: "key", renew: "shield", protect: "shieldOff" } as const)[next.type];
+
 /** Home's card for a vault step, its button going where the step says. */
 export function VaultStepCard(props: { next: Next }) {
   const router = useRouter();
@@ -159,7 +163,7 @@ export function VaultStepCard(props: { next: Next }) {
   };
   return (
     <>
-      <StepCard icon={props.next.type === "onchain" ? "bitcoin" : props.next.type === "backup" ? "key" : "shield"} title={words.title} sub={words.line} testid="next-step">
+      <StepCard icon={stepIcon(props.next)} title={words.title} sub={words.line} testid="next-step">
         <Button label={words.action} kind="quiet" onClick={go} testid="next-step-go" />
       </StepCard>
       {offering && offer?.type === "quoted" ? <OfferSheet q={offer.quote} close={() => setOffering(false)} /> : null}

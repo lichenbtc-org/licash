@@ -131,7 +131,7 @@ export const scenariosU5: Record<string, Scenario> = {
       await toReceive(page);
       await page.getByTestId("way-lightning").click();
       await page.getByTestId("amount").fill("20000");
-      await page.getByTestId("ask-invoice").click();
+      await page.getByTestId("done").click();
       await page.getByTestId("cheer").waitFor();
     },
   },

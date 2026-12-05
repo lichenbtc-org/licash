@@ -43,7 +43,7 @@ export function PickFile(props: {
   label: string;
   chosen: (files: File[]) => void | Promise<void>;
   multiple?: boolean;
-  kind?: "primary" | "quiet";
+  kind?: "primary" | "quiet" | "text";
   testid?: string;
 }) {
   const input = useRef<HTMLInputElement>(null);

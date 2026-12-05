@@ -2536,3 +2536,170 @@ textarea.dropping {
   text-align: left;
   padding: 16px 4px;
 }
+
+/* ---- U16: layout differences of Android's, closed ---- */
+
+/* A step's glyph is bare, in the primary color, as Android draws it (NextStep.kt `StepCard`). */
+.step-icon {
+  display: flex;
+  flex: none;
+  color: var(--primary);
+}
+
+.step-card-head {
+  align-items: center;
+  gap: 12px;
+}
+
+/* A text button, as Android's TextButton: its label in the primary color on nothing, its own width, from the start. */
+.button.text {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 20px;
+  background: transparent;
+  color: var(--primary);
+  font-weight: 500;
+  align-self: flex-start;
+}
+
+.button.text:disabled {
+  background: transparent;
+}
+
+.actions > .button.text {
+  align-self: center;
+}
+
+/* A field and its button on one row (Hubs.kt `AddHub`). */
+.inline-add {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.inline-add input {
+  flex: 1;
+  min-width: 0;
+}
+
+.inline-add .button {
+  flex: none;
+  height: 40px;
+  padding: 0 20px;
+  border-radius: 20px;
+}
+
+/* Receive (Receive.kt): the code, what it is and asks, its text actions; Amount and Copy pinned under. */
+.receive-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 16px;
+  min-width: 0;
+}
+
+.receive-body > .qr-card {
+  margin-bottom: 12px;
+}
+
+.receive-body .address-label {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.receive-body .unprotected,
+.receive-body .hint.error {
+  margin-top: 8px;
+  text-align: center;
+  color: var(--error);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.receive-code,
+.receive-memo {
+  margin: 4px 0 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.receive-code {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--on);
+}
+
+.receive-text-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.receive-says {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-var);
+  text-align: center;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* Buttons that follow the content, as on Android's Send pages: not pinned to the bottom of a phone. */
+.actions.follow {
+  position: static;
+  margin-top: 32px;
+  padding-top: 0;
+  background: none;
+}
+
+/* A phone's outcome, as Android's (Send.kt `Outcome`): from the top, a disc of 88, its title regular and 24, the buttons 40 below. */
+@media (max-width: 959px) {
+  .outcome {
+    justify-content: flex-start;
+    gap: 0;
+    padding: 72px 0 0;
+  }
+  .outcome .disc {
+    width: 88px;
+    height: 88px;
+    margin-bottom: 24px;
+  }
+  .outcome h2 {
+    font-size: 24px;
+    line-height: 32px;
+    font-weight: 400;
+  }
+  .outcome .line-text {
+    margin-top: 8px;
+  }
+  .outcome .buttons {
+    margin-top: 40px;
+  }
+}
+
+/* An outcome's line keeps its paragraphs, as Android's detail does. */
+.outcome .line-text {
+  white-space: pre-line;
+}
+
+/* The amount typed, as Android's field: the unit as big as the figure, both faint while nothing is typed. */
+.amount-row .figure-unit {
+  font-size: 56px;
+  line-height: 60px;
+  font-weight: 600;
+  color: var(--on);
+}
+
+.amount-row:has(input:placeholder-shown) .figure-unit {
+  color: var(--outline);
+}
+
+.amount-field {
+  margin: 32px 0 4px;
+}

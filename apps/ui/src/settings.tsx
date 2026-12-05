@@ -133,26 +133,14 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
       <TopBar title="Settings" back={props.back} />
       <Group>
         <Entry title="Backup" icon="key" onClick={() => props.open("backup")} testid="to-backup" />
-        {core.caps.contacts ? <Entry title="Contacts" sub="The people you pay, by name" icon="person" onClick={() => router.push({ page: "contacts" })} testid="to-contacts" /> : null}
         <Entry title="Hubs" icon="bank" value={hubs ? `${hubs.length}` : ""} onClick={() => props.open("hubs")} testid="to-hubs" />
         {core.caps.bridges ? <Entry title="Connected apps" sub="Nostr Wallet Connect, through a bridge" icon="code" onClick={() => props.open("bridges")} testid="to-bridges" /> : null}
         {core.caps.vaults ? <Entry title="Recovery device" sub="Another wallet's vault protects this wallet's notes" icon="shield" onClick={() => props.open("recovery")} testid="to-recovery" /> : null}
         {core.caps.cold ? <ColdEntry open={props.open} advanced={advanced} /> : null}
+        {/* What Android has not, after what it has (its contacts are listed on Send): in the order of its rows. */}
+        {core.caps.contacts ? <Entry title="Contacts" sub="The people you pay, by name" icon="person" onClick={() => router.push({ page: "contacts" })} testid="to-contacts" /> : null}
         {core.caps.providers ? <Entry title="Swap providers" icon="swap" onClick={() => props.open("providers")} testid="to-providers" /> : null}
       </Group>
-      {notify ? (
-        <Group>
-          <Toggle
-            title="Notify about payments"
-            sub="Money received while the window is out of sight"
-            icon="bolt"
-            on={notify[0]}
-            set={(on) => void notify[1](on)}
-            means="Shows a notification with the amount, nothing more, when money arrives while this window is in the background."
-            testid="notify"
-          />
-        </Group>
-      ) : null}
       <Group>
         <Entry title="How Licash works" sub="The tour" icon="vault" onClick={() => props.open("tour")} testid="to-tour" />
         <Entry title="About" icon="info" onClick={() => props.open("about")} testid="to-about" />
@@ -175,10 +163,22 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
           <Entry title="This browser" sub="Lock, or erase the wallet" icon="lock" onClick={() => props.open("browser")} testid="to-browser" />
         </Group>
       ) : null}
-      {core.caps.advanced ? (
+      {core.caps.advanced || notify ? (
         <Group>
-          <Toggle title="Advanced mode" icon="code" on={advanced} set={setAdvanced} means={ADVANCED_MEANS} testid="advanced-mode" />
-          {advanced ? <Entry title="Advanced" icon="settings" onClick={() => props.open("advanced")} testid="to-advanced" /> : null}
+          {/* Android has no such switch (its system's notification settings say it); beside the one switch it has. */}
+          {notify ? (
+            <Toggle
+              title="Notify about payments"
+              sub="Money received while the window is out of sight"
+              icon="bolt"
+              on={notify[0]}
+              set={(on) => void notify[1](on)}
+              means="Shows a notification with the amount, nothing more, when money arrives while this window is in the background."
+              testid="notify"
+            />
+          ) : null}
+          {core.caps.advanced ? <Toggle title="Advanced mode" icon="code" on={advanced} set={setAdvanced} means={ADVANCED_MEANS} testid="advanced-mode" /> : null}
+          {core.caps.advanced && advanced ? <Entry title="Advanced" icon="settings" onClick={() => props.open("advanced")} testid="to-advanced" /> : null}
         </Group>
       ) : null}
     </main>

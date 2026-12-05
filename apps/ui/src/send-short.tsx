@@ -84,7 +84,7 @@ export function TypedAmount(props: {
         </Group>
       )}
       {props.problem}
-      <Actions>
+      <Actions follow>
         <Button label={props.visit ? "Continue" : "Pay"} onClick={() => {
             if (sats) props.next(sats);
           }} disabled={!sats} testid="review" />
@@ -121,10 +121,11 @@ export function AddFirst(props: {
   return (
     <main class="page" data-testid="send-short">
       {props.header}
-      <Outcome mark="ask" title={notEnough(props.notes)}>
-        <p class="line-text pre" data-testid="ask">
+      <Outcome mark="ask" title={notEnough(props.notes)} detail={
+          <p class="line-text pre" data-testid="ask">
           {`${props.why}\n\n${addFirst(props.canAdd, protectable)}`}
         </p>
+        }>
         {protectable ? <Button label="Add to balance, protected" onClick={() => setProtecting(true)} testid="protect-it" /> : null}
         {props.canAdd && protectable ? <More>{add}</More> : null}
         {props.canAdd && !protectable ? add : null}
@@ -141,10 +142,11 @@ export function NothingYet(props: { header: preact.JSX.Element; why: string; rec
   return (
     <main class="page" data-testid="send-nothing">
       {props.header}
-      <Outcome mark="ask" title="Nothing to pay with yet">
-        <p class="line-text pre" data-testid="ask">
+      <Outcome mark="ask" title="Nothing to pay with yet" detail={
+          <p class="line-text pre" data-testid="ask">
           {`${props.why}\n\n${RECEIVE_FIRST}`}
         </p>
+        }>
         <Button label="Receive" onClick={props.receive} testid="confirm" />
         <Button label="Cancel" kind="quiet" onClick={props.cancel} testid="cancel" />
       </Outcome>
@@ -157,10 +159,11 @@ export function TooMuch(props: { header: preact.JSX.Element; why: string; most: 
   return (
     <main class="page" data-testid="send-too-much">
       {props.header}
-      <Outcome mark="ask" title="Can't send that much onchain">
-        <p class="line-text pre" data-testid="too-much">
+      <Outcome mark="ask" title="Can't send that much onchain" detail={
+          <p class="line-text pre" data-testid="too-much">
           {`${props.why}\n\nThe providers pay out about ${sat(props.most)} now.`}
         </p>
+        }>
         <Button label={`Use ${sat(props.most)}`} onClick={props.use} testid="use-most" />
         <Button label="Cancel" kind="quiet" onClick={props.cancel} testid="cancel" />
       </Outcome>

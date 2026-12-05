@@ -14,7 +14,7 @@ import { keyOf, nextStep } from "./everyday";
 import { sat } from "./format";
 import { Icon } from "./icons";
 import { type Glance, figureSize, glance, gaugeShare, held, maybeUnpaid, msatDigits, openingHub, protectionLabel, totalMsat } from "./home-logic";
-import { Actions, Button, Group, NetworkChip, Problem, Say, Sheet, StepCard, TestOnly, Wordmark } from "./parts";
+import { Actions, Button, Group, NetworkChip, Problem, Say, Sheet, StepCard, Wordmark } from "./parts";
 import { useRouter } from "./router";
 import { hasVault } from "./vault-logic";
 import type { Activity, Balance, Contract, Details, HostState } from "./types";
@@ -150,7 +150,6 @@ export function Home(props: { state: HostState }) {
     <div class="balance-area">
       <Total balance={balance} opening={openingHub(contracts) !== null} />
       {going ? <Going going={going} /> : null}
-      <TestOnly network={props.state.network} />
       {core.caps.vaults && vaultNext ? <VaultStepCard next={vaultNext} /> : null}
       {!core.caps.vaults && next ? (
         <StepCard icon="bitcoin" title={`${sat(next.coin)} onchain`} sub={core.caps.vaults ? NOT_IN_BALANCE : NO_VAULTS} testid="next-step">

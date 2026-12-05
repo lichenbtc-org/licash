@@ -47,6 +47,21 @@ export const lightningOpen = (found: boolean | null): boolean => found !== false
 /** Said in place of Lightning's tab once no provider takes it (Receive.kt `closedWays`). */
 export const NO_LIGHTNING = "No provider takes Lightning now";
 
+/** The most characters of an invoice's memo, as the hub takes it (Receive.kt `MAX_MEMO`). */
+export const MAX_MEMO = 100;
+
+/** What is typed as a memo: its words, one space apart, none if blank (Receive.kt `memoOf`). */
+export const memoOf = (typed: string): string | null => typed.split(/\s+/).filter(Boolean).join(" ").slice(0, MAX_MEMO).trim() || null;
+
+/**
+ * What the payer of an invoice asked for an amount pays, and what the wallet
+ * gets of it, all in msat: in words, those differing from the amount only (Receive.kt `invoiceWords`).
+ */
+export function invoiceWords(amount: number, asks: number, gets: number): string | null {
+  const lines = [asks !== amount ? `The payer pays ${msat(asks)}` : null, gets !== asks ? `You get ${msat(gets)}, the provider's fee taken` : null].filter(Boolean);
+  return lines.length ? lines.join("\n") : null;
+}
+
 /** What a payment file chosen says when it holds no payment (Handover.kt `NOT_LICASH`). */
 export const NOT_LICASH = "Not a Licash file: it holds no payment.";
 

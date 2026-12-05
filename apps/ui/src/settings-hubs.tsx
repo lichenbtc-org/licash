@@ -81,22 +81,23 @@ function AddByAddress() {
   const core = useCore();
   const [url, setURL] = useState("");
   const { failure, run } = useAction();
+  // The field and its button on one row, its label inside (Hubs.kt `AddHub`).
   return (
-    <div class="stack">
-      <Field label="Hub address">
-        <input value={url} onInput={(e) => setURL(e.currentTarget.value)} placeholder="https://hub.example" autoComplete="off" spellcheck={false} data-testid="hub-address" />
-      </Field>
-      <Button
-        label="Add"
-        kind="quiet"
-        disabled={!url.trim()}
-        onClick={async () => {
-          if ((await run(() => core.call("add_hub", { url: url.trim() }))) !== undefined) setURL("");
-        }}
-        testid="add-address"
-      />
+    <>
+      <div class="inline-add">
+        <input value={url} onInput={(e) => setURL(e.currentTarget.value)} placeholder="Hub address" aria-label="Hub address" autoComplete="off" spellcheck={false} data-testid="hub-address" />
+        <Button
+          label="Add"
+          kind="quiet"
+          disabled={!url.trim()}
+          onClick={async () => {
+            if ((await run(() => core.call("add_hub", { url: url.trim() }))) !== undefined) setURL("");
+          }}
+          testid="add-address"
+        />
+      </div>
       {failure ? <Problem title="Couldn't add the hub" failure={failure} /> : null}
-    </div>
+    </>
   );
 }
 
@@ -142,7 +143,7 @@ function FoundHubs(props: { hubs: Hub[] | null }) {
       <div class="stack">
         {silent ? <p class="hint">{silent}</p> : null}
         {look.failure ? <Problem title="Couldn't look for hubs" failure={look.failure} /> : null}
-        <Button label={found ? "Look again" : "Find hubs"} kind="quiet" onClick={find} testid="find-hubs" />
+        <Button label={found ? "Look again" : "Find hubs"} kind="text" onClick={find} testid="find-hubs" />
         {joined ? (
           <p class="hint" data-testid="joined">
             Added {joined}
