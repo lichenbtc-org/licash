@@ -7,6 +7,7 @@ import type { Page } from "playwright";
 import { payout } from "../fixtures";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
+import { scenariosU7 } from "./scenarios-u7";
 
 const ADDRESS = "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh";
 const OWN = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
@@ -220,3 +221,5 @@ export const scenariosU6: Record<string, Scenario> = {
     await page.getByTestId("fee-sheet").waitFor();
   }),
 };
+
+Object.assign(scenariosU6, scenariosU7);

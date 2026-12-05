@@ -17,11 +17,31 @@ import { Actions, AmountField, Button, Copy, Entry, Field, Figures, Group, Host,
 import { Providers } from "./providers";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
-import { FINISHES_BY_ITSELF, arrives, payoutOffer, sendIntent, shortAddress, takes, takesWords } from "./send-logic";
+import {
+  ADDING,
+  FINISHES_BY_ITSELF,
+  addable,
+  arrives,
+  explain,
+  heldBack,
+  lack,
+  noHub,
+  noPayout,
+  offeredInstead,
+  payoutOffer,
+  sendIntent,
+  shortAddress,
+  takes,
+  takesWords,
+} from "./send-logic";
 import { blockSeconds, blocksSpan } from "./vault-logic";
 import { raises } from "./settings-hubs";
+import { AddFirst, NothingYet, TooMuch, TypedAmount } from "./send-short";
 import type {
   Activity,
+  Balance,
+  ContractOffer,
+  Contract,
   Failure,
   FeesRaised,
   Hub,
@@ -38,6 +58,14 @@ import type {
 type Step =
   | { at: "paste" }
   | { at: "amount"; scanned: Scanned; lnurl?: LnurlPay }
+  /** A code to pay in notes asking no amount: typed, with what it will cost; `visit` at a hub not added. */
+  | { at: "paying"; visit: boolean }
+  /** Too little to pay with, but bitcoin held or coming: added first, protected if a vault is offered. */
+  | { at: "short"; why: string; notes: number; canAdd: boolean; offeredHub: string | null }
+  /** Too little to pay with, and nothing held at all. */
+  | { at: "nothing"; why: string }
+  /** No provider pays out as much as asked: about `most` sat instead. */
+  | { at: "too-much"; why: string; address: string; most: number }
   | { at: "code"; quote: PayQuote; amountMsat: number | null; provider?: string; through?: string }
   | { at: "invoice"; invoice: string; quote: InvoiceQuote }
   | { at: "address"; address: string }
@@ -74,7 +102,8 @@ export function Send() {
   const pasted = text.trim();
   const [payee, setPayee] = useState<string | null>(null);
 
-  const fail = (failure: Failure, title = "Couldn't pay") => setFailure({ title, failure });
+  /** Said in the app's words, as Android's `explain` has it. */
+  const fail = (failure: Failure, title = "Couldn't pay") => setFailure({ title, failure: { ...failure, message: explain(failure) } });
 
   /** Run `work`; what fails is said, or asked about where the wallet says what to do: `again` pays once approved, `requote` sees the new price. */
   const attempt = async (work: () => Promise<void>, again?: () => Promise<void>, requote?: () => Promise<void>) => {
@@ -127,6 +156,46 @@ export function Send() {
     }
   };
 
+  /** The step for a payment that found too little to pay with, as Android's `tooLittle`; null if it failed some other way. */
+  const tooLittle = async (failure: Failure): Promise<Step | null> => {
+    const b = await core.call<Balance>("balance").catch(() => null);
+    if (!b) return null;
+    const insufficient = failure.kind === "insufficient";
+    const offer = core.caps.vaults ? await core.call<ContractOffer | null>("contract_offer").catch(() => null) : null;
+    const contracts = core.caps.vaults ? await core.call<Contract[]>("contracts").catch(() => []) : [];
+    const opening = contracts.some((c) => c.state.type === "opening");
+    const coming = (state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0);
+    const bitcoin = (b.onchain + b.moving + b.opening) * 1000 + coming;
+    const why = [explain(failure), heldBack(insufficient, b.reserved)].filter(Boolean).join(" ");
+    switch (lack(insufficient, noHub(failure), b.notes_msat, bitcoin, offer?.type === "quoted")) {
+      case "offer":
+      case "bitcoin":
+        return {
+          at: "short",
+          why,
+          notes: b.notes_msat,
+          canAdd: core.caps.onchain && addable(b, opening),
+          offeredHub: offer?.type === "quoted" && !opening ? offer.quote.hub : null,
+        };
+      case "nothing":
+        return { at: "nothing", why };
+      case "other":
+        return null;
+    }
+  };
+
+  /** Run a quote: one that finds too little to pay with goes to what to do about it, undefined then. */
+  const short = async <T,>(work: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await work();
+    } catch (e) {
+      const next = await tooLittle(failureOf(e));
+      if (!next) throw e;
+      setStep(next);
+      return undefined;
+    }
+  };
+
   /** Quote what `scanned` asks, `sats` if it names no amount. */
   const quote = (scanned: Scanned, sats: number | null, lnurl?: LnurlPay) =>
     attempt(async () => {
@@ -141,12 +210,16 @@ export function Send() {
             title: "Pay at their hub?",
             why: "Their hub is not one of yours.",
             action: "Pay there",
-            act: () => void quote({ type: "code", amount_msat: scanned.amount_msat, notes: true }, sats),
+            act: () =>
+              scanned.amount_msat === null && sats === null
+                ? setStep({ at: "paying", visit: true })
+                : void quote({ type: "code", amount_msat: scanned.amount_msat, notes: true }, sats),
           });
         case "code": {
           const amountMsat = scanned.amount_msat ?? (sats ? sats * 1000 : null);
-          if (amountMsat === null) return setStep({ at: "amount", scanned });
-          const quote = await core.call<PayQuote>("pay_quote", { code: pasted, amount_msat: scanned.amount_msat ? null : amountMsat });
+          if (amountMsat === null) return setStep({ at: "paying", visit: false });
+          const quote = await short(() => core.call<PayQuote>("pay_quote", { code: pasted, amount_msat: scanned.amount_msat ? null : amountMsat }));
+          if (!quote) return;
           return setStep({ at: "code", quote, amountMsat: scanned.amount_msat ? null : amountMsat });
         }
         case "invoice":
@@ -157,7 +230,7 @@ export function Send() {
           const amountMsat = fixed ?? (sats ? sats * 1000 : null);
           if (amountMsat === null) return setStep({ at: "amount", scanned, lnurl: pay });
           const invoice = await core.call<string>("lnurl_invoice", { pay, amount_msat: amountMsat });
-          return invoiceStep(invoice);
+          return short(() => invoiceStep(invoice));
         }
         case "bitcoin":
           return payoutStep(scanned.address, scanned.amount ?? sats, scanned.amount !== null || sats !== null);
@@ -171,7 +244,18 @@ export function Send() {
   /** An address to pay: its amount first if none is named, `asked` sat or all of it. */
   const payoutStep = async (address: string, asked: number | null, chosen: boolean) => {
     if (!chosen) return setStep({ at: "address", address });
-    const quote = await core.call<PayoutQuote>("payout_quote", { address, amount: asked, hub: cashOut });
+    let quote: PayoutQuote;
+    try {
+      quote = await core.call<PayoutQuote>("payout_quote", { address, amount: asked, hub: cashOut });
+    } catch (e) {
+      const failure = failureOf(e);
+      // Too much for any provider: the most they pay out, if less, to send instead.
+      const most = noPayout(failure) ? offeredInstead(asked, await core.call<number | null>("payout_most", { address, hub: cashOut }).catch(() => null)) : null;
+      if (most !== null) return setStep({ at: "too-much", why: explain(failure), address, most });
+      const next = await tooLittle(failure);
+      if (next) return setStep(next);
+      return fail(failure, "Can't send onchain");
+    }
     setStep({ at: "payout", quote, asked });
   };
 
@@ -192,7 +276,7 @@ export function Send() {
   }, [reading]);
 
   // Whom a code pays, to check before paying: a contact's name, else the code shortened.
-  const code = step.at === "code" ? pasted : null;
+  const code = step.at === "code" || (step.at === "paying" && !step.visit) ? pasted : null;
   useEffect(() => {
     setPayee(null);
     if (code === null || !core.caps.contacts) return;
@@ -202,6 +286,8 @@ export function Send() {
   const header = <TopBar title={cashOut || intent.own ? "Cash out" : "Send"} back={back} />;
   const problem = failure ? <Problem title={failure.title} failure={failure.failure} /> : null;
   const several = (hubs?.length ?? 0) > 1;
+  // Whom a code pays: a contact's name, else the code shortened.
+  const toWhom = payee ?? shortAddress(pasted.replace(/^[^:]*:/, "").replace(/\?.*$/, "").toLowerCase());
 
   switch (step.at) {
     case "paste":
@@ -273,6 +359,20 @@ export function Send() {
         </main>
       );
     }
+    case "paying":
+      return (
+        <TypedAmount
+          header={header}
+          problem={problem}
+          code={pasted}
+          to={toWhom}
+          hubs={hubs}
+          visit={step.visit}
+          amount={amount}
+          set={setAmount}
+          next={(sats) => void quote({ type: "code", amount_msat: null, notes: true }, sats)}
+        />
+      );
     case "address": {
       const sats = parseSats(amount);
       const mine = step.address === own;
@@ -346,7 +446,7 @@ export function Send() {
               ) : null}
             </>
           }
-          to={payee ?? shortAddress(pasted.replace(/^[^:]*:/, "").replace(/\?.*$/, "").toLowerCase())}
+          to={toWhom}
           rows={
             <>
               {swap ? <Line label="Moved first" value={`${msat(q.swapped_msat)} from ${shortHost(swap)}`} testid="moves" /> : null}
@@ -462,11 +562,37 @@ export function Send() {
         />
       );
     }
+    case "short":
+      return (
+        <AddFirst
+          header={header}
+          problem={problem}
+          why={step.why}
+          notes={step.notes}
+          canAdd={step.canAdd}
+          offeredHub={step.offeredHub}
+          cancel={back}
+          add={() =>
+            attempt(async () => {
+              try {
+                const moved = await core.call<Activity>("move_largest_to_licash");
+                setStep({ at: "done", title: `Adding ${msat(moved.amount_msat)}`, line: ADDING, waiting: true });
+              } catch (e) {
+                fail(failureOf(e), "Couldn't add it");
+              }
+            })
+          }
+        />
+      );
+    case "nothing":
+      return <NothingYet header={header} why={step.why} receive={() => router.replace({ page: "receive" })} cancel={back} />;
+    case "too-much":
+      return <TooMuch header={header} why={step.why} most={step.most} cancel={back} use={() => attempt(() => payoutStep(step.address, step.most, true))} />;
     case "ask":
       return (
         <main class="page" data-testid="send-ask">
           {header}
-          <Outcome mark="waiting" title={step.title}>
+          <Outcome mark="ask" title={step.title}>
             <p class="line-text pre" data-testid="ask">
               {step.why}
             </p>
@@ -480,7 +606,7 @@ export function Send() {
       return (
         <main class="page" data-testid="send-trust">
           {header}
-          <Outcome mark="waiting" title="A payment at a hub" line="A hub you don't trust yet holds it. Trust it to take the payment.">
+          <Outcome mark="ask" title="A payment at a hub" line="A hub you don't trust yet holds it. Trust it to take the payment.">
             <p class="line-text">
               <Host url={step.hub} />
             </p>

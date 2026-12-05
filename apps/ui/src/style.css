@@ -2090,3 +2090,16 @@ a.entry:hover .entry-title {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+
+/* ---- U7: a question's mark (Android's Tone.ASK: the variant text color) ---- */
+
+.outcome.ask .disc {
+  color: var(--on-var);
+  background: color-mix(in srgb, var(--on-var) 14%, transparent);
+}
+
+/* ---- U7: a hub's page of what it holds: its buttons a little under the line above ---- */
+
+.hub-held .actions.inline {
+  margin-top: 12px;
+}

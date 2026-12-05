@@ -331,14 +331,14 @@ export function Problem(props: { title: string; failure: Failure | string; child
 
 /** An outcome: a mark, a title (said by screen readers), a line, its buttons. */
 export function Outcome(props: {
-  mark: "done" | "waiting" | "failed";
+  mark: "done" | "waiting" | "ask" | "failed";
   title: string;
   line?: string;
   /** A done outcome that draws its check as a cheer, where something was reached. */
   cheer?: boolean;
   children?: ComponentChildren;
 }) {
-  const icon: IconName = { done: "check", waiting: "history", failed: "warning" }[props.mark] as IconName;
+  const icon: IconName = { done: "check", waiting: "history", ask: "info", failed: "warning" }[props.mark] as IconName;
   return (
     <div class={`outcome ${props.mark}`} data-testid="outcome">
       {props.cheer && props.mark === "done" ? (

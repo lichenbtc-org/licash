@@ -1,19 +1,23 @@
 // Where the money is, after Android's Money.kt: the balance, how much of it is
 // protected and how much is not, what each hub holds and what is on Bitcoin.
-// A hub's row opens its page in Settings; Onchain has its own page here. The
-// vault flows (protecting, offers) are not here yet.
+// A hub's row opens its page here (what it holds, cash it out, protect it),
+// its terms in Settings; Onchain has its own page. The vault flows
+// (protecting, offers) are in vaults.tsx.
 
 import { useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { exposed, percent, protection } from "./everyday";
-import { msat, msatExact, sat } from "./format";
+import { msat, msatExact, sat, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
+import { sendSub } from "./send-logic";
+import { hubSub } from "./settings-hubs";
+import { hubCover, suggestProtecting } from "./vault-logic";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
-import { VaultCards } from "./vaults";
-import type { Balance, Holding, Hub, Notes } from "./types";
+import { ProtectSheet, VaultCards } from "./vaults";
+import type { Balance, Contract, Holding, Hub, Notes } from "./types";
 
 const PROTECTED_MEANS =
   "Notes claimable from a live vault, should their hub fail you. Coverage counts whole eligible notes within each vault's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the vault's deadline.";
@@ -33,6 +37,7 @@ const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$
 export function Money() {
   const router = useRouter();
   const at = router.route.sub;
+  if (at?.startsWith("hub:")) return <HubHeld url={decodeURIComponent(at.slice(4))} />;
   return at === "onchain" ? <OnBitcoin /> : <Summary />;
 }
 
@@ -105,7 +110,7 @@ function Summary() {
             title={<Host url={h.hub} />}
             value={msat(h.available_msat + h.pending_msat)}
             icon="bank"
-            onClick={() => router.push({ page: "settings", sub: `hub:${encodeURIComponent(h.hub)}` })}
+            onClick={() => router.push({ page: "money", sub: `hub:${encodeURIComponent(h.hub)}` })}
             testid="holding"
           />
         ))}
@@ -225,6 +230,61 @@ function OnBitcoin() {
           {failure ? <Problem title="Couldn't add it" failure={failure} /> : null}
         </Sheet>
       ) : null}
+    </main>
+  );
+}
+
+/** What is held at one hub, and what to do with it: cash it out, protect it (MoneyHub.kt `HubPage`). */
+function HubHeld(props: { url: string }) {
+  const core = useCore();
+  const router = useRouter();
+  const holdings = useAnswer<Holding[]>("holdings");
+  const hubs = useAnswer<Hub[]>("hubs");
+  const contracts = useAnswer<Contract[]>("contracts");
+  const notes = useAnswer<Notes[]>("notes");
+  const [protecting, setProtecting] = useState(false);
+  const back = () => router.pop();
+  const holding = holdings?.find((h) => same(h.hub, props.url));
+  const hub = hubs?.find((h) => same(h.url, props.url));
+  const cover = hubCover(props.url, holding, contracts ?? [], notes ?? []);
+  // One being set up here: nothing more to protect until it is.
+  const opening = (contracts ?? []).some((c) => same(c.hub, props.url) && c.state.type === "opening");
+  const canProtect = core.caps.vaults && !!hub?.contracts && !opening;
+  const suggest = core.caps.vaults && !opening && suggestProtecting(cover, hub, null);
+  const cashOut = (amount?: number) => router.push({ page: "send", sub: sendSub({ cashOut: props.url, amount }) });
+  const available = holding?.available_msat ?? 0;
+  return (
+    <main class="page hub-held" data-testid="money-hub">
+      <TopBar title={shortHost(props.url)} back={back} />
+      <div class="figures heading" data-testid="hub-held">
+        <span class="figure-number">{msatExact(available).replace(/ sat$/, "")}</span>
+        <span class="figure-unit"> sat</span>
+      </div>
+      {holding && holding.pending_msat > 0 ? <Line label="Settling" value={msat(holding.pending_msat)} testid="hub-settling" /> : null}
+      {core.caps.vaults && cover.says ? (
+        <p class="quiet" data-testid="hub-cover">
+          {cover.says}
+        </p>
+      ) : null}
+      <Actions inline row>
+        <Button label="Cash out" kind="quiet" disabled={available <= 0} onClick={() => cashOut()} testid="cash-out" />
+        {canProtect ? <Button label="Protect" onClick={() => setProtecting(true)} testid="open-contract" /> : null}
+      </Actions>
+      {suggest ? (
+        <Group title="Not protected">
+          <div class="stack">
+            <p data-testid="unprotected">{`${sat(cover.missing)} at ${shortHost(props.url)} is not protected. Protect it, or cash part of it out onchain.`}</p>
+            <Actions inline row>
+              <Button label="Protect" onClick={() => setProtecting(true)} testid="suggest-protect" />
+              <Button label="Cash out part" kind="quiet" onClick={() => cashOut(cover.missing)} testid="suggest-cash-out" />
+            </Actions>
+          </div>
+        </Group>
+      ) : null}
+      <Group>
+        <Entry title="About this hub" sub="Its fees and what it offers" icon="bank" onClick={() => router.push({ page: "settings", sub: hubSub(props.url) })} testid="hub-terms" />
+      </Group>
+      {protecting ? <ProtectSheet hub={props.url} close={() => setProtecting(false)} /> : null}
     </main>
   );
 }

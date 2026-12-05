@@ -1,0 +1,169 @@
+// What Send shows when the balance is too little (after Android's Send.kt):
+// the amount typed with what paying it will cost, bitcoin held to add first,
+// nothing held at all, more than any provider can send onchain.
+
+import { useEffect, useState } from "preact/hooks";
+import { useCore, useHostState } from "./app";
+import { FeeLine } from "./fee-sheet";
+import { breakdown } from "./fees";
+import { msatExact, parseSats, sat, shortHost } from "./format";
+import { Actions, AmountField, Button, Group, Line, More, Outcome } from "./parts";
+import { RECEIVE_FIRST, addFirst, notEnough, payingUpTo } from "./send-logic";
+import { ProtectSheet } from "./vaults";
+import type { Hub } from "./types";
+
+/**
+ * A code to pay in notes with no amount: one typed straight in. What paying
+ * it costs is told as it is typed: exact once the wallet knows, else the
+ * most a hub would charge. At a hub not added (`visit`), what it costs is
+ * told next, once known.
+ */
+export function TypedAmount(props: {
+  header: preact.JSX.Element;
+  problem: preact.JSX.Element | null;
+  code: string;
+  to: string;
+  hubs: Hub[] | null;
+  visit: boolean;
+  amount: string;
+  set: (amount: string) => void;
+  /** Go on with `sats` typed. */
+  next: (sats: number) => void;
+}) {
+  const core = useCore();
+  const revision = useHostState()?.revision ?? -1;
+  const sats = parseSats(props.amount);
+  const amount = sats === null ? null : sats * 1000;
+  // What the wallet pays as things stand, at a hub trusted holding enough: none known, a swap or a visit in the way, told next.
+  const [exact, setExact] = useState<number | null>(null);
+  useEffect(() => {
+    setExact(null);
+    if (amount === null || props.visit) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      core.call<number | null>("pay_fee", { code: props.code, amount_msat: amount }).then(
+        (fee) => current && setExact(fee ?? null),
+        () => {},
+      );
+    }, 250);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [amount, props.code, props.visit, revision]);
+  // Else the most a hub would charge: the code may name several.
+  const estimated =
+    amount === null || props.visit
+      ? null
+      : (props.hubs ?? []).reduce<{ hub: Hub; fee: number } | null>((best, hub) => {
+          const fee = payingUpTo(hub, amount);
+          return !best || fee > best.fee ? { hub, fee } : best;
+        }, null);
+  const fee = exact ?? estimated?.fee ?? null;
+  const parts =
+    fee !== null && amount !== null && estimated
+      ? breakdown(amount, fee, {
+          components: [[exact !== null ? "Hub" : "Hub (estimate)", fee]],
+          rate: { base_msat: estimated.hub.fee_base_msat, ppm: estimated.hub.fee_ppm },
+          explanation:
+            exact !== null
+              ? "What paying costs now, the notes it spends and makes counted."
+              : `Upper estimate using current terms at ${shortHost(estimated.hub.url)}, with its fee for each note made. The hub used to pay may charge less.`,
+        })
+      : undefined;
+  const feeValue = fee === null ? "" : fee === 0 ? "None" : exact !== null ? msatExact(fee) : `Up to ${msatExact(fee)}`;
+  return (
+    <main class="page" data-testid="send-amount">
+      {props.header}
+      <AmountField label="Amount" value={props.amount} set={props.set} testid="amount" />
+      {props.visit ? null : (
+        <Group>
+          <Line label="To" value={props.to} testid="to" />
+          <FeeLine label="Fee" fee={fee ?? 0} amount={amount ?? 0} value={feeValue} parts={parts} testid="fee" />
+          <Line label="Arrives" value="Instantly" testid="arrives" />
+        </Group>
+      )}
+      {props.problem}
+      <Actions>
+        <Button label={props.visit ? "Continue" : "Pay"} onClick={() => {
+            if (sats) props.next(sats);
+          }} disabled={!sats} testid="review" />
+      </Actions>
+    </main>
+  );
+}
+
+/**
+ * Too little to pay with, but bitcoin held or on its way, not in the
+ * balance yet: added now if `canAdd`, or protected first if `offeredHub`.
+ */
+export function AddFirst(props: {
+  header: preact.JSX.Element;
+  problem: preact.JSX.Element | null;
+  why: string;
+  notes: number;
+  canAdd: boolean;
+  /** The hub of a vault a coin held pays for, if one is offered. */
+  offeredHub: string | null;
+  add: () => Promise<void>;
+  cancel: () => void;
+}) {
+  const [protecting, setProtecting] = useState(false);
+  const protectable = props.offeredHub !== null;
+  const add = (
+    <Button
+      label={protectable ? "Add without protection" : "Add to balance"}
+      kind={protectable ? "quiet" : "primary"}
+      onClick={props.add}
+      testid="add-to-balance"
+    />
+  );
+  return (
+    <main class="page" data-testid="send-short">
+      {props.header}
+      <Outcome mark="ask" title={notEnough(props.notes)}>
+        <p class="line-text pre" data-testid="ask">
+          {`${props.why}\n\n${addFirst(props.canAdd, protectable)}`}
+        </p>
+        {protectable ? <Button label="Add to balance, protected" onClick={() => setProtecting(true)} testid="protect-it" /> : null}
+        {props.canAdd && protectable ? <More>{add}</More> : null}
+        {props.canAdd && !protectable ? add : null}
+        <Button label="Cancel" kind="quiet" onClick={props.cancel} testid="cancel" />
+      </Outcome>
+      {props.problem}
+      {protecting && props.offeredHub ? <ProtectSheet hub={props.offeredHub} close={props.cancel} /> : null}
+    </main>
+  );
+}
+
+/** Too little to pay with, and nothing held at all. */
+export function NothingYet(props: { header: preact.JSX.Element; why: string; receive: () => void; cancel: () => void }) {
+  return (
+    <main class="page" data-testid="send-nothing">
+      {props.header}
+      <Outcome mark="ask" title="Nothing to pay with yet">
+        <p class="line-text pre" data-testid="ask">
+          {`${props.why}\n\n${RECEIVE_FIRST}`}
+        </p>
+        <Button label="Receive" onClick={props.receive} testid="confirm" />
+        <Button label="Cancel" kind="quiet" onClick={props.cancel} testid="cancel" />
+      </Outcome>
+    </main>
+  );
+}
+
+/** No provider pays out as much as asked: about `most` is offered instead. */
+export function TooMuch(props: { header: preact.JSX.Element; why: string; most: number; use: () => Promise<void>; cancel: () => void }) {
+  return (
+    <main class="page" data-testid="send-too-much">
+      {props.header}
+      <Outcome mark="ask" title="Can't send that much onchain">
+        <p class="line-text pre" data-testid="too-much">
+          {`${props.why}\n\nThe providers pay out about ${sat(props.most)} now.`}
+        </p>
+        <Button label={`Use ${sat(props.most)}`} onClick={props.use} testid="use-most" />
+        <Button label="Cancel" kind="quiet" onClick={props.cancel} testid="cancel" />
+      </Outcome>
+    </main>
+  );
+}

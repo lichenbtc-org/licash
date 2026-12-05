@@ -2,8 +2,8 @@
 // hub's notes, paying a link), what a payout takes, how a block explorer is
 // linked. After Android's Send.kt; the words are Android's.
 
-import { msat, sat, shortHost } from "./format";
-import type { LnurlPay, Network, PayoutQuote } from "./types";
+import { msat, msatExact, sat, shortHost } from "./format";
+import type { Balance, Failure, Hub, LnurlPay, Network, PayoutQuote } from "./types";
 
 /** What opens Send: a hub to cash out of, a payment link, this wallet's own address it pays. */
 export interface SendIntent {
@@ -109,4 +109,130 @@ export function explorerLink(network: Network | null, txid: string): string | nu
 export function explorerAddressLink(network: Network | null, address: string): string | null {
   const base = explorerBase(network);
   return base ? `${base}/address/${address}` : null;
+}
+
+// ---- U7: a payment that finds too little to pay with (Send.kt, Words.kt, Format.kt) ----
+
+/** An amount as the core says it, in sat with up to three decimals: `1500`, `0.5`. */
+const SAID = "\\d+(?:\\.\\d{1,3})?";
+const NO_PAYOUT = new RegExp(`^no swap provider found pays (${SAID}) sat out on Bitcoin now$`);
+const NO_MOVE = new RegExp(`^no swap provider found moves (${SAID}) sat from \\S+ to \\S+ now$`);
+/** The core's reason when no hub a code names holds the amount and its fee, with where to pay on Bitcoin instead, if the code says. */
+const NO_HUB = new RegExp(`^no hub it names is one trusted holding (${SAID}) sat and the fee(?:: pay \\S+ on Bitcoin)?$`);
+const NO_SWAP = new RegExp(`^no hub it names is one trusted holding ${SAID} sat and the fee(?:: pay \\S+ on Bitcoin)?, and no swap provider found brings ${SAID} sat to \\S+ now$`);
+const AMOUNT = /\b(\d{4,}(?:\.\d{1,3})?) sat\b/g;
+
+/** An amount as the core says it (sat, up to three decimals), as the app says it. */
+function said(sats: string): string {
+  const n = Number(sats);
+  return Number.isFinite(n) ? msatExact(Math.round(n * 1000)) : `${sats} sat`;
+}
+
+/** The core's "on Bitcoin", said as the app says the rail (Format.kt `onchain`). */
+const onchain = (reason: string): string => reason.replace(/\b(an? )?address on Bitcoin\b/g, "$1onchain address").replace(/\bon Bitcoin\b/g, "onchain");
+
+/** A reason the core gives, in the app's words (Format.kt `plain`). */
+export function plain(reason: string): string {
+  const no = (re: RegExp) => re.exec(reason);
+  let m = no(NO_PAYOUT);
+  if (m) return `No one can send ${said(m[1]!)} onchain right now. Try less, or later.`;
+  m = no(NO_MOVE);
+  if (m) return `No one can move ${said(m[1]!)} between your hubs right now. Try less, or later.`;
+  if (NO_SWAP.test(reason)) return "Your money is at another hub than the payee's, and no one can move it there right now. Try later.";
+  m = no(NO_HUB);
+  if (m) return `Your balance can't pay ${said(m[1]!)} and its fee here.`;
+  const out = onchain(reason.replace(AMOUNT, (_, n: string) => said(n)));
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
+/** What went wrong, for the user (Format.kt `explain`). */
+export function explain(f: Failure): string {
+  if (f.kind === "insufficient") return `Not enough: ${msat(Number(f.needed_msat))} needed, ${msat(Number(f.available_msat))} available.`;
+  if (f.kind === "invalid" || f.kind === "unavailable" || f.kind === "failed") return plain(typeof f.reason === "string" ? f.reason : f.message);
+  return plain(f.message);
+}
+
+const reasonOf = (f: Failure): string => (typeof f.reason === "string" ? f.reason : f.message);
+
+/** Whether `f` says no swap provider pays the amount out on Bitcoin now. */
+export const noPayout = (f: Failure): boolean => f.kind === "invalid" && NO_PAYOUT.test(reasonOf(f));
+
+/** Whether `f` says no hub the code names holds the amount and its fee: the payer holds too little there. */
+export const noHub = (f: Failure): boolean => f.kind === "invalid" && NO_HUB.test(reasonOf(f));
+
+/** The most to offer instead of `asked`, none paying it out: `most`, if some and less. */
+export const offeredInstead = (asked: number | null, most: number | null): number | null =>
+  most !== null && asked !== null && most >= 1 && most < asked ? most : null;
+
+/** What a payment that finds too little to pay with is told to do about it. */
+export type Lack = "offer" | "bitcoin" | "nothing" | "other";
+
+/**
+ * Where a payment that failed sends its payer (Words.kt `lack`). A vault
+ * offered comes first, for `insufficient` or an empty balance, whatever else
+ * went wrong. Then a balance too small with `bitcoin` held or coming: adding
+ * it mends that. Otherwise only `noHub` with no notes at all is told to look
+ * at bitcoin, or to receive: any other failure is said as it is.
+ */
+export function lack(insufficient: boolean, noHubs: boolean, notes: number, bitcoin: number, offered: boolean): Lack {
+  if (offered && (insufficient || notes === 0)) return "offer";
+  if (insufficient && bitcoin > 0) return "bitcoin";
+  if (notes !== 0 || !(insufficient || noHubs)) return "other";
+  return bitcoin > 0 ? "bitcoin" : "nothing";
+}
+
+/** Said after a payment found too little while `reserved` sat of the balance are reserves in vaults. */
+export const heldBack = (insufficient: boolean, reserved: number): string | null =>
+  insufficient && reserved > 0 ? `Your balance counts ${sat(reserved)} in reserve, which can't be spent until its vault ends.` : null;
+
+/** Whether bitcoin held can be added to the balance now: a coin onchain, none being added, none paying for a protection being set up. */
+export const addable = (b: Balance, opening: boolean): boolean => b.onchain > 0 && b.moving === 0 && !opening;
+
+/** Why bitcoin held is not paid with yet, and what can be done: added now if `addable`, else only waited for; protected first if `offered`. */
+export function addFirst(canAdd: boolean, offered: boolean): string {
+  if (!canAdd) return "You pay from your balance, and your bitcoin is still on its way to it. Try again once it has arrived.";
+  if (offered) {
+    return "You pay from your balance. Open a vault with your bitcoin: protect it first, and it joins your balance covered by a vault at your hub, for a fee. Adding it without protection is under More.";
+  }
+  return "You pay from your balance. Add your largest coin to it now, held at your hub without protection.";
+}
+
+/** A coin being added to the balance, before it can be paid with. */
+export const ADDING = "It joins your balance once confirmed onchain, in about an hour. Pay then.";
+
+/** What to do when nothing is held at all. */
+export const RECEIVE_FIRST = "You pay from your balance, and it is empty. Receive some first.";
+
+/** The title of the page of a payment that finds too little in the balance. */
+export const notEnough = (notes: number): string => (notes > 0 ? "Not enough in your balance" : "Your bitcoin isn't in your balance yet");
+
+/**
+ * Words.kt `notesIn`: the fewest notes `amountMsat` is made in, a sat's
+ * powers of two and the sub-sat denominations for the rest.
+ */
+export function notesIn(amountMsat: number): number {
+  let sats = Math.floor(amountMsat / 1000);
+  let rest = amountMsat % 1000;
+  let notes = 0;
+  while (sats > 0) {
+    notes += sats % 2;
+    sats = Math.floor(sats / 2);
+  }
+  for (const d of [500, 100, 50, 10, 5, 1]) {
+    notes += Math.floor(rest / d);
+    rest %= d;
+  }
+  return notes;
+}
+
+/**
+ * The most a hub charges on paying `amount` msat, said before the notes it
+ * takes are known: its rate on the amount, and its fee on as many notes as
+ * the amount and what is left of it can be made in (Words.kt `payingUpTo`).
+ */
+export function payingUpTo(hub: Pick<Hub, "fee_base_msat" | "fee_ppm" | "fee_output_msat">, amount: number): number {
+  const whole = Math.floor(amount / 1000);
+  const bits = whole === 0 ? 0 : whole.toString(2).length;
+  const notes = 2 * (bits + notesIn(amount % 1000));
+  return Math.ceil((amount * hub.fee_ppm) / 1_000_000) + hub.fee_base_msat + hub.fee_output_msat * notes;
 }
