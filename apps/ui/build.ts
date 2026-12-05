@@ -1,9 +1,12 @@
 // Build the view for the desktop app and the web page: `bun run build.ts
-// [desktop|web|mock]...`, into dist/<target>, its index, script and style.
-// `mock` is the screenshot harness's page (test/shots), not shipped.
+// [desktop|web|pages|mock]...`, into dist/<target>, its index, script and
+// style. `pages` is the web page for GitHub Pages (docs/web.md): the web
+// build with licash-web-serve's policy in a meta tag, as Pages sets no
+// headers. `mock` is the screenshot harness's page (test/shots), not shipped.
 
 import { cp, mkdir, readFile, rm } from "node:fs/promises";
 import type { BunPlugin } from "bun";
+import { pagesPolicy, withPolicy } from "./csp";
 
 const wasmFiles = ["licash_web.js", "licash_web_bg.wasm"];
 const wasmPackage = "../web/core/pkg";
@@ -32,11 +35,11 @@ const commit = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"]).stdout.toS
 
 const targets = process.argv.slice(2);
 for (const target of targets.length ? targets : ["desktop"]) {
-  if (target !== "desktop" && target !== "web" && target !== "mock") {
-    console.error(`Unknown build target: ${target}. Choose desktop, web or mock.`);
+  if (target !== "desktop" && target !== "web" && target !== "pages" && target !== "mock") {
+    console.error(`Unknown build target: ${target}. Choose desktop, web, pages or mock.`);
     process.exit(1);
   }
-  const web = target === "web";
+  const web = target === "web" || target === "pages";
   if (web && !(await Promise.all(wasmFiles.map((file) => Bun.file(`${wasmPackage}/${file}`).exists()))).every(Boolean)) {
     console.error("WebAssembly package missing. Run apps/web/core/build.sh from the repository root.");
     process.exit(1);
@@ -45,7 +48,7 @@ for (const target of targets.length ? targets : ["desktop"]) {
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   const built = await Bun.build({
-    entrypoints: [`src/${target}.tsx`],
+    entrypoints: [web ? "src/web-entry.ts" : `src/${target}.tsx`],
     outdir: out,
     naming: "app.js",
     target: "browser",
@@ -86,7 +89,8 @@ for (const target of targets.length ? targets : ["desktop"]) {
       }
     }
   }
-  await cp("index.html", `${out}/index.html`);
+  if (target === "pages") await Bun.write(`${out}/index.html`, withPolicy(await Bun.file("index.html").text(), await pagesPolicy()));
+  else await cp("index.html", `${out}/index.html`);
   await cp("src/style.css", `${out}/style.css`);
   await cp("icon.svg", `${out}/icon.svg`);
   console.log(`${out}: ${web ? ["app.js", "worker.js", ...wasmFiles].join(", ") : "app.js"}`);

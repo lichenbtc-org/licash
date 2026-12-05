@@ -1,4 +1,5 @@
 import init, { call, round, state, storage } from "./licash_web.js";
+import { configURL } from "./config-url";
 import { failureOf } from "./core";
 import type { Failure, HostState } from "./types";
 
@@ -16,7 +17,7 @@ const fatal = (e: unknown) => post({ fatal: failureOf(e).message });
 
 async function config() {
   try {
-    const response = await fetch("/config.json", { mode: "same-origin", credentials: "omit" });
+    const response = await fetch(configURL(import.meta.url), { mode: "same-origin", credentials: "omit" });
     if (response.ok) {
       const { hubs, providers, relays } = await response.json();
       const strings = (value: unknown) =>

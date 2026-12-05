@@ -154,6 +154,42 @@ targets it, and `wasm-bindgen-cli` of the version in
 behind TLS (or as an onion service): browsers give OPFS and Web Locks only
 to secure origins.
 
+## GitHub Pages
+
+CI publishes the page from `main` (the `pages` job of
+`.github/workflows/ci.yml`) to try it without running a server. It is the
+`pages` build (`bun run build.ts pages`): the web build, with the content
+security policy of `licash-web-serve` (read from its source) as a
+`<meta>` tag, and a `config.json` for Mutinynet written by the job. The
+repository variables `LICASH_PAGES_HUBS`, `LICASH_PAGES_PROVIDERS` and
+`LICASH_PAGES_RELAYS` (URLs separated by spaces, commas or lines) set its
+defaults; with none, the wallet finds hubs and providers on Nostr. The job
+runs for a push to `main` or a manual run, after the web wallet's tests
+pass, never for a pull request. One manual step, once: Settings, Pages,
+Source: GitHub Actions.
+
+Pages sends no response headers of its own, so against a deploy of
+`licash-web-serve` it loses:
+
+- `frame-ancestors` and `X-Frame-Options`: only the page's own script
+  refuses to render in a frame, which a browser that blocks scripts or an
+  attacker who strips it from a copy of the page defeats.
+- `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy` and
+  `Permissions-Policy`.
+- `Onion-Location`.
+- The worker's own policy: a policy in a `<meta>` tag covers the page, and
+  a worker's policy comes from its script's response headers, which Pages
+  does not set.
+- An origin of its own: every Pages site of one owner shares
+  `<owner>.github.io`, and with it OPFS. A page of that owner's other
+  sites can read the wallet's database.
+
+Whoever can push to `main`, or take over the repository, the Pages
+environment or GitHub's hosting, can serve a page that takes the seed
+(the threat model above, with GitHub as the server). Use it with test
+coins you would not mind losing, and run `licash-web-serve` (or its Docker
+image) for more than trying it.
+
 ## Tests
 
 The core's own tests run natively (`cargo test --manifest-path

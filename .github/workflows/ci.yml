@@ -2,12 +2,15 @@ name: ci
 # Main as pushed, and each pull request as opened and as changed: a branch
 # with a pull request runs once, not once for its pushes and once again for
 # its pull request. A tag beta-<n> (docs/releases.md) runs it too, and
-# publishes that beta: its images tagged beta-<n>, its app kept.
+# publishes that beta: its images tagged beta-<n>, its app kept. A manual
+# run on main publishes the web page again (the pages job), as when its
+# repository variables change.
 on:
   push:
     branches: [main]
     tags: ['beta-*']
   pull_request:
+  workflow_dispatch:
 # The publishing jobs ask for more, for themselves only.
 permissions:
   contents: read
@@ -123,12 +126,18 @@ jobs:
         run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
       - run: apps/web/core/build.sh
       - working-directory: apps/ui
-        run: bun install --frozen-lockfile && bun run build.ts web
-      - run: ls -la apps/ui/dist/web
+        run: bun install --frozen-lockfile && bun run build.ts web pages
+      - run: ls -la apps/ui/dist/web apps/ui/dist/pages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-dist
           path: apps/ui/dist/web
+          if-no-files-found: error
+      # The page for GitHub Pages (docs/web.md), published by the pages job.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-pages-dist
+          path: apps/ui/dist/pages
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -646,6 +655,55 @@ jobs:
           path: |
             apps/target/e2e/
             apps/web/e2e/test-results/
+  # The web page on GitHub Pages (docs/web.md), from main once the web
+  # wallet is built and its end-to-end test has passed: never for a pull
+  # request or a tag. The one job with the right to publish a site. Needs
+  # Settings, Pages, Source: GitHub Actions, set once by hand. Mutinynet's
+  # hubs, providers and relays are the repository variables
+  # LICASH_PAGES_HUBS, LICASH_PAGES_PROVIDERS and LICASH_PAGES_RELAYS (URLs
+  # separated by spaces, commas or lines); none set, the wallet finds them
+  # on Nostr.
+  pages:
+    needs: [web, web-e2e]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # Deployments one after another; one under way finishes, as a later
+    # one waits for it (only the latest of those waiting is kept).
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-pages-dist
+          path: site
+      # The schema licash-web-serve serves (apps/web/serve/src/main.rs,
+      # Config): relays left out when none, as there.
+      - name: The deploy's defaults, config.json
+        env:
+          HUBS: ${{ vars.LICASH_PAGES_HUBS }}
+          PROVIDERS: ${{ vars.LICASH_PAGES_PROVIDERS }}
+          RELAYS: ${{ vars.LICASH_PAGES_RELAYS }}
+        run: |
+          jq -n --arg hubs "$HUBS" --arg providers "$PROVIDERS" --arg relays "$RELAYS" '
+            def urls: [split("[ ,\n]+"; "g")[] | select(length > 0)];
+            {network: "mutinynet", hubs: ($hubs | urls), providers: ($providers | urls)}
+            + (($relays | urls) as $r | if ($r | length) > 0 then {relays: $r} else {} end)
+          ' > site/config.json
+          cat site/config.json
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
   # The app's tests (apps/e2e/tests/app.rs), each from a fresh app on a
   # runner of its own: one after another they take over half an hour.
   app-e2e:
