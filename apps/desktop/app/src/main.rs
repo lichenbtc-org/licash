@@ -6,11 +6,14 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use licash_desktop::{Failure, Host};
 use serde_json::{json, Value};
-use tauri::{Emitter, Manager};
+use tauri::{webview::DownloadEvent, Emitter, Manager, Url};
 
 /// The host's answer to `method`, on a thread that may block.
 #[tauri::command]
@@ -22,6 +25,115 @@ async fn call(
     let host = host.inner().clone();
     let answered = tauri::async_runtime::spawn_blocking(move || host.call(&method, args)).await;
     answered.unwrap_or_else(|e| Err(json!({"kind": "failed", "message": e.to_string()})))
+}
+
+/// Whether `url` is the app's own origin: how the view is served, `tauri://`
+/// on Linux and macOS, `http(s)://tauri.localhost` on Windows.
+fn is_app_origin(url: &Url) -> bool {
+    matches!(
+        (url.scheme(), url.host_str()),
+        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+    )
+}
+
+/// Whether `url` is a `blob:` URL the app's own page made, `blob:<origin>/<id>`.
+fn is_own_blob(url: &Url) -> bool {
+    url.scheme() == "blob" && Url::parse(url.path()).is_ok_and(|inner| is_app_origin(&inner))
+}
+
+/// The most characters of a saved file's name kept.
+const NAME_LIMIT: usize = 120;
+
+/// What a file name the view suggested is kept as: its last path part,
+/// without characters a file system refuses (Windows' set, the strictest),
+/// never empty, never a Windows device name, never hidden.
+fn sanitize_name(suggested: &str) -> String {
+    let last = suggested.rsplit(['/', '\\']).next().unwrap_or_default();
+    let cleaned: String = last
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    let cleaned: String = cleaned.chars().take(NAME_LIMIT).collect();
+    let stem = cleaned.split('.').next().unwrap_or_default().to_uppercase();
+    let device = matches!(stem.trim_end(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|p| {
+            stem.strip_prefix(p)
+                .is_some_and(|n| n.len() == 1 && n != "0")
+        });
+    match cleaned.trim() {
+        "" => "licash-download".to_owned(),
+        name if device => format!("_{name}"),
+        name => name.to_owned(),
+    }
+}
+
+/// `dir/name`, or `dir/stem (1).ext`, `dir/stem (2).ext`... for the first
+/// that `taken` says is not there yet: a saved file is never overwritten.
+fn free_path(dir: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    let first = dir.join(name);
+    if !taken(&first) {
+        return first;
+    }
+    let (stem, ext) = match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    };
+    (1..)
+        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+        .find(|path| !taken(path))
+        .expect("a free name")
+}
+
+/// Where a download goes: the user's Downloads directory, else their home.
+fn downloads_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let paths = app.path();
+    let dir = paths.download_dir().or_else(|_| paths.home_dir()).ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// The main window, made here (`create: false` in tauri.conf.json) to carry
+/// two guards: it never leaves the app's own origin, and the only thing it
+/// saves is a blob it made, to Downloads.
+fn open_window(app: &tauri::App) -> tauri::Result<()> {
+    let handle = app.handle().clone();
+    tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
+        .on_navigation(is_app_origin)
+        .on_download(move |_, event| match event {
+            DownloadEvent::Requested { url, destination } => {
+                if !is_own_blob(&url) {
+                    eprintln!("refused a download from outside the app");
+                    return false;
+                }
+                let Some(dir) = downloads_dir(&handle) else {
+                    eprintln!("refused a download: no Downloads directory");
+                    return false;
+                };
+                let suggested = destination.file_name().map(|n| n.to_string_lossy());
+                let name = sanitize_name(suggested.as_deref().unwrap_or_default());
+                *destination = free_path(&dir, &name, |p| p.exists());
+                eprintln!("saving a download to {}", destination.display());
+                true
+            }
+            DownloadEvent::Finished { path, success, .. } => {
+                match (success, path) {
+                    (true, Some(path)) => eprintln!("saved {}", path.display()),
+                    (true, None) => eprintln!("saved a download"),
+                    (false, _) => eprintln!("a download failed"),
+                }
+                true
+            }
+            _ => true,
+        })
+        .build()?;
+    Ok(())
 }
 
 fn main() {
@@ -49,9 +161,82 @@ fn main() {
             })?;
             host.run();
             app.manage(host);
+            open_window(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![call])
         .run(tauri::generate_context!())
         .expect("the Licash window");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn url(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn only_the_apps_own_blobs_and_pages_are_allowed() {
+        assert!(is_app_origin(&url("tauri://localhost/index.html")));
+        assert!(is_app_origin(&url("http://tauri.localhost/")));
+        assert!(is_app_origin(&url("https://tauri.localhost/")));
+        assert!(!is_app_origin(&url("https://example.com/")));
+        assert!(!is_app_origin(&url("http://localhost:1420/")));
+        assert!(!is_app_origin(&url("file:///etc/passwd")));
+
+        assert!(is_own_blob(&url("blob:tauri://localhost/0a1b-2c")));
+        assert!(is_own_blob(&url("blob:http://tauri.localhost/0a1b-2c")));
+        assert!(!is_own_blob(&url("blob:https://example.com/0a1b-2c")));
+        assert!(!is_own_blob(&url("https://example.com/file")));
+        assert!(!is_own_blob(&url("tauri://localhost/file")));
+        assert!(!is_own_blob(&url("blob:null/0a1b-2c")));
+    }
+
+    #[test]
+    fn a_suggested_name_is_made_safe() {
+        assert_eq!(sanitize_name("licash-backup.json"), "licash-backup.json");
+        assert_eq!(sanitize_name("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize_name("C:\\Users\\me\\a.txt"), "a.txt");
+        assert_eq!(sanitize_name("a<b>:c|d?.txt"), "a_b__c_d_.txt");
+        assert_eq!(sanitize_name(".bashrc"), "bashrc");
+        assert_eq!(sanitize_name("name. . "), "name");
+        assert_eq!(sanitize_name(""), "licash-download");
+        assert_eq!(sanitize_name(".."), "licash-download");
+        assert_eq!(sanitize_name("a/"), "licash-download");
+        assert_eq!(sanitize_name("nul.txt"), "_nul.txt");
+        assert_eq!(sanitize_name("COM1"), "_COM1");
+        assert_eq!(sanitize_name("console.txt"), "console.txt");
+        assert_eq!(sanitize_name("tab\there\n.txt"), "tab_here_.txt");
+        assert_eq!(sanitize_name(&"x".repeat(500)).chars().count(), NAME_LIMIT);
+    }
+
+    #[test]
+    fn a_saved_file_is_never_overwritten() {
+        let dir = Path::new("/d");
+        let taken =
+            |names: &'static [&'static str]| move |p: &Path| names.iter().any(|n| p == dir.join(n));
+        assert_eq!(free_path(dir, "a.json", taken(&[])), dir.join("a.json"));
+        assert_eq!(
+            free_path(dir, "a.json", taken(&["a.json"])),
+            dir.join("a (1).json")
+        );
+        assert_eq!(
+            free_path(dir, "a.json", taken(&["a.json", "a (1).json"])),
+            dir.join("a (2).json")
+        );
+        assert_eq!(
+            free_path(dir, "a.tar.gz", taken(&["a.tar.gz"])),
+            dir.join("a.tar (1).gz")
+        );
+        assert_eq!(
+            free_path(dir, "noext", taken(&["noext"])),
+            dir.join("noext (1)")
+        );
+        assert_eq!(
+            free_path(dir, "bashrc", taken(&["bashrc"])),
+            dir.join("bashrc (1)")
+        );
+    }
 }

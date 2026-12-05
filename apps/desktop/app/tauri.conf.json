@@ -16,6 +16,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Licash",
         "width": 1100,
         "height": 760,
