@@ -3698,6 +3698,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "licash-desktop"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "bitcoin",
+ "hex",
+ "licash",
+ "licash-api",
+ "licash-chain-client",
+ "licash-hub",
+ "licash-hub-service",
+ "licash-mobile",
+ "licash-onchain",
+ "licash-wallet",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "licash-e2e"
 version = "0.0.1"
 dependencies = [
