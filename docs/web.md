@@ -115,3 +115,12 @@ targets it, and `wasm-bindgen-cli` of the version in
 `apps/web/serve/README.md` lists the server's flags and headers. Serve it
 behind TLS (or as an onion service): browsers give OPFS and Web Locks only
 to secure origins.
+
+## Tests
+
+The core's own tests run natively (`cargo test --manifest-path
+apps/web/core/Cargo.toml`). `apps/web/e2e/run.sh` drives two web wallets
+in Chromium against the regtest stack of `apps/e2e`: created under a
+password, paid and paying over Lightning, paying each other at one hub,
+unlocked after a reload, refused in a second tab, with no content
+security policy violation. CI runs both.
