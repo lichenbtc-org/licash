@@ -269,7 +269,9 @@ mod tests {
 
     #[test]
     fn only_plain_https_links_outside_the_app_are_opened() {
-        assert!(is_openable_link(&url("https://explorer.example.org/tx/abc")));
+        assert!(is_openable_link(&url(
+            "https://explorer.example.org/tx/abc"
+        )));
         assert!(is_openable_link(&url("https://example.com:8443/a?b=c#d")));
         assert!(!is_openable_link(&url("http://example.com/")));
         assert!(!is_openable_link(&url("file:///etc/passwd")));
