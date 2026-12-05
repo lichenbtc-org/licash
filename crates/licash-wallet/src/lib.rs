@@ -628,7 +628,7 @@ pub struct Wallet<T> {
     /// Each swap provider's terms as it last answered, and when, by URL:
     /// what quotes read for as long as they are kept ([`Wallet::keep_terms`]),
     /// in memory only.
-    terms: Mutex<HashMap<String, (licash_api::swaps::Info, std::time::Instant)>>,
+    terms: Mutex<HashMap<String, (licash_api::swaps::Info, web_time::Instant)>>,
     /// How long quotes read terms kept, in seconds: 0, asked each time,
     /// unless the application keeps them.
     terms_for: std::sync::atomic::AtomicU64,
@@ -1845,7 +1845,7 @@ impl<T: Transport> Wallet<T> {
             };
             break (signed, notes, keyset, unlock, kept);
         };
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let change = self
             .owner
             .scan_key()

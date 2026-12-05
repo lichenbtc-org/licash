@@ -4019,6 +4019,7 @@ version = "0.0.1"
 dependencies = [
  "rusqlite",
  "thiserror 1.0.69",
+ "web-time",
 ]
 
 [[package]]
@@ -4144,6 +4145,7 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "web-time",
 ]
 
 [[package]]

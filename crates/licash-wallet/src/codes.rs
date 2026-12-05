@@ -326,7 +326,7 @@ impl<T: Transport> Wallet<T> {
         if !self.codes()?.iter().any(|c| c.index == index) {
             return Err(Error::Invalid(format!("no extra code {index}")));
         }
-        if !self.code_file(index).exists() {
+        if !licash_store::exists(&self.code_file(index)) {
             return Ok(Vec::new());
         }
         self.code_wallet(index)?.invoices()
@@ -337,7 +337,7 @@ impl<T: Transport> Wallet<T> {
     pub fn code_activity(&self) -> Result<Vec<CodeActivity>, Error> {
         let mut activity = Vec::new();
         for code in self.codes()? {
-            if !self.code_file(code.index).exists() {
+            if !licash_store::exists(&self.code_file(code.index)) {
                 activity.push(CodeActivity {
                     code,
                     received: Vec::new(),
@@ -391,7 +391,7 @@ impl<T: Transport> Wallet<T> {
     fn code_wallet(&self, index: u32) -> Result<Wallet<Lent<'_, T>>, Error> {
         let path = self.code_file(index);
         let seed = self.code_seed(index);
-        let wallet = if path.exists() {
+        let wallet = if licash_store::exists(&path) {
             Wallet::open_with_seed(&path, &seed, Lent(&self.transport))?
         } else {
             if let Some(dir) = path.parent() {
@@ -525,7 +525,15 @@ impl Drop for Once<'_> {
     }
 }
 
+/// `dir`, made readable by its owner only, if missing. In a browser,
+/// SQLite's files are named by their paths, in no directory to make.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn private_dir(_: &std::path::Path) -> Result<(), Error> {
+    Ok(())
+}
+
 /// `dir`, made readable by its owner only, if missing.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn private_dir(dir: &std::path::Path) -> Result<(), Error> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);

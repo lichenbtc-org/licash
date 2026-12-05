@@ -480,13 +480,7 @@ impl Store {
         });
         if let Err(e) = made {
             drop(conn);
-            for file in [
-                path.to_owned(),
-                suffixed(path, "-wal"),
-                suffixed(path, "-shm"),
-            ] {
-                let _ = std::fs::remove_file(file);
-            }
+            licash_store::remove(path);
             return Err(e);
         }
         Ok(Self {
@@ -497,7 +491,7 @@ impl Store {
 
     /// The wallet file at `path`, and what it holds of its owner.
     pub(crate) fn open(path: &Path) -> Result<(Self, Owner), Error> {
-        if !path.exists() {
+        if !licash_store::exists(path) {
             return Err(Error::Setup(format!("no wallet at {}", path.display())));
         }
         let conn = licash_store::open(path, Kind::Wallet).map_err(setup)?;
@@ -569,12 +563,6 @@ fn setup(e: licash_store::Error) -> Error {
         licash_store::Error::Sqlite(e) => Error::Storage(e),
         e => Error::Setup(e.to_string()),
     }
-}
-
-fn suffixed(path: &Path, suffix: &str) -> std::path::PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    name.into()
 }
 
 /// A u64, or the millisatoshis of an [`Msat`], as SQLite's i64: an error

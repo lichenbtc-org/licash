@@ -207,7 +207,10 @@ impl<T: Transport> Wallet<T> {
             .amount_milli_satoshis()
             .filter(|msat| *msat > 0)
             .ok_or_else(|| Error::Invalid("an invoice without an amount".into()))?;
-        if invoice.is_expired() {
+        // Its expiry against the store's clock, a browser's too (the
+        // invoice's own reads std's, which a browser has not).
+        let now = std::time::Duration::from_secs(licash_store::now().max(0) as u64);
+        if invoice.expires_at().is_none_or(|at| at < now) {
             return Err(Error::Invalid("the invoice expired".into()));
         }
         Ok(msat)

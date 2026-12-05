@@ -19,10 +19,7 @@ use licash_api::{
 };
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension, Row};
-use std::{
-    sync::PoisonError,
-    time::{Duration, Instant},
-};
+use std::{sync::PoisonError, time::Duration};
 
 use crate::{
     both, hub_url, locks::Pays, now, sql, unavailable, Error, LockState, Transport, Wallet,
@@ -588,7 +585,10 @@ impl<T: Transport> Wallet<T> {
         {
             let mut kept = self.terms.lock().unwrap_or_else(PoisonError::into_inner);
             match &asked {
-                Ok(info) => kept.insert(provider.to_owned(), (info.clone(), Instant::now())),
+                Ok(info) => kept.insert(
+                    provider.to_owned(),
+                    (info.clone(), web_time::Instant::now()),
+                ),
                 Err(_) => kept.remove(provider),
             };
         }

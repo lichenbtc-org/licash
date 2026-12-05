@@ -16,12 +16,21 @@
 //!
 //! Every connection is in WAL mode with `synchronous=FULL` and foreign keys
 //! enforced, and every write is one IMMEDIATE transaction ([`write()`]).
+//!
+//! In a browser (wasm32-unknown-unknown) the files are SQLite's own, in
+//! the VFS the page registered as its default (the origin's private file
+//! system), which `std::fs` does not reach: whether a file is there is
+//! asked of SQLite ([`exists`]), a file is made by SQLite, and a journal
+//! replaces the WAL, which needs memory shared between processes. The
+//! clock is the browser's.
 
 use std::{
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
+
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
@@ -93,10 +102,7 @@ pub fn now() -> i64 {
 /// before anything is written to it; never over an existing one. On an
 /// error nothing is left behind.
 pub fn create(path: &Path, kind: Kind) -> Result<Connection, Error> {
-    private_file(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::AlreadyExists => Error::Setup(format!("{} exists", path.display())),
-        _ => Error::Setup(format!("{}: {e}", path.display())),
-    })?;
+    new_file(path)?;
     let made = (|| {
         let mut conn = raw(path)?;
         configure(&conn)?;
@@ -108,21 +114,58 @@ pub fn create(path: &Path, kind: Kind) -> Result<Connection, Error> {
         Ok(conn)
     })();
     if made.is_err() {
-        for file in [
-            path.to_owned(),
-            suffixed(path, "-wal"),
-            suffixed(path, "-shm"),
-        ] {
-            let _ = std::fs::remove_file(file);
-        }
+        remove(path);
     }
     made
+}
+
+/// Whether a file is at `path`, as SQLite sees its files.
+pub fn exists(path: &Path) -> bool {
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    return path.is_file();
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    return Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).is_ok();
+}
+
+/// Remove the database at `path` and its journals, as far as it can be:
+/// for a file just made and left unfinished. In a browser it is left, a
+/// file without this layout's mark, which is then refused, never read.
+pub fn remove(path: &Path) {
+    for file in [
+        path.to_owned(),
+        suffixed(path, "-wal"),
+        suffixed(path, "-shm"),
+    ] {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// A new, empty file at `path`, readable by its owner only; never over
+/// an existing one.
+fn new_file(path: &Path) -> Result<(), Error> {
+    let refused = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => Error::Setup(format!("{} exists", path.display())),
+        _ => Error::Setup(format!("{}: {e}", path.display())),
+    };
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+    private_file(path).map_err(refused)?;
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    {
+        if exists(path) {
+            return Err(refused(std::io::ErrorKind::AlreadyExists.into()));
+        }
+        Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        )?;
+    }
+    Ok(())
 }
 
 /// The file of `kind` at `path`, which must exist and be made by this
 /// layout: its connection writes.
 pub fn open(path: &Path, kind: Kind) -> Result<Connection, Error> {
-    if !path.is_file() {
+    if !exists(path) {
         return Err(Error::Setup(format!(
             "no {} database at {}",
             kind.name(),
@@ -139,7 +182,12 @@ pub fn open(path: &Path, kind: Kind) -> Result<Connection, Error> {
 /// that cannot write: none if there is no file. A reader reaches the
 /// tables its writer made, and no more: it creates and migrates nothing.
 pub fn inspect(path: &Path, kind: Kind) -> Result<Option<Connection>, Error> {
+    #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
     if !path.try_exists()? {
+        return Ok(None);
+    }
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    if !exists(path) {
         return Ok(None);
     }
     let conn = raw(path)?;
@@ -344,14 +392,21 @@ fn verify(conn: &Connection, path: &Path, kind: Kind) -> Result<(), Error> {
     }))
 }
 
+/// The journal every connection uses: the WAL, but in a browser, where
+/// the WAL's shared memory is not, a journal deleted at each commit.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+const JOURNAL: &str = "WAL";
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+const JOURNAL: &str = "DELETE";
+
 fn configure(conn: &Connection) -> Result<(), Error> {
     conn.pragma_update(None, "foreign_keys", true)?;
     let journal: String =
-        conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
+        conn.pragma_update_and_check(None, "journal_mode", JOURNAL, |r| r.get(0))?;
     conn.pragma_update(None, "synchronous", "FULL")?;
     let synchronous: i64 = conn.pragma_query_value(None, "synchronous", |r| r.get(0))?;
     let foreign: i64 = conn.pragma_query_value(None, "foreign_keys", |r| r.get(0))?;
-    if !journal.eq_ignore_ascii_case("wal") || synchronous != 2 || foreign != 1 {
+    if !journal.eq_ignore_ascii_case(JOURNAL) || synchronous != 2 || foreign != 1 {
         return Err(Error::Setup(format!(
             "database durability: journal {journal}, synchronous {synchronous}, \
              foreign keys {foreign}"
