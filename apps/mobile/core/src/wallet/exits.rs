@@ -18,7 +18,7 @@ use crate::{chain::Chain, ChainSource, LicashError};
 const RECOVERY_RATE: u64 = 2;
 
 /// Her consent to exit contracts ending.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct ExitConsent {
     /// Where her notes are paid out to, on Bitcoin.
     pub address: String,
@@ -29,7 +29,8 @@ pub struct ExitConsent {
 }
 
 /// What the exit does of a contract now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ExitStep {
     /// Not near its end yet.
     Waiting,
@@ -50,7 +51,7 @@ pub enum ExitStep {
 }
 
 /// A contract's exit, as it stood this round.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct ContractExit {
     /// The contract's id, in hex.
     pub id: String,

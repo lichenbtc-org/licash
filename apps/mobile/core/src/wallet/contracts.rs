@@ -879,7 +879,7 @@ fn state(c: &holder::Contract, tip: u32) -> ContractState {
 }
 
 /// What a contract paid for with notes costs ([`Wallet::paid_contract_quote`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct PaidContractQuote {
     pub hub: String,
     pub blocks: u32,
@@ -900,7 +900,7 @@ pub struct PaidContractQuote {
 /// A contract paid for with notes ([`Wallet::open_paid_contract`]): its
 /// coin's payout, by its ticket, and the contract it opens once the wallet
 /// found the coin.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct PaidContract {
     /// The payout's ticket: its hash among the payouts.
     pub ticket: String,

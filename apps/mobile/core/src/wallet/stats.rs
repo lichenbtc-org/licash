@@ -22,7 +22,8 @@ use super::Wallet;
 use crate::{onchain_msat, Activity, ChainSource, Kind, LicashError, State};
 
 /// How a payment was made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Way {
     /// In notes.
     Licash,
@@ -33,7 +34,8 @@ pub enum Way {
 }
 
 /// What a thing was for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Flow {
     /// Money that came to the wallet.
     Received,
@@ -53,7 +55,7 @@ pub enum Flow {
 }
 
 /// One thing that happened.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct StatEvent {
     /// Its id in the history, in hex, or the coin's transaction.
     pub id: String,
@@ -82,7 +84,7 @@ pub struct StatEvent {
 }
 
 /// Notes that finished unlinking.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct Unlink {
     /// When, in seconds since 1970.
     pub at: i64,
@@ -92,14 +94,16 @@ pub struct Unlink {
 }
 
 /// All of it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
+)]
 pub struct Stats {
     pub events: Vec<StatEvent>,
     pub unlinks: Vec<Unlink>,
 }
 
 /// What the wallet held at a time, in msat.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct BalancePoint {
     pub at: i64,
     /// In notes, at every hub, under way included.
@@ -110,7 +114,7 @@ pub struct BalancePoint {
     pub hubs: Vec<HubAmount>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct HubAmount {
     pub hub: String,
     pub amount_msat: u64,

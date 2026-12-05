@@ -60,7 +60,9 @@ const HEARTBEAT: i64 = 24 * 60 * 60;
 const COALESCE: i64 = 60;
 
 /// What the wallet held at a time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
+)]
 pub struct BalanceSample {
     /// Seconds since 1970.
     pub at: i64,

@@ -14,7 +14,7 @@ use crate::LicashError;
 
 /// Notes exported at a hub ([`Wallet::export_hub`]): the export in hex,
 /// for the other wallet to import, and what it holds.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct HubExport {
     pub hub: String,
     pub export: String,
@@ -26,7 +26,7 @@ pub struct HubExport {
 }
 
 /// A hub frozen ([`Wallet::exported_hubs`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct FrozenHub {
     pub hub: String,
     /// The pairing code its notes were exported to.

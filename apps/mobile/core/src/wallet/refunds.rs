@@ -173,7 +173,7 @@ impl Wallet {
 
 /// What a hub published that a wallet restored from its seed needs to find
 /// its contracts' close deposits, to be kept with the seed.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct HubKeys {
     pub url: String,
     /// Its address bytes, in hex.
@@ -184,7 +184,7 @@ pub struct HubKeys {
 
 /// A payment found on Bitcoin to a deposit that returns a contract's
 /// reserve, as [`Wallet::recover_closes`] left it.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct RecoveredClose {
     /// The coin that opened the contract, `txid:vout`.
     pub coin: String,

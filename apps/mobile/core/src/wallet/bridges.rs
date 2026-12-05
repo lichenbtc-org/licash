@@ -14,7 +14,7 @@ use super::Wallet;
 use crate::{LicashError, State};
 
 /// A bridge added ([`Wallet::add_bridge`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct Bridge {
     pub url: String,
     pub name: Option<String>,
@@ -34,7 +34,7 @@ pub struct Bridge {
 
 /// A bridge announced on Nostr that keeps an account for anyone, not added
 /// yet ([`Wallet::find_bridges`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct FoundBridge {
     /// The URL it answered at, as the key that announced it: what
     /// [`Wallet::add_bridge`] takes.
@@ -56,7 +56,9 @@ pub struct FoundBridge {
 /// When to top up a bridge account, each round: once it holds less than
 /// `below_msat`, up to `up_to_msat`, at most `daily_msat` in any day, each
 /// top-up's hub fee at most `max_fee_msat` if given.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
+)]
 pub struct TopUpRules {
     pub below_msat: u64,
     pub up_to_msat: u64,
@@ -65,7 +67,7 @@ pub struct TopUpRules {
 }
 
 /// The wallet's account at a bridge ([`Wallet::bridge_account`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct BridgeAccount {
     pub balance_msat: u64,
     /// Held for payments under way.
@@ -77,7 +79,7 @@ pub struct BridgeAccount {
 }
 
 /// An app connected to a bridge account over NWC.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct BridgeApp {
     /// Its key, in hex: what revokes it.
     pub key: String,
@@ -94,7 +96,8 @@ pub struct BridgeApp {
     pub created_at: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BudgetPeriod {
     Daily,
     Weekly,
@@ -105,7 +108,7 @@ pub enum BudgetPeriod {
 }
 
 /// What an app connected may do ([`Wallet::connect_app`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct AppTerms {
     pub name: String,
     pub pay: bool,
@@ -117,14 +120,14 @@ pub struct AppTerms {
 }
 
 /// An app connected: the NWC URI to give it, shown once.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct ConnectedApp {
     pub uri: String,
     pub app: BridgeApp,
 }
 
 /// A payment or invoice of a bridge account.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct BridgeLine {
     pub incoming: bool,
     pub state: State,
@@ -140,7 +143,7 @@ pub struct BridgeLine {
 /// A top-up made, by hand or by the rules ([`Wallet::top_up_bridges`]):
 /// what the account is credited, once the bridge is told of its payment,
 /// or why it was not made.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct BridgeTopUp {
     pub url: String,
     pub credits_msat: u64,
@@ -148,7 +151,7 @@ pub struct BridgeTopUp {
 }
 
 /// Notes a frozen bridge exported, imported ([`Wallet::import_notes`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct ImportedNotes {
     /// The Nostr key of the bridge, in hex.
     pub source: String,
@@ -168,14 +171,14 @@ pub struct ImportedNotes {
 
 /// A bridge's export ([`Wallet::export_bridge`]): imported, and the
 /// export itself, in hex, to keep.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct ExportedNotes {
     pub imported: ImportedNotes,
     pub export: String,
 }
 
 /// The notes imported of one bridge ([`Wallet::imported_notes`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct ImportSource {
     pub source: String,
     pub notes: u32,

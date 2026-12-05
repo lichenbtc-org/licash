@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use super::Wallet;
 use crate::LicashError;
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct ContractSafety {
     pub request_by: Option<u32>,
     pub assert_height: u32,

@@ -13,7 +13,7 @@ use crate::{ChainSource, LicashError};
 const BATCH: u32 = 1_000;
 
 /// Cold storage, as configured and last looked for.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct ColdStorage {
     /// The extended public key, as given.
     pub key: String,

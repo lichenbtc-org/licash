@@ -61,7 +61,7 @@ async fn rate(chain: &Chain) -> FeeRate {
 }
 
 /// A contract being forced closed, as the wallet last saw it.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct Recovery {
     /// The contract's id, in hex.
     pub id: String,
@@ -115,7 +115,8 @@ pub struct Recovery {
 }
 
 /// Where a forced close, or a close on a fold of her claim, stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RecoveryStage {
     /// Closed with the hub, cooperatively: her claim's notes are out of her
     /// balance, and its fold, which pays them and her reserve on Bitcoin,
@@ -211,7 +212,9 @@ fn failed(e: anyhow::Error) -> LicashError {
 /// What a forced close tries of a dispute, on a test network only (the
 /// app's advanced mode): none of it in a forced close of a hub gone
 /// silent.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
+)]
 pub struct DisputeTrial {
     /// Ask the hub to dispute her claim though it is owed whole: a hub
     /// built for tests of disputes responds that it is owed nothing, she
@@ -237,7 +240,8 @@ impl From<DisputeTrial> for recovery::Trial {
 
 /// How a fee her wallet pays at most stands against the rates the chain
 /// asks now, as the explorer recommends them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FeeCheck {
     /// The explorer not asked, or not answering: nothing known.
     Unchecked,
@@ -250,7 +254,7 @@ pub enum FeeCheck {
 }
 
 /// The fees of a forced close, checked before it: the rates, in sat/vB.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct ForceCloseFees {
     /// The explorer's least rate and its rate for the next hour, if read.
     pub minimum_rate: Option<f64>,

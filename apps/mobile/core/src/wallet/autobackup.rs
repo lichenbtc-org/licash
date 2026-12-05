@@ -84,7 +84,8 @@ const SCANNING: [&str; 2] = ["silent_scan", "silent_blocks"];
 const DETACHABLE: [&str; 2] = ["contracts", "contract_recoveries"];
 
 /// What to do about an automatic backup now.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum BackupStep {
     /// Nothing changed since the last one published: nothing to write.
     Unchanged,
@@ -95,7 +96,7 @@ pub enum BackupStep {
     Write { run: BackupRun },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct BackupRun {
     /// The folder's name, in the folder the user chose.
     pub folder: String,
@@ -108,7 +109,7 @@ pub struct BackupRun {
 }
 
 /// A file in the backup folder as the app lists it.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct FolderFile {
     pub name: String,
     /// Its length, if the folder tells.
@@ -116,7 +117,7 @@ pub struct FolderFile {
 }
 
 /// The newest backup a folder holds that restores whole.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct BackupFound {
     pub generation: u64,
     /// When it was made, in seconds since the epoch.
