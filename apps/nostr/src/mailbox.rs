@@ -8,7 +8,7 @@
 //! Nothing says a payment arrived: a payer sends it again until its payee
 //! has it, or hands it over otherwise, and the payee takes each once.
 //!
-//! The protocol, on the `nostr` crate alone, is in [`envelope`]'s items,
+//! The protocol, on the `nostr` crate alone, is in its `envelope` module,
 //! exported here; the relays' side, with the `relays` feature.
 
 mod envelope;
