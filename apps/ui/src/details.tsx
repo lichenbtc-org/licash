@@ -9,8 +9,12 @@ import { titleOf, optimizationCost } from "./activity";
 import { SaveContact, useContactNames } from "./contacts";
 import { failureOf } from "./core";
 import { keyOf, paidOut, signOf } from "./everyday";
+import { ExplorerLink } from "./explorer";
+import { FeeLine } from "./fee-sheet";
+import { breakdown, payoutFee, recordedFee, swapFee, type FeeBreakdown } from "./fees";
 import { HandoverActions } from "./handover";
-import { digits, middle, msatExact, sat, share } from "./format";
+import { explorerLink } from "./send-logic";
+import { digits, middle, msatExact, sat } from "./format";
 import { useAdvanced } from "./prefs";
 import { Button, Copy, Group, Host, Line, More, Problem, Step, TopBar } from "./parts";
 import { useRouter } from "./router";
@@ -82,9 +86,9 @@ export function needsOf(a: Activity, p: PayoutSteps, advanced: boolean, secs = 6
 const at = (seconds: number) => new Date(seconds * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 const shorten = (address: string) => (address.length <= 20 ? address : `${address.slice(0, 10)}…${address.slice(-8)}`);
 
-/** A fee line: its amount and its share of what it is charged on. */
-function Fee(props: { label: string; fee: number; of: number; testid?: string }) {
-  return <Line label={props.label} value={props.fee > 0 ? msatExact(props.fee) : "None"} quiet={share(props.fee, props.of) ?? undefined} testid={props.testid} />;
+/** A fee line: its amount and its share of what it is charged on; a tap opens what it is made of. */
+function Fee(props: { label: string; fee: number; of: number; parts?: FeeBreakdown; testid?: string }) {
+  return <FeeLine label={props.label} fee={props.fee} amount={props.of} value={props.fee > 0 ? msatExact(props.fee) : "None"} parts={props.parts ?? recordedFee(props.of, props.fee)} testid={props.testid ?? "fee"} />;
 }
 
 export function DetailsPage() {
@@ -130,6 +134,10 @@ export function DetailsPage() {
   const needs = details?.type === "payout" ? needsOf(activity, details.progress, advanced, secs) : null;
   const contact = names[keyOf(activity)];
   const noted = activity.kind === "sent" || activity.kind === "received";
+  // The transaction it is, as Android links it: its own coin, else a payout's claim or the provider's coin, else a vault's funding.
+  const txid =
+    details?.type === "moved" ? details.payment?.txid : details?.type === "coin" ? details.tx.txid : details?.type === "payout" ? (details.progress.claim ?? details.progress.coin) : details?.type === "contract" ? details.funding : null;
+  const explorer = txid ? explorerLink(state?.network ?? null, txid) : null;
   return (
     <main class="page" data-testid="details">
       <TopBar title={titleOf(activity, isComing)} back={back} />
@@ -152,7 +160,7 @@ export function DetailsPage() {
       {needs ? <p class="needs" data-testid="needs">{needs}</p> : null}
       {failure ? <Problem title="Couldn't read it" failure={failure} /> : null}
       <Group>
-        <Summary activity={activity} details={details} contact={contact} advanced={advanced} notes={notes} noted={noted} />
+        <Summary activity={activity} details={details} contact={contact} advanced={advanced} notes={notes} noted={noted} explorer={explorer} />
       </Group>
       {activity.kind === "received" && activity.from ? <SaveContact code={activity.from} payer /> : null}
       {activity.kind === "sent" && activity.state === "done" && core.caps.details ? <HandOver id={activity.id} /> : null}
@@ -171,13 +179,13 @@ export function DetailsPage() {
 }
 
 /** What it cost, where it went or came from, and when: its amount is above. */
-function Summary(props: { activity: Activity; details: Details | null; contact?: string; advanced: boolean; notes: NotesOf | null; noted: boolean }) {
+function Summary(props: { activity: Activity; details: Details | null; contact?: string; advanced: boolean; notes: NotesOf | null; noted: boolean; explorer: string | null }) {
   const { activity: a, details: d, advanced } = props;
   const failed = a.state === "failed";
-  const costs = (fee = a.fee_msat) =>
+  const costs = (parts: FeeBreakdown = recordedFee(a.amount_msat, a.fee_msat), fee = a.fee_msat) =>
     failed ? null : (
       <>
-        <Fee label="Fee" fee={fee} of={a.amount_msat} testid="fee" />
+        <Fee label="Fee" fee={fee} of={a.amount_msat} parts={parts} testid="fee" />
         {fee > 0 ? <Line label="Total" value={msatExact(a.amount_msat + fee)} testid="total" /> : null}
       </>
     );
@@ -195,8 +203,19 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
       case "moved":
         rows = (
           <>
-            <Fee label={d.provider ? "Provider fee" : "Hub fee"} fee={a.fee_msat} of={a.amount_msat} testid={d.provider ? "fee-provider" : "fee-hub"} />
-            {d.payment?.fee ? <Fee label="Network fee" fee={d.payment.fee * 1000} of={a.amount_msat} testid="fee-network" /> : null}
+            <Fee label={d.provider ? "Provider fee" : "Hub fee"} fee={a.fee_msat} of={a.amount_msat} parts={recordedFee(a.amount_msat, a.fee_msat, [[d.provider ? "Provider" : "Hub", a.fee_msat]])} testid={d.provider ? "fee-provider" : "fee-hub"} />
+            {d.payment?.fee ? (
+              <Fee
+                label="Network fee"
+                fee={d.payment.fee * 1000}
+                of={a.amount_msat}
+                parts={breakdown(a.amount_msat, d.payment.fee * 1000, {
+                  components: [["Bitcoin network", d.payment.fee * 1000]],
+                  explanation: "Fee of the full funding transaction. It is not a per-deposit allocation or a hub fee.",
+                })}
+                testid="fee-network"
+              />
+            ) : null}
             {hub("At", d.hub)}
             {d.provider ? <Line label="Through" value={<Host url={d.provider} />} testid="through" /> : null}
           </>
@@ -208,7 +227,7 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
       case "lightning":
         rows = (
           <>
-            {failed ? <Fee label="Refund fee" fee={a.fee_msat} of={a.amount_msat} /> : costs()}
+            {failed ? <Fee label="Refund fee" fee={a.fee_msat} of={a.amount_msat} testid="refund-fee" /> : costs()}
             {hub("From", d.hub)}
             {d.provider ? <Line label="Through" value={<Host url={d.provider} />} testid="through" /> : null}
           </>
@@ -217,7 +236,7 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
       case "payout":
         rows = (
           <>
-            {costs()}
+            {costs(payoutFee(a.amount_msat, a.fee_msat, d.lock_fee_msat, d.provider_fee_msat, d.claim_fee * 1000, false))}
             <Line label="To" value={shorten(d.address)} testid="to" />
             {hub("From", d.hub)}
             {advanced ? <Line label="Through" value={<Host url={d.provider} />} /> : null}
@@ -228,7 +247,7 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
         const asks = d.asks_msat !== null && d.asks_msat > a.amount_msat ? d.asks_msat - a.amount_msat : 0;
         rows = (
           <>
-            {asks ? <Fee label="Payer's fee" fee={asks} of={a.amount_msat} /> : null}
+            {asks ? <Fee label="Payer's fee" fee={asks} of={a.amount_msat} parts={recordedFee(a.amount_msat, asks)} testid="payer-fee" /> : null}
             {hub("At", d.hub)}
           </>
         );
@@ -245,7 +264,7 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
       case "swap":
         rows = (
           <>
-            {costs()}
+            {costs(swapFee(a.amount_msat, a.fee_msat, d.lock_fee_msat, d.provider_fee_msat))}
             {hub("From", d.from)}
             {hub("To", d.to)}
             {advanced ? <Line label="Through" value={<Host url={d.provider} />} /> : null}
@@ -284,11 +303,12 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
       {a.code ? (
         <>
           <Line label="To" value={<span title={a.code}>{middle(a.code)}</span>} testid="code" />
-          {a.fee_msat > 0 ? <Fee label="Fee to move it to your balance" fee={a.fee_msat} of={a.amount_msat} /> : null}
+          {a.fee_msat > 0 ? <Fee label="Fee to move it to your balance" fee={a.fee_msat} of={a.amount_msat} parts={breakdown(a.amount_msat, a.fee_msat)} testid="move-fee" /> : null}
         </>
       ) : null}
       {advanced && d?.type === "coin" ? <Line label="Confirmations" value={`${d.tx.confirmations}`} /> : null}
       {a.at ? <Line label="Date" value={at(a.at)} testid="date" /> : null}
+      {props.explorer ? <ExplorerLink label="View onchain" url={props.explorer} testid="explorer" /> : null}
     </>
   );
 }

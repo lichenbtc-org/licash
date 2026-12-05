@@ -2020,3 +2020,73 @@ textarea:focus {
 .card > .field {
   padding: 12px 0 16px;
 }
+
+/* ---- U6: fee rows, provider offers, explorer links, Send's asks ---- */
+
+/* A fee as a row that opens what it is made of. */
+button.line.fee-line {
+  width: 100%;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.line.fee-line:hover .label,
+button.line.fee-line:focus-visible .label {
+  color: var(--primary);
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
+
+a.entry {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.entry:hover .entry-title {
+  color: var(--primary);
+}
+
+/* Every provider's offer, once asked. */
+.providers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  min-width: 0;
+}
+
+.providers-title {
+  margin: 8px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.provider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  min-width: 0;
+}
+
+.provider .entry-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.provider .chosen {
+  flex: none;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--primary);
+}
+
+/* Why a payment stops to ask, its lines kept as written. */
+.line-text.pre {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}

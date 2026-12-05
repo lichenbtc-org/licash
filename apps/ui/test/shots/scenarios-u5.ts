@@ -6,6 +6,7 @@ import type { Page } from "playwright";
 import { balance, code, extraCodes, found, history, invoice, paid, payQuote, state } from "../fixtures";
 import type { HostState } from "../../src/types";
 import type { Scenario } from "./scenarios";
+import { scenariosU6 } from "./scenarios-u6";
 
 const ONION = "http://qydin6isfw7h6h53pawobstqyag3y2yt4dr4e3mmsliarjku4pnrtid.onion";
 const LICASH = "licash1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx7wl9pslzf3u4ehjtmm7c3sh9fqm8v2q4xtq9hw3kxm6uqvfk7mw8";
@@ -133,3 +134,6 @@ export const scenariosU5: Record<string, Scenario> = {
     },
   },
 };
+
+// U6's scenarios, read from scenarios.ts when asked.
+Object.assign(scenariosU5, scenariosU6);

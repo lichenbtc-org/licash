@@ -3,21 +3,32 @@
 // address through a provider, a Bitcoin address onchain through one; a
 // payment pasted is taken.
 
-import { useState } from "preact/hooks";
-import { useCore } from "./app";
+import { useEffect, useState } from "preact/hooks";
+import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
-import { feeOf, msat, parseSats, sat, satsOf } from "./format";
+import { FeeLine } from "./fee-sheet";
+import { highFee, invoiceFee, payoutFee, usualFeeMsat } from "./fees";
+import { PickFile } from "./files";
+import { feeOf, msat, parseSats, satsOf, shortHost } from "./format";
 import { ContactPicker, SaveContact } from "./contacts";
 import { HandoverActions } from "./handover";
 import { ShareWhich, codeName, hasIdentities, useCodes } from "./identities";
-import { Actions, AmountField, Button, Copy, Entry, Field, Figures, Group, Host, Line, Outcome, Problem, TopBar, Toggle } from "./parts";
+import { Actions, AmountField, Button, Copy, Entry, Field, Figures, Group, Host, Line, Outcome, Problem, Qr, TopBar, Toggle } from "./parts";
+import { Providers } from "./providers";
+import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
+import { FINISHES_BY_ITSELF, arrives, payoutOffer, sendIntent, shortAddress, takes, takesWords } from "./send-logic";
+import { blockSeconds, blocksSpan } from "./vault-logic";
+import { raises } from "./settings-hubs";
 import type {
   Activity,
   Failure,
+  FeesRaised,
+  Hub,
   InvoiceQuote,
   LnurlPay,
   Paid,
+  PayOffer,
   PayQuote,
   PayoutQuote,
   Scanned,
@@ -27,29 +38,46 @@ import type {
 type Step =
   | { at: "paste" }
   | { at: "amount"; scanned: Scanned; lnurl?: LnurlPay }
-  | { at: "code"; quote: PayQuote; amountMsat: number | null }
+  | { at: "code"; quote: PayQuote; amountMsat: number | null; provider?: string; through?: string }
   | { at: "invoice"; invoice: string; quote: InvoiceQuote }
-  | { at: "payout"; quote: PayoutQuote }
+  | { at: "address"; address: string }
+  | { at: "payout"; quote: PayoutQuote; asked: number | null }
   | { at: "trust"; hub: string }
-  | { at: "done"; title: string; line: string; waiting?: boolean; handover?: string | null; kept?: boolean; id?: string; code?: string };
+  /** A question, or a failure that has its own page: what to do about it, or leave. */
+  | { at: "ask"; title: string; why: string; action: string; act: () => void }
+  | { at: "done"; title: string; line: string; waiting?: boolean; handover?: string | null; kept?: boolean; id?: string; code?: string; progress?: Activity };
 
 export function Send() {
   const core = useCore();
   const router = useRouter();
+  const state = useHostState();
+  const [advanced] = useAdvanced();
+  const intent = sendIntent(router.route.sub);
+  const cashOut = intent.cashOut ?? null;
+  const secs = blockSeconds(state?.network ?? null);
+  const hubs = useAnswer<Hub[]>("hubs");
   const back = () => router.pop();
-  const [text, setText] = useState("");
+  const [text, setText] = useState(intent.link ?? "");
+  // Read what is in the field: asked by a link or a file, once its text is set.
+  const [reading, setReading] = useState(intent.link ? 1 : 0);
   const [step, setStep] = useState<Step>({ at: "paste" });
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState(intent.amount ? intent.amount.toLocaleString("en-US") : "");
   const [note, setNote] = useState("");
+  // This wallet's own address, once cashing out to it.
+  const [own, setOwn] = useState<string | null>(intent.own ?? null);
   // Telling the payee a code of this wallet's: which (0 its own, else an extra code's number).
   const [share, setShare] = useState(false);
   const [shareAs, setShareAs] = useState(0);
   const [choosing, setChoosing] = useState(false);
   const { codes } = useCodes();
-  const [failure, setFailure] = useState<Failure | null>(null);
+  const [failure, setFailure] = useState<{ title: string; failure: Failure } | null>(null);
   const pasted = text.trim();
+  const [payee, setPayee] = useState<string | null>(null);
 
-  const attempt = async (work: () => Promise<void>) => {
+  const fail = (failure: Failure, title = "Couldn't pay") => setFailure({ title, failure });
+
+  /** Run `work`; what fails is said, or asked about where the wallet says what to do: `again` pays once approved, `requote` sees the new price. */
+  const attempt = async (work: () => Promise<void>, again?: () => Promise<void>, requote?: () => Promise<void>) => {
     setFailure(null);
     try {
       await work();
@@ -57,8 +85,44 @@ export function Send() {
       const failure = failureOf(e);
       if (failure.kind === "unknown_hub" && typeof failure.url === "string") {
         setStep({ at: "trust", hub: failure.url });
+      } else if (failure.kind === "fee_rose" && requote) {
+        const agreed = Number(failure.agreed_msat);
+        const asked = Number(failure.asked_msat);
+        setStep({
+          at: "ask",
+          title: "The fee went up",
+          why: `The fee went up from ${msat(agreed)} to ${msat(asked)} since it was quoted. Nothing was paid: see the new price to accept it.`,
+          action: "See new price",
+          act: () => void attempt(requote),
+        });
+      } else if (failure.kind === "fees_raised" && typeof failure.hub === "string" && again) {
+        const raised = (await core.call<FeesRaised[]>("fees_raised").catch(() => [])).find((r) => r.hub === failure.hub);
+        if (!raised) return fail(failure);
+        setStep({
+          at: "ask",
+          title: "Approve higher fees?",
+          why: `${shortHost(raised.hub)} raised its fees since your vault there opened.\n\n${raises(raised).map((r) => `${r.what}: ${r.now}, was ${r.agreed}`).join("\n")}`,
+          action: "Approve and pay",
+          act: () =>
+            void attempt(async () => {
+              await core.call("approve_fees", { hub: raised.hub, charged: raised.charged });
+              await again();
+            }),
+        });
+      } else if (failure.kind === "note_unkept" && typeof failure.hub === "string" && again) {
+        setStep({
+          at: "ask",
+          title: "Send without the note?",
+          why: `${shortHost(failure.hub)} can't carry a note with a payment. They would get the payment, but not your note${share ? " or your address." : "."}`,
+          action: "Send without the note",
+          act: () => {
+            setNote("");
+            setShare(false);
+            void attempt(again);
+          },
+        });
       } else {
-        setFailure(failure);
+        fail(failure);
       }
     }
   };
@@ -66,9 +130,20 @@ export function Send() {
   /** Quote what `scanned` asks, `sats` if it names no amount. */
   const quote = (scanned: Scanned, sats: number | null, lnurl?: LnurlPay) =>
     attempt(async () => {
+      if (cashOut && scanned.type !== "bitcoin") {
+        return fail({ kind: "invalid", message: "To cash out, scan or paste an onchain address." }, "Not an onchain address");
+      }
       switch (scanned.type) {
-        case "code":
-        case "visit": {
+        case "visit":
+          // Their hub is not one of this wallet's: asked first.
+          return setStep({
+            at: "ask",
+            title: "Pay at their hub?",
+            why: "Their hub is not one of yours.",
+            action: "Pay there",
+            act: () => void quote({ type: "code", amount_msat: scanned.amount_msat, notes: true }, sats),
+          });
+        case "code": {
           const amountMsat = scanned.amount_msat ?? (sats ? sats * 1000 : null);
           if (amountMsat === null) return setStep({ at: "amount", scanned });
           const quote = await core.call<PayQuote>("pay_quote", { code: pasted, amount_msat: scanned.amount_msat ? null : amountMsat });
@@ -84,19 +159,21 @@ export function Send() {
           const invoice = await core.call<string>("lnurl_invoice", { pay, amount_msat: amountMsat });
           return invoiceStep(invoice);
         }
-        case "bitcoin": {
-          const amountSat = scanned.amount ?? sats;
-          if (amountSat === null) return setStep({ at: "amount", scanned });
-          const offers = await core.call<PayoutQuote[]>("payout_offers", { address: scanned.address, amount: amountSat, hub: null });
-          if (!offers.length) throw { kind: "unavailable", message: "No one pays out onchain for this wallet now" };
-          return setStep({ at: "payout", quote: offers[0]! });
-        }
+        case "bitcoin":
+          return payoutStep(scanned.address, scanned.amount ?? sats, scanned.amount !== null || sats !== null);
         case "payment": {
           const taken = await core.call<Activity>("receive", { payment: pasted, trust: false });
           return setStep({ at: "done", title: "Received", line: msat(taken.amount_msat) });
         }
       }
     });
+
+  /** An address to pay: its amount first if none is named, `asked` sat or all of it. */
+  const payoutStep = async (address: string, asked: number | null, chosen: boolean) => {
+    if (!chosen) return setStep({ at: "address", address });
+    const quote = await core.call<PayoutQuote>("payout_quote", { address, amount: asked, hub: cashOut });
+    setStep({ at: "payout", quote, asked });
+  };
 
   const invoiceStep = async (invoice: string) => {
     const offers = await core.call<InvoiceQuote[]>("invoice_offers", { text: invoice });
@@ -110,20 +187,48 @@ export function Send() {
       await quote(scanned, null);
     });
 
-  const header = <TopBar title="Send" back={back} />;
-  const problem = failure ? <Problem title="Couldn't pay" failure={failure} /> : null;
+  useEffect(() => {
+    if (reading) void read();
+  }, [reading]);
+
+  // Whom a code pays, to check before paying: a contact's name, else the code shortened.
+  const code = step.at === "code" ? pasted : null;
+  useEffect(() => {
+    setPayee(null);
+    if (code === null || !core.caps.contacts) return;
+    core.call<{ name: string } | null>("contact_of", { code }).then((c) => setPayee(c?.name ?? null), () => {});
+  }, [code]);
+
+  const header = <TopBar title={cashOut || intent.own ? "Cash out" : "Send"} back={back} />;
+  const problem = failure ? <Problem title={failure.title} failure={failure.failure} /> : null;
+  const several = (hubs?.length ?? 0) > 1;
 
   switch (step.at) {
     case "paste":
       return (
         <main class="page" data-testid="send">
           {header}
-          <Field label="Pay to">
+          {cashOut ? (
+            <Actions inline>
+              <Button
+                label="To this wallet"
+                testid="to-own"
+                onClick={() =>
+                  attempt(async () => {
+                    const address = await core.call<string>("bitcoin_address");
+                    setOwn(address);
+                    setStep({ at: "address", address });
+                  })
+                }
+              />
+            </Actions>
+          ) : null}
+          <Field label={cashOut ? "Or an address to pay" : "Pay to"}>
             <textarea
               rows={4}
               value={text}
               onInput={(e) => setText(e.currentTarget.value)}
-              placeholder="A Licash or Bitcoin address, a Lightning invoice or address"
+              placeholder={cashOut ? "A Bitcoin address" : "A Licash or Bitcoin address, a Lightning invoice or address"}
               spellcheck={false}
               autoComplete="off"
               data-testid="pay-to"
@@ -132,35 +237,124 @@ export function Send() {
           {problem}
           <Actions>
             <Button label="Continue" onClick={read} disabled={!pasted} testid="continue" />
+            {cashOut ? null : (
+              <PickFile
+                label="Open a payment file"
+                testid="open-file"
+                chosen={async ([file]) => {
+                  setText((await file!.text()).trim());
+                  setReading((n) => n + 1);
+                }}
+              />
+            )}
           </Actions>
-          <ContactPicker pick={(c) => setText(c.code)} />
+          {cashOut ? null : <ContactPicker pick={(c) => setText(c.code)} />}
         </main>
       );
     case "amount": {
       const sats = parseSats(amount);
       const lnurl = step.lnurl;
+      const ok = lnurl ? takes(lnurl, sats ? sats * 1000 : null) : !!sats;
       return (
         <main class="page" data-testid="send-amount">
           {header}
           <AmountField label="Amount" value={amount} set={setAmount} testid="amount" />
-          {lnurl ? <p class="quiet center wrap">To {lnurl.payee}{lnurl.description ? `: ${lnurl.description}` : ""}</p> : null}
-          {lnurl ? <p class="quiet center">From {msat(lnurl.min_msat)} to {msat(lnurl.max_msat)}</p> : null}
+          {lnurl ? <p class="quiet center wrap" data-testid="to">To {lnurl.payee}</p> : null}
+          {lnurl?.description ? <p class="quiet center wrap" data-testid="for">{lnurl.description}</p> : null}
+          {lnurl ? (
+            <p class={sats && !ok ? "hint error center" : "quiet center"} data-testid="takes">
+              {takesWords(lnurl)}
+            </p>
+          ) : null}
           {problem}
           <Actions>
-            <Button label="Review" onClick={() => quote(step.scanned, sats, lnurl)} disabled={!sats} testid="review" />
+            <Button label="Review" onClick={() => quote(step.scanned, sats, lnurl)} disabled={!ok} testid="review" />
+          </Actions>
+        </main>
+      );
+    }
+    case "address": {
+      const sats = parseSats(amount);
+      const mine = step.address === own;
+      return (
+        <main class="page" data-testid="send-address">
+          {header}
+          <AmountField label="Amount" value={amount} set={setAmount} testid="amount" />
+          <p class="quiet center wrap" data-testid="to">
+            {mine ? "To this wallet" : `To ${shortAddress(step.address)}`}
+          </p>
+          {problem}
+          <Actions>
+            <Button label="Continue" onClick={() => attempt(() => payoutStep(step.address, sats, true))} disabled={!sats} testid="continue" />
+            <Button label={cashOut ? "Cash out all" : "Send all"} kind="quiet" onClick={() => attempt(() => payoutStep(step.address, null, true))} testid="all" />
           </Actions>
         </main>
       );
     }
     case "code": {
       const q = step.quote;
-      const pay = () =>
-        attempt(async () => {
-          const paid = await core.call<Paid>("pay", { code: pasted, amount_msat: step.amountMsat, note: note.trim() || null, share: share ? shareAs : null });
-          setStep({ at: "done", title: "Sent", line: msat(paid.amount_msat), handover: paid.handover, kept: paid.kept, id: paid.id, code: pasted });
+      const swap = q.swap_from;
+      const pay = (): Promise<void> =>
+        attempt(
+          async () => {
+            const paid = await core.call<Paid>("pay", { code: pasted, amount_msat: step.amountMsat, note: note.trim() || null, share: share ? shareAs : null });
+            setStep({ at: "done", title: "Sent", line: msat(paid.amount_msat), handover: paid.handover, kept: paid.kept, id: paid.id, code: pasted });
+          },
+          pay,
+          async () => {
+            const quote = await core.call<PayQuote>("pay_quote", { code: pasted, amount_msat: step.amountMsat });
+            setStep({ at: "code", quote, amountMsat: step.amountMsat });
+          },
+        );
+      const high = swap ? highFee(q.swap_fee_msat, q.swapped_msat, usualFeeMsat(q.swapped_msat)) : null;
+      const through = async (): Promise<(ReturnType<typeof payoutOffer> & { choose: () => void })[]> => {
+        const offers = (await core.call<PayOffer[]>("pay_offers", { code: pasted, amount_msat: step.amountMsat })).filter((o) => o.provider !== null);
+        const current = step.provider ?? offers[0]?.provider;
+        return offers.map((o) => {
+          const name = o.provider_name ?? shortHost(o.provider!);
+          return {
+            name,
+            detail: `Fees ${feeOf(o.quote.fee_msat, o.quote.amount_msat)}${o.known ? ", used before" : ""}`,
+            current: o.provider === current,
+            choose: () =>
+              void attempt(async () => {
+                const chosen = await core.call<PayQuote>("choose_pay_offer", { code: pasted, amount_msat: step.amountMsat, provider: o.provider });
+                setStep({ at: "code", quote: chosen, amountMsat: step.amountMsat, provider: o.provider!, through: name });
+              }),
+          };
         });
+      };
       return (
-        <Review header={header} problem={problem} onPay={pay} amountMsat={q.amount_msat} feeMsat={q.fee_msat + q.swap_fee_msat} from={q.hub}>
+        <Review
+          header={header}
+          problem={problem}
+          onPay={pay}
+          amountMsat={q.amount_msat}
+          feeMsat={q.fee_msat + q.swap_fee_msat}
+          arrives={swap ? "Shortly" : "Instantly"}
+          head={
+            <>
+              {!q.trusted ? (
+                <p class="quiet center wrap" data-testid="not-added">
+                  At {shortHost(q.hub)}, a hub you have not added
+                </p>
+              ) : null}
+              {high ? (
+                <p class="hint error center" data-testid="high-fee">
+                  {high}
+                </p>
+              ) : null}
+            </>
+          }
+          to={payee ?? shortAddress(pasted.replace(/^[^:]*:/, "").replace(/\?.*$/, "").toLowerCase())}
+          rows={
+            <>
+              {swap ? <Line label="Moved first" value={`${msat(q.swapped_msat)} from ${shortHost(swap)}`} testid="moves" /> : null}
+              {advanced && step.through ? <Line label="Through" value={step.through} testid="through" /> : null}
+            </>
+          }
+          providers={advanced && swap ? <Providers load={through} /> : null}
+        >
           <Field label="A note for them (optional)">
             <input value={note} maxLength={140} onInput={(e) => setNote(e.currentTarget.value)} />
           </Field>
@@ -183,28 +377,105 @@ export function Send() {
     }
     case "invoice": {
       const q = step.quote;
-      const pay = () =>
-        attempt(async () => {
-          const args = { text: step.invoice, hub: q.hub, provider: q.provider.url, max_fee_msat: q.provider.fee_msat, lock_fee_msat: q.provider.lock_fee_msat };
-          const paid = await core.call<Activity>("pay_invoice_via", args);
-          const waiting = paid.state === "pending";
-          setStep({ at: "done", title: waiting ? "On its way" : "Sent", line: msat(paid.amount_msat), waiting });
-        });
+      const pay = (): Promise<void> =>
+        attempt(
+          async () => {
+            const args = { text: step.invoice, hub: q.hub, provider: q.provider.url, max_fee_msat: q.provider.fee_msat, lock_fee_msat: q.provider.lock_fee_msat };
+            const paid = await core.call<Activity>("pay_invoice_via", args);
+            const waiting = paid.state === "pending";
+            setStep({ at: "done", title: waiting ? "Under way" : "Paid", line: waiting ? FINISHES_BY_ITSELF : msat(paid.amount_msat), waiting, progress: waiting ? paid : undefined });
+          },
+          pay,
+          async () => invoiceStep(step.invoice),
+        );
+      const high = highFee(q.provider.fee_msat, q.amount_msat, usualFeeMsat(q.amount_msat));
+      const offers = async () =>
+        (await core.call<InvoiceQuote[]>("invoice_offers", { text: step.invoice })).map((o) => ({
+          name: o.provider.name ?? shortHost(o.provider.url),
+          detail: `Fees ${feeOf(o.fee_msat, o.amount_msat)}, from ${shortHost(o.hub)}`,
+          current: o.provider.url === q.provider.url && o.hub === q.hub,
+          choose: () => setStep({ at: "invoice", invoice: step.invoice, quote: o }),
+        }));
       return (
-        <Review header={header} problem={problem} onPay={pay} amountMsat={q.amount_msat} feeMsat={q.fee_msat} from={q.hub}>
-          {q.description ? <Line label="For" value={q.description} /> : null}
-        </Review>
+        <Review
+          header={header}
+          problem={problem}
+          onPay={pay}
+          amountMsat={q.amount_msat}
+          feeMsat={q.fee_msat}
+          arrives="In seconds"
+          parts={invoiceFee(q)}
+          head={
+            <>
+              {q.description ? <p class="center wrap" data-testid="for">{q.description}</p> : null}
+              {high ? (
+                <p class="hint error center" data-testid="high-fee">
+                  {high}
+                </p>
+              ) : null}
+            </>
+          }
+          rows={
+            <>
+              <Line label="From" value={<Host url={q.hub} />} />
+              <Line label="Through" value={q.provider.name ?? <Host url={q.provider.url} />} testid="through" />
+            </>
+          }
+          foot={
+            <p class="quiet center wrap" data-testid="refund-wait">
+              If the provider declines or fails the payment, your sats come back by themselves, in about {blocksSpan(q.provider.refund_blocks, secs)}.
+            </p>
+          }
+          providers={advanced ? <Providers load={offers} /> : null}
+        />
       );
     }
     case "payout": {
       const q = step.quote;
-      const pay = () =>
-        attempt(async () => {
-          const paid = await core.call<Activity>("pay_out", { quote: q });
-          setStep({ at: "done", title: "On its way", line: `${sat(paid.amount_msat / 1000)} onchain`, waiting: true });
-        });
-      return <Review header={header} problem={problem} onPay={pay} amountMsat={q.amount * 1000} feeMsat={q.fee_msat} from={q.hub} />;
+      const pay = (): Promise<void> =>
+        attempt(
+          async () => {
+            const paid = await core.call<Activity>("pay_out", { quote: q });
+            setStep({ at: "done", title: `Sending ${msat(paid.amount_msat)}`, line: `Arrives in ${arrives(q.depth, secs)}`, progress: paid });
+          },
+          pay,
+          async () => payoutStep(q.address, step.asked, true),
+        );
+      const offers = async () =>
+        (await core.call<PayoutQuote[]>("payout_offers", { address: q.address, amount: step.asked, hub: q.hub })).map((o) => ({
+          ...payoutOffer(o, q.provider),
+          choose: () => setStep({ at: "payout", quote: o, asked: step.asked }),
+        }));
+      return (
+        <Review
+          header={header}
+          problem={problem}
+          onPay={pay}
+          action="Send"
+          amountMsat={q.amount * 1000}
+          feeMsat={q.fee_msat}
+          arrives={arrives(q.depth, secs).replace(/^./, (c) => c.toUpperCase())}
+          parts={payoutFee(q.amount * 1000, q.fee_msat, q.lock_fee_msat, q.provider_fee_msat, q.claim_fee * 1000, true)}
+          to={q.address === own ? "This wallet" : shortAddress(q.address)}
+          rows={several ? <Line label="From" value={<Host url={q.hub} />} /> : null}
+          providers={advanced ? <Providers load={offers} /> : null}
+        />
+      );
     }
+    case "ask":
+      return (
+        <main class="page" data-testid="send-ask">
+          {header}
+          <Outcome mark="waiting" title={step.title}>
+            <p class="line-text pre" data-testid="ask">
+              {step.why}
+            </p>
+            <Button label={step.action} onClick={step.act} testid="confirm" />
+            <Button label="Cancel" kind="quiet" onClick={back} testid="cancel" />
+          </Outcome>
+          {problem}
+        </main>
+      );
     case "trust":
       return (
         <main class="page" data-testid="send-trust">
@@ -232,10 +503,11 @@ export function Send() {
         <main class="page" data-testid="send-done">
           {header}
           <Outcome mark={step.waiting ? "waiting" : "done"} title={step.title} line={step.line} cheer>
-            {step.kept ? <p class="line-text">Kept at their hub for them to collect</p> : null}
+            {step.kept ? <p class="line-text">They collect it from the hub. If they can't, hand them this</p> : null}
             {step.handover != null ? (
               <Group title="Hand this to the payee">
                 <div class="stack">
+                  {step.handover.length <= 1500 ? <Qr text={step.handover} /> : null}
                   <Copy text={step.handover} testid="handover" />
                   <HandoverActions id={step.id ?? "payment"} text={step.handover} />
                 </div>
@@ -243,35 +515,55 @@ export function Send() {
             ) : null}
             {step.code ? <SaveContact code={step.code} /> : null}
             <Button label="Done" onClick={back} testid="done" />
+            {step.progress ? (
+              <Button label="See progress" kind="quiet" onClick={() => router.replace({ page: "details", sub: `${step.progress!.kind}:${step.progress!.id}` })} testid="see-progress" />
+            ) : null}
           </Outcome>
         </main>
       );
   }
 }
 
+/** A payment to confirm, as Android's Confirm: how much, what it costs and when it arrives, the button, `providers` under it. */
 function Review(props: {
   header: preact.JSX.Element;
   problem: preact.JSX.Element | null;
   onPay: () => Promise<void>;
   amountMsat: number;
   feeMsat: number;
-  /** The hub's URL. */
-  from: string;
+  arrives: string;
+  action?: string;
+  /** Under the amount. */
+  head?: preact.ComponentChildren;
+  /** Whom or where to, first of the facts. */
+  to?: string;
+  /** What the fee is made of, if known. */
+  parts?: ReturnType<typeof invoiceFee>;
+  /** The facts after what it costs. */
+  rows?: preact.ComponentChildren;
+  /** Under the facts. */
+  foot?: preact.ComponentChildren;
+  providers?: preact.ComponentChildren;
   children?: preact.ComponentChildren;
 }) {
   return (
     <main class="page" data-testid="send-review">
       {props.header}
       <Figures sats={satsOf(props.amountMsat)} testid="review-amount" />
+      {props.head}
       <Group>
-        <Line label="Fee" value={feeOf(props.feeMsat, props.amountMsat)} testid="fee" />
-        <Line label="Total" value={msat(props.amountMsat + props.feeMsat)} testid="total" />
-        <Line label="From" value={<Host url={props.from} />} />
+        {props.to ? <Line label="To" value={props.to} testid="to" /> : null}
+        <FeeLine label="Fee" fee={props.feeMsat} amount={props.amountMsat} parts={props.parts} testid="fee" />
+        {props.feeMsat > 0 ? <Line label="Total" value={msat(props.amountMsat + props.feeMsat)} testid="total" /> : null}
+        <Line label="Arrives" value={props.arrives} testid="arrives" />
+        {props.rows}
         {props.children}
       </Group>
+      {props.foot}
+      {props.providers}
       {props.problem}
       <Actions>
-        <Button label="Pay" onClick={props.onPay} testid="pay" />
+        <Button label={props.action ?? "Pay"} onClick={props.onPay} testid="pay" />
       </Actions>
     </main>
   );

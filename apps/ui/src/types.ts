@@ -146,6 +146,15 @@ export interface PayQuote {
   trusted: boolean;
 }
 
+/** One way of paying a code: through each swap provider that could (`pay_offers`), none for a plain payment. */
+export interface PayOffer {
+  provider: string | null;
+  provider_name: string | null;
+  /** The wallet swapped through it before. */
+  known: boolean;
+  quote: PayQuote;
+}
+
 export interface Paid {
   id: string;
   amount_msat: number;

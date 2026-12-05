@@ -6,10 +6,14 @@
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useAnswer, useCore, useDesktop, useHostState } from "./app";
+import { ExplorerLink } from "./explorer";
+import { FeeLine } from "./fee-sheet";
+import { setupCost } from "./fees";
 import { digits, host, msat, sat, shortHost } from "./format";
 import { Button, Copy, Entry, Field, Group, Info, Line, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
+import { FIXED_PART, bitcoinLink, explorerAddressLink, sendSub } from "./send-logic";
 import {
   FIRST_DEPOSIT,
   SETUP_STEPS,
@@ -20,7 +24,6 @@ import {
   consentProblem,
   cover,
   costOf,
-  costShare,
   depositSplit,
   exitNeedsYou,
   exitSays,
@@ -247,7 +250,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
               {!here.failed ? (
                 cost ? (
                   <>
-                    <Line label="Cost" value={sat(cost.cost)} quiet={costShare(c.cap, cost.cost)} />
+                    <FeeLine label="Cost" fee={cost.cost * 1000} amount={c.cap * 1000} value={sat(cost.cost)} parts={setupCost(c.cap, cost.cost)} testid="contract-cost" />
                     {cost.reserve > 0 ? <Line label="Reserve, stays yours" value={sat(cost.reserve)} testid="contract-reserve" /> : null}
                   </>
                 ) : (
@@ -301,6 +304,8 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
 /** A vault's lock and the rest of what was signed; once `ended`, as it was. */
 function Layout(props: { info: ContractInspection; ended: boolean }) {
   const { info } = props;
+  const network = useHostState()?.network ?? null;
+  const link = explorerAddressLink(network, info.address);
   const [technical, setTechnical] = useState(false);
   const parts = [
     ["Payout pool", info.payout_pool, "pool"],
@@ -329,6 +334,7 @@ function Layout(props: { info: ContractInspection; ended: boolean }) {
   return (
     <>
       {props.ended ? null : lock}
+      {link ? <ExplorerLink label="View vault onchain" url={link} testid="contract-explorer" /> : null}
       <button class="link" onClick={() => setTechnical(!technical)} data-testid="contract-technical">
         {technical ? "Hide technical details" : "Technical details"}
       </button>
@@ -389,6 +395,7 @@ function Forced(props: { r: Recovery; advanced: boolean; height: number; secs: n
 function EndSheet(props: { c: Contract; height: number; secs: number; close: () => void }) {
   const { c } = props;
   const core = useCore();
+  const router = useRouter();
   const holdings = useAnswer<Holding[]>("holdings");
   const { failure, run } = useAction();
   const held = Math.floor(((holdings?.find((h) => h.hub === c.hub)?.available_msat ?? 0) / 1000));
@@ -414,6 +421,17 @@ function EndSheet(props: { c: Contract; height: number; secs: number; close: () 
         }}
         testid="end-close"
       />
+      {held > 0 ? (
+        <Button
+          label={`Cash out ${sat(held)} first`}
+          kind="quiet"
+          onClick={() => {
+            props.close();
+            router.push({ page: "send", sub: sendSub({ cashOut: c.hub }) });
+          }}
+          testid="end-cash-out"
+        />
+      ) : null}
       <Button label="Not now" kind="quiet" onClick={props.close} />
     </Sheet>
   );
@@ -604,7 +622,7 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
         <>
           <Line label="Covers up to" value={sat(q.cap)} testid="quote-cap" />
           <Line label="For" value={blocksSpanOf(q.protects_for)} testid="quote-for" />
-          <Line label="Cost" value={sat(q.price)} quiet={costShare(q.cap, q.price)} testid="quote-price" />
+          <FeeLine label="Cost" fee={q.price * 1000} amount={q.cap * 1000} value={sat(q.price)} parts={setupCost(q.cap, q.price)} testid="quote-price" />
           <Line label="Takes" value={`${SETUP_TAKES} · ${(q.download / 1_000_000).toFixed(1)} MB`} />
           {q.mock ? <p class="hint error">{MOCK}</p> : null}
           {q.coin !== null ? (
@@ -621,7 +639,19 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
               <Say text="Paid from one onchain coin you hold, spent whole, and none you hold pays for it." />
               <Say text={PAY_WITH_NOTES} />
               {act.failure ? <Problem title="Couldn't get the quote" failure={act.failure} /> : null}
-              <Button label={`Pay ${sat(q.price + 1000)} from notes`} onClick={async () => { const p = await act.run(() => core.call<PaidContractQuote>("paid_contract_quote", { hub: props.hub })); if (p) setPaid(p); }} testid="pay-with-notes" />
+              <Button label={`Pay ${sat(q.price + FIXED_PART)} from notes`} onClick={async () => { const p = await act.run(() => core.call<PaidContractQuote>("paid_contract_quote", { hub: props.hub })); if (p) setPaid(p); }} testid="pay-with-notes" />
+              <Say text="Or cash out to yourself first, then protect." />
+              <Button
+                label={`Cash out ${sat(q.price + FIXED_PART)}`}
+                kind="quiet"
+                onClick={async () => {
+                  const own = await act.run(() => core.call<string>("bitcoin_address"));
+                  if (own === undefined) return;
+                  props.close();
+                  router.push({ page: "send", sub: sendSub({ link: bitcoinLink(own, q.price + FIXED_PART), own }) });
+                }}
+                testid="cash-out-first"
+              />
             </>
           )}
         </>
