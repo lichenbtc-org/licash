@@ -27,9 +27,15 @@ describe("the web wallet's payment details", () => {
     }
   });
 
-  test("identities stay off the web until its core has their calls", async () => {
+  test("identities are on with contacts, and the core answers their calls", async () => {
     const page = await Bun.file("src/identities.tsx").text();
-    expect(page).toContain('core.caps.contacts && core.kind !== "web"');
+    expect(page).toContain("hasIdentities = (core: Core): boolean => core.caps.contacts;");
+    const dispatch = await Bun.file("../web/core/src/worker.rs").text();
+    const host = await Bun.file("../desktop/host/src/lib.rs").text();
+    for (const call of ["codes", "add_code", "extra_code", "ask_code_invoice_for", "follow_code_invoice"]) {
+      expect(dispatch).toContain(`"${call}" `);
+      expect(host).toContain(`"${call}" `);
+    }
   });
 
   test("Save contact is shown only where contacts are", async () => {

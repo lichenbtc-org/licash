@@ -18,6 +18,7 @@ use crate::{
     esplora::{self, Esplora},
     fetch::Fetch,
     health::{Bitcoin, Health},
+    identities,
     metadata::{self, Metadata, Stored},
     nostr_ops::Nostr,
     onchain,
@@ -26,6 +27,12 @@ use crate::{
 };
 
 const WALLET: &str = "/licash/wallet.sqlite";
+/// The files the browser's pool of SQLite files holds room for (each takes
+/// the space of its content only): the wallet's and the settings, and a
+/// wallet of its own for each identity, each with a journal while written.
+/// The pool grows to this when the page opens, if it is smaller: a wallet
+/// made before identities had room for six.
+const POOL_FILES: u32 = 64;
 const SETTINGS: &str = "/licash/web.sqlite";
 const NO_WALLET: &str = "no wallet is open";
 const NO_CHAIN: &str = "no chain source: name one in the settings";
@@ -44,6 +51,25 @@ impl Storage {
         match self {
             Self::Memory => "memory",
             Self::Opfs(_) => "opfs",
+        }
+    }
+
+    /// Delete the wallets of the identities of the wallet at `wallet`: those
+    /// the pool holds (every one, if the wallet was locked), else, in memory,
+    /// those numbered `known`.
+    fn delete_codes(&self, wallet: &str, known: &[u32]) -> Result<(), Failure> {
+        let dir = identities::files_of(wallet);
+        match self {
+            Self::Memory => known
+                .iter()
+                .try_for_each(|index| self.delete(&format!("{dir}{index}.sqlite"))),
+            Self::Opfs(pool) => {
+                // Names, journals included, as the pool lists them.
+                for name in pool.list().into_iter().filter(|n| n.starts_with(&dir)) {
+                    pool.delete_db(&name).map_err(Failure::failed)?;
+                }
+                Ok(())
+            }
         }
     }
 
@@ -268,6 +294,7 @@ pub async fn storage() -> String {
     let cfg = OpfsSAHPoolCfgBuilder::new()
         .directory("licash")
         .clear_on_init(false)
+        .initial_capacity(POOL_FILES)
         .build();
     let storage = match sahpool::install::<WasmOsCallback>(&cfg, true).await {
         Ok(pool) => Storage::Opfs(pool),
@@ -836,7 +863,13 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "erase" true (confirm: String) => {
             if confirm != "erase" { return Err(Failure::invalid("type erase to confirm")); }
             let storage = storage_mode()?;
+            // The wallets of its identities go with it.
+            let codes = current_wallet()
+                .ok()
+                .and_then(|wallet| wallet.codes().ok())
+                .map_or_else(Vec::new, |codes| codes.into_iter().map(|c| c.index).collect());
             WORKER.with_borrow_mut(Worker::close);
+            storage.delete_codes(WALLET, &codes)?;
             storage.delete(SETTINGS)?;
             storage.delete(WALLET)?;
         };
@@ -957,12 +990,22 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
                 &provider, Msat::from_msat(max_fee_msat), Msat::from_msat(lock_fee_msat)).await?
         };
         "ask_invoice" true (amount_msat: u64, memo: Option<String>) =>
-            ops::ask_invoice(w()?.as_ref(), &providers(), Msat::from_msat(amount_msat), memo, false).await?;
+            ops::ask_invoice(w()?.as_ref(), &providers(), Msat::from_msat(amount_msat), memo, false, None).await?;
         "ask_invoice_for" true (invoiced_msat: u64, memo: Option<String>) =>
-            ops::ask_invoice(w()?.as_ref(), &providers(), Msat::from_msat(invoiced_msat), memo, true).await?;
+            ops::ask_invoice(w()?.as_ref(), &providers(), Msat::from_msat(invoiced_msat), memo, true, None).await?;
+        "ask_code_invoice_for" true (index: u32, invoiced_msat: u64, memo: Option<String>) =>
+            ops::ask_invoice(w()?.as_ref(), &providers(), Msat::from_msat(invoiced_msat), memo, true, Some(index)).await?;
+        "follow_code_invoice" true (index: u32, hash: String) => {
+            let wallet = w()?;
+            ops::invoice_now(wallet.as_ref(), wallet.follow_code_invoice(index, &hash).await, Some(index))?
+        };
+        "codes" false () => identities::codes(w()?.as_ref())?;
+        "add_code" true (label: String) => identities::add_code(w()?.as_ref(), &label).await?;
+        "extra_code" false (index: u32, amount_msat: Option<u64>) =>
+            identities::extra_code(w()?.as_ref(), index, amount_msat)?;
         "follow_invoice" true (hash: String) => {
             let wallet = w()?;
-            ops::invoice_now(wallet.as_ref(), wallet.follow_invoice(&hash).await)?
+            ops::invoice_now(wallet.as_ref(), wallet.follow_invoice(&hash).await, None)?
         };
         "lnurl_pay" false (text: String) => LnurlPay::from(w()?.lnurl_pay_request(&text).await?);
         "lnurl_invoice" false (pay: LnurlPay, amount_msat: u64) =>

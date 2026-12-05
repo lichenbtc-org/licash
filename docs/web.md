@@ -142,6 +142,9 @@ and what it cannot:
   `wss:` and `ws://*.onion`, as relays are.
 - **Clickjacking and window tricks**: `frame-ancestors 'none'`,
   `Cross-Origin-Opener-Policy: same-origin`.
+- **Device access**: `Permissions-Policy` withholds every capability the
+  wallet does not use; the camera is allowed to the page's own origin
+  alone, for reading QR codes, and only once asked for.
 - **Leaks**: no referrer, no cookies or credentials sent to hubs and
   providers, answers capped in size and time.
 - **At rest**: the seed is sealed with the password; the database is not.

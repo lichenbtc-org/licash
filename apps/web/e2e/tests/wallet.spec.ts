@@ -240,6 +240,42 @@ test("5b. the contacts are kept with the wallet", async () => {
   await expect(a.getByTestId("activity").first()).toContainText("To Bob");
 });
 
+test("5c. an anonymous identity is paid, and the payment shows in its history", async () => {
+  test.setTimeout(6 * MINUTE);
+  const before = await balanceOf(b);
+  await b.getByTestId("to-receive").click();
+  await b.getByTestId("which-code").click();
+  await b.getByTestId("new-code").click();
+  await b.getByTestId("code-label").fill("Shop");
+  await b.getByTestId("create-code").click();
+  await expect(b.getByTestId("which-code")).toContainText("Shop", { timeout: MINUTE });
+  await expect
+    .poll(async () => (await b.getByTestId("address").textContent()) ?? "", { timeout: MINUTE })
+    .not.toBe(bobCode);
+  const code = (await b.getByTestId("address").textContent()) ?? "";
+  expect(code.length).toBeGreaterThan(20);
+  await b.getByTestId("back").click();
+
+  await a.getByRole("button", { name: "Home" }).click();
+  await a.getByTestId("to-send").click();
+  await a.getByTestId("pay-to").fill(code);
+  await a.getByTestId("continue").click();
+  await a.getByTestId("amount").fill("1000");
+  await a.getByTestId("review").click();
+  await expect(a.getByTestId("send-review")).toBeVisible({ timeout: MINUTE });
+  await a.getByTestId("pay").click();
+  await expect(a.getByTestId("send-done")).toBeVisible({ timeout: 2 * MINUTE });
+  await a.getByTestId("done").click();
+
+  // Collected at the code's own wallet, paid on to the wallet's: its balance, less a fee.
+  await expect.poll(async () => (await balanceOf(b)) - before, { timeout: 4 * MINUTE }).toBeGreaterThan(900);
+  await expect(b.getByTestId("activity").first()).toContainText("Shop", { timeout: MINUTE });
+  await b.getByTestId("activity").first().click();
+  await expect(b.getByTestId("details")).toBeVisible();
+  await expect(b.getByTestId("code")).toBeVisible();
+  await b.getByTestId("back").click();
+});
+
 test("6. a wallet open in a tab is not opened in another", async () => {
   const second = await alice.newPage();
   await second.goto("/");

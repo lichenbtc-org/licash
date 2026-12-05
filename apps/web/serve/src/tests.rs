@@ -63,7 +63,7 @@ fn assert_policy(response: &Response, csp: &str) {
         ("x-frame-options", "DENY"),
         (
             "permissions-policy",
-            "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()",
+            "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()",
         ),
         ("cache-control", "no-cache"),
     ] {

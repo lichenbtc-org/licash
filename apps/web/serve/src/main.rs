@@ -212,7 +212,7 @@ fn router(args: Args) -> Result<Router> {
         (header::HeaderName::from_static("cross-origin-resource-policy"), HeaderValue::from_static("same-origin")),
         (header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")),
         (header::HeaderName::from_static("permissions-policy"), HeaderValue::from_static(
-            "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()",
+            "camera=(self), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()",
         )),
         (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
     ]);

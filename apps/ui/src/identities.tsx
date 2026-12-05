@@ -21,8 +21,8 @@ export const SEPARATE_WORDS =
 /** The most characters of an identity's name, as the wallet takes it. */
 export const MAX_LABEL = 40;
 
-/** Whether this core has identities. The desktop host does; the web core gains the calls later: change this one line then. */
-export const hasIdentities = (core: Core): boolean => core.caps.contacts && core.kind !== "web";
+/** Whether this core has identities: the desktop host and the web core both do, with contacts. */
+export const hasIdentities = (core: Core): boolean => core.caps.contacts;
 
 /** What is typed as an identity's name: its words one space apart, null if blank. */
 export function labelOf(typed: string): string | null {

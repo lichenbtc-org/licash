@@ -11,7 +11,9 @@ use web_time::Instant;
 
 use std::collections::HashMap;
 
-use crate::{fetch::Fetch, health::Looked, history::history, nostr_ops::Nostr, onchain, views::*};
+use crate::{
+    fetch::Fetch, health::Looked, history::history, identities, nostr_ops::Nostr, onchain, views::*,
+};
 
 pub type WebWallet = Wallet<Fetch>;
 pub const NO_PAYER: &str = "no swap provider pays Lightning invoices from a hub you trust now";
@@ -233,10 +235,22 @@ pub async fn collect(
         }
     }
     let notes = wallet.payment_notes()?;
+    // What the wallet's extra codes took and paid on to it, as the Android
+    // core tells it: the lines of the payments taken at a code, rather than
+    // those they paid on.
+    let codes = &inbox.codes;
+    let (at_codes, swept) = if codes.received.is_empty() && codes.swept.is_empty() {
+        Default::default()
+    } else {
+        identities::code_lines(wallet)?
+    };
+    let taken: Vec<&String> = codes.received.iter().map(|(_, r)| &r.id).collect();
     let received = inbox
         .received
         .iter()
+        .filter(|r| !swept.contains(&r.id))
         .map(|r| received_activity(r, notes.get(&r.id)))
+        .chain(at_codes.into_iter().filter(|a| taken.contains(&&a.id)))
         .collect();
     Ok((received, errors, looked))
 }
@@ -352,6 +366,7 @@ pub async fn ask_invoice(
     amount: Msat,
     memo: Option<String>,
     exact: bool,
+    code: Option<u32>,
 ) -> Result<LightningInvoice, Failure> {
     let memo = memo
         .filter(|m| !m.trim().is_empty())
@@ -363,7 +378,10 @@ pub async fn ask_invoice(
             let Ok(offer) = wallet.receive_offer(provider, &hub).await else {
                 continue;
             };
+            // An invoice for an extra code asks `amount` of the payer, as the
+            // Android core does: its notes are made of what is left of it.
             if exact
+                && code.is_none()
                 && !offer
                     .info
                     .features
@@ -381,12 +399,15 @@ pub async fn ask_invoice(
                 continue;
             }
             let key = (offer.terms.fee.due(paid), !offer.notes);
-            if best.as_ref().is_none_or(|(cheapest, _, _)| key < *cheapest) {
-                best = Some((key, hub.clone(), provider.as_str()));
+            if best
+                .as_ref()
+                .is_none_or(|(cheapest, _, _, _)| key < *cheapest)
+            {
+                best = Some((key, hub.clone(), provider.as_str(), paid));
             }
         }
     }
-    let Some((_, hub, provider)) = best else {
+    let Some((_, hub, provider, paid)) = best else {
         let what = if exact {
             format!("an invoice of {amount}")
         } else {
@@ -396,7 +417,11 @@ pub async fn ask_invoice(
             "no swap provider takes {what} over Lightning at a hub you trust now"
         )));
     };
-    let result = if exact {
+    let result = if let Some(index) = code {
+        wallet
+            .invoice_at_code(index, provider, &hub, paid, memo.as_deref())
+            .await
+    } else if exact {
         wallet
             .invoice_exact_through(provider, &hub, amount.msat(), memo.as_deref(), None)
             .await
@@ -405,17 +430,22 @@ pub async fn ask_invoice(
             .invoice_through(provider, &hub, amount, memo.as_deref())
             .await
     };
-    invoice_now(wallet, result)
+    invoice_now(wallet, result, code)
 }
 
 pub fn invoice_now(
     wallet: &WebWallet,
     result: Result<licash_wallet::Invoice, Error>,
+    code: Option<u32>,
 ) -> Result<LightningInvoice, Failure> {
     match result {
         Ok(invoice) => Ok(lightning_invoice(&invoice, None)),
         Err(Error::Pending { id, reason }) => {
-            match wallet.invoices()?.iter().find(|i| i.hash == id) {
+            let invoices = match code {
+                Some(index) => wallet.code_invoices(index)?,
+                None => wallet.invoices()?,
+            };
+            match invoices.iter().find(|i| i.hash == id) {
                 Some(invoice) => Ok(lightning_invoice(invoice, Some(reason))),
                 None => Err(Failure::Pending { reason }),
             }

@@ -2,15 +2,15 @@
 //! Android core's (`licash_mobile::history`), so that the page reads the
 //! records the desktop host serializes, over what the web wallet has.
 //!
-//! The web wallet keeps no contracts, extra codes nor coins held aside for
-//! a challenge's fee: those parts are empty.
+//! The web wallet keeps no contracts nor coins held aside for a challenge's
+//! fee: those parts are empty. Its extra codes are its identities.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use licash_mobile::history::{self as mobile, DetailsParts, HistoryParts};
 use licash_wallet::{Transport, Wallet};
 
-use crate::{onchain, views::*};
+use crate::{identities, onchain, views::*};
 
 /// Everything paid and received, coins on Bitcoin not moved yet first, then
 /// the newest first; `times` are the times of the blocks of the coins found.
@@ -24,7 +24,7 @@ pub fn history<T: Transport>(
         aside: Vec::new(),
         returning: HashMap::new(),
         contracts: Vec::new(),
-        code_lines: (Vec::new(), HashSet::new()),
+        code_lines: identities::code_lines(wallet)?,
         funded: Vec::new(),
         refund_found: &refund_found,
     };
