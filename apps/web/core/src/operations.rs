@@ -1,0 +1,479 @@
+//! Notes and Lightning operations of the worker's open wallet.
+
+use licash_wallet::{Background, Error, Msat, Payable, PaymentCode, PaymentNote, Wallet};
+use serde_json::{json, Value};
+
+use crate::{fetch::Fetch, views::*};
+
+pub type WebWallet = Wallet<Fetch>;
+pub const NO_PAYER: &str = "no swap provider pays Lightning invoices from a hub you trust now";
+
+pub fn hubs(wallet: &WebWallet) -> Result<Vec<Hub>, Failure> {
+    Ok(wallet
+        .hubs()?
+        .into_iter()
+        .map(|(url, info)| Hub::of(url, &info, wallet.network()))
+        .collect())
+}
+
+pub async fn discover(wallet: &WebWallet, deploy: &[String]) -> Vec<FoundHub> {
+    let mut found = Vec::new();
+    for url in deploy {
+        if let Ok(info) = wallet.hub_info(url).await {
+            let name = url::Url::parse(url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned));
+            found.push(FoundHub {
+                name,
+                hub: Hub::of(url.clone(), &info, wallet.network()),
+            });
+        }
+    }
+    found
+}
+
+pub fn balance(wallet: &WebWallet) -> Result<Balance, Failure> {
+    let mut balance = Balance::default();
+    for hub in wallet.balance()? {
+        balance.notes_msat = balance.notes_msat.saturating_add(hub.available.msat());
+        balance.notes_pending_msat = balance
+            .notes_pending_msat
+            .saturating_add(hub.pending.msat());
+    }
+    Ok(balance)
+}
+
+pub fn history(wallet: &WebWallet) -> Result<Vec<Activity>, Failure> {
+    let me = wallet.address();
+    let notes = wallet.payment_notes()?;
+    let mut history = Vec::new();
+    for sent in wallet.sends()? {
+        let kind = if sent.is_optimization(&me) {
+            Kind::Optimized
+        } else if sent.payee != me {
+            Kind::Sent
+        } else {
+            continue;
+        };
+        let (state, detail) = match sent.state {
+            licash_wallet::State::Done => (Stage::Done, sent.hub),
+            licash_wallet::State::Abandoned(why) => (Stage::Failed, why),
+            _ => (Stage::Pending, sent.hub),
+        };
+        let memo = notes.get(&sent.id).and_then(|n| n.text.clone());
+        history.push(Activity {
+            id: sent.id,
+            kind,
+            state,
+            amount_msat: sent.amount.msat(),
+            fee_msat: sent.fee.msat(),
+            detail,
+            at: Some(sent.created_at),
+            memo,
+            from: None,
+            code: None,
+        });
+    }
+    let invoices = wallet.invoices()?;
+    let locks: std::collections::HashSet<_> =
+        invoices.iter().filter_map(|i| i.lock.as_ref()).collect();
+    history.extend(
+        wallet
+            .receipts()?
+            .iter()
+            .filter(|r| !locks.contains(&r.id))
+            .map(|r| received_activity(r, notes.get(&r.id))),
+    );
+    history.extend(
+        invoices
+            .iter()
+            .filter(|i| i.lock.is_some())
+            .map(invoice_activity),
+    );
+    for lock in wallet.locks()? {
+        if let Some(invoice) = lock
+            .invoice
+            .as_ref()
+            .or_else(|| lock.via.as_ref().map(|v| &v.invoice))
+        {
+            history.push(lightning_activity(&lock, invoice));
+        }
+    }
+    history.sort_by_key(|activity| (activity.at.is_some(), std::cmp::Reverse(activity.at)));
+    Ok(history)
+}
+
+pub fn payment_code(wallet: &WebWallet, amount_msat: Option<u64>) -> Result<Code, Failure> {
+    let hubs = wallet
+        .hubs()?
+        .into_iter()
+        .map(|(url, _)| url)
+        .collect::<Vec<_>>();
+    let mut code = wallet.payment_code(&hubs)?;
+    code.amount = amount_msat.filter(|n| *n != 0).map(Msat::from_msat);
+    Ok(code.into())
+}
+
+fn pay_at(
+    wallet: &WebWallet,
+    text: &str,
+    amount_msat: Option<u64>,
+) -> Result<(PaymentCode, String, Msat), Failure> {
+    let code: PaymentCode = text.trim().parse().map_err(Failure::invalid)?;
+    code.check(wallet.network()).map_err(Failure::invalid)?;
+    let amount = match (amount_msat.map(Msat::from_msat), code.amount) {
+        (Some(amount), Some(asked)) if amount != asked => {
+            return Err(Failure::invalid(format!(
+                "the code asks for {asked}, not {amount}"
+            )));
+        }
+        (Some(amount), _) | (None, Some(amount)) => amount,
+        (None, None) => return Err(Failure::invalid("how much to pay: the code does not say")),
+    };
+    if let Some(licash) = &code.licash {
+        if let Some(hub) = wallet.hub_to_pay(licash, amount)? {
+            return Ok((code, hub, amount));
+        }
+    }
+    let none = format!("no hub it names is one trusted holding {amount} and the fee");
+    let onchain = code.silent.as_ref().map(ToString::to_string).or_else(|| {
+        code.address
+            .as_ref()
+            .map(|a| a.assume_checked_ref().to_string())
+    });
+    Err(Failure::invalid(onchain.map_or_else(
+        || none.clone(),
+        |to| format!("{none}: pay {to} on Bitcoin"),
+    )))
+}
+
+pub fn pay_quote(
+    wallet: &WebWallet,
+    code: &str,
+    amount_msat: Option<u64>,
+) -> Result<PayQuote, Failure> {
+    let (_, hub, amount) = pay_at(wallet, code, amount_msat)?;
+    let fee = wallet.send_fee(&hub, amount)?;
+    Ok(PayQuote {
+        hub,
+        amount_msat: amount.msat(),
+        fee_msat: fee.msat(),
+        trusted: true,
+        ..PayQuote::default()
+    })
+}
+
+pub async fn pay(
+    wallet: &WebWallet,
+    text: &str,
+    amount_msat: Option<u64>,
+    note: Option<String>,
+    share: Option<u32>,
+) -> Result<Paid, Failure> {
+    if share.is_some_and(|share| share != 0) {
+        return Err(Failure::invalid(
+            "extra payment codes are not in the web wallet",
+        ));
+    }
+    let (code, hub, amount) = pay_at(wallet, text, amount_msat)?;
+    let code = code
+        .licash
+        .ok_or_else(|| Failure::invalid("not a Licash code"))?;
+    let text = note
+        .filter(|n| !n.trim().is_empty())
+        .as_deref()
+        .map(licash_wallet::note_text)
+        .transpose()?;
+    let paid = wallet
+        .pay_code_saying(&hub, &code, amount, &PaymentNote { text, from: None })
+        .await?;
+    let handover = if paid.kept {
+        None
+    } else {
+        Some(serde_json::to_string(&paid.payment).map_err(Failure::failed)?)
+    };
+    Ok(Paid {
+        id: paid.id,
+        amount_msat: amount.msat(),
+        hub,
+        kept: paid.kept,
+        handover,
+        ..Paid::default()
+    })
+}
+
+pub async fn receive(wallet: &WebWallet, payment: &str, trust: bool) -> Result<Activity, Failure> {
+    let payment: licash_api::Payment =
+        serde_json::from_str(payment.trim()).map_err(|_| Failure::invalid("not a payment"))?;
+    let received = match wallet.receive(&payment) {
+        Err(Error::UnknownHub(url)) if trust => {
+            wallet.add_hub(&url).await?;
+            wallet.receive(&payment)?
+        }
+        received => received?,
+    };
+    let _ = wallet.unlink().await;
+    Ok(received_activity(
+        &received,
+        wallet.payment_note(&received.id)?.as_ref(),
+    ))
+}
+
+pub async fn collect(wallet: &WebWallet) -> Result<(Vec<Activity>, Vec<String>), Failure> {
+    if wallet.hubs()?.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let inbox = wallet.collect_inbox().await?;
+    let mut errors: Vec<_> = inbox
+        .failed
+        .into_iter()
+        .map(|(hub, reason)| format!("{hub}: {reason}"))
+        .collect();
+    if !inbox.received.is_empty() {
+        if let Err(error) = wallet.unlink().await {
+            errors.push(error.to_string());
+        }
+    }
+    let notes = wallet.payment_notes()?;
+    let received = inbox
+        .received
+        .iter()
+        .map(|r| received_activity(r, notes.get(&r.id)))
+        .collect();
+    Ok((received, errors))
+}
+
+pub async fn invoice_offers(
+    wallet: &WebWallet,
+    providers: &[String],
+    invoice: &Payable,
+) -> Result<Vec<InvoiceQuote>, Failure> {
+    let mut offers = Vec::new();
+    for balance in wallet.balance()? {
+        if balance.available <= invoice.amount {
+            continue;
+        }
+        for provider in providers {
+            if let Ok(quote) = wallet
+                .invoice_quote_via(provider, &balance.hub, &invoice.request, Msat::MAX)
+                .await
+            {
+                offers.push(InvoiceQuote {
+                    hub: balance.hub.clone(),
+                    amount_msat: invoice.amount.msat(),
+                    fee_msat: quote.costs().msat(),
+                    description: invoice.description.clone(),
+                    provider: ViaProvider {
+                        url: provider.clone(),
+                        name: None,
+                        fee_msat: quote.fee.msat(),
+                        lock_fee_msat: quote.lock_fee.msat(),
+                        refund_blocks: quote.refund_blocks,
+                    },
+                });
+            }
+        }
+    }
+    offers.sort_by_key(|o| o.fee_msat);
+    if offers.is_empty() {
+        return Err(Failure::invalid(NO_PAYER));
+    }
+    Ok(offers)
+}
+
+pub async fn pay_invoice(
+    wallet: &WebWallet,
+    providers: &[String],
+    invoice: &Payable,
+    hub: &str,
+    provider: &str,
+    max_fee: Msat,
+    lock_fee: Msat,
+) -> Result<Activity, Failure> {
+    let most = max_fee.saturating_add(lock_fee);
+    let locked = || -> Result<Vec<String>, Failure> {
+        Ok(wallet.locks()?.into_iter().map(|lock| lock.id).collect())
+    };
+    let before = locked()?;
+    let error = match wallet
+        .pay_invoice_via_within(provider, hub, &invoice.request, max_fee, Some(most))
+        .await
+    {
+        Ok(lock) => return Ok(lightning_activity(&lock, &invoice.request)),
+        Err(error) => error,
+    };
+    if matches!(error, Error::FeeRose { .. }) || locked()? != before {
+        return Err(error.into());
+    }
+    let offers = invoice_offers(wallet, providers, invoice)
+        .await
+        .unwrap_or_default();
+    for other in offers {
+        if other.fee_msat > most.msat() || (other.provider.url == provider && other.hub == hub) {
+            continue;
+        }
+        let maximum = Msat::from_msat(other.provider.fee_msat);
+        match wallet
+            .pay_invoice_via_within(
+                &other.provider.url,
+                &other.hub,
+                &invoice.request,
+                maximum,
+                Some(most),
+            )
+            .await
+        {
+            Ok(lock) => return Ok(lightning_activity(&lock, &invoice.request)),
+            Err(error) if locked()? != before => return Err(error.into()),
+            Err(_) => {}
+        }
+    }
+    Err(error.into())
+}
+
+fn before_fee(fee: licash_api::Fee, total: Msat) -> Msat {
+    let (mut low, mut high) = (0, total.msat());
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        let amount = Msat::from_msat(mid);
+        if amount
+            .checked_add(fee.due(amount))
+            .is_some_and(|cost| cost <= total)
+        {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    Msat::from_msat(low)
+}
+
+pub async fn ask_invoice(
+    wallet: &WebWallet,
+    providers: &[String],
+    amount: Msat,
+    memo: Option<String>,
+    exact: bool,
+) -> Result<LightningInvoice, Failure> {
+    let memo = memo
+        .filter(|m| !m.trim().is_empty())
+        .map(|m| licash_api::memo(&m).map_err(|p| Failure::invalid(p.message)))
+        .transpose()?;
+    let mut best = None;
+    for (hub, _) in wallet.hubs()? {
+        for provider in providers {
+            let Ok(offer) = wallet.receive_offer(provider, &hub).await else {
+                continue;
+            };
+            if exact
+                && !offer
+                    .info
+                    .features
+                    .iter()
+                    .any(|f| f == licash_api::swaps::FEATURE_RECEIVE_EXACT)
+            {
+                continue;
+            }
+            let paid = if exact {
+                before_fee(offer.terms.fee, amount)
+            } else {
+                amount
+            };
+            if paid.is_zero() || !(offer.terms.min..=offer.max).contains(&paid) {
+                continue;
+            }
+            let key = (offer.terms.fee.due(paid), !offer.notes);
+            if best.as_ref().is_none_or(|(cheapest, _, _)| key < *cheapest) {
+                best = Some((key, hub.clone(), provider.as_str()));
+            }
+        }
+    }
+    let Some((_, hub, provider)) = best else {
+        let what = if exact {
+            format!("an invoice of {amount}")
+        } else {
+            amount.to_string()
+        };
+        return Err(Failure::invalid(format!(
+            "no swap provider takes {what} over Lightning at a hub you trust now"
+        )));
+    };
+    let result = if exact {
+        wallet
+            .invoice_exact_through(provider, &hub, amount.msat(), memo.as_deref(), None)
+            .await
+    } else {
+        wallet
+            .invoice_through(provider, &hub, amount, memo.as_deref())
+            .await
+    };
+    invoice_now(wallet, result)
+}
+
+pub fn invoice_now(
+    wallet: &WebWallet,
+    result: Result<licash_wallet::Invoice, Error>,
+) -> Result<LightningInvoice, Failure> {
+    match result {
+        Ok(invoice) => Ok(lightning_invoice(&invoice, None)),
+        Err(Error::Pending { id, reason }) => {
+            match wallet.invoices()?.iter().find(|i| i.hash == id) {
+                Some(invoice) => Ok(lightning_invoice(invoice, Some(reason))),
+                None => Err(Failure::Pending { reason }),
+            }
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn snapshot(wallet: &WebWallet) -> Result<Value, Failure> {
+    let invoices: Vec<_> = wallet
+        .invoices()?
+        .iter()
+        .map(|i| lightning_invoice(i, None))
+        .collect();
+    Ok(json!([
+        balance(wallet)?,
+        hubs(wallet)?,
+        history(wallet)?,
+        invoices
+    ]))
+}
+
+pub async fn round(wallet: &WebWallet, relearn: bool) -> (bool, Option<String>) {
+    let _background = Background::enter();
+    let mut errors = Vec::new();
+    let before = snapshot(wallet);
+    if relearn {
+        match wallet.hubs() {
+            Ok(hubs) => {
+                for (hub, _) in hubs {
+                    if let Err(error) = wallet.refresh_hub(&hub).await {
+                        errors.push(error.to_string());
+                    }
+                }
+            }
+            Err(error) => errors.push(error.to_string()),
+        }
+    }
+    let mut changed = false;
+    match wallet.resume().await {
+        Ok(resumed) => {
+            changed |= !resumed.paid.is_empty() || !resumed.abandoned.is_empty();
+            errors.extend(resumed.pending.into_iter().map(|(_, reason)| reason));
+        }
+        Err(error) => errors.push(error.to_string()),
+    }
+    match collect(wallet).await {
+        Ok((received, failed)) => {
+            changed |= !received.is_empty();
+            errors.extend(failed);
+        }
+        Err(error) => errors.push(error.to_string()),
+    }
+    match (before, snapshot(wallet)) {
+        (Ok(before), Ok(after)) => changed |= before != after,
+        (Err(error), _) | (_, Err(error)) => errors.push(error.to_string()),
+    }
+    (changed, (!errors.is_empty()).then(|| errors.join("\n")))
+}

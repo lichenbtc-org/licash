@@ -1,0 +1,110 @@
+//! How the wallet reaches hubs and providers from a worker: the browser's
+//! fetch, which goes where the page's content security policy lets it
+//! (and through Tor in Tor Browser). Each request gives up after
+//! [`TIMEOUT_MS`]; an answer larger than its bound is refused.
+
+use js_sys::Uint8Array;
+use licash_wallet::{Response, Transport};
+use send_wrapper::SendWrapper;
+use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{AbortController, Headers, RequestInit, WorkerGlobalScope};
+
+/// How long a request waits for its answer: an onion service's first
+/// request in Tor Browser may take half a minute to build its circuit.
+pub const TIMEOUT_MS: i32 = 60_000;
+
+/// The largest answer to an ordinary request, as licash-transport's.
+const MAX_ANSWER: usize = 4 << 20;
+
+#[derive(Clone, Copy, Default)]
+pub struct Fetch;
+
+impl Transport for Fetch {
+    fn request(
+        &self,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        SendWrapper::new(fetch(url.to_owned(), body, MAX_ANSWER))
+    }
+
+    fn download(
+        &self,
+        url: &str,
+        max: usize,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        SendWrapper::new(fetch(url.to_owned(), None, max))
+    }
+}
+
+fn scope() -> WorkerGlobalScope {
+    js_sys::global().unchecked_into()
+}
+
+fn said(e: JsValue) -> String {
+    e.as_string()
+        .or_else(|| {
+            e.dyn_ref::<js_sys::Error>()
+                .map(|e| String::from(e.message()))
+        })
+        .unwrap_or_else(|| format!("{e:?}"))
+}
+
+/// GET `url`, or POST `body` as JSON, its answer of up to `max` bytes.
+pub async fn fetch(url: String, body: Option<Vec<u8>>, max: usize) -> Result<Response, String> {
+    let init = RequestInit::new();
+    let headers = Headers::new().map_err(said)?;
+    headers.set("Accept", "application/json").map_err(said)?;
+    if let Some(body) = &body {
+        init.set_method("POST");
+        headers
+            .set("Content-Type", "application/json")
+            .map_err(said)?;
+        init.set_body(&Uint8Array::from(body.as_slice()));
+    }
+    init.set_headers(&headers);
+    // No cookies, no referrer: a hub learns nothing of the page or its
+    // other visits from a request.
+    init.set_credentials(web_sys::RequestCredentials::Omit);
+    init.set_referrer_policy(web_sys::ReferrerPolicy::NoReferrer);
+    let abort = AbortController::new().map_err(said)?;
+    init.set_signal(Some(&abort.signal()));
+    let stop = Closure::once(move || abort.abort());
+    let timer = scope()
+        .set_timeout_with_callback_and_timeout_and_arguments_0(
+            stop.as_ref().unchecked_ref(),
+            TIMEOUT_MS,
+        )
+        .map_err(said)?;
+    let answered = async {
+        let response = JsFuture::from(scope().fetch_with_str_and_init(&url, &init))
+            .await
+            .map_err(|e| format!("{url}: {}", said(e)))?;
+        let response: web_sys::Response = response.unchecked_into();
+        let length = response
+            .headers()
+            .get("Content-Length")
+            .ok()
+            .flatten()
+            .and_then(|n| n.parse::<usize>().ok());
+        if length.is_some_and(|n| n > max) {
+            return Err(format!("{url}: an answer larger than {max} bytes"));
+        }
+        let bytes = JsFuture::from(response.array_buffer().map_err(said)?)
+            .await
+            .map_err(|e| format!("{url}: {}", said(e)))?;
+        let bytes = Uint8Array::new(&bytes);
+        if bytes.length() as usize > max {
+            return Err(format!("{url}: an answer larger than {max} bytes"));
+        }
+        Ok(Response {
+            status: response.status(),
+            body: bytes.to_vec(),
+        })
+    }
+    .await;
+    scope().clear_timeout_with_handle(timer);
+    drop(stop);
+    answered
+}

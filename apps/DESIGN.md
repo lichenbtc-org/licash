@@ -1,6 +1,7 @@
 # Design
 
-How every Licash app looks and speaks: the Android app, the wallet CLI,
+How every Licash app looks and speaks: the Android app, the desktop app
+and web wallet, the wallet CLI,
 and the operators' commands and dashboards. Read this before changing what
 a person sees. The apps differ in medium, not in manners.
 
@@ -140,6 +141,28 @@ type in `ui/Theme.kt`. Use them; do not restyle a screen on its own.
 - **Tests read tags.** Every view the end-to-end test reads or taps has a
   `testTag` (sheets set `testTagsAsResourceId`); change a tag only with
   `apps/e2e/tests/app.rs`.
+
+## Desktop and web
+
+One view (`apps/ui`, Preact and TypeScript) for the desktop app and the
+web wallet, following the Android app's manners in a browser.
+
+- **One view, told what the wallet can do.** Screens ask the core's
+  capabilities (Tor, Bitcoin onchain, kept on disk, a password, swap
+  providers to manage), never which shell they run in. What a wallet
+  cannot do there is left out, not shown disabled.
+- **The same layout and words** as Android: a top bar, the subject, groups
+  of rows, then one primary button; `12,345 sat`; "Balance", "Hub",
+  "Licash address". Danger in red text, asking for what is undone to be
+  typed (`erase`) where nothing brings it back.
+- **Say where the money lives.** A wallet not kept on disk says "Not
+  saved" on Welcome and Home until it is closed. A payment handed over
+  rather than delivered says so, with the text to hand over.
+- **No HTML from data.** Text is set as text, never as markup: the web
+  page's policy (Trusted Types) refuses anything else, and the desktop's
+  view is the same code.
+- **Tests read `data-testid`s**; change one only with the tests that read
+  it (`apps/ui/test`, the web end-to-end test).
 
 ## Terminal
 

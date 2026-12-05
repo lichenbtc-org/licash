@@ -1,0 +1,117 @@
+# Web wallet reference
+
+The Licash wallet in a web page, for test networks only (Mutinynet,
+Signet, Regtest): the wallet library (`crates/licash-wallet`) compiled to
+WebAssembly (`apps/web/core`), run in a Web Worker under the view shared
+with the desktop app (`apps/ui`), served by a small static server that
+sets the page's security headers (`apps/web/serve`).
+
+It works from any recent browser, and from Tor Browser at its Standard
+security level (WebAssembly is off at Safer and Safest), where it reaches
+hubs and swap providers on onion services too.
+
+## What it does, and does not, yet
+
+- Hubs by URL, or from those the deploy names (`--hub`).
+- Licash addresses: a payment to one at a hub both wallets trust is kept
+  there for the payee, who collects it from the hub's inbox. A payment
+  the hub does not keep is shown to hand over (copy and send it).
+- Lightning: pay and receive through swap providers, the deploy's
+  (`--provider`) and the user's own (Settings, Swap providers). LNURL-pay.
+- No Nostr yet: no hubs or providers found there, no mailbox. Payments to
+  a payee at another hub, and payments mailed to this wallet, need the
+  desktop or Android app for now.
+- No Bitcoin onchain, vaults, deposits or payouts: they need a chain
+  source and long-running work a tab does not give.
+
+## Where it keeps the wallet
+
+In the browser's origin private file system (OPFS), through SQLite:
+
+- `licash/wallet.sqlite`: the wallet's database, as on Android, but
+  without its seed.
+- `licash/web.sqlite`: the seed, sealed with the password (Argon2id, then
+  XChaCha20-Poly1305 bound to the format and network), and the user's swap
+  providers.
+
+| Found at start | Shown | What it proves |
+| --- | --- | --- |
+| neither file | Welcome | nothing kept here yet |
+| sealed seed, wallet or not | Unlock | ours; an interrupted create resumes on unlock |
+| wallet without a sealed seed | Restore with the 24 words | the seed was never sealed, or lost; the words bring it back, nothing lost |
+| a `web.sqlite` this version does not read | the problem, and Erase | nothing is written over; only Erase removes it |
+
+Nothing is deleted or written over except by "Erase this wallet from this
+browser", which asks for the word `erase` to be typed. Restoring with the
+24 words over a kept wallet resets its password, if the words are that
+wallet's; other words are refused.
+
+Where OPFS is missing (Tor Browser, private windows, some Firefox
+versions), the wallet lives in the tab's memory only, and says so: "Not
+saved". Closing the tab loses what only it held.
+
+One tab at a time: a second tab of the same origin is refused (a Web
+Lock), as two live copies of a wallet can lose money.
+
+## What the 24 words bring back
+
+The wallet's keys. Not its balance at hubs (notes) or what is under way,
+which only its database holds: erasing the browser's site data loses
+them. Keep balances small.
+
+## Threat model
+
+A web wallet is as safe as the page that runs it. What it guards against,
+and what it cannot:
+
+- **The server is trusted.** Whoever serves the page (or takes over its
+  domain or TLS) can serve a page that takes the seed when it is
+  unlocked. This is the main reason it is for test networks. Serve it
+  yourself, or use the desktop app.
+- **Other sites** cannot read it: OPFS and the Web Lock belong to the
+  origin. Serve the wallet on its own origin, nothing else on it.
+- **Injected script** is stopped by the content security policy (only the
+  page's own scripts, no inline script or `eval`; WebAssembly allowed),
+  Trusted Types (only the worker's own URL is ever turned into script),
+  and the view never writing HTML from data. `connect-src` must allow any
+  `https:` origin and `http://*.onion`, as hubs and providers are any.
+- **Clickjacking and window tricks**: `frame-ancestors 'none'`,
+  `Cross-Origin-Opener-Policy: same-origin`.
+- **Leaks**: no referrer, no cookies or credentials sent to hubs and
+  providers, answers capped in size and time.
+- **At rest**: the seed is sealed with the password; the database is not.
+  Someone with the browser profile sees the history, and preimages and
+  keys of what is under way, but cannot spend without the password or
+  the words. A weak password falls to an offline guess: Argon2id slows
+  it, it does not stop it.
+- **In use**: an unlocked wallet is in the tab's memory; malware on the
+  computer or a malicious browser extension with access to the page can
+  read it. Lock it when done.
+- **Phishing**: a look-alike domain serving a look-alike page. Bookmark
+  the address; the onion address is announced with `Onion-Location`.
+- **Hubs and providers** are trusted as in every Licash wallet: no more,
+  no less.
+
+## Tor Browser
+
+- Onion hubs and providers are reached from the page as any other: an
+  `https://` page may fetch `http://*.onion`. Served as an onion service
+  itself (`--onion`, `Onion-Location`), the page stays within Tor.
+- Tor Browser keeps no OPFS: the wallet is "Not saved" there. Write the
+  24 words down before receiving anything.
+
+## Building and serving
+
+```sh
+apps/web/core/build.sh                 # wasm-bindgen output in apps/web/core/pkg
+cd apps/ui && bun install && bun run build.ts web   # the page in apps/ui/dist/web
+cargo run --manifest-path apps/Cargo.toml -p licash-web-serve -- \
+  --root apps/ui/dist/web --listen 127.0.0.1:8080 --network mutinynet
+```
+
+The wasm build needs the `wasm32-unknown-unknown` target, a clang that
+targets it, and `wasm-bindgen-cli` of the version in
+`apps/web/core/Cargo.lock`. `apps/web/serve/Dockerfile` builds all of it;
+`apps/web/serve/README.md` lists the server's flags and headers. Serve it
+behind TLS (or as an onion service): browsers give OPFS and Web Locks only
+to secure origins.

@@ -1,0 +1,63 @@
+[package]
+name = "licash-web"
+description = "The Licash wallet compiled to WebAssembly for a web page's worker: licash-wallet over fetch, kept in the origin's private file system."
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Its own workspace: built for wasm32-unknown-unknown, with the browser's
+# SQLite and file system; its views are tested natively.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+licash = { path = "../../../crates/licash" }
+licash-api = { path = "../../../crates/licash-api" }
+licash-wallet = { path = "../../../crates/licash-wallet" }
+bip39 = { version = "2.2", features = ["zeroize"] }
+argon2 = { version = "0.5", features = ["zeroize"] }
+chacha20poly1305 = "0.10"
+hex = "0.4"
+rand_core = { version = "0.6", features = ["getrandom"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+url = "2"
+zeroize = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
+send_wrapper = { version = "0.6", features = ["futures"] }
+sqlite-wasm-rs = "0.5.5"
+sqlite-wasm-vfs = "0.2"
+tokio = { version = "1.54", features = ["sync"] }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-time = "1"
+web-sys = { version = "0.3", features = [
+  "AbortController",
+  "AbortSignal",
+  "Headers",
+  "ReferrerPolicy",
+  "Request",
+  "RequestCredentials",
+  "RequestInit",
+  "RequestMode",
+  "Response",
+  "WorkerGlobalScope",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

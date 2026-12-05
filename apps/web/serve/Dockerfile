@@ -3,7 +3,7 @@
 FROM --platform=$BUILDPLATFORM rust:1-slim-trixie AS wasm
 WORKDIR /src
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends clang ca-certificates \
+    && apt-get install -y --no-install-recommends clang llvm ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && rustup target add wasm32-unknown-unknown
 COPY apps/web/core/Cargo.lock apps/web/core/Cargo.lock
