@@ -120,6 +120,58 @@ jobs:
         run: cargo fmt -- --check
       - working-directory: apps/desktop/app
         run: cargo clippy --locked -- -D warnings
+      # On a push to main or a beta tag, its installers (docs/desktop.md):
+      # unsigned unless the macOS signing secrets are set. A beta's tag
+      # names their files; none on main.
+      - if: github.event_name == 'push' && runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - if: github.event_name == 'push'
+        working-directory: apps/desktop/app
+        env:
+          NAME: licash-desktop-${{ startsWith(github.ref, 'refs/tags/beta-') && github.ref_name || 'main' }}
+          SIGN_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          SIGN_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          NOTARY_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          NOTARY_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          bun install --frozen-lockfile
+          out="$RUNNER_TEMP/desktop"
+          mkdir -p "$out"
+          case "$RUNNER_OS" in
+            Linux)
+              bun run tauri build --ci --bundles deb,rpm,appimage
+              cp target/release/bundle/deb/*.deb "$out/$NAME-linux-amd64.deb"
+              cp target/release/bundle/rpm/*.rpm "$out/$NAME-linux-x86_64.rpm"
+              cp target/release/bundle/appimage/*.AppImage "$out/$NAME-linux-x86_64.AppImage"
+              ;;
+            macOS)
+              # Tauri signs and notarizes when given its variables, only
+              # set when the secrets are.
+              if [ -n "$SIGN_CERTIFICATE" ]; then
+                export APPLE_CERTIFICATE="$SIGN_CERTIFICATE" APPLE_CERTIFICATE_PASSWORD="$SIGN_CERTIFICATE_PASSWORD" \
+                  APPLE_SIGNING_IDENTITY="$SIGN_IDENTITY"
+              fi
+              if [ -n "$NOTARY_ID" ]; then
+                export APPLE_ID="$NOTARY_ID" APPLE_PASSWORD="$NOTARY_PASSWORD" APPLE_TEAM_ID="$NOTARY_TEAM"
+              fi
+              bun run tauri build --ci --target universal-apple-darwin --bundles dmg
+              cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "$out/$NAME-macos-universal.dmg"
+              ;;
+            Windows)
+              bun run tauri build --ci --bundles msi,nsis
+              cp target/release/bundle/msi/*.msi "$out/$NAME-windows-x64.msi"
+              cp target/release/bundle/nsis/*-setup.exe "$out/$NAME-windows-x64-setup.exe"
+              ;;
+          esac
+          ls -la "$out"
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ runner.os }}
+          path: ${{ runner.temp }}/desktop
+          if-no-files-found: error
   # The end-to-end stack's own images (apps/e2e/docker-compose.yml: the
   # hub's runtime, swaps and the bridge), built once for e2e and the app's
   # jobs, which load them: each on a runner of its own, as one after
@@ -870,7 +922,7 @@ jobs:
   # The app signed: on the main-build prerelease, replaced on each push to
   # main; or, of a tag beta-<n>, on that beta's release, made once and kept.
   publish-app:
-    needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest]
+    needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest, desktop]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/beta-'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -886,6 +938,12 @@ jobs:
         with:
           name: app-release-unsigned
           path: ${{ runner.temp }}/app
+      # The desktop app's installers, released beside it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/app/desktop
       - name: Sign
         working-directory: ${{ runner.temp }}/app
         env:
@@ -903,7 +961,9 @@ jobs:
             --out "$APK" aligned.apk
           rm "$RUNNER_TEMP/release.p12"
           "$tools/apksigner" verify --print-certs "$APK"
-          sha256sum "$APK" > SHA256SUMS
+          mv desktop/* .
+          rmdir desktop
+          sha256sum "$APK" licash-desktop-* > SHA256SUMS
       - name: Release
         working-directory: ${{ runner.temp }}/app
         env:
@@ -915,17 +975,17 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/beta-* ]]; then
             gh release create "$GITHUB_REF_NAME" --prerelease --verify-tag --title "Licash $GITHUB_REF_NAME" \
               --notes "Built from $GITHUB_SHA, once CI passed. Its images are tagged $GITHUB_REF_NAME. Wallets, hubs and providers of one beta work together; see docs/releases.md." \
-              "$APK" SHA256SUMS
+              "$APK" licash-desktop-* SHA256SUMS
             exit 0
           fi
           # Replace the assets of the release in place, so the download link
           # never 404s between a delete and a create.
           notes="Built from $GITHUB_SHA on main, once CI passed. Replaced on each push to main."
           if gh release view main-build >/dev/null 2>&1; then
-            gh release upload main-build "$APK" SHA256SUMS --clobber
+            gh release upload main-build "$APK" licash-desktop-* SHA256SUMS --clobber
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/main-build" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             gh release edit main-build --notes "$notes"
           else
             gh release create main-build --prerelease --target "$GITHUB_SHA" --title "main (rolling)" \
-              --notes "$notes" "$APK" SHA256SUMS
+              --notes "$notes" "$APK" licash-desktop-* SHA256SUMS
           fi

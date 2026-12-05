@@ -1,0 +1,11 @@
+{
+  "name": "licash-desktop-app",
+  "private": true,
+  "description": "Tauri's CLI, pinned, to bundle the desktop app's installers (docs/desktop.md).",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

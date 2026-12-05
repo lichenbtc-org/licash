@@ -14,6 +14,13 @@ publish = false
 name = "licash-desktop"
 path = "src/main.rs"
 
+# The view served from the app itself, as built into it: a production
+# build, as `cargo build` and `cargo install` make. Tauri's CLI turns it
+# off for `tauri dev`.
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

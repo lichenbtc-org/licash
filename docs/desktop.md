@@ -72,11 +72,32 @@ copies of one wallet running at once can lose money.
 
 ```sh
 cd apps/ui && bun install && bun run build.ts desktop
-cd ../desktop/app && cargo run
+cd ../desktop/app && cargo run --release
 ```
 
+`cargo build` and `cargo install --path apps/desktop/app` make the app as
+released, with the view built into it (the `custom-protocol` feature, on
+by default). Build the view first, as above.
+
 On Linux, Tauri needs WebKitGTK and libsoup (`libwebkit2gtk-4.1-dev`,
-`libsoup-3.0-dev`, `librsvg2-dev` on Debian and Ubuntu). Installers are
-made with Tauri's CLI: `bunx @tauri-apps/cli@2 build` in
-`apps/desktop/app`. CI builds and lints the app on Linux, macOS and
-Windows.
+`libsoup-3.0-dev`, `librsvg2-dev` on Debian and Ubuntu;
+`webkit2gtk4.1-devel`, `libsoup3-devel`, `librsvg2-devel` on Fedora).
+
+Installers are made with Tauri's CLI, pinned in `package.json`, which
+builds the view itself:
+
+```sh
+cd apps/desktop/app && bun install && bun run tauri build --bundles deb,rpm,appimage
+```
+
+(`dmg` on macOS, `msi,nsis` on Windows.) CI builds and lints the app on
+Linux, macOS and Windows. On a push to main or a beta tag it makes the
+installers (`.deb`, `.rpm`, `.AppImage`, a universal `.dmg`, `.msi` and
+setup `.exe`) and releases them with the Android app (docs/releases.md),
+listed in the same `SHA256SUMS`.
+
+They are not signed by default: macOS asks to open them from the Finder's
+context menu, Windows SmartScreen warns. The `.dmg` is signed and
+notarized when the repository has the `APPLE_CERTIFICATE`,
+`APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` (and for
+notarizing `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`) secrets.
