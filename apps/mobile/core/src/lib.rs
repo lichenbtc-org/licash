@@ -76,7 +76,8 @@ pub fn block_seconds(network: Network) -> u32 {
 }
 
 /// What went wrong, as the app tells its user.
-#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[derive(Debug, thiserror::Error, uniffi::Error, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LicashError {
     /// Not something the wallet can do: as the user asked it, never.
     #[error("{reason}")]
