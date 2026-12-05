@@ -109,7 +109,7 @@ pub fn payment_code(wallet: &WebWallet, amount_msat: Option<u64>) -> Result<Code
         .into_iter()
         .map(|(url, _)| url)
         .collect::<Vec<_>>();
-    let mut code = wallet.payment_code(&hubs)?;
+    let mut code = without_mailbox(wallet.payment_code(&hubs)?);
     code.amount = amount_msat.filter(|n| *n != 0).map(Msat::from_msat);
     Ok(code.into())
 }

@@ -549,6 +549,16 @@ pub fn merge_providers(user: &[String], deploy: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// `code` without the wallet's Nostr mailbox, which the wallet's code names
+/// whenever a hub names relays: until the web wallet reads its mailbox,
+/// payers who mailed it payments would never see them collected.
+pub fn without_mailbox(mut code: PaymentCode) -> PaymentCode {
+    if let Some(licash) = code.licash.as_mut() {
+        licash.mailbox = None;
+    }
+    code
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -789,5 +799,36 @@ mod tests {
             merge_providers(&user, &deploy),
             ["one", "two", "three", "four"]
         );
+    }
+
+    #[test]
+    fn a_code_of_the_web_wallet_names_no_mailbox() {
+        use licash::address::OwnerKeys;
+        use licash_wallet::{HubId, LicashCode};
+        let code = PaymentCode {
+            address: None,
+            amount: None,
+            silent: None,
+            licash: Some(LicashCode {
+                network: ChainProfile::Core30DefaultRegtest,
+                address: OwnerKeys::from_seed(&[1; 32]).unwrap().address(),
+                mailbox: Some([7; 32]),
+                hubs: vec![HubId([1; 16])],
+                locations: vec![(HubId([1; 16]), "http://127.0.0.1:38338".into())],
+            }),
+        };
+        let stripped = without_mailbox(code.clone());
+        let (before, after) = (
+            code.licash.as_ref().unwrap(),
+            stripped.licash.as_ref().unwrap(),
+        );
+        assert_eq!(after.mailbox, None);
+        assert_eq!(
+            (&after.hubs, &after.locations),
+            (&before.hubs, &before.locations)
+        );
+        let read: PaymentCode = stripped.to_string().parse().unwrap();
+        assert_eq!(read.licash.unwrap().mailbox, None);
+        assert_ne!(stripped.to_string(), code.to_string());
     }
 }
