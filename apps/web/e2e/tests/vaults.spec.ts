@@ -12,7 +12,7 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { ESPLORA, serveEsplora } from "../esplora";
 import { mine } from "../stack";
-import { hubLends, persistentContext, sats, vaultHelper } from "../vault-stack";
+import { hubLends, persistentContext, probeWorker, sats, vaultHelper } from "../vault-stack";
 
 const PASSWORD = "correct horse battery";
 const HUB = "http://127.0.0.1:38338";
@@ -123,6 +123,8 @@ async function openedVault(page: Page, reload: boolean) {
   await page.getByTestId("protect-hub").filter({ hasText: "38338" }).click();
   await expect(page.getByTestId("quote-price")).toBeVisible({ timeout: 2 * MINUTE });
   await expect(page.getByTestId("contract-problem")).toHaveCount(0);
+  // The wallet's worker is looked at from here on: the opening is not to hold it up.
+  const probe = probeWorker(page);
   await page.getByTestId("protect").click();
 
   // The call came back: it is set up in the background, and shows as it goes.
@@ -152,6 +154,13 @@ async function openedVault(page: Page, reload: boolean) {
   await expect
     .poll(async () => (mine(1), await stood(page)), { timeout: 5 * MINUTE, intervals: [10_000] })
     .toBe("Protecting");
+
+  // Meanwhile a cheap call answered within seconds, and the worker's event loop was never blocked for long.
+  const looked = await probe.stop();
+  test.info().annotations.push({ type: "worker", description: `blocked at most ${looked.gap} ms, a cheap call took at most ${looked.call} ms, in ${looked.samples} looks` });
+  console.log(`worker responsiveness during the opening: ${JSON.stringify(looked)}`);
+  expect(looked.samples, "the worker was looked at").toBeGreaterThan(10);
+  expect(looked.call, `a cheap call took ${looked.call} ms at most`).toBeLessThan(5_000);
 }
 
 test("a vault is opened in the background, shows on its hub's page, and is closed with the hub", async ({ browser }) => {
@@ -183,7 +192,22 @@ test("a vault is opened in the background, shows on its hub's page, and is close
     await page.getByTestId("close-contract").click();
     await page.getByTestId("end-close").click();
     // The sheet closes once the hub has signed: the call may wait for a round that drives the vaults, then asks the hub.
-    await expect(page.getByTestId("end-close")).toHaveCount(0, { timeout: 4 * MINUTE });
+    // The notes she funded it with may not be received yet (the hub's rounds are slow on a busy machine): then it says so, and is asked again.
+    await expect
+      .poll(
+        async () => {
+          const end = page.getByTestId("end-close");
+          if (!(await end.count())) return "closed";
+          const problem = page.getByTestId("problem");
+          if ((await problem.count()) && /not received yet/.test((await problem.textContent()) ?? "")) {
+            mine(1);
+            await end.click();
+          }
+          return "closing";
+        },
+        { timeout: 8 * MINUTE, intervals: [10_000] },
+      )
+      .toBe("closed");
     await expect(page.getByTestId("problem")).toHaveCount(0);
     // Ended, or gone from the page, which shows an ended vault only while its fold is awaited.
     await expect

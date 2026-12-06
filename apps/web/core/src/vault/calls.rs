@@ -23,6 +23,8 @@
 
 use std::{
     cell::{Cell, RefCell},
+    future::Future,
+    pin::pin,
     sync::Arc,
     time::Duration,
 };
@@ -35,7 +37,7 @@ use licash_mobile::{
     ContractQuote,
 };
 use licash_wallet::{timer, Transport, Wallet};
-use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard};
+use tokio::sync::{Mutex, MutexGuard, Notify, OwnedMutexGuard};
 
 use crate::views::Failure;
 
@@ -160,6 +162,11 @@ pub struct Vaults {
     /// Held by whatever drives a contract (an opening, resuming), for as
     /// long as it does: what changes a contract's course waits for it.
     driving: Arc<Mutex<()>>,
+    /// How many calls wait for `driving` that must not wait behind an
+    /// opening being resumed (a forced close's): see [`Vaults::unless_urgent`].
+    urgent: Cell<u32>,
+    /// Woken when one begins to wait.
+    urgent_asked: Notify,
     /// The chain's height as last seen.
     seen: Cell<u32>,
     /// What stopped what drives the contracts last, if it did: for the
@@ -183,6 +190,8 @@ impl Vaults {
     pub fn waiting(wait: Duration) -> Self {
         Self {
             driving: Arc::default(),
+            urgent: Cell::default(),
+            urgent_asked: Notify::new(),
             seen: Cell::default(),
             trouble: RefCell::default(),
             exits: RefCell::default(),
@@ -202,6 +211,45 @@ impl Vaults {
         match first {
             Either::Left((held, _)) => Ok(held),
             Either::Right(_) => Err(busy()),
+        }
+    }
+
+    /// As [`Vaults::hold`], for a call that must not wait behind an opening
+    /// being resumed: that gives way ([`Vaults::unless_urgent`]) and is gone
+    /// on with by the next round, from the step it was at. A forced close has
+    /// deadlines (the publication fee's window is about an hour) an opening's
+    /// retries (many minutes against a hub that is down) must not eat.
+    async fn hold_urgent(&self) -> Result<MutexGuard<'_, ()>, Failure> {
+        struct Waiting<'a>(&'a Cell<u32>);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() - 1);
+            }
+        }
+        self.urgent.set(self.urgent.get() + 1);
+        let _waiting = Waiting(&self.urgent);
+        self.urgent_asked.notify_waiters();
+        self.hold().await
+    }
+
+    /// `work` (an opening resumed, of retries that take many minutes), or
+    /// None, dropped where it was, as soon as a call that must not wait
+    /// behind it waits for the driving ([`Vaults::hold_urgent`]): what an
+    /// opening has done is in the wallet's file at each of its steps.
+    #[cfg_attr(
+        not(all(target_family = "wasm", target_os = "unknown")),
+        allow(dead_code)
+    )]
+    async fn unless_urgent<F: Future>(&self, work: F) -> Option<F::Output> {
+        let mut asked = pin!(self.urgent_asked.notified());
+        // Listening before looking, so that no call is missed between them.
+        asked.as_mut().enable();
+        if self.urgent.get() > 0 {
+            return None;
+        }
+        match select(Box::pin(work), asked).await {
+            Either::Left((done, _)) => Some(done),
+            Either::Right(_) => None,
         }
     }
 
@@ -353,7 +401,7 @@ impl Vaults {
         id: &str,
         sats: u64,
     ) -> Result<(), Failure> {
-        let _driving = self.hold().await?;
+        let _driving = self.hold_urgent().await?;
         let id = stages::contract_id(id)?;
         holder::recovery::allow_publication_fee(wallet.path(), &id, sats).map_err(failed)
     }
@@ -386,7 +434,7 @@ impl Vaults {
         id: &str,
         trial: stages::DisputeTrial,
     ) -> Result<stages::Recovery, Failure> {
-        let _driving = self.hold().await?;
+        let _driving = self.hold_urgent().await?;
         Ok(stages::force_close(wallet, chain, id, trial).await?)
     }
 
@@ -624,25 +672,31 @@ mod background {
                 // against, before their preimages are revealed.
                 holder::activation::see_chain(&wallet, make());
                 let mut trouble = None;
-                if let Err(e) = holder::resume(&wallet, &chain, wallet.path()).await {
-                    trouble = Some(format!("vaults not carried on: {e:#}"));
-                }
                 // The fees of the forced closes paid out of her notes where
                 // her coins hold too little, then each carried on even if
                 // the others could not be: a forced close has deadlines of
-                // its own.
+                // its own, so before the openings, whose retries take
+                // minutes.
                 let pays = Providers {
                     wallet: &wallet,
                     providers: &providers,
                 };
                 stages::fund_recoveries(&wallet, &chain, &pays).await;
                 if let Err(e) = stages::advance(&wallet, &chain).await {
-                    trouble = trouble.or(Some(format!("forced closes not carried on: {e:#}")));
+                    trouble = Some(format!("forced closes not carried on: {e:#}"));
                 }
                 // Her exit from contracts ending, as consent says: what it
                 // cannot do is each contract's own `error`.
                 if let Err(e) = this.exit_step(&wallet, &chain, &providers).await {
                     trouble = trouble.or(Some(format!("exits not carried on: {e}")));
+                }
+                // The openings last, and given up for a forced close that
+                // asks to be made: the next round goes on with them.
+                let resumed = this
+                    .unless_urgent(holder::resume(&wallet, &chain, wallet.path()))
+                    .await;
+                if let Some(Err(e)) = resumed {
+                    trouble = trouble.or(Some(format!("vaults not carried on: {e:#}")));
                 }
                 *this.trouble.borrow_mut() = trouble;
             });
@@ -867,6 +921,37 @@ mod tests {
         });
         let error = answer.unwrap_err();
         assert!(!matches!(error, Failure::Pending { .. }), "{error}");
+    }
+
+    /// A forced close's call does not wait behind an opening stuck retrying:
+    /// the opening resumed gives way as soon as it asks, and goes on when
+    /// none asks; a call that is not urgent does not make it give way.
+    #[tokio::test]
+    async fn an_urgent_call_is_not_held_up_by_an_opening_stuck_retrying() {
+        let vaults = Vaults::waiting(Duration::from_secs(30));
+        let driving = Arc::clone(&vaults.driving).try_lock_owned().unwrap();
+        let round = async {
+            let stuck = vaults.unless_urgent(std::future::pending::<()>()).await;
+            drop(driving);
+            stuck
+        };
+        let urgent = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let asked = std::time::Instant::now();
+            let held = vaults.hold_urgent().await.unwrap();
+            (asked.elapsed(), held)
+        };
+        let (stuck, (waited, held)) = tokio::join!(round, urgent);
+        assert!(stuck.is_none());
+        assert!(waited < Duration::from_secs(5), "{waited:?}");
+        drop(held);
+        // Nobody asks now: an opening resumed is carried to its end.
+        assert_eq!(vaults.unless_urgent(async { 7 }).await, Some(7));
+        // One that asked before it began is not waited behind either.
+        let waiting = vaults.urgent.get();
+        vaults.urgent.set(waiting + 1);
+        assert_eq!(vaults.unless_urgent(async { 7 }).await, None);
+        vaults.urgent.set(waiting);
     }
 
     #[test]

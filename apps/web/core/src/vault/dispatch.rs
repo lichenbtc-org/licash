@@ -70,6 +70,28 @@ const ALL: [&str; 26] = [
     "drive_exits",
 ];
 
+/// Whether the vault call `method` runs without holding the worker's lock
+/// (`worker::BUSY`, which serializes the wallet's own calls): those that may
+/// wait for what drives the contracts ([`Vaults`] has them wait up to a
+/// minute and a half), or take a long while with the hub: the wallet is of
+/// use meanwhile. What they do to the wallet's file is done after the wait,
+/// as one step, or by what holds the vaults' own guard, so that two drivers
+/// never run at once.
+pub fn runs_free(method: &str) -> bool {
+    matches!(
+        method,
+        "open_contract"
+            | "open_chosen_contract"
+            | "close_contract"
+            | "force_close_contract"
+            | "consent_to_exit"
+            | "revoke_exit_consent"
+            | "give_up_recovery"
+            | "allow_publication_fee"
+            | "drive_exits"
+    )
+}
+
 /// Whether `method` opens a vault, for which the browser's gates are looked
 /// at first (and the storage asked to persist).
 pub fn opens(method: &str) -> bool {
@@ -433,6 +455,24 @@ mod tests {
         assert!(error.is_err());
         // Carried on by the worker's round, not by a call.
         assert!(ask("resume_contracts", json!({})).await.is_err());
+        // What may wait on the vaults' driver does not hold up the wallet.
+        for method in [
+            "open_chosen_contract",
+            "close_contract",
+            "give_up_recovery",
+            "drive_exits",
+        ] {
+            assert!(runs_free(method) && is_call(method), "{method}");
+        }
+        for method in [
+            "contracts",
+            "contract_quote",
+            "contract_safety",
+            "exit_consent",
+            "balance",
+        ] {
+            assert!(!runs_free(method), "{method}");
+        }
         // An opening needs a browser's worker, and its gates first.
         assert!(opens("open_contract") && opens("open_chosen_contract"));
         assert!(!opens("contracts") && !opens("close_contract"));

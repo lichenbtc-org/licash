@@ -317,7 +317,12 @@ pub fn enabled() -> bool {
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 pub fn vaults() -> std::rc::Rc<calls::Vaults> {
     thread_local! {
-        static VAULTS: std::rc::Rc<calls::Vaults> = std::rc::Rc::default();
+        static VAULTS: std::rc::Rc<calls::Vaults> = {
+            // Each call that loads an opening would make her dealing again,
+            // seconds of the worker's: the last two are kept instead.
+            licash_contracts::keep_garblers(2);
+            std::rc::Rc::default()
+        };
     }
     VAULTS.with(std::rc::Rc::clone)
 }

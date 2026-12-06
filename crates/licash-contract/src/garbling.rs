@@ -8,7 +8,13 @@
 //! The seed gives her instances and dealing, so a spec goes to her own code
 //! alone, never to a hub or a page.
 
-use std::ops::Range;
+use std::{
+    ops::Range,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex, PoisonError,
+    },
+};
 
 use anyhow::{bail, ensure, Result};
 use lichen_babe::{opening::Garbler, setup::Hash, statement::Kind};
@@ -141,28 +147,74 @@ impl GarbleSpec {
         Ok(spec)
     }
 
-    /// Her garbler: her dealing is made here, which takes seconds.
-    pub fn prepare(&self) -> Garbling {
+    /// Her garbler: her dealing is made here, which takes seconds, once for
+    /// as long as the last garblers asked for are kept ([`keep_garblers`]).
+    pub fn garbler(&self) -> Arc<Garbler> {
+        let most = KEPT_GARBLERS.load(Ordering::Relaxed);
+        if most == 0 {
+            return Arc::new(self.made());
+        }
+        // Kept by a hash of what makes it, not by the seed itself.
+        let key = licash::crypto::tagged_hash("licash/contract/garbler", &[&self.encode()]);
+        let mut kept = GARBLERS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = kept.iter().position(|(known, _)| *known == key) {
+            let hit = kept.remove(at);
+            let garbler = Arc::clone(&hit.1);
+            kept.insert(0, hit);
+            return garbler;
+        }
+        // Not made holding the lock: another garbler may be asked for.
+        drop(kept);
+        let garbler = Arc::new(self.made());
+        let mut kept = GARBLERS.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.retain(|(known, _)| *known != key);
+        kept.insert(0, (key, Arc::clone(&garbler)));
+        kept.truncate(most);
+        garbler
+    }
+
+    fn made(&self) -> Garbler {
         let kind = match self.statement {
             Statement::Mock => Kind::Mock,
             Statement::Sp1(program) => Kind::Sp1(program),
         };
+        Garbler::new(
+            &Seed::new(self.seed),
+            self.instances,
+            self.kept,
+            &kind,
+            &self.journal,
+        )
+    }
+
+    /// Her garbler, for whoever builds instances from the spec.
+    pub fn prepare(&self) -> Garbling {
         Garbling {
-            garbler: Garbler::new(
-                &Seed::new(self.seed),
-                self.instances,
-                self.kept,
-                &kind,
-                &self.journal,
-            ),
+            garbler: self.garbler(),
             instances: self.instances,
         }
     }
 }
 
+/// How many garblers are kept, none unless [`keep_garblers`] says: those of
+/// the openings being carried on, whose dealing (seconds of work, in a
+/// browser) is not made again by each call that loads one.
+static KEPT_GARBLERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Keep the last `most` garblers asked for, for the process's life: a
+/// browser's wallet, whose calls would otherwise each make the dealing
+/// again, at the memory of each kept.
+pub fn keep_garblers(most: usize) {
+    KEPT_GARBLERS.store(most, Ordering::Relaxed);
+    let mut kept = GARBLERS.lock().unwrap_or_else(PoisonError::into_inner);
+    kept.truncate(most);
+}
+
+static GARBLERS: Mutex<Vec<([u8; 32], Arc<Garbler>)>> = Mutex::new(Vec::new());
+
 /// Her garbler, made once for the instances asked of it.
 pub struct Garbling {
-    garbler: Garbler,
+    garbler: Arc<Garbler>,
     instances: u32,
 }
 

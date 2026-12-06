@@ -965,16 +965,20 @@ impl Holder {
     pub fn funded_notes(&self) -> Option<&wire::FundedNotes> {
         Some(&self.open.funded)
     }
-    fn garbler(&self) -> Result<Garbler> {
+    fn garbler(&self) -> Result<Arc<Garbler>> {
         let b = self.base().expect("terms first");
+        // Made once for the openings being carried on, where it can be.
+        if let Ok(spec) = self.garbling_of(b) {
+            return Ok(spec.garbler());
+        }
         let r = &b.parts().recipe;
-        Ok(Garbler::new(
+        Ok(Arc::new(Garbler::new(
             &self.keys.garbler,
             r.instances as u32,
             r.kept as u32,
             &graph::kind(b, self.open.mock, self.open.setup.as_ref())?,
             &journal(b),
-        ))
+        )))
     }
     fn graph(&self, funding: &Transaction) -> Result<(HubProves, Vec<Presign>)> {
         let t = self.terms.as_ref().context("no terms")?;
@@ -1197,13 +1201,16 @@ impl Holder {
                         self.check_terms(&t, ctx)?;
                         let b = &t.base;
                         let r = &b.parts().recipe;
-                        let garbler = Garbler::new(
-                            &self.keys.garbler,
-                            r.instances as u32,
-                            r.kept as u32,
-                            &graph::kind(b, self.open.mock, self.open.setup.as_ref())?,
-                            &journal(b),
-                        );
+                        let garbler = match self.garbling_of(b) {
+                            Ok(spec) => spec.garbler(),
+                            Err(_) => Arc::new(Garbler::new(
+                                &self.keys.garbler,
+                                r.instances as u32,
+                                r.kept as u32,
+                                &graph::kind(b, self.open.mock, self.open.setup.as_ref())?,
+                                &journal(b),
+                            )),
+                        };
                         let pairs = match commitments {
                             Some(pairs) => {
                                 ensure!(

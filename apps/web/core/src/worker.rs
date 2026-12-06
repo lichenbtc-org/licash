@@ -365,10 +365,11 @@ pub async fn call(method: String, args: JsValue) -> Result<JsValue, JsValue> {
 }
 
 /// Whether the call `method` runs without holding the worker's lock: those
-/// of a vault that take a long while (its close and force close).
+/// of a vault that may wait for what drives the vaults, or take a long while
+/// (its opening, close and force close).
 fn keeps_wallet_free(method: &str) -> bool {
     #[cfg(feature = "vaults")]
-    return matches!(method, "close_contract" | "force_close_contract");
+    return crate::vault::dispatch::runs_free(method);
     #[cfg(not(feature = "vaults"))]
     {
         let _ = method;

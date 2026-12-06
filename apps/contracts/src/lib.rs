@@ -143,7 +143,7 @@ pub const CLOSE_BLOCKS: u32 = 2_016;
 /// The most bytes a request or an answer of an opening holds.
 pub const MAX_BODY: usize = 64 << 20;
 
-pub use licash_contract::reserve;
+pub use licash_contract::{garbling::keep_garblers, reserve};
 
 /// What a hub opens contracts on: its quote, whose checkpoint is a recent
 /// block of its chain, and how far beyond it a holder may ask.

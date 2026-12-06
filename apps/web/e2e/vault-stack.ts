@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import type { Browser, BrowserContext } from "@playwright/test";
+import type { Browser, BrowserContext, Page } from "@playwright/test";
 
 /** Hub 1, which opens vaults on the regtest stack. */
 export const HUB = "http://127.0.0.1:38338";
@@ -61,4 +61,67 @@ export async function hubLends(): Promise<boolean> {
 export function sats(text: string): number {
   const found = /([\d,]+(?:\.\d+)?)\s*sat/.exec(text);
   return found?.[1] ? Math.round(Number(found[1].replace(/,/g, ""))) : Number.NaN;
+}
+
+/** What a probe of the wallet's worker found: the longest waits, in ms, and how many looks it took. */
+export interface Responsiveness {
+  /** The longest the worker took to run anything at all: its event loop's longest block. */
+  gap: number;
+  /** The longest a cheap call of the wallet (`balance`) took to answer, its lock waited for included. */
+  call: number;
+  samples: number;
+  /** Each wait over a second: when (ms since the probe began), how long, and what the vault's card said once it was over. */
+  long: { at: number; ms: number; what: string; step: string }[];
+}
+
+/**
+ * Look at the wallet's worker once a second, until stopped: how long it takes
+ * to run a trivial script (its event loop blocked by synchronous work shows
+ * as a long wait) and to answer a cheap call of the wallet. The worker is
+ * found again each look, as a reload makes another; a look that finds none, or
+ * a wallet locked, is skipped.
+ */
+export function probeWorker(page: Page): { stop: () => Promise<Responsiveness> } {
+  let running = true;
+  const found: Responsiveness = { gap: 0, call: 0, samples: 0, long: [] };
+  const began = Date.now();
+  const stepOf = async () => {
+    const step = page.getByTestId("contract-step");
+    return (await step.count().catch(() => 0)) ? ((await step.first().textContent().catch(() => "")) ?? "") : "";
+  };
+  const looking = (async () => {
+    while (running) {
+      const worker = page.workers().find((w) => new URL(w.url()).pathname === "/worker.js");
+      if (worker) {
+        try {
+          let start = Date.now();
+          await worker.evaluate(() => 0);
+          const gap = Date.now() - start;
+          found.gap = Math.max(found.gap, gap);
+          if (gap > 1_000) found.long.push({ at: start - began, ms: gap, what: "event loop", step: await stepOf() });
+          start = Date.now();
+          await worker.evaluate(async () => {
+            const wallet: { call(method: string, args: object): Promise<unknown> } = await import(
+              new URL("/licash_web.js", self.location.origin).href
+            );
+            await wallet.call("balance", {});
+          });
+          const call = Date.now() - start;
+          found.call = Math.max(found.call, call);
+          if (call > 1_000) found.long.push({ at: start - began, ms: call, what: "balance", step: await stepOf() });
+          found.samples++;
+        } catch {
+          // A worker ended by a reload, or a wallet not open: looked at again.
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  })();
+  return {
+    stop: async () => {
+      running = false;
+      await looking;
+      return found;
+    },
+  };
 }
