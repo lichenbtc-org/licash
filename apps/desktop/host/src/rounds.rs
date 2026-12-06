@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use licash_mobile::{ChainSource, ContractState, LicashError};
+use licash_mobile::{ChainSource, ContractState, LicashError, Wallet};
 
 use crate::{
     connections::{connections, Bitcoin, Look, Relays},
@@ -208,6 +208,10 @@ impl Host {
                     break;
                 }
                 before = Some(next);
+                // Behind: what has deadlines or shows progress goes on between
+                // the batches, as the vaults do, not after hours of them.
+                // Caught up, it follows the loop as before.
+                self.deadlines(w, Some(chain), &mut problems);
             }
             if caught_up {
                 match w.incoming(chain.clone()) {
@@ -216,17 +220,11 @@ impl Host {
                 }
             }
         }
-        {
-            let _held = self.hold();
-            if let Err(e) = w.resume() {
-                said(&mut problems, "finishing what is under way", e);
-            }
-        }
+        self.deadlines(w, chain.as_ref(), &mut problems);
         if let Some(chain) = &chain {
+            // Not between batches: it looks through the chain on its own, and
+            // withdraws what the scan found, nothing that waits on a deadline.
             let _held = self.hold();
-            if let Err(e) = w.follow_payouts(chain.clone()) {
-                said(&mut problems, "paying out on Bitcoin", e);
-            }
             if let Err(e) = w.run_cold(chain.clone()) {
                 tracing::info!("cold storage deferred: {e}");
             }
@@ -293,6 +291,30 @@ impl Host {
         }
         self.find_providers(&open);
         self.finish(&open, asked, &urls, problems);
+    }
+
+    /// What a round owes its deadlines and the progress the user watches,
+    /// without the scan: payments, moves and swaps finished (their locks
+    /// expire), and the payouts under way followed (a provider's coin is
+    /// claimed before its timeout). None of it reads what the scan found.
+    fn deadlines(
+        &self,
+        w: &Arc<Wallet>,
+        chain: Option<&Arc<dyn ChainSource>>,
+        problems: &mut Vec<String>,
+    ) {
+        {
+            let _held = self.hold();
+            if let Err(e) = w.resume() {
+                said(problems, "finishing what is under way", e);
+            }
+        }
+        if let Some(chain) = chain {
+            let _held = self.hold();
+            if let Err(e) = w.follow_payouts(chain.clone()) {
+                said(problems, "paying out on Bitcoin", e);
+            }
+        }
     }
 
     /// Carry on with the vaults being opened, watch the funding of those
@@ -434,5 +456,28 @@ impl Host {
 /// A step of a round failed, as `problems` say.
 fn said(problems: &mut Vec<String>, step: &str, e: LicashError) {
     tracing::warn!("{step}: {e}");
-    problems.push(format!("{step}: {e}"));
+    // Once, however many batches of a scan it failed between.
+    let said = format!("{step}: {e}");
+    if !problems.contains(&said) {
+        problems.push(said);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A step failing between each batch of a scan is one problem, not one
+    /// per batch.
+    #[test]
+    fn a_problem_said_between_batches_is_said_once() {
+        let mut problems = Vec::new();
+        let e = || LicashError::Unavailable {
+            reason: "no hub".into(),
+        };
+        said(&mut problems, "paying out on Bitcoin", e());
+        said(&mut problems, "paying out on Bitcoin", e());
+        said(&mut problems, "finishing what is under way", e());
+        assert_eq!(problems.len(), 2);
+    }
 }
