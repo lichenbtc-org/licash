@@ -11,6 +11,7 @@ import { NotSaved } from "./browser-controls";
 import { KeepOpenBanner } from "./keep-open";
 import { StorageBanner } from "./storage-banner";
 import { PullToLook } from "./pull";
+import { useSwipeUp } from "./swipe-up";
 import { failureOf } from "./core";
 import { useContactNames } from "./contacts";
 import { keyOf, nextStep } from "./everyday";
@@ -128,6 +129,7 @@ function Total(props: { balance: Balance | null; opening: boolean }) {
 export function Home(props: { state: HostState }) {
   const core = useCore();
   const router = useRouter();
+  const swipe = useSwipeUp(() => router.push({ page: "activity" }));
   const desktop = useDesktop();
   const balance = useAnswer<Balance>("balance");
   const history = useAnswer<Activity[]>("history");
@@ -210,7 +212,7 @@ export function Home(props: { state: HostState }) {
     );
   }
   return (
-    <main class="page home" data-testid="home">
+    <main class="page home" data-testid="home" {...swipe}>
       <header class="top home-top">
         <Wordmark />
         <NetworkChip network={props.state.network} />
