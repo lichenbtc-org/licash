@@ -3,8 +3,9 @@
 // and in Licash, unlocking it, and opening it twice. One story, in order.
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { BRIDGE_FOR_BROWSERS, serveBridge } from "../bridge";
 import { ESPLORA, serveEsplora } from "../esplora";
-import { fundProvider, helper, invoice, invoiceState, mine, newAddress, OUTSIDE, pay, receivedBy, relay, RELAY, sendTo } from "../stack";
+import { addressInvoice, fundProvider, helper, invoice, invoiceState, mine, newAddress, OUTSIDE, pay, receivedBy, relay, RELAY, sendTo } from "../stack";
 
 const HUB = "http://127.0.0.1:38338";
 const HUB2 = "http://127.0.0.1:38339";
@@ -404,6 +405,45 @@ test("5f. notes at one hub are moved to another through the stack's provider, an
     await a.getByRole("button", { name: "Home" }).click();
   } finally {
     esplora.close();
+  }
+});
+
+test("5h. a bridge is added, topped up, and paid at its Lightning Address", async () => {
+  test.setTimeout(10 * MINUTE);
+  // The stack's open bridge at hub 2 (its fee is taken from what is paid: 1,000 and 2,000 less about 11), through what makes its answers readable to a page.
+  const bridge = await serveBridge();
+  try {
+    await a.getByRole("button", { name: "Settings" }).click();
+    await a.getByTestId("to-bridges").click();
+    await a.getByTestId("bridge-url").fill(BRIDGE_FOR_BROWSERS);
+    await a.getByTestId("add-bridge").click();
+    await expect(a.getByTestId("bridge-balance")).toContainText("0 sat", { timeout: MINUTE });
+    // Topped up in notes at its hub, which holds those moved there in 5f.
+    await a.getByTestId("bridge-top-up-amount").fill("1000");
+    await a.getByTestId("bridge-top-up").click();
+    await expect(a.getByTestId("bridge-balance")).toContainText("1,000 sat", { timeout: 3 * MINUTE });
+    // Named at once: Receive shows the address, any Lightning wallet pays it.
+    await a.getByRole("button", { name: "Home" }).click();
+    await a.getByTestId("to-receive").click();
+    await a.getByTestId("other-ways").click();
+    await a.getByTestId("way-address").click({ timeout: 2 * MINUTE });
+    const address = ((await a.getByTestId("lightning-address").textContent()) ?? "").trim();
+    expect(address).toMatch(/^[a-z]+-[a-z]+-\d\d@127\.0\.0\.1:\d+$/);
+    const request = await addressInvoice(address, 2_000_000);
+    expect(await pay(OUTSIDE, request), "the outside node's payment").toBe(true);
+    await a.getByRole("button", { name: "Settings" }).click();
+    await a.getByTestId("to-bridges").click();
+    await a.getByTestId("bridge").first().click();
+    await expect(a.getByTestId("bridge-balance")).toContainText(/2,9\d\d sat/, { timeout: 2 * MINUTE });
+    // An app connected to it is given its URI once.
+    await a.getByTestId("connect-app").click();
+    await a.getByTestId("app-name").fill("A test app");
+    await a.getByTestId("connect").click();
+    await expect(a.getByTestId("connection-uri")).toContainText("nostr+walletconnect://", { timeout: MINUTE });
+    await a.getByTestId("connected-done").click();
+    await a.getByRole("button", { name: "Home" }).click();
+  } finally {
+    bridge.close();
   }
 });
 

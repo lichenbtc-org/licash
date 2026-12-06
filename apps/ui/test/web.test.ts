@@ -59,8 +59,8 @@ describe("the web wallet's payment details", () => {
       expect(dispatch).toContain(`"${call}" `);
       expect(host).toContain(`"${call}" `);
     }
-    // A bridge's Lightning Address needs an account the web cannot make yet: not served, and not offered.
-    expect(dispatch).not.toContain('"bridge_account"');
+    // A bridge's Lightning Address is offered where the core keeps bridge accounts: the cap says so.
+    expect(dispatch).toContain('"bridge_account"');
     expect(more).toContain("core.caps.bridges");
   });
 
@@ -93,6 +93,19 @@ describe("the web wallet's payment details", () => {
       expect(dispatch).toContain(`"${call}" `);
       expect(host).toContain(`"${call}" `);
     }
+  });
+
+  test("the web core answers the bridge calls, named as the desktop host's, and the cap is on", async () => {
+    expect(await Bun.file("src/web.tsx").text()).toContain("bridges: true");
+    const dispatch = await Bun.file("../web/core/src/worker.rs").text();
+    const host = await Bun.file("../desktop/host/src/lib.rs").text();
+    const calls = ["bridges", "find_bridges", "add_bridge", "remove_bridge", "set_bridge_rules", "bridge_account", "connect_app", "revoke_app", "bridge_address", "top_up_bridge", "withdraw_bridge", "top_up_bridges", "export_bridge", "import_notes", "imported_notes", "discard_imported"];
+    for (const call of calls) {
+      expect(dispatch).toContain(`"${call}" `);
+      expect(host).toContain(`"${call}" `);
+    }
+    // The recovery device is the vault side's: not served on the web.
+    for (const call of ["pairing_code", "exported_hubs", "recoveries"]) expect(dispatch).not.toContain(`"${call}"`);
   });
 
   test("Save contact is shown only where contacts are", async () => {

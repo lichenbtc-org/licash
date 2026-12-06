@@ -38,7 +38,7 @@ const DAY: i64 = 86_400;
 
 mod autobackup;
 mod backup;
-mod bridges;
+pub mod bridges;
 mod codes;
 pub mod cold;
 pub mod contacts;

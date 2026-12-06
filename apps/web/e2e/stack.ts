@@ -106,6 +106,19 @@ export async function fundProvider(atLeast: number): Promise<void> {
   }
 }
 
+/**
+ * An invoice of `msat` for the Lightning Address `name@host`, as a payer's
+ * wallet asks it (LNURL-pay): its request.
+ */
+export async function addressInvoice(address: string, msat: number): Promise<string> {
+  const [name, host] = address.split("@");
+  const pay = (await (await fetch(`http://${host}/.well-known/lnurlp/${name}`)).json()) as { callback: string; minSendable: number };
+  if (msat < pay.minSendable) throw new Error(`${address} takes at least ${pay.minSendable} msat`);
+  const answer = (await (await fetch(`${pay.callback}?amount=${msat}`)).json()) as { pr?: string; reason?: string };
+  if (!answer.pr) throw new Error(answer.reason ?? "no invoice");
+  return answer.pr;
+}
+
 /** A new address of the miner's wallet, to be paid on Bitcoin. */
 export function newAddress(): string {
   return core("getnewaddress", [], "miner");

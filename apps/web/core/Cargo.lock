@@ -1142,6 +1142,7 @@ name = "licash-mobile"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "bip39",
  "bitcoin",
  "chacha20poly1305",
  "flate2",

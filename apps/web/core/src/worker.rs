@@ -371,6 +371,7 @@ async fn round_of_the_wallet() {
     });
     follow_payouts(&wallet).await;
     run_cold(&wallet).await;
+    top_up_bridges(&wallet).await;
     write_balance_down(&wallet);
 }
 
@@ -407,6 +408,17 @@ async fn run_cold(wallet: &WebWallet) {
     let Ok(chain) = chain_source() else { return };
     let providers = WORKER.with_borrow(Worker::provider_list);
     if cold::run(wallet, &chain, &providers).await.is_ok() {
+        WORKER.with_borrow_mut(|worker| worker.revision = worker.revision.saturating_add(1));
+    }
+}
+
+/// The bridges whose rules say so topped up, once a round: nothing is asked
+/// of the network for a wallet whose bridges have none.
+async fn top_up_bridges(wallet: &WebWallet) {
+    if licash_mobile::bridges::top_up_all(wallet)
+        .await
+        .is_ok_and(|done| !done.is_empty())
+    {
         WORKER.with_borrow_mut(|worker| worker.revision = worker.revision.saturating_add(1));
     }
 }
@@ -1173,6 +1185,42 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         };
         "clear_cold" true () => cold::clear(w()?.as_ref())?;
         "run_cold" true () => cold::run(w()?.as_ref(), &chain_source()?, &providers()).await?;
+        "bridges" false () => licash_mobile::bridges::list(w()?.as_ref()).map_err(Failure::from)?;
+        "find_bridges" false (relays: Vec<String>) => {
+            let wallet = w()?;
+            let nostr = nostr();
+            let answered = nostr.bridges(wallet.as_ref(), &relays).await?;
+            crate::bridges::found(wallet.as_ref(), answered)?
+        };
+        "add_bridge" true (url: String, pairing: Option<String>, allow_http: bool) =>
+            licash_mobile::bridges::add(w()?.as_ref(), &url, pairing, allow_http, || OsRng.next_u32()).await.map_err(Failure::from)?;
+        "remove_bridge" true (url: String) => w()?.remove_bridge(&url)?;
+        "set_bridge_rules" true (url: String, rules: Option<licash_mobile::bridges::TopUpRules>) =>
+            licash_mobile::bridges::set_rules(w()?.as_ref(), &url, rules).map_err(Failure::from)?;
+        "bridge_account" false (url: String) =>
+            licash_mobile::bridges::account(w()?.as_ref(), &url).await.map_err(Failure::from)?;
+        "connect_app" true (url: String, terms: licash_mobile::bridges::AppTerms) =>
+            licash_mobile::bridges::connect(w()?.as_ref(), &url, terms).await.map_err(Failure::from)?;
+        "revoke_app" true (url: String, key: String) =>
+            licash_mobile::bridges::revoke(w()?.as_ref(), &url, &key).await.map_err(Failure::from)?;
+        "bridge_address" true (url: String, name: Option<String>) =>
+            licash_mobile::bridges::address(w()?.as_ref(), &url, name).await.map_err(Failure::from)?;
+        "top_up_bridge" true (url: String, amount_msat: u64, max_fee_msat: Option<u64>) =>
+            licash_mobile::bridges::top_up(w()?.as_ref(), &url, amount_msat, max_fee_msat).await.map_err(Failure::from)?;
+        "withdraw_bridge" true (url: String, amount_msat: u64) =>
+            licash_mobile::bridges::withdraw(w()?.as_ref(), &url, amount_msat).await.map_err(Failure::from)?;
+        "top_up_bridges" true () =>
+            licash_mobile::bridges::top_up_all(w()?.as_ref()).await.map_err(Failure::from)?;
+        "export_bridge" true (url: String) =>
+            licash_mobile::bridges::export(w()?.as_ref(), &url).await.map_err(Failure::from)?;
+        "import_notes" true (export: String) =>
+            licash_mobile::bridges::import(w()?.as_ref(), &export).map_err(Failure::from)?;
+        "imported_notes" false () => licash_mobile::bridges::imported(w()?.as_ref()).map_err(Failure::from)?;
+        "discard_imported" true (source: String) => {
+            // Nothing claims imported notes here: the web wallet runs no recovery.
+            let gone = w()?.discard_imported_over(&source, &std::collections::HashSet::new())?;
+            licash_mobile::bridges::count(gone)
+        };
         "move_offers" false (from: String, to: String, amount_msat: Option<u64>) =>
             moves::offers(w()?.as_ref(), &providers(), &from, &to, amount_msat).await?;
         "move_notes" true (offers: Vec<MoveQuote>) => moves::take(w()?.as_ref(), &offers).await?;

@@ -24,12 +24,13 @@ pub mod snapshot;
 // bindings are not to change with the features the crate is built with.
 #[cfg(not(feature = "native"))]
 mod wallet {
+    pub mod bridges;
     pub mod cold;
     pub mod contacts;
     pub mod samples;
     pub mod stats;
 }
-pub use wallet::{cold, contacts, samples, stats};
+pub use wallet::{bridges, cold, contacts, samples, stats};
 
 #[cfg(feature = "native")]
 mod chain;

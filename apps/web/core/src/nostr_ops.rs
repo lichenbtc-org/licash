@@ -27,6 +27,7 @@ use crate::{
     mail::{self, Budget, Looking, Seen, LOOK},
     operations::WebWallet,
     relay::{within, Relay},
+    views::Failure,
 };
 
 /// How long a service announced is given to answer for its URL.
@@ -146,6 +147,28 @@ impl Nostr {
             .into_iter()
             .map(|(service, url, info)| (service.announcement.name, url, info))
             .collect()
+    }
+
+    /// The bridges announced on Nostr that keep an account for anyone and
+    /// answer as the key that announced them, on the relays `more` too: each
+    /// with its announcement, the URL that answered and what it says of
+    /// itself. Those already added are not found again, nor those of plain
+    /// HTTP across a network ([`crate::bridges::askable`]).
+    pub async fn bridges(
+        &self,
+        wallet: &WebWallet,
+        more: &[String],
+    ) -> Result<Vec<(Found, String, licash_api::bridge::Info)>, Failure> {
+        let Some(announced) = self.announcements(wallet, Role::Bridge, more).await else {
+            return Ok(Vec::new());
+        };
+        let asked = crate::bridges::askable(wallet, announced)?;
+        Ok(found::answering(
+            asked,
+            |url| async move { within(ANSWER, wallet.bridge_info(&url)).await?.ok() },
+            |info: &licash_api::bridge::Info| Some(info.nostr.as_str()),
+        )
+        .await)
     }
 
     /// Read the swap providers announced again if it is time. The providers

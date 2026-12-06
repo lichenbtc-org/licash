@@ -35,7 +35,7 @@ licash-tor = { workspace = true, optional = true }
 licash-transport = { workspace = true, features = ["tor"], optional = true }
 anyhow = { workspace = true }
 bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }
-bip39 = { version = "2.2", optional = true }
+bip39 = "2.2"
 chacha20poly1305 = "0.10"
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"], optional = true }
@@ -73,7 +73,6 @@ default = ["native"]
 # the records, the `history` and the rules of the contacts, the balance
 # samples and the stats over the SDK's wallet, for a browser's to share.
 native = [
-    "dep:bip39",
     "dep:futures-util",
     "dep:licash-contracts",
     "dep:licash-nostr",

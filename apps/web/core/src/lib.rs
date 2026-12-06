@@ -21,6 +21,11 @@ mod backups;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod bridges;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod cold;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),
