@@ -8,7 +8,7 @@ import { failureOf } from "./core";
 import { host, shortHost } from "./format";
 import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
 import { RestoreFromFile } from "./settings-backup";
-import { Actions, Button, Entry, Field, Group, Info, More, NetworkChip, Problem, Segmented, TestOnly, Toggle, TopBar, Wordmark } from "./parts";
+import { Actions, Button, Entry, Field, Group, Info, More, NetworkChip, Problem, Toggle, TopBar, Wordmark } from "./parts";
 import { HUB_MEANS, aboutHub } from "./settings-hubs";
 import { Tour } from "./tour";
 import type { Failure, FoundHub, Hub, HostState, Network } from "./types";
@@ -71,21 +71,34 @@ export function StoredWallet(props: { state: HostState; page: "unlock" | "partia
   );
 }
 
+/** The networks, in Android's order. Mainnet is shown and not to be chosen: a wallet is made on a test network only (the host and the web page both refuse Bitcoin's own). */
 const NETWORKS: { network: Network; label: string }[] = [
-  { network: "mutinynet", label: "Mutinynet" },
+  { network: "bitcoin", label: "Bitcoin" },
   { network: "signet", label: "Signet" },
+  { network: "mutinynet", label: "Mutinynet" },
   { network: "regtest", label: "Regtest" },
 ];
 
+/** What a test network is, said beside them (Onboarding.kt `TEST_NETWORKS`). */
+const TEST_NETWORKS = "Test networks use coins of no value: Mutinynet's are free from its faucet. A wallet keeps the network it is made on.";
+
+/** The networks as chips, as Android's, the one chosen filled; Bitcoin's own is shown, and is not to be chosen. */
 function NetworkChoices({ network, select }: { network: Network; select: (network: Network) => void }) {
   return (
-    <Segmented
-      name="network"
-      label="Network"
-      options={NETWORKS.map((n) => ({ value: n.network, label: n.label, testid: `network-${n.network}` }))}
-      chosen={network}
-      choose={select}
-    />
+    <>
+      <div class="net-chips" role="radiogroup" aria-label="Network">
+        {NETWORKS.map((n) => {
+          const open = n.network !== "bitcoin";
+          return (
+            <label key={n.network} class={`net-chip${n.network === network ? " on" : ""}${open ? "" : " off"}`} title={open ? undefined : "Test networks only for now"}>
+              <input type="radio" name="network" checked={n.network === network} disabled={!open} onChange={() => select(n.network)} data-testid={`network-${n.network}`} />
+              <span>{n.label}</span>
+            </label>
+          );
+        })}
+      </div>
+      <p class="net-says">{TEST_NETWORKS}</p>
+    </>
   );
 }
 
@@ -135,7 +148,6 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
           finale: (
             <>
       <NetworkChoices network={network} select={setNetwork} />
-      <TestOnly network={null} />
       {!core.caps.persistent ? <NotSaved /> : null}
       {core.caps.onchain || core.caps.tor ? (
         <More label="Advanced">
@@ -158,11 +170,15 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
       {failure ? <Problem title="Couldn't make the wallet" failure={failure} /> : null}
       <Actions>
         <Button label="Create wallet" onClick={create} disabled={core.caps.lock && !validPassword(password, repeated)} testid="create" />
-        <Button label="Restore a wallet" kind="quiet" onClick={() => {
-          setPassword("");
-          setRepeated("");
-          setPage("restore");
-        }} testid="to-restore" />
+        {/* Two text buttons, as Android's: Use mainnet is there and not to be used, a wallet being made on a test network only. */}
+        <div class="net-links">
+          <Button label="Restore a wallet" kind="text" onClick={() => {
+            setPassword("");
+            setRepeated("");
+            setPage("restore");
+          }} testid="to-restore" />
+          <Button label="Use mainnet" kind="text" disabled onClick={() => {}} testid="use-mainnet" />
+        </div>
       </Actions>
             </>
           ),

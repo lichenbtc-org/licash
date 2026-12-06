@@ -518,12 +518,3 @@ export function Copy(props: { text: string; testid?: string; label?: string; ful
     </div>
   );
 }
-
-/** A note that this wallet is for test coins only, never hidden. */
-export function TestOnly(props: { network: string | null }) {
-  return (
-    <p class="notice" data-testid="test-only">
-      Test coins only{props.network ? ` (${props.network})` : ""}: worth nothing.
-    </p>
-  );
-}

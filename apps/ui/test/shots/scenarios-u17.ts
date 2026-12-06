@@ -9,6 +9,7 @@ import type { HostState } from "../../src/types";
 import { hubWithVaults } from "../fixtures";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
+import { scenariosU19 } from "./scenarios-u19";
 
 const base = (name: string) => scenarios[name]!;
 const over = (from: string, answers: () => Record<string, unknown>, script?: (page: Page) => Promise<void>, state?: Partial<HostState>): Scenario => ({
@@ -106,3 +107,5 @@ export const scenariosU17: Record<string, Scenario> = {
     await inWindow(page, "copy");
   }),
 };
+
+Object.assign(scenariosU17, scenariosU19);

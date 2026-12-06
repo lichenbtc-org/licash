@@ -1,7 +1,8 @@
 // How Licash works: the tour of Android's Tour.kt, a slide a step.
 
 import { useState } from "preact/hooks";
-import { Icon, type IconName } from "./icons";
+import type { IconName } from "./icons";
+import { TourArt } from "./tour-art";
 import type { ComponentChildren } from "preact";
 import { Actions, Button, Wordmark } from "./parts";
 
@@ -43,9 +44,7 @@ export function Tour(props: { done?: () => void; onboarding?: { finale: Componen
         </header>
       ) : null}
       <div class="hero">
-        <div class="hero-mark" aria-hidden="true">
-          <Icon name={slide.icon} size={72} />
-        </div>
+        <TourArt slide={at} />
         <h2 class="hero-title" data-testid="tour-title">{slide.title}</h2>
         <p class="hero-line">{slide.line}</p>
       </div>
