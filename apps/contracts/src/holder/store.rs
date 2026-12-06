@@ -336,7 +336,9 @@ impl Store {
     /// opened there: none in a wallet that never opened one, which this
     /// leaves as it is.
     pub fn existing(wallet_file: &Path) -> Result<Option<Self>> {
-        if !wallet_file.is_file() {
+        // As SQLite sees its files: a browser's are in no directory `std::fs`
+        // reads, so that what is not found there is not nothing.
+        if !licash_store::exists(wallet_file) {
             return Ok(None);
         }
         let Some(c) = licash_store::inspect(wallet_file, Kind::Wallet)? else {
