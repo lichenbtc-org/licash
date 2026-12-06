@@ -197,10 +197,11 @@ test("a vault is opened in the background, shows on its hub's page, and is close
     const refused = (await workerCall(page, "recover_closes", { hub_address: "zz", close_root: hub!.close_root, from: 0 })) as { failed?: { kind: string } };
     expect(refused.failed?.kind).toBe("invalid");
 
-    // Paying for a vault with notes is served: this wallet holds none, which the quote says (as a payout of none, on Bitcoin, is too little).
+    // Paying for a vault with notes is served: the quote is refused in words, as the wallet holds too few notes, or no
+    // provider of this stack pays the coin out on Bitcoin, whichever the quote meets first.
     const paid = (await workerCall(page, "paid_contract_quote", { hub: HUB })) as { failed?: { kind: string; message: string } };
     expect(paid.failed?.kind).toBe("invalid");
-    expect(paid.failed?.message).toMatch(/too little|holds notes/);
+    expect(paid.failed?.message).toMatch(/too little|holds notes|no swap provider/);
 
     // Its hub's page shows it too.
     await page.getByRole("button", { name: "Home" }).click();
