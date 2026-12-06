@@ -14,7 +14,7 @@
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { ESPLORA, serveEsplora } from "../esplora";
-import { mine } from "../stack";
+import { confirmations, mine } from "../stack";
 import { hubLends, persistentContext, probeWorker, sats, vaultHelper, workerCall } from "../vault-stack";
 
 const PASSWORD = "correct horse battery";
@@ -119,6 +119,27 @@ async function stood(page: Page): Promise<string> {
   return (await state.count()) ? ((await state.first().textContent()) ?? "") : "gone";
 }
 
+/** How deep the hub buries a vault's F before it issues her funded notes (`FUNDED_DEPTH`, apps/contracts/src/hub/funded.rs). */
+const FUNDED_DEPTH = 3;
+
+/**
+ * A block mined while the page's vault is being opened, unless its F is
+ * already as deep as its hub waits for: a forced close is revocable only
+ * until its request may confirm, 6 blocks after F on regtest, so blocks mined
+ * past it while the page catches up eat that window. A worker not answering
+ * (a reload) or an F not known yet mines, as before.
+ */
+async function mineToFunded(page: Page): Promise<void> {
+  let funding: string | null = null;
+  try {
+    const listed = (await workerCall(page, "contracts")) as { ok?: { funding: string | null }[] };
+    funding = listed.ok?.[0]?.funding ?? null;
+  } catch {
+    // No worker to ask: mined, as the opening may wait for a block.
+  }
+  if (funding === null || confirmations(funding) < FUNDED_DEPTH) mine(1);
+}
+
 /** A vault opened at hub 1 from the page's vaults, the reload in its middle if `reload`: the page on its card, protecting. */
 async function openedVault(page: Page, reload: boolean) {
   await page.getByTestId("to-money").click();
@@ -155,10 +176,10 @@ async function openedVault(page: Page, reload: boolean) {
 
   // Garbling, its instances' upload and its signatures: minutes in a browser, then F is waiting for Bitcoin.
   await expect
-    .poll(async () => (mine(1), await stood(page)), { timeout: 15 * MINUTE, intervals: [10_000] })
+    .poll(async () => (await mineToFunded(page), await stood(page)), { timeout: 15 * MINUTE, intervals: [10_000] })
     .toMatch(/Confirming|Protecting/);
   await expect
-    .poll(async () => (mine(1), await stood(page)), { timeout: 5 * MINUTE, intervals: [10_000] })
+    .poll(async () => (await mineToFunded(page), await stood(page)), { timeout: 5 * MINUTE, intervals: [10_000] })
     .toBe("Protecting");
 
   // Meanwhile a cheap call answered within seconds, and the worker's event loop was never blocked for long.

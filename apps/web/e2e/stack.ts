@@ -104,6 +104,15 @@ export function mine(blocks = 1): void {
   core("generatetoaddress", [blocks, address]);
 }
 
+/**
+ * How many blocks deep output `vout` of transaction `txid` is, unspent: 0 in
+ * no block, or spent or unknown (the node keeps no index of transactions).
+ */
+export function confirmations(txid: string, vout = 0): number {
+  const out = core("gettxout", [txid, vout, "true"]);
+  return out ? ((JSON.parse(out) as { confirmations?: number }).confirmations ?? 0) : 0;
+}
+
 /** Pay `sat` to `address` from the miner's wallet, in no block yet: the transaction's id. */
 export function sendTo(address: string, sat: number): string {
   return core("sendtoaddress", [address, (sat / 1e8).toFixed(8)], "miner");
