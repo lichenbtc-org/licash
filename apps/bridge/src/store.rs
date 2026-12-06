@@ -99,6 +99,8 @@ CREATE TABLE bridge_invoices (
     -- The Nostr zap request it pays, as JSON, for its receipt, and when
     -- the receipt was published, or given up on.
     zap TEXT,
+    -- Its id: one invoice at most per request, kept for good.
+    zap_id BLOB CHECK (length(zap_id) = 32),
     zap_sent_at INTEGER,
     state TEXT NOT NULL CHECK (state IN ('pending', 'settled', 'expired')),
     created_at INTEGER NOT NULL,
@@ -106,7 +108,31 @@ CREATE TABLE bridge_invoices (
     settled_at INTEGER
 );
 CREATE INDEX bridge_invoices_pending ON bridge_invoices (state) WHERE state = 'pending';
+CREATE UNIQUE INDEX bridge_invoices_zap ON bridge_invoices (zap_id) WHERE zap_id IS NOT NULL;
 ";
+
+/// Give the invoices of an earlier release of this version their zap
+/// request's id, if they lack it: those it made have none, so that none of
+/// them is refused as used.
+fn zap_ids(tx: &Transaction<'_>) -> Result<(), Error> {
+    let has: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('bridge_invoices') WHERE name = 'zap_id'",
+        [],
+        |r| r.get(0),
+    )?;
+    if has == 0 {
+        tx.execute(
+            "ALTER TABLE bridge_invoices ADD COLUMN zap_id BLOB CHECK (length(zap_id) = 32)",
+            [],
+        )?;
+    }
+    tx.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS bridge_invoices_zap ON bridge_invoices (zap_id)
+         WHERE zap_id IS NOT NULL",
+        [],
+    )?;
+    Ok(())
+}
 
 /// The bridge's records, one connection at a time.
 pub(crate) struct Store {
@@ -146,7 +172,10 @@ impl Store {
             Some(VERSION) => {
                 // Those of an earlier release, without payments in notes,
                 // gain their tables.
-                licash_store::write(&mut conn, crate::notes::tables)?;
+                licash_store::write(&mut conn, |tx| {
+                    crate::notes::tables(tx)?;
+                    zap_ids(tx)
+                })?;
                 Ok(Self {
                     conn: Mutex::new(conn),
                 })
@@ -604,6 +633,7 @@ pub(crate) struct Receipt {
     pub description: Option<String>,
     pub description_hash: Option<[u8; 32]>,
     pub zap: Option<String>,
+    pub zap_id: Option<[u8; 32]>,
     pub state: State,
     pub created_at: i64,
     pub expires_at: i64,
@@ -611,7 +641,7 @@ pub(crate) struct Receipt {
 }
 
 const RECEIPT: &str = "SELECT hash, account, connection, invoice, amount, credits,
-    description, description_hash, zap, state, created_at, expires_at, settled_at
+    description, description_hash, zap, state, created_at, expires_at, settled_at, zap_id
     FROM bridge_invoices";
 
 fn receipt_row(r: &Row<'_>) -> rusqlite::Result<Receipt> {
@@ -629,12 +659,28 @@ fn receipt_row(r: &Row<'_>) -> rusqlite::Result<Receipt> {
         created_at: r.get(10)?,
         expires_at: r.get(11)?,
         settled_at: r.get(12)?,
+        zap_id: r.get(13)?,
     })
 }
 
 pub(crate) fn receipt(c: &Connection, hash: &[u8; 32]) -> Result<Option<Receipt>, Error> {
     Ok(
         c.query_row(&format!("{RECEIPT} WHERE hash = ?1"), [hash], receipt_row)
+            .optional()?,
+    )
+}
+
+/// The zap request a receipt is of: its JSON, as its receipt has it, and
+/// its event's id.
+pub(crate) struct ZapRequest {
+    pub json: String,
+    pub id: [u8; 32],
+}
+
+/// The invoice made for the zap request of event `id`, whatever became of it.
+pub(crate) fn zap_invoice(c: &Connection, id: &[u8; 32]) -> Result<Option<Receipt>, Error> {
+    Ok(
+        c.query_row(&format!("{RECEIPT} WHERE zap_id = ?1"), [id], receipt_row)
             .optional()?,
     )
 }
@@ -728,8 +774,8 @@ pub(crate) fn links_made(c: &Connection, account: i64) -> Result<u32, Error> {
 pub(crate) fn insert_receipt(tx: &Transaction<'_>, receipt: &Receipt) -> Result<(), Error> {
     tx.execute(
         "INSERT INTO bridge_invoices (hash, account, connection, invoice, amount, credits,
-            description, description_hash, zap, state, created_at, expires_at, settled_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?10, ?11, NULL)",
+            description, description_hash, zap, zap_id, state, created_at, expires_at, settled_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'pending', ?11, ?12, NULL)",
         params![
             receipt.hash,
             receipt.account,
@@ -740,6 +786,7 @@ pub(crate) fn insert_receipt(tx: &Transaction<'_>, receipt: &Receipt) -> Result<
             receipt.description,
             receipt.description_hash,
             receipt.zap,
+            receipt.zap_id,
             receipt.created_at,
             receipt.expires_at,
         ],

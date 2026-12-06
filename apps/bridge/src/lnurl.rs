@@ -31,6 +31,12 @@ const COMMENT: usize = 255;
 /// names.
 const ZAP_RELAYS: usize = 8;
 
+/// How old a zap request may be when it is asked an invoice for, in
+/// seconds, and how far ahead of the bridge's clock: a request captured
+/// is of no use for long.
+const ZAP_MAX_AGE: u64 = 600;
+const ZAP_MAX_AHEAD: u64 = 60;
+
 /// The most invoices of an account's address unpaid and unexpired: past
 /// them its callback refuses, so that anyone asking for many fills only
 /// that address, not the bridge's room at its hub.
@@ -101,9 +107,11 @@ fn metadata(address: &str) -> String {
     .to_string()
 }
 
-/// The zap request `nostr` pays, if one, for `amount` msat: valid as
-/// NIP-57 has it, or why not.
-fn zap_request(nostr: &str, amount: u64) -> Result<Event, Error> {
+/// The zap request `nostr` pays, if one, for `amount` msat at `now`, to
+/// the address whose LNURL is the URL `pay_url`: valid as NIP-57 has it,
+/// made within [`ZAP_MAX_AGE`] and not past [`ZAP_MAX_AHEAD`], and if it
+/// names an LNURL, this address's; or why not.
+fn zap_request(nostr: &str, amount: u64, pay_url: &str, now: i64) -> Result<Event, Error> {
     let invalid = |why: &str| Error::Invalid(format!("not a zap request: {why}"));
     let event = Event::from_json(nostr).map_err(|_| invalid("no event"))?;
     if event.kind != Kind::ZapRequest {
@@ -112,6 +120,14 @@ fn zap_request(nostr: &str, amount: u64) -> Result<Event, Error> {
     event
         .verify()
         .map_err(|_| invalid("not signed by its key"))?;
+    let made = event.created_at.as_secs();
+    let now = now.max(0) as u64;
+    if made.saturating_add(ZAP_MAX_AGE) < now {
+        return Err(invalid("made too long ago"));
+    }
+    if made > now.saturating_add(ZAP_MAX_AHEAD) {
+        return Err(invalid("made in the future"));
+    }
     let tags = |kind: &str| {
         event
             .tags
@@ -138,7 +154,27 @@ fn zap_request(nostr: &str, amount: u64) -> Result<Event, Error> {
             return Err(invalid("of another amount"));
         }
     }
+    let lnurl = event
+        .tags
+        .iter()
+        .find(|t| t.as_slice().first().is_some_and(|k| k == "lnurl"))
+        .and_then(|t| t.as_slice().get(1));
+    if let Some(lnurl) = lnurl {
+        if !names_url(lnurl, pay_url) {
+            return Err(invalid("for another LNURL"));
+        }
+    }
     Ok(event)
+}
+
+/// Whether `lnurl` is the bech32 LNURL (LUD-01) of `url`, however its case.
+fn names_url(lnurl: &str, url: &str) -> bool {
+    match bitcoin::bech32::decode(lnurl) {
+        Ok((hrp, bytes)) => {
+            hrp.as_str().eq_ignore_ascii_case("lnurl") && bytes.eq_ignore_ascii_case(url.as_bytes())
+        }
+        Err(_) => false,
+    }
 }
 
 /// The relays the zap request `event` names, at most [`ZAP_RELAYS`]: those
@@ -302,6 +338,38 @@ impl<T: Transport> Bridge<T> {
         comment: Option<&str>,
     ) -> Result<Value, Error> {
         let (id, address) = self.addressed(name)?;
+        let name = username(name)?;
+        let base = self
+            .lightning_base()
+            .unwrap_or_default()
+            .trim_end_matches('/');
+        let zap = match nostr {
+            Some(nostr) => {
+                let pay_url = format!("{base}/.well-known/lnurlp/{name}");
+                let event = zap_request(nostr, amount, &pay_url, crate::now())?;
+                // Once: its invoice again while unpaid, for the same
+                // amount, as a payer asking twice has it; no other
+                // invoice, or none once paid, expired or of another
+                // address, so that a request captured mints no receipt of
+                // its sender's again.
+                let earlier =
+                    (self.store).read(|c| crate::store::zap_invoice(c, &event.id.to_bytes()))?;
+                if let Some(earlier) = earlier {
+                    let same = earlier.account == id && earlier.amount == amount;
+                    let open =
+                        earlier.state == Settled::Pending && earlier.expires_at > crate::now();
+                    if !(same && open) {
+                        return Err(Error::Invalid("this zap request was used already".into()));
+                    }
+                    return Ok(answer(base, &name, &earlier.invoice, &earlier.hash));
+                }
+                Some(crate::store::ZapRequest {
+                    json: nostr.to_owned(),
+                    id: event.id.to_bytes(),
+                })
+            }
+            None => None,
+        };
         let unpaid = (self.store).read(|c| crate::store::unpaid_addressed(c, id, crate::now()))?;
         if unpaid >= MAX_UNPAID {
             return Err(Error::Quota(format!(
@@ -318,27 +386,14 @@ impl<T: Transport> Bridge<T> {
             .map(str::trim)
             .filter(|c| !c.is_empty())
             .map(|c| c.chars().take(COMMENT).collect::<String>());
-        let (hash, zap) = match nostr {
-            Some(nostr) => {
-                zap_request(nostr, amount)?;
-                (sha256(nostr.as_bytes()), Some(nostr.to_owned()))
-            }
-            None => (sha256(metadata(&address).as_bytes()), None),
+        let hash = match nostr {
+            Some(nostr) => sha256(nostr.as_bytes()),
+            None => sha256(metadata(&address).as_bytes()),
         };
         let receipt = self
             .receive(id, None, true, amount, comment.as_deref(), Some(hash), zap)
             .await?;
-        let base = self.lightning_base().unwrap_or_default();
-        let name = username(name)?;
-        Ok(json!({
-            "pr": receipt.invoice,
-            "routes": [],
-            "verify": format!(
-                "{}/lnurlp/{name}/verify/{}",
-                base.trim_end_matches('/'),
-                hex::encode(receipt.hash)
-            ),
-        }))
+        Ok(answer(base, &name, &receipt.invoice, &receipt.hash))
     }
 
     /// Whether the invoice of `hash`, paying the address of `name`, was
@@ -419,6 +474,16 @@ impl<T: Transport> Bridge<T> {
     pub fn zap_published(&self, hash: &[u8; 32]) -> Result<(), Error> {
         self.store.write(|tx| crate::store::zap_sent(tx, hash))
     }
+}
+
+/// The answer of the callback of the address `name` at `base`: `invoice` to
+/// pay, and where to verify it.
+fn answer(base: &str, name: &str, invoice: &str, hash: &[u8; 32]) -> Value {
+    json!({
+        "pr": invoice,
+        "routes": [],
+        "verify": format!("{base}/lnurlp/{name}/verify/{}", hex::encode(hash)),
+    })
 }
 
 /// An LNURL answer: its body, or `{"status": "ERROR", "reason"}`.

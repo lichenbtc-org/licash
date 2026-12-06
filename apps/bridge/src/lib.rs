@@ -1287,7 +1287,7 @@ impl<T: Transport> Bridge<T> {
         amount: u64,
         description: Option<&str>,
         description_hash: Option<[u8; 32]>,
-        zap: Option<String>,
+        zap: Option<store::ZapRequest>,
     ) -> Result<Receipt, Error> {
         self.not_frozen()?;
         if let Some(link) = link {
@@ -1339,7 +1339,8 @@ impl<T: Transport> Bridge<T> {
             credits: asked.amount.msat(),
             description: description.map(str::to_owned),
             description_hash: committed,
-            zap,
+            zap: zap.as_ref().map(|z| z.json.clone()),
+            zap_id: zap.as_ref().map(|z| z.id),
             state: State::Pending,
             created_at: now(),
             expires_at: created + invoice.expiry_time().as_secs() as i64,

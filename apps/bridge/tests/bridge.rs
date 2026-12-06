@@ -1876,6 +1876,129 @@ async fn a_lightning_address_is_paid_and_zapped() {
     assert_eq!(balance(&net, &owner), 24_000);
 }
 
+/// A zap request is made lately, is of this address if it names an LNURL,
+/// and is used once: its invoice again while unpaid, none once paid.
+#[tokio::test]
+async fn a_zap_request_is_fresh_for_this_address_and_used_once() {
+    use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag, Timestamp};
+    let net = Net::with(Config {
+        public_urls: vec!["https://pay.test/".into()],
+        ..Config::default()
+    })
+    .await;
+    let owner = net.owner(0).await;
+    net.bridge.set_username(&owner, Some("alice")).unwrap();
+    let app = licash_bridge::router(net.bridge.clone());
+    let (zapper, recipient) = (Keys::generate(), Keys::generate());
+    let lnurl = |url: &str| {
+        let hrp = bitcoin::bech32::Hrp::parse("lnurl").unwrap();
+        bitcoin::bech32::encode::<bitcoin::bech32::Bech32>(hrp, url.as_bytes()).unwrap()
+    };
+    let now = licash_store::now() as u64;
+    // A request made at `at`, saying `content`, naming `lnurl` if given.
+    let request = |content: &str, at: u64, lnurl: Option<String>| {
+        let mut tags = vec![
+            Tag::public_key(recipient.public_key()),
+            Tag::custom("relays", ["wss://zaps.test"]),
+        ];
+        tags.extend(lnurl.map(|l| Tag::custom("lnurl", [l])));
+        EventBuilder::new(Kind::ZapRequest, content)
+            .tags(tags)
+            .custom_created_at(Timestamp::from_secs(at))
+            .finalize(&zapper)
+            .unwrap()
+            .as_json()
+    };
+    let ask = |json: &str, amount: u64| {
+        let path = format!(
+            "/lnurlp/alice/callback?amount={amount}&nostr={}",
+            encoded(json)
+        );
+        let app = app.clone();
+        async move { get_json(&app, &path).await }
+    };
+    let ours = lnurl("https://pay.test/.well-known/lnurlp/alice");
+
+    // Too old, or ahead of the bridge's clock: refused.
+    let stale = request("stale", now - 700, None);
+    assert_eq!(ask(&stale, 5_000).await["status"], "ERROR");
+    let ahead = request("ahead", now + 120, None);
+    assert_eq!(ask(&ahead, 5_000).await["status"], "ERROR");
+    // Of another address's LNURL: refused. Of this one's, in any case, or
+    // of none: taken.
+    let other = lnurl("https://pay.test/.well-known/lnurlp/bob");
+    let wrong = request("wrong", now, Some(other));
+    assert_eq!(ask(&wrong, 5_000).await["status"], "ERROR");
+    let unnamed = request("unnamed", now, None);
+    let named = request("named", now - 300, Some(ours.to_uppercase()));
+    assert!(ask(&unnamed, 5_000).await["pr"].is_string());
+    assert!(ask(&named, 5_000).await["pr"].is_string());
+
+    // Asked again before it is paid, it is the same invoice; not for
+    // another amount.
+    let first = ask(&unnamed, 5_000).await;
+    let again = ask(&unnamed, 5_000).await;
+    assert!(first["pr"].is_string());
+    assert_eq!(first, again);
+    assert_eq!(ask(&unnamed, 6_000).await["status"], "ERROR");
+
+    // Paid, a request is spent: replayed, however it is written.
+    let invoice: lightning_invoice::Bolt11Invoice = first["pr"].as_str().unwrap().parse().unwrap();
+    net.pay_in(&hex::encode(invoice.payment_hash().as_ref() as &[u8]))
+        .await;
+    assert_eq!(net.bridge.zap_receipts().unwrap().len(), 1);
+    assert_eq!(ask(&unnamed, 5_000).await["status"], "ERROR");
+    let spaced =
+        serde_json::to_string_pretty(&serde_json::from_str::<serde_json::Value>(&unnamed).unwrap())
+            .unwrap();
+    assert_eq!(ask(&spaced, 5_000).await["status"], "ERROR");
+    assert_eq!(net.bridge.zap_receipts().unwrap().len(), 1);
+    assert_eq!(balance(&net, &owner), 4_000);
+}
+
+/// The records of a bridge of an earlier release, whose invoices keep no
+/// zap request's id, open, and take zaps.
+#[tokio::test]
+async fn records_without_zap_ids_open_and_take_zaps() {
+    use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag};
+    let net = Net::with(Config {
+        public_urls: vec!["https://pay.test/".into()],
+        ..Config::default()
+    })
+    .await;
+    let owner = net.owner(0).await;
+    net.bridge.set_username(&owner, Some("alice")).unwrap();
+    let path = net.dir.path().join("bridge.sqlite");
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute("DROP INDEX bridge_invoices_zap", []).unwrap();
+        db.execute("ALTER TABLE bridge_invoices DROP COLUMN zap_id", [])
+            .unwrap();
+    }
+    let reaches = reaching(&net.app, &net.provider);
+    let wallet = Wallet::open(&path, reaches).unwrap();
+    let reopened = Arc::new(Bridge::open(wallet, net.bridge.config().clone()).unwrap());
+    reopened.round().await.unwrap();
+    let request = EventBuilder::new(Kind::ZapRequest, "")
+        .tags([
+            Tag::public_key(Keys::generate().public_key()),
+            Tag::custom("relays", ["wss://zaps.test"]),
+        ])
+        .finalize(&Keys::generate())
+        .unwrap()
+        .as_json();
+    let paid = reopened
+        .pay_address("alice", 5_000, Some(&request), None)
+        .await
+        .unwrap();
+    assert!(paid["pr"].is_string());
+    let again = reopened
+        .pay_address("alice", 5_000, Some(&request), None)
+        .await
+        .unwrap();
+    assert_eq!(paid, again);
+}
+
 /// Anyone may ask an address for invoices: past 64 unpaid it refuses,
 /// so that they fill that address alone.
 #[tokio::test]

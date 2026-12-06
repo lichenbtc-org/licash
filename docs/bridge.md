@@ -122,7 +122,11 @@ a key signs and strangers cannot fill its places.
 At its first `--public-url https://domain`, the bridge serves LNURL-pay at
 `/.well-known/lnurlp/NAME` for each account that picked a name
 (`licash-wallet bridge address NAME`), so payers reach it at `NAME@domain`.
-It accepts NIP-57 zap requests and publishes the zap receipt on the
+It accepts NIP-57 zap requests made within the last 10 minutes (and not
+more than a minute ahead of its clock), naming no other address's `lnurl`
+if they name one, and takes each request once: the same one again, for the
+same amount, gets its invoice back while unpaid, and is refused otherwise.
+It publishes the zap receipt on the
 requested relays once paid: up to 8 of them, and only `wss://` relays at a
 public address or public domain. It drops loopback, private, link-local,
 unique-local and unspecified addresses, `localhost`, single-label names,
