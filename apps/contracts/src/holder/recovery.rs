@@ -30,6 +30,9 @@ use super::claims::{self, ClaimTerms};
 use super::store::{RecoveryRow, Store};
 use super::{Chain, Fate};
 
+mod steps;
+pub use steps::{Mark, Step, StepKind};
+
 /// The format of a recovery's stored state.
 const FORMAT: i64 = 2;
 const TIMEOUT_FEE_MARGIN: u64 = 2;
@@ -377,6 +380,8 @@ pub struct Recovery {
     /// Her publication held back by the fee it may pay: more allowed
     /// with [`allow_publication_fee`] gets it on.
     pub fee_capped: bool,
+    /// Its steps, in order, along the path it takes ([`Step`]).
+    pub steps: Vec<Step>,
 }
 
 /// What every refusal for want of a publication fee she allows names.
@@ -1131,26 +1136,21 @@ fn view(row: &RecoveryRow) -> Result<Recovery> {
         .payout_name
         .as_deref()
         .is_some_and(|n| matches!(n, "request_timeout" | "contest_timeout" | "failure"));
+    // Her sweep's output, or of a fold, the claim and her reserve as it
+    // paid them.
+    let received = (stage == Stage::Done).then(|| {
+        (state.sweep.as_ref())
+            .or_else(|| state.fold_height.and(state.fold.as_ref()))
+            .and_then(|t| t.output.first())
+            .map_or(0, |o| o.value.to_sat())
+    });
     Ok(Recovery {
         id: row.id,
         stage,
         irrevocable: row.irrevocable,
         claimed: state.amount as u64,
         corrected: state.reduced.map(u64::from),
-        received: if stage == Stage::Done {
-            // Her sweep's output, or of a fold, the claim and her reserve
-            // as it paid them.
-            Some(
-                state
-                    .sweep
-                    .as_ref()
-                    .or_else(|| state.fold_height.and(state.fold.as_ref()))
-                    .and_then(|t| t.output.first())
-                    .map_or(0, |o| o.value.to_sat()),
-            )
-        } else {
-            None
-        },
+        received,
         notes: state.notes.len(),
         request: txid(&state.r),
         publication: txid(&state.p),
@@ -1174,6 +1174,7 @@ fn view(row: &RecoveryRow) -> Result<Recovery> {
         paid_at: state.payout_height,
         fold: txid(&state.fold),
         folded_at: state.fold_height,
+        steps: steps::of(stage, &state, received),
     })
 }
 

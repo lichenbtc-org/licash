@@ -1268,6 +1268,7 @@ mod tests {
             fold: None,
             folded_at: None,
             fee_capped: false,
+            steps: vec![],
         }
     }
 
