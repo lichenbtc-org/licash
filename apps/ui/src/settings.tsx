@@ -90,7 +90,7 @@ export function Settings(props: { state: HostState }) {
   }
   const can: Record<string, boolean> = {
     bridges: core.caps.bridges,
-    recovery: core.caps.vaults,
+    recovery: core.caps.recoveryDevice,
     cold: core.caps.cold,
     tor: core.caps.tor,
     bitcoin: core.caps.onchain,
@@ -135,7 +135,7 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
         <Entry title="Backup" icon="key" onClick={() => props.open("backup")} testid="to-backup" />
         <Entry title="Hubs" icon="bank" value={hubs ? `${hubs.length}` : ""} onClick={() => props.open("hubs")} testid="to-hubs" />
         {core.caps.bridges ? <Entry title="Connected apps" sub="Nostr Wallet Connect, through a bridge" icon="code" onClick={() => props.open("bridges")} testid="to-bridges" /> : null}
-        {core.caps.vaults ? <Entry title="Recovery device" sub="Another wallet's vault protects this wallet's notes" icon="shield" onClick={() => props.open("recovery")} testid="to-recovery" /> : null}
+        {core.caps.recoveryDevice ? <Entry title="Recovery device" sub="Another wallet's vault protects this wallet's notes" icon="shield" onClick={() => props.open("recovery")} testid="to-recovery" /> : null}
         {core.caps.cold ? <ColdEntry open={props.open} advanced={advanced} /> : null}
         {/* What Android has not, after what it has (its contacts are listed on Send): in the order of its rows. */}
         {core.caps.contacts ? <Entry title="Contacts" sub="The people you pay, by name" icon="person" onClick={() => router.push({ page: "contacts" })} testid="to-contacts" /> : null}

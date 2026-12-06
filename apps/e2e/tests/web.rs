@@ -77,3 +77,43 @@ async fn a_payment_is_made_to_a_web_wallets_silent_address() -> anyhow::Result<(
     eco.pay_silent(silent.trim(), 20_000).await?;
     Ok(())
 }
+
+/// A recovery device, a wallet of its owner's with the hub added: it writes
+/// its pairing code to `pairing` in the directory `LICASH_WEB_DEVICE_DIR`,
+/// waits for the web wallet's export of its notes there to be saved as
+/// `export` (what the page's file holds, in hex), imports it, and writes what
+/// it imported to `imported` as JSON: the browser test reads it back.
+#[tokio::test]
+#[ignore = "run by apps/web/e2e: needs the stack and LICASH_WEB_DEVICE_DIR"]
+async fn a_recovery_device_imports_a_web_wallets_notes() -> anyhow::Result<()> {
+    let dir = std::path::PathBuf::from(
+        std::env::var("LICASH_WEB_DEVICE_DIR").context("LICASH_WEB_DEVICE_DIR: a directory")?,
+    );
+    let eco = Eco::up().await?;
+    let device = eco.wallet("device")?;
+    // The hub's keysets known, to import its notes.
+    device.add_hub(eco.hub(1)).await?;
+    // Written whole: the browser test reads it once it is there.
+    std::fs::write(dir.join("pairing.part"), device.pairing()?.code())?;
+    std::fs::rename(dir.join("pairing.part"), dir.join("pairing"))?;
+    let file = dir.join("export");
+    let mut waited = 0;
+    while !file.exists() {
+        ensure!(waited < 300, "no export saved in five minutes");
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        waited += 1;
+    }
+    // Given a moment to be written whole.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let text = std::fs::read_to_string(&file)?;
+    let imported = device.import_notes(&hex::decode(text.trim())?)?;
+    ensure!(
+        imported.unknown == 0,
+        "{imported:?}: notes of no known keyset"
+    );
+    std::fs::write(
+        dir.join("imported"),
+        serde_json::json!({ "added": imported.added, "msat": imported.amount.msat() }).to_string(),
+    )?;
+    Ok(())
+}

@@ -13,8 +13,8 @@ const kind = query.get("caps") ?? scenario.caps ?? "desktop";
 
 const caps: Capabilities =
   kind === "web"
-    ? { tor: false, onchain: false, persistent: false, lock: true, providers: true, vaults: false, bridges: false, cold: false, backupFiles: false, stateBundle: false, advanced: false, details: false, stats: false, contacts: false, holdings: false, receiveWays: false, watchesClosed: false }
-    : { tor: true, onchain: true, persistent: true, lock: false, providers: false, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: kind === "android" };
+    ? { tor: false, onchain: false, persistent: false, lock: true, providers: true, vaults: false, bridges: false, cold: false, backupFiles: false, stateBundle: false, recoveryDevice: false, advanced: false, details: false, stats: false, contacts: false, holdings: false, receiveWays: false, watchesClosed: false }
+    : { tor: true, onchain: true, persistent: true, lock: false, providers: false, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: kind === "android" };
 
 // A stand-in for the desktop app's bridge, for a scenario that needs it: what the view invokes is kept, and an event it listens for fired by `__fire`.
 if (scenario.tauri) {

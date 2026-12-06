@@ -102,8 +102,9 @@ describe("the web wallet's payment details", () => {
       expect(dispatch).toContain(`"${call}" `);
       expect(host).toContain(`"${call}" `);
     }
-    // The recovery device is the vault side's: not served on the web.
-    for (const call of ["pairing_code", "exported_hubs", "recoveries"]) expect(dispatch).not.toContain(`"${call}"`);
+    // The recovery device's protected side is served; its vault side (recoveries) only with vaults.
+    for (const call of ["pairing_code", "export_hub", "exported_hubs", "unfreeze_hub"]) expect(dispatch).toContain(`"${call}" `);
+    expect(dispatch).not.toContain(`"recoveries" `);
   });
 
   test("Save contact is shown only where contacts are", async () => {

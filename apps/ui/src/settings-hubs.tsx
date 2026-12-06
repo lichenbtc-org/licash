@@ -275,7 +275,7 @@ export function HubPage(props: { url: string }) {
       {action.failure ? <Problem title="Couldn't do it" failure={action.failure} /> : null}
       <Group>
         <Entry title="Ask the hub again" sub="Learn its fees afresh" icon="history" onClick={() => action.run(async () => { await core.call("relearn_hub", { url: props.url }); setAgain((n) => n + 1); })} testid="relearn-hub" />
-        {advanced && core.caps.vaults && !frozen ? <Entry title="Export to a recovery device" icon="shield" onClick={() => setSheet("export")} testid="export-hub" /> : null}
+        {advanced && core.caps.recoveryDevice && !frozen ? <Entry title="Export to a recovery device" icon="shield" onClick={() => setSheet("export")} testid="export-hub" /> : null}
         {advanced && core.caps.advanced ? <Entry title="Optimize notes" icon="swap" onClick={() => setSheet("optimize")} testid="optimize-notes" /> : null}
       </Group>
       {sheet === "unfreeze" && frozen ? <UnfreezeSheet hub={props.url} close={() => setSheet(null)} /> : null}

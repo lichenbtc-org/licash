@@ -3,8 +3,11 @@
 // and in Licash, unlocking it, and opening it twice. One story, in order.
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ESPLORA, serveEsplora } from "../esplora";
-import { addressInvoice, fundProvider, helper, invoice, invoiceState, mine, newAddress, OUTSIDE, pay, receivedBy, relay, RELAY, sendTo } from "../stack";
+import { addressInvoice, fundProvider, helper, invoice, invoiceState, mine, newAddress, OUTSIDE, pay, receivedBy, relay, RELAY, sendTo, startDevice } from "../stack";
 
 const HUB = "http://127.0.0.1:38338";
 const HUB2 = "http://127.0.0.1:38339";
@@ -500,6 +503,69 @@ test("5g. cold storage is set, withdraws the notes past its threshold, and finds
   } finally {
     esplora.close();
   }
+});
+
+test("5j. the recovery device page shows a pairing code, exports a hub's notes to a device, and unfreezes them", async () => {
+  test.setTimeout(8 * MINUTE);
+  // Bob holds the notes Alice paid him at hub 1 (flow 4) and what the identity paid (5c).
+  await b.getByRole("button", { name: "Home" }).click();
+  const held = await balanceOf(b);
+  expect(held).toBeGreaterThan(0);
+  await b.getByRole("button", { name: "Settings" }).click();
+  // Not an advanced page, and no vault is needed.
+  await b.getByTestId("to-recovery").click();
+  const pairing = b.getByTestId("pairing-code");
+  await expect(pairing).toContainText(/licash-pairing:[0-9a-f]{128}/, { timeout: MINUTE });
+  const first = (await pairing.textContent()) ?? "";
+  await b.getByTestId("new-pairing").click();
+  await expect.poll(async () => (await pairing.textContent()) ?? "", { timeout: MINUTE }).not.toBe(first);
+  // No vault, no recoveries list, and no problem about it.
+  await expect(b.getByTestId("recovery")).toHaveCount(0);
+  await expect(b.getByTestId("problem")).toHaveCount(0);
+  await expect(b.getByTestId("frozen-hub")).toHaveCount(0);
+
+  // A recovery device of its owner's, with its own pairing code.
+  const dir = mkdtempSync(join(tmpdir(), "licash-device-"));
+  const device = startDevice(dir);
+  device.catch(() => {});
+  let code = "";
+  await expect
+    .poll(() => { try { return (code = readFileSync(join(dir, "pairing"), "utf8").trim()); } catch { return ""; } }, { timeout: 5 * MINUTE, intervals: [2_000] })
+    .toMatch(/^licash-pairing:/);
+
+  // What freezing means is said before it is done.
+  await b.getByTestId("export-hub-entry").click();
+  await expect(b.getByText("pays nothing there meanwhile")).toBeVisible();
+  await b.getByTestId("export-code").fill("not a code");
+  await b.getByTestId("export-confirm").click();
+  await expect(b.getByTestId("problem")).toContainText(/pairing code/i);
+  await expect(b.getByTestId("save-export")).toHaveCount(0);
+  await b.getByTestId("export-code").fill(code);
+  await b.getByTestId("export-confirm").click();
+  const saved = b.waitForEvent("download", { timeout: MINUTE });
+  await b.getByTestId("save-export").click({ timeout: 2 * MINUTE });
+  await (await saved).saveAs(join(dir, "export"));
+  await b.getByTestId("export-done").click();
+  // The device imported all of it: Bob's notes, at their worth.
+  await device;
+  const imported = JSON.parse(readFileSync(join(dir, "imported"), "utf8")) as { added: number; msat: number };
+  expect(imported.added).toBeGreaterThan(0);
+  expect(imported.msat / 1000).toBe(held);
+
+  // Frozen here: listed, and offered no more to export.
+  await expect(b.getByTestId("frozen-hub")).toHaveCount(1, { timeout: MINUTE });
+  await expect(b.getByTestId("export-hub-entry")).toHaveCount(0);
+
+  // Unfrozen once the device discarded them: asked to be sure, then offered again.
+  await b.getByTestId("unfreeze").click();
+  await expect(b.getByTestId("unfreeze-confirm")).toBeDisabled();
+  await b.getByTestId("unfreeze-sure").click();
+  await b.getByTestId("unfreeze-confirm").click();
+  await expect(b.getByTestId("frozen-hub")).toHaveCount(0, { timeout: MINUTE });
+  await expect(b.getByTestId("export-hub-entry")).toHaveCount(1);
+  await b.getByTestId("back").click();
+  await b.getByRole("button", { name: "Home" }).click();
+  await expect.poll(() => balanceOf(b), { timeout: MINUTE }).toBe(held);
 });
 
 test("6. a wallet open in a tab is not opened in another", async () => {

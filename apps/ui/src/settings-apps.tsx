@@ -474,11 +474,9 @@ export function RecoveryDevice() {
     core.call<string>("pairing_code").then(setCode, () => setCode(null));
   }, [core, again]);
   const frozen = useAnswer<FrozenHub[]>("exported_hubs", undefined, again) ?? [];
-  const recoveries = useAnswer<Recovery[]>("recoveries", undefined, again);
   const hubs = useAnswer<Hub[]>("hubs") ?? [];
   const [pairing, setPairing] = useState("");
   const [sheet, setSheet] = useState<{ unfreeze: string } | { export: string } | null>(null);
-  const give = useAction();
   const open = hubs.filter((h) => !frozen.some((f) => f.hub === h.url));
   return (
     <>
@@ -517,6 +515,20 @@ export function RecoveryDevice() {
           ))}
         </Group>
       ) : null}
+      {core.caps.vaults ? <Recoveries again={again} done={() => setAgain((n) => n + 1)} /> : null}
+      {sheet && "unfreeze" in sheet ? <UnfreezeSheet hub={sheet.unfreeze} close={() => { setSheet(null); setAgain((n) => n + 1); }} /> : null}
+      {sheet && "export" in sheet ? <ExportSheet hub={sheet.export} code={pairing} close={() => { setSheet(null); setPairing(""); setAgain((n) => n + 1); }} /> : null}
+    </>
+  );
+}
+
+/** The vaults of this wallet being closed from the recovery device, where there are vaults: asked of no wallet without them. */
+function Recoveries(props: { again: number; done: () => void }) {
+  const core = useCore();
+  const recoveries = useAnswer<Recovery[]>("recoveries", undefined, props.again);
+  const give = useAction();
+  return (
+    <>
       {recoveries?.length ? (
         <Group title="Vaults being closed">
           {recoveries.map((r) => (
@@ -524,7 +536,7 @@ export function RecoveryDevice() {
               <Entry title={`${r.id.slice(0, 8)}…`} sub={r.stage.replace(/_/g, " ")} value={sat(r.claimed)} testid="recovery" />
               {r.stage === "claimed" ? (
                 <div class="stack">
-                  <Button label="Give up" kind="quiet" onClick={async () => { if ((await give.run(() => core.call("give_up_recovery", { id: r.id }))) !== undefined) setAgain((n) => n + 1); }} testid="give-up" />
+                  <Button label="Give up" kind="quiet" onClick={async () => { if ((await give.run(() => core.call("give_up_recovery", { id: r.id }))) !== undefined) props.done(); }} testid="give-up" />
                 </div>
               ) : null}
             </div>
@@ -532,8 +544,6 @@ export function RecoveryDevice() {
         </Group>
       ) : null}
       {give.failure ? <Problem title="Couldn't give up" failure={give.failure} /> : null}
-      {sheet && "unfreeze" in sheet ? <UnfreezeSheet hub={sheet.unfreeze} close={() => { setSheet(null); setAgain((n) => n + 1); }} /> : null}
-      {sheet && "export" in sheet ? <ExportSheet hub={sheet.export} code={pairing} close={() => { setSheet(null); setPairing(""); setAgain((n) => n + 1); }} /> : null}
     </>
   );
 }

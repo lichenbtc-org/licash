@@ -16,7 +16,7 @@ use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 use crate::{
-    backups, cold, donations,
+    backups, cold, devices, donations,
     esplora::{self, Esplora},
     fetch::Fetch,
     health::{Bitcoin, Health},
@@ -1298,6 +1298,10 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "clear_cold" true () => cold::clear(w()?.as_ref())?;
         "run_cold" true () => cold::run(w()?.as_ref(), &chain_source()?, &providers()).await?;
         "bridges" false () => licash_mobile::bridges::list(w()?.as_ref()).map_err(Failure::from)?;
+        "pairing_code" false () => devices::pairing_code(w()?.as_ref())?;
+        "export_hub" true (hub: String, code: String) => devices::export_hub(w()?.as_ref(), hub, &code)?;
+        "exported_hubs" false () => devices::exported_hubs(w()?.as_ref())?;
+        "unfreeze_hub" true (hub: String) => devices::unfreeze_hub(w()?.as_ref(), &hub)?;
         "find_bridges" false (relays: Vec<String>) => {
             let wallet = w()?;
             let nostr = nostr();

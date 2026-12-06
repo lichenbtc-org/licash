@@ -25,6 +25,8 @@ export interface Capabilities {
   backupFiles: boolean;
   /** The full, unencrypted backup file of the wallet's state (`export_state_bundle`, `from_state_bundle`): with `backupFiles`, the encrypted files alone are not it. */
   stateBundle: boolean;
+  /** The recovery device's protected side: a pairing code, a hub's notes exported to another wallet and that hub frozen (`pairing_code`, `export_hub`, `exported_hubs`, `unfreeze_hub`). */
+  recoveryDevice: boolean;
   /** Advanced mode's extras: the renew limit, rescanning, the notes. */
   advanced: boolean;
   /** A payment's details and notes (`details`, `notes_of`, `handover`). */

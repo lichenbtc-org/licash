@@ -66,7 +66,7 @@ function start() {
         if (persistent) void navigator.storage.persist?.().catch(() => {});
         const core: Core = {
           kind: "web",
-          caps: { tor: false, onchain: true, persistent, lock: persistent, providers: true, vaults: data.vaults === true, bridges: true, cold: true, backupFiles: true, stateBundle: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: false },
+          caps: { tor: false, onchain: true, persistent, lock: persistent, providers: true, vaults: data.vaults === true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: false },
           async call<T>(method: string, args = {}) {
             if (failure) throw failure;
             // A vault is kept in storage that is to stay: asked for by the page, as a worker cannot in Chromium.

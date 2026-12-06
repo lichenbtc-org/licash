@@ -29,6 +29,7 @@ const core: Core = {
     cold: true,
     backupFiles: true,
     stateBundle: true,
+    recoveryDevice: true,
     advanced: true,
     details: true,
     stats: true,

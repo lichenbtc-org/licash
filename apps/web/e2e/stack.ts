@@ -2,7 +2,7 @@
 // reach what lies outside the wallet: the Lightning node paying and
 // being paid, and the chain.
 
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
@@ -69,6 +69,27 @@ export function helper(name: string, code: string): void {
       "--", "--ignored", "--exact", name, "--nocapture"],
     { cwd: root, env: { ...process.env, LICASH_WEB_PAYEE: code }, encoding: "utf8", stdio: "inherit", timeout: 10 * 60_000 },
   );
+}
+
+/**
+ * The recovery device's side (apps/e2e/tests/web.rs), started in the
+ * background in `dir`: it writes its pairing code there as `pairing`, waits for
+ * the web wallet's export saved as `export`, imports it and writes what it
+ * imported as `imported`. Done when its test is, which fails if the device's
+ * import did.
+ */
+export function startDevice(dir: string): Promise<void> {
+  const root = fileURLToPath(new URL("../../..", import.meta.url));
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      "cargo",
+      ["test", "--locked", "--manifest-path", "apps/Cargo.toml", "-p", "licash-e2e", "--test", "web",
+        "--", "--ignored", "--exact", "a_recovery_device_imports_a_web_wallets_notes", "--nocapture"],
+      { cwd: root, env: { ...process.env, LICASH_WEB_DEVICE_DIR: dir }, stdio: "inherit" },
+    );
+    child.on("error", reject);
+    child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`the recovery device's test exited with ${code}`))));
+  });
 }
 
 /** Bitcoin Core's answer to `method` of the stack's regtest node, through its wallet `wallet` if one. */
