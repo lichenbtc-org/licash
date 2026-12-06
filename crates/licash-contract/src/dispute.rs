@@ -15,14 +15,13 @@ use lichen_babe::{
 use lichen_btc::{
     bitcoin::{
         absolute::LockTime, key::Keypair, Amount, Block, FeeRate, OutPoint, ScriptBuf, Sequence,
-        Transaction, TxIn, TxOut, Txid,
+        Transaction, TxIn, TxOut, Txid, Weight,
     },
     sighash::{sign_tapscript, sign_tapscript_acp},
     taptree::{Leaf, TapTree},
     tx::{build_spend, build_tx, Timelock},
     witness::tapscript_witness,
 };
-use lichen_contract::payout::Word;
 use lichen_contract::{anchor_tree_for, Owned, Presign, Role};
 use lichen_wots::WotsPublic;
 use rand_chacha::ChaCha20Rng;
@@ -781,61 +780,20 @@ pub fn sign_leaf_input(
     );
     Ok(())
 }
-/// A payout's value and the on-chain signature its bit leaves read.
-pub struct Payout<'a> {
-    pub transaction: &'a Transaction,
-    pub value_key: &'a WotsPublic,
-    pub signer: Role,
-    /// The word signed, as the chain shows it: its bits select the outputs.
-    pub word: Word,
-    pub wire: &'a [Vec<u8>],
-}
-
-/// Collect the graph-owned bits and reserve for either party.
-pub fn sweep(
-    babe: &HubProves,
-    key: &Keypair,
-    payout: Payout<'_>,
-    party: Role,
-    to: ScriptBuf,
-    rate: FeeRate,
-) -> Result<Transaction> {
-    sweep_with(babe, key, payout, party, to, rate, &[])
-}
-/// [`sweep`], `coins` of `key`'s fee script ([`fee_script`]) swept with
-/// what the payout owes: a request's anchor and purse, say, no claim
-/// published to spend them. Of those alone if the payout owes nothing.
-pub fn sweep_with(
-    babe: &HubProves,
-    key: &Keypair,
-    payout: Payout<'_>,
-    party: Role,
-    to: ScriptBuf,
-    rate: FeeRate,
-    coins: &[(OutPoint, TxOut)],
-) -> Result<Transaction> {
-    let owned = babe.core().owned(
-        payout.transaction,
-        payout.value_key,
-        payout.signer,
-        payout.word,
-        party,
-    )?;
-    sweep_owned(&owned, coins, key, payout.wire, to, rate)
-}
 /// `owned`, outputs of a payout of the word she signed ([`equivocated`]),
 /// swept by their `equiv_b` leaves with her two signatures on different
 /// words, `wires` (each as the payout's leaves take it,
 /// [`HubProves::b_wire`]): the request she signed one, and the one a
 /// reorganization mined in its place, its txid the same, the other. They
-/// take no wait, so the hub sweeps them before hers end.
+/// take no wait, so the hub sweeps them before hers end. As
+/// [`sweep_owned`]: None if none is worth its input at `rate`.
 pub fn sweep_equivocated(
     owned: &[Owned],
     key: &Keypair,
     wires: [&[Vec<u8>]; 2],
     to: ScriptBuf,
     rate: FeeRate,
-) -> Result<Transaction> {
+) -> Result<Option<Transaction>> {
     ensure!(wires[0] != wires[1], "one signature, not two");
     ensure!(!owned.is_empty(), "no output to sweep");
     sweep_owned(owned, &[], key, &wires.concat(), to, rate)
@@ -887,15 +845,69 @@ pub fn equivocated(
         .collect())
 }
 
-fn sweep_owned(
+/// The `owned` outputs worth spending at `rate`: each worth more than the
+/// fee its own input adds, as its witness is built (one WOTS-signed leaf
+/// costs hundreds of vbytes, so a payout of a few hundred satoshis may not
+/// be worth its input). The transaction's fixed part is not charged to
+/// any one input.
+fn worth_their_input(
+    owned: &[Owned],
+    key: &Keypair,
+    wire: &[Vec<u8>],
+    to: &ScriptBuf,
+    rate: FeeRate,
+) -> Result<Vec<Owned>> {
+    let prevouts: Vec<_> = owned.iter().map(|o| o.out.clone()).collect();
+    let inputs: Vec<_> = owned.iter().map(|o| (o.op, o.sequence)).collect();
+    // A witness's size does not depend on the other inputs: signed once
+    // here, together.
+    let mut probe = build_tx(
+        &inputs,
+        vec![TxOut {
+            value: Amount::ZERO,
+            script_pubkey: to.clone(),
+        }],
+        LockTime::ZERO,
+    );
+    for (i, o) in owned.iter().enumerate() {
+        probe.input[i].witness = o.witness(&probe, i, &prevouts, key, wire)?;
+    }
+    let mut worth = Vec::new();
+    for (o, input) in owned.iter().zip(&probe.input) {
+        // Outpoint, empty script, sequence: 41 bytes at full weight.
+        let weight = Weight::from_wu(41 * 4 + input.witness.size() as u64);
+        let fee = rate.fee_wu(weight).context("input fee overflow")?;
+        if o.out.value > fee {
+            worth.push(o.clone());
+        }
+    }
+    Ok(worth)
+}
+
+/// `owned`, a party's outputs of a payout (`Core::owned`: the graph-owned
+/// bits and reserve), swept with `wire`, the signature on the payout's word
+/// as its leaves take it ([`HubProves::b_wire`]), and `coins` of `key`'s fee
+/// script ([`fee_script`]), what the payout owes: a request's anchor and
+/// purse, say, no claim published to spend them. Of those alone if the
+/// payout owes nothing.
+///
+/// An output worth no more than the fee its own input adds at `rate`
+/// ([`worth_their_input`]) is left; `coins` are all taken. None when what
+/// is left is not worth a transaction at `rate`: nothing is built, and a
+/// lower rate may change it.
+pub fn sweep_owned(
     owned: &[Owned],
     coins: &[(OutPoint, TxOut)],
     key: &Keypair,
     wire: &[Vec<u8>],
     to: ScriptBuf,
     rate: FeeRate,
-) -> Result<Transaction> {
+) -> Result<Option<Transaction>> {
     ensure!(!owned.is_empty() || !coins.is_empty(), "no owned outputs");
+    let owned = &worth_their_input(owned, key, wire, &to, rate)?[..];
+    if owned.is_empty() && coins.is_empty() {
+        return Ok(None);
+    }
     let prevouts: Vec<_> = (owned.iter().map(|o| o.out.clone()))
         .chain(coins.iter().map(|(_, out)| out.clone()))
         .collect();
@@ -930,13 +942,16 @@ fn sweep_owned(
     let fee = rate
         .fee_vb(tx.vsize() as u64)
         .context("sweep fee overflow")?;
-    tx.output[0].value = total.checked_sub(fee).context("sweep cannot pay fee")?;
-    ensure!(
-        tx.output[0].value >= tx.output[0].script_pubkey.minimal_non_dust(),
-        "dust sweep"
-    );
+    // Short of its fee, or paying dust: not worth it.
+    let Some(left) = total
+        .checked_sub(fee)
+        .filter(|v| *v >= tx.output[0].script_pubkey.minimal_non_dust())
+    else {
+        return Ok(None);
+    };
+    tx.output[0].value = left;
     sign(&mut tx)?;
-    Ok(tx)
+    Ok(Some(tx))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1092,5 +1107,107 @@ mod tests {
         let child =
             link_child(&link(), Amount::from_sat(1_000), &coins, change, rate, sign).unwrap();
         assert_eq!(child.input.len(), 3);
+    }
+
+    /// Outputs of `values` spent as a payout's bit leaves are: a leaf
+    /// reading a wire of a few hundred bytes (about 325 vB per input).
+    fn payout_outputs(values: &[u64]) -> (Vec<Owned>, Vec<Vec<u8>>) {
+        let tree = anchor_tree_for(&key().x_only_public_key().0).unwrap();
+        let owned = (values.iter().enumerate())
+            .map(|(vout, v)| Owned {
+                op: OutPoint {
+                    txid: coin(1).0.txid,
+                    vout: vout as u32,
+                },
+                out: TxOut {
+                    value: Amount::from_sat(*v),
+                    script_pubkey: tree.script_pubkey(),
+                },
+                tree: tree.clone(),
+                leaf: "fee".into(),
+                with_value: true,
+                sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+            })
+            .collect();
+        (owned, vec![vec![9; 1_000]])
+    }
+
+    fn sweep_at(
+        owned: &[Owned],
+        wire: &[Vec<u8>],
+        coins: &[(OutPoint, TxOut)],
+        rate: u32,
+    ) -> Option<Transaction> {
+        let to = fee_script(&key()).unwrap();
+        let rate = FeeRate::from_sat_per_vb_u32(rate);
+        sweep_owned(owned, coins, &key(), wire, to, rate).unwrap()
+    }
+
+    /// The outpoints a sweep spends.
+    fn spends(tx: &Transaction) -> Vec<u32> {
+        tx.input.iter().map(|i| i.previous_output.vout).collect()
+    }
+
+    #[test]
+    fn a_low_rate_sweeps_every_output() {
+        let (owned, wire) = payout_outputs(&[600, 1_200, 5_000]);
+        let tx = sweep_at(&owned, &wire, &[], 1).unwrap();
+        assert_eq!(spends(&tx), [0, 1, 2]);
+        let paid = tx.output[0].value.to_sat();
+        assert_eq!(paid + tx.vsize() as u64, 6_800);
+    }
+
+    #[test]
+    fn a_higher_rate_leaves_the_outputs_worth_less_than_their_input_and_keeps_the_rest() {
+        let (owned, wire) = payout_outputs(&[600, 1_200, 5_000]);
+        // An input is about 325 vB: 600 is worth less at 2 sat/vB.
+        let tx = sweep_at(&owned, &wire, &[], 2).unwrap();
+        assert_eq!(spends(&tx), [1, 2]);
+        assert_eq!(tx.output[0].value.to_sat() + 2 * tx.vsize() as u64, 6_200);
+        // 1 200 as well at 4.
+        let tx = sweep_at(&owned, &wire, &[], 4).unwrap();
+        assert_eq!(spends(&tx), [2]);
+        assert_eq!(tx.output[0].value.to_sat() + 4 * tx.vsize() as u64, 5_000);
+        // The order is the payout's, whatever is left.
+        let (owned, wire) = payout_outputs(&[5_000, 600, 5_000]);
+        assert_eq!(spends(&sweep_at(&owned, &wire, &[], 2).unwrap()), [0, 2]);
+    }
+
+    #[test]
+    fn an_input_is_priced_by_its_witness_as_built() {
+        let (owned, _) = payout_outputs(&[1_000]);
+        // The same output with no wire (about 75 vB) is worth it at 5 sat/vB.
+        assert!(sweep_at(&owned, &[vec![]], &[], 5).is_some());
+        assert!(sweep_at(&owned, &[vec![9; 1_000]], &[], 5).is_none());
+    }
+
+    #[test]
+    fn a_rate_at_which_nothing_is_worth_its_input_builds_nothing() {
+        let (owned, wire) = payout_outputs(&[600, 1_200, 5_000]);
+        assert!(sweep_at(&owned, &wire, &[], 20).is_none());
+    }
+
+    #[test]
+    fn the_fixed_part_is_charged_to_the_whole_not_to_each_input() {
+        // Worth its input (about 325 vB at 1 sat/vB), not the transaction's
+        // own part on top, nor a payment above dust: nothing built.
+        let (owned, wire) = payout_outputs(&[360]);
+        assert!(sweep_at(&owned, &wire, &[], 1).is_none());
+        // Together the two inputs pay the part once.
+        let (owned, wire) = payout_outputs(&[700, 700]);
+        let tx = sweep_at(&owned, &wire, &[], 1).unwrap();
+        assert_eq!(spends(&tx), [0, 1]);
+    }
+
+    #[test]
+    fn coins_are_swept_whatever_is_left_of_the_payout() {
+        let (owned, wire) = payout_outputs(&[600]);
+        let coins = [coin(20_000)];
+        let tx = sweep_at(&owned, &wire, &coins, 4).unwrap();
+        // Hers alone: her coin.
+        assert_eq!(tx.input.len(), 1);
+        assert_eq!(tx.input[0].previous_output, coins[0].0);
+        let tx = sweep_at(&owned, &wire, &coins, 1).unwrap();
+        assert_eq!(tx.input.len(), 2);
     }
 }

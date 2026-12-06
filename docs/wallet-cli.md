@@ -597,7 +597,11 @@ kept for the wallet's own (up to half its reserve) is swept with it; the
 cost of contesting. The wallet proves nothing: it checks the hub's proof once
 asserted (`asserted`), challenges one that does not verify (`challenging`,
 `challenged`), and carries the payout on to `done` (`succeeding`, `paid`,
-`sweeping`), collecting what the outcome pays it and its reserve. From the
+`sweeping`), collecting what the outcome pays it and its reserve. An output
+of the payout worth less than the fee its own input adds at the current rate
+(each spends with a one-time signature, a few hundred vB) is not swept: if
+none is worth it, the recovery waits, its `error` saying so, for a lower
+rate; one left after the rest is swept stays on chain. From the
 publication of its claim until the hub's proof verifies, the wallet sets a
 coin of its own aside for a challenge's fee (for twice a challenge's fee
 at the rate, about 42,000 vB, less the 20,000 sat the challenge pays of

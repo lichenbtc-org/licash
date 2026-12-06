@@ -37,7 +37,7 @@ use licash::claim::UnsignedClaim;
 use licash::disclosure::Disclosures;
 use licash::recovery::{self, Evidence, Named};
 use licash::request::Request;
-use licash_contract::dispute::{self, presign, CoinTree, Payout};
+use licash_contract::dispute::{self, presign, CoinTree};
 use licash_contract::graph;
 use licash_contract::graph::{link_args, HubProves};
 use licash_contract::opening::{Hub, HubOpening, HubPhase};
@@ -45,7 +45,7 @@ use licash_onchain::deadline;
 use licash_statement::Carrier;
 use licash_wallet::first_spend;
 use lichen_contract::payout::Word;
-use lichen_contract::Role;
+use lichen_contract::{Owned, Role};
 use sha2::{Digest, Sha256};
 
 use super::prover::{self, Admission};
@@ -3008,35 +3008,33 @@ impl Openings {
         }
         // Swept, in a block: ended once the payout is deep. The sweep pays
         // the hub's wallet, whose node posts it again should a
-        // reorganization drop it.
-        let mut swept = true;
-        for out in &owned {
-            swept &= !self.unspent(out.op, false).await?;
+        // reorganization drop it. Those left unspent are the ones to
+        // sweep: some may have been swept alone, the rest left for their
+        // fee.
+        let mut left = Vec::new();
+        for out in owned {
+            if self.unspent(out.op, false).await? {
+                left.push(out);
+            }
         }
-        if swept {
+        if left.is_empty() {
             self.end_if_deep(id, hub, o, paid_at, tip).await?;
             return Ok(Played::Idle);
         }
-        let ripe = self.ripe(o, owned[0].op, paid_at, 0, None).await?;
+        let ripe = self.ripe(o, left[0].op, paid_at, 0, None).await?;
         if !self.ready(id, ripe, false, tip)? {
             return Ok(Played::Idle);
         }
         let to = self.payout_script().await?;
         let rate = self.fee_rate().await;
-        let sweep = dispute::sweep(
-            &o.babe,
-            &hub.keys().party.payment,
-            Payout {
-                transaction: payout,
-                value_key,
-                signer,
-                word,
-                wire: &wire,
-            },
-            Role::Hub,
-            to,
-            rate,
-        )?;
+        let key = &hub.keys().party.payment;
+        let sweep = |rate| dispute::sweep_owned(&left, &[], key, &wire, to.clone(), rate);
+        let Some(sweep) = self
+            .sweep_or_end(id, hub, o, (paid_at, tip), &left, rate, sweep)
+            .await?
+        else {
+            return Ok(Played::Idle);
+        };
         // Its inputs' waits may not be over: the node says so, and the next
         // poll tries again. Swept once, the outputs are spent and this
         // payout is never looked at again.
@@ -3163,11 +3161,68 @@ impl Openings {
         }
         let to = self.payout_script().await?;
         let rate = self.fee_rate().await;
-        let sweep = dispute::sweep_equivocated(&left, &hub.keys().party.payment, wires, to, rate)?;
+        let key = &hub.keys().party.payment;
+        let sweep = |rate| dispute::sweep_equivocated(&left, key, wires, to.clone(), rate);
+        let Some(sweep) = self
+            .sweep_or_end(id, hub, o, (paid_at, tip), &left, rate, sweep)
+            .await?
+        else {
+            return Ok(Played::Idle);
+        };
         if self.post(&sweep).await {
             return Ok(Played::Posted("equiv_b"));
         }
         Ok(Played::Idle)
+    }
+
+    /// The sweep of `left`, outputs of a payout mined at `paid_at` still
+    /// unspent at `tip`, at `rate` (`sweep` builds it, None when no output
+    /// is worth its input), if there is one. Otherwise `left` is waited
+    /// for, until the rate falls, if a sweep at the least rate
+    /// ([`floor_rate`]) is worth it; or, if none ever is, given up: said
+    /// once with their total, and the contract ended once the payout is
+    /// deep, as if they were spent.
+    #[allow(clippy::too_many_arguments)]
+    async fn sweep_or_end(
+        &self,
+        id: &[u8; 32],
+        hub: &Hub,
+        o: &HubOpening,
+        (paid_at, tip): (u32, u32),
+        left: &[Owned],
+        rate: FeeRate,
+        sweep: impl Fn(FeeRate) -> Result<Option<Transaction>>,
+    ) -> Result<Option<Transaction>> {
+        match leftovers(sweep, rate)? {
+            Leftovers::Sweep(tx) => Ok(Some(tx)),
+            Leftovers::Wait => {
+                self.note_once(
+                    id,
+                    "uneconomic",
+                    &format!(
+                        "payout outputs worth less than their fee at {} sat/vB: \
+                         waiting for lower fees",
+                        rate.to_sat_per_vb_ceil()
+                    ),
+                );
+                Ok(None)
+            }
+            Leftovers::Abandon => {
+                let total: u64 = left.iter().map(|l| l.out.value.to_sat()).sum();
+                self.note_once(
+                    id,
+                    "abandoned",
+                    &format!(
+                        "{} payout outputs worth {total} sat in all can't be swept even \
+                         at {} sat/vB: left",
+                        left.len(),
+                        floor_rate().to_sat_per_vb_ceil()
+                    ),
+                );
+                self.end_if_deep(id, hub, o, paid_at, tip).await?;
+                Ok(None)
+            }
+        }
     }
 
     /// Signed opening `id`, `hub` and `o`, whose F is in no block at `tip`
@@ -3769,7 +3824,7 @@ impl Openings {
 
     async fn fee_rate(&self) -> FeeRate {
         match self.source.fee_rate(6).await {
-            Ok(Some(rate)) => rate.max(FeeRate::from_sat_per_vb_u32(1)),
+            Ok(Some(rate)) => rate.max(floor_rate()),
             _ => FeeRate::from_sat_per_vb_u32(2),
         }
     }
@@ -4295,6 +4350,35 @@ fn looked(
     }
 }
 
+/// The least rate the hub sweeps at, 1 sat/vB: its fee rate is never below.
+fn floor_rate() -> FeeRate {
+    FeeRate::from_sat_per_vb_u32(1)
+}
+
+/// What becomes of outputs a sweep was asked for.
+#[derive(Debug)]
+enum Leftovers {
+    /// Swept now, by this transaction.
+    Sweep(Transaction),
+    /// Not worth sweeping at this rate, worth it at [`floor_rate`]: later.
+    Wait,
+    /// Not worth sweeping at any rate the hub sweeps at: left for good.
+    Abandon,
+}
+
+/// `sweep` (None when no output is worth its input at a rate) at `rate`,
+/// and, if there is none, at [`floor_rate`]: the lowest there is.
+fn leftovers(
+    sweep: impl Fn(FeeRate) -> Result<Option<Transaction>>,
+    rate: FeeRate,
+) -> Result<Leftovers> {
+    Ok(match sweep(rate)? {
+        Some(tx) => Leftovers::Sweep(tx),
+        None if sweep(floor_rate())?.is_some() => Leftovers::Wait,
+        None => Leftovers::Abandon,
+    })
+}
+
 /// Whether block `at` is past the last of the `max_headers` headers after
 /// a checkpoint at `checkpoint`.
 fn past_the_headers(checkpoint: u32, max_headers: u32, at: u32) -> bool {
@@ -4304,6 +4388,51 @@ fn past_the_headers(checkpoint: u32, max_headers: u32, at: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Outputs left of a payout are swept when worth it, waited for when
+    /// they would be at the least rate, and given up when not even then.
+    #[test]
+    fn leftovers_are_swept_waited_for_or_given_up_by_the_least_rate() {
+        let tx = Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![],
+            output: vec![],
+        };
+        // Worth sweeping up to `most` sat/vB.
+        let up_to = |most: u64| {
+            let tx = tx.clone();
+            move |rate: FeeRate| Ok((rate.to_sat_per_vb_ceil() <= most).then(|| tx.clone()))
+        };
+        let at = |rate| FeeRate::from_sat_per_vb_u32(rate);
+        assert!(matches!(
+            leftovers(up_to(3), at(2)).unwrap(),
+            Leftovers::Sweep(_)
+        ));
+        assert!(matches!(
+            leftovers(up_to(3), at(3)).unwrap(),
+            Leftovers::Sweep(_)
+        ));
+        assert!(matches!(
+            leftovers(up_to(3), at(4)).unwrap(),
+            Leftovers::Wait
+        ));
+        assert!(matches!(
+            leftovers(up_to(1), at(2)).unwrap(),
+            Leftovers::Wait
+        ));
+        // Not even at the floor rate: for good, whatever the rate now.
+        assert!(matches!(
+            leftovers(up_to(0), at(1)).unwrap(),
+            Leftovers::Abandon
+        ));
+        assert!(matches!(
+            leftovers(up_to(0), at(50)).unwrap(),
+            Leftovers::Abandon
+        ));
+        // Errors are the sweep's, not a verdict.
+        assert!(leftovers(|_| Err(anyhow!("no")), at(2)).is_err());
+    }
 
     /// The spends looked for are kept by the opening they are of, and
     /// forgotten with it once it is played no more: openings ending one

@@ -940,7 +940,11 @@ they prove it with the chain's π1; if the hub shows none that do by halfway
 through her challenge window, she challenges as ever. On regtest the proof is the
 mock authority's; on signet the hub proves with `licash-sp1` (docs/sp1.md,
 `LICASH_HP_PROVER` names another), as described below. It sweeps its outputs of each payout to its
-wallet; a payout's rest and the holder's reserve pay each party's wallet
+wallet, leaving any worth less than the fee its own input adds at the
+current rate (each spends with a one-time signature, a few hundred vB)
+until a lower rate (the equivocation sweep too), and gives up on those
+not worth it even at its least rate of 1 sat/vB, ending the contract as if
+they were spent; a payout's rest and the holder's reserve pay each party's wallet
 directly. A holder may close her contract early, and be paid her claim in
 the same transaction: she POSTs her nonce, the amount she claims and the
 notes it is made of to `/v1/contracts/openings/{id}/fold/claim`, signed

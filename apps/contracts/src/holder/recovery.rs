@@ -14,7 +14,7 @@ use licash::request::Request;
 use licash::spend::ChainProfile;
 use licash_contract::graph::{self, link_args, HubProves, PURSE_VOUT};
 use licash_contract::{
-    dispute::{self, presign, Payout},
+    dispute::{self, presign},
     keys::HolderKeys,
     opening::{Context, Holder, Opening},
 };
@@ -3570,53 +3570,69 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
             }
             _ => bail!("unknown payout provenance"),
         };
-        let payout = Payout {
-            transaction: payout,
-            value_key,
-            signer,
-            word,
-            wire: &wire,
-        };
-        let owned = self.o.babe.core().owned(
-            payout.transaction,
-            payout.value_key,
-            payout.signer,
-            payout.word,
-            Role::User,
-        )?;
+        let owned = self
+            .o
+            .babe
+            .core()
+            .owned(payout, value_key, signer, word, Role::User)?;
         let left = left_over(state, self.rate)?;
         let to = self.wallet.fallback_address()?.script_pubkey();
         let key = &self.keys.party.payment;
         let sweep = |left: &[(OutPoint, TxOut)]| {
-            let payout = Payout { ..payout };
-            dispute::sweep_with(
-                &self.o.babe,
-                key,
-                payout,
-                Role::User,
-                to.clone(),
-                self.rate,
-                left,
-            )
+            dispute::sweep_owned(&owned, left, key, &wire, to.clone(), self.rate)
         };
+        // Her payout's outputs worth their input at this rate, with what is
+        // left her.
         let sweep = match owned.is_empty() && left.is_empty() {
             true => None,
             false => match sweep(&left) {
-                Ok(sweep) => Some(sweep),
+                Ok(Some(sweep)) => Some(sweep),
                 // What is left her is worth less than its fee: the payout's
                 // swept alone, if hers is any.
+                Ok(None) if !left.is_empty() => (!owned.is_empty())
+                    .then(|| sweep(&[]))
+                    .transpose()?
+                    .flatten(),
+                Ok(None) => None,
                 Err(e) if !left.is_empty() => {
                     tracing::debug!(id = %crate::hex_id(&self.id), "left over not swept: {e:#}");
-                    (!owned.is_empty()).then(|| sweep(&[])).transpose()?
+                    (!owned.is_empty())
+                        .then(|| sweep(&[]))
+                        .transpose()?
+                        .flatten()
                 }
                 Err(e) => return Err(e),
             },
         };
+        // One made before of the same payout, or of what is left her alone,
+        // its block since replaced: the same again, as a block may hold it.
+        let leftover = |op: &OutPoint| left.iter().any(|(o, _)| o == op);
+        let made = (state.sweep.as_ref())
+            .filter(|old| {
+                (old.input.iter()).any(|i| i.previous_output.txid == paid)
+                    || (old.input.first()).is_some_and(|i| leftover(&i.previous_output))
+            })
+            .cloned();
+        let sweep = match (sweep, made) {
+            (None, _) if owned.is_empty() => None,
+            (sweep, made) => made.or(sweep),
+        };
         let Some(sweep) = sweep else {
-            // Nothing of the payout is hers (a corrected zero): done.
-            state.swept_height = Some(height);
-            state.next_at = None;
-            return Ok(Next::To(Stage::Done));
+            if owned.is_empty() {
+                // Nothing of the payout is hers (a corrected zero), or what
+                // is left her is not worth its fee: done.
+                state.swept_height = Some(height);
+                state.next_at = None;
+                return Ok(Next::To(Stage::Done));
+            }
+            // Hers is worth less than its fee: tried again each round, the
+            // rate may fall. Not done, nor received.
+            self.trouble(format!(
+                "payout outputs worth less than their fee at {} sat/vB: \
+                 waiting for lower fees",
+                self.rate.to_sat_per_vb_ceil()
+            ));
+            return Ok(Next::Save);
         };
         let delay = sweep
             .input
@@ -3631,14 +3647,7 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         if tip.saturating_add(1) < due {
             return Ok(Next::Save);
         }
-        // One made before of the same payout, or of what is left her alone,
-        // its block since replaced: the same again, as a block may hold it.
-        let leftover = |op: &OutPoint| left.iter().any(|(o, _)| o == op);
-        let made = (state.sweep.take()).filter(|old| {
-            (old.input.iter()).any(|i| i.previous_output.txid == paid)
-                || (old.input.first()).is_some_and(|i| leftover(&i.previous_output))
-        });
-        state.sweep = Some(made.unwrap_or(sweep));
+        state.sweep = Some(sweep);
         state.from = Some(height);
         state.next_at = None;
         Ok(Next::To(Stage::Sweeping))

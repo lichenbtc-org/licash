@@ -833,6 +833,77 @@ async fn a_fee_coin_too_small_to_sweep_alone_is_left_and_the_recovery_done() {
     assert_eq!(progressed.received, Some(0));
 }
 
+/// The smallest output of a payout, a bit leaf spent with a WOTS signature
+/// (about 330 vB as an input), is worth less than its fee at 2 sat/vB: it
+/// is left, her fee coin swept alone, and the recovery done as with any
+/// output left.
+#[tokio::test]
+async fn a_payout_output_worth_less_than_its_input_is_left_and_the_rest_swept() {
+    let (w, progressed, sweep) = the_hub_pays_success(512, 4096).await;
+    assert_eq!(progressed.stage, Stage::Sweeping, "{progressed:?}");
+    let sweep = sweep.unwrap();
+    let payout = w.state().payout.unwrap();
+    assert_eq!(sweep.input.len(), 1);
+    assert_eq!(
+        sweep.input[0].previous_output.txid,
+        w.state().p.unwrap().compute_txid()
+    );
+    assert!(payout.output[0].value.to_sat() <= 512);
+    let received = sweep.output[0].value.to_sat();
+    w.chain.mine(Some(sweep));
+    let done = w.advance().await.remove(0);
+    assert_eq!(done.stage, Stage::Done, "{done:?}");
+    assert_eq!(done.received, Some(received));
+}
+
+/// Nothing of hers worth its fee at the rate: nothing is posted, the
+/// recovery is neither done nor paid, its status says why, and a lower
+/// rate sweeps it.
+#[tokio::test]
+async fn a_payout_worth_less_than_its_fee_waits_for_a_lower_rate() {
+    // Her fee coin of 400 is worth its input but, alone, not a payment
+    // above dust: with the payout's 512 it is, at 1 sat/vB.
+    let (w, progressed, sweep) = the_hub_pays_success(512, 400).await;
+    assert_eq!(sweep, None);
+    assert!(!progressed.stage.over(), "{progressed:?}");
+    assert_eq!(progressed.received, None);
+    let error = progressed.error.as_deref().unwrap_or_default();
+    assert!(
+        error.contains("worth less than their fee at 2 sat/vB: waiting for lower fees"),
+        "{error:?}"
+    );
+    assert_eq!(w.state().sweep, None);
+    // Again, later: still waiting, nothing broadcast.
+    w.chain.to(w.tip() + 20);
+    let again = w.advance().await.remove(0);
+    assert_eq!(again.stage, progressed.stage, "{again:?}");
+    assert!(again.error.is_some());
+    let paid = w.state().payout.unwrap().compute_txid();
+    let spends_it = |t: &Transaction| t.input.iter().any(|i| i.previous_output.txid == paid);
+    assert!(!w.chain.sent.lock().unwrap().iter().any(spends_it));
+    // At 1 sat/vB the same output is worth its input.
+    let path = w.dir.path().join("wallet.sqlite");
+    let rate = FeeRate::from_sat_per_vb(1).unwrap();
+    let mut cheaper = advance(&w.wallet, &w.chain, &path, rate)
+        .await
+        .unwrap()
+        .remove(0);
+    if cheaper.stage != Stage::Sweeping {
+        w.chain.to(cheaper.next_at.unwrap_or(w.tip() + 6));
+        cheaper = advance(&w.wallet, &w.chain, &path, rate)
+            .await
+            .unwrap()
+            .remove(0);
+    }
+    assert_eq!(cheaper.stage, Stage::Sweeping, "{cheaper:?}");
+    assert_eq!(cheaper.error, None);
+    let sweep = w.chain.last();
+    assert_eq!(
+        sweep.input[0].previous_output.txid,
+        w.state().payout.unwrap().compute_txid()
+    );
+}
+
 fn observed_challenge(store: &Store, id: &[u8; 32]) -> Transaction {
     State::decode(&store.recovery(id).unwrap().unwrap())
         .unwrap()
@@ -1221,8 +1292,40 @@ fn her_payout_of_a_b_she_signed_twice_is_swept_by_equiv_b() {
     let to = dispute::fee_script(&hub.keys().party.payment).unwrap();
     let rate = bitcoin::FeeRate::from_sat_per_vb(3).unwrap();
     let key = &hub.keys().party.payment;
-    let sweep = dispute::sweep_equivocated(&owned, key, [&a, &b], to.clone(), rate).unwrap();
-    assert_eq!(sweep.input.len(), owned.len());
+    // At a rate low enough (a tenth of a sat/vB) every output is worth its
+    // input, each of about 590 vB.
+    let low = bitcoin::FeeRate::from_sat_per_kwu(25);
+    let all = dispute::sweep_equivocated(&owned, key, [&a, &b], to.clone(), low)
+        .unwrap()
+        .unwrap();
+    assert_eq!(all.input.len(), owned.len());
+    let input_fee = |witness: &Witness| {
+        // Outpoint, empty script and sequence at full weight, and the witness.
+        let weight = bitcoin::Weight::from_wu(41 * 4 + witness.size() as u64);
+        rate.fee_wu(weight).unwrap().to_sat()
+    };
+    // At 3 sat/vB those worth less than their input's fee are left, those
+    // worth more taken.
+    let sweep = dispute::sweep_equivocated(&owned, key, [&a, &b], to.clone(), rate)
+        .unwrap()
+        .unwrap();
+    let (mut kept, mut left) = (vec![], vec![]);
+    for (o, input) in owned.iter().zip(&all.input) {
+        let worth = o.out.value.to_sat() > input_fee(&input.witness);
+        assert_eq!(
+            sweep.input.iter().any(|i| i.previous_output == o.op),
+            worth,
+            "{} sat at {}",
+            o.out.value,
+            o.leaf
+        );
+        match worth {
+            true => kept.push(o.op),
+            false => left.push(o.op),
+        }
+    }
+    assert!(!kept.is_empty() && !left.is_empty(), "{kept:?} {left:?}");
+    assert_eq!(sweep.input.len(), kept.len());
     let widest = sweep.input.iter().map(|i| i.witness.size()).max().unwrap();
     eprintln!(
         "equiv_b sweep: {} inputs, {} vB, widest witness {widest} B",
@@ -1234,6 +1337,10 @@ fn her_payout_of_a_b_she_signed_twice_is_swept_by_equiv_b() {
     // control block.
     let leaf = sweep.input[0].witness.len();
     assert_eq!(leaf, a.len() + b.len() + 3);
+    // At a rate nothing is worth its input, nothing is built.
+    let high = bitcoin::FeeRate::from_sat_per_vb(10_000).unwrap();
+    let none = dispute::sweep_equivocated(&owned, key, [&a, &b], to.clone(), high).unwrap();
+    assert!(none.is_none());
     assert!(dispute::sweep_equivocated(&owned, key, [&a, &a], to.clone(), rate).is_err());
     assert!(dispute::sweep_equivocated(&[], key, [&a, &b], to, rate).is_err());
 }
