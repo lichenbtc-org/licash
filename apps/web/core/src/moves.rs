@@ -34,7 +34,11 @@ pub async fn offers<T: Transport>(
         }
     }
     let offer = |(url, quote): &(String, licash_wallet::SwapQuote)| ProviderOffer::swap(url, quote);
-    let scope = format!("{}>{}", from.trim_end_matches('/'), to.trim_end_matches('/'));
+    let scope = format!(
+        "{}>{}",
+        from.trim_end_matches('/'),
+        to.trim_end_matches('/')
+    );
     let found = wallet.rank_providers(ProviderKind::Swap, &scope, asked.first, found, offer)?;
     let mut offers = Vec::new();
     for (url, quote) in found {
