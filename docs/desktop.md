@@ -70,6 +70,24 @@ client on the desktop yet: it could hide payments or show some that are
 not there. A new wallet asks it for its network and height first, and is
 refused if it does not serve that network.
 
+Beside an Esplora server the wallet reads compact block filters (BIP158)
+from a block-dn server, as the Android app does, and fetches a block only
+when its filter matches what the wallet looks for; the same server's
+headers give the hashes of blocks, 80 bytes each in a range, instead of a
+request each. The server is the network's own (`https://signet.block-dn.org`,
+`https://mutinynet.block-dn.org`) unless Settings, Network, Bitcoin, "Block
+server" names another, or none (empty), as Android's setting (`cdn` in
+`desktop.json`; none kept is the default, so a wallet of an earlier version
+uses it). It is trusted for the chain as the Esplora is: a lying filter can
+hide a payment, not invent one; each block fetched on a match is checked
+against its filter (it must hold every output script of the block), a run
+of headers is used only if each links to the one before and the last is the
+hash the Esplora gives for its height, and a server that fails either is not
+used again. One that is down, serves another network or is behind is not
+used for that block, and the wallet reads whole blocks as it did, so nothing
+is lost by it. A Bitcoin Core node serves its own filters, and none is
+named beside it. With Tor on, the block server is reached through Tor too.
+
 With Tor on, hubs, swap providers, Nostr relays and the chain source are
 all reached through the wallet's own Tor client (onion services
 included), and the chain source's names are resolved through Tor too.

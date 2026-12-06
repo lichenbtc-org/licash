@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 licash.workspace = true
 licash-onchain.workspace = true
+licash-blockdn.workspace = true
 anyhow.workspace = true
 bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }
 hex = "0.4"
@@ -18,6 +19,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["time"] }
+tracing.workspace = true
 url = "2"
 
 [dev-dependencies]

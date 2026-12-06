@@ -1000,6 +1000,61 @@ fn the_words_of_a_wallet_made_here_are_due_until_shown() {
     assert_eq!(call(&host, "words_due", Value::Null), json!(false));
 }
 
+/// The block server filters are read from is the network's own where the
+/// settings say nothing (those of an earlier version too), none if empty,
+/// else the URL named; asking nothing changes nothing.
+#[test]
+fn the_block_server_is_the_default_unless_named_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, told) = start(dir.path());
+    call(&host, "create", json!({"network": "regtest"}));
+    let file = dir.path().join("desktop.json");
+    let kept = |file: &std::path::Path| -> Value {
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+    };
+    // Nothing named: the default, and nothing written of it.
+    let before = told.lock().unwrap().len();
+    assert_eq!(call(&host, "settings", Value::Null)["cdn"], "default");
+    assert!(kept(&file).get("cdn").is_none());
+    // Reading the settings opens nothing again.
+    assert_eq!(told.lock().unwrap().len(), before);
+    // A URL, none, the default again; each kept as Android keeps its `cdn`.
+    let said = call(
+        &host,
+        "settings",
+        json!({"cdn": " https://block.example/ "}),
+    );
+    assert_eq!(said["cdn"], "https://block.example");
+    assert_eq!(kept(&file)["cdn"], "https://block.example");
+    assert_eq!(call(&host, "settings", json!({"cdn": ""}))["cdn"], "");
+    assert_eq!(kept(&file)["cdn"], "");
+    assert_eq!(
+        call(&host, "settings", json!({"cdn": "default"}))["cdn"],
+        "default"
+    );
+    assert!(kept(&file).get("cdn").is_none());
+    // One that is no server is refused, the setting as it was.
+    let bad = refused(&host, "settings", json!({"cdn": "ftp://x.example"}));
+    assert_eq!(bad["kind"], "invalid", "{bad}");
+    assert_eq!(call(&host, "settings", Value::Null)["cdn"], "default");
+    // Kept as named, across openings; and the settings of a wallet of an
+    // earlier version, which has no such key, are the default.
+    call(&host, "settings", json!({"cdn": "https://block.example"}));
+    drop(host);
+    let (host, _) = start(dir.path());
+    assert_eq!(
+        call(&host, "settings", Value::Null)["cdn"],
+        "https://block.example"
+    );
+    drop(host);
+    let mut settings = kept(&file);
+    settings.as_object_mut().unwrap().remove("cdn");
+    std::fs::write(&file, serde_json::to_vec(&settings).unwrap()).unwrap();
+    let (host, _) = start(dir.path());
+    assert_eq!(call(&host, "settings", Value::Null)["cdn"], "default");
+    assert_eq!(call(&host, "words_due", Value::Null), json!(true));
+}
+
 /// Restoring from the backup's folder reads the backup files of the folder chosen and of a wallet's own
 /// folder in it, and nothing else: no other name, no link, none too large, no folder of too many entries.
 #[test]

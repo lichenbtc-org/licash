@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 licash.workspace = true
 licash-chain-client.workspace = true
+licash-blockdn.workspace = true
 licash-mobile = { path = "../../mobile/core" }
 anyhow.workspace = true
 base64 = "0.22"

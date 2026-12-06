@@ -18,7 +18,7 @@ mod rounds;
 
 use backups::NotInstalled;
 pub use backups::{Bundle, Prepared, Staged};
-pub use chain::{default_source, Chain};
+pub use chain::{default_source, profile_of, Chain};
 pub use connections::{Connection, Kind as ConnectionKind, Reach};
 pub use folder_backup::{FolderBackup, READ_ENTRIES_MOST};
 pub use keeping::Storage;
@@ -31,6 +31,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use licash_blockdn::Named;
 use licash_chain_client::Source;
 use licash_mobile::{
     wallet_exists, Activity, AppTerms, ChainSource, Contract, ContractRange, ContractTerms,
@@ -81,6 +82,13 @@ struct Settings {
     /// default ([`default_source`]) if none.
     chain: Option<String>,
     tor: bool,
+    /// The block-dn server compact block filters are read from (Android's
+    /// `cdn`), when the chain source is an Esplora: absent, as in the
+    /// settings of a wallet of an earlier version, the network's own
+    /// ([`licash_blockdn::default_source`]); empty, none; else its URL. One
+    /// that cannot be reached is not used: blocks are read whole.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cdn: Option<String>,
     /// The most, in parts per million, the wallet pays to renew notes
     /// ([`Wallet::set_renew_limit`], which keeps it only while open): the
     /// wallet's own default if none.
@@ -323,6 +331,9 @@ struct Changing {
     chain: Option<String>,
     #[serde(default)]
     tor: Option<bool>,
+    /// "default" for the network's own block server, a URL, or empty for none.
+    #[serde(default)]
+    cdn: Option<String>,
 }
 
 impl Host {
@@ -405,8 +416,17 @@ impl Host {
                 answer(self.state())
             }
             "settings" => {
-                self.change(args_of(args)?)?;
-                answer(self.state())
+                let changing: Changing = args_of(args)?;
+                // Nothing asked: the state as it is, as the view reads what the
+                // settings hold, the wallet not opened again.
+                if changing.chain.is_some() || changing.tor.is_some() || changing.cdn.is_some() {
+                    self.change(changing)?;
+                }
+                // With the block server the settings name, as the field reads
+                // it: "default", empty for none, or its URL.
+                let mut said = answer(self.state())?;
+                said["cdn"] = self.block_server().into();
+                Ok(said)
             }
             "wake" => {
                 self.wake();
@@ -561,6 +581,16 @@ impl Host {
             },
         };
         let mut source: Source = url.parse().map_err(|e| invalid(format!("{e:#}")))?;
+        // A block server beside an Esplora, the network's own unless the
+        // settings name another or none: one that cannot be reached is no
+        // loss, the blocks are then read whole.
+        let profile = profile_of(network);
+        let named = settings.cdn.as_deref().and_then(|c| Named::parse(c).ok());
+        if let Some(base) = licash_blockdn::source(profile, named.as_ref(), None) {
+            if let Ok(beside) = source.clone().with_blockdn(&base, profile) {
+                source = beside;
+            }
+        }
         if let Some(tor) = tor {
             let proxy = tor.proxy().map_err(failure)?;
             source = source
@@ -798,6 +828,15 @@ impl Host {
         self.settled(answered)
     }
 
+    /// The block server the settings name, as the field says it: "default"
+    /// (nothing kept, as in the settings of an earlier version), empty for
+    /// none, or its URL.
+    fn block_server(&self) -> String {
+        let kept = read_settings(&self.dir).ok().and_then(|s| s.cdn);
+        kept.and_then(|c| Named::parse(&c).ok())
+            .map_or_else(|| "default".into(), |named| named.shown())
+    }
+
     /// The settings changed, and the wallet opened again as they say.
     fn change(&self, changing: Changing) -> Result<(), Failure> {
         let _held = self.hold();
@@ -811,6 +850,9 @@ impl Host {
         }
         if let Some(tor) = changing.tor {
             settings.tor = tor;
+        }
+        if let Some(cdn) = changing.cdn {
+            settings.cdn = Named::parse(&cdn).map_err(invalid)?.kept();
         }
         let tor = match settings.tor {
             true => Some(self.tor_client()?),

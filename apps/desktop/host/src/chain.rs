@@ -37,6 +37,8 @@ const BLOCKS_AHEAD: usize = 6;
 const HASH_FRESH: Duration = Duration::from_secs(20);
 /// The most hashes remembered of a walk, past which it starts anew.
 const WALKED_MOST: usize = 1024;
+/// The most heights remembered of the hashes answered.
+const HEIGHTS_MOST: usize = 8192;
 
 /// What a walk along the chain asked for beyond the request it answered:
 /// kept only for a request that follows it, and only once the one before
@@ -57,6 +59,10 @@ struct Ahead {
     /// Blocks fetched ahead, as they are serialized (a block is its hash's
     /// alone: kept however old, answered once).
     blocks: HashMap<BlockHash, Vec<u8>>,
+    /// The chain's height as last read, and the heights of the hashes
+    /// answered lately: what a block server's filter is asked for by.
+    tip: Option<u32>,
+    heights: HashMap<BlockHash, u32>,
 }
 
 fn kept(ahead: &Mutex<Ahead>) -> std::sync::MutexGuard<'_, Ahead> {
@@ -149,6 +155,11 @@ impl Chain {
             ahead.hashes.clear();
             walking
         };
+        if walking {
+            if let Some(first) = self.hashes_from_headers(height)? {
+                return Ok(first);
+            }
+        }
         let count = if walking { HASHES_AHEAD } else { 1 };
         let source = self.source.clone();
         let hashes = self.together((height..height.saturating_add(count)).map(move |h| {
@@ -161,12 +172,19 @@ impl Chain {
             .ok_or_else(|| failed("no block hash asked".into()))?
             .map_err(|e| failed(format!("{e:#}")))?;
         let mut ahead = kept(&self.ahead);
+        ahead.heights.insert(first, height);
         // Those past the chain's tip are none: only what was found is kept.
         for (h, hash) in (height + 1..).zip(hashes) {
             match hash {
-                Ok(hash) => ahead.hashes.insert(h, hash),
+                Ok(hash) => {
+                    ahead.heights.insert(hash, h);
+                    ahead.hashes.insert(h, hash)
+                }
                 Err(_) => break,
             };
+        }
+        if ahead.heights.len() > HEIGHTS_MOST {
+            ahead.heights.clear();
         }
         ahead.fetched_at = Some(Instant::now());
         if ahead.walked.len() > WALKED_MOST {
@@ -174,6 +192,45 @@ impl Chain {
         }
         ahead.walked.push(first);
         Ok(first)
+    }
+
+    /// The hash of the block at `height`, and those after it (up to a run
+    /// of 2,000, the tip's last) kept for the walk, from a block server's
+    /// headers: 80 bytes a block in a range, in place of a request each.
+    /// They are the source's own hashes once linked and the last is found
+    /// the source's ([`Source::hashes`]). None if there is no block server,
+    /// the tip is not known, or it cannot say: the source is asked for each.
+    fn hashes_from_headers(&self, height: u32) -> Result<Option<BlockHash>, ChainError> {
+        if self.source.blockdn().is_none() {
+            return Ok(None);
+        }
+        let Some(tip) = kept(&self.ahead).tip.filter(|tip| *tip >= height) else {
+            return Ok(None);
+        };
+        let last = height
+            .saturating_add(licash_blockdn::headers::RUN - 1)
+            .min(tip);
+        let source = self.source.clone();
+        let Some(hashes) = self.run(async move { Ok(source.hashes(height, last).await) })? else {
+            return Ok(None);
+        };
+        let mut ahead = kept(&self.ahead);
+        for (h, hash) in (height..).zip(&hashes) {
+            ahead.heights.insert(*hash, h);
+            if h > height {
+                ahead.hashes.insert(h, *hash);
+            }
+        }
+        if ahead.heights.len() > HEIGHTS_MOST {
+            ahead.heights.clear();
+        }
+        ahead.fetched_at = Some(Instant::now());
+        if ahead.walked.len() > WALKED_MOST {
+            ahead.walked.clear();
+        }
+        let first = hashes[0];
+        ahead.walked.push(first);
+        Ok(Some(first))
     }
 }
 
@@ -211,7 +268,9 @@ pub fn default_source(network: Network) -> Option<&'static str> {
 impl ChainSource for Chain {
     fn height(&self) -> Result<u32, ChainError> {
         let source = self.source.clone();
-        self.run(async move { Ok(source.tip().await?.height) })
+        let height = self.run(async move { Ok(source.tip().await?.height) })?;
+        kept(&self.ahead).tip = Some(height);
+        Ok(height)
     }
 
     fn hash(&self, height: u32) -> Result<Vec<u8>, ChainError> {
@@ -230,9 +289,23 @@ impl ChainSource for Chain {
         self.run(async move { Ok(serialize(&source.header(&hash).await?)) })
     }
 
-    /// None (no bytes) from Esplora: the wallet looks in blocks whole.
+    /// None (no bytes) from Esplora, unless a block server is named beside
+    /// it: its filter of the block, if it has one; else the wallet looks in
+    /// the block whole.
     fn filter(&self, hash: Vec<u8>) -> Result<Vec<u8>, ChainError> {
         let hash = block_hash(&hash)?;
+        if self.source.blockdn().is_some() {
+            let (height, tip) = {
+                let ahead = kept(&self.ahead);
+                (ahead.heights.get(&hash).copied(), ahead.tip)
+            };
+            let (Some(height), Some(tip)) = (height, tip) else {
+                return Ok(Vec::new());
+            };
+            let source = self.source.clone();
+            let filter = self.run(async move { Ok(source.filter_at(height, &hash, tip).await) })?;
+            return Ok(filter.unwrap_or_default());
+        }
         let source = self.source.clone();
         self.run(async move { Ok(source.filter(&hash).await?.unwrap_or_default()) })
     }

@@ -19,6 +19,7 @@ license = "MIT"
 [workspace.dependencies]
 licash = { path = "../crates/licash" }
 licash-api = { path = "../crates/licash-api" }
+licash-blockdn = { path = "../crates/licash-blockdn" }
 licash-hub = { path = "../crates/licash-hub" }
 licash-store = { path = "../crates/licash-store" }
 licash-swaps = { path = "../crates/licash-swaps" }

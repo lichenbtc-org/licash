@@ -1,7 +1,7 @@
 //! Reads Bitcoin for Licash services, block by block, from Bitcoin Core's
 //! JSON-RPC or from an Esplora REST server, as a [`Source`] URL names it.
 
-use std::{collections::HashMap, path::PathBuf, str::FromStr, time::Duration};
+use std::{collections::HashMap, path::PathBuf, str::FromStr, sync::Arc, time::Duration};
 
 use anyhow::{bail, ensure, Context};
 use bitcoin::{
@@ -14,6 +14,9 @@ use licash::{chain::Checkpoint, spend::ChainProfile};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use url::Url;
+
+mod blockdn;
+pub use blockdn::BlockDn;
 
 /// A chain to read, by URL:
 ///
@@ -28,6 +31,9 @@ pub struct Source {
     kind: Kind,
     shown: String,
     client: reqwest::Client,
+    /// A block-dn server beside an Esplora, if one was named
+    /// ([`Source::with_blockdn`]).
+    blockdn: Option<Arc<BlockDn>>,
 }
 
 #[derive(Clone)]
@@ -99,11 +105,62 @@ impl FromStr for Source {
             kind,
             shown,
             client: client()?,
+            blockdn: None,
         })
     }
 }
 
 impl Source {
+    /// This source with the compact filters and headers of the block-dn
+    /// server at `base` (of the chain of `profile`) beside it: a block is
+    /// then fetched only when its filter matches ([`Source::filter_at`]) and
+    /// the hashes of blocks come a run at a time ([`Source::hashes`]). Of
+    /// an Esplora only: a node serves its own filters, and the source is
+    /// returned as it was. The server is reached as the source is
+    /// (through the proxy [`Source::through`] names, in either order).
+    pub fn with_blockdn(mut self, base: &str, profile: ChainProfile) -> anyhow::Result<Self> {
+        if matches!(self.kind, Kind::Esplora { .. }) {
+            self.blockdn = Some(Arc::new(BlockDn::new(base, profile)?));
+        }
+        Ok(self)
+    }
+
+    /// The block-dn server beside this source, if there is one.
+    pub fn blockdn(&self) -> Option<&BlockDn> {
+        self.blockdn.as_deref()
+    }
+
+    /// The compact filter (BIP158) of the block `hash` at `height`, `tip`
+    /// being the chain's height, from the block-dn server: none if there is
+    /// none, it cannot say, or it is behind. The block is then read whole.
+    pub async fn filter_at(&self, height: u32, hash: &BlockHash, tip: u32) -> Option<Vec<u8>> {
+        self.blockdn
+            .as_ref()?
+            .filter(&self.client, height, hash, tip)
+            .await
+    }
+
+    /// The hashes of the blocks `first` to `last` (a run of 2,000 at most)
+    /// from the block-dn server's headers, as the best chain's: each links to
+    /// the one before, and the last is the hash this source gives for its
+    /// height. None if there is no server, it cannot say, or they are not
+    /// the chain's: the hashes are then asked of the source.
+    pub async fn hashes(&self, first: u32, last: u32) -> Option<Vec<BlockHash>> {
+        let server = self.blockdn.as_ref()?;
+        let hashes = server.run(&self.client, first, last).await?;
+        let top = first + hashes.len() as u32 - 1;
+        let top_hash = *hashes.last()?;
+        match self.hash(top).await {
+            Ok(given) if given == top_hash => {
+                server.found(top, top_hash);
+                Some(hashes)
+            }
+            _ => server.unfit(format!(
+                "headers {first}: the last is not the block {top} of {self}"
+            )),
+        }
+    }
+
     /// The source reached through the SOCKS5 proxy `proxy`, such as a Tor
     /// client's (`socks5h://user:pass@127.0.0.1:9050`): names resolved by
     /// the proxy, never locally, whichever SOCKS5 scheme it is given as.
@@ -316,6 +373,11 @@ impl Source {
             "block {hash} does not hash to itself"
         );
         ensure!(block.check_merkle_root(), "block {hash}: merkle root");
+        // Fetched on a match of its filter: the filter is the block's, or its
+        // server is not used again.
+        if let Some(server) = &self.blockdn {
+            server.check(hash, &block);
+        }
         Ok(block)
     }
 
