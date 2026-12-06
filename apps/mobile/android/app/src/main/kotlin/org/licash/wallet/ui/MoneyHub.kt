@@ -218,6 +218,7 @@ internal fun HubPage(
                     safety = { engine.contractSafety(c.id).getOrNull() },
                     inspection = { engine.contractInspection(c.id).getOrNull() },
                     explorer = engine::explorerAddress,
+                    link = engine::explorerLink,
                     end = { ending = c },
                     forceClose = { forcing = c },
                     giveUp = { canceling = c.id },

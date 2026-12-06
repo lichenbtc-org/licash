@@ -583,7 +583,7 @@ private fun Summary(
 private class SentIn(val txid: String, val go: (() -> Unit)?)
 
 /** A long address, its ends shown. */
-private fun short(address: String): String =
+internal fun short(address: String): String =
     if (address.length <= 20) address else address.take(10) + "…" + address.takeLast(8)
 
 private fun confirmations(tx: Onchain, details: Details?): String {

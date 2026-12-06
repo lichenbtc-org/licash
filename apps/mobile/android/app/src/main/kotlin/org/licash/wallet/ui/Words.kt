@@ -16,6 +16,9 @@ import org.licash.core.OpeningStep
 import org.licash.core.Rate
 import org.licash.core.Recovery
 import org.licash.core.RecoveryStage
+import org.licash.core.RecoveryStep
+import org.licash.core.RecoveryStepKind
+import org.licash.core.StepMark
 import org.licash.core.State
 import org.licash.core.Transfer
 import org.licash.wallet.MSAT_PER_SAT
@@ -417,6 +420,72 @@ fun forcing(recovery: Recovery, height: Int, blockSecs: UInt = BITCOIN_BLOCK_SEC
     }
     val failed = recovery.stage == RecoveryStage.LOST
     return Forcing(stands, says, revocable, failed)
+}
+
+/** The title of each step of a forced close's timeline: the web UI says the same words. */
+fun stepTitle(kind: RecoveryStepKind): String = when (kind) {
+    RecoveryStepKind.CLAIMED -> "Claimed"
+    RecoveryStepKind.REQUEST -> "Request"
+    RecoveryStepKind.PUBLICATION -> "Claim filed"
+    RecoveryStepKind.ANSWER_WINDOW -> "Hub's time to answer"
+    RecoveryStepKind.ANSWER -> "Hub's answer"
+    RecoveryStepKind.CONTEST -> "Your contest"
+    RecoveryStepKind.PROOF -> "Hub's proof"
+    RecoveryStepKind.BAD_PROOF -> "Hub's proof does not check"
+    RecoveryStepKind.CHALLENGE -> "Your challenge"
+    RecoveryStepKind.PAYBACK -> "Payback"
+    RecoveryStepKind.PAYOUT -> "Payout"
+    RecoveryStepKind.SWEEP -> "Back onchain"
+    RecoveryStepKind.FOLD -> "Closed with the hub"
+    RecoveryStepKind.LOST -> "Lost"
+}
+
+/** The mark a step is drawn with: the core's, but a bitcoin lost is a failure. */
+fun stepMark(step: RecoveryStep): Mark =
+    if (step.kind == RecoveryStepKind.LOST) {
+        Mark.FAILED
+    } else {
+        when (step.mark) {
+            StepMark.DONE -> Mark.DONE
+            StepMark.NOW -> Mark.NOW
+            StepMark.NEXT -> Mark.NEXT
+        }
+    }
+
+/**
+ * What a step says under its title, its parts joined by ` · `: its amount,
+ * `Checks` for a proof done that the recovery `proved`, what a loss means,
+ * the block it is in once done, or the block it is expected by (or must be
+ * by) while not, as [atBlock] says it at the chain's `height`. Null when
+ * it says nothing more.
+ */
+fun stepDetail(
+    step: RecoveryStep,
+    proved: Boolean,
+    height: Int,
+    blockSecs: UInt,
+    now: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
+): String? {
+    val parts = mutableListOf<String>()
+    step.amount?.let {
+        parts += when (step.kind) {
+            RecoveryStepKind.CLAIMED -> "${sat(it)} out of your balance"
+            RecoveryStepKind.ANSWER -> "Says ${sat(it)} is owed"
+            else -> sat(it)
+        }
+    }
+    if (step.kind == RecoveryStepKind.PROOF && step.mark == StepMark.DONE && proved) parts += "Checks"
+    if (step.kind == RecoveryStepKind.LOST) parts += "Its bitcoin went elsewhere"
+    val at = step.height
+    val by = step.by
+    if (step.mark == StepMark.DONE) {
+        if (at != null) parts += "In block ${digits(at.toULong())}"
+    } else if (by != null) {
+        parts += atBlock(by, height, blockSecs, now, zone, locale)
+    }
+    return parts.joinToString(" · ").ifEmpty { null }
 }
 
 /** What the hub says the claim is owed, in words. */

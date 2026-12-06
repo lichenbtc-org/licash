@@ -1,6 +1,7 @@
 package org.licash.wallet.ui
 
 import android.net.Uri
+import android.content.ClipData
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -28,11 +29,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -51,6 +55,7 @@ import org.licash.core.Recovery
 import org.licash.core.RecoveryStage
 import org.licash.core.blockSeconds
 import org.licash.wallet.NOTES_UNRECEIVED
+import kotlinx.coroutines.launch
 import org.licash.wallet.digits
 import org.licash.wallet.sat
 import org.licash.wallet.share
@@ -80,8 +85,18 @@ internal fun CoverRow(
     safety: suspend () -> ContractSafety? = { null },
     inspection: suspend () -> ContractInspection? = { null },
     explorer: (String) -> String? = { null },
+    link: (String) -> String? = { null },
 ) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val copy: (String, String) -> Unit = { label, text ->
+        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, text))) }
+    }
+    val view: (String) -> Unit = { url ->
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    }
     val blockSecs = LocalBlockSeconds.current
     val cover = cover(c, height, blockSecs)
     val forcing = recovery?.let { forcing(it, height, blockSecs) }
@@ -157,11 +172,11 @@ internal fun CoverRow(
         AnimatedVisibility(open) {
             Column {
                 if (recovery != null) {
-                    Forced(recovery, developer, giveUp, allowFee, height)
+                    Forced(recovery, developer, giveUp, allowFee, height, copy, link, view)
                 } else {
-                    Unfolded(c, cover, developer, end, forceClose, plan, height, network)
+                    Unfolded(c, cover, developer, end, forceClose, plan, height, network, copy)
                 }
-                details?.let { ContractLayout(it, explorer, ended = !(cover.held || cover.runs)) }
+                details?.let { ContractLayout(it, explorer, ended = !(cover.held || cover.runs), copy = copy) }
             }
         }
     }
@@ -173,7 +188,7 @@ internal fun CoverRow(
  * past.
  */
 @Composable
-private fun ContractLayout(info: ContractInspection, explorer: (String) -> String?, ended: Boolean) {
+private fun ContractLayout(info: ContractInspection, explorer: (String) -> String?, ended: Boolean, copy: (String, String) -> Unit) {
     val context = LocalContext.current
     var technical by remember(info.address) { mutableStateOf(false) }
     if (!ended) Lock(info, ended = false)
@@ -191,8 +206,8 @@ private fun ContractLayout(info: ContractInspection, explorer: (String) -> Strin
         Line("Graph version", digits(info.graphVersion.toULong()))
         Line("Claim note limit", digits(info.noteLimit.toULong()))
         Line("Denominations", denominationsSaid(info))
-        Line("Keyset", info.keyset)
-        Line("Hub program", info.program)
+        Fact("Keyset", info.keyset, copy, tag = "contract-keyset")
+        Fact("Hub program", info.program, copy, tag = "contract-program")
         if (info.payoutUnit > 0uL) {
             Line("Payout unit", sat(info.payoutUnit))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -201,7 +216,7 @@ private fun ContractLayout(info: ContractInspection, explorer: (String) -> Strin
             }
             if (info.extraOutput > 0uL) Line("Extra output", sat(info.extraOutput))
         }
-        Text(info.address, style = MaterialTheme.typography.bodySmall)
+        Fact("Address", info.address, copy, tag = "contract-address")
     }
 }
 
@@ -268,6 +283,7 @@ private fun Unfolded(
     safety: ContractSafety?,
     height: Int,
     network: Network,
+    copy: (String, String) -> Unit,
 ) {
     val state = c.state
     if (state is ContractState.Failed) Line("Why", state.reason)
@@ -308,9 +324,10 @@ private fun Unfolded(
         val now = System.currentTimeMillis() / 1000
         Line("Protects until", atBlock(c.protectsUntil, height, blockSeconds(network), now))
         Line("Closes at", atBlock(c.closesAt, height, blockSeconds(network), now))
-        c.funding?.let { Line("Funding", it.take(16) + "…") }
-        Line("Id", c.id.take(16) + "…")
     }
+    // Its id and funding: to quote to the hub or to look up, copied whole on a tap.
+    Fact("Vault id", short(c.id), copy, copied = c.id, tag = "contract-id")
+    if (developer) c.funding?.let { Fact("Funding transaction", it, copy, tag = "contract-funding") }
     if (cover.held) {
         // Closing before the notes funded with it are received would lose them: it waits, and says so.
         val waiting = notesPending(c)
@@ -340,7 +357,18 @@ private fun Unfolded(
  * the reserve's falls short.
  */
 @Composable
-private fun Forced(r: Recovery, developer: Boolean, giveUp: () -> Unit, allowFee: () -> Unit, height: Int) {
+private fun Forced(
+    r: Recovery,
+    developer: Boolean,
+    giveUp: () -> Unit,
+    allowFee: () -> Unit,
+    height: Int,
+    copy: (String, String) -> Unit,
+    link: (String) -> String?,
+    open: (String) -> Unit,
+) {
+    // A core older than its steps says none: the transactions are rows, as before.
+    val timeline = r.steps.isNotEmpty()
     Line("Claimed", sat(r.claimed), tag = "recovery-claimed")
     r.corrected?.let {
         Line("Owed, the hub says", sat(it), tag = "recovery-corrected")
@@ -359,26 +387,67 @@ private fun Forced(r: Recovery, developer: Boolean, giveUp: () -> Unit, allowFee
     } else {
         r.error?.let { Line("Stopped by", it) }
     }
+    if (timeline) Timeline(r, height, copy, link, open)
     if (developer) {
         val blockSecs = LocalBlockSeconds.current
         val now = System.currentTimeMillis() / 1000
         r.nextAt?.let { Line("Next step at", atBlock(it, height, blockSecs, now)) }
-        r.request?.let { Line("Request", it.take(16) + "…") }
-        r.publication?.let { Line("Claim", it.take(16) + "…") }
-        r.timeout?.let { Line("Payback", it.take(16) + "…") }
-        r.response?.let { Line("Hub's answer", it.take(16) + "…") }
+        if (!timeline) {
+            r.request?.let { Line("Request", it.take(16) + "…") }
+            r.publication?.let { Line("Claim", it.take(16) + "…") }
+            r.timeout?.let { Line("Payback", it.take(16) + "…") }
+            r.response?.let { Line("Hub's answer", it.take(16) + "…") }
+        }
         r.deadline?.let { Line("Hub proves by", atBlock(it, height, blockSecs, now)) }
-        r.assertion?.let { Line("Hub's proof", it.take(16) + "…") }
-        // On a timeout, its payback is its payout: said once.
-        r.payout?.takeIf { it != r.timeout }?.let { Line("Payout", it.take(16) + "…") }
-        r.sweep?.let { Line("Sweep", it.take(16) + "…") }
-        r.fold?.let { Line("Fold", it.take(16) + "…") }
+        if (!timeline) {
+            r.assertion?.let { Line("Hub's proof", it.take(16) + "…") }
+            // On a timeout, its payback is its payout: said once.
+            r.payout?.takeIf { it != r.timeout }?.let { Line("Payout", it.take(16) + "…") }
+            r.sweep?.let { Line("Sweep", it.take(16) + "…") }
+            r.fold?.let { Line("Fold", it.take(16) + "…") }
+        }
     }
+    Fact("Vault id", short(r.id), copy, copied = r.id, tag = "contract-id")
     if (r.feeCapped) {
         TextButton(onClick = allowFee, modifier = Modifier.testTag("allow-publication-fee")) { Text("Allow a higher fee") }
     }
     if (forcing(r, height).revocable) {
         TextButton(onClick = giveUp, modifier = Modifier.testTag("give-up-recovery")) { Text("Cancel closing") }
+    }
+}
+
+/**
+ * The path a forced close takes, step by step, as the core lists it: each
+ * in its words ([stepTitle], [stepDetail]), its transaction, once known,
+ * copied whole on a tap and linked to the block explorer if there is one.
+ */
+@Composable
+private fun Timeline(
+    r: Recovery,
+    height: Int,
+    copy: (String, String) -> Unit,
+    link: (String) -> String?,
+    open: (String) -> Unit,
+) {
+    val blockSecs = LocalBlockSeconds.current
+    val now = System.currentTimeMillis() / 1000
+    Column(Modifier.fillMaxWidth().testTag("recovery-steps")) {
+        r.steps.forEachIndexed { i, step ->
+            val title = stepTitle(step.kind)
+            val txid = step.txid
+            Step(
+                mark = stepMark(step),
+                title = title,
+                detail = stepDetail(step, r.proved, height, blockSecs, now),
+                last = i == r.steps.lastIndex,
+                action = txid?.let(link)?.let { url -> "View" to { open(url) } },
+                content = if (txid != null) {
+                    { Fact("Transaction", short(txid), copy, copied = txid, tag = "step-txid $title") }
+                } else {
+                    null
+                },
+            )
+        }
     }
 }
 

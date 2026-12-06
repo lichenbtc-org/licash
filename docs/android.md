@@ -828,8 +828,22 @@ payout pool, not extra collateral, shown apart only when it is less than
 the pool. Once the contract ended, the diagram moves under Technical
 details and says what was locked ("Was locked onchain"), not what is.
 Technical details reveal the signed note limit, denominations, keyset,
-graph version and program identities. Earlier opening stages show progress
-rather than guessed signed details.
+graph version, program identities and the vault's address. Earlier opening
+stages show progress rather than guessed signed details.
+
+An unfolded vault shows its id ("Vault id", shortened in the middle) in every
+mode, and a tap copies the whole id; the funding transaction (advanced mode),
+keyset, hub program and address copy the same way, each saying "Copied"
+under its label for a moment.
+
+A forced close unfolds as a timeline of the steps the core lists
+(`Recovery.steps`), in every mode: each step in its words, with the block it
+is in once done or the block it is expected by while not, and its transaction,
+shortened in the middle, copied whole on a tap and linked to the block
+explorer when one is set. The path is the core's: the app does not reorder
+steps or infer branches, and a lost bitcoin is drawn as a failure. The web UI
+says the same words. A core that lists no steps keeps the transactions as rows
+in advanced mode.
 Answered recoveries show what the hub says is owed separately from the
 original claim. Once done, the returned amount ("Back onchain") is the actual
 sweep output, said to be the claim with the reserve after Bitcoin fees, not
