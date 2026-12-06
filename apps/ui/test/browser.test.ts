@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { validPassword } from "../src/browser-controls";
-import { providerURL } from "../src/settings";
 import { setupPage } from "../src/setup";
 
 describe("wallet setup", () => {
@@ -19,22 +18,5 @@ describe("wallet setup", () => {
     expect(setupPage({ open: false, stored: "locked" })).toBe("unlock");
     expect(setupPage({ open: false, stored: "partial" })).toBe("partial");
     expect(setupPage({ open: true, stored: "open" })).toBe("home");
-  });
-});
-
-describe("provider URLs", () => {
-  test("accepts HTTPS paths and HTTP onion addresses", () => {
-    expect(providerURL(" https://SWAP.example/route ")).toBe("https://swap.example/route");
-    expect(providerURL("http://swap.onion")).toBe("http://swap.onion/");
-  });
-
-  test("rejects ambiguous or unsafe URLs", () => {
-    for (const input of [
-      "", "/swap", "swap.example", "https:///swap.example", "http://swap.example",
-      "javascript:alert(1)", "https://user:secret@swap.example", "https://swap. onion",
-      "http://swap.onion.example", "https://swap.example?key=secret", "https://swap.example#key",
-    ]) {
-      expect(providerURL(input)).toBeNull();
-    }
   });
 });

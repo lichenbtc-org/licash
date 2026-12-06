@@ -23,7 +23,6 @@ const caps: Capabilities = {
   onchain: true,
   persistent: true,
   lock: false,
-  providers: false,
   vaults: true,
   bridges: true,
   cold: true,

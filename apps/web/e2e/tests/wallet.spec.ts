@@ -600,9 +600,9 @@ test("7. no page broke its content security policy", async () => {
   expect(problems).toEqual([]);
 });
 
-test("8. hubs and swap providers are found announced on Nostr", async () => {
+test("8. hubs are found announced on Nostr", async () => {
   test.setTimeout(6 * MINUTE);
-  // A deploy that names no hub and no provider, only a relay to look on.
+  // A deploy that names no hub, only a relay to look on.
   const carol = await browser.newContext();
   await watch(carol, "carol");
   await carol.route("**/config.json", (route) =>
@@ -614,21 +614,6 @@ test("8. hubs and swap providers are found announced on Nostr", async () => {
   await expect(c.getByText("hub1")).toBeVisible({ timeout: MINUTE });
   await expect(c.getByText("hub2")).toBeVisible();
   await addHub(c);
-  await expect
-    .poll(
-      async () => {
-        await c.getByRole("button", { name: "Settings" }).click();
-        await c.getByTestId("to-providers").click();
-        // The list loads once the worker's round, which may be at its
-        // discovery, lets the call through.
-        await expect(c.getByTestId("settings-providers")).toContainText(/None yet|127\.0\.0\.1/, { timeout: 2 * MINUTE });
-        const text = (await c.getByTestId("settings-providers").textContent()) ?? "";
-        await c.getByRole("button", { name: "Home" }).click();
-        return text;
-      },
-      { timeout: 3 * MINUTE, intervals: [5_000] },
-    )
-    .toContain("127.0.0.1:38340");
   await carol.close();
 });
 

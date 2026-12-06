@@ -155,7 +155,7 @@ pub fn inspect(path: &str, exists: bool) -> Metadata {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         verify(&conn)?;
         // Also refuse files whose settings table cannot be read.
-        conn.prepare("SELECT value FROM settings WHERE key = 'providers'")?;
+        conn.prepare("SELECT value FROM settings WHERE key = 'chain'")?;
         conn.query_row(
             "SELECT format, network, kdf, m, t, p, salt, nonce, ciphertext, created_at
              FROM sealed WHERE id = 1",
@@ -274,35 +274,6 @@ pub fn set_setting(path: &str, key: &str, value: Option<&str>) -> Result<(), Fai
     Ok(())
 }
 
-pub fn providers(path: &str, update: Option<&[String]>) -> Result<Vec<String>, Failure> {
-    let flags = if update.is_some() {
-        OpenFlags::SQLITE_OPEN_READ_WRITE
-    } else {
-        OpenFlags::SQLITE_OPEN_READ_ONLY
-    };
-    let conn = Connection::open_with_flags(path, flags)?;
-    verify(&conn)?;
-    if let Some(urls) = update {
-        durable(&conn)?;
-        conn.execute(
-            "INSERT OR REPLACE INTO settings VALUES ('providers', ?1)",
-            [serde_json::to_string(urls).map_err(Failure::failed)?],
-        )?;
-        return Ok(urls.to_vec());
-    }
-    let value: Option<String> = conn
-        .query_row(
-            "SELECT value FROM settings WHERE key = 'providers'",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
-    match value {
-        Some(value) => serde_json::from_str(&value).map_err(Failure::failed),
-        None => Ok(Vec::new()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,8 +352,7 @@ mod tests {
         let path = path.to_str().unwrap();
         let mut blob = sealed();
         save(path, &blob, true).unwrap();
-        let url = vec!["https://provider.test".to_owned()];
-        providers(path, Some(&url)).unwrap();
+        set_setting(path, "chain", Some("https://esplora.example/api")).unwrap();
         let conn = Connection::open(path).unwrap();
         conn.execute("DELETE FROM sealed", []).unwrap();
         drop(conn);
@@ -393,7 +363,10 @@ mod tests {
             panic!("missing sealed row")
         };
         assert_eq!(saved.created_at, blob.created_at);
-        assert_eq!(providers(path, None).unwrap(), url);
+        assert_eq!(
+            setting(path, "chain").unwrap().as_deref(),
+            Some("https://esplora.example/api")
+        );
     }
 
     #[test]
@@ -405,7 +378,6 @@ mod tests {
         assert_eq!(setting(path, "chain").unwrap(), None);
         set_setting(path, "chain", Some("https://esplora.example/api")).unwrap();
         set_setting(path, "birthday", Some("1234")).unwrap();
-        providers(path, Some(&["https://swap.example".to_owned()])).unwrap();
         assert_eq!(
             setting(path, "chain").unwrap().as_deref(),
             Some("https://esplora.example/api")
@@ -413,6 +385,6 @@ mod tests {
         assert_eq!(setting(path, "birthday").unwrap().as_deref(), Some("1234"));
         set_setting(path, "chain", None).unwrap();
         assert_eq!(setting(path, "chain").unwrap(), None);
-        assert_eq!(providers(path, None).unwrap(), ["https://swap.example"]);
+        assert_eq!(setting(path, "birthday").unwrap().as_deref(), Some("1234"));
     }
 }

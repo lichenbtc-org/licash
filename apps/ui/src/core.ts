@@ -15,7 +15,6 @@ export interface Capabilities {
   /** This host supports password protection, locking and erasing. */
   lock: boolean;
   /** The user can manage swap provider URLs. */
-  providers: boolean;
   /** Vaults and the recovery device that claims for them. */
   vaults: boolean;
   /** Connected apps: bridges, and the notes imported through them. */

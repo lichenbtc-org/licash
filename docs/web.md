@@ -25,11 +25,12 @@ hubs and swap providers on onion services too.
 - Payments mailed to the wallet's mailbox are collected, each once, with
   those the hubs keep: every round (20 s) looks through the mailbox on the
   relays the trusted hubs name.
-- Swap providers: the user's, the deploy's (`--provider`), and those
-  announced on Nostr that answer as the key that announced them, read at
-  most every 15 minutes and kept in memory only.
-- Lightning: pay and receive through those providers (Settings, Swap
-  providers lists the user's own). LNURL-pay.
+- Swap providers: the deploy's (`--provider`) and those announced on Nostr
+  that answer as the key that announced them, read at most every 15
+  minutes and kept in memory only. The person keeps no list: the wallet
+  chooses among them each time, from how each served it (see "Choosing
+  among swap providers" in [wallet-cli.md](wallet-cli.md)).
+- Lightning: pay and receive through those providers. LNURL-pay.
 - Onchain receive: a Bitcoin code (a taproot fallback address, and a
   silent payment address when a hub serves tweaks), coins found by reading
   the chain, and "Move to Licash" through a swap provider or a hub. See
@@ -131,8 +132,8 @@ In the browser's origin private file system (OPFS), through SQLite:
 - `licash/wallet.sqlite`: the wallet's database, as on Android, but
   without its seed.
 - `licash/web.sqlite`: the seed, sealed with the password (Argon2id, then
-  XChaCha20-Poly1305 bound to the format and network), and the user's swap
-  providers.
+  XChaCha20-Poly1305 bound to the format and network), and the settings
+  kept beside it (the chain source, the filter CDN, the birthday).
 
 | Found at start | Shown | What it proves |
 | --- | --- | --- |

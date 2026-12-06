@@ -113,7 +113,6 @@ struct Worker {
     seed: Option<Zeroizing<[u8; 32]>>,
     deploy_hubs: Vec<String>,
     deploy_providers: Vec<String>,
-    user_providers: Vec<String>,
     // Where Bitcoin is read: the deploy's, the person's (kept in the settings
     // file), else the network's default. Both as an Esplora's API base.
     deploy_chain: Option<String>,
@@ -162,9 +161,9 @@ struct Worker {
 
 impl Worker {
     fn provider_list(&self) -> Vec<String> {
-        // The person's, the deploy's, then those announced on Nostr.
-        let known = merge_providers(&self.user_providers, &self.deploy_providers);
-        merge_providers(&known, &self.nostr.providers())
+        // The deploy's, then those announced on Nostr; the wallet's market
+        // ranks them.
+        merge_providers(&self.deploy_providers, &self.nostr.providers())
     }
 
     /// The block server the wallet reads filters from while it looks in
@@ -245,10 +244,9 @@ impl Worker {
         state
     }
 
-    fn opened(&mut self, wallet: WebWallet, seed: Zeroizing<[u8; 32]>, settings: Vec<String>) {
+    fn opened(&mut self, wallet: WebWallet, seed: Zeroizing<[u8; 32]>) {
         self.wallet = Some(Rc::new(wallet));
         self.seed = Some(seed);
-        self.user_providers = settings;
         self.forget_looks();
         self.words_due = false;
         if matches!(self.storage.as_deref(), Some(Storage::Opfs(_))) {
@@ -282,7 +280,6 @@ impl Worker {
         self.donations = Rc::default();
         self.wallet = None;
         self.seed = None;
-        self.user_providers.clear();
         self.chain = None;
         self.birthday = None;
         self.cdn = None;
@@ -596,11 +593,8 @@ fn make_wallet(
             seed
         }
     };
-    let (wallet, settings) = match storage.as_ref() {
-        Storage::Memory => (
-            Wallet::create(Path::new(WALLET), &seed, network.profile(), Fetch)?,
-            Vec::new(),
-        ),
+    let wallet = match storage.as_ref() {
+        Storage::Memory => Wallet::create(Path::new(WALLET), &seed, network.profile(), Fetch)?,
         Storage::Opfs(pool) => {
             let (metadata, exists) = persisted(pool)?;
             let create_metadata = matches!(metadata, Metadata::Absent);
@@ -635,22 +629,16 @@ fn make_wallet(
                 .try_into()
                 .map_err(Failure::failed)?;
             let blob = metadata::Sealed::seal(&seed, network, password, created_at)?;
-            let settings = if create_metadata {
-                Vec::new()
-            } else {
-                metadata::providers(SETTINGS, None)?
-            };
             metadata::save(SETTINGS, &blob, create_metadata)?;
-            let wallet = match existing {
+            match existing {
                 Some(wallet) => wallet,
                 None => {
                     Wallet::create_without_seed(Path::new(WALLET), &seed, network.profile(), Fetch)?
                 }
-            };
-            (wallet, settings)
+            }
         }
     };
-    WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed, settings));
+    WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed));
     if words.is_none() {
         words_to_save();
     }
@@ -727,7 +715,6 @@ fn unlock(password: String) -> Result<(), Failure> {
         .map_err(Failure::invalid)?;
     Network::of(profile)?;
     let seed = blob.unseal(&password)?;
-    let settings = metadata::providers(SETTINGS, None)?;
     let wallet = if exists {
         let wallet = open_seed_wallet(&seed)?;
         if wallet.network() != profile {
@@ -739,7 +726,7 @@ fn unlock(password: String) -> Result<(), Failure> {
     } else {
         Wallet::create_without_seed(Path::new(WALLET), &seed, profile, Fetch)?
     };
-    WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed, settings));
+    WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed));
     Ok(())
 }
 
@@ -774,23 +761,8 @@ fn configure(
     Ok(())
 }
 
-async fn settings(
-    providers: Option<Vec<String>>,
-    chain: Option<String>,
-    cdn: Option<String>,
-) -> Result<Value, Failure> {
+async fn settings(chain: Option<String>, cdn: Option<String>) -> Result<Value, Failure> {
     let wallet = current_wallet()?;
-    if let Some(providers) = providers {
-        let providers = providers
-            .iter()
-            .map(|u| http_url(u))
-            .collect::<Result<Vec<_>, _>>()?;
-        if matches!(storage_mode()?.as_ref(), Storage::Opfs(_)) {
-            metadata::providers(SETTINGS, Some(&providers))?;
-        }
-        WORKER.with_borrow_mut(|worker| worker.user_providers = providers);
-        changed();
-    }
     if let Some(chain) = chain {
         // Empty: the deploy's or the network's again. Named: only once it
         // is found to serve the wallet's network.
@@ -832,7 +804,7 @@ async fn settings(
             .cdn
             .as_ref()
             .map_or_else(|| "default".into(), Named::shown);
-        json!({"providers": worker.user_providers, "chain": chain, "cdn": cdn})
+        json!({"chain": chain, "cdn": cdn})
     }))
 }
 
@@ -1025,7 +997,7 @@ async fn install(
         storage.delete(SETTINGS)?;
         return Err(Failure::invalid(format!("{error:#}")));
     }
-    WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed, Vec::new()));
+    WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed));
     // What the backup kept beside the database: apart from it, never failing it.
     if let Some(contacts) = &restored.contacts {
         let _ = keep_contacts(contacts);
@@ -1040,7 +1012,7 @@ async fn install(
         let _ = store.put(pin);
     }
     if chain.is_some() {
-        let _ = settings(None, chain, None).await;
+        let _ = settings(chain, None).await;
     }
     Ok(())
 }
@@ -1363,8 +1335,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             storage.delete(SETTINGS)?;
             storage.delete(WALLET)?;
         };
-        "settings" false (providers: Option<Vec<String>>, chain: Option<String>, cdn: Option<String>) => settings(providers, chain, cdn).await?;
-        "providers" false () => providers();
+        "settings" false (chain: Option<String>, cdn: Option<String>) => settings(chain, cdn).await?;
         "wake" false () => ();
         // Asked again from a connection's retry: the hubs are asked what they
         // serve in the round that follows, not after ten minutes.

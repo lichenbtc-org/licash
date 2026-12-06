@@ -254,14 +254,10 @@ function MainWay(props: {
     return () => clearInterval(timer);
   }, [core, invoice?.hash, invoice?.state, index]);
 
-  const message = failure?.message ?? invoice?.reason ?? "";
-  const providerHint = core.caps.providers && /\bno\b[^.!?\n]*\bproviders?\b/i.test(message) ? <p class="line-text">Add a swap provider in Settings</p> : null;
   if (!editing && invoice?.state === "done") return <Outcome mark="done" title="Received" line={msat(invoice.amount_msat)} cheer />;
   if (!editing && invoice?.state === "failed") {
     return (
-      <Outcome mark="failed" title="Couldn't receive" line={invoice.reason ?? undefined}>
-        {providerHint}
-      </Outcome>
+      <Outcome mark="failed" title="Couldn't receive" line={invoice.reason ?? undefined} />
     );
   }
 
@@ -310,9 +306,7 @@ function MainWay(props: {
             {way === "onchain" && code ? <p class="receive-code">{code.text}</p> : null}
             {shown ? <span class="sr" data-testid={lightning ? "invoice-text" : "address"}>{shown}</span> : null}
             {failure ? (
-              <Problem title={lightning ? "Couldn't make an invoice" : "Couldn't show the address"} failure={failure}>
-                {providerHint}
-              </Problem>
+              <Problem title={lightning ? "Couldn't make an invoice" : "Couldn't show the address"} failure={failure} />
             ) : null}
             <p class="address-label" data-testid="way">
               {LABEL[way]}

@@ -443,10 +443,12 @@ pub fn http_url(input: &str) -> Result<String, Failure> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
-pub fn merge_providers(user: &[String], deploy: &[String]) -> Vec<String> {
+/// `first` then `then`, each URL once, in order.
+pub fn merge_providers(first: &[String], then: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
-    user.iter()
-        .chain(deploy)
+    first
+        .iter()
+        .chain(then)
         .filter(|url| seen.insert(url.as_str()))
         .cloned()
         .collect()
@@ -638,17 +640,17 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_urls_and_merges_providers_in_user_order() {
+    fn normalizes_urls_and_merges_providers_in_order() {
         assert_eq!(hub_url(" hub.test:9000 ").unwrap(), "https://hub.test:9000");
         assert_eq!(hub_url("abc.onion/hub/").unwrap(), "http://abc.onion/hub");
         assert_eq!(hub_url("http://abc.onion").unwrap(), "http://abc.onion");
         assert!(hub_url("ftp://hub.test").is_err());
         assert!(http_url("bare.test").is_err());
         assert!(http_url("https://user@provider.test").is_err());
-        let user = ["one".into(), "two".into(), "one".into()];
-        let deploy = ["two".into(), "three".into(), "four".into()];
+        let deploy = ["one".into(), "two".into(), "one".into()];
+        let nostr = ["two".into(), "three".into(), "four".into()];
         assert_eq!(
-            merge_providers(&user, &deploy),
+            merge_providers(&deploy, &nostr),
             ["one", "two", "three", "four"]
         );
     }

@@ -101,7 +101,6 @@ const wallet = {
     { ...found[0]!.hub, url: ONION, mailbox: false, fee_base_msat: 0, fee_ppm: 0 },
     { ...found[0]!.hub, url: "https://hub.mutinynet.example.org", mailbox: true, contracts: vaultTerms },
   ],
-  providers: [ONION + ":8080", "https://swaps.mutinynet.example.org"],
   // A provider takes Lightning: Receive offers it (closed once none does, Receive.kt).
   provider_takes_lightning: true,
   payment_code: { ...code, text: LICASH, qr: LICASH.toUpperCase() },

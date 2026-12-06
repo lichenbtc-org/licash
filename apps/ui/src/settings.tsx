@@ -43,12 +43,11 @@ const TITLES: Record<string, string> = {
   about: "About",
   advanced: "Advanced",
   tour: "How Licash works",
-  providers: "Swap providers",
   browser: "This browser",
 };
 
 const TOR_MEANS = "Reaches hubs, relays and Bitcoin through Tor, each apart: slower, and hides where you are from them.";
-const ADVANCED_MEANS = "Shows how payments are made, the notes held, providers to choose from, the Bitcoin light client's settings and the log.";
+const ADVANCED_MEANS = "Shows how payments are made, the notes held, the Bitcoin light client's settings and the log.";
 
 /** The title of a sub-page: a hub or a bridge by its short host. */
 export function titleOf(sub: string): string {
@@ -106,7 +105,6 @@ export function Settings(props: { state: HostState }) {
     tor: core.caps.tor,
     bitcoin: core.caps.onchain,
     advanced: core.caps.advanced,
-    providers: core.caps.providers,
     browser: core.caps.lock,
   };
   const name = sub.split(":")[0]!;
@@ -126,7 +124,6 @@ export function Settings(props: { state: HostState }) {
       {sub === "tor" && can.tor ? <TorPage state={props.state} /> : null}
       {sub === "about" ? <About state={props.state} /> : null}
       {sub === "advanced" && can.advanced ? <Advanced /> : null}
-      {sub === "providers" && core.caps.providers ? <Providers /> : null}
       {sub === "browser" && core.caps.lock ? <Browser /> : null}
     </main>
   );
@@ -152,7 +149,6 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
         {core.caps.cold ? <ColdEntry open={props.open} advanced={advanced} /> : null}
         {/* What Android has not, after what it has (its contacts are listed on Send): in the order of its rows. */}
         {core.caps.contacts ? <Entry title="Contacts" sub="The people you pay, by name" icon="person" onClick={() => router.push({ page: "contacts" })} testid="to-contacts" /> : null}
-        {core.caps.providers ? <Entry title="Swap providers" icon="swap" onClick={() => props.open("providers")} testid="to-providers" /> : null}
       </Group>
       <Group>
         <Entry title="How Licash works" sub="The tour" icon="vault" onClick={() => props.open("tour")} testid="to-tour" />
@@ -527,88 +523,6 @@ function Browser() {
           <EraseWallet />
         </div>
       </Group>
-    </>
-  );
-}
-
-export function providerURL(input: string): string | null {
-  const text = input.trim();
-  if (!/^https?:\/\/[^/]/i.test(text) || /[\s\\\x00-\x1f\x7f?#]/.test(text)) return null;
-  try {
-    const url = new URL(text);
-    if (url.username || url.password) return null;
-    const onion = url.hostname.endsWith(".onion") && url.hostname.length > ".onion".length;
-    return url.protocol === "https:" || (url.protocol === "http:" && onion) ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
-function Providers() {
-  const core = useCore();
-  const [providers, setProviders] = useState<string[] | null>(null);
-  const [url, setURL] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [failure, setFailure] = useState<Failure | null>(null);
-  const endpoint = providerURL(url);
-
-  const load = async () => {
-    try {
-      setProviders(await core.call<string[]>("providers"));
-    } catch (e) {
-      setFailure(failureOf(e));
-    }
-  };
-  useEffect(() => { void load(); }, [core]);
-
-  const replace = async (list: string[]) => {
-    if (saving) return;
-    setSaving(true);
-    setFailure(null);
-    try {
-      await core.call("settings", { providers: list });
-    } catch (e) {
-      setFailure(failureOf(e));
-      setSaving(false);
-      return;
-    }
-    // Refresh the effective list. Providers supplied by the site may reappear.
-    setProviders(null);
-    setURL("");
-    await load();
-    setSaving(false);
-  };
-  const duplicate = providers?.some((provider) => providerURL(provider) === endpoint);
-
-  return (
-    <>
-      <Group>
-        {providers?.map((provider) => (
-          <div class="line" key={provider}>
-            <span class="label">
-              <Host url={provider} />
-            </span>
-            <Button label="Remove" kind="quiet" small disabled={saving} onClick={() => replace(providers.filter((p) => p !== provider))} />
-          </div>
-        ))}
-        {providers && !providers.length ? <p class="empty">None yet</p> : null}
-      </Group>
-      <Group title="Add a provider">
-        <div class="stack">
-          <Field label="Provider URL">
-            <input type="url" value={url} onInput={(e) => setURL(e.currentTarget.value)} placeholder="https://swap.example" />
-          </Field>
-          {url.trim() && !endpoint ? <p class="hint">Use an HTTPS URL or an HTTP .onion URL, without credentials, a query, or a fragment.</p> : null}
-          <Button label="Add provider" kind="quiet" disabled={!providers || !endpoint || duplicate || saving}
-            onClick={() => providers && endpoint ? replace([...providers, endpoint]) : undefined} />
-        </div>
-      </Group>
-      {failure ? <Problem title="Couldn't update swap providers" failure={failure}>
-        {!providers ? <Button label="Try again" kind="quiet" onClick={async () => {
-          setFailure(null);
-          await load();
-        }} /> : null}
-      </Problem> : null}
     </>
   );
 }

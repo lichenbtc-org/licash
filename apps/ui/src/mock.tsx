@@ -12,15 +12,15 @@ const scenario = scenarios[query.get("scenario") ?? "home-funded"];
 if (!scenario) throw new Error(`no scenario ${query.get("scenario")}`);
 const kind = query.get("caps") ?? scenario.caps ?? "desktop";
 
-const webCaps: Capabilities = { tor: false, onchain: false, persistent: false, lock: true, providers: true, vaults: false, bridges: false, cold: false, backupFiles: false, stateBundle: false, recoveryDevice: false, advanced: false, details: false, stats: false, contacts: false, holdings: false, receiveWays: false, watchesClosed: false, backupFolder: false };
+const webCaps: Capabilities = { tor: false, onchain: false, persistent: false, lock: true, vaults: false, bridges: false, cold: false, backupFiles: false, stateBundle: false, recoveryDevice: false, advanced: false, details: false, stats: false, contacts: false, holdings: false, receiveWays: false, watchesClosed: false, backupFolder: false };
 
 const base: Capabilities =
   kind === "web"
     ? webCaps
     : kind === "web-vaults"
       ? // The web page where its wallet is kept (Chromium's: a folder to back up to too), with vaults, and a closed tab watching nothing.
-        { tor: false, onchain: true, persistent: true, lock: true, providers: true, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: false, backupFolder: true }
-      : { tor: true, onchain: true, persistent: true, lock: false, providers: false, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: kind === "android", backupFolder: kind !== "android" };
+        { tor: false, onchain: true, persistent: true, lock: true, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: false, backupFolder: true }
+      : { tor: true, onchain: true, persistent: true, lock: false, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: kind === "android", backupFolder: kind !== "android" };
 
 // The desktop app with its tray icon (the scenario's `tray`): it watches closed. The switch of Settings does not change these, as the real app redraws the view with new ones.
 const caps: Capabilities = scenario.tray === true && kind === "desktop" ? { ...base, watchesClosed: true } : base;
