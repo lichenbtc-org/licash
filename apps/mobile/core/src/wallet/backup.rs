@@ -14,18 +14,17 @@ use std::{
 
 use anyhow::{ensure, Context as _, Result};
 use bip39::{Language, Mnemonic};
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{kept_file, wallet_file, Kept, Wallet};
 use crate::snapshot::{allowed, Entry};
 use crate::{ChainSource, LicashError, Network, TorClient};
 
+use crate::snapshot::MAX_FILES;
 /// The bundle's format: 2 keeps the contracts in `wallet.sqlite`, where
 /// format 1 kept them in a `contracts.sqlite` of their own, which this
 /// version restores no more.
-const FORMAT: u32 = 2;
-use crate::snapshot::MAX_FILES;
+use crate::snapshot::{BundleManifest as Manifest, BUNDLE_FORMAT as FORMAT, BUNDLE_KIND};
 pub(super) const MAX_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 /// The most bytes a state bundle takes: its files and their archive.
 const BUNDLE_MOST: u64 = MAX_BYTES + 16 * 1024 * 1024;
@@ -35,15 +34,6 @@ const BUNDLE_MOST: u64 = MAX_BYTES + 16 * 1024 * 1024;
 #[uniffi::export]
 pub fn state_bundle_most() -> u64 {
     BUNDLE_MOST
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    kind: String,
-    format: u32,
-    network: String,
-    files: BTreeMap<String, Entry>,
 }
 
 pub(super) fn failed(e: anyhow::Error) -> LicashError {
@@ -235,7 +225,7 @@ impl Wallet {
                 files.insert(name, before);
             }
             let manifest = Manifest {
-                kind: "licash-state-bundle".into(),
+                kind: BUNDLE_KIND.into(),
                 format: FORMAT,
                 network: self.wallet.network().name().into(),
                 files,
@@ -380,7 +370,7 @@ fn extract(bundle: &Path, to: &Path) -> Result<Manifest> {
     let (manifest, actual) = unpack(File::open(bundle)?, to)?;
     let manifest = serde_json::from_slice::<Manifest>(&manifest)?;
     ensure!(
-        manifest.kind == "licash-state-bundle" && manifest.format == FORMAT,
+        manifest.kind == BUNDLE_KIND && manifest.format == FORMAT,
         "unknown state bundle format"
     );
     ensure!(
@@ -523,6 +513,41 @@ mod tests {
         assert_eq!(dated.wallet.address(), original.wallet.address());
         assert!(seed_of("not a recovery phrase").is_err());
         assert!(seed_of(&Mnemonic::from_entropy(&[1; 16]).unwrap().to_string()).is_err());
+    }
+
+    /// The browser's wallet reads and writes state bundles with the functions
+    /// of `crate::snapshot`: what this wallet writes they unpack, and what they
+    /// pack this wallet restores.
+    #[test]
+    fn a_state_bundle_is_the_shared_functions_both_ways() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = wallet(&dir.path().join("original"));
+        fs::write(original.dir.join("contacts.json"), b"[]").unwrap();
+        let bundle = dir.path().join("backup.tar");
+        original.bundle(&bundle).unwrap();
+
+        // Written here, read by the shared functions: its database whole.
+        let bytes = fs::read(&bundle).unwrap();
+        let (manifest, files) = crate::snapshot::unpack_bundle(&bytes, 1 << 30).unwrap();
+        assert_eq!(manifest.network, "regtest");
+        assert_eq!(files["contacts.json"], b"[]");
+        assert!(files["wallet.sqlite"].starts_with(b"SQLite format 3"));
+
+        // Packed by them, as the web writes one: restored here.
+        let files: Vec<(String, Vec<u8>)> = files.into_iter().collect();
+        let packed = crate::snapshot::pack_bundle(&files, "regtest").unwrap();
+        let again = dir.path().join("again.tar");
+        fs::write(&again, packed).unwrap();
+        let restored = Wallet::from_state_bundle(
+            dir.path().join("restored").display().to_string(),
+            again.display().to_string(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            restored.backup_phrase().unwrap(),
+            original.backup_phrase().unwrap()
+        );
     }
 
     #[test]

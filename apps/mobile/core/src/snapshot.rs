@@ -366,6 +366,129 @@ pub fn unpack(keys: &Keys, bytes: &[u8], network: &str, most: u64) -> Result<Unp
     Ok(Unpacked { manifest, files })
 }
 
+/// What a state bundle is of, in its manifest's `kind`: the desktop's
+/// "Backup file", Android's full backup. A plain tar of the wallet's files,
+/// not encrypted, holding the seed in its database.
+pub const BUNDLE_KIND: &str = "licash-state-bundle";
+/// The bundle's format: 2 keeps the contracts in `wallet.sqlite`, where format
+/// 1 kept them in a `contracts.sqlite` of their own, which is restored no
+/// more.
+pub const BUNDLE_FORMAT: u32 = 2;
+
+/// What a state bundle lists of itself.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundleManifest {
+    pub kind: String,
+    pub format: u32,
+    pub network: String,
+    pub files: BTreeMap<String, Entry>,
+}
+
+/// The state bundle of `files`, a plain tar with its manifest in it, of the
+/// wallet's `network`.
+pub fn pack_bundle(files: &[(String, Vec<u8>)], network: &str) -> Result<Vec<u8>> {
+    let mut tar = tar::Builder::new(Vec::new());
+    let mut listed = BTreeMap::new();
+    for (name, bytes) in files {
+        listed.insert(
+            name.clone(),
+            Entry {
+                bytes: bytes.len() as u64,
+                sha256: hex::encode(Sha256::digest(bytes)),
+            },
+        );
+        append(&mut tar, name, bytes)?;
+    }
+    let manifest = serde_json::to_vec(&BundleManifest {
+        kind: BUNDLE_KIND.into(),
+        format: BUNDLE_FORMAT,
+        network: network.into(),
+        files: listed,
+    })?;
+    ensure!(
+        manifest.len() <= 4 * 1024 * 1024,
+        "state bundle manifest is too large"
+    );
+    append(&mut tar, "manifest.json", &manifest)?;
+    Ok(tar.into_inner()?)
+}
+
+/// The state bundle `bytes` read whole, in memory: an error unless all of it
+/// holds. Its files are as it lists them (their lengths and digests), none
+/// unsafe or twice, the JSON ones readable, and all of them no more than
+/// `most` bytes. The network it says is its manifest's: the database it holds
+/// is for the caller to check against.
+pub fn unpack_bundle(
+    bytes: &[u8],
+    most: u64,
+) -> Result<(BundleManifest, BTreeMap<String, Vec<u8>>)> {
+    ensure!(bytes.len() as u64 <= most, "state bundle is too large");
+    let mut archive = tar::Archive::new(bytes);
+    let (mut files, mut manifest) = (BTreeMap::new(), None);
+    let mut total = 0u64;
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        ensure!(
+            entry.header().entry_type().is_file(),
+            "bundle contains a link or non-file entry"
+        );
+        let path = entry.path()?.into_owned();
+        let size = entry.size();
+        total = total.checked_add(size).context("bundle size overflow")?;
+        ensure!(
+            total <= most && files.len() < MAX_FILES,
+            "state bundle is too large"
+        );
+        let mut bytes = Vec::new();
+        if path == Path::new("manifest.json") {
+            ensure!(
+                manifest.is_none() && size <= 4 * 1024 * 1024,
+                "invalid bundle manifest"
+            );
+            entry.read_to_end(&mut bytes)?;
+            manifest = Some(bytes);
+            continue;
+        }
+        ensure!(allowed(&path), "unsafe or unsupported state path");
+        ensure!(
+            !path.starts_with("contracts") || size <= 128 * 1024 * 1024,
+            "contract state file is too large"
+        );
+        let name = path.to_str().context("non-UTF8 state path")?.to_owned();
+        ensure!(!files.contains_key(&name), "duplicate state file");
+        entry.read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 == size, "truncated state file");
+        files.insert(name, bytes);
+    }
+    let manifest: BundleManifest =
+        serde_json::from_slice(&manifest.context("not a Licash state bundle")?)?;
+    ensure!(
+        manifest.kind == BUNDLE_KIND && manifest.format == BUNDLE_FORMAT,
+        "unknown state bundle format"
+    );
+    let actual: BTreeMap<String, Entry> = files
+        .iter()
+        .map(|(name, bytes)| {
+            let entry = Entry {
+                bytes: bytes.len() as u64,
+                sha256: hex::encode(Sha256::digest(bytes)),
+            };
+            (name.clone(), entry)
+        })
+        .collect();
+    ensure!(
+        actual.contains_key("wallet.sqlite") && manifest.files == actual,
+        "state bundle checksum or file list mismatch"
+    );
+    for name in ["app.json", "contacts.json"] {
+        if let Some(bytes) = files.get(name) {
+            serde_json::from_slice::<serde_json::Value>(bytes)?;
+        }
+    }
+    Ok((manifest, files))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,5 +537,46 @@ mod tests {
         // The database is not optional.
         let none = vec![("contacts.json".to_owned(), b"[]".to_vec())];
         assert!(unpack(&keys(), &sealed(&none, 7), "regtest", 1 << 20).is_err());
+    }
+
+    #[test]
+    fn a_state_bundle_packed_unpacks_whole_and_nothing_unlisted_or_unsafe_does() {
+        let files = vec![
+            ("wallet.sqlite".to_owned(), b"database".to_vec()),
+            ("contacts.json".to_owned(), b"[]".to_vec()),
+        ];
+        let bundle = pack_bundle(&files, "regtest").unwrap();
+        let (manifest, read) = unpack_bundle(&bundle, 1 << 20).unwrap();
+        assert_eq!(
+            (manifest.kind.as_str(), manifest.format),
+            (BUNDLE_KIND, BUNDLE_FORMAT)
+        );
+        assert_eq!(manifest.network, "regtest");
+        assert_eq!(read["wallet.sqlite"], b"database");
+        // No more than may be unpacked, and the database is not optional.
+        assert!(unpack_bundle(&bundle, 4).is_err());
+        let none = pack_bundle(&[("contacts.json".to_owned(), b"[]".to_vec())], "regtest").unwrap();
+        assert!(unpack_bundle(&none, 1 << 20).is_err());
+        // A file no wallet keeps, or a JSON file that does not read.
+        let strange = pack_bundle(
+            &[
+                ("wallet.sqlite".to_owned(), b"x".to_vec()),
+                ("notes.txt".to_owned(), vec![]),
+            ],
+            "regtest",
+        )
+        .unwrap();
+        assert!(unpack_bundle(&strange, 1 << 20).is_err());
+        let torn = pack_bundle(
+            &[
+                ("wallet.sqlite".to_owned(), b"x".to_vec()),
+                ("app.json".to_owned(), b"{".to_vec()),
+            ],
+            "regtest",
+        )
+        .unwrap();
+        assert!(unpack_bundle(&torn, 1 << 20).is_err());
+        // Cut short: not a bundle.
+        assert!(unpack_bundle(&bundle[..bundle.len() - 700], 1 << 20).is_err());
     }
 }
