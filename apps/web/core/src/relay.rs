@@ -6,10 +6,10 @@
 //! In Tor Browser, `ws://` relays that are onion services answer only a page
 //! served from an onion service; from an https page only `wss://` ones do.
 
-use std::{future::Future, pin::pin};
+use std::{cell::RefCell, future::Future, pin::pin, rc::Rc};
 
 use futures_util::future::{select, Either};
-use js_sys::Promise;
+use js_sys::{JsString, Promise};
 use nostr::prelude::{Event, EventBuilder, Filter, FinalizeEvent, Keys, Kind, Tag};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
@@ -17,11 +17,13 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{MessageEvent, WebSocket, WorkerGlobalScope};
 use web_time::{Duration, Instant};
 
-use crate::wire::{self, Flow, Gather, Incoming, MAX_MESSAGE};
+use crate::wire::{self, Backlog, Flow, Gather, Incoming, Refusal, MAX_MESSAGE};
 
 enum Frame {
     Open,
     Text(String),
+    /// Closed by this side, on a message it would not take.
+    Refused(Refusal),
     Closed,
     Timeout,
 }
@@ -58,11 +60,24 @@ pub async fn within<T>(limit: Duration, work: impl Future<Output = T>) -> Option
 
 type Handler = Closure<dyn FnMut()>;
 
+/// The text of a socket's message, or why it is refused: checked before it
+/// is copied out of the JavaScript string, and counted until it is read.
+fn take(data: &JsValue, backlog: &mut Backlog) -> Result<String, Refusal> {
+    let Some(string) = data.dyn_ref::<JsString>() else {
+        return Err(backlog.refuse(Refusal::NotText));
+    };
+    backlog.check_length(string.length() as usize)?;
+    let text = String::from(string);
+    backlog.admit(text.len())?;
+    Ok(text)
+}
+
 /// A connected relay: closed when dropped.
 pub struct Relay {
     url: String,
     ws: WebSocket,
     frames: UnboundedReceiver<Frame>,
+    backlog: Rc<RefCell<Backlog>>,
     keys: Option<Keys>,
     started: Instant,
     timeout: Duration,
@@ -98,11 +113,22 @@ impl Relay {
                 let _ = tx.send(frame());
             })
         };
+        // The queue is unbounded, its content is not: `take` refuses what
+        // would pass the backlog's bounds, and the relay is closed on it.
+        let backlog = Rc::new(RefCell::new(Backlog::default()));
         let on_message = {
-            let tx = tx.clone();
+            let (tx, ws, backlog) = (tx.clone(), ws.clone(), backlog.clone());
             Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-                if let Some(text) = event.data().as_string() {
-                    let _ = tx.send(Frame::Text(text));
+                match take(&event.data(), &mut backlog.borrow_mut()) {
+                    Ok(text) => {
+                        let _ = tx.send(Frame::Text(text));
+                    }
+                    // Closed already: what the socket still delivers falls.
+                    Err(Refusal::Closing) => {}
+                    Err(why) => {
+                        let _ = ws.close();
+                        let _ = tx.send(Frame::Refused(why));
+                    }
                 }
             })
         };
@@ -127,6 +153,7 @@ impl Relay {
             url: url.to_owned(),
             ws,
             frames,
+            backlog,
             keys,
             started: Instant::now(),
             timeout,
@@ -141,6 +168,7 @@ impl Relay {
             match relay.recv().await {
                 Frame::Open => return Ok(relay),
                 Frame::Text(_) => {}
+                Frame::Refused(why) => return Err(format!("{url}: {why}")),
                 Frame::Closed => return Err(format!("{url}: not reached")),
                 Frame::Timeout => return Err(format!("{url}: no answer in time")),
             }
@@ -160,6 +188,9 @@ impl Relay {
             return Frame::Timeout;
         }
         let frame = self.frames.recv().await.unwrap_or(Frame::Closed);
+        if let Frame::Text(text) = &frame {
+            self.backlog.borrow_mut().release(text.len());
+        }
         self.expired |= matches!(frame, Frame::Timeout);
         frame
     }
@@ -209,6 +240,7 @@ impl Relay {
                         Err(_) => {}
                     },
                     Frame::Open => {}
+                    Frame::Refused(why) => return Err(format!("{}: {why}", self.url)),
                     Frame::Closed => return Err(format!("{}: disconnected", self.url)),
                     Frame::Timeout => return Err(format!("{}: no answer in time", self.url)),
                 }
@@ -251,6 +283,7 @@ impl Relay {
                     _ => {}
                 },
                 Frame::Open => {}
+                Frame::Refused(why) => return Err(format!("{}: {why}", self.url)),
                 Frame::Closed => return Err(format!("{}: disconnected", self.url)),
                 Frame::Timeout => return Err(format!("{}: no answer in time", self.url)),
             }

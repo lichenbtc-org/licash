@@ -173,6 +173,101 @@ impl Gather {
     }
 }
 
+/// The most messages a relay may have sent that are not yet read.
+pub const MAX_PENDING_MESSAGES: usize = 256;
+
+/// The most bytes of messages a relay may have sent that are not yet read.
+pub const MAX_PENDING_BYTES: usize = 4 << 20;
+
+/// Why a relay's message is not taken: the relay is closed on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Not text, as NIP-01 says all of it is.
+    NotText,
+    /// A message over [`MAX_MESSAGE`].
+    TooLarge,
+    /// Messages arriving faster than they are read.
+    Backlog,
+    /// Refused already: the socket is closing, and what it still delivers
+    /// is let fall.
+    Closing,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NotText => "sent what is not text",
+            Self::TooLarge => "sent a message over its bound",
+            Self::Backlog => "sent more than was read",
+            Self::Closing => "closing",
+        })
+    }
+}
+
+/// What a relay has sent that is not yet read, kept within
+/// [`MAX_PENDING_MESSAGES`] and [`MAX_PENDING_BYTES`]: the socket's
+/// messages are queued as they come, whatever the pace of their reader.
+#[derive(Debug, Default)]
+pub struct Backlog {
+    messages: usize,
+    bytes: usize,
+    closing: bool,
+}
+
+impl Backlog {
+    /// Whether a message of `units` UTF-16 units (a JavaScript string's
+    /// length) may be turned into text at all: its UTF-8 is never shorter,
+    /// so one over the bound is refused unread, and the backlog closed.
+    pub fn check_length(&mut self, units: usize) -> Result<(), Refusal> {
+        if self.closing {
+            Err(Refusal::Closing)
+        } else if units > MAX_MESSAGE {
+            Err(self.refuse(Refusal::TooLarge))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Queue a message of `bytes`, or refuse it: the first refusal closes
+    /// the backlog, and every message after it is refused as [`Refusal::Closing`].
+    pub fn admit(&mut self, bytes: usize) -> Result<(), Refusal> {
+        if self.closing {
+            return Err(Refusal::Closing);
+        }
+        let refusal = if bytes > MAX_MESSAGE {
+            Some(Refusal::TooLarge)
+        } else if self.messages >= MAX_PENDING_MESSAGES || bytes > MAX_PENDING_BYTES - self.bytes {
+            Some(Refusal::Backlog)
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            self.closing = true;
+            return Err(refusal);
+        }
+        self.messages += 1;
+        self.bytes += bytes;
+        Ok(())
+    }
+
+    /// Close the backlog for a refusal of its own (a frame not text):
+    /// returns the refusal, or [`Refusal::Closing`] if the backlog was
+    /// closed already.
+    pub fn refuse(&mut self, refusal: Refusal) -> Refusal {
+        if std::mem::replace(&mut self.closing, true) {
+            Refusal::Closing
+        } else {
+            refusal
+        }
+    }
+
+    /// A message of `bytes` taken by its reader.
+    pub fn release(&mut self, bytes: usize) {
+        self.messages = self.messages.saturating_sub(1);
+        self.bytes = self.bytes.saturating_sub(bytes);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Timestamp};
@@ -328,5 +423,76 @@ mod tests {
             message: "error: slow down".into(),
         };
         assert_eq!(gather.take(closed), Flow::Closed("error: slow down".into()));
+    }
+
+    #[test]
+    fn a_length_over_the_bound_is_refused_before_it_is_turned_into_text() {
+        let mut backlog = Backlog::default();
+        assert_eq!(backlog.check_length(MAX_MESSAGE), Ok(()));
+        assert_eq!(
+            backlog.check_length(MAX_MESSAGE + 1),
+            Err(Refusal::TooLarge)
+        );
+        assert_eq!(backlog.check_length(1), Err(Refusal::Closing));
+    }
+
+    #[test]
+    fn messages_are_queued_up_to_the_count_and_then_the_relay_is_refused() {
+        let mut backlog = Backlog::default();
+        for _ in 0..MAX_PENDING_MESSAGES {
+            backlog.admit(1).unwrap();
+        }
+        assert_eq!(backlog.admit(1), Err(Refusal::Backlog));
+        assert_eq!(backlog.admit(1), Err(Refusal::Closing));
+    }
+
+    #[test]
+    fn reading_a_message_makes_room_for_another() {
+        let mut backlog = Backlog::default();
+        for _ in 0..MAX_PENDING_MESSAGES {
+            backlog.admit(10).unwrap();
+        }
+        backlog.release(10);
+        assert_eq!(backlog.admit(10), Ok(()));
+    }
+
+    /// A backlog holding as many messages of [`MAX_MESSAGE`] as the byte
+    /// budget takes, and the bytes of the budget left.
+    fn nearly_full() -> (Backlog, usize) {
+        let mut backlog = Backlog::default();
+        let fit = MAX_PENDING_BYTES / MAX_MESSAGE;
+        assert!(fit < MAX_PENDING_MESSAGES);
+        for _ in 0..fit {
+            backlog.admit(MAX_MESSAGE).unwrap();
+        }
+        (backlog, MAX_PENDING_BYTES - fit * MAX_MESSAGE)
+    }
+
+    #[test]
+    fn the_last_byte_of_the_budget_is_taken() {
+        let (mut backlog, left) = nearly_full();
+        assert_eq!(backlog.admit(left), Ok(()));
+    }
+
+    #[test]
+    fn a_message_passing_the_byte_budget_is_refused_and_the_relay_closed() {
+        let (mut backlog, left) = nearly_full();
+        assert_eq!(backlog.admit(left + 1), Err(Refusal::Backlog));
+        assert_eq!(backlog.admit(0), Err(Refusal::Closing));
+    }
+
+    #[test]
+    fn an_oversize_message_is_refused_whatever_the_backlog() {
+        let mut backlog = Backlog::default();
+        assert_eq!(backlog.admit(MAX_MESSAGE + 1), Err(Refusal::TooLarge));
+        assert_eq!(backlog.admit(1), Err(Refusal::Closing));
+    }
+
+    #[test]
+    fn only_the_first_refusal_is_told() {
+        let mut backlog = Backlog::default();
+        assert_eq!(backlog.refuse(Refusal::NotText), Refusal::NotText);
+        assert_eq!(backlog.refuse(Refusal::NotText), Refusal::Closing);
+        assert_eq!(backlog.admit(1), Err(Refusal::Closing));
     }
 }
