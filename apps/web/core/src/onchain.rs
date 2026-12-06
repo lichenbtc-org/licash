@@ -142,15 +142,18 @@ pub fn bitcoin_code<W: Wire>(wallet: &Wallet<W>, amount: Option<u64>) -> Result<
     Ok(code.into())
 }
 
-/// Payments on their way to the fallback addresses handed out, as the chain
-/// source's mempool lists them: in no block the wallet looked in yet. Shown,
-/// never spent: only a scan finds coins.
+/// Payments on their way to the fallback addresses handed out and not paid
+/// yet (normally the one shown in Receive), as the chain source's mempool
+/// lists them: in no block the wallet looked in yet. Shown, never spent:
+/// only a scan finds coins. The addresses watched past those handed out are
+/// not asked after, each a request every round: a payment to one is found
+/// once in a block, as the scan watches them all.
 pub async fn incoming<W: Wire>(
     wallet: &Wallet<W>,
     chain: &Esplora<W>,
 ) -> Result<Vec<Activity>, Failure> {
     let mut txs = Vec::new();
-    for script in wallet.fallback_scripts()? {
+    for script in wallet.unpaid_fallback_scripts()? {
         txs.extend(
             chain
                 .unconfirmed(&script)
@@ -828,6 +831,92 @@ mod tests {
         assert!(incoming(&wallet, &chain).await.unwrap().is_empty());
         let unrelated = Txid::from_byte_array([1; 32]);
         assert!(!refund_found(&wallet, unrelated));
+    }
+
+    /// How many mempool lists of an address the source was asked for, by
+    /// the script of each.
+    fn mempool_asks(fake: &Fake) -> Vec<String> {
+        let asked = fake.asked.lock().unwrap();
+        let mut asks: Vec<String> = asked
+            .iter()
+            .filter(|p| p.ends_with("/txs/mempool"))
+            .cloned()
+            .collect();
+        asks.sort();
+        asks
+    }
+
+    fn mempool_path(script: &ScriptBuf) -> String {
+        let address = bitcoin::Address::from_script(script, bitcoin::Network::Regtest).unwrap();
+        format!("address/{address}/txs/mempool")
+    }
+
+    #[tokio::test]
+    async fn only_the_address_shown_and_not_paid_is_asked_after_and_the_next_once_it_is_paid() {
+        let fake = Fake::new(Chain::new(6));
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        let chain = esplora(&fake);
+        wallet.watch_silent(None, 5).unwrap();
+        // None handed out: nothing is asked.
+        incoming(&wallet, &chain).await.unwrap();
+        assert!(mempool_asks(&fake).is_empty());
+        // One handed out: one request, though 21 addresses are watched.
+        bitcoin_code(&wallet, None).unwrap();
+        assert_eq!(wallet.fallback_scripts().unwrap().len(), 21);
+        let first = wallet.fallback_address().unwrap().script_pubkey();
+        incoming(&wallet, &chain).await.unwrap();
+        assert_eq!(mempool_asks(&fake), [mempool_path(&first)]);
+        // Paid in a block and found, it is no longer asked after: the next
+        // handed out is.
+        fake.chain
+            .lock()
+            .unwrap()
+            .mine(vec![paying(&first, 5_000, 70)]);
+        let chain = esplora(&fake);
+        while scan(&wallet, &chain, None, 4).await.unwrap().next <= 6 {}
+        assert_eq!(wallet.silent_coins().unwrap().len(), 1);
+        fake.asked.lock().unwrap().clear();
+        incoming(&wallet, &chain).await.unwrap();
+        assert!(mempool_asks(&fake).is_empty());
+        bitcoin_code(&wallet, None).unwrap();
+        let second = wallet.fallback_address().unwrap().script_pubkey();
+        assert_ne!(first, second);
+        incoming(&wallet, &chain).await.unwrap();
+        assert_eq!(mempool_asks(&fake), [mempool_path(&second)]);
+    }
+
+    #[tokio::test]
+    async fn a_payment_to_an_address_not_asked_after_is_found_once_mined() {
+        let fake = Fake::new(Chain::new(6));
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        wallet.watch_silent(None, 5).unwrap();
+        bitcoin_code(&wallet, None).unwrap();
+        let shown = wallet.fallback_address().unwrap().script_pubkey();
+        // An address of the gap, past the one shown: watched, never handed out.
+        let scanner = wallet.silent_keys().scanner([]);
+        let gap = {
+            let found = scanner.fallback(7).unwrap();
+            let key = bitcoin::key::TweakedPublicKey::dangerous_assume_tweaked(found.output);
+            ScriptBuf::new_p2tr_tweaked(key)
+        };
+        assert!(wallet.fallback_scripts().unwrap().contains(&gap));
+        assert!(!wallet.unpaid_fallback_scripts().unwrap().contains(&gap));
+        // On its way it is not shown (nothing asks the source for it) ...
+        let tx = paying(&gap, 9_000, 71);
+        fake.mempool.lock().unwrap().push(tx.clone());
+        let chain = esplora(&fake);
+        assert!(incoming(&wallet, &chain).await.unwrap().is_empty());
+        assert_eq!(mempool_asks(&fake), [mempool_path(&shown)]);
+        // ... and once mined, the scan finds it as a coin.
+        fake.mempool.lock().unwrap().clear();
+        fake.chain.lock().unwrap().mine(vec![tx]);
+        let chain = esplora(&fake);
+        while scan(&wallet, &chain, None, 4).await.unwrap().next <= 6 {}
+        let coins = wallet.silent_coins().unwrap();
+        assert_eq!(coins.len(), 1);
+        assert_eq!(coins[0].value, 9_000);
     }
 
     #[tokio::test]

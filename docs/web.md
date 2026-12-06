@@ -55,6 +55,14 @@ Esplora has no compact block filters, so the wallet reads whole blocks,
 several at a time, in slices of 36 blocks between its other work; the
 progress is shown, and the wallet stays usable meanwhile.
 
+Once caught up, each round also asks the source for payments waiting for a
+block at the on-chain address Receive shows: the fallback address handed
+out and not yet paid (normally one). They are shown as "waiting for a
+block" and never spent. A payment to any other address the wallet watches
+(the 20 past the last handed out, for a wallet restored from its words) is
+not asked after; it appears once it is in a block, which the scan looks for
+on all of them.
+
 A web wallet does not look at Bitcoin until asked to: no request goes to
 the chain source, and the Connections sheet has no Bitcoin row, until a
 Bitcoin code is shown in Receive, a restore names a block, or "Reset chain

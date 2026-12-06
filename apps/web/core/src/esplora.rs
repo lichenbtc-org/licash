@@ -489,7 +489,7 @@ pub mod tests {
         pub most: Arc<AtomicUsize>,
         pub broken: Arc<Mutex<Option<u32>>>,
         pub posted: Arc<Mutex<Vec<String>>>,
-        /// What the mempool holds, listed for any address.
+        /// What the mempool holds, listed for the addresses its transactions pay.
         pub mempool: Arc<Mutex<Vec<Transaction>>>,
     }
 
@@ -518,7 +518,19 @@ pub mod tests {
                 return ok(tip.to_string().into_bytes());
             }
             if path.starts_with("address/") && path.ends_with("/txs/mempool") {
+                let address = path
+                    .strip_prefix("address/")
+                    .and_then(|p| p.strip_suffix("/txs/mempool"))
+                    .and_then(|a| {
+                        a.parse::<Address<bitcoin::address::NetworkUnchecked>>()
+                            .ok()
+                    })
+                    .map(|a| a.assume_checked().script_pubkey());
                 let listed: Vec<_> = (self.mempool.lock().unwrap().iter())
+                    .filter(|tx| {
+                        let paid = |o: &bitcoin::TxOut| Some(&o.script_pubkey) == address.as_ref();
+                        tx.output.iter().any(paid)
+                    })
                     .map(|tx| serde_json::json!({"txid": tx.compute_txid().to_string()}))
                     .collect();
                 return ok(serde_json::to_vec(&listed).unwrap());

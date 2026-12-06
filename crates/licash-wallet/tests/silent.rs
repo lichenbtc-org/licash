@@ -1755,6 +1755,55 @@ async fn payments_to_fallback_addresses_are_seen_on_their_way() {
 }
 
 #[tokio::test]
+async fn only_the_fallback_addresses_handed_out_and_not_paid_are_asked_after() {
+    let s = setup().await;
+    s.wallet.watch_silent(HUB, 1).unwrap();
+    // None handed out: none to ask after, though 20 are watched once one is.
+    assert!(s.wallet.unpaid_fallback_scripts().unwrap().is_empty());
+    let first = s.fallback();
+    assert_eq!(
+        s.wallet.unpaid_fallback_scripts().unwrap(),
+        std::slice::from_ref(&first)
+    );
+    assert_eq!(s.wallet.fallback_scripts().unwrap().len(), 21);
+    // Handed out again, it is the same one until it is paid.
+    assert_eq!(s.fallback(), first);
+    // Its payment on the way is not paid yet: asked after still.
+    let paying = s.pay_plain(&first, 10_000);
+    assert_eq!(
+        s.wallet.unpaid_fallback_scripts().unwrap(),
+        std::slice::from_ref(&first)
+    );
+    // Found in a block, it is paid: the next handed out is the one asked after.
+    s.mine(vec![paying]);
+    assert_eq!(s.scan().await.unwrap().found.len(), 1);
+    assert!(s.wallet.unpaid_fallback_scripts().unwrap().is_empty());
+    let second = s.fallback();
+    assert_eq!(second, fallback_of(&s.wallet, 1));
+    assert_eq!(
+        s.wallet.unpaid_fallback_scripts().unwrap(),
+        std::slice::from_ref(&second)
+    );
+    // A payment to one of the gap, never handed out, is found all the same,
+    // and those handed out past it are asked after from then on.
+    let paying = s.pay_plain(&fallback_of(&s.wallet, 5), 10_000);
+    s.mine(vec![paying]);
+    assert_eq!(s.scan().await.unwrap().found.len(), 1);
+    assert_eq!(
+        s.wallet.unpaid_fallback_scripts().unwrap(),
+        std::slice::from_ref(&second)
+    );
+    let sixth = s.fallback();
+    assert_eq!(sixth, fallback_of(&s.wallet, 6));
+    // Those below it a copy may have handed out too, but none past it.
+    let unpaid = s.wallet.unpaid_fallback_scripts().unwrap();
+    let mut wanted: Vec<_> = [1, 2, 3, 4, 6].map(|i| fallback_of(&s.wallet, i)).into();
+    wanted.sort();
+    assert_eq!(unpaid, wanted);
+    assert!(unpaid.contains(&second) && unpaid.contains(&sixth));
+}
+
+#[tokio::test]
 async fn without_tweaks_fallback_payments_their_spends_and_change_are_found() {
     let s = setup().await;
     *s.hub.first.lock().unwrap() = None;

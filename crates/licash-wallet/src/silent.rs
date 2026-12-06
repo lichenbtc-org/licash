@@ -1249,6 +1249,37 @@ impl<T: Transport> Wallet<T> {
         Ok(scripts)
     }
 
+    /// The scripts of the fallback addresses up to the one handed out last
+    /// that no coin paid yet: normally that one alone, none before one is
+    /// handed out. What a light client asks its source for payments on
+    /// their way: a payment to any other watched address
+    /// ([`Wallet::fallback_scripts`], the gap past those handed out) is
+    /// found once in a block.
+    pub fn unpaid_fallback_scripts(&self) -> Result<Vec<ScriptBuf>, Error> {
+        let scanner = self.keys.silent.scanner([]);
+        let (shown, paid) = self.store.read(|c| {
+            let shown: Option<u32> = c
+                .query_row("SELECT shown FROM silent_fallback", [], |r| r.get(0))
+                .optional()?;
+            let mut stmt = c.prepare("SELECT output FROM silent_coins")?;
+            let rows = stmt.query_map([], |r| r.get::<_, [u8; 32]>(0))?;
+            let paid: HashSet<[u8; 32]> = rows.collect::<Result<_, _>>()?;
+            Ok((shown, paid))
+        })?;
+        let Some(shown) = shown else {
+            return Ok(Vec::new());
+        };
+        let mut scripts = Vec::new();
+        for index in 0..=shown {
+            let found = scanner.fallback(index).map_err(invalid)?;
+            if !paid.contains(&found.output.serialize()) {
+                scripts.push(p2tr(found.output));
+            }
+        }
+        scripts.sort();
+        Ok(scripts)
+    }
+
     /// The outputs of `txs` paying the fallback addresses watched that no
     /// scan found in a block yet, with their values: payments on their way,
     /// as a light client's peers relay them. A peer can make one up, and
