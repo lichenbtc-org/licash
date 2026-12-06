@@ -365,8 +365,27 @@ test("a vault survives losing the browser's storage: its backups restore it, and
     const reserve = sats((await vault.getByTestId("contract-reserve").textContent()) ?? "");
     expect(reserve).toBeGreaterThan(0);
     await third.getByTestId("close-contract").click();
-    await third.getByTestId("end-close").click();
-    await expect(third.getByTestId("end-close")).toHaveCount(0, { timeout: 4 * MINUTE });
+    const end = third.getByTestId("end-close");
+    await end.click();
+    // The encrypted backup was saved while the notes it funded were still to be
+    // received (the full backup file, saved after, holds them), so the restored
+    // wallet receives them as it carries the vault on, which takes some seconds
+    // after it shows "Protecting": a close before is refused, so as not to lose
+    // them, and is asked again, as a person would, until it is made. Any other
+    // refusal fails the test.
+    await expect
+      .poll(
+        async () => {
+          if ((await end.count()) === 0) return "closed";
+          const said = (await third.getByTestId("problem").allTextContents()).join(" ");
+          if (!said) return "closing";
+          if (!said.includes("are not received yet")) return said;
+          await end.click();
+          return "asked again";
+        },
+        { timeout: 6 * MINUTE, intervals: [5_000] },
+      )
+      .toBe("closed");
     await expect(third.getByTestId("problem")).toHaveCount(0);
     await expect
       .poll(async () => (mine(1), await stood(third)), { timeout: 5 * MINUTE, intervals: [10_000] })
