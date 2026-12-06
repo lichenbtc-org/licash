@@ -225,75 +225,17 @@ impl Wallet {
         asked: Option<u64>,
         record: &dyn Fn(&str) -> Result<(), LicashError>,
     ) -> Result<Activity, LicashError> {
-        let most = quote.fee_msat;
-        let mut tried = vec![quote.provider.clone()];
-        let mut last = match self.try_pay_out(&quote, record)? {
-            Ok(paying) => return Ok(paying),
-            Err(e) => e,
+        // The others found as they are for any payout, blocking on the
+        // wallet's runtime from within the future it runs.
+        let others = |address: String, asked: Option<u64>, hub: String| async move {
+            tokio::task::block_in_place(|| self.payout_offers(address, asked, Some(hub)))
         };
-        let others = self.payout_offers(quote.address.clone(), asked, Some(quote.hub.clone()));
-        let others = match others {
-            Ok(others) => others,
-            Err(e) => {
-                tracing::info!("no other payout offer: {e}");
-                return Err(last);
-            }
-        };
-        // The chosen provider's fee rising is the user's to accept, said
-        // over whatever failed after.
-        let rose = matches!(last, LicashError::FeeRose { .. });
-        for offer in others {
-            if offer.fee_msat > most || tried.contains(&offer.provider) {
-                continue;
-            }
-            tried.push(offer.provider.clone());
-            match self.try_pay_out(&offer, record)? {
-                Ok(paying) => return Ok(paying),
-                Err(e) if !rose => last = e,
-                Err(e) => tracing::info!(provider = %offer.provider, "paying out failed: {e}"),
-            }
-        }
-        Err(last)
-    }
-
-    /// Paying out as `quote` says, its hash told `record` first: the
-    /// payout, under way, else why it failed with nothing locked, to try
-    /// another provider. Refused if it failed once a lock was made, or if
-    /// not recorded, nothing paid.
-    fn try_pay_out(
-        &self,
-        quote: &PayoutQuote,
-        record: &dyn Fn(&str) -> Result<(), LicashError>,
-    ) -> Result<Result<Activity, LicashError>, LicashError> {
-        let ticketed = match self.ticketed(quote) {
-            Ok(ticketed) => ticketed,
-            // Nothing recorded, nothing locked.
-            Err(e) => {
-                tracing::info!(provider = %quote.provider, "paying out failed, not quoted: {e}");
-                return Ok(Err(e));
-            }
-        };
-        record(&ticketed.ticket)?;
-        let e = match self.pay_ticketed(&ticketed) {
-            Ok(paying) => return Ok(Ok(paying)),
-            Err(e) => e,
-        };
-        // The one this attempt recorded, by its ticket, if any.
-        let payouts = self.wallet.payouts()?;
-        match payouts.into_iter().find(|p| p.hash == ticketed.ticket) {
-            // Under way: it is followed, never replaced.
-            Some(payout) if matches!(payout.state, PayoutState::Open | PayoutState::Claimed) => {
-                tracing::info!(hash = %payout.hash, "paying out, pending: {e}");
-                Ok(Ok(payout_activity(
-                    &payout,
-                    payouts::lock_fee(&self.wallet, &payout)?,
-                )))
-            }
-            Some(payout) if payout.lock.is_some() => Err(e),
-            _ => {
-                tracing::info!(provider = %quote.provider, "paying out failed, nothing locked: {e}");
-                Ok(Err(e))
-            }
-        }
+        self.operation(payouts::pay_out_recorded(
+            &self.wallet,
+            quote,
+            asked,
+            record,
+            others,
+        ))
     }
 }

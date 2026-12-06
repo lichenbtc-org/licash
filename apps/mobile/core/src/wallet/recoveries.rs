@@ -11,8 +11,6 @@
 use std::sync::Arc;
 use std::sync::{Mutex, PoisonError};
 
-#[cfg(feature = "native")]
-use bitcoin::Amount;
 use bitcoin::{BlockHash, FeeRate};
 use licash_contracts::holder;
 use licash_contracts::holder::recovery::{self, Stage};
@@ -358,6 +356,101 @@ fn rates_of(body: &[u8]) -> Option<(f64, f64)> {
     Some((least, rate(r.hour_fee)?.max(least)))
 }
 
+/// The fees of forcing contract `id` (in hex) closed, checked before she
+/// does: its publication's, of her reserve in it, and a challenge's, of her
+/// largest coin on Bitcoin, against the `rates` (least, next hour's) an
+/// explorer recommends now, if it was asked. A warning, never a refusal.
+/// `tip` is the chain's height as last seen. Over the SDK's wallet on any
+/// transport, for the browser's to share.
+pub async fn force_close_fees<T: Transport, C: holder::Chain>(
+    wallet: &licash_wallet::Wallet<T>,
+    chain: &C,
+    tip: u32,
+    id: &str,
+    rates: Option<(f64, f64)>,
+) -> Result<ForceCloseFees, LicashError> {
+    let id = contract_id(id)?;
+    let file = wallet.path();
+    let inspected = holder::inspect(wallet, file, &id, tip).map_err(failed)?;
+    let bound = bitcoin::Amount::from_sat(u64::from(inspected.claim_limit) + inspected.hub_reserve);
+    let rate = rate(chain).await;
+    let shortfall = recovery::challenge_shortfall(wallet, file, rate, Some(bound))
+        .map_err(failed)?
+        .map(|a| a.to_sat());
+    let coins = holder::coins(wallet, file).map_err(failed)?;
+    let largest = bitcoin::Amount::from_sat(coins.first().map_or(0, |c| c.value));
+    Ok(ForceCloseFees::of(
+        rates,
+        inspected.forced_close_rate,
+        recovery::challenge_rate(largest, Some(bound)),
+        shortfall,
+    ))
+}
+
+/// What pays a forced close's fees out of her notes: for the browser's
+/// wallet and the native one each to find a provider their own way.
+pub trait Pays {
+    /// `amount` sat paid out of her notes to `to`, its payout's hash told
+    /// `record` before it is made: the payout's hash.
+    fn pay(
+        &self,
+        to: &str,
+        amount: u64,
+        record: &dyn Fn(&str) -> Result<(), LicashError>,
+    ) -> impl std::future::Future<Output = Result<String, LicashError>>;
+}
+
+/// The least a payout for a forced close's fees asks: swap providers pay
+/// out no smaller coin by default (`licash-swaps --payout-min`), and what
+/// it holds beyond the fees comes back to her as change.
+const FEE_PAYOUT_FLOOR: u64 = 10_000;
+
+/// Pay out of her notes, to her own silent payment address, each coin her
+/// forced closes need of hers on Bitcoin to pay their fees
+/// ([`recovery::fee_needs`]), as `payer` does: each recorded as awaited
+/// before it is made, else not made. One not paid out is left to her coins,
+/// as are its fees; nothing else held up. Over the SDK's wallet on any
+/// transport, for the browser's to share.
+pub async fn fund_recoveries<T: Transport, C: holder::Chain>(
+    wallet: &licash_wallet::Wallet<T>,
+    chain: &C,
+    payer: &impl Pays,
+) {
+    let active =
+        recovery::recoveries(wallet.path()).is_ok_and(|all| all.iter().any(|r| !r.stage.over()));
+    if !active {
+        return;
+    }
+    let rate = rate(chain).await;
+    let needs = match recovery::fee_needs(wallet, chain, wallet.path(), rate).await {
+        Ok(needs) => needs,
+        Err(e) => {
+            tracing::warn!("forced closes' fees not looked at: {e:#}");
+            return;
+        }
+    };
+    let to = wallet.silent_keys().address().to_string();
+    for need in needs {
+        let amount = need.amount.to_sat().max(FEE_PAYOUT_FLOOR);
+        // Each payout recorded as awaited before it is made: one made is
+        // never asked for again.
+        let record = |hash: &str| {
+            recovery::expect_fee(wallet.path(), &need.id, need.purpose, hash).map_err(|e| {
+                LicashError::Unavailable {
+                    reason: format!("a fee payout not recorded: {e:#}"),
+                }
+            })
+        };
+        let id = hex::encode(need.id);
+        match payer.pay(&to, amount, &record).await {
+            Ok(hash) => {
+                tracing::info!(%id, %hash, amount, "notes paid out for a forced close's fees");
+            }
+            Err(e) => tracing::warn!(%id, amount, "no payout for a forced close's fees: {e}"),
+        }
+    }
+}
+
 /// Contract `id` (in hex) forced closed through `chain`, its hub silent,
 /// carried on as far as the chain lets it, trying `trial`, if anything:
 /// over the SDK's wallet on any transport, for the browser's to share.
@@ -452,26 +545,17 @@ impl Wallet {
         id: String,
         explorer: Option<String>,
     ) -> Result<ForceCloseFees, LicashError> {
-        let id = contract_id(&id)?;
         let chain = Chain(chain, self.wallet.network());
-        let (file, tip) = (self.wallet.path(), self.tip());
-        let inspected = holder::inspect(&self.wallet, file, &id, tip).map_err(failed)?;
-        let bound = Amount::from_sat(u64::from(inspected.claim_limit) + inspected.hub_reserve);
-        let rate = self.runtime.block_on(rate(&chain));
-        let shortfall = recovery::challenge_shortfall(&self.wallet, file, rate, Some(bound))
-            .map_err(failed)?
-            .map(|a| a.to_sat());
-        let coins = holder::coins(&self.wallet, file).map_err(failed)?;
-        let largest = Amount::from_sat(coins.first().map_or(0, |c| c.value));
         let rates = match explorer {
             Some(base) => self.runtime.block_on(recommended(&self.wallet, &base)),
             None => None,
         };
-        Ok(ForceCloseFees::of(
+        self.runtime.block_on(force_close_fees(
+            &self.wallet,
+            &chain,
+            self.tip(),
+            &id,
             rates,
-            inspected.forced_close_rate,
-            recovery::challenge_rate(largest, Some(bound)),
-            shortfall,
         ))
     }
 
@@ -528,11 +612,29 @@ impl Wallet {
     }
 }
 
-/// The least a payout for a forced close's fees asks: swap providers pay
-/// out no smaller coin by default (`licash-swaps --payout-min`), and what
-/// it holds beyond the fees comes back to her as change.
+/// The native wallet's way to pay a forced close's fees out of her notes:
+/// through the providers announced on the relays its hubs name.
 #[cfg(feature = "native")]
-const FEE_PAYOUT_FLOOR: u64 = 10_000;
+struct Announced<'a>(&'a Wallet);
+
+#[cfg(feature = "native")]
+impl Pays for Announced<'_> {
+    async fn pay(
+        &self,
+        to: &str,
+        amount: u64,
+        record: &dyn Fn(&str) -> Result<(), LicashError>,
+    ) -> Result<String, LicashError> {
+        let wallet = self.0;
+        // Discovery blocks on the wallet's runtime, whose future this is.
+        tokio::task::block_in_place(|| {
+            let quote = wallet.payout_quote(to.to_owned(), Some(amount), None)?;
+            wallet
+                .pay_out_recorded(quote, Some(amount), record)
+                .map(|paying| paying.id)
+        })
+    }
+}
 
 #[cfg(feature = "native")]
 impl Wallet {
@@ -543,45 +645,8 @@ impl Wallet {
     /// made. One not paid out is left
     /// to her coins, as are its fees; nothing else held up.
     pub(super) fn fund_recoveries(&self, chain: &Chain) {
-        let active = recovery::recoveries(self.wallet.path())
-            .is_ok_and(|all| all.iter().any(|r| !r.stage.over()));
-        if !active {
-            return;
-        }
-        let needs = async {
-            let rate = rate(chain).await;
-            recovery::fee_needs(&self.wallet, chain, self.wallet.path(), rate).await
-        };
-        let needs = match self.runtime.block_on(needs) {
-            Ok(needs) => needs,
-            Err(e) => {
-                tracing::warn!("forced closes' fees not looked at: {e:#}");
-                return;
-            }
-        };
-        let to = self.wallet.silent_keys().address().to_string();
-        for need in needs {
-            let amount = need.amount.to_sat().max(FEE_PAYOUT_FLOOR);
-            // Each payout recorded as awaited before it is made: one made
-            // is never asked for again.
-            let record = |hash: &str| {
-                recovery::expect_fee(self.wallet.path(), &need.id, need.purpose, hash).map_err(
-                    |e| LicashError::Unavailable {
-                        reason: format!("a fee payout not recorded: {e:#}"),
-                    },
-                )
-            };
-            let paid = self
-                .payout_quote(to.clone(), Some(amount), None)
-                .and_then(|quote| self.pay_out_recorded(quote, Some(amount), &record));
-            let id = hex::encode(need.id);
-            match paid {
-                Ok(paying) => {
-                    tracing::info!(%id, hash = %paying.id, amount, "notes paid out for a forced close's fees");
-                }
-                Err(e) => tracing::warn!(%id, amount, "no payout for a forced close's fees: {e}"),
-            }
-        }
+        self.runtime
+            .block_on(fund_recoveries(&self.wallet, chain, &Announced(self)));
     }
 
     /// Carry every forced close on as far as `chain` lets it, the wallet

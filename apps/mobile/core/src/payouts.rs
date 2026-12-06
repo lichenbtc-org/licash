@@ -5,11 +5,13 @@
 //! (`crate::Wallet`) and the browser's to share; how the providers are
 //! found, and the payouts followed, are the app's.
 
+use std::future::Future;
+
 use bitcoin::FeeRate;
 use licash_api::swaps::Info;
-use licash_wallet::{payout_depth, Msat, Payout, Transport};
+use licash_wallet::{payout_depth, Msat, Payout, PayoutState, Transport};
 
-use crate::{insufficient, onchain, LicashError, PayoutQuote};
+use crate::{history::payout_activity, insufficient, onchain, Activity, LicashError, PayoutQuote};
 
 /// The fee rate a claim confirms at soon, in sat/vB, as the app judges it
 /// knowing no estimates: a claim is budgeted at a few times this or the
@@ -146,6 +148,96 @@ pub async fn ticketed<T: Transport>(
             claim_rate(),
         )
         .await?)
+}
+
+/// Paying out as `quote` says, its hash told `record` first: the payout,
+/// under way, else why it failed with nothing locked, to try another
+/// provider. Refused if it failed once a lock was made, or if not recorded,
+/// nothing paid.
+pub async fn try_pay_out<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    quote: &PayoutQuote,
+    record: &dyn Fn(&str) -> Result<(), LicashError>,
+) -> Result<Result<Activity, LicashError>, LicashError> {
+    let ticketed = match ticketed(wallet, quote).await {
+        Ok(ticketed) => ticketed,
+        // Nothing recorded, nothing locked.
+        Err(e) => {
+            tracing::info!(provider = %quote.provider, "paying out failed, not quoted: {e}");
+            return Ok(Err(e));
+        }
+    };
+    record(&ticketed.ticket)?;
+    let paid = async {
+        let payout = wallet.payout(&ticketed).await?;
+        tracing::info!(hash = %payout.hash, address = %payout.address, "paying out");
+        Ok::<_, LicashError>(payout_activity(&payout, lock_fee(wallet, &payout)?))
+    };
+    let e = match paid.await {
+        Ok(paying) => return Ok(Ok(paying)),
+        Err(e) => e,
+    };
+    // The one this attempt recorded, by its ticket, if any.
+    let payouts = wallet.payouts()?;
+    match payouts.into_iter().find(|p| p.hash == ticketed.ticket) {
+        // Under way: it is followed, never replaced.
+        Some(payout) if matches!(payout.state, PayoutState::Open | PayoutState::Claimed) => {
+            tracing::info!(hash = %payout.hash, "paying out, pending: {e}");
+            Ok(Ok(payout_activity(&payout, lock_fee(wallet, &payout)?)))
+        }
+        Some(payout) if payout.lock.is_some() => Err(e),
+        _ => {
+            tracing::info!(provider = %quote.provider, "paying out failed, nothing locked: {e}");
+            Ok(Err(e))
+        }
+    }
+}
+
+/// Pay out as `quote` says, its hash told `record` before it is made; if its
+/// provider fails before the wallet's notes are locked to it, through the
+/// next of `others` (asked once, for the address, the amount `asked`, all the
+/// notes if none, and the hub of the quote) for no more in fees, and so on:
+/// never once a lock was made, whose notes come back only once it expires.
+pub async fn pay_out_recorded<T, O, F>(
+    wallet: &licash_wallet::Wallet<T>,
+    quote: PayoutQuote,
+    asked: Option<u64>,
+    record: &dyn Fn(&str) -> Result<(), LicashError>,
+    others: O,
+) -> Result<Activity, LicashError>
+where
+    T: Transport,
+    O: FnOnce(String, Option<u64>, String) -> F,
+    F: Future<Output = Result<Vec<PayoutQuote>, LicashError>>,
+{
+    let most = quote.fee_msat;
+    let mut tried = vec![quote.provider.clone()];
+    let mut last = match try_pay_out(wallet, &quote, record).await? {
+        Ok(paying) => return Ok(paying),
+        Err(e) => e,
+    };
+    let others = match others(quote.address.clone(), asked, quote.hub.clone()).await {
+        Ok(others) => others,
+        Err(e) => {
+            tracing::info!("no other payout offer: {e}");
+            return Err(last);
+        }
+    };
+    // The chosen provider's fee rising is the user's to accept, said over
+    // whatever failed after.
+    let rose = matches!(last, LicashError::FeeRose { .. });
+    for offer in others {
+        if offer.fee_msat > most || tried.contains(&offer.provider) {
+            continue;
+        }
+        tried.push(offer.provider.clone());
+        match try_pay_out(wallet, &offer, record).await? {
+            Ok(paying) => return Ok(paying),
+            Err(e) if !rose => last = e,
+            Err(e) => tracing::info!(provider = %offer.provider, "paying out failed: {e}"),
+        }
+    }
+    Err(last)
 }
 
 /// The quote of paying out as `asked` through the provider at `url`, called

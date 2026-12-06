@@ -8,11 +8,9 @@
 #[cfg(feature = "native")]
 use std::sync::{Arc, PoisonError};
 
-#[cfg(feature = "native")]
 use bitcoin::FeeRate;
-#[cfg(feature = "native")]
-use licash_contracts::holder::exit::CashOut;
-use licash_contracts::holder::exit::{self, Step};
+use licash_contracts::holder::exit::{self, CashOut, Step};
+use licash_contracts::holder::Chain as HolderChain;
 use licash_wallet::Transport;
 
 #[cfg(feature = "native")]
@@ -23,7 +21,6 @@ use crate::{chain::Chain, ChainSource};
 
 /// The fee rate of a forced close the exit makes, in sat/vB, as for one
 /// she makes herself.
-#[cfg(feature = "native")]
 const RECOVERY_RATE: u64 = 2;
 
 /// The days of exit margin the Android app starts with, in blocks (144 a
@@ -135,6 +132,46 @@ pub fn consent_to<T: Transport>(
     Ok(shown(given))
 }
 
+/// The cheapest of `offers` of paying her notes out, the exit's, within the
+/// fees it judges usual: 1% of what is paid out and [`exit::FLOOR`] sat.
+/// Refused if none is.
+pub fn cash_out_choice(offers: Vec<crate::PayoutQuote>) -> Result<crate::PayoutQuote, LicashError> {
+    (offers.into_iter())
+        .filter(|o| o.fee_msat <= crate::onchain_msat(o.amount / 100 + exit::FLOOR))
+        .min_by_key(|o| o.fee_msat)
+        .ok_or_else(|| LicashError::Unavailable {
+            reason: "no provider pays out within 1% and 1000 sat".into(),
+        })
+}
+
+/// Take the exit from each live contract a step on through `chain`, as her
+/// consent says (`exit_margin` plans those she did not consent to exit, to
+/// tell her), her notes paid out by `cash_out`: each contract's exit as it
+/// stood. Over the SDK's wallet on any transport, for the browser's to share.
+pub async fn drive<T: Transport, C: HolderChain>(
+    wallet: &licash_wallet::Wallet<T>,
+    chain: &C,
+    cash_out: &impl CashOut,
+    exit_margin: u32,
+) -> Result<Vec<ContractExit>, LicashError> {
+    let rate = FeeRate::from_sat_per_vb(RECOVERY_RATE).expect("a rate");
+    let driven = exit::drive(wallet, chain, wallet.path(), cash_out, exit_margin, rate);
+    let exits = driven.await.map_err(failed)?;
+    Ok(exits
+        .into_iter()
+        .map(|e| ContractExit {
+            id: hex::encode(e.id),
+            hub: e.hub,
+            step: step(e.step),
+            cash_at: e.cash_at,
+            force_at: e.force_at,
+            uncovered: e.uncovered,
+            error: e.error,
+            owed: e.owed,
+        })
+        .collect())
+}
+
 /// Revoke her consent to exit, kept in the file of the wallet `path`.
 pub fn revoke(path: &std::path::Path) -> Result<(), LicashError> {
     exit::revoke(path).map_err(failed)
@@ -191,30 +228,9 @@ impl Wallet {
             return Ok(vec![]);
         };
         let chain = Chain(chain, self.wallet.network());
-        let rate = FeeRate::from_sat_per_vb(RECOVERY_RATE).expect("a rate");
         let cash_out = Discovered(self);
-        let driven = exit::drive(
-            &self.wallet,
-            &chain,
-            self.wallet.path(),
-            &cash_out,
-            exit_margin,
-            rate,
-        );
-        let exits = self.runtime.block_on(driven).map_err(failed)?;
-        Ok(exits
-            .into_iter()
-            .map(|e| ContractExit {
-                id: hex::encode(e.id),
-                hub: e.hub,
-                step: step(e.step),
-                cash_at: e.cash_at,
-                force_at: e.force_at,
-                uncovered: e.uncovered,
-                error: e.error,
-                owed: e.owed,
-            })
-            .collect())
+        self.runtime
+            .block_on(drive(&self.wallet, &chain, &cash_out, exit_margin))
     }
 }
 
@@ -234,12 +250,7 @@ impl CashOut for Discovered<'_> {
         // Discovery blocks on the wallet's runtime, whose future this is.
         tokio::task::block_in_place(|| {
             let offers = wallet.payout_offers(address.to_owned(), None, Some(hub.to_owned()))?;
-            let cheapest = (offers.into_iter())
-                .filter(|o| o.fee_msat <= crate::onchain_msat(o.amount / 100 + exit::FLOOR))
-                .min_by_key(|o| o.fee_msat)
-                .ok_or_else(|| LicashError::Unavailable {
-                    reason: "no provider pays out within 1% and 1000 sat".into(),
-                })?;
+            let cheapest = cash_out_choice(offers)?;
             wallet.ticketed(&cheapest)
         })
         .map_err(|e| anyhow::anyhow!("{e}"))
@@ -248,6 +259,41 @@ impl CashOut for Discovered<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::cash_out_choice;
+    use crate::PayoutQuote;
+
+    fn quoted(provider: &str, amount: u64, fee_msat: u64) -> PayoutQuote {
+        PayoutQuote {
+            address: "bcrt1q".into(),
+            amount,
+            fee_msat,
+            provider_fee_msat: fee_msat,
+            claim_fee: 0,
+            lock_fee_msat: 0,
+            hub: "https://hub.test".into(),
+            provider: provider.into(),
+            provider_name: None,
+            depth: 1,
+        }
+    }
+
+    /// The exit takes the cheapest provider within 1% and 1,000 sat of what
+    /// is paid out, and none dearer: it would rather wait.
+    #[test]
+    fn the_exit_takes_the_cheapest_provider_within_the_fees_it_judges_usual() {
+        // 100,000 sat: 1,000 + 1,000 sat at most, 2,000,000 msat.
+        let offers = vec![
+            quoted("dear", 100_000, 2_000_001),
+            quoted("cheap", 100_000, 1_500_000),
+            quoted("cheaper", 100_000, 900_000),
+        ];
+        assert_eq!(cash_out_choice(offers).unwrap().provider, "cheaper");
+        let dear = vec![quoted("dear", 100_000, 2_000_001)];
+        let error = cash_out_choice(dear).unwrap_err().to_string();
+        assert!(error.contains("within 1% and 1000 sat"), "{error}");
+        assert!(cash_out_choice(vec![]).is_err());
+    }
+
     /// Discovery blocking on the wallet's runtime from within a future it
     /// runs, as a provider is found for the exit.
     #[test]
