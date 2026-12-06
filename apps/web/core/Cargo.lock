@@ -1544,6 +1544,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "licash-blockdn"
+version = "0.0.1"
+dependencies = [
+ "bitcoin",
+ "licash",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "licash-chain"
 version = "0.0.1"
 dependencies = [
@@ -1722,6 +1733,7 @@ dependencies = [
  "js-sys",
  "licash",
  "licash-api",
+ "licash-blockdn",
  "licash-contracts",
  "licash-mobile",
  "licash-nostr",

@@ -3,6 +3,7 @@
 use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc, sync::Arc};
 
 use licash::{address::OwnerKeys, spend::ChainProfile};
+use licash_blockdn::{self as blockdn, Named};
 use licash_mobile::MoveQuote;
 use licash_wallet::{Msat, Wallet};
 use rand_core::{OsRng, RngCore};
@@ -20,7 +21,7 @@ use crate::{
     esplora::{self, Esplora},
     fees,
     fetch::Fetch,
-    filters::{self, Filters, Named},
+    filters::Filters,
     health::{Bitcoin, Health},
     identities,
     metadata::{self, Metadata, Stored},
@@ -171,7 +172,7 @@ impl Worker {
     /// read whole.
     fn filters(&mut self) -> Option<Arc<Filters>> {
         let profile = self.wallet.as_ref()?.network();
-        let url = filters::source(profile, self.cdn.as_ref(), self.deploy_cdn.as_ref())?;
+        let url = blockdn::source(profile, self.cdn.as_ref(), self.deploy_cdn.as_ref())?;
         match &self.filters {
             Some(kept) if kept.base() == url => {}
             _ => self.filters = Some(Arc::new(Filters::new(url, profile))),

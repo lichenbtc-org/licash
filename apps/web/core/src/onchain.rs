@@ -1033,6 +1033,92 @@ mod tests {
         assert!(asked < 10, "{asked}");
     }
 
+    /// How many of what was asked were pages of hashes, and ranges of the block
+    /// server's headers.
+    fn pages_and_ranges(fake: &Fake) -> (usize, usize) {
+        let asked = fake.asked.lock().unwrap();
+        let pages = asked
+            .iter()
+            .filter(|p| p.starts_with("blocks/") && *p != "blocks/tip/height")
+            .count();
+        let ranges = asked
+            .iter()
+            .filter(|p| p.starts_with("cdn:headers/"))
+            .count();
+        (pages, ranges)
+    }
+
+    #[tokio::test]
+    async fn the_hashes_of_blocks_come_from_the_headers_of_the_block_server_not_pages() {
+        use crate::esplora::tests::Headers;
+        let fake = Fake::new(Chain::new(449));
+        let (pages_dir, headers_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (by_pages, script) = watching_from_the_first(&fake, &pages_dir);
+        let (by_headers, _) = watching_from_the_first(&fake, &headers_dir);
+        a_chain_with_a_payment_at_its_end(&fake, &script);
+
+        // The server serves no headers: the Esplora's pages, ten blocks each.
+        fake.cdn.lock().unwrap().headers = Headers::Off;
+        let server = block_server();
+        let (asked, bytes, _) = catch_up(&fake, &by_pages, Some(&server)).await;
+        let (pages, ranges) = pages_and_ranges(&fake);
+        eprintln!("hashes by pages: {asked} requests, {bytes} bytes, {pages} pages");
+        assert_eq!(by_pages.silent_coins().unwrap().len(), 1);
+        assert!(pages >= 45 && ranges > 0, "{pages} {ranges}");
+
+        // Its headers: a range for the run, each slice asking the Esplora one
+        // hash to be sure of it, and no page.
+        fake.cdn.lock().unwrap().headers = Headers::Honest;
+        let server = block_server();
+        let (fewer, less, _) = catch_up(&fake, &by_headers, Some(&server)).await;
+        let (pages, ranges) = pages_and_ranges(&fake);
+        eprintln!("hashes by headers: {fewer} requests, {less} bytes, {ranges} ranges");
+        assert_eq!(by_headers.silent_coins().unwrap().len(), 1);
+        assert_eq!(pages, 0);
+        assert_eq!(ranges, 1);
+        assert!(fewer < asked, "{fewer} against {asked}");
+        assert!(!server.distrusted());
+    }
+
+    #[tokio::test]
+    async fn headers_that_do_not_link_or_end_at_the_esploras_hash_are_not_used_and_no_block_is_skipped(
+    ) {
+        use crate::esplora::tests::Headers;
+        for what in ["unlinked", "another block", "behind"] {
+            let fake = Fake::new(Chain::new(149));
+            let dir = tempfile::tempdir().unwrap();
+            let (wallet, script) = watching_from_the_first(&fake, &dir);
+            a_chain_with_a_payment_at_its_end(&fake, &script);
+            {
+                let mut cdn = fake.cdn.lock().unwrap();
+                match what {
+                    "unlinked" => cdn.headers = Headers::Unlinked(70),
+                    "another block" => cdn.headers = Headers::Another,
+                    _ => cdn.lag = 10,
+                }
+            }
+            let server = block_server();
+            catch_up(&fake, &wallet, Some(&server)).await;
+            let (pages, ranges) = pages_and_ranges(&fake);
+            // The payment is found, whichever hashes were read.
+            let coins = wallet.silent_coins().unwrap();
+            assert_eq!(coins.len(), 1, "{what}");
+            assert_eq!(coins[0].value, 12_000, "{what}");
+            // The headers were asked for, and the Esplora's pages read for what
+            // they did not give; one that is only behind is no lie.
+            assert!(ranges > 0, "{what}");
+            assert!(pages > 0, "{what}: {pages}");
+            assert!(!server.distrusted(), "{what}");
+            let asked = fake.asked.lock().unwrap();
+            let heard = asked
+                .iter()
+                .filter(|p| p.starts_with("cdn:filters"))
+                .count();
+            // Its filters are no worse for it: those it has are read.
+            assert!(heard > 0, "{what}: {heard}");
+        }
+    }
+
     #[tokio::test]
     async fn a_block_server_that_is_down_lags_or_serves_another_chain_leaves_whole_blocks() {
         use crate::esplora::tests::CdnMode;

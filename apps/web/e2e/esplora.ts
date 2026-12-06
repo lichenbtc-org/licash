@@ -12,7 +12,7 @@ export const ESPLORA = "http://127.0.0.1:38391";
 export const BLOCK_DN = `${ESPLORA}/cdn`;
 
 /** What the page asked of the block-dn stand-in, to tell the filters were used. */
-export const blockDnAsked = { status: 0, files: 0, singles: 0 };
+export const blockDnAsked = { status: 0, files: 0, singles: 0, ranges: 0 };
 
 async function rpc<T>(method: string, params: unknown[] = []): Promise<T> {
   const auth = Buffer.from("licash:licash").toString("base64");
@@ -62,7 +62,7 @@ async function filterAt(height: number): Promise<Buffer> {
 }
 
 /** The block-dn server (block-dn.org) over the stack's Bitcoin Core: `/status`, `/filters/<start>` (up to 2,000 in a file) and `/filters/single/<height>`. */
-async function blockDn(path: string): Promise<{ status: number; type: string; body: string | Buffer }> {
+async function blockDn(path: string, range: string | undefined): Promise<{ status: number; type: string; body: string | Buffer }> {
   const tip = await rpc<number>("getblockcount");
   let m: RegExpMatchArray | null;
   if (path === "/cdn/status") {
@@ -85,12 +85,26 @@ async function blockDn(path: string): Promise<{ status: number; type: string; bo
     }
     return { status: 200, type: "application/octet-stream", body: Buffer.concat(parts) };
   }
+  // `/headers/<start>` (100,000 headers of 80 bytes to a file), a range of it asked for: its blocks' headers, from Core.
+  if ((m = path.match(/^\/cdn\/headers\/(\d+)$/))) {
+    const start = Number(m[1]);
+    const asked = range?.match(/^bytes=(\d+)-(\d+)$/);
+    if (start % 100_000 !== 0 || !asked) return { status: 400, type: "text/plain", body: "a range of a file of headers" };
+    blockDnAsked.ranges++;
+    const [first, last] = [Number(asked[1]), Number(asked[2])];
+    const parts: Buffer[] = [];
+    for (let height = start + Math.floor(first / 80); height <= Math.min(tip, start + Math.floor(last / 80)); height++) {
+      const hash = await rpc<string>("getblockhash", [height]);
+      parts.push(Buffer.from(await rpc<string>("getblockheader", [hash, false]), "hex"));
+    }
+    return { status: 206, type: "application/octet-stream", body: Buffer.concat(parts) };
+  }
   return { status: 404, type: "text/plain", body: "Not found" };
 }
 
-async function answer(method: string, path: string, body: string): Promise<{ status: number; type: string; body: string | Buffer }> {
+async function answer(method: string, path: string, body: string, range?: string): Promise<{ status: number; type: string; body: string | Buffer }> {
   const text = (value: string | number) => ({ status: 200, type: "text/plain", body: String(value) });
-  if (path.startsWith("/cdn/")) return blockDn(path);
+  if (path.startsWith("/cdn/")) return blockDn(path, range);
   if (method === "POST" && path === "/tx") {
     try {
       return text(await rpc<string>("sendrawtransaction", [body.trim()]));
@@ -150,7 +164,7 @@ export async function serveEsplora(): Promise<Server> {
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
       const path = new URL(request.url ?? "/", ESPLORA).pathname;
-      answer(request.method ?? "GET", path, Buffer.concat(chunks).toString())
+      answer(request.method ?? "GET", path, Buffer.concat(chunks).toString(), request.headers.range)
         .then((a) => response.writeHead(a.status, { ...CORS, "content-type": a.type, "cache-control": kept(path) }).end(a.body))
         .catch((e: Error) => response.writeHead(500, CORS).end(String(e.message)));
     });

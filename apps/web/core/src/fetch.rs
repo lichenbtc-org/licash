@@ -40,6 +40,22 @@ impl Transport for Fetch {
 }
 
 impl crate::esplora::Wire for Fetch {
+    fn range(
+        &self,
+        url: &str,
+        first: u64,
+        last: u64,
+        max: usize,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        SendWrapper::new(fetch_inner(
+            url.to_owned(),
+            None,
+            "application/json",
+            Some((first, last)),
+            max,
+        ))
+    }
+
     fn post_text(
         &self,
         url: &str,
@@ -80,6 +96,19 @@ pub async fn fetch_as(
     content_type: &str,
     max: usize,
 ) -> Result<Response, String> {
+    fetch_inner(url, body, content_type, None, max).await
+}
+
+/// As [`fetch_as`], asking for the bytes `range` (first and last, both
+/// included) of what is served: a single range, which a page may ask of
+/// another origin without its asking leave first.
+async fn fetch_inner(
+    url: String,
+    body: Option<Vec<u8>>,
+    content_type: &str,
+    range: Option<(u64, u64)>,
+    max: usize,
+) -> Result<Response, String> {
     // An onion service this page could not reach is not asked again.
     if crate::onion::is_unreachable(&url) {
         return Err(crate::onion::refusal(&url));
@@ -92,6 +121,11 @@ pub async fn fetch_as(
         init.set_method("POST");
         headers.set("Content-Type", content_type).map_err(said)?;
         init.set_body(&Uint8Array::from(body.as_slice()));
+    }
+    if let Some((first, last)) = range {
+        headers
+            .set("Range", &format!("bytes={first}-{last}"))
+            .map_err(said)?;
     }
     init.set_headers(&headers);
     // No cookies, no referrer: a hub learns nothing of the page or its

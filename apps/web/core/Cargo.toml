@@ -16,6 +16,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 licash = { path = "../../../crates/licash" }
 licash-api = { path = "../../../crates/licash-api" }
+licash-blockdn = { path = "../../../crates/licash-blockdn" }
 licash-wallet = { path = "../../../crates/licash-wallet" }
 # The Nostr protocol alone (announcements, mailboxes): the relays are reached
 # over the browser's WebSocket (src/relay.rs).

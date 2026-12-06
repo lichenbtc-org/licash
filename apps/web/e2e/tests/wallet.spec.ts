@@ -723,6 +723,8 @@ test("12. a wallet is paid on Bitcoin, sees the coin arrive, and moves it into L
     // Found by its block's filter, which the block server served: not by reading each block.
     expect(blockDnAsked.status).toBeGreaterThan(0);
     expect(blockDnAsked.singles + blockDnAsked.files).toBeGreaterThan(0);
+    // The hashes of the blocks it read came from the server's headers.
+    expect(blockDnAsked.ranges).toBeGreaterThan(0);
     await e.getByTestId("connections").first().click();
     await expect(e.getByTestId("link-bitcoin")).toContainText("Up to date");
     await e.locator(".scrim").click({ position: { x: 4, y: 4 } });

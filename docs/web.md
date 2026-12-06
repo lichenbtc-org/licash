@@ -72,6 +72,13 @@ the chain as the Esplora is: a lying filter can hide a payment, not invent
 one. Each block fetched on a match is checked against the filter that
 matched it (the filter must hold every output script of the block), and a
 server whose filter does not is not used again until the page is reloaded.
+The same server's headers give the blocks' hashes, 80 bytes a block in a
+range of up to 2,000, in place of the Esplora's pages (ten blocks and over
+4 KB each): they are used only if each links to the one before, the first
+follows the last block the wallet took from them, and the last is the hash the
+Esplora gives for its height, asked once a slice. A run that is not so is not
+used for that slice, and the Esplora's pages are read: the hashes are exactly
+as trusted as the Esplora's.
 It must send `access-control-allow-origin: *`, and its origin must be
 allowed by the page's `connect-src` (`https:` is).
 

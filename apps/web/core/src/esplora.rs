@@ -20,11 +20,26 @@ use licash::spend::ChainProfile;
 use licash_wallet::{Blocks, Response, Transport};
 use serde::Deserialize;
 
+use licash_blockdn::headers::RUN;
+
 use crate::filters::Filters;
 
 /// What the chain source needs besides the wallet's transport: a body sent
 /// as plain text, which is how Esplora takes a transaction.
 pub trait Wire: Transport {
+    /// The bytes `first` to `last` (both included) of what the server serves
+    /// at `url`: a `206`, or the server serves no ranges. A wire that has no
+    /// way to ask serves none.
+    fn range(
+        &self,
+        _url: &str,
+        _first: u64,
+        _last: u64,
+        _max: usize,
+    ) -> impl Future<Output = Result<Response, String>> + Send {
+        async { Err("ranges are not asked for here".to_owned()) }
+    }
+
     fn post_text(
         &self,
         url: &str,
@@ -206,6 +221,11 @@ impl<W: Wire> Esplora<W> {
         if height > tip {
             return Err(format!("block {height} is past the chain's tip {tip}"));
         }
+        if let Some(filters) = &self.filters {
+            if let Some(hash) = self.header_hash(filters, height, tip).await {
+                return Ok(hash);
+            }
+        }
         let start = height.saturating_add(PAGE - 1).min(tip);
         let page = self.get(&format!("blocks/{start}"), MAX_SHORT).await?;
         let listed: Vec<Listed> =
@@ -226,6 +246,54 @@ impl<W: Wire> Esplora<W> {
             .map_err(|e| format!("block {height}: {e}"))?;
         self.cache().hashes.insert(height, hash);
         Ok(hash)
+    }
+
+    /// The hash of the block at `height` from the block server's headers: a
+    /// run of them from there, hashed here, each linking to the one before,
+    /// and the last the hash this Esplora gives for its height (asked once a
+    /// slice). All of them are then the Esplora's own, and are kept for the
+    /// slice. None if the server cannot say, is behind, or its headers are not
+    /// the Esplora's: the hash is then read as the Esplora gives it.
+    async fn header_hash(&self, filters: &Filters, height: u32, tip: u32) -> Option<BlockHash> {
+        if !filters.headers_usable() {
+            return None;
+        }
+        let hashes = match filters.held(height) {
+            Some((hashes, top, anchored)) => {
+                if !anchored {
+                    if !self.gives(top).await {
+                        filters.reject("the last of its run is not the Esplora's");
+                        return None;
+                    }
+                    filters.anchored();
+                }
+                hashes
+            }
+            None => {
+                let last = height.saturating_add(RUN - 1).min(tip);
+                let hashes = filters.run(&self.wire, height, last).await?;
+                let top = (height + hashes.len() as u32 - 1, *hashes.last()?);
+                if !self.gives(top).await {
+                    filters.reject("the last of its run is not the Esplora's");
+                    return None;
+                }
+                filters.hold(height, hashes.clone());
+                hashes
+            }
+        };
+        let mut cache = self.cache();
+        for (at, hash) in (height..).zip(&hashes) {
+            cache.hashes.insert(at, *hash);
+        }
+        hashes.first().copied()
+    }
+
+    /// Whether this Esplora gives `hash` for the block at `height`.
+    async fn gives(&self, (height, hash): (u32, BlockHash)) -> bool {
+        match self.text(&format!("block-height/{height}")).await {
+            Ok(said) => said.parse::<BlockHash>() == Ok(hash),
+            Err(_) => false,
+        }
     }
 
     async fn raw(&self, hash: &BlockHash) -> Result<Vec<u8>, String> {
@@ -552,12 +620,26 @@ pub mod tests {
         Only(ScriptBuf),
     }
 
+    /// How the fake block-dn server's headers are not the chain's.
+    pub enum Headers {
+        /// Each as the chain has it.
+        Honest,
+        /// None served: the file is not found.
+        Off,
+        /// The header at this height does not follow the one before.
+        Unlinked(u32),
+        /// The last header of every range is another block than the chain's,
+        /// the run linking up to it.
+        Another,
+    }
+
     pub struct Cdn {
         pub name: &'static str,
         pub per_file: u32,
         /// How many blocks it is behind the chain.
         pub lag: u32,
         pub mode: CdnMode,
+        pub headers: Headers,
     }
 
     impl Default for Cdn {
@@ -567,6 +649,7 @@ pub mod tests {
                 per_file: 200,
                 lag: 0,
                 mode: CdnMode::Honest,
+                headers: Headers::Honest,
             }
         }
     }
@@ -609,6 +692,43 @@ pub mod tests {
                 None => bitcoin::bip158::BlockFilter::new_script_filter(block, none),
             };
             filter.unwrap().content
+        }
+
+        /// The bytes `first` to `last` of the headers file `path` names, from
+        /// its start up to the block the server has the last of.
+        fn answer_range(&self, path: &str, first: u64, last: u64) -> Response {
+            let chain = self.chain.lock().unwrap();
+            let cdn = self.cdn.lock().unwrap();
+            if matches!(cdn.headers, Headers::Off) {
+                return Response {
+                    status: 404,
+                    body: b"not found".to_vec(),
+                };
+            }
+            let start: u32 = path.strip_prefix("headers/").unwrap().parse().unwrap();
+            let best = (chain.blocks.len() as u32 - 1).saturating_sub(cdn.lag);
+            let mut file = Vec::new();
+            for height in start..(start + 100_000).min(best + 1) {
+                let mut header = chain.blocks[height as usize].header;
+                if matches!(cdn.headers, Headers::Unlinked(at) if at == height) {
+                    header.prev_blockhash = BlockHash::from_byte_array([5; 32]);
+                }
+                file.extend(serialize(&header));
+            }
+            let last = (last as usize).min(file.len().saturating_sub(1));
+            if first as usize >= file.len() {
+                return Response {
+                    status: 416,
+                    body: Vec::new(),
+                };
+            }
+            let mut body = file[first as usize..=last].to_vec();
+            if matches!(cdn.headers, Headers::Another) {
+                // The last header of the range, as another block: its nonce.
+                let end = body.len();
+                body[end - 4] ^= 1;
+            }
+            Response { status: 206, body }
         }
 
         fn answer_cdn(&self, path: &str) -> Response {
@@ -787,6 +907,27 @@ pub mod tests {
     }
 
     impl Wire for Fake {
+        fn range(
+            &self,
+            url: &str,
+            first: u64,
+            last: u64,
+            _max: usize,
+        ) -> impl Future<Output = Result<Response, String>> + Send {
+            let path = url.strip_prefix(&format!("{CDN}/")).unwrap().to_owned();
+            let this = self.clone();
+            async move {
+                this.asked
+                    .lock()
+                    .unwrap()
+                    .push(format!("cdn:{path} bytes={first}-{last}"));
+                Yield(false).await;
+                let answer = this.answer_range(&path, first, last);
+                this.bytes.fetch_add(answer.body.len(), Ordering::SeqCst);
+                Ok(answer)
+            }
+        }
+
         fn post_text(
             &self,
             _url: &str,
