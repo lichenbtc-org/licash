@@ -75,12 +75,38 @@ pub struct Info {
     pub lightning_address: Option<String>,
 }
 
+/// A bridge's URL as wallets and bridges name it, which a [`Signed`]
+/// request is addressed to: `http` or `https`, the scheme and host in
+/// lowercase, no trailing slash, no query or fragment. None if `url` is
+/// none such.
+pub fn audience(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches('/');
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    let (authority, path) = match rest.find('/') {
+        Some(i) => rest.split_at(i),
+        None => (rest, ""),
+    };
+    let bad = |c: char| c.is_whitespace() || c.is_control() || "?#@\\".contains(c);
+    if !(scheme == "http" || scheme == "https") || authority.is_empty() || url.contains(bad) {
+        return None;
+    }
+    Some(format!(
+        "{scheme}://{}{path}",
+        authority.to_ascii_lowercase()
+    ))
+}
+
 /// A request body, `request` as JSON, signed by `key` at `at` for the
-/// path it is POSTed to.
+/// path it is POSTed to, at the bridge at `audience` ([`audience`]): a
+/// bridge answers none addressed to another, so that one a bridge got
+/// signed cannot be replayed at another.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signed {
     /// An x-only public key.
     pub key: Hex,
+    /// The URL of the bridge it is for, as [`audience`] has it.
+    pub audience: String,
     /// Unix seconds.
     pub at: i64,
     pub request: String,
@@ -89,32 +115,57 @@ pub struct Signed {
 }
 
 impl Signed {
-    /// `request`, JSON, signed with `secret` for `path` at `at`.
-    pub fn sign(secret: &[u8; 32], path: &str, at: i64, request: String) -> Result<Self, Problem> {
+    /// `request`, JSON, signed with `secret` for `path` of the bridge at
+    /// `audience` ([`audience`]) at `at`.
+    pub fn sign(
+        secret: &[u8; 32],
+        audience: &str,
+        path: &str,
+        at: i64,
+        request: String,
+    ) -> Result<Self, Problem> {
         let scalar = licash::crypto::ScalarBytes(*secret)
             .to_scalar()
             .map_err(|_| Problem::invalid("not a secret key"))?;
-        let digest = Self::digest(path, at, &request);
+        let audience =
+            self::audience(audience).ok_or_else(|| Problem::invalid("not a bridge URL"))?;
+        let digest = Self::digest(&audience, path, at, &request);
         let signature = licash::crypto::schnorr_sign(&scalar, &digest)
             .map_err(|_| Problem::invalid("not a secret key"))?;
         Ok(Self {
             key: Hex(licash::crypto::x_only_pub(&scalar).to_vec()),
+            audience,
             at,
             request,
             signature: Hex(signature.0.to_vec()),
         })
     }
 
-    /// What is signed: the path, the time and the request, tagged.
-    pub fn digest(path: &str, at: i64, request: &str) -> [u8; 32] {
+    /// What is signed: the audience, the path, the time and the request,
+    /// tagged.
+    pub fn digest(audience: &str, path: &str, at: i64, request: &str) -> [u8; 32] {
         licash::crypto::tagged_hash(
-            "licash/bridge/request",
-            &[path.as_bytes(), &[0], &at.to_be_bytes(), request.as_bytes()],
+            "licash/bridge/request/v2",
+            &[
+                audience.as_bytes(),
+                &[0],
+                path.as_bytes(),
+                &[0],
+                &at.to_be_bytes(),
+                request.as_bytes(),
+            ],
         )
     }
 
-    /// The key that signed it for `path`, within [`MAX_SKEW`] of `now`.
-    pub fn verify(&self, path: &str, now: i64) -> Result<[u8; 32], Problem> {
+    /// The key that signed it for `path`, within [`MAX_SKEW`] of `now`,
+    /// if it is for one of `audiences`, the URLs of the bridge verifying
+    /// it as [`audience`] has them.
+    pub fn verify(&self, audiences: &[String], path: &str, now: i64) -> Result<[u8; 32], Problem> {
+        if !audiences.contains(&self.audience) {
+            return Err(Problem::invalid(
+                "a request for another bridge than this one: its URL is not one this bridge is at",
+            ));
+        }
         if self.at.abs_diff(now) > MAX_SKEW.unsigned_abs() {
             return Err(Problem::invalid(
                 "a request signed too long ago, or ahead: check the clock",
@@ -122,7 +173,7 @@ impl Signed {
         }
         let key: [u8; 32] = self.key.array("key")?;
         let signature = licash::crypto::Signature(self.signature.array("signature")?);
-        let digest = Self::digest(path, self.at, &self.request);
+        let digest = Self::digest(&self.audience, path, self.at, &self.request);
         licash::crypto::schnorr_verify(&key, &digest, &signature)
             .map_err(|_| Problem::invalid("a request not signed by its key"))?;
         Ok(key)

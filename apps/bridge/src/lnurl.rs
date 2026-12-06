@@ -2,7 +2,7 @@
 //! LNURL-pay (LUD-06), verified (LUD-21), and zapped (NIP-57): an invoice
 //! committing to the address's metadata, or to the zap request it pays,
 //! whose receipt the bridge publishes once paid. Served where the bridge's
-//! public URL says, if it does ([`crate::Config::public_url`]).
+//! first public URL says ([`crate::Config::public_urls`]).
 
 use std::{
     net::{IpAddr, SocketAddr},
@@ -220,9 +220,15 @@ pub struct ZapReceipt {
 }
 
 impl<T: Transport> Bridge<T> {
-    /// The domain of its Lightning Addresses, if it serves them.
+    /// The domain of its Lightning Addresses, if it serves them: its first
+    /// public URL's.
     pub fn lightning_domain(&self) -> Option<String> {
-        self.config.public_url.as_deref().and_then(domain)
+        self.lightning_base().and_then(domain)
+    }
+
+    /// The URL its Lightning Addresses are served at: its first public one.
+    fn lightning_base(&self) -> Option<&str> {
+        self.config.public_urls.first().map(String::as_str)
     }
 
     /// Name the Lightning Address of `key`'s account `username`, or none.
@@ -272,7 +278,7 @@ impl<T: Transport> Bridge<T> {
     pub fn pay_request(&self, name: &str) -> Result<Value, Error> {
         let (_, address) = self.addressed(name)?;
         let (least, most) = self.sendable()?;
-        let base = self.config.public_url.as_deref().unwrap_or_default();
+        let base = self.lightning_base().unwrap_or_default();
         let name = username(name)?;
         Ok(json!({
             "tag": "payRequest",
@@ -322,7 +328,7 @@ impl<T: Transport> Bridge<T> {
         let receipt = self
             .receive(id, None, true, amount, comment.as_deref(), Some(hash), zap)
             .await?;
-        let base = self.config.public_url.as_deref().unwrap_or_default();
+        let base = self.lightning_base().unwrap_or_default();
         let name = username(name)?;
         Ok(json!({
             "pr": receipt.invoice,

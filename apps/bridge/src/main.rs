@@ -73,19 +73,29 @@ enum Command {
         /// The most one payment may be, in sat.
         #[arg(long)]
         max_payment: Option<u64>,
-        /// Where the bridge is reached publicly, https://domain: it serves
-        /// its accounts' Lightning Addresses, name@domain, and zaps there.
-        #[arg(long, env = "LICASH_BRIDGE_PUBLIC_URL")]
-        public_url: Option<String>,
+        /// Where the bridge is reached publicly, https://domain, such as
+        /// its onion address too: once each, at least one. A wallet signs
+        /// each request for the URL it reached the bridge at, and the
+        /// bridge answers none for another, so that a request a wallet
+        /// signed for another bridge is not replayed here. The first is
+        /// where it serves its accounts' Lightning Addresses, name@domain,
+        /// and zaps.
+        #[arg(
+            long = "public-url",
+            env = "LICASH_BRIDGE_PUBLIC_URL",
+            value_delimiter = ',',
+            required = true
+        )]
+        public_urls: Vec<String>,
         /// Open, the most accounts it keeps [default: 10000].
         #[arg(long, requires = "open")]
         max_accounts: Option<u64>,
         /// Open, the most accounts it registers in any hour.
         #[arg(long, default_value_t = 60)]
         registrations_per_hour: u64,
-        /// Open, announce the bridge at --public-url on its relays, for
+        /// Open, announce the bridge at its --public-url on its relays, for
         /// wallets to find it (`licash-wallet discover --bridges`).
-        #[arg(long, requires_all = ["open", "public_url"])]
+        #[arg(long, requires = "open")]
         announce: bool,
         /// Seconds between rounds following payments and invoices.
         #[arg(long, default_value_t = 5)]
@@ -182,7 +192,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             name,
             max_balance,
             max_payment,
-            public_url,
+            public_urls,
             max_accounts,
             registrations_per_hour,
             announce,
@@ -202,7 +212,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 relays,
                 max_balance: max_balance.map(|sat| sat.saturating_mul(1000)),
                 max_payment: max_payment.map(|sat| sat.saturating_mul(1000)),
-                public_url,
+                public_urls,
                 max_accounts,
                 registrations_per_hour: Some(registrations_per_hour),
             };
@@ -296,15 +306,12 @@ fn only_hub(wallet: &Wallet<Http>) -> anyhow::Result<String> {
     }
 }
 
-/// Announce `bridge` at its public URL on its relays, reached by `route`,
+/// Announce `bridge` at its public URLs on its relays, reached by `route`,
 /// for good.
 async fn announce(bridge: Arc<Bridge<Http>>, route: licash_nostr::Route) {
     let config = bridge.config();
-    let Some(url) = config.public_url.clone() else {
-        return;
-    };
     let announcement = licash_nostr::Announcement {
-        urls: vec![url],
+        urls: bridge.audiences().to_vec(),
         network: bridge.wallet().network().name().to_owned(),
         name: config.name.clone(),
     };
@@ -370,4 +377,57 @@ async fn serve(
         announced.abort();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(args: &[&str]) -> Result<Cli, clap::Error> {
+        let mut all = vec!["licash-bridge", "run", "--via", "https://via.test"];
+        all.extend(["--relay", "wss://relay.test"]);
+        all.extend(args);
+        Cli::try_parse_from(all)
+    }
+
+    fn urls(cli: Cli) -> Vec<String> {
+        match cli.command {
+            Command::Run { public_urls, .. } => public_urls,
+            _ => unreachable!("a run"),
+        }
+    }
+
+    /// A bridge answers requests addressed to its public URLs alone, so
+    /// it does not start with none, open or not.
+    #[test]
+    fn a_bridge_does_not_run_without_a_public_url() {
+        for args in [&[][..], &["--open"][..], &["--open", "--announce"][..]] {
+            let refused = run(args).err().expect("refused");
+            assert_eq!(
+                refused.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "{args:?}"
+            );
+            assert!(refused.to_string().contains("--public-url"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_bridge_runs_at_each_public_url_given() {
+        let cli = run(&["--public-url", "https://pay.test"]).unwrap();
+        assert_eq!(urls(cli), ["https://pay.test"]);
+        let both = [
+            "--public-url",
+            "https://pay.test",
+            "--public-url",
+            "http://abc.onion",
+        ];
+        assert_eq!(
+            urls(run(&both).unwrap()),
+            ["https://pay.test", "http://abc.onion"]
+        );
+        // Announcing needs no more than being open now.
+        let open = ["--open", "--announce", "--public-url", "https://pay.test"];
+        assert!(run(&open).is_ok());
+    }
 }

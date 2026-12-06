@@ -107,15 +107,10 @@ pub struct BridgeTopUp {
     pub credited: Option<Msat>,
 }
 
-/// A bridge's URL as the wallet keys it: http or https, no trailing slash.
+/// A bridge's URL as the wallet keys it, and signs requests for it: as
+/// [`bridge::audience`] has it, which a bridge compares to its own.
 fn bridge_url(url: &str) -> Result<String, Error> {
-    let url = url.trim().trim_end_matches('/');
-    if !(url.starts_with("http://") || url.starts_with("https://"))
-        || url.contains(char::is_whitespace)
-    {
-        return Err(Error::Invalid(format!("not a bridge URL: {url}")));
-    }
-    Ok(url.to_owned())
+    bridge::audience(url).ok_or_else(|| Error::Invalid(format!("not a bridge URL: {}", url.trim())))
 }
 
 /// Whether the bridge URL `url` is of plain HTTP across a network: not of
@@ -136,6 +131,13 @@ pub fn plain_http(url: &str) -> bool {
         .parse::<std::net::Ipv4Addr>()
         .is_ok_and(|ip| ip.is_loopback());
     !(host.ends_with(".onion") || host == "localhost" || loopback)
+}
+
+fn another_bridge(url: &str) -> Error {
+    Error::Invalid(format!(
+        "bridge {url} answers as another bridge than the one added: \
+         `bridge remove` it first"
+    ))
 }
 
 fn nostr_key(info: &Info) -> Result<[u8; 32], Error> {
@@ -286,7 +288,9 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// Ask the bridge added at `url`, or about to be as `info` says, at
-    /// `path`, signed by the wallet's key there.
+    /// `path`, signed by the wallet's key there, for `url` alone: what a
+    /// bridge serving `info` while at another URL got signed is of no use
+    /// at the bridge it names.
     async fn bridge_call<A: DeserializeOwned>(
         &self,
         url: &str,
@@ -296,8 +300,14 @@ impl<T: Transport> Wallet<T> {
     ) -> Result<A, Error> {
         let request = serde_json::to_string(request).map_err(crate::invalid)?;
         let secret = self.bridge_secret(&nostr_key(info)?);
-        let signed = Signed::sign(&secret, path, licash_store::now(), request)
-            .map_err(|p| Error::Invalid(p.message))?;
+        let signed = Signed::sign(
+            &secret,
+            &bridge_url(url)?,
+            path,
+            licash_store::now(),
+            request,
+        )
+        .map_err(|p| Error::Invalid(p.message))?;
         let body = serde_json::to_vec(&signed).map_err(crate::invalid)?;
         let response = self
             .transport
@@ -349,6 +359,22 @@ impl<T: Transport> Wallet<T> {
             )));
         }
         let nostr = nostr_key(&info)?;
+        // Before anything is signed: a URL kept under another key is not
+        // the bridge added, and gets no request signed for it.
+        let kept: Option<Vec<u8>> = self.store.read(|c| {
+            if component_version(c)? != Some(VERSION) {
+                return Ok(None);
+            }
+            Ok(
+                c.query_row("SELECT nostr FROM bridges WHERE url = ?1", [&url], |r| {
+                    r.get(0)
+                })
+                .optional()?,
+            )
+        })?;
+        if kept.is_some_and(|kept| kept != nostr) {
+            return Err(another_bridge(&url));
+        }
         let register = Register {
             pairing: pairing.map(str::to_owned),
         };
@@ -364,10 +390,7 @@ impl<T: Transport> Wallet<T> {
                 })
                 .optional()?;
             match known {
-                Some(known) if known != nostr => Err(Error::Invalid(format!(
-                    "bridge {url} answers as another bridge than the one added: \
-                     `bridge remove` it first"
-                ))),
+                Some(known) if known != nostr => Err(another_bridge(&url)),
                 Some(_) => {
                     tx.execute(
                         "UPDATE bridges SET info = ?2 WHERE url = ?1",

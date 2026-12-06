@@ -1983,32 +1983,95 @@ fn a_contract_under_her_own_setup_costs_the_fee_its_hub_says_more() {
 }
 
 #[test]
-fn a_signed_bridge_request_verifies_for_its_path_and_time_only() {
+fn a_signed_bridge_request_verifies_for_its_bridge_path_and_time_only() {
     use licash_api::bridge::{Signed, ACCOUNT, MAX_SKEW, REGISTER};
-    let signed = Signed::sign(&[3; 32], REGISTER, 1_000, r#"{"pairing":"ab"}"#.into()).unwrap();
+    let here = vec!["https://pay.test".to_owned()];
+    let signed = Signed::sign(
+        &[3; 32],
+        "https://pay.test/",
+        REGISTER,
+        1_000,
+        r#"{"pairing":"ab"}"#.into(),
+    )
+    .unwrap();
+    // Signed for the URL as normalized.
+    assert_eq!(signed.audience, "https://pay.test");
     let signed = json(&signed);
-    let key = signed.verify(REGISTER, 1_000 + MAX_SKEW).unwrap();
+    let key = signed.verify(&here, REGISTER, 1_000 + MAX_SKEW).unwrap();
     assert_eq!(key.to_vec(), signed.key.0);
     // Another path, too late or ahead, or another request: refused.
-    assert!(signed.verify(ACCOUNT, 1_000).is_err());
-    assert!(signed.verify(REGISTER, 1_001 + MAX_SKEW).is_err());
-    assert!(signed.verify(REGISTER, 999 - MAX_SKEW).is_err());
+    assert!(signed.verify(&here, ACCOUNT, 1_000).is_err());
+    assert!(signed.verify(&here, REGISTER, 1_001 + MAX_SKEW).is_err());
+    assert!(signed.verify(&here, REGISTER, 999 - MAX_SKEW).is_err());
     let mut forged = signed.clone();
     forged.request = r#"{"pairing":"cd"}"#.into();
     assert_eq!(
-        forged.verify(REGISTER, 1_000).unwrap_err().code,
+        forged.verify(&here, REGISTER, 1_000).unwrap_err().code,
         Code::Invalid
+    );
+    // For another bridge, or none this verifier is: refused, whoever's
+    // other URL it is, and before the signature is looked at.
+    for other in [vec!["https://evil.test".to_owned()], Vec::new()] {
+        let refused = signed.verify(&other, REGISTER, 1_000).unwrap_err();
+        assert_eq!(refused.code, Code::Invalid);
+        assert!(refused.message.contains("another bridge"), "{refused:?}");
+    }
+    let also = vec!["http://x.onion".to_owned(), "https://pay.test".to_owned()];
+    assert!(signed.verify(&also, REGISTER, 1_000).is_ok());
+    // The audience is signed: named another bridge's, with the signature
+    // kept, it is refused for that bridge too.
+    let mut readdressed = signed.clone();
+    readdressed.audience = "https://evil.test".into();
+    let evil = vec!["https://evil.test".to_owned()];
+    assert_eq!(
+        readdressed
+            .verify(&evil, REGISTER, 1_000)
+            .unwrap_err()
+            .message,
+        "a request not signed by its key"
+    );
+    assert_ne!(
+        Signed::digest("https://a.test", REGISTER, 0, ""),
+        Signed::digest("https://b.test", REGISTER, 0, "")
     );
     let mut moved = signed;
     moved.at += 1;
-    assert!(moved.verify(REGISTER, 1_000).is_err());
+    assert!(moved.verify(&here, REGISTER, 1_000).is_err());
     // Of a time at the ends of what it holds: refused, never overflowed.
     for at in [i64::MIN, i64::MAX] {
         moved.at = at;
-        assert!(moved.verify(REGISTER, 1_000).is_err());
-        assert!(moved.verify(REGISTER, -1_000).is_err());
+        assert!(moved.verify(&here, REGISTER, 1_000).is_err());
+        assert!(moved.verify(&here, REGISTER, -1_000).is_err());
     }
-    assert!(Signed::sign(&[0; 32], REGISTER, 0, String::new()).is_err());
+    assert!(Signed::sign(&[0; 32], "https://pay.test", REGISTER, 0, String::new()).is_err());
+    assert!(Signed::sign(&[3; 32], "not a url", REGISTER, 0, String::new()).is_err());
+}
+
+#[test]
+fn a_bridge_is_named_by_its_url_one_way() {
+    use licash_api::bridge::audience;
+    for (url, named) in [
+        ("https://pay.test", "https://pay.test"),
+        (" HTTPS://Pay.Test/ ", "https://pay.test"),
+        ("http://127.0.0.1:8090//", "http://127.0.0.1:8090"),
+        ("https://pay.test/bridge/", "https://pay.test/bridge"),
+        ("http://abc.onion", "http://abc.onion"),
+    ] {
+        assert_eq!(audience(url).as_deref(), Some(named), "{url}");
+    }
+    for url in [
+        "",
+        "pay.test",
+        "ftp://pay.test",
+        "https://",
+        "https:///x",
+        "https://pay .test",
+        "https://pay.test?x=1",
+        "https://pay.test/#a",
+        "https://user@pay.test",
+    ] {
+        assert_eq!(audience(url), None, "{url}");
+    }
 }
 
 /// A contract's cap is any number of sat from 2^17 - 1 to 2^31 - 1 whose

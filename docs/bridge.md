@@ -18,11 +18,31 @@ Use the image `ghcr.io/lichenbtc-org/licash-bridge`, or build it with
 licash-bridge --data ./bridge init --network signet --hub https://hub.example
 # prints the pairing code its owner registers with
 licash-bridge --data ./bridge run --listen 0.0.0.0:8090 \
-  --via https://swaps.example \
+  --via https://swaps.example --public-url https://bridge.example \
   --relay wss://relay.example --name "my bridge" --max-payment 50000
 licash-bridge --data ./bridge status
 licash-bridge --data ./bridge pairing --renew  # hand the account to a new wallet
 ```
+
+`run --public-url URL` (or `LICASH_BRIDGE_PUBLIC_URL`, comma separated) is
+required: the URL wallets reach the bridge at, `https://domain`. Give it
+once for each way the bridge is reached, such as its onion address too
+(`--public-url https://bridge.example --public-url http://xyz.onion`); the
+bridge refuses to start without one. A wallet signs each request for the
+URL it reached the bridge at (lowercase scheme and host, no trailing
+slash), and the bridge answers a signed request only if it is addressed to
+one of its public URLs, as a request refused as `a request for another
+bridge`. Put the bridge's public URLs exactly as wallets add it. The first
+is where its Lightning Addresses are served and what `--announce` names
+first; all are announced.
+
+Security note: the key a wallet signs with at a bridge comes from its seed
+and the bridge's Nostr key, which a bridge's info names for anyone to copy.
+Without the address signed into each request, a malicious bridge serving
+another bridge's info would get requests signed that it could replay at
+that bridge within five minutes (a registration with its pairing code, the
+connection of an app, or a payment). With it, a request signed for one URL
+is of no use at any other.
 
 `run --via URL` (or `LICASH_BRIDGE_VIA`, required) names the swap
 provider ([swaps.md](swaps.md)) to pay and be paid through: it pays the bridge's invoices for a lock of
@@ -99,7 +119,7 @@ a key signs and strangers cannot fill its places.
 
 ### Lightning Addresses and zaps
 
-With `--public-url https://domain`, the bridge serves LNURL-pay at
+At its first `--public-url https://domain`, the bridge serves LNURL-pay at
 `/.well-known/lnurlp/NAME` for each account that picked a name
 (`licash-wallet bridge address NAME`), so payers reach it at `NAME@domain`.
 It accepts NIP-57 zap requests and publishes the zap receipt on the
@@ -130,7 +150,7 @@ that each caller counts apart. Otherwise every caller shares the bridge's
 
 ### Announcing
 
-An open bridge with a public URL announces itself on its relays with
+An open bridge announces its public URLs on its relays with
 `--announce` (role `bridge`, tag `licash-bridge`), naming the key its info
 names. `licash-wallet discover --bridges`, and the Android app's "Find
 bridges" under "Connected apps", list the open bridges announced there that

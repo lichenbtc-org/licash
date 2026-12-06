@@ -1,6 +1,7 @@
 //! The management API ([`licash_api::bridge`]): an account's owner signs
 //! each request with its key, which the bridge checks, and answers it
-//! once: the same signed request again is refused.
+//! once: the same signed request again is refused, as is one addressed to
+//! a URL the bridge is not at.
 
 use std::{
     collections::HashMap,
@@ -255,7 +256,11 @@ impl<T: Transport> Shared<T> {
     ) -> Result<(Admitted<'_, T>, R), Failure> {
         let Json(signed) = body.map_err(|e| Failure(Problem::invalid(e.body_text())))?;
         let at = now();
-        let key = signed.verify(path, at).map_err(Failure)?;
+        // Refused if addressed to a bridge at another URL, before anything
+        // is kept or done.
+        let key = signed
+            .verify(self.bridge.audiences(), path, at)
+            .map_err(Failure)?;
         let request = serde_json::from_str(&signed.request)
             .map_err(|e| Failure(Problem::invalid(format!("the request: {e}"))))?;
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);

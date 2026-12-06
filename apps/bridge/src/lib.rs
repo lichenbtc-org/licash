@@ -136,9 +136,12 @@ pub struct Config {
     pub max_balance: Option<u64>,
     /// The most one payment may be, in msat.
     pub max_payment: Option<u64>,
-    /// Where it is reached publicly, `https://domain`, if it serves
-    /// Lightning Addresses there: at `name@domain`.
-    pub public_url: Option<String>,
+    /// Where it is reached publicly, `https://domain` and such as an onion
+    /// address: the only URLs a signed request may be addressed to
+    /// ([`licash_api::bridge::Signed`]), so that none answers a request a
+    /// wallet signed for another bridge. Without any it answers none. The
+    /// first is the one its Lightning Addresses are at: `name@domain`.
+    pub public_urls: Vec<String>,
     /// Open, the most accounts it keeps ([`MAX_ACCOUNTS`] if not given),
     /// and registers in any hour, if bounded: anyone else is refused until
     /// then.
@@ -162,6 +165,9 @@ pub struct Bridge<T> {
     wallet: Wallet<T>,
     store: Store,
     config: Config,
+    /// Its public URLs as requests are addressed to them
+    /// ([`licash_api::bridge::audience`]), deduplicated, in order.
+    audiences: Vec<String>,
     keys: Keys,
     /// The payments being made or followed now, by hash.
     paying: Mutex<HashSet<[u8; 32]>>,
@@ -348,8 +354,17 @@ impl<T: Transport> Bridge<T> {
         Ok(pairing)
     }
 
-    /// The bridge `wallet` was made, run as `config` says.
+    /// The bridge `wallet` was made, run as `config` says: refused if one
+    /// of its public URLs is none such ([`licash_api::bridge::audience`]).
     pub fn open(wallet: Wallet<T>, config: Config) -> Result<Self, Error> {
+        let mut audiences: Vec<String> = Vec::new();
+        for url in &config.public_urls {
+            let named = licash_api::bridge::audience(url)
+                .ok_or_else(|| Error::Invalid(format!("not a public URL: {url}")))?;
+            if !audiences.contains(&named) {
+                audiences.push(named);
+            }
+        }
         let store = Store::open(wallet.path())?;
         let meta = store.read(store::meta)?;
         let secret = SecretKey::from_slice(&meta.nostr)
@@ -358,6 +373,7 @@ impl<T: Transport> Bridge<T> {
             wallet,
             store,
             config,
+            audiences,
             keys: Keys::new(secret),
             paying: Mutex::new(HashSet::new()),
             notes: tokio::sync::Mutex::new(()),
@@ -431,6 +447,12 @@ impl<T: Transport> Bridge<T> {
         &self.wallet
     }
 
+    /// The URLs a signed request may be addressed to, its public ones.
+    pub fn audiences(&self) -> &[String] {
+        &self.audiences
+    }
+
+    /// How it runs.
     pub fn config(&self) -> &Config {
         &self.config
     }

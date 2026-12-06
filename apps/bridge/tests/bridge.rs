@@ -85,6 +85,10 @@ async fn call(app: &Router, path: &str, body: Option<Vec<u8>>) -> Response {
     }
 }
 
+/// Where wallets reach the bridge of [`Net`], its public URL if it is given
+/// none: what they sign their requests for.
+const BRIDGE: &str = "http://bridge.test";
+
 struct Net {
     /// The hub's API, no Lightning in it.
     app: Router,
@@ -214,6 +218,10 @@ impl Net {
             hub: HUB.into(),
             via: Some(PROVIDER.into()),
             relays: vec!["wss://relay.test".into()],
+            public_urls: match config.public_urls.is_empty() {
+                true => vec![BRIDGE.into()],
+                false => config.public_urls,
+            },
             ..config
         };
         let bridge = Arc::new(Bridge::open(wallet, config).unwrap());
@@ -277,8 +285,6 @@ impl Net {
         owner
     }
 }
-
-const BRIDGE: &str = "http://bridge.test";
 
 /// The hub's router and the bridge's, each at its own host.
 #[derive(Clone)]
@@ -378,7 +384,7 @@ fn secret(n: u8) -> [u8; 32] {
 
 /// The x-only key of [`secret`] `n`.
 fn key(n: u8) -> [u8; 32] {
-    let signed = Signed::sign(&secret(n), "/", 0, String::new()).unwrap();
+    let signed = Signed::sign(&secret(n), BRIDGE, "/", 0, String::new()).unwrap();
     signed.key.0.try_into().unwrap()
 }
 
@@ -1054,7 +1060,7 @@ async fn the_management_api_answers_signed_requests_once() {
     assert!(!info.open);
     let signed = |path: &str, request: &str| {
         let at = licash_store::now();
-        let body = Signed::sign(&secret(3), path, at, request.into()).unwrap();
+        let body = Signed::sign(&secret(3), BRIDGE, path, at, request.into()).unwrap();
         serde_json::to_vec(&body).unwrap()
     };
     let register = serde_json::to_string(&bridge::Register {
@@ -1088,7 +1094,7 @@ async fn the_management_api_answers_signed_requests_once() {
     // fill none of the places of the signatures kept: the same again is
     // refused as it was, not as answered already.
     let at = licash_store::now();
-    let stranger = Signed::sign(&secret(4), bridge::ACCOUNT, at, "{}".into()).unwrap();
+    let stranger = Signed::sign(&secret(4), BRIDGE, bridge::ACCOUNT, at, "{}".into()).unwrap();
     let stranger = serde_json::to_vec(&stranger).unwrap();
     for _ in 0..2 {
         let r = call(&app, bridge::ACCOUNT, Some(stranger.clone())).await;
@@ -1099,12 +1105,146 @@ async fn the_management_api_answers_signed_requests_once() {
         pairing: Some("not the code".into()),
     })
     .unwrap();
-    let wrong = Signed::sign(&secret(4), bridge::REGISTER, at, wrong).unwrap();
+    let wrong = Signed::sign(&secret(4), BRIDGE, bridge::REGISTER, at, wrong).unwrap();
     let wrong = serde_json::to_vec(&wrong).unwrap();
     let refused = call(&app, bridge::REGISTER, Some(wrong.clone())).await;
     assert_ne!(refused.status, 200);
     let again = call(&app, bridge::REGISTER, Some(wrong)).await;
     assert_eq!((again.status, again.body), (refused.status, refused.body));
+}
+
+/// A request is answered by a bridge at the BRIDGE it was signed for alone:
+/// one signed for another bridge, replayed here by whoever got it, is
+/// refused before it changes anything, however recent and valid its
+/// signature.
+#[tokio::test]
+async fn a_request_signed_for_another_bridge_is_refused() {
+    let register = |net: &Net, audience: &str| {
+        let request = serde_json::to_string(&bridge::Register {
+            pairing: Some(net.pairing.clone()),
+        })
+        .unwrap();
+        let at = licash_store::now();
+        let body = Signed::sign(&secret(3), audience, bridge::REGISTER, at, request).unwrap();
+        serde_json::to_vec(&body).unwrap()
+    };
+    let honest = Net::with(Config {
+        public_urls: vec!["https://honest.test/".into(), "http://honest.onion".into()],
+        ..Config::default()
+    })
+    .await;
+    let elsewhere = Net::with(Config {
+        public_urls: vec!["https://elsewhere.test".into()],
+        ..Config::default()
+    })
+    .await;
+    let (honest_app, other_app) = (
+        licash_bridge::router(honest.bridge.clone()),
+        licash_bridge::router(elsewhere.bridge.clone()),
+    );
+    // What a wallet signed for the other bridge: refused here, and no
+    // account made.
+    let theirs = register(&honest, "https://elsewhere.test");
+    let r = call(&honest_app, bridge::REGISTER, Some(theirs.clone())).await;
+    assert_eq!(r.status, 400, "{}", String::from_utf8_lossy(&r.body));
+    assert!(String::from_utf8_lossy(&r.body).contains("another bridge"));
+    assert!(honest.bridge.account(&key(3)).is_err());
+    // Nor does it pass for a BRIDGE it is a prefix, a subdomain or a path of.
+    for url in [
+        "https://honest.test.evil.test",
+        "https://evil.honest.test",
+        "https://honest.test/bridge",
+        "http://honest.test",
+    ] {
+        let r = call(&honest_app, bridge::REGISTER, Some(register(&honest, url))).await;
+        assert_eq!(r.status, 400, "{url}");
+    }
+    // The same request at the bridge it was signed for, whose pairing
+    // code it carries: answered, once.
+    let r = call(
+        &other_app,
+        bridge::REGISTER,
+        Some(register(&elsewhere, "https://elsewhere.test")),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    // Signed for one of its URLs, as written or normalized: answered.
+    let body = register(&honest, "http://HONEST.onion/");
+    let r = call(&honest_app, bridge::REGISTER, Some(body)).await;
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    assert!(honest.bridge.account(&key(3)).is_ok());
+    // Changing only the audience of a signed request, to one the bridge is
+    // at, breaks its signature: it is not just compared.
+    let signed: Signed = serde_json::from_slice(&theirs).unwrap();
+    let readdressed = Signed {
+        audience: "https://honest.test".into(),
+        ..signed
+    };
+    let body = serde_json::to_vec(&readdressed).unwrap();
+    let r = call(&honest_app, bridge::REGISTER, Some(body)).await;
+    assert_eq!(r.status, 400);
+    assert!(String::from_utf8_lossy(&r.body).contains("not signed by its key"));
+}
+
+/// A transport telling which URLs were POSTed to, the signed requests.
+#[derive(Clone)]
+struct Spy(Both, Arc<std::sync::Mutex<Vec<String>>>);
+
+impl Transport for Spy {
+    fn request(
+        &self,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        if body.is_some() {
+            self.1.lock().unwrap().push(url.to_owned());
+        }
+        self.0.request(url, body)
+    }
+}
+
+/// A URL kept under another Nostr key is refused before a request is signed
+/// for it: whoever answers there is not the bridge added, and gets none of
+/// the wallet's signatures, a registration's with its pairing code least of
+/// all.
+#[tokio::test]
+async fn a_bridge_url_kept_under_another_key_is_given_no_signed_request() {
+    let net = Net::new(false).await;
+    let posted = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let both = Both {
+        hub: net.app.clone(),
+        bridge: licash_bridge::router(net.bridge.clone()),
+        deaf: Arc::default(),
+        unheard: Arc::default(),
+    };
+    let path = net.dir.path().join("spied.sqlite");
+    let regtest = ChainProfile::Core30DefaultRegtest;
+    let wallet = Wallet::create(&path, &[8; 32], regtest, Spy(both, posted.clone())).unwrap();
+    wallet.add_hub(HUB).await.unwrap();
+    wallet
+        .add_bridge(BRIDGE, Some(&net.pairing), true)
+        .await
+        .unwrap();
+    assert_eq!(
+        *posted.lock().unwrap(),
+        [format!("{BRIDGE}{}", bridge::REGISTER)]
+    );
+    // Added again as it is, signed for again.
+    wallet.add_bridge(BRIDGE, None, true).await.unwrap();
+    assert_eq!(posted.lock().unwrap().len(), 2);
+    // The URL now kept as another bridge's: nothing is signed for it.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE bridges SET nostr = ?1", [[9u8; 32]])
+        .unwrap();
+    posted.lock().unwrap().clear();
+    let refused = wallet.add_bridge(BRIDGE, Some(&net.pairing), true).await;
+    assert!(
+        matches!(&refused, Err(licash_wallet::Error::Invalid(m))
+            if m.contains("answers as another bridge than the one added")),
+        "{refused:?}"
+    );
+    assert_eq!(*posted.lock().unwrap(), Vec::<String>::new());
 }
 
 /// A deposit's body is read up to [`licash_bridge::DEPOSIT_BODY`]: a payment
@@ -1116,7 +1256,7 @@ async fn the_management_api_answers_signed_requests_once() {
 #[tokio::test]
 async fn a_wallet_in_a_web_page_may_ask_and_read() {
     let net = Net::with(Config {
-        public_url: Some("https://pay.test/".into()),
+        public_urls: vec!["https://pay.test/".into()],
         ..Config::default()
     })
     .await;
@@ -1187,7 +1327,7 @@ async fn a_deposit_is_read_larger_than_other_requests() {
     let padded = |path: &str, size: usize| {
         let request = serde_json::json!({"amount_msat": 1000, "padding": "0".repeat(size)});
         let at = licash_store::now();
-        let body = Signed::sign(&secret(4), path, at, request.to_string()).unwrap();
+        let body = Signed::sign(&secret(4), BRIDGE, path, at, request.to_string()).unwrap();
         serde_json::to_vec(&body).unwrap()
     };
     let unread = |r: &Response| String::from_utf8_lossy(&r.body).contains("length limit");
@@ -1531,7 +1671,7 @@ fn committed(invoice: &lightning_invoice::Bolt11Invoice) -> String {
 async fn a_lightning_address_is_paid_and_zapped() {
     use nostr::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag};
     let net = Net::with(Config {
-        public_url: Some("https://Pay.test/".into()),
+        public_urls: vec!["https://Pay.test/".into()],
         ..Config::default()
     })
     .await;
@@ -1637,7 +1777,7 @@ async fn a_lightning_address_is_paid_and_zapped() {
 #[tokio::test]
 async fn an_address_refuses_more_invoices_than_so_many_unpaid() {
     let net = Net::with(Config {
-        public_url: Some("https://pay.test/".into()),
+        public_urls: vec!["https://pay.test/".into()],
         ..Config::default()
     })
     .await;
@@ -1665,7 +1805,7 @@ async fn an_address_refuses_more_invoices_than_so_many_unpaid() {
 #[tokio::test]
 async fn invoices_of_an_address_asked_at_once_are_admitted_within_the_most_unpaid() {
     let net = Net::with(Config {
-        public_url: Some("https://pay.test/".into()),
+        public_urls: vec!["https://pay.test/".into()],
         ..Config::default()
     })
     .await;
@@ -2047,7 +2187,7 @@ async fn a_bridge_is_topped_up_and_pays_through_its_provider() {
 async fn a_bridge_whose_provider_holds_nothing_at_its_hub_still_answers() {
     let net = Net::stocked(
         Config {
-            public_url: Some("https://pay.test".into()),
+            public_urls: vec!["https://pay.test".into()],
             ..Config::default()
         },
         0,
@@ -2068,7 +2208,7 @@ async fn a_bridge_whose_provider_holds_nothing_at_its_hub_still_answers() {
 #[tokio::test]
 async fn a_lightning_address_is_paid_through_the_provider() {
     let net = Net::with(Config {
-        public_url: Some("https://pay.test".into()),
+        public_urls: vec!["https://pay.test".into()],
         ..Config::default()
     })
     .await;
@@ -2102,7 +2242,7 @@ async fn a_lightning_address_is_paid_through_the_provider() {
 async fn stalled_requests_hold_no_more_places_than_the_most_arriving_at_once() {
     use axum::body::Bytes;
     let net = Net::with(Config {
-        public_url: Some("https://pay.test/".into()),
+        public_urls: vec!["https://pay.test/".into()],
         ..Config::default()
     })
     .await;

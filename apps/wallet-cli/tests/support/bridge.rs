@@ -52,7 +52,7 @@ impl Bridged {
                     open,
                     via: Some(via),
                     relays: vec!["ws://127.0.0.1:1".into()],
-                    public_url: Some(format!("http://{}", listener.local_addr().unwrap())),
+                    public_urls: vec![format!("http://{}", listener.local_addr().unwrap())],
                     ..Config::default()
                 };
                 let bridge = Arc::new(Bridge::open(wallet, config).unwrap());

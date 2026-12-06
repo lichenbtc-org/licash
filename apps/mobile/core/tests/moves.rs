@@ -1432,7 +1432,7 @@ fn bridge_at(
             via,
             open,
             relays: vec!["ws://127.0.0.1:1".into()],
-            public_url: Some(url.clone()),
+            public_urls: vec![url.clone()],
             ..licash_bridge::Config::default()
         };
         let bridge = Arc::new(licash_bridge::Bridge::open(wallet, config).unwrap());
