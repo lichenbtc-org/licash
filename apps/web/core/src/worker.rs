@@ -3,6 +3,7 @@
 use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc};
 
 use licash::{address::OwnerKeys, spend::ChainProfile};
+use licash_mobile::MoveQuote;
 use licash_wallet::{Msat, Wallet};
 use rand_core::{OsRng, RngCore};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -15,12 +16,13 @@ use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 use crate::{
-    backups, donations,
+    backups, cold, donations,
     esplora::{self, Esplora},
     fetch::Fetch,
     health::{Bitcoin, Health},
     identities,
     metadata::{self, Metadata, Stored},
+    moves,
     nostr_ops::Nostr,
     onchain,
     operations::{self as ops, WebWallet},
@@ -368,6 +370,7 @@ async fn round_of_the_wallet() {
         worker.checking = false;
     });
     follow_payouts(&wallet).await;
+    run_cold(&wallet).await;
     write_balance_down(&wallet);
 }
 
@@ -392,6 +395,20 @@ async fn follow_payouts(wallet: &WebWallet) {
         }
         worker.revision = worker.revision.saturating_add(1);
     });
+}
+
+/// Cold storage, once a round if there is one: its coins looked for and a
+/// withdrawal made if due, through the chain source's. Nothing is asked of
+/// the network for a wallet with none.
+async fn run_cold(wallet: &WebWallet) {
+    if !wallet.cold().is_ok_and(|cold| cold.is_some()) {
+        return;
+    }
+    let Ok(chain) = chain_source() else { return };
+    let providers = WORKER.with_borrow(Worker::provider_list);
+    if cold::run(wallet, &chain, &providers).await.is_ok() {
+        WORKER.with_borrow_mut(|worker| worker.revision = worker.revision.saturating_add(1));
+    }
 }
 
 /// Write the balance down for Stats, as Android does after each look at the
@@ -1141,6 +1158,24 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             crate::stats::balance_over(w()?.as_ref(), &times, instants)?
         };
         "balance_samples" false () => crate::stats::samples(w()?.as_ref())?;
+        "holdings" false () => licash_mobile::holdings::holdings(w()?.as_ref()).map_err(Failure::from)?;
+        "visited" false () => licash_mobile::holdings::visited(w()?.as_ref()).map_err(Failure::from)?;
+        "notes" false () => licash_mobile::holdings::notes(w()?.as_ref()).map_err(Failure::from)?;
+        "cold" false () => cold::show(w()?.as_ref())?;
+        "set_cold" true (key: String, script: Option<String>, threshold: u64, keep: u64, max_fee_percent: f64, birthday: Option<u32>) => {
+            // Looked for from where the chain stands, unless a block is named.
+            let birthday = match birthday {
+                Some(block) => block,
+                None => licash_wallet::Blocks::height(&chain_source()?).await.map_err(Failure::unavailable)?,
+            };
+            let rules = licash_wallet::ColdRules { threshold, keep, max_fee_percent };
+            cold::set(w()?.as_ref(), &key, script, rules, birthday)?
+        };
+        "clear_cold" true () => cold::clear(w()?.as_ref())?;
+        "run_cold" true () => cold::run(w()?.as_ref(), &chain_source()?, &providers()).await?;
+        "move_offers" false (from: String, to: String, amount_msat: Option<u64>) =>
+            moves::offers(w()?.as_ref(), &providers(), &from, &to, amount_msat).await?;
+        "move_notes" true (offers: Vec<MoveQuote>) => moves::take(w()?.as_ref(), &offers).await?;
         "payout_quote" false (address: String, amount: Option<u64>, hub: Option<String>) =>
             payouts::quote(w()?.as_ref(), &providers(), &address, amount, hub).await?;
         "payout_offers" false (address: String, amount: Option<u64>, hub: Option<String>) =>

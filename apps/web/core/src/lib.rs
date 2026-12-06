@@ -21,6 +21,11 @@ mod backups;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod cold;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod contacts;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),
@@ -52,6 +57,11 @@ mod identities;
     allow(dead_code)
 )]
 mod mail;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
+mod moves;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)

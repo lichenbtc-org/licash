@@ -7,6 +7,7 @@ import { ESPLORA, serveEsplora } from "../esplora";
 import { fundProvider, helper, invoice, invoiceState, mine, newAddress, OUTSIDE, pay, receivedBy, relay, RELAY, sendTo } from "../stack";
 
 const HUB = "http://127.0.0.1:38338";
+const HUB2 = "http://127.0.0.1:38339";
 const PASSWORD = "correct horse battery";
 const MINUTE = 60_000;
 
@@ -48,9 +49,17 @@ async function balanceOf(page: Page): Promise<number> {
 /** What the wallet at `balance` has spent since flow 2's. */
 const spent = (balance: number) => aliceBalance - balance;
 
+/** Welcome opens on the tour, as Android's does: skipped, as apps/e2e/tests/app.rs does. */
+async function skipTour(page: Page) {
+  await page.getByTestId("tour-skip").click({ timeout: 15_000 });
+  const done = page.getByTestId("tour-done");
+  if (await done.isVisible()) await done.click();
+}
+
 /** A wallet made on regtest in `page`, its words written down, on the screen to add a hub. */
 async function createWallet(page: Page) {
   await page.goto("/");
+  await skipTour(page);
   await page.getByTestId("network-regtest").check();
   await page.getByTestId("password").fill(PASSWORD);
   await page.getByTestId("password-repeat").fill(PASSWORD);
@@ -75,7 +84,7 @@ async function addHub(page: Page) {
   await expect(page.getByTestId("hub-added")).toContainText("127.0.0.1:38338");
   await page.getByTestId("hubs-done").click();
   await expect(page.getByTestId("home")).toBeVisible();
-  await expect(page.getByTestId("test-only")).toContainText("regtest");
+  await expect(page.getByTestId("network").first()).toContainText("regtest");
 }
 
 test.beforeAll(async ({ browser: launched }) => {
@@ -104,10 +113,15 @@ test("1. a wallet is made on regtest, its words shown, a hub added", async () =>
 
 test("2. a wallet is paid over Lightning", async () => {
   test.setTimeout(6 * MINUTE);
-  await a.getByTestId("to-receive").click();
-  await a.getByTestId("way-lightning").click();
+  // Lightning is open once a provider is found to take it: the stack's has just been stocked, so asked again until it answers.
+  await expect(async () => {
+    await a.getByRole("button", { name: "Home" }).click({ timeout: 10_000 }).catch(() => {});
+    await a.getByTestId("to-receive").click();
+    await a.getByTestId("way-lightning").click({ timeout: 10_000 });
+    await a.getByTestId("amount").waitFor({ timeout: 20_000 });
+  }).toPass({ timeout: 3 * MINUTE });
   await a.getByTestId("amount").fill("20000");
-  await a.getByTestId("ask-invoice").click();
+  await a.getByTestId("done").click();
   const request = (await a.getByTestId("invoice-text").textContent()) ?? "";
   expect(request).toMatch(/^lnbcrt/);
   const paying = pay(OUTSIDE, request);
@@ -351,6 +365,86 @@ test("5e. the silent payment address is shown under More, and a payment to it is
   }
 });
 
+test("5f. notes at one hub are moved to another through the stack's provider, and both show", async () => {
+  test.setTimeout(10 * MINUTE);
+  const esplora = await serveEsplora();
+  try {
+    // Advanced mode, and a second hub with nothing in it.
+    await a.getByRole("button", { name: "Settings" }).click();
+    await a.getByTestId("advanced-mode").click();
+    await a.getByTestId("to-hubs").click();
+    await a.getByTestId("hub-address").fill(HUB2);
+    await a.getByTestId("add-address").click();
+    await expect(a.getByTestId("hub-address")).toHaveValue("", { timeout: 2 * MINUTE });
+    await a.getByRole("button", { name: "Home" }).click();
+    await a.getByTestId("to-money").click();
+    await expect(a.getByTestId("holding")).toHaveCount(2, { timeout: MINUTE });
+    const first = a.getByTestId("holding").filter({ hasText: "38338" });
+    await first.click();
+    await a.getByTestId("move").click();
+    await a.getByTestId("move-amount").fill("2000");
+    await a.getByTestId("move-go").click();
+    await expect(a.getByTestId("move-offer").first()).toBeVisible({ timeout: 2 * MINUTE });
+    await expect(a.getByTestId("move-fee")).toBeVisible();
+    await a.getByTestId("move-go").click();
+    // Under way, then done: the other hub holds notes.
+    await a.getByRole("button", { name: "Home" }).click();
+    await a.getByTestId("to-money").click();
+    await expect
+      .poll(async () => (await a.getByTestId("holding").filter({ hasText: "38339" }).textContent()) ?? "", { timeout: 5 * MINUTE, intervals: [5_000] })
+      .toMatch(/[1-9][\d,.]*\s*sat/);
+    await expect(a.getByTestId("holding").filter({ hasText: "38338" })).toBeVisible();
+    // The move is a line of the history.
+    await a.getByRole("button", { name: "Home" }).click();
+    await a.getByTestId("activity").first().click();
+    await expect(a.getByTestId("details")).toBeVisible();
+    await a.getByTestId("back").click();
+    await a.getByRole("button", { name: "Settings" }).click();
+    await a.getByTestId("advanced-mode").click();
+    await a.getByRole("button", { name: "Home" }).click();
+  } finally {
+    esplora.close();
+  }
+});
+
+test("5g. cold storage is set, withdraws the notes past its threshold, and finds the coin it paid", async () => {
+  test.setTimeout(12 * MINUTE);
+  const esplora = await serveEsplora();
+  try {
+    await a.getByRole("button", { name: "Settings" }).click();
+    await a.getByTestId("advanced-mode").click();
+    await a.getByTestId("to-cold").click();
+    // A key of the test networks: nothing is asked of the chain until it is set.
+    await a.getByTestId("cold-key").fill("tpubD6NzVbkrYhZ4XgiXtGrdW5XDAPFCL9h7we1vwNCpn8tGbBcgfVYjXyhWo4E1xkh56hjod1RhGjxbaTLV3X4FyWuejifB9jusQ46QzG87VKp");
+    await a.getByTestId("cold-script").selectOption("wpkh");
+    await a.getByTestId("cold-threshold").fill("2000");
+    await a.getByTestId("cold-keep").fill("500");
+    await a.getByTestId("cold-fee").fill("100");
+    await a.getByTestId("cold-save").click();
+    await expect(a.getByTestId("cold-next")).toBeVisible({ timeout: MINUTE });
+    // Withdrawn through the stack's provider: under way, then its coin found in a block.
+    await expect
+      .poll(
+        async () => {
+          mine(1);
+          await a.getByTestId("cold-run").click();
+          await a.waitForTimeout(3_000);
+          // The row says its label too: its digits are the count.
+          return Number(((await a.getByTestId("cold-coins").textContent()) ?? "").replace(/\D/g, "") || "0");
+        },
+        { timeout: 8 * MINUTE, intervals: [10_000] },
+      )
+      .toBeGreaterThan(0);
+    await expect(a.getByTestId("cold-balance")).toContainText(/[1-9][\d,]* sat/);
+    await a.getByTestId("cold-clear").click();
+    await a.getByRole("button", { name: "Settings" }).click();
+    await a.getByTestId("advanced-mode").click();
+    await a.getByRole("button", { name: "Home" }).click();
+  } finally {
+    esplora.close();
+  }
+});
+
 test("6. a wallet open in a tab is not opened in another", async () => {
   const second = await alice.newPage();
   await second.goto("/");
@@ -486,10 +580,15 @@ test("12. a wallet is paid on Bitcoin, sees the coin arrive, and moves it into L
     await e.locator(".scrim").click({ position: { x: 4, y: 4 } });
     await expect(e.getByRole("dialog")).toHaveCount(0);
     // Moved into Licash through the stack's swap provider, a block at a time.
-    await e.getByTestId("move").click();
+    await e.getByTestId("next-step-go").click();
+    await e.getByTestId("move-in").click();
+    await e.getByTestId("move-in-anyway").click();
+    // Home says nothing is left on Bitcoin once the notes are in: the coin no longer waits there.
+    await e.getByRole("button", { name: "Home" }).click();
     await expect
-      .poll(async () => (mine(1), await balanceOf(e)), { timeout: 8 * MINUTE, intervals: [10_000] })
-      .toBeGreaterThan(9_000);
+      .poll(async () => (mine(1), await e.getByTestId("next-step").count()), { timeout: 8 * MINUTE, intervals: [10_000] })
+      .toBe(0);
+    await expect.poll(() => balanceOf(e), { timeout: MINUTE }).toBeGreaterThan(9_000);
     await expect(e.getByTestId("problem")).toHaveCount(0);
   } finally {
     await erin.close();
@@ -531,6 +630,7 @@ test("13. the wallet is saved as an encrypted backup file, erased, and restored 
   await expect(a.getByTestId("welcome")).toBeVisible({ timeout: MINUTE });
 
   // Restored from the file and the words: the notes are back.
+  await skipTour(a);
   await a.getByTestId("network-regtest").check();
   await a.getByTestId("to-restore").click();
   await a.getByTestId("to-restore-file").click();

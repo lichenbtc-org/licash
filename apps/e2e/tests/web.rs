@@ -1,6 +1,6 @@
 //! The stack the web wallet's browser tests (`apps/web/e2e/run.sh`) run
 //! against: its nodes funded, its Lightning channels open and the swap
-//! provider stocked at hub 1, which that script leaves up.
+//! provider stocked at hubs 1 and 2, which that script leaves up.
 
 use anyhow::{ensure, Context};
 use licash::Msat;
@@ -14,9 +14,11 @@ const STOCK: u64 = 40_000;
 
 #[tokio::test]
 #[ignore = "needs the stack of apps/e2e/run.sh"]
-async fn prepare_the_web_wallet() -> anyhow::Result<()> {
+async fn prepare_the_stack_for_the_browser() -> anyhow::Result<()> {
     let eco = Eco::up().await?;
     eco.stock_at(eco.hub(1), STOCK).await?;
+    // And at hub 2, for the notes the browser tests move there.
+    eco.stock_at(eco.hub(2), STOCK).await?;
     Ok(())
 }
 

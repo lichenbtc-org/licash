@@ -83,6 +83,18 @@ describe("the web wallet's payment details", () => {
     expect(page).toContain("core.caps.lock ? { password }");
   });
 
+  test("the web core answers moves, holdings and cold storage, named as the desktop host's, and the caps are on", async () => {
+    const web = await Bun.file("src/web.tsx").text();
+    expect(web).toContain("cold: true");
+    expect(web).toContain("holdings: true");
+    const dispatch = await Bun.file("../web/core/src/worker.rs").text();
+    const host = await Bun.file("../desktop/host/src/lib.rs").text();
+    for (const call of ["move_offers", "move_notes", "holdings", "visited", "notes", "cold", "set_cold", "clear_cold", "run_cold"]) {
+      expect(dispatch).toContain(`"${call}" `);
+      expect(host).toContain(`"${call}" `);
+    }
+  });
+
   test("Save contact is shown only where contacts are", async () => {
     const page = await Bun.file("src/details.tsx").text();
     expect(page).toContain("activity.from && core.caps.contacts ? <SaveContact");

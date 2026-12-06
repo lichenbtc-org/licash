@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The web wallet in a browser against the regtest stack of apps/e2e: build
 # the wallet and its page, bring the stack up and ready (the test
-# `prepare_the_web_wallet`), run the Playwright tests, save the stack's
+# `prepare_the_stack_for_the_browser`), run the Playwright tests, save the stack's
 # logs and remove it. LICASH_E2E_KEEP=1 keeps the stack up.
 # LICASH_WEB_BUILT=1: the wasm package (apps/web/core/pkg) is built.
 # LICASH_E2E_BUILT=1: the stack's images are built. Playwright's chromium
@@ -29,6 +29,6 @@ fi
 
 # The stack's own script would remove the stack with its logs at its end:
 # this one does, once the browser has used it.
-LICASH_E2E_KEEP=1 LICASH_E2E_LOGS="$logs" apps/e2e/run.sh prepare_the_web_wallet
+LICASH_E2E_KEEP=1 LICASH_E2E_LOGS="$logs" apps/e2e/run.sh prepare_the_stack_for_the_browser
 cd apps/web/e2e
 bunx playwright test
