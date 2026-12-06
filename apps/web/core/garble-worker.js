@@ -11,6 +11,12 @@ self.onmessage = async ({ data }) => {
     // The module as the wallet worker has it; if it could not send one, this
     // downloads the wasm beside it.
     ready = init(data.module ? { module_or_path: data.module } : undefined);
+    // Said once it has run (the pool starts nothing on a worker that did not),
+    // or why it could not.
+    ready.then(
+      () => self.postMessage({ ready: true }),
+      (e) => self.postMessage({ error: String(e) }),
+    );
     return;
   }
   try {

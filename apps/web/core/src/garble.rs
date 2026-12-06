@@ -16,6 +16,7 @@ use std::ops::Range;
 use anyhow::{bail, ensure, Result};
 use licash_contracts::holder::pool::{GarbleSpec, Garbling};
 
+pub mod health;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 pub mod pool;
 

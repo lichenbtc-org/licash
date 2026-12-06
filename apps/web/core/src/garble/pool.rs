@@ -2,6 +2,12 @@
 //! running this module's wasm ([`super::garble_run`] behind `garble-worker.js`),
 //! and a [`pool::Pool`] of them for the contracts' driver.
 //!
+//! A worker that does not start (its script not found, blocked, or its wasm
+//! failing) or stops is not asked again: it is dropped, the job fails with
+//! why, and the next ask spawns another ([`health`]). [`ready`] starts one
+//! before an opening begins, so that an opening that no worker could carry
+//! fails at once, with why, and not after waiting on one that never answers.
+//!
 //! The workers are spawned when the first job asks and ended after
 //! [`IDLE`] without one: each holds some 150 MB of wasm memory once it has
 //! built an instance. At most [`MOST`] run, or as many as the device has
@@ -20,11 +26,14 @@ use js_sys::{Array, Object, Reflect, Uint8Array};
 use licash_contracts::holder::pool::{self, Commitments, GarbleSpec};
 use licash_wallet::timer;
 use send_wrapper::SendWrapper;
-use tokio::sync::{oneshot, Semaphore};
+use tokio::sync::{oneshot, watch, Semaphore};
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use web_sys::{MessageEvent, WorkerGlobalScope};
 
-use super::{pairs, runs, Request};
+use super::{
+    health::{self, Health},
+    pairs, runs, Request,
+};
 
 /// The most workers: each is a copy of the wallet's wasm and its builds.
 const MOST: usize = 4;
@@ -41,7 +50,31 @@ const SCRIPT: &str = "garble-worker.js";
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = garble_install)]
 pub fn install() {
     let inner = Rc::new(Inner::default());
+    POOL.with_borrow_mut(|pool| *pool = Some(Rc::clone(&inner)));
     pool::install(Arc::new(WorkerPool(SendWrapper::new(inner))));
+}
+
+thread_local! {
+    static POOL: RefCell<Option<Rc<Inner>>> = const { RefCell::new(None) };
+}
+
+/// [`ready`] for a script to ask (the browser tests' probe), which rejects
+/// with why.
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = garble_ready)]
+pub async fn garble_ready() -> Result<(), JsValue> {
+    ready()
+        .await
+        .map_err(|e| JsValue::from_str(&format!("{e:#}")))
+}
+
+/// Whether a garbling worker starts, if the wallet garbles with workers: an
+/// error saying why if none does, which an opening fails with before it
+/// begins. A worker started stays for the jobs that follow.
+pub async fn ready() -> Result<()> {
+    let Some(inner) = POOL.with_borrow(Clone::clone) else {
+        return Ok(());
+    };
+    inner.probe().await
 }
 
 struct WorkerPool(SendWrapper<Rc<Inner>>);
@@ -75,6 +108,8 @@ struct Slot {
     worker: web_sys::Worker,
     waiting: Waiting,
     busy: Cell<bool>,
+    /// Whether the worker started, or why it did not.
+    health: Rc<watch::Sender<Health>>,
     // The handlers the worker calls, kept as long as it lives.
     _handlers: Handlers,
 }
@@ -106,9 +141,25 @@ impl Inner {
 
     /// `request` served by a worker that is free, spawned if need be.
     async fn ask(self: &Rc<Self>, request: Vec<u8>) -> Result<Vec<u8>> {
+        self.counted(self.serve(request)).await
+    }
+
+    /// A worker started, spawned if need be: the first of a run of jobs, so
+    /// that what no worker can do is known before they are asked.
+    async fn probe(self: &Rc<Self>) -> Result<()> {
+        self.counted(async {
+            let slot = self.free()?;
+            self.started(&slot).await
+        })
+        .await
+    }
+
+    /// `work`, counted as asked, and the workers ended once none has been
+    /// for [`IDLE`].
+    async fn counted<T>(self: &Rc<Self>, work: impl std::future::Future<Output = T>) -> T {
         let (count, answered) = self.asked.get();
         self.asked.set((count + 1, answered));
-        let answer = self.serve(request).await;
+        let answer = work.await;
         let (count, answered) = self.asked.get();
         self.asked.set((count - 1, answered + 1));
         if count == 1 {
@@ -133,6 +184,10 @@ impl Inner {
         let _permit = permits.acquire().await?;
         let slot = self.free()?;
         slot.busy.set(true);
+        if let Err(e) = self.started(&slot).await {
+            slot.busy.set(false);
+            return Err(e);
+        }
         let (sender, receiver) = oneshot::channel();
         *slot.waiting.borrow_mut() = Some(sender);
         let sent = Uint8Array::from(request.as_slice());
@@ -143,16 +198,45 @@ impl Inner {
         }
         let reply = receiver.await;
         slot.busy.set(false);
+        // One that stopped is not asked again.
+        if matches!(*slot.health.borrow(), Health::Failed(_)) {
+            self.discard(&slot);
+        }
         reply
             .map_err(|_| anyhow!("a garbling worker ended"))?
             .map_err(|e| anyhow!("a garbling worker failed: {e}"))
+    }
+
+    /// `slot`'s worker started: else it is dropped, and why said.
+    async fn started(&self, slot: &Rc<Slot>) -> Result<()> {
+        match health::started(slot.health.subscribe(), health::START).await {
+            Ok(()) => Ok(()),
+            Err(why) => {
+                self.discard(slot);
+                Err(anyhow!("a garbling worker did not start: {why}"))
+            }
+        }
+    }
+
+    /// `slot`'s worker ended and forgotten, its job failed if one waits.
+    fn discard(&self, slot: &Rc<Slot>) {
+        slot.worker.terminate();
+        self.slots
+            .borrow_mut()
+            .retain(|other| !Rc::ptr_eq(other, slot));
+        if let Some(sender) = slot.waiting.borrow_mut().take() {
+            let _ = sender.send(Err("the worker was dropped".into()));
+        }
     }
 
     /// A worker not busy: one the permit held says there is, spawned if the
     /// pool has none yet.
     fn free(&self) -> Result<Rc<Slot>> {
         let mut slots = self.slots.borrow_mut();
-        if let Some(slot) = slots.iter().find(|slot| !slot.busy.get()) {
+        let usable = |slot: &&Rc<Slot>| {
+            !slot.busy.get() && !matches!(*slot.health.borrow(), Health::Failed(_))
+        };
+        if let Some(slot) = slots.iter().find(usable) {
             return Ok(Rc::clone(slot));
         }
         let slot = Rc::new(spawn()?);
@@ -189,30 +273,49 @@ fn spawn() -> Result<Slot> {
         .unchecked_into::<web_sys::Worker>();
 
     let waiting: Waiting = Rc::default();
+    let (health, _) = watch::channel(Health::Starting);
+    let health = Rc::new(health);
     let finish = |waiting: &Waiting, outcome: Result<Vec<u8>, String>| {
         if let Some(sender) = waiting.borrow_mut().take() {
             let _ = sender.send(outcome);
         }
     };
     let on_message = {
-        let waiting = Rc::clone(&waiting);
+        let (waiting, health) = (Rc::clone(&waiting), Rc::clone(&health));
         Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
             let data = event.data();
             let field = |name: &str| Reflect::get(&data, &name.into()).unwrap_or(JsValue::NULL);
+            if field("ready").as_bool() == Some(true) {
+                health.send_replace(Health::Ready);
+                return;
+            }
             let outcome = match field("error").as_string() {
-                Some(error) => Err(error),
+                Some(error) => {
+                    // Before it was ready, it is its start that failed.
+                    health.send_if_modified(|now| {
+                        let starting = *now == Health::Starting;
+                        if starting {
+                            *now = Health::Failed(error.clone());
+                        }
+                        starting
+                    });
+                    Err(error)
+                }
                 None => Ok(Uint8Array::new(&field("reply")).to_vec()),
             };
             finish(&waiting, outcome);
         })
     };
     let on_error = {
-        let waiting = Rc::clone(&waiting);
+        let (waiting, health) = (Rc::clone(&waiting), Rc::clone(&health));
         Closure::<dyn FnMut(JsValue)>::new(move |event: JsValue| {
+            // A script that could not be loaded is an event with no message.
             let message = Reflect::get(&event, &"message".into())
                 .ok()
                 .and_then(|m| m.as_string())
-                .unwrap_or_else(|| "the worker stopped".into());
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| "its script could not be loaded or it stopped".into());
+            health.send_replace(Health::Failed(message.clone()));
             finish(&waiting, Err(message));
         })
     };
@@ -230,6 +333,7 @@ fn spawn() -> Result<Slot> {
         worker,
         waiting,
         busy: Cell::new(false),
+        health,
         _handlers: (on_message, on_error),
     })
 }

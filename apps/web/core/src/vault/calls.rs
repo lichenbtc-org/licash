@@ -617,6 +617,14 @@ mod background {
             check(&gates)?;
             let (hub, terms) = contracts::contracting_hub(&wallet, hub)?;
             let ask = ask_of(terms.range.min_blocks, &asked)?;
+            // Garbled by workers: an opening no worker can carry (their script
+            // not found, as under a deploy replaced beneath an open tab, or
+            // blocked) fails here with why, as other refusals do, and asked
+            // again once it can; not after waiting on a worker that never
+            // answers.
+            crate::garble::pool::ready().await.map_err(|e| {
+                Failure::unavailable(format!("{e:#}: reload the page and try again"))
+            })?;
             let driving = self.hold_owned().await?;
             let path = wallet.path().to_owned();
             let known: HashSet<[u8; 32]> = holder::list(&path)
