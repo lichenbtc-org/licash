@@ -745,6 +745,10 @@ impl Store {
     /// Remove the instances opening `id` kept, once it can never be a
     /// contract: given up, or its F never to confirm.
     pub fn forget(&self, id: &[u8; 32]) -> Result<()> {
+        // A browser's file system is SQLite's alone: no directory was made.
+        if cfg!(all(target_family = "wasm", target_os = "unknown")) {
+            return Ok(());
+        }
         let dir = self.kept.join(crate::hex_id(id));
         match std::fs::remove_dir_all(&dir) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {

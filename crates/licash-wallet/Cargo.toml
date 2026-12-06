@@ -25,6 +25,12 @@ tokio = { version = "1.54", features = ["sync", "time"] }
 web-time = "1.1"
 url = "2"
 
+# A browser's timer (src/timer.rs): there, tokio has no runtime to keep one.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+
 [dev-dependencies]
 bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }
 licash-hub = { path = "../licash-hub" }

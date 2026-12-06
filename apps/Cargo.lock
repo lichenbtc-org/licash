@@ -3691,6 +3691,8 @@ dependencies = [
  "base64 0.22.1",
  "bitcoin",
  "futures-util",
+ "getrandom 0.2.17",
+ "getrandom 0.4.3",
  "hex",
  "hex-literal",
  "k256",
@@ -3720,6 +3722,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "web-time",
 ]
 
 [[package]]
@@ -4171,6 +4174,7 @@ dependencies = [
  "bitcoin",
  "chacha20poly1305",
  "hex",
+ "js-sys",
  "k256",
  "licash",
  "licash-api",
@@ -4185,6 +4189,8 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-time",
 ]
 

@@ -1197,6 +1197,7 @@ dependencies = [
  "bitcoin",
  "chacha20poly1305",
  "hex",
+ "js-sys",
  "k256",
  "licash",
  "licash-api",
@@ -1211,6 +1212,8 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-time",
 ]
 

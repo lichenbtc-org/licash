@@ -442,9 +442,7 @@ pub async fn resume<T: Transport, C: Chain>(
     };
     let tip = chain.height().await.map_err(|e| anyhow!(e))?;
     let trust = crate::trust(wallet.network())?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
+    let now = crate::now();
     for contract in store.list()? {
         let id = contract.id;
         if contract.over(tip) || contract.fate == Some(Fate::Dead) {

@@ -4,16 +4,29 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context as _, Result};
 use licash_contract::opening::{Context, Holder, Input, Out, Phase, Quote, Trust};
 use licash_contract::wire::{self, Envelope, Kind};
+use licash_wallet::timer::{self, Instant as TimerInstant};
 use licash_wallet::{Transport, Wallet};
 
 use super::chain::Chain;
 use super::store::Store;
 use crate::{Frame, Opening, INSTANCE, OPEN, STEP};
+
+/// `work` where it blocks nothing else: on a thread of tokio's for it.
+/// A browser's worker has no threads (yet), so there it runs here, in place.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    Ok(tokio::task::spawn_blocking(work).await?)
+}
+
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+async fn blocking<T>(work: impl FnOnce() -> T) -> Result<T> {
+    Ok(work())
+}
 
 /// How long to wait before asking a working hub again.
 const RETRY: Duration = Duration::from_secs(2);
@@ -34,20 +47,20 @@ const BUSY_MOST: Duration = Duration::from_secs(30);
 /// [`RETRY`] to [`BUSY_MOST`], up to [`BUSY_PATIENCE`] since the first.
 #[derive(Default)]
 pub(super) struct Busy {
-    since: Option<tokio::time::Instant>,
+    since: Option<TimerInstant>,
     times: u32,
 }
 
 impl Busy {
     /// Waited before asking again, unless patience ran out: then false.
     pub(super) async fn wait(&mut self) -> bool {
-        let since = *self.since.get_or_insert_with(tokio::time::Instant::now);
+        let since = *self.since.get_or_insert_with(TimerInstant::now);
         let wait = busy_wait(self.times, jitter());
         if since.elapsed() + wait > BUSY_PATIENCE {
             return false;
         }
         self.times += 1;
-        tokio::time::sleep(wait).await;
+        timer::sleep(wait).await;
         true
     }
 }
@@ -382,7 +395,7 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
                 {
                     let id = crate::hex_id(&self.id);
                     tracing::warn!(%id, n, "carrying an opening on: {e:#}");
-                    tokio::time::sleep(RETRY * n).await;
+                    timer::sleep(RETRY * n).await;
                     driven = self.resume().await;
                 }
                 _ => break,
@@ -427,11 +440,11 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
         let started = Instant::now();
         let mut holder = self.holder.take().expect("a holder between steps");
         let stepping = Stepping::start(self.id);
-        let stepped = tokio::task::spawn_blocking(move || {
+        let stepped = blocking(move || {
             let out = holder.step(input, &ctx);
             (holder, out)
-        });
-        let stepped = stepped.await;
+        })
+        .await;
         drop(stepping);
         let (holder, out) = stepped?;
         self.holder = Some(holder);
@@ -488,8 +501,8 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
         let uploads = futures_util::stream::iter(batch).map(|i| {
             let holder = holder.clone();
             async move {
-                let built = tokio::task::spawn_blocking(move || holder.instance(i)).await;
-                let bytes = built.map_err(|e| anyhow!(e))??;
+                let built = blocking(move || holder.instance(i)).await;
+                let bytes = built??;
                 expect(&id, total, bytes.len());
                 let message = Envelope {
                     id,
@@ -579,7 +592,7 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
                     dropped += 1;
                     let id = crate::hex_id(&self.id);
                     tracing::warn!(%id, dropped, "asking the hub again: {e}");
-                    tokio::time::sleep(RETRY * dropped).await;
+                    timer::sleep(RETRY * dropped).await;
                     continue;
                 }
                 // An instance's upload cut short, which the hub took none
@@ -599,7 +612,7 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
                     tracing::info!(%id, ?took, "the hub answered an opening's step");
                     return Frame::decode_all(&response.body).context("the hub's answer");
                 }
-                202 => tokio::time::sleep(RETRY).await,
+                202 => timer::sleep(RETRY).await,
                 503 if start => {
                     let refused = failed(&self.hub, 400, &response.body);
                     return Err(refused.context(Later));

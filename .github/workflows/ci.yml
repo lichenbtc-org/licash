@@ -124,6 +124,17 @@ jobs:
         env:
           CC_wasm32_unknown_unknown: clang
         run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+      # The contracts' holder side (apps/contracts without its `node`
+      # feature, the hub's) and the timer the SDK's wallet waits on, for
+      # the browser: kept building there for the web wallet's vaults. Built
+      # in the web core's target, which the cache above keeps.
+      - env:
+          CC_wasm32_unknown_unknown: clang
+          CARGO_TARGET_DIR: apps/web/core/target
+        run: >
+          cargo clippy --locked --manifest-path apps/Cargo.toml
+          -p licash-contracts --no-default-features
+          --target wasm32-unknown-unknown -- -D warnings
       - run: apps/web/core/build.sh
       - working-directory: apps/ui
         run: bun install --frozen-lockfile && bun run build.ts web pages

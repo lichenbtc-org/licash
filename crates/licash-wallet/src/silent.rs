@@ -153,7 +153,7 @@ async fn gather<F: Future>(
 ) -> Vec<Option<F::Output>> {
     let mut asks: Vec<_> = asks.into_iter().map(Box::pin).collect();
     let mut answers: Vec<Option<F::Output>> = asks.iter().map(|_| None).collect();
-    let mut deadline: Option<Pin<Box<tokio::time::Sleep>>> = None;
+    let mut deadline: Option<Pin<Box<crate::timer::Sleep>>> = None;
     std::future::poll_fn(|cx| {
         for (ask, answer) in asks.iter_mut().zip(answers.iter_mut()) {
             if answer.is_none() {
@@ -166,7 +166,7 @@ async fn gather<F: Future>(
             return Poll::Ready(());
         }
         if deadline.is_none() && answers.iter().flatten().any(&good) {
-            deadline = Some(Box::pin(tokio::time::sleep(grace)));
+            deadline = Some(Box::pin(crate::timer::sleep(grace)));
         }
         match &mut deadline {
             Some(deadline) => deadline.as_mut().poll(cx),

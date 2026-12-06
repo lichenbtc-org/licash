@@ -10,7 +10,7 @@ use licash::{
 use lichen_babe::{
     opening::{self as cut, Garbler},
     reveal::{check_presigs, points},
-    setup::{par, Hash, Instance},
+    setup::{Hash, Instance},
 };
 use lichen_btc::bitcoin::{
     consensus::serialize,
@@ -33,6 +33,15 @@ use crate::{
 
 mod fate;
 mod state;
+
+/// `f` on `0..n`, across the machine's cores; one after another where
+/// there are no threads (a browser's worker).
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+use lichen_babe::setup::par;
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn par<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    (0..n).map(f).collect()
+}
 pub use fate::{Fate, Funding, Spent};
 pub use graph::journal;
 pub use state::{risc_zero, Peek};

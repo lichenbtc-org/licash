@@ -58,6 +58,7 @@ mod silent;
 mod store;
 mod swaps;
 mod target;
+pub mod timer;
 
 use std::{
     cmp::Reverse,
@@ -1484,7 +1485,7 @@ impl<T: Transport> Wallet<T> {
             match self.exchange(hub, path, Some(body.clone())).await {
                 Err(Error::Unavailable { reason, .. }) => {
                     tracing::debug!(%hub, path, "asking again: {reason}");
-                    tokio::time::sleep(std::time::Duration::from_secs(pause)).await;
+                    timer::sleep(std::time::Duration::from_secs(pause)).await;
                 }
                 answered => return answered,
             }
