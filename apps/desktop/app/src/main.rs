@@ -55,6 +55,73 @@ impl KeepOpen {
     }
 }
 
+/// The schemes of the links the app opens, as Android's manifest names them
+/// (`bitcoin:`, `lightning:`, `licash:`); also `tauri.conf.json`'s
+/// `plugins.deep-link.desktop.schemes`, which the installers register.
+const LINK_SCHEMES: [&str; 3] = ["bitcoin", "lightning", "licash"];
+
+/// The payment link a launch or a second launch was opened with, until the
+/// view takes it (`take_link`): the newest only, as one opens Send.
+#[derive(Default)]
+struct Links(std::sync::Mutex<Option<String>>);
+
+/// The link among `urls` that is one of ours, as the view reads it: the last.
+fn link_of(urls: &[Url]) -> Option<String> {
+    urls.iter()
+        .rev()
+        .find(|url| LINK_SCHEMES.contains(&url.scheme()))
+        .map(|url| url.as_str().to_owned())
+}
+
+/// A link arrived: kept for the view, which is told (it asks for it with
+/// `take_link`, and a view not loaded yet finds it there when it does).
+fn keep_link(app: &tauri::AppHandle, urls: &[Url]) {
+    let Some(link) = link_of(urls) else { return };
+    *app.state::<Links>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(link);
+    let _ = app.emit("link", ());
+}
+
+/// The link the app was opened with, if the view has not taken it yet.
+#[tauri::command]
+fn take_link(links: tauri::State<'_, Links>) -> Option<String> {
+    links.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Whether this computer opens the links with the app: "registered" or "not"
+/// where the app can be registered by the person (Linux, Windows: an
+/// installer does it too, a portable build or an AppImage does not), "installer"
+/// where only the installed app is (macOS).
+#[tauri::command]
+fn links_state(app: tauri::AppHandle) -> &'static str {
+    use tauri_plugin_deep_link::DeepLinkExt;
+    if cfg!(target_os = "macos") {
+        return "installer";
+    }
+    let all = LINK_SCHEMES
+        .iter()
+        .all(|scheme| app.deep_link().is_registered(*scheme).unwrap_or(false));
+    if all {
+        "registered"
+    } else {
+        "not"
+    }
+}
+
+/// Register the app as the system's handler of the links, on the person's
+/// asking (Settings): never on its own. Nothing on macOS, where only the
+/// installed app is one.
+#[tauri::command]
+fn register_links(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_deep_link::DeepLinkExt;
+    if cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    app.deep_link().register_all().map_err(|e| e.to_string())
+}
+
 /// The view's word that closing the window must be asked about (or no longer).
 #[tauri::command]
 fn keep_open(state: tauri::State<'_, KeepOpen>, on: bool) {
@@ -334,6 +401,17 @@ fn start_logging(log: Arc<Log>) {
 
 fn main() {
     tauri::Builder::default()
+        // First, so a second launch (a link opened while the wallet runs) is handed to this one,
+        // which one directory's lock would refuse otherwise: its link goes to the deep-link plugin
+        // (the `deep-link` feature), and its window is shown.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .manage(Links::default())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(KeepOpen::default())
@@ -367,6 +445,16 @@ fn main() {
             host.run();
             app.manage(host);
             open_window(app)?;
+            // Links: those the app was opened with, and those that come while it runs.
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let links = app.handle().clone();
+                app.deep_link()
+                    .on_open_url(move |event| keep_link(&links, &event.urls()));
+                if let Ok(Some(urls)) = app.deep_link().get_current() {
+                    keep_link(app.handle(), &urls);
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -374,7 +462,10 @@ fn main() {
             notify,
             keep_open,
             quit,
-            choose_folder
+            choose_folder,
+            take_link,
+            links_state,
+            register_links
         ])
         .run(tauri::generate_context!())
         .expect("the Licash window");
@@ -386,6 +477,56 @@ mod tests {
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn only_our_schemes_are_links_and_the_last_is_taken() {
+        let urls = |list: &[&str]| list.iter().map(|u| url(u)).collect::<Vec<_>>();
+        assert_eq!(link_of(&urls(&[])), None);
+        assert_eq!(
+            link_of(&urls(&[
+                "bitcoin:bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh?amount=0.001"
+            ])),
+            Some("bitcoin:bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh?amount=0.001".to_owned())
+        );
+        assert_eq!(
+            link_of(&urls(&["lightning:lnbc1u1p"])),
+            Some("lightning:lnbc1u1p".to_owned())
+        );
+        assert_eq!(
+            link_of(&urls(&["licash:licash1qabc"])),
+            Some("licash:licash1qabc".to_owned())
+        );
+        // What is not ours is not a link, and the newest ours wins.
+        assert_eq!(
+            link_of(&urls(&[
+                "https://example.com/",
+                "file:///etc/passwd",
+                "javascript:alert(1)"
+            ])),
+            None
+        );
+        assert_eq!(
+            link_of(&urls(&[
+                "licash:licash1qold",
+                "https://example.com/",
+                "bitcoin:bc1qnew"
+            ])),
+            Some("bitcoin:bc1qnew".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_schemes_are_those_the_installers_register() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let schemes: Vec<&str> = config["plugins"]["deep-link"]["desktop"]["schemes"]
+            .as_array()
+            .expect("the deep-link schemes are in tauri.conf.json")
+            .iter()
+            .map(|s| s.as_str().unwrap())
+            .collect();
+        assert_eq!(schemes, LINK_SCHEMES);
     }
 
     #[test]

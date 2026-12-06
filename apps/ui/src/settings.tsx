@@ -13,6 +13,7 @@ import { sat, shortHost } from "./format";
 import { Button, Entry, Field, Group, Host, Info, Line, Problem, Say, Sheet, Step, Toggle, TopBar } from "./parts";
 import { useNotify } from "./notify";
 import { ExplorerChoice } from "./explorer";
+import { LinkHandler } from "./link-handler";
 import { RecoverySafety } from "./recovery-safety";
 import { StorageBanner } from "./storage-banner";
 import { useAdvanced } from "./prefs";
@@ -168,6 +169,7 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
           />
         </Group>
       ) : null}
+      <LinkHandler />
       {core.caps.lock ? (
         <Group>
           <Entry title="This browser" sub="Lock, or erase the wallet" icon="lock" onClick={() => props.open("browser")} testid="to-browser" />

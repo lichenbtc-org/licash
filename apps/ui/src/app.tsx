@@ -6,6 +6,7 @@ import { useContext, useEffect, useMemo, useState } from "preact/hooks";
 import { Activity } from "./activity";
 import { Arrivals } from "./arrivals-view";
 import { CloseGuard } from "./keep-open";
+import { LinkWatch } from "./link-watch";
 import { OpeningWatch } from "./opening-watch";
 import { installEnter } from "./enter";
 import { Connections } from "./connections";
@@ -123,6 +124,7 @@ function OpenScreens({ state }: { state: HostState }) {
       <Arrivals />
       <CloseGuard />
       <OpeningWatch />
+      <LinkWatch />
     </RouterProvider>
   );
 }
@@ -137,7 +139,7 @@ function Shell({ state }: { state: HostState }) {
       case "receive":
         return <Receive />;
       case "send":
-        return <Send />;
+        return <Send key={router.route.sub ?? ""} />;
       case "activity":
         return <Activity />;
       case "details":

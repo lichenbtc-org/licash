@@ -76,6 +76,8 @@ export interface Scenario {
   caps?: "desktop" | "web" | "web-vaults" | "android";
   /** What the browser says of keeping the data (the web's): a Safari tab not installed, another browser that has not promised, or one that has. None, as the desktop app's. */
   storage?: "safari" | "other" | "kept";
+  /** A link the page was opened with (the web's protocol handler), kept until the wallet is open. */
+  link?: string;
   /** Shown as inside the desktop app: a `__TAURI__` that records what the view invokes (`window.__invoked`) and keeps what it listens for (`window.__fire(event)`). */
   tauri?: boolean;
   script?: (page: Page) => Promise<void>;

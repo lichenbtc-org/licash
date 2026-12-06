@@ -78,6 +78,10 @@ included), and the chain source's names are resolved through Tor too.
 
 The app has no background job, tray or service, so a vault is watched only while it is open (Android's is every 15 minutes). A vault not opened before its deadline (`contract_safety`'s `request_by`) ends on its own: the hub's default close returns her reserve to her and leaves her notes at the hub, unprotected. A forced close she started needs the app open until its windows pass, or money can be lost. The view says so (`watchesClosed` is false): the vault sheets say it, a vault's card says "Open Licash before" when its deadline is near and no exit consent is given, and a banner on Home and the vault page says "Keep Licash open until block X" during a forced close. Closing the window then asks first: the app holds the close back (`main.rs`, `keep_open`) and the view confirms it (`quit`). What needs her is also notified, as payments are, while the window has no focus.
 
+## Payment links
+
+The app opens `bitcoin:`, `lightning:` and `licash:` links in Send, as Android's does (Tauri's deep-link plugin, `plugins.deep-link.desktop.schemes` in `tauri.conf.json`). The installers register the schemes (the Linux package's MIME types, Windows' registry, macOS's `CFBundleURLTypes`); for an AppImage, a portable build or `cargo install`, Settings, "Open payment links here" registers them on the person's tap, never at launch (macOS has only the installed app). A second launch with a link is handed to the running app (single-instance plugin: the wallet's directory is held by one), which shows its window and opens Send. A link that is not one of those three schemes is dropped.
+
 ## What the 24 words bring back
 
 The same as on Android: the wallet's keys and what it holds on Bitcoin,

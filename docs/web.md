@@ -143,6 +143,10 @@ In Chromium, Settings, Backup, Automatic backup writes the sealed snapshot the c
 
 Where the page has a share sheet (`navigator.share`: phones, some browsers), a payment's hand-over, the backup file, a hub's export for a recovery device, a payment's details as JSON, and an address or request beside its Copy button can be shared, the file itself where the browser lets files be shared; elsewhere, the download and Copy as before.
 
+## Payment links
+
+Android opens `bitcoin:`, `lightning:` and `licash:` links in Send, read as if pasted. Settings, "Open payment links here" asks the browser, on the person's tap and never on load, to open them in this page (`navigator.registerProtocolHandler`: `bitcoin` as it is, the others as `web+lightning` and `web+licash`, the handler address being the page's own with `?link=%s`). A page opened that way keeps the link, takes it out of the address, and opens Send with it once the wallet is open (a locked one is unlocked first). Only those three schemes are taken; a wallet already open in another tab is not reached (one tab holds it), and what is open then is the "open in another tab" page.
+
 ## What the 24 words bring back
 
 The wallet's keys. Not its balance at hubs (notes) or what is under way,

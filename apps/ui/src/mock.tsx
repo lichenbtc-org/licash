@@ -4,6 +4,7 @@
 import { render } from "preact";
 import { App } from "./app";
 import { Watchers, type Capabilities, type Core } from "./core";
+import { arrived, linkOf } from "./payment-link";
 import { scenarios } from "../test/shots/scenarios";
 
 const query = new URLSearchParams(location.search);
@@ -27,16 +28,31 @@ if (scenario.tauri) {
   const heard: Record<string, () => void> = {};
   w.__invoked = [];
   w.__fire = (event: string) => heard[event]?.();
+  // A link the app is opened with, or a second launch hands it (`take_link` gives it once; the `link` event says it came).
+  let waiting: string | null = null;
+  w.__open = (link: string) => {
+    waiting = link;
+    heard["link"]?.();
+  };
   w.__TAURI__ = {
     core: {
       invoke: async (command: string, args?: unknown) => {
         (w.__invoked as unknown[]).push({ command, args });
+        if (command === "take_link") {
+          const link = waiting;
+          waiting = null;
+          return link;
+        }
+        if (command === "links_state") return "not";
         return command === "choose_folder" ? "/home/you/Sync" : undefined;
       },
     },
     event: { listen: async (event: string, handler: () => void) => ((heard[event] = handler), () => delete heard[event]) },
   };
 }
+
+// A web page opened by a link (the browser's protocol handler): kept until the wallet is open.
+if (scenario.link) arrived(linkOf(scenario.link));
 
 const watchers = new Watchers();
 const core: Core = {
