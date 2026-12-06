@@ -1021,6 +1021,110 @@ async fn a_failed_payment_gives_its_hold_back() {
     assert_eq!(balance(&net, &owner), 29_000);
 }
 
+/// A payment that failed holds nothing: another account may pay its invoice
+/// at once, while one under way or paid stays with its account.
+#[tokio::test]
+async fn a_failed_payment_leaves_its_invoice_to_any_account() {
+    let mut net = Net::with(Config {
+        open: true,
+        ..Config::default()
+    })
+    .await;
+    let (alice, bob) = (key(3), key(4));
+    for who in [&alice, &bob] {
+        net.bridge.register(who, None).unwrap();
+        let invoice = net.bridge.top_up(who, 30_000).await.unwrap();
+        net.pay_in(&invoice.hash).await;
+    }
+    let preimage = [31; 32];
+    let hash = lock_hash(&preimage);
+    let request = net
+        .node
+        .invoice(10_000, hash, 18, Outcome::Fail("no route".into()));
+    let withdraw = bridge::Withdraw {
+        invoice: request,
+        max_fee: None,
+    };
+    let failing = net.bridge.withdraw(&alice, &withdraw).await.unwrap();
+    assert_eq!(failing.state, State::Pending);
+    net.mine(TIMING.window);
+    for _ in 0..50 {
+        net.bridge.round().await.unwrap();
+        if net.bridge.account(&alice).unwrap().activity[0].state != State::Pending {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        net.bridge.account(&alice).unwrap().activity[0].state,
+        State::Failed
+    );
+    assert_eq!(balance(&net, &alice), 29_000);
+
+    // Bob may try it: the provider declines a hash it swapped before, so it
+    // fails again, now as his payment, holding nothing of his.
+    let tried = net.bridge.withdraw(&bob, &withdraw).await.unwrap();
+    assert_eq!(tried.state, State::Failed, "{tried:?}");
+    assert_eq!(balance(&net, &bob), 29_000);
+    // Alice's balance is as her failure left it. The payment is Bob's now:
+    // it is gone from her activity, and shows in his.
+    assert_eq!(balance(&net, &alice), 29_000);
+    let shown = |who: &[u8; 32]| {
+        let account = net.bridge.account(who).unwrap();
+        account.activity.iter().any(|a| a.hash == hex::encode(hash))
+    };
+    assert!(!shown(&alice));
+    assert!(shown(&bob));
+    // Failed again, it is free to whoever asks next.
+    let again = net.bridge.withdraw(&alice, &withdraw).await;
+    assert!(!matches!(again, Err(Error::Restricted(_))), "{again:?}");
+    assert!(shown(&alice));
+    assert!(!shown(&bob));
+}
+
+#[tokio::test]
+async fn a_payment_under_way_stays_with_its_account() {
+    let net = Net::with(Config {
+        open: true,
+        ..Config::default()
+    })
+    .await;
+    let (alice, bob) = (key(3), key(4));
+    for who in [&alice, &bob] {
+        net.bridge.register(who, None).unwrap();
+        let invoice = net.bridge.top_up(who, 30_000).await.unwrap();
+        net.pay_in(&invoice.hash).await;
+    }
+    let request = net.node.invoice(10_000, [32; 32], 18, Outcome::Hang);
+    let db = rusqlite::Connection::open(net.dir.path().join("bridge.sqlite")).unwrap();
+    let alices: i64 = db
+        .query_row(
+            "SELECT id FROM bridge_accounts WHERE key = ?1",
+            [alice],
+            |r| r.get(0),
+        )
+        .unwrap();
+    db.execute(
+        "INSERT INTO bridge_payments (hash, account, connection, invoice, amount, reserved,
+            state, started_at, created_at)
+         VALUES (?1, ?2, NULL, ?3, 10000, 0, 'pending', ?4, ?4)",
+        rusqlite::params![[32u8; 32], alices, request, licash_store::now()],
+    )
+    .unwrap();
+    let refused = net
+        .bridge
+        .withdraw(
+            &bob,
+            &bridge::Withdraw {
+                invoice: request,
+                max_fee: None,
+            },
+        )
+        .await;
+    assert!(matches!(refused, Err(Error::Restricted(_))), "{refused:?}");
+    assert_eq!(balance(&net, &bob), 29_000);
+}
+
 #[tokio::test]
 async fn a_payment_recorded_but_never_sent_is_given_back_by_a_round() {
     let net = Net::new(false).await;

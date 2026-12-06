@@ -1052,15 +1052,16 @@ impl<T: Transport> Bridge<T> {
         let hash: [u8; 32] = *invoice.payment_hash().as_ref();
         let turn = self.turn(hash)?;
         if let Some(earlier) = self.store.read(|c| store::payment(c, &hash))? {
-            if earlier.account != id {
-                return Err(Error::Restricted("an invoice another account pays".into()));
-            }
-            match earlier.state {
-                State::Failed => {}
-                _ => {
-                    drop(turn);
-                    return self.follow_payment(&hash).await;
+            // A failed payment holds nothing and owns nothing: whichever
+            // account asks next takes it over, so a failure never keeps
+            // others from paying the invoice. Under way or paid, it is
+            // its account's.
+            if earlier.state != State::Failed {
+                if earlier.account != id {
+                    return Err(Error::Restricted("an invoice another account pays".into()));
                 }
+                drop(turn);
+                return self.follow_payment(&hash).await;
             }
         }
         // Before its fee is quoted: the wallet may hold too little to quote.
@@ -1127,7 +1128,9 @@ impl<T: Transport> Bridge<T> {
                 preimage: None,
                 failure: None,
                 started_at: at,
-                created_at: earlier.map_or(at, |e| e.created_at),
+                created_at: earlier
+                    .filter(|e| e.account == id)
+                    .map_or(at, |e| e.created_at),
                 settled_at: None,
             };
             store::put_payment(tx, &payment)?;
