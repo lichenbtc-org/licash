@@ -290,7 +290,8 @@ ol {
   min-width: 0;
 }
 
-.card > * + * {
+/* Between a card's rows, as Android's Divider: said twice over, as `.entry` and the rows after it reset their border and came later. */
+.card.card > * + * {
   border-top: 1px solid var(--outline-v);
 }
 
@@ -2893,7 +2894,7 @@ body {
 .hub-card h2 {
   font-size: 22px;
   line-height: 28px;
-  font-weight: 400;
+  font-weight: 500;
   letter-spacing: 0;
   overflow-wrap: anywhere;
 }
@@ -3197,4 +3198,17 @@ body {
 .home-recent .empty {
   text-align: left;
   padding: 8px 4px;
+}
+
+
+/* ---- U28: as Android's sheets: rows on the sheet itself, not on a card of their own ---- */
+
+.sheet .group > .card {
+  background: none;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.sheet .group > .card.card > * + * {
+  border-top: none;
 }

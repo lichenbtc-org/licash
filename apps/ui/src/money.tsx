@@ -110,7 +110,7 @@ function Summary() {
           {bitcoinSafe > 0 ? <Share icon="bitcoin" tone="primary" label="Onchain" amount={bitcoinSafe} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
           <Share icon="shield" tone="primary" label="Protected by vaults" amount={contracts} testid="protected" means={PROTECTED_MEANS} />
           {p.reserved > 0 ? <Share icon="vault" tone="tertiary" label="Reserve held" amount={p.reserved} testid="reserve-held" means={RESERVE_MEANS} /> : null}
-          <Share icon="warning" tone="muted" label="Not protected" amount={p.open} testid="credit" means={NOT_PROTECTED_MEANS} />
+          <Share icon="shieldOff" tone="muted" label="Not protected" amount={p.open} testid="credit" means={NOT_PROTECTED_MEANS} />
           {/* Not while a vault is set up: it is that coin's being protected, as Onchain says. */}
           {exposed(p) > 0 && balance.onchain > 0 && openingHub(allContracts ?? []) === null ? (
             <Entry title="Protect it with your bitcoin" sub="A vault paid with an onchain coin covers notes here" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="protect-with-bitcoin" />
@@ -129,7 +129,6 @@ function Summary() {
                 title={<Host url={h.hub} />}
                 value={msat(h.available_msat + h.pending_msat)}
                 sub={core.caps.vaults && sub ? sub : undefined}
-                icon="bank"
                 onClick={() => router.push({ page: "money", sub: heldSub(h.hub) })}
                 testid="holding"
               />
@@ -139,7 +138,6 @@ function Summary() {
         })}
         <Entry
           title="Onchain"
-          icon="bitcoin"
           value={sat(onchain)}
           sub={balance.onchain > 0 && balance.moving === 0 ? ADD_ONCHAIN : undefined}
           onClick={() => router.push({ page: "money", sub: "onchain" })}
@@ -157,7 +155,7 @@ function Summary() {
       {visited && visited.length ? (
         <Group title="Not in your balance">
           {visited.map((h) => (
-            <Entry key={h.hub} title={<Host url={h.hub} />} value={msat(h.available_msat + h.pending_msat)} icon="bank" onClick={() => setAdding(h.hub)} testid="visited" />
+            <Entry key={h.hub} title={<Host url={h.hub} />} value={msat(h.available_msat + h.pending_msat)} onClick={() => setAdding(h.hub)} testid="visited" />
           ))}
         </Group>
       ) : null}
@@ -242,7 +240,7 @@ function OnBitcoin() {
           {hubsOpening.length ? (
             <Group title="Protect at">
               {hubsOpening.map((h) => (
-                <Entry key={h.url} title={shortHost(h.url)} sub={SEE_VAULT} icon="bank" onClick={() => router.push({ page: "money", sub: heldSub(h.url) })} testid="protect-at" />
+                <Entry key={h.url} title={shortHost(h.url)} sub={SEE_VAULT} onClick={() => router.push({ page: "money", sub: heldSub(h.url) })} testid="protect-at" />
               ))}
             </Group>
           ) : null}
@@ -378,7 +376,7 @@ function HubHeld(props: { url: string; protect: boolean }) {
         </>
       ) : null}
       <Group>
-        <Entry title="Fees and limits" sub="Its fees and what it offers" icon="bank" onClick={() => router.push({ page: "settings", sub: hubSub(props.url) })} testid="hub-terms" />
+        <Entry title="Fees and limits" sub="Its fees and what it offers" onClick={() => router.push({ page: "settings", sub: hubSub(props.url) })} testid="hub-terms" />
         {canMove ? <Entry title="Move to another hub" icon="swap" onClick={() => setMoving(true)} testid="move" /> : null}
       </Group>
       {moving && holding ? (

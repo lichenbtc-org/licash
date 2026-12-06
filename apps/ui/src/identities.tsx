@@ -74,7 +74,7 @@ export function WhichIdentity(props: { codes: ExtraCode[]; pick: (index: number)
         {props.codes.map((c) => (
           <Entry key={c.index} title={c.label} sub={codeWords(c)} onClick={() => props.pick(c.index)} testid={`code-${c.index}`} />
         ))}
-        <Entry title="New anonymous identity" sub="No one can tell it's yours" icon="add" onClick={props.makeNew} testid="new-code" />
+        <Entry title="New anonymous identity" sub="No one can tell it's yours" onClick={props.makeNew} testid="new-code" />
       </Group>
     </Sheet>
   );

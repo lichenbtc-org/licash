@@ -93,12 +93,13 @@ export function Unprotected() {
 }
 
 /** More ways, in a sheet: the open ones to pick, the closed ones grayed with why. */
-export function MoreWays(props: { more: More; pick: (way: MoreWay) => void; close: () => void }) {
+export function MoreWays(props: { more: More; pick: (way: MoreWay) => void; close: () => void; identity?: { value: string; pick: () => void } }) {
   const open = openWays(props.more.offer);
   const closed = closedWays(props.more.offer, props.more.looking);
   return (
     <Sheet title="More ways" close={props.close}>
       <Group>
+        {props.identity ? <Entry title="Identity" value={props.identity.value} onClick={props.identity.pick} testid="which-code" /> : null}
         {open.map((way) => (
           <Entry key={way} title={MORE[way].label} sub={MORE[way].says} onClick={() => props.pick(way)} testid={`way-${way}`} />
         ))}

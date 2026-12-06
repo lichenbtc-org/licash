@@ -12,7 +12,7 @@ import { failureOf } from "./core";
 import { PickFile } from "./files";
 import { msat, parseSats, sat } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
-import { Actions, AmountField, Button, Entry, Field, Group, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
+import { Actions, AmountField, Button, Field, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
 import { MAX_MEMO, NOT_LICASH, NO_LIGHTNING, invoiceWords, lightningOpen, memoOf, type MoreWay } from "./receive-logic";
 import { MoreWayView, MoreWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
 import { useRouter } from "./router";
@@ -62,11 +62,8 @@ export function Receive() {
   const others = useMoreWays();
   const unprotected = useUnprotected();
   const { codes, add } = useCodes();
-  const identity = hasIdentities(core) ? (
-    <Group>
-      <Entry title="Identity" value={codeName(index, codes)} onClick={() => setPicking(true)} testid="which-code" />
-    </Group>
-  ) : null;
+  // Which identity the code or the invoice pays is picked in More ways, as Android's (Receive.kt).
+  const identity = hasIdentities(core) && (way === "licash" || way === "lightning") ? { value: codeName(index, codes), pick: () => (setMore(false), setPicking(true)) } : undefined;
   const ways: { way: Way; label: string }[] = [
     { way: "licash", label: "Licash" },
     { way: "lightning", label: "Lightning" },
@@ -94,7 +91,7 @@ export function Receive() {
   // Beside the code, always: the other ways, and a payment handed over as a file (Receive.kt `openFile`).
   const beside = (
     <div class="receive-text-actions">
-      {others.served ? <Button label="More" kind="text" onClick={() => setMore(true)} testid="other-ways" /> : null}
+      {others.served || identity ? <Button label="More" kind="text" onClick={() => setMore(true)} testid="other-ways" /> : null}
       <PickFile
         label="Open a payment file"
         kind="text"
@@ -153,7 +150,6 @@ export function Receive() {
           done={done}
           note={unprotected && way !== "onchain" ? <Unprotected /> : null}
           beside={beside}
-          identity={way === "licash" ? identity : null}
         />
       ) : (
         <>
@@ -161,7 +157,7 @@ export function Receive() {
           {beside}
         </>
       )}
-      {more ? <MoreWays more={others} close={() => setMore(false)} pick={(w) => (setWay(w), setMore(false), setEditing(false))} /> : null}
+      {more ? <MoreWays more={others} identity={identity} close={() => setMore(false)} pick={(w) => (setWay(w), setMore(false), setEditing(false))} /> : null}
       {picking ? (
         <WhichIdentity
           codes={codes}
@@ -197,7 +193,6 @@ function MainWay(props: {
   done: () => void;
   note: preact.JSX.Element | null;
   beside: preact.JSX.Element;
-  identity: preact.JSX.Element | null;
 }) {
   const core = useCore();
   const { way, amount, memo, editing, index } = props;
@@ -330,7 +325,6 @@ function MainWay(props: {
             {says ? <p class="receive-says" data-testid="receive-says">{says}</p> : null}
             {props.note}
             {props.beside}
-            {props.identity}
           </>
         )}
       </div>
