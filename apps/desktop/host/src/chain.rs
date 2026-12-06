@@ -1,7 +1,12 @@
 //! Bitcoin as the desktop reads it: an Esplora server or a node, which it
 //! trusts for the chain, as the light client of the phones trusts none.
 
-use std::{future::Future, sync::mpsc};
+use std::{
+    collections::HashMap,
+    future::Future,
+    sync::{mpsc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
 use bitcoin::{
     consensus::{deserialize, serialize},
@@ -18,6 +23,44 @@ use licash_mobile::{ChainError, ChainSource, Network};
 pub struct Chain {
     source: Source,
     runtime: tokio::runtime::Runtime,
+    ahead: Mutex<Ahead>,
+}
+
+/// How many block hashes a scan walking the chain has asked ahead at once.
+/// Over Tor each request takes a second or so, and a scan asks the hash of
+/// every block of its batch, one after the other, then the block itself.
+const HASHES_AHEAD: u32 = 16;
+/// How many blocks are fetched beside the one asked for, of those walked.
+const BLOCKS_AHEAD: usize = 6;
+/// How long a hash asked ahead is good for: a block taken off the chain
+/// meanwhile must not be answered as its best.
+const HASH_FRESH: Duration = Duration::from_secs(20);
+/// The most hashes remembered of a walk, past which it starts anew.
+const WALKED_MOST: usize = 1024;
+
+/// What a walk along the chain asked for beyond the request it answered:
+/// kept only for a request that follows it, and only once the one before
+/// it was the previous block's (a lone request fetches only what it asks).
+#[derive(Default)]
+struct Ahead {
+    /// The height whose hash was asked last.
+    height: Option<u32>,
+    /// Hashes fetched ahead, each answered once, until `fetched_at` plus
+    /// [`HASH_FRESH`].
+    hashes: HashMap<u32, BlockHash>,
+    fetched_at: Option<Instant>,
+    /// The hashes answered while walking, in order: the blocks that follow
+    /// one are those to fetch ahead.
+    walked: Vec<BlockHash>,
+    /// The block asked last.
+    block: Option<BlockHash>,
+    /// Blocks fetched ahead, as they are serialized (a block is its hash's
+    /// alone: kept however old, answered once).
+    blocks: HashMap<BlockHash, Vec<u8>>,
+}
+
+fn kept(ahead: &Mutex<Ahead>) -> std::sync::MutexGuard<'_, Ahead> {
+    ahead.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Chain {
@@ -27,7 +70,11 @@ impl Chain {
             .thread_name("chain")
             .enable_all()
             .build()?;
-        Ok(Self { source, runtime })
+        Ok(Self {
+            source,
+            runtime,
+            ahead: Mutex::default(),
+        })
     }
 
     /// How it shows: its scheme, host and path, never its credentials.
@@ -64,9 +111,69 @@ impl Chain {
         }
     }
 
+    /// What each of `asks` answers, asked at once, in their order.
+    fn together<T: Send + 'static, F>(
+        &self,
+        asks: impl Iterator<Item = F>,
+    ) -> Result<Vec<anyhow::Result<T>>, ChainError>
+    where
+        F: Future<Output = anyhow::Result<T>> + Send + 'static,
+    {
+        let asks: Vec<_> = asks.map(|ask| self.runtime.spawn(ask)).collect();
+        self.run(async move {
+            let mut answers = Vec::with_capacity(asks.len());
+            for ask in asks {
+                answers.push(ask.await?);
+            }
+            Ok(answers)
+        })
+    }
+
+    /// The hash of the block at `height`. Asked for the height after the
+    /// last one, as a scan does for each block of its batch, the next
+    /// [`HASHES_AHEAD`] are asked at once, and answered as they come.
     fn hash_of(&self, height: u32) -> Result<BlockHash, ChainError> {
+        let walking = {
+            let mut ahead = kept(&self.ahead);
+            let walking = height.checked_sub(1).is_some() && ahead.height == height.checked_sub(1);
+            ahead.height = Some(height);
+            if !walking {
+                ahead.hashes.clear();
+                ahead.walked.clear();
+            }
+            let fresh = ahead.fetched_at.is_some_and(|at| at.elapsed() < HASH_FRESH);
+            if let Some(hash) = ahead.hashes.remove(&height).filter(|_| fresh) {
+                ahead.walked.push(hash);
+                return Ok(hash);
+            }
+            ahead.hashes.clear();
+            walking
+        };
+        let count = if walking { HASHES_AHEAD } else { 1 };
         let source = self.source.clone();
-        self.run(async move { source.hash(height).await })
+        let hashes = self.together((height..height.saturating_add(count)).map(move |h| {
+            let source = source.clone();
+            async move { source.hash(h).await }
+        }))?;
+        let mut hashes = hashes.into_iter();
+        let first = hashes
+            .next()
+            .ok_or_else(|| failed("no block hash asked".into()))?
+            .map_err(|e| failed(format!("{e:#}")))?;
+        let mut ahead = kept(&self.ahead);
+        // Those past the chain's tip are none: only what was found is kept.
+        for (h, hash) in (height + 1..).zip(hashes) {
+            match hash {
+                Ok(hash) => ahead.hashes.insert(h, hash),
+                Err(_) => break,
+            };
+        }
+        ahead.fetched_at = Some(Instant::now());
+        if ahead.walked.len() > WALKED_MOST {
+            ahead.walked.clear();
+        }
+        ahead.walked.push(first);
+        Ok(first)
     }
 }
 
@@ -130,10 +237,46 @@ impl ChainSource for Chain {
         self.run(async move { Ok(source.filter(&hash).await?.unwrap_or_default()) })
     }
 
+    /// The block of `hash`, whole. Asked for the block after the last one
+    /// of those whose hashes were walked (a scan looking in each), the next
+    /// [`BLOCKS_AHEAD`] are fetched beside it, at once.
     fn block(&self, hash: Vec<u8>) -> Result<Vec<u8>, ChainError> {
         let hash = block_hash(&hash)?;
+        let next: Vec<BlockHash> = {
+            let mut ahead = kept(&self.ahead);
+            let at = ahead.walked.iter().position(|h| *h == hash);
+            let walking = match (at, ahead.block) {
+                (Some(at), Some(last)) => at > 0 && ahead.walked[at - 1] == last,
+                _ => false,
+            };
+            ahead.block = Some(hash);
+            if let Some(bytes) = ahead.blocks.remove(&hash) {
+                return Ok(bytes);
+            }
+            ahead.blocks.clear();
+            match at.filter(|_| walking) {
+                Some(at) => ahead.walked[at + 1..]
+                    .iter()
+                    .take(BLOCKS_AHEAD)
+                    .copied()
+                    .collect(),
+                None => Vec::new(),
+            }
+        };
         let source = self.source.clone();
-        self.run(async move { Ok(serialize(&source.block(&hash).await?)) })
+        let blocks = self.together(std::iter::once(hash).chain(next).map(move |h| {
+            let source = source.clone();
+            async move { source.block(&h).await }
+        }))?;
+        let mut blocks = blocks.into_iter();
+        let first = blocks
+            .next()
+            .ok_or_else(|| failed("no block asked".into()))?
+            .map_err(|e| failed(format!("{e:#}")))?;
+        let mut ahead = kept(&self.ahead);
+        let more = blocks.flatten().map(|b| (b.block_hash(), serialize(&b)));
+        ahead.blocks.extend(more);
+        Ok(serialize(&first))
     }
 
     fn broadcast(&self, tx: Vec<u8>) -> Result<(), ChainError> {

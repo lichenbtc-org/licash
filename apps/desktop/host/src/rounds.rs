@@ -173,6 +173,11 @@ impl Host {
         if let Some(chain) = &chain {
             let mut before = None;
             loop {
+                // Before each batch, not once the scan has caught up: a wallet
+                // that was closed for a day is hours of batches behind, and the
+                // vaults opening wait on none of them (they read the chain, not
+                // the wallet's scan).
+                self.carry_on_contracts(&open, chain.clone());
                 // The hubs waited on without holding the wallet.
                 let scanned = w.tweaks(chain.clone()).and_then(|ahead| {
                     let _held = self.hold();
