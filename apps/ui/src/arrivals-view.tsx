@@ -54,7 +54,7 @@ export function Arrivals() {
   const line = banner.line;
   const body = (
     <>
-      {banner.cheer ? <Cheer size={32} sparks={false} /> : null}
+      {banner.cheer ? <Cheer size={28} sparks={false} /> : null}
       <span class="banner-text">{banner.text}</span>
     </>
   );

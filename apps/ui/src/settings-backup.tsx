@@ -20,11 +20,12 @@ export function Backup() {
   return (
     <>
       <Group>
-        <Entry title="Recovery words" sub="Your keys, on paper" icon="key" onClick={() => setSheet("words")} testid="backup-words" />
+        {/* As Android's page: words, the backup kept by itself (here, the encrypted one), the file as of now; no glyphs. */}
+        <Entry title="Recovery words" sub="Your keys, on paper" onClick={() => setSheet("words")} testid="backup-words" />
         {core.caps.backupFiles ? (
           <>
-            {core.caps.stateBundle ? <Entry title="Backup file" sub="Everything, as of now" icon="down" onClick={() => setSheet("file")} testid="backup-file" /> : null}
-            <Entry title="Encrypted backup" sub="Everything, encrypted with your words" icon="lock" onClick={() => setSheet("files")} testid="backup-files" />
+            <Entry title="Encrypted backup" sub="Everything, encrypted with your words" onClick={() => setSheet("files")} testid="backup-files" />
+            {core.caps.stateBundle ? <Entry title="Backup file" sub="Everything, as of now" onClick={() => setSheet("file")} testid="backup-file" /> : null}
           </>
         ) : null}
       </Group>
@@ -96,6 +97,7 @@ function BackupFile(props: { close: () => void }) {
       ) : (
         <>
           <Say text="Everything this wallet holds, as of now. It is not encrypted: keep it private." />
+          <Say text="Use it on one phone only: a wallet live on two phones can lose money." />
           {failure ? <Problem title="Couldn't save the file" failure={failure} /> : null}
           <Button
             label="Save file"

@@ -8,6 +8,7 @@ import type { Page } from "playwright";
 import type { Hub, Holding } from "../../src/types";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
+import { scenariosU17 } from "./scenarios-u17";
 
 const LONG_ONION = "http://" + "qydin6isfw7h6h53pawobstqyag3y2yt4dr4e3mmsliarjku4pnrtid" + ".onion:8080/with/a/path/that/keeps/going/and/going";
 const LONG_CODE = "licash1" + "qpzry9x8gf2tvdw0s3jn54khce6mua7l".repeat(6);
@@ -88,3 +89,5 @@ export const scenariosU15: Record<string, Scenario> = {
     await clipping(page);
   }),
 };
+
+Object.assign(scenariosU15, scenariosU17);

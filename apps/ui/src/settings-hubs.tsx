@@ -56,7 +56,6 @@ export function Hubs(props: { open: (sub: string) => void }) {
               title={shortHost(h.url)}
               tooltip={host(h.url)}
               sub={raised?.some((r) => r.hub === h.url) ? "Raised its fees: approve to pay there" : h.mailbox ? `Mailbox · ${aboutHub(h)}` : aboutHub(h)}
-              icon="bank"
               onClick={() => props.open(hubSub(h.url))}
               testid="hub"
             />
@@ -85,7 +84,9 @@ function AddByAddress() {
   return (
     <>
       <div class="inline-add">
-        <input value={url} onInput={(e) => setURL(e.currentTarget.value)} placeholder="Hub address" aria-label="Hub address" autoComplete="off" spellcheck={false} data-testid="hub-address" />
+        <Field label="Hub address">
+          <input value={url} onInput={(e) => setURL(e.currentTarget.value)} autoComplete="off" spellcheck={false} data-testid="hub-address" />
+        </Field>
         <Button
           label="Add"
           kind="quiet"
@@ -131,7 +132,6 @@ function FoundHubs(props: { hubs: Hub[] | null }) {
           title={f.name ?? shortHost(f.hub.url)}
           tooltip={host(f.hub.url)}
           sub={noRoom(f.hub, core.caps.vaults) ?? aboutHub(f.hub)}
-          icon="bank"
           onClick={() => {
             join.clear();
             setPicked(f);

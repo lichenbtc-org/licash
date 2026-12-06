@@ -1,5 +1,5 @@
 // Screenshots of the view in every scenario, phone and desktop, light and
-// dark: `bun run shots [scenario...]` writes tmp/shots/ui/<scenario>-<phone|desktop>-<light|dark>.png
+// dark: `bun run shots [scenario...]` writes tmp/shots/ui/<scenario>-<phone|desktop|wide>-<light|dark>.png
 // at the repository root. Phone is 412x915 at 2.625 (Android's 1080 px
 // wide shots), desktop 1280x800. Needs `bun run build.ts mock` first (the
 // script does it).
@@ -28,6 +28,8 @@ const server = Bun.serve({
 const sizes = {
   phone: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625 },
   desktop: { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 },
+  // A wide screen too, `SHOTS_WIDE=1`: 1920x1080.
+  ...(process.env.SHOTS_WIDE ? { wide: { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 } } : {}),
 } as const;
 
 const wanted = process.argv.slice(2);
@@ -67,5 +69,5 @@ for (const name of names) {
 }
 await browser.close();
 server.stop();
-console.log(`${names.length * 4} shots in ${out}${failed ? `, ${failed} with problems` : ""}`);
+console.log(`${names.length * Object.keys(sizes).length * 2} shots in ${out}${failed ? `, ${failed} with problems` : ""}`);
 process.exit(failed ? 1 : 0);

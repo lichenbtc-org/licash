@@ -10,7 +10,7 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { EraseWallet } from "./browser-controls";
 import { failureOf } from "./core";
 import { sat, shortHost } from "./format";
-import { Button, Entry, Field, Group, Host, Line, Problem, Say, Sheet, Step, Toggle, TopBar } from "./parts";
+import { Button, Entry, Field, Group, Host, Info, Line, Problem, Say, Sheet, Step, Toggle, TopBar } from "./parts";
 import { useNotify } from "./notify";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
@@ -178,7 +178,7 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
             />
           ) : null}
           {core.caps.advanced ? <Toggle title="Advanced mode" icon="code" on={advanced} set={setAdvanced} means={ADVANCED_MEANS} testid="advanced-mode" /> : null}
-          {core.caps.advanced && advanced ? <Entry title="Advanced" icon="settings" onClick={() => props.open("advanced")} testid="to-advanced" /> : null}
+          {core.caps.advanced && advanced ? <Entry title="Advanced" icon="build" onClick={() => props.open("advanced")} testid="to-advanced" /> : null}
         </Group>
       ) : null}
     </main>
@@ -404,6 +404,9 @@ function Advanced() {
   );
 }
 
+const RENEW_MEANS =
+  "A hub that restarted can no longer unlink the notes it issued before. The wallet swaps them for new ones there within this share, or if its fees are at most 1 sat base, this rate and 0.1 sat per output. Vaults' agreed fees take precedence. 0 means free only.";
+
 /** The most the wallet pays, on its own, to renew notes a hub that restarted can no longer unlink: in parts per million. */
 function RenewLimit() {
   const core = useCore();
@@ -413,22 +416,28 @@ function RenewLimit() {
   const { failure, run } = useAction();
   const text = ppm ?? (current === null ? "" : String(current));
   const asked = /^\d+$/.test(text.trim()) ? Number(text.trim()) : null;
+  // As Android's: "Most to pay" with its (i), which says what it is; the field and its button on one row, its hint under.
   return (
     <div class="stack">
-      <Say text="A hub that restarted can no longer unlink the notes it issued before. The wallet swaps them for new ones there within this share, or if its fees are at most 1 sat base, this rate and 0.1 sat per output. Vaults' agreed fees take precedence. 0 means free only." />
-      <Field label="Parts per million" hint={asked === null ? "0 for free renewals only" : `${asked / 10_000}% of the notes renewed`}>
-        <input inputMode="numeric" value={text} onInput={(e) => (setPpm(e.currentTarget.value), setSaved(false))} data-testid="renew-limit" />
-      </Field>
+      <p class="field-title">
+        Most to pay <Info title="Renewing notes" text={RENEW_MEANS} />
+      </p>
+      <div class="inline-add field-row">
+        <Field label="Parts per million">
+          <input inputMode="numeric" value={text} onInput={(e) => (setPpm(e.currentTarget.value), setSaved(false))} data-testid="renew-limit" />
+        </Field>
+        <Button
+          label={saved ? "Saved" : "Save"}
+          kind="quiet"
+          disabled={asked === null || saved}
+          onClick={async () => {
+            if ((await run(() => core.call("set_renew_limit", { ppm: asked }))) !== undefined) setSaved(true);
+          }}
+          testid="renew-save"
+        />
+      </div>
+      <p class="hint">{asked === null ? "0 for free renewals only" : `${asked / 10_000}% of the notes renewed`}</p>
       {failure ? <Problem title="Couldn't save" failure={failure} /> : null}
-      <Button
-        label={saved ? "Saved" : "Save"}
-        kind="quiet"
-        disabled={asked === null || saved}
-        onClick={async () => {
-          if ((await run(() => core.call("set_renew_limit", { ppm: asked }))) !== undefined) setSaved(true);
-        }}
-        testid="renew-save"
-      />
     </div>
   );
 }

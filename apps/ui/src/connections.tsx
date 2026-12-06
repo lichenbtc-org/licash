@@ -6,6 +6,7 @@
 // makes a round now. A connection not answering is said here, never as a
 // "Couldn't catch up" problem.
 
+import { Icon } from "./icons";
 import { useState } from "preact/hooks";
 import { useCore } from "./app";
 import { healthOf, said, type Health } from "./health";
@@ -44,7 +45,9 @@ export function Connections(props: { state: HostState }) {
                 </span>
                 {c.ms !== null ? <span class="link-ms">{c.ms} ms</span> : null}
                 {askable(c) ? (
-                  <Button label={checking ? "Checking…" : "Retry"} kind="quiet" small disabled={checking} onClick={refresh} testid={`retry-${c.kind}`} />
+                  <button class="icon-button small" aria-label="Reconnect" disabled={checking} onClick={refresh} data-testid={`retry-${c.kind}`}>
+                    {checking ? <span class="spinner" aria-hidden="true" /> : <Icon name="refresh" size={20} />}
+                  </button>
                 ) : null}
               </div>
             ))
@@ -53,7 +56,7 @@ export function Connections(props: { state: HostState }) {
           )}
           {props.state.problem ? <Problem title="Couldn't catch up" failure={props.state.problem} /> : null}
           <div class="link-refresh">
-            <Button label={checking ? "Checking…" : "Refresh"} kind="quiet" disabled={checking} onClick={refresh} testid="refresh" />
+            <Button label={checking ? "Checking…" : "Refresh"} kind="text" disabled={checking} onClick={refresh} testid="refresh" />
           </div>
         </Sheet>
       ) : null}

@@ -67,12 +67,10 @@ export function Bridges(props: { open: (sub: string) => void }) {
   const bridges = useAnswer<Bridge[]>("bridges");
   return (
     <>
+      <p class="intro">{BRIDGES_MEANS}</p>
       <Group>
-        <div class="stack">
-          <p class="hint">{BRIDGES_MEANS}</p>
-        </div>
         {(bridges ?? []).map((b) => (
-          <Entry key={b.url} title={bridgeName(b)} tooltip={host(b.url)} sub={`At ${shortHost(b.hub)}`} icon="code" onClick={() => props.open(bridgeSub(b.url))} testid="bridge" />
+          <Entry key={b.url} title={bridgeName(b)} tooltip={host(b.url)} sub={`At ${shortHost(b.hub)}`} onClick={() => props.open(bridgeSub(b.url))} testid="bridge" />
         ))}
         {bridges && !bridges.length ? <p class="empty">No bridges yet</p> : null}
       </Group>
@@ -129,6 +127,7 @@ function ImportedPage() {
         <Button
           label="Import"
           kind="quiet"
+          small
           disabled={!typed.trim()}
           onClick={async () => {
             setSaid(null);
@@ -176,7 +175,7 @@ function FindBridges(props: { open: (sub: string) => void }) {
         {look.failure ? <Problem title="Couldn't look for bridges" failure={look.failure} /> : null}
         <Button
           label={found ? "Look again" : "Find bridges"}
-          kind="quiet"
+          kind="text"
           onClick={async () => {
             const answer = await look.run(() => core.call<FoundBridge[]>("find_bridges", { relays: [] }));
             if (answer) setFound(answer);
@@ -227,6 +226,7 @@ function AddBridge(props: { open: (sub: string) => void }) {
       <Button
         label="Add"
         kind="quiet"
+        small
         disabled={!url.trim()}
         onClick={async () => {
           const bridge = await run(() => core.call<Bridge>("add_bridge", { url: url.trim(), pairing: pairing.trim() || null, allow_http: http }));
@@ -482,11 +482,7 @@ export function RecoveryDevice() {
   const open = hubs.filter((h) => !frozen.some((f) => f.hub === h.url));
   return (
     <>
-      <Group>
-        <div class="stack">
-          <Say text={RECOVERY_MEANS} />
-        </div>
-      </Group>
+      <p class="intro">{RECOVERY_MEANS}</p>
       <Group title="Pairing code">
         <div class="stack">
           {code ? (

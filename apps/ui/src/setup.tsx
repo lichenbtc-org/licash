@@ -296,13 +296,14 @@ export function AddHub(props: { onDone: () => void; back?: () => void }) {
     <main class="page" data-testid="add-hub">
       <TopBar title="Add a hub" back={props.back} />
       <p class="hint">A hub holds your balance. Add one you trust, by its address or from those announced.</p>
-      <Field label="Hub address">
-        <input value={url} onInput={(e) => setUrl(e.currentTarget.value)} placeholder="https://hub.example" autoComplete="off" spellcheck={false} data-testid="hub-url" />
-      </Field>
-      <div class="actions row inline">
+      {/* The field and its button on one row, its label inside, as Hubs' (Hubs.kt `AddHub`). */}
+      <div class="inline-add">
+        <Field label="Hub address">
+          <input value={url} onInput={(e) => setUrl(e.currentTarget.value)} autoComplete="off" spellcheck={false} data-testid="hub-url" />
+        </Field>
         <Button label="Add" kind="quiet" onClick={() => add(url)} disabled={!url.trim()} testid="add-hub-button" />
-        <Button label="Find hubs" kind="quiet" onClick={find} testid="find-hubs" />
       </div>
+      <Button label="Find hubs" kind="text" onClick={find} testid="find-hubs" />
       {failure ? <Problem title="Couldn't add the hub" failure={failure} /> : null}
       {found ? (
         <Group title="Announced">

@@ -139,8 +139,7 @@ export function Toggle(props: {
     <div class="entry toggle">
       {props.icon ? <Tile icon={props.icon} /> : null}
       <label class="entry-text">
-        <span class="entry-title">{props.title}</span>
-        {props.sub ? <span class="entry-sub wrap">{props.sub}</span> : null}
+        {/* The switch first, so the label is its: the (i) beside the title is a button, and would be taken for it. */}
         <input
           type="checkbox"
           role="switch"
@@ -149,8 +148,12 @@ export function Toggle(props: {
           onChange={(e) => props.set(e.currentTarget.checked)}
           data-testid={props.testid}
         />
+        <span class="entry-title">
+          {props.title}
+          {props.means ? <Info title={props.title} text={props.means} /> : null}
+        </span>
+        {props.sub ? <span class="entry-sub wrap">{props.sub}</span> : null}
       </label>
-      {props.means ? <Info title={props.title} text={props.means} /> : null}
     </div>
   );
 }
@@ -434,8 +437,10 @@ export function AmountField(props: { value: string; set: (value: string) => void
 
 /** A labelled text field of a form. */
 export function Field(props: { label: string; children: JSX.Element; hint?: string }) {
+  // The label is inside the field while it is empty and not focused, on its border once not (an outlined field, Android's).
+  const filled = Boolean((props.children.props as { value?: unknown } | undefined)?.value);
   return (
-    <label class="field">
+    <label class={filled ? "field filled" : "field"}>
       <span class="field-label">{props.label}</span>
       {props.children}
       {props.hint ? <span class="hint">{props.hint}</span> : null}

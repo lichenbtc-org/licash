@@ -1984,15 +1984,15 @@ textarea:focus {
   pointer-events: auto;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   max-width: min(100%, 480px);
-  padding: 10px 20px 10px 14px;
+  padding: 10px 20px 10px 12px;
   border: none;
-  border-radius: 20px;
+  border-radius: 24px;
   background: var(--primary-c);
   color: var(--on-primary-c);
-  font-weight: 600;
+  font-weight: 500;
   text-align: left;
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
 }
@@ -2578,9 +2578,11 @@ textarea.dropping {
   padding: 12px 0;
 }
 
-.inline-add input {
+.inline-add > input,
+.inline-add > .field {
   flex: 1;
   min-width: 0;
+  margin-top: 0;
 }
 
 .inline-add .button {
@@ -2603,6 +2605,15 @@ textarea.dropping {
 
 .receive-body > .qr-card {
   margin-bottom: 12px;
+}
+
+/* A desktop is not tall: the code is smaller there, so Amount and Copy stay in the window. */
+@media (min-width: 960px) {
+  .receive-body > .qr-card,
+  .receive-body > div > .qr-card {
+    width: min(100%, 240px);
+    padding: 12px;
+  }
 }
 
 .receive-body .address-label {
@@ -2702,4 +2713,97 @@ textarea.dropping {
 
 .amount-field {
   margin: 32px 0 4px;
+}
+
+/* ---- U17: forms as Android draws them (outlined fields, their label inside), the (i) beside a title ---- */
+
+.page,
+body {
+  --surround: var(--bg);
+}
+
+.card {
+  --surround: var(--card);
+}
+
+.sheet {
+  --surround: var(--sheet);
+}
+
+.field {
+  --rest: 16px;
+  position: relative;
+  gap: 4px;
+}
+
+.card > .field {
+  --rest: 28px;
+}
+
+.field > .field-label {
+  position: absolute;
+  left: 12px;
+  top: var(--rest);
+  z-index: 1;
+  max-width: calc(100% - 24px);
+  padding: 0 4px;
+  font-size: 16px;
+  line-height: 24px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transition: top 0.12s, font-size 0.12s, line-height 0.12s;
+}
+
+.field:focus-within > .field-label,
+.field.filled > .field-label {
+  top: calc(var(--rest) - 25px);
+  font-size: 12px;
+  line-height: 16px;
+  background: var(--surround);
+}
+
+/* The label stands where a placeholder would: that one shows once the label has moved. */
+.field:not(:focus-within):not(.filled) input::placeholder,
+.field:not(:focus-within):not(.filled) textarea::placeholder {
+  color: transparent;
+}
+
+.field > .hint {
+  padding: 0 16px;
+}
+
+.toggle .entry-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Plain text on the page, above what it is of: a page's intro (Android's `Say`). */
+.intro {
+  margin: 16px 4px 0;
+  line-height: 28px;
+  color: var(--on-var);
+  overflow-wrap: anywhere;
+}
+
+/* A small tonal button under its field, from the start, not the width of the page (Android's Add and Import). */
+.stack > .button.small {
+  align-self: flex-start;
+  border-radius: 20px;
+  padding: 0 20px;
+}
+
+.field-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+}
+
+/* A field and its button on one row. */
+.field-row .field {
+  flex: 1;
+  margin-top: 0;
 }
