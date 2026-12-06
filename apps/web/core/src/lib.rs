@@ -98,6 +98,12 @@ mod wire;
 mod clock;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 mod fetch;
+#[cfg(feature = "vaults")]
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
+mod garble;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 mod nostr_ops;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]

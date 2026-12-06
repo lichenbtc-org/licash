@@ -40,6 +40,14 @@ thiserror = "2"
 url = "2"
 zeroize = { version = "1", features = ["derive"] }
 
+# The holder's garbling, apart from the wallet's worker (src/garble.rs): not
+# built into the page until its vaults are.
+anyhow = { version = "1", optional = true }
+licash-contracts = { path = "../../contracts", default-features = false, optional = true }
+
+[features]
+vaults = ["dep:anyhow", "dep:licash-contracts"]
+
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1.54", features = ["rt", "macros"] }
@@ -73,7 +81,10 @@ web-sys = { version = "0.3", features = [
   "RequestMode",
   "Response",
   "WebSocket",
+  "Worker",
   "WorkerGlobalScope",
+  "WorkerLocation",
+  "WorkerNavigator",
 ] }
 
 [profile.release]

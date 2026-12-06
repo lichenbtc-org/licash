@@ -128,6 +128,12 @@ jobs:
         env:
           CC_wasm32_unknown_unknown: clang
         run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+      # The same with the `vaults` feature, the garbling workers' code
+      # (src/garble.rs), which the page is not built with yet.
+      - working-directory: apps/web/core
+        env:
+          CC_wasm32_unknown_unknown: clang
+        run: cargo clippy --locked --features vaults --target wasm32-unknown-unknown -- -D warnings
       # The contracts' holder side (apps/contracts without its `node`
       # feature, the hub's) and the timer the SDK's wallet waits on, for
       # the browser: kept building there for the web wallet's vaults. Built
