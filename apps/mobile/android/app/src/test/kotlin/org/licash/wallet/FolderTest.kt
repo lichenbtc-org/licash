@@ -16,6 +16,18 @@ import org.junit.Test
 class FolderTest {
     private fun scratch(): File = Files.createTempDirectory("folder").toFile().apply { deleteOnExit() }
 
+    @Test fun aListingPastTheMostIsRefusedReadingNoFurther() {
+        assertEquals(listOf(2, 4, 6), atMost(3, sequenceOf(1, 2, 3)) { it * 2 })
+        var read = 0
+        val endless = generateSequence(0) { read += 1; it + 1 }
+        try {
+            atMost(MOST_BACKUP_FILES, endless) { it }
+            fail("an endless listing was taken")
+        } catch (_: IOException) {
+        }
+        assertTrue("read $read", read <= MOST_BACKUP_FILES)
+    }
+
     @Test fun aStreamOfAtMostTheLimitIsCopiedWhole() {
         val to = File(scratch(), "a.lcb")
         val bytes = ByteArray(20_000) { it.toByte() }

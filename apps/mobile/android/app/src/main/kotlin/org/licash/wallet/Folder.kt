@@ -25,13 +25,13 @@ internal class Folder private constructor(
     private val uri: Uri get() = DocumentsContract.buildDocumentUriUsingTree(tree, id)
 
     /** Its own name. */
-    fun name(): String? = query(uri).firstOrNull()?.name
+    fun name(): String? = query(uri, 1).firstOrNull()?.name
 
     /**
      * What it holds: an error if more than `most`, the rest never read, as
      * a folder's provider may list without end.
      */
-    fun children(most: Int = Int.MAX_VALUE): List<Child> =
+    fun children(most: Int = MOST_BACKUP_FILES): List<Child> =
         query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), most)
 
     /** The folder `name` in it, if there. */
@@ -53,7 +53,7 @@ internal class Folder private constructor(
         delete(name)
         val made = DocumentsContract.createDocument(resolver, uri, "application/octet-stream", name)
             ?: throw IOException("$name could not be made")
-        val named = query(made).firstOrNull()
+        val named = query(made, 1).firstOrNull()
         if (named?.name != name) {
             // The provider named it otherwise: no file of ours under another name.
             DocumentsContract.deleteDocument(resolver, made)
@@ -61,7 +61,7 @@ internal class Folder private constructor(
         }
         val out = resolver.openOutputStream(made, "w") ?: throw IOException("$name cannot be written")
         out.use { o -> from.inputStream().use { it.copyTo(o) } }
-        val written = query(made).firstOrNull()?.bytes
+        val written = query(made, 1).firstOrNull()?.bytes
         if (written != null && written >= 0 && written != from.length()) {
             throw IOException("$name written in part: $written of ${from.length()} bytes")
         }
@@ -88,7 +88,7 @@ internal class Folder private constructor(
         }
     }
 
-    private fun query(of: Uri, most: Int = Int.MAX_VALUE): List<Child> {
+    private fun query(of: Uri, most: Int): List<Child> {
         val columns = arrayOf(
             Document.COLUMN_DOCUMENT_ID,
             Document.COLUMN_DISPLAY_NAME,
@@ -97,18 +97,13 @@ internal class Folder private constructor(
         )
         val cursor = resolver.query(of, columns, null, null, null) ?: throw IOException("the folder cannot be read")
         return cursor.use { c ->
-            buildList {
-                while (c.moveToNext()) {
-                    if (size >= most) throw IOException("the folder holds more than $most files")
-                    add(
-                        Child(
-                            id = c.getString(0),
-                            name = c.getString(1) ?: "",
-                            bytes = if (c.isNull(2)) -1 else c.getLong(2),
-                            dir = c.getString(3) == Document.MIME_TYPE_DIR,
-                        ),
-                    )
-                }
+            atMost(most, generateSequence { if (c.moveToNext()) c else null }) {
+                Child(
+                    id = it.getString(0),
+                    name = it.getString(1) ?: "",
+                    bytes = if (it.isNull(2)) -1 else it.getLong(2),
+                    dir = it.getString(3) == Document.MIME_TYPE_DIR,
+                )
             }
         }
     }
@@ -144,8 +139,23 @@ internal fun roomFor(usable: Long, most: Long): Long = minOf(most, (usable - KEE
 /** Bytes left free on the phone whatever a folder's files take ([roomFor]). */
 internal const val KEEP_FREE = 256L * 1024 * 1024
 
-/** The most files a backup folder may list for a restore to look through it. */
+/**
+ * The most entries a folder may list for the app to look through it, to
+ * back up into it, find in it, delete from it or restore from it: past it,
+ * the folder is refused whole, and nothing in it deleted.
+ */
 internal const val MOST_BACKUP_FILES = 4096
+
+/**
+ * Each of `rows` made into what `each` makes of it, `most` at most: an
+ * error past it, the rest never read.
+ */
+internal fun <R, T> atMost(most: Int, rows: Sequence<R>, each: (R) -> T): List<T> = buildList {
+    for (row in rows) {
+        if (size >= most) throw IOException("the folder holds more than $most files")
+        add(each(row))
+    }
+}
 
 /**
  * `input` copied `to`, if it holds at most `most` bytes: else, or failing,

@@ -910,7 +910,9 @@ fallback address. The app has no screen for it yet.
   the folder once, and while one cannot be read (cut short, still syncing,
   of a newer app) it deletes no contract state, the folder growing by each
   state written meanwhile; deleting that snapshot ends it. Contract work
-  under way delays a backup until it is done.
+  under way delays a backup until it is done. A folder listing more than
+  4,096 entries is not backed up into, and nothing in it is deleted, until
+  it lists fewer.
 - **Restore**, from the first screen: from a backup folder (with the
   recovery words, the newest snapshot that restores whole, its date shown,
   and told when newer ones there do not, as when still syncing, or when
