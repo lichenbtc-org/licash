@@ -283,7 +283,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
       </button>
       {step ? <progress class="bar" value={step.done} max={SETUP_STEPS} aria-label="Setting up" /> : null}
       {before ? (
-        <p class="hint error" data-testid="open-before">
+        <p class="hint error vault-note" data-testid="open-before">
           {before}
         </p>
       ) : null}

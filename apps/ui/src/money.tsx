@@ -378,7 +378,7 @@ function HubHeld(props: { url: string; protect: boolean }) {
         </>
       ) : null}
       <Group>
-        <Entry title="About this hub" sub="Its fees and what it offers" icon="bank" onClick={() => router.push({ page: "settings", sub: hubSub(props.url) })} testid="hub-terms" />
+        <Entry title="Fees and limits" sub="Its fees and what it offers" icon="bank" onClick={() => router.push({ page: "settings", sub: hubSub(props.url) })} testid="hub-terms" />
         {canMove ? <Entry title="Move to another hub" icon="swap" onClick={() => setMoving(true)} testid="move" /> : null}
       </Group>
       {moving && holding ? (

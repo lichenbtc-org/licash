@@ -121,4 +121,17 @@ export const scenariosU25: Record<string, Scenario> = {
       if (cut.length) throw new Error(`cut at 360 px with ${choice} chosen: ${cut.join(", ")}`);
     }
   }),
+  // Settings, Advanced: the block explorer links go to, one that a link would run refused.
+  "settings-explorer-problem": from("settings-advanced", () => ({}), async (page) => {
+    await scenarios["settings-advanced"]!.script!(page);
+    await page.getByTestId("explorer-choice").fill("javascript:alert(1)");
+    await page.getByTestId("explorer-problem").waitFor();
+    if (await page.getByTestId("explorer-save").isEnabled()) throw new Error("Save is on for an address that is no web address");
+    await page.getByTestId("explorer-choice").fill("https://explorer.example.org/");
+    await page.getByTestId("explorer-problem").waitFor({ state: "detached" });
+    await page.getByTestId("explorer-choice").press("Enter");
+    // Enter pressed the one button beside the field.
+    await page.waitForFunction(() => document.querySelector('[data-testid="explorer-save"]')?.textContent === "Saved", undefined, { timeout: 3000 });
+    await page.getByTestId("explorer-choice").scrollIntoViewIfNeeded();
+  }),
 };

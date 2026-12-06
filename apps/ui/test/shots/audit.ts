@@ -1,5 +1,5 @@
 // What a screenshot does not say: `bun test/shots/audit.ts [--keys] [scenario...]`
-// loads each scenario at desktop sizes (1280x800, 1440x900, 1920x1080) and lists
+// loads each scenario at desktop sizes (1280x800, 1440x900, 1920x1080; --phone: 390 and 360 px) and lists
 //   - text running outside its box or the window, or cut with no ellipsis;
 // and, with --keys, on its end state:
 //   - what can be pressed or typed in and cannot be reached with Tab;
@@ -21,12 +21,18 @@ const server = Bun.serve({
   },
 });
 
-const sizes = [
-  { name: "1280x800", width: 1280, height: 800 },
-  { name: "1440x900", width: 1440, height: 900 },
-  { name: "1920x1080", width: 1920, height: 1080 },
-];
 const args = process.argv.slice(2);
+// `--phone`: the narrowest phone instead (390 px, 360 px), where a label may be cut.
+const sizes = args.includes("--phone")
+  ? [
+      { name: "390x844", width: 390, height: 844 },
+      { name: "360x740", width: 360, height: 740 },
+    ]
+  : [
+      { name: "1280x800", width: 1280, height: 800 },
+      { name: "1440x900", width: 1440, height: 900 },
+      { name: "1920x1080", width: 1920, height: 1080 },
+    ];
 const keys = args.includes("--keys");
 const wanted = args.filter((a) => !a.startsWith("--"));
 const names = Object.keys(scenarios).filter((n) => !wanted.length || wanted.includes(n));
@@ -46,6 +52,15 @@ function overflows(): string[] {
     // Not on screen: pictures, what is hidden, and what only a screen reader reads.
     if (el.closest("svg, [aria-hidden='true'], .pull-mark, .sr")) continue;
     if (style.position === "fixed" && rect.right <= 0) continue;
+    // A row that scrolls sideways (its own overflow) is meant to go past the window.
+    const scrolls = (() => {
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        const o = getComputedStyle(p).overflowX;
+        if (o === "auto" || o === "scroll") return true;
+      }
+      return false;
+    })();
+    if (scrolls) continue;
     if (rect.right > innerWidth + 1 || rect.left < -1) {
       found.push(`outside the window: ${describe(el)}`);
       continue;
@@ -79,7 +94,7 @@ for (const name of names) {
       await page.waitForFunction(() => !document.querySelector('[data-playing="true"]'));
       await page.waitForTimeout(150);
       for (const found of [...new Set(await page.evaluate(overflows))].slice(0, 4)) note(name, size.name, found);
-      if (keys && size.name === "1280x800") {
+      if (keys && size === sizes[0]) {
         const sheet = await page.evaluate(() => !!document.querySelector(".sheet, [role=dialog]"));
         const labels = await page.evaluate((selector) => {
           const visible = (el: Element) => {

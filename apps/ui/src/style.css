@@ -1057,6 +1057,7 @@ textarea:focus {
 
 .qr-card {
   width: min(100%, 320px);
+  margin-inline: auto;
   padding: 16px;
   border-radius: 24px;
   background: #fff;
@@ -2626,12 +2627,20 @@ textarea.dropping {
   margin-bottom: 12px;
 }
 
-/* A desktop is not tall: the code is smaller there, so Amount and Copy stay in the window. */
+/* A desktop's window is wide and may be tall: the code is not stretched to fill it, and Amount and Copy follow it, as wide as the column they are under, not pinned to the foot of the window. */
 @media (min-width: 960px) {
+  .receive-body {
+    flex: none;
+  }
   .receive-body > .qr-card,
   .receive-body > div > .qr-card {
-    width: min(100%, 240px);
+    width: min(100%, 260px);
     padding: 12px;
+  }
+  .receive-body + .actions {
+    align-self: center;
+    width: min(100%, 380px);
+    padding-top: 24px;
   }
 }
 
@@ -2668,6 +2677,12 @@ textarea.dropping {
   flex-direction: column;
   align-items: center;
   margin-top: 4px;
+}
+
+.receive-text-actions .button {
+  width: auto;
+  justify-content: center;
+  text-align: center;
 }
 
 .receive-says {
@@ -3167,4 +3182,19 @@ body {
 
 .storage-risk p {
   margin: 0;
+}
+
+/* ---- U25: desktop polish ---- */
+
+/* What a card says under its head, level with the head's own text. */
+.vault > .vault-note {
+  margin: 0;
+  padding: 0 16px 10px;
+  text-align: left;
+}
+
+/* Nothing yet, in the column of recent activity: where the list would start, not in the middle. */
+.home-recent .empty {
+  text-align: left;
+  padding: 8px 4px;
 }

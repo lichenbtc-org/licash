@@ -115,3 +115,37 @@ export function writeExitMarginDays(store: Store | null, days: number): void {
 
 /** `days` as blocks: Bitcoin's 144 a day on every network, counted in blocks like the vaults' own (Safety.kt `exitMarginBlocks`). */
 export const exitMarginBlocks = (days: number): number => days * BLOCKS_PER_DAY;
+
+// ---- The block explorer (Prefs.kt `explorer`) ----
+
+const EXPLORER_KEY = "licash.explorer";
+
+/** What was chosen: "default" (the network's own), a web address, or "" for none. */
+export function explorerChoice(store: Store | null): string {
+  try {
+    return store?.getItem(EXPLORER_KEY)?.trim() ?? "default";
+  } catch {
+    return "default";
+  }
+}
+
+export function writeExplorerChoice(store: Store | null, choice: string): void {
+  try {
+    store?.setItem(EXPLORER_KEY, choice.trim());
+  } catch {
+    // No storage (a private window): it holds until the page is closed, not after.
+  }
+}
+
+/** Why `choice` is no explorer to link to, or null: "default" and none (empty) are, and an address of http or https; nothing else, as a link is opened from the page. */
+export function explorerProblem(choice: string): string | null {
+  const c = choice.trim();
+  if (c === "" || c === "default") return null;
+  try {
+    const url = new URL(c);
+    if ((url.protocol === "https:" || url.protocol === "http:") && url.host) return null;
+  } catch {
+    // Not an address.
+  }
+  return "Type default, an address starting with https://, or nothing for no links.";
+}

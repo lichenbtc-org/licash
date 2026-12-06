@@ -12,6 +12,7 @@ import { failureOf } from "./core";
 import { sat, shortHost } from "./format";
 import { Button, Entry, Field, Group, Host, Info, Line, Problem, Say, Sheet, Step, Toggle, TopBar } from "./parts";
 import { useNotify } from "./notify";
+import { ExplorerChoice } from "./explorer";
 import { RecoverySafety } from "./recovery-safety";
 import { StorageBanner } from "./storage-banner";
 import { useAdvanced } from "./prefs";
@@ -410,6 +411,7 @@ function Advanced() {
         <RenewLimit />
       </Group>
       {core.caps.vaults ? <RecoverySafety /> : null}
+      <ExplorerChoice />
       {state?.problem ? <Problem title="Something is wrong" failure={state.problem} /> : null}
       {core.kind === "desktop" ? <DeleteWallet /> : null}
     </>

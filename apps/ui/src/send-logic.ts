@@ -3,6 +3,7 @@
 // linked. After Android's Send.kt; the words are Android's.
 
 import { msat, msatExact, sat, shortHost } from "./format";
+import { explorerChoice, explorerProblem, pageStore } from "./prefs";
 import type { Balance, Failure, Hub, LnurlPay, Network, PayoutQuote } from "./types";
 
 /** What opens Send: a hub to cash out of, a payment link, this wallet's own address it pays. */
@@ -83,10 +84,14 @@ export function payoutOffer(o: PayoutQuote, current: string): Offer {
 }
 
 /**
- * The base of the block explorer of `network`, as Android links it: none
- * for a network of tests of one's own.
+ * The base of the block explorer of `network`, as Android links it: the one
+ * chosen in Settings (an address, or none), else the network's own, none for
+ * a network of tests of one's own.
  */
-export function explorerBase(network: Network | null): string | null {
+export function explorerBase(network: Network | null, choice: string = explorerChoice(pageStore())): string | null {
+  const chosen = choice.trim();
+  if (chosen === "") return null;
+  if (chosen !== "default") return explorerProblem(chosen) === null ? chosen.replace(/\/+$/, "") : null;
   switch (network) {
     case "bitcoin":
       return "https://mempool.space";
