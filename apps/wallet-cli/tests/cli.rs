@@ -3080,6 +3080,27 @@ fn owners_top_up_a_bridge_and_connect_apps_on_the_command_line() {
         connected["connection"]["permissions"],
         serde_json::json!(["receive"])
     );
+    assert!(connected["connection"].get("budget").is_none());
+    // A connection that may pay is held to 10,000 sat a week unless told
+    // otherwise.
+    let paying = json(&alice, &["bridge", "connect", "Wallet app", "--pay"]);
+    assert_eq!(
+        paying["connection"]["budget"],
+        serde_json::json!({"amount": 10_000_000, "period": "weekly"})
+    );
+    let own = json(
+        &alice,
+        &[
+            "bridge", "connect", "Own", "--pay", "--budget", "2.5", "--period", "month",
+        ],
+    );
+    assert_eq!(
+        own["connection"]["budget"],
+        serde_json::json!({"amount": 2_500, "period": "monthly"})
+    );
+    let help = ok(wallet(&alice, &["bridge", "connect", "--help"], None));
+    assert!(help.contains("[default: 10000]"), "{help}");
+    assert!(help.contains("[default: week]"), "{help}");
     failed(
         wallet(&alice, &["bridge", "connect", "Nothing"], None),
         1,

@@ -58,7 +58,10 @@ private const val EXPORT_MEANS =
         "Its notes come to this phone, for a recovery of your vault with its hub to claim " +
         "should the hub stop cooperating, within what your own notes leave of the vault's cap."
 
-/** The budget periods an app's budget starts again after, as chosen. */
+/** What an app that pays may spend each week unless its owner says otherwise, in sat. */
+internal const val DEFAULT_APP_BUDGET_SAT = "10000"
+
+/** The budget periods an app's budget starts again after, as chosen (the week by default). */
 internal val PERIODS = listOf(
     BudgetPeriod.DAILY to "Day",
     BudgetPeriod.WEEKLY to "Week",
@@ -495,7 +498,7 @@ private fun ConnectApp(engine: Engine, url: String, done: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var pay by remember { mutableStateOf(true) }
     var receive by remember { mutableStateOf(true) }
-    var budget by remember { mutableStateOf("") }
+    var budget by remember { mutableStateOf(DEFAULT_APP_BUDGET_SAT) }
     var period by remember { mutableStateOf(1) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -508,12 +511,13 @@ private fun ConnectApp(engine: Engine, url: String, done: () -> Unit) {
                 Field(name, "App name", "app-name") { name = it }
                 Toggle("Pays", pay) { pay = it }
                 Toggle("Is paid", receive) { receive = it }
-                Field(budget, "Budget, sat (optional)", "app-budget", KeyboardType.Decimal) { budget = it }
-                if (budget.isNotBlank()) {
+                if (pay) {
+                    Field(budget, "Budget, sat (blank: $DEFAULT_APP_BUDGET_SAT)", "app-budget", KeyboardType.Decimal) { budget = it }
                     Segmented(PERIODS.map { it.second }, period, Modifier.fillMaxWidth().padding(vertical = 8.dp)) { period = it }
                 }
-                val typedBudget = if (budget.isBlank()) null else msatOf(budget)
-                val ready = name.isNotBlank() && (pay || receive) && (budget.isBlank() || typedBudget != null)
+                // Never unlimited: blank is the default, which the bridge applies as well.
+                val typedBudget = if (pay) msatOf(budget.ifBlank { DEFAULT_APP_BUDGET_SAT }) else null
+                val ready = name.isNotBlank() && (pay || receive) && (!pay || typedBudget != null)
                 BigButton("Connect", Modifier.fillMaxWidth().padding(top = 8.dp).testTag("connect"), enabled = ready && !busy, busy = busy) {
                     busy = true
                     val terms = AppTerms(name.trim(), pay, receive, null, typedBudget, PERIODS[period].first, null)

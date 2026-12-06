@@ -51,10 +51,12 @@ pub enum BridgeCommand {
         /// The most one payment may be, in sat, fees included.
         #[arg(long)]
         max_payment: Option<Msat>,
-        /// The most it pays in each --period, in sat, fees included.
-        #[arg(long)]
-        budget: Option<Msat>,
-        #[arg(long, value_enum, default_value_t = Every::Day, requires = "budget")]
+        /// The most it pays in each --period, in sat, fees included. Only
+        /// a connection that may pay has one.
+        #[arg(long, default_value = "10000")]
+        budget: Msat,
+        /// How often the budget starts again; `never` makes it a total.
+        #[arg(long, value_enum, default_value_t = Every::Week)]
         period: Every,
         /// Draw the URI as a QR code, on a terminal.
         #[arg(long)]
@@ -235,8 +237,8 @@ pub async fn run(wallet: &Wallet<Http>, command: BridgeCommand, json: bool) -> a
                 name,
                 permissions,
                 max_payment: max_payment.map(Msat::msat),
-                budget: budget.map(|amount| Budget {
-                    amount: amount.msat(),
+                budget: pay.then(|| Budget {
+                    amount: budget.msat(),
                     period: period.into(),
                 }),
                 expires_at: None,

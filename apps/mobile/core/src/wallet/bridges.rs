@@ -125,6 +125,8 @@ pub struct AppTerms {
     pub pay: bool,
     pub receive: bool,
     pub max_payment_msat: Option<u64>,
+    /// None: for an app that pays, the bridge's default of 10,000 sat a
+    /// week (whatever `period` says), never unlimited.
     pub budget_msat: Option<u64>,
     pub period: BudgetPeriod,
     pub expires_at: Option<i64>,

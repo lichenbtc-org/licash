@@ -707,6 +707,52 @@ async fn a_payment_under_way_counts_toward_the_most_an_account_holds() {
     net.bridge.top_up(&owner, 20_000).await.unwrap();
 }
 
+/// A connection that may pay is never unlimited unless its owner says so:
+/// without a budget it gets 10,000 sat a week; one that only receives has
+/// none to spend; a budget asked for is kept, `Never` included.
+#[tokio::test]
+async fn a_paying_connection_without_a_budget_gets_ten_thousand_sat_a_week() {
+    let net = Net::new(false).await;
+    let owner = net.owner(50_000).await;
+    let budget_of = |permissions: &[Permission], budget| {
+        net.bridge
+            .connect(&owner, &connect(permissions, budget))
+            .unwrap()
+            .connection
+            .budget
+    };
+    let default = Budget {
+        amount: 10_000_000,
+        period: Period::Weekly,
+    };
+    assert_eq!(bridge::DEFAULT_BUDGET, default);
+    assert_eq!(budget_of(&[Permission::Pay], None), Some(default));
+    assert_eq!(
+        budget_of(&[Permission::Pay, Permission::Receive], None),
+        Some(default)
+    );
+    assert_eq!(budget_of(&[Permission::Receive], None), None);
+    let own = Budget {
+        amount: 5_000,
+        period: Period::Monthly,
+    };
+    assert_eq!(budget_of(&[Permission::Pay], Some(own)), Some(own));
+    let unlimited = Budget {
+        amount: 1,
+        period: Period::Never,
+    };
+    assert_eq!(
+        budget_of(&[Permission::Pay], Some(unlimited)),
+        Some(unlimited)
+    );
+    // Kept as made.
+    let listed = &net.bridge.account(&owner).unwrap().connections;
+    assert_eq!(
+        listed.iter().filter(|c| c.budget == Some(default)).count(),
+        2
+    );
+}
+
 #[tokio::test]
 async fn nwc_pays_within_its_connections_budget_in_either_cipher() {
     let net = Net::new(false).await;

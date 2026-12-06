@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { charge, paying, percent, span } from "../src/format";
-import { appWords, needsScript, rulesOf, rulesWords } from "../src/settings-apps";
+import { appBudget, appWords, DEFAULT_APP_BUDGET_SAT, needsScript, rulesOf, rulesWords } from "../src/settings-apps";
 import { aboutHub, hubSub, noRoom, raises } from "../src/settings-hubs";
 import { bitcoinStatus, titleOf, torWord } from "../src/settings";
 import { SLIDES } from "../src/tour";
@@ -91,6 +91,19 @@ describe("connected apps", () => {
     expect(appWords({ ...app, pay: false, receive: true })).toBe("Is paid");
     expect(appWords({ ...app, receive: true })).toBe("Pays and is paid");
     expect(appWords({ ...app, revoked: true })).toBe("Revoked");
+    const budgeted = { ...app, budget_msat: 100_000, spent_msat: 20_000 };
+    expect(appWords({ ...budgeted, period: "weekly" })).toBe("Pays, 20 sat of 100 sat a week");
+    expect(appWords({ ...budgeted, period: "never" })).toBe("Pays, 20 sat of 100 sat");
+  });
+
+  test("connects an app that pays with 10,000 sat a week unless another budget is typed, never unlimited", () => {
+    expect(DEFAULT_APP_BUDGET_SAT).toBe("10000");
+    expect(appBudget(true, DEFAULT_APP_BUDGET_SAT, "weekly")).toEqual({ budget_msat: 10_000_000, period: "weekly" });
+    expect(appBudget(true, "  ", "weekly")).toEqual({ budget_msat: 10_000_000, period: "weekly" });
+    expect(appBudget(true, "500", "daily")).toEqual({ budget_msat: 500_000, period: "daily" });
+    expect(appBudget(true, "lots", "weekly")).toBeNull();
+    expect(appBudget(true, "0", "weekly")).toBeNull();
+    expect(appBudget(false, "", "weekly")).toEqual({ budget_msat: null, period: "weekly" });
   });
 
   test("asks which address a cold key is for only when an extended key does not say", () => {

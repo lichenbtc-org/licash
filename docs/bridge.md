@@ -172,8 +172,12 @@ the bridge pay an invoice of its own.
 
 Each app gets a connection: a `nostr+walletconnect://` URI shown once, with
 its own key, the methods it may use (paying, receiving, or both), the most
-one payment may be and a budget per day, week, month, year or in all. The
-bridge answers `pay_invoice`, `make_invoice`, `lookup_invoice`,
+one payment may be and a budget per day, week, month, year or in all. A
+connection that may pay and is made without a budget gets 10,000 sat a
+week (the bridge applies it, so any client is covered; the wallet's
+`bridge connect` and apps offer it as the default); its owner may set
+another, a large one included. One that only receives has none. Existing
+connections keep what they have. The bridge answers `pay_invoice`, `make_invoice`, `lookup_invoice`,
 `list_transactions`, `get_balance` and `get_info`, encrypted with NIP-44
 or NIP-04 as the request was, and publishes its info event hourly. A
 payment reserves its amount and the most fee first; what it did not spend

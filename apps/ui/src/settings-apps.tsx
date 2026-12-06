@@ -8,7 +8,7 @@ import { useAction } from "./action";
 import { useAnswer, useCore } from "./app";
 import { host, msat, parseSats, sat, shortHost } from "./format";
 import { URI_COPIED } from "./secret-copy";
-import { Button, Copy, Entry, Field, Group, Line, Problem, Qr, Say, Sheet, Toggle } from "./parts";
+import { Button, Copy, Entry, Field, Group, Line, Problem, Qr, Say, Segmented, Sheet, Toggle } from "./parts";
 import { useAdvanced } from "./prefs";
 import { ExportSheet, UnfreezeSheet } from "./settings-hubs";
 import type {
@@ -17,6 +17,7 @@ import type {
   BridgeAccount,
   BridgeApp,
   BridgeTopUp,
+  BudgetPeriod,
   ColdStorage,
   ConnectedApp,
   ExportedNotes,
@@ -43,8 +44,33 @@ export const bridgeName = (bridge: Pick<Bridge, "name" | "url">) => bridge.name?
 /** What an app may do, in a word or three (Android's `appWords`). */
 export function appWords(app: BridgeApp): string {
   if (app.revoked) return "Revoked";
-  if (app.pay && app.receive) return "Pays and is paid";
-  return app.pay ? "Pays" : "Is paid";
+  const may = app.pay && app.receive ? "Pays and is paid" : app.pay ? "Pays" : "Is paid";
+  if (app.budget_msat === null) return may;
+  const per = app.period ? PER[app.period] : "";
+  return `${may}, ${msat(app.spent_msat)} of ${msat(app.budget_msat)}${per}`;
+}
+
+const PER: Record<BudgetPeriod, string> = { daily: " a day", weekly: " a week", monthly: " a month", yearly: " a year", never: "" };
+
+/** What an app that pays may spend each period unless its owner says otherwise, in sat (the bridge applies the same). */
+export const DEFAULT_APP_BUDGET_SAT = "10000";
+
+/** The periods to choose for an app's budget, the week first chosen. */
+const APP_PERIODS: { value: BudgetPeriod; label: string }[] = [
+  { value: "daily", label: "Day" },
+  { value: "weekly", label: "Week" },
+  { value: "monthly", label: "Month" },
+];
+
+/**
+ * The budget an app is connected with: none for one that only receives;
+ * else the typed sat, blank meaning the default. Never unlimited. Null
+ * when what is typed is no amount.
+ */
+export function appBudget(pay: boolean, typed: string, period: BudgetPeriod): { budget_msat: number | null; period: BudgetPeriod } | null {
+  if (!pay) return { budget_msat: null, period };
+  const sats = parseSats(typed.trim() || DEFAULT_APP_BUDGET_SAT);
+  return sats === null ? null : { budget_msat: sats * 1000, period };
 }
 
 /** What top-up rules say, in a line (Android's `rulesWords`). */
@@ -416,12 +442,13 @@ function ConnectApp(props: { url: string; close: () => void }) {
   const [name, setName] = useState("");
   const [pay, setPay] = useState(true);
   const [receive, setReceive] = useState(false);
-  const [budget, setBudget] = useState("");
+  const [budget, setBudget] = useState(DEFAULT_APP_BUDGET_SAT);
+  const [period, setPeriod] = useState<BudgetPeriod>("weekly");
   const [made, setMade] = useState<ConnectedApp | null>(null);
   const [uriCopied, setUriCopied] = useState(false);
   const { failure, run } = useAction();
-  const budgetSats = budget.trim() ? parseSats(budget) : null;
-  const ready = name.trim() && (pay || receive) && (!budget.trim() || budgetSats !== null);
+  const limit = appBudget(pay, budget, period);
+  const ready = name.trim() && (pay || receive) && limit !== null;
   return (
     <Sheet title="Connect an app" close={props.close}>
       {made ? (
@@ -437,21 +464,19 @@ function ConnectApp(props: { url: string; close: () => void }) {
           <Field label="App name"><input value={name} onInput={(e) => setName(e.currentTarget.value)} data-testid="app-name" /></Field>
           <Toggle title="Pays" on={pay} set={setPay} />
           <Toggle title="Is paid" on={receive} set={setReceive} />
-          <Field label="Budget, sat (optional)"><input inputMode="numeric" value={budget} onInput={(e) => setBudget(e.currentTarget.value)} data-testid="app-budget" /></Field>
+          {pay ? (
+            <>
+              <Field label={`Budget, sat (blank: ${DEFAULT_APP_BUDGET_SAT})`}><input inputMode="numeric" value={budget} onInput={(e) => setBudget(e.currentTarget.value)} data-testid="app-budget" /></Field>
+              <Segmented name="app-period" label="Budget period" chosen={period} choose={setPeriod} options={APP_PERIODS.map((p) => ({ ...p, testid: `app-period-${p.value}` }))} />
+            </>
+          ) : null}
           {failure ? <Problem title="Couldn't connect the app" failure={failure} /> : null}
           <Button
             label="Connect"
             disabled={!ready}
             onClick={async () => {
-              const terms: AppTerms = {
-                name: name.trim(),
-                pay,
-                receive,
-                max_payment_msat: null,
-                budget_msat: budgetSats === null ? null : budgetSats * 1000,
-                period: budgetSats === null ? "never" : "monthly",
-                expires_at: null,
-              };
+              if (!limit) return;
+              const terms: AppTerms = { name: name.trim(), pay, receive, max_payment_msat: null, ...limit, expires_at: null };
               const connected = await run(() => core.call<ConnectedApp>("connect_app", { url: props.url, terms }));
               if (connected) setMade(connected);
             }}

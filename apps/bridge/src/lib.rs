@@ -32,7 +32,9 @@ use std::{
 };
 
 use licash_api::{
-    bridge::{self, Activity, Connect, Connected, Direction, Info, Permission, State},
+    bridge::{
+        self, Activity, Connect, Connected, Direction, Info, Permission, State, DEFAULT_BUDGET,
+    },
     Code, Problem,
 };
 use licash_wallet::{InvoiceState, Lock, LockState, Msat, ReceiveOffer, Transport, Wallet};
@@ -807,14 +809,17 @@ impl<T: Transport> Bridge<T> {
             return Err(Error::Unavailable("the bridge listens on no relay".into()));
         }
         let secret = Keys::generate();
+        let pay = connect.permissions.contains(&Permission::Pay);
         let link = Link {
             key: secret.public_key().to_bytes(),
             account,
             name: name.to_owned(),
-            pay: connect.permissions.contains(&Permission::Pay),
+            pay,
             receive: connect.permissions.contains(&Permission::Receive),
             max_payment: connect.max_payment,
-            budget: connect.budget,
+            // A connection that may pay is never unlimited unless its
+            // owner asks for it, with `Period::Never` or a budget so large.
+            budget: connect.budget.or(pay.then_some(DEFAULT_BUDGET)),
             expires_at: connect.expires_at,
             revoked_at: None,
             created_at: now(),

@@ -1643,6 +1643,22 @@ fn a_phone_tops_up_a_bridge_connects_apps_and_takes_its_notes_back_to_claim() {
             .revoked
     );
 
+    // An app that pays, asking for no budget, gets 10,000 sat a week.
+    let plain = licash_mobile::AppTerms {
+        name: "Plain".into(),
+        pay: true,
+        receive: false,
+        max_payment_msat: None,
+        budget_msat: None,
+        period: licash_mobile::BudgetPeriod::Never,
+        expires_at: None,
+    };
+    let plain = alice.connect_app(url.clone(), plain).unwrap().app;
+    assert_eq!(
+        (plain.budget_msat, plain.period),
+        (Some(10_000_000), Some(licash_mobile::BudgetPeriod::Weekly))
+    );
+
     // Its Lightning Address, named and cleared; kept as the bridge is added
     // again.
     let named = alice

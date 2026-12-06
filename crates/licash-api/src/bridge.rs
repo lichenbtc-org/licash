@@ -234,6 +234,15 @@ pub struct Budget {
     pub period: Period,
 }
 
+/// What a connection that may pay is held to unless its owner sets another
+/// budget: 10,000 sat a week. The bridge applies it to a [`Connect`] with
+/// none, so no client makes a paying connection that is unlimited by
+/// forgetting to ask for a limit.
+pub const DEFAULT_BUDGET: Budget = Budget {
+    amount: 10_000_000,
+    period: Period::Weekly,
+};
+
 /// Make an NWC connection, of a fresh key the bridge draws.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Connect {
@@ -243,6 +252,8 @@ pub struct Connect {
     /// The most one payment may be, fees included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_payment: Option<u64>,
+    /// What it may pay in each period. None means [`DEFAULT_BUDGET`] for a
+    /// connection that may pay; one that only receives has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<Budget>,
     /// Unix seconds.

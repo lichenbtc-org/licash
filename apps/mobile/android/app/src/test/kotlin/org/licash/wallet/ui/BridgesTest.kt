@@ -60,6 +60,13 @@ class BridgesTest {
     }
 
     @Test
+    fun an_app_that_pays_starts_with_ten_thousand_sat_a_week() {
+        assertEquals("10000", DEFAULT_APP_BUDGET_SAT)
+        assertEquals(10_000_000uL, msatOf(DEFAULT_APP_BUDGET_SAT))
+        assertEquals(BudgetPeriod.WEEKLY, PERIODS[1].first)
+    }
+
+    @Test
     fun an_import_says_what_it_added_and_left_out() {
         assertEquals("3 notes worth 100 sat imported", importedWords(ImportedNotes("ab", 3u, 100_000uL, 0u, 0u)))
         assertEquals(
