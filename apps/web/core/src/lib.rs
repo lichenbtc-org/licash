@@ -51,6 +51,11 @@ mod donations;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod fees;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod found;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),
@@ -81,6 +86,11 @@ mod moves;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod offers;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod onion;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),
@@ -92,6 +102,11 @@ mod payouts;
     allow(dead_code)
 )]
 mod stats;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
+mod weblog;
 // Bitcoin: an Esplora over fetch, and the wallet's work on it, tested natively.
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),

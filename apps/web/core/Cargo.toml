@@ -37,6 +37,8 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+# The wallet core's log lines, kept for Settings (src/weblog.rs).
+tracing = "0.1"
 url = "2"
 zeroize = { version = "1", features = ["derive"] }
 

@@ -107,6 +107,26 @@ describe("the web wallet's payment details", () => {
     expect(dispatch).not.toContain(`"recoveries" `);
   });
 
+  test("the web core answers the calls only the desktop host served, each as the host says whether it changes the wallet", async () => {
+    const dispatch = await Bun.file("../web/core/src/worker.rs").text();
+    const host = await Bun.file("../desktop/host/src/lib.rs").text();
+    const calls = [
+      "bitcoin_address", "move_largest_to_licash", "pay_offers", "choose_pay_offer", "renew_limit",
+      "optimize_notes", "optimization_quote", "relearn_hub", "hub_resting_ms", "hub_answers_ms",
+      "fees_raised", "approve_fees", "words_due", "words",
+    ];
+    for (const call of calls) {
+      const flag = host.match(new RegExp(`"${call}" (true|false) \\(`))?.[1];
+      expect(flag).toBeDefined();
+      expect(dispatch).toContain(`"${call}" ${flag} (`);
+    }
+    // Asked outside the wallet's calls on the host, and the web core's `calls!` as the rest.
+    for (const call of ["set_renew_limit", "logs", "export_logs"]) {
+      expect(host).toContain(`"${call}" =>`);
+      expect(dispatch).toContain(`"${call}" false (`);
+    }
+  });
+
   test("Save contact is shown only where contacts are", async () => {
     const page = await Bun.file("src/details.tsx").text();
     expect(page).toContain("activity.from && core.caps.contacts ? <SaveContact");

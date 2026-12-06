@@ -18,16 +18,18 @@ use zeroize::Zeroizing;
 use crate::{
     backups, cold, devices, donations,
     esplora::{self, Esplora},
+    fees,
     fetch::Fetch,
     health::{Bitcoin, Health},
     identities,
     metadata::{self, Metadata, Stored},
     moves,
     nostr_ops::Nostr,
-    onchain,
+    offers, onchain,
     operations::{self as ops, WebWallet},
     payouts,
     views::*,
+    weblog,
 };
 
 const WALLET: &str = "/licash/wallet.sqlite";
@@ -38,6 +40,11 @@ const WALLET: &str = "/licash/wallet.sqlite";
 /// made before identities had room for six.
 const POOL_FILES: u32 = 64;
 const SETTINGS: &str = "/licash/web.sqlite";
+/// The settings kept beside the wallet: whether its words are yet to be
+/// shown (`"1"`, only a wallet made here has it), and the most it pays to
+/// renew notes, in parts per million.
+const WORDS_DUE: &str = "words_due";
+const RENEW_PPM: &str = "renew_ppm";
 const NO_WALLET: &str = "no wallet is open";
 const NO_CHAIN: &str = "no chain source: name one in the settings";
 
@@ -137,6 +144,9 @@ struct Worker {
     donations: Rc<donations::Session>,
     // The chain's height as last read while following payouts: 0 before.
     tip: u32,
+    // The wallet was made here and its words never shown since, as the
+    // settings file says (`WORDS_DUE`): none asked of one that cannot say.
+    words_due: bool,
 }
 
 impl Worker {
@@ -216,11 +226,21 @@ impl Worker {
         self.seed = Some(seed);
         self.user_providers = settings;
         self.forget_looks();
+        self.words_due = false;
         if matches!(self.storage.as_deref(), Some(Storage::Opfs(_))) {
             let chain = metadata::setting(SETTINGS, "chain").ok().flatten();
             self.chain = chain.and_then(|c| esplora::base(&c).ok());
             let birthday = metadata::setting(SETTINGS, "birthday").ok().flatten();
             self.birthday = birthday.and_then(|b| b.parse().ok());
+            // Only a marker says so: a wallet of before it, or a setting
+            // that cannot be read, asks nothing of the person.
+            let due = metadata::setting(SETTINGS, WORDS_DUE).ok().flatten();
+            self.words_due = due.as_deref() == Some("1");
+            // The renew limit kept for this wallet; the wallet's own until set.
+            let renew = metadata::setting(SETTINGS, RENEW_PPM).ok().flatten();
+            if let (Some(ppm), Some(wallet)) = (renew.and_then(|p| p.parse().ok()), &self.wallet) {
+                wallet.set_renew_limit(ppm);
+            }
         }
         // A page reloaded resumes an opening from its last step.
         #[cfg(feature = "vaults")]
@@ -238,7 +258,22 @@ impl Worker {
         self.user_providers.clear();
         self.chain = None;
         self.birthday = None;
+        self.words_due = false;
         self.forget_looks();
+    }
+
+    /// How fast the hub at `url` answered when the rounds last asked, in ms:
+    /// none if it did not, or was not asked yet.
+    fn hub_answers_ms(&self, url: &str) -> Option<u64> {
+        let url = url.trim().trim_end_matches('/').to_owned();
+        self.health.connections(&[url], None).first()?.ms
+    }
+
+    /// The chain's height as far as known, for what the wallet's vaults
+    /// agreed: the last look in blocks, or following payouts.
+    fn known_tip(&self) -> Option<u32> {
+        let scanned = self.scan.as_ref().map_or(0, |s| s.height);
+        Some(scanned.max(self.tip)).filter(|tip| *tip > 0)
     }
 
     /// Forget what the rounds of the wallet that was open found.
@@ -318,6 +353,7 @@ pub async fn storage() -> String {
         return storage.name().into();
     }
     console_error_panic_hook::set_once();
+    weblog::install();
     #[cfg(feature = "vaults")]
     crate::vault::install();
     // Initialize SQLite's built-in memory VFS before making OPFS default.
@@ -586,7 +622,62 @@ fn make_wallet(
         }
     };
     WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed, settings));
+    if words.is_none() {
+        words_to_save();
+    }
     Ok(())
+}
+
+/// The wallet just made here has words the person has yet to see: kept, as
+/// the desktop host keeps it, until they are shown ([`words_shown`]). Not
+/// kept, it asks nothing of the person.
+fn words_to_save() {
+    let kept = keep(WORDS_DUE, Some("1")).is_ok();
+    WORKER.with_borrow_mut(|worker| worker.words_due = kept);
+}
+
+/// The words were shown: no longer due. Kept due if that cannot be written:
+/// asked again, not lost.
+fn words_shown() {
+    if WORKER.with_borrow(|worker| worker.words_due) && keep(WORDS_DUE, None).is_ok() {
+        WORKER.with_borrow_mut(|worker| worker.words_due = false);
+    }
+}
+
+/// The hub at `url` trusted, and what it says of itself now.
+async fn trust_hub(url: &str) -> Result<Hub, Failure> {
+    let wallet = current_wallet()?;
+    let url = hub_url(url)?;
+    Ok(Hub::of(
+        url.clone(),
+        &wallet.add_hub(&url).await?,
+        wallet.network(),
+    ))
+}
+
+/// The log of the worker as one file to save, headed by what helps reading
+/// it, as the desktop host's.
+fn export_logs() -> backups::Staged {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let state = WORKER.with_borrow(Worker::state);
+    let say = |value: &Value| value.as_str().unwrap_or("none").to_owned();
+    let mut text = format!(
+        "Licash web {}\n{}: {}, looked in to {}\n",
+        env!("CARGO_PKG_VERSION"),
+        say(&state["network"]),
+        state["chain"].as_str().unwrap_or("no chain source"),
+        state["scan"]["next"]
+            .as_u64()
+            .map_or("none".into(), |n| n.to_string()),
+    );
+    if let Some(problem) = state["problem"].as_str() {
+        text += &format!("problem: {}\n", weblog::redact(problem));
+    }
+    text += &format!("\n== log\n{}\n", weblog::LOG.recent().join("\n"));
+    backups::Staged {
+        name: "licash-logs.txt".into(),
+        base64: STANDARD.encode(text),
+    }
 }
 
 fn unlock(password: String) -> Result<(), Failure> {
@@ -1225,16 +1316,44 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             worker.checking = true;
             worker.revision = worker.revision.saturating_add(1);
         });
-        "words" false () => WORKER.with_borrow(|worker| {
-            let seed = worker.seed.as_ref().ok_or_else(|| Failure::invalid(NO_WALLET))?;
-            metadata::words(seed)
-        })?;
-        "hubs" false () => ops::hubs(w()?.as_ref())?;
-        "add_hub" true (url: String) => {
-            let wallet = w()?;
-            let url = hub_url(&url)?;
-            Hub::of(url.clone(), &wallet.add_hub(&url).await?, wallet.network())
+        // Changing: once shown they are no longer due, and the view asks again.
+        "words" true () => {
+            let words = WORKER.with_borrow(|worker| {
+                let seed = worker.seed.as_ref().ok_or_else(|| Failure::invalid(NO_WALLET))?;
+                metadata::words(seed)
+            })?;
+            words_shown();
+            words
         };
+        "words_due" false () => WORKER.with_borrow(|worker| worker.words_due);
+        "hubs" false () => ops::hubs(w()?.as_ref())?;
+        "add_hub" true (url: String) => trust_hub(&url).await?;
+        // What the hub serves now, as `add_hub` asks it: the web wallet's hubs
+        // are never passed over for not having answered, so none is resting.
+        "relearn_hub" true (url: String) => trust_hub(&url).await?;
+        "hub_resting_ms" false (url: String) => { let _ = url; None::<u64> };
+        "hub_answers_ms" false (url: String) => WORKER.with_borrow(|worker| worker.hub_answers_ms(&url));
+        "fees_raised" false () => fees::raised(w()?.as_ref())?;
+        "approve_fees" true (hub: String, charged: licash_mobile::Fees) => {
+            let tip = WORKER.with_borrow(Worker::known_tip);
+            fees::approve(w()?.as_ref(), Path::new(WALLET), tip, &hub, charged)?
+        };
+        "optimization_quote" false (hub: String) => {
+            let tip = WORKER.with_borrow(Worker::known_tip);
+            fees::optimization_quote(w()?.as_ref(), Path::new(WALLET), tip, &hub)?
+        };
+        "optimize_notes" true (hub: String, max_fee_msat: u64) => {
+            let tip = WORKER.with_borrow(Worker::known_tip);
+            fees::optimize_notes(w()?.as_ref(), Path::new(WALLET), tip, &hub, max_fee_msat).await?
+        };
+        "renew_limit" false () => w()?.renew_limit();
+        "set_renew_limit" false (ppm: u32) => {
+            let wallet = w()?;
+            keep(RENEW_PPM, Some(&ppm.to_string()))?;
+            wallet.set_renew_limit(ppm);
+        };
+        "logs" false () => weblog::LOG.recent();
+        "export_logs" false () => export_logs();
         "discover_hubs" false () => ops::discover(w()?.as_ref(), &deploy(), &nostr(), &[]).await;
         "find_hubs" false (relays: Vec<String>) =>
             ops::discover(w()?.as_ref(), &deploy(), &nostr(), &relays).await;
@@ -1396,6 +1515,18 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             let wallet = w()?;
             onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers()).await?
         };
+        // The web wallet does not tell coins cashed out to itself from others:
+        // it moves the largest of all, as `move_to_licash` does.
+        "move_largest_to_licash" true () => {
+            let wallet = w()?;
+            onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers()).await?
+        };
+        // The wallet's own address on Bitcoin, to cash notes out to: looked at
+        // from now on, as for a Bitcoin code.
+        "bitcoin_address" false () => {
+            watching(None).await?;
+            w()?.fallback_address()?.to_string()
+        };
         "birthday" false () => WORKER.with_borrow(|worker| worker.birthday);
         "rescan_chain" true (from: Option<u32>) => {
             // Asking to look again is asking to look: a wallet that never did
@@ -1412,6 +1543,14 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "payment_code" false (amount_msat: Option<u64>) => ops::payment_code(w()?.as_ref(), amount_msat)?;
         "scanned" false (text: String) => Scanned::from(w()?.target(&text)?);
         "pay_quote" false (code: String, amount_msat: Option<u64>) => ops::pay_quote(w()?.as_ref(), &code, amount_msat)?;
+        // The web wallet pays at a hub the code names, never after a swap: one
+        // way, through no provider.
+        "pay_offers" false (code: String, amount_msat: Option<u64>) =>
+            offers::direct(ops::pay_quote(w()?.as_ref(), &code, amount_msat)?);
+        "choose_pay_offer" false (code: String, amount_msat: Option<u64>, provider: String) => {
+            ops::pay_quote(w()?.as_ref(), &code, amount_msat)?;
+            Err::<(), _>(offers::no_swap(&provider))?
+        };
         "pay" true (code: String, amount_msat: Option<u64>, note: Option<String>, share: Option<u32>) =>
             ops::pay(w()?.as_ref(), &code, amount_msat, note, share).await?;
         "receive" true (payment: String, trust: bool) => ops::receive(w()?.as_ref(), &payment, trust).await?;
