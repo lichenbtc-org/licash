@@ -82,6 +82,8 @@ export interface Scenario {
   link?: string;
   /** Shown as inside the desktop app: a `__TAURI__` that records what the view invokes (`window.__invoked`) and keeps what it listens for (`window.__fire(event)`). */
   tauri?: boolean;
+  /** Inside the desktop app (`tauri`) with a tray icon: it watches closed. Absent, none, as on a Linux without the library. */
+  tray?: boolean;
   script?: (page: Page) => Promise<void>;
 }
 

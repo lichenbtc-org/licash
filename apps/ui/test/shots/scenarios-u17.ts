@@ -24,6 +24,7 @@ import { scenariosLogs } from "./scenarios-logs";
 import { scenariosNotes } from "./scenarios-notes";
 import { scenariosNotify } from "./scenarios-notify";
 import { scenariosU34 } from "./scenarios-u34";
+import { scenariosTray } from "./scenarios-tray";
 
 const base = (name: string) => scenarios[name]!;
 const over = (from: string, answers: () => Record<string, unknown>, script?: (page: Page) => Promise<void>, state?: Partial<HostState>): Scenario => ({
@@ -130,4 +131,4 @@ export const scenariosU17: Record<string, Scenario> = {
   }),
 };
 
-Object.assign(scenariosU17, scenariosU19, scenariosU21, scenariosU22, scenariosU23, scenariosU24, scenariosU25, scenariosU26, scenariosU28, scenariosU29, scenariosU31, scenariosU33, scenariosU34, scenariosLogs, scenariosNotify, scenariosNotes);
+Object.assign(scenariosU17, scenariosU19, scenariosU21, scenariosU22, scenariosU23, scenariosU24, scenariosU25, scenariosU26, scenariosU28, scenariosU29, scenariosU31, scenariosU33, scenariosU34, scenariosLogs, scenariosNotify, scenariosNotes, scenariosTray);

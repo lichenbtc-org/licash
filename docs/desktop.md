@@ -76,7 +76,13 @@ included), and the chain source's names are resolved through Tor too.
 
 ## Vaults while the app is closed
 
-The app has no background job, tray or service, so a vault is watched only while it is open (Android's is every 15 minutes). A vault not opened before its deadline (`contract_safety`'s `request_by`) ends on its own: the hub's default close returns her reserve to her and leaves her notes at the hub, unprotected. A forced close she started needs the app open until its windows pass, or money can be lost. The view says so (`watchesClosed` is false): the vault sheets say it, a vault's card says "Open Licash before" when its deadline is near and no exit consent is given, and a banner on Home and the vault page says "Keep Licash open until block X" during a forced close. Closing the window then asks first: the app holds the close back (`main.rs`, `keep_open`) and the view confirms it (`quit`). What needs her is also notified, as payments are, while the window has no focus. The app never asks for the permission: the notification plugin is always granted on Linux, Windows and macOS desktops, so Settings keeps only the switch (on by default).
+The app has a tray icon while it runs (the menu bar on macOS), with Open Licash and Quit; a click on the icon opens the window. Settings, "Keep watching when closed" (on by default) makes closing the window hide it to the tray instead of quitting: the host's rounds (payments, what is under way, the mailbox, the vaults' exits and forced closes) run on threads of their own, not through the window, so they go on as when it is open. Off, closing the window quits, and nothing is watched until the app is opened again. The first time the window hides, a notification says that Licash keeps watching in the background and where to quit it; it is shown once (`background.json`, beside the wallet, with the choice). On macOS a click on the Dock icon shows the window. The Quit of the tray quits at once, except while a forced close is under way: the window is then shown and asks first.
+
+Settings, "Start at login" (off by default, never switched on by itself) registers the app with the system's own login items (the autostart plugin); a launch at login carries `--hidden` and starts in the tray, window hidden. It is not offered from an AppImage, whose path exists only while it runs.
+
+Linux draws the tray with libayatana-appindicator (or libappindicator), loaded when the app starts. Without it, or where there is no tray to show it in, no icon is made, closing the window quits whatever the switch says (the app is never hidden with no way back), and Settings says so. GNOME shows no tray icon without its AppIndicator extension; launching the app again (from the menu or a link) hands off to the running one and shows its window, which is the way back to a window hidden there.
+
+What the app watches closed is what Android's background job watches (the vaults' deadlines, exits and forced closes, payments, the payouts it must claim in time), every round (20 seconds) while the computer is awake and the app runs: not while it is asleep, off, or not logged in. The view says so as Android's does (`watchesClosed` is true while "Keep watching when closed" is on and the tray exists): a vault's sheets say to open Licash now and then, and what needs her is notified out of sight in Android's words (a vault's exit, a forced close to keep Licash online for, a hub's answer to dispute). With the switch off, or no tray (`watchesClosed` is false), a vault is watched only while it is open: one not opened before its deadline (`contract_safety`'s `request_by`) ends on its own, the hub's default close returning her reserve to her and leaving her notes at the hub, unprotected; a forced close she started needs the app open until its windows pass, or money can be lost. The view then says so: the vault sheets say it, a vault's card says "Open Licash before" when its deadline is near and no exit consent is given, and a banner on Home and the vault page says "Keep Licash open until block X" during a forced close. Closing the window then asks first while a forced close is under way or a vault is being opened: the app holds the close back (`main.rs`, `keep_open`) and the view confirms it (`quit`). Payments and what needs her are notified while the window has no focus, hidden or not. The app never asks for the permission: the notification plugin is always granted on Linux, Windows and macOS desktops, so Settings keeps only the switch (on by default).
 
 ## Payment links
 
@@ -125,7 +131,10 @@ by default). Build the view first, as above.
 
 On Linux, Tauri needs WebKitGTK and libsoup (`libwebkit2gtk-4.1-dev`,
 `libsoup-3.0-dev`, `librsvg2-dev` on Debian and Ubuntu;
-`webkit2gtk4.1-devel`, `libsoup3-devel`, `librsvg2-devel` on Fedora).
+`webkit2gtk4.1-devel`, `libsoup3-devel`, `librsvg2-devel` on Fedora), and
+the tray's library to bundle (`libayatana-appindicator3-dev` on Debian and
+Ubuntu; `libayatana-appindicator-gtk3-devel` on Fedora). macOS and Windows
+need nothing more.
 
 Installers are made with Tauri's CLI, pinned in `package.json`, which
 builds the view itself:

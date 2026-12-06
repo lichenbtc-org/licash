@@ -8,8 +8,14 @@
 //! explorer's) is opened by the system browser, if it is plain `https:`.
 //! Of the web view's permissions only the camera (QR scanning) is granted,
 //! to the app's own page; all others are denied.
+//!
+//! The app has a tray icon (a menu bar icon on macOS) while it runs. Closing
+//! the window hides it there and the host's rounds go on, unless "Keep
+//! watching when closed" is off or there is no tray (`background.rs`).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod background;
 
 use std::{
     path::{Path, PathBuf},
@@ -19,12 +25,16 @@ use std::{
     },
 };
 
+use background::{Background, Close, Prefs, HIDDEN_ARG};
 use licash_desktop::{Failure, Host, Log};
 use serde_json::{json, Value};
 use tauri::{
+    menu::{Menu, MenuEvent, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::{DownloadEvent, PermissionKind, PermissionResponse},
     Emitter, Manager, Url,
 };
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 /// The host's answer to `method`, on a thread that may block.
 #[tauri::command]
@@ -155,6 +165,176 @@ async fn choose_folder(app: tauri::AppHandle) -> Option<String> {
 #[tauri::command]
 fn quit(app: tauri::AppHandle) {
     app.exit(0);
+}
+
+/// The main window shown again, from hiding or minimizing, and focused.
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Whether starting at login can be offered: not from an AppImage, whose
+/// executable is a path that exists only while it runs.
+fn autostart_offered() -> bool {
+    !(cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some())
+}
+
+/// What Settings shows of watching with the window closed: the choice, whether there is a
+/// tray, whether that makes the app watch closed, and starting at login (none where it is not
+/// offered).
+fn background_status(app: &tauri::AppHandle) -> Value {
+    let background = app.state::<Background>();
+    let autostart = autostart_offered().then(|| app.autolaunch().is_enabled().unwrap_or(false));
+    json!({
+        "keep_watching": background.keep_watching(),
+        "tray": background.tray(),
+        "watches_closed": background.watches_closed(),
+        "autostart": autostart,
+    })
+}
+
+/// Tell the view how watching with the window closed now stands.
+fn tell_background(app: &tauri::AppHandle) {
+    let _ = app.emit("background", background_status(app));
+}
+
+/// How watching with the window closed stands (Settings, and the view's capabilities).
+#[tauri::command]
+fn background(app: tauri::AppHandle) -> Value {
+    background_status(&app)
+}
+
+/// "Keep watching when closed" chosen on or off, kept for the next launch.
+#[tauri::command]
+fn set_keep_watching(app: tauri::AppHandle, on: bool) -> Result<(), String> {
+    app.state::<Background>().set_keep_watching(on)?;
+    tell_background(&app);
+    Ok(())
+}
+
+/// Starting at login chosen on or off: the system's own entry for the app, which starts it
+/// hidden in the tray.
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, on: bool) -> Result<(), String> {
+    if !autostart_offered() {
+        return Err("starting at login is not offered from an AppImage".to_owned());
+    }
+    let launch = app.autolaunch();
+    let done = if on {
+        launch.enable()
+    } else {
+        launch.disable()
+    };
+    done.map_err(|e| e.to_string())?;
+    tell_background(&app);
+    Ok(())
+}
+
+/// The first time the window hides: said once, that the app goes on and where to quit it.
+fn tell_first_hiding(app: &tauri::AppHandle) {
+    use tauri_plugin_notification::NotificationExt;
+    let icon = if cfg!(target_os = "macos") {
+        "menu bar icon"
+    } else {
+        "tray icon"
+    };
+    let shown = app
+        .notification()
+        .builder()
+        .title("Licash keeps watching")
+        .body(format!(
+            "Licash keeps watching your wallet in the background. Quit it from the {icon}."
+        ))
+        .show();
+    if let Err(e) = shown {
+        eprintln!("a notification was not shown: {e}");
+    }
+}
+
+/// What closing the window does: hide it to the tray (the first time, said), hold the close back
+/// for the view to ask, or let the app quit.
+fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
+    let Some(background) = window.try_state::<Background>() else {
+        return;
+    };
+    match background.close(window.state::<KeepOpen>().is_on()) {
+        Close::Hide => {
+            api.prevent_close();
+            let _ = window.hide();
+            if background.take_notice() {
+                tell_first_hiding(window.app_handle());
+            }
+        }
+        Close::Ask => {
+            api.prevent_close();
+            let _ = window.emit("close-asked", ());
+        }
+        Close::Quit => {}
+    }
+}
+
+/// The tray's Quit: the app quits, unless a forced close needs it, when the window is shown
+/// and the view asks first.
+fn quit_from_tray(app: &tauri::AppHandle) {
+    if app.state::<KeepOpen>().is_on() {
+        show_main(app);
+        let _ = app.emit("close-asked", ());
+    } else {
+        app.exit(0);
+    }
+}
+
+/// The tray icon, with Open Licash and Quit; a click opens the window. False if the system has
+/// none to give (on Linux, without libayatana-appindicator the library is missing and making
+/// the icon panics): the window is then never hidden.
+fn make_tray(app: &tauri::App) -> bool {
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> tauri::Result<()> {
+        let open = MenuItem::with_id(app, "open", "Open Licash", true, None::<&str>)?;
+        let quit = MenuItem::with_id(app, "quit", "Quit Licash", true, None::<&str>)?;
+        let menu = Menu::with_items(app, &[&open, &quit])?;
+        let mut tray = TrayIconBuilder::with_id("licash")
+            .tooltip("Licash")
+            .menu(&menu)
+            .show_menu_on_left_click(false)
+            .on_menu_event(
+                |app: &tauri::AppHandle, event: MenuEvent| match event.id().as_ref() {
+                    "open" => show_main(app),
+                    "quit" => quit_from_tray(app),
+                    _ => {}
+                },
+            )
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    show_main(tray.app_handle());
+                }
+            });
+        if let Some(icon) = app.default_window_icon() {
+            tray = tray.icon(icon.clone());
+        }
+        tray.build(app)?;
+        Ok(())
+    }));
+    match built {
+        Ok(Ok(())) => true,
+        Ok(Err(e)) => {
+            eprintln!("no tray icon, closing the window quits: {e}");
+            false
+        }
+        Err(_) => {
+            eprintln!(
+                "no tray icon (is libayatana-appindicator installed?), closing the window quits"
+            );
+            false
+        }
+    }
 }
 
 /// The most characters of a notification's title and of its body.
@@ -310,11 +490,13 @@ fn downloads_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
 /// two guards: it never leaves the app's own origin, and the only thing it
 /// saves is a blob it made, to Downloads. A link that asks for a new window
 /// (`target=_blank`, `window.open`) is never shown in one: an `https:`
-/// address opens in the system browser, any other is dropped.
-fn open_window(app: &tauri::App) -> tauri::Result<()> {
+/// address opens in the system browser, any other is dropped. Hidden at first
+/// (`visible` false) for a launch at login, which starts in the tray.
+fn open_window(app: &tauri::App, visible: bool) -> tauri::Result<()> {
     let handle = app.handle().clone();
     let window =
         tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
+            .visible(visible)
             .on_navigation(is_app_origin)
             .on_permission_request(|webview, kind| {
                 permission_answer(kind, webview.url().ok().as_ref())
@@ -405,24 +587,23 @@ fn main() {
         // which one directory's lock would refuse otherwise: its link goes to the deep-link plugin
         // (the `deep-link` feature), and its window is shown.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            show_main(app);
         }))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![HIDDEN_ARG]),
+        ))
         .plugin(tauri_plugin_deep_link::init())
         .manage(Links::default())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(KeepOpen::default())
-        // A close asked while a forced close needs the app open is held back,
-        // and the view asked to confirm it (`quit`).
+        // A close asked hides the window to the tray while the app watches closed; else, while a
+        // forced close needs the app open, it is held back and the view asked to confirm it
+        // (`quit`).
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.state::<KeepOpen>().is_on() {
-                    api.prevent_close();
-                    let _ = window.emit("close-asked", ());
-                }
+                on_close_requested(window, api);
             }
         })
         .setup(|app| {
@@ -438,13 +619,16 @@ fn main() {
             };
             let log = Arc::new(Log::in_dir(&dir));
             start_logging(log.clone());
-            let host = Host::with_log(dir, told, log).map_err(|e| {
+            let host = Host::with_log(dir.clone(), told, log).map_err(|e| {
                 let message = e["message"].as_str().unwrap_or("the wallet");
                 std::io::Error::other(message.to_owned())
             })?;
             host.run();
             app.manage(host);
-            open_window(app)?;
+            let tray = make_tray(app);
+            app.manage(Background::new(Prefs::in_dir(&dir), tray));
+            // A launch at login starts in the tray, the window hidden.
+            open_window(app, !background::starts_hidden(std::env::args(), tray))?;
             // Links: those the app was opened with, and those that come while it runs.
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
@@ -465,10 +649,22 @@ fn main() {
             choose_folder,
             take_link,
             links_state,
-            register_links
+            register_links,
+            background,
+            set_keep_watching,
+            set_autostart
         ])
-        .run(tauri::generate_context!())
-        .expect("the Licash window");
+        .build(tauri::generate_context!())
+        .expect("the Licash window")
+        .run(|app, event| {
+            // A click on the Dock icon shows the window again, as macOS apps do.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_main(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
 
 #[cfg(test)]

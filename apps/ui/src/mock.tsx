@@ -14,7 +14,7 @@ const kind = query.get("caps") ?? scenario.caps ?? "desktop";
 
 const webCaps: Capabilities = { tor: false, onchain: false, persistent: false, lock: true, providers: true, vaults: false, bridges: false, cold: false, backupFiles: false, stateBundle: false, recoveryDevice: false, advanced: false, details: false, stats: false, contacts: false, holdings: false, receiveWays: false, watchesClosed: false, backupFolder: false };
 
-const caps: Capabilities =
+const base: Capabilities =
   kind === "web"
     ? webCaps
     : kind === "web-vaults"
@@ -22,10 +22,14 @@ const caps: Capabilities =
         { tor: false, onchain: true, persistent: true, lock: true, providers: true, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: false, backupFolder: true }
       : { tor: true, onchain: true, persistent: true, lock: false, providers: false, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: kind === "android", backupFolder: kind !== "android" };
 
+// The desktop app with its tray icon (the scenario's `tray`): it watches closed. The switch of Settings does not change these, as the real app redraws the view with new ones.
+const caps: Capabilities = scenario.tray === true && kind === "desktop" ? { ...base, watchesClosed: true } : base;
+
 // A stand-in for the desktop app's bridge, for a scenario that needs it: what the view invokes is kept, and an event it listens for fired by `__fire`.
 if (scenario.tauri) {
   const w = window as unknown as Record<string, unknown>;
-  const heard: Record<string, () => void> = {};
+  const heard: Record<string, (payload?: unknown) => void> = {};
+  let status = { keep_watching: true, tray: scenario.tray === true, watches_closed: scenario.tray === true, autostart: false };
   w.__invoked = [];
   w.__fire = (event: string) => heard[event]?.();
   // A link the app is opened with, or a second launch hands it (`take_link` gives it once; the `link` event says it came).
@@ -44,10 +48,19 @@ if (scenario.tauri) {
           return link;
         }
         if (command === "links_state") return "not";
+        // How the app stands (a tray only where the scenario says, starting at login offered); a switch answers with the event.
+        if (command === "background") return status;
+        if (command === "set_keep_watching" || command === "set_autostart") {
+          const on = (args as { on: boolean }).on;
+          if (command === "set_keep_watching") status = { ...status, keep_watching: on, watches_closed: status.tray && on };
+          else status = { ...status, autostart: on };
+          heard["background"]?.(status);
+          return undefined;
+        }
         return command === "choose_folder" ? "/home/you/Sync" : undefined;
       },
     },
-    event: { listen: async (event: string, handler: () => void) => ((heard[event] = handler), () => delete heard[event]) },
+    event: { listen: async (event: string, handler: (event: { payload: unknown }) => void) => ((heard[event] = (payload) => handler({ payload })), () => delete heard[event]) },
   };
 }
 

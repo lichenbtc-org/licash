@@ -2,7 +2,10 @@
 // while a forced close needs it open, a guard against closing it then (the
 // browser's own prompt on the web; on the desktop, the app holds the close
 // back and asks the view, `main.rs`), and a notification, out of sight, of
-// what needs her. Only where `caps.watchesClosed` is false: Android watches.
+// what needs her. The banner is only where `caps.watchesClosed` is false. Where
+// it is true (Android; the desktop app with its tray, which hides its window
+// instead of quitting) what needs her is still notified, in Android's words,
+// and a quit from the tray is asked about only while a forced close needs it.
 
 import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
@@ -25,6 +28,11 @@ const tauri = (): Tauri | null => (globalThis as { __TAURI__?: Tauri }).__TAURI_
 function useNeedsOpen(): boolean {
   const caps = useCore().caps;
   return caps.vaults && !caps.watchesClosed;
+}
+
+/** Whether there are vaults to tell of, and hold a quit for: wherever they are opened, watching closed or not. */
+function useHasVaults(): boolean {
+  return useCore().caps.vaults;
 }
 
 function useKeepOpen(): KeepOpen | null {
@@ -59,11 +67,12 @@ const told = new Set<string>();
  * the desktop app, which asks back with a sheet. Nothing drawn otherwise.
  */
 export function CloseGuard() {
-  return useNeedsOpen() ? <Guard /> : null;
+  return useHasVaults() ? <Guard /> : null;
 }
 
 function Guard() {
   const core = useCore();
+  const watching = core.caps.watchesClosed;
   const state = useHostState();
   const recoveries = useAnswer<Recovery[]>("recoveries");
   const contracts = useAnswer<Contract[]>("contracts");
@@ -74,23 +83,23 @@ function Guard() {
   const [asked, setAsked] = useState(false);
 
   useEffect(() => {
-    for (const notice of closingNotices(state?.exits ?? [], recoveries ?? [])) {
+    for (const notice of closingNotices(state?.exits ?? [], recoveries ?? [], watching)) {
       if (told.has(notice.key)) continue;
       told.add(notice.key);
       void notifyDeadline(notice.text);
     }
-  }, [state?.exits, recoveries]);
+  }, [state?.exits, recoveries, watching]);
 
   // The browser asks, with its own words, before the tab goes.
   useEffect(() => {
-    if (!on || core.kind !== "web") return;
+    if (!on || core.kind !== "web" || watching) return;
     const hold = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     addEventListener("beforeunload", hold);
     return () => removeEventListener("beforeunload", hold);
-  }, [on, core.kind]);
+  }, [on, core.kind, watching]);
 
   // The desktop app is told when to hold the window's close, and asks when it did.
   useEffect(() => {

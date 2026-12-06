@@ -118,7 +118,8 @@ export interface Notice {
  * where this app can differ only by being open instead of online. Amounts
  * only, never a hub's name.
  */
-export function closingNotices(exits: ContractExit[], recoveries: Recovery[]): Notice[] {
+export function closingNotices(exits: ContractExit[], recoveries: Recovery[], watching = false): Notice[] {
+  if (watching) return watchingNotices(exits, recoveries);
   const told: Notice[] = [];
   for (const e of exits) {
     const key = `exit ${e.id} ${e.step}`;
@@ -144,6 +145,47 @@ export function closingNotices(exits: ContractExit[], recoveries: Recovery[]): N
     if (["answered", "asserted", "challenging", "challenged"].includes(r.stage)) {
       told.push({ key: `dispute ${r.id}`, text: "A hub answered a forced close. Keep Licash open with a connection until it is done, so a false proof is challenged in time." });
     }
+    if (r.fee_capped && r.stage !== "done" && r.stage !== "lost") {
+      told.push({ key: `fee ${r.id}`, text: "A forced close needs a higher fee than its reserve pays to get its claim onchain. Open Licash and allow it within the hour." });
+    }
+  }
+  return told;
+}
+
+/**
+ * What to tell, out of sight, where the app watches closed (the desktop app
+ * with its window hidden in the tray): Watch.kt's `exitNotices` word for word,
+ * as there it is online, not open, that the app is kept.
+ */
+function watchingNotices(exits: ContractExit[], recoveries: Recovery[]): Notice[] {
+  const told: Notice[] = [];
+  for (const e of exits) {
+    const key = `exit ${e.id} ${e.step}`;
+    const done = e.error === null;
+    if (e.step === "needs_consent") {
+      told.push({
+        key,
+        text:
+          e.owed === 0
+            ? `The vault protecting ${sat(e.uncovered)} ends soon. Allow exits in Settings, Recovery safety, or pay those notes out yourself.`
+            : `The vault protecting ${sat(e.uncovered)}, and ${sat(e.owed)} of payments owed to you that only forcing it closed recovers, ends soon. Allow exits in Settings, Recovery safety.`,
+      });
+    } else if (e.step === "never_fitted") {
+      told.push({ key, text: "A vault ends sooner than your exit margin allows. Pay its notes out or force close it yourself." });
+    } else if (e.step === "cashing_out" && done) {
+      told.push({ key, text: `Paying out ${sat(e.uncovered)} to your address as their vault ends` });
+    } else if (e.step === "folding" && done) {
+      told.push({ key, text: "Paid out, a vault closed with its hub: what was left of your notes and its reserve are on their way back" });
+    } else if (e.step === "force_closing") {
+      told.push(done ? { key, text: "Not paid out in time: a vault forced closed. Keep Licash online until it is done." } : { key: `${key} failed`, text: "A vault ending could not be forced closed. Open Licash to try again." });
+    }
+  }
+  for (const r of recoveries) {
+    if (["answered", "asserted", "challenging", "challenged"].includes(r.stage)) {
+      told.push({ key: `dispute ${r.id}`, text: "A hub answered a forced close. Keep Licash online with a connection until it is done, so a false proof is challenged in time." });
+    }
+  }
+  for (const r of recoveries) {
     if (r.fee_capped && r.stage !== "done" && r.stage !== "lost") {
       told.push({ key: `fee ${r.id}`, text: "A forced close needs a higher fee than its reserve pays to get its claim onchain. Open Licash and allow it within the hour." });
     }

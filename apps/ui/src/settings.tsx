@@ -11,6 +11,7 @@ import { EraseWallet } from "./browser-controls";
 import { failureOf } from "./core";
 import { sat, shortHost } from "./format";
 import { Button, Entry, Field, Group, Host, Info, Line, Problem, Say, Sheet, Step, Toggle, TopBar } from "./parts";
+import { BackgroundRows, useBackground } from "./background";
 import { useNotify } from "./notify";
 import { ExplorerChoice } from "./explorer";
 import { LinkHandler } from "./link-handler";
@@ -136,6 +137,7 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
   const router = useRouter();
   const [advanced, setAdvanced] = useAdvanced();
   const notify = useNotify();
+  const background = useBackground();
   const hubs = useAnswer<Hub[]>("hubs");
   const network = core.caps.tor || core.caps.onchain;
   return (
@@ -175,6 +177,8 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
           <Entry title="This browser" sub="Lock, or erase the wallet" icon="lock" onClick={() => props.open("browser")} testid="to-browser" />
         </Group>
       ) : null}
+      {/* The desktop app's own: Android keeps a service, with no switch. */}
+      {background ? <BackgroundRows status={background} /> : null}
       {core.caps.advanced || notify ? (
         <Group>
           {/* Android has no such switch (its system's notification settings say it); beside the one switch it has. */}

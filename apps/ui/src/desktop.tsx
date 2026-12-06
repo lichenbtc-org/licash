@@ -3,7 +3,8 @@
 
 import { render } from "preact";
 import { App } from "./app";
-import { Watchers, type Core } from "./core";
+import { onBackground, readBackground } from "./background";
+import { Watchers, type Capabilities, type Core } from "./core";
 import type { HostState } from "./types";
 
 interface Tauri {
@@ -16,34 +17,49 @@ interface Tauri {
 const tauri = (window as unknown as { __TAURI__: Tauri }).__TAURI__;
 const watchers = new Watchers();
 
-const core: Core = {
+/** What the app can do. It watches closed only while the app says so (`background`): chosen in Settings, and there is a tray icon. */
+const caps: Capabilities = {
+  tor: true,
+  onchain: true,
+  persistent: true,
+  lock: false,
+  providers: false,
+  vaults: true,
+  bridges: true,
+  cold: true,
+  backupFiles: true,
+  stateBundle: true,
+  recoveryDevice: true,
+  advanced: true,
+  details: true,
+  stats: true,
+  contacts: true,
+  holdings: true,
+  receiveWays: true,
+  watchesClosed: false,
+  backupFolder: true,
+};
+
+const coreWatching = (watchesClosed: boolean): Core => ({
   kind: "desktop",
-  caps: {
-    tor: true,
-    onchain: true,
-    persistent: true,
-    lock: false,
-    providers: false,
-    vaults: true,
-    bridges: true,
-    cold: true,
-    backupFiles: true,
-    stateBundle: true,
-    recoveryDevice: true,
-    advanced: true,
-    details: true,
-    stats: true,
-    contacts: true,
-    holdings: true,
-    receiveWays: true,
-    watchesClosed: false,
-    backupFolder: true,
-  },
+  caps: { ...caps, watchesClosed },
   call: (method, args) => tauri.core.invoke("call", { method, args: args ?? {} }),
   watch: (listener) => watchers.watch(listener),
+});
+
+const root = document.getElementById("app")!;
+/** The view drawn again with the capabilities as they now are: what it shows is kept, as the core is all that changes. */
+let shown: boolean | null = null;
+const show = (watchesClosed: boolean) => {
+  if (watchesClosed === shown) return;
+  shown = watchesClosed;
+  render(<App core={coreWatching(watchesClosed)} />, root);
 };
 
 void tauri.event.listen<HostState>("state", (event) => watchers.tell(event.payload));
-void core.call<HostState>("state").then((state) => watchers.tell(state));
+void tauri.core.invoke<HostState>("call", { method: "state", args: {} }).then((state) => watchers.tell(state));
 
-render(<App core={core} />, document.getElementById("app")!);
+void readBackground().then((status) => {
+  show(status?.watches_closed ?? false);
+  onBackground((told) => show(told.watches_closed));
+});
