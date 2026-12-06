@@ -140,6 +140,59 @@ impl<W: Wire + Clone> VaultChain<W> {
     }
 }
 
+/// The (least, next hour's) rates, in sat/vB, of an Esplora's `fee-estimates`
+/// (confirmation targets in blocks to the rate that confirms within them):
+/// the dearest of the cheapest target's, and the soonest within six blocks',
+/// the later never below the least. None if it has none that is a rate.
+pub fn rates_of(estimates: &HashMap<String, f64>) -> Option<(f64, f64)> {
+    let mut targets: Vec<(u32, f64)> = estimates
+        .iter()
+        .filter_map(|(target, rate)| Some((target.parse().ok()?, *rate)))
+        .filter(|(_, rate)| rate.is_finite() && *rate > 0.0)
+        .collect();
+    targets.sort_by_key(|(target, _)| *target);
+    let least = targets.last()?.1;
+    let within = targets.iter().rev().find(|(target, _)| *target <= 6);
+    let hour = within.or(targets.first())?.1;
+    Some((least, hour.max(least)))
+}
+
+impl<W: Wire + Clone> VaultChain<W> {
+    /// What the Esplora says confirms soon, if it says: its `fee-estimates`,
+    /// else a mempool backend's recommendations (its minimum and its hour's).
+    async fn recommended(&self) -> Result<Option<(f64, f64)>, String> {
+        let answer = self.get("fee-estimates", MAX_SHORT).await?;
+        match answer.status {
+            200 => {
+                let estimates: HashMap<String, f64> = serde_json::from_slice(&answer.body)
+                    .map_err(|e| format!("fee-estimates: {e}"))?;
+                Ok(rates_of(&estimates))
+            }
+            404 => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Recommended {
+                    minimum_fee: f64,
+                    hour_fee: f64,
+                }
+                let fees = self.ok("v1/fees/recommended", MAX_SHORT).await?;
+                let fees: Recommended = serde_json::from_slice(&fees)
+                    .map_err(|e| format!("v1/fees/recommended: {e}"))?;
+                let rate = |r: f64| (r.is_finite() && r > 0.0).then_some(r);
+                Ok(rate(fees.minimum_fee)
+                    .map(|least| (least, rate(fees.hour_fee).unwrap_or(least).max(least))))
+            }
+            status => Err(format!("fee-estimates: HTTP {status}")),
+        }
+    }
+}
+
+impl<W: Wire + Clone> calls::Rated for VaultChain<W> {
+    async fn rates(&self) -> Option<(f64, f64)> {
+        self.recommended().await.ok().flatten()
+    }
+}
+
 impl<W: Wire + Clone> Blocks for VaultChain<W> {
     async fn height(&self) -> Result<u32, String> {
         self.blocks.height().await
@@ -283,6 +336,17 @@ pub fn chain(
     Ok(VaultChain::new(base, profile, crate::fetch::Fetch))
 }
 
+/// `state`, the view's, with each vault's exit as the last round left it
+/// (`exits`), as the desktop host's state has them.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub fn with_exits(mut state: serde_json::Value) -> serde_json::Value {
+    if let Some(object) = state.as_object_mut() {
+        let exits = serde_json::to_value(vaults().exits()).unwrap_or_default();
+        object.insert("exits".into(), exits);
+    }
+    state
+}
+
 /// The vault call `method` of `args`, of the wallet `wallet`: what the
 /// worker's dispatch hands over ([`dispatch::dispatch`]). `base` is the chain
 /// source the settings name, `opfs` whether the wallet is kept in the private
@@ -293,6 +357,7 @@ pub fn chain(
 pub async fn call(
     wallet: std::rc::Rc<licash_wallet::Wallet<crate::fetch::Fetch>>,
     base: Option<String>,
+    providers: Vec<String>,
     opfs: bool,
     enabled: bool,
     method: &str,
@@ -312,6 +377,7 @@ pub async fn call(
         wallet,
         vaults: vaults(),
         chain: std::rc::Rc::new(move || chain(base.clone(), profile)),
+        providers,
         gates,
     };
     dispatch::dispatch(&ctx, method, args).await
@@ -325,15 +391,18 @@ pub async fn call(
 pub fn carry_on(
     wallet: std::rc::Rc<licash_wallet::Wallet<crate::fetch::Fetch>>,
     base: Option<String>,
+    providers: Vec<String>,
     enabled: bool,
 ) -> bool {
     let Some(base) = base.filter(|_| enabled) else {
         return false;
     };
     let profile = wallet.network();
-    vaults().resume(wallet, move || {
-        VaultChain::new(base.clone(), profile, crate::fetch::Fetch)
-    })
+    vaults().resume(
+        wallet,
+        move || VaultChain::new(base.clone(), profile, crate::fetch::Fetch),
+        providers,
+    )
 }
 
 /// What the driver takes, of what the web wallet has: a chain and a
@@ -355,9 +424,11 @@ fn _the_calls_take_the_web_wallet() {
     let _ = dispatch::dispatch::<Fetch, Web>;
     let _ = |vaults: &std::rc::Rc<calls::Vaults>,
              wallet: std::rc::Rc<licash_wallet::Wallet<Fetch>>| {
-        vaults.resume(wallet, || {
-            Web::new(String::new(), ChainProfile::Core30DefaultRegtest, Fetch)
-        })
+        vaults.resume(
+            wallet,
+            || Web::new(String::new(), ChainProfile::Core30DefaultRegtest, Fetch),
+            Vec::new(),
+        )
     };
     let _ = calls::Vaults::close::<Fetch, Web>;
     let _ = calls::Vaults::force_close::<Fetch, Web>;
@@ -572,6 +643,45 @@ mod tests {
         plus.chain().broadcast(&tx).await.unwrap();
         let posted = plus.fake.posted.lock().unwrap().clone();
         assert_eq!(posted, [bitcoin::consensus::encode::serialize_hex(&tx)]);
+    }
+
+    #[test]
+    fn the_rates_are_the_cheapest_targets_and_the_soonest_within_an_hour() {
+        let rates = |pairs: &[(&str, f64)]| {
+            rates_of(&pairs.iter().map(|(t, r)| ((*t).to_owned(), *r)).collect())
+        };
+        let all = [
+            ("1", 20.5),
+            ("3", 10.0),
+            ("6", 4.0),
+            ("144", 1.0),
+            ("1008", 1.0),
+        ];
+        assert_eq!(rates(&all), Some((1.0, 4.0)));
+        // No target within six blocks: the soonest there is.
+        assert_eq!(rates(&[("12", 3.0), ("144", 1.5)]), Some((1.5, 3.0)));
+        // The hour never below the least, nor a target or a rate that is none.
+        assert_eq!(rates(&[("6", 0.5), ("144", 2.0)]), Some((2.0, 2.0)));
+        assert_eq!(rates(&[("six", 3.0), ("6", f64::NAN), ("12", -1.0)]), None);
+        assert_eq!(rates(&[]), None);
+    }
+
+    #[tokio::test]
+    async fn the_chain_says_the_rates_of_its_estimates_else_of_a_mempool_backend() {
+        use calls::Rated;
+        let plus = Plus::new(3);
+        let chain = plus.chain();
+        // None where it says nothing at all.
+        assert_eq!(chain.rates().await, None);
+        plus.says("fee-estimates", 200, r#"{"1": 9.0, "6": 3.0, "144": 1.0}"#);
+        assert_eq!(chain.rates().await, Some((1.0, 3.0)));
+        plus.says("fee-estimates", 404, "");
+        plus.says(
+            "v1/fees/recommended",
+            200,
+            r#"{"minimumFee": 1, "hourFee": 5}"#,
+        );
+        assert_eq!(chain.rates().await, Some((1.0, 5.0)));
     }
 
     #[test]

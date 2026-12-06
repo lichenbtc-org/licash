@@ -75,6 +75,11 @@ pub struct Health {
     /// Why the last follow of a payout under way failed, if it did: tried
     /// again by the next round, so said on Bitcoin's row, never a problem.
     pub follow: Option<String>,
+    /// Why what carries the vaults on stopped last, if it did: tried again
+    /// by the next round, so said on Bitcoin's row, which it reads, never a
+    /// problem (what a vault needs of the person is said by the vault
+    /// itself: its failed opening, its exit's `needs_consent`).
+    pub vaults: Option<String>,
 }
 
 /// What a round or a collecting looked at.
@@ -121,6 +126,13 @@ impl Health {
                     format!(
                         "Following a payout: {}",
                         self.follow.as_deref().unwrap_or_default()
+                    ),
+                ),
+                (None, _) if self.vaults.is_some() => (
+                    Reach::Trying,
+                    format!(
+                        "Carrying on vaults: {}",
+                        self.vaults.as_deref().unwrap_or_default()
                     ),
                 ),
                 (None, Some((next, height))) if height > 0 && next < height => (
@@ -214,6 +226,33 @@ mod tests {
     use super::*;
 
     const HUB: &str = "https://hub.example:8443";
+
+    #[test]
+    fn a_vault_not_carried_on_is_said_on_bitcoins_row_and_below_what_the_scan_says_is_down() {
+        let mut health = Health {
+            vaults: Some("vaults not carried on: a hub not answering".into()),
+            ..Health::default()
+        };
+        let row = |health: &Health, scan| health.connections(&[], Some(Bitcoin { scan })).remove(0);
+        let shown = row(&health, Some((100, 100)));
+        assert_eq!(shown.state, Reach::Trying);
+        assert_eq!(
+            shown.detail,
+            "Carrying on vaults: vaults not carried on: a hub not answering"
+        );
+        // Below a payout's follow, and what the scan says is down.
+        health.follow = Some("a block not served".into());
+        assert!(row(&health, Some((100, 100)))
+            .detail
+            .starts_with("Following a payout"));
+        health.chain = Some("no answer".into());
+        assert_eq!(row(&health, Some((100, 100))).state, Reach::Down);
+        // Not a problem, and gone once the driver goes on.
+        health.chain = None;
+        health.follow = None;
+        health.vaults = None;
+        assert_eq!(row(&health, Some((100, 100))).state, Reach::Ok);
+    }
 
     #[test]
     fn one_relay_answering_is_enough() {

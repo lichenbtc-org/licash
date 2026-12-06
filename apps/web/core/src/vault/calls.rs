@@ -165,6 +165,9 @@ pub struct Vaults {
     /// What stopped what drives the contracts last, if it did: for the
     /// worker to show, as the wallet has no log in a browser.
     trouble: RefCell<Option<String>>,
+    /// Each contract's exit as it stood the last round, for the state the
+    /// view reads (`exits`), as the desktop host keeps them.
+    exits: RefCell<Vec<exits::ContractExit>>,
     /// How long a call waits for `driving`.
     wait: Duration,
 }
@@ -182,6 +185,7 @@ impl Vaults {
             driving: Arc::default(),
             seen: Cell::default(),
             trouble: RefCell::default(),
+            exits: RefCell::default(),
             wait,
         }
     }
@@ -232,6 +236,11 @@ impl Vaults {
     /// goes on again.
     pub fn trouble(&self) -> Option<String> {
         self.trouble.borrow().clone()
+    }
+
+    /// Each contract's exit as it stood the last round.
+    pub fn exits(&self) -> Vec<exits::ContractExit> {
+        self.exits.borrow().clone()
     }
 
     #[cfg_attr(
@@ -380,6 +389,116 @@ impl Vaults {
         let _driving = self.hold().await?;
         Ok(stages::force_close(wallet, chain, id, trial).await?)
     }
+
+    /// The fees of forcing contract `id` closed, checked before she does,
+    /// against the rates the chain source recommends now: the chain's own,
+    /// where the desktop's asks an explorer she chose (a page reaches only
+    /// the hosts its policy names). A warning, never a refusal.
+    pub async fn force_close_fees<T: Transport, C: Rated>(
+        &self,
+        wallet: &Wallet<T>,
+        chain: &C,
+        id: &str,
+    ) -> Result<stages::ForceCloseFees, Failure> {
+        let rates = chain.rates().await;
+        Ok(stages::force_close_fees(wallet, chain, self.tip(wallet), id, rates).await?)
+    }
+
+    /// Take the exit from each live contract a step on through `chain`, as
+    /// her consent says, her notes paid out through the first of
+    /// `providers` that pays them within the fees the exit judges usual.
+    /// Nothing while something drives the contracts. Each contract's exit as
+    /// it stands, and kept for the state ([`Vaults::exits`]).
+    pub async fn drive_exits<T: Transport, C: holder::Chain>(
+        &self,
+        wallet: &Wallet<T>,
+        chain: &C,
+        providers: &[String],
+    ) -> Result<Vec<exits::ContractExit>, Failure> {
+        let Ok(_driving) = self.driving.try_lock() else {
+            return Ok(Vec::new());
+        };
+        self.exit_step(wallet, chain, providers).await
+    }
+
+    /// [`Vaults::drive_exits`], what drives the contracts held already.
+    async fn exit_step<T: Transport, C: holder::Chain>(
+        &self,
+        wallet: &Wallet<T>,
+        chain: &C,
+        providers: &[String],
+    ) -> Result<Vec<exits::ContractExit>, Failure> {
+        let margin =
+            exits::consent(wallet.path())?.map_or(exits::DEFAULT_EXIT_MARGIN, |c| c.exit_margin);
+        let cash_out = Providers { wallet, providers };
+        let driven = exits::drive(wallet, chain, &cash_out, margin).await?;
+        self.exits.replace(driven.clone());
+        Ok(driven)
+    }
+}
+
+/// A chain that says what fees confirm soon: its (least, next hour's) rates
+/// in sat/vB, if it knows.
+pub trait Rated: holder::Chain {
+    fn rates(&self) -> impl std::future::Future<Output = Option<(f64, f64)>>;
+}
+
+/// The swap providers the web wallet is given, as what pays out her notes:
+/// those of the exit, to her address, and those of a forced close's fees.
+struct Providers<'a, T> {
+    wallet: &'a Wallet<T>,
+    providers: &'a [String],
+}
+
+impl<T: Transport> holder::exit::CashOut for Providers<'_, T> {
+    async fn quote_all(
+        &self,
+        hub: &str,
+        address: &str,
+    ) -> anyhow::Result<licash_wallet::PayoutQuote> {
+        let offers = crate::payouts::offers(
+            self.wallet,
+            self.providers,
+            address,
+            None,
+            Some(hub.to_owned()),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let cheapest = exits::cash_out_choice(offers)?;
+        Ok(licash_mobile::payouts::ticketed(self.wallet, &cheapest).await?)
+    }
+}
+
+impl<T: Transport> stages::Pays for Providers<'_, T> {
+    async fn pay(
+        &self,
+        to: &str,
+        amount: u64,
+        record: &dyn Fn(&str) -> Result<(), licash_mobile::LicashError>,
+    ) -> Result<String, licash_mobile::LicashError> {
+        let unavailable = |e: Failure| licash_mobile::LicashError::Unavailable {
+            reason: e.to_string(),
+        };
+        let quote = crate::payouts::quote(self.wallet, self.providers, to, Some(amount), None)
+            .await
+            .map_err(unavailable)?;
+        // The others are asked for only if this one fails before a lock.
+        let others = |address: String, asked: Option<u64>, hub: String| async move {
+            crate::payouts::offers(self.wallet, self.providers, &address, asked, Some(hub))
+                .await
+                .map_err(unavailable)
+        };
+        let paid = licash_mobile::payouts::pay_out_recorded(
+            self.wallet,
+            quote,
+            Some(amount),
+            record,
+            others,
+        )
+        .await?;
+        Ok(paid.id)
+    }
 }
 
 /// What starts the driver in the background: a browser's worker, which has
@@ -485,6 +604,7 @@ mod background {
             self: &Rc<Self>,
             wallet: Rc<Wallet<T>>,
             make: impl Fn() -> C + 'static,
+            providers: Vec<String>,
         ) -> bool
         where
             T: Transport + 'static,
@@ -507,10 +627,22 @@ mod background {
                 if let Err(e) = holder::resume(&wallet, &chain, wallet.path()).await {
                     trouble = Some(format!("vaults not carried on: {e:#}"));
                 }
-                // Carried on even if the others could not be: a forced close
-                // has deadlines of its own.
+                // The fees of the forced closes paid out of her notes where
+                // her coins hold too little, then each carried on even if
+                // the others could not be: a forced close has deadlines of
+                // its own.
+                let pays = Providers {
+                    wallet: &wallet,
+                    providers: &providers,
+                };
+                stages::fund_recoveries(&wallet, &chain, &pays).await;
                 if let Err(e) = stages::advance(&wallet, &chain).await {
                     trouble = trouble.or(Some(format!("forced closes not carried on: {e:#}")));
+                }
+                // Her exit from contracts ending, as consent says: what it
+                // cannot do is each contract's own `error`.
+                if let Err(e) = this.exit_step(&wallet, &chain, &providers).await {
+                    trouble = trouble.or(Some(format!("exits not carried on: {e}")));
                 }
                 *this.trouble.borrow_mut() = trouble;
             });

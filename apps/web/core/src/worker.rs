@@ -189,13 +189,26 @@ impl Worker {
         let bitcoin = chain.as_ref().filter(|_| used).map(|_| Bitcoin {
             scan: self.scan.as_ref().map(|s| (s.next, s.height)),
         });
-        json!({
+        // What carries the vaults on last said, on Bitcoin's row.
+        #[cfg(feature = "vaults")]
+        let health = {
+            let mut health = self.health.clone();
+            health.vaults = crate::vault::vaults().trouble();
+            health
+        };
+        #[cfg(not(feature = "vaults"))]
+        let health = &self.health;
+        let state = json!({
             "open": network.is_some(), "network": network,
             "chain": chain.map(|base| format!("esplora+{base}")), "tor": false,
             "scan": self.scan, "incoming": self.incoming, "problem": problem,
-            "connections": self.health.connections(&hubs, bitcoin), "checking": self.checking,
+            "connections": health.connections(&hubs, bitcoin), "checking": self.checking,
             "revision": self.revision, "stored": stored,
-        })
+        });
+        // Each vault's exit as the last round left it, as the desktop host's.
+        #[cfg(feature = "vaults")]
+        let state = crate::vault::with_exits(state);
+        state
     }
 
     fn opened(&mut self, wallet: WebWallet, seed: Zeroizing<[u8; 32]>, settings: Vec<String>) {
@@ -212,7 +225,13 @@ impl Worker {
         // A page reloaded resumes an opening from its last step.
         #[cfg(feature = "vaults")]
         if let Some(wallet) = self.wallet.clone() {
-            crate::vault::carry_on(wallet, self.chain_base(), crate::vault::enabled());
+            let providers = self.provider_list();
+            crate::vault::carry_on(
+                wallet,
+                self.chain_base(),
+                providers,
+                crate::vault::enabled(),
+            );
         }
     }
 
@@ -400,7 +419,8 @@ async fn round_of_the_wallet() {
     #[cfg(feature = "vaults")]
     {
         let base = WORKER.with_borrow(Worker::chain_base);
-        crate::vault::carry_on(wallet.clone(), base, crate::vault::enabled());
+        let providers = WORKER.with_borrow(Worker::provider_list);
+        crate::vault::carry_on(wallet.clone(), base, providers, crate::vault::enabled());
     }
     write_balance_down(&wallet);
 }
@@ -1152,10 +1172,17 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
     if crate::vault::dispatch::is_call(method) {
         let base = WORKER.with_borrow(Worker::chain_base);
         let opfs = matches!(storage_mode()?.as_ref(), Storage::Opfs(_));
-        let (value, changes) =
-            crate::vault::call(w()?, base, opfs, crate::vault::enabled(), method, args)
-                .await
-                .expect("a vault call")?;
+        let (value, changes) = crate::vault::call(
+            w()?,
+            base,
+            providers(),
+            opfs,
+            crate::vault::enabled(),
+            method,
+            args,
+        )
+        .await
+        .expect("a vault call")?;
         if changes {
             changed();
         }

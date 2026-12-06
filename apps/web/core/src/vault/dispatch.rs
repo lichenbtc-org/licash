@@ -15,7 +15,7 @@ use licash_wallet::{Transport, Wallet};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
 
-use super::calls::{Asked, Gates, Vaults};
+use super::calls::{Asked, Gates, Rated, Vaults};
 use crate::views::Failure;
 
 /// What the vault calls are made of.
@@ -27,6 +27,9 @@ pub struct Ctx<T, C> {
     /// A chain for one call of the driver, as the chain source says, or
     /// why there is none.
     pub chain: Rc<dyn Fn() -> Result<C, Failure>>,
+    /// The swap providers the wallet is given, which pay out her notes for
+    /// the exit and a forced close's fees.
+    pub providers: Vec<String>,
     /// How the browser stands ([`opens`] says whether a call asks): where
     /// there is none, a vault does not open.
     pub gates: Option<Gates>,
@@ -38,7 +41,8 @@ pub fn is_call(method: &str) -> bool {
 }
 
 /// The names the view calls, as the desktop host has them.
-const ALL: [&str; 25] = [
+const ALL: [&str; 26] = [
+    "force_close_fees",
     "contracts",
     "contract_quote",
     "contract_offer",
@@ -91,7 +95,7 @@ pub async fn dispatch<T, C>(
 ) -> Option<Result<(Value, bool), Failure>>
 where
     T: Transport + 'static,
-    C: holder::Chain + Send + Sync + 'static,
+    C: holder::Chain + Rated + Send + Sync + 'static,
 {
     if !is_call(method) {
         return None;
@@ -107,7 +111,7 @@ where
 async fn call<T, C>(ctx: &Ctx<T, C>, method: &str, args: Value) -> Result<(Value, bool), Failure>
 where
     T: Transport + 'static,
-    C: holder::Chain + Send + Sync + 'static,
+    C: holder::Chain + Rated + Send + Sync + 'static,
 {
     let (wallet, vaults) = (ctx.wallet.as_ref(), &ctx.vaults);
     macro_rules! args {
@@ -243,10 +247,22 @@ where
         }
         "recoveries" => answer(vaults.recoveries(wallet)?, false),
         "paid_contracts" => answer(vaults.paid_contracts(wallet)?, false),
-        // Not in the web wallet yet: carrying contracts on is the worker's
-        // round ([`Vaults::resume`]), and paying her notes out to an address
-        // needs a swap provider the web wallet is not given for it.
-        "resume_contracts" | "drive_exits" => Err(Failure::invalid("not in the web wallet yet")),
+        "force_close_fees" => {
+            // The explorer the desktop is told to ask is not asked: the
+            // chain source's own rates are.
+            let (id, _explorer) = args!(id: String, explorer: Option<String>);
+            let chain = (ctx.chain)()?;
+            answer(vaults.force_close_fees(wallet, &chain, &id).await?, false)
+        }
+        "drive_exits" => {
+            let chain = (ctx.chain)()?;
+            answer(
+                vaults.drive_exits(wallet, &chain, &ctx.providers).await?,
+                true,
+            )
+        }
+        // Carrying contracts on is the worker's round ([`Vaults::resume`]).
+        "resume_contracts" => Err(Failure::invalid("not in the web wallet yet")),
         _ => unreachable!("a name of ALL"),
     }
 }
@@ -308,6 +324,7 @@ mod tests {
                     fake.clone(),
                 ))
             }),
+            providers: Vec::new(),
             gates: None,
         }
     }
@@ -400,9 +417,22 @@ mod tests {
         )
         .await;
         assert!(error.is_err());
-        // Carried on by the worker's round, and the exit's payouts, not here.
+        // The exit of a wallet with no vault has nothing to do, and the fees
+        // of forcing a contract that is none closed are not made up.
+        assert_eq!(
+            ask("drive_exits", json!({})).await.unwrap(),
+            (json!([]), true)
+        );
+        let error = ask("force_close_fees", json!({"id": "00".repeat(32)})).await;
+        assert!(error.is_err());
+        let error = ask(
+            "force_close_fees",
+            json!({"id": "00".repeat(32), "explorer": null}),
+        )
+        .await;
+        assert!(error.is_err());
+        // Carried on by the worker's round, not by a call.
         assert!(ask("resume_contracts", json!({})).await.is_err());
-        assert!(ask("drive_exits", json!({})).await.is_err());
         // An opening needs a browser's worker, and its gates first.
         assert!(opens("open_contract") && opens("open_chosen_contract"));
         assert!(!opens("contracts") && !opens("close_contract"));
