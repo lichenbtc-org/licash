@@ -514,9 +514,10 @@ export function Qr(props: { text: string }) {
  * A code or invoice, shortened as Android shows it (10 characters, "…", 8),
  * and a button copying the whole. The whole is in the page for tests and
  * screen readers (`testid`), and in the tooltip; with `full`, the whole is
- * shown, wrapping wherever it must (a hub's address).
+ * shown, wrapping wherever it must (a hub's address). `compact` is a row for
+ * an id inside a list or a timeline: smaller, its `label` in front.
  */
-export function Copy(props: { text: string; testid?: string; label?: string; full?: boolean; secret?: boolean; copied?: () => void }) {
+export function Copy(props: { text: string; testid?: string; label?: string; full?: boolean; secret?: boolean; copied?: () => void; compact?: boolean }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     // A secret (an app's connection) is cleared a minute on, if the page may read the clipboard (secret-copy.ts).
@@ -527,7 +528,7 @@ export function Copy(props: { text: string; testid?: string; label?: string; ful
     setTimeout(() => setCopied(false), 1500);
   };
   return (
-    <div class="copy">
+    <div class={props.compact ? "copy compact" : "copy"}>
       <code title={props.text}>
         {props.label ? <span class="copy-label">{props.label}</span> : null}
         {props.full ? (

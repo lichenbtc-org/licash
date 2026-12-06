@@ -23,6 +23,8 @@ import type {
   Notes,
   OpeningStep,
   Recovery,
+  RecoveryStep,
+  RecoveryStepKind,
   Transfer,
 } from "./types";
 
@@ -218,6 +220,49 @@ export interface Forcing {
   says: string | null;
   revocable: boolean;
   failed: boolean;
+}
+
+// ---- A forced close's steps ----
+
+/** The title of each step of a recovery's timeline (Android's `stepTitle`, the same words). */
+const STEP_TITLES: Record<RecoveryStepKind, string> = {
+  claimed: "Claimed",
+  request: "Request",
+  publication: "Claim filed",
+  answer_window: "Hub's time to answer",
+  answer: "Hub's answer",
+  contest: "Your contest",
+  proof: "Hub's proof",
+  bad_proof: "Hub's proof does not check",
+  challenge: "Your challenge",
+  payback: "Payback",
+  payout: "Payout",
+  sweep: "Back onchain",
+  fold: "Closed with the hub",
+  lost: "Lost",
+};
+
+export const stepTitle = (kind: RecoveryStepKind): string => STEP_TITLES[kind];
+
+/**
+ * What a step says under its title, joined by " · ": its amount, `Checks` for
+ * a proof done that the recovery proved, what `lost` means, the block it is
+ * in once done, or the block it is expected by (or must be by) while not.
+ * Empty when it says nothing more (the steps' order and marks are the core's).
+ */
+export function stepDetail(step: RecoveryStep, height: number, blockSecs: number, now: number, proved = false): string {
+  const parts: string[] = [];
+  if (step.amount !== null) {
+    parts.push(step.kind === "claimed" ? `${sat(step.amount)} out of your balance` : step.kind === "answer" ? `Says ${sat(step.amount)} is owed` : sat(step.amount));
+  }
+  if (step.kind === "proof" && step.mark === "done" && proved) parts.push("Checks");
+  if (step.kind === "lost") parts.push("Its bitcoin went elsewhere");
+  if (step.mark === "done") {
+    if (step.height !== null) parts.push(`In block ${digits(step.height)}`);
+  } else if (step.by !== null) {
+    parts.push(atBlock(step.by, height, blockSecs, now));
+  }
+  return parts.join(" · ");
 }
 
 const owed = (r: Recovery): string => (r.corrected !== null ? `The hub says ${sat(r.corrected)} is owed` : "The hub answered");

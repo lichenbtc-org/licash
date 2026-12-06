@@ -15,7 +15,7 @@ import type { IconName } from "./icons";
 import { FeeLine } from "./fee-sheet";
 import { setupCost } from "./fees";
 import { digits, host, msat, sat, shortHost } from "./format";
-import { Button, Entry, Field, Group, Info, Line, More, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
+import { Button, Copy, Entry, Field, Group, Info, Line, More, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
 import { openingHub, totalMsat } from "./home-logic";
 import { FirstCatchUp } from "./catching-up";
 import { KeepOpenBanner } from "./keep-open";
@@ -27,7 +27,7 @@ import { pageStore, readUnprotectedDismissed, useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { Phrase } from "./settings-backup";
 import { PreparingHelp } from "./preparing-help";
-import { FIXED_PART, bitcoinLink, explorerAddressLink, sendSub } from "./send-logic";
+import { FIXED_PART, bitcoinLink, explorerAddressLink, explorerLink, sendSub } from "./send-logic";
 import {
   FIRST_DEPOSIT,
   FUND_SEND,
@@ -64,6 +64,8 @@ import {
   shownContract,
   setupStep,
   stageSays,
+  stepDetail,
+  stepTitle,
   suggestProtecting,
   transferred,
   quietStep,
@@ -384,8 +386,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
                   <Line label="Paid from" value={`A coin of ${sat(c.paid_from)}`} />
                   <Line label="Protects until" value={atBlock(c.protects_until, height, secs, Date.now() / 1000)} />
                   <Line label="Closes at" value={atBlock(c.closes_at, height, secs, Date.now() / 1000)} />
-                  {c.funding ? <Line label="Funding" value={<span class="mono">{c.funding.slice(0, 16)}…</span>} /> : null}
-                  <Line label="Id" value={<span class="mono">{c.id.slice(0, 16)}…</span>} />
+                  {c.funding ? <Copy compact label="Funding" text={c.funding} testid="contract-funding" /> : null}
                 </>
               ) : null}
               {here.held && notesPending(c) ? (
@@ -393,6 +394,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
                   {NOTES_UNRECEIVED}
                 </p>
               ) : null}
+              <Copy compact label="Vault id" text={c.id} testid="contract-id" />
               {here.held ? (
                 <div class="vault-actions">
                   <Button label="Close contract" kind="quiet" small disabled={notesPending(c)} onClick={() => setSheet("end")} testid="close-contract" />
@@ -472,8 +474,8 @@ function Layout(props: { info: ContractInspection; ended: boolean }) {
           <Line label="Graph version" value={digits(info.graph_version)} />
           <Line label="Claim note limit" value={digits(info.note_limit)} />
           <Line label="Denominations" value={denominationsSaid(info)} testid="contract-denominations" />
-          <Line label="Keyset" value={<span class="mono wrap">{info.keyset}</span>} />
-          <Line label="Hub program" value={<span class="mono wrap">{info.program}</span>} />
+          <Copy compact full label="Keyset" text={info.keyset} testid="contract-keyset" />
+          <Copy compact full label="Hub program" text={info.program} testid="contract-program" />
           {info.payout_unit ? (
             <>
               <Line label="Payout unit" value={sat(info.payout_unit)} testid="contract-unit" />
@@ -489,18 +491,18 @@ function Layout(props: { info: ContractInspection; ended: boolean }) {
               {info.extra_output ? <Line label="Extra output" value={sat(info.extra_output)} testid="contract-extra-output" /> : null}
             </>
           ) : null}
-          <p class="mono wrap">{info.address}</p>
+          <Copy compact full label="Address" text={info.address} testid="contract-address" />
         </>
       ) : null}
     </>
   );
 }
 
-/** A vault forced closed, unfolded: what it claimed, what stopped it, giving it up, a higher fee. */
+/** A vault forced closed, unfolded: what it claimed, the steps it takes, what stopped it, giving it up, a higher fee. */
 function Forced(props: { r: Recovery; advanced: boolean; height: number; secs: number; sheet: (s: Sheets) => void }) {
   const { r } = props;
   const plain = forcing(r, props.height, props.secs);
-  const short = (v: string | null) => (v ? <span class="mono">{v.slice(0, 16)}…</span> : null);
+  const steps = r.steps.length > 0;
   return (
     <>
       <Line label="Claimed" value={sat(r.claimed)} testid="recovery-claimed" />
@@ -516,7 +518,6 @@ function Forced(props: { r: Recovery; advanced: boolean; height: number; secs: n
           <Say text="Your claim with your reserve, after Bitcoin fees." />
         </>
       ) : null}
-      {r.stage === "answered" && props.height > 0 && r.deadline !== null ? <Line label="Hub's time left to prove" value={`${Math.max(0, r.deadline - props.height)} blocks`} /> : null}
       {r.fee_capped ? (
         <>
           <Line label="Stopped by" value="The fee its reserve pays" testid="recovery-fee-capped" />
@@ -525,6 +526,47 @@ function Forced(props: { r: Recovery; advanced: boolean; height: number; secs: n
       ) : r.error ? (
         <Line label="Stopped by" value={r.error} />
       ) : null}
+      <Copy compact label="Vault id" text={r.id} testid="contract-id" />
+      {steps ? <RecoverySteps r={r} height={props.height} secs={props.secs} /> : <ForcedRows r={r} advanced={props.advanced} height={props.height} secs={props.secs} />}
+      <div class="vault-actions">
+        {r.fee_capped ? <Button label="Allow a higher fee" kind="quiet" small onClick={() => props.sheet("allow")} testid="allow-publication-fee" /> : null}
+        {plain.revocable ? <Button label="Cancel closing" kind="danger" small onClick={() => props.sheet("giveup")} testid="give-up-recovery" /> : null}
+      </div>
+    </>
+  );
+}
+
+/**
+ * The path a recovery takes, as the core lists it: not reordered, nothing
+ * inferred here. "Hub's time left to prove" is not repeated: the step it
+ * waits on says the block it must be by.
+ */
+function RecoverySteps(props: { r: Recovery; height: number; secs: number }) {
+  const { r } = props;
+  const network = useHostState()?.network ?? null;
+  const now = Date.now() / 1000;
+  return (
+    <div class="timeline" data-testid="recovery-steps">
+      {r.steps.map((step, i) => {
+        const link = step.txid ? explorerLink(network, step.txid) : null;
+        return (
+          <Step key={`${step.kind}-${i}`} mark={step.mark} title={stepTitle(step.kind)} detail={stepDetail(step, props.height, props.secs, now, r.proved) || undefined} last={i === r.steps.length - 1}>
+            {step.txid ? <Copy compact label="Tx" text={step.txid} testid="recovery-step-txid" /> : null}
+            {link ? <ExplorerLink label="View onchain" url={link} testid="recovery-step-explorer" /> : null}
+          </Step>
+        );
+      })}
+    </div>
+  );
+}
+
+/** What a host older than the steps tells of a forced close: its stage's transactions and blocks (advanced). */
+function ForcedRows(props: { r: Recovery; advanced: boolean; height: number; secs: number }) {
+  const { r } = props;
+  const short = (v: string | null) => (v ? <span class="mono">{v.slice(0, 16)}…</span> : null);
+  return (
+    <>
+      {r.stage === "answered" && props.height > 0 && r.deadline !== null ? <Line label="Hub's time left to prove" value={`${Math.max(0, r.deadline - props.height)} blocks`} /> : null}
       {props.advanced ? (
         <>
           {r.next_at !== null ? <Line label="Next step at" value={atBlock(r.next_at, props.height, props.secs, Date.now() / 1000)} /> : null}
@@ -540,10 +582,6 @@ function Forced(props: { r: Recovery; advanced: boolean; height: number; secs: n
           {r.fold ? <Line label="Fold" value={short(r.fold)} /> : null}
         </>
       ) : null}
-      <div class="vault-actions">
-        {r.fee_capped ? <Button label="Allow a higher fee" kind="quiet" small onClick={() => props.sheet("allow")} testid="allow-publication-fee" /> : null}
-        {plain.revocable ? <Button label="Cancel closing" kind="danger" small onClick={() => props.sheet("giveup")} testid="give-up-recovery" /> : null}
-      </div>
     </>
   );
 }

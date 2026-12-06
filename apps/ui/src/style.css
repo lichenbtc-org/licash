@@ -1409,6 +1409,39 @@ textarea:focus {
   overflow: visible;
 }
 
+/* An id in a list or a timeline: a smaller row, its label in front. */
+.copy.compact {
+  gap: 4px;
+  padding: 0 0 0 12px;
+  margin: 2px 0;
+  border-radius: 14px;
+}
+
+.copy.compact code {
+  font-size: 12px;
+}
+
+/* In a step of a timeline: under its words, no card of its own, and the explorer's link a short row. */
+.step-text .copy.compact {
+  padding-left: 0;
+  background: none;
+}
+
+.vault-body .step-text .wrap {
+  word-break: normal;
+}
+
+.step-text .entry {
+  min-height: 40px;
+  padding: 0;
+}
+
+.copy-label {
+  margin-right: 8px;
+  font-family: system-ui, sans-serif;
+  color: var(--on-var);
+}
+
 .mono {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 13px;
