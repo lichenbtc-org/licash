@@ -442,7 +442,7 @@ fn claimant_of(
 
 /// Reveal the preimage of a lock paying `wallet` for a deposit or a
 /// protected invoice only where a contract of hers in `wallet_file` claims
-/// it once activated ([`claimant_of`]), or where none protects notes at
+/// it once activated (`claimant_of`), or where none protects notes at
 /// its hub ([`Wallet::guard_reveals`]). Its anchor is checked against
 /// the chain [`see_chain`] tells the wallet of.
 pub fn guard_reveals<T: Transport>(wallet: &Wallet<T>, wallet_file: &Path) {
