@@ -158,6 +158,8 @@ export const scenarios: Record<string, Scenario> = {
     caps: "web",
     answers: {},
     script: async (page) => {
+      // The tour first (Android's): to its last page, where a wallet is made.
+      await page.getByTestId("tour-skip").click();
       await page.getByTestId("password").fill("correct horse battery");
       await page.getByTestId("password-repeat").fill("correct horse");
     },
@@ -285,7 +287,7 @@ export const scenarios: Record<string, Scenario> = {
   "restore-file": {
     state: { ...open, open: false, stored: "none", network: null } as HostState,
     answers: {},
-    script: go("to-restore", "to-restore-file"),
+    script: go("tour-skip", "to-restore", "to-restore-file"),
   },
   "not-saved": {
     state: open,

@@ -5,13 +5,15 @@
 // one, through scenarios-u15.
 
 import type { Page } from "playwright";
+import type { HostState } from "../../src/types";
+import { hubWithVaults } from "../fixtures";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
 
 const base = (name: string) => scenarios[name]!;
-const over = (from: string, answers: () => Record<string, unknown>, script?: (page: Page) => Promise<void>): Scenario => ({
+const over = (from: string, answers: () => Record<string, unknown>, script?: (page: Page) => Promise<void>, state?: Partial<HostState>): Scenario => ({
   get state() {
-    return base(from).state;
+    return { ...base(from).state, ...state } as HostState;
   },
   get answers() {
     return { ...base(from).answers, ...answers() };
@@ -32,13 +34,60 @@ const inWindow = async (page: Page, id: string) => {
   if (bottom > height) throw new Error(`${id} ends at ${Math.round(bottom)}, below the window's ${height}`);
 };
 
+const SKIP = async (page: Page) => click(page, "tour-skip");
+/** A wallet just made, on its way to its first hub: the network it was made on told by the host. */
+const toHub = async (page: Page) => {
+  await SKIP(page);
+  await click(page, "create");
+  await page.getByTestId("wrote-them").waitFor();
+  await click(page, "wrote-them");
+};
+const made = { create: {}, words: "abandon ".repeat(23) + "art", discover_hubs: [] };
+const mutinynet = { network: "mutinynet" } as Partial<HostState>;
+const says = (room: string) => ({ ...made, hub_says: hubWithVaults, contract_room: room });
+
 export const scenariosU17: Record<string, Scenario> = {
   // A first hub: its address typed on one row with its button, Find hubs under as text.
   "setup-add-hub": over("welcome", () => ({ create: {}, words: "abandon ".repeat(23) + "art" }), async (page) => {
+    await click(page, "tour-skip");
     await click(page, "create");
     await page.getByTestId("wrote-them").waitFor();
     await click(page, "wrote-them");
     await page.getByTestId("add-hub").waitFor();
+  }),
+  // Android's first-run order: the tour, its last page the way to make a wallet.
+  "welcome-tour-last": over("welcome", () => ({}), SKIP),
+  // A first hub, as Android's: the one recommended for the network in a card, one button to use it.
+  "setup-recommended-hub": over("welcome", () => says("open"), async (page) => {
+    await toHub(page);
+    await page.getByTestId("use-recommended").waitFor();
+  }, mutinynet),
+  // The recommended hub says it has no room: said, and the card dimmed, its button still there.
+  "setup-recommended-full": over("welcome", () => says("full"), async (page) => {
+    await toHub(page);
+    await page.getByTestId("hub-full").waitFor();
+  }, mutinynet),
+  // A build that recommends none: the page looks for hubs at once, and says plainly when there are none.
+  "setup-no-recommended": over("welcome", () => made, async (page) => {
+    await toHub(page);
+    await page.getByTestId("none-available").waitFor();
+  }, { network: "regtest" } as Partial<HostState>),
+  // Choose another: those announced, or one by its address.
+  "setup-another-hub": over("welcome", () => ({ ...says("open"), discover_hubs: [] }), async (page) => {
+    await toHub(page);
+    await click(page, "choose-another");
+    await page.getByTestId("hub-url").waitFor();
+  }, mutinynet),
+  // A line of the history exported as JSON, in advanced mode: said first what it holds, then saved as a file.
+  "details-export": over("details-advanced", () => ({}), async (page) => {
+    await base("details-advanced").script!(page);
+    await page.getByText("Advanced", { exact: true }).first().click();
+    await click(page, "export-details");
+    await page.getByTestId("export-details-confirm").waitFor();
+    const download = page.waitForEvent("download");
+    await click(page, "export-details-confirm");
+    const file = (await download).suggestedFilename();
+    if (!/^licash-[a-z]+-[0-9a-z]{1,8}\.json$/.test(file)) throw new Error(`exported as ${file}`);
   }),
   // An outlined field once typed in: its label on its border.
   "hubs-add-typed": over("settings-hubs", () => ({}), async (page) => {

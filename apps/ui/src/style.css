@@ -2807,3 +2807,185 @@ body {
   flex: 1;
   margin-top: 0;
 }
+
+/* ---- U18: choosing a first hub (Hubs.kt `FirstHub`), the tour-first welcome ---- */
+
+.first-hub-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-bottom: 48px;
+  min-width: 0;
+}
+
+.first-hub-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.first-hub-title h1 {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.hub-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--card);
+  min-width: 0;
+}
+
+.hub-card.faint {
+  opacity: 0.6;
+}
+
+.hub-card-label {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--primary);
+}
+
+.hub-card h2 {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 400;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+.hub-card-says {
+  margin: 0;
+  color: var(--on-var);
+}
+
+.hub-card > .button {
+  margin-top: 16px;
+}
+
+.hub-card > .button.text {
+  margin-top: 0;
+  align-self: flex-start;
+}
+
+.first-hub-body > .button.text {
+  align-self: center;
+  margin-top: 8px;
+}
+
+/* The first run's tour, as Android's: the wordmark and Skip over the slide, its last page the way to make a wallet. */
+.tour.onboarding {
+  flex: 1;
+  gap: 0;
+}
+
+.tour-top {
+  align-items: center;
+}
+
+.tour.onboarding .hero {
+  flex: 1;
+  justify-content: center;
+}
+
+.tour.onboarding .actions {
+  position: static;
+  margin-top: 0;
+}
+
+/* The first funding's page, as Android's (Setup.kt `Fund`): its title and what it says centered, how much to send, the code and its address. */
+.fund-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-top: 16px;
+  text-align: center;
+}
+
+.fund-head h1 {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.fund-says {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--on-var);
+}
+
+.fund-how {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.fund-split {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-var);
+  text-align: center;
+}
+
+.fund-address {
+  margin: 12px 0;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.fund-code {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.fund-code .qr-card {
+  align-self: center;
+  width: min(100%, 220px);
+}
+
+.fund-code > .button {
+  margin-top: 4px;
+}
+
+.fund-code {
+  padding: 0;
+  align-items: stretch;
+}
+
+.fund-code > * {
+  max-width: none;
+}
+
+.first-hub-title.add-title {
+  margin: 32px 0 8px;
+}
+
+.tour.onboarding .hero-title {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 400;
+}
+
+.none-available {
+  margin: 8px 4px 0;
+}

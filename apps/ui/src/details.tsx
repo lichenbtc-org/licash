@@ -9,14 +9,16 @@ import { titleOf, optimizationCost } from "./activity";
 import { SaveContact, useContactNames } from "./contacts";
 import { failureOf } from "./core";
 import { keyOf, paidOut, signOf } from "./everyday";
+import { EXPORT_DETAILS_MEANS, activityJson, exportName } from "./details-export";
 import { ExplorerLink } from "./explorer";
+import { saveFile, toBase64 } from "./files";
 import { FeeLine } from "./fee-sheet";
 import { breakdown, payoutFee, recordedFee, swapFee, type FeeBreakdown } from "./fees";
 import { HandoverActions } from "./handover";
 import { explorerLink } from "./send-logic";
 import { digits, middle, msatExact, sat } from "./format";
 import { useAdvanced } from "./prefs";
-import { Button, Copy, Group, Host, Line, More, Problem, Step, TopBar } from "./parts";
+import { Button, Copy, Entry, Group, Host, Line, More, Problem, Say, Sheet, Step, TopBar } from "./parts";
 import { useRouter } from "./router";
 import type { Activity, Details, NotesOf, PayoutSteps } from "./types";
 
@@ -107,6 +109,7 @@ export function DetailsPage() {
   const [failure, setFailure] = useState<string | null>(null);
   const notes = useAnswer<NotesOf>("notes_of", { kind, id });
   const revision = state?.revision ?? -1;
+  const [exporting, setExporting] = useState(false);
   useEffect(() => {
     let current = true;
     core.call<Details>("details", { kind, id }).then(
@@ -174,9 +177,25 @@ export function DetailsPage() {
           <NotesBreakdown notes={notes} />
         </More>
       ) : null}
+      {exporting ? (
+        <Sheet title="Export as JSON" close={() => setExporting(false)}>
+          <Say text={EXPORT_DETAILS_MEANS} />
+          <Button
+            label="Export"
+            onClick={() => {
+              saveFile(exportName(activity), toBase64(new TextEncoder().encode(activityJson(activity, details, notes))), "application/json");
+              setExporting(false);
+            }}
+            testid="export-details-confirm"
+          />
+        </Sheet>
+      ) : null}
       {advanced ? (
         <More label="Advanced">
           <Technical activity={activity} details={details} />
+          <Group>
+            <Entry title="Export as JSON" sub="Everything known of it, for debugging" onClick={() => setExporting(true)} testid="export-details" />
+          </Group>
         </More>
       ) : null}
     </main>

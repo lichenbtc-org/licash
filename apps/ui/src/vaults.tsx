@@ -5,7 +5,7 @@
 
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
-import { useAnswer, useCore, useDesktop, useHostState } from "./app";
+import { useAnswer, useCore, useHostState } from "./app";
 import { MOCK, SETUP_TAKES, offerDeclined, openingOf, type Refused } from "./choose-logic";
 import { ChooseSheet, OfferSheet, keepIntent, keptIntent, useCaughtUp, useDeclined, useFitting } from "./choose";
 import { failureOf } from "./core";
@@ -14,8 +14,9 @@ import type { IconName } from "./icons";
 import { FeeLine } from "./fee-sheet";
 import { setupCost } from "./fees";
 import { digits, host, msat, sat, shortHost } from "./format";
-import { Button, Copy, Entry, Field, Group, Info, Line, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
+import { Button, Entry, Field, Group, Info, Line, More, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
 import { totalMsat } from "./home-logic";
+import { FirstCatchUp } from "./catching-up";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { Phrase } from "./settings-backup";
@@ -766,7 +767,6 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
 function Fund() {
   const router = useRouter();
   const state = useHostState();
-  const desktop = useDesktop();
   const balance = useAnswer<Balance>("balance");
   const contracts = useAnswer<Contract[]>("contracts");
   const hubs = useAnswer<Hub[]>("hubs");
@@ -782,58 +782,126 @@ function Fund() {
   const range = hubs?.find((h) => h.contracts?.range)?.contracts?.range ?? null;
   const split = range ? depositSplit(deposit, range) : null;
   const from = balanceHub(hubs ?? [], balance?.notes_msat ?? 0);
-  const marks: [FundingStage, string][] = [
-    ["waiting", "Send bitcoin"],
-    ["seen", "On its way"],
-    ["in_block", "In a block"],
-    ["opening", "Opening your vault"],
-    ["ready", "Protected"],
-  ];
+  const vault = [...(contracts ?? [])].sort((x, y) => y.created_at - x.created_at).find(isLive) ?? null;
+  const address = code?.address ?? null;
+  const [copied, setCopied] = useState(false);
+  // Where to send bitcoin, and how much (Setup.kt `Fund`).
+  const sendBitcoin = (
+    <>
+      <p class="fund-how" data-testid="how-much">
+        {HOW_MUCH}
+      </p>
+      {split ? <p class="fund-split" data-testid="deposit-split">{split}</p> : null}
+      <More label="How much to send">
+        <Say text={DEPOSIT_MORE} />
+      </More>
+      {code ? (
+        <div class="fund-code">
+          <Qr text={code.qr} />
+          {address ? (
+            <p class="fund-address" data-testid="fund-address">
+              {address}
+            </p>
+          ) : null}
+          {address ? (
+            <Button
+              label={copied ? "Copied" : "Copy address"}
+              kind="quiet"
+              onClick={async () => {
+                await navigator.clipboard.writeText(address);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+              testid="copy-address"
+            />
+          ) : null}
+        </div>
+      ) : (
+        <p class="empty">Making an address…</p>
+      )}
+    </>
+  );
   return (
     <main class="page" data-testid="vaults-fund">
       <TopBar title="Set up your vault" back={() => router.pop()}>
         <Info title="Vault" text={VAULT_MEANS} />
       </TopBar>
+      <div class="fund-head">
+        <h1 data-testid="funding-title">{at === "waiting" ? "Fill your vault" : STAGE_TITLES[at]}</h1>
+        <p class="fund-says">{stageSays(at, coming)}</p>
+      </div>
+      {at === "waiting" ? (
+        from ? (
+          <>
+            <p class="fund-how" data-testid="funding-use-balance">
+              {PAY_WITH_NOTES}
+            </p>
+            <Button label="Use your balance" onClick={() => router.push({ page: "money", sub: heldSub(from, true) })} testid="use-balance" />
+            <More label="Send bitcoin instead">{sendBitcoin}</More>
+          </>
+        ) : (
+          sendBitcoin
+        )
+      ) : null}
       <Group>
-        {marks.map(([stage, title], i) => (
-          <Step key={stage} mark={markOf(stage, at)} title={title} detail={stage === at ? stageSays(stage, coming) : undefined} last={i === marks.length - 1} />
+        {STAGES.map((stage, i) => (
+          <Step
+            key={stage}
+            mark={markOf(stage, at)}
+            title={STAGE_TITLES[stage]}
+            detail={fundDetail(stage, at, { coming, offered, vault })}
+            last={i === STAGES.length - 1}
+          >
+            {/* Under what it waits for, and not before it: a block is enough. */}
+            {stage === "in_block" && STAGES.indexOf(at) <= STAGES.indexOf(stage) ? (
+              <div class="stack">
+                <Button
+                  label="Open your vault"
+                  disabled={at !== stage}
+                  onClick={() => (offered ? setOffering(true) : router.push({ page: "vaults", sub: "protect" }))}
+                  testid="open-vault-now"
+                />
+                {at === stage && !offered ? <Button label="See it" kind="text" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="see-bitcoin" /> : null}
+              </div>
+            ) : null}
+          </Step>
         ))}
       </Group>
-      {at === "waiting" || at === "seen" ? (
-        <Group title="Send bitcoin to">
-          <div class={desktop ? "fund-code wide" : "fund-code"}>
-            {code ? <Qr text={code.qr} /> : <p class="empty">Making an address…</p>}
-            {code?.address ? <Copy text={code.address} full testid="fund-address" /> : null}
-          </div>
-          <p class="hint wrap" data-testid="how-much">
-            Send at least {sat(FIRST_DEPOSIT)}. It opens your vault and covers its reserve and fees.
-          </p>
-          {split ? <p class="hint wrap" data-testid="deposit-split">{split}</p> : null}
-          <p class="hint wrap">Send a bit more than you expect to spend. Your vault is sized to your deposit, so the extra leaves room to swap some out later if you need more room to receive.</p>
-        </Group>
-      ) : null}
-      {at === "waiting" && from ? (
-        <Group>
-          <div class="stack">
-            <Say text={PAY_WITH_NOTES} />
-            <Button label="Use your balance" kind="quiet" onClick={() => router.push({ page: "money", sub: heldSub(from, true) })} testid="use-balance" />
-          </div>
-        </Group>
-      ) : null}
-      {at === "in_block" ? (
-        <div class="stack">
-          <Button label="Open your vault" onClick={() => (offered ? setOffering(true) : router.push({ page: "vaults", sub: "protect" }))} testid="open-vault-now" />
-        </div>
-      ) : null}
+      {state ? <FirstCatchUp state={state} /> : null}
       {at === "ready" ? (
         <div class="stack">
           <Button label="Done" onClick={() => router.home()} testid="setup-done" />
         </div>
-      ) : null}
+      ) : (
+        <Button label={at === "opening" ? "Go to my wallet" : "Not now"} kind="text" onClick={() => router.home()} testid="funding-hide" />
+      )}
       {offering && offer?.type === "quoted" ? <OfferSheet q={offer.quote} verb="Open" close={() => setOffering(false)} /> : null}
     </main>
   );
 }
+
+const STAGES: FundingStage[] = ["waiting", "seen", "in_block", "opening", "ready"];
+
+/** What each stage of the first funding is called (Funding.kt `FundingStage`). */
+const STAGE_TITLES: Record<FundingStage, string> = { waiting: "Waiting", seen: "Seen", in_block: "In a block", opening: "Opening vault", ready: "Ready" };
+
+/** What a step says under its title: the sat on their way once seen, a block being enough, what the vault being set up does (Setup.kt `Fund`). */
+function fundDetail(stage: FundingStage, at: FundingStage, now: { coming: number; offered: boolean; vault: Contract | null }): string | undefined {
+  const here = stage === at;
+  switch (stage) {
+    case "seen":
+      return here ? `${sat(now.coming)} on its way` : undefined;
+    case "in_block":
+      return STAGES.indexOf(at) < STAGES.indexOf(stage) ? "One block is enough." : here && !now.offered ? "No vault fits it yet. Send more, or see it under your balance." : undefined;
+    case "opening":
+      return here ? (now.vault?.step ? setupStep(now.vault.step).says : "Asking the hub") : undefined;
+    default:
+      return undefined;
+  }
+}
+
+const HOW_MUCH = `Send at least ${sat(FIRST_DEPOSIT)}. It opens your vault and covers its reserve and fees.`;
+const DEPOSIT_MORE = "Send a bit more than you expect to spend. Your vault is sized to your deposit, so the extra leaves room to swap some out later if you need more room to receive.";
 
 // ---- Exits and consent ----
 

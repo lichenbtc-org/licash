@@ -747,3 +747,21 @@ fn the_host_prices_and_fits_a_contract_as_the_core_does() {
     let refused = host.call("contract_price", json!({"range": range, "cap": 1}));
     assert!(refused.is_err());
 }
+
+/// A hub's room for a vault, as the sheet choosing a first hub asks it
+/// (the core's `contract_room`): open, full, or lending too little.
+#[test]
+fn the_host_says_whether_a_hub_has_room_for_a_vault() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = licash_desktop::Host::new(dir.path(), |_: &State| {}).unwrap();
+    answered(&host, "create", json!({"network": "regtest"}));
+    let terms = |full: bool, funds: Value| {
+        json!({"terms": {"cap": 131_071, "price": 5_000, "blocks": 4_032, "mock": false, "range": null,
+        "funds": funds, "full": full, "exit_blocks": null}})
+    };
+    let room = |full: bool, funds: Value| answered(&host, "contract_room", terms(full, funds));
+    assert_eq!(room(false, Value::Null), json!("open"));
+    assert_eq!(room(false, json!(2_000_000)), json!("open"));
+    assert_eq!(room(true, json!(2_000_000)), json!("full"));
+    assert_eq!(room(false, json!(100)), json!("unfunded"));
+}

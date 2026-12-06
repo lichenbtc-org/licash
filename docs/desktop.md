@@ -87,6 +87,14 @@ cd apps/ui && bun install && bun run build.ts desktop
 cd ../desktop/app && cargo run --release
 ```
 
+The hubs a first run recommends are chosen when the view is built, by the
+environment variable `LICASH_RECOMMENDED_HUBS`, JSON of hubs by network
+(`{"mutinynet":[{"url":"https://hub.example.org","name":"example.org"}]}`).
+Unset or empty, none: a first run then lists the hubs it finds on Nostr, or
+takes one by its address. A value of another shape fails the build. CI reads
+it from the repository variable of the same name, for the desktop builds and
+the web page (docs/web.md).
+
 `cargo build` and `cargo install --path apps/desktop/app` make the app as
 released, with the view built into it (the `custom-protocol` feature, on
 by default). Build the view first, as above.

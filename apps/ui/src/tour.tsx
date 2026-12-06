@@ -2,7 +2,8 @@
 
 import { useState } from "preact/hooks";
 import { Icon, type IconName } from "./icons";
-import { Actions, Button } from "./parts";
+import type { ComponentChildren } from "preact";
+import { Actions, Button, Wordmark } from "./parts";
 
 export interface Slide {
   title: string;
@@ -22,12 +23,25 @@ export const SLIDES: Slide[] = [
   },
 ];
 
-export function Tour(props: { done: () => void }) {
+/**
+ * The tour, a slide a step. `onboarding`, as Android's first run: the wordmark
+ * and Skip over it, Next under, and on its last slide its `finale` (make a
+ * wallet) in place of Done. Else (Settings' replay) Done, and Skip under Next.
+ */
+export function Tour(props: { done?: () => void; onboarding?: { finale: ComponentChildren } }) {
   const [at, setAt] = useState(0);
   const end = at === SLIDES.length - 1;
   const slide = SLIDES[at]!;
+  const first = props.onboarding;
   return (
-    <div class="tour" data-testid="tour">
+    <div class={first ? "tour onboarding" : "tour"} data-testid="tour">
+      {first ? (
+        <header class="top home-top tour-top">
+          <Wordmark />
+          <span class="spacer" />
+          {end ? null : <Button label="Skip" kind="text" onClick={() => setAt(SLIDES.length - 1)} testid="tour-skip" />}
+        </header>
+      ) : null}
       <div class="hero">
         <div class="hero-mark" aria-hidden="true">
           <Icon name={slide.icon} size={72} />
@@ -40,10 +54,14 @@ export function Tour(props: { done: () => void }) {
           <span key={i} class={i === at ? "dot on" : "dot"} />
         ))}
       </div>
-      <Actions>
-        {end ? <Button label="Done" onClick={props.done} testid="tour-done" /> : <Button label="Next" onClick={() => setAt(at + 1)} testid="tour-next" />}
-        {end ? null : <Button label="Skip" kind="quiet" onClick={() => setAt(SLIDES.length - 1)} testid="tour-skip" />}
-      </Actions>
+      {end && first ? (
+        first.finale
+      ) : (
+        <Actions>
+          {end ? <Button label="Done" onClick={() => props.done?.()} testid="tour-done" /> : <Button label="Next" onClick={() => setAt(at + 1)} testid="tour-next" />}
+          {end || first ? null : <Button label="Skip" kind="quiet" onClick={() => setAt(SLIDES.length - 1)} testid="tour-skip" />}
+        </Actions>
+      )}
     </div>
   );
 }

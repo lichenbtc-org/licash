@@ -2,13 +2,15 @@
 // restored, the 24 words written down, a hub added.
 
 import { useEffect, useState } from "preact/hooks";
-import { useCore } from "./app";
+import { useCore, useHostState } from "./app";
+import { HUB_SAYS, noRoomWhy, pick, recommendedHubs, type Known, type Room } from "./first-hub-logic";
 import { failureOf } from "./core";
-import { host } from "./format";
+import { host, shortHost } from "./format";
 import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
-import { Icon } from "./icons";
 import { RestoreFromFile } from "./settings-backup";
-import { Actions, Button, Field, Group, Host, More, Problem, Segmented, TestOnly, Toggle, TopBar, Wordmark } from "./parts";
+import { Actions, Button, Entry, Field, Group, Info, More, NetworkChip, Problem, Segmented, TestOnly, Toggle, TopBar, Wordmark } from "./parts";
+import { HUB_MEANS, aboutHub } from "./settings-hubs";
+import { Tour } from "./tour";
 import type { Failure, FoundHub, Hub, HostState, Network } from "./types";
 
 type Page = "welcome" | "restore" | "words" | "hub";
@@ -124,20 +126,14 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
     case "words":
       return <Words onDone={() => setPage("hub")} />;
     case "hub":
-      return <AddHub onDone={props.onDone} />;
+      return <FirstHub onDone={props.onDone} />;
   }
   return (
     <main class="page" data-testid="welcome">
-      <header class="top home-top">
-        <Wordmark />
-      </header>
-      <div class="hero">
-        <div class="hero-mark" aria-hidden="true">
-          <Icon name="vault" size={72} />
-        </div>
-        <h1 class="hero-title">Your vault protects your tokens</h1>
-        <p class="hero-line">You choose how much it protects. Your hub holds the rest.</p>
-      </div>
+      <Tour
+        onboarding={{
+          finale: (
+            <>
       <NetworkChoices network={network} select={setNetwork} />
       <TestOnly network={null} />
       {!core.caps.persistent ? <NotSaved /> : null}
@@ -168,6 +164,10 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
           setPage("restore");
         }} testid="to-restore" />
       </Actions>
+            </>
+          ),
+        }}
+      />
     </main>
   );
 }
@@ -267,8 +267,104 @@ function Words(props: { onDone: () => void }) {
   );
 }
 
+/**
+ * Choosing a first hub, as Android's (Hubs.kt `FirstHub`): where the app
+ * recommends one for the network, a card each with its name and one button to
+ * use it, and Choose another for those announced or one by its address; each
+ * recommended is asked what it says of itself first, so a deposit is not sent
+ * to one with no room.
+ */
+function FirstHub(props: { onDone: () => void }) {
+  const core = useCore();
+  const network = useHostState()?.network ?? null;
+  const recommended = recommendedHubs(network);
+  const [others, setOthers] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Those that said they have no room, by URL: why.
+  const [full, setFull] = useState<Record<string, string>>({});
+  const ask = async (known: Known): Promise<string | null> => {
+    let why: string | null = null;
+    try {
+      const says = await core.call<Hub>("hub_says", { url: known.url });
+      const room = says.contracts && core.caps.vaults ? await core.call<Room>("contract_room", { terms: says.contracts }).catch(() => null) : null;
+      why = core.caps.vaults ? noRoomWhy(!!says.contracts, room) : null;
+    } catch {
+      // It did not say: no word against it.
+    }
+    setFull((all) => {
+      const { [known.url]: _gone, ...rest } = all;
+      return why === null ? rest : { ...rest, [known.url]: why };
+    });
+    return why;
+  };
+  const key = recommended.map((k) => k.url).join();
+  useEffect(() => {
+    for (const known of recommended) void ask(known);
+  }, [key]);
+  // Start at `from`, then the next recommended with room: the first that answers. `anyway`, though it has none.
+  const use = async (from: Known, anyway = false) => {
+    setAdding(true);
+    setError(null);
+    let last: unknown = null;
+    for (const known of [from, ...recommended.filter((k) => k !== from)]) {
+      // Asked now, not as it said a while ago.
+      if (!(anyway && known === from) && (await ask(known)) !== null) continue;
+      try {
+        await core.call("add_hub", { url: known.url });
+        setAdding(false);
+        return props.onDone();
+      } catch (e) {
+        last = e;
+      }
+    }
+    // Not reached: the others to choose from instead. Else all are full, and say so.
+    if (last) {
+      setError(`${from.name} did not answer: ${failureOf(last).message}`);
+      setOthers(true);
+    }
+    setAdding(false);
+  };
+  if (!recommended.length || others) {
+    return <AddHub onDone={props.onDone} back={recommended.length && !adding ? () => setOthers(false) : undefined} problem={error} />;
+  }
+  const picked = pick(recommended, full);
+  return (
+    <main class="page first-hub" data-testid="first-hub">
+      <header class="top home-top">
+        <Wordmark />
+        <NetworkChip network={network} />
+      </header>
+      <div class="first-hub-body">
+        <div class="first-hub-title">
+          <h1 data-testid="choose-hub">Choose a hub</h1>
+          <Info title="Hubs" text={HUB_MEANS} />
+        </div>
+        {recommended.map((known) => {
+          const why = full[known.url];
+          return (
+            <section key={known.url} class={why ? "hub-card faint" : "hub-card"}>
+              {known === picked ? <p class="hub-card-label">Recommended</p> : null}
+              <h2 data-testid={known === picked ? "recommended-hub" : "other-hub"}>{known.name}</h2>
+              <p class="hub-card-says" data-testid={why ? "hub-full" : "hub-says"}>
+                {why ?? HUB_SAYS}
+              </p>
+              {known === picked ? (
+                <Button label={adding ? "Connecting…" : "Use this hub"} disabled={adding} onClick={() => use(known)} testid="use-recommended" />
+              ) : (
+                <Button label={why ? "Use it anyway" : "Use this one"} kind="text" disabled={adding} onClick={() => use(known, !!why)} testid={why ? "use-anyway" : "use-other"} />
+              )}
+            </section>
+          );
+        })}
+        <Button label="Choose another" kind="text" disabled={adding} onClick={() => setOthers(true)} testid="choose-another" />
+      </div>
+    </main>
+  );
+}
+
 /** Add a hub by its address, or one found announced. */
-export function AddHub(props: { onDone: () => void; back?: () => void }) {
+export function AddHub(props: { onDone: () => void; back?: () => void; problem?: string | null }) {
   const core = useCore();
   const [url, setUrl] = useState("");
   const [added, setAdded] = useState<Hub[]>([]);
@@ -292,38 +388,56 @@ export function AddHub(props: { onDone: () => void; back?: () => void }) {
       setFailure(failureOf(e));
     }
   };
+  // Those announced are looked for at once (Android's `FoundHubs(auto = true)`).
+  useEffect(() => {
+    void find();
+  }, []);
+  const network = useHostState()?.network ?? null;
+  const shown = found?.filter((f) => !added.some((h) => h.url === f.hub.url));
   return (
     <main class="page" data-testid="add-hub">
-      <TopBar title="Add a hub" back={props.back} />
-      <p class="hint">A hub holds your balance. Add one you trust, by its address or from those announced.</p>
-      {/* The field and its button on one row, its label inside, as Hubs' (Hubs.kt `AddHub`). */}
-      <div class="inline-add">
-        <Field label="Hub address">
-          <input value={url} onInput={(e) => setUrl(e.currentTarget.value)} autoComplete="off" spellcheck={false} data-testid="hub-url" />
-        </Field>
-        <Button label="Add" kind="quiet" onClick={() => add(url)} disabled={!url.trim()} testid="add-hub-button" />
-      </div>
-      <Button label="Find hubs" kind="text" onClick={find} testid="find-hubs" />
+      {props.back ? (
+        <TopBar title="Choose a hub" back={props.back}>
+          <Info title="Hubs" text={HUB_MEANS} />
+        </TopBar>
+      ) : (
+        <>
+          <header class="top home-top">
+            <Wordmark />
+            <NetworkChip network={network} />
+          </header>
+          <div class="first-hub-title add-title">
+            <h1>Choose a hub</h1>
+            <Info title="Hubs" text={HUB_MEANS} />
+          </div>
+        </>
+      )}
+      {props.problem ? <Problem title="Couldn't use that hub" failure={props.problem} /> : null}
+      <Group>
+        {shown?.map((f) => (
+          <Entry key={f.hub.url} title={f.name ?? shortHost(f.hub.url)} tooltip={host(f.hub.url)} sub={aboutHub(f.hub)} onClick={() => add(f.hub.url)} testid="add-found" />
+        ))}
+        {shown && shown.length === 0 ? <Entry title={added.length ? "None more" : "No hubs available"} testid="none-found" /> : null}
+        <div class="stack">
+          <Button label={found ? "Look again" : "Find hubs"} kind="text" onClick={find} testid="find-hubs" />
+        </div>
+      </Group>
+      {/* A first hub with none found to start with: said plainly, and the way left (Hubs.kt `noneFound`). */}
+      {shown && shown.length === 0 && !added.length ? <p class="hint none-available" data-testid="none-available">Ask a hub's operator for its address and enter it below.</p> : null}
+      <Group title="Or its address">
+        {/* The field and its button on one row, its label inside, as Hubs' (Hubs.kt `AddHub`). */}
+        <div class="inline-add">
+          <Field label="Hub address">
+            <input value={url} onInput={(e) => setUrl(e.currentTarget.value)} autoComplete="off" spellcheck={false} data-testid="hub-url" />
+          </Field>
+          <Button label="Connect" kind="quiet" onClick={() => add(url)} disabled={!url.trim()} testid="add-hub-button" />
+        </div>
+      </Group>
       {failure ? <Problem title="Couldn't add the hub" failure={failure} /> : null}
-      {found ? (
-        <Group title="Announced">
-          {found.length === 0 ? <p class="empty">None found</p> : null}
-          {found.map((f) => (
-            <div class="line" key={f.hub.url} title={host(f.hub.url)}>
-              <span class="label">{f.name ?? <Host url={f.hub.url} />}</span>
-              <Button label="Add" kind="quiet" small onClick={() => add(f.hub.url)} />
-            </div>
-          ))}
-        </Group>
-      ) : null}
       {added.length ? (
         <Group title="Added">
           {added.map((h) => (
-            <div class="line" key={h.url} data-testid="hub-added" title={host(h.url)}>
-              <span class="label">
-                <Host url={h.url} />
-              </span>
-            </div>
+            <Entry key={h.url} title={shortHost(h.url)} tooltip={host(h.url)} testid="hub-added" />
           ))}
         </Group>
       ) : null}

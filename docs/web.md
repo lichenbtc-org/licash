@@ -198,7 +198,12 @@ security policy of `licash-web-serve` (read from its source) as a
 repository variables `LICASH_PAGES_HUBS`, `LICASH_PAGES_PROVIDERS` and
 `LICASH_PAGES_RELAYS` (URLs separated by spaces, commas or lines) set its
 defaults; with none, the wallet finds hubs and providers on Nostr.
-`LICASH_PAGES_CHAIN` names an Esplora API other than mutinynet.com's. The job
+`LICASH_PAGES_CHAIN` names an Esplora API other than mutinynet.com's.
+`LICASH_RECOMMENDED_HUBS`, JSON of hubs by network
+(`{"mutinynet":[{"url":"https://hub.example.org","name":"example.org"}]}`),
+is read when the page is built: the hubs a first run recommends, in a card
+with one button to use it. Unset or empty, none, and a first run lists the hubs
+it finds on Nostr; a value of another shape fails the build. The job
 runs for a push to `main` or a manual run, after the web wallet's tests
 pass, never for a pull request. One manual step, once: Settings, Pages,
 Source: GitHub Actions.

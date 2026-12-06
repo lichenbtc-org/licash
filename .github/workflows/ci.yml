@@ -88,7 +88,11 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun x tsc --noEmit -p .
       - run: bun test
-      - run: bun run build.ts desktop
+      # The hubs a first run recommends, the repository variable's JSON
+      # (docs/desktop.md); empty, none.
+      - env:
+          LICASH_RECOMMENDED_HUBS: ${{ vars.LICASH_RECOMMENDED_HUBS }}
+        run: bun run build.ts desktop
   # The web wallet (docs/web.md): its wasm core (apps/web/core, a workspace
   # of its own for the browser target) tested natively and linted for the
   # browser, then the page built over it, kept for web-e2e.
@@ -137,6 +141,8 @@ jobs:
           --target wasm32-unknown-unknown -- -D warnings
       - run: apps/web/core/build.sh
       - working-directory: apps/ui
+        env:
+          LICASH_RECOMMENDED_HUBS: ${{ vars.LICASH_RECOMMENDED_HUBS }}
         run: bun install --frozen-lockfile && bun run build.ts web pages
       - run: ls -la apps/ui/dist/web apps/ui/dist/pages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -184,6 +190,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The view first: the app embeds it as it is built.
       - working-directory: apps/ui
+        env:
+          LICASH_RECOMMENDED_HUBS: ${{ vars.LICASH_RECOMMENDED_HUBS }}
         run: bun install --frozen-lockfile && bun run build.ts desktop
       - working-directory: apps/desktop/app
         run: cargo fmt -- --check
@@ -198,6 +206,7 @@ jobs:
         working-directory: apps/desktop/app
         env:
           NAME: licash-desktop-${{ startsWith(github.ref, 'refs/tags/beta-') && github.ref_name || 'main' }}
+          LICASH_RECOMMENDED_HUBS: ${{ vars.LICASH_RECOMMENDED_HUBS }}
           SIGN_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           SIGN_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}

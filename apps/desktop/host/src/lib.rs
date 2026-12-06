@@ -31,8 +31,9 @@ use std::{
 
 use licash_chain_client::Source;
 use licash_mobile::{
-    wallet_exists, Activity, AppTerms, ChainSource, ContractRange, DisputeTrial, Fees, Kind,
-    LicashError, LnurlPay, MoveQuote, Network, PayoutQuote, Scan, TopUpRules, TorClient, Wallet,
+    wallet_exists, Activity, AppTerms, ChainSource, ContractRange, ContractTerms, DisputeTrial,
+    Fees, Kind, LicashError, LnurlPay, MoveQuote, Network, PayoutQuote, Scan, TopUpRules,
+    TorClient, Wallet,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -869,6 +870,8 @@ impl Host {
             // choose: the core's own arithmetic (the apps' sheets choosing
             // them size a contract with these), pure, so asked as often as
             // the terms change.
+            "contract_room" false (terms: ContractTerms) =>
+                Ok::<_, LicashError>(licash_mobile::contract_room(terms));
             "contract_price" false (range: ContractRange, cap: u64, blocks: u32, funded: u64) =>
                 Ok::<_, LicashError>(licash_mobile::contract_price(range, cap, blocks, funded));
             "contract_fee" false (range: ContractRange, cap: u64, blocks: u32, funded: u64) =>

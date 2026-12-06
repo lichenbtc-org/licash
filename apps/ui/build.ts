@@ -3,10 +3,15 @@
 // style. `pages` is the web page for GitHub Pages (docs/web.md): the web
 // build with licash-web-serve's policy in a meta tag, as Pages sets no
 // headers. `mock` is the screenshot harness's page (test/shots), not shipped.
+//
+// The env LICASH_RECOMMENDED_HUBS, JSON of hubs by network, names the hubs a
+// first run recommends (src/recommended-hubs.ts); unset, none, and the build
+// fails if it is not of that shape.
 
 import { cp, mkdir, readFile, rm } from "node:fs/promises";
 import type { BunPlugin } from "bun";
 import { pagesPolicy, withPolicy } from "./csp";
+import { parseRecommended } from "./src/recommended-hubs";
 
 const wasmFiles = ["licash_web.js", "licash_web_bg.wasm"];
 const wasmPackage = "../web/core/pkg";
@@ -33,6 +38,16 @@ const noRawHTML: BunPlugin = {
 const version = /^version\s*=\s*"([^"]+)"/m.exec(await Bun.file("../desktop/app/Cargo.toml").text())?.[1] ?? "unknown";
 const commit = Bun.spawnSync(["git", "rev-parse", "--short", "HEAD"]).stdout.toString().trim() || "unknown";
 
+// The hubs recommended to start with, checked before anything is built. The harness's page, with the env unset, has an example one.
+let recommended: ReturnType<typeof parseRecommended>;
+try {
+  recommended = parseRecommended(process.env.LICASH_RECOMMENDED_HUBS);
+} catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
+}
+const example = { mutinynet: [{ url: "https://hub.example.org", name: "hub.example.org" }] };
+
 const targets = process.argv.slice(2);
 for (const target of targets.length ? targets : ["desktop"]) {
   if (target !== "desktop" && target !== "web" && target !== "pages" && target !== "mock") {
@@ -54,7 +69,11 @@ for (const target of targets.length ? targets : ["desktop"]) {
     target: "browser",
     format: "esm",
     minify: true,
-    define: { __VERSION__: JSON.stringify(version), __COMMIT__: JSON.stringify(commit) },
+    define: {
+      __VERSION__: JSON.stringify(version),
+      __COMMIT__: JSON.stringify(commit),
+      __RECOMMENDED_HUBS__: JSON.stringify(target === "mock" && !process.env.LICASH_RECOMMENDED_HUBS?.trim() ? example : recommended),
+    },
     plugins: web ? [noRawHTML] : [],
   });
   if (!built.success) {
