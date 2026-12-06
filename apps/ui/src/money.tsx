@@ -4,6 +4,7 @@
 // its terms in Settings; Onchain has its own page. The vault flows
 // (protecting, offers) are in vaults.tsx.
 
+import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
@@ -64,6 +65,38 @@ function Share(props: { icon: IconName; tone: string; label: string; amount: num
   );
 }
 
+/**
+ * How much of the balance is protected: the gauge, and what holds each part
+ * (what is onchain, what vaults cover, the reserve, what rests on a hub's word).
+ * Money's page, and Home on a wide window; what is passed is drawn under them.
+ */
+export function ProtectionShares(props: { balance: Balance; children?: ComponentChildren }) {
+  const { balance } = props;
+  const p = protection(balance);
+  // Of the share protected, its reserves apart, in the color Home draws them in (Money.kt `Summary`).
+  const safe = percent(p);
+  const own = safe * ownShare(p);
+  const onchain = balance.onchain + balance.moving + balance.opening;
+  // Of what is protected, what is reserved in vaults, what is on Bitcoin and what vaults cover (Words.kt `safeSplit`).
+  const mine = p.protected - p.reserved;
+  const bitcoinSafe = Math.min(mine, onchain * 1000);
+  const contracts = mine - bitcoinSafe;
+  return (
+    <div class="shares">
+      <div class="gauge" role="img" aria-label={`${percent(p)}% protected`}>
+        {own > 0 ? <span class="gauge-own" style={{ flex: own }} /> : null}
+        {safe > own ? <span class="gauge-reserve" style={{ flex: safe - own }} /> : null}
+        {safe < 100 ? <span class="gauge-open" style={{ flex: 100 - safe }} /> : null}
+      </div>
+      {bitcoinSafe > 0 ? <Share icon="bitcoin" tone="primary" label="Onchain" amount={bitcoinSafe} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
+      <Share icon="shield" tone="primary" label="Protected by vaults" amount={contracts} testid="protected" means={PROTECTED_MEANS} />
+      {p.reserved > 0 ? <Share icon="vault" tone="tertiary" label="Reserve held" amount={p.reserved} testid="reserve-held" means={RESERVE_MEANS} /> : null}
+      <Share icon="shieldOff" tone="muted" label="Not protected" amount={p.open} testid="credit" means={NOT_PROTECTED_MEANS} />
+      {props.children}
+    </div>
+  );
+}
+
 function Summary() {
   const core = useCore();
   const router = useRouter();
@@ -81,19 +114,12 @@ function Summary() {
   const back = () => router.pop();
   if (!balance) return <main class="page" data-testid="money"><TopBar title="Balance" back={back} /></main>;
   const p = protection(balance);
-  // Of the share protected, its reserves apart, in the color Home draws them in (Money.kt `Summary`).
-  const safe = percent(p);
-  const own = safe * ownShare(p);
   const onchain = balance.onchain + balance.moving + balance.opening;
   const held = [
     ...(hubs ?? []).map((h) => ({ hub: h.url, ...(holdings?.find((x) => same(x.hub, h.url)) ?? { available_msat: 0, pending_msat: 0 }) })),
     ...(holdings ?? []).filter((h) => !(hubs ?? []).some((x) => same(x.url, h.hub))).map((h) => ({ ...h })),
   ];
   const noteCount = (notes ?? []).reduce((n, x) => n + x.count, 0);
-  // Of what is protected, what is reserved in vaults, what is on Bitcoin and what vaults cover (Words.kt `safeSplit`).
-  const mine = p.protected - p.reserved;
-  const bitcoinSafe = Math.min(mine, onchain * 1000);
-  const contracts = mine - bitcoinSafe;
   return (
     <main class="page" data-testid="money">
       <TopBar title="Balance" back={back} />
@@ -102,21 +128,12 @@ function Summary() {
         <span class="figure-unit"> sat</span>
       </div>
       {p.total > 0 && core.caps.vaults ? (
-        <div class="shares">
-          <div class="gauge" role="img" aria-label={`${percent(p)}% protected`}>
-            {own > 0 ? <span class="gauge-own" style={{ flex: own }} /> : null}
-            {safe > own ? <span class="gauge-reserve" style={{ flex: safe - own }} /> : null}
-            {safe < 100 ? <span class="gauge-open" style={{ flex: 100 - safe }} /> : null}
-          </div>
-          {bitcoinSafe > 0 ? <Share icon="bitcoin" tone="primary" label="Onchain" amount={bitcoinSafe} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
-          <Share icon="shield" tone="primary" label="Protected by vaults" amount={contracts} testid="protected" means={PROTECTED_MEANS} />
-          {p.reserved > 0 ? <Share icon="vault" tone="tertiary" label="Reserve held" amount={p.reserved} testid="reserve-held" means={RESERVE_MEANS} /> : null}
-          <Share icon="shieldOff" tone="muted" label="Not protected" amount={p.open} testid="credit" means={NOT_PROTECTED_MEANS} />
+        <ProtectionShares balance={balance}>
           {/* Not while a vault is set up: it is that coin's being protected, as Onchain says. */}
           {exposed(p) > 0 && balance.onchain > 0 && openingHub(allContracts ?? []) === null ? (
             <Entry title="Protect it with your bitcoin" sub="A vault paid with an onchain coin covers notes here" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="protect-with-bitcoin" />
           ) : null}
-        </div>
+        </ProtectionShares>
       ) : null}
       {advanced && notes ? <Line label="Notes" value={String(noteCount)} testid="note-count" /> : null}
       <Group>

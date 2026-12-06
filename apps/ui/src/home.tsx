@@ -3,7 +3,8 @@
 // an Activity handle); a desktop's puts recent activity beside the balance.
 
 import { useEffect, useState } from "preact/hooks";
-import { VaultStepCard, useVaultStep } from "./vaults";
+import { VaultCards, VaultStepCard, useVaultStep } from "./vaults";
+import { ProtectionShares } from "./money";
 import { ConnectionDot, useAnswer, useCore, useDesktop } from "./app";
 import { ActivityRow } from "./activity";
 import { FirstCatchUp } from "./catching-up";
@@ -14,11 +15,11 @@ import { PullToLook } from "./pull";
 import { useSwipeUp } from "./swipe-up";
 import { failureOf } from "./core";
 import { useContactNames } from "./contacts";
-import { keyOf, nextStep } from "./everyday";
+import { keyOf, nextStep, protection } from "./everyday";
 import { sat } from "./format";
 import { Icon } from "./icons";
 import { type Glance, figureSize, glance, gaugeShare, held, maybeUnpaid, msatDigits, openingHub, protectionLabel, totalMsat } from "./home-logic";
-import { Actions, Button, Group, NetworkChip, Problem, Say, Sheet, StepCard, Wordmark } from "./parts";
+import { Actions, Button, Entry, Group, NetworkChip, Problem, Say, Sheet, StepCard, Wordmark } from "./parts";
 import { useRouter } from "./router";
 import { FUND_SEND, hasVault } from "./vault-logic";
 import type { Activity, Balance, Contract, Details, HostState } from "./types";
@@ -185,6 +186,13 @@ export function Home(props: { state: HostState }) {
             <h1 class="page-title">Home</h1>
             {balanceArea}
             {buttons}
+            {/* The room a wide window has, filled with what the balance's page and the vaults' hold (Android keeps both a tap away). */}
+            {balance && core.caps.vaults && protection(balance).total > 0 ? (
+              <Group title="Where your money is">
+                <ProtectionShares balance={balance} />
+                {core.caps.holdings ? <Entry title="Balance" sub="Where it is, hub by hub" onClick={() => router.push({ page: "money" })} testid="home-to-balance" /> : null}
+              </Group>
+            ) : null}
           </div>
           <div class="home-recent">
             <h2 class="section-title">Recent activity</h2>
@@ -205,6 +213,12 @@ export function Home(props: { state: HostState }) {
             )}
             {recent.length ? (
               <Button label="See all activity" kind="quiet" onClick={() => router.push({ page: "activity" })} testid="to-activity" />
+            ) : null}
+            {core.caps.vaults ? (
+              <>
+                <VaultCards />
+                <Button label="See vaults" kind="quiet" onClick={() => router.push({ page: "vaults" })} testid="home-to-vaults" />
+              </>
             ) : null}
           </div>
         </div>

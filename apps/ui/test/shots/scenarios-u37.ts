@@ -77,4 +77,41 @@ export const scenariosU37: Record<string, Scenario> = {
       await page.getByText("Your lock expires, your notes back if it fails").waitFor();
     },
   }),
+  // Home on a wide window: the balance's protection under the buttons, the vaults under the recent activity. A phone's Home is Android's, with neither.
+  "home-wide-vaults": from("vault-protected", {
+    script: async (page) => {
+      await page.getByTestId("balance").waitFor();
+      const wide = (page.viewportSize()?.width ?? 0) >= 960;
+      if (!wide) {
+        await page.waitForTimeout(300);
+        if (await page.getByTestId("home-to-vaults").count()) throw new Error("a phone's Home shows the vaults card");
+        if (await page.getByText("Where your money is").count()) throw new Error("a phone's Home shows the protection card");
+        return;
+      }
+      await page.getByText("Where your money is").waitFor();
+      await page.getByTestId("protected").waitFor();
+      await page.getByText("Your vaults", { exact: true }).waitFor();
+      await page.getByTestId("contract").first().waitFor();
+    },
+  }),
+  // Its buttons go to the pages the cards stand for.
+  "home-wide-links": from("vault-protected", {
+    script: async (page) => {
+      if ((page.viewportSize()?.width ?? 0) < 960) return;
+      await page.getByTestId("home-to-balance").click();
+      await page.getByTestId("money").waitFor();
+      await page.getByTestId("rail-home").click();
+      await page.getByTestId("home-to-vaults").click();
+      await page.getByTestId("vaults").waitFor();
+    },
+  }),
+  // The same with no vault yet: the card says so, and the protection still shows what is held.
+  "home-wide-no-vault": from("vault-next-protect", {
+    script: async (page) => {
+      await page.getByTestId("balance").waitFor();
+      if ((page.viewportSize()?.width ?? 0) < 960) return;
+      await page.getByText("Where your money is").waitFor();
+      await page.getByText("No vaults yet").waitFor();
+    },
+  }),
 };
