@@ -50,6 +50,7 @@ import org.licash.core.OpeningStep
 import org.licash.core.Recovery
 import org.licash.core.RecoveryStage
 import org.licash.core.blockSeconds
+import org.licash.wallet.NOTES_UNRECEIVED
 import org.licash.wallet.digits
 import org.licash.wallet.sat
 import org.licash.wallet.share
@@ -311,8 +312,18 @@ private fun Unfolded(
         Line("Id", c.id.take(16) + "…")
     }
     if (cover.held) {
+        // Closing before the notes funded with it are received would lose them: it waits, and says so.
+        val waiting = notesPending(c)
+        if (waiting) {
+            Text(
+                NOTES_UNRECEIVED,
+                modifier = Modifier.testTag("close-waits"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Row {
-            TextButton(onClick = end, modifier = Modifier.testTag("close-contract")) { Text("Close vault") }
+            TextButton(onClick = end, enabled = !waiting, modifier = Modifier.testTag("close-contract")) { Text("Close vault") }
             // Its hub silent: what it holds claimed on Bitcoin, unilaterally.
             if (developer && cover.on) {
                 TextButton(onClick = forceClose, modifier = Modifier.testTag("force-close")) {
@@ -712,10 +723,13 @@ internal fun EndSheet(
             )
         }
         if (ends != null) Say("Otherwise it ends by itself in $ends.")
+        val waiting = notesPending(c)
+        if (waiting) Say(NOTES_UNRECEIVED)
         BigButton(
             if (busy) "Closing…" else "Close and receive",
             Modifier.fillMaxWidth().testTag("end-close"),
             busy = busy,
+            enabled = !waiting,
         ) { close() }
         if (held > 0uL) {
             Spacer(Modifier.height(12.dp))

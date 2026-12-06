@@ -30,6 +30,7 @@ import {
   FIRST_DEPOSIT,
   FUND_SEND,
   HUB_NO_ROOM,
+  NOTES_UNRECEIVED,
   NOTHING_TO_SEND,
   SETUP_STEPS,
   atBlock,
@@ -38,6 +39,7 @@ import {
   carriedOn,
   blocksSpan,
   checkInHours,
+  closeFailure,
   cover,
   costOf,
   OUTPUT_MEANS,
@@ -52,6 +54,7 @@ import {
   heldSub,
   hubCover,
   isLive,
+  notesPending,
   markOf,
   notOffered,
   safetyStatus,
@@ -340,9 +343,14 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
                   <Line label="Id" value={<span class="mono">{c.id.slice(0, 16)}…</span>} />
                 </>
               ) : null}
+              {here.held && notesPending(c) ? (
+                <p class="hint" data-testid="close-waits">
+                  {NOTES_UNRECEIVED}
+                </p>
+              ) : null}
               {here.held ? (
                 <div class="vault-actions">
-                  <Button label="Close vault" kind="quiet" small onClick={() => setSheet("end")} testid="close-contract" />
+                  <Button label="Close vault" kind="quiet" small disabled={notesPending(c)} onClick={() => setSheet("end")} testid="close-contract" />
                   {advanced && here.on ? <Button label="Force close vault" kind="danger" small onClick={() => setSheet("force")} testid="force-close" /> : null}
                 </div>
               ) : null}
@@ -510,9 +518,11 @@ function EndSheet(props: { c: Contract; height: number; secs: number; close: () 
       />
       {held > claimed ? <Say text={`${sat(held - claimed)} of what you hold there is beyond what it covers: it stays at ${name}, unprotected. Cash out first to take it too.`} /> : null}
       {ends ? <Say text={`Otherwise it ends by itself in ${ends}.`} /> : null}
-      {failure ? <Problem title="Couldn't close it" failure={failure} /> : null}
+      {notesPending(c) ? <Say text={NOTES_UNRECEIVED} /> : null}
+      {failure ? <Problem title="Couldn't close it" failure={{ ...failure, message: closeFailure(failure.message) }} /> : null}
       <Button
         label="Close and receive"
+        disabled={notesPending(c)}
         onClick={async () => {
           if ((await run(() => core.call("close_contract", { id: c.id }))) !== undefined) props.close();
         }}

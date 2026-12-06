@@ -31,6 +31,7 @@ import org.licash.core.Holding
 import org.licash.core.Notes
 import org.licash.core.PaidContractQuote
 import org.licash.wallet.Engine
+import org.licash.wallet.closeFailure
 import org.licash.wallet.behind
 import org.licash.wallet.Ui
 import org.licash.wallet.carriedOn
@@ -353,7 +354,7 @@ internal fun HubPage(
                             feel.confirm()
                         }
                         .onFailure {
-                            closeError = explain(it)
+                            closeError = closeFailure(explain(it))
                             feel.reject()
                         }
                     closing = false

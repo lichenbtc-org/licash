@@ -325,6 +325,18 @@ export function suggestProtecting(c: HubCover, hub: Hub | undefined, dismissed: 
 
 // ---- A vault not opened ----
 
+/** Said of a vault whose funded notes are not in the balance yet: closing waits for them (Format.kt `NOTES_UNRECEIVED`). */
+export const NOTES_UNRECEIVED = "This vault's notes are still being received. Try closing it again in a moment.";
+
+/** The core's refusal to close a vault before its funded notes are received (they would be lost): holder/fold.rs. */
+const UNRECEIVED = /the notes she funded it with are not received yet/i;
+
+/** Why a vault was not closed, `reason` as the wallet says it: that refusal said as to wait, what to do about it; any other as it was (Format.kt `closeFailure`). */
+export const closeFailure = (reason: string): string => (UNRECEIVED.test(reason) ? NOTES_UNRECEIVED : reason);
+
+/** Whether the notes a vault was funded with are not in the balance yet: the core's driver records their receipt, and a close before it would lose them (Funding.kt `notesPending`). */
+export const notesPending = (c: Contract): boolean => c.funded > 0 && !c.funded_received;
+
 /** The funding guide opened from Send with nothing to send (Home's grayed Send), and what it says then (Funding.kt `NOTHING_TO_SEND`). */
 export const FUND_SEND = "fund-send";
 export const NOTHING_TO_SEND = "Nothing to send yet. Fund your vault first.";

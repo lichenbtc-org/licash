@@ -227,4 +227,14 @@ class FundingTest {
         assertFalse(guideOffered(held.copy(wallet = false)))
         assertFalse(guideOffered(held.copy(hubs = emptyList())))
     }
+
+    @Test
+    fun a_vault_waits_to_be_closed_until_the_notes_it_was_funded_with_are_received() {
+        val live = contract(1, ContractState.Protecting)
+        // Funded, and the driver has not recorded their receipt: a close would lose them.
+        assertTrue(notesPending(live.copy(funded = 20_000uL, fundedReceived = false)))
+        // Received, or never funded: nothing to wait for.
+        assertFalse(notesPending(live.copy(funded = 20_000uL, fundedReceived = true)))
+        assertFalse(notesPending(live.copy(funded = 0uL, fundedReceived = false)))
+    }
 }

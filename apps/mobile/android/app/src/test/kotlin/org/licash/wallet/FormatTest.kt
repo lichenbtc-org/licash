@@ -35,6 +35,19 @@ class FormatTest {
     }
 
     @Test
+    fun a_vault_closed_before_its_funded_notes_are_received_is_said_to_wait() {
+        for (refusal in listOf(
+            "the notes she funded it with are not received yet: closed early, they would be lost",
+            "The notes she funded it with are not received yet: closed early, they would be lost",
+        )) {
+            assertEquals(refusal, NOTES_UNRECEIVED, closeFailure(refusal))
+        }
+        assertTrue(NOTES_UNRECEIVED.contains("Try closing it again"))
+        // Anything else as it was said.
+        assertEquals("its F is not buried in the chain yet", closeFailure("its F is not buried in the chain yet"))
+    }
+
+    @Test
     fun a_hub_charging_more_than_agreed_is_named_and_where_to_approve_it() {
         val said = explain(org.licash.core.LicashException.FeesRaised("https://hub.example:8443"))
         assertEquals(

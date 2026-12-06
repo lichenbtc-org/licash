@@ -183,6 +183,13 @@ internal fun canSend(ui: Ui): Boolean = ui.balance.total > 0uL || hasVault(ui.co
  */
 internal fun guideOffered(ui: Ui): Boolean = ui.wallet && ui.hubs.isNotEmpty() && !hasVault(ui.contracts)
 
+/**
+ * Whether the notes a vault was funded with are not in the balance yet: the
+ * core's driver records their receipt (`fundedReceived`), and a close before
+ * it would lose them, so it waits.
+ */
+internal fun notesPending(c: Contract): Boolean = c.funded > 0uL && !c.fundedReceived
+
 /** Whether a vault of `contracts` protects, or is being set up to. */
 internal fun hasVault(contracts: List<Contract>): Boolean = contracts.any {
     it.state == ContractState.Opening || it.state == ContractState.Confirming || it.state == ContractState.Protecting

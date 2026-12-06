@@ -132,6 +132,20 @@ fun explain(e: Throwable): String = when (e) {
 internal fun openFailure(reason: String): String =
     if (NO_ROOM.any { it.containsMatchIn(reason) }) HUB_NO_ROOM else reason
 
+/**
+ * Why a vault was not closed, `reason` as [explain] says it: the notes she
+ * funded it with not received yet, which a close would lose, said as that
+ * and what to do about it. Anything else as it was.
+ */
+internal fun closeFailure(reason: String): String =
+    if (UNRECEIVED.containsMatchIn(reason)) NOTES_UNRECEIVED else reason
+
+/** Said of a vault whose funded notes are not in the balance yet: closing waits for them. */
+internal const val NOTES_UNRECEIVED = "This vault's notes are still being received. Try closing it again in a moment."
+
+/** The core's refusal to close a vault before its funded notes are received (they would be lost). */
+private val UNRECEIVED = Regex("the notes she funded it with are not received yet", RegexOption.IGNORE_CASE)
+
 /** Said of a hub that opens no vault now. */
 internal const val HUB_NO_ROOM = "This hub can't open new vaults right now. Try later, or use another hub."
 

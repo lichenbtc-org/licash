@@ -179,4 +179,40 @@ export const scenariosU29: Record<string, Scenario> = {
       await page.waitForFunction(() => (globalThis as unknown as { __shared?: ShareData }).__shared?.text?.startsWith("licash1"));
     },
   }),
+  // A vault funded with notes the wallet has not received yet (a restored wallet, or one just funded): Close waits, and says so, up front.
+  "vault-close-waits": from("vault-protected", {
+    answers: () => ({ contracts: [{ ...(scenarios["vault-protected"]!.answers.contracts as Record<string, unknown>[])[0], funded: 20_000, funded_received: false }] }),
+    script: async (page) => {
+      await scenarios["vault-protected"]!.script!(page);
+      await page.getByTestId("close-waits").waitFor();
+      if (await page.getByTestId("close-contract").isEnabled()) throw new Error("Close is on while the funded notes are not received");
+      if (!(await page.getByTestId("close-waits").innerText()).includes("This vault's notes are still being received. Try closing it again in a moment.")) throw new Error("the line is not the one");
+    },
+  }),
+  // Received: Close is on, and no line.
+  "vault-close-ready": from("vault-protected", {
+    script: async (page) => {
+      await scenarios["vault-protected"]!.script!(page);
+      await page.getByTestId("close-contract").waitFor();
+      if (!(await page.getByTestId("close-contract").isEnabled())) throw new Error("Close is off with the notes received");
+      if (await page.getByTestId("close-waits").count()) throw new Error("a waiting line with the notes received");
+    },
+  }),
+  // The record says received but the core still refuses (it checks the wallet itself): its words as plain ones, not the raw refusal.
+  "vault-close-refused": from("vault-protected", {
+    answers: () => ({
+      close_contract: () => {
+        throw { kind: "failed", message: "the notes she funded it with are not received yet: closed early, they would be lost" };
+      },
+    }),
+    script: async (page) => {
+      await scenarios["vault-protected"]!.script!(page);
+      await page.getByTestId("close-contract").click();
+      await page.getByTestId("end-close").click();
+      await page.getByTestId("problem").waitFor();
+      const says = await page.getByTestId("problem").innerText();
+      if (!says.includes("This vault's notes are still being received. Try closing it again in a moment.")) throw new Error(`it says: ${says}`);
+      if (says.includes("closed early, they would be lost")) throw new Error("the raw refusal is shown");
+    },
+  }),
 };
