@@ -289,6 +289,10 @@ pub fn vaults() -> std::rc::Rc<calls::Vaults> {
             // Each call that loads an opening would make her dealing again,
             // seconds of the worker's: the last two are kept instead.
             licash_contracts::keep_garblers(2);
+            // Each read of a vault's safety or inspection would load its
+            // whole opening and check its presignatures again: what was
+            // signed is kept instead.
+            licash_contracts::keep_signed_graphs(8);
             std::rc::Rc::default()
         };
     }

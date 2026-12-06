@@ -742,6 +742,7 @@ pub fn validate_backup<T: Transport>(wallet: &Wallet<T>, wallet_file: &Path) -> 
 }
 
 /// Financial and technical details from the holder's kept signed opening.
+#[derive(Clone)]
 pub struct Inspection {
     pub address: String,
     pub locked: u64,
@@ -780,21 +781,32 @@ pub fn inspect<T: Transport>(
     id: &[u8; 32],
     tip: u32,
 ) -> Result<Inspection> {
-    let store = Store::existing(wallet_file)?.context("no contracts")?;
-    let (state, _) = store.state(id)?;
     let secrets = wallet.contract_secrets();
-    let ctx = licash_contract::opening::Context {
-        tip,
-        trust: crate::trust(wallet.network())?,
-    };
-    let opening = Holder::load(&state, &secrets.seed, &ctx)?.signed()?;
-    let network = match wallet.network() {
-        licash::spend::ChainProfile::Core30Mainnet => bitcoin::Network::Bitcoin,
-        licash::spend::ChainProfile::Core30DefaultRegtest => bitcoin::Network::Regtest,
-        _ => bitcoin::Network::Signet,
-    };
-    inspection(&opening, network)
+    // Kept where [`keep_signed_graphs`] says: what was signed does not change.
+    safety::kept_once(
+        &INSPECTIONS,
+        "licash/holder/inspection",
+        (id, &secrets.seed),
+        || {
+            let store = Store::existing(wallet_file)?.context("no contracts")?;
+            let (state, _) = store.state(id)?;
+            let ctx = licash_contract::opening::Context {
+                tip,
+                trust: crate::trust(wallet.network())?,
+            };
+            let opening = Holder::load(&state, &secrets.seed, &ctx)?.signed()?;
+            let network = match wallet.network() {
+                licash::spend::ChainProfile::Core30Mainnet => bitcoin::Network::Bitcoin,
+                licash::spend::ChainProfile::Core30DefaultRegtest => bitcoin::Network::Regtest,
+                _ => bitcoin::Network::Signet,
+            };
+            inspection(&opening, network)
+        },
+    )
 }
+
+static INSPECTIONS: std::sync::Mutex<Vec<([u8; 32], Inspection)>> =
+    std::sync::Mutex::new(Vec::new());
 
 fn inspection(
     opening: &licash_contract::opening::Opening,
