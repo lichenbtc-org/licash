@@ -26,6 +26,17 @@ const CORS = {
   "access-control-allow-headers": "Content-Type",
 };
 
+/**
+ * What the public Esplora of Mutinynet lets a browser keep (its `Cache-Control`): the tip's height for four hours,
+ * lists of blocks and of the mempool for ten seconds, what never changes for years. A reader going by them thinks
+ * the chain stopped, so the wallet must not.
+ */
+function kept(path: string): string {
+  if (path === "/blocks/tip/height") return "public, max-age=14400";
+  if (/^\/(blocks\/\d+|address\/.*\/txs\/mempool)$/.test(path)) return "public, max-age=10";
+  return /^\/(block-height\/\d+|block\/[0-9a-f]{64}\/(raw|header)|tx\/[0-9a-f]{64}\/raw)$/.test(path) ? "public, max-age=157784630" : "no-store";
+}
+
 async function answer(method: string, path: string, body: string): Promise<{ status: number; type: string; body: string | Buffer }> {
   const text = (value: string | number) => ({ status: 200, type: "text/plain", body: String(value) });
   if (method === "POST" && path === "/tx") {
@@ -86,8 +97,9 @@ export async function serveEsplora(): Promise<Server> {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
-      answer(request.method ?? "GET", new URL(request.url ?? "/", ESPLORA).pathname, Buffer.concat(chunks).toString())
-        .then((a) => response.writeHead(a.status, { ...CORS, "content-type": a.type }).end(a.body))
+      const path = new URL(request.url ?? "/", ESPLORA).pathname;
+      answer(request.method ?? "GET", path, Buffer.concat(chunks).toString())
+        .then((a) => response.writeHead(a.status, { ...CORS, "content-type": a.type, "cache-control": kept(path) }).end(a.body))
         .catch((e: Error) => response.writeHead(500, CORS).end(String(e.message)));
     });
   });

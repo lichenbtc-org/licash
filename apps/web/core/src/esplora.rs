@@ -395,6 +395,17 @@ pub mod tests {
 
     use super::*;
 
+    /// A chain source may let a browser keep the tip's height for hours
+    /// (mutinynet.com does, four): read from that cache, the scan believes the
+    /// chain stopped and never looks in the blocks since, and a coin paid and
+    /// confirmed meanwhile never shows. The fetch that is not native here is
+    /// held to bypass the browser's cache.
+    #[test]
+    fn what_the_browser_reads_of_the_chain_never_comes_from_its_cache() {
+        let fetch = include_str!("fetch.rs");
+        assert!(fetch.contains("set_cache(web_sys::RequestCache::NoStore)"));
+    }
+
     /// Pending once, so that requests made together are in flight together.
     struct Yield(bool);
 

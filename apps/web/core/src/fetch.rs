@@ -98,6 +98,12 @@ pub async fn fetch_as(
     // other visits from a request.
     init.set_credentials(web_sys::RequestCredentials::Omit);
     init.set_referrer_policy(web_sys::ReferrerPolicy::NoReferrer);
+    // What the wallet reads is what the chain and the hubs say now: never the
+    // browser's cached copy. A chain source may let a reader keep the tip's
+    // height for hours (mutinynet.com's `Cache-Control: public,
+    // max-age=14400`): the scan then believes the chain stopped, is "caught
+    // up" at the old tip, and never looks in the blocks since.
+    init.set_cache(web_sys::RequestCache::NoStore);
     let abort = AbortController::new().map_err(said)?;
     init.set_signal(Some(&abort.signal()));
     let stop = Closure::once(move || abort.abort());

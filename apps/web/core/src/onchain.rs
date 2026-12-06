@@ -830,6 +830,46 @@ mod tests {
         assert!(!refund_found(&wallet, unrelated));
     }
 
+    #[tokio::test]
+    async fn a_scan_held_at_a_stale_tip_finds_the_coin_once_the_tip_is_read_again_with_no_rescan() {
+        // The chain as a source whose tip the browser kept answers it: five
+        // blocks, the wallet "caught up" and the payment on its way.
+        let real = Fake::new(Chain::new(6));
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&real, &dir);
+        wallet.watch_silent(None, 5).unwrap();
+        bitcoin_code(&wallet, None).unwrap();
+        let stale = Fake::new(Chain {
+            blocks: real.chain.lock().unwrap().blocks.clone(),
+        });
+        let script = wallet.fallback_address().unwrap().script_pubkey();
+        // It confirms in block 6, and four more follow.
+        let tx = paying(&script, 210_000, 99);
+        real.chain.lock().unwrap().mine(vec![tx.clone()]);
+        for _ in 0..4 {
+            fill(&real);
+        }
+        // Read at the tip it was cached at, the wallet looks in nothing more,
+        // and says it is caught up: its mempool is asked for, and says nothing.
+        let held = scan(&wallet, &esplora(&stale), None, 36).await.unwrap();
+        assert!(held.next > held.height);
+        assert!(wallet.silent_coins().unwrap().is_empty());
+        assert!(incoming(&wallet, &esplora(&stale))
+            .await
+            .unwrap()
+            .is_empty());
+        // The tip read afresh: the blocks since are looked in from where it
+        // stood, the coin found and in the balance. No rescan is asked for.
+        let marker = wallet.silent_next().unwrap();
+        assert_eq!(marker, Some(held.next));
+        let read = scan(&wallet, &esplora(&real), None, 36).await.unwrap();
+        assert_eq!((read.found, read.found_value), (1, 210_000));
+        assert_eq!(read.next, 11);
+        let mut balance = Balance::default();
+        count_coins(&wallet, &mut balance).unwrap();
+        assert_eq!(balance.onchain, 210_000);
+    }
+
     #[test]
     fn refunds_are_looked_for_each_few_blocks_and_late_ones_each_day() {
         let mut looked = HashMap::new();
