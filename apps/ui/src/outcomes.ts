@@ -15,6 +15,7 @@ export const FELT: ReadonlySet<string> = new Set([
   "restore",
   "add_hub",
   "add_bridge",
+  "adopt_bridge",
   "connect_app",
   "top_up_bridge",
   "withdraw_bridge",

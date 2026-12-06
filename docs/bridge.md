@@ -156,10 +156,11 @@ that each caller counts apart. Otherwise every caller shares the bridge's
 
 An open bridge announces its public URLs on its relays with
 `--announce` (role `bridge`, tag `licash-bridge`), naming the key its info
-names. `licash-wallet discover --bridges`, and the Android app's "Find
-bridges" under "Connected apps", list the open bridges announced there that
-answer as the key that announced them, those at hubs the wallet trusts
-first; the app leaves out those reached over plain HTTP across a network.
+names. `licash-wallet discover --bridges` lists the open bridges announced
+there that answer as the key that announced them, those at hubs the wallet
+trusts first; the apps' "Get a Lightning account" under "Connected apps"
+reads the same list for the wallet's own choice (below), leaving out those
+reached over plain HTTP across a network.
 Announce on relays wallets look on: those its hub names, or well-known
 public ones.
 

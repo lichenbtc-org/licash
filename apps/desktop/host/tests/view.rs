@@ -175,7 +175,7 @@ fn the_view_reads_what_the_host_answers() {
          BackupFound,\n  BackupStep,\n  Bridge,\n  BridgeAccount,\n  BridgeTopUp,\n  Code,\n  ColdStorage,\n  \
          ConnectedApp,\n  Contact,\n  Contract,\n  ContractExit,\n  ContractFee,\n  ContractFit,\n  ContractInspection,\n  \
          ContractOffer,\n  ContractQuote,\n  ContractSafety,\n  DonationAddress,\n  ExitConsent,\n  \
-         ExportedNotes,\n  ExtraCode,\n  Failure,\n  FeesRaised,\n  ForceCloseFees,\n  FoundBridge,\n  \
+         ExportedNotes,\n  ExtraCode,\n  Failure,\n  FeesRaised,\n  ForceCloseFees,\n  \
          FoundHub,\n  FrozenHub,\n  Holding,\n  HostState,\n  Hub,\n  HubExport,\n  HubKeys,\n  \
          ImportedNotes,\n  ImportSource,\n  InvoiceQuote,\n  LightningInvoice,\n  LnurlPay,\n  \
          MoveQuote,\n  NoteOptimization,\n  Notes,\n  Paid,\n  PaidContract,\n  PaidContractQuote,\n  \
@@ -648,13 +648,6 @@ fn more() -> String {
         json!([of::<licash_mobile::BridgeTopUp>(
             json!({"url": "https://bridge.example", "credits_msat": 1_000, "error": null})
         )]),
-    );
-    add(
-        "foundBridges",
-        "FoundBridge[]",
-        json!([of::<licash_mobile::FoundBridge>(json!({
-        "url": "https://bridge.example", "name": null, "hub": "https://hub.example",
-        "trusted_hub": true, "max_balance_msat": null, "max_payment_msat": null, "addresses": false}))]),
     );
     add(
         "exportedNotes",

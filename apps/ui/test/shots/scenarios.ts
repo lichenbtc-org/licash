@@ -156,7 +156,6 @@ const more = {
   recoveries: [{ ...recovery, stage: "claimed", id: "c0ffee".repeat(10) }],
   bridges: bridges.map((b) => ({ ...b, url: ONION + ":8080/nwc", name: "Alby Hub bridge" })),
   bridge_account: { ...bridgeAccount, apps: [{ ...bridgeAccount.apps[0]!, name: "Damus" }, { ...bridgeAccount.apps[0]!, name: "Zeus", key: "k2", revoked: true }] },
-  find_bridges: [],
   export_state_bundle: { name: "licash-state-mutinynet.bundle", base64: "AAAA" },
   prepare_backup: { step: { type: "unchanged" }, files: [] },
 };

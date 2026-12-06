@@ -31,7 +31,6 @@ import type {
   Failure,
   FeesRaised,
   ForceCloseFees,
-  FoundBridge,
   FoundHub,
   FrozenHub,
   Holding,
@@ -938,17 +937,6 @@ export const bridgeTopUps: BridgeTopUp[] = [
   {
     "credits_msat": 1000,
     "error": null,
-    "url": "https://bridge.example"
-  }
-];
-export const foundBridges: FoundBridge[] = [
-  {
-    "addresses": false,
-    "hub": "https://hub.example",
-    "max_balance_msat": null,
-    "max_payment_msat": null,
-    "name": null,
-    "trusted_hub": true,
     "url": "https://bridge.example"
   }
 ];

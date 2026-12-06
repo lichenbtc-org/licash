@@ -162,6 +162,7 @@ describe("the end of an action", () => {
     await expect(bad.call("balance")).rejects.toBeDefined();
     expect(buzzed).toEqual([[...PATTERNS.confirm], [...PATTERNS.reject]]);
     expect(FELT.has("close_contract")).toBe(true);
+    expect(FELT.has("adopt_bridge")).toBe(true);
     expect(FELT.has("balance")).toBe(false);
   });
   test("a vault closed, forced closed or paid for is said in Android's words, once", async () => {

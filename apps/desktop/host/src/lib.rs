@@ -1128,8 +1128,8 @@ impl Host {
             "bridges" false () => w.bridges();
             "add_bridge" true (url: String, pairing: Option<String>, allow_http: bool) =>
                 w.add_bridge(url, pairing, allow_http);
-            "find_bridges" false (relays: Vec<String>) =>
-                w.find_bridges(with_default_relays(w, relays));
+            "adopt_bridge" true (relays: Vec<String>) =>
+                w.adopt_bridge(with_default_relays(w, relays));
             "remove_bridge" true (url: String) => w.remove_bridge(url);
             "set_bridge_rules" true (url: String, rules: Option<TopUpRules>) =>
                 w.set_bridge_rules(url, rules);

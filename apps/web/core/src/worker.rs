@@ -1451,11 +1451,16 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "exported_hubs" false () => devices::exported_hubs(w()?.as_ref())?;
         "unfreeze_hub" true (hub: String) => devices::unfreeze_hub(w()?.as_ref(), &hub)?;
         "bridges" false () => licash_mobile::bridges::list(w()?.as_ref()).map_err(Failure::from)?;
-        "find_bridges" false (relays: Vec<String>) => {
+        // The wallet's own choice, kept: asked nothing of the network where a bridge is kept.
+        "adopt_bridge" true (relays: Vec<String>) => {
             let wallet = w()?;
-            let nostr = nostr();
-            let answered = nostr.bridges(wallet.as_ref(), &relays).await?;
-            crate::bridges::found(wallet.as_ref(), answered)?
+            let found = if wallet.bridges()?.is_empty() {
+                let answered = nostr().bridges(wallet.as_ref(), &relays).await?;
+                crate::bridges::found(wallet.as_ref(), answered)?
+            } else {
+                Vec::new()
+            };
+            licash_mobile::bridges::adopt(wallet.as_ref(), &found, || OsRng.next_u32()).await.map_err(Failure::from)?
         };
         "add_bridge" true (url: String, pairing: Option<String>, allow_http: bool) =>
             licash_mobile::bridges::add(w()?.as_ref(), &url, pairing, allow_http, || OsRng.next_u32()).await.map_err(Failure::from)?;

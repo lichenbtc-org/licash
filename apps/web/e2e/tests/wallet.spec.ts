@@ -431,19 +431,17 @@ test("5f. notes at one hub are moved to another through the stack's provider, an
   }
 });
 
-test("5h. a bridge is found on the relay, added, topped up, and paid at its Lightning Address", async () => {
+test("5h. a bridge is chosen by the wallet from the relay, topped up, and paid at its Lightning Address", async () => {
   test.setTimeout(10 * MINUTE);
   // The stack's open bridge at hub 2 (its fee is taken from what is paid: 1,000 and 2,000 less about 11), announced on its relay.
   await a.getByRole("button", { name: "Settings" }).click();
   await a.getByTestId("to-bridges").click();
-  // Announced a moment after the stack is up, and looked for each time asked.
+  // The wallet chooses the bridge itself. Announced a moment after the stack is up: asked again until one is found.
+  await a.getByTestId("adopt-bridge").click();
   await expect(async () => {
-    await a.getByTestId("find-bridges").click();
-    await expect(a.getByTestId("found-bridge").first()).toBeVisible({ timeout: 15_000 });
+    await a.getByTestId("adopt-bridge-confirm").click();
+    await expect(a.getByTestId("bridge-balance")).toBeVisible({ timeout: 15_000 });
   }).toPass({ timeout: 3 * MINUTE });
-  await a.getByTestId("found-bridge").first().click();
-  await expect(a.getByText(BRIDGE).first()).toBeVisible();
-  await a.getByTestId("add-found-bridge").click();
   await expect(a.getByTestId("bridge-balance")).toContainText("0 sat", { timeout: MINUTE });
   // Topped up in notes at its hub, which holds those moved there in 5f.
   await a.getByTestId("bridge-top-up-amount").fill("1000");

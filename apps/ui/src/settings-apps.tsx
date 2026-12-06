@@ -21,7 +21,6 @@ import type {
   ColdStorage,
   ConnectedApp,
   ExportedNotes,
-  FoundBridge,
   FrozenHub,
   Hub,
   ImportedNotes,
@@ -34,6 +33,11 @@ export const bridgeSub = (url: string) => `bridge:${encodeURIComponent(url)}`;
 
 export const BRIDGES_MEANS =
   "A bridge keeps an account apps pay and are paid through over Nostr Wallet Connect, topped up from this wallet and withdrawn back.";
+
+export const BRIDGE_CUSTODIAL = "Custodial: the bridge holds what the account does, and what it holds is only as safe as its operator.";
+
+export const BRIDGE_CHOSEN =
+  "The wallet picks one at a hub you use when it can, else the cheapest, and keeps it. After a restore it looks for your earlier account first.";
 
 export const EXPORT_MEANS =
   "Freezes the bridge for good: it pays nothing out from then on, until its operator unfreezes it. Its notes come to this wallet, for a recovery of your vault with its hub to claim.";
@@ -101,10 +105,12 @@ export function Bridges(props: { open: (sub: string) => void }) {
         ))}
         {bridges && !bridges.length ? <p class="empty">No bridges yet</p> : null}
       </Group>
-      <Group title="Find a bridge">
-        <FindBridges open={props.open} />
-      </Group>
-      <Group title="Add a bridge">
+      {bridges && !bridges.length ? (
+        <Group title="Lightning account">
+          <GetAccount open={props.open} />
+        </Group>
+      ) : null}
+      <Group title="Use a specific bridge">
         <AddBridge open={props.open} />
       </Group>
       <Group title="Notes imported">
@@ -185,48 +191,36 @@ function ImportedPage() {
   );
 }
 
-function FindBridges(props: { open: (sub: string) => void }) {
+/**
+ * The wallet's own choice of a bridge, kept: the one it has already, else the
+ * one it holds an account at (after a restore), else a cheap one at a hub you
+ * use. Offered while it has none; the sheet says what a bridge is first.
+ */
+function GetAccount(props: { open: (sub: string) => void }) {
   const core = useCore();
-  const [found, setFound] = useState<FoundBridge[] | null>(null);
-  const [picked, setPicked] = useState<FoundBridge | null>(null);
-  const look = useAction();
-  const add = useAction();
-  const hubs = useAnswer<Hub[]>("hubs");
+  const [asking, setAsking] = useState(false);
+  const { failure, run } = useAction();
   return (
     <>
-      {found?.map((f) => (
-        <Entry key={f.url} title={f.name ?? shortHost(f.url)} tooltip={host(f.url)} sub={`At ${shortHost(f.hub)}${f.trusted_hub ? ", a hub you use" : ", a hub you don't use"}`} icon="code" onClick={() => setPicked(f)} testid="found-bridge" />
-      ))}
-      {found && !found.length ? <Entry title="None found" testid="no-bridge-found" /> : null}
       <div class="stack">
-        {look.failure ? <Problem title="Couldn't look for bridges" failure={look.failure} /> : null}
-        <Button
-          label={found ? "Look again" : "Find bridges"}
-          kind="text"
-          onClick={async () => {
-            const answer = await look.run(() => core.call<FoundBridge[]>("find_bridges", { relays: [] }));
-            if (answer) setFound(answer);
-          }}
-          testid="find-bridges"
-        />
+        <Button label="Get a Lightning account" kind="text" onClick={() => setAsking(true)} testid="adopt-bridge" />
       </div>
-      {picked ? (
-        <Sheet title={picked.name ?? shortHost(picked.url)} close={() => setPicked(null)}>
-          <p class="mono">{picked.url}</p>
-          <Line label="Hub" value={shortHost(picked.hub) + (picked.trusted_hub || !hubs ? "" : " (not yours)")} />
-          {picked.max_balance_msat ? <Line label="Holds at most" value={msat(picked.max_balance_msat)} /> : null}
-          {picked.max_payment_msat ? <Line label="Pays at most" value={msat(picked.max_payment_msat)} /> : null}
-          {add.failure ? <Problem title="Couldn't add the bridge" failure={add.failure} /> : null}
+      {asking ? (
+        <Sheet title="Get a Lightning account" close={() => setAsking(false)}>
+          <p class="hint">{BRIDGES_MEANS}</p>
+          <p class="hint">{BRIDGE_CUSTODIAL}</p>
+          <p class="hint">{BRIDGE_CHOSEN}</p>
+          {failure ? <Problem title="Couldn't get an account" failure={failure} /> : null}
           <Button
-            label="Add bridge"
+            label="Choose a bridge for me"
             onClick={async () => {
-              const bridge = await add.run(() => core.call<Bridge>("add_bridge", { url: picked.url, pairing: null, allow_http: false }));
+              const bridge = await run(() => core.call<Bridge>("adopt_bridge", { relays: [] }));
               if (bridge) {
-                setPicked(null);
+                setAsking(false);
                 props.open(bridgeSub(bridge.url));
               }
             }}
-            testid="add-found-bridge"
+            testid="adopt-bridge-confirm"
           />
         </Sheet>
       ) : null}

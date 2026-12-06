@@ -97,7 +97,7 @@ describe("the web wallet's payment details", () => {
     expect(await Bun.file("src/web.tsx").text()).toContain("bridges: true");
     const dispatch = await Bun.file("../web/core/src/worker.rs").text();
     const host = await Bun.file("../desktop/host/src/lib.rs").text();
-    const calls = ["bridges", "find_bridges", "add_bridge", "remove_bridge", "set_bridge_rules", "bridge_account", "connect_app", "revoke_app", "bridge_address", "top_up_bridge", "withdraw_bridge", "top_up_bridges", "export_bridge", "import_notes", "imported_notes", "discard_imported"];
+    const calls = ["bridges", "adopt_bridge", "add_bridge", "remove_bridge", "set_bridge_rules", "bridge_account", "connect_app", "revoke_app", "bridge_address", "top_up_bridge", "withdraw_bridge", "top_up_bridges", "export_bridge", "import_notes", "imported_notes", "discard_imported"];
     for (const call of calls) {
       expect(dispatch).toContain(`"${call}" `);
       expect(host).toContain(`"${call}" `);

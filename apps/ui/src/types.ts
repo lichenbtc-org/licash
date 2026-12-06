@@ -785,16 +785,6 @@ export interface BridgeTopUp {
   error: string | null;
 }
 
-export interface FoundBridge {
-  url: string;
-  name: string | null;
-  hub: string;
-  trusted_hub: boolean;
-  max_balance_msat: number | null;
-  max_payment_msat: number | null;
-  addresses: boolean;
-}
-
 export interface ImportedNotes {
   source: string;
   added: number;
