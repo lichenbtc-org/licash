@@ -2690,6 +2690,8 @@ textarea.dropping {
   width: auto;
   justify-content: center;
   text-align: center;
+  /* A text button starts at the left (`.button.text`); here, as Android's, they are centered under the code. */
+  align-self: center;
 }
 
 .receive-says {

@@ -33,13 +33,19 @@ const drag = (page: Page, points: [number, number][]) =>
   }, points);
 
 const phone = async (page: Page) => (page.viewportSize()?.width ?? 0) < 960;
+/** Home as it stays: its page in (the transition over) and the wallet's first answers drawn, so a drag lands on the page that is kept. */
+const settled = async (page: Page) => {
+  await page.getByTestId("balance").waitFor();
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.effect?.getComputedTiming().endTime === Infinity || a.playState !== "running"));
+  await page.waitForTimeout(300);
+};
 const wait = (page: Page) => page.waitForTimeout(300);
 
 export const scenariosU36: Record<string, Scenario> = {
   // Up from the middle of Home, far enough: Activity.
   "home-swipe-up": from("home-funded", {
     script: async (page) => {
-      await page.getByTestId("balance").waitFor();
+      await settled(page);
       if (!(await phone(page))) return;
       await drag(page, [[200, 600], [200, 520], [200, 440]]);
       await page.getByTestId("activity-page").waitFor();
@@ -48,7 +54,7 @@ export const scenariosU36: Record<string, Scenario> = {
   // Not far enough, sideways, or a pull down first: Home stays.
   "home-swipe-not": from("home-funded", {
     script: async (page) => {
-      await page.getByTestId("balance").waitFor();
+      await settled(page);
       if (!(await phone(page))) return;
       for (const path of [
         [[200, 600], [200, 570]],
@@ -108,6 +114,19 @@ export const scenariosU36: Record<string, Scenario> = {
       await page.getByTestId("balance").waitFor();
       await page.waitForTimeout(600);
       if ((await said()).length !== 0) throw new Error("told again at the next launch");
+    },
+  }),
+  // Receive's text buttons are centered under the code, as Android's are (a text button starts at the left on its own).
+  "receive-text-buttons-centered": from("receive-licash", {
+    script: async (page) => {
+      await scenarios["receive-licash"]!.script!(page);
+      await page.getByTestId("other-ways").waitFor();
+      const off = await page.evaluate(() => {
+        const mid = (e: Element) => e.getBoundingClientRect().x + e.getBoundingClientRect().width / 2;
+        const code = mid(document.querySelector("main.receive")!);
+        return ["other-ways", "open-file"].map((id) => Math.round(Math.abs(mid(document.querySelector(`[data-testid=${id}]`)!) - code)));
+      });
+      if (off.some((d) => d > 2)) throw new Error(`text buttons off the center by ${off.join(", ")} px`);
     },
   }),
 };
