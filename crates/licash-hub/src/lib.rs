@@ -1096,6 +1096,13 @@ impl Hub {
     /// for each in their order ([`licash::offer`]): its owner's offer,
     /// counted apart from those of anyone else knowing the notes. Refused
     /// if one is not its note's.
+    ///
+    /// The proposal and the holds are verified before any spent state is
+    /// consulted. An offer signed by its notes' hold keys is refused
+    /// [`Refusal::Spent`] if one is spent by another proposal. One that is
+    /// not never learns whether a note is spent: it gets [`Refusal::Offered`]
+    /// instead, as when its notes' unheld offers are used up, and nothing
+    /// is recorded for it. Its own earlier grant is returned all the same.
     pub fn offer_held(
         &self,
         proposal: &Proposal,
@@ -1108,17 +1115,6 @@ impl Hub {
             return Err(Refusal::Timed.into());
         }
         let id = proposal.id();
-        // A note spent by another proposal is refused before any work on
-        // it: checked again once the grant is made, as a spend may race.
-        let named = proposal
-            .inputs()
-            .iter()
-            .map(|message| message.identifier())
-            .collect::<Result<Vec<Point>, _>>()?;
-        if self.spent_by_other(&id, &named)? {
-            return Err(Refusal::Spent.into());
-        }
-        let checked_us = lap(&mut at);
         let ys = proposal.verify(keyset, notes)?;
         if let Some(holds) = holds {
             if holds.len() != notes.len() {
@@ -1130,6 +1126,24 @@ impl Hub {
             }
         }
         let verified_us = lap(&mut at);
+        // A note spent by another proposal is refused before any work on
+        // it, only once the offer is verified: checked again once the grant
+        // is made, as a spend may race. An unheld offer is not told: it
+        // gets `Offered` unless granted before, as in the write below.
+        let named = proposal
+            .inputs()
+            .iter()
+            .map(|message| message.identifier())
+            .collect::<Result<Vec<Point>, _>>()?;
+        if self.spent_by_other(&id, &named)? {
+            if holds.is_some() {
+                return Err(Refusal::Spent.into());
+            }
+            if !self.offered(&id)? {
+                return Err(Refusal::Offered.into());
+            }
+        }
+        let checked_us = lap(&mut at);
         let counted = match holds {
             Some(_) => &self.held_offers,
             None => &self.offers,
@@ -1160,18 +1174,17 @@ impl Hub {
         let offer = grant.to_bytes()?;
         let derived_us = lap(&mut at);
         let (grant, new) = self.store.write(|tx| {
-            if claims::claimed(tx, &ys)? {
-                return Err(Refusal::Spent.into());
-            }
+            let mut spent = claims::claimed(tx, &ys)?;
             for y in &ys {
-                let spent: Option<[u8; 32]> = tx
+                let by: Option<[u8; 32]> = tx
                     .query_row("SELECT proposal FROM spent WHERE y = ?1", [&y.0], |r| {
                         r.get(0)
                     })
                     .optional()?;
-                if spent.is_some_and(|by| &by != id.as_bytes()) {
-                    return Err(Refusal::Spent.into());
-                }
+                spent |= by.is_some_and(|by| &by != id.as_bytes());
+            }
+            if spent && holds.is_some() {
+                return Err(Refusal::Spent.into());
             }
             let offered: Option<Vec<u8>> = tx
                 .query_row(
@@ -1182,6 +1195,10 @@ impl Hub {
                 .optional()?;
             if let Some(offered) = offered {
                 return Ok((Grant::from_bytes(&offered)?, false));
+            }
+            // Not told to an unheld offer, and nothing recorded for it.
+            if spent {
+                return Err(Refusal::Offered.into());
             }
             // Counted in the write, as the ledger's writes run one at a
             // time: racing offers of a note count to the most, and offers
@@ -1406,6 +1423,9 @@ impl Hub {
     }
 
     /// Whether any of `identifiers` is spent by a proposal other than `id`.
+    /// Only for an offer verified, and told to one signed by its notes' hold
+    /// keys alone ([`Hub::offer_held`]): whether a note is spent goes to no
+    /// one else.
     fn spent_by_other(&self, id: &ProposalId, identifiers: &[Point]) -> Result<bool, Error> {
         self.store.read_current(|c| {
             let mut stmt = c.prepare_cached("SELECT proposal FROM spent WHERE y = ?1")?;

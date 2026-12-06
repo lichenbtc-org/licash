@@ -695,7 +695,12 @@ fn admission_checks_the_terms_against_the_chain_and_the_timing() {
         None,
     )
     .unwrap();
-    assert_eq!(refused(hub.offer(&p, &l.notes)), Refusal::Spent);
+    // Told it is spent to its owner alone, signing with the note's hold key.
+    let hold = l.input.hold_key(owner(1).hold_root()).unwrap();
+    let hold = licash::offer::sign(&p.id(), l.notes[0].message(), &hold).unwrap();
+    let held = hub.offer_held(&p, &l.notes, Some(&[hold]));
+    assert_eq!(refused(held), Refusal::Spent);
+    assert_eq!(refused(hub.offer(&p, &l.notes)), Refusal::Offered);
     let owners = [l
         .input
         .ownership()

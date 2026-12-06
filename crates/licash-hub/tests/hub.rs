@@ -155,6 +155,19 @@ impl Spend {
         hub.offer(&self.proposal, &self.notes())
     }
 
+    /// [`Spend::offer`], signed by each input's hold key: its owner's offer.
+    fn offer_held(&self, hub: &Hub) -> Result<Grant, Error> {
+        let holds: Vec<_> = self
+            .inputs
+            .iter()
+            .map(|c| {
+                let key = c.derivation.hold_key(c.owner.hold_root()).unwrap();
+                licash::offer::sign(&self.proposal.id(), c.note.message(), &key).unwrap()
+            })
+            .collect();
+        hub.offer_held(&self.proposal, &self.notes(), Some(&holds))
+    }
+
     fn sign(&self, keyset: &Keyset, authorization: Authorization) -> SignedProposal {
         let secrets: Vec<_> = self
             .inputs
@@ -992,14 +1005,21 @@ fn an_input_is_spent_once_and_a_second_signed_spend_is_alerted() {
     assert_eq!(hub.spent(&[y, other]).unwrap(), [false, false]);
     first.complete(&hub, &keyset);
     assert_eq!(hub.spent(&[y, other, y]).unwrap(), [true, false, true]);
-    let signed = second.sign(&keyset, Authorization::Granted(Box::new(second_grant)));
+    let signed = second.sign(
+        &keyset,
+        Authorization::Granted(Box::new(second_grant.clone())),
+    );
     assert_eq!(
         refused(hub.release(&signed, &second.notes())),
         Refusal::Spent
     );
-    assert_eq!(refused(second.offer(&hub)), Refusal::Spent);
+    // Held, it is told: its owner's offer. Unheld, it is not: its own grant
+    // as before, and `Offered` for a spend never offered.
+    assert_eq!(refused(second.offer_held(&hub)), Refusal::Spent);
+    assert!(second.offer(&hub).unwrap() == second_grant);
     let third = Spend::new(&keyset, &[coin], &[(carol.address(), 8)]);
-    assert_eq!(refused(third.offer(&hub)), Refusal::Spent);
+    assert_eq!(refused(third.offer_held(&hub)), Refusal::Spent);
+    assert_eq!(refused(third.offer(&hub)), Refusal::Offered);
     let (by, of) = (
         hex::encode(first.proposal.id().as_bytes()),
         hex::encode(second.proposal.id().as_bytes()),
@@ -1015,8 +1035,10 @@ fn an_input_is_spent_once_and_a_second_signed_spend_is_alerted() {
     assert_eq!(issued, 1);
 }
 
-/// A spend of a note spent elsewhere is refused before the hub checks its
-/// notes or makes its grant: no work for a spent note, however often.
+/// A spend of a note spent elsewhere is refused before the hub makes its
+/// grant, once the spend is verified: `Spent` to a spend its notes' hold
+/// keys signed, `Offered` to one not, so that no one else learns when a
+/// note is spent. Nothing is recorded for either.
 #[test]
 fn a_spent_note_is_refused_before_any_work_on_it() {
     let files = files();
@@ -1026,9 +1048,16 @@ fn a_spent_note_is_refused_before_any_work_on_it() {
     let coin = mint(&files, &alice, 8);
     let first = Spend::new(&keyset, std::slice::from_ref(&coin), &[(bob.address(), 8)]);
     first.complete(&hub, &keyset);
+    let count = |table: &str| -> i64 {
+        sql(&files.db)
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    let (grants, proposals) = (count("grants"), count("proposals"));
     let again = Spend::new(&keyset, &[coin], &[(carol.address(), 8)]);
-    // Its notes not even given: refused as spent all the same.
-    assert_eq!(refused(hub.offer(&again.proposal, &[])), Refusal::Spent);
+    assert_eq!(refused(again.offer_held(&hub)), Refusal::Spent);
+    assert_eq!(refused(again.offer(&hub)), Refusal::Offered);
+    assert_eq!((count("grants"), count("proposals")), (grants, proposals));
     // The spend released, offered again: its grant, as before.
     first.offer(&hub).unwrap();
     // Refused as spent from a database changed under the hub: halted
@@ -1036,11 +1065,45 @@ fn a_spent_note_is_refused_before_any_work_on_it() {
     sql(&files.db)
         .execute("UPDATE meta SET seq = seq + 1", [])
         .unwrap();
-    assert!(matches!(
-        hub.offer(&again.proposal, &[]),
-        Err(Error::Halted)
-    ));
+    assert!(matches!(again.offer_held(&hub), Err(Error::Halted)));
     assert!(hub.halted());
+}
+
+/// An offer is verified before any spent state is consulted: a spent note
+/// with a proposal or a hold that does not verify is refused as invalid,
+/// not `Spent` nor `Offered`, held or not.
+#[test]
+fn an_offer_is_verified_before_spent_state_is_consulted() {
+    let files = files();
+    let hub = open(&files, Policy::default());
+    let (_, keyset) = issuer(&files);
+    let (alice, bob, carol) = (owner(1), owner(2), owner(3));
+    let coin = mint(&files, &alice, 8);
+    let other = mint(&files, &alice, 8);
+    Spend::new(&keyset, std::slice::from_ref(&coin), &[(bob.address(), 8)]).complete(&hub, &keyset);
+    let again = Spend::new(
+        &keyset,
+        std::slice::from_ref(&coin),
+        &[(carol.address(), 8)],
+    );
+    let invalid = |result: Result<Grant, Error>| {
+        assert!(matches!(result, Err(Error::Invalid(_))), "not invalid");
+    };
+    // Notes that are not the proposal's.
+    invalid(hub.offer(&again.proposal, &[]));
+    invalid(hub.offer(&again.proposal, std::slice::from_ref(&other.note)));
+    // Holds that are not one for each note, or not its note's.
+    let stranger = Spend::new(&keyset, &[coin], &[(carol.address(), 8)]);
+    let holds = |spend: &Spend, coin: &Coin| {
+        let key = coin.derivation.hold_key(coin.owner.hold_root()).unwrap();
+        licash::offer::sign(&spend.proposal.id(), coin.note.message(), &key).unwrap()
+    };
+    let notes = again.notes();
+    invalid(hub.offer_held(&again.proposal, &notes, Some(&[])));
+    let wrong = holds(&stranger, &again.inputs[0]);
+    invalid(hub.offer_held(&again.proposal, &notes, Some(&[wrong])));
+    let not_hers = holds(&again, &other);
+    invalid(hub.offer_held(&again.proposal, &notes, Some(&[not_hers])));
 }
 
 /// A grant left unreleased a day is deleted, its proposal with it, as
@@ -1918,13 +1981,15 @@ fn a_note_a_claim_on_bitcoin_names_is_retired_for_good() {
         std::slice::from_ref(&claimed),
         &[(bob.address(), 8)],
     );
-    assert_eq!(refused(late.offer(&hub)), Refusal::Spent);
+    assert_eq!(refused(late.offer_held(&hub)), Refusal::Spent);
+    assert_eq!(refused(late.offer(&hub)), Refusal::Offered);
     // A note the claim does not name is spent as ever.
     Spend::new(&keyset, &[other], &[(bob.address(), 4)]).complete(&hub, &keyset);
     // Across a restart, still retired.
     drop(hub);
     let hub = open(&files, Policy::default());
-    assert_eq!(refused(late.offer(&hub)), Refusal::Spent);
+    assert_eq!(refused(late.offer_held(&hub)), Refusal::Spent);
+    assert_eq!(refused(late.offer(&hub)), Refusal::Offered);
     assert_eq!(hub.spent(&[y]).unwrap(), [true]);
 }
 
@@ -2062,7 +2127,8 @@ fn a_fold_retires_the_notes_of_its_claim_once_and_for_the_same_claim_only() {
     hub.claim_for_fold(&contract, &claim).unwrap();
     // Not by a spend any longer, nor by another claim of them.
     let late = Spend::new(&keyset, std::slice::from_ref(&a), &[(bob.address(), 8)]);
-    assert_eq!(refused(late.offer(&hub)), Refusal::Spent);
+    assert_eq!(refused(late.offer_held(&hub)), Refusal::Spent);
+    assert_eq!(refused(late.offer(&hub)), Refusal::Offered);
     assert_eq!(
         refused(hub.claim_for_fold(&[2; 32], &filed([9; 32], &keyset, &[&a]))),
         Refusal::Spent
@@ -2299,7 +2365,8 @@ fn a_note_a_claim_gives_up_by_a_lock_alone_is_retired_and_its_lock_cited() {
     );
     let denom = inputs[0].note.message().denomination();
     let late = Spend::new(&keyset, &inputs[..1], &[(bob.address(), denom.sat_floor())]);
-    assert_eq!(refused(late.offer(&hub)), Refusal::Spent);
+    assert_eq!(refused(late.offer_held(&hub)), Refusal::Spent);
+    assert_eq!(refused(late.offer(&hub)), Refusal::Offered);
     assert_eq!(
         refused(hub.fold_claimable(&[3; 32], &ys[..1])),
         Refusal::Spent
