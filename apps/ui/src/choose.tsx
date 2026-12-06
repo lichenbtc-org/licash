@@ -54,6 +54,7 @@ import { failureOf } from "./core";
 import { FeeLine } from "./fee-sheet";
 import { INTEREST_MEANS, RESERVE_MEANS } from "./fees";
 import { unwatchedSays } from "./keep-open-logic";
+import { openVault, useStorageAsk } from "./storage-banner";
 import { digits, percent, sat, shortHost } from "./format";
 import { Button, Info, Line, More, Problem, Say, Segmented, Sheet, Toggle } from "./parts";
 import { useRouter } from "./router";
@@ -398,7 +399,7 @@ export function Choosing(props: ChoosingProps) {
       ) : (
         // Nothing here watches a closed app: the vault ends on its own if it is not opened before its end.
         <p class="notice warn unwatched" data-testid="contract-unwatched">
-          {unwatchedSays(protectsFor, height, blockSecs, now)}
+          {unwatchedSays(protectsFor, height, blockSecs, now, core.kind === "web")}
         </p>
       )}
       {q.mock ? (
@@ -465,6 +466,7 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () =
   const contracts = useAnswer<Contract[]>("contracts");
   const [, decline] = useDeclined();
   const act = useAction();
+  const [askStorage, storageSheet] = useStorageAsk();
   const range = q.range;
   const fits = useFitting(q);
   const said = act.failure ? openFailure(act.failure.message) : null;
@@ -472,6 +474,7 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () =
   const name = shortHost(q.hub);
   const cover = hubCover(q.hub, holdings?.find((h) => h.hub.replace(/\/+$/, "") === q.hub.replace(/\/+$/, "")), contracts ?? [], []);
   return (
+    <>
     <ChooseSheet
       title="Add to balance, protected"
       dismiss={props.close}
@@ -492,7 +495,7 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () =
           throw e;
         };
         props.failed?.(null);
-        if ((await act.run(() => core.call(opening.call, opening.args).catch(refusing))) !== undefined) {
+        if ((await act.run(() => openVault(core, askStorage, opening.call, opening.args).catch(refusing))) !== undefined) {
           props.close();
           router.push({ page: "vaults" });
         }
@@ -503,5 +506,7 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () =
         props.close();
       }}
     />
+    {storageSheet}
+    </>
   );
 }

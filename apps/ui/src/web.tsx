@@ -2,6 +2,7 @@ import { render } from "preact";
 import { App } from "./app";
 import { failureOf, Watchers, type Core } from "./core";
 import { Button, Outcome } from "./parts";
+import { browserRisk } from "./storage-risk";
 import type { Failure } from "./types";
 import type { Reply, Request } from "./worker";
 
@@ -83,6 +84,7 @@ function start() {
             });
           },
           watch: (listener) => watchers.watch(listener),
+          storageRisk: browserRisk,
         };
         render(<App core={core} />, root);
       }

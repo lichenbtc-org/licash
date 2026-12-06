@@ -9,6 +9,7 @@ import { ActivityRow } from "./activity";
 import { FirstCatchUp } from "./catching-up";
 import { NotSaved } from "./browser-controls";
 import { KeepOpenBanner } from "./keep-open";
+import { StorageBanner } from "./storage-banner";
 import { PullToLook } from "./pull";
 import { failureOf } from "./core";
 import { useContactNames } from "./contacts";
@@ -152,6 +153,7 @@ export function Home(props: { state: HostState }) {
     <div class="balance-area">
       <Total balance={balance} opening={openingHub(contracts) !== null} />
       <KeepOpenBanner />
+      <StorageBanner />
       {going ? <Going going={going} /> : null}
       {core.caps.vaults && vaultNext ? <VaultStepCard next={vaultNext} /> : null}
       {!core.caps.vaults && next ? (

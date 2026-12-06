@@ -14,6 +14,8 @@ import type { BunPlugin } from "bun";
 import { pagesPolicy, withPolicy } from "./csp";
 import { parseRecommended } from "./src/recommended-hubs";
 
+// The web app manifest and the icons it and iOS name, copied beside the page.
+const installFiles = ["manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 const wasmFiles = ["licash_web.js", "licash_web_bg.wasm"];
 // What a build of the wasm package with the vaults has besides: the garbling
 // workers' script, which the worker starts. Copied where the package has it.
@@ -125,5 +127,7 @@ for (const target of targets.length ? targets : ["desktop"]) {
   else await cp("index.html", `${out}/index.html`);
   await cp("src/style.css", `${out}/style.css`);
   await cp("icon.svg", `${out}/icon.svg`);
+  // What makes the web page installable (Add to Dock, Add to Home Screen: a standalone app, which Safari keeps the data of).
+  if (web) for (const file of installFiles) await cp(file, `${out}/${file}`);
   console.log(`${out}: ${web ? ["app.js", "worker.js", ...wasmFiles, ...present].join(", ") : "app.js"}`);
 }

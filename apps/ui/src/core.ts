@@ -2,6 +2,7 @@
 // web worker running the wallet compiled to WebAssembly. One shape for
 // both, what one cannot do said by its capabilities.
 
+import type { StorageRisk } from "./storage-risk";
 import type { Failure, HostState } from "./types";
 
 export interface Capabilities {
@@ -56,6 +57,8 @@ export interface Core {
   call<T>(method: string, args?: Record<string, unknown>): Promise<T>;
   /** Be told the state as it changes, at once with the current one. */
   watch(listener: (state: HostState) => void): () => void;
+  /** Whether the browser may delete this wallet's data (the web's only: none for the desktop app, which keeps its own files). */
+  storageRisk?(): Promise<StorageRisk>;
 }
 
 /** What a rejected call carries, whatever threw it. */

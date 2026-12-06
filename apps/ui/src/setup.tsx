@@ -341,6 +341,16 @@ function FirstHub(props: { onDone: () => void }) {
     }
     setAdding(false);
   };
+  // The network is not told yet (the wallet was made a moment ago): which hubs are recommended is not known, and the manual page is not to flash before the card.
+  if (network === null) {
+    return (
+      <main class="page first-hub" data-testid="first-hub-wait">
+        <header class="top home-top">
+          <Wordmark />
+        </header>
+      </main>
+    );
+  }
   if (!recommended.length || others) {
     return <AddHub onDone={props.onDone} back={recommended.length && !adding ? () => setOthers(false) : undefined} problem={error} />;
   }

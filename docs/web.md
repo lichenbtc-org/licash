@@ -117,6 +117,17 @@ saved". Closing the tab loses what only it held.
 One tab at a time: a second tab of the same origin is refused (a Web
 Lock), as two live copies of a wallet can lose money.
 
+## Storage the browser may delete
+
+Safari may delete a site's script-writable storage, the origin private file system the wallet is kept in included, after 7 days of Safari use without a visit to the site (webkit.org/tracking-prevention). A site installed as a web app (Add to Dock on macOS, Add to Home Screen on iOS) is exempt, and `navigator.storage.persist()` is granted mainly to those. The page ships a web app manifest (`manifest.webmanifest`, `display: standalone`, icons) so it can be installed.
+
+The view asks the browser (`storageRisk`: `persisted()`, the standalone display mode, whether it is WebKit):
+
+- In a Safari tab, while the wallet holds notes, bitcoin onchain or a vault, Home and Settings show a notice that cannot be dismissed: Safari may delete the data after 7 days without a visit; install Licash and keep a backup. It says more with a vault, and links to Backup.
+- Opening a vault where the browser has not promised to keep the data: the core refuses with `storage_not_kept` unless the call carries `storage_risk_accepted: true`. The view asks first, in a sheet (what is lost: the data a vault is watched from; its reserve still comes back through the hub's default close, but a forced close under way needs it; in Safari, the install hint), and "Open anyway" asks again with the flag.
+
+A vault in a tab is watched only while the tab is open, and the sheets before opening one and each vault's detail say so, with the date and time its request should confirm by. The 24 words do not restore a vault: while the wallet holds one, Backup says so, and a backup file does. A trouble the core tells on the Bitcoin connection, such as "Vaults aren't watched: no chain source", is shown whole in Settings, Network and in Connections.
+
 ## Vaults while the tab is closed
 
 A vault is watched only while the page is open; vaults are on in a test build only. One not opened before its deadline (`contract_safety`'s `request_by`) ends on its own: the hub's default close returns her reserve to her and leaves her notes at the hub, unprotected. A forced close she started needs the page open until its windows pass, or money can be lost. The view says so (`watchesClosed` is false): the vault sheets say it, a vault's card says "Open Licash before" when its deadline is near and no exit consent is given, and a banner on Home and the vault page says "Keep Licash open until block X" during a forced close, while the browser asks before the tab is closed. What needs her is also notified while the page is hidden, if notifications are allowed.

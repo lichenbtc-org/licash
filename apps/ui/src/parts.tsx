@@ -73,6 +73,8 @@ export function Entry(props: {
   danger?: boolean;
   /** The whole of what the title shortens. */
   tooltip?: string;
+  /** Its line under the title said whole, over as many lines as it takes (what is trouble is not to be cut). */
+  wrap?: boolean;
   onClick?: () => void;
   testid?: string;
   valueTestid?: string;
@@ -82,7 +84,7 @@ export function Entry(props: {
       {props.icon ? <Tile icon={props.icon} tone={props.tone} /> : null}
       <span class="entry-text">
         <span class={props.danger ? "entry-title danger" : "entry-title"}>{props.title}</span>
-        {props.sub ? <span class="entry-sub">{props.sub}</span> : null}
+        {props.sub ? <span class={props.wrap ? "entry-sub wrap" : "entry-sub"}>{props.sub}</span> : null}
       </span>
       {props.value != null ? (
         <span class="entry-value" data-testid={props.valueTestid}>
@@ -276,6 +278,22 @@ export function Say(props: { text: string }) {
 }
 
 /**
+ * What Tab can land on in `node`, in order: shown, not disabled, not a file
+ * input hidden behind its button, and of a group of radios only the one
+ * Tab stops at (the checked one, else the first). A sheet's Tab wraps from the
+ * last of these to the first: one that cannot take focus there would trap it.
+ */
+export function tabbable(node: HTMLElement): HTMLElement[] {
+  const all = [...node.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], summary, [tabindex]:not([tabindex='-1'])")];
+  const shown = all.filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden" && !(el instanceof HTMLInputElement && el.type === "file"));
+  return shown.filter((el) => {
+    if (!(el instanceof HTMLInputElement) || el.type !== "radio" || !el.name) return true;
+    const group = shown.filter((o): o is HTMLInputElement => o instanceof HTMLInputElement && o.type === "radio" && o.name === el.name);
+    return el === (group.find((o) => o.checked) ?? group[0]);
+  });
+}
+
+/**
  * What a tap asked for, over the page: from the bottom on a phone, in the
  * middle on a desktop. Focus stays inside it, Escape or a tap outside
  * closes it, unless `busy` (what it started is under way).
@@ -295,7 +313,7 @@ export function Sheet(props: { title: string; close: () => void; busy?: boolean;
         e.stopPropagation();
         close.current();
       } else if (e.key === "Tab") {
-        const items = [...node.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), textarea, select, a[href]")];
+        const items = tabbable(node);
         if (!items.length) return e.preventDefault();
         const first = items[0]!;
         const last = items[items.length - 1]!;

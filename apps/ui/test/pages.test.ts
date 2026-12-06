@@ -39,3 +39,31 @@ describe("GitHub Pages build", () => {
     expect(framed(hidden)).toBe(true);
   });
 });
+
+describe("installing the web page (Add to Dock, Add to Home Screen)", () => {
+  test("a manifest with a name, standalone display and the icons Chrome and Safari take", async () => {
+    const manifest = JSON.parse(await Bun.file("manifest.webmanifest").text());
+    expect(manifest.name).toBe("Licash");
+    expect(manifest.display).toBe("standalone");
+    expect(manifest.start_url).toBe(".");
+    const sizes = manifest.icons.map((i: { sizes: string }) => i.sizes);
+    expect(sizes).toContain("192x192");
+    expect(sizes).toContain("512x512");
+    for (const icon of manifest.icons) expect(await Bun.file(icon.src).exists()).toBe(true);
+  });
+  test("the index links it, and the iOS icon, by relative paths, and says it is an app", async () => {
+    const html = await Bun.file("index.html").text();
+    expect(html).toContain('rel="manifest" href="manifest.webmanifest"');
+    expect(html).toContain('rel="apple-touch-icon" href="apple-touch-icon.png"');
+    expect(html).toContain('name="apple-mobile-web-app-capable"');
+    expect(await Bun.file("apple-touch-icon.png").exists()).toBe(true);
+  });
+  test("the policy lets the page read its manifest, from itself only", async () => {
+    expect(await pagesPolicy()).toContain("manifest-src 'self'");
+  });
+  test("the build copies them beside a web page, not into the desktop's", async () => {
+    const build = await Bun.file("build.ts").text();
+    expect(build).toContain('"manifest.webmanifest"');
+    expect(build).toContain("if (web) for (const file of installFiles)");
+  });
+});

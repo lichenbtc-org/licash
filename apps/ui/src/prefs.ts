@@ -88,3 +88,30 @@ export function pageStore(): Store | null {
     return null;
   }
 }
+
+// ---- The exit margin (Prefs.kt `exitMarginDays`) ----
+
+export const EXIT_MARGIN_DAYS = 14;
+const EXIT_MARGIN_KEY = "licash.exit-margin-days";
+const BLOCKS_PER_DAY = 144;
+
+/** The days a forced close is planned to take, 1 to 30: about 14 until set. */
+export function exitMarginDays(store: Store | null): number {
+  try {
+    const kept = Number(store?.getItem(EXIT_MARGIN_KEY));
+    return Number.isInteger(kept) && kept >= 1 && kept <= 30 ? kept : EXIT_MARGIN_DAYS;
+  } catch {
+    return EXIT_MARGIN_DAYS;
+  }
+}
+
+export function writeExitMarginDays(store: Store | null, days: number): void {
+  try {
+    store?.setItem(EXIT_MARGIN_KEY, String(days));
+  } catch {
+    // No storage (a private window): it holds until the page is closed, not after.
+  }
+}
+
+/** `days` as blocks: Bitcoin's 144 a day on every network, counted in blocks like the vaults' own (Safety.kt `exitMarginBlocks`). */
+export const exitMarginBlocks = (days: number): number => days * BLOCKS_PER_DAY;

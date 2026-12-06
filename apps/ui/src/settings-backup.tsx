@@ -6,11 +6,12 @@
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
-import { useCore, useHostState } from "./app";
+import { useAnswer, useCore, useHostState } from "./app";
+import { WORDS_NOT_VAULT } from "./backup-says";
 import { PasswordFields, validPassword } from "./browser-controls";
 import { PickFile, readFile, saveFile } from "./files";
 import { Actions, Button, Entry, Group, Problem, Say, Sheet, TopBar } from "./parts";
-import type { BackupFound, PreparedBackup, Network, StateBundle, Staged } from "./types";
+import type { BackupFound, Contract, PreparedBackup, Network, StateBundle, Staged } from "./types";
 
 /** A moment, in the person's own language and zone. */
 export const when = (seconds: number) => new Date(seconds * 1000).toLocaleString();
@@ -19,8 +20,16 @@ export function Backup() {
   const core = useCore();
   const [sheet, setSheet] = useState<"words" | "file" | "files" | "auto" | null>(null);
   const backup = useHostState()?.backup;
+  const contracts = useAnswer<Contract[]>("contracts");
+  // A vault is not in the words: the page says so while the wallet holds one.
+  const vault = core.caps.vaults && (contracts ?? []).length > 0;
   return (
     <>
+      {vault ? (
+        <p class="notice warn storage-risk" data-testid="backup-vault">
+          {WORDS_NOT_VAULT}
+        </p>
+      ) : null}
       <Group>
         {/* As Android's page: words, the backup kept by itself (here, the encrypted one), the file as of now; no glyphs. */}
         <Entry title="Recovery words" sub="Your keys, on paper" onClick={() => setSheet("words")} testid="backup-words" />

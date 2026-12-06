@@ -62,9 +62,26 @@ export const NOT_WATCHED = "Licash checks this vault only while it is open.";
  * the chain's `height` (0 if unknown), `now` in seconds: what happens if it
  * is not opened before, with the date and block when they are known.
  */
-export function unwatchedSays(blocks: number, height: number, blockSecs: number, now: number): string {
+export function unwatchedSays(blocks: number, height: number, blockSecs: number, now: number, tab = false): string {
   const when = blocks > 0 ? ` before ${dateOf(now + blocks * blockSecs)}${height > 0 ? ` (block ${(height + blocks).toLocaleString("en-US")})` : ""}` : "";
-  return `${NOT_WATCHED} If it isn't opened${when || " before the vault ends"}, it ends on its own: your notes stay at the hub, unprotected, and its reserve comes back to you.`;
+  return `${NOT_WATCHED}${tab ? CLOSED_TAB : ""} If it isn't opened${when || " before the vault ends"}, it ends on its own: your notes stay at the hub, unprotected, and its reserve comes back to you.`;
+}
+
+/** Added where the app is a tab: closing it is closing the watch. */
+export const CLOSED_TAB = " A closed tab watches nothing: with it closed, nothing protects the vault past its request deadline.";
+
+/**
+ * A vault's own line, from its `plan`: the same, with the date and time its
+ * request should confirm by (`request_by`, as the card's planning line says
+ * it), and the block. Generic where the plan does not say.
+ */
+export function unwatchedDetail(plan: ContractSafety | null, height: number, blockSecs: number, now: number, tab = false): string {
+  const lead = `${NOT_WATCHED}${tab ? CLOSED_TAB : ""}`;
+  if (!plan || plan.request_by === null) return `${lead} Not opened before its request deadline, it ends on its own: your notes stay at the hub, unprotected, and its reserve comes back to you.`;
+  const block = plan.request_by.toLocaleString("en-US");
+  if (height > 0 && plan.request_by <= height) return `${lead} Its request deadline, block ${block}, has passed: open Licash now, or it ends on its own with your notes unprotected.`;
+  const when = height > 0 ? `${dateOf(now + (plan.request_by - height) * blockSecs)} (block ${block})` : `block ${block}`;
+  return `${lead} Not opened before ${when}, it ends on its own: your notes stay at the hub, unprotected, and its reserve comes back to you.`;
 }
 
 /**

@@ -73,7 +73,9 @@ export interface Scenario {
   state: HostState;
   answers: Record<string, unknown | ((args: Record<string, unknown>) => unknown)>;
   /** Caps the page is shown with, unless the URL says. */
-  caps?: "desktop" | "web" | "android";
+  caps?: "desktop" | "web" | "web-vaults" | "android";
+  /** What the browser says of keeping the data (the web's): a Safari tab not installed, another browser that has not promised, or one that has. None, as the desktop app's. */
+  storage?: "safari" | "other" | "kept";
   /** Shown as inside the desktop app: a `__TAURI__` that records what the view invokes (`window.__invoked`) and keeps what it listens for (`window.__fire(event)`). */
   tauri?: boolean;
   script?: (page: Page) => Promise<void>;
@@ -558,11 +560,8 @@ Object.assign(scenarios, {
     await unfold("force-close")(page);
   } },
   "vault-exits": { state: { ...scanned, exits: [{ ...exits[0]!, hub: ONION, id: "c9", step: "needs_consent", uncovered: 42_000 }, { ...exits[0]!, id: "c1", step: "waiting", cash_at: HEIGHT + 500 }] }, answers: vaulted, script: toVaults },
-  "vault-consent": { state: { ...scanned, exits: [{ ...exits[0]!, step: "needs_consent" }] }, answers: vaulted, script: async (page: Page) => {
-    await toVaults(page);
-    await page.getByTestId("exit-consent").click();
-    await page.getByTestId("consent-address").fill("not an address");
-  } },
+  // Her consent to exit is Settings' (Advanced, Recovery safety), as Android's: the vaults page only says where each exit stands.
+  "vault-consent": { state: { ...scanned, exits: [{ ...exits[0]!, step: "needs_consent" }] }, answers: vaulted, script: toVaults },
   "vault-consent-given": { state: scanned, answers: { ...vaulted, exit_consent: exitConsent }, script: toVaults },
   "vault-recovery": { state: scanned, answers: forced({ stage: "requested", next_at: HEIGHT + 300, request: "ab".repeat(32) }), script: unfold() },
   "vault-recovery-fee": { state: scanned, answers: forced({ stage: "claimed", fee_capped: true, error: "fee rate too low for the reserve" }), script: unfold("allow-publication-fee") },

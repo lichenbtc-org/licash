@@ -28,8 +28,8 @@ const server = Bun.serve({
 const sizes = {
   phone: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625 },
   desktop: { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 },
-  // A wide screen too, `SHOTS_WIDE=1`: 1920x1080.
-  ...(process.env.SHOTS_WIDE ? { wide: { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 } } : {}),
+  // Larger screens too, `SHOTS_WIDE=1`: a laptop's 1440x900 and 1920x1080.
+  ...(process.env.SHOTS_WIDE ? { laptop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, wide: { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 } } : {}),
 } as const;
 
 const wanted = process.argv.slice(2);

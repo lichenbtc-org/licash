@@ -123,6 +123,14 @@ ol {
   justify-content: center;
 }
 
+/* Below the desktop layout (960 px, as `useDesktop`), the shell and its stage hold the page and are no box of their own. */
+@media (max-width: 959px) {
+  .shell,
+  .stage {
+    display: contents;
+  }
+}
+
 .page {
   width: 100%;
   max-width: 560px;
@@ -671,10 +679,17 @@ button.entry:hover .entry-title {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 10px;
+  padding: 0 4px;
   border-radius: 50px;
   color: var(--on-var);
   cursor: pointer;
+}
+
+/* Five of them (a period) on a 390 px phone leave each 60 px: the selected one is bold, and wider. */
+@media (max-width: 420px) {
+  .segment {
+    font-size: 15px;
+  }
 }
 
 .segment span {
@@ -1163,6 +1178,10 @@ textarea:focus {
   position: fixed;
   inset: 0;
   z-index: 10;
+  /* A sheet opened from inside a title (an (i) beside a switch) is that title's child: what it inherits there (a single line, cut) is not its own. */
+  white-space: normal;
+  text-align: left;
+  letter-spacing: normal;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -3112,4 +3131,40 @@ body {
 
 .pull-mark .still {
   animation: none;
+}
+
+/* ---- U24: Recovery safety ---- */
+
+.recovery-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.recovery-row .field {
+  flex: 1;
+}
+
+.recovery-title {
+  margin: 8px 0 0;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+/* ---- U26: a browser that may delete the data ---- */
+
+.storage-risk {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  text-align: left;
+}
+
+.storage-risk.strong {
+  border: 1px solid var(--error);
+}
+
+.storage-risk p {
+  margin: 0;
 }

@@ -120,7 +120,6 @@ export function NewIdentity(props: { add: (label: string) => Promise<ExtraCode>;
             maxLength={MAX_LABEL}
             autoComplete="off"
             onInput={(e) => setTyped(e.currentTarget.value)}
-            onKeyDown={(e) => e.key === "Enter" && void create()}
             data-testid="code-label"
           />
         </Field>

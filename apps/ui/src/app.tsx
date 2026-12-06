@@ -6,6 +6,7 @@ import { useContext, useEffect, useMemo, useState } from "preact/hooks";
 import { Activity } from "./activity";
 import { Arrivals } from "./arrivals-view";
 import { CloseGuard } from "./keep-open";
+import { installEnter } from "./enter";
 import { Connections } from "./connections";
 import { Contacts } from "./contacts";
 import { DetailsPage } from "./details";
@@ -78,6 +79,7 @@ export function useDesktop(): boolean {
 }
 
 export function App(props: { core: Core }) {
+  useEffect(installEnter, []);
   return (
     <CoreContext.Provider value={props.core}>
       <Screens />
@@ -142,10 +144,10 @@ function Shell({ state }: { state: HostState }) {
         return <Home state={state} />;
     }
   })();
-  if (!desktop) return screen;
+  // One tree at every width, so a window dragged across the breakpoint keeps what was typed and the sheet that is open: below it the shell and stage are not boxes (style.css) and the rail is not there.
   return (
     <div class="shell">
-      <Rail state={state} />
+      {desktop ? <Rail state={state} /> : null}
       <div class="stage">{screen}</div>
     </div>
   );

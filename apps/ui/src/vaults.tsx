@@ -18,8 +18,10 @@ import { Button, Entry, Field, Group, Info, Line, More, Problem, Qr, Say, Sheet,
 import { totalMsat } from "./home-logic";
 import { FirstCatchUp } from "./catching-up";
 import { KeepOpenBanner } from "./keep-open";
+import { openVault, useStorageAsk } from "./storage-banner";
 import { AddHub } from "./setup";
-import { openBefore } from "./keep-open-logic";
+import { openBefore, unwatchedDetail } from "./keep-open-logic";
+import { WORDS_NOT_VAULT } from "./backup-says";
 import { pageStore, readUnprotectedDismissed, useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { Phrase } from "./settings-backup";
@@ -34,7 +36,6 @@ import {
   carriedOn,
   blocksSpan,
   checkInHours,
-  consentProblem,
   cover,
   costOf,
   depositSplit,
@@ -48,7 +49,6 @@ import {
   hubCover,
   isLive,
   markOf,
-  marginOf,
   notOffered,
   safetyStatus,
   sameHub,
@@ -250,6 +250,8 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
   // Where nothing watches the vault closed: when to open the app, once its deadline is near and she has not let it be exited.
   const core = useCore();
   const consent = useAnswer<ExitConsent | null>("exit_consent", undefined, state?.revision);
+  const unwatched = !core.caps.watchesClosed;
+  const router = useRouter();
   const before = !core.caps.watchesClosed && here.held && !recovery ? openBefore(plan, height, secs, Date.now() / 1000, consent !== null) : null;
   const details = useAnswer<ContractInspection>("contract_inspection", { id: c.id }, open ? 1 : 0);
   const tone = forced ? (forced.failed ? "error" : "tertiary") : here.failed ? "error" : here.on ? "primary" : "muted";
@@ -310,6 +312,13 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
                 )
               ) : null}
               {c.funded > 0 && !here.failed ? <Line label="You funded" value={`${sat(c.funded)} · ${c.funded_received ? "in your balance" : "on its way"}`} testid="contract-funded" /> : null}
+              {unwatched && here.held ? (
+                <div class="notice warn storage-risk vault-unwatched" data-testid="vault-unwatched">
+                  <p>{unwatchedDetail(plan, height, secs, Date.now() / 1000, core.kind === "web")}</p>
+                  <p>{WORDS_NOT_VAULT}</p>
+                  <Button label="About backups" kind="quiet" small onClick={() => router.push({ page: "settings", sub: "backup" })} testid="vault-backup-link" />
+                </div>
+              ) : null}
               {here.held && plan ? (
                 <>
                   <Line label="Recovery planning" value={safetyStatus(plan, height)} testid="planning" />
@@ -668,6 +677,7 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
   const [refused, setRefused] = useState<Refused | null>(null);
   const ask = useAction();
   const act = useAction();
+  const [askStorage, storageSheet] = useStorageAsk();
   const name = shortHost(props.hub);
   if (!asked) {
     setAsked(true);
@@ -680,7 +690,7 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
   const open = async (price: number, chosen: { cap: number; blocks: number; coin: string } | null) => {
     if (!quote) return;
     const opening = openingOf(quote, price, chosen);
-    if ((await act.run(() => core.call(opening.call, opening.args))) !== undefined) done();
+    if ((await act.run(() => openVault(core, askStorage, opening.call, opening.args))) !== undefined) done();
   };
   // Cash out to herself first, to pay it: her own address, as Send's own-address cash out.
   const cashOutTo = async (coin: number) => {
@@ -710,6 +720,7 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
   if (q?.range) {
     const same = (a: string) => a.replace(/\/+$/, "") === props.hub.replace(/\/+$/, "");
     return (
+      <>
       <ChooseSheet
         title={`Protect at ${name}`}
         dismiss={props.close}
@@ -739,9 +750,12 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
         }}
         cashOut={cashOutTo}
       />
+      {storageSheet}
+      </>
     );
   }
   return (
+    <>
     <Sheet title={`Protect at ${name}`} close={props.close}>
       {ask.failure ? <Problem title="Couldn't ask the hub" failure={ask.failure} /> : null}
       {!q && !ask.failure ? <Say text="Asking the hub…" /> : null}
@@ -772,6 +786,8 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
         </>
       ) : null}
     </Sheet>
+    {storageSheet}
+    </>
   );
 }
 
@@ -936,71 +952,20 @@ function fundDetail(stage: FundingStage, at: FundingStage, now: { coming: number
 const HOW_MUCH = `Send at least ${sat(FIRST_DEPOSIT)}. It opens your vault and covers its reserve and fees.`;
 const DEPOSIT_MORE = "Send a bit more than you expect to spend. Your vault is sized to your deposit, so the extra leaves room to swap some out later if you need more room to receive.";
 
-// ---- Exits and consent ----
+// ---- Exits ----
 
-/** Where the vaults being protected stand on leaving, and the consent to exit them. */
+/** Where the vaults being protected stand on leaving. Her consent to exit them is Settings' (Advanced, Recovery safety), as on Android. */
 function Exits() {
-  const core = useCore();
   const state = useHostState();
   const height = useHeight();
-  const consent = useAnswer<ExitConsent | null>("exit_consent", undefined, state?.revision);
-  const [sheet, setSheet] = useState(false);
-  const revoke = useAction();
   const secs = blockSeconds(state?.network ?? null);
   const exits = state?.exits ?? [];
   return (
-    <>
-      <Group title="Leaving a vault">
-        {exits.map((e) => (
-          <Entry key={e.id} title={shortHost(e.hub)} sub={e.error ?? exitSays(e, height, secs)} icon={exitNeedsYou(e) ? "warning" : "shield"} tone={exitNeedsYou(e) ? "error" : undefined} testid="exit" />
-        ))}
-        {!exits.length ? <p class="empty">Nothing is leaving</p> : null}
-        <Entry
-          title="Consent to exit"
-          sub={consent ? `Back to ${consent.address}` : "Not given: a vault that needs it waits for you"}
-          icon="check"
-          onClick={() => setSheet(true)}
-          testid="exit-consent"
-        />
-        {consent ? (
-          <div class="stack">
-            <Button label="Revoke consent" kind="quiet" small onClick={() => revoke.run(() => core.call("revoke_exit_consent"))} testid="revoke-consent" />
-          </div>
-        ) : null}
-        {revoke.failure ? <Problem title="Couldn't revoke it" failure={revoke.failure} /> : null}
-      </Group>
-      {sheet ? <ConsentSheet current={consent} close={() => setSheet(false)} /> : null}
-    </>
-  );
-}
-
-/** Consent to a vault's exit: the address its bitcoin comes back to, and how many blocks before it ends the exit starts. */
-function ConsentSheet(props: { current: ExitConsent | null; close: () => void }) {
-  const core = useCore();
-  const [address, setAddress] = useState(props.current?.address ?? "");
-  const [margin, setMargin] = useState(props.current ? String(props.current.exit_margin) : "");
-  const { failure, run } = useAction();
-  const problem = consentProblem(address, margin);
-  return (
-    <Sheet title="Consent to exit" close={props.close}>
-      <Say text="If a vault is about to end and its notes cannot all be covered, the wallet cashes out what it can and brings the rest back onchain to this address, without asking again." />
-      <Field label="Bitcoin address">
-        <input value={address} onInput={(e) => setAddress(e.currentTarget.value)} autoComplete="off" spellcheck={false} data-testid="consent-address" />
-      </Field>
-      <Field label="Exit margin, in blocks" hint="Blank for the usual two weeks">
-        <input inputMode="numeric" value={margin} onInput={(e) => setMargin(e.currentTarget.value)} autoComplete="off" data-testid="consent-margin" />
-      </Field>
-      {address && problem ? <p class="hint error" data-testid="consent-problem">{problem}</p> : null}
-      {failure ? <Problem title="Couldn't give consent" failure={failure} /> : null}
-      <Button
-        label="Consent"
-        disabled={problem !== null}
-        onClick={async () => {
-          if ((await run(() => core.call("consent_to_exit", { address: address.trim(), exit_margin: marginOf(margin) }))) !== undefined) props.close();
-        }}
-        testid="consent-confirm"
-      />
-      <Button label="Not now" kind="quiet" onClick={props.close} />
-    </Sheet>
+    <Group title="Leaving a vault">
+      {exits.map((e) => (
+        <Entry key={e.id} title={shortHost(e.hub)} sub={e.error ?? exitSays(e, height, secs)} icon={exitNeedsYou(e) ? "warning" : "shield"} tone={exitNeedsYou(e) ? "error" : undefined} testid="exit" />
+      ))}
+      {!exits.length ? <p class="empty">Nothing is leaving</p> : null}
+    </Group>
   );
 }

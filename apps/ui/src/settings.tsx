@@ -12,6 +12,8 @@ import { failureOf } from "./core";
 import { sat, shortHost } from "./format";
 import { Button, Entry, Field, Group, Host, Info, Line, Problem, Say, Sheet, Step, Toggle, TopBar } from "./parts";
 import { useNotify } from "./notify";
+import { RecoverySafety } from "./recovery-safety";
+import { StorageBanner } from "./storage-banner";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { BridgePage, Bridges, Cold, RecoveryDevice } from "./settings-apps";
@@ -57,6 +59,12 @@ export const readsBitcoin = (kind: string, state: Pick<HostState, "connections">
   kind !== "web" || state.connections.some((c) => c.kind === "bitcoin");
 
 /** `used` is false for the web wallet before anything asked it to look at Bitcoin: nothing connects until then. */
+/** What the Bitcoin connection says when it is not up: a source down, or vaults not watched ("Vaults aren't watched: no chain source"), as the core words it. */
+export function bitcoinTrouble(state: Pick<HostState, "connections">): string | null {
+  const row = state.connections.find((c) => c.kind === "bitcoin" && c.state !== "ok");
+  return row?.detail.trim() ? row.detail : null;
+}
+
 export function bitcoinStatus(state: Pick<HostState, "scan">, advanced: boolean, used = true): { word: string; detail?: string } {
   const scan = state.scan;
   if (!scan) return { word: used ? "Connecting" : "Not used yet" };
@@ -131,6 +139,7 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
   return (
     <main class="page" data-testid="settings">
       <TopBar title="Settings" back={props.back} />
+      <StorageBanner />
       <Group>
         <Entry title="Backup" icon="key" onClick={() => props.open("backup")} testid="to-backup" />
         <Entry title="Hubs" icon="bank" value={hubs ? `${hubs.length}` : ""} onClick={() => props.open("hubs")} testid="to-hubs" />
@@ -211,10 +220,11 @@ function Network(props: { state: HostState; open: (sub: string) => void }) {
   const tor = useTorStatus(props.state.tor);
   const { failure, run } = useAction();
   const bitcoin = bitcoinStatus(props.state, advanced, readsBitcoin(core.kind, props.state));
+  const trouble = bitcoinTrouble(props.state);
   return (
     <>
       <Group>
-        {core.caps.onchain ? <Entry title="Bitcoin" value={bitcoin.word} sub={bitcoin.detail} icon="bitcoin" onClick={() => props.open("bitcoin")} testid="to-bitcoin" /> : null}
+        {core.caps.onchain ? <Entry title="Bitcoin" value={bitcoin.word} sub={trouble ?? bitcoin.detail} wrap icon="bitcoin" onClick={() => props.open("bitcoin")} testid="to-bitcoin" /> : null}
         {core.caps.tor ? (
           <Toggle title="Tor" sub="Hides where you are, slower" icon="lock" on={props.state.tor} set={(on) => run(() => core.call("settings", { tor: on }))} means={TOR_MEANS} testid="tor" />
         ) : null}
@@ -272,6 +282,7 @@ function Bitcoin(props: { state: HostState }) {
         </div>
       </Group>
       )}
+      {bitcoinTrouble(props.state) ? <p class="hint error wrap" data-testid="bitcoin-trouble">{bitcoinTrouble(props.state)}</p> : null}
       {props.state.problem ? <Problem title="Something is wrong" failure={props.state.problem} /> : null}
       <Group>
         <Line label="Network" value={props.state.network ?? "None"} />
@@ -398,6 +409,7 @@ function Advanced() {
       <Group title="Renewing notes">
         <RenewLimit />
       </Group>
+      {core.caps.vaults ? <RecoverySafety /> : null}
       {state?.problem ? <Problem title="Something is wrong" failure={state.problem} /> : null}
       {core.kind === "desktop" ? <DeleteWallet /> : null}
     </>

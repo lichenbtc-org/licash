@@ -13,6 +13,9 @@ import { scenariosU19 } from "./scenarios-u19";
 import { scenariosU21 } from "./scenarios-u21";
 import { scenariosU22 } from "./scenarios-u22";
 import { scenariosU23 } from "./scenarios-u23";
+import { scenariosU24 } from "./scenarios-u24";
+import { scenariosU25 } from "./scenarios-u25";
+import { scenariosU26 } from "./scenarios-u26";
 
 const base = (name: string) => scenarios[name]!;
 const over = (from: string, answers: () => Record<string, unknown>, script?: (page: Page) => Promise<void>, state?: Partial<HostState>): Scenario => ({
@@ -58,7 +61,7 @@ export const scenariosU17: Record<string, Scenario> = {
     await page.getByTestId("wrote-them").waitFor();
     await click(page, "wrote-them");
     await page.getByTestId("add-hub").waitFor();
-  }),
+  }, { network: "regtest" } as Partial<HostState>),
   // Android's first-run order: the tour, its last page the way to make a wallet.
   "welcome-tour-last": over("welcome", () => ({}), SKIP),
   // A first hub, as Android's: the one recommended for the network in a card, one button to use it.
@@ -71,6 +74,13 @@ export const scenariosU17: Record<string, Scenario> = {
     await toHub(page);
     await page.getByTestId("hub-full").waitFor();
   }, mutinynet),
+  // The wallet just made, its network not told yet: nothing of the manual page flashes before the card (it waits, neutral).
+  "setup-first-hub-wait": over("welcome", () => says("open"), async (page) => {
+    await toHub(page);
+    await page.getByTestId("first-hub-wait").waitFor();
+    await page.waitForTimeout(300);
+    if (await page.getByTestId("add-hub").count()) throw new Error("the manual hub page shows while the network is not known");
+  }, { network: null } as Partial<HostState>),
   // A build that recommends none: the page looks for hubs at once, and says plainly when there are none.
   "setup-no-recommended": over("welcome", () => made, async (page) => {
     await toHub(page);
@@ -111,4 +121,4 @@ export const scenariosU17: Record<string, Scenario> = {
   }),
 };
 
-Object.assign(scenariosU17, scenariosU19, scenariosU21, scenariosU22, scenariosU23);
+Object.assign(scenariosU17, scenariosU19, scenariosU21, scenariosU22, scenariosU23, scenariosU24, scenariosU25, scenariosU26);
