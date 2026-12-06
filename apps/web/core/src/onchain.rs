@@ -481,8 +481,13 @@ mod tests {
     use bitcoin::{hashes::Hash, ScriptBuf};
     use licash::spend::ChainProfile;
 
+    use std::sync::Arc;
+
     use super::*;
-    use crate::esplora::tests::{esplora, paying, Chain, Fake};
+    use crate::{
+        esplora::tests::{esplora, paying, Chain, Fake},
+        filters::Filters,
+    };
 
     const SEED: [u8; 32] = [7; 32];
 
@@ -917,6 +922,188 @@ mod tests {
         let coins = wallet.silent_coins().unwrap();
         assert_eq!(coins.len(), 1);
         assert_eq!(coins[0].value, 9_000);
+    }
+
+    /// A wallet made of the tests' seed, watching from block 1, paying
+    /// nobody: the script of the address it shows.
+    fn watching_from_the_first(fake: &Fake, dir: &tempfile::TempDir) -> (Wallet<Fake>, ScriptBuf) {
+        let wallet = wallet(fake, dir);
+        wallet.watch_silent(None, 1).unwrap();
+        bitcoin_code(&wallet, None).unwrap();
+        let script = wallet.fallback_address().unwrap().script_pubkey();
+        (wallet, script)
+    }
+
+    /// Look in every block there is, a slice at a time, a new source read each
+    /// slice as the worker does: the requests asked, their bytes, and how many
+    /// of them were for whole blocks.
+    async fn catch_up(
+        fake: &Fake,
+        wallet: &Wallet<Fake>,
+        filters: Option<&Arc<Filters>>,
+    ) -> (usize, usize, usize) {
+        fake.asked.lock().unwrap().clear();
+        fake.bytes.store(0, std::sync::atomic::Ordering::SeqCst);
+        loop {
+            let chain = esplora(fake).with_filters(filters.cloned());
+            let scanned = scan(wallet, &chain, None, SCAN_BATCH).await.unwrap();
+            if scanned.next > scanned.height {
+                break;
+            }
+        }
+        let asked = fake.asked.lock().unwrap();
+        let blocks = asked
+            .iter()
+            .filter(|p| p.starts_with("block/") && p.ends_with("/raw"))
+            .count();
+        let bytes = fake.bytes.load(std::sync::atomic::Ordering::SeqCst);
+        (asked.len(), bytes, blocks)
+    }
+
+    fn block_server() -> Arc<Filters> {
+        Arc::new(Filters::new(
+            crate::esplora::tests::CDN.into(),
+            ChainProfile::Core30DefaultRegtest,
+        ))
+    }
+
+    /// A chain of 450 blocks, a payment in the 450th and 12 blocks after it.
+    fn a_chain_with_a_payment_at_its_end(fake: &Fake, script: &ScriptBuf) {
+        fake.chain
+            .lock()
+            .unwrap()
+            .mine(vec![paying(script, 12_000, 7_000)]);
+        for _ in 0..12 {
+            fill(fake);
+        }
+    }
+
+    #[tokio::test]
+    async fn catching_up_with_filters_asks_for_the_blocks_that_match_not_each_block() {
+        let fake = Fake::new(Chain::new(449));
+        let (whole_dir, filters_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (whole, script) = watching_from_the_first(&fake, &whole_dir);
+        let (filtered, same) = watching_from_the_first(&fake, &filters_dir);
+        assert_eq!(script, same);
+        a_chain_with_a_payment_at_its_end(&fake, &script);
+        let tip = fake.chain.lock().unwrap().blocks.len() - 1;
+        assert_eq!(tip, 461);
+
+        // Every block whole: a request for each.
+        let (asked, bytes, blocks) = catch_up(&fake, &whole, None).await;
+        eprintln!("whole blocks: {asked} requests, {bytes} bytes, {blocks} blocks");
+        assert_eq!(whole.silent_coins().unwrap().len(), 1);
+        assert!(blocks >= 450, "{blocks}");
+
+        // The filters of files and singles: the block that matches only.
+        let server = block_server();
+        let (more, fewer, matched) = catch_up(&fake, &filtered, Some(&server)).await;
+        eprintln!("filters: {more} requests, {fewer} bytes, {matched} blocks");
+        assert_eq!(filtered.silent_coins().unwrap().len(), 1);
+        assert_eq!(filtered.silent_coins().unwrap()[0].value, 12_000);
+        assert_eq!(matched, 1);
+        assert!(more * 4 < asked, "{more} against {asked}");
+        assert!(fewer * 2 < bytes, "{fewer} against {bytes}");
+        let asked = fake.asked.lock().unwrap().clone();
+        let files = |p: &&String| p.starts_with("cdn:filters/") && !p.contains("single");
+        // The status once, a file of 200 for each 200 blocks far behind, the
+        // others one by one: those near the tip.
+        assert_eq!(asked.iter().filter(|p| *p == "cdn:status").count(), 1);
+        assert_eq!(
+            asked.iter().filter(files).collect::<Vec<_>>(),
+            ["cdn:filters/0", "cdn:filters/200"]
+        );
+        let singles = asked.iter().filter(|p| p.contains("filters/single/"));
+        assert_eq!(singles.count(), 462 - 400);
+        assert!(!server.distrusted());
+
+        // Caught up, a block arrives: its filter alone, none of a file.
+        fake.chain
+            .lock()
+            .unwrap()
+            .mine(vec![paying(&script, 5_000, 7_001)]);
+        let (asked, _, blocks) = catch_up(&fake, &filtered, Some(&server)).await;
+        assert_eq!((blocks, filtered.silent_coins().unwrap().len()), (1, 2));
+        let seen = fake.asked.lock().unwrap().clone();
+        assert!(
+            seen.contains(&"cdn:filters/single/462".to_owned()),
+            "{seen:?}"
+        );
+        assert!(!seen.iter().any(|p| files(&p)), "{seen:?}");
+        assert!(asked < 10, "{asked}");
+    }
+
+    #[tokio::test]
+    async fn a_block_server_that_is_down_lags_or_serves_another_chain_leaves_whole_blocks() {
+        use crate::esplora::tests::CdnMode;
+        for (what, wanted) in [("down", true), ("lagging", true), ("another chain", false)] {
+            let fake = Fake::new(Chain::new(149));
+            let dir = tempfile::tempdir().unwrap();
+            let (wallet, script) = watching_from_the_first(&fake, &dir);
+            a_chain_with_a_payment_at_its_end(&fake, &script);
+            {
+                let mut cdn = fake.cdn.lock().unwrap();
+                match what {
+                    "down" => cdn.mode = CdnMode::Down,
+                    "lagging" => cdn.lag = 1_000,
+                    _ => cdn.name = "signet",
+                }
+            }
+            let server = block_server();
+            let (_, _, blocks) = catch_up(&fake, &wallet, Some(&server)).await;
+            // The payment is found, from whole blocks.
+            assert_eq!(wallet.silent_coins().unwrap().len(), 1, "{what}");
+            assert!(blocks >= 150, "{what}: {blocks}");
+            // One of another chain is not asked again for the session; one
+            // that is down is asked each slice.
+            assert_eq!(server.distrusted(), !wanted, "{what}");
+            let asked = fake.asked.lock().unwrap();
+            let asks = asked.iter().filter(|p| *p == "cdn:status").count();
+            assert_eq!(asks == 1, what == "another chain", "{what}: {asks}");
+            assert!(
+                !asked.iter().any(|p| p.starts_with("cdn:filters")),
+                "{what}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_filter_that_is_not_its_blocks_is_not_trusted_again_and_blocks_are_read_whole() {
+        use crate::esplora::tests::CdnMode;
+        let fake = Fake::new(Chain::new(30));
+        let dir = tempfile::tempdir().unwrap();
+        let (wallet, script) = watching_from_the_first(&fake, &dir);
+        // Block 30 pays the wallet and another script, its filter says only
+        // the first: it matches, the block is read, and does not agree.
+        let other = bitcoin::ScriptBuf::from_bytes(vec![0x51, 0x20, 9, 9, 9, 9]);
+        fake.chain.lock().unwrap().mine(vec![
+            paying(&script, 4_000, 7_100),
+            paying(&other, 1_000, 7_101),
+        ]);
+        fake.cdn.lock().unwrap().mode = CdnMode::Only(script.clone());
+        let server = block_server();
+        let (_, _, blocks) = catch_up(&fake, &wallet, Some(&server)).await;
+        assert_eq!(blocks, 1);
+        assert_eq!(wallet.silent_coins().unwrap().len(), 1);
+        assert!(server.distrusted());
+        // The next payment, past what the server hides or not, is found:
+        // every block is read whole from then on.
+        for _ in 0..3 {
+            fill(&fake);
+        }
+        fake.chain
+            .lock()
+            .unwrap()
+            .mine(vec![paying(&script, 6_000, 7_102)]);
+        let (_, _, blocks) = catch_up(&fake, &wallet, Some(&server)).await;
+        assert!(blocks >= 4, "{blocks}");
+        let values: Vec<u64> = wallet
+            .silent_coins()
+            .unwrap()
+            .iter()
+            .map(|c| c.value)
+            .collect();
+        assert_eq!(values.len(), 2, "{values:?}");
     }
 
     #[tokio::test]

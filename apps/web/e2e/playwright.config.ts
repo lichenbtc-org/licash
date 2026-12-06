@@ -20,6 +20,8 @@ const serve = (siteRoot: string, at: string) => [
   "--connect ws://127.0.0.1:38390",
   // The Esplora API the browser tests serve over the stack's Bitcoin Core.
   "--connect http://127.0.0.1:38391",
+  // Its filters: the stand-in for a block-dn server beside it, on an origin already allowed.
+  "--cdn http://127.0.0.1:38391/cdn",
   "--relay ws://127.0.0.1:38390",
 ].join(" ");
 

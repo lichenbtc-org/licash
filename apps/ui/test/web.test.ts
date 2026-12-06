@@ -178,6 +178,22 @@ describe("the web wallet's payment details", () => {
     expect(unserved, "calls the view makes that the web core does not answer").toEqual([]);
   });
 
+  test("the block server is named as Android names it, on the web only, and the core keeps it", async () => {
+    const page = await Bun.file("src/settings.tsx").text();
+    expect(page).toContain('core.kind === "web" ? <BlockServer />');
+    expect(page).toContain('core.call("settings", { cdn: cdn.trim() })');
+    expect(page).toContain("default, a URL, or empty for none");
+    // The page hands the deploy's `cdn` on, as it does its `chain`.
+    const worker = await Bun.file("src/worker.ts").text();
+    expect(worker).toContain('cdn: typeof cdn === "string" ? cdn : null');
+    // The core takes it in `configure` and `settings`, and keeps it as `cdn`.
+    const core = await Bun.file("../web/core/src/worker.rs").text();
+    expect(core).toContain("chain: Option<String>, cdn: Option<String>");
+    expect(core).toContain('const CDN: &str = "cdn";');
+    // Android's own preference is the same word.
+    expect(await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/Prefs.kt").text()).toContain('getString("cdn", "default")');
+  });
+
   test("Save contact is shown only where contacts are", async () => {
     const page = await Bun.file("src/details.tsx").text();
     expect(page).toContain("activity.from && core.caps.contacts ? <SaveContact");

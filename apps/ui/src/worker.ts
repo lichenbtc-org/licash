@@ -19,7 +19,7 @@ async function config() {
   try {
     const response = await fetch(configURL(import.meta.url), { mode: "same-origin", credentials: "omit" });
     if (response.ok) {
-      const { hubs, providers, relays, chain } = await response.json();
+      const { hubs, providers, relays, chain, cdn } = await response.json();
       const strings = (value: unknown) =>
         Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : [];
       return {
@@ -27,12 +27,14 @@ async function config() {
         providers: strings(providers),
         relays: strings(relays),
         chain: typeof chain === "string" ? chain : null,
+        // "" is none, named by the deploy; absent, the network's own.
+        cdn: typeof cdn === "string" ? cdn : null,
       };
     }
   } catch {
     // The deploy's defaults are optional.
   }
-  return { hubs: [], providers: [], relays: [], chain: null };
+  return { hubs: [], providers: [], relays: [], chain: null, cdn: null };
 }
 
 async function catchUp() {

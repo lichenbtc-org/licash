@@ -56,6 +56,11 @@ mod fees;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod filters;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod found;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),

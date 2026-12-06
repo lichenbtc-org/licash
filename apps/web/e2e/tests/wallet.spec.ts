@@ -6,7 +6,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from "@pla
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ESPLORA, serveEsplora } from "../esplora";
+import { blockDnAsked, ESPLORA, serveEsplora } from "../esplora";
 import { addressInvoice, fundProvider, helper, invoice, invoiceState, mine, newAddress, OUTSIDE, pay, receivedBy, relay, RELAY, sendTo, startDevice } from "../stack";
 
 const HUB = "http://127.0.0.1:38338";
@@ -700,6 +700,8 @@ test("12. a wallet is paid on Bitcoin, sees the coin arrive, and moves it into L
     await e.getByTestId("chain").fill(ESPLORA);
     await e.getByTestId("save-chain").click();
     await expect(e.getByTestId("problem")).toHaveCount(0);
+    // The block server is the deploy's (`--cdn`), shown as the default, as Android's.
+    await expect(e.getByTestId("cdn")).toHaveValue("default");
     // Named, but nothing asked it to look: no connection to Bitcoin yet.
     await expect(e.getByTestId("bitcoin-unused")).toBeVisible();
     await e.getByTestId("connections").first().click();
@@ -718,6 +720,9 @@ test("12. a wallet is paid on Bitcoin, sees the coin arrive, and moves it into L
     mine(1);
     // The scan finds it: the coin is in the balance, the Bitcoin row is up to date.
     await expect.poll(() => balanceOf(e), { timeout: 3 * MINUTE }).toBe(12_000);
+    // Found by its block's filter, which the block server served: not by reading each block.
+    expect(blockDnAsked.status).toBeGreaterThan(0);
+    expect(blockDnAsked.singles + blockDnAsked.files).toBeGreaterThan(0);
     await e.getByTestId("connections").first().click();
     await expect(e.getByTestId("link-bitcoin")).toContainText("Up to date");
     await e.locator(".scrim").click({ position: { x: 4, y: 4 } });

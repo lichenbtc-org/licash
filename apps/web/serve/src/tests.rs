@@ -136,6 +136,8 @@ async fn generated_config_uses_ordered_public_defaults() {
         "ws://127.0.0.1:38390",
         "--chain",
         "https://esplora.example/api",
+        "--cdn",
+        "https://block.example",
     ]);
     for (app, expected) in [
         (
@@ -146,8 +148,14 @@ async fn generated_config_uses_ordered_public_defaults() {
                 "providers": ["https://swap.example/api"],
                 "relays": ["wss://relay.example", "ws://127.0.0.1:38390"],
                 "chain": "https://esplora.example/api",
+                "cdn": "https://block.example",
             }),
         ),
+        // Named empty: none, which is not the network's own.
+        {
+            let (_directory, app) = fixture(&["--cdn", ""]);
+            (app, json!({"hubs": [], "providers": [], "cdn": ""}))
+        },
         {
             let (_directory, app) = fixture(&[]);
             (app, json!({"hubs": [], "providers": []}))

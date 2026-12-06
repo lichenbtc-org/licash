@@ -58,6 +58,14 @@ struct Args {
     /// --connect if the policy does not allow it already.
     #[arg(long, env = "LICASH_WEB_CHAIN", value_name = "URL", value_parser = default_endpoint)]
     chain: Option<String>,
+    /// block-dn server the wallet reads compact block filters from, to fetch
+    /// a block only when its filter matches, in place of its network's
+    /// default (`https://<network>.block-dn.org`; none on regtest); empty
+    /// for none. The server is trusted for the chain as the Esplora is, and
+    /// must answer cross-origin requests (`access-control-allow-origin: *`).
+    /// Add its origin to --connect if the policy does not allow it already.
+    #[arg(long, env = "LICASH_WEB_CDN", value_name = "URL", value_parser = optional_endpoint)]
+    cdn: Option<String>,
     /// Nostr relay (ws:// or wss://) to look for hubs and swap providers
     /// announced on, besides those the hubs name (repeatable). Add its origin
     /// to --connect if the policy does not allow it already.
@@ -103,6 +111,14 @@ fn endpoint(raw: &str) -> Result<Url> {
 fn default_endpoint(raw: &str) -> Result<String> {
     endpoint(raw)?;
     Ok(raw.to_owned())
+}
+
+/// A URL as [`default_endpoint`] takes it, or none at all (empty).
+fn optional_endpoint(raw: &str) -> Result<String> {
+    match raw {
+        "" => Ok(String::new()),
+        raw => default_endpoint(raw),
+    }
 }
 
 fn relay_url(raw: &str) -> Result<String> {
@@ -170,6 +186,9 @@ struct Config {
     relays: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     chain: Option<String>,
+    /// Empty: no block server. Absent: the network's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cdn: Option<String>,
 }
 
 struct Site {
@@ -195,6 +214,7 @@ fn router(args: Args) -> Result<Router> {
         providers: args.providers,
         relays: args.relays,
         chain: args.chain,
+        cdn: args.cdn,
     })?);
     let config_etag = format!("W/\"{:x}\"", Sha256::digest(&config));
     let mut csp = format!("{CSP_START}{CONNECT}");

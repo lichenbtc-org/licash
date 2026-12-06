@@ -51,9 +51,29 @@ wallet's network (its genesis block) before it is used. The server must
 send `access-control-allow-origin: *`, and its origin must be allowed by
 the page's `connect-src` (`https:` and `http://*.onion` already are).
 
-Esplora has no compact block filters, so the wallet reads whole blocks,
-several at a time, in slices of 36 blocks between its other work; the
-progress is shown, and the wallet stays usable meanwhile.
+Esplora has no compact block filters. The wallet reads them from a
+block-dn server, as the Android app does, and fetches a block from the
+Esplora only when its filter matches what the wallet looks for: a day away
+on mutinynet is a file of filters, not thousands of block requests, and
+filters tell the server nothing of the wallet's addresses. The server is
+the network's own (`https://signet.block-dn.org`,
+`https://mutinynet.block-dn.org`; none on regtest) unless
+`licash-web-serve --cdn URL` (`cdn` in `/config.json`, empty for none) or
+Settings, Network, Bitcoin, "Block server" names another ("default", a URL,
+or empty for none, as Android's setting). Nothing kept is the default, so a
+wallet made before the setting existed uses it; a server that is down,
+serves another network, or is behind the block asked for is not used for
+that block, and the wallet reads it whole, several blocks at a time, in
+slices of 36 blocks between its other work; the progress is shown, and the
+wallet stays usable meanwhile. Filters are read a file of 2,000 at a time
+while the wallet is 100 or more blocks behind, and one by one near the tip,
+where those of the last 6 blocks are never kept. The server is trusted for
+the chain as the Esplora is: a lying filter can hide a payment, not invent
+one. Each block fetched on a match is checked against the filter that
+matched it (the filter must hold every output script of the block), and a
+server whose filter does not is not used again until the page is reloaded.
+It must send `access-control-allow-origin: *`, and its origin must be
+allowed by the page's `connect-src` (`https:` is).
 
 Once caught up, each round also asks the source for payments waiting for a
 block at the on-chain address Receive shows: the fallback address handed

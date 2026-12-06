@@ -1,6 +1,6 @@
 //! Single-worker lifecycle and JSON dispatch.
 
-use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc, sync::Arc};
 
 use licash::{address::OwnerKeys, spend::ChainProfile};
 use licash_mobile::MoveQuote;
@@ -20,6 +20,7 @@ use crate::{
     esplora::{self, Esplora},
     fees,
     fetch::Fetch,
+    filters::{self, Filters, Named},
     health::{Bitcoin, Health},
     identities,
     metadata::{self, Metadata, Stored},
@@ -45,6 +46,9 @@ const SETTINGS: &str = "/licash/web.sqlite";
 /// renew notes, in parts per million.
 const WORDS_DUE: &str = "words_due";
 const RENEW_PPM: &str = "renew_ppm";
+/// The block server of filters, as Android's `cdn`: "" for none, else a URL;
+/// none kept for the default.
+const CDN: &str = "cdn";
 const NO_WALLET: &str = "no wallet is open";
 const NO_CHAIN: &str = "no chain source: name one in the settings";
 
@@ -113,6 +117,12 @@ struct Worker {
     // file), else the network's default. Both as an Esplora's API base.
     deploy_chain: Option<String>,
     chain: Option<String>,
+    // The block server (BIP158 filters) the deploy names, and the person's
+    // own, as the settings file keeps it ("cdn": none kept is the default),
+    // and the one read from while a source is named.
+    deploy_cdn: Option<Named>,
+    cdn: Option<Named>,
+    filters: Option<Arc<Filters>>,
     // The first block the wallet looked in for payments, kept in the
     // settings file once known.
     birthday: Option<u32>,
@@ -154,6 +164,19 @@ impl Worker {
         // The person's, the deploy's, then those announced on Nostr.
         let known = merge_providers(&self.user_providers, &self.deploy_providers);
         merge_providers(&known, &self.nostr.providers())
+    }
+
+    /// The block server the wallet reads filters from while it looks in
+    /// blocks, if one is named or its network has one: none, and blocks are
+    /// read whole.
+    fn filters(&mut self) -> Option<Arc<Filters>> {
+        let profile = self.wallet.as_ref()?.network();
+        let url = filters::source(profile, self.cdn.as_ref(), self.deploy_cdn.as_ref())?;
+        match &self.filters {
+            Some(kept) if kept.base() == url => {}
+            _ => self.filters = Some(Arc::new(Filters::new(url, profile))),
+        }
+        self.filters.clone()
     }
 
     /// The base of the Esplora the wallet reads Bitcoin from, if it has one.
@@ -232,6 +255,9 @@ impl Worker {
             self.chain = chain.and_then(|c| esplora::base(&c).ok());
             let birthday = metadata::setting(SETTINGS, "birthday").ok().flatten();
             self.birthday = birthday.and_then(|b| b.parse().ok());
+            // None kept, or a value that cannot be read, is the default.
+            let cdn = metadata::setting(SETTINGS, CDN).ok().flatten();
+            self.cdn = cdn.and_then(|c| Named::parse(&c).ok());
             // Only a marker says so: a wallet of before it, or a setting
             // that cannot be read, asks nothing of the person.
             let due = metadata::setting(SETTINGS, WORDS_DUE).ok().flatten();
@@ -258,6 +284,8 @@ impl Worker {
         self.user_providers.clear();
         self.chain = None;
         self.birthday = None;
+        self.cdn = None;
+        self.filters = None;
         self.words_due = false;
         self.forget_looks();
     }
@@ -719,11 +747,14 @@ fn configure(
     providers: Vec<String>,
     relays: Vec<String>,
     chain: Option<String>,
+    cdn: Option<String>,
 ) -> Result<(), Failure> {
     let chain = chain
         .filter(|c| !c.trim().is_empty())
         .map(|c| esplora::base(&c).map_err(Failure::invalid))
         .transpose()?;
+    // The deploy's: none ("") or a URL; one that cannot be read is no name.
+    let cdn = cdn.and_then(|c| Named::parse(&c).ok());
     let hubs = hubs
         .iter()
         .map(|u| hub_url(u))
@@ -736,12 +767,17 @@ fn configure(
         worker.deploy_hubs = merge_providers(&[], &hubs);
         worker.deploy_providers = merge_providers(&[], &providers);
         worker.deploy_chain = chain;
+        worker.deploy_cdn = cdn;
         worker.nostr.set_relays(relays);
     });
     Ok(())
 }
 
-async fn settings(providers: Option<Vec<String>>, chain: Option<String>) -> Result<Value, Failure> {
+async fn settings(
+    providers: Option<Vec<String>>,
+    chain: Option<String>,
+    cdn: Option<String>,
+) -> Result<Value, Failure> {
     let wallet = current_wallet()?;
     if let Some(providers) = providers {
         let providers = providers
@@ -779,9 +815,23 @@ async fn settings(providers: Option<Vec<String>>, chain: Option<String>) -> Resu
         });
         changed();
     }
+    if let Some(cdn) = cdn {
+        // "default", a URL, or empty for none, as Android's.
+        let named = Named::parse(&cdn).map_err(Failure::invalid)?;
+        keep(CDN, named.kept().as_deref())?;
+        WORKER.with_borrow_mut(|worker| {
+            worker.cdn = (named != Named::Default).then_some(named);
+            worker.filters = None;
+        });
+        changed();
+    }
     Ok(WORKER.with_borrow(|worker| {
         let chain = worker.chain_base().map(|base| format!("esplora+{base}"));
-        json!({"providers": worker.user_providers, "chain": chain})
+        let cdn = worker
+            .cdn
+            .as_ref()
+            .map_or_else(|| "default".into(), Named::shown);
+        json!({"providers": worker.user_providers, "chain": chain, "cdn": cdn})
     }))
 }
 
@@ -989,7 +1039,7 @@ async fn install(
         let _ = store.put(pin);
     }
     if chain.is_some() {
-        let _ = settings(None, chain).await;
+        let _ = settings(None, chain, None).await;
     }
     Ok(())
 }
@@ -1149,7 +1199,8 @@ async fn scan_step() -> bool {
     if wallet.hubs().map_or(true, |hubs| hubs.is_empty()) {
         return false;
     }
-    let chain = Esplora::new(base, wallet.network(), Fetch);
+    let filters = WORKER.with_borrow_mut(Worker::filters);
+    let chain = Esplora::new(base, wallet.network(), Fetch).with_filters(filters);
     let mut looked = WORKER.with_borrow_mut(|worker| std::mem::take(&mut worker.refunds_looked));
     let slice = slice_of(&wallet, &chain, (birthday, checked), &mut looked).await;
     let (learned, times) = match slice {
@@ -1282,8 +1333,8 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
     }
     calls! {
         "state" false () => WORKER.with_borrow(Worker::state);
-        "configure" true (hubs: Vec<String>, providers: Vec<String>, relays: Option<Vec<String>>, chain: Option<String>) =>
-            configure(hubs, providers, relays.unwrap_or_default(), chain)?;
+        "configure" true (hubs: Vec<String>, providers: Vec<String>, relays: Option<Vec<String>>, chain: Option<String>, cdn: Option<String>) =>
+            configure(hubs, providers, relays.unwrap_or_default(), chain, cdn)?;
         "create" true (network: Network, password: Option<String>) =>
             make_wallet(network, password, None)?;
         "restore" true (network: Network, words: String, password: Option<String>, birthday: Option<u32>) => {
@@ -1311,7 +1362,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             storage.delete(SETTINGS)?;
             storage.delete(WALLET)?;
         };
-        "settings" false (providers: Option<Vec<String>>, chain: Option<String>) => settings(providers, chain).await?;
+        "settings" false (providers: Option<Vec<String>>, chain: Option<String>, cdn: Option<String>) => settings(providers, chain, cdn).await?;
         "providers" false () => providers();
         "wake" false () => ();
         // Asked again from a connection's retry: the hubs are asked what they

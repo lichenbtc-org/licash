@@ -8,6 +8,12 @@ import { coreRpc } from "./stack";
 
 export const ESPLORA = "http://127.0.0.1:38391";
 
+/** Where the block-dn stand-in is (under the Esplora's origin, which the page may already connect to): the web server's `--cdn`. */
+export const BLOCK_DN = `${ESPLORA}/cdn`;
+
+/** What the page asked of the block-dn stand-in, to tell the filters were used. */
+export const blockDnAsked = { status: 0, files: 0, singles: 0 };
+
 async function rpc<T>(method: string, params: unknown[] = []): Promise<T> {
   const auth = Buffer.from("licash:licash").toString("base64");
   const response = await fetch(`http://${coreRpc()}/`, {
@@ -32,13 +38,59 @@ const CORS = {
  * the chain stopped, so the wallet must not.
  */
 function kept(path: string): string {
+  // As block-dn answers (Cloudflare's), its tip's filter included: the page must not go by it.
+  if (path.startsWith("/cdn/")) return "public, max-age=14400";
   if (path === "/blocks/tip/height") return "public, max-age=14400";
   if (/^\/(blocks\/\d+|address\/.*\/txs\/mempool)$/.test(path)) return "public, max-age=10";
   return /^\/(block-height\/\d+|block\/[0-9a-f]{64}\/(raw|header)|tx\/[0-9a-f]{64}\/raw)$/.test(path) ? "public, max-age=157784630" : "no-store";
 }
 
+/** A Bitcoin CompactSize. */
+function compactSize(n: number): Buffer {
+  if (n < 0xfd) return Buffer.from([n]);
+  const b = Buffer.alloc(3);
+  b[0] = 0xfd;
+  b.writeUInt16LE(n, 1);
+  return b;
+}
+
+/** The BIP158 filter of the block at `height`, as Bitcoin Core's filter index has it. */
+async function filterAt(height: number): Promise<Buffer> {
+  const hash = await rpc<string>("getblockhash", [height]);
+  const found = await rpc<{ filter: string }>("getblockfilter", [hash]);
+  return Buffer.from(found.filter, "hex");
+}
+
+/** The block-dn server (block-dn.org) over the stack's Bitcoin Core: `/status`, `/filters/<start>` (up to 2,000 in a file) and `/filters/single/<height>`. */
+async function blockDn(path: string): Promise<{ status: number; type: string; body: string | Buffer }> {
+  const tip = await rpc<number>("getblockcount");
+  let m: RegExpMatchArray | null;
+  if (path === "/cdn/status") {
+    blockDnAsked.status++;
+    const said = { chain_name: "regtest", best_block_height: tip, best_filter_height: tip, entries_per_filter_file: 2000 };
+    return { status: 200, type: "application/json", body: JSON.stringify(said) };
+  }
+  if ((m = path.match(/^\/cdn\/filters\/single\/(\d+)$/))) {
+    blockDnAsked.singles++;
+    if (Number(m[1]) > tip) return { status: 404, type: "text/plain", body: "not found" };
+    return { status: 200, type: "application/octet-stream", body: await filterAt(Number(m[1])) };
+  }
+  if ((m = path.match(/^\/cdn\/filters\/(\d+)$/))) {
+    blockDnAsked.files++;
+    const start = Number(m[1]);
+    const parts: Buffer[] = [];
+    for (let height = start; height < start + 2000 && height <= tip; height++) {
+      const filter = await filterAt(height);
+      parts.push(compactSize(filter.length), filter);
+    }
+    return { status: 200, type: "application/octet-stream", body: Buffer.concat(parts) };
+  }
+  return { status: 404, type: "text/plain", body: "Not found" };
+}
+
 async function answer(method: string, path: string, body: string): Promise<{ status: number; type: string; body: string | Buffer }> {
   const text = (value: string | number) => ({ status: 200, type: "text/plain", body: String(value) });
+  if (path.startsWith("/cdn/")) return blockDn(path);
   if (method === "POST" && path === "/tx") {
     try {
       return text(await rpc<string>("sendrawtransaction", [body.trim()]));

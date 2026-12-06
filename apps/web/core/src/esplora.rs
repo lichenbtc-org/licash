@@ -1,10 +1,15 @@
 //! Bitcoin as the web wallet reads it: an Esplora server over fetch, which
 //! the wallet trusts for the chain as the desktop app does (the phones'
-//! light client trusts none). The server serves no BIP158 filters, so the
-//! wallet looks in blocks whole; they are fetched ahead, several at once,
-//! once a scan reads them one after another.
+//! light client trusts none). The server serves no BIP158 filters: a
+//! block-dn server's are used where one is named ([`crate::filters`]), else
+//! the wallet looks in blocks whole; they are fetched ahead, several at
+//! once, once a scan reads them one after another.
 
-use std::{collections::BTreeMap, collections::HashMap, future::Future, sync::Mutex};
+use std::{
+    collections::{BTreeMap, HashMap},
+    future::Future,
+    sync::{Arc, Mutex},
+};
 
 #[cfg(test)]
 use bitcoin::consensus::serialize;
@@ -14,6 +19,8 @@ use futures_util::future::join_all;
 use licash::spend::ChainProfile;
 use licash_wallet::{Blocks, Response, Transport};
 use serde::Deserialize;
+
+use crate::filters::Filters;
 
 /// What the chain source needs besides the wallet's transport: a body sent
 /// as plain text, which is how Esplora takes a transaction.
@@ -116,6 +123,9 @@ pub struct Esplora<W> {
     profile: ChainProfile,
     wire: W,
     cache: Mutex<Cache>,
+    /// A block-dn server's filters, to read a block only on a match: none,
+    /// and every block is read whole.
+    filters: Option<Arc<Filters>>,
 }
 
 #[derive(Deserialize)]
@@ -136,7 +146,17 @@ impl<W: Wire> Esplora<W> {
             profile,
             wire,
             cache: Mutex::new(Cache::default()),
+            filters: None,
         }
+    }
+
+    /// Read the filters of blocks from `filters` before the blocks.
+    pub fn with_filters(mut self, filters: Option<Arc<Filters>>) -> Self {
+        if let Some(filters) = &filters {
+            filters.retry();
+        }
+        self.filters = filters;
+        self
     }
 
     pub fn shown(&self) -> String {
@@ -354,26 +374,46 @@ impl<W: Wire> Blocks for Esplora<W> {
         self.hash_at(height).await
     }
 
-    /// None: an Esplora serves no filters, and the wallet looks in the
+    /// An Esplora serves no filters: the block server's, if one is named
+    /// and answers for this block, else none, and the wallet looks in the
     /// block whole.
-    async fn filter(&self, _hash: &BlockHash) -> Result<Option<Vec<u8>>, String> {
-        Ok(None)
+    async fn filter(&self, hash: &BlockHash) -> Result<Option<Vec<u8>>, String> {
+        let Some(filters) = &self.filters else {
+            return Ok(None);
+        };
+        let (height, tip) = {
+            let cache = self.cache();
+            let height = (cache.hashes.iter())
+                .find_map(|(height, known)| (known == hash).then_some(*height));
+            (height, cache.tip)
+        };
+        let (Some(height), Some(tip)) = (height, tip) else {
+            return Ok(None);
+        };
+        Ok(filters.filter(&self.wire, height, *hash, tip).await)
     }
 
     async fn block(&self, hash: &BlockHash) -> Result<Block, String> {
-        let list = match self.plan(hash) {
-            Plan::Fetched(raw) => return Self::decode(hash, &raw),
-            Plan::Ask(list) => list,
-        };
-        let mut answers = join_all(list.iter().map(|h| self.raw(h))).await.into_iter();
-        let first = answers.next().ok_or("no block fetched")??;
-        // Those fetched ahead that failed are asked again when read.
-        for (ahead, answer) in list.iter().skip(1).zip(answers) {
-            if let Ok(raw) = answer {
-                self.cache().blocks.insert(*ahead, raw);
+        let block = match self.plan(hash) {
+            Plan::Fetched(raw) => Self::decode(hash, &raw)?,
+            Plan::Ask(list) => {
+                let mut answers = join_all(list.iter().map(|h| self.raw(h))).await.into_iter();
+                let first = answers.next().ok_or("no block fetched")??;
+                // Those fetched ahead that failed are asked again when read.
+                for (ahead, answer) in list.iter().skip(1).zip(answers) {
+                    if let Ok(raw) = answer {
+                        self.cache().blocks.insert(*ahead, raw);
+                    }
+                }
+                Self::decode(hash, &first)?
             }
+        };
+        // Read on a match of its filter: the filter is the block's, or its
+        // server is not trusted again.
+        if let Some(filters) = &self.filters {
+            filters.check(hash, &block);
         }
-        Self::decode(hash, &first)
+        Ok(block)
     }
 }
 
@@ -491,6 +531,44 @@ pub mod tests {
         pub posted: Arc<Mutex<Vec<String>>>,
         /// What the mempool holds, listed for the addresses its transactions pay.
         pub mempool: Arc<Mutex<Vec<Transaction>>>,
+        /// The block-dn server beside it: what it serves, and how.
+        pub cdn: Arc<Mutex<Cdn>>,
+        /// The bytes of what was answered, both servers.
+        pub bytes: Arc<AtomicUsize>,
+    }
+
+    /// Where the fake block-dn server's base is.
+    pub const CDN: &str = "https://blockdn.test";
+
+    /// How the fake block-dn server answers.
+    pub enum CdnMode {
+        /// The filter of each block as the chain has it.
+        Honest,
+        /// It does not answer.
+        Down,
+        /// Its filters hold only the transactions paying this script: a
+        /// filter that matches what the wallet looks for, and is not its
+        /// block's.
+        Only(ScriptBuf),
+    }
+
+    pub struct Cdn {
+        pub name: &'static str,
+        pub per_file: u32,
+        /// How many blocks it is behind the chain.
+        pub lag: u32,
+        pub mode: CdnMode,
+    }
+
+    impl Default for Cdn {
+        fn default() -> Self {
+            Self {
+                name: "regtest",
+                per_file: 200,
+                lag: 0,
+                mode: CdnMode::Honest,
+            }
+        }
     }
 
     impl Fake {
@@ -503,7 +581,84 @@ pub mod tests {
                 broken: Arc::default(),
                 posted: Arc::default(),
                 mempool: Arc::default(),
+                cdn: Arc::default(),
+                bytes: Arc::default(),
             }
+        }
+
+        /// The filter of the block at `height`, serialized as BIP158 says.
+        fn filter_of(&self, chain: &Chain, height: u32) -> Vec<u8> {
+            let block = &chain.blocks[height as usize];
+            let none =
+                |out: &OutPoint| Err::<ScriptBuf, _>(bitcoin::bip158::Error::UtxoMissing(*out));
+            let only = match &self.cdn.lock().unwrap().mode {
+                CdnMode::Only(script) => Some(script.clone()),
+                _ => None,
+            };
+            let filter = match only {
+                Some(script) => {
+                    let paying =
+                        |tx: &&Transaction| tx.output.iter().any(|o| o.script_pubkey == script);
+                    let txdata = block.txdata.iter().filter(paying).cloned().collect();
+                    let kept = Block {
+                        header: block.header,
+                        txdata,
+                    };
+                    bitcoin::bip158::BlockFilter::new_script_filter(&kept, none)
+                }
+                None => bitcoin::bip158::BlockFilter::new_script_filter(block, none),
+            };
+            filter.unwrap().content
+        }
+
+        fn answer_cdn(&self, path: &str) -> Response {
+            let chain = self.chain.lock().unwrap();
+            let (name, per_file, lag, down) = {
+                let cdn = self.cdn.lock().unwrap();
+                (
+                    cdn.name,
+                    cdn.per_file,
+                    cdn.lag,
+                    matches!(cdn.mode, CdnMode::Down),
+                )
+            };
+            let missing = Response {
+                status: 404,
+                body: b"not found".to_vec(),
+            };
+            if down {
+                return Response {
+                    status: 503,
+                    body: b"down".to_vec(),
+                };
+            }
+            let best = (chain.blocks.len() as u32 - 1).saturating_sub(lag);
+            let ok = |body: Vec<u8>| Response { status: 200, body };
+            if path == "status" {
+                let said = serde_json::json!({
+                    "chain_name": name, "best_filter_height": best,
+                    "entries_per_filter_file": per_file,
+                });
+                return ok(said.to_string().into_bytes());
+            }
+            if let Some(height) = path.strip_prefix("filters/single/") {
+                let height: u32 = height.parse().unwrap();
+                return match height <= best {
+                    true => ok(self.filter_of(&chain, height)),
+                    false => missing,
+                };
+            }
+            let Some(start) = path.strip_prefix("filters/") else {
+                return missing;
+            };
+            let start: u32 = start.parse().unwrap();
+            let mut file = Vec::new();
+            for height in start..(start + per_file).min(best + 1) {
+                let filter = self.filter_of(&chain, height);
+                file.extend(serialize(&bitcoin::VarInt(filter.len() as u64)));
+                file.extend(filter);
+            }
+            ok(file)
         }
 
         fn answer(&self, path: &str) -> Response {
@@ -600,18 +755,33 @@ pub mod tests {
             url: &str,
             _max: usize,
         ) -> impl Future<Output = Result<Response, String>> + Send {
-            let path = url
-                .strip_prefix("https://esplora.test/api/")
-                .unwrap()
-                .to_owned();
+            let (cdn, path) = match url.strip_prefix(&format!("{CDN}/")) {
+                Some(path) => (true, path.to_owned()),
+                None => (
+                    false,
+                    url.strip_prefix("https://esplora.test/api/")
+                        .unwrap()
+                        .to_owned(),
+                ),
+            };
             let this = self.clone();
             async move {
-                this.asked.lock().unwrap().push(path.clone());
+                let asked = if cdn {
+                    format!("cdn:{path}")
+                } else {
+                    path.clone()
+                };
+                this.asked.lock().unwrap().push(asked);
                 let now = this.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
                 this.most.fetch_max(now, Ordering::SeqCst);
                 Yield(false).await;
                 this.in_flight.fetch_sub(1, Ordering::SeqCst);
-                Ok(this.answer(&path))
+                let answer = match cdn {
+                    true => this.answer_cdn(&path),
+                    false => this.answer(&path),
+                };
+                this.bytes.fetch_add(answer.body.len(), Ordering::SeqCst);
+                Ok(answer)
             }
         }
     }

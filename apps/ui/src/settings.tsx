@@ -307,6 +307,7 @@ function Bitcoin(props: { state: HostState }) {
               <Button label="Save" kind="quiet" onClick={() => change.run(() => core.call("settings", { chain: chain.trim() }))} testid="save-chain" />
             </div>
           </Group>
+          {core.kind === "web" ? <BlockServer /> : null}
           {core.caps.advanced || core.kind === "web" ? (
             <Group>
               <Entry title="Reset chain state" onClick={() => setAsking(true)} testid="reset-chain" />
@@ -316,6 +317,28 @@ function Bitcoin(props: { state: HostState }) {
       ) : null}
       {change.failure ? <Problem title="Couldn't change it" failure={change.failure} /> : null}
       {asking ? <ResetChain close={() => setAsking(false)} /> : null}
+    </>
+  );
+}
+
+/** Where the web page reads compact block filters from, as Android's "Block server": "default", a URL, or empty for none. */
+function BlockServer() {
+  const core = useCore();
+  const kept = useAnswer<{ cdn: string }>("settings");
+  const [typed, setTyped] = useState<string | null>(null);
+  const change = useAction();
+  const cdn = typed ?? kept?.cdn ?? "default";
+  return (
+    <>
+      <Group title="Block server">
+        <div class="stack">
+          <Field label="Filters from (block-dn URL)">
+            <input value={cdn} onInput={(e) => setTyped(e.currentTarget.value)} placeholder="default, a URL, or empty for none" data-testid="cdn" />
+          </Field>
+          <Button label="Save" kind="quiet" onClick={() => change.run(() => core.call("settings", { cdn: cdn.trim() }))} testid="save-cdn" />
+        </div>
+      </Group>
+      {change.failure ? <Problem title="Couldn't change it" failure={change.failure} /> : null}
     </>
   );
 }
