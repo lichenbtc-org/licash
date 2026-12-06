@@ -7,12 +7,13 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use web_time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use licash_contract::opening::{Context, Holder, Input, Out, Phase, Quote, Trust};
+use licash_contract::opening::{Context, Holder, Input, Mismatch, Out, Phase, Quote, Trust};
 use licash_contract::wire::{self, Envelope, Kind};
 use licash_wallet::timer::{self, Instant as TimerInstant};
 use licash_wallet::{Transport, Wallet};
 
 use super::chain::Chain;
+use super::pool;
 use super::store::Store;
 use crate::{Frame, Opening, INSTANCE, OPEN, STEP};
 
@@ -26,6 +27,48 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 async fn blocking<T>(work: impl FnOnce() -> T) -> Result<T> {
     Ok(work())
+}
+
+/// Her commitments, if a pool is installed ([`pool`]) and `input` is the
+/// terms that start them: built there, else None, for her machine to build
+/// them in its step.
+async fn commitments_apart(
+    holder: &Holder,
+    input: &Input,
+    ctx: &Context,
+) -> Option<pool::Commitments> {
+    let pool = pool::installed()?;
+    // Terms that cannot be taken are refused by the step, with its reason.
+    let spec = holder.terms_garbling(input, ctx).ok()??;
+    match pool.commitments(&spec).await {
+        Ok(pairs) => Some(pairs),
+        Err(e) => {
+            tracing::warn!("commitments not built apart, built here: {e:#}");
+            None
+        }
+    }
+}
+
+/// Instance `i` as the hub keeps it: built by the pool installed ([`pool`]),
+/// if there is one, else, or if it fails or builds another than she
+/// committed to, here, where it is checked as well.
+async fn instance_bytes(holder: std::sync::Arc<Holder>, i: u32) -> Result<Vec<u8>> {
+    if let Some(pool) = pool::installed() {
+        let spec = holder.instance_garbling(i)?;
+        let built = match pool.instance(&spec, i).await {
+            // As committed to, whoever built it: else not uploaded.
+            Ok(bytes) => {
+                let holder = holder.clone();
+                blocking(move || holder.check_instance(i, &bytes).map(|()| bytes)).await?
+            }
+            Err(e) => Err(e),
+        };
+        match built {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) => tracing::warn!(i, "an instance not built apart, built here: {e:#}"),
+        }
+    }
+    blocking(move || holder.instance(i)).await?
 }
 
 /// How long to wait before asking a working hub again.
@@ -440,8 +483,22 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
         let started = Instant::now();
         let mut holder = self.holder.take().expect("a holder between steps");
         let stepping = Stepping::start(self.id);
+        let apart = commitments_apart(&holder, &input, &ctx).await;
+        // The terms again, if a pool's commitments are the ones to be refused.
+        let terms = match (&apart, &input) {
+            (Some(_), Input::Message(bytes)) => Some(bytes.clone()),
+            _ => None,
+        };
         let stepped = blocking(move || {
-            let out = holder.step(input, &ctx);
+            let mut out = holder.step_with(input, &ctx, apart);
+            let wrong = out
+                .as_ref()
+                .err()
+                .is_some_and(|e| e.downcast_ref::<Mismatch>().is_some());
+            if let (true, Some(terms)) = (wrong, terms) {
+                tracing::warn!("commitments built apart are wrong, built here instead");
+                out = holder.step_with(Input::Message(terms), &ctx, None);
+            }
             (holder, out)
         })
         .await;
@@ -501,8 +558,7 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
         let uploads = futures_util::stream::iter(batch).map(|i| {
             let holder = holder.clone();
             async move {
-                let built = blocking(move || holder.instance(i)).await;
-                let bytes = built??;
+                let bytes = instance_bytes(holder, i).await?;
                 expect(&id, total, bytes.len());
                 let message = Envelope {
                     id,

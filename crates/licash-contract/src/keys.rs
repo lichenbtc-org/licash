@@ -40,6 +40,9 @@ pub struct HolderKeys {
     pub claim: Keypair,
     /// Her instances' seed: her dealing and every instance come from it.
     pub garbler: Seed,
+    /// The bytes of `garbler`, which a seed does not give: for a job of
+    /// garbling sent to another worker ([`crate::garbling`]).
+    pub garbler_bytes: [u8; 32],
 }
 
 impl HolderKeys {
@@ -56,6 +59,7 @@ impl HolderKeys {
             e: WotsSecret::from_entropy(WotsParams::for_bytes(32), root.derive_bytes("e")),
             claim: root.keypair("claim"),
             garbler: root.child("garbler"),
+            garbler_bytes: root.derive_bytes("child/garbler"),
         }
     }
 
@@ -170,5 +174,16 @@ mod tests {
         );
         assert_ne!(h.public().lamport, other.public().lamport);
         assert_ne!(h.party.public().funding, other.party.public().funding);
+    }
+
+    /// The bytes kept of her garbler's seed are the seed's: a worker given
+    /// them garbles the same instances.
+    #[test]
+    fn the_garbler_bytes_are_the_garblers_seed() {
+        let keys = HolderKeys::derive(&[1; 32], &[2; 32]);
+        let again = Seed::new(keys.garbler_bytes);
+        for label in ["garbler", "dealing", "instance/1"] {
+            assert_eq!(again.derive_bytes(label), keys.garbler.derive_bytes(label));
+        }
     }
 }

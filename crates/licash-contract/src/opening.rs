@@ -33,6 +33,7 @@ use crate::{
 
 mod fate;
 mod state;
+pub use crate::garbling::{GarbleSpec, Mismatch};
 
 /// `f` on `0..n`, across the machine's cores; one after another where
 /// there are no threads (a browser's worker).
@@ -1089,9 +1090,97 @@ impl Holder {
             self.kept.as_ref().is_some_and(|k| k.contains(&i)),
             "instance not kept"
         );
-        Ok(self.garbler()?.instance(i).to_bytes())
+        let built = self.garbler()?.instance(i);
+        // Built anyway: what she uploads is what she committed to.
+        self.check_committed(i, &built)?;
+        Ok(built.to_bytes())
+    }
+    /// Whether `bytes`, built elsewhere ([`Holder::instance_garbling`]), are
+    /// instance `i` as she committed to it: its commitment and hashlock the
+    /// pair she sent and keeps. A kept instance not so is one her challenge
+    /// could not use.
+    pub fn check_instance(&self, i: u32, bytes: &[u8]) -> Result<()> {
+        ensure!(
+            self.kept.as_ref().is_some_and(|k| k.contains(&i)),
+            "instance not kept"
+        );
+        let built = Instance::from_bytes(bytes).context("not an instance")?;
+        self.check_committed(i, &built)
+    }
+    fn check_committed(&self, i: u32, built: &Instance) -> Result<()> {
+        let committed = self.commit.as_ref().context("no commitment")?;
+        let k = (i as usize).wrapping_sub(1);
+        ensure!(
+            committed.commitments.get(k) == Some(&built.commitment())
+                && self.hmsg.get(k) == Some(&built.hmsg),
+            "instance {i} is not the one she committed to"
+        );
+        Ok(())
+    }
+    /// What another worker builds instance `i` from, as [`Holder::instance`]
+    /// would build it here.
+    pub fn instance_garbling(&self, i: u32) -> Result<GarbleSpec> {
+        ensure!(
+            self.kept.as_ref().is_some_and(|k| k.contains(&i)),
+            "instance not kept"
+        );
+        self.garbling_of(self.base().expect("terms first"))
+    }
+    /// What another worker builds her commitments from, if `input` is the
+    /// terms that start them: for [`Holder::step_with`] to be given them.
+    /// None for any other input, and for terms already taken.
+    pub fn terms_garbling(&self, input: &Input, ctx: &Context) -> Result<Option<GarbleSpec>> {
+        same_kind(self.open.mock, ctx)?;
+        let Input::Message(bytes) = input else {
+            return Ok(None);
+        };
+        let m = Envelope::from_bytes(bytes)?;
+        if m.kind != Kind::Terms || m.id != self.id || self.terms.is_some() {
+            return Ok(None);
+        }
+        ensure!(self.phase() == Phase::Started, "terms out of order");
+        let t = wire::Terms::decode(&m.body)?;
+        self.check_terms(&t, ctx)?;
+        self.garbling_of(&t.base).map(Some)
+    }
+    fn garbling_of(&self, b: &Base) -> Result<GarbleSpec> {
+        let r = &b.parts().recipe;
+        GarbleSpec::new(
+            self.keys.garbler_bytes,
+            r.instances as u32,
+            r.kept as u32,
+            &graph::kind(b, self.open.mock, self.open.setup.as_ref())?,
+            &journal(b),
+        )
     }
     pub fn step(&mut self, input: Input, ctx: &Context) -> Result<Vec<Out>> {
+        self.step_with(input, ctx, None)
+    }
+    /// [`Holder::step`], with the pairs of commitment and hashlock of every
+    /// instance, in order, if another worker built them
+    /// ([`Holder::terms_garbling`]): the terms' step takes them as built.
+    ///
+    /// The pairs are checked at one instance, chosen at random and built
+    /// here: a pool that is wrong throughout ends in [`Mismatch`] before
+    /// anything is committed. (A single wrong one passes by chance, and is
+    /// found when it is served: [`Holder::check_instance`].)
+    pub fn step_with(
+        &mut self,
+        input: Input,
+        ctx: &Context,
+        commitments: Option<Vec<(Hash, Hash)>>,
+    ) -> Result<Vec<Out>> {
+        self.step_checked(input, ctx, commitments, OsRng.next_u32())
+    }
+    /// [`Holder::step_with`], its check at the instance `check` names, modulo
+    /// how many there are.
+    fn step_checked(
+        &mut self,
+        input: Input,
+        ctx: &Context,
+        commitments: Option<Vec<(Hash, Hash)>>,
+        check: u32,
+    ) -> Result<Vec<Out>> {
         same_kind(self.open.mock, ctx)?;
         match input {
             Input::Message(bytes) => {
@@ -1115,10 +1204,29 @@ impl Holder {
                             &graph::kind(b, self.open.mock, self.open.setup.as_ref())?,
                             &journal(b),
                         );
-                        let pairs = par(r.instances as usize, |i| {
-                            let inst = garbler.instance(i as u32 + 1);
-                            (inst.commitment(), inst.hmsg)
-                        });
+                        let pairs = match commitments {
+                            Some(pairs) => {
+                                ensure!(
+                                    pairs.len() == r.instances as usize,
+                                    "commitments of {} instances, not {}",
+                                    pairs.len(),
+                                    r.instances
+                                );
+                                let at = check as usize % pairs.len();
+                                let own = garbler.instance(at as u32 + 1);
+                                if pairs[at] != (own.commitment(), own.hmsg) {
+                                    return Err(Mismatch {
+                                        instance: at as u32 + 1,
+                                    }
+                                    .into());
+                                }
+                                pairs
+                            }
+                            None => par(r.instances as usize, |i| {
+                                let inst = garbler.instance(i as u32 + 1);
+                                (inst.commitment(), inst.hmsg)
+                            }),
+                        };
                         let commit = wire::Commit {
                             holder: self.keys.public(),
                             commitments: pairs.iter().map(|p| p.0).collect(),
@@ -2596,6 +2704,154 @@ mod tests {
         bad[1].value += Amount::from_sat(100000);
         assert!(check_funds(&base, &open, &funding, &bad, &out).is_err());
     }
+    /// A holder and a hub of four instances, two kept, the hub's terms sent:
+    /// the terms she has not taken yet, her machine as it was at her Open.
+    fn at_terms() -> (Holder, Hub, Vec<Out>, Vec<Out>, Context) {
+        let id = [3; 32];
+        let q = Quote::from_base(&testing::base(&id));
+        let ctx = Context {
+            tip: 1,
+            trust: Trust::mock(),
+        };
+        let key = HolderKeys::derive(&[1; 32], &id).party.funding;
+        let wanted = wire::Wanted {
+            request_height: q.graph.request_height,
+            close_height: q.graph.close_height,
+            response_window: q.graph.response_window,
+        };
+        let (a, first) = Holder::with_id(
+            Start {
+                setup: None,
+                seed: [1; 32],
+                quote: q.clone(),
+                checkpoint: q.chain.checkpoint.clone(),
+                deposit: OutPoint {
+                    txid: Txid::from_byte_array([4; 32]),
+                    vout: 0,
+                },
+                coin: TxOut {
+                    value: Amount::from_sat(1_001_012),
+                    script_pubkey: ScriptBuf::new_p2tr(SECP256K1, key.x_only_public_key().0, None),
+                },
+                payout: wallet_script(5),
+                wanted,
+                funded: testing::funded(),
+                close: testing::close(),
+            },
+            id,
+            &ctx,
+        )
+        .unwrap();
+        let bounds = Bounds {
+            lock: 2000,
+            response_window: 24,
+        };
+        let mut h = Hub::with(&[2; 32], q, Some(bounds));
+        h.payout = Some(wallet_script(6));
+        let terms = h
+            .step(Input::Message(sent(&first, Kind::Open)), &ctx)
+            .unwrap();
+        (a, h, first, terms, ctx)
+    }
+
+    /// The terms' step takes the commitments another worker built from her
+    /// job as it builds them itself: the same commitment, the same state, and
+    /// the job only for the terms that start them.
+    #[test]
+    fn commitments_built_apart_are_the_ones_built_in_the_step() {
+        let (mut a, _, first, terms, ctx) = at_terms();
+        let terms = || Input::Message(sent(&terms, Kind::Terms));
+        let mut apart = Holder::load(&a.to_bytes(), &[1; 32], &ctx).unwrap();
+        // No job for what is not terms.
+        let open = Input::Message(sent(&first, Kind::Open));
+        assert!(a.terms_garbling(&open, &ctx).unwrap().is_none());
+        let spec = a.terms_garbling(&terms(), &ctx).unwrap().unwrap();
+        assert_eq!(spec.instances(), 4);
+        let spec = GarbleSpec::decode(&spec.encode()).unwrap();
+        let pairs = spec.prepare().commitments(1..5).unwrap();
+        // Commitments of another number of instances are refused whole.
+        let short = pairs[..3].to_vec();
+        assert!(apart
+            .step_with(terms(), &ctx, Some(short))
+            .unwrap_err()
+            .to_string()
+            .contains("not 4"));
+        assert_eq!(apart.to_bytes(), a.to_bytes());
+        let built = a.step(terms(), &ctx).unwrap();
+        let given = apart.step_with(terms(), &ctx, Some(pairs)).unwrap();
+        assert_eq!(sent(&given, Kind::Commit), sent(&built, Kind::Commit));
+        assert_eq!(apart.to_bytes(), a.to_bytes());
+        // Taken, the terms need no more garbling.
+        assert!(a.terms_garbling(&terms(), &ctx).unwrap().is_none());
+    }
+
+    /// A pool wrong at the instance checked is refused before anything is
+    /// committed, in its commitment or its hashlock; wrong where none is
+    /// checked it is taken, for the instance served to find.
+    #[test]
+    fn a_pools_wrong_pair_is_refused_where_the_step_checks() {
+        let (a, _, _, terms, ctx) = at_terms();
+        let terms = || Input::Message(sent(&terms, Kind::Terms));
+        let spec = a.terms_garbling(&terms(), &ctx).unwrap().unwrap();
+        let right = spec.prepare().commitments(1..5).unwrap();
+        let before = a.to_bytes();
+        // Instance `at + 1` wrong in its hashlock or its commitment, and the
+        // instance `check` names (modulo four) the one built here.
+        let step = |at: usize, hashlock: bool, check: u32| {
+            let mut holder = Holder::load(&before, &[1; 32], &ctx).unwrap();
+            let mut pairs = right.clone();
+            match hashlock {
+                true => pairs[at].1[0] ^= 1,
+                false => pairs[at].0[0] ^= 1,
+            }
+            let outcome = holder.step_checked(terms(), &ctx, Some(pairs), check);
+            (outcome, holder.to_bytes())
+        };
+        let (outcome, state) = step(2, false, 2);
+        let error = outcome.unwrap_err();
+        assert_eq!(error.downcast_ref::<Mismatch>().unwrap().instance, 3);
+        assert_eq!(state, before, "nothing taken");
+        // The index is taken modulo the instances there are.
+        let (outcome, state) = step(1, true, 1 + 4);
+        let error = outcome.unwrap_err();
+        assert_eq!(error.downcast_ref::<Mismatch>().unwrap().instance, 2);
+        assert_eq!(state, before);
+        // Wrong elsewhere than where it is checked, it is taken.
+        let (outcome, state) = step(2, false, 0);
+        outcome.unwrap();
+        assert_ne!(state, before);
+    }
+
+    /// What is served is the instance committed to, whoever built it: a
+    /// pool's bytes of another instance, or of none, are refused, as is a
+    /// commitment kept wrongly (a pool's, which the step's one check let by)
+    /// when she builds it herself.
+    #[test]
+    fn an_instance_not_the_one_committed_to_is_refused_when_served() {
+        let (mut a, mut h, _, terms, ctx) = at_terms();
+        let commit = a
+            .step(Input::Message(sent(&terms, Kind::Terms)), &ctx)
+            .unwrap();
+        let chosen = h
+            .step(Input::Message(sent(&commit, Kind::Commit)), &ctx)
+            .unwrap();
+        a.step(Input::Message(sent(&chosen, Kind::Choose)), &ctx)
+            .unwrap();
+        let kept = a.kept.clone().unwrap();
+        let (k, other) = (kept[0], kept[1]);
+        let bytes = a.instance(k).unwrap();
+        a.check_instance(k, &bytes).unwrap();
+        let wrong = a.instance_garbling(k).unwrap().prepare().instance(other);
+        let error = a.check_instance(k, &wrong.unwrap()).unwrap_err();
+        assert!(error.to_string().contains("committed to"), "{error}");
+        assert!(a.check_instance(k, &bytes[1..]).is_err());
+        let unkept = (1..=4).find(|i| !kept.contains(i)).unwrap();
+        assert!(a.check_instance(unkept, &bytes).is_err());
+        a.hmsg[k as usize - 1][0] ^= 1;
+        assert!(a.instance(k).is_err());
+        assert!(a.check_instance(k, &bytes).is_err());
+    }
+
     /// One complete opening, restarted at every boundary. It also exercises
     /// both parties' mock dispute and the one-choice-per-ID secrecy rule.
     #[test]

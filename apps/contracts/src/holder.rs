@@ -20,6 +20,7 @@ pub mod funded;
 #[cfg(feature = "node")]
 pub(crate) mod node;
 pub mod paid;
+pub mod pool;
 pub mod recovery;
 pub mod safety;
 mod store;

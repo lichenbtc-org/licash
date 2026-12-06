@@ -11,6 +11,7 @@
 
 pub mod dispute;
 pub mod exit;
+pub mod garbling;
 pub mod graph;
 pub mod keys;
 pub mod opening;
