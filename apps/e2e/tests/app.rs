@@ -1978,17 +1978,23 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     ensure!(again(offered), "a coin of {offered} for {asked}");
     phone.tap_id("contract-more").await?;
     let words = phone.scroll_to_text("Cash out ").await?;
+    // The same coin, less what keeping its notes few cost since it was
+    // read (seen in CI: 6 sat between the two).
+    let cash = amount(&words.text);
     ensure!(
-        amount(&words.text) == offered,
+        (offered.saturating_sub(NOTES_UPKEEP)..=offered).contains(&cash),
         "{:?} for {offered}",
         words.text
     );
 
-    // Cashed out to itself from there, that much.
+    // Cashed out to itself from there, that much (or that less upkeep).
     phone.tap_view(&words).await?;
     phone.tagged("to", "This wallet", 120).await?;
     let paying = amount(&phone.by_id("paying", 10).await?.text);
-    ensure!(paying == offered, "{paying} cashed out for {offered}");
+    ensure!(
+        (cash.saturating_sub(NOTES_UPKEEP)..=cash).contains(&paying),
+        "{paying} cashed out for {cash}"
+    );
     reviewed(phone, 10).await?;
     phone.tap_id("confirm").await?;
     phone.tagged("result", "Sending", 60).await?;
