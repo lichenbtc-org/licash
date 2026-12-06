@@ -146,6 +146,10 @@ jobs:
           -p licash-contracts --no-default-features
           --target wasm32-unknown-unknown -- -D warnings
       - run: apps/web/core/build.sh
+      # The same wasm with the `vaults` feature, in a package of its own: the
+      # default one is what the page publishes and what the end-to-end test
+      # tests, and opens no vault; this one is for the vaults' test alone.
+      - run: LICASH_WEB_FEATURES=vaults apps/web/core/build.sh apps/web/core/pkg-vaults
       - working-directory: apps/ui
         env:
           LICASH_RECOMMENDED_HUBS: ${{ vars.LICASH_RECOMMENDED_HUBS }}
@@ -166,6 +170,11 @@ jobs:
         with:
           name: web-wasm
           path: apps/web/core/pkg
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-wasm-vaults
+          path: apps/web/core/pkg-vaults
           if-no-files-found: error
   # The desktop app (apps/desktop/app, a workspace of its own for the web
   # view's system libraries) builds on each system it is for.
@@ -672,6 +681,10 @@ jobs:
         with:
           name: web-wasm
           path: apps/web/core/pkg
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-wasm-vaults
+          path: apps/web/core/pkg-vaults
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: stack-image-*

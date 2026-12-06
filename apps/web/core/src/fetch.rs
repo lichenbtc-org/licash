@@ -1,7 +1,8 @@
 //! How the wallet reaches hubs and providers from a worker: the browser's
 //! fetch, which goes where the page's content security policy lets it
 //! (and through Tor in Tor Browser). Each request gives up after
-//! [`TIMEOUT_MS`]; an answer larger than its bound is refused.
+//! [`TIMEOUT_MS`], a large body after the time it is given to be sent
+//! ([`crate::timeouts`]); an answer larger than its bound is refused.
 
 use js_sys::Uint8Array;
 use licash_wallet::{Response, Transport};
@@ -79,6 +80,7 @@ pub async fn fetch_as(
     content_type: &str,
     max: usize,
 ) -> Result<Response, String> {
+    let body_len = body.as_ref().map_or(0, Vec::len);
     let init = RequestInit::new();
     let headers = Headers::new().map_err(said)?;
     headers.set("Accept", "application/json").map_err(said)?;
@@ -98,7 +100,7 @@ pub async fn fetch_as(
     let timer = scope()
         .set_timeout_with_callback_and_timeout_and_arguments_0(
             stop.as_ref().unchecked_ref(),
-            TIMEOUT_MS,
+            crate::timeouts::request_ms(body_len, TIMEOUT_MS),
         )
         .map_err(said)?;
     let answered = async {

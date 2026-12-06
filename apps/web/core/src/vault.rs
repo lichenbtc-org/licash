@@ -7,7 +7,7 @@
 //!   Esplora serves them.
 //! * The wallet's transport is [`crate::fetch::Fetch`], which the driver's
 //!   calls take as they are but for the time a large body has: see
-//!   [`sending_ms`].
+//!   [`crate::timeouts::sending_ms`].
 //! * Her contracts are kept in the wallet's own file, which the driver is
 //!   given the path of (`Wallet::path`): `licash_store` opens it in the
 //!   browser's file system as the wallet does.
@@ -19,7 +19,7 @@
 // Nothing calls most of this until the wallet's worker does.
 #![allow(dead_code)]
 
-use std::{collections::HashMap, time::Duration};
+use std::collections::HashMap;
 
 use bitcoin::{block::Header, consensus::deserialize, FeeRate, Transaction, Txid};
 use licash::{chain::Checkpoint, spend::ChainProfile};
@@ -38,26 +38,6 @@ const MAX_SHORT: usize = 1 << 20;
 /// The dearest rate an estimate may be, in sat/vB: no source sane says more
 /// ([`licash_chain_client`] refuses the same).
 const MAX_FEE_RATE: u32 = 1_000;
-
-/// A body larger than this is given time to be sent ([`sending_ms`]).
-const LARGE_BODY: usize = 1 << 20;
-
-/// How long an answer takes, but for sending a large body, as the apps'
-/// transport allows.
-const ANSWER: Duration = Duration::from_secs(120);
-
-/// The slowest a large body is sent, in bytes a second: Tor's slowest
-/// circuits, from a phone.
-const SLOWEST_SEND: usize = 32 << 10;
-
-/// How long, in milliseconds, POSTing `bytes` and its answer may take, if
-/// that is longer than a request's own minute: the apps' transport gives a
-/// contract's instance, 25 MB, about 15 minutes, and the browser's fetch is
-/// to be given the same (`fetch::TIMEOUT_MS` is for every other request).
-pub fn sending_ms(bytes: usize) -> Option<u32> {
-    let secs = ANSWER.as_secs() + (bytes / SLOWEST_SEND) as u64;
-    (bytes > LARGE_BODY).then(|| u32::try_from(secs * 1000).unwrap_or(u32::MAX))
-}
 
 /// An Esplora as a holder's chain. Made for one call of the driver as the
 /// wallet makes its chain sources: what it learns of the chain is kept for
@@ -245,6 +225,39 @@ impl<W: Wire + Clone> Chain for VaultChain<W> {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = vault_install)]
 pub fn install() {
     crate::garble::pool::install();
+}
+
+/// Whether the page's address asks for vaults, as a test build is: the
+/// query `?vaults=test`. A page without it, whatever it is built with, opens
+/// none.
+pub fn flagged(search: &str) -> bool {
+    search
+        .trim_start_matches('?')
+        .split('&')
+        .any(|part| part == "vaults=test")
+}
+
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+thread_local! {
+    static ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Told by the worker's script, from `self.location.search`, whether the page
+/// is a test's ([`flagged`]): in a build with vaults only, as no other has
+/// this call. What it answers is what the page's capabilities say
+/// (`caps.vaults`), and what [`enabled`] gives the worker's dispatch.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = vault_enabled)]
+pub fn set_enabled(search: &str) -> bool {
+    let on = flagged(search);
+    ENABLED.with(|enabled| enabled.set(on));
+    on
+}
+
+/// Whether the page may open vaults: as [`set_enabled`] was told, false until.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub fn enabled() -> bool {
+    ENABLED.with(std::cell::Cell::get)
 }
 
 /// The vaults of the open wallet: what drives them, and what it has seen.
@@ -561,15 +574,21 @@ mod tests {
         assert_eq!(posted, [bitcoin::consensus::encode::serialize_hex(&tx)]);
     }
 
-    /// A large body has the time to be sent, as the apps' transport gives
-    /// it: an instance of 25 MB, some 15 minutes.
     #[test]
-    fn a_large_body_has_the_time_to_be_sent() {
-        assert_eq!(sending_ms(LARGE_BODY), None);
-        assert_eq!(sending_ms(0), None);
-        let instance = sending_ms(25_024_328).unwrap();
-        assert_eq!(instance, (120 + 763) * 1000);
-        assert!(sending_ms(LARGE_BODY + 1).unwrap() > 120_000);
-        assert_eq!(sending_ms(usize::MAX / 2), Some(u32::MAX));
+    fn only_a_test_page_asks_for_vaults() {
+        assert!(flagged("?vaults=test"));
+        assert!(flagged("?x=1&vaults=test"));
+        assert!(flagged("vaults=test&x=1"));
+        for no in [
+            "",
+            "?",
+            "?vaults",
+            "?vaults=1",
+            "?vaults=tests",
+            "?novaults=test",
+            "?x=vaults=test",
+        ] {
+            assert!(!flagged(no), "{no}");
+        }
     }
 }

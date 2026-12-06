@@ -3,7 +3,11 @@
 # the wallet and its page, bring the stack up and ready (the test
 # `prepare_the_stack_for_the_browser`), run the Playwright tests, save the stack's
 # logs and remove it. LICASH_E2E_KEEP=1 keeps the stack up.
-# LICASH_WEB_BUILT=1: the wasm package (apps/web/core/pkg) is built.
+# LICASH_WEB_BUILT=1: the wasm package (apps/web/core/pkg) is built, and
+# the one with the vaults (apps/web/core/pkg-vaults), if there is one.
+# LICASH_WEB_FEATURES=vaults builds that one too, and runs the vaults' test
+# (tests/vaults.spec.ts, slow) on a page over it, beside the other tests on
+# the default build, which opens no vault.
 # LICASH_E2E_BUILT=1: the stack's images are built. Playwright's chromium
 # is installed if missing (`bunx playwright install chromium`).
 set -euo pipefail
@@ -22,13 +26,21 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ -z "${LICASH_WEB_BUILT:-}" ]]; then
-    apps/web/core/build.sh
+    env -u LICASH_WEB_FEATURES apps/web/core/build.sh
+    case ",${LICASH_WEB_FEATURES:-}," in
+    *,vaults,*) apps/web/core/build.sh apps/web/core/pkg-vaults ;;
+    esac
 fi
-(cd apps/ui && bun install --frozen-lockfile --silent && bun run build.ts web)
+targets=(web)
+rm -rf apps/ui/dist/web-vaults
+if [[ -f apps/web/core/pkg-vaults/licash_web_bg.wasm ]]; then
+    targets+=(web-vaults)
+fi
+(cd apps/ui && bun install --frozen-lockfile --silent && bun run build.ts "${targets[@]}")
 (cd apps/web/e2e && bun install --frozen-lockfile --silent && bunx playwright install chromium)
 
 # The stack's own script would remove the stack with its logs at its end:
 # this one does, once the browser has used it.
 LICASH_E2E_KEEP=1 LICASH_E2E_LOGS="$logs" apps/e2e/run.sh prepare_the_stack_for_the_browser
 cd apps/web/e2e
-bunx playwright test
+bunx playwright test "$@"

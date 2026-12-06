@@ -9,6 +9,11 @@ mod metadata;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod timeouts;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod views;
 
 // Nostr's side, apart from the WebSocket: tested natively.

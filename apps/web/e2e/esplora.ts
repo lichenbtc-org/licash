@@ -53,6 +53,17 @@ async function answer(method: string, path: string, body: string): Promise<{ sta
   if ((m = path.match(/^\/tx\/([0-9a-f]{64})\/raw$/))) {
     return { status: 200, type: "application/octet-stream", body: Buffer.from(await rpc<string>("getrawtransaction", [m[1], false]), "hex") };
   }
+  // What a vault's driver asks on a stall or a forced close: a rate for each target, and whether a transaction is known.
+  if (path === "/fee-estimates") return { status: 200, type: "application/json", body: JSON.stringify({ "1": 2, "6": 2, "144": 2 }) };
+  if ((m = path.match(/^\/tx\/([0-9a-f]{64})$/))) {
+    const known = await rpc("getmempoolentry", [m[1]]).then(
+      () => true,
+      () => rpc("getrawtransaction", [m![1], false]).then(() => true, () => false),
+    );
+    return known
+      ? { status: 200, type: "application/json", body: JSON.stringify({ txid: m[1] }) }
+      : { status: 404, type: "text/plain", body: "Transaction not found" };
+  }
   if ((m = path.match(/^\/address\/([0-9a-z]+)\/txs\/mempool$/))) {
     const pool = await rpc<string[]>("getrawmempool");
     const paying: { txid: string }[] = [];

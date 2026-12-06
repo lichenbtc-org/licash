@@ -24,15 +24,18 @@
 use std::{
     cell::{Cell, RefCell},
     sync::Arc,
+    time::Duration,
 };
+
+use futures_util::future::{select, Either};
 
 use licash_contracts::holder::{self, Ask};
 use licash_mobile::{
     contracts, exits, recoveries as stages, safety, Contract, ContractInspection, ContractOffer,
     ContractQuote,
 };
-use licash_wallet::{Transport, Wallet};
-use tokio::sync::Mutex;
+use licash_wallet::{timer, Transport, Wallet};
+use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard};
 
 use crate::views::Failure;
 
@@ -146,8 +149,13 @@ fn busy() -> Failure {
     }
 }
 
+/// How long a call that changes a contract's course waits for what drives
+/// the contracts: each round does, for the seconds it takes to look at them,
+/// and an opening or one resumed for the minutes it takes. Past it the call
+/// is told to wait, and made again.
+const DRIVING_WAIT: Duration = Duration::from_secs(90);
+
 /// The vaults of one open wallet: what drives them, and what it has seen.
-#[derive(Default)]
 pub struct Vaults {
     /// Held by whatever drives a contract (an opening, resuming), for as
     /// long as it does: what changes a contract's course waits for it.
@@ -157,9 +165,60 @@ pub struct Vaults {
     /// What stopped what drives the contracts last, if it did: for the
     /// worker to show, as the wallet has no log in a browser.
     trouble: RefCell<Option<String>>,
+    /// How long a call waits for `driving`.
+    wait: Duration,
+}
+
+impl Default for Vaults {
+    fn default() -> Self {
+        Self::waiting(DRIVING_WAIT)
+    }
 }
 
 impl Vaults {
+    /// Vaults whose calls wait `wait` at most for what drives the contracts.
+    pub fn waiting(wait: Duration) -> Self {
+        Self {
+            driving: Arc::default(),
+            seen: Cell::default(),
+            trouble: RefCell::default(),
+            wait,
+        }
+    }
+
+    /// What drives the contracts, waited for, up to the time a call has:
+    /// a round that looks at them is over in seconds, and a call made as it
+    /// ran is not to be told to try again for it.
+    async fn hold(&self) -> Result<MutexGuard<'_, ()>, Failure> {
+        let first = select(
+            Box::pin(self.driving.lock()),
+            Box::pin(timer::sleep(self.wait)),
+        )
+        .await;
+        match first {
+            Either::Left((held, _)) => Ok(held),
+            Either::Right(_) => Err(busy()),
+        }
+    }
+
+    /// As [`Vaults::hold`], for a driver that goes on in the background.
+    #[cfg_attr(
+        not(all(target_family = "wasm", target_os = "unknown")),
+        allow(dead_code)
+    )]
+    async fn hold_owned(&self) -> Result<OwnedMutexGuard<()>, Failure> {
+        let driving = Arc::clone(&self.driving);
+        let first = select(
+            Box::pin(driving.lock_owned()),
+            Box::pin(timer::sleep(self.wait)),
+        )
+        .await;
+        match first {
+            Either::Left((held, _)) => Ok(held),
+            Either::Right(_) => Err(busy()),
+        }
+    }
+
     /// The chain's height as last seen, or the last block the wallet looked
     /// in: 0 if neither is known.
     pub fn tip<T: Transport>(&self, wallet: &Wallet<T>) -> u32 {
@@ -239,19 +298,22 @@ impl Vaults {
     }
 
     /// Consent to exit contracts ending, her notes paid out to `address`.
-    pub fn consent_to_exit<T: Transport>(
+    pub async fn consent_to_exit<T: Transport>(
         &self,
         wallet: &Wallet<T>,
         address: &str,
         exit_margin: Option<u32>,
     ) -> Result<exits::ExitConsent, Failure> {
-        let _driving = self.driving.try_lock().map_err(|_| busy())?;
+        let _driving = self.hold().await?;
         let margin = exit_margin.unwrap_or(exits::DEFAULT_EXIT_MARGIN);
         Ok(exits::consent_to(wallet, address, margin)?)
     }
 
-    pub fn revoke_exit_consent<T: Transport>(&self, wallet: &Wallet<T>) -> Result<(), Failure> {
-        let _driving = self.driving.try_lock().map_err(|_| busy())?;
+    pub async fn revoke_exit_consent<T: Transport>(
+        &self,
+        wallet: &Wallet<T>,
+    ) -> Result<(), Failure> {
+        let _driving = self.hold().await?;
         Ok(exits::revoke(wallet.path())?)
     }
 
@@ -264,25 +326,25 @@ impl Vaults {
     }
 
     /// Give up forcing contract `id` closed: only while it is `Claimed`.
-    pub fn give_up_recovery<T: Transport>(
+    pub async fn give_up_recovery<T: Transport>(
         &self,
         wallet: &Wallet<T>,
         id: &str,
     ) -> Result<(), Failure> {
-        let _driving = self.driving.try_lock().map_err(|_| busy())?;
+        let _driving = self.hold().await?;
         let id = stages::contract_id(id)?;
         holder::recovery::give_up(wallet, wallet.path(), &id).map_err(failed)
     }
 
     /// Let forcing contract `id` closed pay up to `sats` in all for
     /// publishing its claim.
-    pub fn allow_publication_fee<T: Transport>(
+    pub async fn allow_publication_fee<T: Transport>(
         &self,
         wallet: &Wallet<T>,
         id: &str,
         sats: u64,
     ) -> Result<(), Failure> {
-        let _driving = self.driving.try_lock().map_err(|_| busy())?;
+        let _driving = self.hold().await?;
         let id = stages::contract_id(id)?;
         holder::recovery::allow_publication_fee(wallet.path(), &id, sats).map_err(failed)
     }
@@ -302,7 +364,7 @@ impl Vaults {
         chain: &C,
         id: &str,
     ) -> Result<String, Failure> {
-        let _driving = self.driving.try_lock().map_err(|_| busy())?;
+        let _driving = self.hold().await?;
         Ok(stages::close(wallet, chain, id).await?)
     }
 
@@ -315,7 +377,7 @@ impl Vaults {
         id: &str,
         trial: stages::DisputeTrial,
     ) -> Result<stages::Recovery, Failure> {
-        let _driving = self.driving.try_lock().map_err(|_| busy())?;
+        let _driving = self.hold().await?;
         Ok(stages::force_close(wallet, chain, id, trial).await?)
     }
 }
@@ -356,9 +418,7 @@ mod background {
             check(&gates)?;
             let (hub, terms) = contracts::contracting_hub(&wallet, hub)?;
             let ask = ask_of(terms.range.min_blocks, &asked)?;
-            let driving = Arc::clone(&self.driving)
-                .try_lock_owned()
-                .map_err(|_| busy())?;
+            let driving = self.hold_owned().await?;
             let path = wallet.path().to_owned();
             let known: HashSet<[u8; 32]> = holder::list(&path)
                 .map_err(failed)?
@@ -458,8 +518,15 @@ mod background {
         }
     }
 
-    /// Whether the browser agreed to keep the origin's storage: asked once,
-    /// and then it is known, as `navigator.storage.persist()` answers.
+    /// How long the browser is waited on to agree to keep the storage, where
+    /// the worker may ask it (a prompt is the person's to answer).
+    const PERSIST_WAIT: Duration = Duration::from_secs(20);
+
+    /// Whether the browser keeps the origin's storage: what
+    /// `navigator.storage.persisted()` says, which a worker may read. The
+    /// asking is the page's (`web.tsx` asks at its start, and before it
+    /// opens a vault): Chromium's workers have no `persist()`, and where one
+    /// has it (Firefox's) it is asked here, a prompt waited on for a while.
     pub async fn persisted() -> bool {
         use js_sys::{Function, Promise, Reflect};
         use wasm_bindgen::JsCast;
@@ -484,7 +551,12 @@ mod background {
         if ask(&storage, "persisted").await == Some(true) {
             return true;
         }
-        ask(&storage, "persist").await == Some(true)
+        let asked = Box::pin(ask(&storage, "persist"));
+        let first = select(asked, Box::pin(timer::sleep(PERSIST_WAIT))).await;
+        match first {
+            Either::Left((granted, _)) => granted == Some(true),
+            Either::Right(_) => false,
+        }
     }
 
     /// Whether the worker has Web Locks.
@@ -621,10 +693,16 @@ mod tests {
         let id = "00".repeat(32);
         assert!(vaults.inspection(&wallet, "not an id").is_err());
         assert!(vaults.safety(&wallet, &id, None, None).is_err());
-        assert!(vaults.give_up_recovery(&wallet, &id).is_err());
-        assert!(vaults.allow_publication_fee(&wallet, &id, 1_000).is_err());
+        assert!(vaults.give_up_recovery(&wallet, &id).await.is_err());
+        assert!(vaults
+            .allow_publication_fee(&wallet, &id, 1_000)
+            .await
+            .is_err());
         let address = wallet.fallback_address().unwrap().to_string();
-        let error = vaults.consent_to_exit(&wallet, &address, None).unwrap_err();
+        let error = vaults
+            .consent_to_exit(&wallet, &address, None)
+            .await
+            .unwrap_err();
         assert!(matches!(error, Failure::Invalid { .. }), "{error}");
         // The quote of a hub the wallet does not use.
         let error = vaults
@@ -632,17 +710,31 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("no hub you use"), "{error}");
-        // What drives a contract holds up what changes its course.
+        // What drives a contract holds up what changes its course, for
+        // as long as a call waits, then it is told to wait.
+        let vaults = Vaults::waiting(Duration::from_millis(50));
         let held = Arc::clone(&vaults.driving).try_lock_owned().unwrap();
         for held_up in [
-            vaults.consent_to_exit(&wallet, &address, None).map(drop),
-            vaults.revoke_exit_consent(&wallet),
-            vaults.give_up_recovery(&wallet, &id),
-            vaults.allow_publication_fee(&wallet, &id, 1),
+            vaults
+                .consent_to_exit(&wallet, &address, None)
+                .await
+                .map(drop),
+            vaults.revoke_exit_consent(&wallet).await,
+            vaults.give_up_recovery(&wallet, &id).await,
+            vaults.allow_publication_fee(&wallet, &id, 1).await,
         ] {
             assert!(matches!(held_up, Err(Failure::Pending { .. })));
         }
         drop(held);
+        // Released within it, the call is made, and answers as it would.
+        let vaults = Vaults::waiting(Duration::from_secs(30));
+        let held = Arc::clone(&vaults.driving).try_lock_owned().unwrap();
+        let (answer, ()) = tokio::join!(vaults.give_up_recovery(&wallet, &id), async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            drop(held);
+        });
+        let error = answer.unwrap_err();
+        assert!(!matches!(error, Failure::Pending { .. }), "{error}");
     }
 
     #[test]

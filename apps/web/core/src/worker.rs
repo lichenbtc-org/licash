@@ -209,6 +209,11 @@ impl Worker {
             let birthday = metadata::setting(SETTINGS, "birthday").ok().flatten();
             self.birthday = birthday.and_then(|b| b.parse().ok());
         }
+        // A page reloaded resumes an opening from its last step.
+        #[cfg(feature = "vaults")]
+        if let Some(wallet) = self.wallet.clone() {
+            crate::vault::carry_on(wallet, self.chain_base(), crate::vault::enabled());
+        }
     }
 
     fn close(&mut self) {
@@ -299,6 +304,8 @@ pub async fn storage() -> String {
         return storage.name().into();
     }
     console_error_panic_hook::set_once();
+    #[cfg(feature = "vaults")]
+    crate::vault::install();
     // Initialize SQLite's built-in memory VFS before making OPFS default.
     unsafe { sqlite_wasm_rs::sqlite3_initialize() };
     let cfg = OpfsSAHPoolCfgBuilder::new()
@@ -322,7 +329,13 @@ pub fn state() -> JsValue {
 
 #[wasm_bindgen]
 pub async fn call(method: String, args: JsValue) -> Result<JsValue, JsValue> {
-    let _busy = BUSY.lock().await;
+    // A vault's fold and force close take about 40 s: held off other calls,
+    // the wallet would be of no use meanwhile. The vaults serialize their own.
+    let _busy = if keeps_wallet_free(&method) {
+        None
+    } else {
+        Some(BUSY.lock().await)
+    };
     let result = match from_js(&args) {
         Ok(args) => dispatch(&method, args).await,
         Err(error) => Err(error),
@@ -330,6 +343,18 @@ pub async fn call(method: String, args: JsValue) -> Result<JsValue, JsValue> {
     result
         .map(|value| to_js(&value))
         .map_err(|error| to_js(&error.json()))
+}
+
+/// Whether the call `method` runs without holding the worker's lock: those
+/// of a vault that take a long while (its close and force close).
+fn keeps_wallet_free(method: &str) -> bool {
+    #[cfg(feature = "vaults")]
+    return matches!(method, "close_contract" | "force_close_contract");
+    #[cfg(not(feature = "vaults"))]
+    {
+        let _ = method;
+        false
+    }
 }
 
 /// One round: what is under way finished, the hubs and the mailbox looked
@@ -372,6 +397,11 @@ async fn round_of_the_wallet() {
     follow_payouts(&wallet).await;
     run_cold(&wallet).await;
     top_up_bridges(&wallet).await;
+    #[cfg(feature = "vaults")]
+    {
+        let base = WORKER.with_borrow(Worker::chain_base);
+        crate::vault::carry_on(wallet.clone(), base, crate::vault::enabled());
+    }
     write_balance_down(&wallet);
 }
 
@@ -1116,6 +1146,21 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
     let providers = || WORKER.with_borrow(Worker::provider_list);
     let deploy = || WORKER.with_borrow(|worker| worker.deploy_hubs.clone());
     let nostr = || WORKER.with_borrow(|worker| worker.nostr.clone());
+    // The vaults' calls, as their module answers them: refused while the page
+    // may not open vaults ([`crate::vault::enabled`]).
+    #[cfg(feature = "vaults")]
+    if crate::vault::dispatch::is_call(method) {
+        let base = WORKER.with_borrow(Worker::chain_base);
+        let opfs = matches!(storage_mode()?.as_ref(), Storage::Opfs(_));
+        let (value, changes) =
+            crate::vault::call(w()?, base, opfs, crate::vault::enabled(), method, args)
+                .await
+                .expect("a vault call")?;
+        if changes {
+            changed();
+        }
+        return Ok(value);
+    }
     calls! {
         "state" false () => WORKER.with_borrow(Worker::state);
         "configure" true (hubs: Vec<String>, providers: Vec<String>, relays: Option<Vec<String>>, chain: Option<String>) =>

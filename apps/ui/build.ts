@@ -1,6 +1,7 @@
 // Build the view for the desktop app and the web page: `bun run build.ts
-// [desktop|web|pages|mock]...`, into dist/<target>, its index, script and
-// style. `pages` is the web page for GitHub Pages (docs/web.md): the web
+// [desktop|web|pages|web-vaults|mock]...`, into dist/<target>, its index,
+// script and style. `web-vaults` is the web page over the wasm package built
+// with the vaults (apps/web/core/pkg-vaults), for the vaults' test alone. `pages` is the web page for GitHub Pages (docs/web.md): the web
 // build with licash-web-serve's policy in a meta tag, as Pages sets no
 // headers. `mock` is the screenshot harness's page (test/shots), not shipped.
 //
@@ -14,7 +15,11 @@ import { pagesPolicy, withPolicy } from "./csp";
 import { parseRecommended } from "./src/recommended-hubs";
 
 const wasmFiles = ["licash_web.js", "licash_web_bg.wasm"];
-const wasmPackage = "../web/core/pkg";
+// What a build of the wasm package with the vaults has besides: the garbling
+// workers' script, which the worker starts. Copied where the package has it.
+const optionalWasmFiles = ["garble-worker.js"];
+const wasmPackages: Record<string, string> = { "web-vaults": "../web/core/pkg-vaults" };
+const wasmPackageOf = (target: string) => wasmPackages[target] ?? "../web/core/pkg";
 
 // Preact's generic renderer ships a raw HTML fast path. The web wallet
 // only renders nodes and text. Disable that branch in the pinned build,
@@ -50,16 +55,19 @@ const example = { mutinynet: [{ url: "https://hub.example.org", name: "hub.examp
 
 const targets = process.argv.slice(2);
 for (const target of targets.length ? targets : ["desktop"]) {
-  if (target !== "desktop" && target !== "web" && target !== "pages" && target !== "mock") {
-    console.error(`Unknown build target: ${target}. Choose desktop, web, pages or mock.`);
+  if (target !== "desktop" && target !== "web" && target !== "pages" && target !== "web-vaults" && target !== "mock") {
+    console.error(`Unknown build target: ${target}. Choose desktop, web, pages, web-vaults or mock.`);
     process.exit(1);
   }
-  const web = target === "web" || target === "pages";
+  const web = target === "web" || target === "pages" || target === "web-vaults";
+  const wasmPackage = wasmPackageOf(target);
   if (web && !(await Promise.all(wasmFiles.map((file) => Bun.file(`${wasmPackage}/${file}`).exists()))).every(Boolean)) {
     console.error("WebAssembly package missing. Run apps/web/core/build.sh from the repository root.");
     process.exit(1);
   }
   const out = `dist/${target}`;
+  // The optional files of the wasm package this build copied.
+  const present: string[] = [];
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   const built = await Bun.build({
@@ -100,7 +108,12 @@ for (const target of targets.length ? targets : ["desktop"]) {
       process.exit(1);
     }
     for (const file of wasmFiles) await cp(`${wasmPackage}/${file}`, `${out}/${file}`);
-    for (const file of ["app.js", "worker.js", "licash_web.js"]) {
+    for (const file of optionalWasmFiles) {
+      if (!(await Bun.file(`${wasmPackage}/${file}`).exists())) continue;
+      await cp(`${wasmPackage}/${file}`, `${out}/${file}`);
+      present.push(file);
+    }
+    for (const file of ["app.js", "worker.js", "licash_web.js", ...present]) {
       const source = await readFile(`${out}/${file}`, "utf8");
       if (/innerHTML|\beval\s*\(|\bnew\s+Function\b/.test(source)) {
         console.error(`${out}/${file} contains a code path incompatible with the web wallet CSP.`);
@@ -112,5 +125,5 @@ for (const target of targets.length ? targets : ["desktop"]) {
   else await cp("index.html", `${out}/index.html`);
   await cp("src/style.css", `${out}/style.css`);
   await cp("icon.svg", `${out}/icon.svg`);
-  console.log(`${out}: ${web ? ["app.js", "worker.js", ...wasmFiles].join(", ") : "app.js"}`);
+  console.log(`${out}: ${web ? ["app.js", "worker.js", ...wasmFiles, ...present].join(", ") : "app.js"}`);
 }

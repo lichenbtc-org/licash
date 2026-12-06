@@ -225,16 +225,21 @@ where
         "exit_consent" => answer(vaults.exit_consent(wallet)?, false),
         "consent_to_exit" => {
             let (address, exit_margin) = args!(address: String, exit_margin: Option<u32>);
-            answer(vaults.consent_to_exit(wallet, &address, exit_margin)?, true)
+            answer(
+                vaults
+                    .consent_to_exit(wallet, &address, exit_margin)
+                    .await?,
+                true,
+            )
         }
-        "revoke_exit_consent" => answer(vaults.revoke_exit_consent(wallet)?, true),
+        "revoke_exit_consent" => answer(vaults.revoke_exit_consent(wallet).await?, true),
         "give_up_recovery" => {
             let id = args!(id: String);
-            answer(vaults.give_up_recovery(wallet, &id)?, true)
+            answer(vaults.give_up_recovery(wallet, &id).await?, true)
         }
         "allow_publication_fee" => {
             let (id, sats) = args!(id: String, sats: u64);
-            answer(vaults.allow_publication_fee(wallet, &id, sats)?, true)
+            answer(vaults.allow_publication_fee(wallet, &id, sats).await?, true)
         }
         "recoveries" => answer(vaults.recoveries(wallet)?, false),
         "paid_contracts" => answer(vaults.paid_contracts(wallet)?, false),
