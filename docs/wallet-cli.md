@@ -674,7 +674,11 @@ their onion services.
 apps to pay and be paid through Nostr Wallet Connect. `bridge add URL`
 registers the wallet's account there, with `--pairing CODE` at a bridge
 for its owner only; added again after a restore, it finds the same
-account. A bridge's URL is of HTTPS, an onion service or this machine:
+account. `bridge adopt [--relay URL]` has the wallet choose one instead
+and keep it, never moving it: the bridge it keeps, else one of the open
+bridges `discover --bridges` finds that already holds its account (as
+after a restore), else one at a trusted hub with the lowest fee
+([how](bridge.md#how-a-wallet-chooses-a-bridge)). A bridge's URL is of HTTPS, an onion service or this machine:
 plain HTTP across a network, where anyone on the way could answer in the
 bridge's stead and take a top-up, takes `--allow-http`. `bridge top-up AMOUNT --bridge URL` pays the account from the hub
 holding the most, `bridge withdraw AMOUNT` pays it back, and `bridge rules

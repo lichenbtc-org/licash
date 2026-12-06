@@ -1524,7 +1524,8 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             return onchain::run(&wallet, chain, command, json).await;
         }
         Command::Bridge { command } => {
-            return bridge::run(&wallet, command, json).await;
+            let route = route(tor, cli.proxy.as_deref())?;
+            return bridge::run(&wallet, route, command, json).await;
         }
         Command::Device { command } => {
             return device::run(&wallet, command, json).await;

@@ -8,7 +8,7 @@ use licash_api::bridge::{
     Account, Activity, Budget, Connect, Connection, Direction, Period, Permission, State,
 };
 use licash_transport::Http;
-use licash_wallet::{AddedBridge, BridgeRules, BridgeTopUp, Msat, Wallet};
+use licash_wallet::{AddedBridge, BridgeCandidate, BridgeRules, BridgeTopUp, Msat, Wallet};
 use serde_json::json;
 
 use crate::{say, show, show_qr};
@@ -26,6 +26,23 @@ pub enum BridgeCommand {
         /// anyone on the way can answer in its stead: never for real money.
         #[arg(long)]
         allow_http: bool,
+    },
+    /// Let the wallet choose its bridge, and keep it: the one it keeps
+    /// already; else one it already has an account at, as after a restore;
+    /// else, of the open bridges found on Nostr, one at a hub it trusts,
+    /// then the lowest fee. Never moves a bridge kept: `bridge remove`
+    /// first, to choose again. `bridge add` adds a private bridge, or one
+    /// of your own choice.
+    Adopt {
+        /// A relay to look on, such as `wss://relay.example`. Repeat it, or
+        /// separate relays with commas [default: as `discover`].
+        #[arg(
+            long = "relay",
+            value_name = "URL",
+            env = "LICASH_WALLET_RELAYS",
+            value_delimiter = ','
+        )]
+        relays: Vec<String>,
     },
     /// The bridges added.
     List,
@@ -178,8 +195,39 @@ fn which(wallet: &Wallet<Http>, url: Option<String>) -> anyhow::Result<String> {
     }
 }
 
-pub async fn run(wallet: &Wallet<Http>, command: BridgeCommand, json: bool) -> anyhow::Result<()> {
+pub async fn run(
+    wallet: &Wallet<Http>,
+    route: licash_nostr::Route,
+    command: BridgeCommand,
+    json: bool,
+) -> anyhow::Result<()> {
     match command {
+        BridgeCommand::Adopt { relays } => {
+            // Nothing is looked for where a bridge is kept already.
+            let candidates = match wallet.bridges()?.is_empty() {
+                true => {
+                    let relays =
+                        crate::discovery_relays(relays, Some(wallet), wallet.network(), &route)?;
+                    licash_nostr::wallet::bridges_found(wallet, &relays, &route)
+                        .await?
+                        .into_iter()
+                        .map(|b| BridgeCandidate {
+                            url: b.url,
+                            at_trusted_hub: b.at_trusted_hub,
+                        })
+                        .collect()
+                }
+                false => Vec::new(),
+            };
+            let (adopted, account) = wallet.adopt_bridge(&candidates).await?;
+            let mut text = vec![format!("keeping {}", adopted.url), bridge_text(&adopted)];
+            let mut shown = bridge_json(&adopted);
+            if let Some(account) = &account {
+                text.push(account_text(account));
+                shown["account"] = json!(account);
+            }
+            show(json, shown, text.join("\n"));
+        }
         BridgeCommand::Add {
             url,
             pairing,

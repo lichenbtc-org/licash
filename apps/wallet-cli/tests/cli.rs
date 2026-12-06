@@ -1074,6 +1074,66 @@ fn open_bridges_announced_on_nostr_are_found_those_at_trusted_hubs_first() {
 }
 
 #[test]
+fn a_wallet_chooses_its_bridge_finds_its_account_again_and_keeps_it() {
+    use licash_nostr::{Announcement, Announcer, Role, Route};
+    let (a, b) = (Server::start(FEE), Server::start(FEE));
+    let provider = |hub: &Server| {
+        let node = std::sync::Arc::new(licash_lightning::fake::Fake::new());
+        node.tip(hub.height(), [0; 32]);
+        Swaps::receiving(&[hub], 1_000, node)
+    };
+    let (via_a, via_b) = (provider(&a), provider(&b));
+    let (at_a, at_b) = (
+        Bridged::start(&a, true, via_a.url()),
+        Bridged::start(&b, true, via_b.url()),
+    );
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_relay, relay) = support::relay(&runtime);
+    let relays = [relay];
+    for bridged in [&at_b, &at_a] {
+        let announcement = Announcement {
+            urls: vec![bridged.url()],
+            network: "regtest".into(),
+            name: Some("bridge".into()),
+        };
+        let secret = bridged.bridge.keys().secret_key().to_secret_bytes();
+        runtime.block_on(async {
+            let announcer = Announcer::new(&secret, Role::Bridge, &relays, &Route::Direct)
+                .await
+                .unwrap();
+            announcer.announce(&announcement).await.unwrap();
+        });
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = party(dir.path(), "alice", Some(&a));
+    let adopt = ["bridge", "adopt", "--relay", &relays[0]];
+
+    // An account at the bridge at the other hub, forgotten since: found
+    // again before the one at her hub, where none is made by asking.
+    ok(wallet(&alice, &["bridge", "add", &at_b.url()], None));
+    ok(wallet(&alice, &["bridge", "remove", &at_b.url()], None));
+    let restored = json(&alice, &adopt);
+    assert_eq!(restored["url"], at_b.url().as_str(), "{restored}");
+    assert_eq!(at_b.bridge.status().unwrap().accounts, 1);
+    assert_eq!(at_a.bridge.status().unwrap().accounts, 0);
+    // Kept, never moved: asking no relay, and nothing at the one at her hub.
+    let again = json(&alice, &["bridge", "adopt", "--relay", "ws://127.0.0.1:1"]);
+    assert_eq!(again["url"], at_b.url().as_str(), "{again}");
+    assert!(again.get("account").is_none(), "{again}");
+    assert_eq!(
+        json(&alice, &["bridge", "list"]).as_array().unwrap().len(),
+        1
+    );
+
+    // Another wallet with no account anywhere: the one at its hub.
+    let (bob, _) = party(dir.path(), "bob", Some(&a));
+    let chosen = json(&bob, &adopt);
+    assert_eq!(chosen["url"], at_a.url().as_str(), "{chosen}");
+    assert_eq!(at_a.bridge.status().unwrap().accounts, 1);
+    assert_eq!(at_b.bridge.status().unwrap().accounts, 1);
+}
+
+#[test]
 fn bridges_are_discovered_on_the_relays_the_wallets_hubs_name_without_one_given() {
     use licash_nostr::{Announcement, Announcer, Role, Route};
     let runtime = tokio::runtime::Runtime::new().unwrap();

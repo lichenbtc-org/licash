@@ -1542,8 +1542,13 @@ fn a_phone_finds_the_open_bridges_announced_those_at_its_hubs_first() {
     assert!(found[0].addresses);
     // Not added by finding it; once added, found no more.
     assert_eq!(phone.bridges().unwrap(), []);
-    let added = phone.add_bridge(found[0].url.clone(), None, false).unwrap();
+    // Chosen by the wallet: the one at her hub, with no account elsewhere.
+    let added = phone.adopt_bridge(Vec::new()).unwrap();
+    assert_eq!(added.url, at_hers);
     assert!(added.open);
+    // Kept, never moved: the one at the other hub is not taken instead.
+    assert_eq!(phone.adopt_bridge(Vec::new()).unwrap(), added);
+    assert_eq!(phone.bridges().unwrap(), vec![added.clone()]);
     let found = phone.find_bridges(Vec::new()).unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].url, elsewhere);

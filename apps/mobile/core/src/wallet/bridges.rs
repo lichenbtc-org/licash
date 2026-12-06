@@ -254,6 +254,31 @@ pub async fn add<T: Transport>(
     Ok(shown(&added))
 }
 
+/// Keep the bridge [`licash_wallet::Wallet::adopt_bridge`] chooses of
+/// `found`: the one kept already, if any, else one the wallet has an
+/// account at, else the best of them. A Lightning Address is named as
+/// [`add`] does, where the account is new to the owner.
+pub async fn adopt<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    found: &[FoundBridge],
+    random: impl FnMut() -> u32,
+) -> Result<Bridge, LicashError> {
+    let candidates: Vec<_> = found
+        .iter()
+        .map(|b| licash_wallet::BridgeCandidate {
+            url: b.url.clone(),
+            at_trusted_hub: b.trusted_hub,
+        })
+        .collect();
+    let (added, account) = wallet.adopt_bridge(&candidates).await?;
+    if let Some(account) = account {
+        if added.info.lightning_address.is_some() && account.lightning_address.is_none() {
+            name_address(wallet, &added.url, random).await;
+        }
+    }
+    Ok(shown(&added))
+}
+
 /// Name the account at the bridge at `url` at random, another name tried
 /// should one be taken; nothing if none is given.
 pub async fn name_address<T: Transport>(
@@ -603,6 +628,26 @@ impl Wallet {
         self.operation(add(&self.wallet, &url, pairing, allow_http, random))
     }
 
+    /// Keep a bridge, chosen by the wallet and kept, never moved: the one it
+    /// keeps already, else one it has an account at ([`Wallet::find_bridges`]
+    /// on `relays` and the hubs' lists, as after a restore), else the best
+    /// found, at a trusted hub, of the lowest fee. Refused if none qualifies:
+    /// [`Wallet::add_bridge`] adds one by its URL, as a private bridge.
+    pub fn adopt_bridge(&self, relays: Vec<String>) -> Result<Bridge, LicashError> {
+        let _timed = crate::log::timed("adopt_bridge");
+        let kept = self.wallet.bridges()?;
+        // Asked nothing of the network where one is kept.
+        let found = match kept.is_empty() {
+            true => self.discover_bridges(relays)?,
+            false => Vec::new(),
+        };
+        let random = || {
+            use rand_core::{OsRng, RngCore};
+            OsRng.next_u32()
+        };
+        self.operation(adopt(&self.wallet, &found, random))
+    }
+
     /// Name the account at the bridge at `url` at random, another name
     /// tried should one be taken; nothing if none is given.
     fn name_address(&self, url: &str) {
@@ -621,6 +666,10 @@ impl Wallet {
     /// Adding one is [`Wallet::add_bridge`], the owner's call.
     pub fn find_bridges(&self, relays: Vec<String>) -> Result<Vec<FoundBridge>, LicashError> {
         let _timed = crate::log::timed("find_bridges");
+        self.discover_bridges(relays)
+    }
+
+    fn discover_bridges(&self, relays: Vec<String>) -> Result<Vec<FoundBridge>, LicashError> {
         let mut asked = licash_nostr::wallet::hub_relays(&self.wallet)?;
         for relay in relays {
             let relay = relay.trim().to_owned();
