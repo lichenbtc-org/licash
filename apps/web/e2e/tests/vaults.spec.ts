@@ -264,3 +264,118 @@ test("a vault is forced closed: its fees are checked, its claim made, and its re
     await context.close();
   }
 });
+
+// Losing the browser's storage (OPFS evicted, site data cleared) is not
+// losing a vault: the backup files carry it (the wallet's database holds its
+// vaults) and the web wallet restores it, from the encrypted files with the
+// words and from the full backup file alone, then carries it on: the second
+// restore closes it with the hub, which only a vault whole can do. A browser
+// context closed is storage lost, and the first never runs beside its copy.
+test("a vault survives losing the browser's storage: its backups restore it, and the restored wallet closes it with the hub", async ({ browser }) => {
+  test.setTimeout(45 * MINUTE);
+  const { statSync } = await import("node:fs");
+  const esplora = await serveEsplora();
+  const contexts: BrowserContext[] = [];
+  const fresh = async () => {
+    const made = await watched(browser);
+    contexts.push(made.context);
+    return made.page;
+  };
+  /** The wallet of a new browser, restored by `pick` on the restore page, reading Bitcoin through the stack's Esplora, on its vaults' page. */
+  const restored = async (page: Page, pick: () => Promise<void>) => {
+    await page.goto("/?vaults=test");
+    await page.getByTestId("tour-skip").click({ timeout: 15_000 });
+    const done = page.getByTestId("tour-done");
+    if (await done.isVisible()) await done.click();
+    await page.getByTestId("network-regtest").check();
+    await page.getByTestId("to-restore").click();
+    await page.getByTestId("to-restore-file").click();
+    await pick();
+    await page.getByTestId("hubs-done").click({ timeout: 2 * MINUTE });
+    await expect(page.getByTestId("home")).toBeVisible({ timeout: MINUTE });
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByTestId("to-network").click();
+    await page.getByTestId("to-bitcoin").click();
+    await page.getByTestId("chain").fill(ESPLORA);
+    await page.getByTestId("save-chain").click();
+    await expect(page.getByTestId("problem")).toHaveCount(0);
+    await page.getByRole("button", { name: "Home" }).click();
+    await page.getByTestId("to-money").click();
+    await page.getByTestId("to-vaults").click();
+    await expect(page.getByTestId("contract")).toHaveCount(1, { timeout: MINUTE });
+  };
+  const password = async (page: Page) => {
+    await page.getByTestId("password").fill(PASSWORD);
+    await page.getByTestId("password-repeat").fill(PASSWORD);
+  };
+  try {
+    const first = await fresh();
+    await fundedWallet(first);
+    await openedVault(first, false);
+
+    // Its words, its encrypted backup and its full backup file, saved while it protects.
+    await first.getByRole("button", { name: "Settings" }).click();
+    await first.getByTestId("to-backup").click();
+    await first.getByTestId("backup-words").click();
+    await first.getByTestId("show-words").click();
+    await expect(first.getByTestId("words").locator("li")).toHaveCount(24);
+    const words = (await first.getByTestId("words").locator("li").allTextContents()).join(" ");
+    await first.getByTestId("words-done").click();
+    await first.getByTestId("backup-files").click();
+    const encrypted = first.waitForEvent("download");
+    await first.getByTestId("backup-save-files").click();
+    const encryptedFile = test.info().outputPath("vault.lcb");
+    await (await encrypted).saveAs(encryptedFile);
+    await first.getByTestId("backup-done").click();
+    await first.getByTestId("backup-file").click();
+    const bundle = first.waitForEvent("download");
+    await first.getByTestId("backup-save").click();
+    const bundleFile = test.info().outputPath("vault.bundle");
+    await (await bundle).saveAs(bundleFile);
+    await first.getByTestId("backup-done").click();
+    const sizes = `encrypted backup ${statSync(encryptedFile).size} bytes, full backup file ${statSync(bundleFile).size} bytes`;
+    test.info().annotations.push({ type: "sizes", description: sizes });
+    console.log(`a vault's backups: ${sizes}`);
+    expect(problems).toEqual([]);
+
+    // The storage is lost: the full backup file alone restores the vault, protecting.
+    await contexts[0]!.close();
+    const second = await fresh();
+    await restored(second, async () => {
+      await password(second);
+      await second.getByTestId("restore-file-pick-input").setInputFiles(bundleFile);
+    });
+    await expect.poll(async () => (mine(1), await stood(second)), { timeout: 5 * MINUTE, intervals: [10_000] }).toBe("Protecting");
+
+    // Lost again: the encrypted files and the words restore it, and it is closed with the hub.
+    await contexts[1]!.close();
+    const third = await fresh();
+    await restored(third, async () => {
+      await third.getByTestId("restore-files-pick-input").setInputFiles(encryptedFile);
+      await third.getByTestId("restore-files-words").fill(words);
+      await third.getByTestId("restore-files-find").click();
+      await expect(third.getByTestId("restore-files-go")).toBeVisible({ timeout: MINUTE });
+      await password(third);
+      await third.getByTestId("restore-files-go").click();
+    });
+    await expect.poll(async () => (mine(1), await stood(third)), { timeout: 5 * MINUTE, intervals: [10_000] }).toBe("Protecting");
+    const vault = third.getByTestId("contract");
+    await vault.getByTestId("contract-toggle").click();
+    const reserve = sats((await vault.getByTestId("contract-reserve").textContent()) ?? "");
+    expect(reserve).toBeGreaterThan(0);
+    await third.getByTestId("close-contract").click();
+    await third.getByTestId("end-close").click();
+    await expect(third.getByTestId("end-close")).toHaveCount(0, { timeout: 4 * MINUTE });
+    await expect(third.getByTestId("problem")).toHaveCount(0);
+    await expect
+      .poll(async () => (mine(1), await stood(third)), { timeout: 5 * MINUTE, intervals: [10_000] })
+      .toMatch(/^(Ended|gone)$/);
+    await expect
+      .poll(async () => (mine(1), sats(await onchain(third))), { timeout: 5 * MINUTE, intervals: [10_000] })
+      .toBeGreaterThanOrEqual(reserve);
+    await untroubled(third);
+  } finally {
+    esplora.close();
+    for (const context of contexts) await context.close().catch(() => {});
+  }
+});

@@ -12,10 +12,19 @@
 //! its file alone) and blanked from the one installed. A file is verified
 //! whole, in the scratch, before anything is written.
 //!
-//! Vaults (contracts) are not run by the web wallet: a backup that holds
-//! any is refused, to be restored where they can be.
+//! Vaults (contracts) are in the wallet's database (its `contracts` tables),
+//! which a backup holds whole, so a build that runs them (the `vaults`
+//! feature) backs them up and restores them with it, as Android and the
+//! desktop app do: a state Android set apart as a blob of its own (`detached`)
+//! is put back from the blob's file among the ones given, and her consent to
+//! exit is not restored (it is given on the install it acts on). A build that
+//! does not run vaults refuses a backup that holds any, to be restored where
+//! they can be, as does any build one whose instances are kept in files
+//! (`contracts/`, `contracts-change`: older releases', which the browser's
+//! file system has no place for).
 
 use base64::{engine::general_purpose::STANDARD, Engine};
+use bitcoin::hashes::{sha256, Hash as _};
 use licash::address::OwnerKeys;
 use licash_mobile::{
     donations::Pinned,
@@ -204,39 +213,99 @@ fn snapshots(keys: &Keys, files: &[(String, Vec<u8>)]) -> Vec<(u64, usize, [u8; 
     found
 }
 
+/// The tables of contract states (`state`, by `id`) a snapshot may set apart.
+const DETACHABLE: [&str; 2] = ["contracts", "contract_recoveries"];
+
+/// Where the holder keeps her consent to exit (`holder::exit::revoke`'s
+/// table), which a restore drops: a test holds the name to the holder's.
+const EXIT_CONSENT: &str = "contract_exit_consent";
+
 /// The snapshot `bytes` opened whole and checked, apart from any file: it is
-/// of this wallet and network, holds no vault, and its database is the
-/// wallet's own, readable and sound. The scratch holds the database.
+/// of this wallet and network, its contract states set apart put back from
+/// their blobs among `folder`'s files, and its database is the wallet's own,
+/// readable and sound. The scratch holds the database.
 fn checked(
     scratch: &impl Scratch,
     keys: &Keys,
     network: &str,
     seed: &[u8; 32],
     bytes: &[u8],
+    folder: &[(String, Vec<u8>)],
 ) -> Result<snapshot::Unpacked, Failure> {
-    let unpacked = snapshot::unpack(keys, bytes, network, MOST_UNPACKED).map_err(invalid)?;
+    let mut unpacked = snapshot::unpack(keys, bytes, network, MOST_UNPACKED).map_err(invalid)?;
     if !unpacked.manifest.detached.is_empty() {
-        return Err(vaults());
+        let db = reattached(scratch, keys, &unpacked, folder)?;
+        unpacked.files.insert("wallet.sqlite".to_owned(), db);
     }
     verified(scratch, &unpacked.files, network, seed)?;
     Ok(unpacked)
 }
 
+/// The snapshot's database with the contract states it set apart put back,
+/// each from the blob of its digest among `folder`'s files, which must be the
+/// state the snapshot names: as the native restore does.
+fn reattached(
+    scratch: &impl Scratch,
+    keys: &Keys,
+    unpacked: &snapshot::Unpacked,
+    folder: &[(String, Vec<u8>)],
+) -> Result<Vec<u8>, Failure> {
+    let c = scratch.open(&unpacked.files["wallet.sqlite"])?;
+    for d in &unpacked.manifest.detached {
+        if !DETACHABLE.contains(&d.table.as_str()) {
+            return Err(Failure::invalid("a backup naming an unknown table"));
+        }
+        let sha: [u8; 32] = hex::decode(&d.sha256)
+            .ok()
+            .and_then(|sha| sha.try_into().ok())
+            .ok_or_else(|| Failure::invalid("a backup naming a bad digest"))?;
+        let name = keys.blob_name(&sha);
+        let (_, sealed) = folder.iter().find(|(n, _)| *n == name).ok_or_else(|| {
+            Failure::invalid("a contract's state missing from the backup's files")
+        })?;
+        let blob = keys.open(sealed).map_err(invalid)?;
+        if blob.kind != snapshot::BLOB
+            || blob.plain.len() as u64 != d.bytes
+            || sha256::Hash::hash(&blob.plain).to_byte_array() != sha
+        {
+            return Err(Failure::invalid(
+                "a contract's state that is not the one named",
+            ));
+        }
+        let id = hex::decode(&d.id).map_err(invalid)?;
+        let changed = c
+            .execute(
+                &format!("UPDATE {} SET state = ?1 WHERE id = ?2", d.table),
+                rusqlite::params![blob.plain, id],
+            )
+            .map_err(invalid)?;
+        if changed != 1 {
+            return Err(Failure::invalid("a contract's state of no contract"));
+        }
+    }
+    drop(c);
+    let db = scratch.read()?;
+    scratch.discard();
+    Ok(db)
+}
+
 /// A wallet's `files` apart from where they came from: of `network`, the
-/// wallet of `seed`, holding no vault, and its database readable and sound.
-/// The scratch holds the database.
+/// wallet of `seed`, holding no vault this build cannot run, and its database
+/// readable and sound. The scratch holds the database.
 fn verified(
     scratch: &impl Scratch,
     files: &BTreeMap<String, Vec<u8>>,
     network: &str,
     seed: &[u8; 32],
 ) -> Result<(), Failure> {
-    // Vaults live in files of their own, or in the database's tables.
+    // Instances kept in files of their own, by releases before: no place here.
     if files
         .keys()
         .any(|name| name == "contracts-change" || name.starts_with("contracts/"))
     {
-        return Err(vaults());
+        return Err(Failure::invalid(
+            "this backup holds vaults kept in files of an older version of the app, which the web wallet cannot restore: restore it in the Android or desktop app",
+        ));
     }
     let c = scratch.open(&files["wallet.sqlite"])?;
     let sound: String = c
@@ -270,7 +339,9 @@ fn verified(
     if found != network || address != owner.address().to_bytes().as_slice() {
         return Err(Failure::invalid("a backup of another wallet"));
     }
-    for table in ["contracts", "contract_recoveries"] {
+    // A build that runs no vault is not to hold one it would never carry on.
+    #[cfg(not(feature = "vaults"))]
+    for table in DETACHABLE {
         if !tables.iter().any(|t| t == table) {
             continue;
         }
@@ -278,16 +349,12 @@ fn verified(
             .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
             .map_err(invalid)?;
         if held > 0 {
-            return Err(vaults());
+            return Err(Failure::invalid(
+                "this backup holds vaults, which the web wallet cannot run: restore it in the Android or desktop app",
+            ));
         }
     }
     Ok(())
-}
-
-fn vaults() -> Failure {
-    Failure::invalid(
-        "this backup holds vaults, which the web wallet cannot run: restore it in the Android or desktop app",
-    )
 }
 
 /// The newest backup in `files` of the wallet of `seed` on `network` that
@@ -307,7 +374,7 @@ pub fn find(
         .collect::<std::collections::BTreeSet<_>>();
     let mut newer_unusable = 0;
     for (generation, i, _) in &found {
-        let checked = checked(scratch, &keys, network, seed, &files[*i].1);
+        let checked = checked(scratch, &keys, network, seed, &files[*i].1, &files);
         scratch.discard();
         match checked {
             Ok(unpacked) => {
@@ -353,7 +420,7 @@ pub fn restore(
         .into_iter()
         .find(|(g, ..)| *g == generation)
         .ok_or_else(|| Failure::invalid("no backup of that generation there"))?;
-    let unpacked = checked(scratch, &keys, network, seed, &files[i].1);
+    let unpacked = checked(scratch, &keys, network, seed, &files[i].1, &files);
     let unpacked = match unpacked {
         Ok(unpacked) => unpacked,
         Err(e) => {
@@ -373,8 +440,21 @@ fn restored_of(
 ) -> Result<Restored, Failure> {
     let db = {
         let c = scratch.open(&files["wallet.sqlite"])?;
-        c.execute_batch("PRAGMA secure_delete = ON; UPDATE meta SET seed = NULL; VACUUM")
+        c.execute_batch("PRAGMA secure_delete = ON; UPDATE meta SET seed = NULL")
             .map_err(invalid)?;
+        // Consent to exit is given on the install it acts on, not restored.
+        let consent: bool = c
+            .query_row(
+                "SELECT count(*) > 0 FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+                [EXIT_CONSENT],
+                |r| r.get(0),
+            )
+            .map_err(invalid)?;
+        if consent {
+            c.execute(&format!("DELETE FROM {EXIT_CONSENT}"), [])
+                .map_err(invalid)?;
+        }
+        c.execute_batch("VACUUM").map_err(invalid)?;
         drop(c);
         let db = scratch.read()?;
         scratch.discard();
@@ -423,7 +503,8 @@ pub fn export_bundle(
 
 /// The wallet of the state bundle `base64`, verified whole before the caller
 /// writes anything: it is of a network, holds a seed of its own that its
-/// address is of, holds no vault, and its database is readable and sound.
+/// address is of, holds no vault this build cannot run, and its database is
+/// readable and sound.
 /// The seed and the network it says, and what it restores.
 pub fn restore_bundle(
     scratch: &impl Scratch,
@@ -604,7 +685,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_of_another_wallet_network_or_altered_is_refused_and_vaults_are_said() {
+    fn a_file_of_another_wallet_network_or_altered_is_refused() {
         let made = export(&scratch(), &database(false), &making(None)).unwrap();
         let other = [8; 32];
         assert_eq!(
@@ -625,8 +706,11 @@ mod tests {
         }];
         assert_eq!(find(&scratch(), &altered, &SEED, NETWORK).unwrap(), None);
         assert!(restore(&scratch(), &altered, &SEED, NETWORK, 1_700_000_000_000).is_err());
+    }
 
-        // A vault in the database: said, never restored.
+    #[cfg(not(feature = "vaults"))]
+    #[test]
+    fn a_vault_in_the_database_is_said_and_never_restored_by_a_build_that_runs_none() {
         let held = {
             let (_dir, path) = opened(&database(true));
             let c = Connection::open(&path).unwrap();
@@ -637,6 +721,12 @@ mod tests {
             drop(c);
             std::fs::read(path).unwrap()
         };
+        let bundle =
+            snapshot::pack_bundle(&[("wallet.sqlite".to_owned(), held.clone())], NETWORK).unwrap();
+        assert!(restore_bundle(&scratch(), &STANDARD.encode(bundle))
+            .unwrap_err()
+            .to_string()
+            .contains("holds vaults"));
         let files = vec![("wallet.sqlite".to_owned(), held)];
         let plain = snapshot::pack(&files, NETWORK, 3, 9, Vec::new()).unwrap();
         let sealed = Keys::of(&SEED, NETWORK)
@@ -678,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn a_state_bundle_android_wrote_restores_and_one_with_vaults_or_no_seed_does_not() {
+    fn a_state_bundle_android_wrote_restores_and_one_with_kept_instances_or_no_seed_does_not() {
         let bundle = |files: &[(String, Vec<u8>)]| {
             STANDARD.encode(snapshot::pack_bundle(files, NETWORK).unwrap())
         };
@@ -687,27 +777,12 @@ mod tests {
         let (seed, _, restored) = restore_bundle(&scratch(), &ok).unwrap();
         assert_eq!(seed, SEED);
         assert!(!restored.db.windows(32).any(|w| w == SEED));
-        // Where vaults keep their state, or a wallet whose seed is kept elsewhere.
+        // Instances kept in files, or a wallet whose seed is kept elsewhere.
         let change = bundle(&[
             wallet.clone(),
             ("contracts-change".to_owned(), b"1".to_vec()),
         ]);
         assert!(restore_bundle(&scratch(), &change)
-            .unwrap_err()
-            .to_string()
-            .contains("holds vaults"));
-        let held = {
-            let (_dir, path) = opened(&wallet.1);
-            let c = Connection::open(&path).unwrap();
-            c.execute_batch(
-                "CREATE TABLE contracts (id BLOB PRIMARY KEY, state BLOB); INSERT INTO contracts VALUES (x'01', x'02');",
-            )
-            .unwrap();
-            drop(c);
-            std::fs::read(path).unwrap()
-        };
-        let vault = bundle(&[("wallet.sqlite".to_owned(), held)]);
-        assert!(restore_bundle(&scratch(), &vault)
             .unwrap_err()
             .to_string()
             .contains("holds vaults"));
@@ -721,5 +796,209 @@ mod tests {
         let mut altered = STANDARD.decode(&ok).unwrap();
         altered[600] ^= 1;
         assert!(restore_bundle(&scratch(), &STANDARD.encode(altered)).is_err());
+    }
+
+    /// A snapshot of `files`, sealed as Android seals one, as one staged file.
+    fn staged(files: &[(String, Vec<u8>)], detached: Vec<snapshot::Detached>) -> Staged {
+        let plain = snapshot::pack(files, NETWORK, 7, 9, detached).unwrap();
+        let sealed = Keys::of(&SEED, NETWORK)
+            .seal_with(SNAPSHOT, 7, [1; 4], [2; NONCE], &plain)
+            .unwrap();
+        Staged {
+            name: "s.lcb".into(),
+            base64: STANDARD.encode(sealed),
+        }
+    }
+
+    #[test]
+    fn a_contract_path_that_is_malformed_or_kept_in_a_file_is_refused() {
+        let id = "ab".repeat(32);
+        let wallet = ("wallet.sqlite".to_owned(), database(true));
+        for bad in [
+            format!("contracts/{}/1-0", "ab".repeat(31)),
+            format!("contracts/{}/1-0", "zz".repeat(32)),
+            format!("contracts/{id}/1-0.new"),
+            format!("contracts/{id}/{}", "f".repeat(129)),
+            format!("contracts/{id}/deeper/1-0"),
+            "contracts/1-0".to_owned(),
+            "contracts.sqlite".to_owned(),
+        ] {
+            assert!(!snapshot::allowed(std::path::Path::new(&bad)), "{bad}");
+            let files = [wallet.clone(), (bad.clone(), b"x".to_vec())];
+            let file = [staged(&files, Vec::new())];
+            assert_eq!(
+                find(&scratch(), &file, &SEED, NETWORK).unwrap(),
+                None,
+                "{bad}"
+            );
+            assert!(
+                restore(&scratch(), &file, &SEED, NETWORK, 7).is_err(),
+                "{bad}"
+            );
+            let bundle = snapshot::pack_bundle(&files, NETWORK).unwrap();
+            assert!(
+                restore_bundle(&scratch(), &STANDARD.encode(bundle)).is_err(),
+                "{bad}"
+            );
+        }
+        // Well formed, an older release's instance in a file: said, in any build.
+        let kept = [
+            wallet,
+            (format!("contracts/{id}/1-0"), b"instance".to_vec()),
+        ];
+        let said = find(&scratch(), &[staged(&kept, Vec::new())], &SEED, NETWORK).unwrap_err();
+        assert!(said.to_string().contains("holds vaults"), "{said}");
+    }
+
+    /// With the `vaults` feature: the wallet's database holding a vault
+    /// (`state` its machine's bytes), and her consent to exit if `consent`.
+    #[cfg(feature = "vaults")]
+    fn vaulted(state: &[u8], consent: bool) -> Vec<u8> {
+        let (_dir, path) = opened(&database(false));
+        licash_contracts::holder::seed_contract(&path, "https://hub.example", &Default::default())
+            .unwrap();
+        let c = Connection::open(&path).unwrap();
+        c.execute("UPDATE contracts SET state = ?1", [state])
+            .unwrap();
+        if consent {
+            c.execute(
+                "INSERT INTO contract_exit_consent (id, address, exit_margin, given_at) VALUES (1, 'bcrt1qexample', 6, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        drop(c);
+        std::fs::read(path).unwrap()
+    }
+
+    /// The vault of a database, as `list` and the store read it: its state
+    /// and whether her consent to exit is kept.
+    #[cfg(feature = "vaults")]
+    fn vault_of(db: &[u8]) -> (Vec<u8>, bool) {
+        let (_dir, path) = opened(db);
+        let c = Connection::open(&path).unwrap();
+        let state = c
+            .query_row("SELECT state FROM contracts", [], |r| r.get(0))
+            .unwrap();
+        drop(c);
+        let consent = licash_contracts::holder::exit::consent(&path).unwrap();
+        (state, consent.is_some())
+    }
+
+    #[cfg(feature = "vaults")]
+    #[test]
+    fn a_wallet_with_a_vault_is_backed_up_and_restored_with_it_by_a_file_and_a_bundle() {
+        let state = vec![0x5a; 300_000];
+        let db = vaulted(&state, true);
+        assert_eq!(vault_of(&db), (state.clone(), true));
+        let contacts = r#"[{"name":"Bob","code":"licash:x"}]"#;
+
+        // The backup file, as Android reads it: the vault in its database, no
+        // state set apart, the web's own seed in it for the file to open alone.
+        let made = export(&scratch(), &db, &making(Some(contacts))).unwrap();
+        assert_eq!(made.files.len(), 1);
+        let sealed = STANDARD.decode(&made.files[0].base64).unwrap();
+        let unpacked =
+            snapshot::unpack(&Keys::of(&SEED, NETWORK), &sealed, NETWORK, 1 << 30).unwrap();
+        assert!(unpacked.manifest.detached.is_empty());
+        assert_eq!(vault_of(&unpacked.files["wallet.sqlite"]).0, state);
+
+        // Restored here: the vault whole, her consent not, the seed blanked.
+        let found = find(&scratch(), &made.files, &SEED, NETWORK)
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.generation, 1_700_000_000_000);
+        let restored = restore(&scratch(), &made.files, &SEED, NETWORK, found.generation).unwrap();
+        assert_eq!(vault_of(&restored.db), (state.clone(), false));
+        assert_eq!(restored.contacts.as_deref(), Some(contacts));
+        assert!(!restored.db.windows(32).any(|w| w == SEED));
+        let (_dir, path) = opened(&restored.db);
+        let wallet = Wallet::open_with_seed(&path, &SEED, Fake::new(Chain::new(3))).unwrap();
+        licash_contracts::holder::validate_backup(&wallet, &path).unwrap();
+
+        // The state bundle, the same.
+        let bundle = export_bundle(&scratch(), &db, &making(None)).unwrap();
+        let tar = STANDARD.decode(&bundle.base64).unwrap();
+        let (_, files) = snapshot::unpack_bundle(&tar, 1 << 30).unwrap();
+        assert_eq!(vault_of(&files["wallet.sqlite"]).0, state);
+        let (seed, _, restored) = restore_bundle(&scratch(), &bundle.base64).unwrap();
+        assert_eq!(seed, SEED);
+        assert_eq!(vault_of(&restored.db), (state, false));
+    }
+
+    #[cfg(feature = "vaults")]
+    #[test]
+    fn a_state_android_set_apart_is_put_back_from_its_blob_and_nothing_else_is() {
+        let state = vec![0x33; 200_000];
+        let keys = Keys::of(&SEED, NETWORK);
+        let sha: [u8; 32] = sha256::Hash::hash(&state).to_byte_array();
+        let id: Vec<u8> = {
+            let (_dir, path) = opened(&vaulted(&state, false));
+            Connection::open(path)
+                .unwrap()
+                .query_row("SELECT id FROM contracts", [], |r| r.get(0))
+                .unwrap()
+        };
+        // As Android's snapshot has it: the state emptied in the database.
+        let emptied = {
+            let (_dir, path) = opened(&vaulted(&state, false));
+            Connection::open(&path)
+                .unwrap()
+                .execute("UPDATE contracts SET state = x''", [])
+                .unwrap();
+            std::fs::read(path).unwrap()
+        };
+        let detached = |table: &str| {
+            vec![snapshot::Detached {
+                table: table.to_owned(),
+                id: hex::encode(&id),
+                sha256: hex::encode(sha),
+                bytes: state.len() as u64,
+            }]
+        };
+        let blob = |plain: &[u8], kind: u8| Staged {
+            name: keys.blob_name(&sha),
+            base64: STANDARD.encode(keys.seal_with(kind, 0, [0; 4], [3; NONCE], plain).unwrap()),
+        };
+        let files = [("wallet.sqlite".to_owned(), emptied)];
+        let snap = |table: &str| staged(&files, detached(table));
+
+        let all = [snap("contracts"), blob(&state, snapshot::BLOB)];
+        assert_eq!(
+            find(&scratch(), &all, &SEED, NETWORK)
+                .unwrap()
+                .unwrap()
+                .generation,
+            7
+        );
+        let restored = restore(&scratch(), &all, &SEED, NETWORK, 7).unwrap();
+        assert_eq!(vault_of(&restored.db).0, state);
+
+        // Its blob missing, of another state, of another kind, or naming what
+        // is no table of states: not a backup that restores.
+        let refused = |all: &[Staged]| {
+            assert_eq!(find(&scratch(), all, &SEED, NETWORK).unwrap(), None);
+            assert!(restore(&scratch(), all, &SEED, NETWORK, 7).is_err());
+        };
+        refused(&[snap("contracts")]);
+        refused(&[snap("contracts"), blob(&[1; 200_000], snapshot::BLOB)]);
+        refused(&[snap("contracts"), blob(&state, snapshot::SNAPSHOT)]);
+        refused(&[snap("meta"), blob(&state, snapshot::BLOB)]);
+    }
+
+    #[cfg(feature = "vaults")]
+    #[test]
+    fn the_exit_consent_table_is_the_holders() {
+        // What a restore drops by name is what the holder's `revoke` drops.
+        let db = vaulted(b"s", true);
+        let (_dir, path) = opened(&db);
+        licash_contracts::holder::exit::revoke(&path).unwrap();
+        let c = Connection::open(&path).unwrap();
+        let held: i64 = c
+            .query_row(&format!("SELECT count(*) FROM {EXIT_CONSENT}"), [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(held, 0);
     }
 }

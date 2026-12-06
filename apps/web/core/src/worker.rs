@@ -879,6 +879,15 @@ async fn install(
             }
         }
     };
+    // Its vaults checked as the native restore checks them: a recovery this
+    // build cannot carry on is no backup of it, and nothing stays installed.
+    #[cfg(feature = "vaults")]
+    if let Err(error) = licash_contracts::holder::validate_backup(&wallet, Path::new(WALLET)) {
+        drop(wallet);
+        storage.delete(WALLET)?;
+        storage.delete(SETTINGS)?;
+        return Err(Failure::invalid(format!("{error:#}")));
+    }
     WORKER.with_borrow_mut(|worker| worker.opened(wallet, seed, Vec::new()));
     // What the backup kept beside the database: apart from it, never failing it.
     if let Some(contacts) = &restored.contacts {

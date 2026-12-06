@@ -50,6 +50,8 @@ tokio = { version = "1.54", features = ["sync"], optional = true }
 vaults = ["dep:anyhow", "dep:licash-contracts", "dep:tokio", "licash-mobile/vaults"]
 
 [dev-dependencies]
+# Seeds a vault in a wallet's file for the backups' tests (`--features vaults`).
+licash-contracts = { path = "../../contracts", default-features = false, features = ["testing"] }
 tempfile = "3"
 tokio = { version = "1.54", features = ["rt", "macros"] }
 
