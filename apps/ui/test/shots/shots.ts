@@ -49,7 +49,8 @@ for (const name of names) {
       page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
       try {
         await page.goto(`http://localhost:${server.port}/index.html?scenario=${name}`);
-        await page.locator("#app > *").first().waitFor();
+        // Mounted, not "Opening…" (the placeholder until the core's state arrives, on the next frame): scripts choose their path (a phone's gear or a desktop's rail) by what is on the page at once, and count() does not wait.
+        await page.locator("#app > :not(.loading)").first().waitFor();
         await scenarios[name]!.script?.(page);
         await page.waitForTimeout(150);
         // Nothing may run wider than the window: the overflow the shots are to catch.
@@ -58,6 +59,8 @@ for (const name of names) {
         await page.screenshot({ path: join(out, `${name}-${size}-${scheme}.png`) });
       } catch (e) {
         errors.push(String(e));
+        // Where the page was, so a failure says what the script found there.
+        errors.push(`page: ${await page.evaluate(() => `${innerWidth}x${innerHeight} ${document.getElementById("app")?.innerHTML.slice(0, 240)}`).catch((x) => String(x))}`);
       }
       if (errors.length) {
         failed++;
