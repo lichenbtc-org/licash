@@ -239,7 +239,7 @@ impl ChainSource for Chain {
 
     /// The block of `hash`, whole. Asked for the block after the last one
     /// of those whose hashes were walked (a scan looking in each), the next
-    /// [`BLOCKS_AHEAD`] are fetched beside it, at once.
+    /// `BLOCKS_AHEAD` are fetched beside it, at once.
     fn block(&self, hash: Vec<u8>) -> Result<Vec<u8>, ChainError> {
         let hash = block_hash(&hash)?;
         let next: Vec<BlockHash> = {
