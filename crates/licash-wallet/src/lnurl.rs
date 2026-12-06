@@ -109,12 +109,27 @@ fn onion(host: &str) -> bool {
 }
 
 /// `url`, if the wallet asks it: over HTTPS, or HTTP to an onion service
-/// or on regtest; never naming credentials.
+/// or on regtest; never naming credentials, nor (off regtest) an IP
+/// address of this machine or a private network, which the payer did not
+/// name. Names are left to the transport, which refuses those resolving to
+/// such addresses.
 fn reachable(url: &str, network: ChainProfile) -> Result<(), Error> {
     let parsed = url::Url::parse(url).map_err(|_| Error::Invalid(format!("not a URL: {url}")))?;
     let host = parsed.host_str().unwrap_or_default();
     if !parsed.username().is_empty() || parsed.password().is_some() || host.is_empty() {
         return Err(Error::Invalid(format!("not an LNURL: {url}")));
+    }
+    let literal = match parsed.host() {
+        Some(url::Host::Ipv4(ip)) => Some(std::net::IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => Some(std::net::IpAddr::V6(ip)),
+        _ => None,
+    };
+    if network != ChainProfile::Core30DefaultRegtest
+        && literal.is_some_and(|ip| !licash_api::host::public_ip(ip))
+    {
+        return Err(Error::Invalid(format!(
+            "an LNURL must name a public host, not the address {host}"
+        )));
     }
     let plain = parsed.scheme() == "http";
     if parsed.scheme() == "https"
@@ -355,6 +370,41 @@ mod tests {
         assert!(reachable("ftp://pay.example/x", main).is_err());
         assert!(reachable("http://bridge:8080/x", ChainProfile::Core30DefaultRegtest).is_ok());
         assert!(reachable("https://me:pw@pay.example/x", main).is_err());
+    }
+
+    /// A service named by a private IP literal is not asked off regtest,
+    /// whether by Lightning Address or LNURL; a public host and an onion
+    /// one are.
+    #[test]
+    fn an_lnurl_names_no_private_ip_address_off_regtest() {
+        let main = ChainProfile::Core30Mainnet;
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        let asked = |text: &str, network| {
+            let (url, _) = pay_target(text, network).expect(text);
+            reachable(&url, network)
+        };
+        for text in [
+            "alice@10.0.0.1".to_owned(),
+            "alice@127.0.0.1".to_owned(),
+            "alice@10.0.0.1:8080".to_owned(),
+            lnurl("https://192.168.1.1/x"),
+            lnurl("https://[::1]/x"),
+            lnurl("https://[fd00::1]/x"),
+        ] {
+            let refused = asked(&text, main).expect_err(&text);
+            assert!(refused.to_string().contains("public host"), "{refused}");
+            assert!(asked(&text, regtest).is_ok(), "{text}");
+        }
+        for text in [
+            "alice@pay.example".to_owned(),
+            "alice@1.1.1.1".to_owned(),
+            "alice@abcdefghij234567.onion".to_owned(),
+            lnurl("https://[2606:4700::1111]/x"),
+        ] {
+            assert!(asked(&text, main).is_ok(), "{text}");
+        }
+        assert!(reachable("https://[::1]/.well-known/lnurlp/alice", main).is_err());
+        assert!(reachable("https://[::1]/.well-known/lnurlp/alice", regtest).is_ok());
     }
 
     /// A service's callback is asked at its own host or a public one,
