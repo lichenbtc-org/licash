@@ -1,6 +1,6 @@
 // Screenshots of the view in every scenario, phone and desktop, light and
-// dark: `bun run shots [scenario...]` writes tmp/shots/ui/<scenario>-<phone|desktop|wide>-<light|dark>.png
-// at the repository root. Phone is 412x915 at 2.625 (Android's 1080 px
+// dark: `bun run shots [scenario...]` writes <scenario>-<phone|desktop|wide>-<light|dark>.png
+// to $LICASH_SHOTS_DIR, by default ${TMPDIR:-/tmp}/licash-shots/ui. Phone is 412x915 at 2.625 (Android's 1080 px
 // wide shots), desktop 1280x800. Needs `bun run build.ts mock` first (the
 // script does it).
 
@@ -9,8 +9,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 import { scenarios } from "./scenarios";
 
-const root = resolve(import.meta.dir, "../../../..");
-const out = join(root, "tmp/shots/ui");
+const out = process.env.LICASH_SHOTS_DIR ?? join(process.env.TMPDIR || "/tmp", "licash-shots/ui");
 const dist = resolve(import.meta.dir, "../../dist/mock");
 
 const built = Bun.spawnSync(["bun", "run", "build.ts", "mock"], { cwd: resolve(import.meta.dir, "../.."), stdout: "inherit", stderr: "inherit" });
