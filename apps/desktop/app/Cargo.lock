@@ -4348,6 +4348,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "licash-blockdn"
+version = "0.0.1"
+dependencies = [
+ "bitcoin",
+ "licash",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "licash-chain"
 version = "0.0.1"
 dependencies = [
@@ -4363,6 +4374,7 @@ dependencies = [
  "bitcoin",
  "hex",
  "licash",
+ "licash-blockdn",
  "licash-onchain",
  "percent-encoding",
  "reqwest",
@@ -4370,6 +4382,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
  "url",
 ]
 
@@ -4433,6 +4446,7 @@ dependencies = [
  "base64 0.22.1",
  "bitcoin",
  "licash",
+ "licash-blockdn",
  "licash-chain-client",
  "licash-mobile",
  "serde",
