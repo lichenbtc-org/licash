@@ -110,6 +110,8 @@ mod nostr_ops;
 mod operations;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 mod relay;
+#[cfg(feature = "vaults")]
+mod vault;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 mod worker;
 
