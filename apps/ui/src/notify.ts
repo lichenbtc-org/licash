@@ -32,7 +32,7 @@ function browserEnv(): Env {
       get permission() {
         return web.permission;
       },
-      show: (title, body) => void new Notification(title, { body, tag: "licash-payment" }),
+      show: (title, body) => void new Notification(title, { body, tag: "licash-notice" }),
       ask: () => web.requestPermission(),
     },
     hidden: typeof document !== "undefined" && document.hidden,
@@ -88,6 +88,13 @@ export async function setNotify(on: boolean, store: Store | null = storage(), en
 
 /** Tell `body` as a notification, if on and the person is not looking: never throws. */
 export async function notifyPayment(body: string, store: Store | null = storage(), env: Env = browserEnv()): Promise<void> {
+  return tell(body, store, env);
+}
+
+/** Tell what needs her (a vault's deadline, a forced close to keep the app open for) as a notification, as a payment is told. */
+export const notifyDeadline = (body: string, store: Store | null = storage(), env: Env = browserEnv()): Promise<void> => tell(body, store, env);
+
+async function tell(body: string, store: Store | null, env: Env): Promise<void> {
   try {
     if (!readNotify(store, env)) return;
     if (env.desktop) return void (await env.desktop("Licash", body));

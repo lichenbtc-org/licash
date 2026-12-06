@@ -17,6 +17,8 @@ import { digits, host, msat, sat, shortHost } from "./format";
 import { Button, Entry, Field, Group, Info, Line, More, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
 import { totalMsat } from "./home-logic";
 import { FirstCatchUp } from "./catching-up";
+import { KeepOpenBanner } from "./keep-open";
+import { openBefore } from "./keep-open-logic";
 import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { Phrase } from "./settings-backup";
@@ -185,6 +187,7 @@ export function Vaults() {
       <TopBar title="Vaults" back={() => router.pop()}>
         <Info title="Vaults" text={VAULT_MEANS} />
       </TopBar>
+      <KeepOpenBanner />
       <VaultCards />
       <Group>
         <Entry title="Open a vault" sub="Protect what a hub holds for you" icon="shield" onClick={() => router.push({ page: "vaults", sub: "protect" })} testid="open-vault" />
@@ -242,6 +245,10 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
   const forced = props.recovery ? forcing(props.recovery, height, secs) : null;
   const step = c.step ? setupStep(c.step) : null;
   const plan = useAnswer<ContractSafety>("contract_safety", { id: c.id }, open && !recovery ? 1 : 0);
+  // Where nothing watches the vault closed: when to open the app, once its deadline is near and she has not let it be exited.
+  const core = useCore();
+  const consent = useAnswer<ExitConsent | null>("exit_consent", undefined, state?.revision);
+  const before = !core.caps.watchesClosed && here.held && !recovery ? openBefore(plan, height, secs, Date.now() / 1000, consent !== null) : null;
   const details = useAnswer<ContractInspection>("contract_inspection", { id: c.id }, open ? 1 : 0);
   const tone = forced ? (forced.failed ? "error" : "tertiary") : here.failed ? "error" : here.on ? "primary" : "muted";
   const cost = costOf(c);
@@ -271,6 +278,11 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
         </span>
       </button>
       {step ? <progress class="bar" value={step.done} max={SETUP_STEPS} aria-label="Setting up" /> : null}
+      {before ? (
+        <p class="hint error" data-testid="open-before">
+          {before}
+        </p>
+      ) : null}
       {here.runs && !recovery && c.mock ? (
         <p class="hint error" data-testid="worth">
           {MOCK}

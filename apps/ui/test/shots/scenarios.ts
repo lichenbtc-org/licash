@@ -73,7 +73,9 @@ export interface Scenario {
   state: HostState;
   answers: Record<string, unknown | ((args: Record<string, unknown>) => unknown)>;
   /** Caps the page is shown with, unless the URL says. */
-  caps?: "desktop" | "web";
+  caps?: "desktop" | "web" | "android";
+  /** Shown as inside the desktop app: a `__TAURI__` that records what the view invokes (`window.__invoked`) and keeps what it listens for (`window.__fire(event)`). */
+  tauri?: boolean;
   script?: (page: Page) => Promise<void>;
 }
 

@@ -117,6 +117,10 @@ saved". Closing the tab loses what only it held.
 One tab at a time: a second tab of the same origin is refused (a Web
 Lock), as two live copies of a wallet can lose money.
 
+## Vaults while the tab is closed
+
+A vault is watched only while the page is open; vaults are on in a test build only. One not opened before its deadline (`contract_safety`'s `request_by`) ends on its own: the hub's default close returns her reserve to her and leaves her notes at the hub, unprotected. A forced close she started needs the page open until its windows pass, or money can be lost. The view says so (`watchesClosed` is false): the vault sheets say it, a vault's card says "Open Licash before" when its deadline is near and no exit consent is given, and a banner on Home and the vault page says "Keep Licash open until block X" during a forced close, while the browser asks before the tab is closed. What needs her is also notified while the page is hidden, if notifications are allowed.
+
 ## What the 24 words bring back
 
 The wallet's keys. Not its balance at hubs (notes) or what is under way,

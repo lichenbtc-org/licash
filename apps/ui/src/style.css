@@ -3068,3 +3068,21 @@ body {
 .actions > .net-links > .button.text {
   align-self: auto;
 }
+
+/* ---- U21: what an app that cannot watch while closed asks ---- */
+
+.keep-open {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  text-align: left;
+}
+
+.keep-open svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.notice.unwatched {
+  text-align: left;
+}

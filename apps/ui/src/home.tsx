@@ -8,6 +8,7 @@ import { ConnectionDot, useAnswer, useCore, useDesktop } from "./app";
 import { ActivityRow } from "./activity";
 import { FirstCatchUp } from "./catching-up";
 import { NotSaved } from "./browser-controls";
+import { KeepOpenBanner } from "./keep-open";
 import { failureOf } from "./core";
 import { useContactNames } from "./contacts";
 import { keyOf, nextStep } from "./everyday";
@@ -149,6 +150,7 @@ export function Home(props: { state: HostState }) {
   const balanceArea = (
     <div class="balance-area">
       <Total balance={balance} opening={openingHub(contracts) !== null} />
+      <KeepOpenBanner />
       {going ? <Going going={going} /> : null}
       {core.caps.vaults && vaultNext ? <VaultStepCard next={vaultNext} /> : null}
       {!core.caps.vaults && next ? (

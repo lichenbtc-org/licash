@@ -53,6 +53,7 @@ import {
 import { failureOf } from "./core";
 import { FeeLine } from "./fee-sheet";
 import { INTEREST_MEANS, RESERVE_MEANS } from "./fees";
+import { unwatchedSays } from "./keep-open-logic";
 import { digits, percent, sat, shortHost } from "./format";
 import { Button, Info, Line, More, Problem, Say, Segmented, Sheet, Toggle } from "./parts";
 import { useRouter } from "./router";
@@ -203,7 +204,10 @@ export interface ChoosingProps {
 export function Choosing(props: ChoosingProps) {
   const { q, range, coins, cover, hub } = props;
   const verb = props.verb ?? "Protect";
-  const blockSecs = blockSeconds(useHostState()?.network ?? null);
+  const host = useHostState();
+  const blockSecs = blockSeconds(host?.network ?? null);
+  const height = host?.scan?.height ?? 0;
+  const core = useCore();
   const [blocks, setBlocks] = useState(() => Math.min(Math.max(q.suggested_blocks, range.min_blocks), range.max_blocks));
   const [chosenCoin, setChosenCoin] = useState<string | null>(null);
   const [chosenCap, setChosenCap] = useState<number | null>(null);
@@ -387,9 +391,16 @@ export function Choosing(props: ChoosingProps) {
           <Line label="Takes" value={`${SETUP_TAKES} · ${(q.download / 1_000_000).toFixed(1)} MB`} />
         </More>
       </div>
-      <p class="hint" data-testid="contract-duty">
-        {duty(dayOf(now + protectsFor * blockSecs, now))}
-      </p>
+      {core.caps.watchesClosed ? (
+        <p class="hint" data-testid="contract-duty">
+          {duty(dayOf(now + protectsFor * blockSecs, now))}
+        </p>
+      ) : (
+        // Nothing here watches a closed app: the vault ends on its own if it is not opened before its end.
+        <p class="notice warn unwatched" data-testid="contract-unwatched">
+          {unwatchedSays(protectsFor, height, blockSecs, now)}
+        </p>
+      )}
       {q.mock ? (
         <p class="hint error" data-testid="worth">
           {MOCK}

@@ -37,6 +37,12 @@ export interface Capabilities {
   holdings: boolean;
   /** Receive's more ways (`silent_address`, `donation_address` and its calls). */
   receiveWays: boolean;
+  /**
+   * Whether vaults are watched while the app is closed (Android's background job).
+   * False where they are seen to only while it is open: the view then says so,
+   * and asks to be kept open during a forced close.
+   */
+  watchesClosed: boolean;
 }
 
 export interface Core {

@@ -13,7 +13,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 
 use licash_desktop::{Failure, Host, Log};
@@ -33,6 +36,35 @@ async fn call(
     let host = host.inner().clone();
     let answered = tauri::async_runtime::spawn_blocking(move || host.call(&method, args)).await;
     answered.unwrap_or_else(|e| Err(json!({"kind": "failed", "message": e.to_string()})))
+}
+
+/// Whether closing the window must be asked about first: a forced close is
+/// under way, and money can be lost if the app is not open until its windows
+/// pass. Set by the view (`keep_open`), which knows the stages; nothing is
+/// asked of the host.
+#[derive(Default)]
+struct KeepOpen(AtomicBool);
+
+impl KeepOpen {
+    fn set(&self, on: bool) {
+        self.0.store(on, Ordering::SeqCst);
+    }
+
+    fn is_on(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// The view's word that closing the window must be asked about (or no longer).
+#[tauri::command]
+fn keep_open(state: tauri::State<'_, KeepOpen>, on: bool) {
+    state.set(on);
+}
+
+/// Close the app, as the person confirmed in the view after a close was held back.
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    app.exit(0);
 }
 
 /// The most characters of a notification's title and of its body.
@@ -280,6 +312,17 @@ fn start_logging(log: Arc<Log>) {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .manage(KeepOpen::default())
+        // A close asked while a forced close needs the app open is held back,
+        // and the view asked to confirm it (`quit`).
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<KeepOpen>().is_on() {
+                    api.prevent_close();
+                    let _ = window.emit("close-asked", ());
+                }
+            }
+        })
         .setup(|app| {
             // The wallet's directory: the app's data directory, unless
             // LICASH_DESKTOP_DATA names another (a second wallet, a test).
@@ -302,7 +345,7 @@ fn main() {
             open_window(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![call, notify])
+        .invoke_handler(tauri::generate_handler![call, notify, keep_open, quit])
         .run(tauri::generate_context!())
         .expect("the Licash window");
 }
@@ -313,6 +356,16 @@ mod tests {
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn closing_is_asked_about_only_once_the_view_says_so() {
+        let keep = KeepOpen::default();
+        assert!(!keep.is_on());
+        keep.set(true);
+        assert!(keep.is_on());
+        keep.set(false);
+        assert!(!keep.is_on());
     }
 
     #[test]

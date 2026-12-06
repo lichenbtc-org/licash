@@ -74,6 +74,10 @@ With Tor on, hubs, swap providers, Nostr relays and the chain source are
 all reached through the wallet's own Tor client (onion services
 included), and the chain source's names are resolved through Tor too.
 
+## Vaults while the app is closed
+
+The app has no background job, tray or service, so a vault is watched only while it is open (Android's is every 15 minutes). A vault not opened before its deadline (`contract_safety`'s `request_by`) ends on its own: the hub's default close returns her reserve to her and leaves her notes at the hub, unprotected. A forced close she started needs the app open until its windows pass, or money can be lost. The view says so (`watchesClosed` is false): the vault sheets say it, a vault's card says "Open Licash before" when its deadline is near and no exit consent is given, and a banner on Home and the vault page says "Keep Licash open until block X" during a forced close. Closing the window then asks first: the app holds the close back (`main.rs`, `keep_open`) and the view confirms it (`quit`). What needs her is also notified, as payments are, while the window has no focus.
+
 ## What the 24 words bring back
 
 The same as on Android: the wallet's keys and what it holds on Bitcoin,
