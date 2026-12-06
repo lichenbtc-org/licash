@@ -43,4 +43,19 @@ export const scenariosU37: Record<string, Scenario> = {
       await page.getByText(/, yours to claim before block 2500150$/).waitFor();
     },
   }),
+  // Restore from the words: the birthday asked in Android's words, a block number or nothing (Backup.kt).
+  "restore-birthday-bad": from("restore-file", {
+    script: async (page) => {
+      await page.getByTestId("tour-skip").first().click();
+      await page.getByTestId("to-restore").first().click();
+      await page.locator("summary", { hasText: /^Advanced$/ }).click();
+      await page.getByText("The block written with the words. Empty: looks through all of Bitcoin.").waitFor();
+      await page.getByTestId("words-input").fill(Array.from({ length: 24 }, () => "abandon").join(" "));
+      await page.getByTestId("restore-from").fill("12x0");
+      if ((await page.getByTestId("restore-from").inputValue()) !== "120") throw new Error("a birthday takes digits only");
+      await page.getByTestId("restore-from").fill("0");
+      await page.getByText("A block number").waitFor();
+      if (!(await page.getByTestId("restore-button").isDisabled())) throw new Error("Restore is on with a birthday of 0");
+    },
+  }),
 };

@@ -465,14 +465,14 @@ export function AmountField(props: { value: string; set: (value: string) => void
 }
 
 /** A labelled text field of a form. */
-export function Field(props: { label: string; children: JSX.Element; hint?: string }) {
+export function Field(props: { label: string; children: JSX.Element; hint?: string; error?: boolean }) {
   // The label is inside the field while it is empty and not focused, on its border once not (an outlined field, Android's).
   const filled = Boolean((props.children.props as { value?: unknown } | undefined)?.value);
   return (
     <label class={filled ? "field filled" : "field"}>
       <span class="field-label">{props.label}</span>
       {props.children}
-      {props.hint ? <span class="hint">{props.hint}</span> : null}
+      {props.hint ? <span class={props.error ? "hint error" : "hint"}>{props.hint}</span> : null}
     </label>
   );
 }

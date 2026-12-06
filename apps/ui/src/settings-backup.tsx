@@ -204,6 +204,8 @@ export function RestoreFromFile(props: {
 }) {
   const core = useCore();
   const [files, setFiles] = useState<Staged[]>([]);
+  // Whether the files came from the backup folder, as Android says of its words (Backup.kt "in the folder").
+  const [folderRead, setFolderRead] = useState(false);
   const [words, setWords] = useState("");
   const [found, setFound] = useState<BackupFound | null>(null);
   // A browser wallet is unlocked by a password of its own, set as it is restored.
@@ -249,8 +251,10 @@ export function RestoreFromFile(props: {
       </Group> : null}
       <Group title="Encrypted backup files">
         <div class="stack">
-          <p class="hint">Your 24 words open the backup files.</p>
+          <p class="hint">{folderRead ? "Your 24 words open the backups in the folder." : "Your 24 words open the backup files."}</p>
           {canReadFolder(core) ? (
+            <>
+            <p class="hint">Everything, as last backed up.</p>
             <Button
               label="Choose the backup folder"
               kind="quiet"
@@ -264,9 +268,10 @@ export function RestoreFromFile(props: {
                   if (!staged.length) throw { kind: "failed", message: "No backup files are in that folder." };
                   return staged;
                 });
-                if (read) setFiles(read);
+                if (read) (setFiles(read), setFolderRead(true));
               }}
             />
+            </>
           ) : null}
           <PickFile
             label={files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} chosen` : "Choose the files"}
@@ -276,7 +281,7 @@ export function RestoreFromFile(props: {
               setFound(null);
               const most = await core.call<number>("backup_file_most").catch(() => undefined);
               const read = await picking.run(() => Promise.all(picked.map((file) => readFile(file, most))));
-              if (read) setFiles(read);
+              if (read) (setFiles(read), setFolderRead(false));
             }}
           />
           <textarea rows={4} value={words} onInput={(e) => (setWords(e.currentTarget.value), setFound(null))} placeholder="24 words" aria-label="24 words" spellcheck={false} autoComplete="off" data-testid="restore-files-words" />

@@ -8,7 +8,7 @@ import { failureOf } from "./core";
 import { host, shortHost } from "./format";
 import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
-import { BACKUP_AUTO, BACKUP_BOTH, BACKUP_WORDS } from "./backup-says";
+import { BACKUP_AUTO, BACKUP_BOTH, BACKUP_WORDS, birthdayHint, birthdayOk } from "./backup-says";
 import { Cheer } from "./cheer";
 import { Phrase, RestoreFromFile } from "./settings-backup";
 import { Actions, Button, Entry, Field, Group, Info, More, NetworkChip, Problem, Toggle, TopBar, Wordmark } from "./parts";
@@ -214,6 +214,7 @@ function Restore(props: {
   const [failure, setFailure] = useState<Failure | null>(null);
   const [fromFile, setFromFile] = useState(false);
   const count = words.trim().split(/\s+/).filter(Boolean).length;
+  const badBirthday = birthday !== "" && !birthdayOk(birthday);
   const restore = async () => {
     setFailure(null);
     if (!props.reset) props.onStarted();
@@ -245,15 +246,15 @@ function Restore(props: {
       {props.reset && !props.reset.network ? <NetworkChoices network={network} select={setNetwork} /> : null}
       <textarea rows={6} value={words} onInput={(e) => setWords(e.currentTarget.value)} placeholder="24 words" aria-label="24 words" spellcheck={false} autoComplete="off" data-testid="words-input" />
       {core.caps.onchain ? <More label="Advanced">
-        <Field label={core.kind === "web" ? "Look for onchain coins from block" : "Look for coins from block"}>
-          <input inputMode="numeric" value={birthday} onInput={(e) => setBirthday(e.currentTarget.value)} placeholder={core.kind === "web" ? "now" : "its first"} data-testid="restore-from" />
+        <Field label="Wallet birthday (optional)" hint={birthdayHint(core.kind, badBirthday)} error={badBirthday}>
+          <input inputMode="numeric" value={birthday} onInput={(e) => setBirthday(e.currentTarget.value.replace(/\D/g, ""))} placeholder={core.kind === "web" ? "now" : "its first"} aria-invalid={badBirthday} data-testid="restore-from" />
         </Field>
       </More> : null}
       {core.caps.lock ? <PasswordFields {...{ password, repeated, setPassword, setRepeated }} /> : null}
       {failure ? <Problem title="Couldn't restore" failure={failure} /> : null}
       <Actions>
         <Button label={props.reset ? "Set a new password" : "Restore"} onClick={restore}
-          disabled={count !== 24 || (core.caps.lock && !validPassword(password, repeated))} testid="restore-button" />
+          disabled={count !== 24 || badBirthday || (core.caps.lock && !validPassword(password, repeated))} testid="restore-button" />
         {core.caps.backupFiles && !props.reset ? <Button label="Restore from a backup file" kind="quiet" onClick={() => setFromFile(true)} testid="to-restore-file" /> : null}
       </Actions>
     </main>

@@ -1,6 +1,7 @@
 // U37: what Android has that the view had not (Funding.kt, Details.kt, Backup.kt, Money.kt, Settings.kt).
 
 import { describe, expect, test } from "bun:test";
+import { birthdayHint, birthdayOk } from "../src/backup-says";
 import { stepWords } from "../src/vaults";
 
 describe("the setup card says where the funding stands (Funding.kt setupWords)", () => {
@@ -10,5 +11,17 @@ describe("the setup card says where the funding stands (Funding.kt setupWords)",
   });
   test("bitcoin on its way says so, under the same title and button", () => {
     expect(stepWords({ type: "fund", coming: true })).toEqual({ title: "Set up your vault", line: "Your bitcoin is on its way.", action: "Continue" });
+  });
+});
+
+describe("the wallet birthday asked of a restore (Backup.kt)", () => {
+  test("a block number above 0, or nothing", () => {
+    for (const ok of ["1", "899000", " 42 "]) expect(birthdayOk(ok)).toBe(true);
+    for (const bad of ["0", "00", "-1", "1.5", "abc", "12x", ""]) expect(birthdayOk(bad)).toBe(false);
+  });
+  test("what is said under it", () => {
+    expect(birthdayHint("desktop", false)).toBe("The block written with the words. Empty: looks through all of Bitcoin.");
+    expect(birthdayHint("web", false)).toBe("The block written with the words. Empty: looks from now.");
+    expect(birthdayHint("desktop", true)).toBe("A block number");
   });
 });

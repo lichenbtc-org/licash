@@ -16,3 +16,10 @@ export const BACKUP_AUTO = (folder: boolean, where: string): string =>
 
 /** That restoring takes both. */
 export const BACKUP_BOTH = "Restoring needs both: the backup, and the words to open it.";
+
+/** Whether `typed` is a wallet birthday: a block number above 0 (Backup.kt `badBirthday`). */
+export const birthdayOk = (typed: string): boolean => /^[1-9]\d*$/.test(typed.trim());
+
+/** What is said under the birthday field (Backup.kt): a block number, or what leaving it empty does here (the web looks from now, as it keeps no chain of its own). */
+export const birthdayHint = (kind: "desktop" | "web", bad: boolean): string =>
+  bad ? "A block number" : `The block written with the words. Empty: looks ${kind === "web" ? "from now" : "through all of Bitcoin"}.`;
