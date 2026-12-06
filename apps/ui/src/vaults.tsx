@@ -88,7 +88,11 @@ import type {
 } from "./types";
 
 const VAULT_MEANS = "A vault locks bitcoin onchain beside yours at a hub. If the hub ever stops, the app claims what you hold there from it, up to what the vault covers.";
-const PAY_WITH_NOTES = "Pay for your vault from your balance: no deposit needed. A swap provider turns part of it into the vault's coin, and the vault opens on it by itself.";
+const USE_BALANCE_SAYS = "Pay for your vault from your balance: no deposit needed. A swap provider turns part of it into the vault's coin, and the vault opens on it by itself.";
+/** What paying a protect sheet's price from notes is, said over its button (Protect.kt `PAY_WITH_NOTES`). */
+const PAY_WITH_NOTES = "Or pay for it with your notes here: a swap provider sends this much to this wallet onchain, and the vault opens on it once it confirms. Should it not be, the coin stays yours.";
+/** What the claim limit is, beside the pool (Protect.kt `CLAIM_MEANS`). */
+const CLAIM_MEANS = "The most a recovery claims, inside the pool, not extra bitcoin. The recovery outcome decides how the pool and reserves are paid.";
 const LOCK_MEANS =
   "The bitcoin your vault locks onchain, mostly the hub's. The payout pool is what a recovery can pay your notes from, up to the vault's cap. Your reserve pays a recovery's Bitcoin fees and otherwise comes back to you. The hub's reserve is yours too if the hub answers a recovery and fails to back its answer.";
 
@@ -404,7 +408,16 @@ function Layout(props: { info: ContractInspection; ended: boolean }) {
       {parts.map(([label, amount]) => (
         <Line key={label} label={label} value={sat(amount)} />
       ))}
-      {info.claim_limit < info.payout_pool ? <Line label="Maximum claim" value={sat(info.claim_limit)} /> : null}
+      {info.claim_limit < info.payout_pool ? (
+        <div class="line">
+          <span class="label">
+            Maximum claim <Info title="Maximum claim" text={CLAIM_MEANS} />
+          </span>
+          <span class="value" data-testid="contract-claim-limit">
+            {sat(info.claim_limit)}
+          </span>
+        </div>
+      ) : null}
     </>
   );
   return (
@@ -930,7 +943,7 @@ function Fund(props: { hint: string | null }) {
         from ? (
           <>
             <p class="fund-how" data-testid="funding-use-balance">
-              {PAY_WITH_NOTES}
+              {USE_BALANCE_SAYS}
             </p>
             <Button label="Use your balance" onClick={() => router.push({ page: "money", sub: heldSub(from, true) })} testid="use-balance" />
             <More label="Send bitcoin instead">{sendBitcoin}</More>

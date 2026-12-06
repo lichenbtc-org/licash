@@ -25,3 +25,32 @@ describe("the wallet birthday asked of a restore (Backup.kt)", () => {
     expect(birthdayHint("desktop", true)).toBe("A block number");
   });
 });
+
+// Words Android says that the view says in the same words: read from Android's own source, so that a change there shows here.
+const ANDROID = "../mobile/android/app/src/main/kotlin/org/licash/wallet/ui";
+const flat = (text: string) => text.replace(/\\"/g, '"').replace(/"\s*\+\s*"/g, "").replace(/\s+/g, " ");
+/** The text of the constant `name` of an Android file: its string parts joined. */
+async function androidWords(file: string, name: string): Promise<string> {
+  const source = await Bun.file(`${ANDROID}/${file}`).text();
+  const found = new RegExp(`val ${name} =\\s*((?:"(?:[^"\\\\\\n]|\\\\.)*"\\s*\\+?\\s*)+)`).exec(source);
+  if (!found) throw new Error(`${name} is not in ${file}`);
+  return (found[1]!.match(/"((?:[^"\\\n]|\\.)*)"/g) ?? []).map((s) => s.slice(1, -1)).join("");
+}
+const viewSource = async (...files: string[]) => flat((await Promise.all(files.map((f) => Bun.file(`src/${f}`).text()))).join("\n"));
+
+describe("the meanings behind an (i) are Android's", () => {
+  for (const [file, name, view] of [
+    ["Money.kt", "ON_BITCOIN_MEANS", "money.tsx"],
+    ["Words.kt", "SAFE_ONCHAIN_MEANS", "money.tsx"],
+    ["Words.kt", "PROTECTED_MEANS", "money.tsx"],
+    ["Words.kt", "NOT_PROTECTED_MEANS", "money.tsx"],
+    ["Words.kt", "RAISED_MEANS", "fees.ts"],
+    ["Cold.kt", "COLD_MEANS", "settings-apps.tsx"],
+    ["Protect.kt", "CLAIM_MEANS", "vaults.tsx"],
+    ["Protect.kt", "OUTPUT_MEANS", "vault-logic.ts"],
+    ["Choose.kt", "PAY_WITH_NOTES", "vaults.tsx"],
+    ["Funding.kt", "USE_BALANCE_SAYS", "vaults.tsx"],
+  ] as const) {
+    test(`${name}`, async () => expect(await viewSource(view)).toContain(flat(await androidWords(file, name))));
+  }
+});

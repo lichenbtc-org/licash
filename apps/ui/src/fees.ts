@@ -118,6 +118,9 @@ export const relativeFee = (amount: number, ppm: number): number => Math.ceil((a
 export const INTEREST_MEANS =
   "To protect your balance at a hub, the hub locks its own bitcoin onchain beside yours, for as long as the vault lasts: if the hub ever stops, the app claims what you hold there from it. Interest pays the hub for locking it. Part of the cover can be your own coin instead, which costs less and joins your balance once confirmed.";
 
+/** What a hub's raised fees mean for paying there (Words.kt `RAISED_MEANS`). */
+export const RAISED_MEANS = "This hub raised its fees since your vault there opened. Nothing is paid there until you approve them.";
+
 /** What the reserve is, said behind its (i). */
 export const RESERVE_MEANS =
   "The reserve is yours, not a fee, and counts in your balance. It stays in the vault until it ends, so it can't be spent before: it pays the Bitcoin fees if you ever recover your money without the hub. When the vault ends, it is yours to spend again.";

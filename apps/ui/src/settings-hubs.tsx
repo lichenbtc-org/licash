@@ -8,6 +8,7 @@ import { useAction } from "./action";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { canShare, saveFile, shareFile } from "./files";
+import { RAISED_MEANS } from "./fees";
 import { charge, digits, feeOf, host, msat, paying, percent, sat, shortHost, span } from "./format";
 import { Button, Entry, Field, Group, Line, Problem, Say, Sheet, Toggle } from "./parts";
 import { useAdvanced } from "./prefs";
@@ -231,7 +232,7 @@ export function HubPage(props: { url: string }) {
             <Entry key={r.what} title={r.what} value={r.now} sub={`Was ${r.agreed}`} testid="raised" />
           ))}
           <div class="stack">
-            <p class="hint error">The hub raised fees you agreed to. Approving lets you pay there again at the new ones.</p>
+            <p class="hint">{RAISED_MEANS}</p>
             <Button label="Approve fees" onClick={() => action.run(() => core.call("approve_fees", { hub: props.url, charged: raised.charged }))} testid="approve-fees" />
           </div>
         </Group>

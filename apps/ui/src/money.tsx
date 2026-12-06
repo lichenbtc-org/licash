@@ -30,7 +30,8 @@ const NOT_PROTECTED_MEANS =
   "Held on credit: a hub owes it to you, on its word alone. Protect it with a vault, paid with a coin you hold onchain, or cash it out onchain.";
 const SAFE_ONCHAIN_MEANS =
   "Bitcoin you hold yourself: safe whatever a hub does. Paying for a vault with a coin of it protects your notes at that hub, and adds the rest of the coin to your balance.";
-const ON_BITCOIN_MEANS = "Bitcoin held onchain is yours alone. Add it to your balance to pay with it, protected by a vault or not.";
+const ON_BITCOIN_MEANS =
+  "Bitcoin you hold yourself: already safe, but paid only onchain, slowly. Add it to your balance to pay in Licash: protected, through a vault at a hub that covers it, or without protection, on the hub's word.";
 const ADD_ONCHAIN = "Add it to your balance, protected or not";
 const SEE_VAULT = "See what a vault costs there";
 const NOTHING_ONCHAIN = "Receive at an onchain address, then add it here";

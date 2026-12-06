@@ -578,7 +578,7 @@ export const COLD_SCRIPTS = [
 ] as const;
 
 export const COLD_MEANS =
-  "Once your notes exceed the threshold, all but what you keep is swapped out to your own wallet. Licash only sees its public key: it can count what is there, never spend it.";
+  "Once your notes exceed the threshold, all but what you keep is swapped out to your own wallet (cold storage) through a swap provider, within your fee limit, each time to a new address of it. Licash only sees its public key: it can count what is there, never spend it.";
 export const BRING_BACK =
   "To bring funds back, send them from your cold wallet to an onchain address shown in Receive. Licash finds the coin and offers to protect it or move it into notes.";
 
