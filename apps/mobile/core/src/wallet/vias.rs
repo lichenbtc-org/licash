@@ -1,7 +1,8 @@
 //! Lightning invoices paid through swap providers announced on Nostr: the
 //! provider pays an invoice from its own node for a lock of the wallet's
 //! notes at a hub, and claims the lock with the preimage the payment buys.
-//! The app pays the cheapest; hubs pay no invoices. A payment through a
+//! The app pays through the one the market ranks first; hubs pay no
+//! invoices. A payment through a
 //! provider that fails returns its notes only once its lock expires, which
 //! the quote tells.
 //!
@@ -10,10 +11,10 @@
 //! locks its notes to the wallet.
 
 use licash_nostr::wallet::{
-    deposit_providers_with, hub_relays, invoice_providers_with, receive_providers_with,
-    receiving_through, DepositProvider, ReceiveProvider,
+    deposit_providers_with, hub_relays, invoice_providers_with, rank_deposit, rank_receive,
+    receive_providers_with, receiving_through, DepositProvider, InvoiceProvider, ReceiveProvider,
 };
-use licash_wallet::{Msat, Payable};
+use licash_wallet::{Msat, Payable, ProviderKind, ProviderOffer};
 
 use super::Wallet;
 use crate::{Activity, InvoiceQuote, LicashError, LnurlPay, ViaProvider};
@@ -45,16 +46,14 @@ impl Wallet {
 #[uniffi::export]
 impl Wallet {
     /// The ways to pay the Lightning invoice `text` with the notes held
-    /// now, the cheapest first: through each swap provider announced on
-    /// the relays the hubs name that pays it for a lock at a hub holding
-    /// enough, those that failed to lately (`FAILED_LATELY`) last.
+    /// now: through each swap provider announced on the relays the hubs
+    /// name that pays it for a lock at a hub holding enough, in the order
+    /// the market ranks them, the first the one to take.
     /// Refused if none can: hubs pay no invoices.
     pub fn invoice_offers(&self, text: String) -> Result<Vec<InvoiceQuote>, LicashError> {
         let _timed = crate::log::timed("invoice_offers");
         let invoice = self.wallet.read_invoice(&text)?;
-        let mut offers = self.provider_offers(&invoice)?;
-        let failed = self.failed_lately();
-        offers.sort_by_key(|o| (failed.contains(&o.provider.url), o.fee_msat));
+        let offers = self.provider_offers(&invoice)?;
         if offers.is_empty() {
             return Err(LicashError::invalid(super::NO_PAYER));
         }
@@ -67,9 +66,10 @@ impl Wallet {
     /// [`Wallet::invoice_offers`] quoted them ([`crate::ViaProvider`]):
     /// under way until [`Wallet::resume`] finds its lock paid, or refunded
     /// once expired if the payment failed. Should it fail before any lock
-    /// is made, the other ways to pay it costing no more in all are tried,
-    /// the cheapest first, as quoted from the providers' terms kept: its
-    /// fee risen is the owner's to accept instead.
+    /// is made, the market is told it declined and the other ways to pay it
+    /// costing no more in all are tried, in the order it ranks them, as
+    /// quoted from the providers' terms kept: its fee risen is the owner's
+    /// to accept instead.
     pub fn pay_invoice_via(
         &self,
         text: String,
@@ -100,7 +100,7 @@ impl Wallet {
             return Err(e.into());
         }
         tracing::info!(%provider, "paying the invoice failed, nothing locked: {e}");
-        self.failed_via(&provider);
+        self.declined(&provider);
         let others = self.invoice_offers(text).unwrap_or_default();
         let others = others
             .into_iter()
@@ -117,7 +117,7 @@ impl Wallet {
                 Err(again) => {
                     let through = &other.provider.url;
                     tracing::info!(%through, "paying the invoice failed, nothing locked: {again}");
-                    self.failed_via(through);
+                    self.declined(through);
                 }
             }
         }
@@ -125,28 +125,13 @@ impl Wallet {
     }
 }
 
-/// How long a provider that failed to pay an invoice, locking nothing, is
-/// quoted after those that did not: a provider declining whom it cannot
-/// pay, such as a payee at a hub it does not trust, is passed over by the
-/// next payments too.
-const FAILED_LATELY: std::time::Duration = std::time::Duration::from_secs(3600);
-
 impl Wallet {
-    /// The provider at `url` failed to pay an invoice, locking nothing.
-    fn failed_via(&self, url: &str) {
-        let mut failed =
-            (self.failed_vias.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
-        failed.retain(|_, at| at.elapsed() < FAILED_LATELY);
-        failed.insert(url.to_owned(), std::time::Instant::now());
-    }
-
-    /// The providers that failed to pay an invoice lately, by URL.
-    fn failed_lately(&self) -> std::collections::HashSet<String> {
-        let failed = (self.failed_vias.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
-        (failed.iter())
-            .filter(|(_, at)| at.elapsed() < FAILED_LATELY)
-            .map(|(url, _)| url.clone())
-            .collect()
+    /// The provider at `url` failed to pay an invoice, locking nothing: the
+    /// market keeps it last for a while, doubling each time it does again.
+    fn declined(&self, url: &str) {
+        if let Err(e) = self.wallet.provider_declined(ProviderKind::Invoice, url) {
+            tracing::warn!(%url, "not recorded that the provider declined: {e}");
+        }
     }
 
     /// What paying `invoice` costs through each swap provider announced
@@ -160,12 +145,12 @@ impl Wallet {
             return Ok(Vec::new());
         }
         let max_fee = Msat::MAX;
-        let mut offers = Vec::new();
+        let mut found = Vec::new();
         for balance in self.wallet.balance()? {
             if balance.available <= invoice.amount {
                 continue;
             }
-            let found = invoice_providers_with(
+            let providers = invoice_providers_with(
                 &self.wallet,
                 &self.announced,
                 (&relays, &self.route),
@@ -173,15 +158,26 @@ impl Wallet {
                 &invoice.request,
                 max_fee,
             );
-            let found = match self.operation(found) {
-                Ok(found) => found,
-                Err(e) => {
-                    tracing::info!(hub = %balance.hub, "no provider pays the invoice: {e:#}");
-                    continue;
+            match self.operation(providers) {
+                Ok(providers) => {
+                    found.extend(providers.into_iter().map(|p| (balance.hub.clone(), p)))
                 }
-            };
-            offers.extend(found.into_iter().map(|p| InvoiceQuote {
-                hub: balance.hub.clone(),
+                Err(e) => tracing::info!(hub = %balance.hub, "no provider pays the invoice: {e:#}"),
+            }
+        }
+        // All the hubs' together: a provider at none of them waits last.
+        let offer = |(_, p): &(String, InvoiceProvider)| ProviderOffer::invoice(&p.url, &p.quote);
+        let ranked = (self.wallet).rank_providers(
+            ProviderKind::Invoice,
+            "",
+            invoice.amount,
+            found,
+            offer,
+        )?;
+        Ok(ranked
+            .into_iter()
+            .map(|(hub, p)| InvoiceQuote {
+                hub,
                 amount_msat: invoice.amount.msat(),
                 fee_msat: p.quote.costs().msat(),
                 description: invoice.description.clone(),
@@ -192,9 +188,8 @@ impl Wallet {
                     lock_fee_msat: p.quote.lock_fee.msat(),
                     refund_blocks: p.quote.refund_blocks,
                 },
-            }));
-        }
-        Ok(offers)
+            })
+            .collect())
     }
 }
 
@@ -254,6 +249,24 @@ impl Wallet {
         Ok(offers)
     }
 
+    /// `providers` of [`Wallet::deposit_offers`] for a coin worth `value`
+    /// sat, those of each hub in the order the market ranks them, the
+    /// hubs in the order they were found.
+    pub(super) fn ranked_deposits(
+        &self,
+        providers: Vec<(String, DepositProvider)>,
+        value: u64,
+    ) -> Result<Vec<(String, DepositProvider)>, LicashError> {
+        let mut ranked = Vec::new();
+        for (hub, found) in by_hub(providers) {
+            let found = rank_deposit(&self.wallet, &hub, value, found).map_err(|e| {
+                LicashError::from_any(e, |reason| LicashError::Unavailable { reason })
+            })?;
+            ranked.extend(found.into_iter().map(|p| (hub.clone(), p)));
+        }
+        Ok(ranked)
+    }
+
     /// Ask the swap provider announced that has the wallet paid over
     /// Lightning at a hub trusted for least, or for a little more if it
     /// pays its own invoices there in notes ([`receiving_through`]), for an
@@ -268,19 +281,34 @@ impl Wallet {
         code: Option<u32>,
     ) -> Result<Option<Result<licash_wallet::Invoice, licash_wallet::Error>>, LicashError> {
         // Its fee, whether paid in notes, what it pays the wallet, at which
-        // hub, through which.
+        // hub, through which: of each hub, the one the market ranks first.
         let mut offers: Vec<(Msat, bool, Msat, String, String)> = Vec::new();
-        for (hub, provider) in self.receive_offers()? {
-            let (terms, max) = (&provider.offer.terms, provider.offer.max);
-            let paid = match invoiced {
-                true => super::before_fee(&terms.fee, amount),
-                false => amount,
-            };
-            if paid.is_zero() || !(terms.min..=max).contains(&paid) {
-                continue;
+        for (hub, found) in by_hub(self.receive_offers()?) {
+            let usable: Vec<(ReceiveProvider, Msat)> = (found.into_iter())
+                .filter_map(|provider| {
+                    let (terms, max) = (&provider.offer.terms, provider.offer.max);
+                    let paid = match invoiced {
+                        true => super::before_fee(&terms.fee, amount),
+                        false => amount,
+                    };
+                    let fits = !paid.is_zero() && (terms.min..=max).contains(&paid);
+                    fits.then_some((provider, paid))
+                })
+                .collect();
+            let paid_by: Vec<(String, Msat)> = usable
+                .iter()
+                .map(|(p, paid)| (p.url.clone(), *paid))
+                .collect();
+            let providers = usable.into_iter().map(|(p, _)| p).collect();
+            let ranked = rank_receive(&self.wallet, &hub, amount, providers).map_err(|e| {
+                LicashError::from_any(e, |reason| LicashError::Unavailable { reason })
+            })?;
+            if let Some(provider) = ranked.into_iter().next() {
+                let paid = (paid_by.iter().find(|(url, _)| *url == provider.url)).map(|p| p.1);
+                let paid = paid.unwrap_or(amount);
+                let fee = provider.offer.terms.fee.due(paid);
+                offers.push((fee, provider.offer.notes, paid, hub, provider.url));
             }
-            let fee = terms.fee.due(paid);
-            offers.push((fee, provider.offer.notes, paid, hub, provider.url));
         }
         let fees: Vec<(Msat, bool)> = offers.iter().map(|o| (o.0, o.1)).collect();
         let Some(best) = receiving_through(&fees, amount) else {
@@ -298,4 +326,16 @@ impl Wallet {
         };
         Ok(Some(asked))
     }
+}
+
+/// `offers`, found by hub, grouped by hub, in the order each first appears.
+fn by_hub<P>(offers: Vec<(String, P)>) -> Vec<(String, Vec<P>)> {
+    let mut grouped: Vec<(String, Vec<P>)> = Vec::new();
+    for (hub, provider) in offers {
+        match grouped.iter_mut().find(|(h, _)| *h == hub) {
+            Some((_, found)) => found.push(provider),
+            None => grouped.push((hub, vec![provider])),
+        }
+    }
+    grouped
 }

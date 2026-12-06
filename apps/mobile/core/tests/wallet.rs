@@ -1728,7 +1728,6 @@ fn a_phone_offers_the_ways_it_could_pay_to_choose_from() {
     let direct = PayOffer {
         provider: None,
         provider_name: None,
-        known: false,
         quote: quote.clone(),
     };
     assert_eq!(offers, [direct]);

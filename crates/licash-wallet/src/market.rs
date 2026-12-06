@@ -503,6 +503,61 @@ pub struct ProviderOffer {
     pub terms: Vec<u64>,
 }
 
+/// What each kind of service costs the owner and which terms it announces,
+/// from the quote or offer the provider at `url` gave: the one place that
+/// says which of a provider's terms end its choice when they rise.
+impl ProviderOffer {
+    fn of(url: &str, cost: Msat, terms: Vec<u64>) -> Self {
+        Self {
+            provider: url.to_owned(),
+            cost,
+            terms,
+        }
+    }
+
+    /// A swap: the provider's fee (its margin, an allowance, is a term).
+    pub fn swap(url: &str, quote: &crate::SwapQuote) -> Self {
+        let fee = quote.info.fee;
+        let terms = vec![fee.base.msat(), fee.ppm, u64::from(quote.margin)];
+        Self::of(url, quote.fee, terms)
+    }
+
+    /// A payout: all it costs on top of the amount, its fee, the claim's
+    /// budget and the hub's lock; the terms its fee and the miners' share.
+    pub fn payout(url: &str, quote: &crate::PayoutQuote) -> Self {
+        let terms = match quote.info.chain.as_ref() {
+            Some(c) => vec![c.fee.base.msat(), c.fee.ppm, c.miner],
+            None => Vec::new(),
+        };
+        Self::of(url, quote.costs(), terms)
+    }
+
+    /// An invoice paid: its fee and the hub's on the lock; the terms the
+    /// provider's Lightning fee.
+    pub fn invoice(url: &str, quote: &crate::ViaQuote) -> Self {
+        let terms = match quote.info.lightning.as_ref() {
+            Some(l) => vec![l.fee.base.msat(), l.fee.ppm],
+            None => Vec::new(),
+        };
+        Self::of(url, quote.costs(), terms)
+    }
+
+    /// A payment received over Lightning of `amount`: its fee on it.
+    pub fn receive(url: &str, offer: &crate::ReceiveOffer, amount: Msat) -> Self {
+        let fee = offer.terms.fee;
+        Self::of(url, fee.due(amount), vec![fee.base.msat(), fee.ppm])
+    }
+
+    /// A deposit on Bitcoin of a coin worth `value` sat: what the coin
+    /// pays on top of its value; the terms the fee and the miners' share.
+    pub fn deposit(url: &str, offer: &crate::DepositOffer, value: u64) -> Self {
+        let terms = &offer.terms;
+        let cost = Msat::from_sat(terms.pays(value).saturating_sub(value)).unwrap_or(Msat::MAX);
+        let fee = terms.fee;
+        Self::of(url, cost, vec![fee.base.msat(), fee.ppm, terms.miner])
+    }
+}
+
 /// The provider a wallet chose for one scope of one kind, and its terms
 /// then.
 pub(crate) type Sticky = (String, Vec<u64>);
@@ -743,6 +798,36 @@ impl<T: Transport> Wallet<T> {
             }
         }
         Ok(order)
+    }
+
+    /// `providers` in the order [`Wallet::rank_offers`] gives their
+    /// `offer`s: the one to take first, then those to try after it.
+    pub fn rank_providers<P>(
+        &self,
+        kind: ProviderKind,
+        scope: &str,
+        amount: Msat,
+        providers: Vec<P>,
+        offer: impl Fn(&P) -> ProviderOffer,
+    ) -> Result<Vec<P>, Error> {
+        if providers.is_empty() {
+            return Ok(providers);
+        }
+        let offers: Vec<ProviderOffer> = providers.iter().map(offer).collect();
+        let order = self.rank_offers(kind, scope, &offers, amount)?;
+        let mut slots: Vec<Option<P>> = providers.into_iter().map(Some).collect();
+        Ok(order.into_iter().filter_map(|i| slots[i].take()).collect())
+    }
+
+    /// The providers, by URL, that served this wallet at least once in any
+    /// kind of service: those never proven are strangers to ranking.
+    pub fn proven_providers(&self) -> Result<std::collections::HashSet<String>, Error> {
+        let records = self.store.read(records)?;
+        Ok(records
+            .iter()
+            .filter(|(_, r)| r.successes > 0)
+            .map(|((_, provider), _)| provider.clone())
+            .collect())
     }
 
     /// Record that the swap provider at `provider` refused an operation of

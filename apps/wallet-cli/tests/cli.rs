@@ -1142,7 +1142,7 @@ fn announce_provider(
 }
 
 #[test]
-fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheapest() {
+fn a_swap_goes_through_the_provider_the_market_ranks_first_and_a_declining_one_is_last() {
     use licash_nostr::{wallet::swap_providers, Route};
     use licash_wallet::SwapLimits;
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1183,7 +1183,7 @@ fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheap
     };
     let (alice, bob) = (funded("alice"), funded("bob"));
     let (from, to) = (a.url(), b.url());
-    let found = |file: &Path, amount: u64| -> Vec<(String, Msat, bool)> {
+    let found = |file: &Path, amount: u64| -> Vec<(String, Msat)> {
         let amount = Msat::sats(amount);
         runtime.block_on(async {
             let transport = licash_transport::Http::new(None).unwrap();
@@ -1192,14 +1192,31 @@ fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheap
             let pair = (from.as_str(), to.as_str());
             let found = swap_providers(&wallet, &relays, &Route::Direct, pair, amount, limits);
             let found = found.await.unwrap().into_iter();
-            found.map(|p| (p.url, p.quote.fee, p.known)).collect()
+            found.map(|p| (p.url, p.quote.fee)).collect()
         })
     };
+    // Neither has served her: strangers, in an order sampled each time.
+    let mut both = found(&alice, 20);
+    both.sort();
+    let mut expected = vec![
+        (cheap.url(), Msat::sats(1)),
+        (usual.url(), Msat::from_msat(1_200)),
+    ];
+    expected.sort();
+    assert_eq!(both, expected);
+    // The cheap one declined her, locking nothing: it is last for a while,
+    // however cheap, as it would be in any other process.
+    runtime.block_on(async {
+        let transport = licash_transport::Http::new(None).unwrap();
+        let wallet = licash_wallet::Wallet::open(&alice, transport).unwrap();
+        let declined = wallet.provider_declined(licash_wallet::ProviderKind::Swap, &cheap.url());
+        declined.unwrap();
+    });
     assert_eq!(
         found(&alice, 20),
         [
-            (cheap.url(), Msat::sats(1), false),
-            (usual.url(), Msat::from_msat(1_200), false)
+            (usual.url(), Msat::from_msat(1_200)),
+            (cheap.url(), Msat::sats(1))
         ]
     );
     // Beyond what any swaps.
@@ -1211,23 +1228,19 @@ fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheap
         wallet(file, &args, None)
     };
     let text = ok(swap(&alice, "20", &[]));
-    let through = format!("through {}", cheap.url());
-    assert_eq!(
-        text.trim(),
-        format!("swapped 20 + 1 sat (5%) at {from} for 20 sat at {to} {through}")
-    );
+    let through = format!("through {}", usual.url());
+    assert!(text.trim().ends_with(&through), "{text}");
     failed(
         swap(&alice, "151", &[]),
         1,
         "no provider announced swaps 151",
     );
-    // Beyond --max-fee, the cheapest is named off a terminal, nothing
+    // Beyond --max-fee, the first ranked is named off a terminal, nothing
     // swapped.
-    let over = "costs 1 sat (5%) in fees, more than --max-fee 0.5: pay again with --max-fee 1";
     failed(
         swap(&alice, "20", &["--max-fee", "0.5"]),
         1,
-        &format!("{through} {over}"),
+        &format!("{through} "),
     );
     assert_eq!(
         json(&alice, &["history", "--kind", "swaps"])
@@ -1237,20 +1250,17 @@ fn a_swap_goes_through_a_provider_announced_one_used_before_first_then_the_cheap
         1
     );
 
-    // Bob swapped through the dearer one: he goes through it again.
+    // Bob swapped through the dearer one: it served him, so it is proven.
     ok(swap(&bob, "20", &["--provider", &usual.url()]));
-    assert_eq!(
-        found(&bob, 20),
-        [
-            (usual.url(), Msat::from_msat(1_200), true),
-            (cheap.url(), Msat::sats(1), false)
-        ]
-    );
-    let text = ok(swap(&bob, "20", &[]));
-    assert!(
-        text.trim().ends_with(&format!("through {}", usual.url())),
-        "{text}"
-    );
+    let proven = runtime.block_on(async {
+        let transport = licash_transport::Http::new(None).unwrap();
+        let wallet = licash_wallet::Wallet::open(&bob, transport).unwrap();
+        wallet.proven_providers().unwrap()
+    });
+    assert_eq!(proven.len(), 1, "{proven:?}");
+    assert!(proven
+        .iter()
+        .any(|p| p.trim_end_matches('/') == usual.url()));
     drop((greedy, slow));
 }
 

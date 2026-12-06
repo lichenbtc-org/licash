@@ -8,7 +8,10 @@ use std::path::Path;
 use anyhow::{bail, Context};
 use licash_api::Payment;
 use licash_nostr::{
-    wallet::{deposit_providers_with, receive_providers_with, receiving_through, Announcements},
+    wallet::{
+        deposit_providers_with, rank_deposit, rank_receive, receive_providers_with,
+        receiving_through, Announcements,
+    },
     Route,
 };
 use licash_transport::Http;
@@ -225,14 +228,21 @@ async fn invoice(
                     continue;
                 }
                 let found = receive_providers_with(wallet, &announced, (&relays, route), &at);
-                match found.await {
-                    Ok(found) => offers.extend(found.into_iter().filter_map(|p| {
-                        let (terms, max) = (&p.offer.terms, p.offer.max);
-                        (terms.min..=max)
-                            .contains(&amount)
-                            .then(|| (terms.fee.due(amount), p.offer.notes, at.clone(), p.url))
-                    })),
-                    Err(e) => tracing::info!(hub = %at, "no provider takes payments: {e:#}"),
+                let found = match found.await {
+                    Ok(found) => found,
+                    Err(e) => {
+                        tracing::info!(hub = %at, "no provider takes payments: {e:#}");
+                        continue;
+                    }
+                };
+                let usable: Vec<_> = (found.into_iter())
+                    .filter(|p| (p.offer.terms.min..=p.offer.max).contains(&amount))
+                    .collect();
+                // Of each hub, the one the market ranks first.
+                let ranked = rank_receive(wallet, &at, amount, usable)?;
+                if let Some(p) = ranked.into_iter().next() {
+                    let fee = p.offer.terms.fee.due(amount);
+                    offers.push((fee, p.offer.notes, at.clone(), p.url));
                 }
             }
             let fees: Vec<(Msat, bool)> = offers.iter().map(|o| (o.0, o.1)).collect();
@@ -256,8 +266,8 @@ async fn invoice(
 }
 
 /// A deposit of `amount` sat in notes at `hub` for a coin paid on Bitcoin,
-/// through the provider at `--via`, else each announced taking it, the
-/// cheapest first, until one answers.
+/// through the provider at `--via`, else each announced taking it, in the
+/// order the market ranks them, until one answers.
 async fn deposit(
     wallet: &Wallet<Http>,
     route: &Route,
@@ -281,18 +291,27 @@ async fn deposit(
                     continue;
                 }
                 let found = deposit_providers_with(wallet, &announced, (&relays, route), &at);
-                match found.await {
-                    Ok(found) => offers.extend(found.into_iter().filter_map(|p| {
+                let found = match found.await {
+                    Ok(found) => found,
+                    Err(e) => {
+                        tracing::info!(hub = %at, "no provider takes deposits: {e:#}");
+                        continue;
+                    }
+                };
+                let usable: Vec<_> = (found.into_iter())
+                    .filter(|p| {
                         let terms = &p.offer.terms;
-                        let max = terms.max.min(p.offer.max);
-                        (terms.min..=max)
-                            .contains(&amount)
-                            .then(|| (terms.pays(amount), at.clone(), p.url))
-                    })),
-                    Err(e) => tracing::info!(hub = %at, "no provider takes deposits: {e:#}"),
-                }
+                        (terms.min..=terms.max.min(p.offer.max)).contains(&amount)
+                    })
+                    .collect();
+                // Each hub's in the order the market ranks them.
+                let ranked = rank_deposit(wallet, &at, amount, usable)?;
+                offers.extend(
+                    ranked
+                        .into_iter()
+                        .map(|p| (p.offer.terms.pays(amount), at.clone(), p.url)),
+                );
             }
-            offers.sort_by_key(|o| o.0);
             if offers.is_empty() {
                 bail!(
                     "no provider announced takes a deposit of {amount} sat on Bitcoin: hubs \

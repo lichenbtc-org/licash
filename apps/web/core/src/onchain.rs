@@ -13,8 +13,8 @@ use std::collections::HashMap;
 
 use bitcoin::{FeeRate, OutPoint, Txid};
 use licash_wallet::{
-    least_deposited, least_deposited_through, Blocks, Deposit, DepositState, Msat, Transport,
-    Wallet,
+    least_deposited, least_deposited_through, Blocks, Deposit, DepositState, Msat, ProviderKind,
+    ProviderOffer, Transport, Wallet,
 };
 
 use licash_mobile::history::moved_activity;
@@ -417,7 +417,7 @@ pub async fn move_to_licash<W: Wire>(
     for (hub, _) in &hubs {
         for provider in providers {
             if let Ok(offer) = wallet.deposit_offer(provider, hub).await {
-                offers.push((hub.clone(), provider.clone(), offer.terms));
+                offers.push((hub.clone(), provider.clone(), offer));
             }
         }
     }
@@ -425,7 +425,7 @@ pub async fn move_to_licash<W: Wire>(
         .iter()
         .find_map(|(url, info)| Some((url.clone(), info.deposits?)));
     let least = match (offers.first(), &direct) {
-        (Some((_, _, terms)), _) => least_deposited_through(terms, rate),
+        (Some((_, _, offer)), _) => least_deposited_through(&offer.terms, rate),
         (None, Some((_, offer))) => least_deposited(offer, rate),
         (None, None) => {
             return Err(Failure::invalid(
@@ -443,7 +443,17 @@ pub async fn move_to_licash<W: Wire>(
             needed_msat: onchain_msat(least),
             available_msat: 0,
         })?;
-    offers.sort_by_key(|(_, _, terms)| terms.pays(coin.value).saturating_sub(coin.value));
+    // Each hub's providers in the order the market ranks them for the coin.
+    let mut ranked = Vec::new();
+    for (hub, _) in &hubs {
+        let at: Vec<_> = offers.iter().filter(|o| o.0 == *hub).cloned().collect();
+        let offer = |(_, provider, offer): &(String, String, licash_wallet::DepositOffer)| {
+            ProviderOffer::deposit(provider, offer, coin.value)
+        };
+        let value = Msat::from_sat(coin.value).unwrap_or(Msat::MAX);
+        ranked.extend(wallet.rank_providers(ProviderKind::Deposit, hub, value, at, offer)?);
+    }
+    let offers = ranked;
     let mut moved = None;
     for (hub, provider, _) in &offers {
         match wallet

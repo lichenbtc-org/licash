@@ -476,7 +476,7 @@ fun Send(
                                                 val name = o.providerName ?: host(provider)
                                                 Offer(
                                                     name,
-                                                    "Fees ${msatFeeOf(o.quote.feeMsat, o.quote.amountMsat)}" + if (o.known) ", used before" else "",
+                                                    "Fees ${msatFeeOf(o.quote.feeMsat, o.quote.amountMsat)}",
                                                     provider == current,
                                                 ) {
                                                     step = Step.Planning

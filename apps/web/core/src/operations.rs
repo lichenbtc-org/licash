@@ -4,7 +4,9 @@ use licash_mobile::{
     history::{lightning_activity, lightning_invoice, received_activity},
     LightningInvoice,
 };
-use licash_wallet::{Background, Error, Msat, Payable, PaymentCode, PaymentNote, Wallet};
+use licash_wallet::{
+    Background, Error, Msat, Payable, PaymentCode, PaymentNote, ProviderKind, ProviderOffer, Wallet,
+};
 use serde_json::{json, Value};
 
 use web_time::Instant;
@@ -260,7 +262,7 @@ pub async fn invoice_offers(
     providers: &[String],
     invoice: &Payable,
 ) -> Result<Vec<InvoiceQuote>, Failure> {
-    let mut offers = Vec::new();
+    let mut found = Vec::new();
     for balance in wallet.balance()? {
         if balance.available <= invoice.amount {
             continue;
@@ -270,23 +272,30 @@ pub async fn invoice_offers(
                 .invoice_quote_via(provider, &balance.hub, &invoice.request, Msat::MAX)
                 .await
             {
-                offers.push(InvoiceQuote {
-                    hub: balance.hub.clone(),
-                    amount_msat: invoice.amount.msat(),
-                    fee_msat: quote.costs().msat(),
-                    description: invoice.description.clone(),
-                    provider: ViaProvider {
-                        url: provider.clone(),
-                        name: None,
-                        fee_msat: quote.fee.msat(),
-                        lock_fee_msat: quote.lock_fee.msat(),
-                        refund_blocks: quote.refund_blocks,
-                    },
-                });
+                found.push((balance.hub.clone(), provider.clone(), quote));
             }
         }
     }
-    offers.sort_by_key(|o| o.fee_msat);
+    // All the hubs' together, in the order the market ranks them.
+    let offer = |(_, url, quote): &(String, String, licash_wallet::ViaQuote)| {
+        ProviderOffer::invoice(url, quote)
+    };
+    let ranked = wallet.rank_providers(ProviderKind::Invoice, "", invoice.amount, found, offer)?;
+    let offers: Vec<InvoiceQuote> = (ranked.into_iter())
+        .map(|(hub, url, quote)| InvoiceQuote {
+            hub,
+            amount_msat: invoice.amount.msat(),
+            fee_msat: quote.costs().msat(),
+            description: invoice.description.clone(),
+            provider: ViaProvider {
+                url,
+                name: None,
+                fee_msat: quote.fee.msat(),
+                lock_fee_msat: quote.lock_fee.msat(),
+                refund_blocks: quote.refund_blocks,
+            },
+        })
+        .collect();
     if offers.is_empty() {
         return Err(Failure::invalid(NO_PAYER));
     }
@@ -317,6 +326,8 @@ pub async fn pay_invoice(
     if matches!(error, Error::FeeRose { .. }) || locked()? != before {
         return Err(error.into());
     }
+    // Refused before anything was locked: told to the market.
+    let _ = wallet.provider_declined(ProviderKind::Invoice, provider);
     let offers = invoice_offers(wallet, providers, invoice)
         .await
         .unwrap_or_default();
@@ -337,7 +348,9 @@ pub async fn pay_invoice(
         {
             Ok(lock) => return Ok(lightning_activity(&lock, &invoice.request)),
             Err(error) if locked()? != before => return Err(error.into()),
-            Err(_) => {}
+            Err(_) => {
+                let _ = wallet.provider_declined(ProviderKind::Invoice, &other.provider.url);
+            }
         }
     }
     Err(error.into())
@@ -387,6 +400,7 @@ pub async fn ask_invoice(
         .transpose()?;
     let mut best = None;
     for (hub, _) in wallet.hubs()? {
+        let mut usable = Vec::new();
         for provider in providers {
             let Ok(offer) = wallet.receive_offer(provider, &hub).await else {
                 continue;
@@ -411,12 +425,21 @@ pub async fn ask_invoice(
             if paid.is_zero() || !(offer.terms.min..=offer.max).contains(&paid) {
                 continue;
             }
+            usable.push((provider.as_str(), offer, paid));
+        }
+        // Of each hub, the one the market ranks first; of those, as before,
+        // the cheapest, paid in notes if as cheap.
+        let offer = |(url, offer, _): &(&str, licash_wallet::ReceiveOffer, Msat)| {
+            ProviderOffer::receive(url, offer, amount)
+        };
+        let ranked = wallet.rank_providers(ProviderKind::Receive, &hub, amount, usable, offer)?;
+        if let Some((provider, offer, paid)) = ranked.into_iter().next() {
             let key = (offer.terms.fee.due(paid), !offer.notes);
             if best
                 .as_ref()
                 .is_none_or(|(cheapest, _, _, _)| key < *cheapest)
             {
-                best = Some((key, hub.clone(), provider.as_str(), paid));
+                best = Some((key, hub.clone(), provider, paid));
             }
         }
     }

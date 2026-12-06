@@ -24,7 +24,8 @@ invoice, Lightning Address or LNURL-pay code through a swap provider
 swap provider (below, with `--chain`), and a Licash address (hex) by a
 payment printed to hand over, at `--from` or the hub holding the most. A
 provider is the one at `--via`, else of those announced on Nostr (on
-`--relay`, else the relays the hubs name) the cheapest; for an invoice or
+`--relay`, else the relays the hubs name) the one the market ranks first
+(see Choosing among swap providers); for an invoice or
 an address on Bitcoin, the next is tried when one fails before locking
 anything. A payment whose
 fees are within `--max-fee` is made at once: by default 1% and 100 sat, or
@@ -350,8 +351,9 @@ a pending swap on. Without `--provider`, the wallet takes one announced on
 Nostr (on `--relay`, else the relays its hubs name) that swaps the amount
 within `--max-fee` and `--max-margin` (200 blocks by default: what a
 provider other than the hub swapped to needs at a hub of the usual
-144-block window): one it swapped through before, else the cheapest,
-else the cheapest beyond `--max-fee`, asked about on a terminal. A
+144-block window): the first the market ranks (see Choosing among swap
+providers below), else the first ranked beyond `--max-fee`, asked about
+on a terminal. A
 swap is refused before anything is locked unless the source hub admits a
 lock that outlasts the provider's by that margin. The provider's lock is
 claimed only with more than 3 blocks left at the highest of the heights
@@ -378,7 +380,10 @@ doubling each time it fails again in a row up to a week; one that refuses
 before any lock waits a minute, doubling up to an hour. Nothing a hub did,
 no lock given up and no fee that rose counts against a provider. A wallet
 file from before keeps no record: the first one is made from its swaps and
-payouts as they were.
+payouts as they were. Every consumer takes the market's order as it is
+(no provider is listed first for having been used, nor preferred by name);
+`--via` and `--provider` name one outright. Donation addresses are the one
+exception: their provider is pinned, with no operation to record.
 
 `pay <address> <amount> --chain <url>` pays
 `amount` to an address on Bitcoin, a silent payment address, or a
@@ -395,9 +400,8 @@ provider could show a coin that is not on Bitcoin and take the lock.
 `--max-fee` bounds everything on top of the amount (the claim's fee, the
 provider's and the hub's), `--fee-rate` the claim's rate. Without `--via`,
 the wallet takes one announced on Nostr (on `--relay`, else the relays its
-hubs name) that pays the amount out within `--max-fee`: one it paid out
-through before, else the cheapest, the next tried should one fail before
-its lock is made.
+hubs name) that pays the amount out within `--max-fee`: the first the
+market ranks, the next tried should one fail before its lock is made.
 `resume --chain <url>` takes the payouts under way on and broadcasts their
 claims: run it until the payout is done (`history --kind payouts` lists
 them). Of a provider naming the `cosign`

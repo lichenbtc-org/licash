@@ -1101,8 +1101,6 @@ pub struct PayOffer {
     pub provider: Option<String>,
     /// The name it announced itself under, if any.
     pub provider_name: Option<String>,
-    /// Whether the wallet swapped through it before.
-    pub known: bool,
     pub quote: PayQuote,
 }
 

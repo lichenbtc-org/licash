@@ -5,7 +5,7 @@
 
 use licash_mobile::moves::{self as shared};
 use licash_mobile::MoveQuote;
-use licash_wallet::{SwapLimits, SwapState, Transport, Wallet};
+use licash_wallet::{ProviderKind, ProviderOffer, SwapLimits, Transport, Wallet};
 
 use crate::views::*;
 
@@ -33,13 +33,9 @@ pub async fn offers<T: Transport>(
             found.push((url.clone(), quote));
         }
     }
-    let moved: Vec<String> = wallet
-        .swaps()?
-        .into_iter()
-        .filter(|s| s.state == SwapState::Done)
-        .map(|s| s.provider)
-        .collect();
-    found.sort_by_key(|(url, q)| (!moved.contains(url), q.fee, q.margin));
+    let offer = |(url, quote): &(String, licash_wallet::SwapQuote)| ProviderOffer::swap(url, quote);
+    let scope = format!("{}>{}", from.trim_end_matches('/'), to.trim_end_matches('/'));
+    let found = wallet.rank_providers(ProviderKind::Swap, &scope, asked.first, found, offer)?;
     let mut offers = Vec::new();
     for (url, quote) in found {
         // One that cannot be fitted is left out.

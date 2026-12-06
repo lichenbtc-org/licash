@@ -1231,6 +1231,28 @@ fn an_invoice_is_paid_through_the_next_provider_if_one_fails_before_locking() {
         locks.iter().filter(|a| a.kind == Kind::Lightning).count(),
         1
     );
+    // The market was told the first declined before anything was locked,
+    // and not the one that paid.
+    let declined = |url: &str| -> i64 {
+        let files = std::fs::read_dir(hubs.dir.path().join("phone")).unwrap();
+        let mut found = None;
+        for file in files.map(|f| f.unwrap().path()) {
+            let Ok(db) = rusqlite::Connection::open(&file) else {
+                continue;
+            };
+            let asked = db.query_row(
+                "SELECT declined_streak FROM market_records WHERE kind = 'invoice' AND provider = ?1",
+                [url],
+                |r| r.get::<_, i64>(0),
+            );
+            if let Ok(streak) = asked {
+                found = Some(streak);
+            }
+        }
+        found.unwrap_or(0)
+    };
+    assert_eq!(declined(&first.url()), 1);
+    assert_eq!(declined(&next.url()), 0);
 }
 
 #[test]

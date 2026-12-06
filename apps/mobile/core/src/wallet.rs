@@ -107,10 +107,6 @@ pub struct Wallet {
     /// The swap providers announced, as last looked for
     /// ([`Wallet::refresh_providers`]): quotes ask them without looking.
     announced: Announcements,
-    /// When each swap provider, by URL, last failed to pay an invoice,
-    /// locking nothing ([`Wallet::pay_invoice_via`]): ordered last in
-    /// quotes a while after, kept in memory only.
-    failed_vias: Mutex<HashMap<String, Instant>>,
     /// The height each deposit to refund whose payment its hub never saw
     /// was last looked for at, by its hash: in memory only.
     refunds_looked: Mutex<HashMap<String, u32>>,
@@ -302,7 +298,6 @@ impl Wallet {
             times: Mutex::new(HashMap::new()),
             onions_asked: Mutex::new(None),
             announced: Announcements::default(),
-            failed_vias: Mutex::default(),
             refunds_looked: Mutex::new(HashMap::new()),
             mailbox: Mutex::new(None),
             keeping: Mutex::new(()),
@@ -865,7 +860,6 @@ impl Wallet {
                 PayOffer {
                     provider: swap.map(|s| s.provider.url.clone()),
                     provider_name: swap.and_then(|s| s.provider.name.clone()),
-                    known: swap.is_some_and(|s| s.provider.known),
                     quote: quoted(plan),
                 }
             })
@@ -1650,10 +1644,10 @@ impl Wallet {
         keep: &[OutPoint],
     ) -> Result<Activity, LicashError> {
         let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
-        // Through the providers announced, the cheapest for the coin first;
+        // Through the providers announced, as the market ranks them;
         // else, none announced, at a hub trusted, as hubs of earlier
         // releases still take them (later ones refuse, naming providers).
-        let mut providers = self.deposit_offers()?;
+        let providers = self.deposit_offers()?;
         let hubs = self.wallet.hubs()?.into_iter();
         let hub = hubs.filter_map(|(u, i)| Some((u, i.deposits?))).next();
         let least = match (providers.first(), &hub) {
@@ -1673,7 +1667,8 @@ impl Wallet {
                 needed_msat: onchain_msat(least),
                 available_msat: 0,
             })?;
-        providers.sort_by_key(|(_, p)| p.offer.terms.pays(coin.value).saturating_sub(coin.value));
+        // Each hub's providers in the order the market ranks them for it.
+        let providers = self.ranked_deposits(providers, coin.value)?;
         let mut moved = None;
         for (at, provider) in &providers {
             let asked = self

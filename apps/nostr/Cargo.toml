@@ -22,6 +22,7 @@ tokio-tungstenite = { version = "0.28", default-features = false, features = ["h
 tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
+licash.workspace = true
 nostr-sdk = { version = "0.45.6", features = ["local-relay"] }
 tempfile = "3.27"
 tokio = { workspace = true, features = ["test-util"] }

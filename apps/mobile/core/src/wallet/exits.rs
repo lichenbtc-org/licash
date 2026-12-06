@@ -132,13 +132,13 @@ pub fn consent_to<T: Transport>(
     Ok(shown(given))
 }
 
-/// The cheapest of `offers` of paying her notes out, the exit's, within the
-/// fees it judges usual: 1% of what is paid out and [`exit::FLOOR`] sat.
-/// Refused if none is.
+/// The first of `offers` of paying her notes out, the exit's, in the order
+/// the market ranked them ([`licash_wallet::Wallet::rank_offers`]), within
+/// the fees it judges usual: 1% of what is paid out and [`exit::FLOOR`]
+/// sat. Refused if none is.
 pub fn cash_out_choice(offers: Vec<crate::PayoutQuote>) -> Result<crate::PayoutQuote, LicashError> {
     (offers.into_iter())
-        .filter(|o| o.fee_msat <= crate::onchain_msat(o.amount / 100 + exit::FLOOR))
-        .min_by_key(|o| o.fee_msat)
+        .find(|o| o.fee_msat <= crate::onchain_msat(o.amount / 100 + exit::FLOOR))
         .ok_or_else(|| LicashError::Unavailable {
             reason: "no provider pays out within 1% and 1000 sat".into(),
         })
@@ -250,8 +250,8 @@ impl CashOut for Discovered<'_> {
         // Discovery blocks on the wallet's runtime, whose future this is.
         tokio::task::block_in_place(|| {
             let offers = wallet.payout_offers(address.to_owned(), None, Some(hub.to_owned()))?;
-            let cheapest = cash_out_choice(offers)?;
-            wallet.ticketed(&cheapest)
+            let chosen = cash_out_choice(offers)?;
+            wallet.ticketed(&chosen)
         })
         .map_err(|e| anyhow::anyhow!("{e}"))
     }
@@ -277,17 +277,19 @@ mod tests {
         }
     }
 
-    /// The exit takes the cheapest provider within 1% and 1,000 sat of what
-    /// is paid out, and none dearer: it would rather wait.
+    /// The exit takes the first provider the market ranked, as long as it is
+    /// within 1% and 1,000 sat of what is paid out, and none dearer: it
+    /// would rather wait.
     #[test]
-    fn the_exit_takes_the_cheapest_provider_within_the_fees_it_judges_usual() {
+    fn the_exit_takes_the_first_ranked_provider_within_the_fees_it_judges_usual() {
         // 100,000 sat: 1,000 + 1,000 sat at most, 2,000,000 msat.
         let offers = vec![
             quoted("dear", 100_000, 2_000_001),
-            quoted("cheap", 100_000, 1_500_000),
+            quoted("ranked", 100_000, 1_500_000),
             quoted("cheaper", 100_000, 900_000),
         ];
-        assert_eq!(cash_out_choice(offers).unwrap().provider, "cheaper");
+        // Ranked order wins over a lower fee below it.
+        assert_eq!(cash_out_choice(offers).unwrap().provider, "ranked");
         let dear = vec![quoted("dear", 100_000, 2_000_001)];
         let error = cash_out_choice(dear).unwrap_err().to_string();
         assert!(error.contains("within 1% and 1000 sat"), "{error}");

@@ -7,20 +7,21 @@
 
 use licash_mobile::history::payout_activity;
 use licash_mobile::payouts::{self as shared, claim_rate, max_fee, Asked};
-use licash_wallet::{PayoutState, Transport, Wallet};
+use licash_wallet::{PayoutState, ProviderKind, ProviderOffer, Transport, Wallet};
 
 use crate::{
     esplora::{Esplora, Wire},
     views::*,
 };
 
-/// The providers' quotes of paying out as `asked`, the cheapest first: each
-/// that pays it out, as it answers now.
+/// The providers' quotes of paying out as `asked`, in the order the market
+/// ranks them ([`licash_wallet::Wallet::rank_offers`]): each that pays it
+/// out, as it answers now.
 async fn found<T: Transport>(
     wallet: &Wallet<T>,
     providers: &[String],
     asked: &Asked,
-) -> Vec<licash_wallet::PayoutQuote> {
+) -> Result<Vec<licash_wallet::PayoutQuote>, Failure> {
     let mut found = Vec::new();
     for provider in providers {
         let quote = wallet.payout_quote(
@@ -36,13 +37,15 @@ async fn found<T: Transport>(
             found.push(quote);
         }
     }
-    found.sort_by_key(licash_wallet::PayoutQuote::costs);
-    found
+    let amount = licash_wallet::Msat::from_sat(asked.first).unwrap_or(licash_wallet::Msat::MAX);
+    let offer = |q: &licash_wallet::PayoutQuote| ProviderOffer::payout(&q.provider, q);
+    Ok(wallet.rank_providers(ProviderKind::Payout, &asked.hub, amount, found, offer)?)
 }
 
 /// What paying `amount` (all the notes there pay, if none) to `address`
 /// costs from notes at `hub`, else the hub holding the most, through each
-/// provider that pays it out, the cheapest first: refused if none does.
+/// provider that pays it out, in the order the market ranks them: refused if
+/// none does.
 pub async fn offers<T: Transport>(
     wallet: &Wallet<T>,
     providers: &[String],
@@ -52,7 +55,7 @@ pub async fn offers<T: Transport>(
 ) -> Result<Vec<PayoutQuote>, Failure> {
     let asked = shared::asked(wallet, address, amount, hub)?;
     let mut offers = Vec::new();
-    for quote in found(wallet, providers, &asked).await {
+    for quote in found(wallet, providers, &asked).await? {
         let provider = (quote.provider.clone(), None);
         // One that cannot be fitted is left out.
         if let Ok(offer) = shared::offer(wallet, &asked, provider, quote).await {

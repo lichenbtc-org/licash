@@ -20,8 +20,8 @@ use futures_util::{
 use licash_api::{Info, Payment};
 use licash_wallet::{
     DepositOffer, DonationAddress, Error, HubId, LicashCode, Msat, Paid, PaymentCode, PaymentNote,
-    PayoutQuote, PayoutState, ReceiveOffer, Received, SwapLimits, SwapQuote, SwapState, Transport,
-    ViaQuote, Wallet,
+    PayoutQuote, ProviderKind, ProviderOffer, ReceiveOffer, Received, SwapLimits, SwapQuote,
+    SwapState, Transport, ViaQuote, Wallet,
 };
 
 use crate::{mailbox, watch::Watch, Found, Role, Route, LIFETIME};
@@ -62,16 +62,11 @@ const KEPT_FOR: Duration = Duration::from_secs(30 * 60);
 /// one a swap's lock is judged by, and a block comes in 30 s on Mutinynet.
 const HUB_FRESH: Duration = Duration::from_secs(60);
 
-/// The most providers asked at once that the wallet neither went through
+/// The most providers asked at once that the wallet neither was served by
 /// before nor heard answer within [`KEPT_FOR`]: announcing is free, so a
 /// flood of announcements, each naming URLs that never answer, costs each
 /// quote this many askings at most, not one for each.
 const STRANGERS: usize = 16;
-
-/// How long a provider the wallet's last swap or payout through failed
-/// is offered after the others: one that took its notes locked and never
-/// went on is not chosen again first, while it may have failed by chance.
-const FAILED_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
 
 /// The swap providers announced, as last found on some relays for a
 /// network: quotes ask them without looking for them first, as the
@@ -262,7 +257,13 @@ impl Announcements {
             let answered = self.answered.lock().unwrap_or_else(|e| e.into_inner());
             let heard =
                 |f: &Found| (answered.get(&f.key)).is_some_and(|(_, at)| at.elapsed() < KEPT_FOR);
-            found.iter().map(|f| known(f, used) || heard(f)).collect()
+            found
+                .iter()
+                .map(|f| {
+                    let mut urls = f.announcement.urls.iter();
+                    urls.any(|u| used.contains(u.trim().trim_end_matches('/'))) || heard(f)
+                })
+                .collect()
         };
         let mut strangers: Vec<(u64, usize)> = (found.iter().enumerate())
             .filter(|(i, _)| !ask[*i])
@@ -1054,8 +1055,6 @@ pub struct SwapProvider {
     pub key: String,
     pub name: Option<String>,
     pub quote: SwapQuote,
-    /// Whether the wallet swapped through it before.
-    pub known: bool,
 }
 
 /// The swap providers announced on `relays` for `wallet`'s network, asked
@@ -1089,14 +1088,7 @@ pub async fn swap_providers_with<T: Transport>(
     limits: SwapLimits,
 ) -> anyhow::Result<Vec<SwapProvider>> {
     let network = wallet.network().name();
-    let (used, failed) = standing(
-        wallet.swaps()?.into_iter().filter_map(|s| match s.state {
-            SwapState::Done => Some((s.provider, s.created_at, true)),
-            SwapState::Failed(_) => Some((s.provider, s.created_at, false)),
-            _ => None,
-        }),
-        now(),
-    );
+    let used = wallet.proven_providers()?;
     let ask = |url: String| async move { wallet.swap_quote(&url, from, to, amount, limits).await };
     // A quote judges a lock by the height its hubs last said they followed,
     // behind by now on quick blocks, and so refuses what would go through:
@@ -1120,22 +1112,18 @@ pub async fn swap_providers_with<T: Transport>(
     let on = (relays, route, network);
     let answering = announced.answering(on, &used, ask, |q: &SwapQuote| q.info.nostr.as_deref());
     let answering = answering.await?;
-    let mut providers: Vec<(bool, SwapProvider)> = answering
+    let providers: Vec<SwapProvider> = answering
         .into_iter()
-        .map(|(service, url, quote)| {
-            let provider = SwapProvider {
-                known: known(&service, &used),
-                url,
-                key: service.key.clone(),
-                name: service.announcement.name.clone(),
-                quote,
-            };
-            (known(&service, &failed), provider)
+        .map(|(service, url, quote)| SwapProvider {
+            url,
+            key: service.key,
+            name: service.announcement.name,
+            quote,
         })
         .collect();
-    // Stable: the newest announced first among equals.
-    providers.sort_by_key(|(failed, p)| (*failed, !p.known, p.quote.fee, p.quote.margin));
-    Ok(providers.into_iter().map(|(_, p)| p).collect())
+    let offer = |p: &SwapProvider| ProviderOffer::swap(&p.url, &p.quote);
+    let scope = format!("{}>{}", hub_scope(from), hub_scope(to));
+    Ok(wallet.rank_providers(ProviderKind::Swap, &scope, amount, providers, offer)?)
 }
 
 /// A hub announced on Nostr, and what it says of itself.
@@ -1318,8 +1306,6 @@ pub struct PayoutProvider {
     pub key: String,
     pub name: Option<String>,
     pub quote: PayoutQuote,
-    /// Whether the wallet paid out through it before.
-    pub known: bool,
 }
 
 /// The swap providers announced on `relays` for `wallet`'s network, asked
@@ -1352,14 +1338,7 @@ pub async fn payout_providers_with<T: Transport>(
     (max_fee, rate): (Msat, FeeRate),
 ) -> anyhow::Result<Vec<PayoutProvider>> {
     let network = wallet.network().name();
-    let (used, failed) = standing(
-        wallet.payouts()?.into_iter().filter_map(|p| match p.state {
-            PayoutState::Done => Some((p.provider, p.created_at, true)),
-            PayoutState::Failed(_) => Some((p.provider, p.created_at, false)),
-            _ => None,
-        }),
-        now(),
-    );
+    let used = wallet.proven_providers()?;
     let ask = |url: String| async move {
         let quote = wallet.payout_quote(&url, from, to, amount, max_fee, rate);
         quote.await
@@ -1367,22 +1346,24 @@ pub async fn payout_providers_with<T: Transport>(
     let on = (relays, route, network);
     let answering = announced.answering(on, &used, ask, |q: &PayoutQuote| q.info.nostr.as_deref());
     let answering = answering.await?;
-    let mut providers: Vec<(bool, PayoutProvider)> = answering
+    let providers: Vec<PayoutProvider> = answering
         .into_iter()
-        .map(|(service, url, quote)| {
-            let provider = PayoutProvider {
-                known: known(&service, &used),
-                url,
-                key: service.key.clone(),
-                name: service.announcement.name.clone(),
-                quote,
-            };
-            (known(&service, &failed), provider)
+        .map(|(service, url, quote)| PayoutProvider {
+            url,
+            key: service.key,
+            name: service.announcement.name,
+            quote,
         })
         .collect();
-    // Stable: the newest announced first among equals.
-    providers.sort_by_key(|(failed, p)| (*failed, !p.known, p.quote.costs()));
-    Ok(providers.into_iter().map(|(_, p)| p).collect())
+    let offer = |p: &PayoutProvider| ProviderOffer::payout(&p.url, &p.quote);
+    let amount = Msat::from_sat(amount).unwrap_or(Msat::MAX);
+    Ok(wallet.rank_providers(
+        ProviderKind::Payout,
+        hub_scope(from),
+        amount,
+        providers,
+        offer,
+    )?)
 }
 
 /// A swap provider announced on Nostr that pays Lightning invoices from
@@ -1403,7 +1384,9 @@ pub struct InvoiceProvider {
 /// BOLT11 invoice, for a lock of notes at hub `from`, added, for at most
 /// `max_fee` ([`Wallet::invoice_quote_via`]). Each is at the first URL it
 /// was announced at that answers as the key that announced it, or where it
-/// last answered. The cheapest first.
+/// last answered, the newest announced first. Which to take is for the
+/// market ([`Wallet::rank_providers`], [`licash_wallet::ProviderOffer::invoice`]),
+/// over the providers of all the hubs together.
 pub async fn invoice_providers_with<T: Transport>(
     wallet: &Wallet<T>,
     announced: &Announcements,
@@ -1422,7 +1405,7 @@ pub async fn invoice_providers_with<T: Transport>(
     let on = (relays, route, network);
     let none = HashSet::new();
     let answering = announced.answering(on, &none, ask, |q: &ViaQuote| q.info.nostr.as_deref());
-    let mut providers: Vec<InvoiceProvider> = (answering.await?.into_iter())
+    let providers = (answering.await?.into_iter())
         .map(|(service, url, quote)| InvoiceProvider {
             url,
             key: service.key,
@@ -1430,8 +1413,6 @@ pub async fn invoice_providers_with<T: Transport>(
             quote,
         })
         .collect();
-    // Stable: the newest announced first among equals.
-    providers.sort_by_key(|p| p.quote.costs());
     Ok(providers)
 }
 
@@ -1451,7 +1432,8 @@ pub struct ReceiveProvider {
 /// The swap providers announced on `relays` for `wallet`'s network, as
 /// `announced` keeps them, asked through `route`, that have the wallet paid
 /// over Lightning at hub `at` now ([`Wallet::receive_offer`]), the newest
-/// announced first.
+/// announced first. What to ask for `amount` of them is for
+/// [`rank_receive`].
 pub async fn receive_providers_with<T: Transport>(
     wallet: &Wallet<T>,
     announced: &Announcements,
@@ -1494,7 +1476,8 @@ pub struct DepositProvider {
 /// The swap providers announced on `relays` for `wallet`'s network, as
 /// `announced` keeps them, asked through `route`, that take deposits on
 /// Bitcoin for notes at hub `at` now ([`Wallet::deposit_offer`]), the
-/// newest announced first.
+/// newest announced first. Which to take for a coin is for
+/// [`rank_deposit`].
 pub async fn deposit_providers_with<T: Transport>(
     wallet: &Wallet<T>,
     announced: &Announcements,
@@ -1579,46 +1562,48 @@ pub async fn donation_providers_with<T: Transport>(
     Ok(providers)
 }
 
-/// Of the providers the wallet's swaps or payouts went through, by URL, as
-/// `finished` says of each (its provider's URL, when it was made, in
-/// seconds, and whether it was done) at `now`: those it went through, and
-/// those whose last one failed within [`FAILED_FOR`].
-fn standing(
-    finished: impl IntoIterator<Item = (String, i64, bool)>,
-    now: i64,
-) -> (HashSet<String>, HashSet<String>) {
-    let url = |u: &str| u.trim().trim_end_matches('/').to_owned();
-    let mut last: HashMap<String, (i64, bool)> = HashMap::new();
-    let mut used = HashSet::new();
-    for (provider, at, done) in finished {
-        let provider = url(&provider);
-        if done {
-            used.insert(provider.clone());
-        }
-        let latest = last.entry(provider).or_insert((at, done));
-        if at >= latest.0 {
-            *latest = (at, done);
-        }
-    }
-    let since = now.saturating_sub(FAILED_FOR.as_secs() as i64);
-    let failed = (last.into_iter())
-        .filter(|(_, (at, done))| !done && *at >= since)
-        .map(|(provider, _)| provider)
-        .collect();
-    (used, failed)
+/// `providers`, those of `ReceiveProvider` that have the wallet paid
+/// `amount` over Lightning at hub `at`, in the order to try them: the
+/// market's ([`Wallet::rank_offers`]), their cost the fee on `amount`.
+pub fn rank_receive<T: Transport>(
+    wallet: &Wallet<T>,
+    at: &str,
+    amount: Msat,
+    providers: Vec<ReceiveProvider>,
+) -> anyhow::Result<Vec<ReceiveProvider>> {
+    let offer = |p: &ReceiveProvider| ProviderOffer::receive(&p.url, &p.offer, amount);
+    Ok(wallet.rank_providers(
+        ProviderKind::Receive,
+        hub_scope(at),
+        amount,
+        providers,
+        offer,
+    )?)
 }
 
-/// Now, in seconds since the epoch.
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+/// `providers` taking a deposit on Bitcoin of a coin worth `value` sat for
+/// notes at hub `at`, in the order to try them: the market's, their cost
+/// what the coin pays on top of its value.
+pub fn rank_deposit<T: Transport>(
+    wallet: &Wallet<T>,
+    at: &str,
+    value: u64,
+    providers: Vec<DepositProvider>,
+) -> anyhow::Result<Vec<DepositProvider>> {
+    let offer = |p: &DepositProvider| ProviderOffer::deposit(&p.url, &p.offer, value);
+    let amount = Msat::from_sat(value).unwrap_or(Msat::MAX);
+    Ok(wallet.rank_providers(
+        ProviderKind::Deposit,
+        hub_scope(at),
+        amount,
+        providers,
+        offer,
+    )?)
 }
 
-/// Whether `service` announced a URL of those in `used`.
-fn known(service: &Found, used: &HashSet<String>) -> bool {
-    let mut urls = service.announcement.urls.iter();
-    urls.any(|u| used.contains(u.trim().trim_end_matches('/')))
+/// A hub's URL as the market keeps scopes: without a trailing slash.
+fn hub_scope(url: &str) -> &str {
+    url.trim().trim_end_matches('/')
 }
 
 /// Each service of `found` at the first URL it announced whose answer to
@@ -1936,26 +1921,71 @@ mod tests {
         assert_eq!(answered.keys().collect::<Vec<_>>(), [&key]);
     }
 
+    /// A wallet on a file of its own, reaching no hub.
+    fn wallet_in(dir: &tempfile::TempDir) -> Wallet<Offline> {
+        let path = dir.path().join("wallet.sqlite");
+        let profile = licash::spend::ChainProfile::Core30DefaultRegtest;
+        Wallet::create(&path, &[7; 32], profile, Offline).unwrap()
+    }
+
+    struct Offline;
+
+    impl Transport for Offline {
+        async fn request(
+            &self,
+            _: &str,
+            _: Option<Vec<u8>>,
+        ) -> Result<licash_wallet::Response, String> {
+            Err("offline".into())
+        }
+    }
+
+    fn priced(url: &str, cost: u64) -> (String, u64) {
+        (url.to_owned(), cost)
+    }
+
+    fn order(
+        wallet: &Wallet<Offline>,
+        kind: ProviderKind,
+        providers: Vec<(String, u64)>,
+    ) -> Vec<String> {
+        let offer = |p: &(String, u64)| ProviderOffer {
+            provider: p.0.clone(),
+            cost: Msat::from_msat(p.1),
+            terms: vec![p.1],
+        };
+        let ranked = wallet.rank_providers(kind, "hub", Msat::sats(1_000), providers, offer);
+        ranked.unwrap().into_iter().map(|p| p.0).collect()
+    }
+
     #[test]
-    fn a_provider_last_failed_through_lately_is_offered_last() {
-        const DAY: i64 = 24 * 3600;
-        let now = 100 * DAY;
-        let (used, failed) = standing(
-            [
-                // Failed once, done since.
-                ("https://a.test".to_owned(), now - 3 * DAY, false),
-                ("https://a.test/".to_owned(), now - DAY, true),
-                // Done once, failed since.
-                ("https://b.test".to_owned(), now - 3 * DAY, true),
-                ("https://b.test".to_owned(), now - DAY, false),
-                // Failed long ago.
-                ("https://c.test".to_owned(), now - 8 * DAY, false),
-            ],
-            now,
-        );
-        let set = |urls: &[&str]| urls.iter().map(|u| u.to_string()).collect::<HashSet<_>>();
-        assert_eq!(used, set(&["https://a.test", "https://b.test"]));
-        assert_eq!(failed, set(&["https://b.test"]));
+    fn providers_are_returned_in_the_markets_order_and_one_declining_is_last_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet_in(&dir);
+        let providers = || vec![priced("https://a.test", 0), priced("https://b.test", 5_000)];
+        let first = order(&wallet, ProviderKind::Payout, providers());
+        assert_eq!(first.len(), 2);
+        // What it chose stays first while it holds, whoever else is offered.
+        for _ in 0..10 {
+            assert_eq!(order(&wallet, ProviderKind::Payout, providers()), first);
+        }
+        // Once it declines, it is last, however cheap it is.
+        wallet
+            .provider_declined(ProviderKind::Payout, &first[0])
+            .unwrap();
+        let next = order(&wallet, ProviderKind::Payout, providers());
+        assert_eq!(next.last(), Some(&first[0]));
+        // A kind of its own: the other kinds are not told.
+        assert_eq!(order(&wallet, ProviderKind::Swap, providers()).len(), 2);
+        // Nobody offered, nobody ranked.
+        assert!(order(&wallet, ProviderKind::Swap, Vec::new()).is_empty());
+        // None has served the wallet yet: none is proven, or listed as such.
+        assert!(wallet.proven_providers().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_scope_of_a_swap_or_a_receipt_ignores_a_trailing_slash() {
+        assert_eq!(hub_scope(" https://hub.test/ "), "https://hub.test");
     }
 
     #[tokio::test]

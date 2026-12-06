@@ -127,7 +127,8 @@ pub(crate) async fn quote(
 /// `provider`, within `max_fee`, the claim budgeted at `rate`, the one to
 /// pay through first: a provider's at its URL asked again within a risen
 /// fee, if accepted; of those announced, each within it in the order
-/// [`payout_providers`] finds them, else the cheapest beyond it, if agreed.
+/// [`payout_providers`] ranks them, else the first ranked beyond it, if
+/// agreed.
 /// Never empty.
 async fn quotes(
     wallet: &Wallet<Http>,
@@ -153,10 +154,10 @@ async fn quotes(
             let found = payout_providers(wallet, &relays, &route, (from, to), amount, limits);
             let found = found.await?;
             let Some(first) = found.first() else {
-                // None within it: the cheapest beyond it, if agreed.
+                // None within it: the first ranked beyond it, if agreed.
                 let any = (Msat::MAX, rate);
                 let found = payout_providers(wallet, &relays, &route, (from, to), amount, any);
-                let found = found.await?.into_iter().min_by_key(|p| p.quote.costs());
+                let found = found.await?.into_iter().next();
                 let found = found.with_context(|| {
                     format!("no provider announced pays {amount} sat out from {from}")
                 })?;
@@ -171,8 +172,8 @@ async fn quotes(
                 let quote = wallet.payout_quote(&found.url, from, to, amount, costs, rate);
                 return Ok(vec![quote.await?]);
             };
-            let (costs, known) = (first.quote.costs(), first.known);
-            tracing::info!(provider = %first.url, %costs, known, "provider found");
+            let costs = first.quote.costs();
+            tracing::info!(provider = %first.url, %costs, "provider found");
             found.into_iter().map(|p| p.quote).collect()
         }
     })

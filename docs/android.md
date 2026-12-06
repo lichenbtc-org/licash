@@ -359,7 +359,7 @@ may be typed for the payer, at a provider that puts one in its invoices;
 the history shows it, as it shows the description of an invoice the app
 paid. One taking deposits on Bitcoin (`licash-swaps run` with `--deposits`)
 moves a coin of the app's into notes: "Move to Licash" pays the coin whole
-to the cheapest such provider, tells it of the payment once confirmed, and
+to the first such provider the market ranks, tells it of the payment once confirmed, and
 claims the notes it locks; the move's details name the provider and its
 fee. Should none be announced, the app asks a hub trusted, as hubs of
 earlier releases took them (later ones refuse). Nothing is trusted to a
@@ -418,7 +418,8 @@ invoice only if it asks exactly that amount, on the wallet's network, and
 commits to what the service showed. Only paying: no LNURL withdrawals,
 comments or success messages.
 
-Lightning invoices are paid the cheapest way found: through a trusted hub's
+Lightning invoices are paid the cheapest way found (swap providers in the
+order the market ranks them, see `docs/wallet-cli.md`): through a trusted hub's
 gateway, or through a swap provider announced the same way that pays
 invoices from its own node (`licash-swaps run --lnd URL --lnd-macaroon
 FILE`) for a lock of notes at a hub holding enough. Gateways come first
@@ -430,7 +431,8 @@ until the payment settles, so one interrupted before the provider heard of
 it is still made. In advanced mode, "All providers" lists every way to pay
 it, to choose another. Before locking, the app asks the chosen provider
 whether it would pay the invoice; one declining is skipped for the next
-cheapest, and listed last for an hour. An invoice of a provider's own node
+ranked, and kept last by the market for a minute, doubling each time it
+declines again, up to an hour. An invoice of a provider's own node
 that it pays in notes waits about half a day at most, not a day or more.
 Receiving, the app prefers a provider that pays its own invoices to the
 wallet's hub in notes, if it costs at most 1% of the amount and 100 sat more
@@ -633,7 +635,7 @@ Swap providers are looked up on the hubs' relays at start and refreshed in
 the background, and while the app is open their terms are asked every few
 minutes and kept for 10 minutes, so a quote (moving notes, paying an
 invoice or on Bitcoin, receiving) asks no provider: it is made from the
-kept terms, the cheapest first. Paying asks the chosen provider again,
+kept terms, in the order the market ranks them. Paying asks the chosen provider again,
 alongside the hub, and is refused if its fee and the hub's together rose
 above what was agreed (one of them alone may be more, the other less);
 should it fail before any notes are locked, the next provider costing no
@@ -826,7 +828,7 @@ Below it, Exits asks for the holder's consent, given once a contract
 protects her notes, with a Bitcoin address. With it, as a contract nears
 its end (three days before its request should confirm) and no other
 contract at its hub protects her notes there, the app pays those notes out
-to that address through the cheapest provider within 1% and 1,000 sat,
+to that address through the first provider the market ranks within 1% and 1,000 sat,
 then closes the contract early. Not paid out a day before, the contract is
 forced closed. Without consent, including on upgraded installs and after
 a restore (consent is not carried in a backup bundle), nothing is done:

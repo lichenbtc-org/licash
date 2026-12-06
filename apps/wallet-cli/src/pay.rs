@@ -17,7 +17,8 @@ use licash_nostr::{
 };
 use licash_transport::Http;
 use licash_wallet::{
-    in_lane, Error, Lane, Msat, Payable, PaymentNote, SwapLimits, Target, ViaQuote, Wallet,
+    in_lane, Error, Lane, Msat, Payable, PaymentNote, ProviderKind, ProviderOffer, SwapLimits,
+    Target, ViaQuote, Wallet,
 };
 
 use crate::{payout, say, Paying};
@@ -218,8 +219,8 @@ struct Offer {
     quote: ViaQuote,
 }
 
-/// Pay `invoice` through the provider at `--via`, else the cheapest
-/// announced that pays it, the next ones tried while nothing was locked
+/// Pay `invoice` through the provider at `--via`, else the first the market
+/// ranks of those announced that pay it, the next ones tried while nothing was locked
 /// (as the app does), then follow it for `--wait` seconds.
 async fn lightning(
     wallet: &Wallet<Http>,
@@ -248,13 +249,13 @@ async fn lightning(
     let limit = args
         .max_fee
         .unwrap_or(SwapLimits::usual(invoice.amount).fee);
-    let cheapest = &offers[0];
-    let costs = cheapest.quote.costs();
+    let chosen = &offers[0];
+    let costs = chosen.quote.costs();
     let what = format!(
         "Paying {} through {} from {} costs {} in fees",
         say::sat(invoice.amount),
-        cheapest.url,
-        cheapest.hub,
+        chosen.url,
+        chosen.hub,
         say::fee_of(costs, invoice.amount)
     );
     go_ahead(&what, costs, limit, args.ask, json)?;
@@ -284,6 +285,9 @@ async fn lightning(
             }
             Err(e) => {
                 tracing::info!(provider = %url, "paying the invoice failed, nothing locked: {e}");
+                if let Err(told) = wallet.provider_declined(ProviderKind::Invoice, url) {
+                    tracing::warn!(provider = %url, "not recorded that it declined: {told}");
+                }
                 failed.get_or_insert(e);
             }
         }
@@ -293,7 +297,8 @@ async fn lightning(
 
 /// The ways to pay `invoice` through the providers announced on `relays`
 /// (else those the hubs name), from notes at each hub holding more than it
-/// asks (or `from` alone), the cheapest first: refused if none.
+/// asks (or `from` alone), each hub's in the order the market ranks them
+/// ([`licash_wallet::Wallet::rank_offers`]): refused if none.
 async fn offers(
     wallet: &Wallet<Http>,
     route: &Route,
@@ -304,7 +309,7 @@ async fn offers(
     let relays = payout::relays_or_hubs(wallet, relays)?;
     let announced = Announcements::default();
     let from = from.map(|f| f.trim_end_matches('/'));
-    let mut offers = Vec::new();
+    let mut found = Vec::new();
     for balance in wallet.balance()? {
         if from.is_some_and(|f| f != balance.hub.trim_end_matches('/'))
             || balance.available <= invoice.amount
@@ -312,7 +317,7 @@ async fn offers(
             continue;
         }
         let at = (&relays[..], route);
-        let found = invoice_providers_with(
+        let providers = invoice_providers_with(
             wallet,
             &announced,
             at,
@@ -320,8 +325,8 @@ async fn offers(
             &invoice.request,
             Msat::MAX,
         );
-        match found.await {
-            Ok(found) => offers.extend(found.into_iter().map(|p| Offer {
+        match providers.await {
+            Ok(providers) => found.extend(providers.into_iter().map(|p| Offer {
                 hub: balance.hub.clone(),
                 url: p.url,
                 quote: p.quote,
@@ -329,8 +334,9 @@ async fn offers(
             Err(e) => tracing::info!(hub = %balance.hub, "no provider pays the invoice: {e:#}"),
         }
     }
-    // Stable: among equals, the hub holding more first.
-    offers.sort_by_key(|o| o.quote.costs());
+    // All the hubs' together: a provider that declined waits last.
+    let offer = |o: &Offer| ProviderOffer::invoice(&o.url, &o.quote);
+    let offers = wallet.rank_providers(ProviderKind::Invoice, "", invoice.amount, found, offer)?;
     if offers.is_empty() {
         bail!(
             "no provider announced pays the invoice from a hub holding more than {}: \

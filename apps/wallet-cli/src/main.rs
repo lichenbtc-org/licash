@@ -2610,8 +2610,9 @@ fn richest_but(wallet: &Wallet<Http>, other: &str) -> anyhow::Result<String> {
 
 /// The provider to swap `amount` from hub `from` to hub `to` through, and
 /// its fee: of those [`swap_providers`] finds on `relays` (else on those
-/// the wallet's hubs name), the first within `limits`, else the cheapest
-/// (for the owner to be asked about).
+/// the wallet's hubs name), in the order the market ranks them, the first
+/// within `limits`, else the first ranked beyond them (for the owner to be
+/// asked about).
 async fn find_provider(
     wallet: &Wallet<Http>,
     relays: Vec<String>,
@@ -2634,15 +2635,15 @@ async fn find_provider(
     };
     let found = swap_providers(wallet, &relays, route, (from, to), amount, any).await?;
     // Of those swapping that much exactly, not their least if more: the
-    // first within the limit, else the cheapest.
+    // first within the limit, else the first beyond it.
     let (within, over): (Vec<_>, Vec<_>) = (found.into_iter())
         .filter(|p| p.quote.amount == amount)
         .partition(|p| p.quote.fee <= limits.fee);
     let found = (within.into_iter().next())
-        .or_else(|| over.into_iter().min_by_key(|p| p.quote.fee))
+        .or_else(|| over.into_iter().next())
         .with_context(|| format!("no provider announced swaps {amount} from {from} to {to}"))?;
-    let (fee, known) = (found.quote.fee, found.known);
-    tracing::info!(provider = %found.url, %fee, known, "provider found");
+    let fee = found.quote.fee;
+    tracing::info!(provider = %found.url, %fee, "provider found");
     Ok((found.url, fee))
 }
 
