@@ -1,4 +1,4 @@
-//! The wallet's bridges ([`licash_wallet::bridges`]): accounts at NWC
+//! The wallet's bridges (the SDK's `bridges`): accounts at NWC
 //! bridges, each a wallet of its own at a hub that apps pay and are paid
 //! through over Nostr Wallet Connect, the phone topping them up out of its
 //! notes, by hand or by rules, and connecting apps. And the notes a frozen
