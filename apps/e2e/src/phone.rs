@@ -416,21 +416,45 @@ impl Phone {
     /// Tap the field tagged `id`, holding some text already, and type
     /// `text` in its place, the keyboard hidden after.
     pub async fn retype_id(&self, id: &str, text: &str) -> anyhow::Result<()> {
-        let held = self.by_id(id, 30).await?.text.chars().count();
-        self.tap_id(id).await?;
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        // To its end (KEYCODE_MOVE_END), then deleted back to its start.
-        let deletes = vec!["67"; held + 1].join(" ");
-        self.shell(&format!("input keyevent 123 {deletes}")).await?;
-        self.type_text(text).await?;
-        self.hide_keyboard().await?;
-        let typed = self.by_id(id, 10).await?;
-        ensure!(
-            typed.text == text,
-            "{:?} in {id:?}, {text:?} typed",
-            typed.text
-        );
+        // Long text typed through adb loses characters now and then (seen
+        // in CI on a 143-character pairing code, its end missing), and a
+        // field read at once may not hold all that was typed yet: typed in
+        // pieces, read until it settles, and typed again if it lost some.
+        for _ in 0..3 {
+            let held = self.settled_id(id).await?;
+            if held == text {
+                return Ok(());
+            }
+            self.tap_id(id).await?;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            // To its end (KEYCODE_MOVE_END), then deleted back to its start.
+            let deletes = vec!["67"; held.chars().count() + 1].join(" ");
+            self.shell(&format!("input keyevent 123 {deletes}")).await?;
+            let chars: Vec<char> = text.chars().collect();
+            for piece in chars.chunks(32) {
+                self.type_text(&piece.iter().collect::<String>()).await?;
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            self.hide_keyboard().await?;
+        }
+        let held = self.settled_id(id).await?;
+        ensure!(held == text, "{held:?} in {id:?}, {text:?} typed");
         Ok(())
+    }
+
+    /// What the field tagged `id` holds once it stopped changing: read
+    /// every half second until two reads agree, for at most 10 s.
+    pub async fn settled_id(&self, id: &str) -> anyhow::Result<String> {
+        let mut last = self.by_id(id, 30).await?.text;
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let now = self.by_id(id, 10).await?.text;
+            if now == last {
+                return Ok(now);
+            }
+            last = now;
+        }
+        Ok(last)
     }
 
     /// Tap the field tagged `id` and paste what was copied into it, as a
