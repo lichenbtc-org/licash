@@ -404,8 +404,8 @@ impl<T: Transport> Wallet<T> {
     ///    again as after a restore, whatever it holds, asked read-only
     ///    ([`bridge::ACCOUNT`], which makes none) and registered, which
     ///    answers the same account again;
-    /// 2. else the best by [`rank`]: at a trusted hub first, then the
-    ///    lowest fee on receiving [`REFERENCE`], ties at random,
+    /// 2. else the best by `rank`: at a trusted hub first, then the
+    ///    lowest fee on receiving `REFERENCE`, ties at random,
     ///    registered; the next if it refuses.
     ///
     /// A bridge asked while down is not known to hold an account: one

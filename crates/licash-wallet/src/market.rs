@@ -739,7 +739,7 @@ pub(crate) fn rank(
 impl<T: Transport> Wallet<T> {
     /// `offers`, each a swap provider's for one operation of `kind` moving
     /// `amount`, as indices into it: the one to take first, then the ones
-    /// to try after it should it fail ([`rank`]'s reading of them). The
+    /// to try after it should it fail (`rank`'s reading of them). The
     /// first is remembered for `scope` (a swap's "from>to" hubs, a
     /// payout's, a receipt's or a deposit's hub URL, "" for the invoices
     /// paid) as long as it is offered, its terms ([`ProviderOffer::terms`])

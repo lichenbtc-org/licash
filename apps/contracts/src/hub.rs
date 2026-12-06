@@ -794,7 +794,7 @@ impl Openings {
     /// hub's fee for her own setup at least, beside the fee of the spend
     /// (`pay_setups_with`'s ledger), which the hub then releases. Refused
     /// without releasing it if it pays less. One spend pays one setup, for
-    /// one check ([`setups::Setups::pay`]). A setup paid for already is told
+    /// one check (`setups::Setups::pay`). A setup paid for already is told
     /// so, nothing released. Its status after.
     pub async fn pay_setup(
         &self,
