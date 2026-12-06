@@ -21,6 +21,8 @@ use licash_mobile::{
     donations::Pinned,
     snapshot::{self, snapshot_name, Keys, HEADER, NONCE, SNAPSHOT, TAG},
 };
+use std::collections::BTreeMap;
+
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -86,33 +88,40 @@ pub struct Making<'a> {
     pub nonce: [u8; NONCE],
 }
 
-/// The backup of the wallet whose database is `db`, as files to keep.
-pub fn export(scratch: &impl Scratch, db: &[u8], making: &Making<'_>) -> Result<Prepared, Failure> {
-    let wallet = {
-        let c = scratch.open(db)?;
-        let owner = OwnerKeys::from_seed(making.seed).map_err(Failure::failed)?;
-        let address: Vec<u8> = c
-            .query_row("SELECT address FROM meta WHERE one = 1", [], |r| r.get(0))
-            .map_err(invalid)?;
-        if address != owner.address().to_bytes().as_slice() {
-            return Err(Failure::invalid("not this wallet's seed"));
-        }
-        // As Android keeps it: the file alone opens the wallet. The copy is
-        // sealed under a key of the seed, which the copy holds the same.
-        let seed = making.seed.as_slice();
-        let changed = c
-            .execute("UPDATE meta SET seed = ?1 WHERE one = 1", [seed])
-            .map_err(invalid)?;
-        if changed != 1 {
-            return Err(Failure::failed("the wallet's file has no owner"));
-        }
-        // What the file holds of rows deleted since is not backed up.
-        c.execute_batch("VACUUM").map_err(invalid)?;
-        drop(c);
-        let bytes = scratch.read()?;
-        scratch.discard();
-        bytes
-    };
+/// The wallet's database `db` with its seed put in, as Android keeps it (the
+/// file alone opens the wallet), and vacuumed: what a backup holds of it.
+/// The copy is sealed or kept private, which the seed in it is no secret from.
+fn injected(scratch: &impl Scratch, db: &[u8], seed: &[u8; 32]) -> Result<Vec<u8>, Failure> {
+    let c = scratch.open(db)?;
+    let owner = OwnerKeys::from_seed(seed).map_err(Failure::failed)?;
+    let address: Vec<u8> = c
+        .query_row("SELECT address FROM meta WHERE one = 1", [], |r| r.get(0))
+        .map_err(invalid)?;
+    if address != owner.address().to_bytes().as_slice() {
+        return Err(Failure::invalid("not this wallet's seed"));
+    }
+    let changed = c
+        .execute("UPDATE meta SET seed = ?1 WHERE one = 1", [seed.as_slice()])
+        .map_err(invalid)?;
+    if changed != 1 {
+        return Err(Failure::failed("the wallet's file has no owner"));
+    }
+    // What the file holds of rows deleted since is not backed up.
+    c.execute_batch("VACUUM").map_err(invalid)?;
+    drop(c);
+    let bytes = scratch.read()?;
+    scratch.discard();
+    Ok(bytes)
+}
+
+/// The files of a backup of the wallet: its database, its contacts and what
+/// the app file says of it.
+fn kept_files(
+    scratch: &impl Scratch,
+    db: &[u8],
+    making: &Making<'_>,
+) -> Result<Vec<(String, Vec<u8>)>, Failure> {
+    let wallet = injected(scratch, db, making.seed)?;
     let mut files = vec![("wallet.sqlite".to_owned(), wallet)];
     if let Some(contacts) = making.contacts {
         crate::contacts::load(Some(contacts))?;
@@ -132,6 +141,12 @@ pub fn export(scratch: &impl Scratch, db: &[u8], making: &Making<'_>) -> Result<
         let text = serde_json::to_vec(&app).map_err(Failure::failed)?;
         files.push(("app.json".to_owned(), text));
     }
+    Ok(files)
+}
+
+/// The backup of the wallet whose database is `db`, as files to keep.
+pub fn export(scratch: &impl Scratch, db: &[u8], making: &Making<'_>) -> Result<Prepared, Failure> {
+    let files = kept_files(scratch, db, making)?;
     let plain = snapshot::pack(
         &files,
         making.network,
@@ -203,7 +218,27 @@ fn checked(
     if !unpacked.manifest.detached.is_empty() {
         return Err(vaults());
     }
-    let c = scratch.open(&unpacked.files["wallet.sqlite"])?;
+    verified(scratch, &unpacked.files, network, seed)?;
+    Ok(unpacked)
+}
+
+/// A wallet's `files` apart from where they came from: of `network`, the
+/// wallet of `seed`, holding no vault, and its database readable and sound.
+/// The scratch holds the database.
+fn verified(
+    scratch: &impl Scratch,
+    files: &BTreeMap<String, Vec<u8>>,
+    network: &str,
+    seed: &[u8; 32],
+) -> Result<(), Failure> {
+    // Vaults live in files of their own, or in the database's tables.
+    if files
+        .keys()
+        .any(|name| name == "contracts-change" || name.starts_with("contracts/"))
+    {
+        return Err(vaults());
+    }
+    let c = scratch.open(&files["wallet.sqlite"])?;
     let sound: String = c
         .query_row("PRAGMA quick_check", [], |r| r.get(0))
         .map_err(|_| Failure::invalid("a backup whose database is not readable"))?;
@@ -246,7 +281,7 @@ fn checked(
             return Err(vaults());
         }
     }
-    Ok(unpacked)
+    Ok(())
 }
 
 fn vaults() -> Failure {
@@ -295,6 +330,7 @@ pub fn find(
 
 /// What a backup restores: the wallet's database, the seed blanked from it,
 /// and what the web keeps beside it.
+#[derive(Debug)]
 pub struct Restored {
     pub db: Vec<u8>,
     pub contacts: Option<String>,
@@ -325,9 +361,18 @@ pub fn restore(
             return Err(e);
         }
     };
-    // The wallet's file never holds its seed here: sealed under the password.
+    restored_of(scratch, &unpacked.files)
+}
+
+/// What the verified `files` of a backup restore: the database with the seed
+/// blanked from it (the wallet's file never holds it here: sealed under the
+/// password), and what the web keeps beside it.
+fn restored_of(
+    scratch: &impl Scratch,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<Restored, Failure> {
     let db = {
-        let c = scratch.open(&unpacked.files["wallet.sqlite"])?;
+        let c = scratch.open(&files["wallet.sqlite"])?;
         c.execute_batch("PRAGMA secure_delete = ON; UPDATE meta SET seed = NULL; VACUUM")
             .map_err(invalid)?;
         drop(c);
@@ -335,13 +380,11 @@ pub fn restore(
         scratch.discard();
         db
     };
-    let contacts = unpacked
-        .files
+    let contacts = files
         .get("contacts.json")
         .and_then(|bytes| String::from_utf8(bytes.clone()).ok())
         .filter(|text| crate::contacts::load(Some(text)).is_ok());
-    let donations = unpacked
-        .files
+    let donations = files
         .get("app.json")
         .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
         .and_then(|app| app.get("donations").cloned())
@@ -352,6 +395,61 @@ pub fn restore(
         contacts,
         donations,
     })
+}
+
+/// A state bundle as the view passes it: its name and its bytes in base64
+/// (`StateBundle` in `types.ts`).
+#[derive(Debug, Serialize)]
+pub struct Bundle {
+    pub name: String,
+    pub base64: String,
+}
+
+/// The full backup of the wallet whose database is `db`, as the desktop's
+/// "Backup file" and Android's full backup are: one plain tar of its files,
+/// not encrypted, its database holding the seed.
+pub fn export_bundle(
+    scratch: &impl Scratch,
+    db: &[u8],
+    making: &Making<'_>,
+) -> Result<Bundle, Failure> {
+    let files = kept_files(scratch, db, making)?;
+    let tar = snapshot::pack_bundle(&files, making.network).map_err(invalid)?;
+    Ok(Bundle {
+        name: format!("licash-state-{}.bundle", making.network),
+        base64: STANDARD.encode(tar),
+    })
+}
+
+/// The wallet of the state bundle `base64`, verified whole before the caller
+/// writes anything: it is of a network, holds a seed of its own that its
+/// address is of, holds no vault, and its database is readable and sound.
+/// The seed and the network it says, and what it restores.
+pub fn restore_bundle(
+    scratch: &impl Scratch,
+    base64: &str,
+) -> Result<([u8; 32], String, Restored), Failure> {
+    let bytes = STANDARD.decode(base64.trim()).map_err(invalid)?;
+    let (manifest, files) = snapshot::unpack_bundle(&bytes, MOST_UNPACKED).map_err(invalid)?;
+    // Its seed is in its file, as Android and the desktop keep it.
+    let seed: Option<Vec<u8>> = {
+        let c = scratch.open(&files["wallet.sqlite"])?;
+        let seed = c
+            .query_row("SELECT seed FROM meta WHERE one = 1", [], |r| r.get(0))
+            .map_err(|_| Failure::invalid("a bundle of no wallet"))?;
+        drop(c);
+        scratch.discard();
+        seed
+    };
+    let seed: [u8; 32] = seed
+        .and_then(|seed| seed.try_into().ok())
+        .ok_or_else(|| Failure::invalid("a bundle whose wallet keeps its seed elsewhere"))?;
+    if let Err(e) = verified(scratch, &files, &manifest.network, &seed) {
+        scratch.discard();
+        return Err(e);
+    }
+    let restored = restored_of(scratch, &files)?;
+    Ok((seed, manifest.network, restored))
 }
 
 #[cfg(test)]
@@ -551,5 +649,77 @@ mod tests {
         let said = find(&scratch(), &vault, &SEED, NETWORK).unwrap_err();
         assert!(said.to_string().contains("holds vaults"), "{said}");
         assert!(restore(&scratch(), &vault, &SEED, NETWORK, 3).is_err());
+    }
+
+    #[test]
+    fn a_web_state_bundle_is_what_android_restores_and_the_web_reads_back() {
+        let contacts = r#"[{"name":"Bob","code":"licash:x"}]"#;
+        let made = export_bundle(&scratch(), &database(false), &making(Some(contacts))).unwrap();
+        assert_eq!(made.name, "licash-state-regtest.bundle");
+        let tar = STANDARD.decode(&made.base64).unwrap();
+        // As Android reads it, by the shared functions: its database holding
+        // the seed, which opens the wallet from the file alone.
+        let (manifest, files) = snapshot::unpack_bundle(&tar, 1 << 30).unwrap();
+        assert_eq!(manifest.network, "regtest");
+        assert_eq!(files["contacts.json"], contacts.as_bytes());
+        let (_dir, path) = opened(&files["wallet.sqlite"]);
+        let wallet = Wallet::open(&path, Fake::new(Chain::new(3))).unwrap();
+        assert_eq!(wallet.backup_seed().unwrap(), SEED);
+
+        // Read back here: its seed from its file, then blanked from the copy installed.
+        let (seed, network, restored) = restore_bundle(&scratch(), &made.base64).unwrap();
+        assert_eq!((seed, network.as_str()), (SEED, "regtest"));
+        assert_eq!(restored.contacts.as_deref(), Some(contacts));
+        let (_dir, path) = opened(&restored.db);
+        assert!(Wallet::open(&path, Fake::new(Chain::new(3))).is_err());
+        let wallet = Wallet::open_with_seed(&path, &SEED, Fake::new(Chain::new(3))).unwrap();
+        assert!(wallet.backup_seed().is_err());
+        assert!(!restored.db.windows(32).any(|w| w == SEED));
+    }
+
+    #[test]
+    fn a_state_bundle_android_wrote_restores_and_one_with_vaults_or_no_seed_does_not() {
+        let bundle = |files: &[(String, Vec<u8>)]| {
+            STANDARD.encode(snapshot::pack_bundle(files, NETWORK).unwrap())
+        };
+        let wallet = ("wallet.sqlite".to_owned(), database(true));
+        let ok = bundle(&[wallet.clone(), ("contacts.json".to_owned(), b"[]".to_vec())]);
+        let (seed, _, restored) = restore_bundle(&scratch(), &ok).unwrap();
+        assert_eq!(seed, SEED);
+        assert!(!restored.db.windows(32).any(|w| w == SEED));
+        // Where vaults keep their state, or a wallet whose seed is kept elsewhere.
+        let change = bundle(&[
+            wallet.clone(),
+            ("contracts-change".to_owned(), b"1".to_vec()),
+        ]);
+        assert!(restore_bundle(&scratch(), &change)
+            .unwrap_err()
+            .to_string()
+            .contains("holds vaults"));
+        let held = {
+            let (_dir, path) = opened(&wallet.1);
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(
+                "CREATE TABLE contracts (id BLOB PRIMARY KEY, state BLOB); INSERT INTO contracts VALUES (x'01', x'02');",
+            )
+            .unwrap();
+            drop(c);
+            std::fs::read(path).unwrap()
+        };
+        let vault = bundle(&[("wallet.sqlite".to_owned(), held)]);
+        assert!(restore_bundle(&scratch(), &vault)
+            .unwrap_err()
+            .to_string()
+            .contains("holds vaults"));
+        let elsewhere = bundle(&[("wallet.sqlite".to_owned(), database(false))]);
+        assert!(restore_bundle(&scratch(), &elsewhere)
+            .unwrap_err()
+            .to_string()
+            .contains("seed elsewhere"));
+        // Not a bundle, or altered.
+        assert!(restore_bundle(&scratch(), "bm90IGEgYnVuZGxl").is_err());
+        let mut altered = STANDARD.decode(&ok).unwrap();
+        altered[600] ^= 1;
+        assert!(restore_bundle(&scratch(), &STANDARD.encode(altered)).is_err());
     }
 }

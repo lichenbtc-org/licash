@@ -696,6 +696,19 @@ fn wallet_bytes(storage: &Storage) -> Result<Vec<u8>, Failure> {
 /// The backup file of the wallet, to keep: its snapshot made of its database,
 /// contacts and what else the web keeps, sealed under its seed.
 fn prepare_backup() -> Result<backups::Prepared, Failure> {
+    backup_of(|db, making| backups::export(&Mem, db, making))
+}
+
+/// The full backup of the wallet, not encrypted, its seed in it: one file.
+fn export_state_bundle() -> Result<backups::Bundle, Failure> {
+    backup_of(|db, making| backups::export_bundle(&Mem, db, making))
+}
+
+/// What the wallet keeps, as `make` makes a backup of it: its database as
+/// the browser holds it, its seed, contacts and the app file.
+fn backup_of<T>(
+    make: impl FnOnce(&[u8], &backups::Making<'_>) -> Result<T, Failure>,
+) -> Result<T, Failure> {
     let wallet = current_wallet()?;
     let storage = storage_mode()?;
     let (seed, birthday, session) = WORKER.with_borrow(|worker| {
@@ -728,12 +741,11 @@ fn prepare_backup() -> Result<backups::Prepared, Failure> {
         writer: writer.try_into().map_err(Failure::failed)?,
         nonce: nonce.try_into().map_err(Failure::failed)?,
     };
-    backups::export(&Mem, &wallet_bytes(&storage)?, &making)
+    make(&wallet_bytes(&storage)?, &making)
 }
 
-/// The wallet of a backup, installed where none is: verified whole before
-/// anything is written, its seed sealed under `password` as a wallet made
-/// from words, its contacts and donation provider kept as the web keeps them.
+/// The wallet of a backup file, installed where none is: verified whole
+/// before anything is written.
 async fn from_backup(
     phrase: String,
     network: Network,
@@ -743,11 +755,39 @@ async fn from_backup(
     chain: Option<String>,
 ) -> Result<(), Failure> {
     let words = Zeroizing::new(phrase);
-    let password = password.map(Zeroizing::new);
     check_closed()?;
-    let storage = storage_mode()?;
     let seed = metadata::seed_of(&words)?;
     let restored = backups::restore(&Mem, &files, &seed, network.name(), generation)?;
+    install(seed, network, restored, password, chain).await
+}
+
+/// The wallet of a state bundle (the full backup file, not encrypted: its
+/// seed is in it), installed where none is: verified whole before anything
+/// is written. The network is the bundle's, a test network's only.
+async fn from_state_bundle(
+    bundle: String,
+    password: Option<String>,
+    chain: Option<String>,
+) -> Result<(), Failure> {
+    check_closed()?;
+    let (seed, network, restored) = backups::restore_bundle(&Mem, &bundle)?;
+    let seed = Zeroizing::new(seed);
+    let profile = network.parse::<ChainProfile>().map_err(Failure::invalid)?;
+    install(seed, Network::of(profile)?, restored, password, chain).await
+}
+
+/// The wallet `restored` installed as a wallet made from the words of `seed`
+/// is: its seed sealed under `password`, its contacts and donation provider
+/// kept as the web keeps them. Never over a wallet there.
+async fn install(
+    seed: Zeroizing<[u8; 32]>,
+    network: Network,
+    restored: backups::Restored,
+    password: Option<String>,
+    chain: Option<String>,
+) -> Result<(), Failure> {
+    let password = password.map(Zeroizing::new);
+    let storage = storage_mode()?;
     let wallet = match storage.as_ref() {
         Storage::Memory => {
             let util = MemVfsUtil::<WasmOsCallback>::new();
@@ -1247,6 +1287,10 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             let seed = metadata::seed_of(&phrase)?;
             backups::find(&Mem, &files, &seed, network.name())?
         };
+        "state_bundle_most" false () => snapshot_most();
+        "export_state_bundle" false () => export_state_bundle()?;
+        "from_state_bundle" true (bundle: String, password: Option<String>, chain: Option<String>) =>
+            from_state_bundle(bundle, password, chain).await?;
         "from_backup" true (phrase: String, network: Network, files: Vec<backups::Staged>, generation: u64, password: Option<String>, chain: Option<String>) =>
             from_backup(phrase, network, files, generation, password, chain).await?;
         "silent_address" true () => {

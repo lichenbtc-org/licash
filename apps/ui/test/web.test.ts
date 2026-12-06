@@ -64,23 +64,21 @@ describe("the web wallet's payment details", () => {
     expect(more).toContain("core.caps.bridges");
   });
 
-  test("encrypted backup files are served by the web core, the unencrypted state bundle is not", async () => {
+  test("encrypted backup files and the full state bundle are served by the web core", async () => {
     const web = await Bun.file("src/web.tsx").text();
-    expect(web).toContain("backupFiles: true, stateBundle: false");
+    expect(web).toContain("backupFiles: true, stateBundle: true");
     expect(await Bun.file("src/desktop.tsx").text()).toContain("stateBundle: true");
     const dispatch = await Bun.file("../web/core/src/worker.rs").text();
     const host = await Bun.file("../desktop/host/src/lib.rs").text();
-    for (const call of ["prepare_backup", "backup_published", "find_backup", "backup_file_most"]) {
+    for (const call of ["prepare_backup", "backup_published", "find_backup", "backup_file_most", "state_bundle_most", "export_state_bundle", "from_state_bundle", "from_backup"]) {
       expect(dispatch).toContain(`"${call}" `);
       expect(host).toContain(`"${call}"`);
     }
-    expect(host).toContain('"from_backup"');
-    expect(dispatch).toContain('"from_backup" true');
-    for (const call of ["export_state_bundle", "from_state_bundle"]) expect(dispatch).not.toContain(`"${call}"`);
-    // The view hides the bundle where the cap is off, and asks the web for the password it seals the seed under.
+    // The view asks the web for the password it seals the seed under, before it reads a file.
     const page = await Bun.file("src/settings-backup.tsx").text();
     expect(page).toContain("core.caps.stateBundle");
     expect(page).toContain("core.caps.lock ? { password }");
+    expect(page).toContain("restore-file-password-first");
   });
 
   test("the web core answers moves, holdings and cold storage, named as the desktop host's, and the caps are on", async () => {

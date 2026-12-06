@@ -3,12 +3,12 @@
 // and in Licash, unlocking it, and opening it twice. One story, in order.
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { BRIDGE_FOR_BROWSERS, serveBridge } from "../bridge";
 import { ESPLORA, serveEsplora } from "../esplora";
 import { addressInvoice, fundProvider, helper, invoice, invoiceState, mine, newAddress, OUTSIDE, pay, receivedBy, relay, RELAY, sendTo } from "../stack";
 
 const HUB = "http://127.0.0.1:38338";
 const HUB2 = "http://127.0.0.1:38339";
+const BRIDGE = "http://127.0.0.1:38341";
 const PASSWORD = "correct horse battery";
 const MINUTE = 60_000;
 
@@ -408,43 +408,60 @@ test("5f. notes at one hub are moved to another through the stack's provider, an
   }
 });
 
-test("5h. a bridge is added, topped up, and paid at its Lightning Address", async () => {
+test("5h. a bridge is found on the relay, added, topped up, and paid at its Lightning Address", async () => {
   test.setTimeout(10 * MINUTE);
-  // The stack's open bridge at hub 2 (its fee is taken from what is paid: 1,000 and 2,000 less about 11), through what makes its answers readable to a page.
-  const bridge = await serveBridge();
-  try {
-    await a.getByRole("button", { name: "Settings" }).click();
-    await a.getByTestId("to-bridges").click();
-    await a.getByTestId("bridge-url").fill(BRIDGE_FOR_BROWSERS);
-    await a.getByTestId("add-bridge").click();
-    await expect(a.getByTestId("bridge-balance")).toContainText("0 sat", { timeout: MINUTE });
-    // Topped up in notes at its hub, which holds those moved there in 5f.
-    await a.getByTestId("bridge-top-up-amount").fill("1000");
-    await a.getByTestId("bridge-top-up").click();
-    await expect(a.getByTestId("bridge-balance")).toContainText("1,000 sat", { timeout: 3 * MINUTE });
-    // Named at once: Receive shows the address, any Lightning wallet pays it.
-    await a.getByRole("button", { name: "Home" }).click();
-    await a.getByTestId("to-receive").click();
-    await a.getByTestId("other-ways").click();
-    await a.getByTestId("way-address").click({ timeout: 2 * MINUTE });
-    const address = ((await a.getByTestId("lightning-address").textContent()) ?? "").trim();
-    expect(address).toMatch(/^[a-z]+-[a-z]+-\d\d@127\.0\.0\.1:\d+$/);
-    const request = await addressInvoice(address, 2_000_000);
-    expect(await pay(OUTSIDE, request), "the outside node's payment").toBe(true);
-    await a.getByRole("button", { name: "Settings" }).click();
-    await a.getByTestId("to-bridges").click();
-    await a.getByTestId("bridge").first().click();
-    await expect(a.getByTestId("bridge-balance")).toContainText(/2,9\d\d sat/, { timeout: 2 * MINUTE });
-    // An app connected to it is given its URI once.
-    await a.getByTestId("connect-app").click();
-    await a.getByTestId("app-name").fill("A test app");
-    await a.getByTestId("connect").click();
-    await expect(a.getByTestId("connection-uri")).toContainText("nostr+walletconnect://", { timeout: MINUTE });
-    await a.getByTestId("connected-done").click();
-    await a.getByRole("button", { name: "Home" }).click();
-  } finally {
-    bridge.close();
-  }
+  // The stack's open bridge at hub 2 (its fee is taken from what is paid: 1,000 and 2,000 less about 11), announced on its relay.
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByTestId("to-bridges").click();
+  // Announced a moment after the stack is up, and looked for each time asked.
+  await expect(async () => {
+    await a.getByTestId("find-bridges").click();
+    await expect(a.getByTestId("found-bridge").first()).toBeVisible({ timeout: 15_000 });
+  }).toPass({ timeout: 3 * MINUTE });
+  await a.getByTestId("found-bridge").first().click();
+  await expect(a.getByText(BRIDGE).first()).toBeVisible();
+  await a.getByTestId("add-found-bridge").click();
+  await expect(a.getByTestId("bridge-balance")).toContainText("0 sat", { timeout: MINUTE });
+  // Topped up in notes at its hub, which holds those moved there in 5f.
+  await a.getByTestId("bridge-top-up-amount").fill("1000");
+  await a.getByTestId("bridge-top-up").click();
+  await expect(a.getByTestId("bridge-balance")).toContainText("1,000 sat", { timeout: 3 * MINUTE });
+  // Named at once: Receive shows the address, any Lightning wallet pays it.
+  await a.getByRole("button", { name: "Home" }).click();
+  await a.getByTestId("to-receive").click();
+  await a.getByTestId("other-ways").click();
+  await a.getByTestId("way-address").click({ timeout: 2 * MINUTE });
+  const address = ((await a.getByTestId("lightning-address").textContent()) ?? "").trim();
+  expect(address).toMatch(/^[a-z]+-[a-z]+-\d\d@127\.0\.0\.1:\d+$/);
+  const request = await addressInvoice(address, 2_000_000);
+  expect(await pay(OUTSIDE, request), "the outside node's payment").toBe(true);
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByTestId("to-bridges").click();
+  await a.getByTestId("bridge").first().click();
+  await expect(a.getByTestId("bridge-balance")).toContainText(/2,9\d\d sat/, { timeout: 2 * MINUTE });
+  // An app connected to it is given its URI once.
+  await a.getByTestId("connect-app").click();
+  await a.getByTestId("app-name").fill("A test app");
+  await a.getByTestId("connect").click();
+  await expect(a.getByTestId("connection-uri")).toContainText("nostr+walletconnect://", { timeout: MINUTE });
+  await a.getByTestId("connected-done").click();
+  await a.getByRole("button", { name: "Home" }).click();
+});
+
+test("5i. a bridge is forgotten, and added again by its address: its account is as it was", async () => {
+  test.setTimeout(5 * MINUTE);
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByTestId("to-bridges").click();
+  await a.getByTestId("bridge").first().click();
+  await a.getByTestId("remove-bridge").click();
+  await a.getByTestId("confirm").click();
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByTestId("to-bridges").click();
+  await expect(a.getByTestId("bridge")).toHaveCount(0);
+  await a.getByTestId("bridge-url").fill(BRIDGE);
+  await a.getByTestId("add-bridge").click();
+  await expect(a.getByTestId("bridge-balance")).toContainText(/2,9\d\d sat/, { timeout: 2 * MINUTE });
+  await a.getByRole("button", { name: "Home" }).click();
 });
 
 test("5g. cold storage is set, withdraws the notes past its threshold, and finds the coin it paid", async () => {
@@ -650,8 +667,8 @@ test("13. the wallet is saved as an encrypted backup file, erased, and restored 
   const words = (await a.getByTestId("words").locator("li").allTextContents()).join(" ");
   expect(words.split(" ")).toHaveLength(24);
   await a.getByTestId("words-done").click();
-  // The unencrypted state bundle is the desktop's: not offered here.
-  await expect(a.getByTestId("backup-file")).toHaveCount(0);
+  // The full backup file is offered beside it (test 14 saves it).
+  await expect(a.getByTestId("backup-file")).toBeVisible();
   await a.getByTestId("backup-files").click();
   const saved = a.waitForEvent("download");
   await a.getByTestId("backup-save-files").click();
@@ -685,6 +702,54 @@ test("13. the wallet is saved as an encrypted backup file, erased, and restored 
   await expect(a.getByTestId("home")).toBeVisible({ timeout: MINUTE });
   await expect.poll(() => balanceOf(a), { timeout: MINUTE }).toBe(before);
   // The wallet is a wallet again: locked, and opened by its password.
+  await a.reload();
+  await expect(a.getByTestId("unlock")).toBeVisible({ timeout: MINUTE });
+  await a.getByTestId("password").fill(PASSWORD);
+  await a.getByTestId("unlock-button").click();
+  await expect(a.getByTestId("home")).toBeVisible({ timeout: MINUTE });
+  await expect.poll(() => balanceOf(a), { timeout: MINUTE }).toBe(before);
+});
+
+test("14. the wallet is saved as the full backup file, erased, and restored from that file alone", async () => {
+  test.setTimeout(6 * MINUTE);
+  const before = await balanceOf(a);
+  expect(before).toBeGreaterThan(0);
+
+  // Not encrypted, as the desktop and Android say before they save it: kept private.
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByTestId("to-backup").click();
+  await a.getByTestId("backup-file").click();
+  await expect(a.getByText(/not encrypted/i)).toBeVisible();
+  const saved = a.waitForEvent("download");
+  await a.getByTestId("backup-save").click();
+  const download = await saved;
+  expect(download.suggestedFilename()).toBe("licash-state-regtest.bundle");
+  const file = test.info().outputPath("backup.bundle");
+  await download.saveAs(file);
+  await expect(a.getByTestId("backup-done")).toBeVisible();
+  await a.getByTestId("backup-done").click();
+
+  // Erased from this browser.
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByTestId("to-browser").click();
+  await a.getByText("Erase this wallet from this browser").first().click();
+  await a.getByLabel(/Type erase to confirm/).fill("erase");
+  await a.getByRole("button", { name: "Erase this wallet from this browser" }).click();
+  await expect(a.getByTestId("welcome")).toBeVisible({ timeout: MINUTE });
+
+  // The file holds the seed: no words asked, only the password this browser keeps it under.
+  await skipTour(a);
+  await a.getByTestId("network-regtest").check();
+  await a.getByTestId("to-restore").click();
+  await a.getByTestId("to-restore-file").click();
+  await expect(a.getByTestId("restore-file-password-first")).toBeVisible();
+  await a.getByTestId("password").fill(PASSWORD);
+  await a.getByTestId("password-repeat").fill(PASSWORD);
+  await a.getByTestId("restore-file-pick-input").setInputFiles(file);
+  await a.getByTestId("hubs-done").click({ timeout: 2 * MINUTE });
+  await expect(a.getByTestId("home")).toBeVisible({ timeout: MINUTE });
+  await expect.poll(() => balanceOf(a), { timeout: MINUTE }).toBe(before);
+  // A wallet again: locked, and opened by its password.
   await a.reload();
   await expect(a.getByTestId("unlock")).toBeVisible({ timeout: MINUTE });
   await a.getByTestId("password").fill(PASSWORD);

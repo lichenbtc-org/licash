@@ -187,20 +187,25 @@ export function RestoreFromFile(props: {
   return (
     <main class="page" data-testid="restore-file">
       <TopBar title="Restore from a backup" back={props.back} />
+      {core.caps.lock ? <PasswordFields {...{ password, repeated, setPassword, setRepeated }} /> : null}
       {core.caps.stateBundle ? <Group title="Backup file">
         <div class="stack">
           <p class="hint">Everything, as saved.</p>
-          <PickFile
-            label="Choose the backup file"
-            testid="restore-file-pick"
-            chosen={async ([file]) => {
-              await started(async () => {
-                const most = await core.call<number>("state_bundle_most").catch(() => undefined);
-                const bundle = await readFile(file!, most);
-                return core.call("from_state_bundle", { bundle: bundle.base64, ...chainAndTor() });
-              });
-            }}
-          />
+          {core.caps.lock && !validPassword(password, repeated) ? (
+            <p class="hint" data-testid="restore-file-password-first">Choose a password for this browser first.</p>
+          ) : (
+            <PickFile
+              label="Choose the backup file"
+              testid="restore-file-pick"
+              chosen={async ([file]) => {
+                await started(async () => {
+                  const most = await core.call<number>("state_bundle_most").catch(() => undefined);
+                  const bundle = await readFile(file!, most);
+                  return core.call("from_state_bundle", { bundle: bundle.base64, ...(core.caps.lock ? { password } : {}), ...chainAndTor() });
+                });
+              }}
+            />
+          )}
         </div>
       </Group> : null}
       <Group title="Encrypted backup files">
@@ -226,7 +231,6 @@ export function RestoreFromFile(props: {
               {found.writers > 1 ? <Say text={`Backups of ${found.writers} wallets are in these files: this is the newest, so use it on one device only.`} /> : null}
             </>
           ) : null}
-          {found && core.caps.lock ? <PasswordFields {...{ password, repeated, setPassword, setRepeated }} /> : null}
           {restoring.failure ? <Problem title="Couldn't restore" failure={restoring.failure} /> : null}
           <Actions>
             {found ? (
