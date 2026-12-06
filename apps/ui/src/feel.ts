@@ -14,9 +14,14 @@ export const PATTERNS = {
 
 type Vibrate = (pattern: number | number[]) => boolean;
 
-/** What this page can buzz with, or none. */
+/**
+ * What this page can buzz with, or none. Chromium refuses a buzz until the
+ * page has been tapped, and says so in the console: none is asked before.
+ */
 function vibrator(): Vibrate | null {
   if (typeof navigator === "undefined") return null;
+  const activation = (navigator as { userActivation?: { hasBeenActive: boolean } }).userActivation;
+  if (activation && !activation.hasBeenActive) return null;
   const vibrate = (navigator as { vibrate?: Vibrate }).vibrate;
   return typeof vibrate === "function" ? vibrate.bind(navigator) : null;
 }

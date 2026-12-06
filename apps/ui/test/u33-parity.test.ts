@@ -136,6 +136,21 @@ describe("the end of an action", () => {
     };
     expect(() => feelReject()).not.toThrow();
   });
+  test("nothing is buzzed before the page was ever tapped, where the browser tells", () => {
+    const nav = navigator as unknown as { userActivation?: { hasBeenActive: boolean } };
+    const had = Object.getOwnPropertyDescriptor(navigator, "userActivation");
+    Object.defineProperty(navigator, "userActivation", { value: { hasBeenActive: false }, configurable: true });
+    try {
+      feelConfirm();
+      expect(buzzed).toEqual([]);
+      Object.defineProperty(navigator, "userActivation", { value: { hasBeenActive: true }, configurable: true });
+      feelConfirm();
+      expect(buzzed).toEqual([[...PATTERNS.confirm]]);
+    } finally {
+      if (had) Object.defineProperty(navigator, "userActivation", had);
+      else delete nav.userActivation;
+    }
+  });
   const core = (answer: () => Promise<unknown>): Core => ({ kind: "desktop", caps: {} as Core["caps"], call: answer as Core["call"], watch: () => () => {} });
   test("a call Android feels is felt done or failed; others are not", async () => {
     const ok = withOutcomes(core(async () => ({})));
