@@ -17,9 +17,17 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 
 FROM --platform=$BUILDPLATFORM oven/bun:1 AS view
 WORKDIR /src/apps/ui
+# build.ts asks git for the commit the About page says: none here (the
+# context has no .git), so it says "unknown", but the command must exist.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
 COPY apps/ui/package.json apps/ui/bun.lock ./
 RUN bun install --frozen-lockfile
-COPY apps/ui/build.ts apps/ui/index.html apps/ui/icon.svg apps/ui/tsconfig.json ./
+# build.ts imports csp.ts and reads the version the About page says from the
+# desktop app's manifest.
+COPY apps/ui/build.ts apps/ui/csp.ts apps/ui/index.html apps/ui/icon.svg apps/ui/tsconfig.json ./
+COPY apps/desktop/app/Cargo.toml /src/apps/desktop/app/Cargo.toml
 COPY apps/ui/src ./src
 COPY --from=wasm /src/apps/web/core/pkg /src/apps/web/core/pkg
 RUN bun run build.ts web

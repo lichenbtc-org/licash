@@ -344,6 +344,18 @@ jobs:
         run: docker build --output type=cacheonly -f apps/observatory/Dockerfile .
       - name: Witness image
         run: docker build --output type=cacheonly -f apps/witness/Dockerfile .
+  # The web wallet's server image (apps/web/serve/Dockerfile), a check only
+  # like app-images', and a job of its own: its stages build the wasm core,
+  # the page and the server, a build of their own beside the images above.
+  # Nothing publishes it from here.
+  web-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --output type=cacheonly -f apps/web/serve/Dockerfile .
   # The hub's prover (sp1/host): its tests run the pinned programs on the
   # CPU, proving nothing; the hub image builds it with its GPU client.
   sp1:
@@ -1044,7 +1056,7 @@ jobs:
   # Each image's platforms under one name, tagged main (or beta-<n>) and
   # sha-<commit>: once they are built, and every job above passed.
   images-tag:
-    needs: [images, rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest]
+    needs: [images, rust, apps, stack-images, app-images, web-image, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
