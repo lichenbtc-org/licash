@@ -487,7 +487,7 @@ const HEIGHT = 899_000;
 const scanned = { ...open, scan: { from: 0, next: HEIGHT, height: HEIGHT, tweaks: false, found: 0, found_value: 0 } } as HostState;
 const HUB = "https://hub.mutinynet.example.org";
 const vault = (over: Record<string, unknown> = {}) => ({ ...contract, hub: HUB, state: { type: "protecting" }, step: null, transfer: null, mock: false, reserve: 1000, price: 1900, funded: 20_000, funded_received: true, covers_msat: 100_000_000, protects_until: HEIGHT + 20_000, closes_at: HEIGHT + 22_000, ...over });
-const inspection = { address: "bcrt1q" + "x".repeat(60), locked: 250_000, payout_pool: 100_000, holder_reserve: 1000, hub_reserve: 149_000, claim_limit: 90_000, note_limit: 64, denominations: [1, 2, 4, 8], keyset: "00" + "ab".repeat(30), graph_version: 2, program: "cd".repeat(40) };
+const inspection = { address: "bcrt1q" + "x".repeat(60), locked: 250_000, payout_pool: 100_000, holder_reserve: 1000, hub_reserve: 149_000, claim_limit: 90_000, note_limit: 64, denominations: [1, 2, 4, 8], denominations_msat: [1, 2, 4, 8, 16, 32, 64, 125, 250, 500, 1000, 2000, 4000, 8000], keyset: "00" + "ab".repeat(30), graph_version: 2, program: "cd".repeat(40), payout_unit: 1, smallest_output: 512, extra_output: 2_048 };
 const bitcoinCode = { ...code, text: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", qr: "bitcoin:bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", address: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh" };
 const vaulted = {
   ...wallet,
@@ -550,6 +550,20 @@ Object.assign(scenarios, {
   "vaults-page": { state: scanned, answers: vaulted, script: toVaults },
   "vault-protected": { state: scanned, answers: vaulted, script: unfold() },
   "vault-close": { state: scanned, answers: vaulted, script: unfold("close-contract") },
+  // The technical details: every denomination, those below a sat too, and what a dispute pays out in.
+  "vault-technical": {
+    state: scanned,
+    answers: vaulted,
+    script: async (page) => {
+      await unfold("contract-technical")(page);
+      const said = await page.getByTestId("contract-denominations").innerText();
+      if (!said.includes("0.001, 0.002, 0.004, 0.008, 0.016, 0.032, 0.064, 0.125, 0.25, 0.5, 1, 2, 4, 8 sat")) throw new Error(`denominations: ${said}`);
+      for (const [id, want] of [["contract-unit", "1 sat"], ["contract-smallest-output", "512 sat"], ["contract-extra-output", "2,048 sat"]] as const) {
+        if (!(await page.getByTestId(id).innerText()).includes(want)) throw new Error(`${id} is not ${want}`);
+      }
+      await page.getByTestId("contract-extra-output").scrollIntoViewIfNeeded();
+    },
+  },
   "vault-failed": { state: scanned, answers: protecting({ created_at: Math.floor(Date.now() / 1000), state: { type: "failed", reason: "The hub did not sign the funding transaction within the time it asked for." } }), script: unfold() },
   "money-vaults": { state: scanned, answers: { ...vaulted, balance: { ...balance, notes_msat: 1_234_567_000, covered_msat: 800_000_000, onchain: 0, reserved: 1000 } }, script: (page: Page) => page.getByTestId("to-money").click() },
   "vault-force-close": { state: scanned, answers: vaulted, script: async (page: Page) => {

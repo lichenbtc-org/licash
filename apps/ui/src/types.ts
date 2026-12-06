@@ -520,6 +520,12 @@ export interface ContractInspection {
   keyset: string;
   graph_version: number;
   program: string;
+  /** Every denomination in msat, sub-sat ones too. Absent from an older host: `denominations` are all there is. */
+  denominations_msat?: number[];
+  /** What a claim through a dispute is paid in, in sat: the payout's unit, its smallest output and its output beyond the binary ones. Absent from an older host. */
+  payout_unit?: number;
+  smallest_output?: number;
+  extra_output?: number;
 }
 
 export interface PaidContractQuote {

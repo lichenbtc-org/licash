@@ -825,6 +825,24 @@ pub struct ContractInspection {
     pub graph_version: u32,
     /// The image id of the program the hub proves its answers with.
     pub program: String,
+    /// All of its denominations in msat, those below a sat too: empty as
+    /// an older host answers, then `denominations` are all there is.
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = []))]
+    pub denominations_msat: Vec<u64>,
+    /// What a claim through a dispute is paid in, in sat: the payout's
+    /// unit, its smallest output (a claim is paid in outputs of it times
+    /// powers of two, less is rounded down), and its output beyond the
+    /// binary ones. 0 where an older host sends none.
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
+    pub payout_unit: u64,
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
+    pub smallest_output: u64,
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
+    pub extra_output: u64,
 }
 
 /// What opening a contract at a hub costs now, and what pays it.

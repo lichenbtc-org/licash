@@ -527,7 +527,8 @@ fn more() -> String {
         "ContractInspection",
         json!({"address": "bcrt1p...", "locked": 100_000,
         "payout_pool": 0, "holder_reserve": 1_000, "hub_reserve": 1_000, "claim_limit": 10,
-        "note_limit": 100, "denominations": [1, 2], "keyset": "ks", "graph_version": 1, "program": "p"}),
+        "note_limit": 100, "denominations": [1, 2], "denominations_msat": [125, 250, 500, 1_000, 2_000],
+        "keyset": "ks", "graph_version": 1, "program": "p", "payout_unit": 1, "smallest_output": 512, "extra_output": 0}),
     );
     add(
         "paidQuote",

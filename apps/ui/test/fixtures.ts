@@ -698,6 +698,14 @@ export const inspection: ContractInspection = {
     1,
     2
   ],
+  "denominations_msat": [
+    125,
+    250,
+    500,
+    1000,
+    2000
+  ],
+  "extra_output": 0,
   "graph_version": 1,
   "holder_reserve": 1000,
   "hub_reserve": 1000,
@@ -705,7 +713,9 @@ export const inspection: ContractInspection = {
   "locked": 100000,
   "note_limit": 100,
   "payout_pool": 0,
-  "program": "p"
+  "payout_unit": 1,
+  "program": "p",
+  "smallest_output": 512
 };
 export const paidQuote: PaidContractQuote = {
   "blocks": 4320,

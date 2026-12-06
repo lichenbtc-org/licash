@@ -6,6 +6,8 @@ import {
   consentProblem,
   coverAfter,
   cover,
+  OUTPUT_MEANS,
+  denominationsSaid,
   depositSplit,
   exitNeedsYou,
   exitSays,
@@ -26,7 +28,7 @@ import {
   DEFAULT_EXIT_MARGIN,
 } from "../src/vault-logic";
 import type { Balance, Contract, Contracts, ContractRange, Hub } from "../src/types";
-import { balance, found } from "./fixtures";
+import { balance, found, inspection } from "./fixtures";
 
 const protecting = (over: Partial<Contract> = {}): Contract => ({ ...contract, state: { type: "protecting" }, step: null, transfer: null, ...over });
 const range = contractQuote.range!;
@@ -233,5 +235,22 @@ describe("exits and consent", () => {
     expect(safetyStatus({ ...safety, request_by: null }, 5)).toBe("Margin does not fit this vault");
     expect(safetyStatus({ ...safety, request_by: 100 }, 101)).toBe("Inside your recovery margin");
     expect(safetyStatus({ ...safety, request_by: 100 }, 50)).toBe("Request should confirm by block 100");
+  });
+});
+
+describe("a vault's technical details", () => {
+  test("say every denomination, those below a sat with decimals", () => {
+    const info = { ...inspection, denominations: [1, 2], denominations_msat: [125, 250, 500, 1000, 2000, 1_024_000] };
+    expect(denominationsSaid(info)).toBe("0.125, 0.25, 0.5, 1, 2, 1,024 sat");
+  });
+  test("say whole sats alone from a host that sends no msat", () => {
+    const { denominations_msat: _, ...old } = inspection;
+    expect(denominationsSaid(old)).toBe("1, 2 sat");
+    expect(denominationsSaid({ ...old, denominations_msat: [] })).toBe("1, 2 sat");
+  });
+  test("say what a dispute pays in, for a host that sends it", () => {
+    expect(inspection.payout_unit).toBe(1);
+    expect(inspection.smallest_output).toBe(512);
+    expect(OUTPUT_MEANS).toContain("rounded down");
   });
 });

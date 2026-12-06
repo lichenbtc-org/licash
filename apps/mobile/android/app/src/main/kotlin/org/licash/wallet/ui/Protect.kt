@@ -56,6 +56,7 @@ import org.licash.wallet.share
 import org.licash.wallet.safetyStatus
 import org.licash.wallet.checkInHours
 import org.licash.wallet.msat
+import org.licash.wallet.msatDigits
 import org.licash.wallet.satToMsat
 
 /**
@@ -188,9 +189,17 @@ private fun ContractLayout(info: ContractInspection, explorer: (String) -> Strin
         Line("Type", "Native corrected")
         Line("Graph version", digits(info.graphVersion.toULong()))
         Line("Claim note limit", digits(info.noteLimit.toULong()))
-        Line("Denominations (sat)", info.denominations.joinToString { digits(it) })
+        Line("Denominations", denominationsSaid(info))
         Line("Keyset", info.keyset)
         Line("Hub program", info.program)
+        if (info.payoutUnit > 0uL) {
+            Line("Payout unit", sat(info.payoutUnit))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Line("Smallest dispute output", sat(info.smallestOutput), Modifier.weight(1f), tag = "contract-smallest-output")
+                Info("Smallest dispute output", OUTPUT_MEANS, Modifier.testTag("output-info"))
+            }
+            if (info.extraOutput > 0uL) Line("Extra output", sat(info.extraOutput))
+        }
         Text(info.address, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -227,6 +236,11 @@ private fun Lock(info: ContractInspection, ended: Boolean) {
 /** What a vault's lock is called: while it runs, or `ended`, as it was. */
 internal fun lockedLabel(ended: Boolean): String = if (ended) "Was locked onchain" else "Locked onchain"
 
+/** Every denomination in sat, those below a sat with decimals: `0.125, 0.25, 1, 2 sat`. Whole sats alone from a host that sends no msat. */
+internal fun denominationsSaid(info: ContractInspection): String =
+    (if (info.denominationsMsat.isEmpty()) info.denominations.joinToString { digits(it) }
+    else info.denominationsMsat.joinToString { msatDigits(it) }) + " sat"
+
 /** Whether its claim limit is said apart from its pool: only when it is less. */
 internal fun claimApart(info: ContractInspection): Boolean = info.claimLimit.toULong() < info.payoutPool
 
@@ -234,6 +248,9 @@ internal fun claimApart(info: ContractInspection): Boolean = info.claimLimit.toU
 internal const val LOCK_MEANS = "The bitcoin your vault locks onchain, mostly the hub's. The payout pool is what a " +
     "recovery can pay your notes from, up to the vault's cap. Your reserve pays a recovery's Bitcoin fees and " +
     "otherwise comes back to you. The hub's reserve is yours too if the hub answers a recovery and fails to back its answer."
+
+/** What the smallest dispute output is. */
+internal const val OUTPUT_MEANS = "A claim through a dispute is paid in outputs of powers of two of this size; less than it is rounded down."
 
 /** What the claim limit is, beside the pool. */
 internal const val CLAIM_MEANS = "The most a recovery claims, inside the pool, not extra bitcoin. " +

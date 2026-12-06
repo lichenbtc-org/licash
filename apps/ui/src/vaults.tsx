@@ -38,6 +38,8 @@ import {
   checkInHours,
   cover,
   costOf,
+  OUTPUT_MEANS,
+  denominationsSaid,
   depositSplit,
   exitNeedsYou,
   exitSays,
@@ -405,9 +407,24 @@ function Layout(props: { info: ContractInspection; ended: boolean }) {
           <Line label="Type" value="Native corrected" />
           <Line label="Graph version" value={digits(info.graph_version)} />
           <Line label="Claim note limit" value={digits(info.note_limit)} />
-          <Line label="Denominations (sat)" value={info.denominations.map(digits).join(", ")} />
+          <Line label="Denominations" value={denominationsSaid(info)} testid="contract-denominations" />
           <Line label="Keyset" value={<span class="mono wrap">{info.keyset}</span>} />
           <Line label="Hub program" value={<span class="mono wrap">{info.program}</span>} />
+          {info.payout_unit ? (
+            <>
+              <Line label="Payout unit" value={sat(info.payout_unit)} testid="contract-unit" />
+              <Line
+                label={
+                  <>
+                    Smallest dispute output <Info title="Smallest dispute output" text={OUTPUT_MEANS} />
+                  </>
+                }
+                value={sat(info.smallest_output ?? 0)}
+                testid="contract-smallest-output"
+              />
+              {info.extra_output ? <Line label="Extra output" value={sat(info.extra_output)} testid="contract-extra-output" /> : null}
+            </>
+          ) : null}
           <p class="mono wrap">{info.address}</p>
         </>
       ) : null}

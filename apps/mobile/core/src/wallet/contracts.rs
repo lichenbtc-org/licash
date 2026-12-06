@@ -469,9 +469,13 @@ pub fn inspection<T: Transport>(
         claim_limit: info.claim_limit,
         note_limit: info.note_limit,
         denominations: info.denominations,
+        denominations_msat: info.denominations_msat,
         keyset: info.keyset,
         graph_version: info.graph_version,
         program: info.program,
+        payout_unit: info.payout_unit,
+        smallest_output: info.smallest_output,
+        extra_output: info.extra_output,
     })
 }
 

@@ -194,4 +194,17 @@ class CoverTest {
         assertFalse(claimApart(signed))
         assertTrue(claimApart(signed.copy(claimLimit = 131_071u)))
     }
+
+    @Test
+    fun a_vaults_denominations_say_those_below_a_sat_and_its_base_terms_are_said() {
+        val signed = ContractInspection(
+            "bc1p...", 310_000uL, 225_000uL, 25_000uL, 60_000uL, 225_000u, 32u, listOf(1uL, 2uL), "keyset", 1u, "program",
+        )
+        // A host sending no msat: whole sats alone, as before.
+        assertEquals("1, 2 sat", denominationsSaid(signed))
+        val all = signed.copy(denominationsMsat = listOf(125uL, 250uL, 500uL, 1_000uL, 2_000uL, 1_024_000uL), payoutUnit = 1uL, smallestOutput = 512uL)
+        assertEquals("0.125, 0.25, 0.5, 1, 2, 1,024 sat", denominationsSaid(all))
+        // An older host's record carries no payout terms: none are said.
+        assertEquals(0uL, signed.payoutUnit)
+    }
 }

@@ -755,9 +755,21 @@ pub struct Inspection {
     /// Its keyset's denominations of whole satoshis, in sat: those a
     /// claim is owed for alone.
     pub denominations: Vec<u64>,
+    /// All of its keyset's denominations, in msat: those below a sat too.
+    pub denominations_msat: Vec<u64>,
     pub keyset: String,
     pub graph_version: u32,
     pub program: String,
+    /// The granularity of a claim paid through a dispute (Lichen's `u`),
+    /// in sat.
+    pub payout_unit: u64,
+    /// The smallest output of that payout, `u * 2^low_bits`, in sat: a
+    /// claim is paid in outputs of it times powers of two, less is rounded
+    /// down.
+    pub smallest_output: u64,
+    /// The payout's output beyond its binary ones (`u * R`), in sat: 0 if
+    /// the cap leaves none.
+    pub extra_output: u64,
 }
 
 /// Read only when requested. Earlier opening stages may not have a signed
@@ -816,9 +828,13 @@ fn inspection(
             .max_authorizations
             .min(licash::claim::MAX_ITEMS as u32),
         denominations: sat_denominations(&parts.keyset),
+        denominations_msat: parts.keyset.denominations().map(|d| d.msat()).collect(),
         keyset: crate::hex_id(parts.keyset.id()),
         graph_version: parts.recipe.graph_version,
         program: crate::hex_id(&parts.recipe.program),
+        payout_unit: parts.graph.unit_sats,
+        smallest_output: parts.graph.unit_sats << parts.graph.low_bits,
+        extra_output: parts.graph.unit_sats * u64::from(parts.rest()?),
     })
 }
 
@@ -1752,6 +1768,24 @@ mod tests {
         assert_eq!(info.denominations, sat_denominations(keyset));
         assert_eq!(info.denominations[..3], [1, 2, 4]);
         assert!(keyset.denominations().any(|d| !d.is_whole_sat()));
+        // Every denomination, sub-sat ones too, in msat and in order.
+        assert_eq!(
+            info.denominations_msat,
+            keyset.denominations().map(|d| d.msat()).collect::<Vec<_>>()
+        );
+        assert!(info.denominations_msat.iter().any(|d| d % 1_000 != 0));
+        // The payout's granularity: its unit, its smallest output and the rest.
+        let graph = &opening.base.parts().graph;
+        assert_eq!(info.payout_unit, graph.unit_sats);
+        assert_eq!(
+            info.smallest_output,
+            graph.unit_sats * (1 << graph.low_bits)
+        );
+        assert!(info.smallest_output >= info.payout_unit);
+        assert_eq!(
+            info.extra_output,
+            graph.unit_sats * u64::from(opening.base.parts().rest().unwrap())
+        );
         let address = info
             .address
             .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
