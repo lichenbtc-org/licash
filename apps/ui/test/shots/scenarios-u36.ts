@@ -79,4 +79,35 @@ export const scenariosU36: Record<string, Scenario> = {
       if ((await told()) !== 0) throw new Error("told again at the next launch");
     },
   }),
+  // A payout whose provider sent its coin, its deadline near: told out of sight once, not again at the next launch.
+  "payout-warned-once": from("home-funded", {
+    tauri: true,
+    answers: () => ({
+      history: (scenarios["home-funded"]!.answers.history as Record<string, unknown>[]).map((a, i) => (i === 0 ? { ...a, kind: "payout", id: "p1", state: "pending" } : a)),
+      details: {
+        type: "payout",
+        hub: "https://hub.example.org",
+        provider: "https://provider.example.org",
+        address: "bcrt1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh",
+        coin: "ab".repeat(32),
+        claim: null,
+        failure: null,
+        provider_fee_msat: 1_000_000,
+        claim_fee: 100,
+        lock_fee_msat: 100_000,
+        progress: { lock: "locked", lock_expiry: 2_500_300, timeout: null, claim_by: 2_500_100, coin: "ab".repeat(32), coin_height: 2_500_090, claim: null, claim_height: null, depth: 1, tip: 2_500_095 },
+      },
+    }),
+    script: async (page) => {
+      const said = () => page.evaluate(() => (window as unknown as { __invoked: { command: string; args: { body?: string } }[] }).__invoked.filter((c) => c.command === "notify"));
+      await page.getByTestId("balance").waitFor();
+      await page.waitForFunction(() => localStorage.getItem("licash.warned") !== null);
+      const first = await said();
+      if (first.length !== 1 || !JSON.stringify(first[0]).includes("must be claimed by block 2,500,100")) throw new Error(`told ${JSON.stringify(first)}`);
+      await page.reload();
+      await page.getByTestId("balance").waitFor();
+      await page.waitForTimeout(600);
+      if ((await said()).length !== 0) throw new Error("told again at the next launch");
+    },
+  }),
 };

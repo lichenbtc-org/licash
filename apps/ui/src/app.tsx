@@ -8,6 +8,7 @@ import { Arrivals } from "./arrivals-view";
 import { CloseGuard } from "./keep-open";
 import { LinkWatch } from "./link-watch";
 import { NotifyAsk } from "./notify-ask";
+import { PayoutWarnings } from "./payout-warnings-view";
 import { OpeningWatch } from "./opening-watch";
 import { installEnter } from "./enter";
 import { MOVE_MS, stillWanted, wayOf } from "./motion";
@@ -128,6 +129,7 @@ function OpenScreens({ state }: { state: HostState }) {
       <Shell state={state} />
       <Arrivals />
       <CloseGuard />
+      <PayoutWarnings />
       <OpeningWatch />
       <LinkWatch />
       <NotifyAsk />

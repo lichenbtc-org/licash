@@ -177,6 +177,14 @@ function writeKeys(store: Store | null, key: string, told: ReadonlySet<string>):
 export const readTold = (store: Store | null): Set<string> => readKeys(store, TOLD_KEY);
 export const writeTold = (store: Store | null, told: ReadonlySet<string>): void => writeKeys(store, TOLD_KEY, told);
 
+// ---- The payouts warned of as their deadline neared (payout-warnings-view.tsx; Prefs.kt `warned`) ----
+
+const WARNED_KEY = "licash.warned";
+
+/** The payouts warned of, by activity key, kept across launches: told once each. */
+export const readWarned = (store: Store | null): Set<string> => readKeys(store, WARNED_KEY);
+export const writeWarned = (store: Store | null, warned: ReadonlySet<string>): void => writeKeys(store, WARNED_KEY, warned);
+
 // ---- What was told of the vaults' exits and forced closes (keep-open.tsx; Prefs.kt `exitsTold`) ----
 
 const EXITS_TOLD_KEY = "licash.exits-told";
