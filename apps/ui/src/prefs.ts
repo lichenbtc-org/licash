@@ -156,23 +156,34 @@ const TOLD_KEY = "licash.told";
 /** The most keys kept: the newest, which is all a reload needs not to tell the same twice. */
 export const TOLD_MOST = 300;
 
-/** The keys told of before, kept across a reload. */
-export function readTold(store: Store | null): Set<string> {
+function readKeys(store: Store | null, key: string): Set<string> {
   try {
-    const kept: unknown = JSON.parse(store?.getItem(TOLD_KEY) ?? "[]");
+    const kept: unknown = JSON.parse(store?.getItem(key) ?? "[]");
     return new Set(Array.isArray(kept) ? kept.filter((k): k is string => typeof k === "string") : []);
   } catch {
     return new Set();
   }
 }
 
-export function writeTold(store: Store | null, told: ReadonlySet<string>): void {
+function writeKeys(store: Store | null, key: string, told: ReadonlySet<string>): void {
   try {
-    store?.setItem(TOLD_KEY, JSON.stringify([...told].slice(-TOLD_MOST)));
+    store?.setItem(key, JSON.stringify([...told].slice(-TOLD_MOST)));
   } catch {
     // No storage (a private window): told again only after a reload.
   }
 }
+
+/** The keys told of before, kept across a reload. */
+export const readTold = (store: Store | null): Set<string> => readKeys(store, TOLD_KEY);
+export const writeTold = (store: Store | null, told: ReadonlySet<string>): void => writeKeys(store, TOLD_KEY, told);
+
+// ---- What was told of the vaults' exits and forced closes (keep-open.tsx; Prefs.kt `exitsTold`) ----
+
+const EXITS_TOLD_KEY = "licash.exits-told";
+
+/** The exits and disputes told of before, by notice key, kept across launches: told once, not once a launch. */
+export const readExitsTold = (store: Store | null): Set<string> => readKeys(store, EXITS_TOLD_KEY);
+export const writeExitsTold = (store: Store | null, told: ReadonlySet<string>): void => writeKeys(store, EXITS_TOLD_KEY, told);
 
 // ---- Asked to tell of payments (notify-ask.tsx) ----
 

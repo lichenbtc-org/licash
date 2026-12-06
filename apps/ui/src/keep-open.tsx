@@ -9,7 +9,8 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
-import { closeAsks, closingNotices, keepOpen, keepOpenSays, type KeepOpen } from "./keep-open-logic";
+import { closeAsks, closingNotices, keepOpen, keepOpenSays, unseen, type KeepOpen } from "./keep-open-logic";
+import { pageStore, readExitsTold, writeExitsTold } from "./prefs";
 import { notifyDeadline } from "./notify";
 import { Icon } from "./icons";
 import { Button, Say, Sheet } from "./parts";
@@ -58,8 +59,8 @@ function Banner() {
   );
 }
 
-/** Told once a session: what needs her, out of sight (Watch.kt `exitNotices`). */
-const told = new Set<string>();
+/** What was told of what needs her, out of sight (Watch.kt `exitNotices`), kept across launches as Android keeps it (`exitsTold`): read on first use. */
+let told: Set<string> | null = null;
 
 /**
  * Mounted while a wallet is open: tells of what needs her, and while a forced
@@ -83,11 +84,12 @@ function Guard() {
   const [asked, setAsked] = useState(false);
 
   useEffect(() => {
-    for (const notice of closingNotices(state?.exits ?? [], recoveries ?? [], watching)) {
-      if (told.has(notice.key)) continue;
-      told.add(notice.key);
-      void notifyDeadline(notice.text);
-    }
+    told ??= readExitsTold(pageStore());
+    const fresh = unseen(closingNotices(state?.exits ?? [], recoveries ?? [], watching), told);
+    if (!fresh.length) return;
+    // Kept before it is said, so a launch cut short does not say it again.
+    writeExitsTold(pageStore(), told);
+    for (const notice of fresh) void notifyDeadline(notice.text);
   }, [state?.exits, recoveries, watching]);
 
   // The browser asks, with its own words, before the tab goes.

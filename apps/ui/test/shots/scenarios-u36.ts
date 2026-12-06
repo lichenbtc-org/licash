@@ -3,12 +3,14 @@
 // on scenarios of scenarios.ts, read when asked (a getter).
 
 import type { Page } from "playwright";
+import type { HostState } from "../../src/types";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
 
-const from = (name: string, change: { answers?: () => Record<string, unknown>; script: (page: Page) => Promise<void> }): Scenario => ({
+const from = (name: string, change: { tauri?: boolean; state?: Partial<HostState>; answers?: () => Record<string, unknown>; script: (page: Page) => Promise<void> }): Scenario => ({
+  tauri: change.tauri,
   get state() {
-    return scenarios[name]!.state;
+    return { ...scenarios[name]!.state, ...change.state } as HostState;
   },
   get answers() {
     return { ...scenarios[name]!.answers, ...change.answers?.() };
@@ -57,6 +59,24 @@ export const scenariosU36: Record<string, Scenario> = {
         await wait(page);
         if (!(await page.getByTestId("home").count())) throw new Error(`a drag of ${JSON.stringify(path)} left Home`);
       }
+    },
+  }),
+  // A vault's exit that needs her, told out of sight once: not again when the app is opened again.
+  "exit-notice-once": from("home-funded", {
+    tauri: true,
+    state: { exits: [{ id: "c1", hub: "https://hub.example.org", step: "needs_consent", cash_at: 0, force_at: 0, uncovered: 42_000, error: null, owed: 0 }] },
+    script: async (page) => {
+      const told = () => page.evaluate(() => (window as unknown as { __invoked: { command: string }[] }).__invoked.filter((c) => c.command === "notify").length);
+      await page.getByTestId("balance").waitFor();
+      await page.waitForFunction(() => localStorage.getItem("licash.exits-told") !== null);
+      if ((await told()) !== 1) throw new Error(`told ${await told()} times at the first launch`);
+      const kept = await page.evaluate(() => localStorage.getItem("licash.exits-told"));
+      if (!kept?.includes("exit c1 needs_consent")) throw new Error(`kept ${kept}`);
+      // Opened again: the notice was told, so it is not told again.
+      await page.reload();
+      await page.getByTestId("balance").waitFor();
+      await page.waitForTimeout(500);
+      if ((await told()) !== 0) throw new Error("told again at the next launch");
     },
   }),
 };

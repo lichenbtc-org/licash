@@ -112,6 +112,17 @@ export interface Notice {
   text: string;
 }
 
+/** The notices of `all` not in `told`, which they are then added to: each told once (Watch.kt, Engine.kt's `exitsTold`). */
+export function unseen(all: Notice[], told: Set<string>): Notice[] {
+  const fresh: Notice[] = [];
+  for (const notice of all) {
+    if (told.has(notice.key)) continue;
+    told.add(notice.key);
+    fresh.push(notice);
+  }
+  return fresh;
+}
+
 /**
  * What to tell, out of sight, of the vaults' `exits` and the forced closes
  * `recoveries`: those Android's Watch.kt `exitNotices` tells, in its words
