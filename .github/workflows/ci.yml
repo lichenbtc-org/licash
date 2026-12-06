@@ -942,18 +942,34 @@ jobs:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/beta-'))
     strategy:
       matrix:
+        # hub: the hub's images (on x86-64, its prover's too); services:
+        # the wallet's, swaps', the observatory's and the bridge's.
         include:
+          # On x86-64 the hub's take some 30 minutes, the prover's most of
+          # them: the others, 9 more one after another, on a runner apart.
           - platform: linux/amd64
             slug: amd64
             runner: ubuntu-latest
+            hub: true
+            services: false
+          - platform: linux/amd64
+            slug: amd64-services
+            runner: ubuntu-latest
+            hub: false
+            services: true
           # GitHub's ARM runners have no -latest label: the newest Ubuntu.
           - platform: linux/arm64
             slug: arm64
             runner: ubuntu-26.04-arm
+            hub: true
+            services: true
           # No runner is 32-bit ARM: cross-compiled (apps/image-build.sh).
           - platform: linux/arm/v7
             slug: armv7
             runner: ubuntu-latest
+            hub: true
+            services: true
+    name: images (${{ matrix.slug }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
@@ -963,7 +979,7 @@ jobs:
       PREFIX: ghcr.io/${{ github.repository_owner }}/licash-
     steps:
       # The hub's prover, on x86-64: a CUDA image to build on.
-      - if: matrix.platform == 'linux/amd64'
+      - if: matrix.hub && matrix.platform == 'linux/amd64'
         name: Room on the disk, without the toolchains this job never uses
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache
@@ -981,10 +997,32 @@ jobs:
         id: buildx
       # The prover's build, as hub-image keeps it (on the same commit, both
       # build it again if neither finds it).
-      - if: matrix.platform == 'linux/amd64'
+      - if: matrix.hub && matrix.platform == 'linux/amd64'
         uses: ./.github/actions/prover-cache
         with:
           builder: ${{ steps.buildx.outputs.name }}
+      # The x86-64 build of swaps and the bridge, and of the crates the
+      # others share with them, as stack-cache keeps it for stack-images
+      # (the same Dockerfiles and cache mounts): read only.
+      - if: matrix.services && matrix.platform == 'linux/amd64'
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - if: matrix.services && matrix.platform == 'linux/amd64'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: docker-cache
+          key: stack-images-v1-${{ steps.week.outputs.week }}
+          restore-keys: stack-images-v1-
+      - if: matrix.services && matrix.platform == 'linux/amd64'
+        uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          cache-map: |
+            {
+              "docker-cache/registry": "/usr/local/cargo/registry",
+              "docker-cache/target": "/src/apps/target"
+            }
+          skip-extraction: true
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -994,8 +1032,13 @@ jobs:
       - name: Hub, wallet, swaps, observatory and bridge images
         env:
           PLATFORM: ${{ matrix.platform }}
+          HUB: ${{ matrix.hub }}
+          SERVICES: ${{ matrix.services }}
         run: |
-          for pair in hub:hub wallet:wallet-cli swaps:swaps observatory:observatory bridge:bridge; do
+          pairs=()
+          [[ $HUB == true ]] && pairs+=(hub:hub)
+          [[ $SERVICES == true ]] && pairs+=(wallet:wallet-cli swaps:swaps observatory:observatory bridge:bridge)
+          for pair in "${pairs[@]}"; do
             image=${pair%%:*}
             # The hub names the prover image of its commit (--rent-image).
             revision=()
@@ -1011,7 +1054,7 @@ jobs:
           done
       # The hub's standby, on the hub's layers: where Litestream's image
       # is (x86-64 and arm64).
-      - if: matrix.platform != 'linux/arm/v7'
+      - if: matrix.hub && matrix.platform != 'linux/arm/v7'
         name: Hub standby image
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -1028,7 +1071,7 @@ jobs:
       # A test hub's, and its standby's, that dispute holders' claims on
       # request (docs/hub.md, "Disputes on request"): where the standby's
       # is, on the hub's layers but its own binary.
-      - if: matrix.platform != 'linux/arm/v7'
+      - if: matrix.hub && matrix.platform != 'linux/arm/v7'
         name: Hub images that dispute on request
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -1047,7 +1090,7 @@ jobs:
           done
       # The prover a hub runs on the GPUs it rents, on the hub's prover
       # layers: x86-64 alone, as SP1's GPU server.
-      - if: matrix.platform == 'linux/amd64'
+      - if: matrix.hub && matrix.platform == 'linux/amd64'
         name: Hub prover image
         env:
           PLATFORM: ${{ matrix.platform }}
