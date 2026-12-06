@@ -47,6 +47,8 @@ pub(crate) struct Opened {
     pub seed: [u8; 32],
     pub holder: Vec<u8>,
     pub hub: Vec<u8>,
+    /// The hub as it first awaited her instances.
+    pub awaiting_instances: Vec<u8>,
 }
 pub(crate) fn opened() -> &'static Opened {
     static OPENED: OnceLock<Opened> = OnceLock::new();
@@ -166,6 +168,7 @@ fn build(id: u32) -> Opened {
             None,
         ),
     );
+    let mut awaiting_instances = None;
     // true is the holder's effect; false is the hub's.
     let mut queue: VecDeque<_> = first.into_iter().map(|o| (true, o)).collect();
     // Until she holds F whole, as the hub answers her signed consent.
@@ -247,6 +250,14 @@ fn build(id: u32) -> Opened {
             other => panic!("unexpected fixture effect {other:?}"),
         };
         queue.extend(more.into_iter().map(|out| (side, out)));
+        if awaiting_instances.is_none()
+            && matches!(
+                hub.phase(),
+                opening::HubPhase::Chosen | opening::HubPhase::Offered
+            )
+        {
+            awaiting_instances = Some(hub.to_bytes());
+        }
     }
     assert!(holder.wholly_funded());
     assert_eq!(hub.phase(), opening::HubPhase::Funded);
@@ -254,5 +265,6 @@ fn build(id: u32) -> Opened {
         seed,
         holder: holder.to_bytes(),
         hub: hub.to_bytes(),
+        awaiting_instances: awaiting_instances.expect("the hub awaited her instances"),
     }
 }

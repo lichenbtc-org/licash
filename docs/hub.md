@@ -477,7 +477,11 @@ Contract HTTP requests have separate admission budgets for new openings,
 progress and instance downloads; excess requests receive 503 before body
 buffering or node RPC. One source (an onion circuit, an address, or a trusted
 proxy's client) has at most 8 contract requests in flight at once; more
-receive 503 at once. Four concurrent instance downloads remain supported.
+receive 503 at once. Instance uploads are taken 6 at once for all openings
+and 3 at once for one opening (a holder uploads 3 at a time); one more
+receives 503 at once, none waits for a place. An upload that sends no byte
+for 60 seconds is cut and frees its places, and one takes at most 30 minutes
+in all.
 Admission lasts through response delivery, with a five-minute deadline for
 request handling. An opening's first request takes at most 1 MiB, and
 each next message (her commitment and openings, about 2.3 MB each at 78
@@ -486,7 +490,7 @@ proofs) take bodies of at most 256 KiB, which must arrive within 30
 seconds. Each such route reads up to 32 bodies at once, and answers two
 requests at a time only once their bodies have arrived, so clients
 stalling their bodies hold no place to be answered in. An instance upload
-is read only once its opening is known to
+is read, and takes a place, only once its opening is known to
 await instances: of an opening unknown or past them, it is refused unread.
 A holder turned away as unavailable asks again after a
 jittered wait that doubles from about 2 seconds to 30, for up to 3 minutes:

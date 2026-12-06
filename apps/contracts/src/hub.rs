@@ -126,6 +126,18 @@ const REQUEST_TIME: Duration = Duration::from_secs(300);
 /// MB over Tor from a phone, at 15 KB/s at worst.
 const INSTANCE_TIME: Duration = Duration::from_secs(30 * 60);
 
+/// How long an instance's upload may go without a byte arriving: a stalled
+/// one is cut and frees its places. Slow progress (15 KB/s) is no stall.
+const INSTANCE_IDLE: Duration = Duration::from_secs(60);
+
+/// How many instance uploads are taken at once, for all openings: two
+/// holders of [`INSTANCE_PER_OPENING`] each.
+const INSTANCE_SLOTS: usize = 6;
+
+/// How many instance uploads of one opening are taken at once: a holder
+/// uploads three at a time, so a fourth is a duplicate or an abuse.
+const INSTANCE_PER_OPENING: usize = 3;
+
 /// How long a part of a holder's setup may take to upload: 3.2 GB at 40
 /// kB/s at worst (over Tor).
 const SETUP_TIME: Duration = Duration::from_secs(24 * 3600);
@@ -1514,7 +1526,19 @@ pub fn router(openings: Arc<Openings>) -> Router {
             post(step).layer(read_first(STEP_READING, 2, REQUEST_TIME, WAIT, STEP_BODY)),
         )
         // A holder uploads three at a time: two holders at once.
-        .route(INSTANCE, post(instance).layer(budget(6, INSTANCE_TIME)))
+        .route(
+            INSTANCE,
+            post(instance).layer(middleware::from_fn_with_state(
+                InstanceUploads::new(
+                    openings.clone(),
+                    INSTANCE_SLOTS,
+                    INSTANCE_PER_OPENING,
+                    INSTANCE_IDLE,
+                    INSTANCE_TIME,
+                ),
+                admit_instance,
+            )),
+        )
         .route(FOLD, post(offer_fold).layer(small(2)))
         .route(FOLD_CLAIM, post(offer_fold_claim).layer(small(2)))
         .route(FOLD_SIGN, post(sign_fold).layer(small(2)))
@@ -1529,6 +1553,107 @@ pub fn router(openings: Arc<Openings>) -> Router {
         .route(SETUP_PART, put(setup_part).layer(budget(8, SETUP_TIME)))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(openings)
+}
+
+/// The places of the instance upload route ([`admit_instance`]).
+#[derive(Clone)]
+struct InstanceUploads {
+    openings: Arc<Openings>,
+    /// A place for each upload taken at once, of any opening.
+    limit: Arc<tokio::sync::Semaphore>,
+    /// The uploads taken now of each opening.
+    each: Arc<Mutex<HashMap<[u8; 32], usize>>>,
+    per_opening: usize,
+    /// How long an upload may go without a byte arriving.
+    idle: Duration,
+    /// How long an upload may take in all.
+    time: Duration,
+}
+
+impl InstanceUploads {
+    fn new(
+        openings: Arc<Openings>,
+        slots: usize,
+        per_opening: usize,
+        idle: Duration,
+        time: Duration,
+    ) -> Self {
+        Self {
+            openings,
+            limit: Arc::new(tokio::sync::Semaphore::new(slots)),
+            each: Arc::default(),
+            per_opening,
+            idle,
+            time,
+        }
+    }
+
+    /// A place among the uploads of opening `id`, if fewer than
+    /// `per_opening` are taken.
+    fn take_of(&self, id: [u8; 32]) -> Option<OpeningPlace> {
+        let mut each = self.each.lock().unwrap_or_else(PoisonError::into_inner);
+        let taken = each.entry(id).or_default();
+        if *taken >= self.per_opening {
+            return None;
+        }
+        *taken += 1;
+        Some(OpeningPlace {
+            each: self.each.clone(),
+            id,
+        })
+    }
+}
+
+/// A place among the uploads of one opening, given back when dropped.
+struct OpeningPlace {
+    each: Arc<Mutex<HashMap<[u8; 32], usize>>>,
+    id: [u8; 32],
+}
+
+impl Drop for OpeningPlace {
+    fn drop(&mut self) {
+        let mut each = self.each.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(taken) = each.get_mut(&self.id) {
+            *taken -= 1;
+            if *taken == 0 {
+                each.remove(&self.id);
+            }
+        }
+    }
+}
+
+/// An instance's upload, taken if its opening awaits instances (refused
+/// as a step would refuse it, its body unread), has fewer than
+/// `per_opening` uploads going and a place among all is free (503 at once
+/// otherwise: none waits for one). Cut if no byte arrives within `idle`,
+/// or if not done within `time`; its places are given back then.
+async fn admit_instance(
+    State(uploads): State<InstanceUploads>,
+    UrlPath(id): UrlPath<String>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let busy = |why: &'static str| (StatusCode::SERVICE_UNAVAILABLE, why).into_response();
+    let id = match crate::parse_id(&id) {
+        Ok(id) => id,
+        Err(e) => return Refused::bad(e).into_response(),
+    };
+    if let Err(refused) = uploads.openings.awaits_instances(&id) {
+        return refused.into_response();
+    }
+    let Some(_place) = uploads.take_of(id) else {
+        return busy("too many uploads of this opening: retry later");
+    };
+    let Ok(permit) = uploads.limit.clone().try_acquire_owned() else {
+        return busy("too many contract requests: retry later");
+    };
+    let until = tokio::time::Instant::now() + uploads.time;
+    let request = idle_within(request, uploads.idle);
+    let response = match tokio::time::timeout_at(until, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => return StatusCode::REQUEST_TIMEOUT.into_response(),
+    };
+    held_until_sent(response, permit, until)
 }
 
 /// A request admitted if `limit` has a place free, held until its answer
@@ -1677,6 +1802,27 @@ fn within(request: Request, time: Duration) -> Request {
     })
 }
 
+/// `request`, its body failing if no chunk arrives within `idle`.
+fn idle_within(request: Request, idle: Duration) -> Request {
+    request.map(|body| {
+        let data = body.into_data_stream();
+        Body::from_stream(futures_util::stream::unfold(
+            Some(data),
+            move |data| async move {
+                let mut data = data?;
+                match tokio::time::timeout(idle, data.next()).await {
+                    Ok(Some(chunk)) => Some((chunk, Some(data))),
+                    Ok(None) => None,
+                    Err(_) => {
+                        let late = axum::Error::new("the request's body stalled");
+                        Some((Err(late), None))
+                    }
+                }
+            },
+        ))
+    })
+}
+
 impl IntoResponse for Refused {
     fn into_response(self) -> Response {
         (self.status, self.reason).into_response()
@@ -1787,7 +1933,7 @@ async fn step(
 }
 
 /// An instance's upload, its body read only once the opening is known to
-/// await one.
+/// await one ([`admit_instance`]).
 async fn instance(
     State(openings): State<Arc<Openings>>,
     UrlPath(id): UrlPath<String>,
@@ -1795,7 +1941,6 @@ async fn instance(
 ) -> Result<Answer, Refused> {
     use axum::extract::FromRequest as _;
     let id = crate::parse_id(&id).map_err(Refused::bad)?;
-    openings.awaits_instances(&id)?;
     // Under the route's body limit, as an extracted body.
     let body = Bytes::from_request(request, &())
         .await
@@ -2100,6 +2245,166 @@ mod tests {
             assert_eq!(response.status(), status);
             assert_eq!(polled.load(Ordering::SeqCst), 0);
         }
+    }
+
+    /// A router of the instance route alone, with `uploads`' places.
+    fn instance_app(openings: Arc<Openings>, uploads: InstanceUploads) -> Router {
+        Router::new()
+            .route(
+                INSTANCE,
+                post(instance).layer(middleware::from_fn_with_state(uploads, admit_instance)),
+            )
+            .with_state(openings)
+    }
+
+    /// An opening of `id` awaiting her instances, stored.
+    fn awaiting(openings: &Openings, id: [u8; 32]) {
+        let state = &crate::testing::opened().awaiting_instances;
+        let stored = openings
+            .store()
+            .insert(
+                &id,
+                0,
+                true,
+                false,
+                &deposit(u32::from(id[0])),
+                &[0; 32],
+                state,
+            )
+            .unwrap();
+        assert!(stored);
+    }
+
+    fn upload(app: &Router, id: &[u8; 32], body: Body) -> tokio::task::JoinHandle<Response> {
+        let url = INSTANCE.replace("{id}", &crate::hex_id(id));
+        let request = axum::http::Request::post(url).body(body).unwrap();
+        let app = app.clone();
+        tokio::spawn(async move { app.oneshot(request).await.unwrap() })
+    }
+
+    /// Uploads of one opening are at most [`INSTANCE_PER_OPENING`] at once,
+    /// the fourth refused at once, and those of all at most the global
+    /// places: an opening's uploads never take them all, and one refused
+    /// never takes one.
+    #[tokio::test(start_paused = true)]
+    async fn an_openings_uploads_are_bounded_and_leave_places_to_others() {
+        use std::sync::atomic::AtomicUsize;
+
+        let dir = tempfile::tempdir().unwrap();
+        let openings = Arc::new(test_openings(dir.path()));
+        let (x, y, z) = ([1; 32], [2; 32], [3; 32]);
+        for id in [x, y, z] {
+            awaiting(&openings, id);
+        }
+        let slots = INSTANCE_PER_OPENING + 1;
+        let uploads = InstanceUploads::new(
+            openings.clone(),
+            slots,
+            INSTANCE_PER_OPENING,
+            INSTANCE_IDLE,
+            INSTANCE_TIME,
+        );
+        let limit = uploads.limit.clone();
+        let app = instance_app(openings, uploads);
+        let stall = || stalled(Arc::new(AtomicUsize::new(0)));
+        let mut held: Vec<_> = (0..INSTANCE_PER_OPENING)
+            .map(|_| upload(&app, &x, stall()))
+            .collect();
+        tokio::task::yield_now().await;
+        assert_eq!(limit.available_permits(), slots - INSTANCE_PER_OPENING);
+        // A fourth of the opening: refused at once, taking no place.
+        let started = tokio::time::Instant::now();
+        let fourth = upload(&app, &x, stall()).await.unwrap();
+        assert_eq!(fourth.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        assert_eq!(limit.available_permits(), slots - INSTANCE_PER_OPENING);
+        // Another opening's is admitted, the last place taken ...
+        held.push(upload(&app, &y, stall()));
+        tokio::task::yield_now().await;
+        assert_eq!(limit.available_permits(), 0);
+        // ... and a third's refused at once, none waited for.
+        let last = upload(&app, &z, stall()).await.unwrap();
+        assert_eq!(last.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        // Cut once idle, every place given back.
+        for held in held {
+            drop(held.await.unwrap());
+        }
+        assert_eq!(started.elapsed(), INSTANCE_IDLE);
+        assert_eq!(limit.available_permits(), slots);
+        let again = upload(&app, &x, Body::empty()).await.unwrap();
+        assert_eq!(again.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// An opening not awaiting instances is refused before any place is
+    /// taken, unknown or past them.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_opening_takes_no_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let openings = Arc::new(test_openings(dir.path()));
+        let past = [3; 32];
+        openings
+            .store()
+            .insert(&past, 0, true, false, &deposit(0), &[0; 32], funded())
+            .unwrap();
+        let uploads = InstanceUploads::new(
+            openings.clone(),
+            INSTANCE_SLOTS,
+            INSTANCE_PER_OPENING,
+            INSTANCE_IDLE,
+            INSTANCE_TIME,
+        );
+        let (limit, each) = (uploads.limit.clone(), uploads.each.clone());
+        let app = instance_app(openings, uploads);
+        for (id, status) in [
+            ([4; 32], StatusCode::NOT_FOUND),
+            (past, StatusCode::BAD_REQUEST),
+        ] {
+            let response = upload(&app, &id, Body::empty()).await.unwrap();
+            assert_eq!(response.status(), status);
+            assert_eq!(limit.available_permits(), INSTANCE_SLOTS);
+            assert!(each.lock().unwrap().is_empty());
+        }
+    }
+
+    /// An upload with no byte for the idle time is cut, though its total
+    /// time is far off, and one making progress is not.
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_upload_is_cut_and_frees_its_places() {
+        let dir = tempfile::tempdir().unwrap();
+        let openings = Arc::new(test_openings(dir.path()));
+        let id = [1; 32];
+        awaiting(&openings, id);
+        let idle = Duration::from_secs(10);
+        let uploads = InstanceUploads::new(
+            openings.clone(),
+            INSTANCE_SLOTS,
+            INSTANCE_PER_OPENING,
+            idle,
+            INSTANCE_TIME,
+        );
+        let (limit, each) = (uploads.limit.clone(), uploads.each.clone());
+        let app = instance_app(openings, uploads);
+        // Three chunks, each within the idle time, then nothing.
+        let chunks = futures_util::stream::unfold(0, move |sent| async move {
+            if sent < 3 {
+                tokio::time::sleep(idle * 6 / 10).await;
+                return Some((Ok::<_, std::io::Error>(Bytes::from_static(b"x")), sent + 1));
+            }
+            std::future::pending().await
+        });
+        let started = tokio::time::Instant::now();
+        let held = upload(&app, &id, Body::from_stream(chunks));
+        tokio::task::yield_now().await;
+        assert_eq!(limit.available_permits(), INSTANCE_SLOTS - 1);
+        assert_eq!(each.lock().unwrap().get(&id), Some(&1));
+        let response = held.await.unwrap();
+        assert_eq!(started.elapsed(), idle * 6 / 10 * 3 + idle);
+        assert!(started.elapsed() < INSTANCE_TIME);
+        assert!(response.status().is_client_error());
+        drop(response);
+        assert_eq!(limit.available_permits(), INSTANCE_SLOTS);
+        assert!(each.lock().unwrap().is_empty());
     }
 
     /// A round of the responder that does not return is told from a thread
