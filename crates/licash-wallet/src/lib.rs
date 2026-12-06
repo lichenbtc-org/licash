@@ -50,6 +50,7 @@ mod lane;
 mod lightning;
 mod lnurl;
 mod locks;
+mod market;
 mod payment_note;
 mod payouts;
 mod renewals;
@@ -114,6 +115,7 @@ pub use lightning::{
 };
 pub use lnurl::{pay_target as lnurl_pay_target, PayRequest as LnurlPayRequest};
 pub use locks::{Incoming, Lock, LockState, Via, CLAIM_MARGIN, PROTECTED_MARGIN};
+pub use market::{ProviderKind, ProviderOffer, FAILURE_COST_PPM, STRANGER_MOST};
 pub use payment_note::{note_text, PaymentNote, MAX_NOTE};
 pub use payouts::{
     checked_block, first_spend, payout_depth, Payout, PayoutProgress, PayoutQuote, PayoutState,
@@ -645,6 +647,9 @@ pub struct Wallet<T> {
     /// The least a payment collected pays, in msat
     /// ([`Wallet::set_collect_minimum`]): 0 until set.
     collect_least: std::sync::atomic::AtomicU64,
+    /// The provider chosen for each scope of each kind of service, with
+    /// its terms and when ([`Wallet::rank_offers`]), in memory only.
+    chosen: Mutex<HashMap<(ProviderKind, String), market::Chosen>>,
 }
 
 /// The height by which a lock at the hub reached at any of the URLs given,
@@ -769,6 +774,7 @@ impl<T: Transport> Wallet<T> {
             terms_for: std::sync::atomic::AtomicU64::new(0),
             unkept: std::sync::atomic::AtomicBool::new(false),
             collect_least: std::sync::atomic::AtomicU64::new(0),
+            chosen: Mutex::default(),
         })
     }
 
@@ -817,6 +823,7 @@ impl<T: Transport> Wallet<T> {
             terms_for: std::sync::atomic::AtomicU64::new(0),
             unkept: std::sync::atomic::AtomicBool::new(false),
             collect_least: std::sync::atomic::AtomicU64::new(0),
+            chosen: Mutex::default(),
         })
     }
 

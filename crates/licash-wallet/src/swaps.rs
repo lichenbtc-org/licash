@@ -22,7 +22,10 @@ use rusqlite::{params, OptionalExtension, Row};
 use std::{sync::PoisonError, time::Duration};
 
 use crate::{
-    both, hub_url, locks::Pays, now, sql, unavailable, Error, LockState, Transport, Wallet,
+    both, hub_url,
+    locks::Pays,
+    market::{self, Outcome},
+    now, sql, unavailable, Error, LockState, Transport, Wallet,
 };
 
 /// Blocks the provider's lock leaves the wallet to claim it, beyond the
@@ -350,10 +353,13 @@ impl<T: Transport> Wallet<T> {
         }
         tracing::info!(hash = %hex::encode(hash), "swapped");
         self.store.write(|tx| {
-            tx.execute(
+            let done = tx.execute(
                 "UPDATE swaps SET done_at = ?2 WHERE hash = ?1 AND done_at IS NULL",
                 params![hash, now()],
             )?;
+            if done == 1 {
+                market::swap_ended(tx, hash, Outcome::Done)?;
+            }
             Ok(())
         })
     }
@@ -455,11 +461,14 @@ impl<T: Transport> Wallet<T> {
     fn fail_swap(&self, hash: &[u8; 32], reason: &str) -> Result<(), Error> {
         tracing::warn!(hash = %hex::encode(hash), reason, "swap failed");
         self.store.write(|tx| {
-            tx.execute(
+            let failed = tx.execute(
                 "UPDATE swaps SET failed = ?2
                  WHERE hash = ?1 AND done_at IS NULL AND failed IS NULL",
                 params![hash, reason],
             )?;
+            if failed == 1 && market::provider_caused(reason) {
+                market::swap_ended(tx, hash, Outcome::Failed)?;
+            }
             Ok(())
         })
     }

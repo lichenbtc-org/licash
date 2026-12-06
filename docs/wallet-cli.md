@@ -361,6 +361,25 @@ provider and its hub saying the chain is behind cannot have an expired
 lock's preimage revealed unless the source hub says so too, or the wallet
 knows the tip itself.
 
+Choosing among swap providers (`Wallet::rank_offers` in the wallet library,
+for swaps, payouts, invoices paid, payments received over Lightning and
+deposits alike) is an open market: none is added or trusted beforehand.
+The wallet keeps, in its file, how each provider served it (operations
+done, operations the provider failed after the wallet locked to it, and
+refusals before any lock) and draws each time from what that says, weighing
+a failure as 1% of the amount: the cheapest once failures are counted wins
+most of the time, a worse record or a dearer offer less often. A provider
+never proven in any kind of service is tried now and then (one at a time,
+never for more than 50,000 sat, never dearer than the best proven one) and
+only while none has an operation still open. What the wallet chose for
+a scope (a hub, a pair of hubs) it keeps while the provider's terms do not
+rise and it does not fail. A provider that fails waits, last, 10 minutes,
+doubling each time it fails again in a row up to a week; one that refuses
+before any lock waits a minute, doubling up to an hour. Nothing a hub did,
+no lock given up and no fee that rose counts against a provider. A wallet
+file from before keeps no record: the first one is made from its swaps and
+payouts as they were.
+
 `pay <address> <amount> --chain <url>` pays
 `amount` to an address on Bitcoin, a silent payment address, or a
 `bitcoin:` code naming either (its silent payment address first), from

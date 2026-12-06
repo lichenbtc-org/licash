@@ -27,7 +27,9 @@ use rusqlite::{params, OptionalExtension};
 
 use crate::{
     deposits::{keep_terms, random_key, x_only, TIP_MARGIN},
-    hub_url, invalid, now,
+    hub_url, invalid,
+    market::{self, Outcome, ProviderKind},
+    now,
     payouts::checked_block,
     sql, unavailable, Blocks, Deposit, Error, Transport, Wallet,
 };
@@ -343,7 +345,9 @@ impl<T: Transport> Wallet<T> {
                 Ok(terms) => terms,
                 // Refused before the provider named an address.
                 Err(Error::Refused { problem, .. }) => {
-                    return self.cancel_deposit(hash, &format!("refused: {problem}"));
+                    let reason = format!("refused: {problem}");
+                    let blame = Some((provider, Outcome::Declined));
+                    return self.cancel_deposit_by(hash, &reason, blame);
                 }
                 Err(e) => return Err(e),
             };
@@ -352,7 +356,14 @@ impl<T: Transport> Wallet<T> {
                 .await
             {
                 Ok(htlc) => htlc,
-                Err(Error::Invalid(reason)) => return self.cancel_deposit(hash, &reason),
+                // Terms of the provider's that are wrong (it is named first):
+                // nothing is paid. Any other refusal is of the hub's say.
+                Err(Error::Invalid(reason)) => {
+                    let blame = reason
+                        .starts_with("provider ")
+                        .then_some((provider, Outcome::Declined));
+                    return self.cancel_deposit_by(hash, &reason, blame);
+                }
                 Err(e) => return Err(e),
             };
             let network = licash_onchain::network(self.network());
@@ -409,7 +420,11 @@ impl<T: Transport> Wallet<T> {
                         && !locked
                         && self.deposit_forgotten(hash)? =>
                 {
-                    return self.cancel_deposit(hash, "forgotten by its provider, never paid");
+                    return self.cancel_deposit_by(
+                        hash,
+                        "forgotten by its provider, never paid",
+                        None,
+                    );
                 }
                 status => status?,
             },
@@ -417,8 +432,10 @@ impl<T: Transport> Wallet<T> {
         let lock = status.lock().map_err(|p| unavailable(provider, p))?;
         let lock = match (status.state, lock) {
             (ReceiveState::Open, _) => return Ok(()),
+            // Failed if it was paid: a provider cancels the unpaid as they expire.
             (ReceiveState::Canceled, _) => {
-                return self.cancel_deposit(hash, "canceled by its provider");
+                let blame = txid.map(|_| (provider, Outcome::Failed));
+                return self.cancel_deposit_by(hash, "canceled by its provider", blame);
             }
             (_, None) => return Err(unavailable(provider, "a deposit locked to no lock")),
             (_, Some(lock)) => lock,
@@ -440,17 +457,26 @@ impl<T: Transport> Wallet<T> {
         };
         match claimed {
             Ok(_) | Err(Error::AlreadyReceived) => {}
-            Err(Error::Invalid(reason)) => return self.cancel_deposit(hash, &reason),
+            // Its lock is no good, paid for: refunded, too late, or paying less.
+            Err(Error::Invalid(reason)) => {
+                let blame = Some((provider, Outcome::Failed));
+                return self.cancel_deposit_by(hash, &reason, blame);
+            }
             Err(Error::PaysNothing) => {
-                return self.cancel_deposit(hash, "its lock pays this wallet nothing");
+                let blame = Some((provider, Outcome::Failed));
+                return self.cancel_deposit_by(hash, "its lock pays this wallet nothing", blame);
             }
             Err(e) => return Err(e),
         }
         self.store.write(|tx| {
-            tx.execute(
+            let done = tx.execute(
                 "UPDATE deposits SET done_at = ?2 WHERE hash = ?1 AND done_at IS NULL",
                 params![hash, now()],
             )?;
+            if done == 1 {
+                let kind = ProviderKind::Deposit;
+                market::record(tx, kind, provider, Outcome::Done, now())?;
+            }
             Ok(())
         })?;
         tracing::info!(hash = %hex::encode(hash), %url, %provider, %amount, "deposit received");

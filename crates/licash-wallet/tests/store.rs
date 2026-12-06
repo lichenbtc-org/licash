@@ -205,3 +205,73 @@ fn one_backup_holds_the_tables_of_every_component_in_the_file() {
         Some(7)
     );
 }
+
+fn offer(provider: &str, cost: u64) -> licash_wallet::ProviderOffer {
+    licash_wallet::ProviderOffer {
+        provider: provider.into(),
+        cost: Msat::from_msat(cost),
+        terms: vec![cost],
+    }
+}
+
+fn market_made(path: &std::path::Path) -> bool {
+    let db = Connection::open(path).unwrap();
+    let made: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM schema_versions WHERE component = 'market'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    made == 1
+}
+
+/// A file made before the market kept nothing of it, and ranking reads it
+/// as empty without making it: a wallet that only looks changes no file.
+#[test]
+fn ranking_reads_a_file_without_the_market_as_empty_and_makes_nothing() {
+    use licash_wallet::ProviderKind;
+    let dir = tempfile::tempdir().unwrap();
+    let wallet = Wallet::create(&path(&dir), &[7; 32], REGTEST, Link(Net::new())).unwrap();
+    let offers = [offer("http://a.test/", 0), offer("http://b.test", 1_000)];
+    let order = wallet
+        .rank_offers(ProviderKind::Swap, "x>y", &offers, Msat::sats(1_000))
+        .unwrap();
+    assert_eq!(order.len(), 2);
+    assert!(!market_made(&path(&dir)));
+}
+
+/// A refusal seen before any lock makes the table, ends what was chosen
+/// for any scope, and leaves the provider last for a minute.
+#[test]
+fn a_refusal_makes_the_market_and_the_provider_waits_and_is_not_kept() {
+    use licash_wallet::ProviderKind;
+    let dir = tempfile::tempdir().unwrap();
+    let wallet = Wallet::create(&path(&dir), &[7; 32], REGTEST, Link(Net::new())).unwrap();
+    let offers = [offer("http://a.test", 0), offer("http://b.test", 5_000)];
+    let kind = ProviderKind::Payout;
+    // What is chosen first, with none proven, is kept while it holds.
+    let first = wallet
+        .rank_offers(kind, "http://hub.test", &offers, Msat::sats(1_000))
+        .unwrap()[0];
+    for _ in 0..20 {
+        let again = wallet
+            .rank_offers(kind, "http://hub.test", &offers, Msat::sats(1_000))
+            .unwrap();
+        assert_eq!(again[0], first);
+    }
+    // A refusal ends the choice, and the provider waits, last.
+    let chosen = &offers[first].provider;
+    wallet.provider_declined(kind, chosen).unwrap();
+    assert!(market_made(&path(&dir)));
+    let order = wallet
+        .rank_offers(kind, "http://hub.test", &offers, Msat::sats(1_000))
+        .unwrap();
+    assert_eq!(offers[order[1]].provider, *chosen);
+    assert_ne!(order[0], first);
+    // Another kind has its own records and choice.
+    let other = wallet
+        .rank_offers(ProviderKind::Swap, "a>b", &offers, Msat::sats(1_000))
+        .unwrap();
+    assert_eq!(other.len(), 2);
+}

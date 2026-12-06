@@ -58,6 +58,7 @@ use crate::{
     deposits::{random_key, x_only},
     hub_url, invalid,
     locks::Pays,
+    market::{self, Outcome},
     now, sql, unavailable, Blocks, Error, LockState, PaymentCode, Transport, Wallet,
 };
 
@@ -1301,6 +1302,7 @@ impl<T: Transport> Wallet<T> {
                         params![hash, now()],
                     )?;
                     if done == 1 {
+                        market::payout_ended(tx, hash, Outcome::Done)?;
                         tx.execute(
                             "UPDATE payout_claims SET spent_height = ?2, scanned_height = ?3
                              WHERE hash = ?1",
@@ -1407,12 +1409,15 @@ impl<T: Transport> Wallet<T> {
     fn fail_payout(&self, hash: &[u8; 32], reason: &str) -> Result<(), Error> {
         tracing::warn!(hash = %hex::encode(hash), reason, "payout failed");
         self.store.write(|tx| {
-            tx.execute(
+            let failed = tx.execute(
                 "UPDATE payouts SET failed = ?2
                  WHERE hash = ?1 AND done_at IS NULL AND failed IS NULL
                     AND NOT EXISTS (SELECT 1 FROM payout_claims c WHERE c.hash = payouts.hash)",
                 params![hash, reason],
             )?;
+            if failed == 1 && market::provider_caused(reason) {
+                market::payout_ended(tx, hash, Outcome::Failed)?;
+            }
             Ok(())
         })
     }
@@ -1422,11 +1427,14 @@ impl<T: Transport> Wallet<T> {
     fn lose_payout(&self, hash: &[u8; 32], reason: &str) -> Result<(), Error> {
         tracing::warn!(hash = %hex::encode(hash), reason, "payout lost");
         self.store.write(|tx| {
-            tx.execute(
+            let lost = tx.execute(
                 "UPDATE payouts SET failed = ?2
                  WHERE hash = ?1 AND done_at IS NULL AND failed IS NULL",
                 params![hash, reason],
             )?;
+            if lost == 1 && market::provider_caused(reason) {
+                market::payout_ended(tx, hash, Outcome::Failed)?;
+            }
             Ok(())
         })
     }

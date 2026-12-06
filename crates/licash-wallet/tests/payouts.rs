@@ -1127,6 +1127,91 @@ async fn a_provider_declining_fails_the_payout_before_any_coin() {
     assert_eq!(eco.held(), Msat::sats(3000) - FEE.base);
 }
 
+/// The client's record of the payout provider, if its file keeps any:
+/// (done, failed, failures in a row).
+fn standing(eco: &Eco) -> Option<(i64, i64, i64)> {
+    let db = rusqlite::Connection::open_with_flags(
+        eco.dir.path().join("client.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let made: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'market_records'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    if made == 0 {
+        return None;
+    }
+    db.query_row(
+        "SELECT successes, failures, streak FROM market_records
+         WHERE kind = 'payout' AND provider = ?1",
+        [PROVIDER],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .ok()
+}
+
+#[tokio::test]
+async fn a_provider_declining_a_payout_is_recorded_once_as_failed() {
+    let eco = Eco::new().await;
+    assert_eq!(standing(&eco), None);
+    eco.desk.decline.store(true, Ordering::Relaxed);
+    let payout = eco.pay_out(1000).await;
+    failed(&payout, "the provider declined");
+    assert_eq!(standing(&eco), Some((0, 1, 1)));
+    // Followed again, a payout failed already changes nothing.
+    eco.follow(&payout).await.unwrap();
+    eco.client.resume().await.unwrap();
+    assert_eq!(standing(&eco), Some((0, 1, 1)));
+}
+
+#[tokio::test]
+async fn a_payout_done_is_recorded_once_as_done() {
+    let eco = Eco::new().await;
+    let payout = eco.pay_out(1000).await;
+    let coin = eco.desk.fund(None, None);
+    eco.follow(&payout).await.unwrap();
+    let claims = eco.client.payout_claims().unwrap();
+    eco.net.confirm(A, claims.clone());
+    assert_eq!(standing(&eco), None);
+    assert_eq!(eco.follow(&payout).await.unwrap().state, PayoutState::Done);
+    assert_eq!(standing(&eco), Some((1, 0, 0)));
+    eco.desk.settle(&claims[0], coin).await;
+    eco.follow(&payout).await.unwrap();
+    eco.client.follow_payouts(&eco.view).await.unwrap();
+    assert_eq!(standing(&eco), Some((1, 0, 0)));
+}
+
+#[tokio::test]
+async fn a_payout_whose_lock_was_not_made_records_nothing_of_the_provider() {
+    let eco = Eco::new().await;
+    let quote = eco
+        .client
+        .payout_quote(PROVIDER, A, PAYEE, 2_700, Msat::sats(MAX_FEE), ONE_SAT)
+        .await
+        .unwrap();
+    eco.client.payout(&quote).await.unwrap_err();
+    assert_eq!(standing(&eco), None);
+}
+
+#[tokio::test]
+async fn a_claim_beaten_by_the_providers_refund_is_recorded_as_failed() {
+    let eco = Eco::new().await;
+    let payout = eco.pay_out(1000).await;
+    let coin = eco.desk.fund(None, None);
+    eco.follow(&payout).await.unwrap();
+    eco.mine_to(eco.timeout() + 1);
+    eco.desk.refund(coin);
+    failed(
+        &eco.follow(&payout).await.unwrap(),
+        "took its coin back first",
+    );
+    assert_eq!(standing(&eco), Some((0, 1, 1)));
+}
+
 #[tokio::test]
 async fn the_most_a_provider_pays_out_is_its_largest_coin_less_the_claims_fee() {
     let eco = Eco::new().await;

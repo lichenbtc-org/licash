@@ -35,8 +35,10 @@ use rand_core::{OsRng, RngCore};
 use rusqlite::{params, OptionalExtension, Row};
 
 use crate::{
-    hub_url, invalid, locks::Pays, now, sql, unavailable, Address, Error, Lock, LockState,
-    Transport, Wallet,
+    hub_url, invalid,
+    locks::Pays,
+    market::{self, Outcome, ProviderKind},
+    now, sql, unavailable, Address, Error, Lock, LockState, Transport, Wallet,
 };
 
 /// Blocks a route's timelock may take beyond an invoice's final delta, at
@@ -728,10 +730,14 @@ impl<T: Transport> Wallet<T> {
         };
         tracing::warn!(id = %key, %provider, failure, "invoice not paid");
         self.store.write(|tx| {
-            tx.execute(
+            let failed = tx.execute(
                 "UPDATE locks SET failure = ?2 WHERE id = ?1 AND failure IS NULL",
                 params![id.as_bytes(), failure],
             )?;
+            if failed == 1 {
+                let now = crate::now();
+                market::record(tx, ProviderKind::Invoice, provider, Outcome::Failed, now)?;
+            }
             Ok(())
         })
     }
@@ -1172,7 +1178,11 @@ impl<T: Transport> Wallet<T> {
             let receiving = match asked {
                 Ok(receiving) => receiving,
                 Err(Error::Refused { problem, .. }) => {
-                    return self.cancel_invoice(hash, &format!("refused: {problem}"));
+                    return self.cancel_invoice_via(
+                        hash,
+                        &format!("refused: {problem}"),
+                        Some(Outcome::Declined),
+                    );
                 }
                 Err(e) => return Err(e),
             };
@@ -1180,13 +1190,19 @@ impl<T: Transport> Wallet<T> {
             let of: [u8; 32] = *invoice.payment_hash().as_ref();
             // Exactly as offered: the payer pays no more than it was told.
             if of != *hash || invoice.amount_milli_satoshis() != Some(asks.msat()) {
-                return self
-                    .cancel_invoice(hash, "its provider answered an invoice of another payment");
+                return self.cancel_invoice_via(
+                    hash,
+                    "its provider answered an invoice of another payment",
+                    Some(Outcome::Declined),
+                );
             }
             if let Some(memo) = &body.memo {
                 if described(&invoice).as_ref() != Some(memo) {
-                    return self
-                        .cancel_invoice(hash, "its provider left the memo out of the invoice");
+                    return self.cancel_invoice_via(
+                        hash,
+                        "its provider left the memo out of the invoice",
+                        Some(Outcome::Declined),
+                    );
                 }
             }
             // Never handed out: its payer, an LNURL service, would refuse it.
@@ -1195,9 +1211,10 @@ impl<T: Transport> Wallet<T> {
                 .as_ref()
                 .is_some_and(|asked| committed(&invoice).map(Vec::from) != Some(asked.0.clone()))
             {
-                return self.cancel_invoice(
+                return self.cancel_invoice_via(
                     hash,
                     "its provider's invoice commits to another description",
+                    Some(Outcome::Declined),
                 );
             }
             self.store.write(|tx| {
@@ -1215,15 +1232,28 @@ impl<T: Transport> Wallet<T> {
                 if problem.code == licash_api::Code::UnknownLock
                     && self.invoice_forgotten(hash)? =>
             {
-                return self.cancel_invoice(hash, "forgotten by its provider, never paid");
+                return self.cancel_invoice_via(
+                    hash,
+                    "forgotten by its provider, never paid",
+                    None,
+                );
             }
             status => status?,
         };
         let lock = status.lock().map_err(|p| unavailable(provider, p))?;
         let lock = match (status.state, lock) {
             (ReceiveState::Open, _) => return Ok(()),
+            // Failed if it was paid: a provider cancels the unpaid as they expire.
             (ReceiveState::Canceled, _) => {
-                return self.cancel_invoice(hash, "canceled by its provider");
+                let paid = self.store.read(|c| {
+                    Ok(c.query_row(
+                        "SELECT lock IS NOT NULL FROM invoices WHERE hash = ?1",
+                        [hash],
+                        |r| r.get::<_, bool>(0),
+                    )?)
+                })?;
+                let blame = paid.then_some(Outcome::Failed);
+                return self.cancel_invoice_via(hash, "canceled by its provider", blame);
             }
             (_, None) => return Err(unavailable(provider, "a payment locked to no lock")),
             (_, Some(lock)) => lock,
@@ -1239,17 +1269,27 @@ impl<T: Transport> Wallet<T> {
         let lock = hex::encode(lock.as_bytes());
         match self.claim_paying(url, &lock, &preimage, amount).await {
             Ok(_) | Err(Error::AlreadyReceived) => {}
-            Err(Error::Invalid(reason)) => return self.cancel_invoice(hash, &reason),
+            // Its lock is no good, paid for: refunded, too late, or paying less.
+            Err(Error::Invalid(reason)) => {
+                return self.cancel_invoice_via(hash, &reason, Some(Outcome::Failed));
+            }
             Err(Error::PaysNothing) => {
-                return self.cancel_invoice(hash, "its lock pays this wallet nothing");
+                return self.cancel_invoice_via(
+                    hash,
+                    "its lock pays this wallet nothing",
+                    Some(Outcome::Failed),
+                );
             }
             Err(e) => return Err(e),
         }
         self.store.write(|tx| {
-            tx.execute(
+            let done = tx.execute(
                 "UPDATE invoices SET done_at = ?2 WHERE hash = ?1 AND done_at IS NULL",
                 params![hash, now()],
             )?;
+            if done == 1 {
+                market::record(tx, ProviderKind::Receive, provider, Outcome::Done, now())?;
+            }
             Ok(())
         })?;
         tracing::info!(hash = %hex::encode(hash), %url, %provider, %amount, "invoice paid");
@@ -1270,13 +1310,28 @@ impl<T: Transport> Wallet<T> {
     }
 
     fn cancel_invoice(&self, hash: &[u8; 32], reason: &str) -> Result<(), Error> {
+        self.cancel_invoice_via(hash, reason, None)
+    }
+
+    /// [`Wallet::cancel_invoice`], recording `outcome` for the provider the
+    /// invoice was asked of, if one was, as the cancelation is: none for
+    /// what is not its doing.
+    fn cancel_invoice_via(
+        &self,
+        hash: &[u8; 32],
+        reason: &str,
+        outcome: Option<Outcome>,
+    ) -> Result<(), Error> {
         tracing::warn!(hash = %hex::encode(hash), reason, "invoice canceled");
         self.store.write(|tx| {
-            tx.execute(
+            let canceled = tx.execute(
                 "UPDATE invoices SET canceled = ?2
                  WHERE hash = ?1 AND done_at IS NULL AND canceled IS NULL",
                 params![hash, reason],
             )?;
+            if let (1, Some(outcome), Some((provider, _))) = (canceled, outcome, via(tx, hash)?) {
+                market::record(tx, ProviderKind::Receive, &provider, outcome, now())?;
+            }
             Ok(())
         })
     }

@@ -1326,13 +1326,29 @@ impl<T: Transport> Wallet<T> {
     }
 
     pub(crate) fn cancel_deposit(&self, hash: &[u8; 32], reason: &str) -> Result<(), Error> {
+        self.cancel_deposit_by(hash, reason, None)
+    }
+
+    /// [`Wallet::cancel_deposit`], recording the outcome of a provider
+    /// the deposit was asked of as the cancelation is, if it changes the
+    /// deposit.
+    pub(crate) fn cancel_deposit_by(
+        &self,
+        hash: &[u8; 32],
+        reason: &str,
+        blame: Option<(&str, crate::market::Outcome)>,
+    ) -> Result<(), Error> {
         tracing::warn!(hash = %hex::encode(hash), reason, "deposit canceled");
         self.store.write(|tx| {
-            tx.execute(
+            let canceled = tx.execute(
                 "UPDATE deposits SET canceled = ?2
                  WHERE hash = ?1 AND done_at IS NULL AND canceled IS NULL",
                 params![hash, reason],
             )?;
+            if let (1, Some((provider, outcome))) = (canceled, blame) {
+                let kind = crate::market::ProviderKind::Deposit;
+                crate::market::record(tx, kind, provider, outcome, now())?;
+            }
             Ok(())
         })
     }

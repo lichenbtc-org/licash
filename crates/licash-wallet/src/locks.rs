@@ -23,8 +23,8 @@ use licash_api::{Code, Info, Issued, Locked, Refund, Settle, Settled};
 use rusqlite::{params, OptionalExtension, Row};
 
 use crate::{
-    coins, hub_url, insert_note, invalid, made, now, payment_id, sql, unavailable, Error, Received,
-    Step, Transport, Wallet,
+    coins, hub_url, insert_note, invalid, made, market, now, payment_id, sql, unavailable, Error,
+    Received, Step, Transport, Wallet,
 };
 
 /// Blocks before its expiry after which the wallet no longer claims a
@@ -586,11 +586,14 @@ impl<T: Transport> Wallet<T> {
             for (r, note) in &ours {
                 insert_note(tx, keyset, note, id, &ephemeral, r.branch, r.position)?;
             }
-            tx.execute(
+            let settled_now = tx.execute(
                 "INSERT INTO lock_settlements (id, branch, preimage, settled_at)
                  VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
                 params![id.as_bytes(), settled, preimage, now()],
             )?;
+            if settled_now == 1 {
+                market::route_settled(tx, id.as_bytes(), branch == Branch::Pay)?;
+            }
             Ok(())
         })?;
         tracing::info!(id = %hex::encode(id.as_bytes()), %url, settled, "lock settled");
