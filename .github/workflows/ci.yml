@@ -202,7 +202,9 @@ jobs:
       - working-directory: apps/desktop/app
         run: cargo fmt -- --check
       - working-directory: apps/desktop/app
-        run: cargo clippy --locked -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - working-directory: apps/desktop/app
+        run: cargo test --locked
       # On a push to main or a beta tag, its installers (docs/desktop.md):
       # unsigned unless the macOS signing secrets are set. A beta's tag
       # names their files; none on main.
