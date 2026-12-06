@@ -52,6 +52,8 @@ for (const name of names) {
         // Mounted, not "Opening…" (the placeholder until the core's state arrives, on the next frame): scripts choose their path (a phone's gear or a desktop's rail) by what is on the page at once, and count() does not wait.
         await page.locator("#app > :not(.loading)").first().waitFor();
         await scenarios[name]!.script?.(page);
+        // A picture coming in (the tour's) is shot once it has: the one thing that moves on its own.
+        await page.waitForFunction(() => !document.querySelector('[data-playing="true"]'));
         await page.waitForTimeout(150);
         // Nothing may run wider than the window: the overflow the shots are to catch.
         const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);

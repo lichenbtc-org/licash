@@ -4,6 +4,7 @@
 // bar. The row is shared with Home.
 
 import { useAnswer, useCore, useHostState } from "./app";
+import { PullToLook } from "./pull";
 import { useContactNames } from "./contacts";
 import { groupByDay, keyOf, signOf, timeOf } from "./everyday";
 import { msatExact, middle } from "./format";
@@ -103,21 +104,23 @@ export function Activity() {
           </button>
         ) : null}
       </TopBar>
-      {incoming.length ? (
-        <Group title="On their way">
-          {incoming.map((a) => (
-            <ActivityRow key={`coming-${a.id}`} activity={a} coming open={open(a)} />
-          ))}
-        </Group>
-      ) : null}
-      {days.map((day) => (
-        <Group key={day.label} title={day.label}>
-          {day.items.map((a) => (
-            <ActivityRow key={keyOf(a)} activity={a} contact={names[keyOf(a)]} open={open(a)} />
-          ))}
-        </Group>
-      ))}
-      {history && !history.length && !incoming.length ? <p class="empty start" data-testid="history-none">Nothing yet</p> : null}
+      <PullToLook>
+        {incoming.length ? (
+          <Group title="On their way">
+            {incoming.map((a) => (
+              <ActivityRow key={`coming-${a.id}`} activity={a} coming open={open(a)} />
+            ))}
+          </Group>
+        ) : null}
+        {days.map((day) => (
+          <Group key={day.label} title={day.label}>
+            {day.items.map((a) => (
+              <ActivityRow key={keyOf(a)} activity={a} contact={names[keyOf(a)]} open={open(a)} />
+            ))}
+          </Group>
+        ))}
+        {history && !history.length && !incoming.length ? <p class="empty start" data-testid="history-none">Nothing yet</p> : null}
+      </PullToLook>
     </main>
   );
 }

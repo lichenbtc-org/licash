@@ -39,7 +39,7 @@ export const scenariosU19: Record<string, Scenario> = {
     },
     script: async (page) => {
       await toSlide(4)(page);
-      await page.getByTestId("network-signet").check({ force: true });
+      await page.getByTestId("network-signet").dispatchEvent("click");
       if (await page.getByTestId("network-bitcoin").isEnabled()) throw new Error("mainnet can be chosen");
       if (await page.getByTestId("use-mainnet").isEnabled()) throw new Error("Use mainnet is enabled");
     },

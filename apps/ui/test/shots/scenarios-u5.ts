@@ -84,7 +84,7 @@ export const scenariosU5: Record<string, Scenario> = {
     answers: sending,
     script: async (page) => {
       await toReview(page);
-      await page.getByTestId("share-address").click({ force: true });
+      await page.getByTestId("share-address").dispatchEvent("click");
       await page.getByTestId("share-as").click();
       await page.getByTestId("share-as-0").waitFor();
     },
@@ -94,7 +94,7 @@ export const scenariosU5: Record<string, Scenario> = {
     answers: sending,
     script: async (page) => {
       await toReview(page);
-      await page.getByTestId("share-address").click({ force: true });
+      await page.getByTestId("share-address").dispatchEvent("click");
     },
   },
   "send-done-save-contact": {

@@ -58,3 +58,33 @@ export function useAdvanced(): [boolean, (on: boolean) => void] {
     },
   ];
 }
+
+/** The key of how much was not protected at `hub` when it was last dismissed (Prefs.kt `unprotectedDismissed`). */
+const dismissedKey = (hub: string) => `licash.unprotected-dismissed:${hub.replace(/\/+$/, "")}`;
+
+/** How much, in sat, was not protected at `hub` when the owner last said "Not now"; none if never. */
+export function readUnprotectedDismissed(store: Store | null, hub: string): number | null {
+  try {
+    const kept = Number(store?.getItem(dismissedKey(hub)));
+    return Number.isFinite(kept) && store?.getItem(dismissedKey(hub)) ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeUnprotectedDismissed(store: Store | null, hub: string, amount: number): void {
+  try {
+    store?.setItem(dismissedKey(hub), String(amount));
+  } catch {
+    // No storage (a private window): it holds until the page is closed, not after.
+  }
+}
+
+/** The page's own store, if it has one. */
+export function pageStore(): Store | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}

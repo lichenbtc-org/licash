@@ -111,7 +111,7 @@ export const scenariosU12: Record<string, Scenario> = {
   // What it is for: Receive asks the hub for room, the cap rises with it.
   "choose-intent-receive": over("vault-next-protect", { contract_quote: quoteOf({ coins: [{ ...COIN, value: 2_000_000 }] }) }, async (page) => {
     await toChoose(page);
-    await page.getByTestId("intent-receive").check({ force: true });
+    await page.getByTestId("intent-receive").dispatchEvent("click");
     await page.waitForTimeout(100);
   }),
   "choose-coins": over("vault-next-protect", { contract_quote: quoteOf({ coins: [COIN, { outpoint: "cd".repeat(32) + ":1", value: 500_000 }, { outpoint: "ef".repeat(32) + ":0", value: 1_200_000 }] }) },

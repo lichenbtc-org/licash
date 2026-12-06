@@ -109,10 +109,11 @@ const go = (...ids: string[]) => async (page: Page) => {
   }
 };
 
+// A switch is shown by its label, the input under it hidden: clicked as the page itself does (a synthetic click), not by where it was a moment ago. A forced click lands at the coordinates read when it was found, and Settings' rows come in a frame later (an answer's), moving the switch down: the click then misses and advanced mode stays off.
 /** The path to `ids` with advanced mode on. */
 const advanced = (...ids: string[]) => async (page: Page) => {
   await nav(page, "settings");
-  await page.getByTestId("advanced-mode").click({ force: true });
+  await page.getByTestId("advanced-mode").dispatchEvent("click");
   await page.waitForTimeout(100);
   await go(...ids)(page);
 };
@@ -407,7 +408,7 @@ Object.assign(scenarios, {
     answers: everyday,
     script: async (page: Page) => {
       await nav(page, "settings");
-      await page.getByTestId("advanced-mode").click({ force: true });
+      await page.getByTestId("advanced-mode").dispatchEvent("click");
       await page.waitForTimeout(100);
       await page.getByTestId("back").first().click();
       await openRow(2)(page);
@@ -420,7 +421,7 @@ Object.assign(scenarios, {
       await toActivity(page);
       await page.getByTestId("stats-open").click();
       await page.getByTestId("stats").waitFor();
-      await page.getByTestId("period-all").click({ force: true });
+      await page.getByTestId("period-all").dispatchEvent("click");
       await page.waitForTimeout(150);
     },
   },
@@ -551,7 +552,7 @@ Object.assign(scenarios, {
   "money-vaults": { state: scanned, answers: { ...vaulted, balance: { ...balance, notes_msat: 1_234_567_000, covered_msat: 800_000_000, onchain: 0, reserved: 1000 } }, script: (page: Page) => page.getByTestId("to-money").click() },
   "vault-force-close": { state: scanned, answers: vaulted, script: async (page: Page) => {
     await nav(page, "settings");
-    await page.getByTestId("advanced-mode").click({ force: true });
+    await page.getByTestId("advanced-mode").dispatchEvent("click");
     await page.waitForTimeout(100);
     await (await page.getByTestId("back").count() ? page.getByTestId("back").first() : page.getByTestId("rail-home")).click();
     await unfold("force-close")(page);

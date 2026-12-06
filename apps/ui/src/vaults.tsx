@@ -19,7 +19,7 @@ import { totalMsat } from "./home-logic";
 import { FirstCatchUp } from "./catching-up";
 import { KeepOpenBanner } from "./keep-open";
 import { openBefore } from "./keep-open-logic";
-import { useAdvanced } from "./prefs";
+import { pageStore, readUnprotectedDismissed, useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { Phrase } from "./settings-backup";
 import { FIXED_PART, bitcoinLink, explorerAddressLink, sendSub } from "./send-logic";
@@ -107,7 +107,7 @@ export function useVaultStep(): Next | null {
   let protect: Extract<Next, { type: "protect" }> | null = null;
   for (const hub of hubs) {
     const c = hubCover(hub.url, holdings?.find((h) => h.hub === hub.url), contracts, notes ?? []);
-    if (suggestProtecting(c, hub, null)) {
+    if (suggestProtecting(c, hub, readUnprotectedDismissed(pageStore(), hub.url))) {
       protect = { type: "protect", hub: hub.url, missing: c.missing, first: !hasVault(contracts) };
       break;
     }

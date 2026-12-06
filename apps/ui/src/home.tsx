@@ -9,6 +9,7 @@ import { ActivityRow } from "./activity";
 import { FirstCatchUp } from "./catching-up";
 import { NotSaved } from "./browser-controls";
 import { KeepOpenBanner } from "./keep-open";
+import { PullToLook } from "./pull";
 import { failureOf } from "./core";
 import { useContactNames } from "./contacts";
 import { keyOf, nextStep } from "./everyday";
@@ -216,8 +217,10 @@ export function Home(props: { state: HostState }) {
           <Icon name="settings" />
         </button>
       </header>
-      {balanceArea}
-      {buttons}
+      <PullToLook>
+        {balanceArea}
+        {buttons}
+      </PullToLook>
       <button class="handle" onClick={() => router.push({ page: "activity" })} data-testid="to-activity">
         <Icon name="chevron" size={24} class="up" />
         Activity

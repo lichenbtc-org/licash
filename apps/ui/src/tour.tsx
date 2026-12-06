@@ -4,7 +4,11 @@ import { useState } from "preact/hooks";
 import type { IconName } from "./icons";
 import { TourArt } from "./tour-art";
 import type { ComponentChildren } from "preact";
+import { useAnswer, useCore } from "./app";
 import { Actions, Button, Wordmark } from "./parts";
+import { useRouter } from "./router";
+import type { Contract, Hub } from "./types";
+import { hasVault } from "./vault-logic";
 
 export interface Slide {
   title: string;
@@ -44,7 +48,7 @@ export function Tour(props: { done?: () => void; onboarding?: { finale: Componen
         </header>
       ) : null}
       <div class="hero">
-        <TourArt slide={at} />
+        <TourArt key={at} slide={at} />
         <h2 class="hero-title" data-testid="tour-title">{slide.title}</h2>
         <p class="hero-line">{slide.line}</p>
       </div>
@@ -57,10 +61,30 @@ export function Tour(props: { done?: () => void; onboarding?: { finale: Componen
         first.finale
       ) : (
         <Actions>
-          {end ? <Button label="Done" onClick={() => props.done?.()} testid="tour-done" /> : <Button label="Next" onClick={() => setAt(at + 1)} testid="tour-next" />}
+          {end && !first ? <ReplayEnd done={() => props.done?.()} /> : end ? <Button label="Done" onClick={() => props.done?.()} testid="tour-done" /> : <Button label="Next" onClick={() => setAt(at + 1)} testid="tour-next" />}
           {end || first ? null : <Button label="Skip" kind="quiet" onClick={() => setAt(SLIDES.length - 1)} testid="tour-skip" />}
         </Actions>
       )}
     </div>
+  );
+}
+
+/**
+ * The end of Settings' replay of the tour: Done, and above it, the rest of the
+ * onboarding again, "Guide me to a vault", for a wallet with a hub and no vault
+ * protecting or being set up (Funding.kt `guideOffered`): to the page guiding
+ * its funding, Done then quiet.
+ */
+function ReplayEnd(props: { done: () => void }) {
+  const core = useCore();
+  const router = useRouter();
+  const hubs = useAnswer<Hub[]>("hubs");
+  const contracts = useAnswer<Contract[]>("contracts");
+  const offered = core.caps.vaults && !!hubs?.length && !!contracts && !hasVault(contracts);
+  return (
+    <>
+      {offered ? <Button label="Guide me to a vault" onClick={() => router.push({ page: "vaults", sub: "fund" })} testid="guide-start" /> : null}
+      <Button label="Done" kind={offered ? "quiet" : undefined} onClick={props.done} testid="tour-done" />
+    </>
   );
 }

@@ -344,6 +344,9 @@ export function Send() {
           <Actions follow>
             <Button label="Continue" onClick={read} disabled={!pasted} testid="continue" />
             <Button label="Scan a QR code" kind="quiet" onClick={() => setScanning(true)} testid="scan" />
+            {typeof navigator !== "undefined" && navigator.clipboard?.readText ? (
+              <Button label="Paste" kind="quiet" onClick={() => void navigator.clipboard.readText().then((t) => t.trim() && setText(t.trim()), () => {})} testid="paste" />
+            ) : null}
             {cashOut ? null : (
               <PickFile
                 label="Open a payment file"

@@ -3086,3 +3086,30 @@ body {
 .notice.unwatched {
   text-align: left;
 }
+
+/* ---- U22: pulling down to look, the coming-in tour ---- */
+
+.pull {
+  display: contents;
+}
+
+.pull-mark {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--high);
+  color: var(--primary);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+  pointer-events: none;
+}
+
+.pull-mark .still {
+  animation: none;
+}

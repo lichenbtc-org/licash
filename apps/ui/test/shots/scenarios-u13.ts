@@ -91,7 +91,7 @@ export const scenariosU13: Record<string, Scenario> = {
     await click(page, "move-go");
     await page.getByTestId("move-offer").first().waitFor();
     // The second offer chosen: tried first, the other after it.
-    await page.getByTestId("move-offer").nth(1).check({ force: true });
+    await page.getByTestId("move-offer").nth(1).dispatchEvent("click");
     await click(page, "move-go");
     await page.waitForTimeout(200);
     const done = (await calls(page)).at(-1);

@@ -37,7 +37,7 @@ const click = async (page: Page, ...ids: string[]) => {
 };
 const advanced = async (page: Page) => {
   await settings(page);
-  await page.getByTestId("advanced-mode").click({ force: true });
+  await page.getByTestId("advanced-mode").dispatchEvent("click");
   await page.waitForTimeout(100);
   await click(page, "to-advanced");
 };
@@ -51,7 +51,7 @@ export const scenariosU9: Record<string, Scenario> = {
   }),
   "settings-advanced-log": over(base, kept, async (p) => {
     await advanced(p);
-    await p.getByTestId("show-log").click({ force: true });
+    await p.getByTestId("show-log").dispatchEvent("click");
     await p.getByTestId("log-lines").waitFor();
   }),
   "settings-delete-wallet": over(base, kept, async (p) => {

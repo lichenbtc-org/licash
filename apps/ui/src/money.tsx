@@ -19,7 +19,7 @@ import { CoverBar, OfferSheet, useFitting } from "./choose";
 import { MoveSheet } from "./move";
 import { msatDigits } from "./home-logic";
 import { heldOf, heldSub, hubCover, notOffered, paidWaits, suggestProtecting } from "./vault-logic";
-import { useAdvanced } from "./prefs";
+import { pageStore, readUnprotectedDismissed, useAdvanced, writeUnprotectedDismissed } from "./prefs";
 import { useRouter } from "./router";
 import { ProtectSheet, VaultCards } from "./vaults";
 import type { Balance, Contract, ContractOffer, Holding, Hub, Notes, PaidContract } from "./types";
@@ -306,7 +306,9 @@ function HubHeld(props: { url: string; protect: boolean }) {
   // One being set up here: nothing more to protect until it is.
   const opening = (contracts ?? []).some((c) => same(c.hub, props.url) && c.state.type === "opening");
   const canProtect = core.caps.vaults && !!hub?.contracts && !opening;
-  const suggest = core.caps.vaults && !opening && suggestProtecting(cover, hub, null);
+  // "Not now" is kept at how much was missing: asked again once more is (Android's dismissUnprotected).
+  const [dismissed, setDismissed] = useState(() => readUnprotectedDismissed(pageStore(), props.url));
+  const suggest = core.caps.vaults && !opening && suggestProtecting(cover, hub, dismissed);
   useEffect(() => {
     if (auto && canProtect) {
       setAuto(false);
@@ -349,6 +351,15 @@ function HubHeld(props: { url: string; protect: boolean }) {
               <Button label="Protect" onClick={() => setProtecting(true)} testid="suggest-protect" />
               <Button label="Cash out part" kind="quiet" onClick={() => cashOut(cover.missing)} testid="suggest-cash-out" />
             </Actions>
+            <Button
+              label="Not now"
+              kind="text"
+              onClick={() => {
+                writeUnprotectedDismissed(pageStore(), props.url, cover.missing);
+                setDismissed(cover.missing);
+              }}
+              testid="suggest-dismiss"
+            />
           </div>
         </Group>
       ) : null}
