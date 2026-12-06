@@ -64,8 +64,12 @@ async fn notes_are_paid_out_to_a_bitcoin_address_through_the_provider() -> anyho
     .await?;
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].url.as_str(), eco.swaps());
-    // Never served: a stranger to the market.
-    assert!(alice.proven_providers()?.is_empty());
+    // Proven already, in any kind of service: alice was paid in through
+    // it (`Eco::pay_in` receives through the stack's provider).
+    assert!(
+        alice.proven_providers()?.contains(&found[0].url),
+        "{found:?}"
+    );
     let quote = alice
         .payout_quote(eco.swaps(), hub1, &payee, 10_000, Msat::sats(3_000), rate)
         .await?;
@@ -171,7 +175,7 @@ async fn notes_are_paid_out_to_a_bitcoin_address_through_the_provider() -> anyho
         (Msat::sats(3_000), rate),
     )
     .await?;
-    // Served once now: proven.
+    // A payout served too: proven still.
     assert!(
         alice.proven_providers()?.contains(&found[0].url),
         "{found:?}"
