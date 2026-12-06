@@ -31,7 +31,7 @@ use licash_api::{Code, DepositStatus, Fee, Hex, Info, Problem, ReceiveState};
 use licash_chain_client::Source;
 use licash_hub::{Hub, Policy, Timing};
 use licash_hub_service::{deposit, peer, AdmissionSource, Services, PER_SOURCE};
-use licash_wallet::{DepositState, Transport, Wallet};
+use licash_wallet::{DepositState, Error, Protection, Revealing, Transport, Wallet};
 use serde_json::json;
 use tower::ServiceExt;
 
@@ -2110,7 +2110,7 @@ async fn a_deposit_is_claimed_at_the_height_the_wallet_knows_of_itself_or_trusti
 
 #[tokio::test]
 async fn a_deposit_whose_notes_its_hub_keeps_is_owed_and_claimed_again_inside_the_margin() {
-    use licash_wallet::PROTECTED_MARGIN;
+    use licash_wallet::CLAIM_MARGIN;
     let net = Net::new().await;
     let keeping = Arc::new(AtomicBool::new(true));
     let front = Withholding(Local(net.app.clone()), keeping.clone());
@@ -2137,13 +2137,146 @@ async fn a_deposit_whose_notes_its_hub_keeps_is_owed_and_claimed_again_inside_th
     // Inside the margin a fresh preimage needs, its hub answering again:
     // revealed already, so claimed rather than given up.
     let left = owed[0].expiry - net.height();
-    net.mine(left - PROTECTED_MARGIN + 2, vec![]);
-    assert!(net.height() + PROTECTED_MARGIN > owed[0].expiry);
+    net.mine(left - CLAIM_MARGIN, vec![]);
+    assert!(net.height() + CLAIM_MARGIN >= owed[0].expiry);
     keeping.store(false, Ordering::SeqCst);
     let received = alice.follow_deposit(&deposit.hash).await.unwrap();
     assert_eq!(received.state, DepositState::Received, "{received:?}");
     let held: Msat = alice.balance().unwrap().iter().map(|b| b.available).sum();
     assert_eq!(held, Msat::sats(3_000));
+}
+
+/// A deposit `name`'s `wallet` asks, its notes locked by the hub itself to
+/// expire `blocks` on, as its gateway would: the deposit, and its lock.
+async fn locked_for<T: Transport>(
+    net: &Net,
+    name: &str,
+    wallet: &Wallet<T>,
+    blocks: u32,
+) -> (licash_wallet::Deposit, licash::spend::ProposalId) {
+    let deposit = wallet.deposit(HUB, 3_000).await.unwrap();
+    let (_, body) = net.asked(name, &deposit.hash);
+    let ((keyset, ephemeral, hash), outputs) = (
+        body.receive.terms().unwrap(),
+        body.receive.outputs().unwrap(),
+    );
+    let terms = licash::spend::TimedTerms::new(
+        ChainProfile::Core30DefaultRegtest,
+        net.hub.checkpoint().unwrap().commitment(),
+        net.height() + blocks,
+        1,
+        hash,
+    )
+    .unwrap();
+    let lock = net
+        .hub
+        .lock_own(&keyset, ephemeral, outputs, terms)
+        .unwrap();
+    let id = lock.proposal.id();
+    let db = rusqlite::Connection::open(net.dir.path().join("hub.sqlite")).unwrap();
+    db.execute(
+        "UPDATE deposits SET lock = ?1, state = 'locked' WHERE hash = ?2",
+        rusqlite::params![id.as_bytes(), hash],
+    )
+    .unwrap();
+    (deposit, id)
+}
+
+/// Have `wallet`'s contracts judge each lock paying it `protection`.
+fn judged<T: Transport>(wallet: &Wallet<T>, protection: Protection) {
+    wallet.guard_reveals(Arc::new(move |_: &Revealing<'_>| Ok(protection.clone())));
+}
+
+/// Tell `wallet` the mock's chain as its own, each checkpoint `shift`
+/// blocks on from the one asked: another, unless none.
+fn sees<T: Transport>(net: &Net, wallet: &Wallet<T>, shift: u32) {
+    let backend = net.backend.clone();
+    wallet.see_checkpoints(Arc::new(move |height| {
+        let checkpoint = (backend.lock().unwrap().chain).checkpoint(height + shift);
+        Box::pin(async move { Ok(checkpoint) })
+    }));
+}
+
+/// Tell `wallet` a contract of hers protects notes at its hub, as her
+/// contracts' guard of her locks would.
+fn protected<T: Transport>(wallet: &Wallet<T>) {
+    wallet.guard_locks(Arc::new(|_: &[String], _| Ok(Some(u32::MAX))));
+}
+
+/// A wallet knowing the chain's height of itself reveals a deposit's
+/// preimage only where a contract of hers claims its lock should its hub
+/// keep the notes, its checkpoint found of the chain as she sees it: until
+/// then the deposit waits, its hub never told the preimage.
+#[tokio::test]
+async fn a_deposits_preimage_is_revealed_only_where_a_contract_of_hers_claims_its_lock() {
+    let net = Net::new().await;
+    let alice = net.wallet("alice");
+    let (deposit, lock) = locked_for(&net, "alice", &alice, 30).await;
+    alice.saw_tip(net.height());
+    let waits = |followed: Result<licash_wallet::Deposit, Error>, why: &str| {
+        assert!(
+            matches!(&followed, Err(Error::Pending { reason, .. }) if reason.contains(why)),
+            "{followed:?}, not {why}"
+        );
+        assert_eq!(
+            alice.deposit_of(&deposit.hash).unwrap().state,
+            DepositState::Open
+        );
+        assert_eq!(net.hub.locked(&lock).unwrap().preimage, None);
+        assert!(alice.owed_locks().unwrap().is_empty());
+    };
+    // Her contracts there end before the lock is owed.
+    judged(&alice, Protection::Unclaimable("ends first".into()));
+    waits(alice.follow_deposit(&deposit.hash).await, "ends first");
+    // Claimed by one, but no chain of her own to check its lock against.
+    judged(&alice, Protection::Claimable);
+    waits(alice.follow_deposit(&deposit.hash).await, "no chain");
+    // Its checkpoint not the one her chain has.
+    sees(&net, &alice, 1);
+    waits(
+        alice.follow_deposit(&deposit.hash).await,
+        "not of the chain",
+    );
+    // Hers: revealed, and received.
+    sees(&net, &alice, 0);
+    let received = alice.follow_deposit(&deposit.hash).await.unwrap();
+    assert_eq!(received.state, DepositState::Received, "{received:?}");
+    assert_eq!(available(&alice), 3_000);
+}
+
+/// A lock a contract of hers claims, shown with too few blocks left for
+/// her to activate it should the hub keep the notes, is left to expire.
+#[tokio::test]
+async fn a_lock_too_near_its_expiry_for_her_contract_to_activate_is_not_revealed() {
+    use licash_wallet::PROTECTED_MARGIN;
+    let net = Net::new().await;
+    let alice = net.wallet("alice");
+    let (deposit, lock) = locked_for(&net, "alice", &alice, PROTECTED_MARGIN - 1).await;
+    alice.saw_tip(net.height());
+    judged(&alice, Protection::Claimable);
+    sees(&net, &alice, 0);
+    let followed = alice.follow_deposit(&deposit.hash).await.unwrap();
+    assert!(
+        matches!(&followed.state, DepositState::Canceled(r) if r.contains("too late")),
+        "{followed:?}"
+    );
+    assert_eq!(net.hub.locked(&lock).unwrap().preimage, None);
+}
+
+/// Where no contract of hers protects notes at its hub, a deposit's notes
+/// are trusted to it as any there: its preimage revealed as late as for
+/// any lock.
+#[tokio::test]
+async fn a_deposit_at_a_hub_where_no_contract_protects_notes_is_trusted_to_it() {
+    use licash_wallet::PROTECTED_MARGIN;
+    let net = Net::new().await;
+    let alice = net.wallet("alice");
+    let (deposit, _) = locked_for(&net, "alice", &alice, PROTECTED_MARGIN - 1).await;
+    alice.saw_tip(net.height());
+    judged(&alice, Protection::NoContract);
+    let received = alice.follow_deposit(&deposit.hash).await.unwrap();
+    assert_eq!(received.state, DepositState::Received, "{received:?}");
+    assert_eq!(available(&alice), 3_000);
 }
 
 /// The coin a contract's opening spends, in the tests of close deposits.
@@ -2302,10 +2435,47 @@ async fn a_contract_binds_its_close_deposit_once_and_as_asked() {
     );
 }
 
+/// A close deposit's notes are asked for only while a contract of hers
+/// protects notes at its hub, to claim their lock should the hub keep
+/// them: her last contract there closed, its coin is hers to take back.
+#[tokio::test]
+async fn a_close_deposit_is_asked_for_only_while_a_contract_protects_notes_at_its_hub() {
+    let net = Net::new().await;
+    let alice = net.wallet("alice");
+    let (close, timeout) = close_deposit(&net, &alice).await;
+    let hash = bytes(&close.hash);
+    net.deposits
+        .bind_close(close.script.as_bytes(), [1; 32], 3_000, 100, timeout)
+        .unwrap();
+    let address = (alice.deposit_of(&close.hash).unwrap().terms)
+        .unwrap()
+        .address;
+    net.mine(1, vec![payment(&address, 3_000, 1)]);
+    net.mine(3, Vec::new());
+    net.deposits.round().await;
+    let state = || net.deposits.deposit_status(&hash).unwrap().status.state;
+    // Seen paid, never asked: nothing locked, the preimage kept.
+    for _ in 0..2 {
+        let followed = alice.follow_deposit(&close.hash).await.unwrap();
+        assert_eq!(followed.state, DepositState::Open);
+        assert!(followed.funding.is_some() && followed.lock.is_none());
+        net.deposits.round().await;
+        assert_eq!(state(), ReceiveState::Open);
+    }
+    // A contract of hers there again: asked, locked and received.
+    protected(&alice);
+    alice.follow_deposit(&close.hash).await.unwrap();
+    net.deposits.round().await;
+    assert_eq!(state(), ReceiveState::Locked);
+    let received = alice.follow_deposit(&close.hash).await.unwrap();
+    assert_eq!(received.state, DepositState::Received, "{received:?}");
+}
+
 #[tokio::test]
 async fn a_close_deposit_is_locked_when_its_wallet_asks_not_when_it_is_paid() {
     let net = Net::new().await;
     let alice = net.wallet("alice");
+    protected(&alice);
     let (close, timeout) = close_deposit(&net, &alice).await;
     let hash = bytes(&close.hash);
     net.deposits
@@ -2876,6 +3046,7 @@ async fn a_deposit_settled_waits_for_its_claim_by_the_key_path_till_its_timeout_
 async fn a_close_deposits_coin_is_claimed_by_its_key_path() {
     let net = Net::new().await;
     let alice = net.wallet("alice");
+    protected(&alice);
     let (close, timeout) = close_deposit(&net, &alice).await;
     net.deposits
         .bind_close(close.script.as_bytes(), [1; 32], 3_000, 100, timeout)

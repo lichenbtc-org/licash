@@ -1065,9 +1065,18 @@ impl<T: Transport> Wallet<T> {
             (ReceiveState::Open, _) => {
                 // A contract's close is locked when the wallet asks, now it
                 // is back and its payment seen, not at the block it was
-                // paid in.
+                // paid in: only while a contract of hers protects notes at
+                // its hub, to claim its lock should the hub keep them. Else
+                // its coin stays hers to take back on Bitcoin, until one does.
                 let close = parsed.as_ref().is_ok_and(|body| body.close.is_some());
                 if close && status.funding.is_some() {
+                    if !self.contract_protects(&url)? {
+                        tracing::info!(
+                            hash = %hex::encode(hash), %url,
+                            "a close deposit not asked for: no contract protects notes at its hub"
+                        );
+                        return Ok(());
+                    }
                     self.post::<DepositStatus>(&url, &licash_api::deposit_lock(&key), &())
                         .await?;
                 }
@@ -1086,10 +1095,12 @@ impl<T: Transport> Wallet<T> {
             )?;
             Ok(())
         })?;
-        // Its deposit's coin buys the notes: revealed only while the
-        // wallet can still activate the lock, should the hub keep them.
-        // A wallet that does not know the chain's height of itself could
-        // not tell, and trusts its hub with them as with any notes.
+        // Its deposit's coin buys the notes: revealed only where a contract
+        // of hers claims the lock, while the wallet can still activate it,
+        // should the hub keep them, or where none protects notes at the hub,
+        // trusting it with them as with any ([`Wallet::guard_reveals`]). A
+        // wallet that does not know the chain's height of itself could not
+        // tell, and trusts its hub with them.
         let least = Msat::from_sat(amount as u64).unwrap_or(Msat::MAX);
         let lock = hex::encode(lock.as_bytes());
         let claimed = match self.tip()? {

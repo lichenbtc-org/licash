@@ -430,8 +430,8 @@ impl<T: Transport> Wallet<T> {
             )?;
             Ok(())
         })?;
-        // As a hub's deposit: the preimage revealed only while the wallet
-        // can still activate the lock, should the hub keep the notes.
+        // As a hub's deposit: the preimage revealed only as her contracts
+        // at the hub allow ([`Wallet::guard_reveals`]).
         let lock = hex::encode(lock.as_bytes());
         let least = Msat::from_sat(amount).unwrap_or(Msat::MAX);
         let claimed = match self.tip()? {

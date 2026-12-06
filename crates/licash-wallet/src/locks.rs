@@ -35,21 +35,25 @@ pub const CLAIM_MARGIN: u32 = 3;
 
 /// Blocks before its expiry within which the wallet reveals no preimage of
 /// a protected lock (a deposit's, or a protected invoice's, as a hub's
-/// gateway made them before), at the higher of its hub's height and
-/// the chain's as the wallet knows it of itself ([`Wallet::tip`]): should
-/// the hub not issue its notes, the wallet still activates the lock on
-/// Bitcoin in time for a contract's recovery to claim them. A lock shown
-/// later is left to expire. A wallet that does not know the chain's height
-/// of itself reveals none, as its hub's word is no protection from its
-/// hub: the lock waits until it does.
-pub const PROTECTED_MARGIN: u32 = 6;
+/// gateway made them before) that a contract of its claims
+/// ([`Wallet::guard_reveals`]), at the higher of its hub's height and the
+/// chain's as the wallet knows it of itself ([`Wallet::tip`]): should the
+/// hub not issue its notes, the wallet still activates the lock on Bitcoin
+/// in time for that contract's recovery to claim them, from the 12 blocks
+/// before its expiry an activation is made from, with a few blocks' slack
+/// for the round that makes it. A lock shown later is left to expire. A
+/// wallet that does not know the chain's height of itself reveals none,
+/// as its hub's word is no protection from its hub: the lock waits until
+/// it does.
+pub const PROTECTED_MARGIN: u32 = 15;
 
 /// How a claim reveals its preimage to the lock's hub.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reveal {
     /// Only with [`CLAIM_MARGIN`] blocks left.
     Margin,
-    /// Only with [`PROTECTED_MARGIN`] blocks left.
+    /// As its contracts allow ([`Wallet::guard_reveals`]): where one
+    /// claims the lock, only with [`PROTECTED_MARGIN`] blocks left.
     Protected,
     /// Public already: as late as the hub pays.
     Public,
@@ -743,9 +747,9 @@ impl<T: Transport> Wallet<T> {
             .await
     }
 
-    /// [`Wallet::claim_paying`], revealing the preimage only with
-    /// [`PROTECTED_MARGIN`] blocks left, and only once the wallet knows
-    /// the chain's height of itself ([`Wallet::tip`]).
+    /// [`Wallet::claim_paying`], only once the wallet knows the chain's
+    /// height of itself ([`Wallet::tip`]), revealing the preimage only as
+    /// its contracts allow ([`Wallet::guard_reveals`]).
     pub(crate) async fn claim_protected(
         &self,
         url: &str,
@@ -845,24 +849,33 @@ impl<T: Transport> Wallet<T> {
                 // or as another hub says it is, is not believed.
                 let own = self.tip()?;
                 let height = hub.max(own.unwrap_or(0)).max(seen);
-                let too_late = match reveal {
-                    // Protected by what the wallet does on Bitcoin in the
-                    // blocks left, which only a height of its own counts.
-                    Reveal::Protected if own.is_none() => {
-                        return Err(Error::Chain(
-                            "the chain's height is not known to the wallet itself, to reveal \
-                             a protected lock's preimage against: tell it, or scan"
-                                .into(),
-                        ));
-                    }
-                    Reveal::Protected => height.saturating_add(PROTECTED_MARGIN) > terms.expiry(),
-                    _ => height.saturating_add(CLAIM_MARGIN) >= terms.expiry(),
+                // Protected by what the wallet does on Bitcoin in the
+                // blocks left, which only a height of its own counts.
+                if reveal == Reveal::Protected && own.is_none() {
+                    return Err(Error::Chain(
+                        "the chain's height is not known to the wallet itself, to reveal \
+                         a protected lock's preimage against: tell it, or scan"
+                            .into(),
+                    ));
+                }
+                let too_late = |margin: u32| {
+                    (height.saturating_add(margin) >= terms.expiry()).then(|| {
+                        Error::Invalid(format!(
+                            "too late to claim: the lock expires at {}, the chain is at {height}",
+                            terms.expiry()
+                        ))
+                    })
                 };
-                if too_late {
-                    return Err(Error::Invalid(format!(
-                        "too late to claim: the lock expires at {}, the chain is at {height}",
-                        terms.expiry()
-                    )));
+                if let Some(late) = too_late(CLAIM_MARGIN) {
+                    return Err(late);
+                }
+                if reveal == Reveal::Protected {
+                    let anchor = anchor.as_ref().expect("checked above");
+                    if self.protects(&url, keyset, anchor, terms, height).await? {
+                        if let Some(late) = too_late(PROTECTED_MARGIN.saturating_sub(1)) {
+                            return Err(late);
+                        }
+                    }
                 }
             }
         }
@@ -875,6 +888,58 @@ impl<T: Transport> Wallet<T> {
         let issued = issued.decode(keyset).map_err(|p| unavailable(&url, p))?;
         let ours = self.opened_branch(&url, keyset, proposal, Branch::Pay, &issued)?;
         self.keep(keyset, url, proposal, &ours, None)
+    }
+
+    /// Whether a contract of the wallet's claims the lock of `terms` at the
+    /// hub at `url`, anchored at `anchor`, at `tip`, should its hub keep
+    /// its notes once its preimage is revealed ([`Wallet::guard_reveals`]):
+    /// false where none protects notes there, the hub trusted with them.
+    /// Refused, retried later, where contracts protect notes there and
+    /// none claims it, where its checkpoint is not found of the chain as
+    /// the application sees it, or where it cannot be told.
+    async fn protects(
+        &self,
+        url: &str,
+        keyset: &Keyset,
+        anchor: &licash::chain::Checkpoint,
+        terms: &TimedTerms,
+        tip: u32,
+    ) -> Result<bool, Error> {
+        let Some(guard) = self.reveal_guard() else {
+            return Ok(false);
+        };
+        let urls = self.hub_urls(url)?;
+        let lock = crate::Revealing {
+            urls: &urls,
+            keyset: *keyset.id(),
+            anchor,
+            expiry: terms.expiry(),
+            depth: terms.depth(),
+            tip,
+        };
+        let unrevealed =
+            |why: String| unavailable(url, format!("its preimage not revealed: {why}"));
+        match guard(&lock).map_err(|e| unrevealed(format!("its protection is unknown, {e}")))? {
+            crate::Protection::NoContract => Ok(false),
+            crate::Protection::Unclaimable(why) => Err(unrevealed(why)),
+            crate::Protection::Claimable => {
+                let Some(checkpoints) = self.chain_checkpoints() else {
+                    return Err(Error::Chain(
+                        "no chain of the wallet's own to check the lock's checkpoint against, \
+                         to reveal its preimage: tell it the chain"
+                            .into(),
+                    ));
+                };
+                let ours = checkpoints(anchor.height()).await.map_err(Error::Chain)?;
+                if ours.commitment() != anchor.commitment() {
+                    return Err(unrevealed(format!(
+                        "the lock's checkpoint, block {}, is not of the chain",
+                        anchor.height()
+                    )));
+                }
+                Ok(true)
+            }
+        }
     }
 
     /// Whether the lock `id` is owed to the wallet, its preimage revealed.

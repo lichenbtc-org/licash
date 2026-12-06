@@ -613,6 +613,12 @@ pub struct Wallet<T> {
     ceilings: Mutex<HashMap<i64, licash_api::Fees>>,
     /// What keeps its locks claimable ([`Wallet::guard_locks`]).
     horizon: Mutex<Option<LockHorizon>>,
+    /// What tells whether a contract claims a lock paying it before its
+    /// preimage is revealed ([`Wallet::guard_reveals`]).
+    reveals: Mutex<Option<RevealGuard>>,
+    /// The chain's checkpoints as its application sees them
+    /// ([`Wallet::see_checkpoints`]).
+    checkpoints: Mutex<Option<ChainCheckpoints>>,
     /// The chain's height as its application told it since opened, the
     /// highest ([`Wallet::saw_tip`]): 0 if never.
     told_tip: AtomicU32,
@@ -648,6 +654,51 @@ pub struct Wallet<T> {
 /// lock.
 pub type LockHorizon =
     std::sync::Arc<dyn Fn(&[String], u32) -> Result<Option<u32>, String> + Send + Sync>;
+
+/// A lock paying the wallet whose preimage it is about to reveal, as a
+/// [`RevealGuard`] judges it.
+#[derive(Clone, Copy, Debug)]
+pub struct Revealing<'a> {
+    /// Its hub's URLs.
+    pub urls: &'a [String],
+    pub keyset: [u8; 32],
+    /// The checkpoint its terms name, matching their commitment.
+    pub anchor: &'a licash::chain::Checkpoint,
+    pub expiry: u32,
+    pub depth: u32,
+    /// The chain's height, the highest the wallet knows.
+    pub tip: u32,
+}
+
+/// Whether a contract of the wallet's claims a lock paying it on Bitcoin,
+/// once activated, should its hub keep its notes ([`RevealGuard`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Protection {
+    /// One does, if the lock's checkpoint is of the chain.
+    Claimable,
+    /// No contract protects notes at its hub: its notes are trusted to
+    /// it as any there.
+    NoContract,
+    /// Contracts protect notes at its hub, and none claims this lock: why.
+    Unclaimable(String),
+}
+
+/// Judges a lock paying the wallet before its preimage of a deposit or a
+/// protected invoice is revealed ([`Wallet::guard_reveals`]). An error
+/// reveals nothing.
+pub type RevealGuard =
+    std::sync::Arc<dyn Fn(&Revealing<'_>) -> Result<Protection, String> + Send + Sync>;
+
+/// The checkpoint at a height of the chain as the wallet's application
+/// sees it, by a source of its own ([`Wallet::see_checkpoints`]).
+pub type ChainCheckpoints = std::sync::Arc<
+    dyn Fn(
+            u32,
+        ) -> std::pin::Pin<
+            Box<dyn Future<Output = Result<licash::chain::Checkpoint, String>> + Send>,
+        > + Send
+        + Sync,
+>;
 
 /// A payout's coin as its provider told of it: its transaction, and its
 /// block once confirmed.
@@ -708,6 +759,8 @@ impl<T: Transport> Wallet<T> {
             renew_ppm: AtomicU32::new(RENEW_PPM),
             ceilings: Mutex::default(),
             horizon: Mutex::default(),
+            reveals: Mutex::default(),
+            checkpoints: Mutex::default(),
             told_tip: AtomicU32::new(0),
             collecting_codes: Default::default(),
             code_wallets: Default::default(),
@@ -754,6 +807,8 @@ impl<T: Transport> Wallet<T> {
             renew_ppm: AtomicU32::new(RENEW_PPM),
             ceilings: Mutex::default(),
             horizon: Mutex::default(),
+            reveals: Mutex::default(),
+            checkpoints: Mutex::default(),
             told_tip: AtomicU32::new(0),
             collecting_codes: Default::default(),
             code_wallets: Default::default(),
@@ -867,6 +922,47 @@ impl<T: Transport> Wallet<T> {
                 "no lock at {url}: its protection is unknown, {why}"
             ))
         })
+    }
+
+    /// Reveal the preimage of a lock paying the wallet for a deposit or a
+    /// protected invoice, the wallet knowing the chain's height of itself,
+    /// only as `guard` judges it: where it says a contract claims the lock
+    /// should the hub keep its notes, once its checkpoint is found of the
+    /// chain ([`Wallet::see_checkpoints`]) and with [`PROTECTED_MARGIN`]
+    /// blocks left; where no contract protects notes at its hub, trusting
+    /// it as with any notes there; else not, as long as it says so. None
+    /// set, as where the application keeps no contracts, the hub is
+    /// trusted. Kept while the wallet is open only: whoever opens it sets
+    /// it.
+    pub fn guard_reveals(&self, guard: RevealGuard) {
+        *self.reveals.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard);
+    }
+
+    /// Check the checkpoints of locks against `checkpoints`, the chain as
+    /// the application sees it, by a source of its own
+    /// ([`Wallet::guard_reveals`]). Kept while the wallet is open only.
+    pub fn see_checkpoints(&self, checkpoints: ChainCheckpoints) {
+        *self.checkpoints.lock().unwrap_or_else(|e| e.into_inner()) = Some(checkpoints);
+    }
+
+    /// Whether a contract protects notes at the hub at `url`, as
+    /// [`Wallet::guard_locks`]' horizon says at the chain's height, the
+    /// higher of the wallet's own and its hub's: never where unset.
+    pub(crate) fn contract_protects(&self, url: &str) -> Result<bool, Error> {
+        let (_, info) = self.hub(url)?;
+        let hub = info.locks.as_ref().map_or(0, |l| l.height);
+        let tip = self.tip()?.unwrap_or(0).max(hub);
+        Ok(self.lock_horizon(url, tip)?.is_some())
+    }
+
+    /// [`Wallet::guard_reveals`]' guard, if set.
+    pub(crate) fn reveal_guard(&self) -> Option<RevealGuard> {
+        (self.reveals.lock().unwrap_or_else(|e| e.into_inner())).clone()
+    }
+
+    /// [`Wallet::see_checkpoints`]' source, if set.
+    pub(crate) fn chain_checkpoints(&self) -> Option<ChainCheckpoints> {
+        (self.checkpoints.lock().unwrap_or_else(|e| e.into_inner())).clone()
     }
 
     /// The most the hub at `url` may charge, if set

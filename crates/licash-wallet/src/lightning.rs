@@ -65,8 +65,8 @@ pub struct Invoice {
     pub lock: Option<String>,
     /// When its notes were taken, if they were.
     pub received_at: Option<i64>,
-    /// Its lock's preimage revealed only with [`crate::PROTECTED_MARGIN`]
-    /// blocks left (as a hub's gateway made them before).
+    /// Its lock's preimage revealed only as the wallet's contracts allow
+    /// ([`Wallet::guard_reveals`]), as a hub's gateway made them before.
     pub protected: bool,
     /// What it says to its payer, if asked ([`Wallet::invoice_through`]).
     pub memo: Option<String>,
