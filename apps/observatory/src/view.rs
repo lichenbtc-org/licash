@@ -527,10 +527,13 @@ fn order(a: &Health, a_host: &str, b: &Health, b_host: &str) -> std::cmp::Orderi
     rank(a).cmp(&rank(b)).then_with(|| a_host.cmp(b_host))
 }
 
-/// The URL of `service` that answered last since `since`, if one did: a
-/// service is up while any of its probes that recent answered, not only
-/// its last, so that a probe lost on the way (over Tor, a circuit that
-/// failed) does not take it down. Only the URLs it has now count.
+/// The URL of `service` to use since `since`, if one answered: a service
+/// is up while any of its probes that recent answered, not only its last,
+/// so that a probe lost on the way (over Tor, a circuit that failed) does
+/// not take it down. Only the URLs it has now count. A URL of the open
+/// Internet before an onion service's, then the one that answered last: a
+/// service announced at both is one hub, and a wallet that knows it by one
+/// refuses it at the other, so it is not left to which answered last.
 pub fn answering_url<'a>(
     service: &Service,
     probes: impl IntoIterator<Item = &'a Probe>,
@@ -540,7 +543,7 @@ pub fn answering_url<'a>(
         .into_iter()
         .filter(|p| p.ok && p.at >= since && p.service == service.id)
         .filter(|p| service.urls.contains(&p.url))
-        .max_by_key(|p| p.at)
+        .max_by_key(|p| (!licash_nostr::onion(&p.url), p.at))
         .map(|p| p.url.as_str())
 }
 
@@ -835,5 +838,40 @@ mod tests {
             ..probe(50, "https://a.example", true)
         };
         assert_eq!(answering_url(&service, [&other], 0), None, "another's");
+    }
+
+    #[test]
+    fn a_service_announced_at_its_onion_service_too_answers_at_its_other_url_first() {
+        let service = Service {
+            id: "s".into(),
+            role: Role::Hub,
+            key: None,
+            name: None,
+            urls: vec![
+                "https://hub.example".into(),
+                "http://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion".into(),
+            ],
+            first_seen: 0,
+            last_seen: 0,
+        };
+        let probe = |at, url: &str, ok| Probe {
+            at,
+            service: "s".into(),
+            url: url.into(),
+            ok,
+            open_ms: None,
+            rtt_ms: None,
+            info_ms: None,
+            error: None,
+        };
+        let (open, onion) = (service.urls[0].as_str(), service.urls[1].as_str());
+        // The onion service answered last, whichever the order they came in.
+        let both = [probe(10, open, true), probe(20, onion, true)];
+        assert_eq!(answering_url(&service, &both, 0), Some(open));
+        let both = [probe(10, onion, true), probe(20, open, true)];
+        assert_eq!(answering_url(&service, &both, 0), Some(open));
+        // Down in the open, it answers at its onion service.
+        let down = [probe(10, open, false), probe(20, onion, true)];
+        assert_eq!(answering_url(&service, &down, 0), Some(onion));
     }
 }
