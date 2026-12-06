@@ -54,3 +54,10 @@ describe("the meanings behind an (i) are Android's", () => {
     test(`${name}`, async () => expect(await viewSource(view)).toContain(flat(await androidWords(file, name))));
   }
 });
+
+describe("the line Android's Settings has", () => {
+  test("How Licash works says it holds a guide to a vault", async () => {
+    expect(await Bun.file(`${ANDROID}/Settings.kt`).text()).toContain('sub = "The tour, and a guide to a vault"');
+    expect(await viewSource("settings.tsx")).toContain('"The tour, and a guide to a vault"');
+  });
+});

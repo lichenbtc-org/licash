@@ -151,7 +151,7 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
         {core.caps.contacts ? <Entry title="Contacts" sub="The people you pay, by name" icon="person" onClick={() => router.push({ page: "contacts" })} testid="to-contacts" /> : null}
       </Group>
       <Group>
-        <Entry title="How Licash works" sub="The tour" icon="vault" onClick={() => props.open("tour")} testid="to-tour" />
+        <Entry title="How Licash works" sub={core.caps.vaults ? "The tour, and a guide to a vault" : "The tour"} icon="vault" onClick={() => props.open("tour")} testid="to-tour" />
         <Entry title="About" icon="info" onClick={() => props.open("about")} testid="to-about" />
       </Group>
       {props.state.problem ? <Problem title="Something is wrong" failure={props.state.problem} /> : null}
