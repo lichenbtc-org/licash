@@ -6,7 +6,8 @@
     "build": "bun run build.ts",
     "check": "tsc --noEmit",
     "test": "bun test",
-    "shots": "bun test/shots/shots.ts"
+    "shots": "bun test/shots/shots.ts",
+    "contrast": "bun test/shots/contrast.ts"
   },
   "dependencies": {
     "jsqr": "1.4.0",

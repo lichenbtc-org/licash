@@ -65,3 +65,14 @@ describe("exit notices told once, across launches", () => {
     expect(kept.has(`k${TOLD_MOST + 19}`)).toBe(true);
   });
 });
+
+describe("text drawn in the hairline color, readable in a window", () => {
+  test("a fee's share and an empty amount's unit keep Android's color on a phone and take the text's own on a desktop", async () => {
+    const css = await Bun.file("src/style.css").text();
+    expect(css).toMatch(/\.quiet-part \{\s*color: var\(--outline\);/);
+    const desktop = css.slice(css.indexOf("U36: what Android draws in the hairline color"));
+    expect(desktop).toContain("@media (min-width: 960px)");
+    for (const selector of [".quiet-part", ".amount-row input::placeholder", ".amount-row:has(input:placeholder-shown) .figure-unit"]) expect(desktop).toContain(selector);
+    expect(desktop).toContain("color: var(--on-var)");
+  });
+});

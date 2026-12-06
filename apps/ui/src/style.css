@@ -3339,3 +3339,16 @@ body {
   font-size: 11px;
   letter-spacing: 0;
 }
+
+/* ---- U36: what Android draws in the hairline color, readable on a desktop screen ---- */
+
+/* On a phone these keep Android's color (a fee's share, an empty amount's unit); in a window, where the
+   viewing distance is larger and the hairline color is 1.6:1 on the card in dark, they take the text's own
+   quieter color. */
+@media (min-width: 960px) {
+  .quiet-part,
+  .amount-row input::placeholder,
+  .amount-row:has(input:placeholder-shown) .figure-unit {
+    color: var(--on-var);
+  }
+}
