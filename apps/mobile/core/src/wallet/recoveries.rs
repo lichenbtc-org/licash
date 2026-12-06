@@ -7,15 +7,22 @@
 //! that does not verify, and is paid what the outcome says. The phone
 //! proves nothing.
 
-use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(feature = "native")]
+use std::sync::Arc;
+use std::sync::{Mutex, PoisonError};
 
-use bitcoin::{Amount, BlockHash, FeeRate};
+#[cfg(feature = "native")]
+use bitcoin::Amount;
+use bitcoin::{BlockHash, FeeRate};
+use licash_contracts::holder;
 use licash_contracts::holder::recovery::{self, Stage};
-use licash_contracts::holder::{self, Chain as _};
-use licash_wallet::{Blocks as _, Transport};
+use licash_wallet::Transport;
 
+#[cfg(feature = "native")]
 use super::Wallet;
-use crate::{chain::Chain, ChainSource, LicashError};
+use crate::LicashError;
+#[cfg(feature = "native")]
+use crate::{chain::Chain, ChainSource};
 
 /// The least rate of its fees, in sat/vB, and its rate without one of the
 /// chain's. Her publication P starts at it, then is made again to pay more
@@ -31,7 +38,7 @@ static RATE: Mutex<Option<(BlockHash, FeeRate)>> = Mutex::new(None);
 /// reads them (no peer estimates), [`RECOVERY_RATE`] at least. Its blocks
 /// are fetched whole: asked for only while a close is under way, once a
 /// block.
-async fn rate(chain: &Chain) -> FeeRate {
+pub async fn rate<C: holder::Chain>(chain: &C) -> FeeRate {
     let floor = FeeRate::from_sat_per_vb(RECOVERY_RATE).expect("a rate");
     let tip = match chain.height().await {
         Ok(height) => chain.hash(height).await,
@@ -61,7 +68,8 @@ async fn rate(chain: &Chain) -> FeeRate {
 }
 
 /// A contract being forced closed, as the wallet last saw it.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Recovery {
     /// The contract's id, in hex.
     pub id: String,
@@ -86,36 +94,37 @@ pub struct Recovery {
     pub error: Option<String>,
     /// The hub's answer to its request, its id in hex, and the last block
     /// the hub's proof may be posted in, once known.
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub response: Option<String>,
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub deadline: Option<u32>,
     /// Whether the hub's proof, once posted, verifies.
-    #[uniffi(default = false)]
+    #[cfg_attr(feature = "native", uniffi(default = false))]
     pub proved: bool,
     /// The hub's proof posted, and the payout after it, their ids in hex.
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub assertion: Option<String>,
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub payout: Option<String>,
     /// What the hub says the claim is owed, distinct from the claim and
     /// from what was received.
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub corrected: Option<u64>,
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub received: Option<u64>,
     /// The last fold of a close on her claim the hub signed, its id in
     /// hex, once it did ([`RecoveryStage::Folding`]).
-    #[uniffi(default = None)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
     pub fold: Option<String>,
     /// Its claim held out of blocks by the fee her contract's reserve
     /// pays: on once she allows more ([`Wallet::allow_publication_fee`]).
-    #[uniffi(default = false)]
+    #[cfg_attr(feature = "native", uniffi(default = false))]
     pub fee_capped: bool,
 }
 
 /// Where a forced close, or a close on a fold of her claim, stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum RecoveryStage {
     /// Closed with the hub, cooperatively: her claim's notes are out of her
@@ -154,7 +163,7 @@ pub enum RecoveryStage {
     Paid,
 }
 
-fn stage(s: Stage) -> RecoveryStage {
+pub fn stage(s: Stage) -> RecoveryStage {
     match s {
         Stage::Claiming | Stage::Claimed | Stage::GivingUp => RecoveryStage::Claimed,
         Stage::Irrevocable | Stage::Signing | Stage::Published => RecoveryStage::Requesting,
@@ -172,7 +181,7 @@ fn stage(s: Stage) -> RecoveryStage {
     }
 }
 
-fn shown(r: &recovery::Recovery) -> Recovery {
+pub fn shown(r: &recovery::Recovery) -> Recovery {
     let txid = |t: Option<bitcoin::Txid>| t.map(|t| t.to_string());
     Recovery {
         id: hex::encode(r.id),
@@ -198,7 +207,7 @@ fn shown(r: &recovery::Recovery) -> Recovery {
     }
 }
 
-fn contract_id(id: &str) -> Result<[u8; 32], LicashError> {
+pub fn contract_id(id: &str) -> Result<[u8; 32], LicashError> {
     let mut out = [0; 32];
     hex::decode_to_slice(id.trim(), &mut out)
         .map_err(|_| LicashError::invalid(format!("{id} is no contract id")))?;
@@ -212,9 +221,8 @@ fn failed(e: anyhow::Error) -> LicashError {
 /// What a forced close tries of a dispute, on a test network only (the
 /// app's advanced mode): none of it in a forced close of a hub gone
 /// silent.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct DisputeTrial {
     /// Ask the hub to dispute her claim though it is owed whole: a hub
     /// built for tests of disputes responds that it is owed nothing, she
@@ -240,7 +248,8 @@ impl From<DisputeTrial> for recovery::Trial {
 
 /// How a fee her wallet pays at most stands against the rates the chain
 /// asks now, as the explorer recommends them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum FeeCheck {
     /// The explorer not asked, or not answering: nothing known.
@@ -254,7 +263,8 @@ pub enum FeeCheck {
 }
 
 /// The fees of a forced close, checked before it: the rates, in sat/vB.
-#[derive(Clone, Debug, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct ForceCloseFees {
     /// The explorer's least rate and its rate for the next hour, if read.
     pub minimum_rate: Option<f64>,
@@ -276,6 +286,7 @@ pub struct ForceCloseFees {
 impl ForceCloseFees {
     /// Of the explorer's `rates` (least, next hour), if read, and what
     /// her publication and challenge pay at most.
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
     fn of(
         rates: Option<(f64, f64)>,
         publication_rate: f64,
@@ -301,10 +312,12 @@ impl ForceCloseFees {
 }
 
 /// How long the explorer is waited on: a check, not what a close waits for.
+#[cfg(feature = "native")]
 const EXPLORER_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The rates the explorer at `base` recommends, its least and its next
 /// hour's, through `wallet`'s transport: none if it does not answer them.
+#[cfg(feature = "native")]
 async fn recommended<T: Transport>(
     wallet: &licash_wallet::Wallet<T>,
     base: &str,
@@ -331,6 +344,7 @@ async fn recommended<T: Transport>(
 
 /// The least rate and the next hour's of a mempool explorer's answer to
 /// `/api/v1/fees/recommended`, if it reads as rates.
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 fn rates_of(body: &[u8]) -> Option<(f64, f64)> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -344,7 +358,65 @@ fn rates_of(body: &[u8]) -> Option<(f64, f64)> {
     Some((least, rate(r.hour_fee)?.max(least)))
 }
 
+/// Contract `id` (in hex) forced closed through `chain`, its hub silent,
+/// carried on as far as the chain lets it, trying `trial`, if anything:
+/// over the SDK's wallet on any transport, for the browser's to share.
+pub async fn force_close<T: Transport, C: holder::Chain>(
+    wallet: &licash_wallet::Wallet<T>,
+    chain: &C,
+    id: &str,
+    trial: DisputeTrial,
+) -> Result<Recovery, LicashError> {
+    let id = contract_id(id)?;
+    let rate = rate(chain).await;
+    let forced = recovery::force_close_with(wallet, chain, wallet.path(), &id, rate, trial.into())
+        .await
+        .map_err(failed)?;
+    tracing::warn!(id = %hex::encode(id), stage = forced.stage.as_str(), "contract forced closed");
+    Ok(shown(&forced))
+}
+
+/// Contract `id` (in hex) closed early with its hub, cooperatively, through
+/// `chain`: the fold's txid. Over the SDK's wallet on any transport.
+pub async fn close<T: Transport, C: holder::Chain>(
+    wallet: &licash_wallet::Wallet<T>,
+    chain: &C,
+    id: &str,
+) -> Result<String, LicashError> {
+    let id = contract_id(id)?;
+    let txid = holder::close(wallet, chain, wallet.path(), &id)
+        .await
+        .map_err(failed)?;
+    tracing::info!(id = %hex::encode(id), %txid, "contract closed early");
+    Ok(txid.to_string())
+}
+
+/// The contracts forced closed, the oldest first, as last seen in the file
+/// of the wallet `path`.
+pub fn recoveries(path: &std::path::Path) -> Result<Vec<Recovery>, LicashError> {
+    let all = recovery::recoveries(path).map_err(failed)?;
+    Ok(all.iter().map(shown).collect())
+}
+
+/// Every forced close carried on as far as `chain` lets it. One that cannot
+/// go on is an error, which holds up nothing else.
+pub async fn advance<T: Transport, C: holder::Chain>(
+    wallet: &licash_wallet::Wallet<T>,
+    chain: &C,
+) -> anyhow::Result<()> {
+    let active =
+        recovery::recoveries(wallet.path()).is_ok_and(|all| all.iter().any(|r| !r.stage.over()));
+    if !active {
+        return Ok(());
+    }
+    let rate = rate(chain).await;
+    recovery::advance(wallet, chain, wallet.path(), rate)
+        .await
+        .map(drop)
+}
+
 /// Forced closes.
+#[cfg(feature = "native")]
 #[uniffi::export]
 impl Wallet {
     /// Force contract `id` (in hex) closed, its hub silent: the notes at
@@ -359,20 +431,12 @@ impl Wallet {
         id: String,
         trial: DisputeTrial,
     ) -> Result<Recovery, LicashError> {
-        let id = contract_id(&id)?;
         let _contracting = self
             .contracting
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let chain = Chain(chain, self.wallet.network());
-        let forced = async {
-            let rate = rate(&chain).await;
-            let (file, trial) = (self.wallet.path(), trial.into());
-            recovery::force_close_with(&self.wallet, &chain, file, &id, rate, trial).await
-        };
-        let forced = self.operation(forced).map_err(failed)?;
-        tracing::warn!(id = %hex::encode(id), stage = forced.stage.as_str(), "contract forced closed");
-        Ok(shown(&forced))
+        self.operation(force_close(&self.wallet, &chain, &id, trial))
     }
 
     /// The fees of forcing contract `id` (in hex) closed, checked before she
@@ -425,22 +489,17 @@ impl Wallet {
         chain: Arc<dyn ChainSource>,
         id: String,
     ) -> Result<String, LicashError> {
-        let id = contract_id(&id)?;
         let _contracting = self
             .contracting
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let chain = Chain(chain, self.wallet.network());
-        let closed = licash_contracts::holder::close(&self.wallet, &chain, self.wallet.path(), &id);
-        let txid = self.operation(closed).map_err(failed)?;
-        tracing::info!(id = %hex::encode(id), %txid, "contract closed early");
-        Ok(txid.to_string())
+        self.operation(close(&self.wallet, &chain, &id))
     }
 
     /// The contracts forced closed, the oldest first, as last seen.
     pub fn recoveries(&self) -> Result<Vec<Recovery>, LicashError> {
-        let all = recovery::recoveries(self.wallet.path()).map_err(failed)?;
-        Ok(all.iter().map(shown).collect())
+        recoveries(self.wallet.path())
     }
 
     /// Give up forcing contract `id` closed, its notes back in the
@@ -472,8 +531,10 @@ impl Wallet {
 /// The least a payout for a forced close's fees asks: swap providers pay
 /// out no smaller coin by default (`licash-swaps --payout-min`), and what
 /// it holds beyond the fees comes back to her as change.
+#[cfg(feature = "native")]
 const FEE_PAYOUT_FLOOR: u64 = 10_000;
 
+#[cfg(feature = "native")]
 impl Wallet {
     /// Pay out of her notes, to her own silent payment address, each coin
     /// her forced closes need of hers on Bitcoin to pay their fees
@@ -526,16 +587,7 @@ impl Wallet {
     /// Carry every forced close on as far as `chain` lets it, the wallet
     /// contracting: one that cannot go on holds up nothing else.
     pub(super) fn advance_recoveries(&self, chain: &Chain) {
-        let active = recovery::recoveries(self.wallet.path())
-            .is_ok_and(|all| all.iter().any(|r| !r.stage.over()));
-        if !active {
-            return;
-        }
-        let advanced = async {
-            let rate = rate(chain).await;
-            recovery::advance(&self.wallet, chain, self.wallet.path(), rate).await
-        };
-        if let Err(e) = self.runtime.block_on(advanced) {
+        if let Err(e) = self.runtime.block_on(advance(&self.wallet, chain)) {
             tracing::warn!("forced closes not carried on: {e:#}");
         }
     }

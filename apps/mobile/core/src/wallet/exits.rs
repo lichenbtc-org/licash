@@ -5,20 +5,36 @@
 //! must confirm ([`licash_contracts::holder::exit`]). Without her consent
 //! nothing is done; the app is told, to tell her.
 
+#[cfg(feature = "native")]
 use std::sync::{Arc, PoisonError};
 
+#[cfg(feature = "native")]
 use bitcoin::FeeRate;
-use licash_contracts::holder::exit::{self, CashOut, Step};
+#[cfg(feature = "native")]
+use licash_contracts::holder::exit::CashOut;
+use licash_contracts::holder::exit::{self, Step};
+use licash_wallet::Transport;
 
+#[cfg(feature = "native")]
 use super::Wallet;
-use crate::{chain::Chain, ChainSource, LicashError};
+use crate::LicashError;
+#[cfg(feature = "native")]
+use crate::{chain::Chain, ChainSource};
 
 /// The fee rate of a forced close the exit makes, in sat/vB, as for one
 /// she makes herself.
+#[cfg(feature = "native")]
 const RECOVERY_RATE: u64 = 2;
 
+/// The days of exit margin the Android app starts with, in blocks (144 a
+/// day on every network): the margin planned while she has consented to
+/// none.
+#[cfg_attr(feature = "native", allow(dead_code))]
+pub const DEFAULT_EXIT_MARGIN: u32 = 14 * 144;
+
 /// Her consent to exit contracts ending.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct ExitConsent {
     /// Where her notes are paid out to, on Bitcoin.
     pub address: String,
@@ -29,7 +45,8 @@ pub struct ExitConsent {
 }
 
 /// What the exit does of a contract now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum ExitStep {
     /// Not near its end yet.
@@ -51,7 +68,8 @@ pub enum ExitStep {
 }
 
 /// A contract's exit, as it stood this round.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct ContractExit {
     /// The contract's id, in hex.
     pub id: String,
@@ -67,10 +85,11 @@ pub struct ContractExit {
     pub error: Option<String>,
     /// The locks owed to her only its forced close claims on Bitcoin,
     /// which no payout recovers.
-    #[uniffi(default = 0)]
+    #[cfg_attr(feature = "native", uniffi(default = 0))]
     pub owed: u64,
 }
 
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 fn step(s: Step) -> ExitStep {
     match s {
         Step::Waiting => ExitStep::Waiting,
@@ -84,7 +103,7 @@ fn step(s: Step) -> ExitStep {
     }
 }
 
-fn shown(c: exit::Consent) -> ExitConsent {
+pub fn shown(c: exit::Consent) -> ExitConsent {
     ExitConsent {
         address: c.address,
         exit_margin: c.exit_margin,
@@ -96,14 +115,38 @@ fn failed(e: anyhow::Error) -> LicashError {
     LicashError::from_any(e, |reason| LicashError::Failed { reason })
 }
 
+/// Her consent to exit contracts ending, if given and not revoked, kept in
+/// the file of the wallet `path`.
+pub fn consent(path: &std::path::Path) -> Result<Option<ExitConsent>, LicashError> {
+    Ok(exit::consent(path).map_err(failed)?.map(shown))
+}
+
+/// Consent to exit contracts ending, her notes paid out to `address` on
+/// the wallet's network, planned with `exit_margin` blocks: in place of any
+/// given before. Refused before a first contract opens. Over the SDK's
+/// wallet on any transport, for the browser's to share.
+pub fn consent_to<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    address: &str,
+    exit_margin: u32,
+) -> Result<ExitConsent, LicashError> {
+    let given = exit::consent_to(wallet, wallet.path(), address, exit_margin)
+        .map_err(|e| LicashError::invalid(format!("{e:#}")))?;
+    Ok(shown(given))
+}
+
+/// Revoke her consent to exit, kept in the file of the wallet `path`.
+pub fn revoke(path: &std::path::Path) -> Result<(), LicashError> {
+    exit::revoke(path).map_err(failed)
+}
+
 /// Exits from contracts ending.
+#[cfg(feature = "native")]
 #[uniffi::export]
 impl Wallet {
     /// Her consent to exit contracts ending, if given and not revoked.
     pub fn exit_consent(&self) -> Result<Option<ExitConsent>, LicashError> {
-        Ok(exit::consent(self.wallet.path())
-            .map_err(failed)?
-            .map(shown))
+        consent(self.wallet.path())
     }
 
     /// Consent to exit contracts ending, her notes paid out to `address`
@@ -118,10 +161,9 @@ impl Wallet {
             .contracting
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let given = exit::consent_to(&self.wallet, self.wallet.path(), &address, exit_margin)
-            .map_err(|e| LicashError::invalid(format!("{e:#}")))?;
+        let given = consent_to(&self.wallet, &address, exit_margin)?;
         tracing::info!(exit_margin, "consented to exit contracts ending");
-        Ok(shown(given))
+        Ok(given)
     }
 
     /// Revoke her consent to exit: no step more is taken, those under way
@@ -131,7 +173,7 @@ impl Wallet {
             .contracting
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        exit::revoke(self.wallet.path()).map_err(failed)?;
+        revoke(self.wallet.path())?;
         tracing::info!("consent to exit contracts revoked");
         Ok(())
     }
@@ -178,8 +220,10 @@ impl Wallet {
 
 /// The providers announced on the relays the wallet's hubs name, as for a
 /// payout she makes herself.
+#[cfg(feature = "native")]
 struct Discovered<'a>(&'a Wallet);
 
+#[cfg(feature = "native")]
 impl CashOut for Discovered<'_> {
     async fn quote_all(
         &self,

@@ -7,20 +7,29 @@
 //!
 //! Kept in the wallet's file, `wallet.sqlite`, and in `contracts/` beside it,
 //! made only once a first contract is asked for.
+//!
+//! What is read of the SDK's wallet on any transport ([`quote`], [`offer`],
+//! [`listed`], [`contracting_hub`], [`fee_coin_of`]) and the records
+//! built of what the holder keeps are shared with the browser's wallet;
+//! opening, closing and carrying on are the native wallet's.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::{atomic::Ordering, Arc, PoisonError},
-};
+use std::collections::{HashMap, HashSet};
+#[cfg(feature = "native")]
+use std::sync::{atomic::Ordering, Arc, PoisonError};
 
 use bitcoin::{OutPoint, Txid};
-use licash_contracts::holder::{self, Ask, Fate, Phase};
+#[cfg(feature = "native")]
+use licash_contracts::holder::Ask;
+use licash_contracts::holder::{self, Fate, Phase};
+use licash_wallet::Transport;
 
+#[cfg(feature = "native")]
 use super::Wallet;
+#[cfg(feature = "native")]
+use crate::{chain::Chain, ChainSource, Details};
 use crate::{
-    chain::Chain, Activity, Balance, ChainSource, Contract, ContractOffer, ContractQuote,
-    ContractState, DepositCoin, Details, Kind, LicashError, NoOffer, OpeningStep, PayoutQuote,
-    State, Transfer,
+    Activity, Balance, Contract, ContractOffer, ContractQuote, ContractState, DepositCoin, Kind,
+    LicashError, NoOffer, OpeningStep, PayoutQuote, State, Transfer,
 };
 
 /// The coin on Bitcoin held back, best effort, for the fees of a forced
@@ -40,91 +49,20 @@ fn upload(kept: u16) -> u64 {
 }
 
 /// Recovery contracts.
+#[cfg(feature = "native")]
 #[uniffi::export]
 impl Wallet {
     pub fn contract_inspection(
         &self,
         id: String,
     ) -> Result<crate::ContractInspection, LicashError> {
-        let mut bytes = [0; 32];
-        hex::decode_to_slice(id, &mut bytes)
-            .map_err(|_| LicashError::invalid("not a contract id"))?;
-        let info = holder::inspect(&self.wallet, self.wallet.path(), &bytes, self.tip())
-            .map_err(failed)?;
-        Ok(crate::ContractInspection {
-            address: info.address,
-            locked: info.locked,
-            payout_pool: info.payout_pool,
-            holder_reserve: info.holder_reserve,
-            hub_reserve: info.hub_reserve,
-            claim_limit: info.claim_limit,
-            note_limit: info.note_limit,
-            denominations: info.denominations,
-            keyset: info.keyset,
-            graph_version: info.graph_version,
-            program: info.program,
-        })
+        inspection(&self.wallet, self.tip(), &id)
     }
 
     /// What opening a contract at `hub`, a hub trusted, costs now, as it
     /// offers, and the coin on Bitcoin that would pay it.
     pub fn contract_quote(&self, hub: String) -> Result<ContractQuote, LicashError> {
-        let (hub, terms) = self.contracting_hub(&hub)?;
-        let trust = licash_contracts::trust(self.wallet.network());
-        let trust = trust.map_err(|e| LicashError::invalid(format!("{e:#}")))?;
-        let range = terms.range;
-        let coins = holder::coins(&self.wallet, self.wallet.path()).map_err(failed)?;
-        // Of hers, those to suggest: all but the one held back for fees.
-        let fee_coin = self.fee_coin()?.map(|(coin, _)| coin);
-        let spare: Vec<_> = (coins.iter())
-            .filter(|c| Some(c.outpoint) != fee_coin)
-            .cloned()
-            .collect();
-        let largest = spare.first().map(|c| c.value);
-        let (suggested_cap, suggested_blocks) = suggested(&range, largest);
-        // Its least contract over the suggested blocks, all of it hers.
-        let offer = holder::least_offer(&self.wallet, &hub, &range, suggested_blocks);
-        let offer = self.operation(offer).map_err(unavailable)?;
-        let price = offer.price();
-        let blocks = offer.bounds.lock;
-        let after_assert = holder::after_assert(&offer.quote);
-        let (denominations, funded_notes) = holder::funding_notes(&offer.quote);
-        // The coin that would pay one: the smallest a contract takes whole.
-        let coin = holder::smallest_fit(
-            spare,
-            &holder::Pricing::of(&terms),
-            blocks,
-            offer.quote.graph.dust,
-            (&denominations, funded_notes),
-            range.min_cap,
-            0,
-        )
-        .map(|(coin, _)| coin);
-        Ok(ContractQuote {
-            hub,
-            price,
-            cap: u64::from(offer.quote.cap),
-            blocks,
-            protects_for: blocks.saturating_sub(after_assert),
-            mock: trust.mock,
-            coin: coin.map(|c| c.value),
-            download: upload(offer.quote.recipe.kept),
-            range: Some(range.into()),
-            after_assert,
-            coins: coins
-                .iter()
-                .map(|c| DepositCoin {
-                    outpoint: c.outpoint.to_string(),
-                    value: c.value,
-                })
-                .collect(),
-            suggested_cap: u64::from(suggested_cap),
-            suggested_blocks,
-            dust: offer.quote.graph.dust,
-            denominations,
-            funded_notes: u32::try_from(funded_notes).unwrap_or(u32::MAX),
-            exit_blocks: holder::windows(&offer).exit_blocks(),
-        })
+        self.operation(quote(&self.wallet, self.tip(), &hub))
     }
 
     /// The contract to offer the wallet, if any: for its largest coin on
@@ -136,55 +74,7 @@ impl Wallet {
     /// for half of it at most ([`holder::fees::costly`]), or none answers.
     /// Never of the coin held back for fees (`Wallet::fee_coin`).
     pub fn contract_offer(&self) -> Result<ContractOffer, LicashError> {
-        let all = holder::list(self.wallet.path()).map_err(failed)?;
-        let tip = self.tip();
-        let over: HashSet<[u8; 32]> = holder::recovery::recoveries(self.wallet.path())
-            .map_err(failed)?
-            .into_iter()
-            .filter(|r| r.stage.over())
-            .map(|r| r.id)
-            .collect();
-        let busy = busy(&all, tip, &over);
-        let coins = holder::coins(&self.wallet, self.wallet.path()).map_err(failed)?;
-        let fee_coin = fee_coin(&coins, !busy.is_empty()).map(|c| c.outpoint);
-        let mut spare = coins.iter().filter(|c| Some(c.outpoint) != fee_coin);
-        let not = |why| Ok(ContractOffer::NotOffered { why });
-        let Some(coin) = spare.next().map(|c| c.value) else {
-            return not(NoOffer::NoCoin);
-        };
-        let offering: Vec<Offering> = (self.wallet.hubs()?.into_iter())
-            .filter_map(|(url, info)| Some((url, info.contracts?.range)))
-            .filter(|(_, range)| check_range(range).is_ok())
-            .collect();
-        if offering.is_empty() {
-            return not(NoOffer::NoHub);
-        }
-        // Whether a hub has one of hers, and whether that one is closing.
-        let busy_at = |url: &str| {
-            let url = url.trim_end_matches('/');
-            busy.iter()
-                .find(|(hub, _)| *hub == url)
-                .map(|&(_, closing)| closing)
-        };
-        let (free, taken): (Vec<Offering>, Vec<Offering>) =
-            (offering.into_iter()).partition(|(url, _)| busy_at(url).is_none());
-        if let ([], [(hub, _), ..]) = (free.as_slice(), taken.as_slice()) {
-            let closing = busy_at(hub).unwrap_or(false);
-            let hub = hub.clone();
-            return not(NoOffer::Busy { hub, closing });
-        }
-        let ranked = match best(&free, coin) {
-            Ok(ranked) => ranked,
-            Err(why) => return not(why),
-        };
-        for hub in &ranked {
-            match self.contract_quote((*hub).to_owned()) {
-                Ok(quote) => return Ok(ContractOffer::Quoted { quote }),
-                Err(e) => tracing::info!(hub, "no contract offered there now: {e}"),
-            }
-        }
-        let hub = ranked.first().map_or_else(String::new, |h| (*h).to_owned());
-        not(NoOffer::Unanswered { hub })
+        self.operation(offer(&self.wallet, self.tip()))
     }
 
     /// Open a contract at `hub`, a hub trusted, closing `blocks` from now
@@ -363,16 +253,7 @@ impl Wallet {
     /// waits for its payout's coin, then opens on it as
     /// [`Wallet::resume_contracts`] carries it on. The oldest first.
     pub fn paid_contracts(&self) -> Result<Vec<PaidContract>, LicashError> {
-        let all = holder::paid::list(self.wallet.path()).map_err(failed)?;
-        Ok(all
-            .into_iter()
-            .filter(|p| p.ended.is_none())
-            .map(|p| PaidContract {
-                ticket: p.ticket,
-                hub: p.hub,
-                value: p.value,
-            })
-            .collect())
+        paid(self.wallet.path())
     }
 
     /// The contracts, the newest first, as last seen.
@@ -410,6 +291,7 @@ impl Wallet {
     }
 }
 
+#[cfg(feature = "native")]
 impl Wallet {
     /// Open a contract at `hub` as `ask`ed, through `chain`, the wallet
     /// contracting.
@@ -435,19 +317,7 @@ impl Wallet {
     /// `hub`, a hub trusted that opens contracts, by its URL as contracts
     /// keep it, and its terms as its info says.
     fn contracting_hub(&self, hub: &str) -> Result<(String, licash_api::Contracts), LicashError> {
-        let hub = hub.trim().trim_end_matches('/');
-        let trusted = self.wallet.hubs()?.into_iter();
-        let mut trusted = trusted.filter(|(url, _)| url.trim_end_matches('/') == hub);
-        let Some((_, info)) = trusted.next() else {
-            return Err(LicashError::invalid(format!("{hub} is no hub you use")));
-        };
-        match info.contracts {
-            Some(terms) => {
-                check_range(&terms.range)?;
-                Ok((hub.to_owned(), terms))
-            }
-            None => Err(LicashError::invalid(format!("{hub} opens no contracts"))),
-        }
+        contracting_hub(&self.wallet, hub)
     }
 
     /// The chain's height, as last seen at least: 0 if never.
@@ -467,63 +337,11 @@ impl Wallet {
 
     /// `all`, each with what it protects of the notes held now.
     fn listed(&self, all: &[holder::Contract]) -> Result<Vec<Contract>, LicashError> {
-        let covers =
-            holder::coverage(&self.wallet, self.wallet.path(), all, self.tip()).map_err(failed)?;
-        let covered = |c: &holder::Contract| covers.get(&c.id).copied().unwrap_or(0);
-        let reserves = holder::reserves(self.wallet.path(), all).map_err(failed)?;
-        Ok(all
-            .iter()
-            .map(|c| self.contract(c, covered(c), reserves.get(&c.id).copied()))
-            .collect())
+        listed(&self.wallet, self.tip(), all)
     }
 
     fn contract(&self, c: &holder::Contract, covers: u64, reserve: Option<u64>) -> Contract {
-        let (tip, state) = (self.tip(), state(c, self.tip()));
-        let step = match state {
-            ContractState::Opening => Some(match (c.phase, holder::stepping(&c.id)) {
-                // Its terms got: working out what it commits to on them.
-                (Phase::Started, Some(took)) => OpeningStep::Preparing {
-                    seconds: took.as_secs(),
-                },
-                (phase, _) => opening_step(phase),
-            }),
-            ContractState::Confirming => {
-                // As deep as the wallet saw her coin's spend: F, which
-                // spends it.
-                let spent_at = self.wallet.silent_spent_at(&c.deposit).ok().flatten();
-                let confirmations = confirmations(spent_at, tip);
-                Some(OpeningStep::Confirming { confirmations })
-            }
-            _ => None,
-        };
-        let transfer = (matches!(state, ContractState::Opening))
-            .then(|| holder::traffic(&c.id))
-            .flatten()
-            .map(|t| Transfer {
-                bytes: t.bytes,
-                seconds: t.since.elapsed().as_secs(),
-                // As a hub keeps on signet or mainnet, until it builds one.
-                expected: t.expected.unwrap_or(upload(10)).max(t.bytes),
-            });
-        Contract {
-            id: hex(&c.id),
-            hub: c.hub.clone(),
-            state,
-            step,
-            transfer,
-            mock: c.mock,
-            cap: u64::from(c.cap),
-            covers_msat: crate::onchain_msat(covers),
-            price: c.price,
-            reserve,
-            funded: c.funded,
-            funded_received: c.funded_received,
-            paid_from: c.value,
-            protects_until: c.assert_height,
-            closes_at: c.close_height,
-            funding: c.funding.map(|t| t.to_string()),
-            created_at: c.created_at,
-        }
+        contract_record(&self.wallet, self.tip(), c, covers, reserve)
     }
 
     /// Of `balance`, `held` at each hub, what contracts protect, and what
@@ -612,19 +430,296 @@ impl Wallet {
     /// moved to notes on its own, but hers to spend when she says, and
     /// the forced close's to pay with.
     pub(super) fn fee_coin(&self) -> Result<Option<(OutPoint, u64)>, LicashError> {
-        let all = holder::list(self.wallet.path()).map_err(failed)?;
-        if all.is_empty() {
-            return Ok(None);
+        fee_coin_of(&self.wallet, self.tip())
+    }
+}
+
+/// The contracts paid for with notes not opened yet, nor given up, kept in
+/// the file of the wallet `path`: each waits for its payout's coin. The
+/// oldest first.
+pub fn paid(path: &std::path::Path) -> Result<Vec<PaidContract>, LicashError> {
+    let all = holder::paid::list(path).map_err(failed)?;
+    Ok(all
+        .into_iter()
+        .filter(|p| p.ended.is_none())
+        .map(|p| PaidContract {
+            ticket: p.ticket,
+            hub: p.hub,
+            value: p.value,
+        })
+        .collect())
+}
+
+/// The signed financial layout and technical details of contract `id` (in
+/// hex), `tip` being the chain's height.
+pub fn inspection<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    tip: u32,
+    id: &str,
+) -> Result<crate::ContractInspection, LicashError> {
+    let mut bytes = [0; 32];
+    hex::decode_to_slice(id, &mut bytes).map_err(|_| LicashError::invalid("not a contract id"))?;
+    let info = holder::inspect(wallet, wallet.path(), &bytes, tip).map_err(failed)?;
+    Ok(crate::ContractInspection {
+        address: info.address,
+        locked: info.locked,
+        payout_pool: info.payout_pool,
+        holder_reserve: info.holder_reserve,
+        hub_reserve: info.hub_reserve,
+        claim_limit: info.claim_limit,
+        note_limit: info.note_limit,
+        denominations: info.denominations,
+        keyset: info.keyset,
+        graph_version: info.graph_version,
+        program: info.program,
+    })
+}
+
+/// `hub`, a hub trusted that opens contracts, by its URL as contracts
+/// keep it, and its terms as its info says.
+pub fn contracting_hub<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    hub: &str,
+) -> Result<(String, licash_api::Contracts), LicashError> {
+    let hub = hub.trim().trim_end_matches('/');
+    let trusted = wallet.hubs()?.into_iter();
+    let mut trusted = trusted.filter(|(url, _)| url.trim_end_matches('/') == hub);
+    let Some((_, info)) = trusted.next() else {
+        return Err(LicashError::invalid(format!("{hub} is no hub you use")));
+    };
+    match info.contracts {
+        Some(terms) => {
+            check_range(&terms.range)?;
+            Ok((hub.to_owned(), terms))
         }
-        let over: HashSet<[u8; 32]> = holder::recovery::recoveries(self.wallet.path())
-            .map_err(failed)?
-            .into_iter()
-            .filter(|r| r.stage.over())
-            .map(|r| r.id)
-            .collect();
-        let running = !busy(&all, self.tip(), &over).is_empty();
-        let coins = holder::coins(&self.wallet, self.wallet.path()).map_err(failed)?;
-        Ok(fee_coin(&coins, running).map(|c| (c.outpoint, c.value)))
+        None => Err(LicashError::invalid(format!("{hub} opens no contracts"))),
+    }
+}
+
+/// The coin on Bitcoin held back for a forced close's fees, with its
+/// value, if any, `tip` being the chain's height: while a contract runs,
+/// or one forced closed is not over ([`busy`]), her smallest free coin of
+/// [`FEE_COIN`] at least. Best effort and kept nowhere: neither offered
+/// for a contract nor moved to notes on its own, but hers to spend when
+/// she says, and the forced close's to pay with.
+pub fn fee_coin_of<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    tip: u32,
+) -> Result<Option<(OutPoint, u64)>, LicashError> {
+    let all = holder::list(wallet.path()).map_err(failed)?;
+    if all.is_empty() {
+        return Ok(None);
+    }
+    let over: HashSet<[u8; 32]> = holder::recovery::recoveries(wallet.path())
+        .map_err(failed)?
+        .into_iter()
+        .filter(|r| r.stage.over())
+        .map(|r| r.id)
+        .collect();
+    let running = !busy(&all, tip, &over).is_empty();
+    let coins = holder::coins(wallet, wallet.path()).map_err(failed)?;
+    Ok(fee_coin(&coins, running).map(|c| (c.outpoint, c.value)))
+}
+
+/// What opening a contract at `hub`, a hub trusted, costs now, as it
+/// offers, and the coin on Bitcoin that would pay it, `tip` being the
+/// chain's height.
+pub async fn quote<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    tip: u32,
+    hub: &str,
+) -> Result<ContractQuote, LicashError> {
+    let (hub, terms) = contracting_hub(wallet, hub)?;
+    let trust = licash_contracts::trust(wallet.network());
+    let trust = trust.map_err(|e| LicashError::invalid(format!("{e:#}")))?;
+    let range = terms.range;
+    let coins = holder::coins(wallet, wallet.path()).map_err(failed)?;
+    // Of hers, those to suggest: all but the one held back for fees.
+    let fee_coin = fee_coin_of(wallet, tip)?.map(|(coin, _)| coin);
+    let spare: Vec<_> = (coins.iter())
+        .filter(|c| Some(c.outpoint) != fee_coin)
+        .cloned()
+        .collect();
+    let largest = spare.first().map(|c| c.value);
+    let (suggested_cap, suggested_blocks) = suggested(&range, largest);
+    // Its least contract over the suggested blocks, all of it hers.
+    let offer = holder::least_offer(wallet, &hub, &range, suggested_blocks)
+        .await
+        .map_err(unavailable)?;
+    let price = offer.price();
+    let blocks = offer.bounds.lock;
+    let after_assert = holder::after_assert(&offer.quote);
+    let (denominations, funded_notes) = holder::funding_notes(&offer.quote);
+    // The coin that would pay one: the smallest a contract takes whole.
+    let coin = holder::smallest_fit(
+        spare,
+        &holder::Pricing::of(&terms),
+        blocks,
+        offer.quote.graph.dust,
+        (&denominations, funded_notes),
+        range.min_cap,
+        0,
+    )
+    .map(|(coin, _)| coin);
+    Ok(ContractQuote {
+        hub,
+        price,
+        cap: u64::from(offer.quote.cap),
+        blocks,
+        protects_for: blocks.saturating_sub(after_assert),
+        mock: trust.mock,
+        coin: coin.map(|c| c.value),
+        download: upload(offer.quote.recipe.kept),
+        range: Some(range.into()),
+        after_assert,
+        coins: coins
+            .iter()
+            .map(|c| DepositCoin {
+                outpoint: c.outpoint.to_string(),
+                value: c.value,
+            })
+            .collect(),
+        suggested_cap: u64::from(suggested_cap),
+        suggested_blocks,
+        dust: offer.quote.graph.dust,
+        denominations,
+        funded_notes: u32::try_from(funded_notes).unwrap_or(u32::MAX),
+        exit_blocks: holder::windows(&offer).exit_blocks(),
+    })
+}
+
+/// The contract to offer the wallet, if any: for its largest coin on
+/// Bitcoin, at the trusted hub letting it choose terms that protects the
+/// most for the least (`best`), none at a hub it has one live or being
+/// opened, or forced closed and not over (`busy`). Its quote, at first of
+/// the suggested terms; opened only once she accepts them. Else why none
+/// is ([`NoOffer`]): no hub offers one, none takes the coin for half of it
+/// at most ([`holder::fees::costly`]), or none answers. Never of the coin
+/// held back for fees ([`fee_coin_of`]). `tip` is the chain's height.
+pub async fn offer<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    tip: u32,
+) -> Result<ContractOffer, LicashError> {
+    let all = holder::list(wallet.path()).map_err(failed)?;
+    let over: HashSet<[u8; 32]> = holder::recovery::recoveries(wallet.path())
+        .map_err(failed)?
+        .into_iter()
+        .filter(|r| r.stage.over())
+        .map(|r| r.id)
+        .collect();
+    let busy = busy(&all, tip, &over);
+    let coins = holder::coins(wallet, wallet.path()).map_err(failed)?;
+    let fee_coin = fee_coin(&coins, !busy.is_empty()).map(|c| c.outpoint);
+    let mut spare = coins.iter().filter(|c| Some(c.outpoint) != fee_coin);
+    let not = |why| Ok(ContractOffer::NotOffered { why });
+    let Some(coin) = spare.next().map(|c| c.value) else {
+        return not(NoOffer::NoCoin);
+    };
+    let offering: Vec<Offering> = (wallet.hubs()?.into_iter())
+        .filter_map(|(url, info)| Some((url, info.contracts?.range)))
+        .filter(|(_, range)| check_range(range).is_ok())
+        .collect();
+    if offering.is_empty() {
+        return not(NoOffer::NoHub);
+    }
+    // Whether a hub has one of hers, and whether that one is closing.
+    let busy_at = |url: &str| {
+        let url = url.trim_end_matches('/');
+        busy.iter()
+            .find(|(hub, _)| *hub == url)
+            .map(|&(_, closing)| closing)
+    };
+    let (free, taken): (Vec<Offering>, Vec<Offering>) =
+        (offering.into_iter()).partition(|(url, _)| busy_at(url).is_none());
+    if let ([], [(hub, _), ..]) = (free.as_slice(), taken.as_slice()) {
+        let closing = busy_at(hub).unwrap_or(false);
+        let hub = hub.clone();
+        return not(NoOffer::Busy { hub, closing });
+    }
+    let ranked = match best(&free, coin) {
+        Ok(ranked) => ranked,
+        Err(why) => return not(why),
+    };
+    for hub in &ranked {
+        match quote(wallet, tip, hub).await {
+            Ok(quote) => return Ok(ContractOffer::Quoted { quote }),
+            Err(e) => tracing::info!(hub, "no contract offered there now: {e}"),
+        }
+    }
+    let hub = ranked.first().map_or_else(String::new, |h| (*h).to_owned());
+    not(NoOffer::Unanswered { hub })
+}
+
+/// `all`, each with what it protects of the notes held now, `tip` being
+/// the chain's height.
+pub fn listed<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    tip: u32,
+    all: &[holder::Contract],
+) -> Result<Vec<Contract>, LicashError> {
+    let covers = holder::coverage(wallet, wallet.path(), all, tip).map_err(failed)?;
+    let covered = |c: &holder::Contract| covers.get(&c.id).copied().unwrap_or(0);
+    let reserves = holder::reserves(wallet.path(), all).map_err(failed)?;
+    Ok(all
+        .iter()
+        .map(|c| contract_record(wallet, tip, c, covered(c), reserves.get(&c.id).copied()))
+        .collect())
+}
+
+/// `c` as the apps show it at `tip`, with what it `covers` of the notes
+/// held and the `reserve` of hers it holds.
+pub fn contract_record<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    tip: u32,
+    c: &holder::Contract,
+    covers: u64,
+    reserve: Option<u64>,
+) -> Contract {
+    let state = state(c, tip);
+    let step = match state {
+        ContractState::Opening => Some(match (c.phase, holder::stepping(&c.id)) {
+            // Its terms got: working out what it commits to on them.
+            (Phase::Started, Some(took)) => OpeningStep::Preparing {
+                seconds: took.as_secs(),
+            },
+            (phase, _) => opening_step(phase),
+        }),
+        ContractState::Confirming => {
+            // As deep as the wallet saw her coin's spend: F, which
+            // spends it.
+            let spent_at = wallet.silent_spent_at(&c.deposit).ok().flatten();
+            let confirmations = confirmations(spent_at, tip);
+            Some(OpeningStep::Confirming { confirmations })
+        }
+        _ => None,
+    };
+    let transfer = (matches!(state, ContractState::Opening))
+        .then(|| holder::traffic(&c.id))
+        .flatten()
+        .map(|t| Transfer {
+            bytes: t.bytes,
+            seconds: t.since.elapsed().as_secs(),
+            // As a hub keeps on signet or mainnet, until it builds one.
+            expected: t.expected.unwrap_or(upload(10)).max(t.bytes),
+        });
+    Contract {
+        id: hex(&c.id),
+        hub: c.hub.clone(),
+        state,
+        step,
+        transfer,
+        mock: c.mock,
+        cap: u64::from(c.cap),
+        covers_msat: crate::onchain_msat(covers),
+        price: c.price,
+        reserve,
+        funded: c.funded,
+        funded_received: c.funded_received,
+        paid_from: c.value,
+        protects_until: c.assert_height,
+        closes_at: c.close_height,
+        funding: c.funding.map(|t| t.to_string()),
+        created_at: c.created_at,
     }
 }
 
@@ -754,6 +849,7 @@ fn too_little(range: &licash_api::ContractRange, blocks: u32, coin: u64) -> bool
 /// being opened hold of the coins `reserved`
 /// for transactions, by their ids: its `covered`, and its `opening` rather
 /// than `moving`.
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 fn contracted(
     balance: &mut Balance,
     contracts: &[holder::Contract],
@@ -774,6 +870,7 @@ fn contracted(
 /// The transactions of `contracts` that paid the wallet back, each with
 /// its contract's hub: a fold, or those of a forced close, `recovered` by
 /// contract id.
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 fn returned(
     contracts: &[holder::Contract],
     recovered: &[([u8; 32], Vec<Txid>)],
@@ -802,6 +899,7 @@ const DEAD: &str = "its funding can never confirm: its coin was spent otherwise"
 /// while opened, then until its funding is in a block, when it has paid
 /// its price; failed if given up short of signing it, saying why, or if
 /// its funding can never confirm.
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 fn activity(c: &holder::Contract) -> Activity {
     let state = match (&c.abandoned, c.fate) {
         (Some(_), _) | (None, Some(Fate::Dead)) => State::Failed,
@@ -882,7 +980,8 @@ fn state(c: &holder::Contract, tip: u32) -> ContractState {
 }
 
 /// What a contract paid for with notes costs ([`Wallet::paid_contract_quote`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct PaidContractQuote {
     pub hub: String,
     pub blocks: u32,
@@ -903,7 +1002,8 @@ pub struct PaidContractQuote {
 /// A contract paid for with notes ([`Wallet::open_paid_contract`]): its
 /// coin's payout, by its ticket, and the contract it opens once the wallet
 /// found the coin.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct PaidContract {
     /// The payout's ticket: its hash among the payouts.
     pub ticket: String,
@@ -912,11 +1012,11 @@ pub struct PaidContract {
     pub value: u64,
 }
 
-fn unavailable(e: anyhow::Error) -> LicashError {
+pub fn unavailable(e: anyhow::Error) -> LicashError {
     LicashError::from_any(e, |reason| LicashError::Unavailable { reason })
 }
 
-fn failed(e: anyhow::Error) -> LicashError {
+pub fn failed(e: anyhow::Error) -> LicashError {
     LicashError::from_any(e, |reason| LicashError::Failed { reason })
 }
 

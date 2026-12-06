@@ -27,10 +27,20 @@ mod wallet {
     pub mod bridges;
     pub mod cold;
     pub mod contacts;
+    #[cfg(feature = "vaults")]
+    pub mod contracts;
+    #[cfg(feature = "vaults")]
+    pub mod exits;
+    #[cfg(feature = "vaults")]
+    pub mod recoveries;
+    #[cfg(feature = "vaults")]
+    pub mod safety;
     pub mod samples;
     pub mod stats;
 }
 pub use wallet::{bridges, cold, contacts, samples, stats};
+#[cfg(all(feature = "vaults", not(feature = "native")))]
+pub use wallet::{contracts, exits, recoveries, safety};
 
 #[cfg(feature = "native")]
 mod chain;
@@ -198,7 +208,7 @@ impl From<licash_wallet::Error> for LicashError {
 
 impl LicashError {
     /// `e`, a wallet's error if it is one, else as `other`.
-    #[cfg(feature = "native")]
+    #[cfg(any(feature = "native", feature = "vaults"))]
     fn from_any(e: anyhow::Error, other: fn(String) -> Self) -> Self {
         match e.downcast::<licash_wallet::Error>() {
             Ok(e) => e.into(),
@@ -474,7 +484,7 @@ pub struct ContractFit {
 /// nothing of it but what makes a cap. No change comes back from a coin,
 /// so what its contract does not take, it does not take. None if no
 /// contract does.
-#[cfg(feature = "native")]
+#[cfg(feature = "vaults")]
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(feature = "native", uniffi::export)]
 pub fn contract_fit(
@@ -510,7 +520,7 @@ pub fn contract_fit(
 /// What a holder's funding of `wanted` sat rounds down to: as much as her
 /// hub's `denominations` make in `notes` notes, those a claim names should
 /// the hub never issue them.
-#[cfg(feature = "native")]
+#[cfg(feature = "vaults")]
 #[cfg_attr(feature = "native", uniffi::export)]
 pub fn contract_fundable(denominations: Vec<u64>, notes: u32, wanted: u64) -> u64 {
     let notes = usize::try_from(notes).unwrap_or(usize::MAX);

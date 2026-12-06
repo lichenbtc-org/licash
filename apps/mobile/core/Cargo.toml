@@ -74,7 +74,6 @@ default = ["native"]
 # samples and the stats over the SDK's wallet, for a browser's to share.
 native = [
     "dep:futures-util",
-    "dep:licash-contracts",
     "dep:licash-nostr",
     "dep:licash-tor",
     "dep:licash-transport",
@@ -83,6 +82,11 @@ native = [
     "dep:tokio",
     "dep:tracing-subscriber",
     "dep:uniffi",
+    "vaults",
 ]
+# What the browser's wallet shares of the Android core's vaults (contracts):
+# their records, what a hub offers and the holder's calls over the SDK's
+# wallet, with no wallet object, Tor or UniFFI.
+vaults = ["dep:licash-contracts"]
 # The binary generating the Kotlin and Swift bindings.
 bindgen = ["native", "uniffi/cli"]
