@@ -29,7 +29,8 @@ bound=()
 if [[ -n "${LICASH_E2E_TIMEOUT:-}" ]]; then
     bound=(timeout "$LICASH_E2E_TIMEOUT")
 fi
-# The web wallet's helpers (tests/web.rs) take its code from the browser
-# tests of apps/web/e2e, which run them alone.
+# The web wallet's helpers (tests/web.rs, every one named for a web
+# wallet) take its code from the browser tests of apps/web/e2e, which run
+# them alone.
 "${bound[@]}" cargo test --locked -p licash-e2e -- --ignored --test-threads=1 \
-    --skip a_web_wallets_code_names_its_mailbox --skip a_payment_is_mailed_to_a_web_wallet "$@"
+    --skip web_wallet "$@"
