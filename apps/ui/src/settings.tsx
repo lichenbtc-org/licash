@@ -307,7 +307,7 @@ function Bitcoin(props: { state: HostState }) {
               <Button label="Save" kind="quiet" onClick={() => change.run(() => core.call("settings", { chain: chain.trim() }))} testid="save-chain" />
             </div>
           </Group>
-          {core.kind === "web" ? <BlockServer /> : null}
+          {core.kind === "web" || core.kind === "desktop" ? <BlockServer /> : null}
           {core.caps.advanced || core.kind === "web" ? (
             <Group>
               <Entry title="Reset chain state" onClick={() => setAsking(true)} testid="reset-chain" />
@@ -321,7 +321,7 @@ function Bitcoin(props: { state: HostState }) {
   );
 }
 
-/** Where the web page reads compact block filters from, as Android's "Block server": "default", a URL, or empty for none. */
+/** Where compact block filters are read from, as Android's "Block server" (the web page and the desktop app): "default", a URL, or empty for none. */
 function BlockServer() {
   const core = useCore();
   const kept = useAnswer<{ cdn: string }>("settings");

@@ -178,9 +178,10 @@ describe("the web wallet's payment details", () => {
     expect(unserved, "calls the view makes that the web core does not answer").toEqual([]);
   });
 
-  test("the block server is named as Android names it, on the web only, and the core keeps it", async () => {
+  test("the block server is named as Android names it, on the web and the desktop, and the core keeps it", async () => {
     const page = await Bun.file("src/settings.tsx").text();
-    expect(page).toContain('core.kind === "web" ? <BlockServer />');
+    // The desktop app names it too (its host keeps `cdn` in its settings, `settings` answering it), not Android's page.
+    expect(page).toContain('core.kind === "web" || core.kind === "desktop" ? <BlockServer />');
     expect(page).toContain('core.call("settings", { cdn: cdn.trim() })');
     expect(page).toContain("default, a URL, or empty for none");
     // The page hands the deploy's `cdn` on, as it does its `chain`.
@@ -190,6 +191,9 @@ describe("the web wallet's payment details", () => {
     const core = await Bun.file("../web/core/src/worker.rs").text();
     expect(core).toContain("chain: Option<String>, cdn: Option<String>");
     expect(core).toContain('const CDN: &str = "cdn";');
+    const host = await Bun.file("../desktop/host/src/lib.rs").text();
+    expect(host).toContain('said["cdn"] = self.block_server().into();');
+    expect(host).toContain("cdn: Option<String>,");
     // Android's own preference is the same word.
     expect(await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/Prefs.kt").text()).toContain('getString("cdn", "default")');
   });
