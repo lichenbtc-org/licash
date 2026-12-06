@@ -43,6 +43,35 @@ use crate::{
     declined, emit, now, own::Own, refused, unavailable, Error, Hold, Notice, Provider, Row, Stage,
 };
 
+/// A place for a quote of one source, held until dropped.
+struct Quoting<'a>(&'a Mutex<HashMap<Vec<u8>, u32>>, Vec<u8>);
+
+impl<'a> Quoting<'a> {
+    fn take(quoting: &'a Mutex<HashMap<Vec<u8>, u32>>, source: &[u8]) -> Result<Self, Problem> {
+        let mut counts = quoting.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = counts.entry(source.to_vec()).or_default();
+        if *count >= crate::PER_SOURCE {
+            return Err(unavailable(
+                "too many quotes asked from this source at once: try again later",
+            ));
+        }
+        *count += 1;
+        Ok(Self(quoting, source.to_vec()))
+    }
+}
+
+impl Drop for Quoting<'_> {
+    fn drop(&mut self) {
+        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = counts.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(&self.1);
+            }
+        }
+    }
+}
+
 /// The fewest blocks of slack a provider pays invoices with: LND's least
 /// CLTV delta.
 pub const MIN_SLACK: u32 = 18;
@@ -219,11 +248,16 @@ impl<T: Transport> Provider<T> {
 
     /// Whether it would pay the invoice `quote` asks about for a lock at
     /// its hub, and for what, as [`Provider::take_invoice`] checks it
-    /// before the lock: nothing is recorded or locked.
+    /// before the lock: nothing is recorded or locked. Unavailable if
+    /// `source` has [`crate::PER_SOURCE`] quotes under way.
     pub async fn quote_invoice(
         &self,
         quote: &swaps::LightningQuote,
+        source: Option<&[u8]>,
     ) -> Result<swaps::LightningQuoted, Problem> {
+        let _place = source
+            .map(|source| Quoting::take(&self.quoting, source))
+            .transpose()?;
         let invoice: Bolt11Invoice = quote
             .request
             .trim()
@@ -721,5 +755,26 @@ impl<T: Transport> Provider<T> {
             self.alert(message)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_has_a_few_quotes_under_way_at_most() {
+        let quoting = Mutex::default();
+        let held: Vec<_> = (0..crate::PER_SOURCE)
+            .map(|_| Quoting::take(&quoting, b"ip 1.2.3.4").unwrap())
+            .collect();
+        let refused = Quoting::take(&quoting, b"ip 1.2.3.4").err().unwrap();
+        assert_eq!(refused.code, licash_api::Code::Unavailable);
+        // Another source has its own.
+        let other = Quoting::take(&quoting, b"ip 5.6.7.8").unwrap();
+        drop(held);
+        assert!(Quoting::take(&quoting, b"ip 1.2.3.4").is_ok());
+        drop(other);
+        assert!(quoting.lock().unwrap().len() <= 1);
     }
 }

@@ -95,7 +95,10 @@ type Served = Arc<Mutex<HashMap<&'static str, Arc<Provider<Routes>>>>>;
 
 /// Everyone's way to the hubs, and to the providers in process.
 #[derive(Clone)]
-struct Routes(Arc<Net>, Served);
+struct Routes(Arc<Net>, Served, Hung);
+
+/// Whether the providers' quotes are never answered.
+type Hung = Arc<std::sync::atomic::AtomicBool>;
 
 impl Transport for Routes {
     fn request(
@@ -103,7 +106,12 @@ impl Transport for Routes {
         url: &str,
         body: Option<Vec<u8>>,
     ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
-        let (net, served, url) = (self.0.clone(), self.1.clone(), url.to_owned());
+        let (net, served, hung, url) = (
+            self.0.clone(),
+            self.1.clone(),
+            self.2.clone(),
+            url.to_owned(),
+        );
         // Boxed: a provider asked pays through its wallet, which asks
         // another through this.
         let answered: std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send>> =
@@ -121,9 +129,14 @@ impl Transport for Routes {
                         info.lightning = provider.lightning_now().await;
                         Ok(serde_json::to_vec(&info).unwrap())
                     }
+                    (swaps::LIGHTNING_QUOTE, Some(_))
+                        if hung.load(std::sync::atomic::Ordering::SeqCst) =>
+                    {
+                        std::future::pending().await
+                    }
                     (swaps::LIGHTNING_QUOTE, Some(body)) => {
                         let quote: swaps::LightningQuote = serde_json::from_slice(&body).unwrap();
-                        (provider.quote_invoice(&quote).await)
+                        (provider.quote_invoice(&quote, None).await)
                             .map(|answer| serde_json::to_vec(&answer).unwrap())
                     }
                     (swaps::LIGHTNING_SWAPS, Some(body)) => {
@@ -148,6 +161,7 @@ impl Transport for Routes {
 struct Eco {
     net: Arc<Net>,
     served: Served,
+    hung: Hung,
     dir: tempfile::TempDir,
     t_node: Arc<Fake>,
     r_node: Arc<Fake>,
@@ -171,7 +185,8 @@ impl Eco {
         net.start_timed(A, fee, TIMED);
         net.start_timed(B, fee, TIMED);
         let served: Served = Arc::default();
-        let routes = Routes(net.clone(), served.clone());
+        let hung = Hung::default();
+        let routes = Routes(net.clone(), served.clone(), hung.clone());
         let dir = tempfile::tempdir().unwrap();
         let wallet = |name: &str, seed: u8| {
             Wallet::create(
@@ -217,6 +232,7 @@ impl Eco {
         let eco = Self {
             net,
             served,
+            hung,
             dir,
             t_node,
             r_node,
@@ -238,7 +254,7 @@ impl Eco {
     /// T stopped and opened again on its file, paying through `peer`.
     fn reopen_t(&self, peer: Option<&str>) {
         drop(self.served.lock().unwrap().remove(T));
-        let routes = Routes(self.net.clone(), self.served.clone());
+        let routes = Routes(self.net.clone(), self.served.clone(), self.hung.clone());
         let wallet = Wallet::open(&self.dir.path().join("t.sqlite"), routes).unwrap();
         let t = t_provider(Provider::open(wallet, CONFIG).unwrap(), &self.t_node, peer);
         self.served.lock().unwrap().insert(T, Arc::new(t));
@@ -247,7 +263,7 @@ impl Eco {
     /// R stopped and opened again on its file, trusting B if `trusting`.
     fn reopen_r(&self, trusting: bool) {
         drop(self.served.lock().unwrap().remove(R));
-        let routes = Routes(self.net.clone(), self.served.clone());
+        let routes = Routes(self.net.clone(), self.served.clone(), self.hung.clone());
         let wallet = Wallet::open(&self.dir.path().join("r.sqlite"), routes).unwrap();
         let mut r = Provider::open(wallet, CONFIG)
             .unwrap()
@@ -420,7 +436,7 @@ async fn a_provider_not_chaining_names_no_peers_node() {
         from: eco.net.hub(A).info().address,
         request: invoice,
     };
-    let quoted = eco.t().quote_invoice(&quote).await.unwrap();
+    let quoted = eco.t().quote_invoice(&quote, None).await.unwrap();
     assert!(!quoted.notes);
 }
 
@@ -544,4 +560,63 @@ async fn a_peer_named_with_a_slash_paid_through_across_a_restart() {
     let paid = eco.client.follow_lock(&lock.id).await.unwrap();
     assert_eq!(paid.state, LockState::Paid([10; 32]));
     assert!(eco.t_node.sent().is_empty() && eco.r_node.sent().is_empty());
+}
+
+/// The quote the client's lock at A asks of T for `invoice`.
+fn quote_of(eco: &Eco, invoice: &str) -> swaps::LightningQuote {
+    swaps::LightningQuote {
+        from: eco.net.hub(A).info().address,
+        request: invoice.to_owned(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_never_answering_a_quote_declines_it_after_the_timeout() {
+    let eco = Eco::new(Some(R)).await;
+    eco.t().refresh_peers().await;
+    let (invoice, _) = eco.receive(100, 8).await;
+    let quote = quote_of(&eco, &invoice);
+    assert!(eco.t().quote_invoice(&quote, None).await.unwrap().notes);
+    eco.hung.store(true, std::sync::atomic::Ordering::SeqCst);
+    let started = tokio::time::Instant::now();
+    let asked = tokio::time::timeout(
+        licash_swaps::QUOTE_TIMEOUT + std::time::Duration::from_secs(1),
+        eco.t().quote_invoice(&quote, None),
+    )
+    .await
+    .expect("the quote waited for the peer past the timeout");
+    let problem = asked.unwrap_err();
+    assert!(problem.message.contains("did not answer"), "{problem:?}");
+    assert_eq!(started.elapsed(), licash_swaps::QUOTE_TIMEOUT);
+    // The place is free again.
+    eco.hung.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(eco.t().quote_invoice(&quote, None).await.unwrap().notes);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quote_with_all_places_for_peers_held_is_made_as_with_no_peer() {
+    let eco = Eco::new(Some(R)).await;
+    eco.t().refresh_peers().await;
+    let (invoice, _) = eco.receive(100, 9).await;
+    let quote = quote_of(&eco, &invoice);
+    eco.hung.store(true, std::sync::atomic::Ordering::SeqCst);
+    let waiting: Vec<_> = (0..licash_swaps::CHAIN_QUOTES)
+        .map(|_| {
+            let (t, quote) = (eco.t(), quote.clone());
+            tokio::spawn(async move { t.quote_invoice(&quote, None).await })
+        })
+        .collect();
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert!(waiting.iter().all(|w| !w.is_finished()));
+    // Not waiting: no time passed, and T's own node quotes it.
+    let started = tokio::time::Instant::now();
+    let quoted = eco.t().quote_invoice(&quote, None).await.unwrap();
+    assert!(!quoted.notes);
+    assert_eq!(started.elapsed(), std::time::Duration::ZERO);
+    for w in waiting {
+        let problem = w.await.unwrap().unwrap_err();
+        assert!(problem.message.contains("did not answer"), "{problem:?}");
+    }
 }

@@ -451,12 +451,14 @@ async fn take_invoice<T: Transport + 'static, C>(
 /// and recording nothing.
 async fn quote_invoice<T: Transport + 'static, C>(
     State(served): Shared<T, C>,
+    Admission(source): Admission,
     body: Result<Json<swaps::LightningQuote>, JsonRejection>,
 ) -> Answer<swaps::LightningQuoted> {
     let Json(quote) = body?;
+    let source = source.as_ref().map(AdmissionSource::as_bytes);
     let quoted = served
         .provider
-        .quote_invoice(&quote)
+        .quote_invoice(&quote, source)
         .await
         .inspect_err(|p| {
             tracing::debug!(code = ?p.code, message = %p.message, "invoice not quoted");

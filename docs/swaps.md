@@ -179,6 +179,8 @@ invoice for its lock at a hub (`POST /v1/swaps/lightning-quote` with
 the `fee_msat` in it and whether it pays `notes`, or declined as the payment itself
 would be), when the provider's info names the feature `lightning-quote`:
 a provider that would decline the payment is never paid a lock to.
+A source has at most 8 quotes under way at once (a further one is
+answered unavailable), as it has receipts asked and not paid.
 
 With `--lnd` and `--lnurl-url URL`, the provider's public URL, it also
 takes donations to the wallets of Licash codes over LNURL-pay (LUD-06), for
@@ -339,8 +341,11 @@ the hub charges on all the notes a lock spends, change included), and
 the blocks the peer's entry
 names, the wallet's 3, the provider's lead at that hub and 3 more (about
 124 by default). Asked to quote or pay such an invoice, it asks the peer
-first; a peer that declines locks nothing at the provider, and the client
-locks nothing either. Only invoices the peer pays to its own payees are
+first (for a quote, 10 seconds at most, a peer not answering declining); a
+peer that declines locks nothing at the provider, and the client locks
+nothing either. At most 4 quotes are asked of peers at once: while all are
+taken, a quote is made as if no peer paid the invoice, without waiting.
+Only invoices the peer pays to its own payees are
 paid this way, never through a third provider. The provider records the
 payment, then locks to the peer; a payment with nothing locked to the peer
 is failed at once, never paid over Lightning, and the client's lock is

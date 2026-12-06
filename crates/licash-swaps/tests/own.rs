@@ -98,7 +98,7 @@ impl Transport for Via {
                 (swaps::LIGHTNING_QUOTE, Some(body)) => {
                     let quote: swaps::LightningQuote = serde_json::from_slice(&body).unwrap();
                     provider
-                        .quote_invoice(&quote)
+                        .quote_invoice(&quote, None)
                         .await
                         .map(|answer| serde_json::to_vec(&answer).unwrap())
                 }
@@ -666,7 +666,11 @@ async fn a_wallet_locks_nothing_for_an_own_invoice_its_provider_would_decline() 
         from,
         request: invoice,
     };
-    let problem = eco.provider().quote_invoice(&quote).await.unwrap_err();
+    let problem = eco
+        .provider()
+        .quote_invoice(&quote, None)
+        .await
+        .unwrap_err();
     assert!(problem.message.contains("does not trust"), "{problem:?}");
     assert!(eco.node.sent().is_empty());
 }
@@ -682,7 +686,7 @@ async fn a_provider_quotes_what_it_would_pay_locking_nothing() {
     };
     let quoted = eco
         .provider()
-        .quote_invoice(&quote(&invoice))
+        .quote_invoice(&quote(&invoice), None)
         .await
         .unwrap();
     let pays = terms(&eco.node).pays(Msat::sats(102));
@@ -696,12 +700,16 @@ async fn a_provider_quotes_what_it_would_pay_locking_nothing() {
     let other = eco
         .node
         .invoice(50_000, [21; 32], 18, licash_lightning::fake::Outcome::Hang);
-    let quoted = eco.provider().quote_invoice(&quote(&other)).await.unwrap();
+    let quoted = eco
+        .provider()
+        .quote_invoice(&quote(&other), None)
+        .await
+        .unwrap();
     assert!(!quoted.notes);
     eco.node.channels(0, 0);
     let problem = eco
         .provider()
-        .quote_invoice(&quote(&other))
+        .quote_invoice(&quote(&other), None)
         .await
         .unwrap_err();
     assert_eq!(problem.code, Code::Declined);

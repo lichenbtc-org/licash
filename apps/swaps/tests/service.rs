@@ -881,6 +881,59 @@ async fn a_trusted_proxys_malformed_chain_is_refused_for_receipts_and_donations(
     assert!(node.sent().is_empty());
 }
 
+/// Quotes are counted by source like receipts: behind a proxy it trusts,
+/// a chain it cannot read is refused.
+#[tokio::test]
+async fn a_trusted_proxys_malformed_chain_is_refused_for_quotes() {
+    use axum::extract::ConnectInfo;
+    let dir = tempfile::tempdir().unwrap();
+    let wallet = Wallet::create(
+        &dir.path().join("wallet.sqlite"),
+        &[5; 32],
+        ChainProfile::Core30DefaultRegtest,
+        Offline,
+    )
+    .unwrap();
+    let address = wallet.address();
+    let node = Arc::new(Fake::new());
+    let provider = Provider::create(wallet, Config::default()).unwrap();
+    let trusted = licash_serve::trusted_proxy("10.0.0.2").unwrap();
+    let serving = licash_swaps_service::Serving {
+        ingress: Arc::new(licash_serve::Ingress::new(vec![trusted])),
+        ..Default::default()
+    };
+    let router = licash_swaps_service::router(Arc::new(provider), serving);
+    let invoice = node.invoice(10_000_000, [3; 32], 18, Outcome::Hang);
+    let body = serde_json::to_string(&swaps::LightningQuote {
+        from: address,
+        request: invoice,
+    })
+    .unwrap();
+    let ask = |forwarded: &'static str| {
+        let request = Request::post(swaps::LIGHTNING_QUOTE)
+            .header("content-type", "application/json")
+            .header("x-forwarded-for", forwarded)
+            .extension(ConnectInfo(
+                "10.0.0.2:80".parse::<std::net::SocketAddr>().unwrap(),
+            ))
+            .body(Body::from(body.clone()))
+            .unwrap();
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        }
+    };
+    let (status, body) = ask("garbage").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.contains("X-Forwarded-For"), "{body}");
+    // From a client it names: asked as ever, and declined here.
+    let (status, body) = ask("198.51.100.7").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+}
+
 #[test]
 fn receipts_need_a_node_and_one_under_way_needs_them() {
     let dir = tempfile::tempdir().unwrap();

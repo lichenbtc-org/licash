@@ -546,7 +546,7 @@ impl Transport for Via {
                 (swaps::LIGHTNING_QUOTE, Some(body)) => {
                     let quote: swaps::LightningQuote = serde_json::from_slice(&body).unwrap();
                     provider
-                        .quote_invoice(&quote)
+                        .quote_invoice(&quote, None)
                         .await
                         .map(|answer| serde_json::to_vec(&answer).unwrap())
                 }

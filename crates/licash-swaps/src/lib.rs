@@ -97,6 +97,7 @@ pub const FORGET_AFTER: i64 = licash_api::swaps::FORGOTTEN_AFTER;
 /// for no write to hold the file long.
 pub const FORGET_AT_ONCE: i64 = 1_000;
 
+pub use chain::{CHAIN_QUOTES, QUOTE_TIMEOUT};
 pub use deposits::{Deposit, DepositState, DepositTerms};
 pub use donations::{
     Donation, DonationState, DonationTerms, INVOICE_CLTV, INVOICE_EXPIRY, METADATA, SETTLE_MARGIN,
@@ -572,6 +573,10 @@ pub struct Provider<T: Transport> {
     lightning: Option<invoices::Payer>,
     /// The providers it pays invoices in notes through ([`chain`]).
     peers: chain::Peers,
+    /// Places for the quotes asked of a peer at once ([`CHAIN_QUOTES`]).
+    chain_quotes: tokio::sync::Semaphore,
+    /// The quotes each source has in flight ([`PER_SOURCE`]).
+    quoting: Mutex<HashMap<Vec<u8>, u32>>,
     /// Donations taken, if any ([`Provider::take_donations`]).
     donations: Option<donations::Receiver>,
     /// Receipts over Lightning taken, if any ([`Provider::take_receives`]).
@@ -760,6 +765,8 @@ impl<T: Transport> Provider<T> {
             forced: Mutex::default(),
             trusted: HashMap::new(),
             peers: chain::Peers::default(),
+            chain_quotes: tokio::sync::Semaphore::new(CHAIN_QUOTES),
+            quoting: Mutex::default(),
             lightning: None,
             donations: None,
             receives: None,

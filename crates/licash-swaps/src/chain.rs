@@ -34,6 +34,7 @@
 use std::{
     collections::BTreeMap,
     sync::{Mutex, PoisonError},
+    time::Duration,
 };
 
 use licash::Msat;
@@ -52,6 +53,14 @@ use crate::{
 /// The blocks a wallet's lock paying in notes outlives the provider's
 /// blocks by ([`swaps::Notes::blocks`]), as a wallet locks.
 const WALLET_MARGIN: u32 = 3;
+
+/// The most quotes asked of peers at once: past it, a quote is made as if no
+/// peer paid the invoice, not waiting for a place, so that peers that stall
+/// hold a few places of the provider's requests, not all.
+pub const CHAIN_QUOTES: usize = 4;
+
+/// The longest a peer is given to answer a quote: past it, the peer declines.
+pub const QUOTE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The most peers learned from announcements kept at once.
 const MOST_LEARNED: usize = 64;
@@ -352,9 +361,10 @@ impl<T: Transport> Provider<T> {
     }
 
     /// Whether the provider would take a lock at hub `from` paying the
-    /// invoice of `own` through a peer: none if no peer pays it in notes,
-    /// to be quoted as any other. The peer is asked, nothing is recorded or
-    /// locked.
+    /// invoice of `own` through a peer: none if no peer pays it in notes, or
+    /// [`CHAIN_QUOTES`] peers are asked already, to be quoted as any other.
+    /// The peer is asked, for [`QUOTE_TIMEOUT`] at most, nothing is recorded
+    /// or locked.
     pub(crate) async fn quote_chain(
         &self,
         own: &Own<'_>,
@@ -363,6 +373,10 @@ impl<T: Transport> Provider<T> {
         let route = match self.chain_route(&payee, own.terms) {
             Ok(route) => route?,
             Err(e) => return Some(Err(unavailable(e))),
+        };
+        let Ok(_place) = self.chain_quotes.try_acquire() else {
+            tracing::info!(peer = %route.peer, "too many quotes asked of peers: not asking");
+            return None;
         };
         Some(self.quote_through(own, &route).await)
     }
@@ -381,10 +395,23 @@ impl<T: Transport> Provider<T> {
         let expiry = (tip.saturating_add(route.terms.blocks)).saturating_add(WALLET_MARGIN);
         let latest = Self::chain_latest(route, expiry);
         let costs = (due - amount).saturating_sub(own.terms.fee.due(amount));
-        (self.wallet)
-            .invoice_quote_via_by(&route.peer, &route.hub, own.text, costs, latest)
-            .await
-            .map_err(|e| declined(format!("its peer {} would not pay it: {e}", route.peer)))?;
+        let asked =
+            (self.wallet).invoice_quote_via_by(&route.peer, &route.hub, own.text, costs, latest);
+        match tokio::time::timeout(QUOTE_TIMEOUT, asked).await {
+            Ok(answer) => {
+                answer.map_err(|e| {
+                    declined(format!("its peer {} would not pay it: {e}", route.peer))
+                })?;
+            }
+            Err(_) => {
+                tracing::info!(peer = %route.peer, "a peer's quote timed out");
+                return Err(declined(format!(
+                    "its peer {} did not answer in {} seconds",
+                    route.peer,
+                    QUOTE_TIMEOUT.as_secs()
+                )));
+            }
+        }
         Ok(swaps::LightningQuoted {
             amount: due,
             fee: due - amount,
