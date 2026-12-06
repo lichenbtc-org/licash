@@ -12,6 +12,7 @@ import { failureOf } from "./core";
 import { PickFile } from "./files";
 import { msat, parseSats, sat } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
+import { canShare, shareText } from "./share";
 import { Actions, AmountField, Button, Field, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
 import { MAX_MEMO, NOT_LICASH, NO_LIGHTNING, invoiceWords, lightningOpen, memoOf, type MoreWay } from "./receive-logic";
 import { MoreWayView, MoreWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
@@ -324,6 +325,8 @@ function MainWay(props: {
             ) : null}
             {says ? <p class="receive-says" data-testid="receive-says">{says}</p> : null}
             {props.note}
+            {/* Where the page has a share sheet (a phone's): the address or the request, shared as text. */}
+            {canShare() && shown ? <Button label="Share" kind="text" onClick={() => void shareText(shown)} testid="share-address" /> : null}
             {props.beside}
           </>
         )}

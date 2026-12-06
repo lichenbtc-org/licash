@@ -102,7 +102,12 @@ export const scenariosU7: Record<string, Scenario> = {
       await p.getByTestId("send-done").waitFor();
     }),
   ),
-  "send-nothing-yet": quoteFails({ notes_msat: 0, onchain: 0 }),
+  // Nothing in the balance, but a vault there (so Home's Send opens Send, not the funding guide, Funding.kt `canSend`): the hub's quote falls short.
+  "send-nothing-yet": over(
+    "details-sent",
+    () => ({ scanned: code, balance: { ...balance, notes_msat: 0, onchain: 0 }, contract_offer: null, contracts: scenarios["vaults-page"]!.answers.contracts, pay_quote: insufficient(5_000_000, 1_000_000) }),
+    quoted("outcome"),
+  ),
   "send-too-much": over(
     "details-sent",
     () => ({

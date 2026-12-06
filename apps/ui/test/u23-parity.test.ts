@@ -40,11 +40,12 @@ describe("how automatic backups stand, in a line", () => {
 });
 
 describe("the capability", () => {
-  test("is on in the desktop app's view only, in every literal", async () => {
+  test("is on in the desktop app's view, and in the web's where the browser can write to a folder (Chromium's), in every literal", async () => {
     expect(await Bun.file("src/desktop.tsx").text()).toContain("backupFolder: true");
-    expect(await Bun.file("src/web.tsx").text()).toContain("backupFolder: false");
+    expect(await Bun.file("src/web.tsx").text()).toContain("backupFolder: folder !== null");
     const mock = await Bun.file("src/mock.tsx").text();
     expect(mock).toContain("backupFolder: false");
+    expect(mock).toContain("backupFolder: true");
     expect(mock).toContain('backupFolder: kind !== "android"');
   });
 });

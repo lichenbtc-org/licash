@@ -33,8 +33,12 @@ async function makeWallet(page: Page) {
   await page.getByTestId("password").fill(PASSWORD);
   await page.getByTestId("password-repeat").fill(PASSWORD);
   await page.getByTestId("create").click();
+  await expect(page.getByTestId("setup-backup")).toBeVisible({ timeout: MINUTE });
+  await page.getByTestId("setup-words").click();
+  await page.getByTestId("show-words").click();
   await expect(page.getByTestId("words")).toBeVisible({ timeout: MINUTE });
-  await page.getByTestId("wrote-them").click();
+  await page.getByTestId("words-done").click();
+  await page.getByTestId("backup-later").click();
   await page.getByTestId("hub-url").fill(HUB);
   await page.getByTestId("add-hub-button").click();
   await expect(page.getByTestId("hub-added")).toContainText("127.0.0.1:38338");

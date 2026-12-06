@@ -7,9 +7,9 @@ import { useEffect, useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
-import { saveFile } from "./files";
+import { canShare, saveFile, shareFile } from "./files";
 import { charge, digits, feeOf, host, msat, paying, percent, sat, shortHost, span } from "./format";
-import { Button, Copy, Entry, Field, Group, Line, Problem, Say, Sheet, Toggle } from "./parts";
+import { Button, Entry, Field, Group, Line, Problem, Say, Sheet, Toggle } from "./parts";
 import { useAdvanced } from "./prefs";
 import { blockSeconds, blocksSpan } from "./vault-logic";
 import { ScanSheet } from "./scanner";
@@ -221,11 +221,10 @@ export function HubPage(props: { url: string }) {
   const [sheet, setSheet] = useState<"unfreeze" | "export" | "optimize" | null>(null);
   return (
     <>
-      <Group>
-        <div class="stack">
-          <Copy text={props.url} full testid="hub-url-full" />
-        </div>
-      </Group>
+      {/* Plain, as Android's (Hubs.kt `HubFees`): small and monospace under the name, to be selected, no button of its own. */}
+      <p class="hub-url" data-testid="hub-url-full">
+        {props.url}
+      </p>
       {raised ? (
         <Group title="Raised fees">
           {raises(raised).map((r) => (
@@ -319,6 +318,7 @@ export function ExportSheet(props: { hub: string; code: string; close: () => voi
         <>
           <Say text="Send this file to the recovery device and import it there (licash-wallet device import FILE)." />
           <Button label="Save file" onClick={() => saveFile(`${host(exported.hub)}.licash-export`, btoa(exported.export), "text/plain")} testid="save-export" />
+          {canShare() ? <Button label="Share file" kind="quiet" onClick={() => void shareFile(`${host(exported.hub)}.licash-export`, btoa(exported.export), "text/plain")} testid="share-export" /> : null}
           <Button label="Done" kind="quiet" onClick={props.close} testid="export-done" />
         </>
       ) : (

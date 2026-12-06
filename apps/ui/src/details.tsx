@@ -11,7 +11,7 @@ import { failureOf } from "./core";
 import { keyOf, paidOut, signOf } from "./everyday";
 import { EXPORT_DETAILS_MEANS, activityJson, exportName } from "./details-export";
 import { ExplorerLink } from "./explorer";
-import { saveFile, toBase64 } from "./files";
+import { canShare, saveFile, shareFile, toBase64 } from "./files";
 import { FeeLine } from "./fee-sheet";
 import { breakdown, payoutFee, recordedFee, swapFee, type FeeBreakdown } from "./fees";
 import { HandoverActions } from "./handover";
@@ -188,6 +188,17 @@ export function DetailsPage() {
             }}
             testid="export-details-confirm"
           />
+          {canShare() ? (
+            <Button
+              label="Share"
+              kind="quiet"
+              onClick={() => {
+                void shareFile(exportName(activity), toBase64(new TextEncoder().encode(activityJson(activity, details, notes))), "application/json");
+                setExporting(false);
+              }}
+              testid="export-details-share"
+            />
+          ) : null}
         </Sheet>
       ) : null}
       {advanced ? (

@@ -3,30 +3,23 @@
 // device has a share sheet (`navigator.share`: phones, some browsers; the
 // desktop webview has none, and has the copy button beside it).
 
-import { saveFile, toBase64 } from "./files";
+import { canShare, saveFile, shareFile, shareText, toBase64 } from "./files";
 import { Button } from "./parts";
-
-/** Whether this page can open a share sheet for text. */
-const canShare = () => typeof navigator !== "undefined" && typeof navigator.share === "function";
 
 /** Save the payment `text` as a file, and share it as text if possible. */
 export function HandoverActions(props: { id: string; text: string }) {
-  const share = async () => {
-    try {
-      await navigator.share({ text: props.text });
-    } catch {
-      // Closed without sharing: not a failure.
-    }
-  };
+  const name = `licash-payment-${props.id.slice(0, 8)}.txt`;
+  const bytes = () => toBase64(new TextEncoder().encode(props.text));
   return (
     <div class="stack">
       <Button
         label="Save as a file"
         kind="quiet"
-        onClick={() => saveFile(`licash-payment-${props.id.slice(0, 8)}.txt`, toBase64(new TextEncoder().encode(props.text)), "text/plain")}
+        onClick={() => saveFile(name, bytes(), "text/plain")}
         testid="handover-file"
       />
-      {canShare() ? <Button label="Share as text" kind="quiet" onClick={share} testid="share-text" /> : null}
+      {canShare() ? <Button label="Share file" kind="quiet" onClick={() => void shareFile(name, bytes(), "text/plain")} testid="share-file" /> : null}
+      {canShare() ? <Button label="Share as text" kind="quiet" onClick={() => void shareText(props.text)} testid="share-text" /> : null}
     </div>
   );
 }

@@ -44,6 +44,15 @@ export function keepOpenSays(k: KeepOpen, height: number, blockSecs: number): st
   return height > 0 ? `Keep Licash open until ${block} (about ${blocksSpan(k.until - height, blockSecs)} from now)` : `Keep Licash open until ${block}`;
 }
 
+/** The line shown when someone asks to close the app while a vault is being opened: what is paused, and that it goes on. */
+export const OPENING_ASKS = "A vault is being opened. Closing Licash pauses it; it carries on when you open Licash again.";
+
+/** What closing the app would interrupt now: a forced close (money can be lost), else a vault being opened (paused, not lost), else nothing. */
+export function closeAsks(forced: KeepOpen | null, opening: boolean): string | null {
+  if (forced) return CLOSE_ASKS;
+  return opening ? OPENING_ASKS : null;
+}
+
 /** The line shown when someone asks to close the app while a forced close needs it open. */
 export const CLOSE_ASKS = "A forced close is under way. If Licash is closed, a hub's false proof may go unchallenged in time, and money can be lost.";
 

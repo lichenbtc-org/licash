@@ -54,6 +54,8 @@ for (const name of names) {
         await scenarios[name]!.script?.(page);
         // A picture coming in (the tour's) is shot once it has: the one thing that moves on its own.
         await page.waitForFunction(() => !document.querySelector('[data-playing="true"]'));
+        // Whatever has a start and an end (a check drawn, a pop) is shot at its end; what goes round for ever (a spinner) is left as it is.
+        await page.waitForFunction(() => document.getAnimations().every((a) => a.effect?.getComputedTiming().endTime === Infinity || a.playState !== "running"));
         await page.waitForTimeout(150);
         // Nothing may run wider than the window: the overflow the shots are to catch.
         const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);

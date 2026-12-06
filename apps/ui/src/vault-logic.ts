@@ -325,6 +325,10 @@ export function suggestProtecting(c: HubCover, hub: Hub | undefined, dismissed: 
 
 // ---- A vault not opened ----
 
+/** The funding guide opened from Send with nothing to send (Home's grayed Send), and what it says then (Funding.kt `NOTHING_TO_SEND`). */
+export const FUND_SEND = "fund-send";
+export const NOTHING_TO_SEND = "Nothing to send yet. Fund your vault first.";
+
 /** Said of a hub that opens no vault now (Format.kt `HUB_NO_ROOM`). */
 export const HUB_NO_ROOM = "This hub can't open new vaults right now. Try later, or use another hub.";
 
@@ -333,6 +337,9 @@ const NO_ROOM = [/the hub's wallet funds [\d,]+ sat of a contract at most now/i,
 
 /** Why a protection was not set up, `reason` as the wallet says it: a hub with no room for one said as that, and what to do about it (Format.kt `openFailure`). */
 export const openFailure = (reason: string): string => (NO_ROOM.some((r) => r.test(reason)) ? HUB_NO_ROOM : reason);
+
+/** Whether any vault of `contracts` is being opened: the host does it on its own, step by step, and the page asks again while it does. */
+export const isOpening = (contracts: Contract[]): boolean => contracts.some((c) => c.state.type === "opening");
 
 // ---- A first vault: where it is paid from, and the funding guide ----
 

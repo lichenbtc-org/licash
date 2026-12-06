@@ -6,11 +6,12 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
-import { closingNotices, CLOSE_ASKS, keepOpen, keepOpenSays, type KeepOpen } from "./keep-open-logic";
+import { closeAsks, closingNotices, keepOpen, keepOpenSays, type KeepOpen } from "./keep-open-logic";
 import { notifyDeadline } from "./notify";
 import { Icon } from "./icons";
 import { Button, Say, Sheet } from "./parts";
-import type { Recovery } from "./types";
+import type { Contract, Recovery } from "./types";
+import { isOpening } from "./vault-logic";
 import { blockSeconds } from "./vault-logic";
 
 interface Tauri {
@@ -65,7 +66,11 @@ function Guard() {
   const core = useCore();
   const state = useHostState();
   const recoveries = useAnswer<Recovery[]>("recoveries");
-  const on = (recoveries ? keepOpen(recoveries) : null) !== null;
+  const contracts = useAnswer<Contract[]>("contracts");
+  // What closing would interrupt: a forced close first, else a vault being opened.
+  const forced = recoveries ? keepOpen(recoveries) : null;
+  const asks = closeAsks(forced, isOpening(contracts ?? []));
+  const on = asks !== null;
   const [asked, setAsked] = useState(false);
 
   useEffect(() => {
@@ -106,10 +111,10 @@ function Guard() {
     };
   }, []);
 
-  if (!asked) return null;
+  if (!asked || asks === null) return null;
   return (
     <Sheet title="Close Licash?" close={() => setAsked(false)}>
-      <Say text={CLOSE_ASKS} />
+      <Say text={asks ?? ""} />
       <div class="stack">
         <Button label="Keep Licash open" onClick={() => setAsked(false)} testid="close-keep" />
         <Button label="Close anyway" kind="danger" onClick={() => void tauri()?.core.invoke("quit")} testid="close-anyway" />

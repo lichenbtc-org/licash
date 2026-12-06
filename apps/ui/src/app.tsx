@@ -6,6 +6,7 @@ import { useContext, useEffect, useMemo, useState } from "preact/hooks";
 import { Activity } from "./activity";
 import { Arrivals } from "./arrivals-view";
 import { CloseGuard } from "./keep-open";
+import { OpeningWatch } from "./opening-watch";
 import { installEnter } from "./enter";
 import { Connections } from "./connections";
 import { Contacts } from "./contacts";
@@ -40,6 +41,10 @@ export function useHostState(): HostState | null {
   return state;
 }
 
+/** Asks of every answer on the page again, as the wallet's state changing does: for what the host does without saying (a vault being opened). */
+const pokes = new Set<() => void>();
+export const pokeAnswers = (): void => pokes.forEach((poke) => poke());
+
 /**
  * What `method` answers, asked again whenever the wallet may have changed
  * (the state's revision) or `again` does: null until answered.
@@ -50,6 +55,12 @@ export function useAnswer<T>(method: string, args?: Record<string, unknown>, aga
   const [answer, setAnswer] = useState<T | null>(null);
   const revision = state?.revision ?? -1;
   const key = JSON.stringify(args ?? {});
+  const [poked, setPoked] = useState(0);
+  useEffect(() => {
+    const poke = () => setPoked((n) => n + 1);
+    pokes.add(poke);
+    return () => void pokes.delete(poke);
+  }, []);
   useEffect(() => {
     if (!state?.open) return;
     let current = true;
@@ -60,7 +71,7 @@ export function useAnswer<T>(method: string, args?: Record<string, unknown>, aga
     return () => {
       current = false;
     };
-  }, [core, method, key, revision, state?.open, again]);
+  }, [core, method, key, revision, state?.open, again, poked]);
   return answer;
 }
 
@@ -111,6 +122,7 @@ function OpenScreens({ state }: { state: HostState }) {
       <Shell state={state} />
       <Arrivals />
       <CloseGuard />
+      <OpeningWatch />
     </RouterProvider>
   );
 }

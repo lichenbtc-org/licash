@@ -17,6 +17,7 @@ import { scenariosU24 } from "./scenarios-u24";
 import { scenariosU25 } from "./scenarios-u25";
 import { scenariosU26 } from "./scenarios-u26";
 import { scenariosU28 } from "./scenarios-u28";
+import { scenariosU29 } from "./scenarios-u29";
 
 const base = (name: string) => scenarios[name]!;
 const over = (from: string, answers: () => Record<string, unknown>, script?: (page: Page) => Promise<void>, state?: Partial<HostState>): Scenario => ({
@@ -47,8 +48,9 @@ const SKIP = async (page: Page) => click(page, "tour-skip");
 const toHub = async (page: Page) => {
   await SKIP(page);
   await click(page, "create");
-  await page.getByTestId("wrote-them").waitFor();
-  await click(page, "wrote-them");
+  // Where the wallet stays (the desktop's): Android's page, put off with Later.
+  await page.getByTestId("setup-backup").waitFor();
+  await click(page, "backup-later");
 };
 const made = { create: {}, words: "abandon ".repeat(23) + "art", discover_hubs: [] };
 const mutinynet = { network: "mutinynet" } as Partial<HostState>;
@@ -59,8 +61,8 @@ export const scenariosU17: Record<string, Scenario> = {
   "setup-add-hub": over("welcome", () => ({ create: {}, words: "abandon ".repeat(23) + "art" }), async (page) => {
     await click(page, "tour-skip");
     await click(page, "create");
-    await page.getByTestId("wrote-them").waitFor();
-    await click(page, "wrote-them");
+    await page.getByTestId("setup-backup").waitFor();
+    await click(page, "backup-later");
     await page.getByTestId("add-hub").waitFor();
   }, { network: "regtest" } as Partial<HostState>),
   // Android's first-run order: the tour, its last page the way to make a wallet.
@@ -122,4 +124,4 @@ export const scenariosU17: Record<string, Scenario> = {
   }),
 };
 
-Object.assign(scenariosU17, scenariosU19, scenariosU21, scenariosU22, scenariosU23, scenariosU24, scenariosU25, scenariosU26, scenariosU28);
+Object.assign(scenariosU17, scenariosU19, scenariosU21, scenariosU22, scenariosU23, scenariosU24, scenariosU25, scenariosU26, scenariosU28, scenariosU29);

@@ -88,6 +88,8 @@ copies of one wallet running at once can lose money.
 
 Settings, Backup offers the recovery words, an automatic backup to a folder, the backup as files to save by hand (Encrypted backup) and one file of everything (Backup file).
 
+After "Create wallet", the page says "Wallet created, Back up your wallet", as Android's: the recovery words behind an entry, the automatic backup, and Later.
+
 **Automatic backup** writes what Android's does (`licash_mobile`'s `prepare_backup`, the same format) into a folder the person chooses in the system's folder dialog (the app's `choose_folder` command; the view never names a path). The host writes the files; `start_backups`, `backup_again` and `stop_backups` are its calls, and the state's `backup` (folder, time of the last backup in ms, problem) is what the view shows.
 
 - The files go in `Licash-<id>` inside the chosen folder (or in the chosen folder itself if it is named so). `<id>` comes from the seed and the network and tells nothing of the wallet.

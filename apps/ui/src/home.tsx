@@ -19,7 +19,7 @@ import { Icon } from "./icons";
 import { type Glance, figureSize, glance, gaugeShare, held, maybeUnpaid, msatDigits, openingHub, protectionLabel, totalMsat } from "./home-logic";
 import { Actions, Button, Group, NetworkChip, Problem, Say, Sheet, StepCard, Wordmark } from "./parts";
 import { useRouter } from "./router";
-import { hasVault } from "./vault-logic";
+import { FUND_SEND, hasVault } from "./vault-logic";
 import type { Activity, Balance, Contract, Details, HostState } from "./types";
 
 const NOT_IN_BALANCE = "Not in your balance yet. Protect it with a vault, or add it to pay with it.";
@@ -170,7 +170,8 @@ export function Home(props: { state: HostState }) {
   const buttons = (
     <Actions row>
       <Button label="Receive" onClick={() => router.push({ page: "receive" })} testid="to-receive" />
-      <Button label="Send" grayed={!canSend} onClick={() => router.push({ page: "send" })} testid="to-send" />
+      {/* Grayed with nothing to send, but still taking a tap: where vaults are, to the funding guide, which says what is missing and where it is got (Home.kt `setup(NOTHING_TO_SEND)`). */}
+      <Button label="Send" grayed={!canSend} onClick={() => router.push(canSend || !core.caps.vaults ? { page: "send" } : { page: "vaults", sub: FUND_SEND })} testid="to-send" />
     </Actions>
   );
 

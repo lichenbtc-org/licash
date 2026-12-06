@@ -3,6 +3,8 @@
 // a folder the person picks each time it changes, for a sync tool to carry
 // away. The desktop app picks the folder in the system's dialog (`choose_folder`)
 // and its host writes the files (docs/desktop.md): the view names no path of its own.
+// The web page, in a browser that can write to a folder, picks and writes itself
+// (web-folder.ts), answering the same calls.
 
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
@@ -48,6 +50,8 @@ export function AutoBackupSheet(props: { close: () => void }) {
   };
   // Choose, or choose another: the host keeps the folder and writes the first backup at once.
   const choose = async () => {
+    // The web page picks, keeps and writes in one call (its own, a click's work); the desktop app picks in its dialog and its host writes.
+    if (core.kind === "web") return run(() => core.call("choose_folder"));
     setWorking(true);
     const path = await pickFolder();
     setWorking(false);
@@ -57,6 +61,7 @@ export function AutoBackupSheet(props: { close: () => void }) {
     <Sheet title="Automatic backup" close={props.close} busy={working}>
       <Say text="Everything this wallet holds, encrypted with your recovery words, saved to a folder each time it changes. Choose one a sync app (Syncthing, Nextcloud) copies off this computer." />
       <Say text="Restoring needs the folder and your 24 words." />
+      {core.kind === "web" ? <Say text="Written while Licash is open in this tab, and the browser may ask you to allow the folder again: Back up now does." /> : null}
       {backup ? (
         <>
           <Line label="Folder" value={<span class="mono wrap">{backup.folder}</span>} testid="backup-folder" />

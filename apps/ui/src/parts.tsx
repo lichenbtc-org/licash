@@ -10,6 +10,7 @@ import qrcode from "qrcode-generator";
 import { Cheer } from "./cheer";
 import { host, middle, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
+import { canShare, shareText } from "./share";
 import type { Failure } from "./types";
 
 export function Wordmark() {
@@ -533,6 +534,11 @@ export function Copy(props: { text: string; testid?: string; label?: string; ful
         <Icon name={copied ? "check" : "copy"} size={18} />
         <span class="button-label">{copied ? "Copied" : "Copy"}</span>
       </button>
+      {canShare() ? (
+        <button class="icon-button small" aria-label="Share" onClick={() => void shareText(props.text)} data-testid={props.testid ? `${props.testid}-share` : "share"}>
+          <Icon name="share" size={20} />
+        </button>
+      ) : null}
     </div>
   );
 }

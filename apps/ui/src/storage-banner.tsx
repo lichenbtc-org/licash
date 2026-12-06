@@ -4,7 +4,7 @@
 
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { useAnswer, useCore } from "./app";
+import { pokeAnswers, useAnswer, useCore } from "./app";
 import type { Core } from "./core";
 import { Button, Say, Sheet } from "./parts";
 import { useRouter } from "./router";
@@ -63,13 +63,18 @@ export function StorageBanner() {
  * which is said once the person has read the sheet and opens it anyway.
  */
 export async function openVault<T>(core: Core, ask: () => Promise<boolean>, call: string, args: Record<string, unknown>): Promise<T> {
-  try {
-    return await core.call<T>(call, args);
-  } catch (e) {
-    if (!isStorageNotKept(e)) throw e;
-    if (!(await ask())) throw { kind: STORAGE_NOT_KEPT, message: "Not opened: this browser hasn't promised to keep Licash's data." };
-    return core.call<T>(call, { ...args, storage_risk_accepted: true });
-  }
+  const opened = await (async () => {
+    try {
+      return await core.call<T>(call, args);
+    } catch (e) {
+      if (!isStorageNotKept(e)) throw e;
+      if (!(await ask())) throw { kind: STORAGE_NOT_KEPT, message: "Not opened: this browser hasn't promised to keep Licash's data." };
+      return core.call<T>(call, { ...args, storage_risk_accepted: true });
+    }
+  })();
+  // Answered once the opening is stored, and the host goes on with it unasked: what the page shows is asked again now, and while it goes on (opening-watch.tsx).
+  pokeAnswers();
+  return opened;
 }
 
 /** The sheet asking, and how to ask it: resolves to whether she opens anyway. */

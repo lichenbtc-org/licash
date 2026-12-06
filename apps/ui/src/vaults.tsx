@@ -28,7 +28,9 @@ import { Phrase } from "./settings-backup";
 import { FIXED_PART, bitcoinLink, explorerAddressLink, sendSub } from "./send-logic";
 import {
   FIRST_DEPOSIT,
+  FUND_SEND,
   HUB_NO_ROOM,
+  NOTHING_TO_SEND,
   SETUP_STEPS,
   atBlock,
   balanceHub,
@@ -184,7 +186,7 @@ export function VaultStepCard(props: { next: Next }) {
 export function Vaults() {
   const router = useRouter();
   const sub = router.route.sub;
-  if (sub === "fund") return <Fund />;
+  if (sub === "fund" || sub === FUND_SEND) return <Fund hint={sub === FUND_SEND ? NOTHING_TO_SEND : null} />;
   if (sub === "protect") return <Protect />;
   return (
     <main class="page" data-testid="vaults">
@@ -811,7 +813,7 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
 // ---- Funding a first vault ----
 
 /** The guide to a first vault: the address to send to, how much, the steps to a protected balance. */
-function Fund() {
+function Fund(props: { hint: string | null }) {
   const router = useRouter();
   const state = useHostState();
   const balance = useAnswer<Balance>("balance");
@@ -889,6 +891,7 @@ function Fund() {
       <div class="fund-head">
         <h1 data-testid="funding-title">{at === "waiting" ? "Fill your vault" : STAGE_TITLES[at]}</h1>
         <p class="fund-says">{stageSays(at, coming)}</p>
+        {props.hint ? <p class="fund-hint" data-testid="setup-hint">{props.hint}</p> : null}
       </div>
       {at === "waiting" ? (
         from ? (

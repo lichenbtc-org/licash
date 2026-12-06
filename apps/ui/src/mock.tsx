@@ -17,8 +17,8 @@ const caps: Capabilities =
   kind === "web"
     ? webCaps
     : kind === "web-vaults"
-      ? // The web page with the vaults its test build opens: the web's, a vault's pages on, and a closed tab watching nothing.
-        { tor: false, onchain: true, persistent: true, lock: true, providers: true, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: false, backupFolder: false }
+      ? // The web page where its wallet is kept (Chromium's: a folder to back up to too), with vaults, and a closed tab watching nothing.
+        { tor: false, onchain: true, persistent: true, lock: true, providers: true, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: false, backupFolder: true }
       : { tor: true, onchain: true, persistent: true, lock: false, providers: false, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: kind === "android", backupFolder: kind !== "android" };
 
 // A stand-in for the desktop app's bridge, for a scenario that needs it: what the view invokes is kept, and an event it listens for fired by `__fire`.

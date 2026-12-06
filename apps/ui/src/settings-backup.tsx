@@ -9,7 +9,7 @@ import { AutoBackupSheet, autoBackupState } from "./auto-backup";
 import { useAnswer, useCore, useHostState } from "./app";
 import { WORDS_NOT_VAULT } from "./backup-says";
 import { PasswordFields, validPassword } from "./browser-controls";
-import { PickFile, readFile, saveFile } from "./files";
+import { PickFile, canShare, readFile, saveFile, shareFile } from "./files";
 import { Actions, Button, Entry, Group, Problem, Say, Sheet, TopBar } from "./parts";
 import type { BackupFound, Contract, PreparedBackup, Network, StateBundle, Staged } from "./types";
 
@@ -122,6 +122,19 @@ function BackupFile(props: { close: () => void }) {
             }}
             testid="backup-save"
           />
+          {canShare() ? (
+            <Button
+              label="Share file"
+              kind="quiet"
+              onClick={async () => {
+                const bundle = await run(() => core.call<StateBundle>("export_state_bundle"));
+                if (!bundle) return;
+                await shareFile(bundle.name, bundle.base64);
+                setSaved(true);
+              }}
+              testid="backup-share"
+            />
+          ) : null}
         </>
       )}
     </Sheet>

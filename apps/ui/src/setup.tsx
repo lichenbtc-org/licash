@@ -7,13 +7,16 @@ import { HUB_SAYS, noRoomWhy, pick, recommendedHubs, type Known, type Room } fro
 import { failureOf } from "./core";
 import { host, shortHost } from "./format";
 import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
-import { RestoreFromFile } from "./settings-backup";
+import { AutoBackupSheet, autoBackupState } from "./auto-backup";
+import { BACKUP_AUTO, BACKUP_BOTH, BACKUP_WORDS } from "./backup-says";
+import { Cheer } from "./cheer";
+import { Phrase, RestoreFromFile } from "./settings-backup";
 import { Actions, Button, Entry, Field, Group, Info, More, NetworkChip, Problem, Toggle, TopBar, Wordmark } from "./parts";
 import { HUB_MEANS, aboutHub } from "./settings-hubs";
 import { Tour } from "./tour";
 import type { Failure, FoundHub, Hub, HostState, Network } from "./types";
 
-type Page = "welcome" | "restore" | "words" | "hub";
+type Page = "welcome" | "restore" | "backup" | "words" | "hub";
 
 export function setupPage(state: Pick<HostState, "open" | "stored">) {
   if (state.open) return "home";
@@ -126,7 +129,8 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
       await core.call("create", { ...making(), ...(core.caps.lock ? { password } : {}) });
       setPassword("");
       setRepeated("");
-      setPage("words");
+      // Stored where it stays: Android's page (the words, the backup, or later); in a tab's memory, nothing survives it, so the words come first and are required.
+      setPage(core.caps.persistent ? "backup" : "words");
     } catch (e) {
       props.onDone();
       setFailure(failureOf(e));
@@ -136,6 +140,8 @@ export function Setup(props: { state: HostState; onStarted: () => void; onDone: 
   switch (page) {
     case "restore":
       return <Restore back={() => setPage("welcome")} making={making} onStarted={props.onStarted} onRestored={() => setPage("hub")} onFailed={props.onDone} />;
+    case "backup":
+      return <BackupFirst next={() => setPage("hub")} />;
     case "words":
       return <Words onDone={() => setPage("hub")} />;
     case "hub":
@@ -250,6 +256,57 @@ function Restore(props: {
           disabled={count !== 24 || (core.caps.lock && !validPassword(password, repeated))} testid="restore-button" />
         {core.caps.backupFiles && !props.reset ? <Button label="Restore from a backup file" kind="quiet" onClick={() => setFromFile(true)} testid="to-restore-file" /> : null}
       </Actions>
+    </main>
+  );
+}
+
+/**
+ * A wallet made where it stays, backed up before anything is in it, as Android's
+ * (Setup.kt `BackupFirst`): its words, and the automatic backup where there is
+ * one, which what hubs hold needs. Put off with Later, which says Continue once
+ * either is done.
+ */
+function BackupFirst(props: { next: () => void }) {
+  const core = useCore();
+  const state = useHostState();
+  const [words, setWords] = useState(false);
+  const [auto, setAuto] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const folder = core.caps.backupFolder;
+  const backup = state?.backup ?? null;
+  const done = saved && (backup !== null || !folder);
+  return (
+    <main class="page backup-first" data-testid="backup-first">
+      <header class="top home-top">
+        <Wordmark />
+        <NetworkChip network={state?.network ?? null} />
+      </header>
+      <div class="backup-first-body">
+        <div class="wallet-made">
+          <Cheer size={28} sparks={false} />
+          <span>Wallet created</span>
+        </div>
+        <h1 data-testid="setup-backup">Back up your wallet</h1>
+        <p class="say">{BACKUP_WORDS}</p>
+        <p class="say">{BACKUP_AUTO(folder, core.kind === "web" ? "device" : "computer")}</p>
+        <Group>
+          <Entry title="Recovery words" sub={saved ? "Shown" : "24 words, on paper"} icon="key" onClick={() => setWords(true)} testid="setup-words" />
+          {folder ? <Entry title="Automatic backup" sub={autoBackupState(backup)} icon="shield" onClick={() => setAuto(true)} testid="setup-auto" /> : null}
+        </Group>
+        <p class="hint">{BACKUP_BOTH}</p>
+      </div>
+      <Actions>
+        <Button label={saved || backup !== null ? "Continue" : "Later"} kind={done ? "primary" : "quiet"} onClick={props.next} testid="backup-later" />
+      </Actions>
+      {words ? (
+        <Phrase
+          close={() => {
+            setWords(false);
+            setSaved(true);
+          }}
+        />
+      ) : null}
+      {auto ? <AutoBackupSheet close={() => setAuto(false)} /> : null}
     </main>
   );
 }

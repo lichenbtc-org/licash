@@ -3212,3 +3212,61 @@ body {
 .sheet .group > .card.card > * + * {
   border-top: none;
 }
+
+/* ---- U29: the page after a wallet is made (Setup.kt `BackupFirst`) ---- */
+
+.backup-first-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding-bottom: 8px;
+}
+
+.wallet-made {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  color: var(--primary);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+}
+
+.backup-first-body h1 {
+  margin-bottom: 12px;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 400;
+}
+
+.backup-first-body .say {
+  margin: 0 0 12px;
+  color: var(--on-var);
+}
+
+.backup-first-body .hint {
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* What the guide says when Send brought one to it (Setup.kt `setup-hint`). */
+.fund-hint {
+  margin: 12px 0 0;
+  text-align: center;
+  color: var(--primary);
+}
+
+/* A hub's address under its name: small, monospace, whole (Hubs.kt `HubFees`). */
+.hub-url {
+  margin: 0 4px 8px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-var);
+  overflow-wrap: anywhere;
+  user-select: text;
+}

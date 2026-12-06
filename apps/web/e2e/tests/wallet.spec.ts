@@ -68,11 +68,18 @@ async function createWallet(page: Page) {
   await page.getByTestId("password").fill(PASSWORD);
   await page.getByTestId("password-repeat").fill(PASSWORD);
   await page.getByTestId("create").click();
+  // Stored in the browser: Android's page (Wallet created, Back up your wallet), its words behind an entry, then on.
+  await expect(page.getByTestId("setup-backup")).toBeVisible({ timeout: MINUTE });
+  await page.getByTestId("setup-words").click();
+  await page.getByTestId("show-words").click();
   await expect(page.getByTestId("words")).toBeVisible({ timeout: MINUTE });
   const words = await page.getByTestId("words").locator("li").allTextContents();
   expect(words).toHaveLength(24);
   expect(words.every((w) => /^[a-z]+$/.test(w))).toBe(true);
-  await page.getByTestId("wrote-them").click();
+  await page.getByTestId("words-done").click();
+  // The words seen: Continue, not Later.
+  await expect(page.getByTestId("backup-later")).toHaveText("Continue");
+  await page.getByTestId("backup-later").click();
 }
 
 /** A wallet made on regtest in `page`, with hub 1 added, on Home. */

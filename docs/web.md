@@ -133,6 +133,14 @@ A vault in a tab is watched only while the tab is open, and the sheets before op
 
 A vault is watched only while the page is open. One not opened before its deadline (`contract_safety`'s `request_by`) ends on its own: the hub's default close returns her reserve to her and leaves her notes at the hub, unprotected. A forced close she started needs the page open until its windows pass, or money can be lost. The view says so (`watchesClosed` is false): the vault sheets say it, a vault's card says "Open Licash before" when its deadline is near and no exit consent is given, and a banner on Home and the vault page says "Keep Licash open until block X" during a forced close, while the browser asks before the tab is closed. What needs her is also notified while the page is hidden, if notifications are allowed.
 
+## Backups, folders and sharing
+
+After "Create wallet" in a browser that keeps the wallet (OPFS), the page says "Wallet created, Back up your wallet", as Android's: the recovery words behind an entry, the automatic backup where there is one, and Later. Where the wallet is in the tab's memory only, nothing survives the tab, and the words come first and are required.
+
+In Chromium, Settings, Backup, Automatic backup writes the sealed snapshot the core already exports (`prepare_backup`) to a folder the person picks (File System Access API). The folder is `Licash-<id>` inside the one picked (or the one picked, if it is named so); each snapshot is `s-<generation>-<writer>.lcb`, written whole, and the newest three this page wrote are kept (the core gives each a new writer, so which are its own is kept in IndexedDB beside the folder's handle). A write is made when the wallet changed and rested 30 seconds, or 5 minutes after the first change, not within 5 minutes of the last, and not for 5 minutes after a failure; only while the tab is open. The browser may lapse the permission to write: the page then says so and asks again only on a click (Back up now). Nothing is written until a folder is picked; there is none in other browsers (`backupFolder` is false there).
+
+Where the page has a share sheet (`navigator.share`: phones, some browsers), a payment's hand-over, the backup file, a hub's export for a recovery device, a payment's details as JSON, and an address or request beside its Copy button can be shared, the file itself where the browser lets files be shared; elsewhere, the download and Copy as before.
+
 ## What the 24 words bring back
 
 The wallet's keys. Not its balance at hubs (notes) or what is under way,
