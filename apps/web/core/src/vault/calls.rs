@@ -157,6 +157,20 @@ fn busy() -> Failure {
 /// is told to wait, and made again.
 const DRIVING_WAIT: Duration = Duration::from_secs(90);
 
+/// What the Bitcoin row says of vaults that nothing watches.
+const NOT_WATCHED: &str = "Vaults aren't watched: no chain source";
+
+/// Whether the wallet's file `path` holds a contract, or a forced close,
+/// that is not over at `tip` (0 where it is not known: none is then over by
+/// its deadline): what is to be carried on whatever the build or the page.
+fn unfinished(path: &std::path::Path, tip: u32) -> anyhow::Result<bool> {
+    let contracts = holder::list(path)?.iter().any(|c| !c.over(tip));
+    Ok(contracts
+        || holder::recovery::recoveries(path)?
+            .iter()
+            .any(|r| !r.stage.over()))
+}
+
 /// The vaults of one open wallet: what drives them, and what it has seen.
 pub struct Vaults {
     /// Held by whatever drives a contract (an opening, resuming), for as
@@ -269,6 +283,15 @@ impl Vaults {
             Either::Left((held, _)) => Ok(held),
             Either::Right(_) => Err(busy()),
         }
+    }
+
+    /// What the Bitcoin row says where there is no chain source to watch
+    /// the vaults with (none is carried on): nothing if the wallet's file
+    /// holds no contract or forced close that is not over, else that they
+    /// are not watched. A file that cannot be read is taken to hold one.
+    pub fn unwatched<T: Transport>(&self, wallet: &Wallet<T>) {
+        let unfinished = unfinished(wallet.path(), self.tip(wallet)).unwrap_or(true);
+        *self.trouble.borrow_mut() = unfinished.then(|| NOT_WATCHED.to_owned());
     }
 
     /// The chain's height as last seen, or the last block the wallet looked
@@ -952,6 +975,40 @@ mod tests {
         vaults.urgent.set(waiting + 1);
         assert_eq!(vaults.unless_urgent(async { 7 }).await, None);
         vaults.urgent.set(waiting);
+    }
+
+    /// Without a chain source, the Bitcoin row says vaults are not watched
+    /// where one is not over, and nothing where there is none, or where it is
+    /// over.
+    #[test]
+    fn vaults_nothing_watches_are_said_on_the_bitcoin_row() {
+        use crate::esplora::tests::{Chain, Fake};
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = Wallet::create(
+            &dir.path().join("wallet.sqlite"),
+            &[7; 32],
+            licash::spend::ChainProfile::Core30DefaultRegtest,
+            Fake::new(Chain::new(3)),
+        )
+        .unwrap();
+        let vaults = Vaults::default();
+        vaults.unwatched(&wallet);
+        assert_eq!(vaults.trouble(), None);
+        licash_contracts::holder::seed_contract(
+            wallet.path(),
+            "https://hub.example",
+            &Default::default(),
+        )
+        .unwrap();
+        vaults.unwatched(&wallet);
+        assert_eq!(
+            vaults.trouble().as_deref(),
+            Some("Vaults aren't watched: no chain source")
+        );
+        // Past its close (block 500), nothing is left to carry on.
+        vaults.saw(&wallet, 600);
+        vaults.unwatched(&wallet);
+        assert_eq!(vaults.trouble(), None);
     }
 
     #[test]

@@ -1,9 +1,7 @@
 // The web wallet in a browser opens a vault at hub 1 of the regtest stack,
 // and closes it with the hub: what a person sees choosing one, waiting while
 // it is set up in the background, finding it protecting on the hub's page,
-// and getting her reserve back on Bitcoin. The page is a test's
-// (`?vaults=test`, see docs/web.md), built with the `vaults` feature
-// (`LICASH_WEB_FEATURES=vaults`): without them it offers no vaults at all.
+// and getting her reserve back on Bitcoin.
 //
 // Regtest's hubs open contracts under mock proofs, of 4 instances of which
 // the hub keeps 2 (apps/contracts/src/hub/terms.rs), each some 25 MB and
@@ -25,9 +23,9 @@ test.afterEach(() => {
   expect(problems).toEqual([]);
 });
 
-/** A wallet made on regtest in `page`, a test's (`?vaults=test`), with hub 1 added, on Home. */
+/** A wallet made on regtest in `page`, with hub 1 added, on Home. */
 async function makeWallet(page: Page) {
-  await page.goto("/?vaults=test");
+  await page.goto("/");
   await page.getByTestId("tour-skip").click({ timeout: 15_000 });
   const done = page.getByTestId("tour-done");
   if (await done.isVisible()) await done.click();
@@ -114,7 +112,6 @@ async function stood(page: Page): Promise<string> {
 
 /** A vault opened at hub 1 from the page's vaults, the reload in its middle if `reload`: the page on its card, protecting. */
 async function openedVault(page: Page, reload: boolean) {
-  // Vaults are the page's own to offer: this one is a test's.
   await page.getByTestId("to-money").click();
   await page.getByTestId("to-vaults").click();
   await expect(page.getByTestId("vaults")).toBeVisible();
@@ -283,7 +280,7 @@ test("a vault survives losing the browser's storage: its backups restore it, and
   };
   /** The wallet of a new browser, restored by `pick` on the restore page, reading Bitcoin through the stack's Esplora, on its vaults' page. */
   const restored = async (page: Page, pick: () => Promise<void>) => {
-    await page.goto("/?vaults=test");
+    await page.goto("/");
     await page.getByTestId("tour-skip").click({ timeout: 15_000 });
     const done = page.getByTestId("tour-done");
     if (await done.isVisible()) await done.click();

@@ -280,39 +280,6 @@ pub fn install() {
     crate::garble::pool::install();
 }
 
-/// Whether the page's address asks for vaults, as a test build is: the
-/// query `?vaults=test`. A page without it, whatever it is built with, opens
-/// none.
-pub fn flagged(search: &str) -> bool {
-    search
-        .trim_start_matches('?')
-        .split('&')
-        .any(|part| part == "vaults=test")
-}
-
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-thread_local! {
-    static ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Told by the worker's script, from `self.location.search`, whether the page
-/// is a test's ([`flagged`]): in a build with vaults only, as no other has
-/// this call. What it answers is what the page's capabilities say
-/// (`caps.vaults`), and what [`enabled`] gives the worker's dispatch.
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-#[wasm_bindgen::prelude::wasm_bindgen(js_name = vault_enabled)]
-pub fn set_enabled(search: &str) -> bool {
-    let on = flagged(search);
-    ENABLED.with(|enabled| enabled.set(on));
-    on
-}
-
-/// Whether the page may open vaults: as [`set_enabled`] was told, false until.
-#[cfg(all(target_family = "wasm", target_os = "unknown"))]
-pub fn enabled() -> bool {
-    ENABLED.with(std::cell::Cell::get)
-}
-
 /// The vaults of the open wallet: what drives them, and what it has seen.
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 pub fn vaults() -> std::rc::Rc<calls::Vaults> {
@@ -355,7 +322,7 @@ pub fn with_exits(mut state: serde_json::Value) -> serde_json::Value {
 /// The vault call `method` of `args`, of the wallet `wallet`: what the
 /// worker's dispatch hands over ([`dispatch::dispatch`]). `base` is the chain
 /// source the settings name, `opfs` whether the wallet is kept in the private
-/// file system, `enabled` whether the page may open vaults. None if
+/// file system. None if
 /// `method` is no vault call; else the answer and whether it changed what
 /// the wallet holds.
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
@@ -364,21 +331,19 @@ pub async fn call(
     base: Option<String>,
     providers: Vec<String>,
     opfs: bool,
-    enabled: bool,
     method: &str,
     args: serde_json::Value,
 ) -> Option<Result<(serde_json::Value, bool), crate::views::Failure>> {
     if !dispatch::is_call(method) {
         return None;
     }
-    let gates = if enabled && dispatch::opens(method) {
+    let gates = if dispatch::opens(method) {
         Some(calls::gates(opfs, base.is_some()).await)
     } else {
         None
     };
     let profile = wallet.network();
     let ctx = dispatch::Ctx {
-        enabled,
         wallet,
         vaults: vaults(),
         chain: std::rc::Rc::new(move || chain(base.clone(), profile)),
@@ -390,16 +355,17 @@ pub async fn call(
 
 /// Carry the vaults on in the background, as the worker's round (and once
 /// the wallet is open, for a page reloaded to resume an opening from its last
-/// step): nothing unless `enabled` and a chain source is set, or if
-/// something drives them already. Whether it began.
+/// step): nothing if something drives them already. Without a chain source
+/// nothing is carried on, and where a contract or a forced close is not over
+/// the Bitcoin row says so ([`calls::Vaults::unwatched`]). Whether it began.
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 pub fn carry_on(
     wallet: std::rc::Rc<licash_wallet::Wallet<crate::fetch::Fetch>>,
     base: Option<String>,
     providers: Vec<String>,
-    enabled: bool,
 ) -> bool {
-    let Some(base) = base.filter(|_| enabled) else {
+    let Some(base) = base else {
+        vaults().unwatched(&wallet);
         return false;
     };
     let profile = wallet.network();
@@ -687,23 +653,5 @@ mod tests {
             r#"{"minimumFee": 1, "hourFee": 5}"#,
         );
         assert_eq!(chain.rates().await, Some((1.0, 5.0)));
-    }
-
-    #[test]
-    fn only_a_test_page_asks_for_vaults() {
-        assert!(flagged("?vaults=test"));
-        assert!(flagged("?x=1&vaults=test"));
-        assert!(flagged("vaults=test&x=1"));
-        for no in [
-            "",
-            "?",
-            "?vaults",
-            "?vaults=1",
-            "?vaults=tests",
-            "?novaults=test",
-            "?x=vaults=test",
-        ] {
-            assert!(!flagged(no), "{no}");
-        }
     }
 }

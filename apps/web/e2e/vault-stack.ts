@@ -9,7 +9,7 @@ import type { Browser, BrowserContext, Page } from "@playwright/test";
 export const HUB = "http://127.0.0.1:38338";
 
 /** The origin of the vaults' page under test (the `vaults` project of playwright.config.ts), as the browser keeps its storage by. */
-export const ORIGIN = "http://127.0.0.1:38381";
+export const ORIGIN = "http://127.0.0.1:38380";
 
 /**
  * Run the stack's helper test `name` of apps/e2e/tests/web_vaults.rs, which

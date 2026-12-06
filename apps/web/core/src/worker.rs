@@ -226,12 +226,7 @@ impl Worker {
         #[cfg(feature = "vaults")]
         if let Some(wallet) = self.wallet.clone() {
             let providers = self.provider_list();
-            crate::vault::carry_on(
-                wallet,
-                self.chain_base(),
-                providers,
-                crate::vault::enabled(),
-            );
+            crate::vault::carry_on(wallet, self.chain_base(), providers);
         }
     }
 
@@ -421,7 +416,7 @@ async fn round_of_the_wallet() {
     {
         let base = WORKER.with_borrow(Worker::chain_base);
         let providers = WORKER.with_borrow(Worker::provider_list);
-        crate::vault::carry_on(wallet.clone(), base, providers, crate::vault::enabled());
+        crate::vault::carry_on(wallet.clone(), base, providers);
     }
     write_balance_down(&wallet);
 }
@@ -1176,23 +1171,14 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
     let providers = || WORKER.with_borrow(Worker::provider_list);
     let deploy = || WORKER.with_borrow(|worker| worker.deploy_hubs.clone());
     let nostr = || WORKER.with_borrow(|worker| worker.nostr.clone());
-    // The vaults' calls, as their module answers them: refused while the page
-    // may not open vaults ([`crate::vault::enabled`]).
+    // The vaults' calls, as their module answers them.
     #[cfg(feature = "vaults")]
     if crate::vault::dispatch::is_call(method) {
         let base = WORKER.with_borrow(Worker::chain_base);
         let opfs = matches!(storage_mode()?.as_ref(), Storage::Opfs(_));
-        let (value, changes) = crate::vault::call(
-            w()?,
-            base,
-            providers(),
-            opfs,
-            crate::vault::enabled(),
-            method,
-            args,
-        )
-        .await
-        .expect("a vault call")?;
+        let (value, changes) = crate::vault::call(w()?, base, providers(), opfs, method, args)
+            .await
+            .expect("a vault call")?;
         if changes {
             changed();
         }
@@ -1307,11 +1293,11 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         };
         "clear_cold" true () => cold::clear(w()?.as_ref())?;
         "run_cold" true () => cold::run(w()?.as_ref(), &chain_source()?, &providers()).await?;
-        "bridges" false () => licash_mobile::bridges::list(w()?.as_ref()).map_err(Failure::from)?;
         "pairing_code" false () => devices::pairing_code(w()?.as_ref())?;
         "export_hub" true (hub: String, code: String) => devices::export_hub(w()?.as_ref(), hub, &code)?;
         "exported_hubs" false () => devices::exported_hubs(w()?.as_ref())?;
         "unfreeze_hub" true (hub: String) => devices::unfreeze_hub(w()?.as_ref(), &hub)?;
+        "bridges" false () => licash_mobile::bridges::list(w()?.as_ref()).map_err(Failure::from)?;
         "find_bridges" false (relays: Vec<String>) => {
             let wallet = w()?;
             let nostr = nostr();

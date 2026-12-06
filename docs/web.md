@@ -35,8 +35,9 @@ hubs and swap providers on onion services too.
   the chain, and "Move to Licash" through a swap provider or a hub. See
   [Bitcoin](#bitcoin).
 - Not yet: payments to a payee at another hub (cross-hub swaps), onchain
-  sending (payouts), vaults and deposits. They need the desktop or Android
-  app; vaults also need a watcher that a closed tab cannot be.
+  sending (payouts) and deposits. They need the desktop or Android app.
+- Vaults: opened at a hub from Money, in every build; a vault in a tab is
+  watched only while the page is open (see [Bitcoin](#bitcoin)).
 
 ## Bitcoin
 
@@ -130,7 +131,7 @@ A vault in a tab is watched only while the tab is open, and the sheets before op
 
 ## Vaults while the tab is closed
 
-A vault is watched only while the page is open; vaults are on in a test build only. One not opened before its deadline (`contract_safety`'s `request_by`) ends on its own: the hub's default close returns her reserve to her and leaves her notes at the hub, unprotected. A forced close she started needs the page open until its windows pass, or money can be lost. The view says so (`watchesClosed` is false): the vault sheets say it, a vault's card says "Open Licash before" when its deadline is near and no exit consent is given, and a banner on Home and the vault page says "Keep Licash open until block X" during a forced close, while the browser asks before the tab is closed. What needs her is also notified while the page is hidden, if notifications are allowed.
+A vault is watched only while the page is open. One not opened before its deadline (`contract_safety`'s `request_by`) ends on its own: the hub's default close returns her reserve to her and leaves her notes at the hub, unprotected. A forced close she started needs the page open until its windows pass, or money can be lost. The view says so (`watchesClosed` is false): the vault sheets say it, a vault's card says "Open Licash before" when its deadline is near and no exit consent is given, and a banner on Home and the vault page says "Keep Licash open until block X" during a forced close, while the browser asks before the tab is closed. What needs her is also notified while the page is hidden, if notifications are allowed.
 
 ## What the 24 words bring back
 

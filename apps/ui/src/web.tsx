@@ -32,8 +32,6 @@ function stopped(title: string, message: string | undefined, button: string) {
 function start() {
   const url = new URL("worker.js", import.meta.url);
   if (url.origin !== location.origin) throw new Error("The wallet worker must be on this site");
-  // The page's own query goes to its worker: a test's page says there ("?vaults=test") whether it may open vaults.
-  url.search = location.search;
   const workerURL = url.href;
   const policy = (window as TrustedWindow).trustedTypes?.createPolicy("licash", {
     createScriptURL(candidate) {
@@ -67,7 +65,7 @@ function start() {
         if (persistent) void navigator.storage.persist?.().catch(() => {});
         const core: Core = {
           kind: "web",
-          caps: { tor: false, onchain: true, persistent, lock: persistent, providers: true, vaults: data.vaults === true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: false, backupFolder: false },
+          caps: { tor: false, onchain: true, persistent, lock: persistent, providers: true, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: false, backupFolder: false },
           async call<T>(method: string, args = {}) {
             if (failure) throw failure;
             // A vault is kept in storage that is to stay: asked for by the page, as a worker cannot in Chromium.

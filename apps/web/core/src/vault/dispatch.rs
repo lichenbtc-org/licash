@@ -1,8 +1,6 @@
 //! The vault calls as the wallet's worker is asked them: by the desktop
 //! host's names, their arguments as JSON the shared view sends, their answers
-//! its records. One hook for all of them ([`dispatch`]), which answers none
-//! until the page is told it may open vaults (`enabled`): the view offers
-//! none before, and the page's own script reaches none either.
+//! its records. One hook for all of them ([`dispatch`]).
 
 use std::rc::Rc;
 
@@ -20,8 +18,6 @@ use crate::views::Failure;
 
 /// What the vault calls are made of.
 pub struct Ctx<T, C> {
-    /// The page may open vaults: else every vault call is refused.
-    pub enabled: bool,
     pub wallet: Rc<Wallet<T>>,
     pub vaults: Rc<Vaults>,
     /// A chain for one call of the driver, as the chain source says, or
@@ -121,11 +117,6 @@ where
 {
     if !is_call(method) {
         return None;
-    }
-    if !ctx.enabled {
-        return Some(Err(Failure::invalid(
-            "vaults are not in the web wallet yet",
-        )));
     }
     Some(call(ctx, method, args).await)
 }
@@ -326,7 +317,7 @@ mod tests {
     use crate::esplora::tests::{Chain, Fake};
     use crate::vault::VaultChain;
 
-    fn ctx(dir: &tempfile::TempDir, enabled: bool) -> Ctx<Fake, VaultChain<Fake>> {
+    fn ctx(dir: &tempfile::TempDir) -> Ctx<Fake, VaultChain<Fake>> {
         let fake = Fake::new(Chain::new(3));
         let wallet = Wallet::create(
             &dir.path().join("wallet.sqlite"),
@@ -336,7 +327,6 @@ mod tests {
         )
         .unwrap();
         Ctx {
-            enabled,
             wallet: Rc::new(wallet),
             vaults: Rc::default(),
             chain: Rc::new(move || {
@@ -360,31 +350,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn no_vault_call_is_answered_until_the_page_is_told_it_may() {
+    async fn what_is_no_vault_call_is_not_answered() {
         let dir = tempfile::tempdir().unwrap();
-        let shut = ctx(&dir, false);
-        for method in [
-            "contracts",
-            "open_chosen_contract",
-            "contract_room",
-            "recoveries",
-        ] {
-            let refused = dispatch(&shut, method, json!({})).await.unwrap();
-            let error = refused.unwrap_err().to_string();
-            assert!(
-                error.contains("not in the web wallet yet"),
-                "{method}: {error}"
-            );
-        }
-        // Nor does it answer what is no vault call: the worker's own calls.
-        assert!(dispatch(&shut, "balance", json!({})).await.is_none());
-        assert!(dispatch(&shut, "state", json!({})).await.is_none());
+        let ctx = ctx(&dir);
+        // The worker's own calls are its own.
+        assert!(dispatch(&ctx, "balance", json!({})).await.is_none());
+        assert!(dispatch(&ctx, "state", json!({})).await.is_none());
     }
 
     #[tokio::test]
     async fn the_reads_answer_as_the_hosts_do_and_what_needs_a_vault_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let open = ctx(&dir, true);
+        let open = ctx(&dir);
         let ask = |method: &'static str, args: Value| {
             let open = &open;
             async move { dispatch(open, method, args).await.unwrap() }

@@ -1,12 +1,11 @@
 import init, { call, round, state, storage } from "./licash_web.js";
-import * as core from "./licash_web.js";
 import { configURL } from "./config-url";
 import { failureOf } from "./core";
 import type { Failure, HostState } from "./types";
 
 export type Request = { id: number; method: string; args: Record<string, unknown> };
 export type Reply =
-  | { storage: "opfs" | "memory"; state: HostState; vaults?: boolean }
+  | { storage: "opfs" | "memory"; state: HostState }
   | { state: HostState }
   | { id: number; ok: unknown }
   | { id: number; error: Failure }
@@ -59,14 +58,11 @@ async function answer({ id, method, args }: Request) {
 async function start() {
   await init({ module_or_path: new URL("licash_web_bg.wasm", import.meta.url) });
   const mode = await storage();
-  // A build with the vaults has this call, and a page opened for a test ("?vaults=test") says yes: no other build or page opens one.
-  const exported = (core as { vault_enabled?: (search: string) => boolean }).vault_enabled;
-  const vaults = typeof exported === "function" && exported(self.location.search) === true;
   await call("configure", await config());
   worker.onmessage = (event: MessageEvent<Request>) => void answer(event.data).catch(fatal);
   worker.onmessageerror = () => fatal(new Error("Couldn't read a wallet request"));
   setInterval(() => void catchUp().catch(fatal), 20_000);
-  post({ storage: mode, state: state(), vaults });
+  post({ storage: mode, state: state() });
 }
 
 void start().catch(fatal);
