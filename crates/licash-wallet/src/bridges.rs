@@ -107,6 +107,48 @@ pub struct BridgeTopUp {
     pub credited: Option<Msat>,
 }
 
+/// A bridge found announced, a choice of [`Wallet::adopt_bridge`]: where
+/// it answers, and whether it is at a hub the wallet trusts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BridgeCandidate {
+    pub url: String,
+    pub at_trusted_hub: bool,
+}
+
+/// The most candidates [`Wallet::adopt_bridge`] asks about: those first
+/// given, which discovery sorts best first.
+pub const MOST_CANDIDATES: usize = 8;
+
+/// The amount received whose fee [`rank`] compares bridges by.
+const REFERENCE: Msat = Msat::sats(10_000);
+
+/// A candidate that answered as an open bridge of the wallet's network.
+struct Eligible {
+    url: String,
+    info: Info,
+    at_trusted_hub: bool,
+}
+
+/// `bridges` best first: at a trusted hub, then the lowest fee on
+/// receiving [`REFERENCE`], then by `random`, which breaks ties. What a
+/// bridge says of its fee is not checked: it ranks, and decides nothing the
+/// owner cannot see.
+fn rank(bridges: Vec<Eligible>, mut random: impl FnMut() -> u32) -> Vec<Eligible> {
+    let mut keyed: Vec<_> = bridges
+        .into_iter()
+        .map(|b| {
+            let key = (
+                !b.at_trusted_hub,
+                b.info.receive_fee.due(REFERENCE),
+                random(),
+            );
+            (key, b)
+        })
+        .collect();
+    keyed.sort_by_key(|(key, _)| *key);
+    keyed.into_iter().map(|(_, b)| b).collect()
+}
+
 /// A bridge's URL as the wallet keys it, and signs requests for it: as
 /// [`bridge::audience`] has it, which a bridge compares to its own.
 fn bridge_url(url: &str) -> Result<String, Error> {
@@ -298,6 +340,18 @@ impl<T: Transport> Wallet<T> {
         path: &str,
         request: &impl Serialize,
     ) -> Result<A, Error> {
+        let response = self.bridge_send(url, info, path, request).await?;
+        answer(url, path, &response)
+    }
+
+    /// As [`Wallet::bridge_call`], the bridge's answer unread.
+    async fn bridge_send(
+        &self,
+        url: &str,
+        info: &Info,
+        path: &str,
+        request: &impl Serialize,
+    ) -> Result<Response, Error> {
         let request = serde_json::to_string(request).map_err(crate::invalid)?;
         let secret = self.bridge_secret(&nostr_key(info)?);
         let signed = Signed::sign(
@@ -309,15 +363,108 @@ impl<T: Transport> Wallet<T> {
         )
         .map_err(|p| Error::Invalid(p.message))?;
         let body = serde_json::to_vec(&signed).map_err(crate::invalid)?;
-        let response = self
-            .transport
+        self.transport
             .request(&format!("{url}{path}"), Some(body))
             .await
             .map_err(|reason| Error::Unavailable {
                 hub: url.to_owned(),
                 reason,
-            })?;
-        answer(url, path, &response)
+            })
+    }
+
+    /// Whether the wallet has an account at the bridge at `url`, which
+    /// said `info`: asked read-only, by [`bridge::ACCOUNT`], which answers
+    /// the account of the signing key, or refuses a key of none
+    /// ([`Code::Declined`]) without making one. Any other failure leaves
+    /// it unknown, and is the error.
+    async fn has_bridge_account(&self, url: &str, info: &Info) -> Result<bool, Error> {
+        let path = bridge::ACCOUNT;
+        let response = self.bridge_send(url, info, path, &bridge::Empty {}).await?;
+        if let Ok(problem) = serde_json::from_slice::<Problem>(&response.body) {
+            if !(200..300).contains(&response.status) && problem.code == Code::Declined {
+                return Ok(false);
+            }
+        }
+        answer::<Account>(url, path, &response).map(|_| true)
+    }
+
+    /// Keep one bridge, of `candidates` as found announced, for the owner
+    /// to have an account at: the one the wallet keeps already, if any,
+    /// else one it already has an account at, else a new one.
+    ///
+    /// A wallet keeps a bridge once chosen and never moves: it does not
+    /// look at `candidates` if it keeps one, and nothing here removes or
+    /// replaces one. The account is none then, nothing having been asked;
+    /// `bridge_account` asks it.
+    ///
+    /// Else, of the first [`MOST_CANDIDATES`] of `candidates` that answer
+    /// as open bridges of the wallet's network, reached other than over
+    /// plain HTTP across a network:
+    /// 1. the first the wallet's key already has an account at, found
+    ///    again as after a restore, whatever it holds, asked read-only
+    ///    ([`bridge::ACCOUNT`], which makes none) and registered, which
+    ///    answers the same account again;
+    /// 2. else the best by [`rank`]: at a trusted hub first, then the
+    ///    lowest fee on receiving [`REFERENCE`], ties at random,
+    ///    registered; the next if it refuses.
+    ///
+    /// A bridge asked while down is not known to hold an account: one
+    /// restored from there is added by its URL, `add_bridge`.
+    pub async fn adopt_bridge(
+        &self,
+        candidates: &[BridgeCandidate],
+    ) -> Result<(AddedBridge, Option<Account>), Error> {
+        let mut kept = self.bridges()?;
+        kept.sort_by(|a, b| (a.created_at, &a.url).cmp(&(b.created_at, &b.url)));
+        if let Some(kept) = kept.into_iter().next() {
+            return Ok((kept, None));
+        }
+        let network = self.network().to_string();
+        let mut eligible = Vec::new();
+        let mut seen = Vec::new();
+        for candidate in candidates.iter().take(MOST_CANDIDATES) {
+            let Ok(url) = bridge_url(&candidate.url) else {
+                continue;
+            };
+            if plain_http(&url) || seen.contains(&url) {
+                continue;
+            }
+            seen.push(url.clone());
+            let Ok(info) = self.bridge_info(&url).await else {
+                continue;
+            };
+            if info.network == network && info.open && nostr_key(&info).is_ok() {
+                eligible.push(Eligible {
+                    url,
+                    info,
+                    at_trusted_hub: candidate.at_trusted_hub,
+                });
+            }
+        }
+        if eligible.is_empty() {
+            return Err(Error::Invalid(format!(
+                "no open bridge on {network} among the {} found: \
+                 `bridge add` adds one by its URL",
+                candidates.len()
+            )));
+        }
+        for bridge in &eligible {
+            let found = self.has_bridge_account(&bridge.url, &bridge.info).await;
+            if matches!(found, Ok(true)) {
+                let (added, account) = self.add_bridge(&bridge.url, None, false).await?;
+                return Ok((added, Some(account)));
+            }
+        }
+        let mut failed = None;
+        for bridge in rank(eligible, || {
+            rand_core::RngCore::next_u32(&mut rand_core::OsRng)
+        }) {
+            match self.add_bridge(&bridge.url, None, false).await {
+                Ok((added, account)) => return Ok((added, Some(account))),
+                Err(e) => failed = Some(e),
+            }
+        }
+        Err(failed.expect("an eligible bridge, or none returned above"))
     }
 
     /// Add the bridge at `url`, or learn again what it says of itself: its

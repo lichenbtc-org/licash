@@ -2584,3 +2584,134 @@ async fn an_nwc_request_older_than_five_minutes_is_not_answered() {
     let answered = nwc::answer(&net.bridge, &sent(290)).await;
     assert!(answered.is_some());
 }
+
+/// Two bridges, each at its own host.
+#[derive(Clone)]
+struct Pair {
+    a: Router,
+    b: Router,
+}
+
+const BRIDGE_A: &str = "https://a.test";
+const BRIDGE_B: &str = "https://b.test";
+
+impl Transport for Pair {
+    fn request(
+        &self,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        let (app, path) = match url.strip_prefix(BRIDGE_A) {
+            Some(path) => (self.a.clone(), path.to_owned()),
+            None => (
+                self.b.clone(),
+                url.strip_prefix(BRIDGE_B).unwrap().to_owned(),
+            ),
+        };
+        async move { Ok(call(&app, &path, body).await) }
+    }
+}
+
+/// Open bridges at [`BRIDGE_A`] and [`BRIDGE_B`], and a wallet of `seed`
+/// reaching both.
+async fn two_bridges(seed: u8) -> (Net, Net, Wallet<Pair>, tempfile::TempDir) {
+    let open = |url: &str| Config {
+        open: true,
+        public_urls: vec![url.into()],
+        ..Config::default()
+    };
+    let (a, b) = (
+        Net::with(open(BRIDGE_A)).await,
+        Net::with(open(BRIDGE_B)).await,
+    );
+    let (wallet, dir) = reaching_both(&a, &b, seed);
+    (a, b, wallet, dir)
+}
+
+fn reaching_both(a: &Net, b: &Net, seed: u8) -> (Wallet<Pair>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let pair = Pair {
+        a: licash_bridge::router(a.bridge.clone()),
+        b: licash_bridge::router(b.bridge.clone()),
+    };
+    let regtest = ChainProfile::Core30DefaultRegtest;
+    let wallet = Wallet::create(&dir.path().join("w.sqlite"), &[seed; 32], regtest, pair).unwrap();
+    (wallet, dir)
+}
+
+fn found(url: &str, at_trusted_hub: bool) -> licash_wallet::BridgeCandidate {
+    licash_wallet::BridgeCandidate {
+        url: url.into(),
+        at_trusted_hub,
+    }
+}
+
+/// A wallet restored from its seed finds the account it has at a bridge
+/// before a trusted one, and asking makes no account anywhere.
+#[tokio::test]
+async fn a_restored_wallet_adopts_the_bridge_it_has_an_account_at() {
+    let (a, b, old, _old) = two_bridges(9).await;
+    old.add_bridge(BRIDGE_B, None, false).await.unwrap();
+    assert_eq!(
+        (
+            a.bridge.status().unwrap().accounts,
+            b.bridge.status().unwrap().accounts
+        ),
+        (0, 1)
+    );
+
+    let (restored, _dir) = reaching_both(&a, &b, 9);
+    let candidates = [found(BRIDGE_A, true), found(BRIDGE_B, false)];
+    let (added, account) = restored.adopt_bridge(&candidates).await.unwrap();
+    assert_eq!(added.url, BRIDGE_B);
+    assert!(account.is_some());
+    // Registered again, the same account; none made at A by asking there.
+    assert_eq!(b.bridge.status().unwrap().accounts, 1);
+    assert_eq!(a.bridge.status().unwrap().accounts, 0);
+
+    // Kept: asked nothing, whatever is found.
+    let (kept, none) = restored
+        .adopt_bridge(&[found(BRIDGE_A, true)])
+        .await
+        .unwrap();
+    assert_eq!((kept.url.as_str(), none), (BRIDGE_B, None));
+}
+
+/// Without an account anywhere, the one chosen is registered at alone: the
+/// others were asked read-only, which made none.
+#[tokio::test]
+async fn adopting_registers_at_one_bridge_only() {
+    let (a, b, wallet, _dir) = two_bridges(9).await;
+    let candidates = [found(BRIDGE_B, false), found(BRIDGE_A, true)];
+    let (added, account) = wallet.adopt_bridge(&candidates).await.unwrap();
+    assert_eq!(added.url, BRIDGE_A);
+    assert_eq!(account.unwrap().balance, 0);
+    assert_eq!(a.bridge.status().unwrap().accounts, 1);
+    assert_eq!(b.bridge.status().unwrap().accounts, 0);
+}
+
+/// What `ACCOUNT` answers a key without an account: a refusal, and no
+/// account, which a wallet's restore probe relies on.
+#[tokio::test]
+async fn an_account_request_of_an_unknown_key_makes_none() {
+    let net = Net::new(true).await;
+    let app = licash_bridge::router(net.bridge.clone());
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let signed = Signed::sign(
+        &secret(5),
+        BRIDGE,
+        bridge::ACCOUNT,
+        i64::try_from(at).unwrap(),
+        "{}".into(),
+    )
+    .unwrap();
+    let body = serde_json::to_vec(&signed).unwrap();
+    let refused = call(&app, bridge::ACCOUNT, Some(body)).await;
+    assert_eq!(refused.status, 409);
+    let problem: licash_api::Problem = serde_json::from_slice(&refused.body).unwrap();
+    assert_eq!(problem.code, licash_api::Code::Declined);
+    assert_eq!(net.bridge.status().unwrap().accounts, 0);
+}

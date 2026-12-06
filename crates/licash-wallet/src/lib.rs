@@ -88,7 +88,9 @@ use rand_core::{OsRng, RngCore};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
 
-pub use bridges::{plain_http, AddedBridge, BridgeRules, BridgeTopUp};
+pub use bridges::{
+    plain_http, AddedBridge, BridgeCandidate, BridgeRules, BridgeTopUp, MOST_CANDIDATES,
+};
 pub use claims::{ClaimNote, ClaimSlot, FundedNote, LockClaim, OwedLock, SlotPays};
 pub use closes::ClosePayment;
 pub use code::{

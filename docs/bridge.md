@@ -163,6 +163,37 @@ first; the app leaves out those reached over plain HTTP across a network.
 Announce on relays wallets look on: those its hub names, or well-known
 public ones.
 
+### How a wallet chooses a bridge
+
+A wallet's key at a bridge derives from its seed and the bridge's Nostr
+key, so the same seed finds the same account at the same bridge again.
+`licash-wallet bridge adopt` (and `adopt_bridge` in the app core) has the
+wallet choose a bridge itself, once, on its owner's say:
+
+1. A wallet that keeps a bridge keeps it: it asks nothing and the bridge
+   found are not looked at. A bridge kept is never replaced or moved
+   automatically; the owner removes it (`bridge remove`, the account stays
+   at the bridge) to choose again.
+2. Otherwise, of the first 8 bridges found announced (those at hubs the
+   wallet trusts come first, which discovery sorts), the wallet asks each
+   that is open, on its network and not reached over plain HTTP across a
+   network whether it already has an account there: a signed, read-only
+   `account` request, which a bridge answers with the account, or refuses
+   with a `declined` problem for a key it has none of, making none. The
+   first with an account, whatever it holds, is adopted again by
+   registering, which is idempotent for a key with an account. This is a
+   restore: no other bridge takes the place of the one holding the
+   account.
+3. Otherwise the best of those: at a hub the wallet trusts, then the
+   lowest `receive_fee` on 10,000 sat as its info says, ties at random.
+   The wallet registers there; if the bridge refuses (full, say), the next.
+
+The choice is deterministic but for ties, and not a random sample of the
+market: a bridge holds the owner's sats for good, and trying several to
+see which works would only reward one that has not failed yet. A bridge asked while down
+is not known to hold an account; one such restored is added by its URL
+(`bridge add`), as is a bridge for its owner alone, with `--pairing`.
+
 ## Accounts and apps
 
 Amounts are kept in msat. A wallet tops its account up by paying an
