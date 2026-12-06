@@ -127,6 +127,54 @@ describe("the web wallet's payment details", () => {
     }
   });
 
+  // Every call the view makes is one the web serves (the core's dispatch, the vaults' list, or the page's own folder calls),
+  // or a desktop-only call the view gates; a new view call the web does not serve fails here.
+  test("every call the view makes is served by the web, or desktop-only and gated in the view", async () => {
+    const src = async (file: string) => Bun.file(`src/${file}`).text();
+    const names = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map((m) => m[1]!);
+    const called = new Set<string>();
+    for await (const file of new Bun.Glob("*.{ts,tsx}").scan("src")) {
+      const text = await src(file);
+      for (const pattern of [/\.call(?:<[^()]*>)?\(\s*"([a-z0-9_]+)"/g, /useAnswer(?:<[^()]*>)?\(\s*"([a-z0-9_]+)"/g, /\bcall: "([a-z0-9_]+)"/g]) {
+        for (const name of names(text, pattern)) called.add(name);
+      }
+    }
+    // The patterns find the calls: a refactor that hides them from it must not make this test vacuous.
+    expect(called.size).toBeGreaterThan(100);
+
+    const worker = await Bun.file("../web/core/src/worker.rs").text();
+    const vaults = (await Bun.file("../web/core/src/vault/dispatch.rs").text()).split("const ALL")[1]!.split("];")[0]!;
+    const folder = (await src("web.tsx")).split("const folderCalls")[1]!.split("};")[0]!;
+    const served = new Set([...names(worker, /"([a-z0-9_]+)" (?:true|false) \(/g), ...names(vaults, /"([a-z0-9_]+)"/g), ...names(folder, /^\s+([a-z0-9_]+):/gm)]);
+
+    // Desktop-only: each is made only where the view gates it by `core.kind` or a cap, as the `gate` text in the file says.
+    const desktopOnly: { call: string; file: string; gate: string }[] = [
+      { call: "delete_wallet", file: "settings-device.tsx", gate: 'settings.tsx|core.kind === "desktop" ? <DeleteWallet />' },
+      { call: "reset_tor", file: "settings-device.tsx", gate: 'settings.tsx|core.kind === "desktop" && props.state.tor ? <ResetTor />' },
+      { call: "storage", file: "settings-device.tsx", gate: 'settings.tsx|core.kind === "desktop" ? <DeviceRows />' },
+      // Tor is off on the web (`caps.tor` false, so no Tor page), and its status is asked only while Tor is on.
+      { call: "tor_status", file: "settings.tsx", gate: 'settings.tsx|if (!on) return setStatus(null)' },
+    ];
+    // Vault calls the web core has yet to answer (the vaults' worker's): not gated, the view fails them as it does any refused call.
+    // Remove an entry when the web serves it: this test fails while a pending call is served.
+    const pending = ["paid_contract_quote", "open_paid_contract"];
+
+    for (const { call, file, gate } of desktopOnly) {
+      expect(called.has(call), `${call} is no longer called: drop it from the list`).toBe(true);
+      expect(served.has(call), `${call} is served by the web: drop it from the list`).toBe(false);
+      expect(await src(file)).toContain(`"${call}"`);
+      const [gateFile, text] = gate.split("|") as [string, string];
+      expect(await src(gateFile), `${call} must be gated by ${text}`).toContain(text);
+    }
+    for (const call of pending) {
+      expect(called.has(call)).toBe(true);
+      expect(served.has(call), `${call} is served by the web now: drop it from pending`).toBe(false);
+    }
+    const allowed = new Set([...desktopOnly.map((d) => d.call), ...pending]);
+    const unserved = [...called].filter((call) => !served.has(call) && !allowed.has(call)).sort();
+    expect(unserved, "calls the view makes that the web core does not answer").toEqual([]);
+  });
+
   test("Save contact is shown only where contacts are", async () => {
     const page = await Bun.file("src/details.tsx").text();
     expect(page).toContain("activity.from && core.caps.contacts ? <SaveContact");

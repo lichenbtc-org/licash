@@ -999,6 +999,11 @@ fn donations_file() -> Result<Option<&'static str>, Failure> {
     Ok(matches!(storage_mode()?.as_ref(), Storage::Opfs(_)).then_some(SETTINGS))
 }
 
+/// [`now`] as the vault store counts it.
+fn unix_now() -> i64 {
+    i64::try_from(now()).unwrap_or(i64::MAX)
+}
+
 /// The time, in seconds since 1970.
 fn now() -> u64 {
     SystemTime::now()
@@ -1331,6 +1336,12 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         // What the hub serves now, as `add_hub` asks it: the web wallet's hubs
         // are never passed over for not having answered, so none is resting.
         "relearn_hub" true (url: String) => trust_hub(&url).await?;
+        // What the hub says of itself now, trusted or not, nothing kept.
+        "hub_says" false (url: String) => {
+            let wallet = w()?;
+            let url = hub_url(&url)?;
+            Hub::of(url.clone(), &wallet.hub_info(&url).await?, wallet.network())
+        };
         "hub_resting_ms" false (url: String) => { let _ = url; None::<u64> };
         "hub_answers_ms" false (url: String) => WORKER.with_borrow(|worker| worker.hub_answers_ms(&url));
         "fees_raised" false () => fees::raised(w()?.as_ref())?;
@@ -1513,13 +1524,14 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         };
         "move_to_licash" true () => {
             let wallet = w()?;
-            onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers()).await?
+            onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers(), unix_now()).await?
         };
         // The web wallet does not tell coins cashed out to itself from others:
-        // it moves the largest of all, as `move_to_licash` does.
+        // it moves the largest of all but those a vault will deposit, as
+        // `move_to_licash` does.
         "move_largest_to_licash" true () => {
             let wallet = w()?;
-            onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers()).await?
+            onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers(), unix_now()).await?
         };
         // The wallet's own address on Bitcoin, to cash notes out to: looked at
         // from now on, as for a Bitcoin code.
@@ -1545,6 +1557,8 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "pay_quote" false (code: String, amount_msat: Option<u64>) => ops::pay_quote(w()?.as_ref(), &code, amount_msat)?;
         // The web wallet pays at a hub the code names, never after a swap: one
         // way, through no provider.
+        "pay_fee" false (code: String, amount_msat: Option<u64>) =>
+            offers::fee(w()?.as_ref(), &code, amount_msat)?;
         "pay_offers" false (code: String, amount_msat: Option<u64>) =>
             offers::direct(ops::pay_quote(w()?.as_ref(), &code, amount_msat)?);
         "choose_pay_offer" false (code: String, amount_msat: Option<u64>, provider: String) => {

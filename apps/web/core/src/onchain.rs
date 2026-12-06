@@ -370,15 +370,44 @@ pub fn count_coins<W: Wire>(wallet: &Wallet<W>, balance: &mut Balance) -> Result
     Ok(())
 }
 
+/// The coins vaults being opened will deposit, not reserved in the wallet for
+/// their funding yet: no move is to take them (the Android core's
+/// `opening_coins`). The opening only names its coin in the vault store;
+/// the wallet marks it spent once the funding is signed. Those older than an
+/// opening may take ([`holder::OPENS_WITHIN`], `now` in seconds), or given
+/// up, keep none. A build without vaults has none.
+#[cfg(feature = "vaults")]
+pub fn opening_coins<T: Transport>(wallet: &Wallet<T>, now: i64) -> Result<Vec<OutPoint>, Failure> {
+    use licash_contracts::holder::{self, Phase};
+    let all = holder::list(wallet.path()).map_err(|e| Failure::failed(format!("{e:#}")))?;
+    Ok(all
+        .iter()
+        .filter(|c| {
+            c.abandoned.is_none()
+                && c.phase < Phase::Funded
+                && now - c.created_at < holder::OPENS_WITHIN
+        })
+        .map(|c| c.deposit)
+        .collect())
+}
+
+#[cfg(not(feature = "vaults"))]
+pub fn opening_coins<T: Transport>(_: &Wallet<T>, _: i64) -> Result<Vec<OutPoint>, Failure> {
+    Ok(Vec::new())
+}
+
 /// Move the largest coin paid on Bitcoin, whole and alone, to notes: through
 /// the swap provider of `providers` that takes it for least, else at a hub
 /// trusted that takes deposits itself, broadcast through `chain`: the move,
-/// under way.
+/// under way. Never a coin a vault being opened will deposit
+/// ([`opening_coins`] at `now`, in seconds).
 pub async fn move_to_licash<W: Wire>(
     wallet: &Wallet<W>,
     chain: &Esplora<W>,
     providers: &[String],
+    now: i64,
 ) -> Result<Activity, Failure> {
+    let opening = opening_coins(wallet, now)?;
     let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
     let hubs = wallet.hubs()?;
     let mut offers = Vec::new();
@@ -405,7 +434,7 @@ pub async fn move_to_licash<W: Wire>(
     let coin = wallet
         .silent_coins()?
         .into_iter()
-        .filter(|c| c.spending.is_none())
+        .filter(|c| c.spending.is_none() && !opening.contains(&c.outpoint))
         .max_by_key(|c| c.value)
         .ok_or(Failure::Insufficient {
             needed_msat: onchain_msat(least),
@@ -485,6 +514,31 @@ mod tests {
     fn asked_for_blocks(fake: &Fake) -> usize {
         let asked = fake.asked.lock().unwrap();
         asked.iter().filter(|p| p.starts_with("block/")).count()
+    }
+
+    #[test]
+    fn a_vault_being_opened_keeps_its_coin_from_a_move_until_it_is_funded_given_up_or_late() {
+        use licash_contracts::holder;
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&Fake::new(Chain::new(3)), &dir);
+        // No vault, no coin kept back.
+        assert!(opening_coins(&wallet, 1_000).unwrap().is_empty());
+        holder::seed_contract(wallet.path(), "https://hub.test", &Default::default()).unwrap();
+        let opening = holder::list(wallet.path()).unwrap();
+        let (deposit, began) = (opening[0].deposit, opening[0].created_at);
+        assert_eq!(opening[0].phase, licash_contracts::holder::Phase::Started);
+        assert_eq!(opening_coins(&wallet, began + 10).unwrap(), [deposit]);
+        // An opening older than it may take keeps none.
+        let late = began + holder::OPENS_WITHIN;
+        assert!(opening_coins(&wallet, late).unwrap().is_empty());
+        // Funded, its deposit is spent in the wallet's own record: no reserve here.
+        let file = rusqlite::Connection::open(wallet.path()).unwrap();
+        file.execute("UPDATE contracts SET phase = 5", []).unwrap();
+        assert!(opening_coins(&wallet, began + 10).unwrap().is_empty());
+        // Given up, none.
+        file.execute("UPDATE contracts SET phase = 0, abandoned = 'given up'", [])
+            .unwrap();
+        assert!(opening_coins(&wallet, began + 10).unwrap().is_empty());
     }
 
     #[tokio::test]
