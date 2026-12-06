@@ -50,6 +50,15 @@ than as many served would hold. It lets go of a client whose request head
 takes longer than 30 seconds, and refuses a request whose body is still
 arriving 60 seconds after its head.
 
+Wallets and connected apps running in a web page reach the bridge from
+another origin, so its API, deposits and Lightning Addresses answer any
+origin as the hub's do (see `docs/hub.md`): `Access-Control-Allow-Origin:
+*`, refusals included, no credentials, a preflight of a JSON POST answered
+before the limits above. Each request carries its signature in its body, and
+the bridge authorizes none by a cookie, a header or an address (the caller's
+address is only passed on to its hub, to be counted there). A reverse proxy in
+front of the bridge must pass these headers on and add none of its own.
+
 ### Owner and open bridges
 
 By default the bridge keeps one account, its owner's: the wallet that

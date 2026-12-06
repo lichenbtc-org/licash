@@ -198,7 +198,10 @@ impl IntoResponse for Failure {
 /// check at [`licash_serve::HEALTH`]: at most [`MAX_SERVING`] requests at
 /// once and [`MAX_DEPOSITING`] deposits besides, each served once its body
 /// arrived, one still arriving [`licash_serve::BODY_TIME`] after its head
-/// refused ([`licash_serve::shed`]).
+/// refused ([`licash_serve::shed`]). Readable by wallets and connected apps
+/// in a web page of any origin ([`licash_serve::for_browsers`]): each
+/// request carries its signature in its body, and none is authorized by a
+/// cookie, a header or an address.
 pub fn router<T: Transport + 'static>(bridge: Arc<Bridge<T>>) -> Router {
     let most_accounts = bridge.most_accounts().unwrap_or_else(|e| {
         tracing::warn!(error = %e, "its accounts uncounted: room kept for its most");
@@ -237,7 +240,9 @@ pub fn router<T: Transport + 'static>(bridge: Arc<Bridge<T>>) -> Router {
         "the bridge is too busy now",
     );
     let api = licash_serve::shed(api, MAX_SERVING, MAX_BODY, "the bridge is too busy now");
-    api.merge(deposits)
+    // Outermost, as the hub's: a preflight is answered before the limits,
+    // and every answer, a refusal's too, tells a page it may read it.
+    licash_serve::for_browsers(api.merge(deposits))
 }
 
 impl<T: Transport> Shared<T> {

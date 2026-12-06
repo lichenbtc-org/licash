@@ -1110,6 +1110,76 @@ async fn the_management_api_answers_signed_requests_once() {
 /// A deposit's body is read up to [`licash_bridge::DEPOSIT_BODY`]: a payment
 /// in notes of many inputs and outputs is larger than any other request,
 /// which is refused unread at a megabyte, as a deposit past its own limit.
+/// A wallet or a connected app in a web page of another origin is told it
+/// may post its JSON and read the answers, a refusal's too, of the
+/// management API, of deposits and of Lightning Addresses alike.
+#[tokio::test]
+async fn a_wallet_in_a_web_page_may_ask_and_read() {
+    let net = Net::with(Config {
+        public_url: Some("https://pay.test/".into()),
+        ..Config::default()
+    })
+    .await;
+    let app = licash_bridge::router(net.bridge.clone());
+    let origin = "https://wallet.example";
+    let ask = |request: axum::http::request::Builder, body: Body| {
+        let app = app.clone();
+        let request = request.header(header::ORIGIN, origin).body(body).unwrap();
+        async move { app.oneshot(request).await.unwrap() }
+    };
+    let allowed = |response: &axum::response::Response| {
+        assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    };
+    for path in [bridge::REGISTER, bridge::DEPOSIT] {
+        let preflight = ask(
+            Request::options(path)
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type"),
+            Body::empty(),
+        )
+        .await;
+        assert!(
+            preflight.status().is_success(),
+            "{path}: {}",
+            preflight.status()
+        );
+        allowed(&preflight);
+        let refused = ask(
+            Request::post(path).header(header::CONTENT_TYPE, "application/json"),
+            Body::from("not json"),
+        )
+        .await;
+        assert!(refused.status().is_client_error(), "{path}");
+        allowed(&refused);
+    }
+    let info = ask(Request::get(bridge::INFO), Body::empty()).await;
+    assert_eq!(info.status().as_u16(), 200);
+    allowed(&info);
+    // A Lightning Address's routes, whose payer's wallet may be a page too.
+    let pay = ask(Request::get("/.well-known/lnurlp/alice"), Body::empty()).await;
+    assert_eq!(pay.status().as_u16(), 200);
+    allowed(&pay);
+    let callback = ask(
+        Request::get("/lnurlp/alice/callback?amount=1000"),
+        Body::empty(),
+    )
+    .await;
+    allowed(&callback);
+    // Nothing is allowed with credentials, nor a header beyond JSON's.
+    let preflight = ask(
+        Request::options(bridge::REGISTER)
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "authorization"),
+        Body::empty(),
+    )
+    .await;
+    let headers = &preflight.headers();
+    assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS));
+    assert!(headers
+        .get(header::ACCESS_CONTROL_ALLOW_HEADERS)
+        .is_none_or(|allowed| !allowed.to_str().unwrap().contains("authorization")));
+}
+
 #[tokio::test]
 async fn a_deposit_is_read_larger_than_other_requests() {
     let net = Net::new(false).await;
