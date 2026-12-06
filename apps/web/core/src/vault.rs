@@ -338,7 +338,12 @@ pub async fn call(
         return None;
     }
     let gates = if dispatch::opens(method) {
-        Some(calls::gates(opfs, base.is_some()).await)
+        // The person's word that the data may be deleted, with the call.
+        let accepted = args["storage_risk_accepted"].as_bool() == Some(true);
+        Some(calls::Gates {
+            risk_accepted: accepted,
+            ..calls::gates(opfs, base.is_some()).await
+        })
     } else {
         None
     };

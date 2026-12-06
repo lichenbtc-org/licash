@@ -14,9 +14,11 @@
 //! changes a contract's course meanwhile waits for it.
 //!
 //! Safety gates stand inside [`Vaults::open`] ([`check`]): not in memory,
-//! none without a chain source, nor without storage the browser agreed to
-//! keep, nor where two tabs could drive one vault. That one the page's own
-//! lock covers: `apps/ui/src/web.tsx` holds the `licash-wallet` lock, never
+//! none without a chain source, nor where two tabs could drive one vault.
+//! Storage the browser has not promised to keep is refused with its own
+//! failure (`storage_not_kept`) unless the call says the person knows
+//! (`storage_risk_accepted`: the view asks, and calls again). A second
+//! tab is what the page's own lock covers: `apps/ui/src/web.tsx` holds the `licash-wallet` lock, never
 //! released, from the moment it starts the wallet's worker (a second tab is
 //! told Licash is open in another), which ends with the page, the worker with
 //! it. It is only absent where there are no Web Locks, which is refused.
@@ -56,6 +58,9 @@ pub struct Gates {
     pub locks: bool,
     /// The browser agreed to keep the origin's storage ([`persisted`]).
     pub persisted: bool,
+    /// The call said the person knows the browser may delete what the vault
+    /// is watched from (`storage_risk_accepted`): opened without that promise.
+    pub risk_accepted: bool,
 }
 
 /// Whether a vault may open under `gates`: refused, with why, if not.
@@ -73,11 +78,13 @@ pub fn check(gates: &Gates) -> Result<(), Failure> {
     if !gates.locks {
         return refuse("this browser has no Web Locks: a second tab could drive the same vault");
     }
-    if !gates.persisted {
-        return refuse(
-            "the browser did not agree to keep this wallet's data: vaults need storage it \
-             does not clear",
-        );
+    if !gates.persisted && !gates.risk_accepted {
+        // Its own kind, `storage_not_kept`, which the view asks the person
+        // about, and calls again with the risk accepted.
+        return Err(Failure::storage_not_kept(
+            "storage_not_kept: the browser has not promised to keep this wallet's data, which \
+             a vault is watched from",
+        ));
     }
     Ok(())
 }
@@ -786,6 +793,7 @@ mod background {
             chain,
             locks: has_locks(),
             persisted: opfs && chain && persisted().await,
+            risk_accepted: false,
         }
     }
 }
@@ -805,6 +813,7 @@ mod tests {
             chain: true,
             locks: true,
             persisted: true,
+            risk_accepted: false,
         }
     }
 
@@ -828,17 +837,58 @@ mod tests {
             ..open()
         })
         .contains("Web Locks"));
-        assert!(shut(Gates {
+        // Storage not promised kept: its own failure, unless the risk is
+        // accepted; the others stay refusals whatever is accepted.
+        let unkept = Gates {
             persisted: false,
             ..open()
+        };
+        let refused = check(&unkept).unwrap_err();
+        assert!(
+            matches!(refused, Failure::StorageNotKept { .. }),
+            "{refused}"
+        );
+        let json = refused.json();
+        assert_eq!(json["kind"], "storage_not_kept");
+        assert!(json["message"]
+            .as_str()
+            .unwrap()
+            .contains("storage_not_kept"));
+        assert!(check(&Gates {
+            risk_accepted: true,
+            ..unkept
         })
-        .contains("agree to keep"));
+        .is_ok());
+        for hard in [
+            Gates {
+                opfs: false,
+                ..unkept
+            },
+            Gates {
+                chain: false,
+                ..unkept
+            },
+            Gates {
+                locks: false,
+                ..unkept
+            },
+        ] {
+            let hard = Gates {
+                risk_accepted: true,
+                ..hard
+            };
+            assert!(
+                matches!(check(&hard).unwrap_err(), Failure::Invalid { .. }),
+                "{hard:?}"
+            );
+        }
         // Memory first, whatever else is wrong.
         let none = Gates {
             opfs: false,
             chain: false,
             locks: false,
             persisted: false,
+            risk_accepted: false,
         };
         assert!(says(none).contains("in memory"));
     }

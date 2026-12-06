@@ -72,6 +72,12 @@ pub enum Failure {
     },
     #[error("{reason}")]
     Failed { reason: String },
+    /// A vault not opened: the browser has not promised to keep the data it
+    /// is watched from, and the call did not say it may go on (the view asks
+    /// the person, and calls again with `storage_risk_accepted: true`).
+    #[cfg(feature = "vaults")]
+    #[error("{reason}")]
+    StorageNotKept { reason: String },
     #[error("hub {hub} keeps no note with a payment")]
     NoteUnkept { hub: String },
 }
@@ -85,6 +91,13 @@ impl Failure {
 
     pub fn unavailable(reason: impl ToString) -> Self {
         Self::Unavailable {
+            reason: reason.to_string(),
+        }
+    }
+
+    #[cfg(feature = "vaults")]
+    pub fn storage_not_kept(reason: impl ToString) -> Self {
+        Self::StorageNotKept {
             reason: reason.to_string(),
         }
     }

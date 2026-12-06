@@ -197,17 +197,23 @@ where
             answer(contract_fundable(denominations, notes, wanted), false)
         }
         "open_contract" => {
-            let (hub, blocks, max_price) =
-                args!(hub: String, blocks: Option<u32>, max_price: Option<u64>);
+            // `storage_risk_accepted` is read where the gates are ([`crate::vault::call`]).
+            let (hub, blocks, max_price, _) = args!(
+                hub: String,
+                blocks: Option<u32>,
+                max_price: Option<u64>,
+                storage_risk_accepted: Option<bool>
+            );
             opened(ctx, hub, Asked::Plain { blocks, max_price }).await
         }
         "open_chosen_contract" => {
-            let (hub, cap, blocks, max_price, coin) = args!(
+            let (hub, cap, blocks, max_price, coin, _) = args!(
                 hub: String,
                 cap: u64,
                 blocks: u32,
                 max_price: u64,
-                coin: Option<String>
+                coin: Option<String>,
+                storage_risk_accepted: Option<bool>
             );
             let asked = Asked::Chosen {
                 cap,
@@ -455,5 +461,19 @@ mod tests {
         assert!(!opens("contracts") && !opens("close_contract"));
         let error = ask("open_contract", json!({"hub": "x"})).await;
         assert!(error.is_err());
+        // The risk the person accepts is an argument of both, not an unknown one.
+        for (method, args) in [
+            (
+                "open_contract",
+                json!({"hub": "x", "storage_risk_accepted": true}),
+            ),
+            (
+                "open_chosen_contract",
+                json!({"hub": "x", "cap": 1, "blocks": 1, "max_price": 1, "storage_risk_accepted": true}),
+            ),
+        ] {
+            let error = ask(method, args).await.unwrap_err().to_string();
+            assert!(!error.contains("unknown field"), "{method}: {error}");
+        }
     }
 }
