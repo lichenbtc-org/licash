@@ -37,7 +37,9 @@ pub struct Background {
     providers_due: Option<Instant>,
     warm_due: Option<Instant>,
     finding_providers: bool,
-    contracting: bool,
+    /// A thread is carrying on with the vaults, or opening one
+    /// ([`Host::open_early`]): no other starts meanwhile.
+    pub(crate) contracting: bool,
 }
 
 /// How long a wait for the mailbox's relays to push lasts at most.

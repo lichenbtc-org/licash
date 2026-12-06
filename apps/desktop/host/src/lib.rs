@@ -27,15 +27,15 @@ pub use log::Log;
 use std::{
     fs::File,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
-    time::Instant,
+    sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
+    time::{Duration, Instant},
 };
 
 use licash_chain_client::Source;
 use licash_mobile::{
-    wallet_exists, Activity, AppTerms, ChainSource, ContractRange, ContractTerms, DisputeTrial,
-    Fees, Kind, LicashError, LnurlPay, MoveQuote, Network, PayoutQuote, Scan, TopUpRules,
-    TorClient, Wallet,
+    wallet_exists, Activity, AppTerms, ChainSource, Contract, ContractRange, ContractTerms,
+    DisputeTrial, Fees, Kind, LicashError, LnurlPay, MoveQuote, Network, PayoutQuote, Scan,
+    TopUpRules, TorClient, Wallet,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -112,6 +112,8 @@ struct Open {
 /// The desktop wallet's host, over one directory, which no other host
 /// holds while it lives.
 pub struct Host {
+    /// Itself, for what a call carries on after it answered ([`Host::open_early`]).
+    this: Weak<Host>,
     dir: PathBuf,
     _lock: File,
     open: Mutex<Option<Arc<Open>>>,
@@ -354,7 +356,8 @@ impl Host {
             }
             std::fs::TryLockError::Error(e) => invalid(format!("{}: {e}", dir.display())),
         })?;
-        let host = Arc::new(Self {
+        let host = Arc::new_cyclic(|this| Self {
+            this: this.clone(),
             dir,
             _lock: lock,
             open: Mutex::default(),
@@ -728,6 +731,66 @@ impl Host {
         answered
     }
 
+    /// Open a vault, which takes minutes, without holding its call: `run`
+    /// opens it on a thread, and the call answers with its record once it
+    /// is in the wallet's file (`seen` lists the records), or with why `run`
+    /// failed before that. What `run` does after goes on, its progress in
+    /// the records of `contracts` as the driver steps, and its failure as
+    /// the driver records it. One at a time, and none while the rounds carry
+    /// on with the vaults: the opening would wait on them with nothing in
+    /// the file to answer with.
+    fn open_early(
+        &self,
+        seen: impl Fn() -> Result<Vec<Contract>, LicashError>,
+        run: impl FnOnce() -> Result<Contract, LicashError> + Send + 'static,
+    ) -> Result<Contract, LicashError> {
+        let known: Vec<String> = seen()?.into_iter().map(|c| c.id).collect();
+        {
+            let mut background = lock(&self.background);
+            if background.contracting {
+                return Err(LicashError::Invalid {
+                    reason: "a vault is being opened or carried on: wait for it".into(),
+                });
+            }
+            background.contracting = true;
+        }
+        let (sender, receiver) = mpsc::channel();
+        /// Frees the vaults' driving when the opening ends, even by a panic.
+        struct Driving(Weak<Host>);
+        impl Drop for Driving {
+            fn drop(&mut self) {
+                if let Some(host) = self.0.upgrade() {
+                    lock(&host.background).contracting = false;
+                    host.changed();
+                }
+            }
+        }
+        let driving = Driving(self.this.clone());
+        std::thread::spawn(move || {
+            let _driving = driving;
+            let _ = sender.send(run());
+        });
+        let answered = loop {
+            match receiver.recv_timeout(OPENING_LOOK) {
+                Ok(opened) => break opened,
+                Err(mpsc::RecvTimeoutError::Timeout) => match seen() {
+                    Ok(all) => {
+                        if let Some(found) = all.into_iter().find(|c| !known.contains(&c.id)) {
+                            break Ok(found);
+                        }
+                    }
+                    Err(e) => break Err(e),
+                },
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    break Err(LicashError::Failed {
+                        reason: "the opening stopped".into(),
+                    });
+                }
+            }
+        };
+        self.settled(answered)
+    }
+
     /// The settings changed, and the wallet opened again as they say.
     fn change(&self, changing: Changing) -> Result<(), Failure> {
         let _held = self.hold();
@@ -936,17 +999,29 @@ impl Host {
             ) => Ok::<_, LicashError>(licash_mobile::contract_fit(
                 range, blocks, coin, least_cap, inbound, dust, denominations, notes
             ));
+            // Answered once the opening is in the wallet's file, the rest of
+            // it going on ([`Host::open_early`]).
             "open_contract" false (hub: String, blocks: Option<u32>, max_price: Option<u64>) =>
-                self.settled(chain().and_then(|c| w.open_contract(c, hub, blocks, max_price)));
+                chain().and_then(|c| {
+                    let driver = w.clone();
+                    self.open_early(
+                        || w.contracts(),
+                        move || driver.open_contract(c, hub, blocks, max_price),
+                    )
+                });
             "open_chosen_contract" false (
                 hub: String,
                 cap: u64,
                 blocks: u32,
                 max_price: u64,
                 coin: Option<String>
-            ) => self.settled(
-                chain().and_then(|c| w.open_chosen_contract(c, hub, cap, blocks, max_price, coin))
-            );
+            ) => chain().and_then(|c| {
+                let driver = w.clone();
+                self.open_early(
+                    || w.contracts(),
+                    move || driver.open_chosen_contract(c, hub, cap, blocks, max_price, coin),
+                )
+            });
             "paid_contract_quote" false (
                 hub: String,
                 from: Option<String>,
@@ -1039,6 +1114,125 @@ impl Host {
     }
 }
 
+/// How often the wallet's file is looked in for an opening just started.
+const OPENING_LOOK: Duration = Duration::from_millis(250);
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A vault being opened, as the wallet's file lists it.
+    fn record(id: &str) -> Contract {
+        serde_json::from_value(json!({
+            "id": id, "hub": "http://hub", "state": {"type": "opening"}, "mock": false,
+            "cap": 1000, "covers_msat": 0, "price": 0, "funded": 0,
+            "funded_received": false, "paid_from": 0, "protects_until": 0,
+            "closes_at": 0, "funding": null, "created_at": 0, "step": null,
+            "transfer": null,
+        }))
+        .unwrap()
+    }
+
+    fn host(dir: &Path) -> Arc<Host> {
+        Host::new(dir, |_| {}).unwrap()
+    }
+
+    /// The opening is answered once it is in the file, while it goes on
+    /// holding the vaults' driving: another is refused meanwhile, and the
+    /// rounds start none. Its end frees them.
+    #[test]
+    fn an_opening_is_answered_once_stored_and_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = host(dir.path());
+        let file: Arc<Mutex<Vec<Contract>>> = Arc::default();
+        let (release, released) = mpsc::channel::<()>();
+        let ended = Arc::new(AtomicBool::new(false));
+        let (stored, finished) = (file.clone(), ended.clone());
+        let started = Instant::now();
+        let answered = host
+            .open_early(
+                || Ok(lock(&file).clone()),
+                move || {
+                    std::thread::sleep(Duration::from_millis(400));
+                    lock(&stored).push(record("aa"));
+                    // The garbling and the funding's depth: minutes.
+                    released.recv().unwrap();
+                    finished.store(true, Ordering::SeqCst);
+                    Ok(record("aa"))
+                },
+            )
+            .unwrap();
+        assert_eq!(answered.id, "aa");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(!ended.load(Ordering::SeqCst), "the opening goes on");
+        assert!(lock(&host.background).contracting);
+        let refused = host
+            .open_early(|| Ok(lock(&file).clone()), || Ok(record("bb")))
+            .unwrap_err();
+        assert!(matches!(refused, LicashError::Invalid { .. }), "{refused}");
+        assert_eq!(lock(&file).len(), 1, "the other opened nothing");
+
+        release.send(()).unwrap();
+        for _ in 0..100 {
+            if !lock(&host.background).contracting {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(ended.load(Ordering::SeqCst));
+        assert!(!lock(&host.background).contracting);
+    }
+
+    /// A failure before the opening is in the file is the call's.
+    #[test]
+    fn an_opening_failing_before_it_is_stored_fails_the_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = host(dir.path());
+        let revision = host.state().revision;
+        let failed = host
+            .open_early(
+                || Ok(Vec::new()),
+                || {
+                    Err(LicashError::Unavailable {
+                        reason: "no chain".into(),
+                    })
+                },
+            )
+            .unwrap_err();
+        assert!(
+            matches!(failed, LicashError::Unavailable { .. }),
+            "{failed}"
+        );
+        assert!(host.state().revision > revision, "the view asks again");
+        for _ in 0..100 {
+            if !lock(&host.background).contracting {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!lock(&host.background).contracting);
+    }
+
+    /// An opening that panics frees the driving too, and fails the call.
+    #[test]
+    fn an_opening_that_panics_frees_the_driving() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = host(dir.path());
+        let failed = host
+            .open_early(|| Ok(Vec::new()), || panic!("the driver broke"))
+            .unwrap_err();
+        assert!(matches!(failed, LicashError::Failed { .. }), "{failed}");
+        for _ in 0..100 {
+            if !lock(&host.background).contracting {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!lock(&host.background).contracting);
+    }
 }
