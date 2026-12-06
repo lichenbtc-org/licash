@@ -43,6 +43,13 @@ export interface Activity {
   code: string | null;
 }
 
+/** How automatic backups to a folder stand (Android's `AutoBackup`): where, when last written (ms) and why the last try failed. */
+export interface FolderBackup {
+  folder: string;
+  at: number | null;
+  problem: string | null;
+}
+
 /** One of the wallet's connections, as the Connections sheet lists it (after Android's). */
 export interface Connection {
   kind: "bitcoin" | "hub" | "relays" | "tor";
@@ -67,6 +74,8 @@ export interface HostState {
   incoming: Activity[];
   /** Where the vaults being protected stand on leaving (the desktop host only). */
   exits?: ContractExit[];
+  /** Automatic backups to a folder the person chose (the desktop host only); none while off. */
+  backup?: FolderBackup | null;
   /** Only what the person must act on: a connection not answering is in `connections`. */
   problem: string | null;
   connections: Connection[];

@@ -134,6 +134,7 @@ impl Host {
     pub fn round(self: &Arc<Self>) {
         let Some(open) = self.current() else { return };
         let w = &open.wallet;
+        self.auto_backup(&open);
         let mut problems = Vec::new();
         // Refreshes asked before this round began are answered by it.
         let asked = self.refreshes.load(Ordering::SeqCst);

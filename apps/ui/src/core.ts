@@ -45,6 +45,8 @@ export interface Capabilities {
    * and asks to be kept open during a forced close.
    */
   watchesClosed: boolean;
+  /** Automatic backups to a folder the person chooses (`start_backups`, `backup_again`, `stop_backups`; `HostState.backup`). */
+  backupFolder: boolean;
 }
 
 export interface Core {

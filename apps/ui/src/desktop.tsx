@@ -37,6 +37,7 @@ const core: Core = {
     holdings: true,
     receiveWays: true,
     watchesClosed: false,
+    backupFolder: true,
   },
   call: (method, args) => tauri.core.invoke("call", { method, args: args ?? {} }),
   watch: (listener) => watchers.watch(listener),

@@ -3,7 +3,7 @@
 // recoveries that claim for them. After Android's Protect.kt, Funding.kt,
 // Coverage.kt and Setup.kt; the words are Android's.
 
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useAnswer, useCore, useHostState } from "./app";
 import { MOCK, SETUP_TAKES, offerDeclined, openingOf, type Refused } from "./choose-logic";
@@ -18,6 +18,7 @@ import { Button, Entry, Field, Group, Info, Line, More, Problem, Qr, Say, Sheet,
 import { totalMsat } from "./home-logic";
 import { FirstCatchUp } from "./catching-up";
 import { KeepOpenBanner } from "./keep-open";
+import { AddHub } from "./setup";
 import { openBefore } from "./keep-open-logic";
 import { pageStore, readUnprotectedDismissed, useAdvanced } from "./prefs";
 import { useRouter } from "./router";
@@ -25,6 +26,7 @@ import { Phrase } from "./settings-backup";
 import { FIXED_PART, bitcoinLink, explorerAddressLink, sendSub } from "./send-logic";
 import {
   FIRST_DEPOSIT,
+  HUB_NO_ROOM,
   SETUP_STEPS,
   atBlock,
   balanceHub,
@@ -785,6 +787,18 @@ function Fund() {
   const code = useAnswer<Code>("bitcoin_code");
   const offer = useAnswer<ContractOffer | null>("contract_offer");
   const [offering, setOffering] = useState(false);
+  // Why a vault was not opened (said by its sheet), and another hub being looked for instead (Setup.kt `another`).
+  const [openFailed, setOpenFailed] = useState<string | null>(null);
+  const [another, setAnother] = useState(false);
+  const hubCount = hubs?.length ?? 0;
+  const [hubsBefore, setHubsBefore] = useState(hubCount);
+  // Another hub added: back to the funding.
+  useEffect(() => {
+    if (hubCount !== hubsBefore) {
+      setHubsBefore(hubCount);
+      setAnother(false);
+    }
+  }, [hubCount]);
   // The protection offered for the bitcoin that arrived, if a vault takes a coin of it whole.
   const fits = useFitting(offer?.type === "quoted" ? offer.quote : null);
   const offered = !!fits && fits.length > 0;
@@ -833,6 +847,7 @@ function Fund() {
       )}
     </>
   );
+  if (another) return <AddHub title="Another hub" onDone={() => setAnother(false)} back={() => setAnother(false)} />;
   return (
     <main class="page" data-testid="vaults-fund">
       <TopBar title="Set up your vault" back={() => router.pop()}>
@@ -873,6 +888,12 @@ function Fund() {
                   onClick={() => (offered ? setOffering(true) : router.push({ page: "vaults", sub: "protect" }))}
                   testid="open-vault-now"
                 />
+                {at === stage && openFailed ? (
+                  <>
+                    <Problem title="Couldn't open it" failure={{ kind: "failed", message: openFailed }} />
+                    {openFailed === HUB_NO_ROOM ? <Button label="Use another hub" kind="text" onClick={() => setAnother(true)} testid="another-hub" /> : null}
+                  </>
+                ) : null}
                 {at === stage && !offered ? <Button label="See it" kind="text" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="see-bitcoin" /> : null}
               </div>
             ) : null}
@@ -887,7 +908,7 @@ function Fund() {
       ) : (
         <Button label={at === "opening" ? "Go to my wallet" : "Not now"} kind="text" onClick={() => router.home()} testid="funding-hide" />
       )}
-      {offering && offer?.type === "quoted" ? <OfferSheet q={offer.quote} verb="Open" close={() => setOffering(false)} /> : null}
+      {offering && offer?.type === "quoted" ? <OfferSheet q={offer.quote} verb="Open" close={() => setOffering(false)} failed={setOpenFailed} /> : null}
     </main>
   );
 }

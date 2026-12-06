@@ -84,6 +84,20 @@ The same as on Android: the wallet's keys and what it holds on Bitcoin,
 but not its balance at hubs (notes), which only a backup holds. Two
 copies of one wallet running at once can lose money.
 
+## Backups
+
+Settings, Backup offers the recovery words, an automatic backup to a folder, the backup as files to save by hand (Encrypted backup) and one file of everything (Backup file).
+
+**Automatic backup** writes what Android's does (`licash_mobile`'s `prepare_backup`, the same format) into a folder the person chooses in the system's folder dialog (the app's `choose_folder` command; the view never names a path). The host writes the files; `start_backups`, `backup_again` and `stop_backups` are its calls, and the state's `backup` (folder, time of the last backup in ms, problem) is what the view shows.
+
+- The files go in `Licash-<id>` inside the chosen folder (or in the chosen folder itself if it is named so). `<id>` comes from the seed and the network and tells nothing of the wallet.
+- A snapshot is `s-<generation>-<writer>.lcb`; the newest three of this install are kept, older ones are deleted once a newer one is whole. A large contract state is `b-<name>.lcb`, kept while any snapshot names it. Each file is written once under a temporary name (`.part`), renamed, and checked for its length; a sync tool never sees one in part. Snapshots of other installs of the wallet are never deleted.
+- When: right after the folder is chosen and on Back up now; then, on each round (every 20 s), once the wallet has changed and rested 30 seconds, or 5 minutes after the first change at the latest. With no change, an hourly look, which writes one only if the last is a day old or gone from the folder. After a failure, none is tried for 5 minutes.
+- A folder that is gone is not made again, and one that cannot be written fails the backup: the Backup page then says "Failing: <why>", the last time that worked stays, and the next backup that works clears it. The wallet carries on either way.
+- Turn off stops further backups and forgets the folder; the files in it stay.
+
+What is kept, in `desktop.json`: `backup_folder` (the path) and `backup_at` (ms). Both absent, as in the settings of a version before this one, or of a wallet whose person never chose a folder: off, and nothing is written anywhere. The folder is recorded before the first backup is written. A desktop upgrading finds no folder chosen, and stays that way until the person chooses one. The web page has no such folder (`backupFolder` is false there).
+
 ## Building
 
 ```sh

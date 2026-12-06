@@ -61,6 +61,29 @@ fn keep_open(state: tauri::State<'_, KeepOpen>, on: bool) {
     state.set(on);
 }
 
+/// A folder the person picks, in the system's own dialog: its path, or none
+/// if they cancel. The view's one use of the dialog plugin, which it cannot
+/// call by itself (no capability gives it the plugin's commands): the host
+/// writes the backups there (`start_backups`), the view never names a path
+/// of its own.
+#[tauri::command]
+async fn choose_folder(app: tauri::AppHandle) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (sender, picked) = tauri::async_runtime::channel::<Option<std::path::PathBuf>>(1);
+    app.dialog()
+        .file()
+        .set_title("Choose a folder for backups")
+        .pick_folder(move |folder| {
+            let _ = sender.try_send(folder.and_then(|f| f.into_path().ok()));
+        });
+    let mut picked = picked;
+    picked
+        .recv()
+        .await
+        .flatten()
+        .map(|path| path.display().to_string())
+}
+
 /// Close the app, as the person confirmed in the view after a close was held back.
 #[tauri::command]
 fn quit(app: tauri::AppHandle) {
@@ -312,6 +335,7 @@ fn start_logging(log: Arc<Log>) {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(KeepOpen::default())
         // A close asked while a forced close needs the app open is held back,
         // and the view asked to confirm it (`quit`).
@@ -345,7 +369,13 @@ fn main() {
             open_window(app)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![call, notify, keep_open, quit])
+        .invoke_handler(tauri::generate_handler![
+            call,
+            notify,
+            keep_open,
+            quit,
+            choose_folder
+        ])
         .run(tauri::generate_context!())
         .expect("the Licash window");
 }

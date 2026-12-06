@@ -57,7 +57,7 @@ import { unwatchedSays } from "./keep-open-logic";
 import { digits, percent, sat, shortHost } from "./format";
 import { Button, Info, Line, More, Problem, Say, Segmented, Sheet, Toggle } from "./parts";
 import { useRouter } from "./router";
-import { blockSeconds, blocksSpan, hubCover, type HubCover } from "./vault-logic";
+import { blockSeconds, blocksSpan, hubCover, openFailure, type HubCover } from "./vault-logic";
 import type { Contract, ContractQuote, ContractRange, DepositCoin, Holding } from "./types";
 
 // ---- Kept in this browser or webview, as the other prefs are ----
@@ -456,7 +456,7 @@ export function ChooseSheet(props: ChoosingProps & { title: string; dismiss: () 
  * accepted, or declined so it is not offered unasked again. None if no coin
  * is taken whole by a vault within its hub's range.
  */
-export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () => void }) {
+export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () => void; failed?: (why: string | null) => void }) {
   const { q } = props;
   const core = useCore();
   const router = useRouter();
@@ -467,6 +467,7 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () =
   const act = useAction();
   const range = q.range;
   const fits = useFitting(q);
+  const said = act.failure ? openFailure(act.failure.message) : null;
   if (!range || !fits || fits.length === 0) return null;
   const name = shortHost(q.hub);
   const cover = hubCover(q.hub, holdings?.find((h) => h.hub.replace(/\/+$/, "") === q.hub.replace(/\/+$/, "")), contracts ?? [], []);
@@ -485,12 +486,18 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () =
       chooseIntent={keepIntent}
       open={async (chosen, price) => {
         const opening = openingOf(q, price, chosen);
-        if ((await act.run(() => core.call(opening.call, opening.args))) !== undefined) {
+        // A refusal is told to the page behind as it comes, which keeps it (Android's `openFailed`) with what to do about it.
+        const refusing = (e: unknown): never => {
+          props.failed?.(openFailure(failureOf(e).message));
+          throw e;
+        };
+        props.failed?.(null);
+        if ((await act.run(() => core.call(opening.call, opening.args).catch(refusing))) !== undefined) {
           props.close();
           router.push({ page: "vaults" });
         }
       }}
-      problem={act.failure ? <Problem title="Couldn't open it" failure={act.failure} /> : null}
+      problem={act.failure ? <Problem title="Couldn't open it" failure={{ ...act.failure, message: said ?? act.failure.message }} /> : null}
       decline={() => {
         decline(q);
         props.close();

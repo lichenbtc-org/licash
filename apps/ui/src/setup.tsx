@@ -380,7 +380,7 @@ function FirstHub(props: { onDone: () => void }) {
 }
 
 /** Add a hub by its address, or one found announced. */
-export function AddHub(props: { onDone: () => void; back?: () => void; problem?: string | null }) {
+export function AddHub(props: { onDone: () => void; back?: () => void; problem?: string | null; title?: string }) {
   const core = useCore();
   const [url, setUrl] = useState("");
   const [added, setAdded] = useState<Hub[]>([]);
@@ -413,7 +413,7 @@ export function AddHub(props: { onDone: () => void; back?: () => void; problem?:
   return (
     <main class="page" data-testid="add-hub">
       {props.back ? (
-        <TopBar title="Choose a hub" back={props.back}>
+        <TopBar title={props.title ?? "Choose a hub"} back={props.back}>
           <Info title="Hubs" text={HUB_MEANS} />
         </TopBar>
       ) : (

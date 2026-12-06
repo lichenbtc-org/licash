@@ -126,7 +126,8 @@ export const state: HostState = {
     }
   ],
   "checking": false,
-  "revision": 7
+  "revision": 7,
+  "backup": null
 };
 export const history: Activity[] = [
   {

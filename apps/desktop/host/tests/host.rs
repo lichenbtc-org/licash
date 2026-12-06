@@ -557,6 +557,198 @@ fn a_backup_is_prepared_and_a_state_bundle_restores_elsewhere() {
     assert_eq!(hubs[0]["url"], net.url.as_str(), "{hubs}");
 }
 
+/// The files of the backups under `chosen`: in the folder of their own, by name.
+fn backup_files(chosen: &std::path::Path) -> Vec<String> {
+    let mut names = Vec::new();
+    for folder in std::fs::read_dir(chosen).unwrap() {
+        let folder = folder.unwrap().path();
+        assert!(
+            folder
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("Licash-"),
+            "{folder:?}"
+        );
+        for file in std::fs::read_dir(&folder).unwrap() {
+            names.push(file.unwrap().file_name().into_string().unwrap());
+        }
+    }
+    names.sort();
+    names
+}
+
+/// A folder chosen is written to at once, its snapshots rotated (the newest
+/// three stay), nothing in part is left, a round does not write one before
+/// the wallet rests, and it stops when the person says: the files stay.
+#[test]
+fn a_folder_chosen_is_backed_up_into_and_rotated_until_stopped() {
+    let net = Net::new();
+    let host = wallet_at(&net, "folder-backup");
+    let chosen = net.dir("synced");
+    std::fs::create_dir_all(&chosen).unwrap();
+    // Nothing is backed up before a folder is chosen: not by a round, not by a call.
+    assert!(host.state().backup.is_none());
+    host.round();
+    assert!(std::fs::read_dir(&chosen).unwrap().next().is_none());
+    let none = refused(&host, "backup_again", Value::Null);
+    assert!(
+        none["message"]
+            .as_str()
+            .unwrap()
+            .contains("no backup folder"),
+        "{none}"
+    );
+    let kept = std::fs::read_to_string(net.dir("folder-backup").join("desktop.json")).unwrap();
+    assert!(!kept.contains("backup_folder"), "{kept}");
+
+    let state = call(&host, "start_backups", json!({"path": chosen}));
+    assert_eq!(
+        state["backup"]["folder"],
+        chosen.to_str().unwrap(),
+        "{state}"
+    );
+    assert!(state["backup"]["at"].is_u64(), "{state}");
+    assert!(state["backup"]["problem"].is_null(), "{state}");
+    let first = backup_files(&chosen);
+    assert!(
+        first
+            .iter()
+            .any(|f| f.starts_with("s-") && f.ends_with(".lcb")),
+        "{first:?}"
+    );
+    assert!(first.iter().all(|f| !f.ends_with(".part")), "{first:?}");
+    // The folder is kept in the settings, with when it was last written.
+    let kept = std::fs::read_to_string(net.dir("folder-backup").join("desktop.json")).unwrap();
+    assert!(
+        kept.contains("backup_folder") && kept.contains("backup_at"),
+        "{kept}"
+    );
+
+    // A round at once writes none: the wallet has not rested.
+    host.round();
+    assert_eq!(backup_files(&chosen), first);
+
+    // Backing up again writes a new snapshot each time; only the newest three stay.
+    for _ in 0..4 {
+        call(&host, "backup_again", Value::Null);
+    }
+    let snapshots: Vec<_> = backup_files(&chosen)
+        .into_iter()
+        .filter(|f| f.starts_with("s-"))
+        .collect();
+    assert_eq!(snapshots.len(), 3, "{snapshots:?}");
+    assert!(
+        !snapshots.contains(&first[0]),
+        "the first snapshot is rotated out: {snapshots:?}"
+    );
+
+    // Stopped: off in the state and the settings; what was written stays.
+    let stopped = call(&host, "stop_backups", Value::Null);
+    assert!(stopped["backup"].is_null(), "{stopped}");
+    let kept = std::fs::read_to_string(net.dir("folder-backup").join("desktop.json")).unwrap();
+    assert!(!kept.contains("backup_folder"), "{kept}");
+    assert_eq!(
+        backup_files(&chosen)
+            .iter()
+            .filter(|f| f.starts_with("s-"))
+            .count(),
+        3
+    );
+    assert!(refused(&host, "backup_again", Value::Null)["message"].is_string());
+}
+
+/// A folder gone, or one that cannot be written, is said as a problem on
+/// the backup, not made again and not a crash; the wallet carries on, and
+/// the next backup into a folder that works clears it.
+#[test]
+fn a_folder_gone_or_unwritable_is_a_visible_problem_not_a_crash() {
+    let net = Net::new();
+    let host = wallet_at(&net, "folder-gone");
+    let chosen = net.dir("synced");
+    std::fs::create_dir_all(&chosen).unwrap();
+    call(&host, "start_backups", json!({"path": chosen}));
+
+    // Not a folder, or not a whole path: refused, the folder chosen stays.
+    for bad in [json!("relative/folder"), json!(net.dir("nowhere"))] {
+        let e = refused(&host, "start_backups", json!({"path": bad}));
+        assert_eq!(e["kind"], "invalid", "{e}");
+    }
+    assert_eq!(
+        host.state().backup.unwrap().folder,
+        chosen.to_str().unwrap()
+    );
+
+    // Gone: said, and not made again.
+    std::fs::remove_dir_all(&chosen).unwrap();
+    let e = refused(&host, "backup_again", Value::Null);
+    assert!(
+        e["message"].as_str().unwrap().contains("is not there"),
+        "{e}"
+    );
+    let backup = host.state().backup.unwrap();
+    assert!(backup.problem.unwrap().contains("is not there"));
+    assert!(backup.at.is_some(), "when it last worked stays");
+    assert!(!chosen.exists());
+    assert!(host.state().open);
+
+    // Back, but not to be written (a permission a sync tool or a drive may take away).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(&chosen).unwrap();
+        std::fs::set_permissions(&chosen, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let writable = std::fs::File::create(chosen.join("probe")).is_ok();
+        if !writable {
+            let e = refused(&host, "backup_again", Value::Null);
+            assert!(e["message"].is_string(), "{e}");
+            assert!(host.state().backup.unwrap().problem.is_some());
+            assert!(host.state().open);
+        }
+        let _ = std::fs::remove_file(chosen.join("probe"));
+        std::fs::set_permissions(&chosen, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    // Mended: the next backup works and the problem is gone.
+    call(&host, "backup_again", Value::Null);
+    let backup = host.state().backup.unwrap();
+    assert!(backup.problem.is_none(), "{backup:?}");
+    assert!(!backup_files(&chosen).is_empty());
+}
+
+/// What an installation of an earlier version and one that chose a folder
+/// each find when opened again: no folder in the settings is off, and a
+/// round writes nothing; a folder chosen is still chosen.
+#[test]
+fn backups_are_off_unless_a_folder_was_chosen_and_stay_chosen_when_opened_again() {
+    let net = Net::new();
+    let dir = net.dir("folder-upgrade");
+    let host = wallet_at(&net, "folder-upgrade");
+    drop(host);
+    // The settings of a version that knew no backup folder.
+    std::fs::write(
+        dir.join("desktop.json"),
+        "{\"chain\": null, \"tor\": false}",
+    )
+    .unwrap();
+    let (host, _) = start(&dir);
+    assert!(host.state().open);
+    assert!(host.state().backup.is_none());
+    host.round();
+    assert!(host.state().backup.is_none());
+
+    let chosen = net.dir("synced");
+    std::fs::create_dir_all(&chosen).unwrap();
+    call(&host, "start_backups", json!({"path": chosen}));
+    let at = host.state().backup.unwrap().at;
+    drop(host);
+    let (host, _) = start(&dir);
+    let backup = host.state().backup.expect("still chosen");
+    assert_eq!(backup.folder, chosen.to_str().unwrap());
+    assert_eq!(backup.at, at);
+}
+
 /// Bridges are listed, and one not reached is refused, nothing added.
 #[test]
 fn a_bridge_not_reached_is_refused_and_none_is_listed() {

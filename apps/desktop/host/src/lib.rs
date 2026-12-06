@@ -11,6 +11,7 @@
 mod backups;
 mod chain;
 mod connections;
+mod folder_backup;
 mod keeping;
 mod log;
 mod rounds;
@@ -19,6 +20,7 @@ use backups::NotInstalled;
 pub use backups::{Bundle, Prepared, Staged};
 pub use chain::{default_source, Chain};
 pub use connections::{Connection, Kind as ConnectionKind, Reach};
+pub use folder_backup::FolderBackup;
 pub use keeping::Storage;
 pub use log::Log;
 
@@ -66,6 +68,8 @@ pub struct State {
     /// Counted up whenever what the wallet holds may have changed: the
     /// view then asks again for what it shows.
     pub revision: u64,
+    /// Automatic backups to a folder the person chose: none unless chosen.
+    pub backup: Option<FolderBackup>,
 }
 
 /// What the user chose, kept in `desktop.json` beside the wallet. Absent,
@@ -86,6 +90,14 @@ struct Settings {
     /// Absent, as in the settings of a wallet of an earlier version, or of
     /// one restored: not due, and nothing is suggested.
     words_due: bool,
+    /// The folder automatic backups are written to (`folder_backup.rs`), and
+    /// when one was last written, in ms. Absent, as in the settings of a
+    /// wallet of an earlier version: off, and nothing is written anywhere
+    /// until the person chooses a folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backup_folder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backup_at: Option<u64>,
 }
 
 /// The wallet open, and what it reads Bitcoin through.
@@ -122,6 +134,9 @@ pub struct Host {
     refreshes: std::sync::atomic::AtomicU64,
     /// What the rounds start on threads of their own ([`rounds::Background`]).
     background: Mutex<rounds::Background>,
+    /// When the wallet changed and a backup to the chosen folder was last
+    /// tried; held while one is made.
+    backup_clock: Mutex<folder_backup::Clock>,
     /// What the app logged, for the Settings page and its export.
     log: Arc<Log>,
 }
@@ -225,6 +240,13 @@ struct Making {
     chain: Option<String>,
     #[serde(default)]
     tor: bool,
+}
+
+/// What `start_backups` is asked: the folder chosen, as a path.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Folder {
+    path: String,
 }
 
 /// What `from_state_bundle` is asked: the bundle `export_state_bundle`
@@ -346,6 +368,7 @@ impl Host {
             health: Mutex::default(),
             refreshes: Default::default(),
             background: Mutex::default(),
+            backup_clock: Mutex::default(),
             log,
         });
         if wallet_exists(host.dir.display().to_string()) {
@@ -430,6 +453,21 @@ impl Host {
             "tor_status" => answer(lock(&self.tor).as_ref().map(|tor| tor.status())),
             // Settings' About and Advanced: what the host keeps, its log, a
             // wallet deleted, Tor started afresh.
+            // Automatic backups to a folder the person chose, as Android's
+            // Settings: the folder is named by the app (its own dialog).
+            "start_backups" => {
+                let Folder { path } = args_of(args)?;
+                self.start_backups(&path)?;
+                answer(self.state())
+            }
+            "backup_again" => {
+                self.backup_again()?;
+                answer(self.state())
+            }
+            "stop_backups" => {
+                self.stop_backups()?;
+                answer(self.state())
+            }
             "storage" => answer(self.storage()),
             "logs" => answer(self.recent_logs()),
             "export_logs" => answer(self.export_logs()),
@@ -541,9 +579,11 @@ impl Host {
 
     fn install(&self, wallet: Arc<Wallet>, chain: Option<Arc<Chain>>, tor: bool, checked: bool) {
         let network = wallet.network();
-        if let Some(ppm) = read_settings(&self.dir).ok().and_then(|s| s.renew_ppm) {
+        let settings = read_settings(&self.dir).ok();
+        if let Some(ppm) = settings.as_ref().and_then(|s| s.renew_ppm) {
             wallet.set_renew_limit(ppm);
         }
+        let backup = settings.as_ref().and_then(folder_backup::chosen);
         let shown = chain.as_ref().map(|c| c.shown());
         *lock(&self.open) = Some(Arc::new(Open {
             wallet,
@@ -553,7 +593,9 @@ impl Host {
         *lock(&self.learned) = None;
         *lock(&self.health) = Default::default();
         *lock(&self.background) = Default::default();
+        *lock(&self.backup_clock) = Default::default();
         self.update(|state| {
+            state.backup = backup;
             state.open = true;
             state.connections.clear();
             state.checking = false;
@@ -581,6 +623,7 @@ impl Host {
             tor: making.tor,
             renew_ppm: None,
             words_due: making.words.is_none(),
+            ..Settings::default()
         };
         let tor = match settings.tor {
             true => Some(self.tor_client()?),
@@ -626,6 +669,7 @@ impl Host {
             tor,
             renew_ppm: None,
             words_due: false,
+            ..Settings::default()
         };
         write_settings(&self.dir, &settings)?;
         if let Err(NotInstalled { error, partial }) = install(self) {

@@ -100,6 +100,7 @@ fn the_view_reads_what_the_host_answers() {
         }),
         incoming: vec![activity()],
         exits: vec![],
+        backup: None,
         problem: Some("the mailbox: unreachable".into()),
         connections: vec![
             Connection {

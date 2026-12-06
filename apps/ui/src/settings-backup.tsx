@@ -5,7 +5,8 @@
 
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
-import { useCore } from "./app";
+import { AutoBackupSheet, autoBackupState } from "./auto-backup";
+import { useCore, useHostState } from "./app";
 import { PasswordFields, validPassword } from "./browser-controls";
 import { PickFile, readFile, saveFile } from "./files";
 import { Actions, Button, Entry, Group, Problem, Say, Sheet, TopBar } from "./parts";
@@ -16,12 +17,14 @@ export const when = (seconds: number) => new Date(seconds * 1000).toLocaleString
 
 export function Backup() {
   const core = useCore();
-  const [sheet, setSheet] = useState<"words" | "file" | "files" | null>(null);
+  const [sheet, setSheet] = useState<"words" | "file" | "files" | "auto" | null>(null);
+  const backup = useHostState()?.backup;
   return (
     <>
       <Group>
         {/* As Android's page: words, the backup kept by itself (here, the encrypted one), the file as of now; no glyphs. */}
         <Entry title="Recovery words" sub="Your keys, on paper" onClick={() => setSheet("words")} testid="backup-words" />
+        {core.caps.backupFolder ? <Entry title="Automatic backup" sub={autoBackupState(backup)} onClick={() => setSheet("auto")} testid="backup-auto" /> : null}
         {core.caps.backupFiles ? (
           <>
             <Entry title="Encrypted backup" sub="Everything, encrypted with your words" onClick={() => setSheet("files")} testid="backup-files" />
@@ -32,6 +35,7 @@ export function Backup() {
       {sheet === "words" ? <Phrase close={() => setSheet(null)} /> : null}
       {sheet === "file" ? <BackupFile close={() => setSheet(null)} /> : null}
       {sheet === "files" ? <EncryptedBackup close={() => setSheet(null)} /> : null}
+      {sheet === "auto" ? <AutoBackupSheet close={() => setSheet(null)} /> : null}
     </>
   );
 }

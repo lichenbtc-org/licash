@@ -321,6 +321,17 @@ export function suggestProtecting(c: HubCover, hub: Hub | undefined, dismissed: 
   return smallest !== null && c.missing >= smallest && (dismissed === null || c.missing > dismissed);
 }
 
+// ---- A vault not opened ----
+
+/** Said of a hub that opens no vault now (Format.kt `HUB_NO_ROOM`). */
+export const HUB_NO_ROOM = "This hub can't open new vaults right now. Try later, or use another hub.";
+
+/** The hub's refusals for want of room: its wallet short, its contracts as many as it takes, its openings too many. */
+const NO_ROOM = [/the hub's wallet funds [\d,]+ sat of a contract at most now/i, /the hub has [\d,]+ contracts live, its most/i, /too many openings (under way|signed and not funded)/i];
+
+/** Why a protection was not set up, `reason` as the wallet says it: a hub with no room for one said as that, and what to do about it (Format.kt `openFailure`). */
+export const openFailure = (reason: string): string => (NO_ROOM.some((r) => r.test(reason)) ? HUB_NO_ROOM : reason);
+
 // ---- A first vault: where it is paid from, and the funding guide ----
 
 /** Whether a vault protects or is being set up. */
