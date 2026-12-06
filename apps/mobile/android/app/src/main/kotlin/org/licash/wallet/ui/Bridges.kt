@@ -38,7 +38,6 @@ import org.licash.core.BridgeAccount
 import org.licash.core.BridgeApp
 import org.licash.core.BudgetPeriod
 import org.licash.core.ConnectedApp
-import org.licash.core.FoundBridge
 import org.licash.core.ImportSource
 import org.licash.core.ImportedNotes
 import org.licash.core.State
@@ -52,6 +51,10 @@ import org.licash.wallet.msatOf
 internal const val BRIDGES_MEANS =
     "A bridge keeps an account apps pay and are paid through over Nostr Wallet Connect, " +
         "topped up out of your notes. What it holds rests on its operator's word: keep little there."
+
+internal const val BRIDGE_CHOSEN =
+    "The wallet picks one at a hub you use when it can, else the cheapest, and keeps it. " +
+        "After a restore it looks for your earlier account first."
 
 private const val EXPORT_MEANS =
     "Freezes the bridge for good: it pays nothing out from then on, until its operator unfreezes it. " +
@@ -154,88 +157,47 @@ internal fun BridgesPage(engine: Engine, open: Bridge?, opened: (Bridge?) -> Uni
         }
     }
     error?.let { Problem(it) }
-    Group("Find a bridge") { FindBridges(engine, opened) }
-    Group("Add a bridge") { AddBridge(engine, opened) }
+    if (bridges?.isEmpty() == true) Group("Lightning account") { GetAccount(engine, opened) }
+    Group("Use a specific bridge") { AddBridge(engine, opened) }
     Group("Notes imported") { ImportedPage(engine) }
 }
 
-/** A bridge found on Nostr, in words: where it holds and how much at most. */
-internal fun foundWords(found: FoundBridge): String {
-    val at = "At ${name(found.hub)}" + if (found.trustedHub) ", a hub you use" else ", a hub you don't use"
-    val holds = found.maxBalanceMsat?.let { "holds ${msat(it)} at most" }
-    return listOfNotNull(at, holds).joinToString(" · ")
-}
-
 /**
- * The bridges announced on Nostr that keep an account for anyone, not
- * added yet, looked for once asked: those at hubs used first. A tap shows
- * one, and adds it once the owner says so, opening its page.
+ * The wallet's own choice of a bridge, kept: the one it has already, else the
+ * one it holds an account at (after a restore), else a cheap one at a hub
+ * used. Offered while there is none; the sheet says what a bridge is first,
+ * and the bridge's page opens once it is chosen.
  */
 @Composable
-private fun FindBridges(engine: Engine, added: (Bridge) -> Unit) {
+private fun GetAccount(engine: Engine, added: (Bridge) -> Unit) {
     val scope = rememberCoroutineScope()
-    var found by remember { mutableStateOf<List<FoundBridge>?>(null) }
-    var looking by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    // The one picked, in its sheet, until it is added; `adding` while it is.
-    var picked by remember { mutableStateOf<FoundBridge?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    var addError by remember { mutableStateOf<String?>(null) }
     val feel = rememberFeel()
-    val lookWait = rememberWait(looking)
-    val addWait = rememberWait(adding)
-    fun look() {
-        looking = true
-        error = null
-        scope.launch {
-            engine.findBridges().onSuccess { found = it }.onFailure { error = explain(it) }
-            looking = false
-        }
+    TextButton(onClick = { asking = true }, modifier = Modifier.testTag("adopt-bridge")) {
+        Text("Get a Lightning account")
     }
-    found?.forEachIndexed { i, f ->
-        if (i > 0) Divider()
-        Entry(f.name ?: name(f.url), Modifier.testTag("found-bridge"), sub = foundWords(f), onClick = { picked = f })
-    }
-    if (found?.isEmpty() == true) Entry("None found", tag = "no-bridge-found")
-    error?.let { Problem(it) }
-    TextButton(enabled = !looking, onClick = ::look, modifier = Modifier.testTag("find-bridges")) {
-        Text(if (looking) "Looking…" else if (found == null) "Find bridges" else "Look again")
-    }
-    Waited(lookWait, Modifier.padding(start = 12.dp))
-    picked?.let { f ->
-        Sheet(f.name ?: name(f.url), dismiss = { picked = null; addError = null }, dismissable = !adding) {
-            Text(
-                f.url,
-                modifier = Modifier.padding(bottom = 8.dp).testTag("found-bridge-url"),
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Line("Hub", name(f.hub) + if (f.trustedHub) "" else " (not yours)")
-            f.maxBalanceMsat?.let { Line("Holds at most", msat(it)) }
-            f.maxPaymentMsat?.let { Line("Pays at most", msat(it)) }
+    if (asking) {
+        Sheet("Get a Lightning account", dismiss = { asking = false; error = null }, dismissable = !choosing) {
             Say(BRIDGES_MEANS)
+            Say(BRIDGE_CHOSEN)
             BigButton(
-                if (adding) "Adding…" else "Add bridge",
-                Modifier.fillMaxWidth().testTag("add-found-bridge"),
-                busy = adding,
+                if (choosing) "Choosing…" else "Choose a bridge for me",
+                Modifier.fillMaxWidth().testTag("adopt-bridge-confirm"),
+                busy = choosing,
             ) {
-                adding = true
-                addError = null
+                choosing = true
+                error = null
                 scope.launch {
-                    engine.addBridge(f.url, null, false)
-                        .onSuccess {
-                            picked = null
-                            found = found?.filter { it.url != f.url }
-                            feel.confirm()
-                            added(it)
-                        }
-                        .onFailure { addError = explain(it); feel.reject() }
-                    adding = false
+                    engine.adoptBridge()
+                        .onSuccess { asking = false; feel.confirm(); added(it) }
+                        .onFailure { error = explain(it); feel.reject() }
+                    choosing = false
                 }
             }
-            Waited(addWait)
-            addError?.let { Problem(it) }
+            Waited(rememberWait(choosing))
+            error?.let { Problem(it) }
         }
     }
 }

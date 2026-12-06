@@ -826,7 +826,7 @@ async fn outlasts_and_reaches(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     mark(since, "hubs found, cashed out");
     visited(eco, phone).await?;
     mark(since, "paid at hub2");
-    found_bridges(eco, phone).await?;
+    adopted_bridge(phone).await?;
     bridged(eco, phone).await?;
     mark(since, "bridges");
     restored(phone, hub, &silent).await?;
@@ -1182,20 +1182,21 @@ async fn handed_to_device(
     Ok(())
 }
 
-/// The open bridge announced on the stack's relay, found from Connected
-/// apps at the URL it answers at, to add from its sheet. Not added: the
-/// bridge for its owner alone is, below.
-async fn found_bridges(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
+/// The wallet chooses the open bridge announced on the stack's relay
+/// itself, from Connected apps: its page opens, an empty account. Forgotten
+/// again, as the bridge for its owner alone is added below.
+async fn adopted_bridge(phone: &Phone) -> anyhow::Result<()> {
     phone.tap("Settings").await?;
     phone.tap_id("bridges").await?;
-    let find = phone.scroll_to_id("find-bridges").await?;
-    phone.tap_view(&find).await?;
-    phone.by_id("found-bridge", 120).await?;
-    phone.tap_id("found-bridge").await?;
-    phone.tagged("found-bridge-url", eco.bridge(), 10).await?;
-    phone.by_id("add-found-bridge", 10).await?;
-    phone.back().await?;
-    phone.gone("add-found-bridge", 10).await?;
+    let get = phone.scroll_to_id("adopt-bridge").await?;
+    phone.tap_view(&get).await?;
+    phone.tap_id("adopt-bridge-confirm").await?;
+    phone.tagged("bridge-balance", "0 sat", 120).await?;
+    let remove = phone.scroll_to_id("remove-bridge").await?;
+    phone.tap_view(&remove).await?;
+    phone.tap_id("confirm").await?;
+    // Back at the bridges' page, which offers the account again.
+    phone.by_id("adopt-bridge", 30).await?;
     phone.tap("Back").await?;
     phone.back_to("receive").await?;
     Ok(())

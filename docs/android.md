@@ -557,14 +557,17 @@ Android 12 present and read the code over NFC, with no Bluetooth.
 
 Settings, "Connected apps", keeps accounts at NWC bridges
 ([docs/bridge.md](bridge.md)), for apps to pay and be paid through Nostr
-Wallet Connect: a bridge found on Nostr, or added by its URL, with the
-pairing code its operator printed if it is its owner's only; one of plain
-HTTP across a network only with "Allow plain HTTP" turned on. "Find
-bridges" lists the bridges open to anyone announced on the relays the hubs
-name and the default ones, at a URL that answers as the key that announced
-them, not added yet, those at hubs you use first; those reached over plain
-HTTP across a network are left out. A tap shows one, and "Add bridge" adds
-it. Each bridge's page shows the
+Wallet Connect. While there is none, "Get a Lightning account" has the
+wallet choose a bridge itself, after saying what a bridge is (custodial:
+what it holds rests on its operator's word): the one it has an account at
+already, found first after a restore; else the best of the open bridges
+announced on the relays the hubs name and the default ones, at a hub you
+use when it can, else the lowest fee. It keeps the one chosen and opens
+its page; those reached over plain HTTP across a network are left out
+([docs/bridge.md](bridge.md#how-a-wallet-chooses-a-bridge)). "Use a
+specific bridge" adds one by its URL instead, with the pairing code its
+operator printed if it is its owner's only; one of plain HTTP across a
+network only with "Allow plain HTTP" turned on. Each bridge's page shows the
 balance in sat, tops it up from the hub holding the most or withdraws to
 it, and sets the top-up rules (below so much, up to so much, at most so
 much a day, the most fee), which each sync applies after moving notes,

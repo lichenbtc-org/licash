@@ -6,7 +6,6 @@ import org.junit.Test
 import org.licash.core.Bridge
 import org.licash.core.BridgeApp
 import org.licash.core.BudgetPeriod
-import org.licash.core.FoundBridge
 import org.licash.core.ImportedNotes
 import org.licash.wallet.msatOf
 import org.licash.core.TopUpRules
@@ -80,14 +79,11 @@ class BridgesTest {
     }
 
     @Test
-    fun a_bridge_found_says_its_hub_whether_used_and_what_it_holds_at_most() {
-        fun found(trusted: Boolean, max: ULong?) =
-            FoundBridge("https://bridge.example", null, "https://hub.example.org", trusted, max, null, true)
-        assertEquals(
-            "At hub.example.org, a hub you use · holds 100,000.5 sat at most",
-            foundWords(found(true, 100_000_500uL)),
-        )
-        assertEquals("At hub.example.org, a hub you don't use", foundWords(found(false, null)))
+    fun the_account_offered_says_it_is_custodial_and_how_the_wallet_chooses() {
+        org.junit.Assert.assertTrue(BRIDGES_MEANS.contains("rests on its operator's word"))
+        org.junit.Assert.assertTrue(BRIDGE_CHOSEN.contains("at a hub you use"))
+        org.junit.Assert.assertTrue(BRIDGE_CHOSEN.contains("else the cheapest"))
+        org.junit.Assert.assertTrue(BRIDGE_CHOSEN.contains("After a restore"))
     }
 
     @Test

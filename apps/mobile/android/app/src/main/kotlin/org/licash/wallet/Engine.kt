@@ -64,7 +64,6 @@ import org.licash.core.ExportedNotes
 import org.licash.core.ExtraCode
 import org.licash.core.FeesRaised
 import org.licash.core.FolderFile
-import org.licash.core.FoundBridge
 import org.licash.core.FrozenHub
 import org.licash.core.Holding
 import org.licash.core.Hub
@@ -1725,12 +1724,13 @@ class Engine(context: Context) {
     suspend fun bridges(): Result<List<Bridge>> = io { local { it.bridges() } }
 
     /**
-     * The bridges announced on the relays its hubs name and on the default
-     * ones that keep an account for anyone, not added yet: those at its
-     * hubs first.
+     * The bridge the wallet chooses itself, kept: the one it has already, else
+     * one it holds an account at (after a restore), else the best announced on
+     * the relays its hubs name and on the default ones, at a hub it uses and of
+     * the lowest fee.
      */
-    suspend fun findBridges(): Result<List<FoundBridge>> = io {
-        local { it.findBridges(defaultRelays(it.network(), it.tor())) }
+    suspend fun adoptBridge(): Result<Bridge> = io {
+        local { it.adoptBridge(defaultRelays(it.network(), it.tor())) }
     }
 
     /** Add the bridge at `url`, with the pairing code its operator gave if it keeps only its owner's. */
