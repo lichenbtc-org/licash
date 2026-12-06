@@ -11,5 +11,20 @@
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "share_target": {
+    "action": ".",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  },
+  "file_handlers": [
+    {
+      "action": ".",
+      "accept": {
+        "application/vnd.licash.payment+json": [".licash"],
+        "application/octet-stream": [".licash"]
+      },
+      "launch_type": "single-client"
+    }
   ]
 }

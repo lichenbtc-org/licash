@@ -2,7 +2,8 @@
 // Bridges.kt), and the words of Send and Money.
 
 import { describe, expect, test } from "bun:test";
-import { MOST_FILES, isBackupFile, isBackupFolder, readBackupFolder, type Entry } from "../src/folder-read";
+import type { Core } from "../src/core";
+import { MOST_FILES, canReadFolder, chooseBackupFolder, isBackupFile, isBackupFolder, readBackupFolder, type Entry } from "../src/folder-read";
 import { SECRET_KEPT_MS, URI_COPIED, WORDS_COPIED, copySecret, type Board } from "../src/secret-copy";
 
 const file = (name: string, text: string): Entry => ({ kind: "file", name, getFile: async () => ({ size: text.length, arrayBuffer: async () => new TextEncoder().encode(text).buffer as ArrayBuffer }) });
@@ -29,6 +30,10 @@ describe("reading the folder the backups are kept in", () => {
   });
   test("the wallet's own folder picked itself", async () => {
     const own = dir("Licash-0123456789abcdef", file("s-1-ab12.lcb", "one"));
+    expect((await readBackupFolder(own, 1000)).map((f) => f.name)).toEqual(["s-1-ab12.lcb"]);
+  });
+  test("a wallet's own folder chosen holds no other's", async () => {
+    const own = dir("Licash-0123456789abcdef", file("s-1-ab12.lcb", "one"), dir("Licash-ffff", file("s-8-ab12.lcb", "deeper")));
     expect((await readBackupFolder(own, 1000)).map((f) => f.name)).toEqual(["s-1-ab12.lcb"]);
   });
   test("a file larger than the host takes is left", async () => {
@@ -76,4 +81,33 @@ describe("a secret copied", () => {
     expect(WORDS_COPIED).toContain("clear the clipboard by copying any other text");
     expect(URI_COPIED).toContain("Copied for a minute");
   });
+});
+
+describe("the folder chosen in the desktop app", () => {
+  const app = globalThis as { __TAURI__?: unknown };
+  const desktop = (calls: unknown[]): Core => ({ kind: "desktop", call: async (method: string, args: unknown) => (calls.push({ method, args }), [{ name: "s-1-ab12.lcb", base64: "b25l" }]) }) as unknown as Core;
+  test("is read by the host, by the path the dialog gave", async () => {
+    const asked: string[] = [];
+    app.__TAURI__ = { core: { invoke: async (c: string) => (asked.push(c), "/home/you/Sync") } };
+    const calls: unknown[] = [];
+    try {
+      expect(canReadFolder(desktop(calls))).toBe(true);
+      expect(await chooseBackupFolder(desktop(calls), 10)).toEqual([{ name: "s-1-ab12.lcb", base64: "b25l" }]);
+      expect(asked).toEqual(["choose_folder"]);
+      expect(calls).toEqual([{ method: "read_backup_folder", args: { path: "/home/you/Sync" } }]);
+    } finally {
+      delete app.__TAURI__;
+    }
+  });
+  test("a dialog cancelled reads nothing", async () => {
+    app.__TAURI__ = { core: { invoke: async () => null } };
+    const calls: unknown[] = [];
+    try {
+      expect(await chooseBackupFolder(desktop(calls), 10)).toBeNull();
+      expect(calls).toEqual([]);
+    } finally {
+      delete app.__TAURI__;
+    }
+  });
+  test("with no dialog (no app), none is offered", () => expect(canReadFolder(desktop([]))).toBe(false));
 });

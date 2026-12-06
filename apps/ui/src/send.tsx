@@ -6,6 +6,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
+import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
 import { FeeLine } from "./fee-sheet";
 import { highFee, invoiceFee, payoutFee, usualFeeMsat } from "./fees";
 import { PickFile } from "./files";
@@ -240,8 +241,14 @@ export function Send() {
         case "bitcoin":
           return payoutStep(scanned.address, scanned.amount ?? sats, scanned.amount !== null || sats !== null);
         case "payment": {
-          const taken = await core.call<Activity>("receive", { payment: pasted, trust: false });
-          return setStep({ at: "done", title: "Received", line: msat(taken.amount_msat) });
+          try {
+            const taken = await core.call<Activity>("receive", { payment: pasted, trust: false });
+            return setStep({ at: "done", title: "Received", line: msat(taken.amount_msat) });
+          } catch (e) {
+            // Delivered before: nothing went wrong, and nothing more is to be done (Send.kt `AlreadyHeld`).
+            if (alreadyReceived(failureOf(e))) return setStep({ at: "done", title: "Already received", line: ALREADY_RECEIVED });
+            throw e;
+          }
         }
       }
     });

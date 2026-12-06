@@ -131,6 +131,108 @@ fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     result
 }
 
+/// The most entries looked at in a folder read to restore from (Android's
+/// `MOST_BACKUP_FILES`): a folder with more is not one of backups.
+pub const READ_ENTRIES_MOST: usize = 4096;
+/// The most bytes of files read from it in all, as they go to the view whole.
+pub const READ_BYTES_MOST: u64 = 128 * 1024 * 1024;
+
+/// Whether `name` is a file of a backup: a snapshot or a state kept beside it.
+fn is_backup_file(name: &str) -> bool {
+    let Some(stem) = name
+        .strip_prefix("s-")
+        .or_else(|| name.strip_prefix("b-"))
+        .and_then(|rest| rest.strip_suffix(".lcb"))
+    else {
+        return false;
+    };
+    !stem.is_empty()
+        && stem
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Whether `name` is a wallet's backup folder, `Licash-<id>`.
+fn is_backup_folder(name: &str) -> bool {
+    name.strip_prefix("Licash-").is_some_and(|id| {
+        !id.is_empty()
+            && id
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    })
+}
+
+/// The backups of the folder `root` a person chose to restore from: the
+/// backup files in it, and in its folders named as a wallet's own
+/// (`Licash-<id>`, not deeper), each read whole. Nothing else is read: no
+/// file of another name, none larger than a backup's file is
+/// (`backup_file_most`), none that is a link (a link is followed to nothing,
+/// as the folder is the person's and a link in it may point anywhere). More
+/// than [`READ_ENTRIES_MOST`] entries, or [`READ_BYTES_MOST`] bytes of
+/// files, is no folder of backups: refused.
+pub(crate) fn read_folder(root: &Path) -> Result<Vec<Staged>, String> {
+    if !root.is_dir() {
+        return Err(format!("{} is not a folder", root.display()));
+    }
+    let most = backup_file_most();
+    let mut seen = 0usize;
+    let mut bytes = 0u64;
+    let mut out: Vec<Staged> = Vec::new();
+    // The folder's own files first, then those of the wallets' folders in it.
+    let mut folders = std::collections::VecDeque::from([(
+        root.to_owned(),
+        // A wallet's own folder, chosen itself, holds no other.
+        !root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_backup_folder),
+    )]);
+    while let Some((dir, deeper)) = folders.pop_front() {
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            seen += 1;
+            if seen > READ_ENTRIES_MOST {
+                return Err(format!(
+                    "The folder holds more than {READ_ENTRIES_MOST} files: choose the one the backups are in."
+                ));
+            }
+            let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+            if let (Ok(kind), Ok(name)) = (entry.file_type(), entry.file_name().into_string()) {
+                entries.push((name, kind, entry.path()));
+            }
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, kind, path) in entries {
+            if kind.is_dir() {
+                if deeper && is_backup_folder(&name) {
+                    folders.push_back((path, false));
+                }
+            } else if kind.is_file() && is_backup_file(&name) && !out.iter().any(|f| f.name == name)
+            {
+                let len = std::fs::metadata(&path)
+                    .map_err(|e| format!("{name}: {e}"))?
+                    .len();
+                if len > most {
+                    continue;
+                }
+                bytes += len;
+                if bytes > READ_BYTES_MOST {
+                    return Err(format!(
+                        "The backups in the folder are more than {} MB: choose the one the backups are in.",
+                        READ_BYTES_MOST / (1024 * 1024)
+                    ));
+                }
+                let content = std::fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
+                out.push(Staged {
+                    name,
+                    base64: STANDARD.encode(content),
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
 impl Host {
     /// A backup of `w` into `root`, if the wallet changed since the last or
     /// `force`.

@@ -88,6 +88,8 @@ What the app watches closed is what Android's background job watches (the vaults
 
 The app opens `bitcoin:`, `lightning:` and `licash:` links in Send, as Android's does (Tauri's deep-link plugin, `plugins.deep-link.desktop.schemes` in `tauri.conf.json`). The installers register the schemes (the Linux package's MIME types, Windows' registry, macOS's `CFBundleURLTypes`); for an AppImage, a portable build or `cargo install`, Settings, "Open payment links here" registers them on the person's tap, never at launch (macOS has only the installed app). A second launch with a link is handed to the running app (single-instance plugin: the wallet's directory is held by one), which shows its window and opens Send. A link that is not one of those three schemes is dropped.
 
+**Payment files.** `tauri.conf.json`'s `bundle.fileAssociations` registers `.licash` (a payment handed over as a file) with the installers. The system hands the path in the launch's arguments (Linux, Windows; a second launch's go to the running app by the single-instance plugin) or as a `file:` URL (macOS); `main.rs` keeps the newest path (`Files`, `file_of_args`, `file_of_urls`: a file named `*.licash` that exists) and the view takes its start with `take_file` (at most 1 MiB and a byte, the view names no path) and tells what it holds as the browser's `launchQueue` does (`handed.ts`): a payment opens Send, a wallet's backup is never restored by opening it, anything else is not a Licash file. Registering the type with the system, and a second launch, were not verified on a display.
+
 ## What the 24 words bring back
 
 The same as on Android: the wallet's keys and what it holds on Bitcoin,
@@ -101,6 +103,8 @@ Settings, Backup offers the recovery words, an automatic backup to a folder, the
 After "Create wallet", the page says "Wallet created, Back up your wallet", as Android's: the recovery words behind an entry, the automatic backup, and Later.
 
 **Automatic backup** writes what Android's does (`licash_mobile`'s `prepare_backup`, the same format) into a folder the person chooses in the system's folder dialog (the app's `choose_folder` command; the view never names a path). The host writes the files; `start_backups`, `backup_again` and `stop_backups` are its calls, and the state's `backup` (folder, time of the last backup in ms, problem) is what the view shows.
+
+**Restoring from that folder** (Restore, "Choose the backup folder"): the view takes the path from the same dialog and asks the host to read it (`read_backup_folder {path}`, answering `Staged[]` as `find_backup` takes them). The host reads only backup files (`s-<generation>-<writer>.lcb`, `b-<name>.lcb`) in that folder and in a `Licash-<id>` folder directly inside it (or the folder itself, if so named), none larger than `backup_file_most`, never through a link, at most 4096 entries and 128 MB in all; anything else in the folder is not read. Words and `find_backup` then go as for chosen files.
 
 - The files go in `Licash-<id>` inside the chosen folder (or in the chosen folder itself if it is named so). `<id>` comes from the seed and the network and tells nothing of the wallet.
 - A snapshot is `s-<generation>-<writer>.lcb`; the newest three of this install are kept, older ones are deleted once a newer one is whole. A large contract state is `b-<name>.lcb`, kept while any snapshot names it. Each file is written once under a temporary name (`.part`), renamed, and checked for its length; a sync tool never sees one in part. Snapshots of other installs of the wallet are never deleted.

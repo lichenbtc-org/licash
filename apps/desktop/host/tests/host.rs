@@ -999,3 +999,80 @@ fn the_words_of_a_wallet_made_here_are_due_until_shown() {
     );
     assert_eq!(call(&host, "words_due", Value::Null), json!(false));
 }
+
+/// Restoring from the backup's folder reads the backup files of the folder chosen and of a wallet's own
+/// folder in it, and nothing else: no other name, no link, none too large, no folder of too many entries.
+#[test]
+fn a_backup_folder_is_read_for_its_backup_files_only() {
+    let root = tempfile::tempdir().unwrap();
+    let chosen = root.path().join("Sync");
+    let own = chosen.join("Licash-0123abcd");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::create_dir_all(chosen.join("Photos")).unwrap();
+    std::fs::create_dir_all(own.join("Licash-ffff")).unwrap();
+    std::fs::write(own.join("s-2-ab12.lcb"), b"two").unwrap();
+    std::fs::write(own.join("s-1-ab12.lcb"), b"one").unwrap();
+    std::fs::write(own.join("notes.txt"), b"x").unwrap();
+    std::fs::write(own.join("s-9-ab12.lcb.part"), b"x").unwrap();
+    std::fs::write(own.join("Licash-ffff").join("s-8-ab12.lcb"), b"too deep").unwrap();
+    std::fs::write(chosen.join("Photos").join("s-7-ab12.lcb"), b"hidden").unwrap();
+    std::fs::write(chosen.join("b-ff.lcb"), b"blob").unwrap();
+    let outside = root.path().join("outside.lcb");
+    std::fs::write(&outside, b"secret").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, own.join("s-5-ab12.lcb")).unwrap();
+        std::os::unix::fs::symlink(root.path(), chosen.join("Licash-abc")).unwrap();
+    }
+    let (host, _) = start(&root.path().join("data"));
+    let read = call(&host, "read_backup_folder", json!({"path": chosen}));
+    let mut names: Vec<&str> = read
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["b-ff.lcb", "s-1-ab12.lcb", "s-2-ab12.lcb"],
+        "{read}"
+    );
+    let two = read
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "s-2-ab12.lcb")
+        .unwrap();
+    assert_eq!(two["base64"], "dHdv");
+
+    // The wallet's own folder, chosen itself.
+    let own_read = call(&host, "read_backup_folder", json!({"path": own}));
+    assert_eq!(own_read.as_array().unwrap().len(), 2, "{own_read}");
+
+    // Not a folder; and one of more entries than backups are.
+    assert!(
+        refused(&host, "read_backup_folder", json!({"path": outside}))["message"]
+            .as_str()
+            .unwrap()
+            .contains("not a folder")
+    );
+    let many = root.path().join("many");
+    std::fs::create_dir(&many).unwrap();
+    for i in 0..=licash_desktop::READ_ENTRIES_MOST {
+        std::fs::write(many.join(format!("f{i}.txt")), b"").unwrap();
+    }
+    assert!(
+        refused(&host, "read_backup_folder", json!({"path": many}))["message"]
+            .as_str()
+            .unwrap()
+            .contains("more than 4096")
+    );
+    // A folder with no backups reads none.
+    let empty = root.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    assert_eq!(
+        call(&host, "read_backup_folder", json!({"path": empty})),
+        json!([])
+    );
+}

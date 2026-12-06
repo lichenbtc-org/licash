@@ -9,6 +9,7 @@ import { useEffect, useState } from "preact/hooks";
 import { useCore } from "./app";
 import { ArrivedLine } from "./cheer";
 import { failureOf } from "./core";
+import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
 import { PickFile } from "./files";
 import { msat, parseSats, sat } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
@@ -106,7 +107,8 @@ export function Receive() {
             const taken = await core.call<Activity>("receive", { payment: text, trust: false });
             setFile({ said: `Received ${msat(taken.amount_msat)}` });
           } catch (e) {
-            setFile({ failure: failureOf(e) });
+            const failure = failureOf(e);
+            setFile(alreadyReceived(failure) ? { said: ALREADY_RECEIVED } : { failure });
           }
         }}
       />

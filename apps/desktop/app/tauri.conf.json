@@ -41,6 +41,15 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "fileAssociations": [
+      {
+        "ext": ["licash"],
+        "name": "Licash payment",
+        "description": "A Licash payment handed over as a file",
+        "mimeType": "application/vnd.licash.payment+json",
+        "role": "Viewer"
+      }
+    ],
     "macOS": {
       "entitlements": "Entitlements.plist"
     }

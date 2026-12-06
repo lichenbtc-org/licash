@@ -8,8 +8,9 @@ import type { HostState } from "../../src/types";
 import type { Scenario } from "./scenarios";
 import { scenarios } from "./scenarios";
 
-const from = (name: string, change: { caps?: Scenario["caps"]; state?: Partial<HostState>; answers?: () => Record<string, unknown>; script?: (page: Page) => Promise<void> }): Scenario => ({
+const from = (name: string, change: { tauri?: boolean; caps?: Scenario["caps"]; state?: Partial<HostState>; answers?: () => Record<string, unknown>; script?: (page: Page) => Promise<void> }): Scenario => ({
   caps: change.caps,
+  tauri: change.tauri,
   get state() {
     return { ...scenarios[name]!.state, ...change.state } as HostState;
   },
@@ -35,6 +36,7 @@ const fakeFolder = async (page: Page) => {
 export const scenariosU34: Record<string, Scenario> = {
   // Restore: the folder the backups are kept in, chosen, its files found by the wallet's own folder.
   "restore-folder": from("restore-file", {
+    caps: "web-vaults",
     script: async (page) => {
       await scenarios["restore-file"]!.script!(page);
       await fakeFolder(page);
@@ -43,8 +45,26 @@ export const scenariosU34: Record<string, Scenario> = {
       await page.getByText("2 files chosen").waitFor();
     },
   }),
+  // The desktop app: the system's dialog names the folder, the host reads it (the view makes no read of its own).
+  "restore-folder-desktop": from("restore-file", {
+    tauri: true,
+    answers: () => ({
+      read_backup_folder: [
+        { name: "s-00000000000000000002-ab12cd34.lcb", base64: btoa("snapshot 2") },
+        { name: "s-00000000000000000001-ab12cd34.lcb", base64: btoa("snapshot 1") },
+      ],
+    }),
+    script: async (page) => {
+      await scenarios["restore-file"]!.script!(page);
+      await page.getByTestId("restore-folder-pick").click();
+      await page.getByText("2 files chosen").waitFor();
+      const asked = await page.evaluate(() => JSON.stringify((window as unknown as { __invoked: unknown[] }).__invoked));
+      if (!asked.includes("choose_folder")) throw new Error("the dialog was not asked");
+    },
+  }),
   // A browser that cannot read a folder is not offered one.
   "restore-no-folder": from("restore-file", {
+    caps: "web-vaults",
     script: async (page) => {
       await page.evaluate(() => void delete (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker);
       await scenarios["restore-file"]!.script!(page);

@@ -58,6 +58,27 @@ export function arrived(link: string | null): void {
   for (const listener of listeners) listener();
 }
 
+/** A line to say once the wallet is open, of a file it was opened with that holds no payment (handed.ts). */
+export interface Notice {
+  text: string;
+  failed: boolean;
+}
+
+let notice: Notice | null = null;
+
+/** A file opened says `text`, once the wallet is open to say it. */
+export function noticed(text: string, failed: boolean): void {
+  notice = { text, failed };
+  for (const listener of listeners) listener();
+}
+
+/** The line that waits, taken. */
+export function takeNotice(): Notice | null {
+  const said = notice;
+  notice = null;
+  return said;
+}
+
 /** The link that waits, taken. */
 export function takeLink(): string | null {
   const link = pending;
@@ -71,12 +92,30 @@ export function onLink(listener: () => void): () => void {
   return () => void listeners.delete(listener);
 }
 
-/** What the page was opened with, if a link: read once, and out of the address so a reload does not open it again. */
+/**
+ * What a share to the page carries (the manifest's `share_target`, a GET):
+ * its text, or else its address, as Android's SEND takes EXTRA_TEXT. What it
+ * is, Send says as it does of a paste; none if empty or beyond what a payment is.
+ */
+export function sharedIn(search: string): string | null {
+  const params = new URLSearchParams(search);
+  for (const name of ["text", "url"]) {
+    const text = (params.get(name) ?? "").trim();
+    if (text && text.length <= SHARED_MOST && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) return text;
+  }
+  return null;
+}
+
+/** The most characters of a shared text: as much as a payment file is read (handed.ts `MOST_READ`). */
+const SHARED_MOST = 1 << 20;
+
+/** What the page was opened with, if a link or a share: read once, and out of the address so a reload does not open it again. */
 export function captureLaunchLink(location: Pick<Location, "search" | "href" | "pathname">, history: Pick<History, "replaceState" | "state">): void {
-  const link = linkInQuery(location.search);
-  if (new URLSearchParams(location.search).has("link")) {
-    const params = new URLSearchParams(location.search);
-    params.delete("link");
+  const params = new URLSearchParams(location.search);
+  const shared = ["link", "text", "url", "title"].some((name) => params.has(name));
+  const link = linkInQuery(location.search) ?? (params.has("link") ? null : sharedIn(location.search));
+  if (shared) {
+    for (const name of ["link", "text", "url", "title"]) params.delete(name);
     const rest = params.toString();
     history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}`);
   }

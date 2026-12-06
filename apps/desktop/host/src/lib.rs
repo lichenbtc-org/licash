@@ -20,7 +20,7 @@ use backups::NotInstalled;
 pub use backups::{Bundle, Prepared, Staged};
 pub use chain::{default_source, Chain};
 pub use connections::{Connection, Kind as ConnectionKind, Reach};
-pub use folder_backup::FolderBackup;
+pub use folder_backup::{FolderBackup, READ_ENTRIES_MOST};
 pub use keeping::Storage;
 pub use log::Log;
 
@@ -470,6 +470,13 @@ impl Host {
             "stop_backups" => {
                 self.stop_backups()?;
                 answer(self.state())
+            }
+            // Restoring from the automatic backup's folder (Android's "Find
+            // backup"): the app's own dialog names the folder, and only
+            // backup files in it (and a wallet's own folder in it) are read.
+            "read_backup_folder" => {
+                let Folder { path } = args_of(args)?;
+                answer(folder_backup::read_folder(std::path::Path::new(&path)).map_err(invalid)?)
             }
             "storage" => answer(self.storage()),
             "logs" => answer(self.recent_logs()),

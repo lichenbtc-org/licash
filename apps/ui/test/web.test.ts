@@ -153,6 +153,8 @@ describe("the web wallet's payment details", () => {
       { call: "reset_tor", file: "settings-device.tsx", gate: 'settings.tsx|core.kind === "desktop" && props.state.tor ? <ResetTor />' },
       // The web core keeps no sizes: About's Storage row there is the browser's own estimate, and the call is not made.
       { call: "storage", file: "settings-device.tsx", gate: 'settings-device.tsx|if (core.kind === "web") {' },
+      // The folder to restore from is read by the host in the desktop app; a browser reads it in the page (folder-read.ts).
+      { call: "read_backup_folder", file: "folder-read.ts", gate: 'folder-read.ts|if (core.kind === "desktop") {' },
       // Tor is off on the web (`caps.tor` false, so no Tor page), and its status is asked only while Tor is on.
       { call: "tor_status", file: "settings.tsx", gate: 'settings.tsx|if (!on) return setStatus(null)' },
     ];

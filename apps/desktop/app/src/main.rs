@@ -86,6 +86,9 @@ fn link_of(urls: &[Url]) -> Option<String> {
 /// A link arrived: kept for the view, which is told (it asks for it with
 /// `take_link`, and a view not loaded yet finds it there when it does).
 fn keep_link(app: &tauri::AppHandle, urls: &[Url]) {
+    if let Some(file) = file_of_urls(urls) {
+        return keep_file(app, file);
+    }
     let Some(link) = link_of(urls) else { return };
     *app.state::<Links>()
         .0
@@ -98,6 +101,71 @@ fn keep_link(app: &tauri::AppHandle, urls: &[Url]) {
 #[tauri::command]
 fn take_link(links: tauri::State<'_, Links>) -> Option<String> {
     links.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// The extension of a payment file, as Android's `sharePayment` names it.
+const PAYMENT_EXT: &str = "licash";
+
+/// The most bytes of a file handed to the app that the view takes, and one
+/// more so it can tell there is more: a payment is some kilobytes (Android's
+/// `MOST_READ`).
+const MOST_READ: u64 = 1 << 20;
+
+/// The file the app was opened with, until the view takes it (`take_file`): a
+/// path the system gave (never one the view names), the newest only.
+#[derive(Default)]
+struct Files(std::sync::Mutex<Option<PathBuf>>);
+
+/// Whether `path` is named as a payment file is.
+fn is_payment_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case(PAYMENT_EXT))
+}
+
+/// The payment file among a launch's arguments (Linux and Windows hand the
+/// path of a file opened with the app as one; the first is the program),
+/// relative to `cwd`: the last, if it is a file there.
+fn file_of_args(args: &[String], cwd: &Path) -> Option<PathBuf> {
+    args.iter()
+        .skip(1)
+        .filter(|arg| !arg.starts_with('-'))
+        .map(|arg| cwd.join(arg))
+        .rfind(|path| is_payment_file(path) && path.is_file())
+}
+
+/// The payment file among `urls` (macOS hands one as a `file:` URL): the last.
+fn file_of_urls(urls: &[Url]) -> Option<PathBuf> {
+    urls.iter()
+        .rev()
+        .filter(|url| url.scheme() == "file")
+        .filter_map(|url| url.to_file_path().ok())
+        .find(|path| is_payment_file(path) && path.is_file())
+}
+
+/// A file arrived: kept for the view, which is told.
+fn keep_file(app: &tauri::AppHandle, path: PathBuf) {
+    *app.state::<Files>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(path);
+    let _ = app.emit("file", ());
+}
+
+/// The start of the file the app was opened with (at most [`MOST_READ`] bytes
+/// and one more), if the view has not taken it yet. What it holds is for the
+/// view to say, as the browser's is.
+#[tauri::command]
+fn take_file(files: tauri::State<'_, Files>) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read as _;
+    let Some(path) = files.0.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)
+        .and_then(|file| file.take(MOST_READ + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Some(bytes))
 }
 
 /// Whether this computer opens the links with the app: "registered" or "not"
@@ -586,7 +654,10 @@ fn main() {
         // First, so a second launch (a link opened while the wallet runs) is handed to this one,
         // which one directory's lock would refuse otherwise: its link goes to the deep-link plugin
         // (the `deep-link` feature), and its window is shown.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            if let Some(file) = file_of_args(&args, Path::new(&cwd)) {
+                keep_file(app, file);
+            }
             show_main(app);
         }))
         .plugin(tauri_plugin_autostart::init(
@@ -595,6 +666,7 @@ fn main() {
         ))
         .plugin(tauri_plugin_deep_link::init())
         .manage(Links::default())
+        .manage(Files::default())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(KeepOpen::default())
@@ -639,6 +711,15 @@ fn main() {
                     keep_link(app.handle(), &urls);
                 }
             }
+            // Files: the one the app was opened with (a path in its arguments on Linux and
+            // Windows), and those macOS hands it, as the link's `file:` URLs.
+            {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let args: Vec<String> = std::env::args().collect();
+                if let Some(file) = file_of_args(&args, &cwd) {
+                    keep_file(app.handle(), file);
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -648,6 +729,7 @@ fn main() {
             quit,
             choose_folder,
             take_link,
+            take_file,
             links_state,
             register_links,
             background,
@@ -710,6 +792,81 @@ mod tests {
             ])),
             Some("bitcoin:bc1qnew".to_owned())
         );
+    }
+
+    /// An empty folder of this test's own, made afresh in the system's temporary one.
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("licash-app-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_payment_file_is_found_among_a_launchs_arguments_and_nothing_else() {
+        let dir = scratch("args");
+        std::fs::write(dir.join("pay.licash"), b"{}").unwrap();
+        std::fs::write(dir.join("LATER.LICASH"), b"{}").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+        std::fs::create_dir(dir.join("folder.licash")).unwrap();
+        let args = |list: &[&str]| list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        let cwd = dir.as_path();
+        // The first argument is the program, whatever it is named.
+        assert_eq!(file_of_args(&args(&["pay.licash"]), cwd), None);
+        assert_eq!(
+            file_of_args(&args(&["licash", "pay.licash"]), cwd),
+            Some(cwd.join("pay.licash"))
+        );
+        // Several: the last. The extension's case does not matter.
+        assert_eq!(
+            file_of_args(&args(&["licash", "pay.licash", "LATER.LICASH"]), cwd),
+            Some(cwd.join("LATER.LICASH"))
+        );
+        // Not another name, a folder, a missing file, an option, a link.
+        assert_eq!(file_of_args(&args(&["licash", "notes.txt"]), cwd), None);
+        assert_eq!(file_of_args(&args(&["licash", "folder.licash"]), cwd), None);
+        assert_eq!(file_of_args(&args(&["licash", "gone.licash"]), cwd), None);
+        assert_eq!(file_of_args(&args(&["licash", "--pay.licash"]), cwd), None);
+        assert_eq!(file_of_args(&args(&["licash", "bitcoin:bc1q"]), cwd), None);
+        // An absolute path is itself, wherever the launch was.
+        let absolute = cwd.join("pay.licash").display().to_string();
+        assert_eq!(
+            file_of_args(&args(&["licash", &absolute]), Path::new("/")),
+            Some(cwd.join("pay.licash"))
+        );
+    }
+
+    #[test]
+    fn a_payment_file_is_found_among_the_urls_macos_hands_over() {
+        let dir = scratch("urls");
+        let file = dir.join("pay.licash");
+        std::fs::write(&file, b"{}").unwrap();
+        let file_url = Url::from_file_path(&file).unwrap();
+        assert_eq!(
+            file_of_urls(std::slice::from_ref(&file_url)),
+            Some(file.clone())
+        );
+        assert_eq!(
+            file_of_urls(&[url("bitcoin:bc1qnew"), file_url.clone()]),
+            Some(file)
+        );
+        assert_eq!(file_of_urls(&[url("bitcoin:bc1qnew")]), None);
+        let other = dir.join("notes.txt");
+        std::fs::write(&other, b"x").unwrap();
+        assert_eq!(file_of_urls(&[Url::from_file_path(other).unwrap()]), None);
+    }
+
+    #[test]
+    fn the_file_types_are_those_the_installers_register() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let associations = config["bundle"]["fileAssociations"]
+            .as_array()
+            .expect("the file associations are in tauri.conf.json");
+        assert_eq!(associations.len(), 1);
+        assert_eq!(associations[0]["ext"], serde_json::json!([PAYMENT_EXT]));
+        assert_eq!(associations[0]["role"], "Viewer");
     }
 
     #[test]

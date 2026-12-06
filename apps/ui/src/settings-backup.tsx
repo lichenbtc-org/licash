@@ -10,9 +10,8 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { WORDS_NOT_VAULT } from "./backup-says";
 import { PasswordFields, validPassword } from "./browser-controls";
 import { PickFile, canShare, readFile, saveFile, shareFile } from "./files";
-import { pickBackupFolder, readBackupFolder } from "./folder-read";
+import { canReadFolder, chooseBackupFolder } from "./folder-read";
 import { WORDS_COPIED, copySecret } from "./secret-copy";
-import { supportsFolder } from "./web-folder";
 import { Actions, Button, Entry, Group, Problem, Say, Sheet, TopBar } from "./parts";
 import type { BackupFound, Contract, PreparedBackup, Network, StateBundle, Staged } from "./types";
 
@@ -251,7 +250,7 @@ export function RestoreFromFile(props: {
       <Group title="Encrypted backup files">
         <div class="stack">
           <p class="hint">Your 24 words open the backup files.</p>
-          {supportsFolder() ? (
+          {canReadFolder(core) ? (
             <Button
               label="Choose the backup folder"
               kind="quiet"
@@ -259,10 +258,9 @@ export function RestoreFromFile(props: {
               onClick={async () => {
                 setFound(null);
                 const read = await picking.run(async () => {
-                  const folder = await pickBackupFolder();
-                  if (!folder) return null;
                   const most = await core.call<number>("backup_file_most").catch(() => 64 * 1024 * 1024);
-                  const staged = await readBackupFolder(folder, most);
+                  const staged = await chooseBackupFolder(core, most);
+                  if (!staged) return null;
                   if (!staged.length) throw { kind: "failed", message: "No backup files are in that folder." };
                   return staged;
                 });

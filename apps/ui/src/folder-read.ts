@@ -2,11 +2,14 @@
 // person picks the folder a sync tool carries the backups in, and the files
 // of the wallet's own folder, `Licash-<id>`, in it or the one picked, are read
 // whole, as if chosen one by one. In a browser with the File System Access
-// API (Chromium's); the desktop app has no way to read a folder from the view,
-// and needs a host call for it (docs/desktop.md).
+// API (Chromium's); in the desktop app, the system's dialog names the folder
+// (`choose_folder`) and the host reads it (`read_backup_folder`: only backup
+// files, no links, a size cap), as the view cannot.
 
 import { toBase64 } from "./bytes";
+import type { Core } from "./core";
 import type { Staged } from "./types";
+import { supportsFolder } from "./web-folder";
 
 /** The most files read (Folder.kt `MOST_BACKUP_FILES`): a folder with more is not one of backups. */
 export const MOST_FILES = 4096;
@@ -45,8 +48,28 @@ export async function readBackupFolder(root: Entry, most: number): Promise<Stage
       }
     }
   };
-  await visit(root, true);
+  // A wallet's own folder, chosen itself, holds no other.
+  await visit(root, !isBackupFolder(root.name));
   return out;
+}
+
+interface Tauri {
+  core: { invoke(command: string, args?: Record<string, unknown>): Promise<unknown> };
+}
+
+const tauri = () => (globalThis as { __TAURI__?: Tauri }).__TAURI__;
+
+/** Whether the person can choose a folder of backups to restore from here. */
+export const canReadFolder = (core: Core): boolean => (core.kind === "desktop" ? tauri() !== undefined : supportsFolder());
+
+/** The backup files of a folder the person chooses, read; null if none was chosen. `most` is the largest a file may be. */
+export async function chooseBackupFolder(core: Core, most: number): Promise<Staged[] | null> {
+  if (core.kind === "desktop") {
+    const path = await tauri()?.core.invoke("choose_folder");
+    return typeof path === "string" && path ? core.call<Staged[]>("read_backup_folder", { path }) : null;
+  }
+  const folder = await pickBackupFolder();
+  return folder ? readBackupFolder(folder, most) : null;
 }
 
 /** The folder the person picks to read from; null if none. */

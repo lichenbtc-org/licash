@@ -38,6 +38,12 @@ if (scenario.tauri) {
     waiting = link;
     heard["link"]?.();
   };
+  // A file the app is opened with (`take_file` gives its bytes once; the `file` event says it came).
+  let waitingFile: number[] | null = null;
+  w.__openFile = (base64: string) => {
+    waitingFile = Array.from(atob(base64), (c) => c.charCodeAt(0));
+    heard["file"]?.();
+  };
   w.__TAURI__ = {
     core: {
       invoke: async (command: string, args?: unknown) => {
@@ -46,6 +52,11 @@ if (scenario.tauri) {
           const link = waiting;
           waiting = null;
           return link;
+        }
+        if (command === "take_file") {
+          const file = waitingFile;
+          waitingFile = null;
+          return file;
         }
         if (command === "links_state") return "not";
         // How the app stands (a tray only where the scenario says, starting at login offered); a switch answers with the event.
