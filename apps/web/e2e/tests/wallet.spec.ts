@@ -262,11 +262,15 @@ test("5c. an anonymous identity is paid, and the payment shows in its history", 
   test.setTimeout(6 * MINUTE);
   const before = await balanceOf(b);
   await b.getByTestId("to-receive").click();
+  // Which identity is paid is picked in More ways, as Android's.
+  await b.getByTestId("other-ways").click();
   await b.getByTestId("which-code").click();
   await b.getByTestId("new-code").click();
   await b.getByTestId("code-label").fill("Shop");
   await b.getByTestId("create-code").click();
+  await b.getByTestId("other-ways").click();
   await expect(b.getByTestId("which-code")).toContainText("Shop", { timeout: MINUTE });
+  await b.keyboard.press("Escape");
   await expect
     .poll(async () => (await b.getByTestId("address").textContent()) ?? "", { timeout: MINUTE })
     .not.toBe(bobCode);
