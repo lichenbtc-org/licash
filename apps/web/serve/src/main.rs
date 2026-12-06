@@ -293,13 +293,24 @@ async fn serve(State(site): State<Arc<Site>>, request: Request) -> Response {
         || !name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        // The precompressed copies are served as their original, not as files.
+        || Coding::ALL.iter().any(|coding| name.ends_with(coding.suffix()))
     {
         return StatusCode::NOT_FOUND.into_response();
     }
 
+    // A range of the file is not served (the whole of it is, as ever): never
+    // a range of a compressed copy, which no client could tell from the file's.
+    let codings = if headers.contains_key(header::RANGE) {
+        Vec::new()
+    } else {
+        accepted_codings(headers)
+    };
     let filename = name.to_owned();
-    let (file, metadata) =
-        match tokio::task::spawn_blocking(move || open_asset(&site.root, &filename)).await {
+    let (file, metadata, coding) =
+        match tokio::task::spawn_blocking(move || open_negotiated(&site.root, &filename, &codings))
+            .await
+        {
             Ok(Ok(asset)) => asset,
             Ok(Err(err)) if err.kind() == io::ErrorKind::NotFound => {
                 return StatusCode::NOT_FOUND.into_response()
@@ -319,19 +330,117 @@ async fn serve(State(site): State<Arc<Site>>, request: Request) -> Response {
     };
     // Files can be replaced while running. The descriptor's identity and
     // timestamps distinguish replacements even between changes in one second.
+    // A precompressed copy is another representation: its own tag.
     let etag = format!(
-        "W/\"{:x}-{:x}-{len:x}-{:x}-{:x}-{:x}-{:x}\"",
+        "W/\"{:x}-{:x}-{len:x}-{:x}-{:x}-{:x}-{:x}{}\"",
         metadata.dev(),
         metadata.ino(),
         metadata.mtime(),
         metadata.mtime_nsec(),
         metadata.ctime(),
-        metadata.ctime_nsec()
+        metadata.ctime_nsec(),
+        coding.map_or("", |coding| coding.token()),
     );
-    representation(headers, mime, &etag, metadata.modified().ok(), len, || {
+    let mut response = representation(headers, mime, &etag, metadata.modified().ok(), len, || {
         let reader = tokio::fs::File::from_std(file).take(len);
         Body::from_stream(ReaderStream::new(reader))
-    })
+    });
+    if let Some(coding) = coding.filter(|_| response.status() != StatusCode::NOT_MODIFIED) {
+        response.headers_mut().insert(
+            header::CONTENT_ENCODING,
+            HeaderValue::from_static(coding.token()),
+        );
+    }
+    response
+}
+
+/// A coding a build may have written a copy of a file in, beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Coding {
+    Br,
+    Gzip,
+}
+
+impl Coding {
+    /// In the order served when the client ranks them alike.
+    const ALL: [Self; 2] = [Self::Br, Self::Gzip];
+
+    /// How `Accept-Encoding` and `Content-Encoding` name it.
+    fn token(self) -> &'static str {
+        match self {
+            Self::Br => "br",
+            Self::Gzip => "gzip",
+        }
+    }
+
+    /// What the copy's name ends with.
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Br => ".br",
+            Self::Gzip => ".gz",
+        }
+    }
+}
+
+/// The codings `Accept-Encoding` takes that files may be precompressed in,
+/// the one it ranks highest first (`br` before `gzip` if alike), none it
+/// refuses with `q=0`; `*` stands for those it does not name.
+fn accepted_codings(request: &HeaderMap) -> Vec<Coding> {
+    let (mut br, mut gzip, mut any) = (None, None, None);
+    let listed = request
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|list| list.split(','));
+    for item in listed {
+        let mut parts = item.split(';');
+        let name = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
+        let weight = parts
+            .find_map(|param| {
+                let param = param.trim().to_ascii_lowercase();
+                param.strip_prefix("q=").map(str::to_owned)
+            })
+            .and_then(|q| q.trim().parse::<f32>().ok())
+            .unwrap_or(1.0);
+        match name.as_str() {
+            "br" => br = Some(weight),
+            "gzip" | "x-gzip" => gzip = Some(weight),
+            "*" => any = Some(weight),
+            _ => {}
+        }
+    }
+    let mut ranked: Vec<_> = [(Coding::Br, br.or(any)), (Coding::Gzip, gzip.or(any))]
+        .into_iter()
+        .filter_map(|(coding, weight)| Some((coding, weight.filter(|w| *w > 0.0)?)))
+        .collect();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    ranked.into_iter().map(|(coding, _)| coding).collect()
+}
+
+/// The file `name`, or, of the `codings` the client takes, the first one's
+/// copy beside it (`name.br`) that is a regular file at least as new as the
+/// file: a file replaced without its copies made again is served as itself
+/// (compressed as it goes), never as its old copy. Which coding it is, if
+/// a copy.
+fn open_negotiated(
+    root: &File,
+    name: &str,
+    codings: &[Coding],
+) -> io::Result<(File, Metadata, Option<Coding>)> {
+    let (file, metadata) = open_asset(root, name)?;
+    for coding in codings {
+        let Ok((copy, copied)) = open_asset(root, &format!("{name}{}", coding.suffix())) else {
+            continue;
+        };
+        let fresh = match (copied.modified(), metadata.modified()) {
+            (Ok(copied), Ok(original)) => copied >= original,
+            _ => false,
+        };
+        if fresh {
+            return Ok((copy, copied, Some(*coding)));
+        }
+    }
+    Ok((file, metadata, None))
 }
 
 /// Open only a regular file in the pinned root. Never follow a symlink or

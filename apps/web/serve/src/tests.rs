@@ -32,6 +32,10 @@ fn fixture(options: &[&str]) -> (TempDir, Router) {
         ("style.css", "body {}"),
         ("licash_web_bg.wasm", "wasm"),
         ("icon.svg", "<svg/>"),
+        ("manifest.webmanifest", "{}"),
+        ("icon-192.png", "png"),
+        ("icon-512.png", "png"),
+        ("apple-touch-icon.png", "png"),
         (".secret", "private"),
         ("config.json", "not the generated config"),
     ] {
@@ -181,6 +185,10 @@ async fn flat_files_have_browser_mime_types() {
         ("/worker.js", "text/javascript"),
         ("/licash_web_bg.wasm", "application/wasm"),
         ("/icon.svg", "image/svg+xml"),
+        ("/manifest.webmanifest", "application/manifest+json"),
+        ("/icon-192.png", "image/png"),
+        ("/icon-512.png", "image/png"),
+        ("/apple-touch-icon.png", "image/png"),
     ] {
         let response = request(&app, path).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
@@ -357,4 +365,271 @@ fn malformed_cli_values_fail_before_listening() {
     ] {
         assert!(args(&directory, &options).is_err(), "{options:?}");
     }
+}
+
+/// A file with precompressed copies beside it, as the build writes them: the
+/// copies are only stand-ins (the server sends their bytes as they are).
+fn precompressed(directory: &TempDir) {
+    let path = |name: &str| directory.path().join(name);
+    fs::write(path("app.js"), "export {};\n".repeat(1024)).unwrap();
+    // Written after the file: as new.
+    fs::write(path("app.js.br"), b"brotli bytes").unwrap();
+    fs::write(path("app.js.gz"), b"gzip bytes").unwrap();
+}
+
+async fn encoded(app: &Router, path: &str, accept: Option<&str>) -> Response {
+    let mut request = Request::get(path);
+    if let Some(accept) = accept {
+        request = request.header(header::ACCEPT_ENCODING, accept);
+    }
+    send(app, request).await
+}
+
+#[tokio::test]
+async fn a_precompressed_copy_is_sent_as_the_client_takes_it() {
+    let (directory, app) = fixture(&[]);
+    precompressed(&directory);
+    let plain = encoded(&app, "/app.js", None).await;
+    assert!(plain.headers().get(header::CONTENT_ENCODING).is_none());
+    let plain_etag = plain.headers()[header::ETAG].clone();
+    assert_eq!(
+        to_bytes(plain.into_body(), 1 << 20).await.unwrap().len(),
+        11 * 1024
+    );
+
+    for (accept, coding, bytes) in [
+        ("br", "br", "brotli bytes"),
+        ("gzip, deflate, br", "br", "brotli bytes"),
+        ("gzip", "gzip", "gzip bytes"),
+        ("GZip;q=1.0", "gzip", "gzip bytes"),
+        ("*", "br", "brotli bytes"),
+        ("br;q=0.4, gzip;q=0.9", "gzip", "gzip bytes"),
+        ("gzip;q=0, br;q=0.1", "br", "brotli bytes"),
+    ] {
+        let response = encoded(&app, "/app.js", Some(accept)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{accept}");
+        assert_policy(&response, CSP);
+        let headers = response.headers();
+        assert_eq!(headers[header::CONTENT_ENCODING], coding, "{accept}");
+        // The original's type, not the copy's; the answer varies with the coding.
+        assert_eq!(headers[header::CONTENT_TYPE], "text/javascript", "{accept}");
+        assert_eq!(headers[header::VARY], "accept-encoding", "{accept}");
+        assert_eq!(
+            headers[header::CONTENT_LENGTH],
+            bytes.len().to_string(),
+            "{accept}"
+        );
+        assert_ne!(headers[header::ETAG], plain_etag, "{accept}: its own tag");
+        assert_eq!(
+            to_bytes(response.into_body(), 4096).await.unwrap(),
+            bytes,
+            "{accept}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_client_that_takes_none_gets_the_file() {
+    let (directory, app) = fixture(&[]);
+    precompressed(&directory);
+    for accept in [
+        None,
+        Some("identity"),
+        Some("deflate"),
+        Some("br;q=0, gzip;q=0"),
+    ] {
+        let response = encoded(&app, "/app.js", accept).await;
+        assert_eq!(response.status(), StatusCode::OK, "{accept:?}");
+        assert!(
+            response.headers().get(header::CONTENT_ENCODING).is_none(),
+            "{accept:?}"
+        );
+        assert_eq!(
+            to_bytes(response.into_body(), 1 << 20).await.unwrap(),
+            "export {};\n".repeat(1024),
+            "{accept:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_missing_copy_falls_back_to_the_next_coding_then_to_the_file_compressed_as_it_goes() {
+    let (directory, app) = fixture(&[]);
+    precompressed(&directory);
+    fs::remove_file(directory.path().join("app.js.br")).unwrap();
+    // No `.br`: the `.gz`, for a client taking both.
+    let response = encoded(&app, "/app.js", Some("br, gzip")).await;
+    assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
+    assert_eq!(
+        to_bytes(response.into_body(), 4096).await.unwrap(),
+        "gzip bytes"
+    );
+    // No copy at all: the file, compressed by the server as before.
+    fs::remove_file(directory.path().join("app.js.gz")).unwrap();
+    let response = encoded(&app, "/app.js", Some("br")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_ENCODING], "br");
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert!(!bytes.is_empty() && bytes.len() < 11 * 1024 && bytes != "brotli bytes");
+    // A file with no copies of its own beside others that have.
+    let response = encoded(&app, "/style.css", Some("br, gzip")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    // A copy with no file is nothing.
+    fs::write(directory.path().join("lonely.js.br"), b"x").unwrap();
+    assert_eq!(
+        encoded(&app, "/lonely.js", Some("br")).await.status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn a_copy_older_than_its_file_is_not_sent() {
+    let (directory, app) = fixture(&[]);
+    precompressed(&directory);
+    let old = SystemTime::now() - Duration::from_secs(3600);
+    for name in ["app.js.br", "app.js.gz"] {
+        fs::File::options()
+            .write(true)
+            .open(directory.path().join(name))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    // The file was replaced after its copies were made: served as itself.
+    let response = encoded(&app, "/app.js", Some("br, gzip")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert_ne!(bytes, "brotli bytes");
+    assert_ne!(bytes, "gzip bytes");
+}
+
+#[tokio::test]
+async fn a_range_is_never_answered_with_a_copy_and_the_copies_are_not_files_to_ask_for() {
+    let (directory, app) = fixture(&[]);
+    precompressed(&directory);
+    let response = send(
+        &app,
+        Request::get("/app.js")
+            .header(header::ACCEPT_ENCODING, "br")
+            .header(header::RANGE, "bytes=0-9"),
+    )
+    .await;
+    // Not the copy: the file, whole, as before.
+    let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert_ne!(body, "brotli bytes");
+    // Asked for by name: nothing.
+    for path in ["/app.js.br", "/app.js.gz"] {
+        assert_eq!(
+            request(&app, path).await.status(),
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn copies_and_names_cannot_leave_the_root() {
+    let (directory, app) = fixture(&[]);
+    precompressed(&directory);
+    // A copy that is a link to a file outside the root is not followed: the
+    // file is served as itself.
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("secret"), "outside the root").unwrap();
+    fs::remove_file(directory.path().join("app.js.br")).unwrap();
+    symlink(
+        outside.path().join("secret"),
+        directory.path().join("app.js.br"),
+    )
+    .unwrap();
+    let response = encoded(&app, "/app.js", Some("br")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert_ne!(bytes, "outside the root");
+    // A copy that is a directory is not a file.
+    fs::remove_file(directory.path().join("app.js.br")).unwrap();
+    fs::create_dir(directory.path().join("app.js.br")).unwrap();
+    let response = encoded(&app, "/app.js", Some("br")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_ne!(
+        to_bytes(response.into_body(), 4096).await.unwrap(),
+        "brotli bytes"
+    );
+    // Names that climb or nest are not found, whatever the coding.
+    for path in [
+        "/../app.js",
+        "/%2e%2e/app.js",
+        "/..%2fapp.js",
+        "/nested/../app.js",
+        "/app.js/../../etc/passwd",
+        "/app.js%2f..%2f..%2fetc%2fpasswd",
+        "/.%2e/secret",
+    ] {
+        let response = encoded(&app, path, Some("br, gzip")).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert!(
+            response.headers().get(header::CONTENT_ENCODING).is_none(),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_copy_revalidates_by_its_own_tag_and_a_head_says_its_length() {
+    let (directory, app) = fixture(&[]);
+    precompressed(&directory);
+    let response = encoded(&app, "/app.js", Some("br")).await;
+    let etag = response.headers()[header::ETAG]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let response = send(
+        &app,
+        Request::get("/app.js")
+            .header(header::ACCEPT_ENCODING, "br")
+            .header(header::IF_NONE_MATCH, &etag),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+    assert_policy(&response, CSP);
+    // The tag of the copy is not the file's, nor the other coding's.
+    let response = send(
+        &app,
+        Request::get("/app.js")
+            .header(header::ACCEPT_ENCODING, "gzip")
+            .header(header::IF_NONE_MATCH, &etag),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    // HEAD: the copy's headers and length, no body.
+    let response = send(
+        &app,
+        Request::head("/app.js").header(header::ACCEPT_ENCODING, "br"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_ENCODING], "br");
+    assert_eq!(response.headers()[header::CONTENT_LENGTH], "12");
+    assert!(to_bytes(response.into_body(), 0).await.unwrap().is_empty());
+}
+
+#[test]
+fn accept_encoding_is_ranked_by_weight_and_refusals_stand() {
+    let ranked = |value: &str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::ACCEPT_ENCODING,
+            HeaderValue::from_str(value).unwrap(),
+        );
+        accepted_codings(&headers)
+    };
+    use Coding::{Br, Gzip};
+    assert_eq!(ranked("gzip, br"), [Br, Gzip]);
+    assert_eq!(ranked("gzip;q=1, br;q=0.5"), [Gzip, Br]);
+    assert_eq!(ranked("br;q=0, gzip"), [Gzip]);
+    assert_eq!(ranked("*"), [Br, Gzip]);
+    assert_eq!(ranked("*;q=0.5, br;q=0"), [Gzip]);
+    assert_eq!(ranked("x-gzip"), [Gzip]);
+    assert_eq!(ranked("identity, deflate, zstd"), []);
+    assert_eq!(ranked("br;q=nonsense"), [Br]);
+    assert_eq!(accepted_codings(&HeaderMap::new()), []);
 }

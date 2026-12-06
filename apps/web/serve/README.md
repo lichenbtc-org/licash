@@ -26,7 +26,20 @@ and `LICASH_WEB_HSTS` are environment equivalents.
 Point `--root` at a dedicated, trusted bundle directory containing `index.html`.
 The server accepts GET and HEAD for flat asset names. It excludes dotfiles,
 symlinks, and directories. Responses use `Cache-Control: no-cache` so browsers
-revalidate their copies. Assets have ETags and Last-Modified timestamps.
+revalidate their copies.
+
+Files are compressed as they go (brotli or gzip, as the client takes them). A
+build can write the copies beforehand, better compressed and not recomputed:
+`bun run precompress.ts DIR` writes `NAME.br` and `NAME.gz` beside each wasm,
+js, css, html, json, svg and web manifest file of the bundle (the image's
+Dockerfile does). A client that takes `br` (else `gzip`, by its weights in
+`Accept-Encoding`) gets the copy with the file's `Content-Type`,
+`Content-Encoding` and `Vary: Accept-Encoding`, and a tag of its own; any other
+gets the file. A copy older than its file, or not a regular file in the bundle,
+is not used, so replacing a file without making its copies again serves the
+file. A request with a `Range` is answered as ever, never with a copy, and the
+copies cannot be asked for by name. Do not put them in the GitHub Pages bundle:
+Pages compresses its files itself and cannot serve a `.br`. Assets have ETags and Last-Modified timestamps.
 Publish updates by atomically replacing individual files, or restart the server
 when switching the whole directory.
 

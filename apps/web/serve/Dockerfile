@@ -26,11 +26,15 @@ COPY apps/ui/package.json apps/ui/bun.lock ./
 RUN bun install --frozen-lockfile
 # build.ts imports csp.ts and reads the version the About page says from the
 # desktop app's manifest.
-COPY apps/ui/build.ts apps/ui/csp.ts apps/ui/index.html apps/ui/icon.svg apps/ui/tsconfig.json ./
+COPY apps/ui/build.ts apps/ui/csp.ts apps/ui/index.html apps/ui/icon.svg apps/ui/manifest.webmanifest apps/ui/icon-192.png apps/ui/icon-512.png apps/ui/apple-touch-icon.png apps/ui/tsconfig.json ./
 COPY apps/desktop/app/Cargo.toml /src/apps/desktop/app/Cargo.toml
 COPY apps/ui/src ./src
+COPY apps/web/serve/precompress.ts /src/apps/web/serve/precompress.ts
 COPY --from=wasm /src/apps/web/core/pkg /src/apps/web/core/pkg
 RUN bun run build.ts web
+# The server sends a .br or .gz copy beside a file to a client that takes it:
+# the wasm is a third smaller on the wire than as the server compresses it as it goes.
+RUN bun run /src/apps/web/serve/precompress.ts dist/web
 
 FROM --platform=$BUILDPLATFORM rust:1-slim-trixie AS server
 ARG TARGETPLATFORM
