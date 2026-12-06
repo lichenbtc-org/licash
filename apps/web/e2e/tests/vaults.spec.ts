@@ -6,6 +6,11 @@
 // Regtest's hubs open contracts under mock proofs, of 4 instances of which
 // the hub keeps 2 (apps/contracts/src/hub/terms.rs), each some 25 MB and
 // seconds of garbling in the browser's workers.
+//
+// While the first vault is opened, the wallet's worker is looked at once a
+// second (`probeWorker`): how long its event loop is held, and how long a
+// cheap call (`balance`) takes. Both are always printed, with each wait over
+// a second.
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { ESPLORA, serveEsplora } from "../esplora";
@@ -165,7 +170,7 @@ async function openedVault(page: Page, reload: boolean) {
   // machine or a small CI runner a cheap call can wait on the garbling for tens of seconds, so the strict bound
   // (5 s) is asked for only with LICASH_E2E_STRICT_TIMING=1.
   const most = process.env.LICASH_E2E_STRICT_TIMING === "1" ? 5_000 : 60_000;
-  expect(looked.call, `a cheap call took ${looked.call} ms at most`).toBeLessThan(most);
+  expect(looked.call, `a cheap call took ${looked.call} ms at most, of ${most} ms`).toBeLessThan(most);
 }
 
 test("a vault is opened in the background, shows on its hub's page, and is closed with the hub", async ({ browser }) => {

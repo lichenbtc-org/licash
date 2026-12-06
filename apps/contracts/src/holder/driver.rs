@@ -32,21 +32,35 @@ async fn blocking<T>(work: impl FnOnce() -> T) -> Result<T> {
 /// Her commitments, if a pool is installed ([`pool`]) and `input` is the
 /// terms that start them: built there, else None, for her machine to build
 /// them in its step.
+/// With the instance she checks them at, built apart as well where it can
+/// be (the check is seconds of one core, held against the wallet's worker).
 async fn commitments_apart(
     holder: &Holder,
     input: &Input,
     ctx: &Context,
-) -> Option<pool::Commitments> {
+) -> Option<(pool::Commitments, Option<(u32, Vec<u8>)>)> {
     let pool = pool::installed()?;
     // Terms that cannot be taken are refused by the step, with its reason.
     let spec = holder.terms_garbling(input, ctx).ok()??;
-    match pool.commitments(&spec).await {
-        Ok(pairs) => Some(pairs),
+    // Together: the check's instance is built while the commitments are.
+    let number = spec.spot();
+    let (pairs, spot) =
+        futures_util::future::join(pool.commitments(&spec), pool.instance(&spec, number)).await;
+    let pairs = match pairs {
+        Ok(pairs) => pairs,
         Err(e) => {
             tracing::warn!("commitments not built apart, built here: {e:#}");
+            return None;
+        }
+    };
+    let spot = match spot {
+        Ok(bytes) => Some((number, bytes)),
+        Err(e) => {
+            tracing::warn!("the check not built apart, built here: {e:#}");
             None
         }
-    }
+    };
+    Some((pairs, spot))
 }
 
 /// Instance `i` as the hub keeps it: built by the pool installed ([`pool`]),
@@ -490,7 +504,13 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
             _ => None,
         };
         let stepped = blocking(move || {
-            let mut out = holder.step_with(input, &ctx, apart);
+            let mut out = match apart {
+                Some((pairs, Some((number, bytes)))) => {
+                    holder.step_with_spot(input, &ctx, pairs, (number, &bytes))
+                }
+                Some((pairs, None)) => holder.step_with(input, &ctx, Some(pairs)),
+                None => holder.step_with(input, &ctx, None),
+            };
             let wrong = out
                 .as_ref()
                 .err()

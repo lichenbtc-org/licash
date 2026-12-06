@@ -19,6 +19,7 @@ use std::{
 use anyhow::{bail, ensure, Result};
 use lichen_babe::{opening::Garbler, setup::Hash, statement::Kind};
 use lichen_btc::keys::Seed;
+use rand_core::{OsRng, RngCore};
 
 use crate::MAX_INSTANCES;
 
@@ -97,6 +98,12 @@ impl GarbleSpec {
     /// How many instances the opening garbles.
     pub fn instances(&self) -> u32 {
         self.instances
+    }
+
+    /// An instance's number (from 1) chosen at random: where a pool's
+    /// commitments are checked ([`crate::opening::Holder::step_with_spot`]).
+    pub fn spot(&self) -> u32 {
+        OsRng.next_u32() % self.instances + 1
     }
 
     pub fn encode(&self) -> Vec<u8> {

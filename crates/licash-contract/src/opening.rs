@@ -834,6 +834,16 @@ pub struct Holder {
     /// signed: none if the hub signed first, under version 2.
     signed_at: Option<u32>,
 }
+/// Where the check of a pool's commitments is made.
+#[derive(Clone, Copy)]
+enum Spot<'a> {
+    /// At the instance a random number names, modulo how many there are,
+    /// built here.
+    Here(u32),
+    /// At instance `.0` (from 1), built elsewhere as `.1`.
+    Built(u32, &'a [u8]),
+}
+
 impl Holder {
     pub fn start(s: Start, ctx: &Context) -> Result<(Self, Vec<Out>)> {
         Self::start_with_id(s, Base::fresh_nonce(), ctx)
@@ -1176,6 +1186,19 @@ impl Holder {
     ) -> Result<Vec<Out>> {
         self.step_checked(input, ctx, commitments, OsRng.next_u32())
     }
+    /// [`Holder::step_with`], its check made on `spot`: instance `spot.0`
+    /// (from 1, see [`GarbleSpec::spot`]) as another worker built it
+    /// (`spot.1`, as the hub keeps it), not built here, which in a browser
+    /// holds up the wallet's worker for seconds.
+    pub fn step_with_spot(
+        &mut self,
+        input: Input,
+        ctx: &Context,
+        commitments: Vec<(Hash, Hash)>,
+        spot: (u32, &[u8]),
+    ) -> Result<Vec<Out>> {
+        self.step_spotted(input, ctx, Some(commitments), Spot::Built(spot.0, spot.1))
+    }
     /// [`Holder::step_with`], its check at the instance `check` names, modulo
     /// how many there are.
     fn step_checked(
@@ -1184,6 +1207,15 @@ impl Holder {
         ctx: &Context,
         commitments: Option<Vec<(Hash, Hash)>>,
         check: u32,
+    ) -> Result<Vec<Out>> {
+        self.step_spotted(input, ctx, commitments, Spot::Here(check))
+    }
+    fn step_spotted(
+        &mut self,
+        input: Input,
+        ctx: &Context,
+        commitments: Option<Vec<(Hash, Hash)>>,
+        spot: Spot<'_>,
     ) -> Result<Vec<Out>> {
         same_kind(self.open.mock, ctx)?;
         match input {
@@ -1219,9 +1251,24 @@ impl Holder {
                                     pairs.len(),
                                     r.instances
                                 );
-                                let at = check as usize % pairs.len();
-                                let own = garbler.instance(at as u32 + 1);
-                                if pairs[at] != (own.commitment(), own.hmsg) {
+                                let (at, own) = match spot {
+                                    Spot::Here(check) => {
+                                        let at = check as usize % pairs.len();
+                                        let own = garbler.instance(at as u32 + 1);
+                                        (at, (own.commitment(), own.hmsg))
+                                    }
+                                    Spot::Built(number, bytes) => {
+                                        ensure!(
+                                            (1..=pairs.len() as u32).contains(&number),
+                                            "a check at instance {number} of {}",
+                                            pairs.len()
+                                        );
+                                        let own = Instance::from_bytes(bytes)
+                                            .context("not an instance")?;
+                                        (number as usize - 1, (own.commitment(), own.hmsg))
+                                    }
+                                };
+                                if pairs[at] != own {
                                     return Err(Mismatch {
                                         instance: at as u32 + 1,
                                     }
@@ -2827,6 +2874,66 @@ mod tests {
         let (outcome, state) = step(2, false, 0);
         outcome.unwrap();
         assert_ne!(state, before);
+    }
+
+    /// The check made on an instance another worker built is the same check:
+    /// a right one lets the pool's pairs through to the same state as one
+    /// built here, a wrong pair or a wrong instance refuses them before
+    /// anything is committed, and a number out of range is no check.
+    #[test]
+    fn a_check_built_elsewhere_checks_as_one_built_here() {
+        let (a, _, _, terms, ctx) = at_terms();
+        let terms = || Input::Message(sent(&terms, Kind::Terms));
+        let spec = a.terms_garbling(&terms(), &ctx).unwrap().unwrap();
+        let right = spec.prepare().commitments(1..5).unwrap();
+        let before = a.to_bytes();
+        assert!((1..=4).contains(&spec.spot()));
+        let built = |i: u32| spec.prepare().instance(i).unwrap();
+        let step = |pairs: Vec<(Hash, Hash)>, at: u32, bytes: &[u8]| {
+            let mut holder = Holder::load(&before, &[1; 32], &ctx).unwrap();
+            let outcome = holder.step_with_spot(terms(), &ctx, pairs, (at, bytes));
+            (outcome, holder.to_bytes())
+        };
+        // Right: the state is the one of a check built here.
+        let mut here = Holder::load(&before, &[1; 32], &ctx).unwrap();
+        here.step_with(terms(), &ctx, Some(right.clone())).unwrap();
+        let (outcome, state) = step(right.clone(), 3, &built(3));
+        outcome.unwrap();
+        assert_eq!(state, here.to_bytes());
+        // A pair wrong where it is checked.
+        let mut wrong = right.clone();
+        wrong[2].0[0] ^= 1;
+        let (outcome, state) = step(wrong.clone(), 3, &built(3));
+        assert_eq!(
+            outcome
+                .unwrap_err()
+                .downcast_ref::<Mismatch>()
+                .unwrap()
+                .instance,
+            3
+        );
+        assert_eq!(state, before, "nothing taken");
+        // The instance of another number than it says is no match either.
+        let (outcome, state) = step(right.clone(), 3, &built(2));
+        assert_eq!(
+            outcome
+                .unwrap_err()
+                .downcast_ref::<Mismatch>()
+                .unwrap()
+                .instance,
+            3
+        );
+        assert_eq!(state, before);
+        // Not an instance, or out of range: refused, nothing taken.
+        for (at, bytes) in [(3, vec![1, 2, 3]), (0, built(1)), (5, built(1))] {
+            let (outcome, state) = step(right.clone(), at, &bytes);
+            assert!(outcome.is_err(), "{at}");
+            assert!(
+                outcome.unwrap_err().downcast_ref::<Mismatch>().is_none(),
+                "{at}"
+            );
+            assert_eq!(state, before);
+        }
     }
 
     /// What is served is the instance committed to, whoever built it: a
