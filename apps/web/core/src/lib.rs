@@ -4,6 +4,11 @@
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod limited;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod metadata;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),

@@ -4,12 +4,16 @@
 //! [`TIMEOUT_MS`], a large body after the time it is given to be sent
 //! ([`crate::timeouts`]); an answer larger than its bound is refused.
 
-use js_sys::Uint8Array;
+use js_sys::{Reflect, Uint8Array};
 use licash_wallet::{Response, Transport};
 use send_wrapper::SendWrapper;
 use wasm_bindgen::{closure::Closure, JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{AbortController, Headers, RequestInit, WorkerGlobalScope};
+use web_sys::{
+    AbortController, Headers, ReadableStreamDefaultReader, RequestInit, WorkerGlobalScope,
+};
+
+use crate::limited::Limited;
 
 /// How long a request waits for its answer: an onion service's first
 /// request in Tor Browser may take half a minute to build its circuit.
@@ -81,6 +85,43 @@ fn said(e: JsValue) -> String {
                 .map(|e| String::from(e.message()))
         })
         .unwrap_or_else(|| format!("{e:?}"))
+}
+
+/// Read `response`'s body into `limited` a chunk at a time, the stream
+/// cancelled as soon as its `Content-Length` or its bytes pass the bound:
+/// never the whole of a hostile server's answer in memory.
+async fn read_limited(response: &web_sys::Response, limited: &mut Limited) -> Result<(), String> {
+    let Some(stream) = response.body() else {
+        return Ok(());
+    };
+    let reader = ReadableStreamDefaultReader::new(&stream).map_err(said)?;
+    let length = response.headers().get("Content-Length").ok().flatten();
+    let outcome = async {
+        limited
+            .declared(length.as_deref())
+            .map_err(|e| e.to_string())?;
+        loop {
+            let step = JsFuture::from(reader.read()).await.map_err(said)?;
+            if Reflect::get(&step, &"done".into())
+                .map_err(said)?
+                .as_bool()
+                .unwrap_or(true)
+            {
+                return Ok(());
+            }
+            let chunk: Uint8Array = Reflect::get(&step, &"value".into())
+                .map_err(said)?
+                .dyn_into()
+                .map_err(|_| "a body chunk that is not bytes".to_owned())?;
+            limited.push(&chunk.to_vec()).map_err(|e| e.to_string())?;
+        }
+    }
+    .await;
+    if outcome.is_err() {
+        // Not read on: the connection is let go of.
+        let _ = reader.cancel();
+    }
+    outcome
 }
 
 /// GET `url`, or POST `body` as JSON, its answer of up to `max` bytes.
@@ -162,25 +203,13 @@ async fn fetch_inner(
                 format!("{url}: {}", said(e))
             })?;
         let response: web_sys::Response = response.unchecked_into();
-        let length = response
-            .headers()
-            .get("Content-Length")
-            .ok()
-            .flatten()
-            .and_then(|n| n.parse::<usize>().ok());
-        if length.is_some_and(|n| n > max) {
-            return Err(format!("{url}: an answer larger than {max} bytes"));
-        }
-        let bytes = JsFuture::from(response.array_buffer().map_err(said)?)
+        let mut limited = Limited::new(max);
+        read_limited(&response, &mut limited)
             .await
-            .map_err(|e| format!("{url}: {}", said(e)))?;
-        let bytes = Uint8Array::new(&bytes);
-        if bytes.length() as usize > max {
-            return Err(format!("{url}: an answer larger than {max} bytes"));
-        }
+            .map_err(|e| format!("{url}: {e}"))?;
         Ok(Response {
             status: response.status(),
-            body: bytes.to_vec(),
+            body: limited.into_body(),
         })
     }
     .await;
