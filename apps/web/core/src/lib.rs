@@ -81,6 +81,11 @@ mod moves;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod onion;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod payouts;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),

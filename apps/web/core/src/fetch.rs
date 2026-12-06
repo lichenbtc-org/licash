@@ -80,6 +80,10 @@ pub async fn fetch_as(
     content_type: &str,
     max: usize,
 ) -> Result<Response, String> {
+    // An onion service this page could not reach is not asked again.
+    if crate::onion::is_unreachable(&url) {
+        return Err(crate::onion::refusal(&url));
+    }
     let body_len = body.as_ref().map_or(0, Vec::len);
     let init = RequestInit::new();
     let headers = Headers::new().map_err(said)?;
@@ -106,7 +110,17 @@ pub async fn fetch_as(
     let answered = async {
         let response = JsFuture::from(scope().fetch_with_str_and_init(&url, &init))
             .await
-            .map_err(|e| format!("{url}: {}", said(e)))?;
+            .map_err(|e| {
+                // A `TypeError` is the network's: blocked as mixed content, no
+                // such name, refused. Not our own timer's abort, which says
+                // only that an onion service is slow.
+                if e.dyn_ref::<js_sys::Error>()
+                    .is_some_and(|e| e.name() == "TypeError")
+                {
+                    crate::onion::failed(&url);
+                }
+                format!("{url}: {}", said(e))
+            })?;
         let response: web_sys::Response = response.unchecked_into();
         let length = response
             .headers()

@@ -26,7 +26,9 @@ pub fn announced(events: &[Event], role: Role, network: &str, now: Timestamp) ->
     found
 }
 
-/// Each service of `found` at the first URL it announced whose answer to
+/// Each service of `found` at the first URL it announced (those of the clearnet
+/// first on a page that is not an onion service's, and no onion service this
+/// page found unreachable: [`crate::onion`]) whose answer to
 /// `ask` names the key that announced it (as `nostr` reads it), with that
 /// answer. Services whose URLs all fail, or answer as another key, are left
 /// out. In the order found.
@@ -43,7 +45,9 @@ where
         .into_iter()
         .enumerate()
         .map(|(i, service)| async move {
-            for url in service.announcement.urls.clone() {
+            let urls =
+                crate::onion::askable(&service.announcement.urls, crate::onion::on_onion_page());
+            for url in urls {
                 if let Some(answer) = ask(url.clone()).await {
                     if service.named_by(nostr(&answer)) {
                         return Some((i, service, url, answer));
@@ -191,5 +195,39 @@ mod tests {
         let ahead = announcement(&keys, Role::Hub, "regtest", url, NOW + 30 * 24 * 3600);
         let now = Timestamp::from_secs(NOW);
         assert!(announced(&[forged, ahead], Role::Hub, "regtest", now).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_clearnet_is_asked_before_an_onion_service_and_an_onion_service_that_failed_is_not_asked(
+    ) {
+        crate::onion::forget();
+        let onion = "http://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+        let services = vec![
+            // Announced onion first, answering at its clearnet address all the same.
+            found("aa", &[onion, "http://127.0.0.1:2"], 2),
+            // Of an onion service alone.
+            found(
+                "bb",
+                &["http://zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz.onion"],
+                1,
+            ),
+        ];
+        let asked = RefCell::new(Vec::new());
+        let ask = |url: String| {
+            asked.borrow_mut().push(url.clone());
+            async move { url.starts_with("http://127").then_some(Says(Some("aa"))) }
+        };
+        let answered = answering(services.clone(), ask, named).await;
+        assert_eq!(answered.len(), 1);
+        assert_eq!(answered[0].1, "http://127.0.0.1:2");
+        // The onion service of `aa` was never asked: the clearnet answered first.
+        assert_eq!(asked.borrow()[0], "http://127.0.0.1:2");
+        assert!(!asked.borrow().contains(&onion.to_owned()));
+        // `bb`'s onion service failed in the browser: not asked again.
+        crate::onion::failed(services[1].announcement.urls[0].as_str());
+        asked.borrow_mut().clear();
+        answering(services, ask, named).await;
+        assert!(asked.borrow().iter().all(|url| !url.ends_with(".onion")));
+        crate::onion::forget();
     }
 }

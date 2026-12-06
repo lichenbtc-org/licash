@@ -823,3 +823,36 @@ test("14. the wallet is saved as the full backup file, erased, and restored from
   await expect(a.getByTestId("home")).toBeVisible({ timeout: MINUTE });
   await expect.poll(() => balanceOf(a), { timeout: MINUTE }).toBe(before);
 });
+
+test("15. an onion service the page cannot reach is asked once, and the wallet goes on without it", async () => {
+  test.setTimeout(4 * MINUTE);
+  // A page that is not an onion service's: the browser fails any request to one.
+  const onion = "http://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion";
+  const context = await browser.newContext();
+  const asked: string[] = [];
+  context.on("request", (request) => {
+    if (new URL(request.url()).hostname.endsWith(".onion")) asked.push(request.url());
+  });
+  try {
+    const page = await context.newPage();
+    await createWallet(page);
+    await page.getByTestId("hub-url").fill(onion);
+    await page.getByTestId("add-hub-button").click();
+    await expect(page.getByTestId("problem")).toBeVisible({ timeout: 2 * MINUTE });
+    expect(asked.length, "the first try asks the service").toBeGreaterThan(0);
+    const first = asked.length;
+    // Again: the page knows it is not reachable, and says so without asking.
+    await page.getByTestId("add-hub-button").click();
+    await expect(page.getByTestId("problem")).toContainText(/could not reach/i, { timeout: MINUTE });
+    expect(asked.length, "the second try asks nothing").toBe(first);
+    // The hub at the stack's address is added all the same, and goes green.
+    await page.getByTestId("hub-url").fill(HUB);
+    await page.getByTestId("add-hub-button").click();
+    await expect(page.getByTestId("hub-added")).toContainText("127.0.0.1:38338", { timeout: MINUTE });
+    await page.getByTestId("hubs-done").click();
+    await expect(page.getByTestId("home")).toBeVisible();
+    await expect(page.getByTestId("connections-dot")).toHaveAttribute("data-health", "ok", { timeout: 2 * MINUTE });
+  } finally {
+    await context.close();
+  }
+});
