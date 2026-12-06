@@ -81,6 +81,23 @@ export interface Responsiveness {
  * found again each look, as a reload makes another; a look that finds none, or
  * a wallet locked, is skipped.
  */
+/** The wallet worker's call `method` of `args`, as the page's script makes it: its answer, or the failure it was refused with. */
+export async function workerCall(page: Page, method: string, args: object = {}): Promise<unknown> {
+  const worker = page.workers().find((w) => new URL(w.url()).pathname === "/worker.js");
+  if (!worker) throw new Error("no wallet worker");
+  return worker.evaluate(
+    async ([method, args]) => {
+      const wallet: { call(method: string, args: object): Promise<unknown> } = await import(new URL("/licash_web.js", self.location.origin).href);
+      try {
+        return { ok: await wallet.call(method, args as object) };
+      } catch (e) {
+        return { failed: e };
+      }
+    },
+    [method, args] as [string, object],
+  );
+}
+
 export function probeWorker(page: Page): { stop: () => Promise<Responsiveness> } {
   let running = true;
   const found: Responsiveness = { gap: 0, call: 0, samples: 0, long: [] };

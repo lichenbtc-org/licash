@@ -133,6 +133,8 @@ A vault in a tab is watched only while the tab is open, and the sheets before op
 
 A vault is watched only while the page is open. One not opened before its deadline (`contract_safety`'s `request_by`) ends on its own: the hub's default close returns her reserve to her and leaves her notes at the hub, unprotected. A forced close she started needs the page open until its windows pass, or money can be lost. The view says so (`watchesClosed` is false): the vault sheets say it, a vault's card says "Open Licash before" when its deadline is near and no exit consent is given, and a banner on Home and the vault page says "Keep Licash open until block X" during a forced close, while the browser asks before the tab is closed. What needs her is also notified while the page is hidden, if notifications are allowed.
 
+Two calls find a vault's reserve from the seed alone, as the desktop's: `hub_keys` lists each hub the wallet uses with its address and deposit root (hex; the root is none for a hub that opens no vaults), which are kept with the 24 words, and `recover_closes` (`hub_address`, `close_root`, `from`) reads the chain source's blocks from `from` for the payments of a vault's default to the deposits those keys name, and hands the network a refund of each whose wait has passed, to the wallet's fallback address. No hub is needed.
+
 ## Backups, folders and sharing
 
 After "Create wallet" in a browser that keeps the wallet (OPFS), the page says "Wallet created, Back up your wallet", as Android's: the recovery words behind an entry, the automatic backup where there is one, and Later. Where the wallet is in the tab's memory only, nothing survives the tab, and the words come first and are required.

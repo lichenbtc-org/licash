@@ -37,7 +37,7 @@ pub fn is_call(method: &str) -> bool {
 }
 
 /// The names the view calls, as the desktop host has them.
-const ALL: [&str; 26] = [
+const ALL: [&str; 28] = [
     "force_close_fees",
     "contracts",
     "contract_quote",
@@ -64,6 +64,8 @@ const ALL: [&str; 26] = [
     "paid_contracts",
     "resume_contracts",
     "drive_exits",
+    "hub_keys",
+    "recover_closes",
 ];
 
 /// Whether the vault call `method` runs without holding the worker's lock
@@ -73,6 +75,7 @@ const ALL: [&str; 26] = [
 /// use meanwhile. What they do to the wallet's file is done after the wait,
 /// as one step, or by what holds the vaults' own guard, so that two drivers
 /// never run at once.
+/// `recover_closes` reads blocks for as long as the chain source takes.
 pub fn runs_free(method: &str) -> bool {
     matches!(
         method,
@@ -85,6 +88,7 @@ pub fn runs_free(method: &str) -> bool {
             | "give_up_recovery"
             | "allow_publication_fee"
             | "drive_exits"
+            | "recover_closes"
     )
 }
 
@@ -280,6 +284,17 @@ where
                 true,
             )
         }
+        "hub_keys" => answer(super::closes::hub_keys(wallet)?, false),
+        "recover_closes" => {
+            let (hub_address, close_root, from) =
+                args!(hub_address: String, close_root: String, from: u32);
+            let chain = (ctx.chain)()?;
+            answer(
+                super::closes::recover_closes(wallet, &chain, &hub_address, &close_root, from)
+                    .await?,
+                false,
+            )
+        }
         // Carrying contracts on is the worker's round ([`Vaults::resume`]).
         "resume_contracts" => Err(Failure::invalid("not in the web wallet yet")),
         _ => unreachable!("a name of ALL"),
@@ -444,6 +459,7 @@ mod tests {
             "close_contract",
             "give_up_recovery",
             "drive_exits",
+            "recover_closes",
         ] {
             assert!(runs_free(method) && is_call(method), "{method}");
         }

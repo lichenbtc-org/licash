@@ -15,7 +15,7 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { ESPLORA, serveEsplora } from "../esplora";
 import { mine } from "../stack";
-import { hubLends, persistentContext, probeWorker, sats, vaultHelper } from "../vault-stack";
+import { hubLends, persistentContext, probeWorker, sats, vaultHelper, workerCall } from "../vault-stack";
 
 const PASSWORD = "correct horse battery";
 const HUB = "http://127.0.0.1:38338";
@@ -186,6 +186,16 @@ test("a vault is opened in the background, shows on its hub's page, and is close
     await vault.getByTestId("contract-toggle").click();
     const reserve = sats((await vault.getByTestId("contract-reserve").textContent()) ?? "");
     expect(reserve).toBeGreaterThan(0);
+
+    // What is kept with the words to find the reserve without its hub: the hub's address and deposit root, which a search of the chain
+    // for the deposits they name (nothing paid to one: no default) answers whole, and refuses what is no key.
+    const keys = (await workerCall(page, "hub_keys")) as { ok?: { url: string; address: string; close_root: string | null }[] };
+    const hub = keys.ok?.find((k) => k.url.includes("38338"));
+    expect(hub?.address).toMatch(/^[0-9a-f]+$/);
+    expect(hub?.close_root).toMatch(/^[0-9a-f]{64}$/);
+    expect(await workerCall(page, "recover_closes", { hub_address: hub!.address, close_root: hub!.close_root, from: 100 })).toEqual({ ok: [] });
+    const refused = (await workerCall(page, "recover_closes", { hub_address: "zz", close_root: hub!.close_root, from: 0 })) as { failed?: { kind: string } };
+    expect(refused.failed?.kind).toBe("invalid");
 
     // Its hub's page shows it too.
     await page.getByRole("button", { name: "Home" }).click();
