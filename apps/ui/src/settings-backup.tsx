@@ -10,6 +10,9 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { WORDS_NOT_VAULT } from "./backup-says";
 import { PasswordFields, validPassword } from "./browser-controls";
 import { PickFile, canShare, readFile, saveFile, shareFile } from "./files";
+import { pickBackupFolder, readBackupFolder } from "./folder-read";
+import { WORDS_COPIED, copySecret } from "./secret-copy";
+import { supportsFolder } from "./web-folder";
 import { Actions, Button, Entry, Group, Problem, Say, Sheet, TopBar } from "./parts";
 import type { BackupFound, Contract, PreparedBackup, Network, StateBundle, Staged } from "./types";
 
@@ -53,6 +56,7 @@ export function Phrase(props: { close: () => void }) {
   const core = useCore();
   const [words, setWords] = useState<string[] | null>(null);
   const [birthday, setBirthday] = useState<number | null>(null);
+  const [copied, setCopied] = useState(false);
   const { failure, run } = useAction();
   return (
     <Sheet title="Recovery words" close={props.close}>
@@ -72,7 +76,17 @@ export function Phrase(props: { close: () => void }) {
               <Say text="Write it down with the words: restoring looks for your coins from there, much faster." />
             </>
           ) : null}
+          {copied ? <Say text={WORDS_COPIED} /> : null}
           <Button label="Done" onClick={props.close} testid="words-done" />
+          <Button
+            label={copied ? "Copied" : "Copy words"}
+            kind="quiet"
+            onClick={async () => {
+              await copySecret(words.join(" "));
+              setCopied(true);
+            }}
+            testid="copy-words"
+          />
         </>
       ) : (
         <>
@@ -237,6 +251,25 @@ export function RestoreFromFile(props: {
       <Group title="Encrypted backup files">
         <div class="stack">
           <p class="hint">Your 24 words open the backup files.</p>
+          {supportsFolder() ? (
+            <Button
+              label="Choose the backup folder"
+              kind="quiet"
+              testid="restore-folder-pick"
+              onClick={async () => {
+                setFound(null);
+                const read = await picking.run(async () => {
+                  const folder = await pickBackupFolder();
+                  if (!folder) return null;
+                  const most = await core.call<number>("backup_file_most").catch(() => 64 * 1024 * 1024);
+                  const staged = await readBackupFolder(folder, most);
+                  if (!staged.length) throw { kind: "failed", message: "No backup files are in that folder." };
+                  return staged;
+                });
+                if (read) setFiles(read);
+              }}
+            />
+          ) : null}
           <PickFile
             label={files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} chosen` : "Choose the files"}
             testid="restore-files-pick"

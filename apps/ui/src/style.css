@@ -2018,6 +2018,12 @@ textarea:focus {
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
 }
 
+.banner.failed .banner-body {
+  background: color-mix(in srgb, var(--error) 16%, var(--bg));
+  color: var(--error);
+  border: 1px solid color-mix(in srgb, var(--error) 40%, transparent);
+}
+
 .banner-text {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -3269,4 +3275,67 @@ body {
   color: var(--on-var);
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+/* ---- U33: one screen giving way to another (MainActivity.kt `moving`) ---- */
+
+/* The new screen only comes in: a fade and a short slide, deeper from the right, back from the left, by opacity and transform alone (nothing moves on the page). Over in 180 ms (motion.ts `MOVE_MS`). */
+.stage[data-moving] > .page {
+  --way: 1;
+  animation: page-in 0.18s ease-out;
+}
+
+.stage[data-moving="back"] > .page {
+  --way: -1;
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--way) * 24px));
+  }
+}
+
+/* Beside a rail the screens do not travel: they fade. */
+@media (min-width: 960px) {
+  .stage[data-moving] > .page {
+    --way: 0;
+    animation-duration: 0.12s;
+  }
+}
+
+/* A slide never makes the window scroll sideways. */
+#app {
+  overflow-x: clip;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage[data-moving] > .page {
+    animation: none;
+  }
+}
+
+/* ---- U35: the notes of a payment, drawn (Flow.kt) ---- */
+
+.notes-flow {
+  margin: 8px 0;
+}
+
+.flow-says {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-var);
+}
+
+.flow-art {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 520px;
+}
+
+.flow-label {
+  font-size: 11px;
+  letter-spacing: 0;
 }

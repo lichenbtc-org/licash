@@ -34,8 +34,8 @@ const ON_BITCOIN_MEANS = "Bitcoin held onchain is yours alone. Add it to your ba
 const ADD_ONCHAIN = "Add it to your balance, protected or not";
 const SEE_VAULT = "See what a vault costs there";
 const NOTHING_ONCHAIN = "Receive at an onchain address, then add it here";
-const ADD_UNPROTECTED = "Held by a hub on its word alone, until you protect it with a vault.";
-const UNPROTECTED_MOVE = "Added to your balance, it is held by a hub on its word alone: if the hub fails you, it is lost. Protect it with a vault to claim it back.";
+const ADD_UNPROTECTED = "Your largest coin moves to your hub whole, with no vault to recover it.";
+const UNPROTECTED_MOVE = "In your balance, it is held at your hub: if the hub fails or refuses to pay, it is lost. A vault recovers it onchain instead. Keep it here, or protect it first. Your largest coin moves in whole, never joined with another.";
 
 const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 

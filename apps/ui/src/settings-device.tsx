@@ -30,6 +30,14 @@ export function DeviceRows() {
   const [sizes, setSizes] = useState(false);
   const { failure, run, clear } = useAction();
   useEffect(() => {
+    // The desktop host sums its files; a browser says only what the page's origin uses (the web core keeps no sizes).
+    if (core.kind === "web") {
+      void navigator.storage?.estimate?.().then(
+        (e) => setKept(e.usage === undefined ? null : { total: e.usage, wallet: e.usage, tor: 0, logs: 0 }),
+        () => setKept(null),
+      );
+      return;
+    }
     core.call<Storage>("storage").then(setKept, () => setKept(null));
   }, [core]);
   return (
@@ -51,15 +59,22 @@ export function DeviceRows() {
   );
 }
 
-/** What is kept on the computer, by what keeps it. */
+/** What is kept on the computer, by what keeps it; in a browser, the page's total. */
 function StorageUsed(props: { kept: Storage; close: () => void }) {
   const { kept } = props;
+  const core = useCore();
   return (
     <Sheet title="Storage" close={props.close}>
       <Line label="Total" value={bytesWord(kept.total)} testid="storage-total" />
-      <Line label="Wallet" value={bytesWord(kept.wallet)} />
-      {kept.tor > 0 ? <Line label="Tor" value={bytesWord(kept.tor)} /> : null}
-      <Line label="Logs" value={bytesWord(kept.logs)} />
+      {core.kind === "web" ? (
+        <Say text="What this page keeps in the browser: the wallet, its settings and its log." />
+      ) : (
+        <>
+          <Line label="Wallet" value={bytesWord(kept.wallet)} />
+          {kept.tor > 0 ? <Line label="Tor" value={bytesWord(kept.tor)} /> : null}
+          <Line label="Logs" value={bytesWord(kept.logs)} />
+        </>
+      )}
     </Sheet>
   );
 }

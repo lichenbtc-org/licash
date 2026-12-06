@@ -2,13 +2,16 @@
 // first run's pages until a wallet is open, then Home and what it opens.
 
 import { createContext } from "preact";
-import { useContext, useEffect, useMemo, useState } from "preact/hooks";
+import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Activity } from "./activity";
 import { Arrivals } from "./arrivals-view";
 import { CloseGuard } from "./keep-open";
 import { LinkWatch } from "./link-watch";
+import { NotifyAsk } from "./notify-ask";
 import { OpeningWatch } from "./opening-watch";
 import { installEnter } from "./enter";
+import { MOVE_MS, stillWanted, wayOf } from "./motion";
+import { withOutcomes } from "./outcomes";
 import { Connections } from "./connections";
 import { Contacts } from "./contacts";
 import { DetailsPage } from "./details";
@@ -18,7 +21,7 @@ import { Vaults } from "./vaults";
 import type { Core } from "./core";
 import { Home } from "./home";
 import { Icon, type IconName } from "./icons";
-import { Router, RouterProvider, useRouter, type Page } from "./router";
+import { Router, RouterProvider, useRouter, type Page, type Route } from "./router";
 import { Receive } from "./receive";
 import { Send } from "./send";
 import { Settings } from "./settings";
@@ -92,8 +95,10 @@ export function useDesktop(): boolean {
 
 export function App(props: { core: Core }) {
   useEffect(installEnter, []);
+  // The end of what the person does is felt and said, once, here: outcomes.ts.
+  const core = useMemo(() => withOutcomes(props.core), [props.core]);
   return (
-    <CoreContext.Provider value={props.core}>
+    <CoreContext.Provider value={core}>
       <Screens />
     </CoreContext.Provider>
   );
@@ -125,12 +130,29 @@ function OpenScreens({ state }: { state: HostState }) {
       <CloseGuard />
       <OpeningWatch />
       <LinkWatch />
+      <NotifyAsk />
     </RouterProvider>
   );
 }
 
+/** Which way the screen just changed, for `MOVE_MS` after it did (none where no motion is wanted, nor at the first): deeper or back. */
+function useMoving(route: Route): "deeper" | "back" | null {
+  const was = useRef(route);
+  const [moving, setMoving] = useState<"deeper" | "back" | null>(null);
+  useEffect(() => {
+    const from = was.current;
+    was.current = route;
+    if (from === route || (from.page === route.page && from.sub === route.sub) || stillWanted()) return;
+    setMoving(wayOf(from, route) === 1 ? "deeper" : "back");
+    const timer = setTimeout(() => setMoving(null), MOVE_MS + 40);
+    return () => clearTimeout(timer);
+  }, [route]);
+  return moving;
+}
+
 function Shell({ state }: { state: HostState }) {
   const router = useRouter();
+  const moving = useMoving(router.route);
   const core = useCore();
   const desktop = useDesktop();
   const { page } = router.route;
@@ -162,7 +184,9 @@ function Shell({ state }: { state: HostState }) {
   return (
     <div class="shell">
       {desktop ? <Rail state={state} /> : null}
-      <div class="stage">{screen}</div>
+      <div class="stage" data-moving={moving ?? undefined}>
+        {screen}
+      </div>
     </div>
   );
 }

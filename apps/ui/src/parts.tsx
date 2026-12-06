@@ -10,6 +10,8 @@ import qrcode from "qrcode-generator";
 import { Cheer } from "./cheer";
 import { host, middle, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
+import { feelConfirm, feelReject, feelToggle } from "./feel";
+import { copySecret } from "./secret-copy";
 import { canShare, shareText } from "./share";
 import type { Failure } from "./types";
 
@@ -148,7 +150,10 @@ export function Toggle(props: {
           role="switch"
           class="switch"
           checked={props.on}
-          onChange={(e) => props.set(e.currentTarget.checked)}
+          onChange={(e) => {
+            feelToggle(e.currentTarget.checked);
+            props.set(e.currentTarget.checked);
+          }}
           data-testid={props.testid}
         />
         <span class="entry-title">
@@ -365,6 +370,11 @@ export function Outcome(props: {
   children?: ComponentChildren;
 }) {
   const icon: IconName = { done: "check", waiting: "history", ask: "info", failed: "warning" }[props.mark] as IconName;
+  // An outcome is felt once, as it is shown (Send.kt `Tone`): done, or failed.
+  useEffect(() => {
+    if (props.mark === "done") feelConfirm();
+    else if (props.mark === "failed") feelReject();
+  }, [props.mark]);
   return (
     <div class={`outcome ${props.mark}`} data-testid="outcome">
       {props.cheer && props.mark === "done" ? (
@@ -506,10 +516,13 @@ export function Qr(props: { text: string }) {
  * screen readers (`testid`), and in the tooltip; with `full`, the whole is
  * shown, wrapping wherever it must (a hub's address).
  */
-export function Copy(props: { text: string; testid?: string; label?: string; full?: boolean }) {
+export function Copy(props: { text: string; testid?: string; label?: string; full?: boolean; secret?: boolean; copied?: () => void }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    await navigator.clipboard.writeText(props.text);
+    // A secret (an app's connection) is cleared a minute on, if the page may read the clipboard (secret-copy.ts).
+    if (props.secret) await copySecret(props.text);
+    else await navigator.clipboard.writeText(props.text);
+    props.copied?.();
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };

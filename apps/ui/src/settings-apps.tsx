@@ -7,6 +7,7 @@ import { useEffect, useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useAnswer, useCore } from "./app";
 import { host, msat, parseSats, sat, shortHost } from "./format";
+import { URI_COPIED } from "./secret-copy";
 import { Button, Copy, Entry, Field, Group, Line, Problem, Qr, Say, Sheet, Toggle } from "./parts";
 import { useAdvanced } from "./prefs";
 import { ExportSheet, UnfreezeSheet } from "./settings-hubs";
@@ -417,6 +418,7 @@ function ConnectApp(props: { url: string; close: () => void }) {
   const [receive, setReceive] = useState(false);
   const [budget, setBudget] = useState("");
   const [made, setMade] = useState<ConnectedApp | null>(null);
+  const [uriCopied, setUriCopied] = useState(false);
   const { failure, run } = useAction();
   const budgetSats = budget.trim() ? parseSats(budget) : null;
   const ready = name.trim() && (pay || receive) && (!budget.trim() || budgetSats !== null);
@@ -426,7 +428,8 @@ function ConnectApp(props: { url: string; close: () => void }) {
         <>
           <Say text={`Scan or paste this into ${made.app.name}. It is shown only now: whoever has it pays from this account.`} />
           <Qr text={made.uri} />
-          <Copy text={made.uri} testid="connection-uri" />
+          <Copy text={made.uri} testid="connection-uri" secret copied={() => setUriCopied(true)} />
+          {uriCopied ? <Say text={URI_COPIED} /> : null}
           <Button label="Done" kind="quiet" onClick={props.close} testid="connected-done" />
         </>
       ) : (

@@ -383,7 +383,7 @@ function About(props: { state: HostState }) {
         <Line label="Runs as" value={core.kind === "desktop" ? "The desktop app" : "A web page"} />
         <Line label="Kept" value={core.caps.persistent ? "On this device" : "For this session only"} />
       </Group>
-      {core.kind === "desktop" ? <DeviceRows /> : null}
+      <DeviceRows />
       {advanced ? (
         <Group title="Advanced">
           {props.state.chain ? <Line label="Bitcoin from" value={<Host url={props.state.chain.replace(/^esplora\+/, "")} />} /> : null}
@@ -395,6 +395,18 @@ function About(props: { state: HostState }) {
   );
 }
 
+/** Advanced's way to where the money is, with its notes counted (Settings.kt "Balance and notes"). */
+function BalanceAndNotes() {
+  const core = useCore();
+  const router = useRouter();
+  if (!core.caps.holdings) return null;
+  return (
+    <Group>
+      <Entry title="Balance and notes" onClick={() => router.push({ page: "money" })} testid="to-balance" />
+    </Group>
+  );
+}
+
 /** For those testing the wallet: the notes held, and what renewing them may cost. */
 function Advanced() {
   const core = useCore();
@@ -402,7 +414,8 @@ function Advanced() {
   const state = useHostState();
   return (
     <>
-      {core.kind === "desktop" ? <ShowLog /> : null}
+      <BalanceAndNotes />
+      <ShowLog />
       <Group title="Notes held">
         {(notes ?? []).map((n) => (
           <Line key={`${n.hub}${n.denomination_msat}`} label={`${shortHost(n.hub)} · ${sat(n.denomination_msat / 1000)}`} value={`× ${n.count}`} />

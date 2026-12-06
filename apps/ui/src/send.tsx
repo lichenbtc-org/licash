@@ -219,6 +219,8 @@ export function Send() {
                 : void quote({ type: "code", amount_msat: scanned.amount_msat, notes: true }, sats),
           });
         case "code": {
+          // A code of a hub not one of those used, with no onchain address beside it (Send.kt).
+          if (!scanned.notes) return fail({ kind: "invalid", message: "This address names no hub you use, and no onchain address to pay." }, "Can't pay this");
           const amountMsat = scanned.amount_msat ?? (sats ? sats * 1000 : null);
           if (amountMsat === null) return setStep({ at: "paying", visit: false });
           const quote = await short(() => core.call<PayQuote>("pay_quote", { code: pasted, amount_msat: scanned.amount_msat ? null : amountMsat }));
@@ -655,7 +657,7 @@ export function Send() {
         <main class="page" data-testid="send-done">
           {header}
           <Outcome mark={step.waiting ? "waiting" : "done"} title={step.title} line={step.line} cheer>
-            {step.kept ? <p class="line-text">They collect it from the hub. If they can't, hand them this</p> : null}
+            {step.handover != null ? <p class="line-text">{step.kept ? "They collect it from the hub. If they can't, hand them this" : "Hand them this to finish"}</p> : null}
             {step.handover != null ? (
               <Group title="Hand this to the payee">
                 <div class="stack">

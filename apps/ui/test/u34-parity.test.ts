@@ -1,0 +1,79 @@
+// U34: restoring from the backup's folder (Backup.kt "Find backup"), the secrets copied (Backup.kt,
+// Bridges.kt), and the words of Send and Money.
+
+import { describe, expect, test } from "bun:test";
+import { MOST_FILES, isBackupFile, isBackupFolder, readBackupFolder, type Entry } from "../src/folder-read";
+import { SECRET_KEPT_MS, URI_COPIED, WORDS_COPIED, copySecret, type Board } from "../src/secret-copy";
+
+const file = (name: string, text: string): Entry => ({ kind: "file", name, getFile: async () => ({ size: text.length, arrayBuffer: async () => new TextEncoder().encode(text).buffer as ArrayBuffer }) });
+const dir = (name: string, ...entries: Entry[]): Entry => ({ kind: "directory", name, values: async function* () { yield* entries; } });
+
+describe("which files are a backup's", () => {
+  test("snapshots and the states kept beside them, by name", () => {
+    expect(isBackupFile("s-00000000000000000002-ab12cd34.lcb")).toBe(true);
+    expect(isBackupFile("b-9f3a1c.lcb")).toBe(true);
+    for (const not of ["notes.txt", "s-1.lcb.part", "licash-backup.licash", "../s-1.lcb", "x-1.lcb", ".lcb"]) expect(isBackupFile(not)).toBe(false);
+  });
+  test("the wallet's own folder, named by its id", () => {
+    expect(isBackupFolder("Licash-0123456789abcdef")).toBe(true);
+    for (const not of ["Licash", "Photos", "Licash-xyz", "licash-0123"]) expect(isBackupFolder(not)).toBe(false);
+  });
+});
+
+describe("reading the folder the backups are kept in", () => {
+  test("its files and those of the wallet's own folder in it, nothing else read", async () => {
+    const root = dir("Sync", dir("Licash-0123456789abcdef", file("s-2-ab12.lcb", "two"), file("s-1-ab12.lcb", "one"), file("notes.txt", "x")), dir("Photos", file("s-9-ab12.lcb", "hidden")), file("b-ff.lcb", "blob"), file("readme.txt", "x"));
+    const read = await readBackupFolder(root, 1000);
+    expect(read.map((f) => f.name).sort()).toEqual(["b-ff.lcb", "s-1-ab12.lcb", "s-2-ab12.lcb"]);
+    expect(atob(read.find((f) => f.name === "s-2-ab12.lcb")!.base64)).toBe("two");
+  });
+  test("the wallet's own folder picked itself", async () => {
+    const own = dir("Licash-0123456789abcdef", file("s-1-ab12.lcb", "one"));
+    expect((await readBackupFolder(own, 1000)).map((f) => f.name)).toEqual(["s-1-ab12.lcb"]);
+  });
+  test("a file larger than the host takes is left", async () => {
+    const root = dir("Sync", file("s-1-ab12.lcb", "x".repeat(50)), file("s-2-ab12.lcb", "x"));
+    expect((await readBackupFolder(root, 10)).map((f) => f.name)).toEqual(["s-2-ab12.lcb"]);
+  });
+  test("a folder of more files than backups are is not one of them", async () => {
+    const many = dir("Sync", ...Array.from({ length: MOST_FILES + 1 }, (_, i) => file(`f${i}.txt`, "")));
+    await expect(readBackupFolder(many, 10)).rejects.toMatchObject({ message: expect.stringContaining("more than 4096") });
+  });
+  test("an empty folder reads none", async () => {
+    expect(await readBackupFolder(dir("Sync"), 10)).toEqual([]);
+  });
+});
+
+describe("a secret copied", () => {
+  const board = (held: { text: string }, mayRead: boolean): Board => ({
+    writeText: async (t) => void (held.text = t),
+    readText: async () => held.text,
+    mayRead: async () => mayRead,
+  });
+  const run = async (b: Board, change?: () => void) => {
+    let after: (() => void) | undefined;
+    await copySecret("secret words", b, 60_000, (f) => void (after = f));
+    change?.();
+    await (after as unknown as () => Promise<void>)();
+  };
+  test("is cleared after its minute if the clipboard still holds it and may be read", async () => {
+    const held = { text: "" };
+    await run(board(held, true));
+    expect(held.text).toBe("");
+  });
+  test("what was copied since is left alone", async () => {
+    const held = { text: "" };
+    await run(board(held, true), () => (held.text = "something else"));
+    expect(held.text).toBe("something else");
+  });
+  test("where the clipboard may not be read, nothing is touched", async () => {
+    const held = { text: "" };
+    await run(board(held, false));
+    expect(held.text).toBe("secret words");
+  });
+  test("says why, in Android's words, and for how long", () => {
+    expect(SECRET_KEPT_MS).toBe(60_000);
+    expect(WORDS_COPIED).toContain("clear the clipboard by copying any other text");
+    expect(URI_COPIED).toContain("Copied for a minute");
+  });
+});

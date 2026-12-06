@@ -151,7 +151,8 @@ describe("the web wallet's payment details", () => {
     const desktopOnly: { call: string; file: string; gate: string }[] = [
       { call: "delete_wallet", file: "settings-device.tsx", gate: 'settings.tsx|core.kind === "desktop" ? <DeleteWallet />' },
       { call: "reset_tor", file: "settings-device.tsx", gate: 'settings.tsx|core.kind === "desktop" && props.state.tor ? <ResetTor />' },
-      { call: "storage", file: "settings-device.tsx", gate: 'settings.tsx|core.kind === "desktop" ? <DeviceRows />' },
+      // The web core keeps no sizes: About's Storage row there is the browser's own estimate, and the call is not made.
+      { call: "storage", file: "settings-device.tsx", gate: 'settings-device.tsx|if (core.kind === "web") {' },
       // Tor is off on the web (`caps.tor` false, so no Tor page), and its status is asked only while Tor is on.
       { call: "tor_status", file: "settings.tsx", gate: 'settings.tsx|if (!on) return setStatus(null)' },
     ];

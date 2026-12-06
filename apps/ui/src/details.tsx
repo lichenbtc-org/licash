@@ -13,6 +13,7 @@ import { EXPORT_DETAILS_MEANS, activityJson, exportName } from "./details-export
 import { ExplorerLink } from "./explorer";
 import { canShare, saveFile, shareFile, toBase64 } from "./files";
 import { FeeLine } from "./fee-sheet";
+import { atBlock } from "./vault-logic";
 import { breakdown, payoutFee, recordedFee, swapFee, type FeeBreakdown } from "./fees";
 import { HandoverActions } from "./handover";
 import { explorerLink } from "./send-logic";
@@ -131,6 +132,8 @@ export function DetailsPage() {
     );
   }
   const secs = state?.network === "mutinynet" ? 30 : 600;
+  // The chain's height as the wallet reads it, or a payout's own from its progress.
+  const tip = Math.max(state?.scan?.height ?? 0, details?.type === "payout" ? details.progress.tip : 0);
   const isComing = coming !== null;
   const failed = activity.state === "failed";
   const sign = isComing ? "+" : signOf(activity.kind);
@@ -203,7 +206,7 @@ export function DetailsPage() {
       ) : null}
       {advanced ? (
         <More label="Advanced">
-          <Technical activity={activity} details={details} />
+          <Technical activity={activity} details={details} tip={tip} secs={secs} />
           <Group>
             <Entry title="Export as JSON" sub="Everything known of it, for debugging" onClick={() => setExporting(true)} testid="export-details" />
           </Group>
@@ -455,24 +458,27 @@ function NotesBreakdown(props: { notes: NotesOf }) {
 }
 
 /** Everything known of it, in advanced mode: a tap copies a value. */
-function Technical(props: { activity: Activity; details: Details | null }) {
+function Technical(props: { activity: Activity; details: Details | null; tip: number; secs: number }) {
   const { activity: a, details: d } = props;
   const facts: [string, string | number | null][] = [];
+  // Each timelock as its block, about when it comes and how long until then, from the tip the wallet reads (Details.kt `Technical`).
+  const now = Date.now() / 1000;
+  const lock = (height: number | null | undefined): string | null => (height === null || height === undefined ? null : atBlock(height, props.tip, props.secs, now));
   switch (d?.type) {
     case "notes":
       facts.push(["Payment", a.id], ["Hub", d.hub]);
       break;
     case "moved":
-      facts.push(["Deposit hash", d.hash], ["Hub", d.hub], ["Address", d.address], ["Pays", d.pays === null ? null : sat(d.pays)], ["Transaction", d.payment?.txid ?? null], ["Block", d.payment?.height ?? null], ["Confirmations needed", d.depth], ["Confirmed by block", d.fund_by], ["Refundable after block", d.timeout], ["Refund", d.refund]);
+      facts.push(["Deposit hash", d.hash], ["Hub", d.hub], ["Address", d.address], ["Pays", d.pays === null ? null : sat(d.pays)], ["Transaction", d.payment?.txid ?? null], ["Block", d.payment?.height ?? null], ["Confirmations needed", d.depth], ["Confirmed by block", lock(d.fund_by)], ["Refundable after block", lock(d.timeout)], ["Refund", d.refund]);
       break;
     case "coin":
-      facts.push(["Transaction", d.tx.txid], ["Output", d.vout], ["Block", d.tx.height], ["Spent by", d.moving]);
+      facts.push(["Transaction", d.tx.txid], ["Output", d.vout], ["Block", d.tx.height], ["Change", d.change ? "of a payment of this wallet's" : null], ["Spent by", d.moving]);
       break;
     case "lightning":
-      facts.push(["Lock", a.id], ["Hub", d.hub], ["Invoice", d.invoice], ["Preimage", d.preimage], ["Failure", d.failure], ["Provider", d.provider], ["Lock expires, your notes back if unpaid", d.expiry]);
+      facts.push(["Lock", a.id], ["Hub", d.hub], ["Invoice", d.invoice], ["Preimage", d.preimage], ["Failure", d.failure], ["Provider", d.provider], ["Lock expires, your notes back if unpaid", lock(d.expiry)]);
       break;
     case "payout":
-      facts.push(["Payout hash", a.id], ["Address", d.address], ["Hub", d.hub], ["Provider", d.provider], ["Provider's coin", d.progress.coin], ["Claim", d.progress.claim], ["Failure", d.failure], ["Confirmations needed", d.progress.depth]);
+      facts.push(["Payout hash", a.id], ["Address", d.address], ["Hub", d.hub], ["Provider", d.provider], ["Provider's coin", d.progress.coin], ["Its block", d.progress.coin_height], ["Claim", d.progress.claim], ["The claim's block", d.progress.claim_height], ["Lock", d.progress.lock], ["Lock refunded from block", lock(d.progress.lock_expiry)], ["Provider takes its coin back from block", lock(d.progress.timeout)], ["Claimed by block", lock(d.progress.claim_by)], ["Confirmations needed", d.progress.depth], ["Failure", d.failure]);
       break;
     case "invoice":
       facts.push(["Payment hash", a.id], ["Hub", d.hub], ["Invoice", d.invoice], ["Failure", d.failure]);

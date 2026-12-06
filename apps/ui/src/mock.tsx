@@ -51,6 +51,19 @@ if (scenario.tauri) {
   };
 }
 
+// What the browser says of notifications, for a scenario that asks (notify-ask.tsx): a stand-in with a permission, and an answer to the click that asks.
+if (scenario.notification === "none") {
+  // A browser with none (iOS Safari outside an installed web app).
+  delete (window as unknown as Record<string, unknown>).Notification;
+} else if (scenario.notification !== undefined) {
+  const w = window as unknown as Record<string, unknown>;
+  const stand: { permission: string; requestPermission: () => Promise<string> } = {
+    permission: scenario.notification,
+    requestPermission: async () => ((w.__asked = true), (stand.permission = "granted")),
+  };
+  w.Notification = stand;
+}
+
 // A web page opened by a link (the browser's protocol handler): kept until the wallet is open.
 if (scenario.link) arrived(linkOf(scenario.link));
 
@@ -70,5 +83,8 @@ const core: Core = {
     : undefined,
 };
 watchers.tell(scenario.state);
+// For a script: the wallet changed (a payment finished, a vault came to something): the state's revision up, as the host's does, so every answer is asked again.
+let revision = scenario.state.revision;
+(window as unknown as Record<string, unknown>).__revise = () => watchers.tell({ ...scenario.state, revision: ++revision });
 
 render(<App core={core} />, document.getElementById("app")!);

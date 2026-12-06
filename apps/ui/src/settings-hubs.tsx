@@ -239,6 +239,7 @@ export function HubPage(props: { url: string }) {
       {frozen ? (
         <Group title="Frozen">
           <Entry title="Exported to a recovery device" sub={`Pays nothing here until unfrozen · ${frozen.pairing.slice(-8)}`} icon="shield" />
+          <Say text="Exported, the hub is frozen here: this wallet pays nothing there, and still receives. Export again to hand over what arrived since. A backup made before the export does not know of it." />
           <div class="stack">
             <Button label="Unfreeze" kind="quiet" onClick={() => setSheet("unfreeze")} testid="unfreeze" />
           </div>

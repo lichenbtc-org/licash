@@ -3,8 +3,9 @@
 // recoveries that claim for them. After Android's Protect.kt, Funding.kt,
 // Coverage.kt and Setup.kt; the words are Android's.
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { useAction } from "./action";
+import { feelConfirm } from "./feel";
 import { useAnswer, useCore, useHostState } from "./app";
 import { MOCK, SETUP_TAKES, offerDeclined, openingOf, type Refused } from "./choose-logic";
 import { ChooseSheet, OfferSheet, keepIntent, keptIntent, useCaughtUp, useDeclined, useFitting } from "./choose";
@@ -576,9 +577,9 @@ function ForceSheet(props: { c: Contract; close: () => void }) {
       <Say text="Once its request is signed, it cannot be canceled, even before it is onchain." />
       {trying ? (
         <>
-          <Toggle title="Ask the hub to dispute" on={trial.dispute} set={(v) => setTrial({ ...trial, dispute: v })} sub="Only a hub built for tests of disputes agrees" testid="trial-dispute" />
-          <Toggle title="Overclaim" on={trial.overclaim} set={(v) => setTrial({ ...trial, overclaim: v })} sub="Also claim notes you already spent" testid="trial-overclaim" />
-          <Toggle title="Contest anyway" on={trial.contest_anyway} set={(v) => setTrial({ ...trial, contest_anyway: v })} sub="Even an answer your wallet finds right" testid="trial-contest" />
+          <Toggle title="Ask the hub to dispute" on={trial.dispute} set={(v) => setTrial({ ...trial, dispute: v })} sub="Only a hub built for tests of disputes agrees" means="The hub answers that your claim is owed nothing. Your wallet contests, the hub cannot prove it, and you are paid your claim and the hub's reserve. Stay online until it is over: an answer left uncontested pays you nothing." testid="trial-dispute" />
+          <Toggle title="Overclaim" on={trial.overclaim} set={(v) => setTrial({ ...trial, overclaim: v })} sub="Also claim notes you already spent" means="The hub answers with their spends, and you are paid what your own notes recover. The notes you spent stay spent." testid="trial-overclaim" />
+          <Toggle title="Contest anyway" on={trial.contest_anyway} set={(v) => setTrial({ ...trial, contest_anyway: v })} sub="Even an answer your wallet finds right" means="The hub must prove its answer onchain, and you are paid what its proof shows." testid="trial-contest" />
         </>
       ) : null}
       {failure ? <Problem title="Couldn't force it closed" failure={failure} /> : null}
@@ -602,6 +603,16 @@ function AllowFeeSheet(props: { r: Recovery; close: () => void }) {
   const [amount, setAmount] = useState("");
   const { failure, run } = useAction();
   const sats = /^\d+$/.test(amount.trim()) ? Number(amount) : null;
+  const [waiting, setWaiting] = useState(false);
+  // Its claim not waiting for a fee any more (it was allowed, or fees fell): said, with nothing to allow (Protect.kt `AllowFeeSheet`).
+  if (!props.r.fee_capped) {
+    return (
+      <Sheet title="Allow a higher fee" close={props.close}>
+        <Say text="Its claim no longer waits for a higher fee." />
+        <Button label="Done" onClick={props.close} testid="allow-fee-done" />
+      </Sheet>
+    );
+  }
   return (
     <Sheet title="Allow a higher fee" close={props.close}>
       <Say text="Fees on Bitcoin are higher than this vault's reserve pays for publishing its claim. Allow a total fee for it: what the reserve does not cover comes from your onchain coins." />
@@ -609,12 +620,16 @@ function AllowFeeSheet(props: { r: Recovery; close: () => void }) {
       <Field label="Total fee, in sat">
         <input inputMode="numeric" value={amount} onInput={(e) => setAmount(e.currentTarget.value)} autoComplete="off" data-testid="allow-fee-amount" />
       </Field>
+      {waiting ? <Say text="Waiting for the sync under way to finish first." /> : null}
       {failure ? <Problem title="Couldn't allow it" failure={failure} /> : null}
       <Button
-        label="Allow"
-        disabled={!sats}
+        label={waiting ? "Allowing…" : "Allow"}
+        disabled={!sats || waiting}
         onClick={async () => {
-          if ((await run(() => core.call("allow_publication_fee", { id: props.r.id, sats }))) !== undefined) props.close();
+          setWaiting(true);
+          const done = await run(() => core.call("allow_publication_fee", { id: props.r.id, sats }));
+          setWaiting(false);
+          if (done !== undefined) props.close();
         }}
         testid="allow-publication-fee-confirm"
       />
@@ -850,6 +865,12 @@ function Fund(props: { hint: string | null }) {
   const deposit = FIRST_DEPOSIT;
   const coming = Math.floor((state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0) / 1000);
   const at: FundingStage = fundingStage(contracts ?? [], balance, coming, false);
+  // Felt when the funding moves on to seeing the bitcoin, opening the vault, and ready (Setup.kt), not at the first look.
+  const was = useRef<FundingStage | null>(null);
+  useEffect(() => {
+    if (was.current !== null && was.current !== at && (at === "seen" || at === "opening" || at === "ready")) feelConfirm();
+    was.current = at;
+  }, [at]);
   const range = hubs?.find((h) => h.contracts?.range)?.contracts?.range ?? null;
   const split = range ? depositSplit(deposit, range) : null;
   const from = balanceHub(hubs ?? [], balance?.notes_msat ?? 0);

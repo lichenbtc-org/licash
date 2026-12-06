@@ -149,3 +149,48 @@ export function explorerProblem(choice: string): string | null {
   }
   return "Type default, an address starting with https://, or nothing for no links.";
 }
+
+// ---- What was told of what finished (settled.ts) ----
+
+const TOLD_KEY = "licash.told";
+/** The most keys kept: the newest, which is all a reload needs not to tell the same twice. */
+export const TOLD_MOST = 300;
+
+/** The keys told of before, kept across a reload. */
+export function readTold(store: Store | null): Set<string> {
+  try {
+    const kept: unknown = JSON.parse(store?.getItem(TOLD_KEY) ?? "[]");
+    return new Set(Array.isArray(kept) ? kept.filter((k): k is string => typeof k === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeTold(store: Store | null, told: ReadonlySet<string>): void {
+  try {
+    store?.setItem(TOLD_KEY, JSON.stringify([...told].slice(-TOLD_MOST)));
+  } catch {
+    // No storage (a private window): told again only after a reload.
+  }
+}
+
+// ---- Asked to tell of payments (notify-ask.tsx) ----
+
+const NOTIFY_ASKED_KEY = "licash.notify-asked";
+
+/** Whether the person was asked, once, whether to be told of payments out of sight: never asked again. */
+export function readNotifyAsked(store: Store | null): boolean {
+  try {
+    return store?.getItem(NOTIFY_ASKED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeNotifyAsked(store: Store | null): void {
+  try {
+    store?.setItem(NOTIFY_ASKED_KEY, "1");
+  } catch {
+    // No storage (a private window): asked again next time.
+  }
+}
