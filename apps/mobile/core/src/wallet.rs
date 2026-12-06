@@ -40,7 +40,7 @@ mod autobackup;
 mod backup;
 mod bridges;
 mod codes;
-mod cold;
+pub mod cold;
 pub mod contacts;
 mod contracts;
 mod devices;
@@ -152,14 +152,6 @@ struct Kept {
         deserialize_with = "donations::lenient"
     )]
     donations: Option<donations::Pinned>,
-}
-
-fn holding(b: licash_wallet::Balance) -> Holding {
-    Holding {
-        hub: b.hub,
-        available_msat: b.available.msat(),
-        pending_msat: b.pending.msat(),
-    }
 }
 
 fn wallet_file(dir: &Path) -> PathBuf {
@@ -799,28 +791,19 @@ impl Wallet {
 
     /// What the wallet holds at each hub it trusts.
     pub fn holdings(&self) -> Result<Vec<Holding>, LicashError> {
-        Ok(self.wallet.balance()?.into_iter().map(holding).collect())
+        crate::holdings::holdings(&self.wallet)
     }
 
     /// What the wallet holds at hubs it only visited to pay a payee there,
     /// left over from a swap: none of its balance until the owner adds the
     /// hub ([`Wallet::add_hub`]). Hubs holding nothing are left out.
     pub fn visited(&self) -> Result<Vec<Holding>, LicashError> {
-        let held = self.wallet.visited_balance()?.into_iter();
-        let held = held.filter(|b| !b.available.is_zero() || !b.pending.is_zero());
-        Ok(held.map(holding).collect())
+        crate::holdings::visited(&self.wallet)
     }
 
     /// How many notes of each denomination it can pay with, at each hub.
     pub fn notes(&self) -> Result<Vec<Notes>, LicashError> {
-        let notes = self.wallet.notes()?.into_iter();
-        Ok(notes
-            .map(|n| Notes {
-                hub: n.hub,
-                denomination_msat: n.denomination.msat(),
-                count: n.count,
-            })
-            .collect())
+        crate::holdings::notes(&self.wallet)
     }
 
     /// What paying `amount_msat`, or what it asks, to the payment code

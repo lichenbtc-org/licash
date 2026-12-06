@@ -1,19 +1,32 @@
 //! Cold storage: notes withdrawn now and then to an external wallet by its
 //! extended public key, never to an address twice, and what it holds,
 //! looked for in the light client's blocks ([`licash_wallet::Cold`]).
+//!
+//! What it is shown as, how its coins are looked for and when a withdrawal
+//! is within its fee limit are over the SDK's wallet on any transport, for
+//! the browser's to share; the wallet's calls, and how a withdrawal is
+//! paid out, are native.
 
+use licash_wallet::{Blocks, Msat, Transport};
+
+#[cfg(feature = "native")]
 use std::sync::Arc;
 
-use licash_wallet::{ColdRules, ColdScript, Msat};
+#[cfg(feature = "native")]
+use licash_wallet::{ColdRules, ColdScript};
 
+#[cfg(feature = "native")]
 use super::{Chain, Wallet};
-use crate::{ChainSource, LicashError};
+#[cfg(feature = "native")]
+use crate::ChainSource;
+use crate::LicashError;
 
 /// Blocks looked in for cold storage's coins at a time.
-const BATCH: u32 = 1_000;
+pub const BATCH: u32 = 1_000;
 
 /// Cold storage, as configured and last looked for.
-#[derive(Clone, Debug, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct ColdStorage {
     /// The extended public key, as given.
     pub key: String,
@@ -38,7 +51,7 @@ pub struct ColdStorage {
     pub pending: Option<String>,
 }
 
-fn shown(cold: licash_wallet::Cold) -> ColdStorage {
+pub fn shown(cold: licash_wallet::Cold) -> ColdStorage {
     ColdStorage {
         key: cold.key,
         script: cold.script.as_str().into(),
@@ -54,6 +67,42 @@ fn shown(cold: licash_wallet::Cold) -> ColdStorage {
     }
 }
 
+/// What cold storage holds, looked for through `chain` up to its height
+/// `tip`, `batch` blocks at a time and as long as each look gets further, at
+/// most `looks` times (a chain behind its tip meanwhile is looked in next
+/// time): where it stands. None if not configured.
+pub async fn look<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    chain: &impl Blocks,
+    tip: u32,
+    (batch, looks): (u32, usize),
+) -> Result<Option<licash_wallet::Cold>, LicashError> {
+    let mut before = None;
+    for _ in 0..looks.max(1) {
+        let cold = wallet.scan_cold(chain, batch).await?;
+        match &cold {
+            Some(c) if c.scanned.is_some_and(|s| s < tip) && c.scanned != before => {
+                before = c.scanned;
+            }
+            _ => return Ok(cold),
+        }
+    }
+    Ok(wallet.cold()?)
+}
+
+/// Whether paying `due` out costs `fee_msat` within the limit its rules set.
+pub fn within_limit(due: &licash_wallet::ColdWithdrawal, fee_msat: u64) -> Result<(), LicashError> {
+    let fee = crate::msat(fee_msat);
+    if Msat::from_sat(due.max_fee).is_none_or(|max| fee > max) {
+        return Err(LicashError::invalid(format!(
+            "its fees, {fee}, exceed the limit of {} sat",
+            due.max_fee
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "native")]
 #[uniffi::export]
 impl Wallet {
     /// Cold storage as configured and last looked for, if any.
@@ -105,20 +154,9 @@ impl Wallet {
             .runtime
             .block_on(licash_wallet::Blocks::height(&chain))
             .map_err(|reason| LicashError::Unavailable { reason })?;
-        // As long as each look gets further: a chain behind its tip
-        // meanwhile is looked in next time.
-        let mut before = None;
-        let cold = loop {
-            let cold = self
-                .runtime
-                .block_on(self.wallet.scan_cold(&chain, BATCH))?;
-            match &cold {
-                Some(c) if c.scanned.is_some_and(|s| s < tip) && c.scanned != before => {
-                    before = c.scanned;
-                }
-                _ => break cold,
-            }
-        };
+        let cold = self
+            .runtime
+            .block_on(look(&self.wallet, &chain, tip, (BATCH, usize::MAX)))?;
         if cold.is_none() {
             return Ok(None);
         }
@@ -137,17 +175,12 @@ impl Wallet {
     }
 }
 
+#[cfg(feature = "native")]
 impl Wallet {
     /// Pay `due` out, if quoted within its fee limit: the payout's hash.
     fn withdraw(&self, due: &licash_wallet::ColdWithdrawal) -> Result<String, LicashError> {
         let quote = self.payout_quote(due.to.clone(), Some(due.amount), Some(due.from.clone()))?;
-        let fee = crate::msat(quote.fee_msat);
-        if Msat::from_sat(due.max_fee).is_none_or(|max| fee > max) {
-            return Err(LicashError::invalid(format!(
-                "its fees, {fee}, exceed the limit of {} sat",
-                due.max_fee
-            )));
-        }
+        within_limit(due, quote.fee_msat)?;
         Ok(self.pay_out(quote)?.id)
     }
 }
