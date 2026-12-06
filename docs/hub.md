@@ -1040,12 +1040,20 @@ way back without witnesses.
 With `--contracts-own-setup-fee SAT` the hub also opens contracts under a
 holder's own Groth16 setup ([sp1.md](sp1.md), "A setup of her own"), for
 SAT more than its fee each, unsurcharged: what keeping and checking hers
-costs. It takes her transcript at `PUT /v1/contracts/setups/{digest}/{phase1,phase2}`,
-signed for with a coin of hers (headers `licash-setup-coin`, `TXID:VOUT`,
-and `licash-setup-sig`), says how far it got at `GET
-/v1/contracts/setups/{digest}`, and quotes a contract under it
-(`&setup={digest}`) once it is ready. It needs the prover (not the mock
-authority) and `licash-setup` (`LICASH_SETUP`), both in its image.
+costs. The check costs the hub hours and tens of gigabytes before any
+contract is opened, so it is paid for first: she posts a spend of her notes
+to `POST /v1/contracts/setups/{digest}/paid` (a `Release`, as `/v1/release`
+takes), paying SAT to the hub's own address beside the fee of the spend
+itself. The hub refuses one that pays less (402) before releasing it,
+releases it, and records the spend, before it answers, as the payment for
+that setup. A spend pays one setup (409 for another), and the same one
+again is told the setup is paid, nothing more taken. Only then does it take
+her transcript at `PUT /v1/contracts/setups/{digest}/{phase1,phase2}` (402
+until then), say how far it got at `GET /v1/contracts/setups/{digest}`
+(`unpaid` until paid), and quote a contract under it (`&setup={digest}`)
+once it is ready. It needs the prover (not the mock authority) and
+`licash-setup` (`LICASH_SETUP`), both in its image. `licash-wallet contract
+setup upload HUB DIR` pays and uploads.
 
 Its setups are kept in `setups/` of its data directory: each transcript
 until it is checked (two at most at once), then its keys (gigabytes each)
@@ -1059,11 +1067,19 @@ transcript `licash-setup verify` refuses (exit 3) or one of another key is
 refused for it; a check that crashed, ran out of time or memory, or could
 not read or write a file (exit 1) is tried again, refused once it was cut
 short twice, and one that could not start (no `licash-setup`, no SP1
-circuit) is not counted. To have a refused setup taken again, delete its
-directory, `setups/<digest>/` (its coin stays bound to it), or, of one
-whose test proof failed, its `failed` and `tests`. An upload that made no
-progress for three days is dropped, one holding no part yet after six
-hours. A reverse proxy in front of it must
+circuit) is not counted. A payment buys one verdict: of a transcript the
+check refuses, it is used up, and the holder pays again for another try;
+a check the hub failed to finish, an upload dropped as idle or a setup
+that was refused for the hub's part (cut short twice, its test proof) keeps
+it. To have a refused setup taken again, delete its directory,
+`setups/<digest>/` (a payment not used up stays), or, of one whose test
+proof failed, its `failed` and `tests`. An upload that made no progress for
+three days is dropped, one holding no part yet after six hours. Payments
+are kept apart from the setups' directories, so that dropping an upload
+loses none: `setups/paid/<digest>` names the spend that paid for a setup
+whose check is to be had, `setups/payments/<proposal>` the setup a spend
+paid for, for good (`<digest> used` once its verdict was had). A reverse
+proxy in front of it must
 let a request body of 3.3 GB through, and wait for it (24 hours).
 
 A hub holding a live contract under a holder's own setup does not start
@@ -1076,10 +1092,18 @@ public setup in the image (`/usr/local/share/licash-sp1/groth16`): a
 standby runs the same image.
 
 Each setup holds one of the two places of those pending for as long as
-it is uploaded, so a holder of two coins worth the fee can keep others
-waiting for as long as she keeps uploading, however slowly; and an upload's signature names the
-setup and the coin, not the hub, so a hub she uploaded to could replay it
-at another, whose check would refuse it there. Both are known limits.
+it is uploaded, so a holder who paid for two can keep others waiting for as
+long as she keeps uploading, however slowly (an idle upload is dropped,
+and each place costs her the fee). A payment is a spend of notes the hub
+released: it names no setup, so one who sees the spend before the hub does
+could post it for another setup first; spends are posted over the hub's own
+TLS connection, as every payment is.
+
+Upgrading from a release that took uploads signed for with a coin: setups
+that were whole, being checked, installed or ready are untouched, an upload
+still short of its parts is told `unpaid` and waits to be paid for (or is
+dropped as idle), and `setups/coins/` stays, unused, to be deleted at the
+operator's leisure.
 
 
 A witness (`licash-witness`, a service of its own) keeps each one-time

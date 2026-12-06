@@ -213,6 +213,69 @@ fn json(value: &impl serde::Serialize) -> String {
     serde_json::to_string(value).unwrap()
 }
 
+/// A holder's setup is paid for by a spend that pays the hub its fee for
+/// it beyond the fee of the spend: one that pays less is refused and not
+/// released, its notes still spendable; one that pays enough is released,
+/// and released the same on a second ask.
+#[tokio::test]
+async fn a_spend_that_pays_the_hub_beyond_its_fee_pays_for_a_setup() {
+    use axum::http::StatusCode;
+
+    let service = service(2);
+    let (keyset, address) = (&service.keyset, service.info().await.address);
+    let (alice, bob) = (owner(1), owner(2));
+    let coin = service.mint(&alice, 8);
+    let notes = vec![coin.note.clone()];
+    let signed_spend = |outputs: &[(Address, u64)]| {
+        let (proposal, _) = spend(keyset, &coin, outputs);
+        let grant = service.hub.offer(&proposal, &notes).unwrap();
+        let signed = sign(
+            keyset,
+            &coin,
+            &proposal,
+            Authorization::Granted(Box::new(grant)),
+        );
+        (proposal, Release::new(&signed, &notes))
+    };
+    // 6 to the hub, the fee of the spend 2: 4 beyond.
+    let (proposal, release) = signed_spend(&[(bob.address(), 2), (address, 4), (address, 2)]);
+    let (other, _) = spend(
+        keyset,
+        &coin,
+        &[(bob.address(), 4), (bob.address(), 2), (address, 2)],
+    );
+    let refused = licash_hub_service::pay_setup(&service.hub, &release, 5).unwrap_err();
+    assert_eq!(refused.status, StatusCode::PAYMENT_REQUIRED, "{refused:?}");
+    // Not released: the coin is not retired, another spend of it is offered.
+    let y = [coin.note.message().identifier().unwrap()];
+    assert_eq!(service.hub.spent(&y).unwrap(), [false]);
+    service.hub.offer(&other, &notes).unwrap();
+    let id = licash_hub_service::pay_setup(&service.hub, &release, 4).unwrap();
+    assert_eq!(id, *proposal.id().as_bytes());
+    // Released: the coin is retired (an unheld offer is never told so).
+    assert_eq!(service.hub.spent(&y).unwrap(), [true]);
+    // Asked again, as when the answer was lost: the same, nothing more.
+    assert_eq!(
+        licash_hub_service::pay_setup(&service.hub, &release, 4).unwrap(),
+        id
+    );
+    // A spend paying too little for the next ask is refused again.
+    let coin = service.mint(&alice, 4);
+    let (proposal, _) = spend(keyset, &coin, &[(address, 4)]);
+    let notes = vec![coin.note.clone()];
+    let grant = service.hub.offer(&proposal, &notes).unwrap();
+    let signed = sign(
+        keyset,
+        &coin,
+        &proposal,
+        Authorization::Granted(Box::new(grant)),
+    );
+    let release = Release::new(&signed, &notes);
+    // 4 to the hub, its fee 2: 2 beyond, 3 asked.
+    let short = licash_hub_service::pay_setup(&service.hub, &release, 3).unwrap_err();
+    assert_eq!(short.status, StatusCode::PAYMENT_REQUIRED, "{short:?}");
+}
+
 #[tokio::test]
 async fn a_wallet_spends_and_unlinks_through_the_api() {
     let service = service(2);

@@ -878,6 +878,53 @@ fn spends_pay_the_policy_fee_in_outputs_to_the_hub() {
     paid.offer(&hub).unwrap();
 }
 
+/// What a spend pays the hub beyond the fee it asks for the spend itself:
+/// its payment for something else, as a holder's setup is paid for.
+#[test]
+fn a_spend_pays_the_hub_beyond_its_fee() {
+    let files = files();
+    let (_, keyset) = issuer(&files);
+    let (alice, bob) = (owner(1), owner(2));
+    let free = open(&files, Policy::default());
+    let address = free.info().address;
+    drop(free);
+    let coin = mint(&files, &alice, 8);
+    let spend =
+        |outputs: &[(Address, u64)]| Spend::new(&keyset, std::slice::from_ref(&coin), outputs);
+    // 8 at 250,000 ppm is 2, plus a base of 1: 3 is its fee.
+    let hub = open(&files, fee(1, 250_000));
+    let beyond = |s: &Spend| hub.paid_beyond_fee(&s.proposal).unwrap();
+    // Its fee exactly, none for anyone else's notes: nothing beyond it.
+    assert_eq!(
+        beyond(&spend(&[
+            (bob.address(), 4),
+            (bob.address(), 1),
+            (address, 2),
+            (address, 1)
+        ])),
+        Msat::ZERO
+    );
+    // The fee, and 4 more.
+    assert_eq!(
+        beyond(&spend(&[
+            (bob.address(), 1),
+            (address, 4),
+            (address, 2),
+            (address, 1)
+        ])),
+        Msat::sats(4)
+    );
+    // Less than its fee: nothing beyond it, not a negative.
+    assert_eq!(
+        beyond(&spend(&[
+            (bob.address(), 4),
+            (bob.address(), 2),
+            (address, 2)
+        ])),
+        Msat::ZERO
+    );
+}
+
 #[test]
 fn a_spend_pays_for_the_notes_it_makes_for_others_than_the_hub() {
     let files = files();

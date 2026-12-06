@@ -105,6 +105,10 @@ pub fn answer_from(openings: &licash_contracts::hub::Openings, hub: Arc<Hub>) {
             unread: found.unread,
         })
     }));
+    let payee = hub.clone();
+    openings.pay_setups_with(Arc::new(move |release, sat| {
+        pay_setup(&payee, release, sat)
+    }));
     let ledger = hub.clone();
     openings.claims_with(Arc::new(move |contract, named| {
         Ok(hub.retire_claimed(contract, named.held(), named.locks())?)
@@ -116,6 +120,47 @@ pub fn answer_from(openings: &licash_contracts::hub::Openings, hub: Arc<Hub>) {
             Ok(ledger.claim_for_fold(contract, publication)?)
         }),
     }));
+}
+
+/// The spend `release`, released on `hub`'s ledger if it pays the hub `sat`
+/// beyond its fee for the spend itself: its proposal's id. Refused, nothing
+/// released, if it pays less, or is not a spend the hub offered.
+pub fn pay_setup(
+    hub: &Hub,
+    release: &licash_api::Release,
+    sat: u64,
+) -> Result<[u8; 32], licash_contracts::hub::Refused> {
+    use axum::http::StatusCode;
+    let refused = |status, reason: String| licash_contracts::hub::Refused { status, reason };
+    let (signed, notes) = (release.decode(|id| hub.keyset(id)))
+        .map_err(|p| refused(StatusCode::BAD_REQUEST, p.to_string()))?;
+    let proposal = signed.proposal();
+    let beyond = hub.paid_beyond_fee(proposal).map_err(|e| {
+        tracing::error!("a setup's payment: {e:#}");
+        refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the hub cannot serve now".into(),
+        )
+    })?;
+    if beyond < licash::Msat::sats(sat) {
+        return Err(refused(
+            StatusCode::PAYMENT_REQUIRED,
+            format!("the spend pays the hub {beyond} beyond its fee, the setup costs {sat} sat"),
+        ));
+    }
+    match hub.release(&signed, &notes) {
+        Ok(_) => Ok(*proposal.id().as_bytes()),
+        Err(e @ (Error::Refused(_) | Error::Invalid(_))) => {
+            Err(refused(StatusCode::BAD_REQUEST, e.to_string()))
+        }
+        Err(e) => {
+            tracing::error!("a setup's payment: {e:#}");
+            Err(refused(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the hub cannot serve now".into(),
+            ))
+        }
+    }
 }
 
 /// The deposit a contract's default pays her reserve to bound to the

@@ -1524,6 +1524,19 @@ impl Hub {
         Ok(self.charge(proposal)?.1)
     }
 
+    /// What `proposal` pays the hub beyond the fee the hub asks for the
+    /// spend itself ([`Hub::offer`]): what it pays for something else.
+    /// Nothing of one with a lock, whose outputs the hub's fee does not
+    /// count.
+    pub fn paid_beyond_fee(&self, proposal: &Proposal) -> Result<Msat, Error> {
+        if proposal.lock().is_some() {
+            return Ok(Msat::ZERO);
+        }
+        let (amount, fee, made) = self.charge(proposal)?;
+        let due = self.policy.fees().spending().due(amount, made);
+        Ok(fee.saturating_sub(due))
+    }
+
     /// The amount `proposal`, no lock, moves, the part of it paid to the
     /// hub, and how many notes it makes for others.
     fn charge(&self, proposal: &Proposal) -> Result<(Msat, Msat, usize), Error> {

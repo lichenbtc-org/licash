@@ -1,9 +1,13 @@
 //! The holders' own Groth16 setups the hub keeps ([`crate::setup`]), each
 //! in `<data>/setups/<digest>/`:
 //!
-//! - `coin`: the coin that signed for it (`txid:vout`), the first time;
-//!   `setups/coins/<txid>:<vout>` names the setup each coin is spent on,
-//!   once and for all.
+//! What was paid for is kept beside them, not in them, so that dropping an
+//! upload loses no payment: `setups/paid/<digest>` names the spend that
+//! paid for the setup's check (its proposal), while the check is still to
+//! be had; `setups/payments/<proposal>` names the setup that spend paid
+//! for, once and for all (a spend pays one setup), `<digest> used` once
+//! the check refused the transcript: one payment buys one verdict.
+//!
 //! - `phase1.bin`, `phase2.bin`: its transcript, each written as `.part`
 //!   and renamed once whole.
 //! - `attempts`: how many times its check started, written before it
@@ -19,9 +23,13 @@
 //!   then. Nothing is ever deleted of a setup that was ready: contracts may
 //!   be open under it.
 //!
-//! An upload left idle is dropped whole, its directory with it; its coin
-//! stays bound to it (`coins/`), and may upload it again. An operator who
-//! wants a refused setup taken again deletes its directory.
+//! An upload left idle is dropped whole, its directory with it; what was
+//! paid for stays, and it may be uploaded again. An operator who wants a
+//! refused setup taken again deletes its directory, and its payment is
+//! used up if its transcript did not verify: it is paid for again.
+//! Setups held before payments (`setups/coins/`, left unused) are taken
+//! as they are, those whole or further; an upload begun then is paid for
+//! to go on.
 //!
 //! A transcript is checked in a process of its own (`licash-setup`), its
 //! memory and time bounded, one at a time: hours, and tens of gigabytes.
@@ -37,12 +45,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{bail, Context as _, Result};
-use bitcoin::{OutPoint, TxOut};
+use bitcoin::TxOut;
 use futures_util::StreamExt as _;
 use lichen_babe::sp1::Key;
 
 use super::Refused;
-use crate::setup::{upload_digest, Part, Status};
+use crate::setup::{Part, Status};
 
 /// The circuit version SP1's prover names a setup's directory by.
 pub(super) const CIRCUIT_VERSION: &str = "v6.1.0";
@@ -59,7 +67,7 @@ const MAX_PENDING: usize = 2;
 const DISK_SPARE: u64 = 8 << 30;
 
 /// An upload of a setup that made no progress for this long is dropped:
-/// its coin may upload it again. One that holds no part yet, sooner: it
+/// what was paid for stays, and it may be uploaded again. One that holds no part yet, sooner: it
 /// takes one of the [`MAX_PENDING`] places.
 const IDLE: Duration = Duration::from_secs(3 * 24 * 3600);
 const IDLE_EMPTY: Duration = Duration::from_secs(6 * 3600);
@@ -117,12 +125,12 @@ pub(super) struct Setups {
     limits: Limits,
     busy: Mutex<Busy>,
     wake: Condvar,
-    /// Held through an admission, so that those at once count the setups
-    /// pending, the room left and the coins bound as each other leaves
-    /// them.
+    /// Held through an admission or a payment, so that those at once count
+    /// the setups pending and the room left as each other leaves them, and
+    /// a spend pays one setup.
     admitting: Mutex<()>,
     /// The bytes free on the disk of a directory.
-    free: fn(&Path) -> std::io::Result<u64>,
+    pub(super) free: fn(&Path) -> std::io::Result<u64>,
 }
 
 /// The bytes free on the disk of `dir`.
@@ -135,10 +143,10 @@ fn hex(digest: &[u8; 32]) -> String {
     ::hex::encode(digest)
 }
 
-/// Whether the upload at `dir` made no progress (its coin bound, a part
-/// written to) within [`IDLE`], or [`IDLE_EMPTY`] if it holds no part.
+/// Whether the upload at `dir` made no progress (a part written to)
+/// within [`IDLE`], or [`IDLE_EMPTY`] if it holds no part.
 fn idle(dir: &Path) -> bool {
-    let mut files = vec![dir.to_owned(), dir.join("coin")];
+    let mut files = vec![dir.to_owned()];
     for part in Part::ALL {
         files.push(dir.join(part.file()));
         files.push(dir.join(format!("{}.part", part.name())));
@@ -224,7 +232,8 @@ impl Setups {
         limits: Limits,
     ) -> Result<Arc<Self>> {
         let dir = data.join("setups");
-        std::fs::create_dir_all(dir.join("coins"))?;
+        std::fs::create_dir_all(dir.join("paid"))?;
+        std::fs::create_dir_all(dir.join("payments"))?;
         Ok(Arc::new(Self {
             dir,
             verifier,
@@ -263,7 +272,17 @@ impl Setups {
             .filter(|k| k.digest() == *digest)
     }
 
+    /// How far setup `digest` got, as its holder is told: one not paid for
+    /// and not whole is [`Status::Unpaid`], whatever it holds.
     pub fn status(&self, digest: &[u8; 32]) -> Status {
+        match self.state(digest) {
+            Status::Absent | Status::Uploading { .. } if !self.paid(digest) => Status::Unpaid,
+            state => state,
+        }
+    }
+
+    /// How far setup `digest` got, payment aside.
+    fn state(&self, digest: &[u8; 32]) -> Status {
         let dir = self.dir_of(digest);
         if !dir.exists() {
             return Status::Absent;
@@ -336,46 +355,29 @@ impl Setups {
     }
 
     /// Before a part of setup `digest` is read: refused unless it is to be
-    /// uploaded, of a size it may be, by `outpoint`, a coin of the chain
-    /// `coin` says (unspent, confirmed, P2TR, worth `fee` sat at least)
-    /// whose key signed for it, which signed for no other setup; and
-    /// unless the hub has room for it, beside the room promised to the
-    /// parts admitted before it and not kept yet. Bound to the coin from
-    /// then on, its room promised until the [`Promised`] is dropped: once
-    /// it is kept or refused.
-    #[allow(clippy::too_many_arguments)]
+    /// uploaded, of a size it may be, and the setup is paid for (402: pay
+    /// it, [`Setups::pay`]); and unless the hub has room for it, beside
+    /// the room promised to the parts admitted before it and not kept yet.
+    /// Its room is promised until the [`Promised`] is dropped: once it is
+    /// kept or refused.
     pub fn admit(
         &self,
         digest: &[u8; 32],
         part: Part,
         length: Option<u64>,
-        outpoint: &OutPoint,
-        coin: Option<&TxOut>,
-        signature: &[u8],
-        fee: u64,
     ) -> Result<Promised<'_>, Refused> {
         Self::sized(part, length)?;
-        let coin = coin.ok_or_else(|| {
-            Refused::bad(format!(
-                "{outpoint}: no confirmed coin unspent on the hub's chain"
-            ))
-        })?;
-        if coin.value.to_sat() < fee {
-            return Err(Refused::bad(format!(
-                "{outpoint}: worth less than the hub's fee for her own setup, {fee} sat"
-            )));
-        }
-        let upload = upload_digest(digest, &outpoint.txid, outpoint.vout);
-        if !signed_by(upload, coin, signature) {
-            return Err(Refused::bad(format!(
-                "{outpoint}: no P2TR coin whose key signed for this setup"
-            )));
+        if !self.paid(digest) {
+            return Err(Refused {
+                status: axum::http::StatusCode::PAYMENT_REQUIRED,
+                reason: "this setup is not paid for: pay the hub first".into(),
+            });
         }
         let _admitting = self
             .admitting
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        match self.status(digest) {
+        match self.state(digest) {
             Status::Absent => {
                 if self.pending().map_err(Refused::unavailable)? >= MAX_PENDING {
                     return Err(Refused::unavailable(
@@ -396,13 +398,76 @@ impl Setups {
         if room < part.sizes().end().saturating_add(DISK_SPARE) {
             return Err(Refused::unavailable("the hub has no room for a setup now"));
         }
-        self.bind(digest, outpoint).map_err(|e| match e {
-            Bound::Other(why) => Refused::bad(why),
-            Bound::Failed(e) => Refused::unavailable(e),
-        })?;
+        std::fs::create_dir_all(self.dir_of(digest)).map_err(Refused::unavailable)?;
         let key = (*digest, part);
         self.busy().promised.push(key);
         Ok(Promised { setups: self, key })
+    }
+
+    /// Whether setup `digest` is paid for, its check not had yet.
+    pub fn paid(&self, digest: &[u8; 32]) -> bool {
+        self.dir.join("paid").join(hex(digest)).exists()
+    }
+
+    /// Record that the spend `proposal` paid for setup `digest`, before
+    /// the holder is told: refused if it paid another setup, or this one's
+    /// check was had already; nothing new if it is recorded. Held to
+    /// `payments/` first: a stop between the two leaves a payment the same
+    /// spend completes.
+    pub fn pay(&self, digest: &[u8; 32], proposal: &[u8; 32]) -> Result<(), Refused> {
+        let _paying = self
+            .admitting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let by_spend = self.payment_of(proposal);
+        let by_setup = self.dir.join("paid").join(hex(digest));
+        let read = |path: &Path| match std::fs::read_to_string(path) {
+            Ok(of) => Ok(Some(of)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Refused::unavailable(e)),
+        };
+        match read(&by_spend)? {
+            Some(of) if of == hex(digest) => {}
+            Some(of) if of == format!("{} used", hex(digest)) => {
+                return Err(Refused::stale(
+                    "this spend paid for this setup's check, had: pay again",
+                ))
+            }
+            Some(_) => {
+                return Err(Refused::stale(
+                    "this spend paid for another setup: a spend pays one",
+                ))
+            }
+            None => write_whole(&by_spend, hex(digest).as_bytes()).map_err(Refused::unavailable)?,
+        }
+        if read(&by_setup)?.is_none() {
+            write_whole(&by_setup, hex(proposal).as_bytes()).map_err(Refused::unavailable)?;
+        }
+        Ok(())
+    }
+
+    /// `payments/<proposal>`: the setup that spend paid for.
+    fn payment_of(&self, proposal: &[u8; 32]) -> PathBuf {
+        self.dir.join("payments").join(hex(proposal))
+    }
+
+    /// The check of setup `digest` is had: its payment is used up, so that
+    /// its holder pays again for another. The spend stays recorded.
+    fn used(&self, digest: &[u8; 32]) {
+        let paid = self.dir.join("paid").join(hex(digest));
+        let Ok(proposal) = std::fs::read_to_string(&paid) else {
+            return;
+        };
+        let used = (|| -> Result<()> {
+            let proposal = crate::parse_id(proposal.trim())?;
+            let path = self.payment_of(&proposal);
+            write_whole(&path, format!("{} used", hex(digest)).as_bytes())?;
+            std::fs::remove_file(&paid)?;
+            Ok(())
+        })();
+        if let Err(e) = used {
+            tracing::error!(setup = %hex(digest), "its payment not used up: {e:#}");
+        }
     }
 
     /// The bytes promised to the parts admitted and not kept yet: each at
@@ -423,7 +488,7 @@ impl Setups {
     fn pending(&self) -> Result<usize> {
         let mut n = 0;
         for digest in self.all()? {
-            match self.status(&digest) {
+            match self.state(&digest) {
                 Status::Uploading { .. } | Status::Queued | Status::Verifying => n += 1,
                 _ => {}
             }
@@ -442,38 +507,6 @@ impl Setups {
         }
         all.sort();
         Ok(all)
-    }
-
-    /// Bind setup `digest` to the coin `outpoint`, as both are, or were.
-    fn bind(&self, digest: &[u8; 32], outpoint: &OutPoint) -> Result<(), Bound> {
-        let named = format!("{}:{}", outpoint.txid, outpoint.vout);
-        let by_coin = self.dir.join("coins").join(&named);
-        match std::fs::read_to_string(&by_coin) {
-            Ok(of) if of == hex(digest) => {}
-            Ok(_) => {
-                return Err(Bound::Other(format!(
-                    "{outpoint}: signed for another setup at this hub"
-                )))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(Bound::Failed(e.into())),
-        }
-        let dir = self.dir_of(digest);
-        match std::fs::read_to_string(dir.join("coin")) {
-            // Its idle clock started again ([`idle`]).
-            Ok(of) if of == named => {
-                return write_whole(&dir.join("coin"), named.as_bytes()).map_err(Bound::Failed)
-            }
-            Ok(_) => return Err(Bound::Other("a setup another coin signed for".into())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(Bound::Failed(e.into())),
-        }
-        let bound = (|| -> Result<()> {
-            write_whole(&by_coin, hex(digest).as_bytes())?;
-            std::fs::create_dir_all(&dir)?;
-            write_whole(&dir.join("coin"), named.as_bytes())
-        })();
-        bound.map_err(Bound::Failed)
     }
 
     /// Keep `body`, `length` bytes, as part `part` of setup `digest`, once
@@ -573,7 +606,7 @@ impl Setups {
     pub(super) fn round(&self) -> Result<()> {
         for digest in self.all()? {
             let dir = self.dir_of(&digest);
-            match self.status(&digest) {
+            match self.state(&digest) {
                 Status::Queued => self.verify(&digest),
                 Status::Verifying if dir.join("verified").exists() => {
                     if let Err(e) = self.install(&digest) {
@@ -641,7 +674,11 @@ impl Setups {
                 }
                 tracing::info!(setup = %hex(digest), "a holder's setup checked");
             }
-            Checked::Refused(why) => self.fail(digest, &why, false),
+            // Its fault: its verdict is had, and paid for.
+            Checked::Refused(why) => {
+                self.fail(digest, &why, false);
+                self.used(digest);
+            }
             // The hub's fault, or not hers alone: tried again, as a check
             // cut short is, [`ATTEMPTS`] times at most.
             Checked::Unfinished(e) => {
@@ -736,7 +773,7 @@ impl Setups {
     pub fn to_test(&self) -> Vec<[u8; 32]> {
         let all = self.all().unwrap_or_default();
         all.into_iter()
-            .filter(|d| self.status(d) == Status::Testing)
+            .filter(|d| self.state(d) == Status::Testing)
             .collect()
     }
 
@@ -794,11 +831,6 @@ impl Setups {
         }
         true
     }
-}
-
-enum Bound {
-    Other(String),
-    Failed(anyhow::Error),
 }
 
 /// What `licash-setup verify` exits with for a transcript it refuses: any
@@ -925,28 +957,6 @@ fn run_bounded(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bitcoin::hashes::Hash as _;
-    use bitcoin::secp256k1::{Keypair, Secp256k1};
-
-    fn coin(keypair: &Keypair, sats: u64) -> TxOut {
-        let key = keypair.x_only_public_key().0;
-        TxOut {
-            value: bitcoin::Amount::from_sat(sats),
-            script_pubkey: bitcoin::ScriptBuf::new_p2tr_tweaked(
-                bitcoin::key::TweakedPublicKey::dangerous_assume_tweaked(key),
-            ),
-        }
-    }
-
-    fn sign(keypair: &Keypair, digest: &[u8; 32], o: &OutPoint) -> Vec<u8> {
-        let message =
-            bitcoin::secp256k1::Message::from_digest(upload_digest(digest, &o.txid, o.vout));
-        Secp256k1::new()
-            .sign_schnorr_no_aux_rand(&message, keypair)
-            .as_ref()
-            .to_vec()
-    }
-
     /// A program at `dir` that exits `code`, as a verifier.
     fn exits(dir: &Path, code: i32) -> String {
         let path = dir.join(format!("exit-{code}.sh"));
@@ -994,63 +1004,149 @@ mod tests {
         s
     }
 
-    const FEE: u64 = 40_000;
+    /// Setup `digest` paid for by the spend `proposal` (its byte).
+    fn paid_by(s: &Setups, digest: &[u8; 32], proposal: u8) {
+        s.pay(digest, &[proposal; 32]).unwrap();
+    }
 
-    /// An upload is taken only of a size SP1's circuit's may be, from a
-    /// confirmed P2TR coin worth the fee whose key signed for the setup;
-    /// a coin signs for one setup ever, a setup is one coin's.
+    /// An upload is taken only of a setup paid for, and of a size SP1's
+    /// circuit's may be: one not paid for is told so (402), and is
+    /// unpaid whatever it holds.
     #[test]
-    fn an_upload_is_a_coins_worth_the_fee_signed_for_one_setup() {
+    fn an_upload_is_taken_of_a_setup_paid_for() {
         let tmp = tempfile::tempdir().unwrap();
         let s = setups(tmp.path(), "false", "false");
-        let secp = Secp256k1::new();
-        let keypair = Keypair::from_seckey_slice(&secp, &[3; 32]).unwrap();
-        let other = Keypair::from_seckey_slice(&secp, &[4; 32]).unwrap();
-        let o = OutPoint::new(bitcoin::Txid::from_byte_array([1; 32]), 0);
-        let (d, e) = ([7; 32], [8; 32]);
+        let d = [7; 32];
         let len = Some(*Part::Phase1.sizes().start());
-        let c = coin(&keypair, FEE);
-        let sig = sign(&keypair, &d, &o);
-        let admit = |d: &[u8; 32], len, c: Option<&TxOut>, sig: &[u8]| {
-            s.admit(d, Part::Phase1, len, &o, c, sig, FEE)
-                .err()
-                .map(|r| r.reason)
-        };
-        let refused = |r: Option<String>, why: &str| {
-            let r = r.expect("refused");
-            assert!(r.contains(why), "{r}");
-        };
-        refused(admit(&d, None, Some(&c), &sig), "length");
-        refused(admit(&d, Some(10), Some(&c), &sig), "of 10 bytes");
-        refused(admit(&d, len, None, &sig), "no confirmed coin");
-        refused(
-            admit(&d, len, Some(&coin(&keypair, FEE - 1)), &sig),
-            "worth less",
-        );
-        refused(admit(&d, len, Some(&coin(&other, FEE)), &sig), "signed");
-        refused(admit(&e, len, Some(&c), &sig), "signed");
+        let refused = |r: Result<Promised<'_>, Refused>| r.err().expect("refused");
+        let unpaid = refused(s.admit(&d, Part::Phase1, len));
+        assert_eq!(unpaid.status, axum::http::StatusCode::PAYMENT_REQUIRED);
+        assert!(unpaid.reason.contains("not paid"), "{}", unpaid.reason);
+        assert_eq!(s.status(&d), Status::Unpaid);
+        assert!(!s.dir_of(&d).exists());
+        paid_by(&s, &d, 1);
         assert_eq!(s.status(&d), Status::Absent);
-        assert_eq!(admit(&d, len, Some(&c), &sig), None);
+        // Of a size it may be only.
+        assert!(refused(s.admit(&d, Part::Phase1, None))
+            .reason
+            .contains("length"));
+        let of_10 = refused(s.admit(&d, Part::Phase1, Some(10)));
+        assert!(of_10.reason.contains("of 10 bytes"), "{}", of_10.reason);
+        assert_eq!(s.status(&d), Status::Absent);
+        drop(s.admit(&d, Part::Phase1, len).unwrap());
         assert_eq!(s.status(&d), Status::Uploading { parts: vec![] });
-        // Again: the same coin, the same setup.
-        assert_eq!(admit(&d, len, Some(&c), &sig), None);
-        // The coin signs for no other setup.
-        refused(
-            admit(&e, len, Some(&c), &sign(&keypair, &e, &o)),
-            "another setup",
+        // Again: the same setup. Another, not paid for, is not taken.
+        drop(s.admit(&d, Part::Phase1, len).unwrap());
+        let other = refused(s.admit(&[8; 32], Part::Phase1, len));
+        assert_eq!(other.status, axum::http::StatusCode::PAYMENT_REQUIRED);
+    }
+
+    /// A spend pays one setup, once: again for that one it is told so;
+    /// for another it is refused. The payment is kept beside the setup,
+    /// not in it.
+    #[test]
+    fn a_spend_pays_one_setup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = setups(tmp.path(), "false", "false");
+        let (d, e) = ([7; 32], [8; 32]);
+        paid_by(&s, &d, 1);
+        // Again, as a holder whose answer was lost asks it.
+        paid_by(&s, &d, 1);
+        assert!(s.paid(&d));
+        let another = s.pay(&e, &[1; 32]).unwrap_err();
+        assert!(
+            another.reason.contains("another setup"),
+            "{}",
+            another.reason
         );
-        // Nor is the setup another coin's.
-        let p = OutPoint::new(bitcoin::Txid::from_byte_array([2; 32]), 0);
-        let by_other = s.admit(
-            &d,
-            Part::Phase1,
-            len,
-            &p,
-            Some(&c),
-            &sign(&keypair, &d, &p),
-            FEE,
+        assert!(!s.paid(&e));
+        assert_eq!(s.status(&e), Status::Unpaid);
+        // Its payment survives its upload dropped.
+        let len = Some(*Part::Phase1.sizes().start());
+        drop(s.admit(&d, Part::Phase1, len).unwrap());
+        std::fs::remove_dir_all(s.dir_of(&d)).unwrap();
+        assert!(s.paid(&d));
+        assert_eq!(s.status(&d), Status::Absent);
+        // The same spend, a stop after `payments/` kept it: completed.
+        let f = [9; 32];
+        write_whole(&s.payment_of(&[2; 32]), hex(&f).as_bytes()).unwrap();
+        assert!(!s.paid(&f));
+        paid_by(&s, &f, 2);
+        assert!(s.paid(&f));
+    }
+
+    /// One payment buys one verdict: a transcript that does not verify
+    /// uses it up, a hub's failure or an idle drop does not.
+    #[test]
+    fn a_refused_transcript_uses_up_its_payment() {
+        let d = [7; 32];
+        let queued = |verifier: &dyn Fn(&Path) -> String| {
+            let tmp = tempfile::tempdir().unwrap();
+            let s = setups(tmp.path(), &verifier(tmp.path()), "false");
+            paid_by(&s, &d, 1);
+            let dir = s.dir_of(&d);
+            std::fs::create_dir_all(&dir).unwrap();
+            for part in Part::ALL {
+                std::fs::write(dir.join(part.file()), b"x").unwrap();
+            }
+            (tmp, s)
+        };
+        // Refused: used up, its spend still recorded: no other setup, nor
+        // this one again, is paid for by it.
+        let (_tmp, s) = queued(&|dir| exits(dir, VERIFY_REFUSED));
+        s.round().unwrap();
+        assert!(matches!(s.status(&d), Status::Failed { .. }));
+        assert!(!s.paid(&d));
+        let again = s.pay(&d, &[1; 32]).unwrap_err();
+        assert!(again.reason.contains("pay again"), "{}", again.reason);
+        let other = s.pay(&[8; 32], &[1; 32]).unwrap_err();
+        assert!(other.reason.contains("another setup"), "{}", other.reason);
+        // Paid for again, by another spend, once the operator took it again.
+        std::fs::remove_dir_all(s.dir_of(&d)).unwrap();
+        assert_eq!(s.status(&d), Status::Unpaid);
+        paid_by(&s, &d, 2);
+        assert_eq!(s.status(&d), Status::Absent);
+        // The hub's failure (a crash, twice): kept, as a check never
+        // had is not paid for twice.
+        let (_tmp, s) = queued(&|dir| exits(dir, 2));
+        for _ in 0..3 {
+            s.round().unwrap();
+        }
+        assert!(matches!(s.status(&d), Status::Failed { .. }));
+        assert!(s.paid(&d));
+    }
+
+    /// An upload begun before payments, with none paid for, is told to be
+    /// paid for to go on; a setup whole is checked as it was.
+    #[test]
+    fn an_upload_begun_before_payments_is_paid_for_to_go_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = setups(tmp.path(), "false", "false");
+        let (d, e) = ([7; 32], [8; 32]);
+        // Its coin, as the release before payments kept it.
+        std::fs::create_dir_all(tmp.path().join("setups/coins")).unwrap();
+        std::fs::create_dir_all(s.dir_of(&d)).unwrap();
+        std::fs::write(s.dir_of(&d).join("coin"), b"txid:0").unwrap();
+        std::fs::write(s.dir_of(&d).join(Part::Phase1.file()), b"x").unwrap();
+        assert_eq!(s.status(&d), Status::Unpaid);
+        // Still a place taken, until it is idle.
+        assert_eq!(s.pending().unwrap(), 1);
+        let len = Some(*Part::Phase2.sizes().start());
+        assert!(s.admit(&d, Part::Phase2, len).is_err());
+        paid_by(&s, &d, 1);
+        assert_eq!(
+            s.status(&d),
+            Status::Uploading {
+                parts: vec![Part::Phase1]
+            }
         );
-        assert!(by_other.err().unwrap().reason.contains("another coin"));
+        drop(s.admit(&d, Part::Phase2, len).unwrap());
+        // Whole: checked, paid for or not.
+        std::fs::create_dir_all(s.dir_of(&e)).unwrap();
+        for part in Part::ALL {
+            std::fs::write(s.dir_of(&e).join(part.file()), b"x").unwrap();
+        }
+        assert_eq!(s.status(&e), Status::Queued);
     }
 
     fn put(
@@ -1075,6 +1171,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let s = setups(tmp.path(), &exits(tmp.path(), VERIFY_REFUSED), "false");
         let d = [7; 32];
+        paid_by(&s, &d, 1);
         std::fs::create_dir_all(s.dir_of(&d)).unwrap();
         assert!(put(&s, d, Part::Phase1, vec![1; 10], 11).is_err());
         assert!(put(&s, d, Part::Phase1, vec![1; 12], 11).is_err());
@@ -1170,29 +1267,16 @@ mod tests {
     }
 
     /// An upload idle is dropped whole, its place among the setups pending
-    /// freed: one holding no part sooner. Its coin may upload it again.
+    /// freed: one holding no part sooner. What was paid for stays: it may
+    /// be uploaded again.
     #[test]
     fn an_idle_upload_is_dropped_and_frees_its_place() {
         let tmp = tempfile::tempdir().unwrap();
         let s = setups(tmp.path(), "false", "false");
-        let secp = Secp256k1::new();
-        let keypair = Keypair::from_seckey_slice(&secp, &[3; 32]).unwrap();
-        let o = OutPoint::new(bitcoin::Txid::from_byte_array([1; 32]), 0);
         let (d, e) = ([7; 32], [8; 32]);
         let len = Some(*Part::Phase1.sizes().start());
-        let c = coin(&keypair, FEE);
-        drop(
-            s.admit(
-                &d,
-                Part::Phase1,
-                len,
-                &o,
-                Some(&c),
-                &sign(&keypair, &d, &o),
-                FEE,
-            )
-            .unwrap(),
-        );
+        paid_by(&s, &d, 1);
+        drop(s.admit(&d, Part::Phase1, len).unwrap());
         // Another, holding a part.
         std::fs::create_dir_all(s.dir_of(&e)).unwrap();
         std::fs::write(s.dir_of(&e).join(Part::Phase1.file()), b"x").unwrap();
@@ -1221,54 +1305,30 @@ mod tests {
         aged(&s.dir_of(&e), IDLE);
         s.round().unwrap();
         assert_eq!(s.pending().unwrap(), 0);
-        // Its coin uploads it again, and signs for no other.
-        drop(
-            s.admit(
-                &d,
-                Part::Phase1,
-                len,
-                &o,
-                Some(&c),
-                &sign(&keypair, &d, &o),
-                FEE,
-            )
-            .unwrap(),
-        );
-        let other = s.admit(
-            &e,
-            Part::Phase1,
-            len,
-            &o,
-            Some(&c),
-            &sign(&keypair, &e, &o),
-            FEE,
-        );
-        assert!(other.err().unwrap().reason.contains("another setup"));
+        // Paid for still: uploaded again with no new payment.
+        assert!(s.paid(&d));
+        drop(s.admit(&d, Part::Phase1, len).unwrap());
     }
 
     /// Admissions at once take no more than the places among the setups
-    /// pending, bind a coin to one setup only, and take no room promised
-    /// to a part admitted before and not kept yet.
+    /// pending, and no room promised to a part admitted before and not
+    /// kept yet.
     #[test]
     fn admissions_at_once_take_no_more_than_the_places_and_the_room() {
-        let secp = Secp256k1::new();
-        let keypair = Keypair::from_seckey_slice(&secp, &[3; 32]).unwrap();
-        let c = coin(&keypair, FEE);
         let len = Some(*Part::Phase1.sizes().start());
-        let outpoint = |i: u8| OutPoint::new(bitcoin::Txid::from_byte_array([i; 32]), 0);
-        // `n` admissions at once, of setups 10, 11, ..., the coin of each
-        // `coin_of` it: the setups admitted.
-        let at_once = |s: &Arc<Setups>, n: u8, coin_of: fn(u8) -> u8| -> Vec<[u8; 32]> {
+        // `n` admissions at once, of setups 10, 11, ... paid for: the
+        // setups admitted.
+        let at_once = |s: &Arc<Setups>, n: u8| -> Vec<[u8; 32]> {
             let start = std::sync::Barrier::new(n.into());
             std::thread::scope(|scope| {
                 let admitting: Vec<_> = (0..n)
                     .map(|i| {
-                        let (d, o) = ([10 + i; 32], outpoint(coin_of(i)));
-                        let (s, start, c) = (s.clone(), &start, &c);
+                        let d = [10 + i; 32];
+                        paid_by(s, &d, i + 1);
+                        let (s, start) = (s.clone(), &start);
                         scope.spawn(move || {
-                            let sig = sign(&keypair, &d, &o);
                             start.wait();
-                            let admitted = s.admit(&d, Part::Phase1, len, &o, Some(c), &sig, FEE);
+                            let admitted = s.admit(&d, Part::Phase1, len);
                             admitted.is_ok().then_some(d)
                         })
                     })
@@ -1277,37 +1337,29 @@ mod tests {
                 admitted.flatten().collect()
             })
         };
-        // As many as there are places, of setups of coins of their own.
+        // As many as there are places.
         let tmp = tempfile::tempdir().unwrap();
         let s = setups(tmp.path(), "false", "false");
-        assert_eq!(at_once(&s, 8, |i| i + 1).len(), MAX_PENDING);
+        assert_eq!(at_once(&s, 8).len(), MAX_PENDING);
         assert_eq!(s.pending().unwrap(), MAX_PENDING);
-        // One, of setups of one coin.
-        let tmp = tempfile::tempdir().unwrap();
-        let s = setups(tmp.path(), "false", "false");
-        let admitted = at_once(&s, 8, |_| 1);
-        assert_eq!(admitted.len(), 1);
-        assert_eq!(s.pending().unwrap(), 1);
-        let by_coin =
-            std::fs::read_to_string(s.dir.join("coins").join(format!("{}:0", outpoint(1).txid)));
-        assert_eq!(by_coin.unwrap(), hex(&admitted[0]));
         // Room for two parts of the first phase: a part of the second
         // waits for one of them to be kept or refused.
         let tmp = tempfile::tempdir().unwrap();
         let mut s = setups(tmp.path(), "false", "false");
         Arc::get_mut(&mut s).unwrap().free = |_| Ok(DISK_SPARE + 2 * Part::Phase1.sizes().end());
         let (d, e) = ([7; 32], [8; 32]);
-        let (o, p) = (outpoint(1), outpoint(2));
-        let admit = |d: &[u8; 32], part: Part, o: &OutPoint| {
+        paid_by(&s, &d, 1);
+        paid_by(&s, &e, 2);
+        let admit = |d: &[u8; 32], part: Part| {
             let len = Some(*part.sizes().start());
-            s.admit(d, part, len, o, Some(&c), &sign(&keypair, d, o), FEE)
+            s.admit(d, part, len)
         };
-        let first = admit(&d, Part::Phase1, &o).unwrap();
-        let _second = admit(&e, Part::Phase1, &p).unwrap();
-        let refused = admit(&d, Part::Phase2, &o).err().unwrap();
+        let first = admit(&d, Part::Phase1).unwrap();
+        let _second = admit(&e, Part::Phase1).unwrap();
+        let refused = admit(&d, Part::Phase2).err().unwrap();
         assert!(refused.reason.contains("no room"), "{}", refused.reason);
         drop(first);
-        drop(admit(&d, Part::Phase2, &o).unwrap());
+        drop(admit(&d, Part::Phase2).unwrap());
     }
 
     /// An upload cut short (its request's time up) leaves no part behind
@@ -1317,6 +1369,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let s = setups(tmp.path(), "false", "false");
         let d = [7; 32];
+        paid_by(&s, &d, 1);
         std::fs::create_dir_all(s.dir_of(&d)).unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

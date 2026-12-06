@@ -4,41 +4,29 @@
 //!
 //! She makes it with `licash-setup make` (one contribution to each phase
 //! of gnark's MPC setup): a transcript of two parts and its verifying key,
-//! whose [`lichen_babe::sp1::Key::digest`] names it. She PUTs each part at
-//! [`SETUP_PART`], signing for each with a confirmed coin of hers worth the
-//! hub's fee for such a contract at least ([`upload_digest`]): the hub
-//! takes one setup per coin, ever. The hub checks the transcript, derives
-//! the keys from it, proves a test statement under them and, once that
-//! verifies under her key, holds it ready: GET [`SETUP`] says how far it
-//! got ([`Status`]). She then opens contracts under it, the fee more.
+//! whose [`lichen_babe::sp1::Key::digest`] names it. She first pays the
+//! hub's fee for such a contract ([`SETUP_PAID`]): a spend of her notes
+//! paying the hub that much besides its own fee, which buys one verdict on
+//! the setup. She then PUTs each part at [`SETUP_PART`]. The hub checks
+//! the transcript, derives the keys from it, proves a test statement under
+//! them and, once that verifies under her key, holds it ready: GET
+//! [`SETUP`] says how far it got ([`Status`]). She then opens contracts
+//! under it, the fee more.
 
 use serde::{Deserialize, Serialize};
 
 /// GET: the [`Status`] of the setup `digest` (hex) at the hub.
 pub const SETUP: &str = "/v1/contracts/setups/{digest}";
+/// POST a `licash_api::Release`, the spend of notes that pays the setup
+/// `digest` (hex): the hub's fee for such a contract at least, besides the
+/// fee of the spend itself, to the hub's own address. The hub releases it
+/// and, if it pays enough, takes the setup for one check: the setup's
+/// [`Status`]. One spend pays one setup.
+pub const SETUP_PAID: &str = "/v1/contracts/setups/{digest}/paid";
 /// PUT a part (`phase1` or `phase2`, [`Part`]) of the transcript of the
-/// setup `digest` (hex), its bytes the body, signed for with
-/// [`COIN_HEADER`] and [`SIG_HEADER`]: the setup's [`Status`].
+/// setup `digest` (hex), its bytes the body, once it is paid: the setup's
+/// [`Status`]. Refused with 402 until then.
 pub const SETUP_PART: &str = "/v1/contracts/setups/{digest}/{part}";
-/// The coin an upload is signed for with, `<txid>:<vout>`: a confirmed
-/// P2TR coin worth the hub's fee for her own setup at least.
-pub const COIN_HEADER: &str = "licash-setup-coin";
-/// The BIP-340 signature (hex) of [`upload_digest`] by the output key of
-/// the coin [`COIN_HEADER`] names.
-pub const SIG_HEADER: &str = "licash-setup-sig";
-
-/// The tag of what the coin of an upload signs.
-const UPLOAD_TAG: &str = "licash/setup-upload/v1";
-
-/// What the coin `txid:vout` signs to upload the setup `digest`: that
-/// setup and no other is the coin's at a hub.
-pub fn upload_digest(digest: &[u8; 32], txid: &bitcoin::Txid, vout: u32) -> [u8; 32] {
-    use bitcoin::hashes::Hash as _;
-    licash::crypto::tagged_hash(
-        UPLOAD_TAG,
-        &[digest, &txid.to_byte_array(), &vout.to_be_bytes()],
-    )
-}
 
 /// The domain of SP1's wrap circuit (v6.1.0): 2^24.
 const DOMAIN: u64 = 1 << 24;
@@ -107,7 +95,9 @@ impl Part {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum Status {
-    /// The hub holds nothing of it.
+    /// Not paid for: nothing of it is taken ([`SETUP_PAID`]).
+    Unpaid,
+    /// Paid for, and the hub holds nothing of it.
     Absent,
     /// The parts of its transcript the hub holds whole: the others to PUT.
     Uploading { parts: Vec<Part> },
@@ -126,7 +116,6 @@ pub enum Status {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bitcoin::hashes::Hash as _;
 
     /// The parts' sizes are those `licash-setup` writes for SP1's circuit:
     /// Phase 1 as the spike measured it (3,221,225,737 bytes).
@@ -139,15 +128,6 @@ mod tests {
         assert_eq!(Part::Phase2.file(), "phase2.bin");
     }
 
-    /// What a coin signs binds the setup and the coin.
-    #[test]
-    fn an_upload_binds_its_setup_and_coin() {
-        let txid = bitcoin::Txid::from_byte_array([1; 32]);
-        let one = upload_digest(&[2; 32], &txid, 0);
-        assert_ne!(one, upload_digest(&[3; 32], &txid, 0));
-        assert_ne!(one, upload_digest(&[2; 32], &txid, 1));
-    }
-
     #[test]
     fn a_status_says_its_state_by_name() {
         let s = serde_json::to_value(Status::Uploading {
@@ -157,6 +137,10 @@ mod tests {
         assert_eq!(
             s,
             serde_json::json!({"state": "uploading", "parts": ["phase1"]})
+        );
+        assert_eq!(
+            serde_json::to_value(Status::Unpaid).unwrap(),
+            serde_json::json!({"state": "unpaid"})
         );
         let failed = Status::Failed {
             reason: "no".into(),

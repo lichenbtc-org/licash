@@ -365,8 +365,10 @@ struct Chain {
     /// Open contracts under their holders' own Groth16 setups (docs/sp1.md,
     /// "A setup of her own"), for SAT more than the fee each, unsurcharged:
     /// what keeping and checking hers costs (gigabytes uploaded, hours of
-    /// a check, a test proof). Their setups are kept in `setups/` of the
-    /// data directory, which a standby is to have too. None unless set.
+    /// a check, a test proof). A holder pays SAT, a spend of notes to the
+    /// hub, before uploading hers: one payment buys one check. Their
+    /// setups are kept in `setups/` of the data directory, which a standby
+    /// is to have too. None unless set.
     #[arg(
         long = "contracts-own-setup-fee",
         value_name = "SAT",

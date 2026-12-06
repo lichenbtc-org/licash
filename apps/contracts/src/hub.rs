@@ -68,7 +68,7 @@ pub use licash_contract::opening::HubPhase;
 use licash_contract::opening::{Context, Hub, Trust};
 
 use crate::{
-    setup::{SETUP, SETUP_PART},
+    setup::{SETUP, SETUP_PAID, SETUP_PART},
     Frame, Offer, EVIDENCE, FOLD, FOLD_CLAIM, FOLD_SIGN, FUNDED, INSTANCE, MAX_BODY, OPEN, PROOF,
     QUOTE, STEP,
 };
@@ -269,6 +269,8 @@ pub struct Openings {
     /// The holders' own setups it keeps, if it opens contracts under them
     /// ([`Openings::open_own_setups`]).
     setups: std::sync::OnceLock<Arc<setups::Setups>>,
+    /// Releases the spends that pay for them ([`Openings::pay_setups_with`]).
+    setup_payer: std::sync::OnceLock<Arc<SetupPayer>>,
 }
 
 /// How full the hub's contracts are ([`Openings::load`]).
@@ -327,6 +329,11 @@ impl Refused {
         }
     }
 }
+
+/// Releases the spend of a holder's payment for her setup (the first
+/// argument), told the fee due for it in sat (the second): the spend's
+/// proposal, if it pays the hub that much beyond its own fee.
+pub type SetupPayer = dyn Fn(&licash_api::Release, u64) -> Result<[u8; 32], Refused> + Send + Sync;
 
 /// A hub that opens no contract under a holder's own setup: 404.
 fn no_setups() -> Refused {
@@ -524,6 +531,7 @@ impl Openings {
             witnesses: std::sync::OnceLock::new(),
             deferral: Default::default(),
             setups: std::sync::OnceLock::new(),
+            setup_payer: std::sync::OnceLock::new(),
         });
         if let Err(e) = openings.learn_funds().await {
             tracing::warn!("contracts need the node's wallet, to fund F: {e:#}");
@@ -782,33 +790,49 @@ impl Openings {
         Ok(setups.status(digest))
     }
 
+    /// Take the spend `release` as the payment for her setup `digest`: the
+    /// hub's fee for her own setup at least, beside the fee of the spend
+    /// (`pay_setups_with`'s ledger), which the hub then releases. Refused
+    /// without releasing it if it pays less. One spend pays one setup, for
+    /// one check ([`setups::Setups::pay`]). A setup paid for already is told
+    /// so, nothing released. Its status after.
+    pub async fn pay_setup(
+        &self,
+        digest: [u8; 32],
+        release: licash_api::Release,
+    ) -> Result<crate::setup::Status, Refused> {
+        let setups = self.setups.get().ok_or_else(no_setups)?.clone();
+        let fee = self.timing().own_setup_fee().ok_or_else(no_setups)?;
+        let payer = self.setup_payer.get().cloned();
+        let payer = payer.ok_or_else(|| Refused::unavailable("the hub takes no payment"))?;
+        if !setups.paid(&digest) {
+            let spend = tokio::task::spawn_blocking(move || payer(&release, fee));
+            let spend = spend.await.map_err(Refused::unavailable)??;
+            setups.pay(&digest, &spend)?;
+        }
+        Ok(setups.status(&digest))
+    }
+
+    /// Release the spends that pay for her setups through `f` from now on:
+    /// without, none is paid for. Told the spend and the fee due in sat,
+    /// it answers the spend's proposal once released, if it pays the hub
+    /// that fee beyond its own, else refused and not released.
+    pub fn pay_setups_with(&self, f: Arc<SetupPayer>) {
+        let _ = self.setup_payer.set(f);
+    }
+
     /// Keep `body`, part `part` of her setup `digest`, its `length` bytes
-    /// said, signed for by the coin `outpoint` with `signature`
-    /// (`Setups::admit`): its status after.
+    /// said (`Setups::admit`): its status after.
     pub async fn keep_setup(
         &self,
         digest: [u8; 32],
         part: crate::setup::Part,
         length: Option<u64>,
-        (outpoint, signature): (bitcoin::OutPoint, Vec<u8>),
         body: axum::body::Body,
     ) -> Result<crate::setup::Status, Refused> {
         let setups = self.setups.get().ok_or_else(no_setups)?;
-        let fee = self.timing().own_setup_fee().ok_or_else(no_setups)?;
-        // Before the chain is asked of its coin.
-        setups::Setups::sized(part, length)?;
-        let coin = self.confirmed_coin(outpoint).await;
-        let coin = coin.map_err(Refused::unavailable)?;
         // Its room promised until it is kept or refused.
-        let _promised = setups.admit(
-            &digest,
-            part,
-            length,
-            &outpoint,
-            coin.as_ref(),
-            &signature,
-            fee,
-        )?;
+        let _promised = setups.admit(&digest, part, length)?;
         let length = length.unwrap_or(0);
         setups.keep(digest, part, length, body).await
     }
@@ -1550,6 +1574,8 @@ pub fn router(openings: Arc<Openings>) -> Router {
         // Gigabytes each, streamed to disk: as many at once as the setups
         // take (two, each of two parts), the rest refused before a byte of
         // their body is read, some at once.
+        // A release: the ledger's fsync, and a signature or two.
+        .route(SETUP_PAID, post(setup_paid).layer(small(2)))
         .route(SETUP_PART, put(setup_part).layer(budget(8, SETUP_TIME)))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(openings)
@@ -1874,27 +1900,19 @@ async fn setup_status(
     Ok(axum::Json(openings.setup_status(&digest)?))
 }
 
-/// The coin a setup's upload is signed for with, its signature, and the
-/// length said, of its `headers`.
-fn signed_for(
-    headers: &axum::http::HeaderMap,
-) -> Result<(bitcoin::OutPoint, Vec<u8>, Option<u64>), Refused> {
-    use crate::setup::{COIN_HEADER, SIG_HEADER};
-    let header = |name: &str| {
-        let value = headers.get(name).and_then(|v| v.to_str().ok());
-        value.ok_or_else(|| Refused::bad(format!("no {name}")))
-    };
-    let coin =
-        (header(COIN_HEADER)?.parse()).map_err(|e| Refused::bad(format!("{COIN_HEADER}: {e}")))?;
-    let signature =
-        hex::decode(header(SIG_HEADER)?).map_err(|e| Refused::bad(format!("{SIG_HEADER}: {e}")))?;
-    let length = (headers.get(axum::http::header::CONTENT_LENGTH))
-        .and_then(|v| v.to_str().ok()?.parse().ok());
-    Ok((coin, signature, length))
+/// The spend that pays for her setup: released, and the setup taken once
+/// it pays the hub enough.
+async fn setup_paid(
+    State(openings): State<Arc<Openings>>,
+    UrlPath(digest): UrlPath<String>,
+    axum::Json(release): axum::Json<licash_api::Release>,
+) -> Result<axum::Json<crate::setup::Status>, Refused> {
+    let digest = crate::parse_id(&digest).map_err(Refused::bad)?;
+    Ok(axum::Json(openings.pay_setup(digest, release).await?))
 }
 
-/// A part of her setup's transcript, signed for by a coin of hers: read
-/// only once the coin and the part's length are taken.
+/// A part of her setup's transcript, once it is paid for: read only once
+/// the part's length is taken.
 async fn setup_part(
     State(openings): State<Arc<Openings>>,
     UrlPath((digest, part)): UrlPath<(String, String)>,
@@ -1904,10 +1922,9 @@ async fn setup_part(
     let digest = crate::parse_id(&digest).map_err(Refused::bad)?;
     let part = Part::parse(&part).ok_or_else(|| Refused::bad(format!("no part {part}")))?;
     let (parts, body) = request.into_parts();
-    let (coin, signature, length) = signed_for(&parts.headers)?;
-    let status = openings
-        .keep_setup(digest, part, length, (coin, signature), body)
-        .await?;
+    let length = (parts.headers.get(axum::http::header::CONTENT_LENGTH))
+        .and_then(|v| v.to_str().ok()?.parse().ok());
+    let status = openings.keep_setup(digest, part, length, body).await?;
     Ok(axum::Json(status))
 }
 
@@ -2573,6 +2590,7 @@ mod tests {
             witnesses: std::sync::OnceLock::from(Witnesses::none()),
             deferral: Default::default(),
             setups: std::sync::OnceLock::new(),
+            setup_payer: std::sync::OnceLock::new(),
         }
     }
 
@@ -3189,6 +3207,118 @@ mod tests {
         );
         assert!(store.abandon(&id, i64::MAX).unwrap().is_none());
         assert!(store.locked().unwrap().is_empty());
+    }
+
+    /// A holder's setup is paid for by a spend released at the hub, paying
+    /// it the fee beyond its own: one paying less is refused, nothing
+    /// released; the same spend again takes nothing more; it pays no other
+    /// setup. No part is taken before.
+    #[tokio::test]
+    async fn a_setup_is_taken_once_a_spend_pays_for_it() {
+        use axum::http::Request as HttpRequest;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        const FEE: u64 = 40_000;
+        let dir = tempfile::tempdir().unwrap();
+        let openings = test_openings(dir.path());
+        let limits = setups::Limits {
+            memory: 1 << 30,
+            time: Duration::from_secs(60),
+        };
+        let mut setups = setups::Setups::with(
+            dir.path(),
+            "false".into(),
+            "false".into(),
+            dir.path().into(),
+            limits,
+        )
+        .unwrap();
+        Arc::get_mut(&mut setups).unwrap().free = |_| Ok(u64::MAX);
+        assert!(openings.setups.set(setups).is_ok());
+        {
+            let mut timing = openings.timing.write().unwrap();
+            *timing = timing.with_own_setup_fee(Some(FEE));
+        }
+        // What the spend of the next request pays the hub beyond its fee,
+        // and the spends released.
+        let pays = Arc::new(AtomicU64::new(0));
+        let released = Arc::new(AtomicU64::new(0));
+        let (pays_sat, releases) = (pays.clone(), released.clone());
+        openings.pay_setups_with(Arc::new(move |release, due| {
+            assert_eq!(due, FEE);
+            if pays_sat.load(Ordering::SeqCst) < due {
+                return Err(Refused {
+                    status: StatusCode::PAYMENT_REQUIRED,
+                    reason: "the spend pays the hub too little".into(),
+                });
+            }
+            releases.fetch_add(1, Ordering::SeqCst);
+            // The spend's proposal: the keyset's first byte, here.
+            Ok([release.keyset.0[0]; 32])
+        }));
+        let app = router(Arc::new(openings));
+        let ask = |request: HttpRequest<Body>| {
+            let app = app.clone();
+            async move {
+                let response = app.oneshot(request).await.unwrap();
+                let status = response.status();
+                let body = axum::body::to_bytes(response.into_body(), 1 << 16).await;
+                (status, String::from_utf8_lossy(&body.unwrap()).into_owned())
+            }
+        };
+        let url = |route: &str, digest: u8| route.replace("{digest}", &hex::encode([digest; 32]));
+        let status = |digest| async move {
+            let url = url(SETUP, digest);
+            ask(HttpRequest::get(url).body(Body::empty()).unwrap()).await
+        };
+        let pay = |digest, spend: u8| async move {
+            let body = format!(r#"{{"keyset":"{spend:02x}","signed":"00","notes":[]}}"#);
+            let request = HttpRequest::post(url(SETUP_PAID, digest))
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap();
+            ask(request).await
+        };
+        let upload = |digest| async move {
+            let length = *crate::setup::Part::Phase1.sizes().start();
+            let request = HttpRequest::put(url(SETUP_PART, digest).replace("{part}", "phase1"))
+                .header("content-length", length)
+                .body(Body::empty())
+                .unwrap();
+            ask(request).await
+        };
+        assert_eq!(status(7).await.1, r#"{"state":"unpaid"}"#);
+        // Not paid for: no part is taken.
+        let (code, why) = upload(7).await;
+        assert_eq!(code, StatusCode::PAYMENT_REQUIRED, "{why}");
+        // Paying less: refused, nothing released, still unpaid.
+        pays.store(FEE - 1, Ordering::SeqCst);
+        let (code, why) = pay(7, 1).await;
+        assert_eq!(code, StatusCode::PAYMENT_REQUIRED, "{why}");
+        assert_eq!(released.load(Ordering::SeqCst), 0);
+        assert_eq!(status(7).await.1, r#"{"state":"unpaid"}"#);
+        // Paying the fee: taken.
+        pays.store(FEE, Ordering::SeqCst);
+        let (code, said) = pay(7, 1).await;
+        assert_eq!(
+            (code, said.as_str()),
+            (StatusCode::OK, r#"{"state":"absent"}"#)
+        );
+        assert_eq!(released.load(Ordering::SeqCst), 1);
+        assert_eq!(status(7).await.1, r#"{"state":"absent"}"#);
+        // Again, by the same spend or another: nothing more is taken.
+        assert_eq!(pay(7, 1).await.0, StatusCode::OK);
+        assert_eq!(pay(7, 2).await.0, StatusCode::OK);
+        assert_eq!(released.load(Ordering::SeqCst), 1);
+        // The spend pays no other setup, and the other stays unpaid.
+        let (code, why) = pay(8, 1).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{why}");
+        assert_eq!(status(8).await.1, r#"{"state":"unpaid"}"#);
+        // Paid for: its part is read, short of what the request said.
+        let (code, why) = upload(7).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{why}");
+        assert!(why.contains("bytes of the"), "{why}");
+        assert_eq!(upload(8).await.0, StatusCode::PAYMENT_REQUIRED);
     }
 
     #[test]

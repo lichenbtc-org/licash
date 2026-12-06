@@ -1,6 +1,7 @@
 //! A Groth16 setup of her own (docs/sp1.md, "A setup of her own"): made
-//! with `licash-setup make`, uploaded to a hub, signed for with a coin of
-//! the wallet's, then named at `contract open --setup`.
+//! with `licash-setup make`, paid for to a hub (the hub's fee for it, a
+//! payment of the wallet's notes), uploaded to it, then named at `contract
+//! open --setup`.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -9,11 +10,10 @@ use std::time::Duration;
 
 use anyhow::{bail, Context as _};
 use clap::Subcommand;
-use licash_contracts::setup::{
-    upload_digest, Part, Status, COIN_HEADER, SETUP, SETUP_PART, SIG_HEADER,
-};
+use licash::Msat;
+use licash_contracts::setup::{Part, Status, SETUP, SETUP_PAID, SETUP_PART};
 use licash_transport::Http;
-use licash_wallet::Wallet;
+use licash_wallet::{State, Wallet};
 use lichen_babe::sp1::Key;
 use serde_json::json;
 
@@ -23,20 +23,16 @@ use crate::show;
 pub enum SetupCommand {
     /// Upload the setup at DIR (`licash-setup make`'s output) to HUB, a
     /// hub that opens contracts under a setup of hers (its info's
-    /// `own_setup_fee`), signed for with COIN, a confirmed coin of the
-    /// wallet's worth that fee at least: not spent, but the hub takes one
-    /// setup per coin, ever. Gigabytes: the parts the hub holds already
-    /// are not sent again. The hub then checks it (hours) and tests it:
-    /// `contract setup status` says how far it got.
-    Upload {
-        hub: String,
-        dir: PathBuf,
-        /// The coin that signs for it, as TXID:VOUT.
-        #[arg(long)]
-        coin: bitcoin::OutPoint,
-    },
-    /// How far the setup at DIR got at HUB: absent, uploading, queued,
-    /// verifying, testing, ready (contracts open under it) or failed.
+    /// `own_setup_fee`), after paying it that fee from the wallet's notes
+    /// at HUB, besides the hub's fee for the payment: it buys one check of
+    /// the setup, which a transcript that does not verify uses up. Gigabytes:
+    /// the parts the hub holds already are not sent again. The hub then
+    /// checks it (hours) and tests it: `contract setup status` says how far
+    /// it got.
+    Upload { hub: String, dir: PathBuf },
+    /// How far the setup at DIR got at HUB: unpaid, absent (paid for),
+    /// uploading, queued, verifying, testing, ready (contracts open under
+    /// it) or failed.
     Status { hub: String, dir: PathBuf },
 }
 
@@ -135,9 +131,70 @@ fn body(path: &Path) -> anyhow::Result<reqwest::Body> {
     Ok(reqwest::Body::wrap_stream(stream))
 }
 
+/// The spend `release` posted to `hub` as the payment for setup `digest`:
+/// its status then, or why the hub refused it (a refusal is its answer, a
+/// failure to ask is an error).
+async fn post(
+    hub: &str,
+    digest: &[u8; 32],
+    release: &licash_api::Release,
+    proxy: Option<&str>,
+) -> anyhow::Result<Result<Status, String>> {
+    let answer = client(proxy, Duration::from_secs(90))?
+        .post(url(hub, SETUP_PAID, digest, None))
+        .json(release)
+        .send()
+        .await?;
+    let code = answer.status();
+    let body = text(answer).await?;
+    match code.is_success() {
+        true => Ok(Ok(serde_json::from_str(&body)?)),
+        false => Ok(Err(format!("{code}: {body}"))),
+    }
+}
+
+/// Pay `hub` for the check of setup `digest`, its fee for it from the
+/// wallet's notes there. A payment made and not posted before (a stop
+/// between) is posted first, not paid again: the hub refuses it if it paid
+/// for another setup, or its check is had.
+async fn pay(
+    wallet: &Wallet<Http>,
+    hub: &str,
+    digest: &[u8; 32],
+    proxy: Option<&str>,
+    json: bool,
+) -> anyhow::Result<Status> {
+    let info = wallet.hub_info(hub).await?;
+    let fee = (info.contracts.as_ref()).and_then(|c| c.range.own_setup_fee);
+    let fee = fee.with_context(|| format!("{hub} opens no contract under a setup of hers"))?;
+    let amount = Msat::sats(fee);
+    let at = hub.trim_end_matches('/');
+    let last = wallet.sends()?.into_iter().find(|s| {
+        s.hub.trim_end_matches('/') == at && s.payee == info.address && s.amount == amount
+    });
+    if let Some(sent) = last.filter(|s| s.state == State::Done) {
+        let release = wallet.payment(&sent.id)?.release;
+        if let Ok(status) = post(hub, digest, &release, proxy).await? {
+            return Ok(status);
+        }
+    }
+    if !json {
+        eprintln!("paying {hub} {} for the check", crate::say::sat(amount));
+    }
+    let paid = wallet.send(hub, &info.address, amount).await?;
+    // Its change, linked to it until then.
+    crate::unlink(wallet).await;
+    let posted = post(hub, digest, &paid.payment.release, proxy).await;
+    match posted.with_context(|| format!("payment {} made, not posted: upload again", paid.id))? {
+        Ok(status) => Ok(status),
+        Err(why) => bail!("{hub}: payment {} refused ({why})", paid.id),
+    }
+}
+
 fn said(status: &Status) -> String {
     match status {
-        Status::Absent => "absent: upload it".into(),
+        Status::Unpaid => "not paid for: `setup upload` pays the hub, then uploads it".into(),
+        Status::Absent => "paid for, not uploaded: upload it".into(),
         Status::Uploading { parts } => {
             let held: Vec<_> = parts.iter().map(|p| p.name()).collect();
             format!(
@@ -173,14 +230,15 @@ pub async fn run(
                 text,
             );
         }
-        SetupCommand::Upload { hub, dir, coin } => {
+        SetupCommand::Upload { hub, dir } => {
             let digest = key_of(&dir)?.digest();
-            let signature =
-                wallet.sign_with_coin(&coin, upload_digest(&digest, &coin.txid, coin.vout))?;
             let mut now = status(&hub, &digest, proxy).await?;
+            if now == Status::Unpaid {
+                now = pay(wallet, &hub, &digest, proxy, json).await?;
+            }
             for part in Part::ALL {
                 let held = match &now {
-                    Status::Absent => false,
+                    Status::Absent | Status::Unpaid => false,
                     Status::Uploading { parts } => parts.contains(&part),
                     _ => true,
                 };
@@ -196,8 +254,6 @@ pub async fn run(
                 }
                 let answer = client(proxy, Duration::from_secs(24 * 3600))?
                     .put(url(&hub, SETUP_PART, &digest, Some(part)))
-                    .header(COIN_HEADER, coin.to_string())
-                    .header(SIG_HEADER, hex::encode(signature))
                     .header(reqwest::header::CONTENT_LENGTH, length)
                     .body(body(&path)?)
                     .send()
