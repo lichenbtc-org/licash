@@ -8214,6 +8214,10 @@ async fn a_force_close_claims_a_deposit_its_hub_kept_once_activated_at_depth() -
         NoSettle(Http::new(None)?),
     )
     .await?;
+    // His application's chain, as the CLI and the phone tell theirs: the
+    // deposit's lock, which his contract claims, is revealed only once its
+    // checkpoint is found of it.
+    activation::see_chain(&bob, Node(source.clone()));
     followed(&hub, &source, &deposits).await?;
     let chosen = Ask {
         cap: Some(131_071),
