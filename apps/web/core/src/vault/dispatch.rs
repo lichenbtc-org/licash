@@ -1,0 +1,407 @@
+//! The vault calls as the wallet's worker is asked them: by the desktop
+//! host's names, their arguments as JSON the shared view sends, their answers
+//! its records. One hook for all of them ([`dispatch`]), which answers none
+//! until the page is told it may open vaults (`enabled`): the view offers
+//! none before, and the page's own script reaches none either.
+
+use std::rc::Rc;
+
+use licash_contracts::holder;
+use licash_mobile::{
+    contract_cap_at_least, contract_fee, contract_fit, contract_fundable, contract_max_cap,
+    contract_price, contract_room, recoveries::DisputeTrial, ContractRange, ContractTerms,
+};
+use licash_wallet::{Transport, Wallet};
+use serde::{de::DeserializeOwned, Deserialize};
+use serde_json::Value;
+
+use super::calls::{Asked, Gates, Vaults};
+use crate::views::Failure;
+
+/// What the vault calls are made of.
+pub struct Ctx<T, C> {
+    /// The page may open vaults: else every vault call is refused.
+    pub enabled: bool,
+    pub wallet: Rc<Wallet<T>>,
+    pub vaults: Rc<Vaults>,
+    /// A chain for one call of the driver, as the chain source says, or
+    /// why there is none.
+    pub chain: Rc<dyn Fn() -> Result<C, Failure>>,
+    /// How the browser stands ([`opens`] says whether a call asks): where
+    /// there is none, a vault does not open.
+    pub gates: Option<Gates>,
+}
+
+/// Whether `method` is a vault call, as the desktop host names them.
+pub fn is_call(method: &str) -> bool {
+    ALL.contains(&method)
+}
+
+/// The names the view calls, as the desktop host has them.
+const ALL: [&str; 25] = [
+    "contracts",
+    "contract_quote",
+    "contract_offer",
+    "contract_room",
+    "contract_price",
+    "contract_fee",
+    "contract_cap_at_least",
+    "contract_max_cap",
+    "contract_fit",
+    "contract_fundable",
+    "open_contract",
+    "open_chosen_contract",
+    "close_contract",
+    "force_close_contract",
+    "contract_safety",
+    "contract_inspection",
+    "exit_consent",
+    "consent_to_exit",
+    "revoke_exit_consent",
+    "give_up_recovery",
+    "allow_publication_fee",
+    "recoveries",
+    "paid_contracts",
+    "resume_contracts",
+    "drive_exits",
+];
+
+/// Whether `method` opens a vault, for which the browser's gates are looked
+/// at first (and the storage asked to persist).
+pub fn opens(method: &str) -> bool {
+    matches!(method, "open_contract" | "open_chosen_contract")
+}
+
+fn args_of<A: DeserializeOwned>(args: Value) -> Result<A, Failure> {
+    serde_json::from_value(args).map_err(|e| Failure::invalid(format!("arguments: {e}")))
+}
+
+fn answer<A: serde::Serialize>(value: A, changes: bool) -> Result<(Value, bool), Failure> {
+    let value = serde_json::to_value(value).map_err(Failure::failed)?;
+    Ok((value, changes))
+}
+
+/// The answer to the vault call `method` of `args`, and whether it changed
+/// what the wallet holds; none if `method` is no vault call.
+#[allow(clippy::too_many_lines)]
+pub async fn dispatch<T, C>(
+    ctx: &Ctx<T, C>,
+    method: &str,
+    args: Value,
+) -> Option<Result<(Value, bool), Failure>>
+where
+    T: Transport + 'static,
+    C: holder::Chain + Send + Sync + 'static,
+{
+    if !is_call(method) {
+        return None;
+    }
+    if !ctx.enabled {
+        return Some(Err(Failure::invalid(
+            "vaults are not in the web wallet yet",
+        )));
+    }
+    Some(call(ctx, method, args).await)
+}
+
+async fn call<T, C>(ctx: &Ctx<T, C>, method: &str, args: Value) -> Result<(Value, bool), Failure>
+where
+    T: Transport + 'static,
+    C: holder::Chain + Send + Sync + 'static,
+{
+    let (wallet, vaults) = (ctx.wallet.as_ref(), &ctx.vaults);
+    macro_rules! args {
+        ($( $arg:ident : $ty:ty ),*) => {{
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Args { $($arg: $ty),* }
+            let Args { $($arg),* } = args_of(args)?;
+            ($($arg),*)
+        }};
+    }
+    match method {
+        "contracts" => answer(vaults.contracts(wallet)?, false),
+        "contract_quote" => {
+            let hub = args!(hub: String);
+            answer(vaults.quote(wallet, &hub).await?, false)
+        }
+        "contract_offer" => answer(vaults.offer(wallet).await?, false),
+        // The core's own arithmetic, as the apps' sheets size a contract with.
+        "contract_room" => {
+            let terms = args!(terms: ContractTerms);
+            answer(contract_room(terms), false)
+        }
+        "contract_price" => {
+            let (range, cap, blocks, funded) =
+                args!(range: ContractRange, cap: u64, blocks: u32, funded: u64);
+            answer(contract_price(range, cap, blocks, funded), false)
+        }
+        "contract_fee" => {
+            let (range, cap, blocks, funded) =
+                args!(range: ContractRange, cap: u64, blocks: u32, funded: u64);
+            answer(contract_fee(range, cap, blocks, funded), false)
+        }
+        "contract_cap_at_least" => {
+            let (range, sat) = args!(range: ContractRange, sat: u64);
+            answer(contract_cap_at_least(range, sat), false)
+        }
+        "contract_max_cap" => {
+            let (range, coin) = args!(range: ContractRange, coin: u64);
+            answer(contract_max_cap(range, coin), false)
+        }
+        "contract_fit" => {
+            let (range, blocks, coin, least_cap, inbound, dust, denominations, notes) = args!(
+                range: ContractRange,
+                blocks: u32,
+                coin: u64,
+                least_cap: u64,
+                inbound: u64,
+                dust: u64,
+                denominations: Vec<u64>,
+                notes: u32
+            );
+            answer(
+                contract_fit(
+                    range,
+                    blocks,
+                    coin,
+                    least_cap,
+                    inbound,
+                    dust,
+                    denominations,
+                    notes,
+                ),
+                false,
+            )
+        }
+        "contract_fundable" => {
+            let (denominations, notes, wanted) =
+                args!(denominations: Vec<u64>, notes: u32, wanted: u64);
+            answer(contract_fundable(denominations, notes, wanted), false)
+        }
+        "open_contract" => {
+            let (hub, blocks, max_price) =
+                args!(hub: String, blocks: Option<u32>, max_price: Option<u64>);
+            opened(ctx, hub, Asked::Plain { blocks, max_price }).await
+        }
+        "open_chosen_contract" => {
+            let (hub, cap, blocks, max_price, coin) = args!(
+                hub: String,
+                cap: u64,
+                blocks: u32,
+                max_price: u64,
+                coin: Option<String>
+            );
+            let asked = Asked::Chosen {
+                cap,
+                blocks,
+                max_price,
+                coin,
+            };
+            opened(ctx, hub, asked).await
+        }
+        "close_contract" => {
+            let id = args!(id: String);
+            let chain = (ctx.chain)()?;
+            answer(vaults.close(wallet, &chain, &id).await?, true)
+        }
+        "force_close_contract" => {
+            let (id, trial) = args!(id: String, trial: DisputeTrial);
+            let chain = (ctx.chain)()?;
+            answer(vaults.force_close(wallet, &chain, &id, trial).await?, true)
+        }
+        "contract_safety" => {
+            let (id, exit_margin, timeout_slack) =
+                args!(id: String, exit_margin: Option<u32>, timeout_slack: Option<u32>);
+            answer(
+                vaults.safety(wallet, &id, exit_margin, timeout_slack)?,
+                false,
+            )
+        }
+        "contract_inspection" => {
+            let id = args!(id: String);
+            answer(vaults.inspection(wallet, &id)?, false)
+        }
+        "exit_consent" => answer(vaults.exit_consent(wallet)?, false),
+        "consent_to_exit" => {
+            let (address, exit_margin) = args!(address: String, exit_margin: Option<u32>);
+            answer(vaults.consent_to_exit(wallet, &address, exit_margin)?, true)
+        }
+        "revoke_exit_consent" => answer(vaults.revoke_exit_consent(wallet)?, true),
+        "give_up_recovery" => {
+            let id = args!(id: String);
+            answer(vaults.give_up_recovery(wallet, &id)?, true)
+        }
+        "allow_publication_fee" => {
+            let (id, sats) = args!(id: String, sats: u64);
+            answer(vaults.allow_publication_fee(wallet, &id, sats)?, true)
+        }
+        "recoveries" => answer(vaults.recoveries(wallet)?, false),
+        "paid_contracts" => answer(vaults.paid_contracts(wallet)?, false),
+        // Not in the web wallet yet: carrying contracts on is the worker's
+        // round ([`Vaults::resume`]), and paying her notes out to an address
+        // needs a swap provider the web wallet is not given for it.
+        "resume_contracts" | "drive_exits" => Err(Failure::invalid("not in the web wallet yet")),
+        _ => unreachable!("a name of ALL"),
+    }
+}
+
+/// A vault opening at `hub` as `asked`, in the background: where the browser
+/// has no worker to start it in, none.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+async fn opened<T, C>(ctx: &Ctx<T, C>, hub: String, asked: Asked) -> Result<(Value, bool), Failure>
+where
+    T: Transport + 'static,
+    C: holder::Chain + Send + Sync + 'static,
+{
+    let gates = ctx
+        .gates
+        .ok_or_else(|| Failure::failed("the browser's gates were not looked at"))?;
+    let chain = (ctx.chain)()?;
+    let record = ctx
+        .vaults
+        .open(Rc::clone(&ctx.wallet), chain, gates, &hub, asked)
+        .await?;
+    answer(record, true)
+}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+async fn opened<T, C>(_: &Ctx<T, C>, _: String, _: Asked) -> Result<(Value, bool), Failure>
+where
+    T: Transport + 'static,
+    C: holder::Chain + Send + Sync + 'static,
+{
+    Err(Failure::invalid("vaults open in a browser's worker"))
+}
+
+#[cfg(test)]
+mod tests {
+    use licash::spend::ChainProfile;
+    use serde_json::json;
+
+    use super::*;
+    use crate::esplora::tests::{Chain, Fake};
+    use crate::vault::VaultChain;
+
+    fn ctx(dir: &tempfile::TempDir, enabled: bool) -> Ctx<Fake, VaultChain<Fake>> {
+        let fake = Fake::new(Chain::new(3));
+        let wallet = Wallet::create(
+            &dir.path().join("wallet.sqlite"),
+            &[7; 32],
+            ChainProfile::Core30DefaultRegtest,
+            fake.clone(),
+        )
+        .unwrap();
+        Ctx {
+            enabled,
+            wallet: Rc::new(wallet),
+            vaults: Rc::default(),
+            chain: Rc::new(move || {
+                Ok(VaultChain::new(
+                    "https://esplora.test/api".into(),
+                    ChainProfile::Core30DefaultRegtest,
+                    fake.clone(),
+                ))
+            }),
+            gates: None,
+        }
+    }
+
+    fn range() -> Value {
+        json!({
+            "min_cap": 1000, "max_cap": 100000, "min_blocks": 100, "max_blocks": 50000,
+            "per_coin": u32::MAX, "reserve": 25000, "fee": 1000, "ppm_year": 40000,
+            "ppm_year_funded": 20000, "year_blocks": 52560
+        })
+    }
+
+    #[tokio::test]
+    async fn no_vault_call_is_answered_until_the_page_is_told_it_may() {
+        let dir = tempfile::tempdir().unwrap();
+        let shut = ctx(&dir, false);
+        for method in [
+            "contracts",
+            "open_chosen_contract",
+            "contract_room",
+            "recoveries",
+        ] {
+            let refused = dispatch(&shut, method, json!({})).await.unwrap();
+            let error = refused.unwrap_err().to_string();
+            assert!(
+                error.contains("not in the web wallet yet"),
+                "{method}: {error}"
+            );
+        }
+        // Nor does it answer what is no vault call: the worker's own calls.
+        assert!(dispatch(&shut, "balance", json!({})).await.is_none());
+        assert!(dispatch(&shut, "state", json!({})).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_reads_answer_as_the_hosts_do_and_what_needs_a_vault_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = ctx(&dir, true);
+        let ask = |method: &'static str, args: Value| {
+            let open = &open;
+            async move { dispatch(open, method, args).await.unwrap() }
+        };
+        assert_eq!(
+            ask("contracts", json!({})).await.unwrap(),
+            (json!([]), false)
+        );
+        assert_eq!(
+            ask("recoveries", json!({})).await.unwrap(),
+            (json!([]), false)
+        );
+        assert_eq!(
+            ask("paid_contracts", json!({})).await.unwrap(),
+            (json!([]), false)
+        );
+        assert_eq!(
+            ask("exit_consent", json!({})).await.unwrap(),
+            (Value::Null, false)
+        );
+        // Arguments are the host's, no more.
+        let error = ask("contract_quote", json!({"hub": "x", "more": 1})).await;
+        assert!(error.unwrap_err().to_string().contains("arguments"));
+        let error = ask("contract_quote", json!({"hub": "https://nowhere.test"})).await;
+        assert!(error.unwrap_err().to_string().contains("no hub you use"));
+        // The arithmetic is the core's.
+        let price = ask(
+            "contract_price",
+            json!({"range": range(), "cap": 4096, "blocks": 26000, "funded": 0}),
+        )
+        .await;
+        let expected = contract_price(serde_json::from_value(range()).unwrap(), 4096, 26000, 0);
+        assert_eq!(price.unwrap(), (json!(expected), false));
+        let fit = ask(
+            "contract_fundable",
+            json!({"denominations": [1, 2, 4], "notes": 3, "wanted": 6}),
+        )
+        .await;
+        assert_eq!(
+            fit.unwrap(),
+            (json!(contract_fundable(vec![1, 2, 4], 3, 6)), false)
+        );
+        // What changes a contract, of none: refused, not made up.
+        let error = ask("close_contract", json!({"id": "00".repeat(32)})).await;
+        assert!(error.is_err());
+        let error = ask(
+            "force_close_contract",
+            json!({
+                "id": "00".repeat(32),
+                "trial": {"dispute": false, "overclaim": false, "contest_anyway": false}
+            }),
+        )
+        .await;
+        assert!(error.is_err());
+        // Carried on by the worker's round, and the exit's payouts, not here.
+        assert!(ask("resume_contracts", json!({})).await.is_err());
+        assert!(ask("drive_exits", json!({})).await.is_err());
+        // An opening needs a browser's worker, and its gates first.
+        assert!(opens("open_contract") && opens("open_chosen_contract"));
+        assert!(!opens("contracts") && !opens("close_contract"));
+        let error = ask("open_contract", json!({"hub": "x"})).await;
+        assert!(error.is_err());
+    }
+}

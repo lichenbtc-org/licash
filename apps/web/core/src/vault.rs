@@ -29,6 +29,9 @@ use serde::Deserialize;
 
 use crate::esplora::{Esplora, Wire};
 
+pub mod calls;
+pub mod dispatch;
+
 /// The most a short answer is, as the Esplora's own.
 const MAX_SHORT: usize = 1 << 20;
 
@@ -244,6 +247,82 @@ pub fn install() {
     crate::garble::pool::install();
 }
 
+/// The vaults of the open wallet: what drives them, and what it has seen.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub fn vaults() -> std::rc::Rc<calls::Vaults> {
+    thread_local! {
+        static VAULTS: std::rc::Rc<calls::Vaults> = std::rc::Rc::default();
+    }
+    VAULTS.with(std::rc::Rc::clone)
+}
+
+/// The chain the driver reads at `base`, the chain source the settings name
+/// (none is refused as the wallet's other calls refuse it), of the wallet's
+/// network. One for each call of the driver.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub fn chain(
+    base: Option<String>,
+    profile: ChainProfile,
+) -> Result<VaultChain<crate::fetch::Fetch>, crate::views::Failure> {
+    let base = base.ok_or_else(|| {
+        crate::views::Failure::invalid("no chain source: name one in the settings")
+    })?;
+    Ok(VaultChain::new(base, profile, crate::fetch::Fetch))
+}
+
+/// The vault call `method` of `args`, of the wallet `wallet`: what the
+/// worker's dispatch hands over ([`dispatch::dispatch`]). `base` is the chain
+/// source the settings name, `opfs` whether the wallet is kept in the private
+/// file system, `enabled` whether the page may open vaults. None if
+/// `method` is no vault call; else the answer and whether it changed what
+/// the wallet holds.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub async fn call(
+    wallet: std::rc::Rc<licash_wallet::Wallet<crate::fetch::Fetch>>,
+    base: Option<String>,
+    opfs: bool,
+    enabled: bool,
+    method: &str,
+    args: serde_json::Value,
+) -> Option<Result<(serde_json::Value, bool), crate::views::Failure>> {
+    if !dispatch::is_call(method) {
+        return None;
+    }
+    let gates = if enabled && dispatch::opens(method) {
+        Some(calls::gates(opfs, base.is_some()).await)
+    } else {
+        None
+    };
+    let profile = wallet.network();
+    let ctx = dispatch::Ctx {
+        enabled,
+        wallet,
+        vaults: vaults(),
+        chain: std::rc::Rc::new(move || chain(base.clone(), profile)),
+        gates,
+    };
+    dispatch::dispatch(&ctx, method, args).await
+}
+
+/// Carry the vaults on in the background, as the worker's round (and once
+/// the wallet is open, for a page reloaded to resume an opening from its last
+/// step): nothing unless `enabled` and a chain source is set, or if
+/// something drives them already. Whether it began.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub fn carry_on(
+    wallet: std::rc::Rc<licash_wallet::Wallet<crate::fetch::Fetch>>,
+    base: Option<String>,
+    enabled: bool,
+) -> bool {
+    let Some(base) = base.filter(|_| enabled) else {
+        return false;
+    };
+    let profile = wallet.network();
+    vaults().resume(wallet, move || {
+        VaultChain::new(base.clone(), profile, crate::fetch::Fetch)
+    })
+}
+
 /// What the driver takes, of what the web wallet has: a chain and a
 /// transport, checked as the compiler does.
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
@@ -251,6 +330,25 @@ const _: () = {
     const fn driver_takes<T: licash_wallet::Transport, C: Chain>() {}
     driver_takes::<crate::fetch::Fetch, VaultChain<crate::fetch::Fetch>>();
 };
+
+/// What the calls take, of the web wallet's types, as the compiler checks
+/// them: the background driver's chain is to be `Send` and `Sync`, and the
+/// wallet's transport `'static`.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn _the_calls_take_the_web_wallet() {
+    use crate::fetch::Fetch;
+    type Web = VaultChain<Fetch>;
+    let _ = calls::Vaults::open::<Fetch, Web>;
+    let _ = dispatch::dispatch::<Fetch, Web>;
+    let _ = |vaults: &std::rc::Rc<calls::Vaults>,
+             wallet: std::rc::Rc<licash_wallet::Wallet<Fetch>>| {
+        vaults.resume(wallet, || {
+            Web::new(String::new(), ChainProfile::Core30DefaultRegtest, Fetch)
+        })
+    };
+    let _ = calls::Vaults::close::<Fetch, Web>;
+    let _ = calls::Vaults::force_close::<Fetch, Web>;
+}
 
 #[cfg(test)]
 mod tests {

@@ -1626,6 +1626,7 @@ dependencies = [
  "hex",
  "licash",
  "licash-api",
+ "licash-contracts",
  "licash-store",
  "licash-wallet",
  "rusqlite",
