@@ -1056,13 +1056,15 @@ impl<T: Transport + 'static> Mover<T> {
         };
         // Within what was planned, but for the deposit's fee, as it asks it
         // now: refused, nothing paid, if that alone is more.
-        let max_fee = payout_allowance(plan.quoted, amount, terms.pays).ok_or_else(|| {
-            format!(
-                "the deposit's fee, {} sat, passes what the move was quoted, {}",
-                terms.pays.saturating_sub(amount),
-                crate::format::msat(plan.quoted)
-            )
-        })?;
+        let max_fee = payout_allowance(plan.quoted, amount, terms.pays)
+            .map(with_headroom)
+            .ok_or_else(|| {
+                format!(
+                    "the deposit's fee, {} sat, passes what the move was quoted, {}",
+                    terms.pays.saturating_sub(amount),
+                    crate::format::msat(plan.quoted)
+                )
+            })?;
         let swap_began = tokio::time::Instant::now();
         let quote = wallet
             .payout_quote(&provider, from, &terms.address, terms.pays, max_fee, rate)
@@ -1229,6 +1231,17 @@ fn payout_allowance(quoted: Msat, amount: u64, pays: u64) -> Option<Msat> {
     quoted.checked_sub(Msat::from_sat(pays.checked_sub(amount)?)?)
 }
 
+/// What a payout may cost beyond what it was planned at: a tenth and 100 sat.
+/// A move is planned from a provider's terms as last probed, minutes old, and
+/// paid at what it asks now: its miners' share follows the chain's fee
+/// estimate, which on 30 second blocks moved a quote of 1,037.9 sat to 1,112
+/// between the two, and the move was refused. What the move cost is recorded
+/// whatever it is.
+fn with_headroom(allowance: Msat) -> Msat {
+    let tenth = Msat::from_msat(allowance.msat() / 10);
+    allowance.saturating_add(tenth.max(Msat::sats(100)))
+}
+
 /// What paying an invoice asking `asks` may cost, the payer's fee and the
 /// hub's on its lock, for a receipt of `amount` whose move was quoted
 /// `quoted` in all: none if the receipt's fee, as its invoice asks it,
@@ -1271,6 +1284,18 @@ mod tests {
             payout_allowance(quoted, 2_000, 2_100),
             Some(Msat::from_msat(200_500))
         );
+    }
+
+    #[test]
+    fn a_payout_may_cost_a_tenth_or_100_sat_more_than_it_was_planned_at() {
+        // The move that failed: planned at 1,037.9 sat, asked 1,112.
+        let planned = Msat::from_msat(1_037_900);
+        assert!(with_headroom(planned) >= Msat::from_msat(1_112_000));
+        // Little planned, 100 sat; much, a tenth.
+        assert_eq!(with_headroom(Msat::ZERO), Msat::sats(100));
+        assert_eq!(with_headroom(Msat::sats(500)), Msat::sats(600));
+        assert_eq!(with_headroom(Msat::sats(5_000)), Msat::sats(5_500));
+        assert_eq!(with_headroom(Msat::MAX), Msat::MAX);
     }
 
     /// A probe lost over Tor takes no service out of the moves: it is used

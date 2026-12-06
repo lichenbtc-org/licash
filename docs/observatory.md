@@ -190,7 +190,10 @@ A move is made only if the 30 days before it, with its quote, stay within
 its share and the whole budget, and it costs no more than its quote: a
 provider asking more by the time the move is made, for a swap, a
 deposit or an invoice and its payment, is refused before anything is
-locked or paid out, and the move fails.
+locked or paid out, and the move fails. The payout of an onchain move
+may cost a tenth or 100 sat more than it was planned at, whichever is
+more: its miners' share follows the chain's fee estimate, which moves
+between the probe the move was planned from and the payout.
 
 A move over Lightning needs no Lightning node of the observatory's. It
 asks a provider taking payments over Lightning (`licash-swaps run
