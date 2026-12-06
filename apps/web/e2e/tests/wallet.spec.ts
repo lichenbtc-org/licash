@@ -277,7 +277,16 @@ test("5c. an anonymous identity is paid, and the payment shows in its history", 
   await b.getByTestId("create-code").click();
   await b.getByTestId("other-ways").click();
   await expect(b.getByTestId("which-code")).toContainText("Shop", { timeout: MINUTE });
-  await b.keyboard.press("Escape");
+  // Escape closes the sheet once it listens, which a fast press can beat: pressed until it is gone.
+  await expect
+    .poll(
+      async () => {
+        if ((await b.locator(".scrim").count()) > 0) await b.keyboard.press("Escape");
+        return b.locator(".scrim").count();
+      },
+      { timeout: MINUTE },
+    )
+    .toBe(0);
   await expect
     .poll(async () => (await b.getByTestId("address").textContent()) ?? "", { timeout: MINUTE })
     .not.toBe(bobCode);
