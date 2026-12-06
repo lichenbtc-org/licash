@@ -7,13 +7,14 @@ use std::rc::Rc;
 use licash_contracts::holder;
 use licash_mobile::{
     contract_cap_at_least, contract_fee, contract_fit, contract_fundable, contract_max_cap,
-    contract_price, contract_room, recoveries::DisputeTrial, ContractRange, ContractTerms,
+    contract_price, contract_room, contracts::PaidContractQuote, recoveries::DisputeTrial,
+    ContractRange, ContractTerms,
 };
 use licash_wallet::{Transport, Wallet};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
 
-use super::calls::{Asked, Gates, Rated, Vaults};
+use super::calls::{check, Asked, Gates, Rated, Vaults};
 use crate::views::Failure;
 
 /// What the vault calls are made of.
@@ -37,7 +38,7 @@ pub fn is_call(method: &str) -> bool {
 }
 
 /// The names the view calls, as the desktop host has them.
-const ALL: [&str; 28] = [
+const ALL: [&str; 30] = [
     "force_close_fees",
     "contracts",
     "contract_quote",
@@ -66,6 +67,8 @@ const ALL: [&str; 28] = [
     "drive_exits",
     "hub_keys",
     "recover_closes",
+    "paid_contract_quote",
+    "open_paid_contract",
 ];
 
 /// Whether the vault call `method` runs without holding the worker's lock
@@ -95,7 +98,10 @@ pub fn runs_free(method: &str) -> bool {
 /// Whether `method` opens a vault, for which the browser's gates are looked
 /// at first (and the storage asked to persist).
 pub fn opens(method: &str) -> bool {
-    matches!(method, "open_contract" | "open_chosen_contract")
+    matches!(
+        method,
+        "open_contract" | "open_chosen_contract" | "open_paid_contract"
+    )
 }
 
 fn args_of<A: DeserializeOwned>(args: Value) -> Result<A, Failure> {
@@ -284,6 +290,28 @@ where
                 true,
             )
         }
+        "paid_contract_quote" => {
+            let (hub, from, cap, blocks, worth) = args!(
+                hub: String,
+                from: Option<String>,
+                cap: Option<u64>,
+                blocks: Option<u32>,
+                worth: Option<u64>
+            );
+            let quote =
+                super::paid::quote(wallet, &ctx.providers, (&hub, from), (cap, blocks, worth))
+                    .await?;
+            answer(quote, false)
+        }
+        "open_paid_contract" => {
+            // `storage_risk_accepted` is read where the gates are ([`crate::vault::call`]).
+            let (quote, _) = args!(quote: PaidContractQuote, storage_risk_accepted: Option<bool>);
+            let gates = ctx
+                .gates
+                .ok_or_else(|| Failure::failed("the browser's gates were not looked at"))?;
+            check(&gates)?;
+            answer(super::paid::open(wallet, &quote).await?, true)
+        }
         "hub_keys" => answer(super::closes::hub_keys(wallet)?, false),
         "recover_closes" => {
             let (hub_address, close_root, from) =
@@ -368,6 +396,97 @@ mod tests {
             "per_coin": u32::MAX, "reserve": 25000, "fee": 1000, "ppm_year": 40000,
             "ppm_year_funded": 20000, "year_blocks": 52560
         })
+    }
+
+    /// A vault paid for with notes is quoted at a hub the wallet uses, and
+    /// opened behind the gates of the others: storage not promised kept is
+    /// refused as `storage_not_kept` unless the risk is accepted, memory, no
+    /// chain source and no Web Locks always.
+    #[tokio::test]
+    async fn a_vault_paid_for_is_quoted_and_opened_behind_the_gates() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = ctx(&dir);
+        let quote = json!({
+            "hub": "https://nowhere.test", "blocks": 1000, "least": null, "value": 10000,
+            "price": 9000, "cap": 4096, "funded": 1000,
+            "payout": {
+                "address": "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "amount": 10000,
+                "fee_msat": 0, "provider_fee_msat": 0, "claim_fee": 0, "lock_fee_msat": 0,
+                "hub": "https://nowhere.test", "provider": "https://provider.test",
+                "provider_name": null, "depth": 1
+            }
+        });
+        let asked = json!({"quote": quote});
+        let accepted = json!({"quote": quote, "storage_risk_accepted": true});
+        let open = Gates {
+            opfs: true,
+            chain: true,
+            locks: true,
+            persisted: true,
+            risk_accepted: false,
+        };
+        async fn says(ctx: &Ctx<Fake, VaultChain<Fake>>, args: Value) -> Failure {
+            let answered = dispatch(ctx, "open_paid_contract", args).await;
+            answered.unwrap().unwrap_err()
+        }
+        // Its gates are looked at: none looked at is a failure of the worker's.
+        let failed = says(&ctx, asked.clone()).await;
+        assert!(
+            failed.to_string().contains("gates were not looked at"),
+            "{failed}"
+        );
+        // Not kept: its own failure, until the person accepts it.
+        ctx.gates = Some(Gates {
+            persisted: false,
+            ..open
+        });
+        let refused = says(&ctx, asked.clone()).await;
+        assert_eq!(refused.json()["kind"], "storage_not_kept");
+        ctx.gates = Some(Gates {
+            persisted: false,
+            risk_accepted: true,
+            ..open
+        });
+        // Accepted, it goes on to the hub, which the wallet does not use.
+        let gone = says(&ctx, accepted.clone()).await;
+        assert!(gone.to_string().contains("no hub you use"), "{gone}");
+        // The others are refused whatever is accepted.
+        for shut in [
+            Gates {
+                opfs: false,
+                ..open
+            },
+            Gates {
+                chain: false,
+                ..open
+            },
+            Gates {
+                locks: false,
+                ..open
+            },
+        ] {
+            ctx.gates = Some(Gates {
+                risk_accepted: true,
+                ..shut
+            });
+            let refused = says(&ctx, accepted.clone()).await;
+            assert_eq!(refused.json()["kind"], "invalid", "{shut:?}");
+            assert!(!refused.to_string().contains("no hub you use"), "{shut:?}");
+        }
+        // Quoted at no hub the wallet uses: refused before a provider is asked.
+        let refused = dispatch(
+            &ctx,
+            "paid_contract_quote",
+            json!({"hub": "https://nowhere.test"}),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert!(refused.to_string().contains("no hub you use"), "{refused}");
+        assert!(dispatch(&ctx, "paid_contracts", json!({}))
+            .await
+            .unwrap()
+            .is_ok());
     }
 
     #[tokio::test]
@@ -473,7 +592,9 @@ mod tests {
             assert!(!runs_free(method), "{method}");
         }
         // An opening needs a browser's worker, and its gates first.
-        assert!(opens("open_contract") && opens("open_chosen_contract"));
+        assert!(
+            opens("open_contract") && opens("open_chosen_contract") && opens("open_paid_contract")
+        );
         assert!(!opens("contracts") && !opens("close_contract"));
         let error = ask("open_contract", json!({"hub": "x"})).await;
         assert!(error.is_err());

@@ -32,6 +32,7 @@ use crate::esplora::{Esplora, Wire};
 pub mod calls;
 pub mod closes;
 pub mod dispatch;
+pub mod paid;
 
 /// The most a short answer is, as the Esplora's own.
 const MAX_SHORT: usize = 1 << 20;

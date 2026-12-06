@@ -172,7 +172,9 @@ const NOT_WATCHED: &str = "Vaults aren't watched: no chain source";
 /// its deadline): what is to be carried on whatever the build or the page.
 fn unfinished(path: &std::path::Path, tip: u32) -> anyhow::Result<bool> {
     let contracts = holder::list(path)?.iter().any(|c| !c.over(tip));
+    // An opening paid for with notes waits for its coin, carried on all the same.
     Ok(contracts
+        || holder::paid::list(path)?.iter().any(|p| p.ended.is_none())
         || holder::recovery::recoveries(path)?
             .iter()
             .any(|r| !r.stage.over()))

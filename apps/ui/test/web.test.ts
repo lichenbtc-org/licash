@@ -155,9 +155,9 @@ describe("the web wallet's payment details", () => {
       // Tor is off on the web (`caps.tor` false, so no Tor page), and its status is asked only while Tor is on.
       { call: "tor_status", file: "settings.tsx", gate: 'settings.tsx|if (!on) return setStatus(null)' },
     ];
-    // Vault calls the web core has yet to answer (the vaults' worker's): not gated, the view fails them as it does any refused call.
+    // Calls the web core has yet to answer, none now (the paid vault's two are served): not gated, the view fails them as it does any refused call.
     // Remove an entry when the web serves it: this test fails while a pending call is served.
-    const pending = ["paid_contract_quote", "open_paid_contract"];
+    const pending: string[] = [];
 
     for (const { call, file, gate } of desktopOnly) {
       expect(called.has(call), `${call} is no longer called: drop it from the list`).toBe(true);
