@@ -13,6 +13,7 @@ import { EXPORT_DETAILS_MEANS, activityJson, exportName } from "./details-export
 import { ExplorerLink } from "./explorer";
 import { canShare, saveFile, shareFile, toBase64 } from "./files";
 import { FeeLine } from "./fee-sheet";
+import { NotesFlow } from "./notes-flow-view";
 import { atBlock } from "./vault-logic";
 import { breakdown, payoutFee, recordedFee, swapFee, type FeeBreakdown } from "./fees";
 import { HandoverActions } from "./handover";
@@ -177,6 +178,7 @@ export function DetailsPage() {
       ) : null}
       {advanced && notes && (notes.spent.length > 0 || notes.made.length > 0) ? (
         <More label="Notes">
+          <NotesFlow activity={activity} notes={notes} />
           <NotesBreakdown notes={notes} />
         </More>
       ) : null}

@@ -21,6 +21,7 @@ import { scenariosU29 } from "./scenarios-u29";
 import { scenariosU31 } from "./scenarios-u31";
 import { scenariosU33 } from "./scenarios-u33";
 import { scenariosLogs } from "./scenarios-logs";
+import { scenariosNotes } from "./scenarios-notes";
 import { scenariosNotify } from "./scenarios-notify";
 import { scenariosU34 } from "./scenarios-u34";
 
@@ -129,4 +130,4 @@ export const scenariosU17: Record<string, Scenario> = {
   }),
 };
 
-Object.assign(scenariosU17, scenariosU19, scenariosU21, scenariosU22, scenariosU23, scenariosU24, scenariosU25, scenariosU26, scenariosU28, scenariosU29, scenariosU31, scenariosU33, scenariosU34, scenariosLogs, scenariosNotify);
+Object.assign(scenariosU17, scenariosU19, scenariosU21, scenariosU22, scenariosU23, scenariosU24, scenariosU25, scenariosU26, scenariosU28, scenariosU29, scenariosU31, scenariosU33, scenariosU34, scenariosLogs, scenariosNotify, scenariosNotes);
