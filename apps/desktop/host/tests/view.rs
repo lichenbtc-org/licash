@@ -552,11 +552,21 @@ fn more() -> String {
     add(
         "recovery",
         "Recovery",
-        json!({"id": "r1", "stage": "requesting", "irrevocable": false,
-        "claimed": 0, "notes": 0, "request": null, "publication": null, "timeout": null,
+        json!({
+        "id": "r1", "stage": "claimed", "irrevocable": false,
+        "claimed": 5_000, "notes": 3, "request": null, "publication": null, "timeout": null,
         "sweep": null, "next_at": 100, "error": null, "response": null, "deadline": null,
         "proved": false, "assertion": null, "payout": null, "corrected": null,
-        "received": null, "fold": null, "fee_capped": false}),
+        "received": null, "fold": null, "fee_capped": false,
+        "steps": [
+            {"kind": "claimed", "mark": "done", "txid": null, "height": null,
+            "by": null, "amount": 5_000},
+            {"kind": "request", "mark": "now", "txid": null, "height": null,
+            "by": 100, "amount": null},
+            {"kind": "publication", "mark": "next", "txid": null, "height": null,
+            "by": null, "amount": null},
+            {"kind": "sweep", "mark": "next", "txid": null, "height": null,
+            "by": null, "amount": null}]}),
     );
     add(
         "recoveredClose",

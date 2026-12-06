@@ -136,6 +136,107 @@ pub struct Recovery {
     #[serde(default)]
     #[cfg_attr(feature = "native", uniffi(default = false))]
     pub past_safe_margin: bool,
+    /// Its steps, in order, along the path it takes: a timeline, the
+    /// apps' words for each theirs.
+    #[cfg_attr(feature = "native", uniffi(default = []))]
+    #[serde(default)]
+    pub steps: Vec<RecoveryStep>,
+}
+
+/// One step of a recovery's timeline.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
+pub struct RecoveryStep {
+    pub kind: RecoveryStepKind,
+    pub mark: StepMark,
+    /// Its transaction's id in hex, once known.
+    pub txid: Option<String>,
+    /// The block its transaction is in, once it is.
+    pub height: Option<u32>,
+    /// For a step not done, the block it is expected by, or must be by.
+    pub by: Option<u32>,
+    /// In sat: the claim, what the hub says it is owed, or what she
+    /// received, as the kind says.
+    pub amount: Option<u64>,
+}
+
+/// What a step of a recovery is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryStepKind {
+    /// Her notes taken out of her balance, off chain.
+    Claimed,
+    /// Her request on Bitcoin.
+    Request,
+    /// Her claim filed on Bitcoin.
+    Publication,
+    /// The hub's window to answer, running.
+    AnswerWindow,
+    /// The hub's answer: the amount is what it says her claim is owed.
+    Answer,
+    /// Her contest of the answer.
+    Contest,
+    /// The hub's proof.
+    Proof,
+    /// The hub's proof, which does not verify.
+    BadProof,
+    /// Her challenge of a proof that does not verify.
+    Challenge,
+    /// A timeout paying her claim.
+    Payback,
+    /// The payout after a proof, or an answer she let stand.
+    Payout,
+    /// Her sweep to the wallet: the amount is what she received.
+    Sweep,
+    /// The cooperative close paying her claim.
+    Fold,
+    /// The contract's collateral went elsewhere.
+    Lost,
+}
+
+/// Where a step stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Enum))]
+#[serde(rename_all = "snake_case")]
+pub enum StepMark {
+    /// It happened.
+    Done,
+    /// What the recovery is on: one, while it is not over.
+    Now,
+    /// To come.
+    Next,
+}
+
+fn step(s: &recovery::Step) -> RecoveryStep {
+    use recovery::StepKind as K;
+    RecoveryStep {
+        kind: match s.kind {
+            K::Claimed => RecoveryStepKind::Claimed,
+            K::Request => RecoveryStepKind::Request,
+            K::Publication => RecoveryStepKind::Publication,
+            K::AnswerWindow => RecoveryStepKind::AnswerWindow,
+            K::Answer => RecoveryStepKind::Answer,
+            K::Contest => RecoveryStepKind::Contest,
+            K::Proof => RecoveryStepKind::Proof,
+            K::BadProof => RecoveryStepKind::BadProof,
+            K::Challenge => RecoveryStepKind::Challenge,
+            K::Payback => RecoveryStepKind::Payback,
+            K::Payout => RecoveryStepKind::Payout,
+            K::Sweep => RecoveryStepKind::Sweep,
+            K::Fold => RecoveryStepKind::Fold,
+            K::Lost => RecoveryStepKind::Lost,
+        },
+        mark: match s.mark {
+            recovery::Mark::Done => StepMark::Done,
+            recovery::Mark::Now => StepMark::Now,
+            recovery::Mark::Next => StepMark::Next,
+        },
+        txid: s.txid.map(|t| t.to_string()),
+        height: s.height,
+        by: s.by,
+        amount: s.amount,
+    }
 }
 
 /// Where a forced close, or a close on a fold of her claim, stands.
@@ -224,6 +325,7 @@ pub fn shown(r: &recovery::Recovery) -> Recovery {
         request_blocks_left: None,
         safe_margin_ends: None,
         past_safe_margin: false,
+        steps: r.steps.iter().map(step).collect(),
     }
 }
 
@@ -732,6 +834,7 @@ mod tests {
             request_blocks_left: None,
             safe_margin_ends: None,
             past_safe_margin: false,
+            steps: vec![],
         };
         // As an older core wrote it, without them: none, not a refusal.
         let mut json = serde_json::to_value(&listed).unwrap();
@@ -798,5 +901,87 @@ mod tests {
         for (s, shown) in cases {
             assert_eq!(stage(s), shown, "{}", s.as_str());
         }
+    }
+
+    #[test]
+    fn the_steps_of_a_recovery_carry_over_with_their_ids_in_hex() {
+        use bitcoin::hashes::Hash as _;
+        let txid = bitcoin::Txid::from_byte_array([0xab; 32]);
+        let held = recovery::Recovery {
+            id: [1; 32],
+            stage: Stage::Requested,
+            irrevocable: true,
+            claimed: 5_000,
+            corrected: None,
+            received: None,
+            notes: 3,
+            request: Some(txid),
+            publication: None,
+            requested_at: Some(100),
+            timeout: None,
+            timed_out_at: None,
+            sweep: None,
+            swept_at: None,
+            next_at: Some(150),
+            error: None,
+            response: None,
+            deadline: None,
+            proved: false,
+            assertion: None,
+            asserted_at: None,
+            challenge: None,
+            payout: None,
+            paid_at: None,
+            fold: None,
+            folded_at: None,
+            fee_capped: false,
+            steps: vec![
+                recovery::Step {
+                    kind: recovery::StepKind::Request,
+                    mark: recovery::Mark::Done,
+                    txid: Some(txid),
+                    height: Some(100),
+                    by: None,
+                    amount: None,
+                },
+                recovery::Step {
+                    kind: recovery::StepKind::AnswerWindow,
+                    mark: recovery::Mark::Now,
+                    txid: None,
+                    height: None,
+                    by: Some(150),
+                    amount: None,
+                },
+                recovery::Step {
+                    kind: recovery::StepKind::Sweep,
+                    mark: recovery::Mark::Next,
+                    txid: None,
+                    height: None,
+                    by: None,
+                    amount: None,
+                },
+            ],
+        };
+        let got = shown(&held).steps;
+        let kinds: Vec<_> = got.iter().map(|s| (s.kind, s.mark)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (RecoveryStepKind::Request, StepMark::Done),
+                (RecoveryStepKind::AnswerWindow, StepMark::Now),
+                (RecoveryStepKind::Sweep, StepMark::Next),
+            ]
+        );
+        assert_eq!(got[0].txid, Some("ab".repeat(32)));
+        assert_eq!((got[0].height, got[1].by), (Some(100), Some(150)));
+        // The JSON the web and desktop apps read: snake_case values, and a
+        // recovery written without steps reads as having none.
+        let json = serde_json::to_value(&got[1]).unwrap();
+        assert_eq!(json["kind"], "answer_window");
+        assert_eq!(json["mark"], "now");
+        let mut whole = serde_json::to_value(shown(&held)).unwrap();
+        whole.as_object_mut().unwrap().remove("steps");
+        let old: Recovery = serde_json::from_value(whole).unwrap();
+        assert!(old.steps.is_empty());
     }
 }

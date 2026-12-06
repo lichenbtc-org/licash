@@ -755,7 +755,7 @@ export const forceFees: ForceCloseFees = {
 };
 export const recovery: Recovery = {
   "assertion": null,
-  "claimed": 0,
+  "claimed": 5000,
   "corrected": null,
   "deadline": null,
   "error": null,
@@ -764,14 +764,48 @@ export const recovery: Recovery = {
   "id": "r1",
   "irrevocable": false,
   "next_at": 100,
-  "notes": 0,
+  "notes": 3,
   "payout": null,
   "proved": false,
   "publication": null,
   "received": null,
   "request": null,
   "response": null,
-  "stage": "requesting",
+  "stage": "claimed",
+  "steps": [
+    {
+      "amount": 5000,
+      "by": null,
+      "height": null,
+      "kind": "claimed",
+      "mark": "done",
+      "txid": null
+    },
+    {
+      "amount": null,
+      "by": 100,
+      "height": null,
+      "kind": "request",
+      "mark": "now",
+      "txid": null
+    },
+    {
+      "amount": null,
+      "by": null,
+      "height": null,
+      "kind": "publication",
+      "mark": "next",
+      "txid": null
+    },
+    {
+      "amount": null,
+      "by": null,
+      "height": null,
+      "kind": "sweep",
+      "mark": "next",
+      "txid": null
+    }
+  ],
   "sweep": null,
   "timeout": null
 };

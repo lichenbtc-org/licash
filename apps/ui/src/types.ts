@@ -642,6 +642,35 @@ export interface Recovery {
   request_blocks_left?: number | null;
   safe_margin_ends?: number | null;
   past_safe_margin?: boolean;
+  steps: RecoveryStep[];
+}
+
+export type RecoveryStepKind =
+  | "claimed"
+  | "request"
+  | "publication"
+  | "answer_window"
+  | "answer"
+  | "contest"
+  | "proof"
+  | "bad_proof"
+  | "challenge"
+  | "payback"
+  | "payout"
+  | "sweep"
+  | "fold"
+  | "lost";
+
+export type StepMark = "done" | "now" | "next";
+
+/** One step of a recovery's timeline, along the path it takes. */
+export interface RecoveryStep {
+  kind: RecoveryStepKind;
+  mark: StepMark;
+  txid: string | null;
+  height: number | null;
+  by: number | null;
+  amount: number | null;
 }
 
 export interface DisputeTrial {

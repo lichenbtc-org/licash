@@ -23,6 +23,7 @@ const recovery = (stage: RecoveryStage, over: Partial<Recovery> = {}): Recovery 
   received: null,
   fold: null,
   fee_capped: false,
+  steps: [],
   ...over,
 });
 
