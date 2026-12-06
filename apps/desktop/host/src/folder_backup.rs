@@ -12,8 +12,10 @@
 //! - `b-<name>.lcb` is a large contract state, kept while any snapshot
 //!   names it.
 //!
-//! Each file is written whole under a temporary name, then renamed, so a
-//! sync tool never sees one in part.
+//! Each file is written whole under a new temporary name no one can guess
+//! (never through a link planted in the folder), synced, then renamed, so a
+//! sync tool never sees one in part. A folder that is itself a link, made
+//! by the app, is refused.
 //!
 //! What is kept, in `desktop.json`: the folder's path (`backup_folder`) and
 //! when a backup was last written (`backup_at`, in ms). Absent (a wallet
@@ -92,7 +94,9 @@ fn now_ms() -> u64 {
 
 /// The folder of the backups in `root`: `root` itself if it is named
 /// `name`, else the one of that name in it, made if not there. `root` must
-/// be there: a folder gone is not made again.
+/// be there: a folder gone is not made again. `root` may be a link (the
+/// person's choice); the folder made in it must not be, as anyone who can
+/// add to `root` could point a link of that name anywhere.
 fn folder_in(root: &Path, name: &str) -> Result<PathBuf, String> {
     if !root.is_dir() {
         return Err(format!("the backup folder {} is not there", root.display()));
@@ -103,29 +107,75 @@ fn folder_in(root: &Path, name: &str) -> Result<PathBuf, String> {
     let dir = root.join(name);
     match std::fs::create_dir(&dir) {
         Ok(()) => Ok(dir),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => Ok(dir),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            match std::fs::symlink_metadata(&dir) {
+                Ok(m) if m.file_type().is_dir() => Ok(dir),
+                Ok(m) if m.file_type().is_symlink() => Err(format!(
+                    "{} is a link, not a folder: remove it or choose another folder",
+                    dir.display()
+                )),
+                Ok(_) => Err(format!("{} is not a folder", dir.display())),
+                Err(e) => Err(format!("{}: {e}", dir.display())),
+            }
+        }
         Err(e) => Err(format!("{}: {e}", dir.display())),
     }
 }
 
+/// A temporary name in the backup folder that no one can know before it is
+/// made: `.<name>.<16 hex>.part`. The hex comes from the std hasher's
+/// per-process random keys, mixed with the process, time and a counter; the
+/// name is only a first guard, as the file is made with `create_new`, which
+/// fails on anything there, a link included.
+fn temp_name(name: &str) -> String {
+    use std::{
+        collections::hash_map::RandomState,
+        hash::{BuildHasher, Hasher},
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut h = RandomState::new().build_hasher();
+    h.write_u32(std::process::id());
+    h.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
+    h.write_u128(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos()),
+    );
+    format!(".{name}.{:016x}.part", h.finish())
+}
+
 /// `bytes` written to `dir/name` whole, or not at all, and read back as
-/// long as it is.
+/// long as it is. The bytes go to a new file of an unpredictable name
+/// (never to one already there, so never through a link planted in the
+/// folder), are synced, and renamed over `name` (a rename replaces a link
+/// of that name, it does not follow it).
 fn write_whole(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
-    let part = dir.join(format!("{name}.part"));
+    use std::io::Write as _;
+    let part = dir.join(temp_name(name));
     let path = dir.join(name);
-    let result = std::fs::write(&part, bytes)
+    let result = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        })
         .and_then(|()| std::fs::rename(&part, &path))
         .map_err(|e| format!("{}: {e}", path.display()))
-        .and_then(|()| match std::fs::metadata(&path) {
-            Ok(m) if m.len() == bytes.len() as u64 => Ok(()),
-            Ok(m) => Err(format!(
+        .and_then(|()| match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() && m.len() == bytes.len() as u64 => Ok(()),
+            Ok(m) if m.is_file() => Err(format!(
                 "{name} written in part: {} of {} bytes",
                 m.len(),
                 bytes.len()
             )),
+            Ok(_) => Err(format!("{name} is not a file once written")),
             Err(e) => Err(format!("{}: {e}", path.display())),
         });
     if result.is_err() {
+        // Does not follow a link: at worst removes the entry itself.
         let _ = std::fs::remove_file(&part);
     }
     result
@@ -241,8 +291,10 @@ impl Host {
         let mut present = Vec::new();
         for entry in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
             let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+            // Links are not files here: `DirEntry::metadata` does not follow them.
             let meta = entry.metadata().map_err(|e| e.to_string())?;
-            if let (true, Ok(name)) = (meta.is_file(), entry.file_name().into_string()) {
+            if let (true, Ok(name)) = (meta.file_type().is_file(), entry.file_name().into_string())
+            {
                 present.push(json!({"name": name, "bytes": meta.len()}));
             }
         }
@@ -255,10 +307,11 @@ impl Host {
             .map_err(|e| e.to_string())?;
         for name in unread.into_iter().take(OTHERS_MOST) {
             let path = dir.join(&name);
-            let Ok(meta) = std::fs::metadata(&path) else {
+            // A link is not read: it may point anywhere.
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
                 continue;
             };
-            if meta.len() > budget {
+            if !meta.is_file() || meta.len() > budget {
                 continue;
             }
             match std::fs::read(&path) {

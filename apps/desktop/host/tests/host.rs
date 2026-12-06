@@ -717,6 +717,62 @@ fn a_folder_gone_or_unwritable_is_a_visible_problem_not_a_crash() {
     assert!(!backup_files(&chosen).is_empty());
 }
 
+/// A link planted in the backup folder, at the fixed `<name>.part` an earlier
+/// version wrote through, or as the `Licash-<id>` folder itself, is never
+/// followed: what it points to is left as it is.
+#[cfg(unix)]
+#[test]
+fn links_planted_in_the_backup_folder_are_not_written_through() {
+    use std::os::unix::fs::symlink;
+    let net = Net::new();
+    let host = wallet_at(&net, "folder-links");
+    let victim = net.dir("victim");
+    std::fs::write(&victim, b"precious").unwrap();
+
+    // A first backup says the folder's name and the writer's.
+    let chosen = net.dir("synced-links");
+    std::fs::create_dir_all(&chosen).unwrap();
+    call(&host, "start_backups", json!({"path": chosen}));
+    let own = std::fs::read_dir(&chosen)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let snapshot = std::fs::read_dir(&own)
+        .unwrap()
+        .map(|f| f.unwrap().file_name().into_string().unwrap())
+        .find(|f| f.starts_with("s-"))
+        .unwrap();
+    let parts: Vec<&str> = snapshot.trim_end_matches(".lcb").splitn(3, '-').collect();
+    let generation: u64 = parts[1].parse().unwrap();
+
+    // Links at the names the next files would have had under the old fixed `.part`.
+    for next in generation..generation + 6 {
+        symlink(&victim, own.join(format!("s-{next}-{}.lcb.part", parts[2]))).unwrap();
+    }
+    for _ in 0..3 {
+        call(&host, "backup_again", Value::Null);
+    }
+    assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+    let kept: Vec<_> = backup_files(&chosen)
+        .into_iter()
+        .filter(|f| f.starts_with("s-") && f.ends_with(".lcb"))
+        .collect();
+    assert!(kept.len() >= 2, "{kept:?}");
+
+    // A link in the place of the wallet's own folder: refused, and nothing in what it points to.
+    let other = net.dir("synced-linked-folder");
+    std::fs::create_dir_all(&other).unwrap();
+    let target = net.dir("linked-target");
+    std::fs::create_dir_all(&target).unwrap();
+    symlink(&target, other.join(own.file_name().unwrap())).unwrap();
+    let e = refused(&host, "start_backups", json!({"path": other}));
+    assert!(e["message"].as_str().unwrap().contains("is a link"), "{e}");
+    assert!(std::fs::read_dir(&target).unwrap().next().is_none());
+    assert!(host.state().backup.unwrap().problem.is_some());
+}
+
 /// What an installation of an earlier version and one that chose a folder
 /// each find when opened again: no folder in the settings is off, and a
 /// round writes nothing; a folder chosen is still chosen.
