@@ -420,7 +420,8 @@ export function stageSays(stage: FundingStage, coming: number): string {
 export const RENEW_BLOCKS = 2016;
 
 export type Next =
-  | { type: "fund" }
+  /** The first funding guided: `coming` once bitcoin is on its way to the address (Funding.kt `setupWords`). */
+  | { type: "fund"; coming?: boolean }
   | { type: "confirm" }
   | { type: "onchain"; coin: number; why: NoOffer | null }
   /** A wallet made here, never backed up, holding something (NextStep.kt `Backup`). */

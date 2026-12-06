@@ -110,6 +110,7 @@ export function useVaultStep(): Next | null {
   const [declined] = useDeclined();
   // A wallet made here whose words were never shown (the host's `words_due`): none asked of one that cannot say.
   const wordsDue = useAnswer<boolean>("words_due");
+  const coming = (useHostState()?.incoming.length ?? 0) > 0;
   if (!core.caps.vaults || !balance) return null;
   // Not told yet which vaults there are: only what is onchain can be said.
   if (!contracts || !hubs) return balance.onchain > 0 ? { type: "onchain", coin: balance.onchain, why: null } : null;
@@ -127,14 +128,15 @@ export function useVaultStep(): Next | null {
   const step = vaultStep({ contracts, balance, offered, why, height, protect, backup: wordsDue === true && totalMsat(balance) > 0 });
   if (step) return step;
   // No vault yet, nothing held: Home guides the first funding.
-  return hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0 ? { type: "fund" } : null;
+  return hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0 ? { type: "fund", coming } : null;
 }
 
 /** What a step says: its title, a line under it and its button (NextStep.kt `stepWords`). */
 export function stepWords(next: Next): { title: string; line: string; action: string } {
   switch (next.type) {
     case "fund":
-      return { title: "Set up your vault", line: "Send bitcoin to open it. It protects what you hold.", action: "Continue" };
+      // Where the funding stands, as Android's setup card says it (Funding.kt `setupWords`): the stages a card with nothing held yet can be at.
+      return { title: "Set up your vault", line: next.coming ? "Your bitcoin is on its way." : "Send bitcoin to open it. It protects what you hold.", action: "Continue" };
     case "confirm":
       return { title: "Your bitcoin arrived", line: "Open a vault for it to pay with it, protected.", action: "Review" };
     case "onchain":
