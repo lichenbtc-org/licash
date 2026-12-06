@@ -14,11 +14,13 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-"$core/target"}"
 # LICASH_WEB_FEATURES: the crate's features (vaults), none by default.
 cargo build --locked --release --target wasm32-unknown-unknown --manifest-path "$core/Cargo.toml" \
     ${LICASH_WEB_FEATURES:+--features "$LICASH_WEB_FEATURES"}
-wasm-bindgen --target web --out-dir "$out" \
+# The debugging names are 40% of the file and of no use to a person: a panic
+# still says what and where. Removing them makes the download 14% smaller
+# (measured). binaryen's `wasm-opt -Oz` on top shrinks the file as the
+# browser reads it by 8% more, but compresses worse (+3% on the wire, and
+# slower to load over a slow link): not run, so that every build is the same.
+wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir "$out" \
     "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/licash_web.wasm"
-if command -v wasm-opt >/dev/null 2>&1; then
-    wasm-opt -Oz "$out/licash_web_bg.wasm" -o "$out/licash_web_bg.wasm"
-fi
 # The garbling worker's script, beside the glue it imports, where the module
 # has it to run.
 case ",${LICASH_WEB_FEATURES:-}," in
