@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/licash",
     "crates/licash-api",
+    "crates/licash-blockdn",
     "crates/licash-hub",
     "crates/licash-lightning",
     "crates/licash-onchain",

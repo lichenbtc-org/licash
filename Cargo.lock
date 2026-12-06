@@ -1029,6 +1029,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "licash-blockdn"
+version = "0.0.1"
+dependencies = [
+ "bitcoin",
+ "licash",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "licash-hub"
 version = "0.0.1"
 dependencies = [

@@ -1,0 +1,13 @@
+[package]
+name = "licash-blockdn"
+description = "What a block-dn server's compact filters and headers need to be read safely: names, files, linkage and the output check; no I/O"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+licash = { path = "../licash" }
+bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+url = "2"
