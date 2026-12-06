@@ -18,7 +18,7 @@ import { atBlock } from "./vault-logic";
 import { breakdown, payoutFee, recordedFee, swapFee, type FeeBreakdown } from "./fees";
 import { HandoverActions } from "./handover";
 import { explorerLink } from "./send-logic";
-import { digits, middle, msatExact, sat } from "./format";
+import { digits, middle, msatExact, sat, shortHost } from "./format";
 import { useAdvanced } from "./prefs";
 import { Button, Copy, Entry, Group, Host, Line, More, Problem, Say, Sheet, Step, TopBar } from "./parts";
 import { useRouter } from "./router";
@@ -394,18 +394,19 @@ function PayoutTimeline(props: { activity: Activity; payout: Extract<Details, { 
   const depthOf = (height: number | null) => (height !== null && p.tip >= height ? p.tip - height + 1 : 0);
   const now = (ok: boolean) => (failed ? "next" : ok ? "now" : "next");
   const lock = ((): ["done" | "now" | "next", string] => {
-    const where = shorten(payout.hub);
+    // The hub is named, as Android names it (Details.kt `PayoutTimeline`).
+    const where = shortHost(payout.hub);
     switch (p.lock) {
       case null:
-        return [failed ? "next" : "now", "Locking them at the hub"];
+        return [failed ? "next" : "now", `Locking them at ${where}`];
       case "requested":
-        return [failed ? "next" : "now", "Waiting for the hub to certify the lock"];
+        return [failed ? "next" : "now", `Waiting for ${where} to certify the lock`];
       case "locked":
-        return ["done", `At the hub. The provider gets them only once you claim its coin; else they come back to you after block ${p.lock_expiry ?? "?"}.`];
+        return ["done", `At ${where}. The provider gets them only once you claim its coin; else they come back to you after block ${p.lock_expiry ?? "?"}.`];
       case "paid":
-        return ["done", "Paid to the provider"];
+        return ["done", `Paid to the provider at ${where}`];
       case "refunded":
-        return ["next", "Given back to you"];
+        return ["next", `Given back to you at ${where}`];
       case "abandoned":
         return ["next", "Never made: your notes stayed yours"];
     }
@@ -414,7 +415,7 @@ function PayoutTimeline(props: { activity: Activity; payout: Extract<Details, { 
   return (
     <div class="timeline" data-testid="payout-steps">
       <Step mark={lock[0]} title="Set aside" detail={lock[1]} />
-      <Step mark={coin ? "done" : now(p.lock === "locked")} title="Coin ready onchain" detail={coin ? `Transaction ${middle(coin)}` : undefined} />
+      <Step mark={coin ? "done" : now(p.lock === "locked")} title="Coin ready onchain" detail={coin ? `Transaction ${middle(coin)}${p.timeout !== null ? `, yours to claim before block ${p.timeout}` : ""}` : undefined} />
       <Step
         mark={coinConfirmed ? "done" : failed || !coin ? "next" : "now"}
         title="Confirmed"

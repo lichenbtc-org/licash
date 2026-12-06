@@ -28,4 +28,19 @@ export const scenariosU37: Record<string, Scenario> = {
       if (await page.getByText("Send bitcoin to open it.").count()) throw new Error("the card still asks for bitcoin");
     },
   }),
+  // A payout's steps name the hub, and the coin says by which block it is the person's to claim (Details.kt `PayoutTimeline`).
+  "details-payout-steps-named": from("details-payout-failed", {
+    answers: () => ({
+      details: (args: Record<string, unknown>) => {
+        const base = (scenarios["details-payout-failed"]!.answers.details as (a: Record<string, unknown>) => Record<string, unknown> & { progress: Record<string, unknown> })(args);
+        return { ...base, progress: { ...base.progress, lock: "locked", lock_expiry: 2_500_300, timeout: 2_500_150 } };
+      },
+    }),
+    script: async (page) => {
+      await scenarios["details-payout-failed"]!.script!(page);
+      await page.locator("summary", { hasText: /^Steps$/ }).click();
+      await page.getByText(/^At .+\. The provider gets them only once you claim its coin/).waitFor();
+      await page.getByText(/, yours to claim before block 2500150$/).waitFor();
+    },
+  }),
 };
