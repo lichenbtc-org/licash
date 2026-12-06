@@ -58,4 +58,23 @@ export const scenariosU37: Record<string, Scenario> = {
       if (!(await page.getByTestId("restore-button").isDisabled())) throw new Error("Restore is on with a birthday of 0");
     },
   }),
+  // A swap's technical lines say when its lock expires and that the notes come back (Details.kt, Details.Swap).
+  "details-swap-advanced": from("details-payout-failed", {
+    answers: () => ({
+      details: (args: Record<string, unknown>) => {
+        const base = (scenarios["details-payout-failed"]!.answers.details as (a: Record<string, unknown>) => Record<string, unknown>)(args);
+        return base.type === "swap" ? { ...base, lock: "ab".repeat(32), theirs: "cd".repeat(32), expiry: 2_500_300 } : base;
+      },
+    }),
+    script: async (page) => {
+      await page.evaluate(() => localStorage.setItem("licash.advanced", "1"));
+      await page.reload();
+      await page.getByTestId("balance").waitFor();
+      await page.getByTestId("to-activity").or(page.getByTestId("rail-activity")).first().click();
+      await page.getByTestId("activity").nth(7).click();
+      await page.getByTestId("details").waitFor();
+      await page.getByText("Advanced", { exact: true }).click();
+      await page.getByText("Your lock expires, your notes back if it fails").waitFor();
+    },
+  }),
 };

@@ -55,9 +55,17 @@ describe("the meanings behind an (i) are Android's", () => {
   }
 });
 
-describe("the line Android's Settings has", () => {
+describe("the lines Android's Settings and technical details have", () => {
   test("How Licash works says it holds a guide to a vault", async () => {
     expect(await Bun.file(`${ANDROID}/Settings.kt`).text()).toContain('sub = "The tour, and a guide to a vault"');
     expect(await viewSource("settings.tsx")).toContain('"The tour, and a guide to a vault"');
+  });
+  test("every label of Android's technical facts of a line is the view's", async () => {
+    const kotlin = await Bun.file(`${ANDROID}/Details.kt`).text();
+    const labels = new Set([...kotlin.matchAll(/(?:Fact|lock)\("([^"$]+)"/g)].map((m) => m[1]!));
+    const view = await viewSource("details.tsx");
+    const missing = [...labels].filter((l) => !view.includes(`"${l}"`));
+    // What Android shows beyond a line's own facts (an export, the explorer) is in the view in its own way.
+    expect(missing).toEqual([]);
   });
 });

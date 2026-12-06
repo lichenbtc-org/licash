@@ -490,7 +490,7 @@ function Technical(props: { activity: Activity; details: Details | null; tip: nu
       facts.push(["Vault", a.id], ["Hub", d.hub], ["Funding", d.funding]);
       break;
     case "swap":
-      facts.push(["Swap hash", a.id], ["From", d.from], ["To", d.to], ["Provider", d.provider], ["Your lock", d.lock], ["The provider's lock", d.theirs], ["Failure", d.failure]);
+      facts.push(["Swap hash", a.id], ["From", d.from], ["To", d.to], ["Provider", d.provider], ["Your lock", d.lock], ["The provider's lock", d.theirs], ["Your lock expires, your notes back if it fails", lock(d.expiry)], ["Failure", d.failure]);
       break;
     default:
       facts.push(["Id", a.id]);
