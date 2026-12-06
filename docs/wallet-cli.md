@@ -478,10 +478,21 @@ A contract that runs out with no claim ends by default, and your reserve goes
 to a deposit of the hub's that the contract names, not to a coin of yours:
 the contract's end then pays your wallet nothing that links it to your other
 coins. The wallet finds the deposit paid when it next resumes after the
-close, asks the hub for notes worth the reserve less the fee the contract
-agreed to, and claims them. A close deposit nobody asked for is taken back
-2016 blocks after the close paid it, like any deposit, with `onchain refund <hash> --to
-<address> --chain <url>`, and the hub is paid nothing.
+close and, while another contract of yours protects notes at that hub, asks
+the hub for notes worth the reserve less the fee the contract agreed to, and
+claims them. With no contract left there it does not ask: the notes would be
+the hub's word alone, and the coin is yours on Bitcoin. A close deposit
+nobody asked for is taken back 2016 blocks after the close paid it, like any
+deposit, with `onchain refund <hash> --to <address> --chain <url>`, and the
+hub is paid nothing.
+
+Knowing the chain's height of itself (`resume --chain`, or a scan), the
+wallet reveals the preimage of a deposit's lock, or of a protected invoice's,
+only where a contract of yours at the hub could claim the lock on Bitcoin
+should the hub keep the notes, with 15 blocks left at least, its checkpoint
+checked against `--chain`; where contracts of yours there could not, the
+deposit waits and its coin returns to you. Where no contract of yours
+protects notes at the hub, the notes are trusted to it like any there.
 
 Its address is of the wallet's seed, the coin that opened the contract and the
 hub's published root alone. With the wallet's file and the hub both gone,

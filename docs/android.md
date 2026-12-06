@@ -843,6 +843,12 @@ A lock paying her whose hub never issues it once told its preimage is
 activated on Bitcoin with a coin of her wallet as its expiry nears, if a
 contract of hers there can still claim it; that contract is then not
 closed early but forced closed, its claim taking the lock's pay branch.
+So the preimage of a deposit's lock is revealed only where such a contract
+claims it, with 15 blocks left at least and its checkpoint found of the
+chain the app sees; where her contracts there cannot claim it, the deposit
+waits and its coin returns to her on Bitcoin. A contract's reserve paid to
+its close deposit is asked of the hub as notes only while a contract of
+hers still protects notes there.
 
 ### Recovering a reserve from the seed
 

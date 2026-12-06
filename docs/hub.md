@@ -386,7 +386,9 @@ coins lost, though they reached the sweep address. Unclaimed
 deposits return to their payer after a timeout. `--deposit-*` flags set
 the fee, amounts and timing (a deposit's lock lasts 36 blocks by
 default, room for the payer to activate it on Bitcoin should the hub keep
-its notes). `--deposit-max-open` bounds deposits asked and
+its notes: a wallet whose contract at the hub claims the lock reveals its
+preimage only with 15 blocks left at least, and one whose contracts there
+cannot claim it reveals none). `--deposit-max-open` bounds deposits asked and
 not yet paid (1024 by default): past it, new ones are refused as
 unavailable, never retries or deposits under way. A deposit's payment must
 confirm within 72 blocks (`--deposit-window`, half a day) of the request,
@@ -408,8 +410,9 @@ names its script and binds it to the contract (`bind_close`, with the fee the
 deposit asked, else the opening is refused); one whose opening is given up is
 given up too, unless a payment was seen. The hub locks the notes only when
 the wallet asks (`POST /v1/deposit/{refund}/lock`, once the payment is seen),
-when it comes back after the close, and a deposit nobody asked for is given
-up once its payer may take the coins back. One given up that no contract
+when it comes back after the close and only while a contract of hers protects
+notes at the hub, to claim the lock on Bitcoin should the hub keep them; a
+deposit nobody asked for is given up once its payer may take the coins back. One given up that no contract
 bound and nothing paid, locked or claimed, which anyone may ask, is let go
 of: what was asked (its status then answers its terms only) a week after,
 and the deposit itself `CLOSE_WAIT` (2016) blocks past its `until`, once
