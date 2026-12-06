@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use licash_contracts::holder::recovery::{self, Recovery};
+use licash_contracts::holder::recovery::{self, Mark, Recovery, Step, StepKind};
 use licash_contracts::holder::{self, safety, Ask, Contract, Node};
 use licash_transport::Http;
 use licash_wallet::{Blocks as _, Wallet};
@@ -718,7 +718,7 @@ fn contract_line(c: &Contract) -> String {
     };
     format!(
         "{}  {}  {}  covers {}  until block {}  closes at block {}  deposit {}  price {}{share}{funded}{mock}",
-        &licash_contracts::hex_id(&c.id)[..16],
+        licash_contracts::hex_id(&c.id),
         c.hub,
         state(c),
         crate::say::sat(u64::from(c.cap)),
@@ -812,7 +812,7 @@ pub async fn force_close(
         .map_err(|e| eprintln!("warning: no request deadline to tell: {e:#}"))
         .ok();
     let mut value = recovery_json(&forced);
-    let mut text = recovery_line(&forced);
+    let mut text = recovery_text(&forced);
     if let Some(margin) = margin {
         value["request_deadline"] = margin.deadline.into();
         value["request_blocks_left"] = margin.left.into();
@@ -863,7 +863,7 @@ pub async fn close(
     show(
         json,
         json!({"id": hex, "fold": txid.to_string()}),
-        format!("{}  closed early by {txid}", &hex[..16]),
+        format!("{hex}  closed early by {txid}"),
     );
     Ok(())
 }
@@ -903,7 +903,7 @@ pub async fn recoveries(
         }
         None => recovery::recoveries(path)?,
     };
-    let mut lines: Vec<String> = all.iter().map(recovery_line).collect();
+    let mut lines: Vec<String> = all.iter().map(recovery_text).collect();
     lines.extend(paying);
     show(
         json,
@@ -947,14 +947,14 @@ async fn fund(
             Ok(payout) => {
                 lines.push(format!(
                     "{}  fees: {} paid out of notes to the wallet by payout {}",
-                    &id[..16],
+                    id,
                     crate::say::sat(payout.amount),
                     payout.hash
                 ));
             }
             Err(e) => eprintln!(
                 "warning: {}: no payout of {} for its fees ({}): its coins pay as they can",
-                &id[..16],
+                id,
                 crate::say::sat(amount),
                 crate::say::terminal(&format!("{e:#}"))
             ),
@@ -975,10 +975,85 @@ pub fn allow_publication_fee(path: &Path, id: &str, sats: u64) -> anyhow::Result
     recovery::allow_publication_fee(path, &id, sats)
 }
 
+/// The recovery's line, and under it its steps, one a line.
+fn recovery_text(r: &Recovery) -> String {
+    let mut text = recovery_line(r);
+    for step in step_lines(&r.steps, r.proved) {
+        text.push('\n');
+        text.push_str(&step);
+    }
+    text
+}
+
+/// What a step is called.
+fn step_title(step: &Step) -> &'static str {
+    match step.kind {
+        StepKind::Claimed => "Claimed",
+        StepKind::Request => "Request",
+        StepKind::Publication => "Claim filed",
+        StepKind::AnswerWindow => "Hub's time to answer",
+        StepKind::Answer => "Hub's answer",
+        StepKind::Contest => "Your contest",
+        StepKind::Proof => "Hub's proof",
+        StepKind::BadProof => "Hub's proof does not check",
+        StepKind::Challenge => "Your challenge",
+        StepKind::Payback => "Payback",
+        StepKind::Payout => "Payout",
+        StepKind::Sweep => "Back onchain",
+        StepKind::Fold => "Closed with the hub",
+        StepKind::Lost => "Lost",
+    }
+}
+
+/// What a step says besides its title: its amount, the block it is in or
+/// is expected by, its transaction in full (to copy), each when known.
+fn step_details(step: &Step, proved: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    match (step.kind, step.amount) {
+        (StepKind::Claimed, Some(n)) => out.push(format!("{n} sat out of your balance")),
+        (StepKind::Answer, Some(n)) => out.push(format!("says {n} sat is owed")),
+        (StepKind::Sweep | StepKind::Fold, Some(n)) => out.push(format!("{n} sat")),
+        _ => {}
+    }
+    if step.kind == StepKind::Proof && step.mark == Mark::Done && proved {
+        out.push("checks".into());
+    }
+    if step.kind == StepKind::Lost {
+        out.push("its bitcoin went elsewhere".into());
+    }
+    // A step now may be in a block already, the one it waits on after it.
+    out.extend(step.height.map(|h| format!("in block {h}")));
+    out.extend(step.by.map(|b| format!("by block {b}")));
+    out.extend(step.txid.map(|t| t.to_string()));
+    out
+}
+
+/// A recovery's steps as lines: a mark, the title in a column, then what
+/// it says. None for none.
+fn step_lines(steps: &[Step], proved: bool) -> Vec<String> {
+    let width = steps.iter().map(|s| step_title(s).len()).max().unwrap_or(0) + 2;
+    steps
+        .iter()
+        .map(|s| {
+            let mark = match s.mark {
+                Mark::Done => "[x]",
+                Mark::Now => "[>]",
+                Mark::Next => "[ ]",
+            };
+            let title = step_title(s);
+            let details = step_details(s, proved);
+            match details.is_empty() {
+                true => format!("  {mark} {title}"),
+                false => format!("  {mark} {title:width$}{}", details.join("  ")),
+            }
+        })
+        .collect()
+}
+
 fn recovery_line(r: &Recovery) -> String {
     let mut line = format!(
         "{}  {}  claims {} sat in {} notes",
-        &licash_contracts::hex_id(&r.id)[..16],
+        licash_contracts::hex_id(&r.id),
         r.stage.as_str(),
         r.claimed,
         r.notes,
@@ -1034,7 +1109,33 @@ fn recovery_json(r: &Recovery) -> serde_json::Value {
         "challenge": txid(r.challenge),
         "payout": txid(r.payout),
         "paid_at": r.paid_at,
+        "steps": r.steps.iter().map(step_json).collect::<Vec<_>>(),
     })
+}
+
+fn step_json(s: &Step) -> serde_json::Value {
+    let kind = format!("{:?}", s.kind);
+    let mark = format!("{:?}", s.mark);
+    json!({
+        "kind": snake(&kind),
+        "mark": snake(&mark),
+        "txid": s.txid.map(|t| t.to_string()),
+        "height": s.height,
+        "by": s.by,
+        "amount": s.amount,
+    })
+}
+
+/// `BadProof` as `bad_proof`.
+fn snake(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_uppercase() && i > 0 {
+            out.push('_');
+        }
+        out.extend(c.to_lowercase());
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1292,6 +1393,195 @@ mod tests {
             (json["corrected"].as_u64(), json["received"].as_u64()),
             (Some(38_912), Some(37_849))
         );
+    }
+
+    fn txid(byte: u8) -> bitcoin::Txid {
+        format!("{byte:02x}").repeat(32).parse().unwrap()
+    }
+
+    fn step(kind: StepKind, mark: Mark) -> Step {
+        Step {
+            kind,
+            mark,
+            txid: None,
+            height: None,
+            by: None,
+            amount: None,
+        }
+    }
+
+    /// A recovery that went to the hub's answer and waits on the rest.
+    fn answered_steps() -> Vec<Step> {
+        let at = |kind, mark, byte, height| Step {
+            txid: Some(txid(byte)),
+            height,
+            ..step(kind, mark)
+        };
+        vec![
+            Step {
+                amount: Some(12_000),
+                ..step(StepKind::Claimed, Mark::Done)
+            },
+            at(StepKind::Request, Mark::Done, 0xa1, Some(812_345)),
+            at(StepKind::Publication, Mark::Done, 0xa2, Some(812_346)),
+            Step {
+                amount: Some(9_000),
+                ..at(StepKind::Answer, Mark::Now, 0xa3, Some(812_350))
+            },
+            Step {
+                by: Some(812_900),
+                ..step(StepKind::Sweep, Mark::Next)
+            },
+        ]
+    }
+
+    #[test]
+    fn the_steps_of_a_recovery_are_listed_under_its_line_with_every_mark() {
+        let mut r = recovered(recovery::Stage::Answered);
+        r.steps = answered_steps();
+        let text = recovery_text(&r);
+        let want = [
+            format!("{}  answered  claims 87035 sat in 27 notes  the hub says 38912 sat owed, to prove by block 3618380", "9e".repeat(32)),
+            "  [x] Claimed       12000 sat out of your balance".to_string(),
+            format!("  [x] Request       in block 812345  {}", "a1".repeat(32)),
+            format!("  [x] Claim filed   in block 812346  {}", "a2".repeat(32)),
+            format!("  [>] Hub's answer  says 9000 sat is owed  in block 812350  {}", "a3".repeat(32)),
+            "  [ ] Back onchain  by block 812900".to_string(),
+        ]
+        .join("\n");
+        assert_eq!(text, want);
+    }
+
+    #[test]
+    fn no_steps_print_nothing_besides_the_line() {
+        let r = recovered(recovery::Stage::Answered);
+        assert!(r.steps.is_empty());
+        assert_eq!(recovery_text(&r), recovery_line(&r));
+        assert!(!recovery_text(&r).contains('\n'));
+        assert!(recovery_line(&r).starts_with(&format!("{}  ", "9e".repeat(32))));
+    }
+
+    #[test]
+    fn a_step_says_what_it_is_in_its_own_words() {
+        let line = |s: Step, proved| step_lines(&[s], proved).remove(0);
+        let done = |kind| step(kind, Mark::Done);
+        let proof = done(StepKind::Proof);
+        assert_eq!(line(proof.clone(), true), "  [x] Hub's proof  checks");
+        assert_eq!(line(proof, false), "  [x] Hub's proof");
+        let bad = done(StepKind::BadProof);
+        assert_eq!(line(bad, false), "  [x] Hub's proof does not check");
+        let lost = done(StepKind::Lost);
+        assert_eq!(line(lost, false), "  [x] Lost  its bitcoin went elsewhere");
+        let fold = Step {
+            amount: Some(5_400),
+            ..done(StepKind::Fold)
+        };
+        assert_eq!(line(fold, false), "  [x] Closed with the hub  5400 sat");
+        let window = Step {
+            by: Some(150),
+            ..step(StepKind::AnswerWindow, Mark::Now)
+        };
+        assert_eq!(
+            line(window, false),
+            "  [>] Hub's time to answer  by block 150"
+        );
+        // In a block already, and the one it is expected by.
+        let both = Step {
+            height: Some(7),
+            by: Some(9),
+            ..step(StepKind::Payback, Mark::Now)
+        };
+        assert_eq!(line(both, false), "  [>] Payback  in block 7  by block 9");
+        let in_block = Step {
+            height: Some(7),
+            ..done(StepKind::Payback)
+        };
+        assert_eq!(line(in_block, false), "  [x] Payback  in block 7");
+        for (kind, title) in [
+            (StepKind::Contest, "Your contest"),
+            (StepKind::Challenge, "Your challenge"),
+            (StepKind::Payout, "Payout"),
+            (StepKind::Sweep, "Back onchain"),
+        ] {
+            assert_eq!(
+                line(step(kind, Mark::Next), false),
+                format!("  [ ] {title}")
+            );
+        }
+    }
+
+    #[test]
+    fn titles_line_up_in_a_column_of_the_longest() {
+        let steps = [
+            Step {
+                height: Some(1),
+                ..step(StepKind::Request, Mark::Done)
+            },
+            Step {
+                height: Some(2),
+                ..step(StepKind::BadProof, Mark::Done)
+            },
+        ];
+        let lines = step_lines(&steps, false);
+        assert_eq!(lines[0], "  [x] Request                     in block 1");
+        assert_eq!(lines[1], "  [x] Hub's proof does not check  in block 2");
+        let column = |l: &str| l.find("in block").unwrap();
+        assert_eq!(column(&lines[0]), column(&lines[1]));
+    }
+
+    #[test]
+    fn the_json_of_a_recovery_has_its_steps() {
+        let mut r = recovered(recovery::Stage::Answered);
+        assert_eq!(recovery_json(&r)["steps"], json!([]));
+        r.steps = answered_steps();
+        r.steps.push(step(StepKind::BadProof, Mark::Next));
+        let steps = recovery_json(&r)["steps"].clone();
+        assert_eq!(
+            steps[0],
+            json!({"kind": "claimed", "mark": "done", "txid": null,
+                   "height": null, "by": null, "amount": 12_000})
+        );
+        assert_eq!(
+            steps[3],
+            json!({"kind": "answer", "mark": "now", "txid": "a3".repeat(32),
+                   "height": 812_350, "by": null, "amount": 9_000})
+        );
+        assert_eq!(
+            steps[4],
+            json!({"kind": "sweep", "mark": "next", "txid": null,
+                   "height": null, "by": 812_900, "amount": null})
+        );
+        assert_eq!(steps[5]["kind"], "bad_proof");
+        assert_eq!(steps[1]["kind"], "request");
+        assert_eq!(steps[2]["kind"], "publication");
+    }
+
+    #[test]
+    fn a_contract_is_listed_by_its_full_id() {
+        let c = Contract {
+            id: [0x3f; 32],
+            hub: "http://hub.example".into(),
+            phase: licash_contracts::holder::Phase::Funded,
+            mock: false,
+            deposit: bitcoin::OutPoint::null(),
+            value: 60_000,
+            price: 23_000,
+            cap: 4_096,
+            assert_height: 360,
+            close_height: 500,
+            since: 200,
+            funding: None,
+            fate: Some(licash_contracts::holder::Fate::Live),
+            abandoned: None,
+            created_at: 0,
+            folded: None,
+            funded: 0,
+            funded_received: false,
+            risc_zero: false,
+            forced: false,
+        };
+        let line = contract_line(&c);
+        assert!(line.starts_with(&format!("{}  http://hub.example", "3f".repeat(32))));
     }
 
     #[test]

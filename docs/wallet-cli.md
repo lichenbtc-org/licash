@@ -692,6 +692,23 @@ timeout's slack, plus the consented exit margin, none without consent), it
 warns that the request may not confirm in time. A warning only: the request's
 deadline alone refuses a forced close.
 
+Under each recovery `contract recoveries` lists its steps along the path it
+takes, in order: `[x]` done, `[>]` what it waits on now, `[ ]` to come, each
+with its block (`in block`, or `by block` for the one it is expected by) and
+its transaction id in full, to copy. The contract id is in full too (any
+command that takes an id still takes its first characters). With `--json`
+the steps are the recovery's `steps` array (`kind` and `mark` in snake case,
+`txid`, `height`, `by` and `amount`, null where not known):
+
+```
+<64 hex of the contract id>  answered  claims 12000 sat in 3 notes
+  [x] Claimed       12000 sat out of your balance
+  [x] Request       in block 812345  <txid>
+  [x] Claim filed   in block 812346  <txid>
+  [>] Hub's answer  says 9000 sat is owed  in block 812350  <txid>
+  [ ] Back onchain
+```
+
 To try a dispute on a test network (refused on Bitcoin's, and only as a
 forced close starts), `contract force-close` takes three switches:
 
