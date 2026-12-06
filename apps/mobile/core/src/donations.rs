@@ -21,7 +21,7 @@
 //! name registered. Where a new name costs something, it is registered
 //! unpaid only if registered already (another install of the wallet, or
 //! before a restore), and bought only when asked
-//! ([`Wallet::buy_donation_address`]): never paid for unasked.
+//! (`Wallet::buy_donation_address`): never paid for unasked.
 //!
 //! Over the SDK's wallet on any transport, for the native wallet
 //! (`crate::Wallet`) and the browser's to share: how the providers are
@@ -79,7 +79,7 @@ pub struct Pinned {
     pub address: Option<String>,
     /// The key the payment for its Lightning Address is made under, in
     /// hex, kept before it is made: the same payment handed over again,
-    /// never another made ([`Wallet::buy_donation_address`]).
+    /// never another made (`Wallet::buy_donation_address`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name_send: Option<String>,
 }
