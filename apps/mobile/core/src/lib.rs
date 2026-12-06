@@ -29,6 +29,7 @@ mod wallet {
     pub mod contacts;
     #[cfg(feature = "vaults")]
     pub mod contracts;
+    pub mod devices;
     #[cfg(feature = "vaults")]
     pub mod exits;
     #[cfg(feature = "vaults")]
@@ -38,6 +39,8 @@ mod wallet {
     pub mod samples;
     pub mod stats;
 }
+#[cfg(not(feature = "native"))]
+pub use wallet::devices;
 pub use wallet::{bridges, cold, contacts, samples, stats};
 #[cfg(all(feature = "vaults", not(feature = "native")))]
 pub use wallet::{contracts, exits, recoveries, safety};

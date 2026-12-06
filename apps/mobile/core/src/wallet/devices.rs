@@ -6,15 +6,25 @@
 //! unlinks nothing, and still receives. The other direction, notes
 //! another wallet exported to this one, is imported as a bridge's are
 //! ([`Wallet::import_notes`]).
+//!
+//! What a hub's export and a frozen hub are shown as is over the SDK's
+//! wallet on any transport, for the browser's to share; the wallet's calls
+//! are native.
 
+use licash_wallet::{ExportedHub, SealedNotes};
+
+#[cfg(feature = "native")]
 use licash_wallet::Pairing;
 
+#[cfg(feature = "native")]
 use super::Wallet;
+#[cfg(feature = "native")]
 use crate::LicashError;
 
 /// Notes exported at a hub ([`Wallet::export_hub`]): the export in hex,
 /// for the other wallet to import, and what it holds.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct HubExport {
     pub hub: String,
     pub export: String,
@@ -26,7 +36,8 @@ pub struct HubExport {
 }
 
 /// A hub frozen ([`Wallet::exported_hubs`]).
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct FrozenHub {
     pub hub: String,
     /// The pairing code its notes were exported to.
@@ -35,6 +46,30 @@ pub struct FrozenHub {
     pub frozen_at: i64,
 }
 
+/// What `sealed`, the notes of `hub` exported, is shown as.
+pub fn exported(hub: String, sealed: SealedNotes) -> HubExport {
+    HubExport {
+        hub,
+        export: hex::encode(&sealed.sealed),
+        notes: count(sealed.notes),
+        amount_msat: sealed.amount.msat(),
+        locks: count(sealed.locks),
+        locked_msat: sealed.locked.msat(),
+    }
+}
+
+/// The hubs frozen, as they are shown.
+pub fn frozen(hubs: Vec<ExportedHub>) -> Vec<FrozenHub> {
+    (hubs.into_iter())
+        .map(|h| FrozenHub {
+            hub: h.hub,
+            pairing: h.pairing.code(),
+            frozen_at: h.frozen_at,
+        })
+        .collect()
+}
+
+#[cfg(feature = "native")]
 #[uniffi::export]
 impl Wallet {
     /// A pairing code of this wallet's, for another wallet of its owner's
@@ -51,25 +86,12 @@ impl Wallet {
         let _timed = crate::log::timed("export_hub");
         let pairing = Pairing::parse(&code)?;
         let sealed = self.wallet.export_hub(&hub, &pairing)?;
-        Ok(HubExport {
-            hub,
-            export: hex::encode(&sealed.sealed),
-            notes: count(sealed.notes),
-            amount_msat: sealed.amount.msat(),
-            locks: count(sealed.locks),
-            locked_msat: sealed.locked.msat(),
-        })
+        Ok(exported(hub, sealed))
     }
 
     /// The hubs frozen, by URL.
     pub fn exported_hubs(&self) -> Result<Vec<FrozenHub>, LicashError> {
-        Ok((self.wallet.exported_hubs()?.into_iter())
-            .map(|h| FrozenHub {
-                hub: h.hub,
-                pairing: h.pairing.code(),
-                frozen_at: h.frozen_at,
-            })
-            .collect())
+        Ok(frozen(self.wallet.exported_hubs()?))
     }
 
     /// Unfreeze the hub at `hub`, for the phone to spend its notes there
