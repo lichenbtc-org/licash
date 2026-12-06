@@ -58,6 +58,7 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for ChainError {
 /// A [`ChainSource`] of the chain of a profile as the wallet's
 /// [`licash_wallet::Blocks`], and as a contract holder's chain, each call
 /// on a thread that may block.
+#[derive(Clone)]
 pub(crate) struct Chain(pub Arc<dyn ChainSource>, pub ChainProfile);
 
 impl Chain {

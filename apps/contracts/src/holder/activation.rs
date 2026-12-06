@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{anyhow, ensure, Context as _, Result};
 use bitcoin::hashes::Hash as _;
@@ -23,7 +24,7 @@ use licash::chain::{activation_script, Activation, ActivationRef, Chain as Heade
 use licash::recovery::SourceWitness;
 use licash::spend::ProposalId;
 use licash_contract::opening::{Context, Holder};
-use licash_wallet::{LockClaim, OwedLock, Transport, Wallet};
+use licash_wallet::{LockClaim, OwedLock, Protection, Revealing, Transport, Wallet};
 
 use super::exit;
 use super::store::Store;
@@ -200,6 +201,15 @@ async fn step<T: Transport, C: Chain>(
     if claimant(wallet, store, wallet_file, o, tip)?.is_none() {
         return Ok(Some("unprotected"));
     }
+    // Its claim's chain starts at its anchor: one not of the chain is
+    // never shown activated, its activation paid for in vain.
+    let ours = chain
+        .checkpoint(anchor.height())
+        .await
+        .map_err(|e| anyhow!(e))?;
+    if ours.commitment() != anchor.commitment() {
+        return Ok(Some("unprotected"));
+    }
     // Its hub knows the preimage already: it may pay it still.
     if wallet
         .claim_revealed(&o.hub, &hex::encode(o.id.as_bytes()), &o.preimage)
@@ -308,12 +318,8 @@ async fn activation_of<C: Chain>(
 }
 
 /// The contract of hers in `wallet_file` that claims owed lock `o` once
-/// activated, at `tip`: of those at its hub protecting notes, not under
-/// recovery, of a Base of its keyset valuing a pay branch by its
-/// activation, whose checkpoint is no later than its anchor (its claim's
-/// chain starts there), and whose forced close her exit plans after its
-/// expiry at depth ([`exit::planned_force_at`]), the one planned last.
-/// None if none, or its anchor is unknown.
+/// activated, at `tip` ([`claimant_of`]). None if none, or its anchor is
+/// unknown.
 pub(super) fn claimant<T: Transport>(
     wallet: &Wallet<T>,
     store: &Store,
@@ -324,31 +330,175 @@ pub(super) fn claimant<T: Transport>(
     let Some(anchor) = o.anchor.as_ref() else {
         return Ok(None);
     };
-    let urls = wallet.hub_urls(&o.hub)?;
-    let recovering: HashSet<[u8; 32]> = store.recoveries()?.iter().map(|r| r.id).collect();
-    let after = o.expiry.saturating_add(o.depth);
-    let (seed, network) = (wallet.contract_secrets().seed, wallet.network());
-    let ctx = Context {
+    let lock = Claimed {
+        urls: &wallet.hub_urls(&o.hub)?,
+        keyset: o.keyset,
+        anchor: anchor.height(),
+        expiry: o.expiry,
+        depth: o.depth,
         tip,
+    };
+    let seed = wallet.contract_secrets().seed;
+    Ok(
+        match claimant_of(&seed, wallet.network(), wallet_file, store, &lock)? {
+            Claimant::By(id) => Some(id),
+            Claimant::NoContract | Claimant::Nobody(_) => None,
+        },
+    )
+}
+
+/// A lock paying her, as [`claimant_of`] reads it: of `keyset` at the hub
+/// of `urls`, its checkpoint at block `anchor`, expiring at `expiry` at
+/// `depth`, at `tip`.
+struct Claimed<'a> {
+    urls: &'a [String],
+    keyset: [u8; 32],
+    anchor: u32,
+    expiry: u32,
+    depth: u32,
+    tip: u32,
+}
+
+/// What claims a lock paying her once activated ([`claimant_of`]).
+enum Claimant {
+    /// The contract of this id.
+    By([u8; 32]),
+    /// No live contract of hers at its hub.
+    NoContract,
+    /// Live contracts of hers at its hub, none claiming it: why.
+    Nobody(String),
+}
+
+/// The contract of hers in `wallet_file` of `seed` on `network` that
+/// claims `lock` once activated: of those at its hub protecting notes, not
+/// under recovery, of a Base of its keyset valuing a pay branch by its
+/// activation, whose checkpoint is no later than its anchor (its claim's
+/// chain starts there), and whose forced close her exit plans after its
+/// expiry at depth ([`exit::planned_force_at`]), the one planned last.
+/// One forced closed or under recovery, not over, claims nothing yet
+/// counts as one there: what its hub may keep is not left to it. That the
+/// anchor is of the chain is for the caller to check.
+fn claimant_of(
+    seed: &[u8; 32],
+    network: licash::spend::ChainProfile,
+    wallet_file: &Path,
+    store: &Store,
+    lock: &Claimed<'_>,
+) -> Result<Claimant> {
+    let recovering: HashSet<[u8; 32]> = store.recoveries()?.iter().map(|r| r.id).collect();
+    let after = lock.expiry.saturating_add(lock.depth);
+    let ctx = Context {
+        tip: lock.tip,
         trust: crate::trust(network)?,
     };
-    let mut last = None;
+    let (mut last, mut why) = (None, Vec::new());
     for c in store.list()? {
-        if !c.at(&urls) || !c.live(tip) || recovering.contains(&c.id) {
+        if !c.at(lock.urls) {
+            continue;
+        }
+        let id = crate::hex_id(&c.id);
+        // Forced closed, or recovered: what its hub may keep is not left
+        // to it.
+        if (recovering.contains(&c.id) || c.forced) && !c.over(lock.tip) {
+            why.push(format!("contract {id} is being forced closed"));
+            continue;
+        }
+        if !c.live(lock.tip) {
             continue;
         }
         let (state, _) = store.state(&c.id)?;
-        let opening = Holder::load(&state, &seed, &ctx)?.signed()?;
+        let opening = Holder::load(&state, seed, &ctx)?.signed()?;
         let parts = opening.base.parts();
-        if parts.chain.checkpoint.height() > anchor.height() || *parts.keyset.id() != o.keyset {
+        let checkpoint = parts.chain.checkpoint.height();
+        if *parts.keyset.id() != lock.keyset {
+            why.push(format!("contract {id} is of another keyset"));
             continue;
         }
-        let force_at = exit::planned_force_at(&seed, network, wallet_file, &c.id, tip)?;
-        if force_at >= after && last.is_none_or(|(at, _)| force_at > at) {
+        if checkpoint > lock.anchor {
+            why.push(format!(
+                "contract {id}'s checkpoint, block {checkpoint}, is after the lock's, block {}",
+                lock.anchor
+            ));
+            continue;
+        }
+        let force_at = exit::planned_force_at(seed, network, wallet_file, &c.id, lock.tip)?;
+        if force_at < after {
+            why.push(format!(
+                "contract {id} is forced closed from block {force_at}, before the lock is owed \
+                 at depth, block {after}"
+            ));
+            continue;
+        }
+        if last.is_none_or(|(at, _)| force_at > at) {
             last = Some((force_at, c.id));
         }
     }
-    Ok(last.map(|(_, id)| id))
+    Ok(match (last, why.is_empty()) {
+        (Some((_, id)), _) => Claimant::By(id),
+        (None, true) => Claimant::NoContract,
+        (None, false) => Claimant::Nobody(why.join("; ")),
+    })
+}
+
+/// Reveal the preimage of a lock paying `wallet` for a deposit or a
+/// protected invoice only where a contract of hers in `wallet_file` claims
+/// it once activated ([`claimant_of`]), or where none protects notes at
+/// its hub ([`Wallet::guard_reveals`]). Its anchor is checked against
+/// the chain [`see_chain`] tells the wallet of.
+pub fn guard_reveals<T: Transport>(wallet: &Wallet<T>, wallet_file: &Path) {
+    let (seed, network) = (wallet.contract_secrets().seed, wallet.network());
+    let wallet_file = wallet_file.to_path_buf();
+    wallet.guard_reveals(Arc::new(move |r: &Revealing<'_>| {
+        protection_of(&seed, network, &wallet_file, r).map_err(|e| format!("{e:#}"))
+    }));
+}
+
+/// What [`guard_reveals`] answers of lock `r` paying `wallet`, by its
+/// contracts in `wallet_file`.
+pub fn protection<T: Transport>(
+    wallet: &Wallet<T>,
+    wallet_file: &Path,
+    r: &Revealing<'_>,
+) -> Result<Protection> {
+    let seed = wallet.contract_secrets().seed;
+    protection_of(&seed, wallet.network(), wallet_file, r)
+}
+
+fn protection_of(
+    seed: &[u8; 32],
+    network: licash::spend::ChainProfile,
+    wallet_file: &Path,
+    r: &Revealing<'_>,
+) -> Result<Protection> {
+    let Some(store) = Store::existing(wallet_file)? else {
+        return Ok(Protection::NoContract);
+    };
+    let lock = Claimed {
+        urls: r.urls,
+        keyset: r.keyset,
+        anchor: r.anchor.height(),
+        expiry: r.expiry,
+        depth: r.depth,
+        tip: r.tip,
+    };
+    Ok(
+        match claimant_of(seed, network, wallet_file, &store, &lock)? {
+            Claimant::By(_) => Protection::Claimable,
+            Claimant::NoContract => Protection::NoContract,
+            Claimant::Nobody(why) => Protection::Unclaimable(why),
+        },
+    )
+}
+
+/// Tell `wallet` of `chain`, the application's view of Bitcoin, to check
+/// the checkpoints of the locks it reveals preimages of against
+/// ([`Wallet::see_checkpoints`]): for as long as it is open.
+pub fn see_chain<T: Transport, C: Chain + Send + Sync + 'static>(wallet: &Wallet<T>, chain: C) {
+    let chain = Arc::new(chain);
+    wallet.see_checkpoints(Arc::new(move |height| {
+        let chain = chain.clone();
+        Box::pin(async move { chain.checkpoint(height).await })
+    }));
 }
 
 /// What the locks owed to her that only a forced close may claim are
@@ -490,5 +640,142 @@ mod tests {
         // Paying that already, or about: not bumped.
         assert_eq!(at(997, 3_000, 1_400), None);
         assert_eq!(at(999, 0, 0), None);
+    }
+
+    /// A lock's preimage is revealed with room for its activation's lead
+    /// and a round more to make it in.
+    #[test]
+    fn a_protected_lock_is_revealed_with_room_to_activate_it() {
+        assert!(licash_wallet::PROTECTED_MARGIN >= lead() + 3);
+    }
+
+    /// A lock paying her is claimable only by a live contract of hers at
+    /// its hub, of its keyset, forced closed no earlier than its expiry at
+    /// depth; at a hub of no contract
+    /// of hers it is trusted to the hub; one being forced closed there
+    /// claims nothing, and leaves nothing to trust.
+    #[test]
+    fn a_lock_paying_her_is_claimable_by_a_live_contract_at_its_hub_outlasting_it() {
+        use bitcoin::hashes::Hash as _;
+        use licash::chain::Checkpoint;
+        use licash::spend::ChainProfile;
+
+        use super::super::store::New;
+
+        let regtest = ChainProfile::Core30DefaultRegtest;
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::testing::wallet_file(dir.path());
+        let saved = crate::testing::opened();
+        let ctx = Context {
+            tip: 0,
+            trust: crate::trust(regtest).unwrap(),
+        };
+        let o = Holder::load(&saved.holder, &saved.seed, &ctx)
+            .unwrap()
+            .signed()
+            .unwrap();
+        let parts = o.base.parts();
+        let (keyset, checkpoint) = (*parts.keyset.id(), parts.chain.checkpoint.clone());
+        let tip = checkpoint.height();
+        let at = vec!["http://hub.example/".to_owned()];
+        let judge = |urls: &[String], keyset, anchor: &Checkpoint, expiry| {
+            let r = Revealing {
+                urls,
+                keyset,
+                anchor,
+                expiry,
+                depth: 1,
+                tip,
+            };
+            protection_of(&saved.seed, regtest, &file, &r).unwrap()
+        };
+        // No contract ever opened: her hub trusted.
+        assert_eq!(
+            judge(&at, keyset, &checkpoint, tip + 10),
+            Protection::NoContract
+        );
+
+        let id = o.base.parts().nonce;
+        let store = Store::open(&file).unwrap();
+        let deposit = o.base.deposit_outpoint();
+        store
+            .insert(&New {
+                id,
+                hub: "http://hub.example",
+                mock: true,
+                deposit: bitcoin::OutPoint {
+                    txid: bitcoin::Txid::from_byte_array(deposit.txid),
+                    vout: deposit.index,
+                },
+                value: 60_000,
+                price: 23_000,
+                cap: parts.cap,
+                assert_height: parts.graph.request_height,
+                close_height: parts.graph.close_height,
+                since: 0,
+                state: &saved.holder,
+            })
+            .unwrap();
+        // Still opening: protecting nothing yet.
+        assert_eq!(
+            judge(&at, keyset, &checkpoint, tip + 10),
+            Protection::NoContract
+        );
+        store.set_fate(&id, super::super::Fate::Live).unwrap();
+        let force_at = exit::planned_force_at(&saved.seed, regtest, &file, &id, tip).unwrap();
+        assert!(force_at > tip + 2, "forced closed from {force_at}");
+
+        // Owed at depth by its planned forced close: claimed.
+        let last = force_at - 1;
+        assert_eq!(judge(&at, keyset, &checkpoint, last), Protection::Claimable);
+        // A block later, or of another keyset: not. (Its checkpoint is the
+        // chain's first block: none is anchored before it.)
+        let unclaimable = |p: Protection, why: &str| {
+            assert!(
+                matches!(&p, Protection::Unclaimable(r) if r.contains(why)),
+                "{p:?}, not {why}"
+            );
+        };
+        unclaimable(judge(&at, keyset, &checkpoint, last + 1), "forced closed");
+        unclaimable(judge(&at, [0; 32], &checkpoint, last), "another keyset");
+        // At another hub: trusted to it.
+        let elsewhere = vec!["http://other.example".to_owned()];
+        assert_eq!(
+            judge(&elsewhere, keyset, &checkpoint, last),
+            Protection::NoContract
+        );
+        // Being forced closed: what the hub keeps is not left to it.
+        assert!(store.start_recovery(&id, 1, "requested", b"state").unwrap());
+        unclaimable(judge(&at, keyset, &checkpoint, last), "being forced closed");
+        // Of a contract that cannot be read: refused, not trusted.
+        let unread = [9; 32];
+        store
+            .insert(&New {
+                id: unread,
+                hub: "http://other.example",
+                mock: true,
+                deposit: bitcoin::OutPoint {
+                    txid: bitcoin::Txid::all_zeros(),
+                    vout: 9,
+                },
+                value: 60_000,
+                price: 23_000,
+                cap: 4_096,
+                assert_height: tip + 1_000,
+                close_height: tip + 2_000,
+                since: 0,
+                state: b"of a later version",
+            })
+            .unwrap();
+        store.set_fate(&unread, super::super::Fate::Live).unwrap();
+        let r = Revealing {
+            urls: &elsewhere,
+            keyset,
+            anchor: &checkpoint,
+            expiry: last,
+            depth: 1,
+            tip,
+        };
+        assert!(protection_of(&saved.seed, regtest, &file, &r).is_err());
     }
 }

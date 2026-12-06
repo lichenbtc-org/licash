@@ -8,6 +8,7 @@ use licash_wallet::Blocks;
 use super::Chain;
 
 /// A node or an Esplora API, as a holder's chain.
+#[derive(Clone)]
 pub struct Node(pub Source);
 
 fn text(e: anyhow::Error) -> String {

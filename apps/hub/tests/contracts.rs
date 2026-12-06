@@ -4328,6 +4328,33 @@ async fn a_force_close_claims_a_lock_paying_her_once_activated_at_depth() -> Res
     let owed = bob.owed_locks()?;
     ensure!(owed.len() == 1 && owed[0].anchor.is_some(), "{owed:?}");
     let depth = owed[0].depth;
+    // What his contracts would have said of revealing its preimage: his
+    // contract there claims it; not one owed only past its forced close,
+    // nor one of another keyset; at another hub, none protects notes.
+    {
+        use licash_wallet::{Protection, Revealing};
+        let anchor = owed[0].anchor.clone().context("no anchor")?;
+        let (urls, tip) = (bob.hub_urls(&url)?, rt.height()?);
+        let judge = |urls: &[String], keyset, expiry| {
+            let lock = Revealing {
+                urls,
+                keyset,
+                anchor: &anchor,
+                expiry,
+                depth,
+                tip,
+            };
+            activation::protection(&bob, &mine.join("wallet.sqlite"), &lock)
+        };
+        let (keyset, expiry) = (owed[0].keyset, owed[0].expiry);
+        ensure!(judge(&urls, keyset, expiry)? == Protection::Claimable);
+        let late = judge(&urls, keyset, expiry + 100_000)?;
+        ensure!(matches!(late, Protection::Unclaimable(_)), "{late:?}");
+        let other = judge(&urls, [0; 32], expiry)?;
+        ensure!(matches!(other, Protection::Unclaimable(_)), "{other:?}");
+        let elsewhere = ["http://other.example".to_owned()];
+        ensure!(judge(&elsewhere, keyset, expiry)? == Protection::NoContract);
+    }
 
     // Not yet near its expiry: nothing done.
     let kept = activation::keep(&bob, &chain, &mine.join("wallet.sqlite"), rate).await?;

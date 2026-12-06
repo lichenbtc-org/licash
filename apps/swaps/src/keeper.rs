@@ -681,6 +681,7 @@ impl<T: Transport + 'static> Keeper<T> {
         if let Err(e) = holder::fees::agree(wallet, &self.wallet_file, Some(tip)) {
             tracing::warn!("agreeing to the fees the contracts opened under: {e:#}");
         }
+        holder::activation::see_chain(wallet, self.chain.clone());
         let rate = self.rate().await;
         match recovery::advance(wallet, &self.chain, &self.wallet_file, rate).await {
             Ok(recoveries) => {

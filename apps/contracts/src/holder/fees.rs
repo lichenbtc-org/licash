@@ -110,8 +110,10 @@ pub fn costly(price: u64, reserve: u64, coin: u64) -> Option<String> {
 /// fee at all, until they can: what they agreed is unknown, and a hub
 /// charging anything is paid nothing meanwhile.
 pub fn agree<T: Transport>(wallet: &Wallet<T>, wallet_file: &Path, tip: Option<u32>) -> Result<()> {
-    // Its locks too: what keeps them claimable reads the contracts afresh.
+    // Its locks too, and those paying her: what keeps them claimable
+    // reads the contracts afresh.
     super::exit::guard_locks(wallet, wallet_file);
+    super::activation::guard_reveals(wallet, wallet_file);
     let read = Store::existing(wallet_file).and_then(|store| match store {
         Some(store) => Ok(Some((store.list()?, store.ceilings()?))),
         None => Ok(None),

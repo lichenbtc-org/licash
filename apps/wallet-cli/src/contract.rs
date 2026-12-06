@@ -828,11 +828,14 @@ pub async fn close(
     Ok(())
 }
 
-/// Tell `wallet` the height of `chain`, which its protected locks'
-/// preimages are revealed against ([`Wallet::saw_tip`]).
+/// Tell `wallet` the height of `chain`, and the chain to check their
+/// checkpoints against, which its protected locks' preimages are revealed
+/// against ([`Wallet::saw_tip`], [`holder::activation::see_chain`]).
 pub async fn saw_tip(wallet: &Wallet<Http>, chain: &str) -> anyhow::Result<()> {
-    let tip = node(Some(chain))?.height().await;
+    let node = node(Some(chain))?;
+    let tip = node.height().await;
     wallet.saw_tip(tip.map_err(|e| anyhow::anyhow!(e))?);
+    holder::activation::see_chain(wallet, node);
     Ok(())
 }
 

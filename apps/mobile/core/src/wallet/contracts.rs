@@ -396,6 +396,9 @@ impl Wallet {
         if let Ok(tip) = self.runtime.block_on(licash_wallet::Blocks::height(&chain)) {
             self.saw(tip);
         }
+        // What the checkpoints of the locks paying her are checked against,
+        // before their preimages are revealed.
+        holder::activation::see_chain(&self.wallet, chain.clone());
         let all = holder::resume(&self.wallet, &chain, self.wallet.path());
         let all = self.runtime.block_on(all);
         // Carried on even if the others could not be: a forced close
