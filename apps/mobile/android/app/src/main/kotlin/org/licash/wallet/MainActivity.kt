@@ -56,6 +56,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.licash.wallet.ui.ActivityDetails
+import org.licash.wallet.ui.Bearers
 import org.licash.wallet.ui.FundingStage
 import org.licash.wallet.ui.History
 import org.licash.wallet.ui.Home
@@ -103,6 +104,9 @@ private sealed interface Screen {
     ) : Screen
     data object Settings : Screen
 
+    /** The bearer notes made or taken, opened from `from`, one's code shown at once if `open` is its id. */
+    data class Bearers(val from: Screen = Home, val open: String? = null) : Screen
+
     /**
      * Where the money is, opened from `from`: all of it, or `at` one
      * place, a hub's URL or what is on Bitcoin.
@@ -130,6 +134,7 @@ private fun parent(screen: Screen): Screen = when (screen) {
     is Screen.Send -> screen.from
     is Screen.Money -> if (screen.at != null) screen.copy(at = null, protect = false) else screen.from
     is Screen.Details -> screen.from
+    is Screen.Bearers -> screen.from
     Screen.Stats -> Screen.History
     else -> Screen.Home
 }
@@ -137,7 +142,7 @@ private fun parent(screen: Screen): Screen = when (screen) {
 /** How deep in the app `screen` is: Home, a page of it, what a page opens. */
 private fun depth(screen: Screen): Int = when (screen) {
     Screen.Home -> 0
-    is Screen.Details, Screen.Stats -> 2
+    is Screen.Details, Screen.Stats, is Screen.Bearers -> 2
     is Screen.Send -> if (screen.from is Screen.Money) 2 else 1
     else -> 1
 }
@@ -404,6 +409,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 s.amount,
                                 toReceive = { screen = Screen.Receive },
                                 toCoins = { screen = Screen.Money(from = s.from, at = ON_BITCOIN) },
+                                bearers = { screen = Screen.Bearers(s) },
                                 progress = { screen = Screen.Details(it, s.from) },
                             ) { screen = s.from }
                             Screen.Settings -> Settings(
@@ -425,7 +431,14 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 payOwn = { link, own -> screen = Screen.Send(link, from = s, own = own) },
                                 open = { screen = Screen.Details(it, s) },
                             ) { screen = s.from }
-                            is Screen.Details -> ActivityDetails(engine, ui, s.activity, open = { screen = Screen.Details(it, s) }) { screen = s.from }
+                            is Screen.Details -> ActivityDetails(
+                                engine,
+                                ui,
+                                s.activity,
+                                open = { screen = Screen.Details(it, s) },
+                                bearers = { open -> screen = Screen.Bearers(s, open) },
+                            ) { screen = s.from }
+                            is Screen.Bearers -> Bearers(engine, ui, s.open) { screen = s.from }
                             is Screen.VaultOn -> VaultReady(engine, ui, s.id) { screen = Screen.Home }
                         }
                     }

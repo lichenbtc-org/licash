@@ -41,8 +41,14 @@ fun qrBitmap(text: String): ImageBitmap {
 @Composable
 fun QrCode(text: String, size: Dp = 280.dp, description: String = "QR code") {
     val bitmap = remember(text) { qrBitmap(text) }
+    QrCode(bitmap, size, description)
+}
+
+/** A QR code drawn already (an animated code's frames are made once, ahead), on white. */
+@Composable
+fun QrCode(bitmap: ImageBitmap, size: Dp = 280.dp, description: String = "QR code", modifier: Modifier = Modifier) {
     Box(
-        Modifier.clip(RoundedCornerShape(24.dp)).background(Color.White).padding(18.dp),
+        modifier.clip(RoundedCornerShape(24.dp)).background(Color.White).padding(18.dp),
     ) {
         Image(
             bitmap,

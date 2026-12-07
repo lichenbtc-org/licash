@@ -55,7 +55,15 @@ import org.licash.wallet.sharePayment
 
 /** A line of the history on its own: what it cost and where it stands. */
 @Composable
-fun ActivityDetails(engine: Engine, ui: Ui, shown: Activity, open: ((Activity) -> Unit)? = null, back: () -> Unit) {
+fun ActivityDetails(
+    engine: Engine,
+    ui: Ui,
+    shown: Activity,
+    open: ((Activity) -> Unit)? = null,
+    // A bearer note's line opens the notes, its own shown if it waits: given its id.
+    bearers: ((String?) -> Unit)? = null,
+    back: () -> Unit,
+) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -145,6 +153,17 @@ fun ActivityDetails(engine: Engine, ui: Ui, shown: Activity, open: ((Activity) -
         Summary(activity, details, tx, ui.developer, txid?.let { engine.explorerLink(it) }?.let { { view(it) } }, ui.contacts[activity.key], reserve, notes, sentIn)
         // Who paid, as they proved to this wallet alone: a contact, or one to keep.
         activity.from?.takeIf { activity.kind == Kind.RECEIVED }?.let { SaveContact(engine, it, payer = true) }
+        // A bearer note: where its code is, and where to take it back while it waits.
+        if (activity.kind == Kind.BEARER && bearers != null) {
+            Group("") {
+                Entry(
+                    "Bearer notes",
+                    sub = if (activity.state == State.PENDING) "Show it, or take it back" else null,
+                    tag = "bearer-notes",
+                    onClick = { bearers(activity.detail.takeIf { activity.state == State.PENDING }) },
+                )
+            }
+        }
         // A payment made, done: its file to hand again, should its payee not have it.
         if (activity.kind == Kind.SENT && activity.state == State.DONE) {
             Spacer(Modifier.height(16.dp))

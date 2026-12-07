@@ -556,6 +556,34 @@ delivering, so a failed tap loses nothing. A payment not sealed for the
 session, or more than 64 KiB, drops that connection only. Phones before
 Android 12 present and read the code over NFC, with no Bluetooth.
 
+### Bearer notes
+
+A bearer note is money in text: whoever holds the text can take it, with
+no account or address on the other side, and it has no cap and never
+expires. It is a secondary way to send, for when the other person has no
+code to scan. It is under Send, then More: "Send as a bearer note" makes
+one (an amount, the most the hub charges, and a plain warning first),
+and "Bearer notes" lists the ones made or taken, newest first, each with
+its amount, where it stands (Waiting, Claimed by someone, Taken back,
+Received, Making, Taking, Failed and why) and how long ago it was made.
+A line of the history for a bearer note opens the same list.
+
+The note is shown as a QR code, Copy and Share. One too big for a still
+code is an animated QR code (a loop of frames, each shown 200 ms, in the
+UR format): keep it in view until the reader finishes. Send's scanner
+reads those frames in any order and says how far it is ("Reading animated
+code, 40%"); pasting the text or opening a shared link works as well.
+Taking one shows what it gives less the hub's fee, and asks first if its
+hub is one you don't use yet (taking adds it).
+
+The risk is the point: until someone takes it, the money is in limbo, and
+anyone who sees the code or text can take it. While it waits, you can take
+it back from its entry in the list ("Take back", confirmed); if someone
+took it first, the app says so. Nothing is taken back by itself, however
+old the note is. The app asks the hubs whether a waiting note was taken
+when the list opens or is refreshed, and in a round at most once an hour,
+so its line in the history turns done once someone has taken it.
+
 ### Connected apps
 
 Settings, "Connected apps", keeps accounts at NWC bridges

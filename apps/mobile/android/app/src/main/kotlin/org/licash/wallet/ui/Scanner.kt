@@ -18,6 +18,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -42,7 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -56,15 +60,19 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import org.licash.core.BearerScan
 import org.licash.wallet.AppLog
 
 /**
  * The back camera, until it sees a QR code: its text, once. Pinching or the
  * slider, named, zooms; the light, a switch apart from it, shows if the
- * camera has one.
+ * camera has one. With `animated`, every code seen goes to a [BearerScan]
+ * first: the frames of an animated bearer note are read, in any order, their
+ * progress said, and the whole note is the text; any other code is read as
+ * ever.
  */
 @Composable
-fun Scanner(modifier: Modifier = Modifier, onText: (String) -> Unit) {
+fun Scanner(modifier: Modifier = Modifier, animated: Boolean = false, onText: (String) -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -82,6 +90,10 @@ fun Scanner(modifier: Modifier = Modifier, onText: (String) -> Unit) {
     }
     val seen = remember { AtomicBoolean(false) }
     val worker = remember { Executors.newSingleThreadExecutor() }
+    val frames = remember { if (animated) BearerScan() else null }
+    // How much of an animated code was read, or why it was not a note.
+    var progress by remember { mutableStateOf<Int?>(null) }
+    var unreadable by remember { mutableStateOf<String?>(null) }
     var camera by remember { mutableStateOf<Camera?>(null) }
     // 0 is the widest the camera sees, 1 its closest.
     var zoom by remember { mutableFloatStateOf(0f) }
@@ -97,6 +109,8 @@ fun Scanner(modifier: Modifier = Modifier, onText: (String) -> Unit) {
             // that never started has nothing to unbind.
             val future = ProcessCameraProvider.getInstance(context)
             if (future.isDone) runCatching { future.get().unbindAll() }
+            // After the frame being read, if any: what was read is forgotten.
+            worker.execute { frames?.reset() }
             worker.shutdown()
         }
     }
@@ -142,7 +156,14 @@ fun Scanner(modifier: Modifier = Modifier, onText: (String) -> Unit) {
                     val reader = QRCodeReader()
                     analysis.setAnalyzer(worker) { image ->
                         val text = image.use { decode(it, reader) }
-                        if (text != null && seen.compareAndSet(false, true)) view.post { onText(text) }
+                        if (text == null || seen.get()) return@setAnalyzer
+                        val step = if (frames == null) Reading.Plain else reading(frames.read(text))
+                        when (step) {
+                            Reading.Plain -> if (seen.compareAndSet(false, true)) view.post { onText(text) }
+                            is Reading.Progress -> view.post { progress = step.percent; unreadable = null }
+                            is Reading.Whole -> if (seen.compareAndSet(false, true)) view.post { onText(step.text) }
+                            is Reading.Bad -> view.post { progress = null; unreadable = step.why }
+                        }
                     }
                     if (gone.get()) return@addListener
                     runCatching {
@@ -157,6 +178,23 @@ fun Scanner(modifier: Modifier = Modifier, onText: (String) -> Unit) {
                 view
             },
         )
+        val said = progress?.let { readingWords(it) } ?: unreadable?.let { "Can't read this code: $it" }
+        if (said != null) {
+            Column(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.35f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    said,
+                    modifier = Modifier.testTag("reading").semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                )
+                progress?.let {
+                    LinearProgressIndicator(progress = { it / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                }
+            }
+        }
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 12.dp),

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.licash.core.Activity
+import org.licash.core.BearerItem
 import org.licash.core.ContractQuote
 import org.licash.core.ExtraCode
 import org.licash.core.FeesRaised
@@ -122,7 +123,12 @@ private sealed interface Step {
     data class Paid(val amount: ULong, val fee: ULong) : Step
     /** Under way: its `activity` if known, else the swap it waits for, found in the history. */
     data class Later(val activity: Activity? = null) : Step
-    data class Received(val amount: ULong) : Step
+    data class Received(val amount: ULong, val title: String = "Received") : Step
+    /** A bearer note to make: how much, then its code to hand over. */
+    data object MakeBearer : Step
+    data class BearerMade(val item: BearerItem) : Step
+    /** A bearer note read, to take, or take back if made here. */
+    data class TakeBearer(val note: Scanned.Bearer) : Step
     /** A payment handed over that the wallet holds already: said plainly, not as a failure. */
     data object AlreadyHeld : Step
     data class Trust(val payment: String, val hub: String) : Step
@@ -170,6 +176,8 @@ fun Send(
     toReceive: (() -> Unit)? = null,
     // Money's onchain page, where a coin is sent whole.
     toCoins: (() -> Unit)? = null,
+    // The bearer notes made or taken, and the way to them from the entry.
+    bearers: (() -> Unit)? = null,
     // A payment under way, opened to follow it.
     progress: ((Activity) -> Unit)? = null,
     back: () -> Unit,
@@ -239,6 +247,27 @@ fun Send(
         scope.launch { step = taking(payment, trust) }
     }
 
+    fun makeBearer(amount: ULong) {
+        step = Step.Busy
+        scope.launch {
+            step = engine.makeBearer(null, amount).fold(
+                { Step.BearerMade(it) },
+                { e -> if (e is LicashException.Pending) Step.Later() else tooLittle(e, "Couldn't make it") },
+            )
+        }
+    }
+
+    // Trusting its hub, if it is not: said in the step, and agreed to by tapping.
+    fun takeBearer(note: Scanned.Bearer) {
+        step = Step.Busy
+        scope.launch {
+            step = engine.takeBearer(note.text, !note.trusted).fold(
+                { Step.Received(it.amountMsat, if (note.madeHere) "Taken back" else "Received") },
+                { e -> Step.Failed(explain(e), "Couldn't take it") },
+            )
+        }
+    }
+
     suspend fun quoting(address: String, amount: ULong?): Step {
         step = Step.Quoting
         return engine.payoutQuote(address, amount, cashOut).fold(
@@ -300,6 +329,7 @@ fun Send(
                             else -> quoting(scanned.address, asked)
                         }
                         scanned is Scanned.Payment -> taking(text, false)
+                        scanned is Scanned.Bearer -> Step.TakeBearer(scanned)
                         scanned is Scanned.Invoice -> engine.invoiceQuote(text).fold(
                             { Step.Invoice(text, it) },
                             { Step.Failed(explain(it)) },
@@ -446,7 +476,7 @@ fun Send(
                                         textAlign = TextAlign.Center,
                                     )
                                 }
-                                Scanner(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp))) { read(it) }
+                                Scanner(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)), animated = cashOut == null) { read(it) }
                                 Spacer(Modifier.height(16.dp))
                                 BigButton("Paste", Modifier.fillMaxWidth().testTag("paste"), quiet = true) {
                                     scope.launch {
@@ -468,6 +498,20 @@ fun Send(
                                 }
                                 // Or someone paid before, by name.
                                 if (cashOut == null) Contacts(engine) { read(it.code) }
+                                // Money in text, for whoever has it: not what most come for.
+                                if (cashOut == null) {
+                                    Spacer(Modifier.height(8.dp))
+                                    More(modifier = Modifier.testTag("send-more")) {
+                                        Group("") {
+                                            Entry("Send as a bearer note", tag = "make-bearer", onClick = { step = Step.MakeBearer })
+                                            bearers?.let {
+                                                Divider()
+                                                Entry("Bearer notes", tag = "bearer-notes", onClick = it)
+                                            }
+                                        }
+                                        Spacer(Modifier.height(24.dp))
+                                    }
+                                }
                             }
                             is Step.Paying -> Paying(engine, ui, s, {
                                 NoteFields(note, { note = it }, shareCode, { shareCode = it }, codes, shareAs, { shareAs = it })
@@ -569,7 +613,12 @@ fun Send(
                                 back,
                                 progress = underWay(s.activity, ui.history)?.let { a -> progress?.let { { it(a) } } },
                             )
-                            is Step.Received -> Done("Received ${msat(s.amount)}", back)
+                            is Step.Received -> Done("${s.title} ${msat(s.amount)}", back)
+                            Step.MakeBearer -> MakeBearer(ui) { makeBearer(it) }
+                            is Step.BearerMade -> BearerNote(s.item.text.orEmpty(), s.item.amountMsat) {
+                                BigButton("Done", Modifier.fillMaxWidth().testTag("done"), onClick = back)
+                            }
+                            is Step.TakeBearer -> TakeBearer(s.note, { takeBearer(s.note) }, back)
                             Step.AlreadyHeld -> Done("Already received", back, ALREADY_RECEIVED)
                             is Step.NoNote -> Ask(
                                 "Send without the note?",
@@ -1210,6 +1259,76 @@ private fun Outcome(
         Spacer(Modifier.height(40.dp))
         buttons()
     }
+}
+
+/** How much to put in a bearer note, and what it means, before it is made. */
+@Composable
+private fun MakeBearer(ui: Ui, make: (ULong) -> Unit) {
+    var amount by remember { mutableStateOf<Long?>(null) }
+    val asked = amount?.takeIf { it > 0 }?.toULong()
+    // The most a hub would charge, as when paying: the one used is where most notes are.
+    val fee = asked?.let { a -> ui.hubs.maxOfOrNull { payingUpTo(it, a) } }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.height(32.dp))
+        AmountField(amount, { amount = it })
+        if (asked != null && fee != null) {
+            Facts(listOf(Fact("Fee", if (fee == 0uL) "None" else "Up to ${msat(fee)}", "fee", share(fee, asked))))
+        }
+        Text(
+            BEARER_WARNING,
+            modifier = Modifier.padding(top = 16.dp).testTag("bearer-warning"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(24.dp))
+        BigButton("Make bearer note", Modifier.fillMaxWidth().testTag("confirm"), enabled = asked != null) {
+            asked?.let(make)
+        }
+    }
+}
+
+/**
+ * A bearer note read: what it gives, less the hub's fee if known, and
+ * where; a hub not used yet is said, as it is added by taking. One made
+ * here is taken back. One taken already is said, not offered.
+ */
+@Composable
+private fun TakeBearer(note: Scanned.Bearer, take: () -> Unit, back: () -> Unit) {
+    bearerTaken(note.state)?.let {
+        Outcome(Tone.ASK, "Already taken", it, detailTag = "ask") {
+            BigButton("Done", Modifier.fillMaxWidth().testTag("done"), onClick = back)
+        }
+        return
+    }
+    val get = bearerGet(note.amountMsat, note.feeMsat)
+    Confirm(
+        get,
+        listOfNotNull(
+            note.feeMsat?.let { fee ->
+                Fact("Fee", if (fee == 0uL) "None" else "Up to ${msat(fee)}", "fee", share(fee, note.amountMsat))
+            },
+            Fact("At", name(note.hub), "hub"),
+        ),
+        if (note.madeHere) "Take back" else "Take",
+        take,
+        head = {
+            val said = when {
+                note.madeHere -> "This is your own bearer note"
+                !note.trusted -> "At ${name(note.hub)}, a hub you don't use yet. Taking it adds that hub."
+                else -> null
+            }
+            said?.let {
+                Text(
+                    it,
+                    modifier = Modifier.padding(top = 8.dp).testTag("bearer-says"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        },
+    )
 }
 
 /** Waiting on something quick: what, under a spinner. */

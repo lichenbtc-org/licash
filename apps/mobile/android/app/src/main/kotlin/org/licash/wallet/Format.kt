@@ -107,6 +107,9 @@ fun percent(ppm: ULong): String =
     java.text.DecimalFormat("0.####", java.text.DecimalFormatSymbols(Locale.US))
         .format(ppm.toDouble() / 10_000) + "%"
 
+/** What taking, or taking back, a bearer note says when somebody took it first. */
+const val BEARER_CLAIMED = "Someone already took this bearer note."
+
 /** What went wrong, for the user. */
 fun explain(e: Throwable): String = when (e) {
     is LicashException.Invalid -> plain(e.reason)
@@ -119,6 +122,7 @@ fun explain(e: Throwable): String = when (e) {
     is LicashException.FeesRaised ->
         "${host(e.hub)} raised its fees since your contract there opened. Approve them in Settings, under Hubs, to pay there."
     is LicashException.Failed -> plain(e.reason)
+    is LicashException.BearerClaimed -> BEARER_CLAIMED
     is LicashException.NoteUnkept -> "${host(e.hub)} can't carry a note with a payment."
     is ChainException.Failed -> plain(e.reason)
     else -> plain(e.message ?: e.toString())

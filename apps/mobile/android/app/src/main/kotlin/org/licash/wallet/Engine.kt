@@ -40,6 +40,8 @@ import org.licash.core.AppTerms
 import org.licash.core.BackupFound
 import org.licash.core.BackupStep
 import org.licash.core.Balance
+import org.licash.core.BearerItem
+import org.licash.core.BearerStatus
 import org.licash.core.BalancePoint
 import org.licash.core.BalanceSample
 import org.licash.core.Bridge
@@ -909,6 +911,7 @@ class Engine(context: Context) {
         } catch (e: LicashException) {
             failed("finishing what is under way", e)
         }
+        lookIntoBearers()
         // With the chain as it is: a claim waits for the provider's coin.
         if (status.synced) {
             try {
@@ -2351,6 +2354,61 @@ class Engine(context: Context) {
     }
 
     /**
+     * Make a bearer note of `amountMsat`, at `hub` or where most notes are
+     * held if none: whoever holds its text may take it.
+     */
+    suspend fun makeBearer(hub: String?, amountMsat: ULong): Result<BearerItem> = io {
+        val made = locked { it.makeBearer(hub, amountMsat) }
+        refresh()
+        made
+    }
+
+    /** Take the bearer note `text`, trusting its hub if `trust`. */
+    suspend fun takeBearer(text: String, trust: Boolean): Result<Activity> = io {
+        val got = locked { it.takeBearer(text, trust) }
+        refresh()
+        got
+    }
+
+    /** Take the bearer note `id` this wallet made back, as asked: never done by itself. */
+    suspend fun recoverBearer(id: String): Result<Activity> = io {
+        val got = locked { it.recoverBearer(id) }
+        refresh()
+        got
+    }
+
+    /** The bearer notes made or taken here, newest first: what the wallet knows, asking no hub. */
+    suspend fun bearers(): Result<List<BearerItem>> = io { local { it.bearers() } }
+
+    /** Ask the hubs whether the bearer notes waiting were taken, as asked: never takes any back. */
+    suspend fun checkBearers(): Result<List<BearerItem>> = io {
+        bearersCheckedAt = SystemClock.elapsedRealtime()
+        val items = locked { it.checkBearers() }
+        refresh()
+        items
+    }
+
+    /** When, in [SystemClock.elapsedRealtime], bearer notes were last looked into; 0 not yet. */
+    @Volatile private var bearersCheckedAt = 0L
+
+    /**
+     * From a round: if a bearer note waits and none was looked into for an
+     * hour, ask the hubs whether it was taken. Never takes one back.
+     */
+    private suspend fun lookIntoBearers() {
+        val now = SystemClock.elapsedRealtime()
+        if (!bearerCheckDue(bearersCheckedAt, now)) return
+        val waiting = local { it.bearers() }.any { it.state == BearerStatus.WAITING }
+        if (!waiting) return
+        bearersCheckedAt = now
+        try {
+            locked { it.checkBearers() }
+        } catch (e: LicashException) {
+            AppLog.info("bearer notes not looked into: ${explain(e)}")
+        }
+    }
+
+    /**
      * Reach hubs, relays and Bitcoin through Tor, or not: the wallet opens
      * again, and the light client starts again its new way.
      */
@@ -2553,3 +2611,12 @@ internal fun offeredCoin(q: ContractQuote): String? = q.coins.firstOrNull()?.out
 /** Whether the offer `q` was declined: its coin's, `declined` the coin last declined. */
 internal fun offerDeclined(q: ContractQuote?, declined: String?): Boolean =
     q != null && declined != null && offeredCoin(q) == declined
+
+/** How long between the looks of a round into the bearer notes waiting, in ms: an hour. */
+internal const val BEARER_CHECK_MS = 60 * 60_000L
+
+/**
+ * Whether a round looks into the bearer notes waiting: none was looked
+ * into yet (`last` 0), or an hour ago or more, `last` and `now` on one clock.
+ */
+internal fun bearerCheckDue(last: Long, now: Long): Boolean = last == 0L || now - last >= BEARER_CHECK_MS
