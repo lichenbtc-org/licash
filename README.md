@@ -100,6 +100,8 @@ Security problems go privately, see [SECURITY.md](SECURITY.md).
   [Contracts on regtest](regtest/README.md)
 - Build and test: `cargo test --locked`, and
   `cargo test --locked --manifest-path apps/Cargo.toml` for the apps.
+  Run `prek install` to get the Git hooks, which run CI's fmt, lockfile,
+  clippy and rustdoc checks (`scripts/check`), see [AGENTS.md](AGENTS.md).
 
 ## License
 
