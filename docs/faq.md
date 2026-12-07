@@ -29,6 +29,18 @@ about 7 kvB in all, and you pay it, partly from the reserve you put in
 the contract. A dispute adds the hub's proof and, only against a false one,
 your challenge. A close you both sign is a single transaction.
 
+### Can I hand money over as text, to someone without a wallet yet?
+
+Yes, as a bearer note: money written as text, or as a QR code that is
+animated when it is long. Whoever holds it takes the money into their own
+wallet, less the hub's fee to move it, so hand it over as you would cash.
+Until someone does, it is in limbo: counted in no balance, listed under
+Bearer notes, and you can take it back. It never expires, has no cap, and
+is never taken back by itself. Checking whether it was taken tells its hub
+that its notes belong together. See [Android](android.md#bearer-notes),
+[web](web.md#bearer-notes), [desktop](desktop.md#bearer-notes) and the
+[CLI](wallet-cli.md#bearer-notes).
+
 ## Hubs
 
 ### Can a hub or a user grief the other?
