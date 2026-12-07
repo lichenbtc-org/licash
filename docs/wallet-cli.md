@@ -55,6 +55,47 @@ and without `--json`: a script reading stdout gets the same text as without
 `--qr`. A code with `--qr` is printed in upper case too, which the QR code
 holds in fewer modules.
 
+## Bearer notes
+
+A bearer note is money written as text: `licash-wallet bearer make 1000`
+pays 1,000 sat to a throwaway address at a hub and prints only the text of
+the note on stdout (`licash:...`); what it is, its fee and its ID go to
+stderr. Hand the text over by any channel, or pipe it:
+
+```sh
+licash-wallet bearer make 1000 | some-messenger     # my money app outputs a money string
+some-messenger-receive | licash-wallet receive -    # theirs takes it
+licash-wallet receive licash:...                    # or the text as the argument
+```
+
+`receive` takes a bearer note given as the argument, in a FILE or on stdin
+(`-`), or the parts of its animated QR code, one a line. It pays the
+wallet's own code at the note's hub, less that hub's fee for sweeping it.
+A note of a hub the wallet has not added is refused, unless `--trust`.
+
+Whoever holds the text can take the money, and the first to do so has it:
+hand it over as you would cash, and do not paste it anywhere public. Until
+someone takes it, the maker can take it back with `bearer recover ID`. A
+note never expires and is never taken back by itself, and has no cap but
+what the text holds (at most 40 notes: a rounder amount is refused). It
+sits in limbo, counted in no balance. `bearer list` shows the notes made
+and taken, newest first, with their state in words (`waiting`, `claimed by
+someone`, `taken back`, `received`, `taking`, `making`, `failed`), the hub
+and their age; `--check` first asks the hubs whether the notes made were
+taken. `bearer show ID` prints a waiting note's text again. An ID may be
+given by its first characters. `bearer recover` of a note someone took
+fails (exit 1): the money is theirs. `resume` finishes a note whose making
+or taking was interrupted.
+
+A note that fits is a single QR code; a longer one is shown as an animated
+QR code, its parts shown in turn, as Cashu does. `--qr` draws it on a
+terminal (animated in place until Enter or Ctrl-C, then the text is
+printed), and `--frames` prints the parts one a line, in place of the text,
+for other tools; `receive -` reads them back. `--json` gives an object
+(`id`, `text`, `hub`, `amount`, `fee`, `state`, and `frames` with
+`--frames`); `bearer list --json` gives `{"bearers": [...]}` and never the
+text.
+
 A payment is JSON that only its payee can open: hand it over by any
 channel. `pay` and `resume` exit with 75 when a payment is recorded but its
 hub has not answered; `resume` finishes it. Back up the wallet file: its

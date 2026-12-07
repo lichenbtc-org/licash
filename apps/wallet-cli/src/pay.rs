@@ -186,9 +186,11 @@ pub async fn run(
             let fees = (args.max_fee, args.fee_rate);
             payout::pay(wallet, chain, paying, amount, fees, (args.ask, json)).await
         }
-        // bearer notes: wired up in the apps later
         Target::Bearer(_) => {
-            bail!("a bearer note is swept, not paid: this command cannot take it yet")
+            bail!(
+                "a bearer note is taken, not paid: `licash-wallet receive` takes it (its text, \
+                 a file holding it, or - for stdin)"
+            )
         }
         Target::Payment => bail!("a payment to take, not to pay: `licash-wallet receive` takes it"),
     }

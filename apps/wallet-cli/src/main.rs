@@ -27,6 +27,7 @@ use tracing::Instrument;
 use tracing_subscriber::EnvFilter;
 
 mod background;
+mod bearer;
 mod bridge;
 mod cold;
 mod contract;
@@ -114,7 +115,9 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("Setup", &["init", "hub", "discover"]),
     (
         "More",
-        &["code", "swap", "lock", "onchain", "payment", "notes"],
+        &[
+            "bearer", "code", "swap", "lock", "onchain", "payment", "notes",
+        ],
     ),
     ("Contracts", &["contract"]),
     ("Other wallets and apps", &["bridge", "device", "cold"]),
@@ -186,7 +189,9 @@ enum Command {
     /// AMOUNT, a code asking for it. --lightning makes an invoice, --deposit
     /// an address on Bitcoin paying notes, --onchain shows the code to pay on
     /// Bitcoin, --address the Licash address. Given a FILE (`-` for stdin)
-    /// holding a payment handed over, takes it and unlinks its notes.
+    /// holding a payment handed over, takes it and unlinks its notes. Given
+    /// the text of a bearer note (as the argument, in a FILE or on stdin,
+    /// or the parts of its animated QR code, one a line), takes its money.
     Receive(receive::Args),
     /// Payments sent and received, newest first (JSON lists sends only).
     ///
@@ -264,6 +269,15 @@ enum Command {
         /// at hubs the wallet trusts first.
         #[arg(long, conflicts_with = "swaps")]
         bridges: bool,
+    },
+    /// Money as text, to hand over: make, list, recover.
+    ///
+    /// A bearer note is money written as text (or an animated QR code):
+    /// whoever holds it can take it, with `receive`. It has no expiry and no
+    /// cap; until someone takes it, its maker can take it back.
+    Bearer {
+        #[command(subcommand)]
+        command: bearer::BearerCommand,
     },
     /// Extra payment codes, that no one can tell are this wallet's.
     Code {
@@ -927,6 +941,7 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
             let route = route(tor.clone(), cli.proxy.as_deref())?;
             return pay::run(&wallet, route, args, &note, json).await;
         }
+        Command::Bearer { command } => return bearer::run(&wallet, command, json).await,
         Command::Code {
             command: CodeCommand::List,
         } => {
@@ -2018,6 +2033,7 @@ async fn born(
 
 async fn resume(wallet: &Wallet<Http>, json: bool) -> anyhow::Result<()> {
     let resumed = wallet.resume().await?;
+    let bearers = wallet.resume_bearers().await?;
     let unlinked = unlink(wallet).await;
     // `unlink` also runs best-effort maintenance. No optimization payment
     // is returned as a handover by the wallet's resume.
@@ -2037,6 +2053,10 @@ async fn resume(wallet: &Wallet<Http>, json: bool) -> anyhow::Result<()> {
     }
     for (id, reason) in &resumed.pending {
         lines.push(format!("pending {id}: {reason}"));
+    }
+    lines.extend(bearers.moved.iter().map(bearer::resumed_line));
+    for (id, reason) in &bearers.failed {
+        lines.push(format!("pending bearer note {id}: {reason}"));
     }
     let paid = resumed
         .paid
@@ -2060,11 +2080,15 @@ async fn resume(wallet: &Wallet<Http>, json: bool) -> anyhow::Result<()> {
             "deposits": resumed.deposits.iter().map(deposit_json).collect::<Vec<_>>(),
             "abandoned": abandoned.collect::<Vec<_>>(),
             "pending": pending.collect::<Vec<_>>(),
+            "bearers": bearers.moved.iter().map(bearer::resumed_json).collect::<Vec<_>>(),
+            "bearers_pending": bearers.failed.iter()
+                .map(|(id, r)| json!({ "id": id, "reason": r })).collect::<Vec<_>>(),
             "unlinked": unlinked,
         }),
         lines.join("\n"),
     );
-    match resumed.pending.into_iter().next() {
+    let waiting = (resumed.pending.into_iter()).chain(bearers.failed).next();
+    match waiting {
         Some((id, reason)) => Err(Error::Pending { id, reason }.into()),
         None => Ok(()),
     }

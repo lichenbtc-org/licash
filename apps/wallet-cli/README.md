@@ -20,6 +20,7 @@ licash-wallet receive                # the code other wallets pay you at
 licash-wallet pay <address> 1000 > payment.json
 licash-wallet pay <code, invoice or address> [amount]   # paid as it asks
 licash-wallet receive payment.json
+licash-wallet bearer make 1000 | messenger   # money as text; `receive` takes it
 licash-wallet contract open <URL>    # protect your notes on Bitcoin
 ```
 

@@ -3312,3 +3312,218 @@ fn a_phone_s_notes_go_to_a_laptop_s_wallet_and_stay_frozen_on_the_phone_until_un
         .is_empty());
     ok(wallet(&phone, &["pay", &laptop_at, "10"], None));
 }
+
+/// A wallet holding `sat` at `hub`, paid from outside.
+fn funded(dir: &Path, name: &str, hub: &Server, sat: u64) -> std::path::PathBuf {
+    let (file, at) = party(dir, name, Some(hub));
+    let funds = serde_json::to_string(&hub.pay(&address(&at), sat)).unwrap();
+    ok(wallet(&file, &["receive", "-"], Some(&funds)));
+    file
+}
+
+#[test]
+fn a_bearer_note_is_text_on_stdout_taken_by_argument_or_stdin_and_recovered_until_taken() {
+    let hub = Server::start(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let alice = funded(dir.path(), "alice", &hub, 200);
+    let (bob, _) = party(dir.path(), "bob", Some(&hub));
+    let nothing = ok(wallet(&alice, &["bearer", "list"], None));
+    assert!(nothing.starts_with("no bearer notes"), "{nothing}");
+
+    // The text alone on stdout, what it is on stderr.
+    let made = wallet(&alice, &["bearer", "make", "20"], None);
+    let said = String::from_utf8_lossy(&made.stderr).into_owned();
+    let text = ok(made);
+    let text = text.strip_suffix('\n').unwrap();
+    assert!(
+        text.starts_with("licash:") && !text.contains('\n'),
+        "{text}"
+    );
+    assert!(
+        said.contains("20 sat, fee 1 sat") && said.contains("anyone holding its text"),
+        "{said}"
+    );
+    assert_eq!(available(&alice), (179, 0));
+    let listed = json(&alice, &["bearer", "list"]);
+    let id = listed["bearers"][0]["id"].as_str().unwrap().to_owned();
+    assert!(said.contains(&format!("bearer recover {id}")), "{said}");
+    let row = &listed["bearers"][0];
+    assert_eq!(
+        (&row["made"], &row["state"], &row["amount"]),
+        (&true.into(), &"pending".into(), &20.into())
+    );
+    assert!(row.get("text").is_none(), "{row}");
+    let line = ok(wallet(&alice, &["bearer", "list"], None));
+    assert!(
+        line.contains("20 sat  made  waiting") && line.trim_end().ends_with(&id),
+        "{line}"
+    );
+    // Shown again, by the start of its ID.
+    assert_eq!(
+        ok(wallet(&alice, &["bearer", "show", &id[..8]], None)),
+        format!("{text}\n")
+    );
+    let shown = json(&alice, &["bearer", "show", &id]);
+    assert_eq!(shown["text"], text);
+    assert_eq!(shown["id"], id.as_str());
+
+    // A hub not trusted is not taken from, unless asked to; pay says where
+    // to go.
+    let (carol, _) = party(dir.path(), "carol", None);
+    failed(wallet(&carol, &["receive", text], None), 1, "--trust");
+    failed(
+        wallet(&alice, &["pay", text], None),
+        1,
+        "`licash-wallet receive`",
+    );
+    failed(
+        wallet(&bob, &["receive", "licash:nonsense"], None),
+        1,
+        "not a bearer note",
+    );
+
+    // Bob takes it by argument, once.
+    let taken = json(&bob, &["receive", text]);
+    assert_eq!(
+        (&taken["amount"], &taken["fee"], &taken["recovered"]),
+        (&19.into(), &1.into(), &false.into())
+    );
+    assert_eq!(taken["id"], id.as_str());
+    assert_eq!(available(&bob), (19, 0));
+    failed(wallet(&bob, &["receive", text], None), 1, "taken already");
+    let seen = ok(wallet(&bob, &["bearer", "list"], None));
+    assert!(seen.contains("20 sat  taken  received"), "{seen}");
+
+    // Alice's list says waiting until a hub is asked, then claimed; it
+    // cannot be recovered.
+    let before = ok(wallet(&alice, &["bearer", "list"], None));
+    assert!(before.contains("waiting"), "{before}");
+    let after = ok(wallet(&alice, &["bearer", "list", "--check"], None));
+    assert!(after.contains("claimed by someone"), "{after}");
+    failed(
+        wallet(&alice, &["bearer", "recover", &id], None),
+        1,
+        "taken already",
+    );
+    failed(
+        wallet(&alice, &["bearer", "show", &id], None),
+        1,
+        "not waiting",
+    );
+    assert_eq!(available(&alice), (179, 0));
+
+    // By stdin, with the line ending a pipe brings.
+    let made = ok(wallet(&alice, &["bearer", "make", "20"], None));
+    let received = ok(wallet(&bob, &["receive", "-"], Some(&made)));
+    assert_eq!(
+        received.trim(),
+        "received 19 sat (a bearer note of 20 sat, 1 sat in fees)"
+    );
+    assert_eq!(available(&bob), (38, 0));
+    // Or by a file.
+    let file = dir.path().join("note.txt");
+    let made = ok(wallet(&alice, &["bearer", "make", "20"], None));
+    std::fs::write(&file, &made).unwrap();
+    ok(wallet(&bob, &["receive", file.to_str().unwrap()], None));
+    assert_eq!(available(&bob), (57, 0));
+    // Another wallet trusting the hub when asked.
+    let made = ok(wallet(&alice, &["bearer", "make", "20"], None));
+    let trusted = json(&carol, &["receive", made.trim(), "--trust"]);
+    assert_eq!(trusted["amount"], 19);
+    assert_eq!(available(&carol), (19, 0));
+
+    // One still waiting is recovered, less the hub's fees, until taken.
+    let before = available(&alice);
+    let made = json(&alice, &["bearer", "make", "30"]);
+    assert_eq!(
+        (&made["amount"], &made["fee"], &made["state"]),
+        (&30.into(), &1.into(), &"pending".into())
+    );
+    let id = made["id"].as_str().unwrap();
+    assert_eq!(available(&alice).0, before.0 - 31);
+    let back = json(&alice, &["bearer", "recover", id]);
+    assert_eq!(
+        (&back["amount"], &back["fee"], &back["recovered"]),
+        (&29.into(), &1.into(), &true.into())
+    );
+    assert_eq!(available(&alice).0, before.0 - 31 + 29);
+    let list = ok(wallet(&alice, &["bearer", "list"], None));
+    assert!(list.contains("30 sat  made  taken back"), "{list}");
+    failed(
+        wallet(&alice, &["bearer", "recover", id], None),
+        1,
+        "taken already",
+    );
+    // Resume has no bearer note left to finish.
+    let resumed = json(&alice, &["resume"]);
+    assert_eq!(resumed["bearers"], serde_json::json!([]));
+    failed(wallet(&alice, &["bearer", "recover", "zz"], None), 1, "");
+    failed(wallet(&alice, &["bearer", "make", "0"], None), 1, "");
+}
+
+#[test]
+fn the_parts_of_a_big_bearer_note_are_lines_that_receive_reads_back() {
+    let hub = Server::start(FEE);
+    let dir = tempfile::tempdir().unwrap();
+    let alice = funded(dir.path(), "alice", &hub, 4_000);
+    let (bob, _) = party(dir.path(), "bob", Some(&hub));
+
+    // Small: one static frame, upper case, which reads back too.
+    let small = ok(wallet(&alice, &["bearer", "make", "4", "--frames"], None));
+    assert_eq!(small.lines().count(), 1, "{small}");
+    assert_eq!(small, small.to_ascii_uppercase());
+    ok(wallet(&bob, &["receive", "-"], Some(&small)));
+    assert_eq!(available(&bob), (3, 0));
+
+    // Many notes: the parts of an animated code, read in order from stdin.
+    let big = json(&alice, &["bearer", "make", "2047", "--frames"]);
+    let frames: Vec<&str> = big["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap())
+        .collect();
+    assert!(frames.len() > 1, "{frames:?}");
+    assert!(frames
+        .iter()
+        .all(|f| f.to_ascii_lowercase().starts_with("ur:licash-bearer/")));
+    let printed = ok(wallet(
+        &alice,
+        &["bearer", "show", big["id"].as_str().unwrap(), "--frames"],
+        None,
+    ));
+    let lines: Vec<&str> = printed.lines().collect();
+    assert_eq!(lines, frames);
+    // A part alone, or some of them, is not the note.
+    failed(
+        wallet(&bob, &["receive", "-"], Some(frames[0])),
+        1,
+        "not a payment",
+    );
+    failed(
+        wallet(
+            &bob,
+            &["receive", "-"],
+            Some(&format!("{}\n{}\n", frames[0], frames[1])),
+        ),
+        1,
+        "not all here",
+    );
+    let taken = json_in(&bob, &["receive", "-"], &printed);
+    assert_eq!(taken["id"], big["id"]);
+    assert_eq!(taken["amount"], 2047 - taken["fee"].as_u64().unwrap());
+    assert_eq!(taken["recovered"], false);
+    // The text itself is the same note: now claimed.
+    failed(
+        wallet(&bob, &["receive", big["text"].as_str().unwrap()], None),
+        1,
+        "taken already",
+    );
+}
+
+/// `args` with `--json`, `input` on stdin.
+fn json_in(file: &Path, args: &[&str], input: &str) -> Value {
+    let mut all = vec!["--json"];
+    all.extend(args);
+    serde_json::from_str(&ok(wallet(file, &all, Some(input)))).unwrap()
+}

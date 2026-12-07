@@ -1,7 +1,7 @@
 //! `licash-wallet receive`: what a payer needs to pay this wallet (its
 //! payment code, a Lightning invoice, an address on Bitcoin for a deposit,
-//! its code on Bitcoin, its Licash address), or a payment handed over,
-//! taken.
+//! its code on Bitcoin, its Licash address), or a payment or a bearer note
+//! handed over, taken.
 
 use std::path::Path;
 
@@ -22,9 +22,10 @@ use crate::{say, show, show_qr};
 
 #[derive(clap::Args)]
 pub struct Args {
-    /// AMOUNT in sat to ask for, or a FILE holding a payment handed over to
-    /// take (`-` for stdin; `./100` for a file named as a number).
-    #[arg(value_name = "AMOUNT|FILE")]
+    /// AMOUNT in sat to ask for, or what was handed over to take: a FILE
+    /// holding a payment or a bearer note (`-` for stdin; `./100` for a file
+    /// named as a number), or the TEXT of a bearer note itself.
+    #[arg(value_name = "AMOUNT|FILE|TEXT")]
     what: Option<String>,
     /// Instead of the code, a Lightning invoice paying this wallet AMOUNT in
     /// notes, made by a swap provider, its fee on top (its hash on stderr).
@@ -79,8 +80,8 @@ pub struct Args {
     /// provider and its Lightning node read it too.
     #[arg(long, requires = "lightning")]
     memo: Option<String>,
-    /// Taking a payment, trust the hub the payer names if it is not trusted
-    /// yet.
+    /// Taking a payment or a bearer note, trust the hub it names if it is
+    /// not trusted yet.
     #[arg(long)]
     trust: bool,
 }
@@ -101,7 +102,7 @@ pub async fn run(
                 if args.lightning || args.deposit || args.onchain || args.address {
                     bail!("{what}: an AMOUNT in sat");
                 }
-                return take(wallet, Path::new(what), args.trust, json).await;
+                return take(wallet, what, args.trust, json).await;
             }
         },
     };
@@ -170,11 +171,45 @@ pub async fn run(
     Ok(())
 }
 
-/// Take the payment in the file at `path` (stdin for `-`) and unlink its
-/// notes, trusting the hub it names if `trust`.
-async fn take(wallet: &Wallet<Http>, path: &Path, trust: bool, json: bool) -> anyhow::Result<()> {
+/// Take what `what` hands over: the text of a bearer note, or the file at
+/// that path (stdin for `-`) holding a payment, or a bearer note's text or
+/// the parts of its animated QR code, one a line. Its hub is trusted if
+/// `trust` and it is not yet.
+async fn take(wallet: &Wallet<Http>, what: &str, trust: bool, json: bool) -> anyhow::Result<()> {
+    let path = Path::new(what);
+    match what.trim().parse::<licash_wallet::BearerNote>() {
+        Ok(note) => return crate::bearer::take(wallet, note, trust, json).await,
+        // Meant as a note's text, not as a file's name.
+        Err(e) if !path.exists() && looks_like_bearer(what) => {
+            return Err(anyhow::Error::from(e).context("not a bearer note"));
+        }
+        Err(_) => {}
+    }
     let text = crate::read(path)?;
-    let payment: Payment = serde_json::from_str(&text).context("not a payment")?;
+    if !text.trim_start().starts_with('{') {
+        let note = crate::bearer::note_from(&text)
+            .context("not a payment, and not a bearer note either")?;
+        return crate::bearer::take(wallet, note, trust, json).await;
+    }
+    take_payment(wallet, &text, trust, json).await
+}
+
+/// Whether `what` starts as the text of a bearer note (or one of its parts)
+/// does: `licash:` or `ur:`.
+fn looks_like_bearer(what: &str) -> bool {
+    let start = what.trim_start().to_ascii_lowercase();
+    start.starts_with("licash:") || start.starts_with("ur:")
+}
+
+/// Take the payment in `text` and unlink its notes, trusting the hub it
+/// names if `trust`.
+async fn take_payment(
+    wallet: &Wallet<Http>,
+    text: &str,
+    trust: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let payment: Payment = serde_json::from_str(text).context("not a payment")?;
     let received = match wallet.receive(&payment) {
         Err(Error::UnknownHub(hub)) if trust => {
             wallet.add_hub(&hub).await?;
