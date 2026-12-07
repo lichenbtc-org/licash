@@ -15,6 +15,11 @@ members = [
 # need Lichen) and apps/ (the applications) are workspaces of their own.
 exclude = ["sp1", "regtest", "apps", "crates/licash-contract", "crates/licash-hp", "crates/licash-statement"]
 
+[profile.release]
+# Arithmetic panics on overflow in releases too, as in every test build:
+# a wrapped amount or height is never acted on.
+overflow-checks = true
+
 [profile.dev]
 debug = 0
 incremental = false

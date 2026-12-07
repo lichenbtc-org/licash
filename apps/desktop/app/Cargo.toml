@@ -45,6 +45,9 @@ webkit2gtk = { version = "3", features = ["v2_40"] }
 lto = true
 codegen-units = 1
 strip = true
+# Arithmetic panics on overflow in releases too, as in every test build:
+# a wrapped amount or height is never acted on.
+overflow-checks = true
 
 [profile.dev]
 debug = 0

@@ -4,6 +4,11 @@
 resolver = "2"
 members = ["bridge", "chain-client", "contracts", "dashboard", "desktop/host", "e2e", "hub", "mobile/core", "nostr", "notify", "observatory", "rent", "serve", "swaps", "tor", "transport", "wallet-cli", "web/serve", "witness"]
 
+[profile.release]
+# Arithmetic panics on overflow in releases too, as in every test build:
+# a wrapped amount or height is never acted on.
+overflow-checks = true
+
 [profile.dev]
 debug = 0
 incremental = false
