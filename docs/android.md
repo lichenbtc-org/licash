@@ -991,7 +991,11 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Once every CI job passes on main, CI publishes the app signed, as
 `licash-main.apk` with its `SHA256SUMS`, on the `main-build` prerelease,
-replaced on each push. The `android` job builds the release APK unsigned;
+replaced on each push ([releases.md](releases.md)). Its version code is
+its commit's time in minutes, so each installs over the one before and
+over beta-1 (whose code was 2), and none installs over a later one: a
+build of the app reads every wallet the builds before it wrote. The
+`android` job builds the release APK unsigned;
 only `publish-app` signs it, with the key in two repository secrets: the
 debug key the app has been signed with so far, from the machine that built
 it, so that the published app installs as an update over those builds (its
@@ -1006,7 +1010,8 @@ gh secret set ANDROID_KEYSTORE_PASSWORD --body android
 Android updates an app only with an APK signed by the same key: keep that
 keystore backed up, since without it every user must uninstall (and restore
 the wallet from its backup). Its password is the debug default, so whoever
-has the file can sign updates.
+has the file can sign updates. `publish-app` refuses an APK signed with
+another certificate (`ANDROID_CERTIFICATE` in `.github/workflows/ci.yml`).
 
 ## Logs and tests
 

@@ -1,49 +1,142 @@
 # Releases
 
-Licash is in public beta on Mutinynet and signet. A beta is a tag `beta-<n>`
-on a commit of `main` whose CI passed; `main` itself changes every day and
-breaks formats often.
+Licash is in public beta on Mutinynet and signet, released from `main`:
+each push to `main` whose CI passes publishes. `main` changes every day,
+so every change keeps working with the builds already out
+([Compatibility](#compatibility)), and with the contracts they opened
+([Contract generations](#contract-generations)).
 
-## What a beta is
+`beta-1` (December 2026) was the one tagged beta: its release, its app and
+its images (`:beta-1`) stay, and everything since upgrades from it
+([Upgrading from beta-1](#upgrading-from-beta-1)).
 
-Pushing the tag runs CI on it again, and once every job passes it publishes:
+## What a build is
 
-- the services' images, tagged `beta-<n>` as well as `sha-<commit>`:
-  `ghcr.io/lichenbtc-org/licash-<image>:beta-<n>` (hub, its standby, its
-  prover, wallet, swaps, observatory, bridge);
-- the Android app, `licash-beta-<n>.apk` with its `SHA256SUMS`, on a
-  prerelease of its own, `beta-<n>`. It is made once and never replaced, so
-  every beta's app stays downloadable. Its version is `beta-<n>` (code
-  `n + 1`), so it installs over the main build and over the beta before.
+Once every job passes on `main`, CI publishes:
 
-The rolling `main-build` prerelease and the `main` images go on as before.
-No image is tagged `latest`.
+- the services' images, tagged `main` and `sha-<commit>`:
+  `ghcr.io/lichenbtc-org/licash-<image>` (hub, its standby, its prover,
+  wallet, swaps, observatory, bridge). A deployment follows `main`, or names
+  a `sha-<commit>` to choose when it moves. No image is tagged `latest`.
+- the Android app, `licash-main.apk`, and the desktop installers, with their
+  `SHA256SUMS` and the app's `version.json`, on the `main-build` prerelease,
+  replaced each time.
+
+The app's version code is its commit's time in minutes since 1970, and its
+version the commit's day in UTC (Settings, About shows it with the commit):
+each build installs over the one before it, and over `beta-1` (code 2).
+Before replacing the app, CI checks it is signed by the key of the app
+published ([docs/android.md](android.md#releases)) and that its code is
+above the one `version.json` says was published: a run of an older commit
+finishing after a newer one publishes nothing, and a commit dated before
+the one published (a clock behind) fails, fixed by a later commit.
+
+## Upgrading from beta-1
+
+- **Android:** install `licash-main.apk` over the beta-1 app. The wallet,
+  its notes, contracts and settings are kept: no store changed format.
+- **Command line:** name the image `:main` instead of `:beta-1`; the volume
+  is read as it is.
+- **Hubs, standbys, swap providers, observatories:** move `LICASH_TAG` from
+  `beta-1` to `main` (or a `sha-<commit>`), hub before standby
+  ([deploy.md](deploy.md#upgrading)). Nothing to migrate or install: the
+  same program (`006df8db…`) and graph (id 17) as beta-1, the same stores.
+- **Bridges:** a bridge's store gains a column in place at its first start.
+  Its wallets' requests now name the bridge they are for
+  (`licash/bridge/request/v2`), which a bridge of beta-1 does not read and
+  which a bridge since requires: apps of beta-1 cannot use an upgraded
+  bridge, nor upgraded apps a bridge of beta-1. Upgrade a public bridge as
+  its apps move to `main`.
+
+`apps/e2e/upgrade.sh` plays this: the regtest ecosystem on beta-1's images
+and a wallet of beta-1, then the same volumes and wallet under this
+checkout.
 
 ## Compatibility
 
-Within a beta nothing changes: wallets, hubs, swap providers, bridges and
-observatories of one beta work together, and a deployment runs one beta's
-images (`LICASH_TAG=beta-<n>`, [deploy.md](deploy.md)). A change that
-breaks them, such as a store or note format, a contract's terms or graph,
-or the API between them, waits for the next beta.
+Wallets, hubs, swap providers, bridges and observatories of any build still
+in use work together, and a contract keeps the terms it opened under
+until it ends. The rules a change follows for that:
 
-Across betas there is no promise. A hub of a newer beta may quote
-contracts a wallet of the one before refuses, and its stores refuse an
-earlier layout by name rather than migrate it ([Upgrading](hub.md#upgrading)).
-Contracts opened under a beta keep their terms and program until they end.
-The README names the beta the public Mutinynet hubs run.
+- **Between components** (HTTP APIs, Nostr events, files handed over): a
+  field is added optional, and read as absent by builds before it, which
+  ignore what they do not know. A field is removed only once no build in use
+  sends or needs it. A change that cannot be read both ways (another signed
+  domain, another meaning of a field) is served in both forms, the old and
+  the new, for 90 days at least: the server first, then the clients. The
+  hub's `protocol` (`/v1/info`) moves only for a change no server can serve
+  both ways, and such a hub keeps the protocol before for the same time.
+- **Stores** (every SQLite file, its components' `schema_versions`; the
+  app's backups): a component's version moves only with a step forward from
+  each version a build since beta-1 wrote, made in one transaction at its
+  first open, and tested on a file written by the build before. A version
+  above the build's is refused and left as it is: no downgrade. An Android
+  app cannot be put back to the build before, as no lower version code
+  installs, so a build of the app never refuses a wallet the build before
+  it wrote.
+- **Contracts:** below.
 
-## Cutting a beta
+A failing test of a contract above (a fixture, a stored layout, a quoted
+field) is a break of a build in use: change the code, not the test, unless
+the break is intended, said in the commit, and served both ways as above.
 
-1. Pick a commit of `main` whose CI passed, and update the README's `Try it`
-   to name `beta-<n>` (that commit's CI must pass too).
-2. Tag it and push the tag:
+## Contract generations
 
-   ```sh
-   git tag -a beta-<n> -m "Licash beta <n>" <commit>
-   git push origin beta-<n>
-   ```
+A contract is played under the rules it opened under, as long as it lives:
+its Base's form (`LICASH-BASE\x07`) and graph version (3), its graph id
+(the rules `licash::recovery` gates by `*_FROM`), its statement program and
+the chain program that one verifies, the setup its proofs verify under, and
+the transactions Lichen's graph builds for it at the pinned revision. Those
+together are its generation, named as
+`base7-graph17-006df8db`.
 
-3. Once the tag's CI has published, move the public deployments to
-   `LICASH_TAG=beta-<n>` (hub before standby), and say in the release's
-   notes what changed for testers.
+Every build plays (pays, closes, recovers from, disputes and proves) every
+generation a build since beta-1 opened contracts of while any such contract
+may live. A generation retires only once the last build opening it is
+replaced on every network and the longest contract a hub lets open
+(`--contracts-max-blocks`, 52,560 blocks unless set) and its dispute
+windows have passed since. A contract of a retired generation still alive
+is played by a build from before it retired (its `sha-<commit>` image),
+and a hub refuses to start on one it cannot read
+([hub.md](hub.md#upgrading)).
+
+Each generation opened since beta-1 has frozen fixtures, written once from
+fixed seeds and never written again: its Base, the stored rows of its hub
+and holder, the transaction ids of its graph, and a statement input with
+its decision. Their tests fail when this checkout no longer reads one,
+builds other transactions for it, or decides its statement otherwise. A
+new generation adds its own beside them.
+
+### Changing a generation
+
+What each change takes, in the order of rollout: hubs and providers
+reading the new and the old first, then the apps, then hubs quoting the
+new. An app of a build before refuses a quote it does not know, so a hub
+quotes a new generation only once the apps it serves read it.
+
+- **A graph id under the same program** (a new rule the program already
+  decides): a `*_FROM` gate in `licash::recovery`, set in `Trust` for the
+  program, its fixture. Contracts of earlier ids keep their rules by their
+  id.
+- **A statement program:** built and kept as `sp1/programs/<id>.elf`, named
+  `SIGNET` in `apps/contracts`, the one before moved to `SIGNET_BEFORE`,
+  its fixture ([sp1.md](sp1.md#programs-kept)). Every hub installs every
+  program kept before it starts: the hub's image holds them.
+- **Anything single-valued today:** the Base's form, `GRAPH_VERSION`, the
+  opening's wire version, the hub's contract row format, the holder's
+  component version, the chain program (a hub keeps one chain), a Lichen
+  revision that builds other transactions, or the setup. Each is read as
+  exactly one value, so changing it in place would leave the contracts of
+  the one before unreadable. Before the first such change, its reader takes
+  a set: the old code kept beside the new, chosen by what the contract
+  stored, and the new generation's fixture beside the old one's. The old
+  one is deleted only once its generation retires.
+- **A Lichen bump** whose fixtures show other transactions for an existing
+  generation: keep the old revision for that generation (a second, renamed
+  dependency), as above.
+
+## Publishing
+
+Merge to `main`. To move the public deployments, pull `main` (or the
+`sha-<commit>` chosen) on each, hub before standby, and say in the README
+what changed for testers when it is worth saying.

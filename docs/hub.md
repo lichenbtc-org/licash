@@ -1770,8 +1770,12 @@ Before starting it:
 - Install every program of `sp1/programs/` (see `docs/sp1.md`): a contract
   keeps the program it opened under for as long as it lives, and a prover
   lacking one responds to none of its contested claims.
-- Expect no migration: a database or file of an earlier layout is refused
-  by name, never read nor replaced.
+- Every store a build since beta-1 wrote is read, a component of an
+  earlier version stepped forward at the first start
+  ([releases.md](releases.md#compatibility)); a component of a later
+  version, as after a downgrade, is refused and left as it is. A database or
+  file of a layout before beta-1 is refused by name, never read nor
+  replaced.
 - On signet and Mutinynet this release quotes graph id 17 (the hub's
   disclosure counted only within the publication window), under the same
   program: no new program to install. Contracts opened before keep graph

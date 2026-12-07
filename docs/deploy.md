@@ -143,7 +143,9 @@ start. What it swept or collected is in its own wallet.
 
 ## Upgrading
 
-Pull both images (`LICASH_TAG`) and restart the hub, then the standby.
+Pull both images (`LICASH_TAG`: `main`, or a `sha-<commit>` to choose
+when to move, [releases.md](releases.md)) and restart the hub, then the
+standby.
 A standby of an earlier release, on a `hub.sqlite` its entrypoint did not
 restore, is never restored over: adopt that ledger with `touch
 /srv/licash-standby/data/standby-restored` if it never answered on it.

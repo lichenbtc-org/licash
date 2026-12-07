@@ -58,17 +58,18 @@ spend from Licash.
 
 ## Try it
 
-Licash is in public beta on Mutinynet (**beta 1**,
-[releases](docs/releases.md)).
+Licash is in public beta on Mutinynet, released from `main`
+([releases](docs/releases.md)).
 
-- **Android:** install `licash-beta-1.apk` from the
-  [`beta-1` release](https://github.com/lichenbtc-org/licash/releases/tag/beta-1).
+- **Android:** install `licash-main.apk` from the
+  [`main-build` release](https://github.com/lichenbtc-org/licash/releases/tag/main-build),
+  over the beta-1 app if you have it: your wallet is kept.
   On the last slide of the tour, tap "Use a test network" and pick
   Mutinynet.
 - **Command line:**
 
   ```sh
-  alias licash='docker run --rm -it -v licash:/data ghcr.io/lichenbtc-org/licash-wallet:beta-1'
+  alias licash='docker run --rm -it -v licash:/data ghcr.io/lichenbtc-org/licash-wallet:main'
   licash init --network mutinynet
   licash discover --relay wss://relay.primal.net   # hubs announced on Nostr
   licash hub add <URL>

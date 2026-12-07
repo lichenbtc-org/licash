@@ -166,7 +166,7 @@ cd apps/desktop/app && bun install && bun run tauri build --bundles deb,rpm,appi
 ```
 
 (`dmg` on macOS, `msi,nsis` on Windows.) CI builds and lints the app on
-Linux, macOS and Windows. On a push to main or a beta tag it makes the
+Linux, macOS and Windows. On a push to main it makes the
 installers (`.deb`, `.rpm`, `.AppImage`, a universal `.dmg`, `.msi` and
 setup `.exe`) and releases them with the Android app (docs/releases.md),
 listed in the same `SHA256SUMS`.

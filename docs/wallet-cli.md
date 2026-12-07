@@ -114,9 +114,12 @@ now, within that fee and the contract ceilings, bypassing the rests, the
 daily budget and the worth rule. `history` lists a remint as `optimized
 notes`, with how many notes went in and how many it keeps (`notes_in` and
 `notes_kept` with `--json`), and its fee.
-A wallet file is never migrated: one of another version is refused and left
-as it is. A wallet of the release before note format v3 (wallet schema 3)
-holds notes whose issuance proofs this version does not verify: spend or pay
+A wallet file of a build since beta-1 is read, an earlier version of a
+component stepped forward at its first open; one of a later version is
+refused and left as it is ([releases.md](releases.md#compatibility)).
+Wallet files from before beta-1 are refused, never migrated. A wallet of
+the release before note format v3 (wallet schema 3) holds notes whose
+issuance proofs this version does not verify: spend or pay
 out its notes, and let its contracts close, with that release's binary, then
 `init` a new wallet in another file. Hubs of v3 are new hubs, and refuse
 wallets of v2, which refuse them in turn. So, likewise, is a wallet of the
