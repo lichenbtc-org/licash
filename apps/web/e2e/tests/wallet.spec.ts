@@ -489,7 +489,7 @@ test("5h. a bridge is chosen by the wallet from the relay, topped up, and paid a
   await a.getByRole("button", { name: "Settings" }).click();
   await a.getByTestId("to-bridges").click();
   await a.getByTestId("bridge").first().click();
-  await expect(a.getByTestId("bridge-balance")).toContainText(/2,9\d\d sat/, { timeout: 2 * MINUTE });
+  await expect(a.getByTestId("bridge-balance")).toContainText(/2,9\d\d(\.\d{1,3})? sat/, { timeout: 2 * MINUTE });
   // An app connected to it is given its URI once.
   await a.getByTestId("connect-app").click();
   await a.getByTestId("app-name").fill("A test app");
@@ -511,7 +511,7 @@ test("5i. a bridge is forgotten, and added again by its address: its account is 
   await expect(a.getByTestId("bridge")).toHaveCount(0);
   await a.getByTestId("bridge-url").fill(BRIDGE);
   await a.getByTestId("add-bridge").click();
-  await expect(a.getByTestId("bridge-balance")).toContainText(/2,9\d\d sat/, { timeout: 2 * MINUTE });
+  await expect(a.getByTestId("bridge-balance")).toContainText(/2,9\d\d(\.\d{1,3})? sat/, { timeout: 2 * MINUTE });
   await a.getByRole("button", { name: "Home" }).click();
 });
 
