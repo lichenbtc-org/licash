@@ -31,19 +31,25 @@ fn wallet(net: &Arc<Net>, dir: &tempfile::TempDir, name: &str, seed: u8) -> Wall
 /// Alice, holding 100 at a hub taking 1 sat on a spend, and Bob, who
 /// trusts it and holds nothing.
 async fn pair() -> Pair {
+    let fee = Fee {
+        base: Msat::sats(1),
+        ppm: 0,
+    };
+    pair_at(fee, 0, 100).await
+}
+
+/// [`pair`], the hub charging `fee`, and `per_note` msat on each note it
+/// makes for others, Alice holding `held` sat.
+async fn pair_at(fee: Fee, per_note: u64, held: u64) -> Pair {
     let net = Net::new();
-    net.start(
-        HUB,
-        Fee {
-            base: Msat::sats(1),
-            ppm: 0,
-        },
-    );
+    net.start_per_note(HUB, fee, per_note);
     let dir = tempfile::tempdir().unwrap();
     let (alice, bob) = (wallet(&net, &dir, "alice", 1), wallet(&net, &dir, "bob", 2));
     alice.add_hub(HUB).await.unwrap();
     bob.add_hub(HUB).await.unwrap();
-    alice.receive(&net.pay(HUB, &alice.address(), 100)).unwrap();
+    alice
+        .receive(&net.pay(HUB, &alice.address(), held))
+        .unwrap();
     Pair {
         net,
         dir,
@@ -103,7 +109,8 @@ async fn bob_takes_what_alice_made_and_she_finds_it_claimed_and_cannot_recover_i
     let preview = bob.preview_bearer(&note).unwrap();
     assert!(preview.trusted && !preview.made_here && preview.state.is_none());
     assert_eq!(preview.amount, Msat::sats(20));
-    assert!(preview.sweep_fee.unwrap() >= Msat::sats(1));
+    // Exactly what the take charges: the hub's 1 sat.
+    assert_eq!(preview.sweep_fee, Some(Msat::sats(1)));
     let mine = alice.preview_bearer(&note).unwrap();
     assert!(mine.made_here);
     assert_eq!(mine.state, Some(BearerState::Pending));
@@ -112,6 +119,8 @@ async fn bob_takes_what_alice_made_and_she_finds_it_claimed_and_cannot_recover_i
     assert_eq!(taken.bearer.state, BearerState::Taken);
     assert!(!taken.bearer.made && taken.bearer.text.is_none());
     assert_eq!(taken.received.amount, Msat::sats(19));
+    assert_eq!(taken.fee(), Msat::sats(1));
+    assert_eq!(taken.bearer.amount, note.amount());
     assert_eq!(held(&bob), Msat::sats(19));
     assert!(held(&bob) < note.amount());
     // What bob took was made by a sweep: its id is his receipt's, and he
@@ -435,4 +444,48 @@ async fn a_hub_not_answering_while_opening_leaves_the_row_making_not_taken_back(
     let resumed = alice.resume_bearers().await.unwrap();
     assert_eq!(resumed.moved[0].state, BearerState::Pending);
     assert!(resumed.moved[0].text.is_some());
+}
+
+/// Whatever the hub charges and the amount, the fee previewed is exactly
+/// what taking the note, or recovering it, charges: its amount less what
+/// reaches the wallet. A hub charging by note made the old bound, which
+/// counted change that sweeping never makes, several sat too high.
+#[tokio::test]
+async fn the_fee_previewed_is_what_taking_or_recovering_charges() {
+    let sat = |base: u64, ppm: u64| Fee {
+        base: Msat::from_msat(base),
+        ppm,
+    };
+    let hubs = [
+        (sat(1_000, 0), 0),
+        (sat(500, 20_000), 0),
+        (sat(0, 10_000), 100),
+    ];
+    for (fee, per_note) in hubs {
+        let Pair { alice, bob, .. } = pair_at(fee, per_note, 2_400).await;
+        for sats in [4, 22, 1_000] {
+            let made = alice.make_bearer(HUB, Msat::sats(sats)).await.unwrap();
+            let note = text_of(&made);
+            let said = bob.preview_bearer(&note).unwrap();
+            assert_eq!(
+                said.sweep_fee,
+                alice.preview_bearer(&note).unwrap().sweep_fee
+            );
+            let said = said.sweep_fee.expect("a hub it trusts");
+            let what = format!("{fee:?} and {per_note} msat a note, {sats} sat");
+            assert!(said < Msat::sats(sats), "{what}");
+            let before = held(&bob);
+            let taken = bob.take_bearer(&note).await.unwrap();
+            assert_eq!(taken.fee(), said, "{what}");
+            assert_eq!(taken.received.amount, Msat::sats(sats) - said, "{what}");
+            assert_eq!(held(&bob), before + Msat::sats(sats) - said, "{what}");
+        }
+        // Recovering what she made is charged as the preview said, too.
+        let made = alice.make_bearer(HUB, Msat::sats(22)).await.unwrap();
+        let said = alice.preview_bearer(&text_of(&made)).unwrap();
+        let before = held(&alice);
+        let taken = alice.recover_bearer(&made.id).await.unwrap();
+        assert_eq!(Some(taken.fee()), said.sweep_fee);
+        assert_eq!(held(&alice), before + Msat::sats(22) - taken.fee());
+    }
 }

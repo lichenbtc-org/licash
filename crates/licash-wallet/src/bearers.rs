@@ -59,8 +59,8 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use crate::{
     bearer::{id_of, BearerEntry, BearerGroup},
     codes::{private_dir, stored, sweepable, Lent},
-    hub_url, in_lane, insert_note, msat, now, sql, BearerNote, Error, HubId, Lane, Received, State,
-    Transport, Wallet,
+    hub_url, in_lane, insert_note, keeping_of, msat, now, shaping, sql, BearerNote, Error, HubId,
+    Lane, Received, State, Transport, Wallet,
 };
 
 const COMPONENT: &str = "bearer";
@@ -165,8 +165,18 @@ pub struct Bearer {
 #[derive(Clone, Debug)]
 pub struct Taken {
     pub bearer: Bearer,
-    /// The payment that brought its notes here, less its hub's fee.
+    /// The payment that brought its notes here: what reached this wallet,
+    /// the note's [`Bearer::amount`] less [`Taken::fee`].
     pub received: Received,
+}
+
+impl Taken {
+    /// What taking it cost: the note's amount less what reached this
+    /// wallet, all of it. The hub's fee, and what its notes left over that
+    /// could not be swept.
+    pub fn fee(&self) -> Msat {
+        self.bearer.amount.saturating_sub(self.received.amount)
+    }
 }
 
 /// What [`Wallet::preview_bearer`] says of a bearer note, asking no hub.
@@ -177,7 +187,14 @@ pub struct BearerPreview {
     pub url: String,
     /// Whether this wallet trusts its hub: it takes none else's.
     pub trusted: bool,
-    /// What its hub charges to sweep it, at most, if trusted.
+    /// What taking it costs: its `amount` less what reaches this wallet,
+    /// the hub's fee and what its notes leave unswept, as the sweep works
+    /// it out of the notes and the terms of the hub this wallet holds now
+    /// (the whole `amount` if it is worth no more than the fee, which
+    /// refuses the taking). None if the hub is not trusted, or the keyset
+    /// of the note is not one this wallet knows. A hub that changes its
+    /// terms before the note is taken charges what they say then:
+    /// [`Taken::fee`] tells.
     pub sweep_fee: Option<Msat>,
     /// Whether this wallet made it: taking it is recovering it.
     pub made_here: bool,
@@ -463,10 +480,50 @@ impl<T: Transport> Wallet<T> {
             amount: note.amount(),
             url: note.url(),
             trusted: hub.is_some(),
-            sweep_fee: hub.map(|(_, info)| self.code_spending(&info).at_most(note.amount())),
+            sweep_fee: hub.and_then(|(url, info)| self.taking_costs(note, &url, &info)),
             made_here: row.as_ref().is_some_and(|r| r.made),
             state: row.map(|r| r.state),
         })
+    }
+
+    /// What taking `note` costs under the terms `info` of its hub at `url`:
+    /// what the sweep of the bearer wallet will pay, worked out of the
+    /// note's own notes by the same plan ([`sweepable`]). None if the
+    /// keyset of the note is not known, or the note is damaged.
+    fn taking_costs(&self, note: &BearerNote, url: &str, info: &licash_api::Info) -> Option<Msat> {
+        let (hub, _) = self.hub(url).ok()?;
+        let keysets = self.keysets(hub).ok()?;
+        let keyset = keysets.iter().find(|k| k.id() == note.keyset())?;
+        let mut held = Vec::new();
+        for (_, _, _, n) in note.notes(keyset).ok()? {
+            held.push(shaping::HeldNote {
+                denom: n.message().denomination(),
+                y: n.message().identifier().ok()?.0,
+                keyset: *keyset.id(),
+                unlinked: matches!(n.evidence(), Evidence::Unlinked(_)),
+                free: true,
+            });
+        }
+        let available = held
+            .iter()
+            .fold(Msat::ZERO, |sum, n| sum.saturating_add(n.denom));
+        // As the bearer wallet of the note holds it: it alone, its terms
+        // those of `info`, no ceilings, and keeping asked as by default.
+        let holding = shaping::Holding {
+            keysets,
+            notes: held,
+            shaping: crate::code::CodeKeys::from_seed(note.seed(), self.network)
+                .ok()?
+                .shaping,
+            agreed: None,
+            renew_limit: crate::RENEW_PPM,
+        };
+        let spending = info.fees.spending().at_least(keeping_of(info, false));
+        let paid = sweepable(available, |amount| {
+            let plan = shaping::plan_payment(&holding, amount, &info.fees, &spending);
+            plan.ok().map(|(_, plan)| plan.selection.fee)
+        });
+        Some(available.saturating_sub(paid.unwrap_or(Msat::ZERO)))
     }
 
     /// `row` as a [`Bearer`], with the payments that made it and swept it,
@@ -677,7 +734,7 @@ impl<T: Transport> Wallet<T> {
         let available = (wallet.balance()?.into_iter())
             .find(|b| b.hub == url)
             .map_or(Msat::ZERO, |b| b.available);
-        let Some(amount) = sweepable(wallet, url, available) else {
+        let Some(amount) = sweepable(available, |a| wallet.send_fee(url, a).ok()) else {
             return Ok(None);
         };
         let me = self.address();

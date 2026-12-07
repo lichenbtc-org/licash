@@ -512,8 +512,7 @@ impl<T: Transport> Wallet<T> {
     }
 
     fn shape_noise(&self, domain: &str, generation: &[u8]) -> u64 {
-        let hash = tagged_hash(domain, &[&self.keys.shaping, generation]);
-        u64::from_le_bytes(hash[..8].try_into().expect("eight hash bytes"))
+        shape_noise(&self.keys.shaping, domain, generation)
     }
 
     fn shape_rest(&self, generation: &[u8], short: bool) -> i64 {
@@ -524,6 +523,11 @@ impl<T: Transport> Wallet<T> {
             3_600 + (noise % 18_001) as i64
         }
     }
+}
+
+fn shape_noise(key: &[u8; 32], domain: &str, generation: &[u8]) -> u64 {
+    let hash = tagged_hash(domain, &[key, generation]);
+    u64::from_le_bytes(hash[..8].try_into().expect("eight hash bytes"))
 }
 
 fn rested(at: i64, since: i64, rest: i64) -> bool {
@@ -553,13 +557,61 @@ fn within_daily_budget(value: Msat, used: Msat, fee: Msat) -> bool {
     used.checked_add(fee).is_some_and(|total| total <= budget)
 }
 
+/// A note a plan may spend.
+pub(crate) struct HeldNote {
+    pub denom: Msat,
+    pub y: [u8; 33],
+    pub keyset: [u8; 32],
+    /// Unlinked, and so spendable as an extra input.
+    pub unlinked: bool,
+    /// Not set aside for a session: spendable at all.
+    pub free: bool,
+}
+
+/// What a payment's plan reads of a wallet: its notes at a hub, and how it
+/// shapes them. Held apart from the wallet so that a plan can be made of
+/// notes it does not hold yet, as a bearer note's ([`Wallet::preview_bearer`]),
+/// to cost what the wallet of the note will.
+pub(crate) struct Holding {
+    pub keysets: Vec<Keyset>,
+    pub notes: Vec<HeldNote>,
+    /// The wallet's key for its shaping noise.
+    pub shaping: [u8; 32],
+    pub agreed: Option<licash_api::Fees>,
+    pub renew_limit: u32,
+}
+
 impl<T: Transport> Wallet<T> {
-    /// Select ordinary payment inputs, then shape change and add only
-    /// unlinked extras when doing so improves the wallet's distribution:
-    /// the spend owing `spending`, of the hub's `fees` ([`Fees::spending`],
-    /// or [`Wallet::code_spending`] of a payment to a code).
-    ///
-    /// [`Fees::spending`]: licash_api::Fees::spending
+    /// What the wallet holds at the hub `hub`, as a plan reads it.
+    pub(crate) fn holding(&self, hub: i64) -> Result<Holding, Error> {
+        let notes = self.store.read(|c| {
+            let mut stmt = c.prepare(
+                "SELECT n.denom, n.y, n.unlinked = 1, n.session IS NULL, n.keyset
+                 FROM notes n JOIN keysets k ON k.id = n.keyset
+                 WHERE k.hub = ?1 AND n.spent_by IS NULL AND n.gone_at IS NULL
+                 ORDER BY n.denom, n.y",
+            )?;
+            let rows = stmt.query_map([hub], |r| {
+                Ok(HeldNote {
+                    denom: msat(r.get::<_, i64>(0)?),
+                    y: r.get(1)?,
+                    unlinked: r.get(2)?,
+                    free: r.get(3)?,
+                    keyset: r.get(4)?,
+                })
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })?;
+        Ok(Holding {
+            keysets: self.keysets(hub)?,
+            notes,
+            shaping: self.keys.shaping,
+            agreed: self.ceilings_of(hub),
+            renew_limit: self.renew_limit(),
+        })
+    }
+
+    /// [`plan_payment`] of what the wallet holds at `hub`.
     pub(crate) fn payment_plan(
         &self,
         hub: i64,
@@ -567,55 +619,86 @@ impl<T: Transport> Wallet<T> {
         fees: &licash_api::Fees,
         spending: &NoteFee,
     ) -> Result<(Keyset, Plan<[u8; 33]>), Error> {
-        let (keyset, ordinary) = self.select(hub, amount, spending)?;
-        let rows = self.store.read(|c| {
-            let mut stmt = c.prepare(
-                "SELECT n.denom, n.y, n.unlinked = 1 AND n.session IS NULL, n.keyset
-                 FROM notes n JOIN keysets k ON k.id = n.keyset
-                 WHERE k.hub = ?1 AND n.spent_by IS NULL AND n.gone_at IS NULL
-                 ORDER BY n.denom, n.y",
-            )?;
-            let rows = stmt.query_map([hub], |r| {
-                Ok((
-                    msat(r.get::<_, i64>(0)?),
-                    r.get::<_, [u8; 33]>(1)?,
-                    r.get::<_, bool>(2)?,
-                    r.get::<_, [u8; 32]>(3)?,
-                ))
-            })?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
-        })?;
-        // Common bounds, varied by private generation-specific noise:
-        // stable between quoting and paying, not predictable by a hub.
-        let target =
-            18 + (self.shape_noise("licash/shaping/target", &ordinary.inputs[0]) % 7) as usize;
-        let others = counted(
-            (rows.iter())
-                .filter(|row| &row.3 != keyset.id())
-                .map(|row| row.0),
-        );
-        let notes: Vec<_> = rows
-            .into_iter()
-            .filter(|row| &row.3 == keyset.id())
-            .map(|(d, y, unlinked, _)| (d, y, unlinked))
-            .collect();
-        let agreed = self.ceilings_of(hub);
-        let willing = |total, paid| match agreed {
-            Some(agreed) => !fees.above(&agreed),
-            None => crate::renewals::allowed(paid, total, self.renew_limit(), fees),
-        };
-        let denoms: Vec<_> = keyset.denominations().collect();
-        let plan = payment(
-            &notes,
-            ordinary,
-            spending,
-            &denoms,
-            target.saturating_sub(others),
-            willing,
-        )
-        .ok_or_else(|| Error::Invalid("the keyset cannot make the payment's outputs".into()))?;
-        Ok((keyset, plan))
+        plan_payment(&self.holding(hub)?, amount, fees, spending)
     }
+}
+
+/// Select ordinary payment inputs of `held`, then shape change and add
+/// only unlinked extras when doing so improves the wallet's distribution:
+/// the spend owing `spending`, of the hub's `fees` ([`Fees::spending`], or
+/// [`Wallet::code_spending`] of a payment to a code).
+///
+/// [`Fees::spending`]: licash_api::Fees::spending
+pub(crate) fn plan_payment(
+    held: &Holding,
+    amount: Msat,
+    fees: &licash_api::Fees,
+    spending: &NoteFee,
+) -> Result<(Keyset, Plan<[u8; 33]>), Error> {
+    let (keyset, ordinary) = select_in(held, amount, spending)?;
+    // Common bounds, varied by private generation-specific noise:
+    // stable between quoting and paying, not predictable by a hub.
+    let noise = shape_noise(&held.shaping, "licash/shaping/target", &ordinary.inputs[0]);
+    let target = 18 + (noise % 7) as usize;
+    let others = counted(
+        (held.notes.iter())
+            .filter(|n| &n.keyset != keyset.id())
+            .map(|n| n.denom),
+    );
+    let notes: Vec<_> = (held.notes.iter())
+        .filter(|n| &n.keyset == keyset.id())
+        .map(|n| (n.denom, n.y, n.unlinked && n.free))
+        .collect();
+    let willing = |total, paid| match held.agreed {
+        Some(agreed) => !fees.above(&agreed),
+        None => crate::renewals::allowed(paid, total, held.renew_limit, fees),
+    };
+    let denoms: Vec<_> = keyset.denominations().collect();
+    let plan = payment(
+        &notes,
+        ordinary,
+        spending,
+        &denoms,
+        target.saturating_sub(others),
+        willing,
+    )
+    .ok_or_else(|| Error::Invalid("the keyset cannot make the payment's outputs".into()))?;
+    Ok((keyset, plan))
+}
+
+/// The ordinary inputs of `held`, of one keyset, for a spend of `amount`
+/// owing `fee`: the keyset holding most first, refused as
+/// [`Error::Insufficient`] if none holds enough.
+pub(crate) fn select_in(
+    held: &Holding,
+    amount: Msat,
+    fee: &NoteFee,
+) -> Result<(Keyset, Selection<[u8; 33]>), Error> {
+    let mut short = Error::Insufficient {
+        needed: amount.saturating_add(fee.due(amount, 0)),
+        available: Msat::ZERO,
+    };
+    let mut keysets = held.keysets.clone();
+    let of = |keyset: &Keyset| {
+        (held.notes.iter())
+            .filter(|n| n.free && &n.keyset == keyset.id())
+            .map(|n| (n.denom, n.y))
+            .collect::<Vec<_>>()
+    };
+    keysets.sort_by_cached_key(|k| std::cmp::Reverse(of(k).iter().map(|n| n.0).sum::<Msat>()));
+    for keyset in keysets {
+        let held = of(&keyset);
+        match coins::select(&held, amount, fee, |value| crate::made(&keyset, value)) {
+            Ok(selection) => return Ok((keyset, selection)),
+            Err(needed) => {
+                if matches!(short, Error::Insufficient { available, .. } if available.is_zero()) {
+                    let available = held.iter().take(MAX_INPUTS).map(|n| n.0).sum();
+                    short = Error::Insufficient { needed, available };
+                }
+            }
+        }
+    }
+    Err(short)
 }
 
 /// A payment's selected inputs and the exact denominations of its change.

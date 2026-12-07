@@ -1219,11 +1219,7 @@ impl<T: Transport> Wallet<T> {
     /// hub asking nothing, nor once told to skip keeping
     /// ([`Wallet::skip_keeping`]).
     pub fn keeping_fee(&self, info: &Info) -> Msat {
-        let skipped = self.unkept.load(std::sync::atomic::Ordering::Relaxed);
-        match info.keeping {
-            Some(keeping) if !skipped => keeping.min_fee,
-            _ => Msat::ZERO,
-        }
+        keeping_of(info, self.unkept.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// Whether payments to codes leave out what hubs ask to keep them
@@ -1830,47 +1826,7 @@ impl<T: Transport> Wallet<T> {
         amount: Msat,
         fee: &licash_api::NoteFee,
     ) -> Result<(Keyset, coins::Selection<[u8; 33]>), Error> {
-        let mut short = Error::Insufficient {
-            needed: amount.saturating_add(fee.due(amount, 0)),
-            available: Msat::ZERO,
-        };
-        let mut keysets = self.keysets(hub)?;
-        let notes = self.store.read(|c| {
-            let mut stmt = c.prepare(
-                "SELECT y, keyset, denom FROM notes
-                 WHERE spent_by IS NULL AND session IS NULL AND gone_at IS NULL",
-            )?;
-            let rows = stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, [u8; 33]>(0)?,
-                    r.get::<_, [u8; 32]>(1)?,
-                    r.get::<_, i64>(2)?,
-                ))
-            })?;
-            Ok(rows.collect::<Result<Vec<_>, _>>()?)
-        })?;
-        let of = |keyset: &Keyset| {
-            notes
-                .iter()
-                .filter(|(_, id, _)| id == keyset.id())
-                .map(|&(y, _, denom)| (msat(denom), y))
-                .collect::<Vec<_>>()
-        };
-        keysets.sort_by_cached_key(|k| Reverse(of(k).iter().map(|n| n.0).sum::<Msat>()));
-        for keyset in keysets {
-            let held = of(&keyset);
-            match coins::select(&held, amount, fee, |value| made(&keyset, value)) {
-                Ok(selection) => return Ok((keyset, selection)),
-                Err(needed) => {
-                    if matches!(short, Error::Insufficient { available, .. } if available.is_zero())
-                    {
-                        let available = held.iter().take(MAX_INPUTS).map(|n| n.0).sum();
-                        short = Error::Insufficient { needed, available };
-                    }
-                }
-            }
-        }
-        Err(short)
+        shaping::select_in(&self.holding(hub)?, amount, fee)
     }
 
     /// Take send `id` on from where it stands: ask for its offer, sign it,
@@ -3159,6 +3115,14 @@ pub fn pay_outputs(
     amount: Msat,
 ) -> Result<Vec<Output>, Error> {
     outputs(keyset, ephemeral, Branch::Pay, &[(to, amount)])
+}
+
+/// [`Wallet::keeping_fee`] of the wallet that `skipped` keeping or not.
+fn keeping_of(info: &Info, skipped: bool) -> Msat {
+    match info.keeping {
+        Some(keeping) if !skipped => keeping.min_fee,
+        _ => Msat::ZERO,
+    }
 }
 
 /// How many notes [`outputs`] makes of `value` under `keyset`: what a fee

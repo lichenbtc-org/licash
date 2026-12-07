@@ -247,7 +247,8 @@ impl<T: Transport> Wallet<T> {
         let (seed, me) = (self.code_seed(index), self.address());
         for balance in wallet.balance()? {
             let url = balance.hub;
-            let Some(amount) = sweepable(&wallet, &url, balance.available) else {
+            let Some(amount) = sweepable(balance.available, |a| wallet.send_fee(&url, a).ok())
+            else {
                 continue;
             };
             let due = sweep_due(&seed, &url, &receipts, &sends, &me);
@@ -476,16 +477,14 @@ fn sweep_delay(seed: &[u8; 32], id: &str) -> i64 {
     least + i64::try_from(u64::from_be_bytes(drawn) % span).unwrap_or(0)
 }
 
-/// The most of `available` notes at the hub at `url` the wallet of `T` can
-/// pay, its hub's fee on top: none if it cannot pay anything.
-pub(crate) fn sweepable<T: Transport>(
-    wallet: &Wallet<T>,
-    url: &str,
-    available: Msat,
-) -> Option<Msat> {
+/// The most of `available` notes a wallet can pay, its hub's fee on top
+/// (`fee_of` an amount: none if it cannot be paid): none if it cannot pay
+/// anything. What is left of `available` is the fee, and what the notes
+/// cannot make into change.
+pub(crate) fn sweepable(available: Msat, fee_of: impl Fn(Msat) -> Option<Msat>) -> Option<Msat> {
     let fits = |amount: u64| {
         let amount = Msat::from_msat(amount);
-        matches!(wallet.send_fee(url, amount), Ok(fee) if amount.saturating_add(fee) <= available)
+        fee_of(amount).is_some_and(|fee| amount.saturating_add(fee) <= available)
     };
     let (mut low, mut high) = (0u64, available.msat());
     while low < high {
