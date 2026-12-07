@@ -2,7 +2,7 @@
 // hub's notes, paying a link), what a payout takes, how a block explorer is
 // linked. After Android's Send.kt; the words are Android's.
 
-import { msat, msatExact, sat, shortHost } from "./format";
+import { msat, sat, shortHost } from "./format";
 import { explorerChoice, explorerProblem, pageStore } from "./prefs";
 import type { Balance, Failure, Hub, LnurlPay, Network, PayoutQuote } from "./types";
 
@@ -130,7 +130,7 @@ const AMOUNT = /\b(\d{4,}(?:\.\d{1,3})?) sat\b/g;
 /** An amount as the core says it (sat, up to three decimals), as the app says it. */
 function said(sats: string): string {
   const n = Number(sats);
-  return Number.isFinite(n) ? msatExact(Math.round(n * 1000)) : `${sats} sat`;
+  return Number.isFinite(n) ? msat(Math.round(n * 1000)) : `${sats} sat`;
 }
 
 /** The core's "on Bitcoin", said as the app says the rail (Format.kt `onchain`). */

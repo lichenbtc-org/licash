@@ -4,8 +4,7 @@
 // (Protect.kt), what the funding guide says (Funding.kt) and Home's next
 // step about vaults (NextStep.kt). Nothing here draws or asks.
 
-import { digits, sat } from "./format";
-import { msatDigits } from "./home-logic";
+import { digits, msatDigits, sat } from "./format";
 import type {
   Balance,
   Contract,

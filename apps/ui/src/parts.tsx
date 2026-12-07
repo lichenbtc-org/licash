@@ -8,7 +8,7 @@ import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
 import { Cheer } from "./cheer";
-import { amountText, host, middle, shortHost } from "./format";
+import { amountText, host, middle, msatDigits, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { feelConfirm, feelReject, feelToggle } from "./feel";
 import { copySecret } from "./secret-copy";
@@ -429,12 +429,12 @@ export function StepCard(props: { icon: IconName; title: string; sub: string; ch
 }
 
 /** An amount as a figure: the number big, its unit small beside it. */
-export function Figures(props: { sats: number | null; testid?: string; heading?: boolean }) {
-  const text = props.sats === null ? "…" : Math.round(props.sats).toLocaleString("en-US");
+export function Figures(props: { msat: number | null; testid?: string; heading?: boolean }) {
+  const text = props.msat === null ? "…" : msatDigits(props.msat);
   return (
     <div class={props.heading ? "figures heading" : "figures"} data-testid={props.testid}>
       <span class="figure-number">{text}</span>
-      {props.sats === null ? null : <span class="figure-unit"> sat</span>}
+      {props.msat === null ? null : <span class="figure-unit"> sat</span>}
     </div>
   );
 }

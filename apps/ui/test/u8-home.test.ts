@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, msatDigits, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
+import { msatDigits } from "../src/format";
+import { HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
 import { balance, contract, history } from "./fixtures";
 import type { Activity, Balance, Contract } from "../src/types";
 

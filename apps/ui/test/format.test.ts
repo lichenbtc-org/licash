@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { ago, amountText, feeOf, host, middle, msat, msatOf, msatText, parseSats, sat, satsOf, share, shortHost } from "../src/format";
+import { ago, amountText, digits, feeOf, host, middle, msat, msatDigits, msatOf, parseSats, sat, satsOf, share, shortHost } from "../src/format";
 
 describe("amounts", () => {
-  test("grouped, the unit said, msat rounded up as paid", () => {
+  test("grouped, the unit said, msat exact to three decimals", () => {
     expect(sat(12345)).toBe("12,345 sat");
     expect(sat(0)).toBe("0 sat");
     expect(msat(1_000)).toBe("1 sat");
-    expect(msat(1_001)).toBe("2 sat");
+    expect(msat(1_001)).toBe("1.001 sat");
+    expect(msat(12_345_500)).toBe("12,345.5 sat");
+    expect(msat(1)).toBe("0.001 sat");
+    expect(msat(0)).toBe("0 sat");
   });
 
   test("typed sats read with or without grouping, nothing else", () => {
@@ -60,10 +63,10 @@ describe("amounts", () => {
   });
 
   test("msat as a field shows it, and rounded up to whole sat for Bitcoin", () => {
-    expect(msatText(12_345_500)).toBe("12,345.5");
-    expect(msatText(1)).toBe("0.001");
-    expect(msatText(21_000)).toBe("21");
-    expect(msatOf(msatText(12_345_500))).toBe(12_345_500);
+    expect(msatDigits(12_345_500)).toBe("12,345.5");
+    expect(msatDigits(1)).toBe("0.001");
+    expect(msatDigits(21_000)).toBe("21");
+    expect(msatOf(msatDigits(12_345_500))).toBe(12_345_500);
     expect(satsOf(12_500)).toBe(13);
     expect(satsOf(12_000)).toBe(12);
     expect(satsOf(1)).toBe(1);
@@ -118,13 +121,8 @@ describe("long text", () => {
   });
 });
 
-describe("exact amounts", () => {
-  test("msatExact keeps up to three decimals, drops trailing zeros", async () => {
-    const { msatExact, digits } = await import("../src/format");
-    expect(msatExact(12_345_500)).toBe("12,345.5 sat");
-    expect(msatExact(1_000)).toBe("1 sat");
-    expect(msatExact(1)).toBe("0.001 sat");
-    expect(msatExact(0)).toBe("0 sat");
+describe("counts", () => {
+  test("digits grouped", () => {
     expect(digits(1234567)).toBe("1,234,567");
   });
 });

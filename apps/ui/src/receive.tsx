@@ -11,7 +11,7 @@ import { ArrivedLine } from "./cheer";
 import { failureOf } from "./core";
 import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
 import { PickFile } from "./files";
-import { msat, msatOf, msatText, sat, satsOf } from "./format";
+import { msat, msatDigits, msatOf, sat, satsOf } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
 import { canShare, shareText } from "./share";
 import { Actions, AmountField, Button, Field, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
@@ -73,7 +73,7 @@ export function Receive() {
     ...(core.caps.onchain ? [{ way: "onchain" as Way, label: "Onchain" }] : []),
   ];
   const edit = () => {
-    setTyped(amount ? msatText(amount) : "");
+    setTyped(amount ? msatDigits(amount) : "");
     setTypedMemo(memo ?? "");
     setEditing(true);
   };

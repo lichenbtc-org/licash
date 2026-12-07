@@ -10,7 +10,7 @@ import { useAnswer, useCore } from "./app";
 import { failureOf } from "./core";
 import { keyOf } from "./everyday";
 import { FeeLine } from "./fee-sheet";
-import { feeOf, msat, msatExact, msatOf, satsOf, shortHost, ago } from "./format";
+import { feeOf, msat, msatOf, shortHost, ago } from "./format";
 import { Icon } from "./icons";
 import { Actions, AmountField, Button, Copy, Entry, Figures, Group, Host, Line, Outcome, Problem, Qr, Sheet, TopBar } from "./parts";
 import { BEARER_CLAIMED, BEARER_WARNING, attemptTake, frameIndex, isWaiting, newestFirst, stateWords } from "./bearer-logic";
@@ -133,9 +133,9 @@ function MakeBearer() {
       return (
         <main class="page" data-testid="bearer-review">
           {header}
-          <Figures sats={satsOf(amountMsat)} testid="review-amount" />
+          <Figures msat={amountMsat} testid="review-amount" />
           <Group>
-            {fee !== null ? <FeeLine label="Fee" fee={fee} amount={amountMsat} value={fee === 0 ? "None" : `Up to ${msatExact(fee)}`} testid="fee" /> : null}
+            {fee !== null ? <FeeLine label="Fee" fee={fee} amount={amountMsat} value={fee === 0 ? "None" : `Up to ${msat(fee)}`} testid="fee" /> : null}
           </Group>
           <p class="line-text center wrap" data-testid="bearer-warning">
             {BEARER_WARNING}
@@ -243,7 +243,7 @@ function BearerList() {
           {list.map((i) => (
             <Entry
               key={i.id}
-              title={msatExact(i.amount_msat)}
+              title={msat(i.amount_msat)}
               sub={`${stateWords(i)} · ${ago(i.created_at, now)}`}
               wrap
               icon={i.state === "failed" ? "warning" : i.made ? "up" : "down"}
@@ -302,7 +302,7 @@ function WaitingSheet(props: { item: BearerItem; close: () => void; changed: () 
     <Sheet title="Bearer note" close={props.close} busy={working}>
       {at === "show" ? (
         <>
-          <Figures sats={satsOf(item.amount_msat)} testid="bearer-amount-shown" />
+          <Figures msat={item.amount_msat} testid="bearer-amount-shown" />
           <BearerNote text={item.text!} />
           <p class="line-text center wrap">{BEARER_WARNING}</p>
           <Button label="Done" onClick={props.close} testid="done" />
@@ -384,7 +384,7 @@ export function BearerTake(props: { header: preact.JSX.Element; scanned: BearerS
   return (
     <main class="page" data-testid="send-bearer">
       {props.header}
-      <Figures sats={satsOf(gets)} testid="review-amount" />
+      <Figures msat={gets} testid="review-amount" />
       <p class="quiet center" data-testid="bearer-gets">You get</p>
       {!s.trusted ? (
         <p class="quiet center wrap" data-testid="not-added">

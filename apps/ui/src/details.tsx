@@ -18,7 +18,7 @@ import { atBlock } from "./vault-logic";
 import { breakdown, payoutFee, recordedFee, swapFee, type FeeBreakdown } from "./fees";
 import { HandoverActions } from "./handover";
 import { explorerLink } from "./send-logic";
-import { digits, middle, msatExact, sat, shortHost } from "./format";
+import { digits, middle, msat, msatDigits, sat, shortHost } from "./format";
 import { useAdvanced } from "./prefs";
 import { Button, Copy, Entry, Group, Host, Line, More, Problem, Say, Sheet, Step, TopBar } from "./parts";
 import { useRouter } from "./router";
@@ -94,7 +94,7 @@ const shorten = (address: string) => (address.length <= 20 ? address : `${addres
 
 /** A fee line: its amount and its share of what it is charged on; a tap opens what it is made of. */
 function Fee(props: { label: string; fee: number; of: number; parts?: FeeBreakdown; testid?: string }) {
-  return <FeeLine label={props.label} fee={props.fee} amount={props.of} value={props.fee > 0 ? msatExact(props.fee) : "None"} parts={props.parts ?? recordedFee(props.of, props.fee)} testid={props.testid ?? "fee"} />;
+  return <FeeLine label={props.label} fee={props.fee} amount={props.of} value={props.fee > 0 ? msat(props.fee) : "None"} parts={props.parts ?? recordedFee(props.of, props.fee)} testid={props.testid ?? "fee"} />;
 }
 
 export function DetailsPage() {
@@ -162,7 +162,7 @@ export function DetailsPage() {
           <>
             <span class="figure-number">
               {sign}
-              {msatExact(activity.amount_msat).replace(/ sat$/, "")}
+              {msatDigits(activity.amount_msat)}
             </span>
             <span class="figure-unit"> sat</span>
           </>
@@ -234,7 +234,7 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
     failed ? null : (
       <>
         <Fee label="Fee" fee={fee} of={a.amount_msat} parts={parts} testid="fee" />
-        {fee > 0 ? <Line label="Total" value={msatExact(a.amount_msat + fee)} testid="total" /> : null}
+        {fee > 0 ? <Line label="Total" value={msat(a.amount_msat + fee)} testid="total" /> : null}
       </>
     );
   const hub = (label: string, url: string, testid?: string) => <Line label={label} value={<Host url={url} />} testid={testid} />;
@@ -466,7 +466,7 @@ function NotesBreakdown(props: { notes: NotesOf }) {
     list.length ? (
       <Group title={`${title} (${list.length})`}>
         {list.map((n) => (
-          <Line key={n.id} label={<Host url={n.hub} />} value={msatExact(n.amount_msat)} testid={testid} />
+          <Line key={n.id} label={<Host url={n.hub} />} value={msat(n.amount_msat)} testid={testid} />
         ))}
       </Group>
     ) : null;
@@ -477,7 +477,7 @@ function NotesBreakdown(props: { notes: NotesOf }) {
       {paid.length ? (
         <Group title="What they paid">
           {paid.map((p, i) => (
-            <Line key={i} label={PAID_TO[p.to] ?? p.to} value={msatExact(p.amount_msat)} quiet={p.notes_msat.length ? `${p.notes_msat.length} ${p.notes_msat.length === 1 ? "note" : "notes"}` : undefined} testid="note-paid" />
+            <Line key={i} label={PAID_TO[p.to] ?? p.to} value={msat(p.amount_msat)} quiet={p.notes_msat.length ? `${p.notes_msat.length} ${p.notes_msat.length === 1 ? "note" : "notes"}` : undefined} testid="note-paid" />
           ))}
         </Group>
       ) : null}

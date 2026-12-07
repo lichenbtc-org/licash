@@ -736,7 +736,7 @@ function Review(props: {
   return (
     <main class="page" data-testid="send-review">
       {props.header}
-      <Figures sats={satsOf(props.amountMsat)} testid="review-amount" />
+      <Figures msat={props.amountMsat} testid="review-amount" />
       {props.head}
       <Group>
         {props.to ? <Line label="To" value={props.to} testid="to" /> : null}

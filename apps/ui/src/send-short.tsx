@@ -6,7 +6,7 @@ import { useEffect, useState } from "preact/hooks";
 import { useCore, useHostState } from "./app";
 import { FeeLine } from "./fee-sheet";
 import { breakdown } from "./fees";
-import { msatExact, msatOf, sat, shortHost } from "./format";
+import { msat, msatOf, sat, shortHost } from "./format";
 import { Actions, AmountField, Button, Group, Line, More, Outcome } from "./parts";
 import { SEE_COINS } from "./coin-send-logic";
 import { RECEIVE_FIRST, addFirst, notEnough, payingUpTo } from "./send-logic";
@@ -72,7 +72,7 @@ export function TypedAmount(props: {
               : `Upper estimate using current terms at ${shortHost(estimated.hub.url)}, with its fee for each note made. The hub used to pay may charge less.`,
         })
       : undefined;
-  const feeValue = fee === null ? "" : fee === 0 ? "None" : exact !== null ? msatExact(fee) : `Up to ${msatExact(fee)}`;
+  const feeValue = fee === null ? "" : fee === 0 ? "None" : exact !== null ? msat(fee) : `Up to ${msat(fee)}`;
   return (
     <main class="page" data-testid="send-amount">
       {props.header}

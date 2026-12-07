@@ -7,7 +7,7 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { PullToLook } from "./pull";
 import { useContactNames } from "./contacts";
 import { groupByDay, keyOf, signOf, timeOf } from "./everyday";
-import { msatExact, middle } from "./format";
+import { middle, msat } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Entry, Group, TopBar } from "./parts";
 import { useRouter } from "./router";
@@ -61,7 +61,7 @@ function glyph(a: Item, coming: boolean): IconName {
 
 /** What an optimization cost, said as Android says it. */
 export function optimizationCost(fee: number, failed: boolean): string {
-  return failed ? "Not charged" : fee === 0 ? "Free" : `Fee ${msatExact(fee)}`;
+  return failed ? "Not charged" : fee === 0 ? "Free" : `Fee ${msat(fee)}`;
 }
 
 /**
@@ -83,7 +83,7 @@ export function ActivityRow(props: { activity: Item; contact?: string | null; co
       sub={sub.join(" · ")}
       icon={glyph(a, coming)}
       tone={failed ? "error" : sign === "+" && !under ? "primary" : a.kind === "swap" ? "secondary" : "secondary"}
-      value={a.kind === "optimized" ? optimizationCost(a.fee_msat, failed) : `${sign}${msatExact(a.amount_msat)}`}
+      value={a.kind === "optimized" ? optimizationCost(a.fee_msat, failed) : `${sign}${msat(a.amount_msat)}`}
       onClick={props.open}
       testid="activity"
     />

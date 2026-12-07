@@ -25,7 +25,7 @@ import {
   type Summary,
   type Tally,
 } from "./everyday";
-import { digits, msat, msatExact, share } from "./format";
+import { digits, msat, msatDigits, share } from "./format";
 import { Icon } from "./icons";
 import { Entry, Group, Host, Info, Line, More, Segmented, Sheet, TopBar } from "./parts";
 import { useAdvanced } from "./prefs";
@@ -34,7 +34,7 @@ import type { BalancePoint, BalanceSample, Stats as StatsRecords, Way } from "./
 
 const SAID: Record<Way, string> = { licash: "In Licash", lightning: "Over Lightning", bitcoin: "Onchain" };
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
-const cost = (fee: number, ppm: number | null) => (fee === 0 ? "None" : msatExact(fee) + (ppmShare(ppm) ? ` · ${ppmShare(ppm)}` : ""));
+const cost = (fee: number, ppm: number | null) => (fee === 0 ? "None" : msat(fee) + (ppmShare(ppm) ? ` · ${ppmShare(ppm)}` : ""));
 const tallied = (t: Tally) => `${digits(t.count)} · ${msat(t.amount)}`;
 
 export function Stats() {
@@ -138,7 +138,7 @@ function Overview(props: { s: Summary }) {
       <span class="overline">Fees paid</span>
       <div class="figures heading">
         <span class="figure-number" data-testid="stats-fees">
-          {props.s.fees.total === 0 ? "None" : msatExact(props.s.fees.total).replace(/ sat$/, "")}
+          {props.s.fees.total === 0 ? "None" : msatDigits(props.s.fees.total)}
         </span>
         {props.s.fees.total === 0 ? null : <span class="figure-unit"> sat</span>}
         {part ? <span class="quiet-part" data-testid="stats-fees-share"> · {part} of what you sent</span> : null}
@@ -174,17 +174,17 @@ function BalanceGroup(props: { points: BalancePoint[]; advanced: boolean }) {
   return (
     <Group title="Balance">
       <Chart points={props.points} />
-      <Line label="At the start" value={msatExact(c.start)} testid="stats-start" />
-      <Line label="At the end" value={msatExact(c.end)} testid="stats-end" />
-      <Line label="Change" value={c.by === 0 ? "None" : `${c.up ? "+" : "−"}${msatExact(c.by)}`} quiet={share(c.by, c.start) ?? undefined} testid="stats-change" />
+      <Line label="At the start" value={msat(c.start)} testid="stats-start" />
+      <Line label="At the end" value={msat(c.end)} testid="stats-end" />
+      <Line label="Change" value={c.by === 0 ? "None" : `${c.up ? "+" : "−"}${msat(c.by)}`} quiet={share(c.by, c.start) ?? undefined} testid="stats-change" />
       <More label="Where it was">
-        <Line label="In Licash" value={msatExact(last.licash_msat)} />
-        {last.bitcoin_msat > 0 ? <Line label="Onchain" value={msatExact(last.bitcoin_msat)} /> : null}
+        <Line label="In Licash" value={msat(last.licash_msat)} />
+        {last.bitcoin_msat > 0 ? <Line label="Onchain" value={msat(last.bitcoin_msat)} /> : null}
         {last.hubs.map((h) => (
-          <Line key={h.hub} label={<Host url={h.hub} />} value={msatExact(h.amount_msat)} />
+          <Line key={h.hub} label={<Host url={h.hub} />} value={msat(h.amount_msat)} />
         ))}
-        <Line label="Most" value={msatExact(Math.max(...totals))} />
-        <Line label="Least" value={msatExact(Math.min(...totals))} />
+        <Line label="Most" value={msat(Math.max(...totals))} />
+        <Line label="Least" value={msat(Math.min(...totals))} />
         {props.advanced ? <Line label="Read at" value={`${digits(props.points.length)} moments`} /> : null}
       </More>
     </Group>
@@ -206,8 +206,8 @@ function Protected(props: { samples: BalanceSample[] | null | "unread"; shown: R
       const pct = Math.floor((a.recorded * 100) / a.spanSecs);
       body = (
         <>
-          <Line label="Protected, on average" value={msatExact(a.protected)} quiet={ppmShare(a.ppm) ?? undefined} testid="stats-protected" />
-          <Line label="Not protected, on average" value={msatExact(a.unprotected)} quiet={ppmShare(1_000_000 - a.ppm) ?? undefined} testid="stats-unprotected" />
+          <Line label="Protected, on average" value={msat(a.protected)} quiet={ppmShare(a.ppm) ?? undefined} testid="stats-protected" />
+          <Line label="Not protected, on average" value={msat(a.unprotected)} quiet={ppmShare(1_000_000 - a.ppm) ?? undefined} testid="stats-unprotected" />
           {a.recorded < a.spanSecs ? <Line label="Written down for" value={pct === 0 ? "under 1% of it" : `${pct}% of it`} testid="stats-recorded" /> : null}
           {a.since > props.shown.start ? <Line label="Since" value={new Date(a.since * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })} testid="stats-since" /> : null}
         </>
@@ -294,20 +294,20 @@ function Spending(props: { s: Summary; advanced: boolean }) {
   return (
     <Group title="Fees by purpose">
       {WAYS.filter((w) => f.sending[w]).map((w) => (
-        <Line key={w} label={`Sending ${lower(SAID[w])}`} value={msatExact(f.sending[w]!)} quiet={share(f.sending[w]!, s.sent[w]?.amount ?? 0) ?? undefined} />
+        <Line key={w} label={`Sending ${lower(SAID[w])}`} value={msat(f.sending[w]!)} quiet={share(f.sending[w]!, s.sent[w]?.amount ?? 0) ?? undefined} />
       ))}
-      {f.moving > 0 ? <Line label="Moving" value={msatExact(f.moving)} quiet={share(f.moving, s.moved.amount) ?? undefined} /> : null}
-      {f.upkeep > 0 ? <Line label="Keeping notes in shape" value={msatExact(f.upkeep)} quiet={share(f.upkeep, s.reshaped.amount) ?? undefined} /> : null}
-      {f.protection > 0 ? <Line label="Contracts" value={msatExact(f.protection)} quiet={share(f.protection, s.covered.amount) ?? undefined} /> : null}
+      {f.moving > 0 ? <Line label="Moving" value={msat(f.moving)} quiet={share(f.moving, s.moved.amount) ?? undefined} /> : null}
+      {f.upkeep > 0 ? <Line label="Keeping notes in shape" value={msat(f.upkeep)} quiet={share(f.upkeep, s.reshaped.amount) ?? undefined} /> : null}
+      {f.protection > 0 ? <Line label="Contracts" value={msat(f.protection)} quiet={share(f.protection, s.covered.amount) ?? undefined} /> : null}
       <More label="Who was paid">
-        <Line label="Hubs" value={msatExact(f.hub)} testid="paid-hubs" />
-        {f.provider > 0 ? <Line label="Swap providers" value={msatExact(f.provider)} /> : null}
-        {f.network > 0 ? <Line label="Bitcoin's miners" value={msatExact(f.network)} /> : null}
-        {f.unsplit > 0 ? <Line label="Not itemized" value={msatExact(f.unsplit)} /> : null}
+        <Line label="Hubs" value={msat(f.hub)} testid="paid-hubs" />
+        {f.provider > 0 ? <Line label="Swap providers" value={msat(f.provider)} /> : null}
+        {f.network > 0 ? <Line label="Bitcoin's miners" value={msat(f.network)} /> : null}
+        {f.unsplit > 0 ? <Line label="Not itemized" value={msat(f.unsplit)} /> : null}
       </More>
       {props.advanced && upkeep.some(([, c]) => c) ? (
         <More label="Note upkeep">
-          {upkeep.map(([title, c]) => (c ? <Line key={title} label={title} value={`${digits(c.count)} · usually ${msatExact(c.usualFee)}`} quiet={ppmShare(c.usualPpm) ?? undefined} /> : null))}
+          {upkeep.map(([title, c]) => (c ? <Line key={title} label={title} value={`${digits(c.count)} · usually ${msat(c.usualFee)}`} quiet={ppmShare(c.usualPpm) ?? undefined} /> : null))}
         </More>
       ) : null}
     </Group>

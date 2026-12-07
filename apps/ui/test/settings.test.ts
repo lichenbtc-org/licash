@@ -18,7 +18,7 @@ describe("what a hub charges", () => {
   });
 
   test("adds the fee of each note made", () => {
-    expect(paying({ fee_base_msat: 0, fee_ppm: 0, fee_output_msat: 100 })).toBe("1 sat a note");
+    expect(paying({ fee_base_msat: 0, fee_ppm: 0, fee_output_msat: 100 })).toBe("0.1 sat a note");
     expect(paying({ fee_base_msat: 1000, fee_ppm: 0, fee_output_msat: 1000 })).toBe("1 sat + 1 sat a note");
   });
 

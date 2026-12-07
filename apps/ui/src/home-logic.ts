@@ -74,14 +74,6 @@ export function gaugeShare(h: Held): number {
   return shieldOf(h) === "all" ? 1 : percentOf(h) / 100;
 }
 
-/** The balance's digits in sat, up to three decimals for a part of one (Format.kt `msatDigits`). */
-export function msatDigits(amount: number): string {
-  const whole = Math.floor(amount / 1000);
-  const rest = Math.round(amount % 1000);
-  const head = whole.toLocaleString("en-US");
-  return rest === 0 ? head : `${head}.${String(rest).padStart(3, "0").replace(/0+$/, "")}`;
-}
-
 /** The figure's size class: smaller once long, to stay on one line (Home.kt `Total`). */
 export const figureSize = (figure: string): "large" | "medium" | "small" => (figure.length <= 9 ? "large" : figure.length <= 11 ? "medium" : "small");
 

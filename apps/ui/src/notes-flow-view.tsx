@@ -4,7 +4,7 @@
 // to the middle. No identifiers: only how large each note is and where it went.
 // Under way, the notes not made yet show faint, as one bar for their part.
 
-import { msatDigits } from "./home-logic";
+import { msatDigits } from "./format";
 import { BAR, HEAD, LABEL, ROW, WIDTH, barLength, fit, flowOf, inAndOut, shortTo, sizeOf, spentHeading, type Flow, type PaidTo } from "./notes-flow";
 import type { Activity, NotesOf } from "./types";
 

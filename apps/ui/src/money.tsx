@@ -11,7 +11,7 @@ import { failureOf } from "./core";
 import { RESERVE_MEANS } from "./fees";
 import { exposed, keyOf, ownShare, percent, protection } from "./everyday";
 import { openingHub } from "./home-logic";
-import { digits, msat, msatExact, sat, shortHost } from "./format";
+import { digits, msat, msatDigits, sat, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
 import { COINS_GROUP, coinRow } from "./coin-send-logic";
@@ -20,7 +20,6 @@ import { SendCoinSheet } from "./send-coin";
 import { hubSub } from "./settings-hubs";
 import { CoverBar, OfferSheet, useFitting } from "./choose";
 import { MoveSheet } from "./move";
-import { msatDigits } from "./home-logic";
 import { heldOf, heldSub, hubCover, notOffered, paidWaits, suggestProtecting } from "./vault-logic";
 import { pageStore, readUnprotectedDismissed, useAdvanced, writeUnprotectedDismissed } from "./prefs";
 import { useRouter } from "./router";
@@ -61,7 +60,7 @@ function Share(props: { icon: IconName; tone: string; label: string; amount: num
       <span class="share-label">{props.label}</span>
       <Info title={props.label} text={props.means} />
       <span class="share-amount" data-testid={props.testid}>
-        {msatExact(props.amount)}
+        {msat(props.amount)}
       </span>
     </div>
   );
@@ -126,7 +125,7 @@ function Summary() {
     <main class="page" data-testid="money">
       <TopBar title="Balance" back={back} />
       <div class="figures heading" data-testid="money-total">
-        <span class="figure-number">{msatExact(p.total).replace(/ sat$/, "")}</span>
+        <span class="figure-number">{msatDigits(p.total)}</span>
         <span class="figure-unit"> sat</span>
       </div>
       {p.total > 0 && core.caps.vaults ? (
@@ -355,7 +354,7 @@ function HubHeld(props: { url: string; protect: boolean }) {
     <main class="page hub-held" data-testid="money-hub">
       <TopBar title={shortHost(props.url)} back={back} />
       <div class="figures heading" data-testid="hub-held">
-        <span class="figure-number">{msatExact(available).replace(/ sat$/, "")}</span>
+        <span class="figure-number">{msatDigits(available)}</span>
         <span class="figure-unit"> sat</span>
       </div>
       {holding && holding.pending_msat > 0 ? <Line label="Settling" value={msat(holding.pending_msat)} testid="hub-settling" /> : null}
