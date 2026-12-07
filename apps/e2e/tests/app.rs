@@ -857,6 +857,12 @@ async fn left_bearers(phone: &Phone) -> anyhow::Result<()> {
     phone.home(30).await
 }
 
+/// The msat of the first amount in `text`, a sat amount as the app shows
+/// it, a fee's share of its amount or other words after it left out.
+fn msat_of(text: &str) -> u64 {
+    msat_amount(text.split(" sat").next().unwrap_or(text))
+}
+
 /// A bearer note of `sat` made through Send's More, its code read from the
 /// screen, Home after.
 async fn made_bearer(phone: &Phone, sat: u64) -> anyhow::Result<BearerNote> {
@@ -895,24 +901,68 @@ async fn bearer_notes(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.connect(hub).await?;
     mark(since, "app and maker ready");
 
-    // Text handed over as any link is: previewed with what it gives, less
-    // its hub's fee, and taken.
+    // Text handed over as any link is: previewed as it is, its amount whole,
+    // with the fee to take it said and on the button, and taken.
     let made = maker.make_bearer(hub, Msat::sats(10_000)).await?;
     let text = made.text.context("the text of a bearer note made")?;
     phone.link(&text).await?;
     let preview = phone.by_id("paying", 60).await?;
-    let gets = amount(&preview.text);
     ensure!(
-        (9_500..=10_000).contains(&gets),
-        "{:?} given by a note of 10000 sat",
+        msat_amount(&preview.text) == 10_000_000 && preview.text == "10,000 sat",
+        "{:?} shown for a note of 10000 sat",
         preview.text
     );
-    phone.by_id("fee", 10).await?;
+    let fee = msat_of(&phone.by_id("fee", 10).await?.text);
+    ensure!(
+        (1..=500_000).contains(&fee),
+        "{fee} msat to take a note of 10000 sat"
+    );
+    // The button's words are its own view's, the tag on the one around it.
+    let button = phone.wait("Take, ", 10).await?;
+    ensure!(
+        button.text.ends_with(" fee"),
+        "{:?} on the button to take a note",
+        button.text
+    );
+    ensure!(
+        msat_of(button.text.trim_start_matches("Take, ")) == fee,
+        "{:?} on the button, a fee of {fee} msat said",
+        button.text
+    );
     phone.tap_id("confirm").await?;
-    phone.tagged("result", "Received", 60).await?;
+    phone.tagged("result", "Received 10,000 sat", 60).await?;
+    let said = phone.wait("Fee ", 10).await?;
+    ensure!(
+        msat_of(said.text.trim_start_matches("Fee ")) == fee,
+        "{:?} said of the fee, {fee} msat on the preview",
+        said.text
+    );
     phone.tap_id("done").await?;
     phone.home(30).await?;
     phone.wait_balance(9_500..=10_000, 60).await?;
+    // Its line in the history is the note's amount, its fee in the details.
+    let lines = history(phone).await?;
+    ensure!(
+        lines.iter().any(|v| v.text == "+10,000 sat"),
+        "no line of +10,000 sat in the history"
+    );
+    phone.back_to("receive").await?;
+    opened(phone, "Received").await?;
+    phone.tagged("amount", "+10,000 sat", 10).await?;
+    let paid = phone.by_id("fee", 10).await?;
+    ensure!(
+        msat_of(&paid.text) == fee,
+        "{:?} fee in the details, {fee} msat on the preview",
+        paid.text
+    );
+    let gained = phone.by_id("gained", 10).await?;
+    ensure!(
+        msat_of(&gained.text) == 10_000_000 - fee,
+        "{:?} added to the balance, a fee of {fee} msat",
+        gained.text
+    );
+    phone.back().await?;
+    phone.back_to("receive").await?;
     mark(since, "a bearer note taken");
 
     // Taken twice: said so, not offered again.
