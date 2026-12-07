@@ -1,14 +1,13 @@
 name: ci
 # Main as pushed, and each pull request as opened and as changed: a branch
 # with a pull request runs once, not once for its pushes and once again for
-# its pull request. A tag beta-<n> (docs/releases.md) runs it too, and
-# publishes that beta: its images tagged beta-<n>, its app kept. A manual
-# run on main publishes the web page again (the pages job), as when its
-# repository variables change.
+# its pull request. Main is the release (docs/releases.md): each push that
+# passes publishes its images and its apps. A manual run on main publishes
+# the web page again (the pages job), as when its repository variables
+# change.
 on:
   push:
     branches: [main]
-    tags: ['beta-*']
   pull_request:
   workflow_dispatch:
 # The publishing jobs ask for more, for themselves only.
@@ -205,15 +204,14 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - working-directory: apps/desktop/app
         run: cargo test --locked
-      # On a push to main or a beta tag, its installers (docs/desktop.md):
-      # unsigned unless the macOS signing secrets are set. A beta's tag
-      # names their files; none on main.
+      # On a push to main, its installers (docs/desktop.md): unsigned
+      # unless the macOS signing secrets are set.
       - if: github.event_name == 'push' && runner.os == 'macOS'
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
       - if: github.event_name == 'push'
         working-directory: apps/desktop/app
         env:
-          NAME: licash-desktop-${{ startsWith(github.ref, 'refs/tags/beta-') && github.ref_name || 'main' }}
+          NAME: licash-desktop-main
           LICASH_RECOMMENDED_HUBS: ${{ vars.LICASH_RECOMMENDED_HUBS }}
           SIGN_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           SIGN_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -511,9 +509,6 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      # A beta's tag names the app's version (build.gradle.kts); none on main.
-      LICASH_VERSION: ${{ startsWith(github.ref, 'refs/tags/beta-') && github.ref_name || '' }}
     steps:
       # The core for two targets, then a debug and a release app, filled
       # the runner's disk.
@@ -932,16 +927,15 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" \
             --jq '"\(.active_caches_count) caches, \(.active_caches_size_in_bytes / 1e9) GB"'
 
-  # Publishing, from main and beta tags only, once every job above passed:
-  # the services' images to ghcr.io; the app to the main-build prerelease,
-  # or to a beta's own release, which is kept.
+  # Publishing, from main only, once every job above passed: the services'
+  # images to ghcr.io; the apps to the main-build prerelease.
 
   # Each platform's images on a runner of its architecture where there is
   # one, pushed by digest only: images-tag names them once every job above
   # passed. Built from the run's start, beside the tests, as they take over
   # half an hour: nothing names what a failed run built.
   images:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/beta-'))
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     strategy:
       matrix:
         # hub: the hub's images (on x86-64, its prover's too); services:
@@ -1113,8 +1107,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Each image's platforms under one name, tagged main (or beta-<n>) and
-  # sha-<commit>: once they are built, and every job above passed.
+  # Each image's platforms under one name, tagged main and sha-<commit>:
+  # once they are built, and every job above passed. The beta-1 tags made
+  # before stay as they are.
   images-tag:
     needs: [images, rust, apps, stack-images, app-images, web-image, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest]
     runs-on: ubuntu-latest
@@ -1144,11 +1139,11 @@ jobs:
       - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
-          # No moving latest: a wallet or hub names main or its beta.
+          # No moving latest: a deployment names main, or a sha-<commit>
+          # to pin one.
           flavor: latest=false
           tags: |
             type=ref,event=branch
-            type=ref,event=tag
             type=sha
       - working-directory: ${{ runner.temp }}/digests/${{ matrix.image }}
         run: |
@@ -1157,11 +1152,12 @@ jobs:
           docker buildx imagetools create "${args[@]}" "${digests[@]/#/$IMAGE@sha256:}"
           docker buildx imagetools inspect "$IMAGE:$DOCKER_METADATA_OUTPUT_VERSION"
 
-  # The app signed: on the main-build prerelease, replaced on each push to
-  # main; or, of a tag beta-<n>, on that beta's release, made once and kept.
+  # The app signed, on the main-build prerelease, replaced on each push to
+  # main: only as an update Android installs over the app published before
+  # (docs/releases.md), signed by the same key and of a higher version code.
   publish-app:
     needs: [rust, apps, stack-images, app-images, sp1, hub-image, deploy, chain, android, android-emulator, e2e, app-e2e, regtest-build, regtest, desktop, web, web-e2e]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/beta-'))
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -1170,7 +1166,13 @@ jobs:
     concurrency:
       group: publish-app
     env:
-      APK: ${{ startsWith(github.ref, 'refs/tags/beta-') && format('licash-{0}.apk', github.ref_name) || 'licash-main.apk' }}
+      APK: licash-main.apk
+      # The certificate every published app is signed with (docs/android.md),
+      # its SHA-256: Android updates an app only with an APK of the same.
+      ANDROID_CERTIFICATE: 0bfd0c832e73e81fbd28ae517bd63382202f094ffb60076b0875b337d474c1e2
+      # The highest version code published before main-build said its own:
+      # beta-1's.
+      ANDROID_CODE_FLOOR: 2
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1198,7 +1200,17 @@ jobs:
           "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
             --out "$APK" aligned.apk
           rm "$RUNNER_TEMP/release.p12"
-          "$tools/apksigner" verify --print-certs "$APK"
+          "$tools/apksigner" verify --print-certs "$APK" | tee certs.txt
+          certificate=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' certs.txt)
+          rm certs.txt
+          if [ "$certificate" != "$ANDROID_CERTIFICATE" ]; then
+            echo "::error::Signed with $certificate, not $ANDROID_CERTIFICATE: no installed app would take it as an update (docs/android.md)."
+            exit 1
+          fi
+          code=$("$tools/aapt2" dump badging "$APK" | sed -n "s/^package: .* versionCode='\([0-9]*\)'.*/\1/p")
+          [ -n "$code" ] || { echo "::error::No version code in $APK"; exit 1; }
+          jq -n --argjson code "$code" --arg commit "$GITHUB_SHA" '{version_code: $code, commit: $commit}' > version.json
+          cat version.json
           mv desktop/* .
           rmdir desktop
           sha256sum "$APK" licash-desktop-* > SHA256SUMS
@@ -1208,22 +1220,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          # A beta's release is made once, from its tag, and never replaced:
-          # its app stays downloadable after the next beta (docs/releases.md).
-          if [[ "$GITHUB_REF" == refs/tags/beta-* ]]; then
-            gh release create "$GITHUB_REF_NAME" --prerelease --verify-tag --title "Licash $GITHUB_REF_NAME" \
-              --notes "Built from $GITHUB_SHA, once CI passed. Its images are tagged $GITHUB_REF_NAME. Wallets, hubs and providers of one beta work together; see docs/releases.md." \
-              "$APK" licash-desktop-* SHA256SUMS
-            exit 0
+          code=$(jq -r .version_code version.json)
+          # What main-build holds: its version.json, or none before it said
+          # one (then beta-1's code is the floor).
+          published=$(gh release download main-build -p version.json -O - 2>/dev/null || echo '{}')
+          last=$(jq -r ".version_code // $ANDROID_CODE_FLOOR" <<<"$published")
+          last_commit=$(jq -r '.commit // ""' <<<"$published")
+          if [ "$last_commit" != "$GITHUB_SHA" ] && [ "$code" -le "$last" ]; then
+            # A run of an older commit, finishing after a newer one was
+            # published, publishes nothing. Anything else is a version code
+            # that would not install as an update: a commit dated before
+            # the one published.
+            status=
+            [ -n "$last_commit" ] && status=$(gh api "repos/$GH_REPO/compare/$last_commit...$GITHUB_SHA" --jq .status || true)
+            if [ "$status" = behind ]; then
+              echo "::notice::main-build holds $last_commit, newer than $GITHUB_SHA: nothing published."
+              exit 0
+            fi
+            echo "::error::Version code $code is not above $last, published from ${last_commit:-beta-1}: Android would not install it as an update. Is the commit's date behind (docs/releases.md)?"
+            exit 1
           fi
           # Replace the assets of the release in place, so the download link
           # never 404s between a delete and a create.
-          notes="Built from $GITHUB_SHA on main, once CI passed. Replaced on each push to main."
+          notes="Built from $GITHUB_SHA on main, once CI passed, Android version code $code. Replaced on each push to main; installs over every build before it and over beta-1 (docs/releases.md)."
           if gh release view main-build >/dev/null 2>&1; then
-            gh release upload main-build "$APK" licash-desktop-* SHA256SUMS --clobber
+            gh release upload main-build "$APK" licash-desktop-* SHA256SUMS version.json --clobber
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/main-build" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             gh release edit main-build --notes "$notes"
           else
             gh release create main-build --prerelease --target "$GITHUB_SHA" --title "main (rolling)" \
-              --notes "$notes" "$APK" licash-desktop-* SHA256SUMS
+              --notes "$notes" "$APK" licash-desktop-* SHA256SUMS version.json
           fi
