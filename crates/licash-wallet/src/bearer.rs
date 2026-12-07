@@ -142,6 +142,11 @@ impl Checksum for Long {
     const TARGET_RESIDUE: u32 = 0x2bc8_30a3;
 }
 
+/// The id of the bearer note of `seed` ([`BearerNote::id`]).
+pub(crate) fn id_of(seed: &[u8; 32]) -> [u8; 32] {
+    tagged_hash("licash/bearer/id", &[seed])
+}
+
 fn invalid(why: impl fmt::Display) -> Error {
     Error::Invalid(format!("not a bearer note: {why}"))
 }
@@ -252,7 +257,7 @@ impl BearerNote {
     /// Names this bearer note, whoever holds a copy of it: a hash of its
     /// seed, which says nothing of it.
     pub fn id(&self) -> [u8; 32] {
-        tagged_hash("licash/bearer/id", &[&self.seed])
+        id_of(&self.seed)
     }
 
     /// Refused unless it is of `network`: it holds notes of a hub on

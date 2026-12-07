@@ -33,6 +33,7 @@
 
 mod backup;
 pub mod bearer;
+mod bearers;
 mod bridges;
 mod claims;
 mod closes;
@@ -91,6 +92,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
 
 pub use bearer::{BearerNote, BearerRead, BearerReader};
+pub use bearers::{Bearer, BearerPreview, BearerState, BearersResumed, Taken};
 pub use bridges::{
     plain_http, AddedBridge, BridgeCandidate, BridgeRules, BridgeTopUp, MOST_CANDIDATES,
 };
@@ -253,6 +255,10 @@ pub enum Error {
     AlreadyReceived,
     #[error("the payment pays this wallet nothing")]
     PaysNothing,
+    /// Someone swept the bearer note's notes already (or this wallet did):
+    /// nothing is left to take.
+    #[error("this bearer note was already claimed")]
+    BearerClaimed,
     #[error("{0}")]
     Invalid(String),
     /// The hub at `hub` keeps no note with a payment it keeps, so its payee
@@ -636,6 +642,9 @@ pub struct Wallet<T> {
     /// caller at a time, its invoices never advanced by two
     /// ([`Wallet::invoice_at_code`]).
     code_wallets: tokio::sync::Mutex<()>,
+    /// The bearer notes being made or taken, by id: one caller each at a
+    /// time ([`Wallet::make_bearer`], [`Wallet::take_bearer`]).
+    bearing: Mutex<std::collections::BTreeSet<[u8; 32]>>,
     /// The invoices being advanced, each by one caller at a time
     /// ([`Wallet::advance_invoice`]): by hash.
     advancing: Mutex<HashMap<[u8; 32], std::sync::Arc<tokio::sync::Mutex<()>>>>,
@@ -774,6 +783,7 @@ impl<T: Transport> Wallet<T> {
             told_tip: AtomicU32::new(0),
             collecting_codes: Default::default(),
             code_wallets: Default::default(),
+            bearing: Mutex::default(),
             advancing: Mutex::default(),
             terms: Mutex::default(),
             terms_for: std::sync::atomic::AtomicU64::new(0),
@@ -823,6 +833,7 @@ impl<T: Transport> Wallet<T> {
             told_tip: AtomicU32::new(0),
             collecting_codes: Default::default(),
             code_wallets: Default::default(),
+            bearing: Mutex::default(),
             advancing: Mutex::default(),
             terms: Mutex::default(),
             terms_for: std::sync::atomic::AtomicU64::new(0),

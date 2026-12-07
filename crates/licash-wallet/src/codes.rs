@@ -478,7 +478,11 @@ fn sweep_delay(seed: &[u8; 32], id: &str) -> i64 {
 
 /// The most of `available` notes at the hub at `url` the wallet of `T` can
 /// pay, its hub's fee on top: none if it cannot pay anything.
-fn sweepable<T: Transport>(wallet: &Wallet<T>, url: &str, available: Msat) -> Option<Msat> {
+pub(crate) fn sweepable<T: Transport>(
+    wallet: &Wallet<T>,
+    url: &str,
+    available: Msat,
+) -> Option<Msat> {
     let fits = |amount: u64| {
         let amount = Msat::from_msat(amount);
         matches!(wallet.send_fee(url, amount), Ok(fee) if amount.saturating_add(fee) <= available)
@@ -529,13 +533,13 @@ impl Drop for Once<'_> {
 /// `dir`, made readable by its owner only, if missing. In a browser,
 /// SQLite's files are named by their paths, in no directory to make.
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
-fn private_dir(_: &std::path::Path) -> Result<(), Error> {
+pub(crate) fn private_dir(_: &std::path::Path) -> Result<(), Error> {
     Ok(())
 }
 
 /// `dir`, made readable by its owner only, if missing.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-fn private_dir(dir: &std::path::Path) -> Result<(), Error> {
+pub(crate) fn private_dir(dir: &std::path::Path) -> Result<(), Error> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -549,7 +553,7 @@ fn component_version(c: &Connection) -> Result<Option<i64>, Error> {
     licash_store::component_version(c, COMPONENT).map_err(stored)
 }
 
-fn stored(e: licash_store::Error) -> Error {
+pub(crate) fn stored(e: licash_store::Error) -> Error {
     match e {
         licash_store::Error::Sqlite(e) => Error::Storage(e),
         e => Error::Setup(e.to_string()),
@@ -572,7 +576,7 @@ fn writable(tx: &Transaction) -> Result<bool, Error> {
 /// hubs, by its wallet's ([`Wallet::collect_codes`]). Private, rather than
 /// `Transport for &T`, which would claim the impl for every borrowed
 /// transport downstream.
-pub(crate) struct Lent<'a, T>(&'a T);
+pub(crate) struct Lent<'a, T>(pub(crate) &'a T);
 
 impl<T: Transport> Transport for Lent<'_, T> {
     fn request(
