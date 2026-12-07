@@ -675,7 +675,7 @@ pub fn contracted_balance<T: Transport>(
     let all = holder::list(wallet.path()).map_err(failed)?;
     if !all.is_empty() {
         let covered = holder::coverage(wallet, wallet.path(), &all, tip).map_err(failed)?;
-        contracted(balance, &all, covered.values().sum(), reserved);
+        contracted(balance, &all, covered.values().sum(), tip, reserved);
         let paying: Vec<Txid> = reserved.iter().map(|(by, _)| *by).collect();
         balance.reserved = holder::reserved(wallet.path(), &all, tip, &paying).map_err(failed)?;
     }
@@ -862,22 +862,50 @@ fn too_little(range: &licash_api::ContractRange, blocks: u32, coin: u64) -> bool
 /// Of `balance`, the precisely claimable `covered` sat, and what contracts
 /// being opened hold of the coins `reserved`
 /// for transactions, by their ids: its `covered`, and its `opening` rather
-/// than `moving`.
+/// than `moving`. `tip` is the chain's height.
+///
+/// Her coin that pays for a contract's funding F, `value` sat, is, once F
+/// is signed, `price` (her reserve, held and counted in `reserved`, and the
+/// hub's fee, spent) and the rest, `value - price`: her change, and the
+/// `funded` part of hers that goes into the contract. While F waits in the
+/// mempool that rest is `opening`. Once F is in a block the coin leaves the
+/// wallet's coins, her change comes back as a coin of its own, and the
+/// funded part is nowhere until the hub issues it as notes, once F is
+/// buried: it stays in `opening` until then, so each sat is counted once
+/// from the mempool to the notes, which are then in her balance as any.
 fn contracted(
     balance: &mut Balance,
     contracts: &[holder::Contract],
     covered: u64,
+    tip: u32,
     reserved: &[(Txid, u64)],
 ) {
     balance.covered_msat += crate::onchain_msat(covered);
     for c in contracts.iter().filter(|c| c.abandoned.is_none()) {
         let Some(funding) = c.funding else { continue };
+        let mut paying = false;
         for (_, value) in reserved.iter().filter(|(by, _)| *by == funding) {
+            paying = true;
             // Its price paid once signed: the rest is her part, issued back.
             balance.moving = balance.moving.saturating_sub(*value);
             balance.opening += value.saturating_sub(c.price);
         }
+        if !paying && owes_funded_notes(c, tip) {
+            balance.opening += c.funded;
+        }
     }
+}
+
+/// Whether the hub is yet to issue `c`'s funded notes, which her recovery
+/// would claim: F seen in a block, her part funded, not received, and the
+/// contract neither over nor forced closed, nor past its assertion deadline.
+fn owes_funded_notes(c: &holder::Contract, tip: u32) -> bool {
+    c.funded > 0
+        && !c.funded_received
+        && matches!(c.fate, Some(Fate::Open | Fate::Live))
+        && tip < c.assert_height
+        && !c.over(tip)
+        && !c.forced
 }
 
 /// The transactions of `contracts` that paid the wallet back, each with
@@ -1326,7 +1354,7 @@ mod tests {
         ];
         let covered = |claimable| {
             let mut balance = Balance::default();
-            contracted(&mut balance, &contracts, claimable, &[]);
+            contracted(&mut balance, &contracts, claimable, 300, &[]);
             balance.covered_msat
         };
         assert_eq!(covered(68), 68_000);
@@ -1350,7 +1378,7 @@ mod tests {
             covered_msat: 2_000,
             ..Balance::default()
         };
-        contracted(&mut balance, &all, 68, &[]);
+        contracted(&mut balance, &all, 68, 300, &[]);
         assert_eq!(balance.covered_msat, 70_000);
         assert_eq!(balance.opening, 0);
     }
@@ -1364,7 +1392,7 @@ mod tests {
         let mock = contract(2, Phase::Funded, Some(Fate::Live));
         let covered = |contracts: &[holder::Contract]| {
             let mut balance = Balance::default();
-            contracted(&mut balance, contracts, 68, &[]);
+            contracted(&mut balance, contracts, 68, 300, &[]);
             balance.covered_msat
         };
         assert_eq!(covered(std::slice::from_ref(&genuine)), 68_000);
@@ -1381,8 +1409,96 @@ mod tests {
             ..Balance::default()
         };
         let reserved = [(f, 60_000), (other, 10_000)];
-        contracted(&mut balance, &[signed], 0, &reserved);
+        contracted(&mut balance, &[signed], 0, 300, &reserved);
         assert_eq!((balance.moving, balance.opening), (10_000, 37_000));
+    }
+
+    /// What `contracted` makes of `balance` for `c` alone at `tip`, F being
+    /// in the mempool when `pending`: its `moving` and `opening`.
+    fn opening_of(c: holder::Contract, tip: u32, pending: bool) -> (u64, u64) {
+        let reserved = [(c.funding.unwrap_or(Txid::all_zeros()), 60_000)];
+        let mut balance = Balance {
+            moving: if pending { 60_000 } else { 0 },
+            ..Balance::default()
+        };
+        let seen: &[(Txid, u64)] = if pending { &reserved } else { &[] };
+        contracted(&mut balance, &[c], 0, tip, seen);
+        (balance.moving, balance.opening)
+    }
+
+    fn funding_some(fate: Option<Fate>) -> holder::Contract {
+        holder::Contract {
+            funded: 30_000,
+            ..contract(1, Phase::Funded, fate)
+        }
+    }
+
+    /// Each sat of her part is counted once: in `opening` with her change
+    /// while F is in the mempool, alone from F's block until the hub's
+    /// notes are received, then as notes only.
+    #[test]
+    fn a_contracts_funded_part_stays_in_the_balance_until_its_notes_arrive() {
+        // In the mempool: her coin less the price, as before.
+        let pending = funding_some(None);
+        assert_eq!(opening_of(pending, 100, true), (0, 37_000));
+        // In a block, not buried yet, or buried and the notes not issued:
+        // her part alone, her change being a coin of its own.
+        for fate in [Fate::Open, Fate::Live] {
+            assert_eq!(
+                opening_of(funding_some(Some(fate)), 100, false),
+                (0, 30_000)
+            );
+        }
+        // Received: they are notes now.
+        let received = holder::Contract {
+            funded_received: true,
+            ..funding_some(Some(Fate::Live))
+        };
+        assert_eq!(opening_of(received, 100, false), (0, 0));
+        // Funding none of it herself.
+        let none = holder::Contract {
+            funded: 0,
+            ..funding_some(Some(Fate::Live))
+        };
+        assert_eq!(opening_of(none, 100, false), (0, 0));
+        // Not signed: her coin is still hers on Bitcoin, nothing of it
+        // is in the contract.
+        let unsigned = holder::Contract {
+            funding: None,
+            ..funding_some(None)
+        };
+        assert_eq!(opening_of(unsigned, 100, false), (0, 0));
+    }
+
+    /// A contract that is not to claim its funded notes holds none of her
+    /// balance: given up, F never confirming, closed early or forced closed,
+    /// or past its assertion deadline or close.
+    #[test]
+    fn a_contract_not_to_claim_its_funded_notes_counts_none_of_them() {
+        let live = || funding_some(Some(Fate::Live));
+        let count = |c| opening_of(c, 100, false).1;
+        assert_eq!(count(live()), 30_000);
+        let abandoned = holder::Contract {
+            abandoned: Some("refused".into()),
+            ..live()
+        };
+        assert_eq!(count(abandoned), 0);
+        assert_eq!(count(funding_some(Some(Fate::Dead))), 0);
+        assert_eq!(count(funding_some(None)), 0);
+        let folded = holder::Contract {
+            folded: Some(Txid::from_byte_array([9; 32])),
+            ..live()
+        };
+        assert_eq!(count(folded), 0);
+        let forced = holder::Contract {
+            forced: true,
+            ..live()
+        };
+        assert_eq!(count(forced), 0);
+        let (assert_height, close_height) = (live().assert_height, live().close_height);
+        assert_eq!(opening_of(live(), assert_height - 1, false).1, 30_000);
+        assert_eq!(opening_of(live(), assert_height, false).1, 0);
+        assert_eq!(opening_of(live(), close_height, false).1, 0);
     }
 
     fn range() -> licash_api::ContractRange {

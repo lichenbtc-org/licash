@@ -1323,4 +1323,84 @@ mod tests {
         assert!(!refund_turn(&mut looked, "b", 100, late + 143));
         assert!(refund_turn(&mut looked, "b", 100, late + 144));
     }
+
+    /// What a contract holds is in the balance as on Android: the coin that
+    /// pays for its funding shows as its change to come, not as moving to
+    /// notes; and, once F is in a block (its coin is no more the wallet's),
+    /// her part funded stays in until the hub issues it as notes. What it
+    /// protects of the notes held (`covered_msat`) needs an opening the
+    /// holder can read, which only a contract opened with a hub has: the
+    /// mobile core's tests and the end to end suites check that.
+    #[cfg(feature = "vaults")]
+    #[tokio::test]
+    async fn what_a_contract_holds_is_in_the_balance_as_it_is_on_android() {
+        use licash_contracts::holder;
+        let fake = Fake::new(Chain::new(3));
+        *fake.estimates.lock().unwrap() = Some("{}".into());
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        pay_to(&wallet, &fake, 50_000);
+        wallet.watch_silent(None, 1).unwrap();
+        let chain = crate::esplora::tests::esplora(&fake);
+        while scan(&wallet, &chain, None, 36).await.unwrap().next <= 3 {}
+        let coin = wallet.silent_coins().unwrap()[0].outpoint;
+        holder::seed_contract(wallet.path(), "https://hub.test", &Default::default()).unwrap();
+        let held = |wallet: &Wallet<Fake>| {
+            let mut balance = Balance::default();
+            count_held(wallet, 100, &mut balance).unwrap();
+            balance
+        };
+        let before = held(&wallet);
+        assert_eq!(
+            (before.onchain, before.moving, before.opening),
+            (50_000, 0, 0)
+        );
+
+        // F signed, in the mempool: its coin less the price is to come.
+        let to = ScriptBuf::new_p2wpkh(&bitcoin::WPubkeyHash::from_byte_array([5; 20]));
+        let to = bitcoin::Address::from_script(&to, bitcoin::Network::Regtest).unwrap();
+        let sent = crate::sending::send(
+            &wallet,
+            &chain,
+            1_000,
+            &coin.to_string(),
+            &to.to_string(),
+            1.0,
+        )
+        .await
+        .unwrap();
+        let funding: Txid = sent.txid.parse().unwrap();
+        let db = rusqlite::Connection::open(wallet.path()).unwrap();
+        // Its spend is the contract's funding, not a send to an address.
+        db.execute("DROP TABLE coin_sends", []).unwrap();
+        db.execute(
+            "UPDATE contracts SET funding = ?1",
+            [bitcoin::consensus::serialize(&funding)],
+        )
+        .unwrap();
+        let contract = holder::list(wallet.path()).unwrap().remove(0);
+        let during = held(&wallet);
+        assert_eq!(
+            (during.onchain, during.moving, during.opening),
+            (0, 0, 50_000 - contract.price)
+        );
+
+        // F in a block, her part of 10 000 sat funded, its notes not issued.
+        let tx = wallet.silent_spends().unwrap().remove(0);
+        fake.chain.lock().unwrap().mine(vec![tx]);
+        let chain = crate::esplora::tests::esplora(&fake);
+        while scan(&wallet, &chain, None, 36).await.unwrap().next <= 4 {}
+        db.execute(
+            "INSERT INTO contract_funded (id, amount) VALUES (?1, 10000)",
+            [contract.id],
+        )
+        .unwrap();
+        let after = held(&wallet);
+        assert_eq!((after.moving, after.opening), (0, 10_000));
+
+        // Received: they are notes now, no more counted here.
+        db.execute("UPDATE contract_funded SET received_at = 1", [])
+            .unwrap();
+        assert_eq!(held(&wallet).opening, 0);
+    }
 }
