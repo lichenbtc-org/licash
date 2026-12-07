@@ -43,8 +43,15 @@ export function saysOf(method: string, args: Record<string, unknown>, answer: un
     case "close_contract":
       return "Closed with the hub: your notes and reserve come back onchain once its transaction confirms";
     case "force_close_contract": {
-      const claimed = (answer as Partial<Recovery> | null)?.claimed;
-      return typeof claimed === "number" ? `Forcing closed: ${sat(claimed)} claimed onchain` : "Forcing closed";
+      const forced = answer as Partial<Recovery> | null;
+      const claimed = forced?.claimed;
+      if (typeof claimed !== "number") return "Forcing closed";
+      // What the core says of its request's time, if it did (Engine.kt, the same words): a warning, no refusal.
+      const by = forced?.request_deadline;
+      const left = forced?.request_blocks_left;
+      const time = typeof by === "number" && typeof left === "number" ? `. Its request must confirm by block ${by} (${left} ${left === 1 ? "block" : "blocks"} left).` : "";
+      const late = time && forced?.past_safe_margin ? " Past the safe margin: it may not confirm in time; raise the fee if asked." : "";
+      return `Forcing closed: ${sat(claimed)} claimed onchain${time}${late}`;
     }
     case "open_paid_contract": {
       const hub = (args.quote as { hub?: unknown } | undefined)?.hub;

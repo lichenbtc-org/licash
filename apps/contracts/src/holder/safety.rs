@@ -64,6 +64,35 @@ impl Safety {
     pub fn overdue(self, tip: u32) -> bool {
         self.request_by.is_none_or(|by| tip > by)
     }
+
+    /// Where a forced close made at `tip` stands: against the request
+    /// deadline, which alone gates it, and the planned margin before it.
+    pub fn request_margin(self, tip: u32) -> RequestMargin {
+        RequestMargin {
+            deadline: self.assert_height,
+            left: self.assert_height.saturating_sub(tip),
+            safe_by: self.request_by,
+            past: self.overdue(tip),
+        }
+    }
+}
+
+/// How much time a forced close made at a tip has: a warning of it, never
+/// a refusal (the protocol's deadline is the gate).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RequestMargin {
+    /// The last block her request may confirm in.
+    pub deadline: u32,
+    /// Blocks from the tip to it.
+    pub left: u32,
+    /// The last block her request is planned to confirm by, with the
+    /// hub's window to answer, a timeout's slack and her exit margin left
+    /// ([`Safety::request_by`]): none if they do not fit before the
+    /// deadline.
+    pub safe_by: Option<u32>,
+    /// Whether the tip is past `safe_by`: the request may not confirm in
+    /// time for all of them to play out, a higher fee its best chance.
+    pub past: bool,
 }
 
 /// Read the holder's own signed terms, never the hub's current policy.
@@ -294,6 +323,26 @@ mod tests {
         keep_signed_graphs(0);
         assert!(GRAPHS.lock().unwrap().is_empty());
         assert!(read(&two).is_err() && read(&one).is_err());
+    }
+
+    #[test]
+    fn a_forced_close_is_told_its_blocks_left_and_whether_it_is_past_the_margin() {
+        let s = Safety::new(10_000, 12, 2_016, 6, 144, None);
+        let at = |tip| s.request_margin(tip);
+        // Before the margin ends, at its last block: not past it.
+        let before = at(7_000);
+        assert_eq!((before.deadline, before.left), (10_000, 3_000));
+        assert_eq!((before.safe_by, before.past), (Some(7_966), false));
+        assert!(!at(7_966).past);
+        // After it, the deadline still ahead: past the margin, time left.
+        let after = at(7_967);
+        assert_eq!((after.left, after.past), (2_033, true));
+        // At and after the deadline: none left.
+        assert_eq!(at(10_000).left, 0);
+        assert_eq!(at(10_500).left, 0);
+        // A margin that never fits is past from the start.
+        let short = Safety::new(100, 12, 2_016, 6, 144, None).request_margin(0);
+        assert_eq!((short.safe_by, short.past, short.left), (None, true, 100));
     }
 
     #[test]

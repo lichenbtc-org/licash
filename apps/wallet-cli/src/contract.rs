@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use licash_contracts::holder::recovery::{self, Recovery};
-use licash_contracts::holder::{self, Ask, Contract, Node};
+use licash_contracts::holder::{self, safety, Ask, Contract, Node};
 use licash_transport::Http;
 use licash_wallet::{Blocks as _, Wallet};
 use serde_json::json;
@@ -802,8 +802,48 @@ pub async fn force_close(
         }
     }
     let forced = recovery::force_close_with(wallet, &chain, path, &id, rate, trial).await?;
-    show(json, recovery_json(&forced), recovery_line(&forced));
+    // Told after it is done, and only if it can be: a warning, no refusal.
+    let exit_margin = holder::exit::consent(path)
+        .ok()
+        .flatten()
+        .map_or(0, |c| c.exit_margin);
+    let margin = recovery::request_margin(wallet, &chain, path, &id, exit_margin)
+        .await
+        .map_err(|e| eprintln!("warning: no request deadline to tell: {e:#}"))
+        .ok();
+    let mut value = recovery_json(&forced);
+    let mut text = recovery_line(&forced);
+    if let Some(margin) = margin {
+        value["request_deadline"] = margin.deadline.into();
+        value["request_blocks_left"] = margin.left.into();
+        value["safe_margin_ends"] = margin.safe_by.into();
+        value["past_safe_margin"] = margin.past.into();
+        for line in margin_lines(&margin) {
+            text.push('\n');
+            text.push_str(&line);
+        }
+    }
+    show(json, value, text);
     Ok(())
+}
+
+/// What a forced close is told of its time: the block its request must
+/// confirm by, and, past her margin, a warning that it may not.
+fn margin_lines(margin: &safety::RequestMargin) -> Vec<String> {
+    let (by, left) = (margin.deadline, margin.left);
+    let blocks = if left == 1 { "block" } else { "blocks" };
+    let mut lines = vec![format!(
+        "Its request must confirm by block {by} ({left} {blocks} left)."
+    )];
+    if margin.past {
+        let at = margin
+            .safe_by
+            .map_or_else(String::new, |by| format!(" (block {by})"));
+        lines.push(format!(
+            "Past the safe margin{at}: it may not confirm in time; raise the fee if asked."
+        ));
+    }
+    lines
 }
 
 /// Close contract `id` early with its hub, cooperatively: the wallet's
@@ -1030,6 +1070,28 @@ mod tests {
 
     /// A hub's range priced past what a u64 holds: shown at the most,
     /// never overflowed.
+    #[test]
+    fn a_forced_close_says_when_its_request_must_confirm_and_warns_past_the_margin() {
+        let before = safety::Safety::new(10_000, 12, 2_016, 6, 144, None).request_margin(7_000);
+        assert_eq!(
+            margin_lines(&before),
+            ["Its request must confirm by block 10000 (3000 blocks left)."]
+        );
+        let after = safety::Safety::new(10_000, 12, 2_016, 6, 144, None).request_margin(9_999);
+        assert_eq!(
+            margin_lines(&after),
+            [
+                "Its request must confirm by block 10000 (1 block left).",
+                "Past the safe margin (block 7966): it may not confirm in time; raise the fee if asked."
+            ]
+        );
+        let short = safety::Safety::new(100, 12, 2_016, 6, 144, None).request_margin(0);
+        assert_eq!(
+            margin_lines(&short)[1],
+            "Past the safe margin: it may not confirm in time; raise the fee if asked."
+        );
+    }
+
     #[test]
     fn a_contract_opened_under_risc_zero_says_which_release_recovers_it() {
         let mut c = Contract {

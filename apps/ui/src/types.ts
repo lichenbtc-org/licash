@@ -593,6 +593,11 @@ export interface Recovery {
   received: number | null;
   fold: string | null;
   fee_capped: boolean;
+  /** What a forced close just made says of its time, absent for one listed: the last block its request may confirm in, the blocks left to it, the last block of its planned margin, and whether the chain is past it. */
+  request_deadline?: number | null;
+  request_blocks_left?: number | null;
+  safe_margin_ends?: number | null;
+  past_safe_margin?: boolean;
 }
 
 export interface DisputeTrial {

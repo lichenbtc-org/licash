@@ -118,6 +118,24 @@ pub struct Recovery {
     /// pays: on once she allows more ([`Wallet::allow_publication_fee`]).
     #[cfg_attr(feature = "native", uniffi(default = false))]
     pub fee_capped: bool,
+    /// What a forced close just made says of its time, none for one listed
+    /// ([`force_close`]): the last block its request may confirm in, the
+    /// blocks left to it, the last block of the margin it is planned
+    /// within (none if that never fits), and whether the chain is past
+    /// that margin, so that the request may not confirm in time. A
+    /// warning: the deadline alone gates a forced close.
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    pub request_deadline: Option<u32>,
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    pub request_blocks_left: Option<u32>,
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    pub safe_margin_ends: Option<u32>,
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = false))]
+    pub past_safe_margin: bool,
 }
 
 /// Where a forced close, or a close on a fold of her claim, stands.
@@ -202,6 +220,10 @@ pub fn shown(r: &recovery::Recovery) -> Recovery {
         received: r.received,
         fold: txid(r.fold),
         fee_capped: r.fee_capped,
+        request_deadline: None,
+        request_blocks_left: None,
+        safe_margin_ends: None,
+        past_safe_margin: false,
     }
 }
 
@@ -466,7 +488,28 @@ pub async fn force_close<T: Transport, C: holder::Chain>(
         .await
         .map_err(failed)?;
     tracing::warn!(id = %hex::encode(id), stage = forced.stage.as_str(), "contract forced closed");
-    Ok(shown(&forced))
+    // Told after it is done, and only if it can be: a warning, no refusal.
+    let exit_margin = super::exits::consent(wallet.path())
+        .ok()
+        .flatten()
+        .map_or(super::exits::DEFAULT_EXIT_MARGIN, |c| c.exit_margin);
+    let margin = recovery::request_margin(wallet, chain, wallet.path(), &id, exit_margin)
+        .await
+        .map_err(|e| tracing::warn!("no request deadline to tell: {e:#}"))
+        .ok();
+    Ok(shown_with(&forced, margin))
+}
+
+/// `shown`, with the time its request has, if told ([`force_close`]).
+fn shown_with(r: &recovery::Recovery, margin: Option<holder::safety::RequestMargin>) -> Recovery {
+    let mut shown = shown(r);
+    if let Some(margin) = margin {
+        shown.request_deadline = Some(margin.deadline);
+        shown.request_blocks_left = Some(margin.left);
+        shown.safe_margin_ends = margin.safe_by;
+        shown.past_safe_margin = margin.past;
+    }
+    shown
 }
 
 /// Contract `id` (in hex) closed early with its hub, cooperatively, through
@@ -661,6 +704,47 @@ impl Wallet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forced_close_of_an_older_core_reads_without_the_time_its_request_has() {
+        let listed = Recovery {
+            id: "00".repeat(32),
+            stage: RecoveryStage::Claimed,
+            irrevocable: false,
+            claimed: 5,
+            notes: 1,
+            request: None,
+            publication: None,
+            timeout: None,
+            sweep: None,
+            next_at: None,
+            error: None,
+            response: None,
+            deadline: None,
+            proved: false,
+            assertion: None,
+            payout: None,
+            corrected: None,
+            received: None,
+            fold: None,
+            fee_capped: false,
+            request_deadline: None,
+            request_blocks_left: None,
+            safe_margin_ends: None,
+            past_safe_margin: false,
+        };
+        // As an older core wrote it, without them: none, not a refusal.
+        let mut json = serde_json::to_value(&listed).unwrap();
+        for key in [
+            "request_deadline",
+            "request_blocks_left",
+            "safe_margin_ends",
+            "past_safe_margin",
+        ] {
+            json.as_object_mut().unwrap().remove(key);
+        }
+        assert_eq!(serde_json::from_value::<Recovery>(json).unwrap(), listed);
+    }
 
     #[test]
     fn an_explorers_rates_read_as_its_least_and_its_hours() {

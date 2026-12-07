@@ -819,6 +819,22 @@ pub async fn force_close_with<T: Transport, C: Chain>(
         .await?;
     view(&store.recovery(id)?.context("given up")?)
 }
+/// How much time forcing contract `id` closed now has, for the apps to
+/// tell her at the call: the request's deadline, which alone gates it
+/// ([`force_close_with`]), and the margin her exit plans before it, of
+/// `exit_margin` blocks, as the automatic forced closes keep. A warning,
+/// never a refusal.
+pub async fn request_margin<T: Transport, C: Chain>(
+    wallet: &Wallet<T>,
+    chain: &C,
+    wallet_file: &std::path::Path,
+    id: &[u8; 32],
+    exit_margin: u32,
+) -> Result<super::safety::RequestMargin> {
+    let tip = chain.height().await.map_err(|e| anyhow!(e))?;
+    let terms = (exit_margin, super::exit::TIMEOUT_SLACK);
+    Ok(super::safety::of(wallet, wallet_file, id, tip, terms.0, terms.1)?.request_margin(tip))
+}
 pub async fn advance<T: Transport, C: Chain>(
     wallet: &Wallet<T>,
     chain: &C,

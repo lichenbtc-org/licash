@@ -179,6 +179,13 @@ describe("the end of an action", () => {
     ]);
     expect(saysOf("add_hub", {}, {})).toBeNull();
   });
+  test("a forced close says when its request must confirm, and warns past the margin, in Android's words", () => {
+    const forced = { claimed: 80_000, request_deadline: 10_000, request_blocks_left: 3_000 };
+    expect(saysOf("force_close_contract", {}, forced)).toBe("Forcing closed: 80,000 sat claimed onchain. Its request must confirm by block 10000 (3000 blocks left).");
+    expect(saysOf("force_close_contract", {}, { ...forced, request_blocks_left: 1, past_safe_margin: true })).toBe(
+      "Forcing closed: 80,000 sat claimed onchain. Its request must confirm by block 10000 (1 block left). Past the safe margin: it may not confirm in time; raise the fee if asked.",
+    );
+  });
   test("a call that failed says nothing over the screen (the sheet has it)", async () => {
     const said: string[] = [];
     const stop = onTold((t) => void said.push(t.text));

@@ -2232,7 +2232,12 @@ class Engine(context: Context) {
             try {
                 val forced = local { it.forceCloseContract(GoChain(light), id, trial) }
                 AppLog.info("contract $id forced closed: ${forced.stage}, ${forced.claimed} sat claimed")
-                notices.tryEmit(Event("Forcing closed: ${sat(forced.claimed)} claimed onchain"))
+                // What the core says of its request's time, if it did (outcomes.ts, the same words): a warning, no refusal.
+                val by = forced.requestDeadline
+                val left = forced.requestBlocksLeft
+                val time = if (by != null && left != null) ". Its request must confirm by block $by ($left ${if (left == 1u) "block" else "blocks"} left)." else ""
+                val late = if (time.isNotEmpty() && forced.pastSafeMargin) " Past the safe margin: it may not confirm in time; raise the fee if asked." else ""
+                notices.tryEmit(Event("Forcing closed: ${sat(forced.claimed)} claimed onchain$time$late"))
                 Result.success(Unit)
             } catch (e: Exception) {
                 AppLog.warn("forcing contract $id closed", e)

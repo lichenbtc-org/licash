@@ -639,6 +639,14 @@ anchor and that coin, at the chain's estimate for the blocks left before
 the hub's payout becomes valid, made again at a higher rate while it is in
 no block, and paying at most what the challenge wins.
 
+Once it is done, `contract force-close` says by which block the request must
+confirm and how many blocks are left (in `--json`: `request_deadline`,
+`request_blocks_left`, `safe_margin_ends`, `past_safe_margin`). Past the
+margin the wallet plans a forced close within (the hub's window to answer and a
+timeout's slack, plus the consented exit margin, none without consent), it
+warns that the request may not confirm in time. A warning only: the request's
+deadline alone refuses a forced close.
+
 To try a dispute on a test network (refused on Bitcoin's, and only as a
 forced close starts), `contract force-close` takes three switches:
 

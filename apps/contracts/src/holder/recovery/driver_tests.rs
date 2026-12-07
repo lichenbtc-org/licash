@@ -639,6 +639,34 @@ async fn a_commitment_and_its_publication_after_a_confirmed_request_go_as_a_pack
     assert_eq!(progressed[0].error, None, "{progressed:?}");
 }
 
+/// A manual forced close is told how many blocks it has to the request
+/// deadline and whether it is past her margin, and refused nothing for it.
+#[tokio::test]
+async fn a_forced_close_is_told_its_margin_to_the_request_deadline() {
+    let w = World::new();
+    let deadline = w.holder.signed().unwrap().base.parts().graph.request_height;
+    let file = w.dir.path().join("wallet.sqlite");
+    let (wallet, chain, file, id) = (&w.wallet, &w.chain, &file, &w.id);
+    let margin = |exit_margin| async move {
+        request_margin(wallet, chain, file, id, exit_margin)
+            .await
+            .unwrap()
+    };
+    // A margin of none: past only after the hub's window and a timeout's
+    // slack before the deadline.
+    let early = margin(0).await;
+    assert_eq!((early.deadline, early.left), (deadline, deadline));
+    assert!(!early.past && early.safe_by.is_some_and(|by| by < deadline));
+    // One longer than the contract: never fits, past at once, and more
+    // time left all the same.
+    let long = margin(deadline).await;
+    assert_eq!((long.safe_by, long.past, long.left), (None, true, deadline));
+    // The tip past the margin, not past the deadline.
+    w.chain.to(early.safe_by.unwrap() + 1);
+    let late = margin(0).await;
+    assert!(late.past && late.left > 0 && late.left < early.left);
+}
+
 /// A chain that takes no package gets each in turn as ever: R's refusal
 /// told, the rest still sent.
 #[tokio::test]
