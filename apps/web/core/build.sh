@@ -9,6 +9,13 @@ if ! actual=$(wasm-bindgen --version) || [ "$actual" != "wasm-bindgen $version" 
     exit 1
 fi
 
+# The commit an exported log says it was built from (as the About page's):
+# left unset where there is no git or repository, which is no failure.
+if [ -z "${LICASH_REVISION:-}" ] \
+    && revision=$(git -C "$core" rev-parse --short HEAD 2>/dev/null) && [ -n "$revision" ]; then
+    export LICASH_REVISION="$revision"
+fi
+
 export CC_wasm32_unknown_unknown="${CC_wasm32_unknown_unknown:-clang}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-"$core/target"}"
 cargo build --locked --release --target wasm32-unknown-unknown --manifest-path "$core/Cargo.toml"

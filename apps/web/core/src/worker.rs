@@ -738,8 +738,8 @@ fn export_logs() -> backups::Staged {
     let state = WORKER.with_borrow(Worker::state);
     let say = |value: &Value| value.as_str().unwrap_or("none").to_owned();
     let mut text = format!(
-        "Licash web {}\n{}: {}, looked in to {}\n",
-        env!("CARGO_PKG_VERSION"),
+        "{}\n{}: {}, looked in to {}\n",
+        weblog::build_line(env!("CARGO_PKG_VERSION"), option_env!("LICASH_REVISION")),
         say(&state["network"]),
         state["chain"].as_str().unwrap_or("no chain source"),
         state["scan"]["next"]

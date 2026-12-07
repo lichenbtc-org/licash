@@ -12,6 +12,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     && test -n "$version" \
     && cargo install --locked wasm-bindgen-cli --version "=$version"
 COPY . .
+# The commit exported logs say (the context has no .git): pass
+# --build-arg LICASH_REVISION=<short hash>, else they say none.
+ARG LICASH_REVISION
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     apps/web/core/build.sh /src/apps/web/core/pkg
 

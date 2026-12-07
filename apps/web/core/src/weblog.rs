@@ -193,9 +193,38 @@ mod events {
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 pub use events::install;
 
+/// The first line of an exported log: the build that wrote it, by
+/// `version` and the commit (`LICASH_REVISION` at build time) if it has
+/// one.
+pub fn build_line(version: &str, revision: Option<&str>) -> String {
+    let revision = revision.map(str::trim).filter(|rev| !rev.is_empty());
+    format!(
+        "Licash web {version} ({})",
+        revision.unwrap_or("unknown commit")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_build_line_says_the_commit_or_that_there_is_none() {
+        assert_eq!(
+            build_line("0.0.1", Some("abc1234")),
+            "Licash web 0.0.1 (abc1234)"
+        );
+        assert_eq!(
+            build_line("0.0.1", Some(" abc1234\n")),
+            "Licash web 0.0.1 (abc1234)"
+        );
+        for none in [None, Some(""), Some("  \n")] {
+            assert_eq!(
+                build_line("0.0.1", none),
+                "Licash web 0.0.1 (unknown commit)"
+            );
+        }
+    }
 
     #[test]
     fn credentials_keys_and_named_secrets_are_cut_out() {
