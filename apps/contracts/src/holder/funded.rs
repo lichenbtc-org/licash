@@ -15,7 +15,10 @@ use crate::{FundedIssued, FUNDED};
 /// Ask the hub of each contract in `store` whose funded notes her wallet
 /// has not received for them, at `tip`: of one whose F is buried and
 /// which she neither forced closed nor folded. Those received are kept
-/// as such; a hub not issuing yet is asked again next time.
+/// as such, and unlinked at once, as any notes received are: issued in
+/// the open, their hub would tell them apart when spent. A hub not
+/// issuing yet is asked again next time, and notes it does not unlink
+/// now are asked again by the wallet's next unlinking.
 pub(super) async fn collect<T: Transport>(wallet: &Wallet<T>, store: &Store, tip: u32) {
     let ids = match store.funded_unreceived() {
         Ok(ids) => ids,
@@ -34,6 +37,7 @@ pub(super) async fn collect<T: Transport>(wallet: &Wallet<T>, store: &Store, tip
             return;
         }
     };
+    let mut received = false;
     for c in contracts.iter().filter(|c| ids.contains(&c.id)) {
         let forced = store.recovery(&c.id).map(|r| r.is_some());
         if c.fate != Some(Fate::Live) || c.folded.is_some() || !matches!(forced, Ok(false)) {
@@ -41,9 +45,17 @@ pub(super) async fn collect<T: Transport>(wallet: &Wallet<T>, store: &Store, tip
         }
         let id = crate::hex_id(&c.id);
         match collect_one(wallet, store, &c.id, &c.hub, tip).await {
-            Ok(true) => tracing::info!(%id, funded = c.funded, "her funded notes received"),
+            Ok(true) => {
+                tracing::info!(%id, funded = c.funded, "her funded notes received");
+                received = true;
+            }
             Ok(false) => {}
             Err(e) => tracing::info!(%id, "her funded notes not received yet: {e:#}"),
+        }
+    }
+    if received {
+        if let Err(e) = wallet.unlink().await {
+            tracing::info!("her funded notes stay linked for now: {e}");
         }
     }
 }

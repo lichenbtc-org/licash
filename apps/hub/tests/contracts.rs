@@ -7684,6 +7684,13 @@ async fn a_holder_funds_part_of_her_contract_and_is_issued_its_notes_once_f_is_b
     let issued = licash_contracts::FundedIssued::decode(&again.body)?;
     let lock = hub.locked(&licash::spend::ProposalId::from_bytes(issued.lock))?;
     ensure!(lock.settled == Some(licash_hub::Settled::Pay));
+    // Unlinked as they came, as any notes received: issued in the open,
+    // their hub would tell them apart when spent.
+    let made = wallet.operation_notes(&hex::encode(issued.lock))?.made;
+    ensure!(
+        !made.is_empty() && (made.iter()).all(|n| n.unlinked == licash_wallet::Unlinking::Unlinked),
+        "{made:?}"
+    );
     holder::resume(&wallet, &chain, &mine.join("wallet.sqlite")).await?;
     let held = sat(wallet.balance()?.iter().map(|b| b.available).sum());
     ensure!(held == u64::from(funded), "{held}");

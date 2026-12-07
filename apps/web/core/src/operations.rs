@@ -217,7 +217,9 @@ pub async fn receive(wallet: &WebWallet, payment: &str, trust: bool) -> Result<A
         }
         received => received?,
     };
-    let _ = wallet.unlink().await;
+    if let Err(error) = wallet.unlink().await {
+        tracing::info!(%error, "notes received stay linked for now");
+    }
     Ok(received_activity(
         &received,
         wallet.payment_note(&received.id)?.as_ref(),
@@ -559,6 +561,12 @@ pub async fn round(wallet: &WebWallet, nostr: &Nostr, relearn: bool) -> Round {
             looked.relays = answered.relays;
         }
         Err(error) => errors.push(error.to_string()),
+    }
+    // Every note left linked, as the Android core's resume: a payment's
+    // change, a contract's funded notes, and those a hub did not answer
+    // for before.
+    if let Err(error) = wallet.unlink().await {
+        tracing::info!(%error, "notes stay linked for now");
     }
     // Payments owed mailboxes that no relay took yet, or that their payees
     // did not collect from hubs in time (the wallet's own records say which).
