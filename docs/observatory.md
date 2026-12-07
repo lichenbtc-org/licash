@@ -215,9 +215,12 @@ the Moves page.
 
 A swap is quoted at a few providers at random until one agrees to its
 limits: a fee of 1% and 100 sat, and a margin (how long the notes stay
-locked if the provider never pays) of 210 blocks or twelve hours of blocks,
-whichever is more, so that on a network of 30 second blocks a provider asking
-for 482 is not refused for a few hours of a few thousand sat.
+locked if the provider never pays) of what the hub swapped to forces on a
+provider and 72 blocks more, a week at most, as a wallet allows; on a
+network of quick blocks, twelve hours of blocks if more, so that on a
+network of 30 second blocks a provider asking for 482 is not refused for a
+few hours of a few thousand sat. A lock paying an invoice may keep its
+notes 210 blocks, or twelve hours of blocks if more.
 
 Moves are made one at a time, and each costs what the wallet holds less
 after it: fees, and anything lost. Only services answering are used (see

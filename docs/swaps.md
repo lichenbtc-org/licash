@@ -492,6 +492,16 @@ preimage, whatever the hub announces after the lock. Swaps, receipts and
 deposits under way keep the expiries they were made with, and their alert
 comes no later than before.
 
+A usual wallet allows a provider's lock to expire what the hub swapped to
+forces before its own (that hub's depth, reaction and window) and 72
+blocks more, a week at most: 225 blocks at a hub of the usual terms, where
+a provider of the defaults needs 200, or 206 under contracts (whose span
+adds the publication window). The provider's own part, `--confirm`,
+`--margin` and two blocks, is 47 by default. Should it take more than
+those 72 blocks with the span its contracts add, usual wallets refuse its
+swaps to that hub: the operator is alerted, once per hub until it fits
+again.
+
 An operator running a hub may trust it not to keep a preimage from its own
 provider: `--trust-hub URL=SAT` (repeated, or comma separated in
 `LICASH_SWAPS_TRUST_HUB`) has the provider lock there, for swaps, receipts
