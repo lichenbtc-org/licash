@@ -778,9 +778,16 @@ fn the_hub_proves_the_same_of_a_spend_cited_by_its_signatures() {
 #[test]
 fn her_request_must_be_signed_under_the_keys_base_binds() {
     let keys = keys();
-    let (f, spent) = stale();
+    // A claim whose E has a digit of 15 to sign, as about 98 in 100 do: E
+    // follows from the issuer's keys, which are random.
+    let ((f, spent), witness) = std::iter::repeat_with(stale)
+        .map(|(f, spent)| {
+            let (_, witness) = signed_request(3, &f.e, f.b);
+            ((f, spent), witness)
+        })
+        .find(|(_, witness)| witness.iter().any(|i| i.as_slice() == [15]))
+        .unwrap();
     let journal = contract(&f.base).journal();
-    let (_, witness) = signed_request(3, &f.e, f.b);
     let x = signed_exit(&f.base, &witness, &f.bytes, 64);
     let signed = input(&f.base, x.clone(), vec![spent.clone()]);
     assert_eq!(check(&signed).unwrap(), journal);
