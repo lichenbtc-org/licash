@@ -11,18 +11,21 @@ under a Jetpack Compose UI.
 With no wallet, the app opens on a five-slide tour, skippable, that tells
 Licash with gold: bitcoin is gold in a vault, too slow, costly and public
 to pay a baker with, so people pay with ecash tokens a hub (a vault
-company) issues, alone only its promise; Licash tokens come with the
-user's own vault (a contract) of real bitcoin, redeemed for sure; and that
-vault protects her tokens: she chooses how much, locks bitcoin in it, her
+company) issues, alone only its promise; Licash tokens come with your own
+vault ("Licash tokens come with your own vault"), which in Bitcoin is a
+contract ("In Bitcoin, that vault is a contract: ...") of real bitcoin,
+redeemed for sure; and that contract protects her tokens ("Your contract
+protects your tokens"): she chooses how much, locks bitcoin in it, her
 hub can add its own, and her tokens are protected up to that amount (said
 as what it protects, so what is beyond it is plainly not, and never as
-insurance, which pays at an insurer's discretion, not for sure).
+insurance, which pays at an insurer's discretion, not for sure). The vault
+is only the tour's gold analogy: everywhere else it is a contract.
 Its last slide creates or restores the wallet (and picks a test network,
 "Use mainnet" going back). It never shows for a wallet already there.
-Settings replays it as "How Licash works", ending on "Guide me to a vault"
-while no vault is opening or protecting, which sets a vault up as below
-even for a wallet in use, until a vault asked for since protects or "Hide
-guide" is tapped. With a vault already, it ends on "Done" alone. The pictures are drawn
+Settings replays it as "How Licash works", ending on "Guide me to a contract"
+while no contract is opening or protecting, which sets a contract up as below
+even for a wallet in use, until a contract asked for since protects or "Hide
+guide" is tapped. With a contract already, it ends on "Done" alone. The pictures are drawn
 in Compose, the same shapes in the dark and light themes.
 
 A new wallet is then set up a screen at a time, with nothing else on the
@@ -36,36 +39,36 @@ screen (`ui/Setup.kt`), in Home's place:
    the wallet holds something.
 2. **Choose a hub.** On a network with recommended hubs (Mutinynet only,
    for now), each is asked what it says of itself: the first with room
-   for a vault is "Recommended" and added in a tap, one saying it has
+   for a contract is "Recommended" and added in a tap, one saying it has
    none (`full`, or its wallet funding none: see [the hub](hub.md)) is
-   grayed, with why, and still usable ("Use it anyway": a vault funded
+   grayed, with why, and still usable ("Use it anyway": a contract funded
    whole by its holder opens there). A hub saying nothing of it, as hubs
    of earlier versions, reads as having room. "Choose another", or a
    failure, lists the hubs announced on Nostr, those with no room grayed
    too, and takes one by its address; the back gesture returns to those
    recommended. None found says "No hubs available".
-3. **Fund.** "Send at least 50,000 sat. It opens your vault and covers its
+3. **Fund.** "Send at least 50,000 sat. It opens your contract and covers its
    reserve and fees.": one figure at every hub; under it, from the first
    hub's live terms, where it goes ("Of 50,000 sat, about 40,000 sat joins
    your balance: about 15,000 sat to spend and 25,000 sat in reserve until
-   the vault ends", then the flat opening fee, so sending more puts more of
+   the contract ends", then the flat opening fee, so sending more puts more of
    it into the balance); folded under "How much to
-   send", a bit more than she expects to spend, the vault sized by the
+   send", a bit more than she expects to spend, the contract sized by the
    deposit, room to swap some out later to receive more; the address as a
    QR code with a copy button, and where it stands (Waiting, Seen, In a block,
-   Opening vault, Ready), the marks joined by a line. One block is all a
+   Opening contract, Ready), the marks joined by a line. One block is all a
    deposit is said to need, and "In a block" is done once reached; how
    deep it is is under "Details". Nothing opens without a tap: "Open your
-   vault" is under "In a block", disabled until then. With notes held
+   contract" is under "In a block", disabled until then. With notes held
    already, more than a hub's reserve and opening fee, the page leads with
    "Use your balance" instead, the address folded under "Send bitcoin
    instead": the hub's page opens on its protection, paid from the notes
-   (a swap provider pays the vault's coin out to the wallet, and the vault
-   opens on it by itself once it confirms, as "Opening vault"). Home's
-   card for notes not protected says the same while no vault is open.
-4. **Open your vault.** The offer on a page of its own, what it is for
+   (a swap provider pays the contract's coin out to the wallet, and the contract
+   opens on it by itself once it confirms, as "Opening contract"). Home's
+   card for notes not protected says the same while no contract is open.
+4. **Open your contract.** The offer on a page of its own, what it is for
    in sight, its exact protected amount under More. A hub refusing for
-   want of room says "This hub can't open new vaults right now" and offers
+   want of room says "This hub can't open new contracts right now" and offers
    another hub. "If the hub goes silent", under More, says how long the
    money may take to come back onchain, the sum of the recovery windows the
    hub chose: quiet up to a week, tinted toward the error color up to two,
@@ -77,23 +80,23 @@ screen (`ui/Setup.kt`), in Home's place:
    protected amount, what goes into the balance and its hub, kept in
    sight until it protects.
 6. **Ready.** Said once, with a check drawn and a haptic, and what joined
-   the balance to spend beside the reserve, in it too, held until the vault
+   the balance to spend beside the reserve, in it too, held until the contract
    ends. Shown at once
    from wherever she is, but Send or Receive, where a line at the top says
-   "Your vault is ready" instead. A vault opened without the guide, seen
+   "Your contract is ready" instead. A contract opened without the guide, seen
    turning on while the app is open, is said the same on a page of its own.
 
 "Not now" (and the back gesture) leaves for Home, whose step card ("Set up
-your vault", where it stands) leads back. A wallet in use is never set up
+your contract", where it stands) leads back. A wallet in use is never set up
 unasked: one with a hub that holds or ever paid with notes goes to Home as
 before, and so does every wallet of an earlier version past its first
 funding. Send is grayed while there is nothing to send (no balance and no
-vault) and, tapped, leads to the funding with why. Receive says, under
-what is paid into a hub with no vault, "No vault yet: what you receive is
+contract) and, tapped, leads to the funding with why. Receive says, under
+what is paid into a hub with no contract, "No contract yet: what you receive is
 held by your hub, not protected.", each time.
 
 Progress is felt and seen: a haptic and a check drawn when the wallet is
-made, its words shown, a hub chosen, a deposit seen, the vault opening and
+made, its words shown, a hub chosen, a deposit seen, the contract opening and
 ready; money in, on any screen, is said from the top with a check and a
 haptic, and a tap on it opens its line of the history (the history, for
 several coins at once), as does a tap on what Receive says it received.
@@ -125,13 +128,13 @@ result has "See progress", opening the payment's details (a code waiting
 for a swap opens that swap), as the history does later.
 Amounts in notes are shown, and typed, in sat with up to three decimals
 (`12,345.5 sat`), as hubs count them to the millisatoshi; amounts on
-Bitcoin, and a vault's cap and price, in whole sats.
-The step is, the most pressing first: setting up the first vault, above; the offer
-for bitcoin that arrived; bitcoin no vault is offered for, to add; saving
+Bitcoin, and a contract's cap and price, in whole sats.
+The step is, the most pressing first: setting up the first contract, above; the offer
+for bitcoin that arrived; bitcoin no contract is offered for, to add; saving
 the recovery words of a wallet made here, once it holds something (a
 wallet restored, or of an earlier version, is never asked); renewing a
-vault ending within two weeks of blocks, unless another at its hub takes
-over; protecting what a hub holds beyond its vaults. The rest waits behind a tap: where the money
+contract ending within two weeks of blocks, unless another at its hub takes
+over; protecting what a hub holds beyond its contracts. The rest waits behind a tap: where the money
 is behind the balance (a page for each hub, to cash out and protect, and
 one for what is on Bitcoin), the history behind Activity (or a swipe up),
 and behind its chart button Stats, what the history came to, what a payment
@@ -176,27 +179,27 @@ back while another serves them, and each of them learns how far the
 wallet has looked, as the one asked alone did before.
 
 Protection is offered for a coin at a trusted hub that takes it whole in
-the smallest vault it fills, its fee and interest (not its reserve, which
-stays hers, in the balance) no more than half the coin: the largest vault first, then the
+the smallest contract it fills, its fee and interest (not its reserve, which
+stays hers, in the balance) no more than half the coin: the largest contract first, then the
 cheapest. Home says when bitcoin paid to the wallet waits outside the
 balance and no protection is offered for it ("N sat onchain", its card's
 button "See it"), and why, as far as the wallet found: none of its hubs
-opens vaults, each has one of hers already (or one still closing), the
-coin is too little for the least vault, a vault would cost more than half
-of it, no vault takes it whole, or the best hub did not answer. Before the
+opens contracts, each has one of hers already (or one still closing), the
+coin is too little for the least contract, a contract would cost more than half
+of it, no contract takes it whole, or the best hub did not answer. Before the
 wallet has looked (after a start, until it has caught up with Bitcoin), it
 gives no reason. It
 opens the page for what is on Bitcoin, which says the same and lists each
-hub's protection to open ("See what a vault costs there"); "Add without
+hub's protection to open ("See what a contract costs there"); "Add without
 protection" says under it that the largest coin moves to the hub whole,
-with no vault to recover it. That page is always one tap from the balance: its row says "Add it
+with no contract to recover it. That page is always one tap from the balance: its row says "Add it
 to your balance, protected or not" while bitcoin is held and nothing is
 being added, and the Bitcoin address in Receive points there. A payment that finds too little to pay with, in notes or none, while
 bitcoin is held or coming, says so in plain words and offers to fix it:
-"Add to balance, protected" opens a vault for it first, whenever a hub
+"Add to balance, protected" opens a contract for it first, whenever a hub
 opening them takes a coin held (offered unasked, or asked there and then),
 and "Add without protection", folded under More (or "Add to balance" with
-no vault to open), moves the largest coin in; a coin still on its way gets no button, and with
+no contract to open), moves the largest coin in; a coin still on its way gets no button, and with
 nothing held, Receive. While protection is being set up, Home says
 so instead of how much is protected.
 
@@ -489,7 +492,7 @@ details who paid: a contact, or a code to save as one. A payment made to a
 contact's wallet, or by one whose shared code is a contact's, says "To" or
 "From" that contact on its line.
 
-A contract is three lines of the history: "Vault", its price paid on
+A contract is three lines of the history: "Contract", its price paid on
 Bitcoin, its details splitting it into the cost and the reserve ("Reserve,
 stays yours", read from its stored terms), listed from the start of its opening ("Being set up" while it is
 opened, Home showing its steps instead, then confirming until its funding
@@ -497,7 +500,7 @@ is in a block; failed with why if given up before its funding was signed,
 nothing taken, or if its funding can never confirm); "From onchain, protected", the rest of the coin it took, issued back
 as notes once its funding confirmed (the earliest receipt at its hub of
 exactly that amount after it began, as nothing kept says which), rather
-than a payment received; and "Vault closed", what it paid back to the
+than a payment received; and "Contract closed", what it paid back to the
 wallet's Bitcoin (closed early with the hub, or forced closed), from the
 contract at its hub, rather than a coin received. The move set up to take
 its reserve back as notes when it closes is no line until a close pays it.
