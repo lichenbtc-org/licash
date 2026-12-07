@@ -142,6 +142,9 @@ struct Worker {
     deploy_cdn: Option<Named>,
     cdn: Option<Named>,
     filters: Option<Arc<Filters>>,
+    /// What the chain source's mempool listed for the wallet, kept across
+    /// slices.
+    relayed: Arc<esplora::Relayed>,
     // The first block the wallet looked in for payments, kept in the
     // settings file once known.
     birthday: Option<u32>,
@@ -1225,8 +1228,11 @@ async fn scan_step() -> bool {
     if wallet.hubs().map_or(true, |hubs| hubs.is_empty()) {
         return false;
     }
-    let filters = WORKER.with_borrow_mut(Worker::filters);
-    let chain = Esplora::new(base, wallet.network(), Fetch).with_filters(filters);
+    let (filters, relayed) =
+        WORKER.with_borrow_mut(|worker| (worker.filters(), worker.relayed.clone()));
+    let chain = Esplora::new(base, wallet.network(), Fetch)
+        .with_filters(filters)
+        .with_relayed(relayed);
     let mut looked = WORKER.with_borrow_mut(|worker| std::mem::take(&mut worker.refunds_looked));
     let slice = slice_of(&wallet, &chain, (birthday, checked), &mut looked).await;
     let (learned, times) = match slice {

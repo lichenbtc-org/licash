@@ -15,7 +15,7 @@ use std::{
 #[cfg(test)]
 use bitcoin::consensus::serialize;
 use bitcoin::{block::Header, consensus::deserialize, hashes::Hash};
-use bitcoin::{Address, Block, BlockHash, FeeRate, Network, ScriptBuf, Transaction};
+use bitcoin::{Address, Block, BlockHash, FeeRate, Network, ScriptBuf, Transaction, Txid};
 use futures_util::future::join_all;
 use licash::spend::ChainProfile;
 use licash_wallet::{Blocks, Response, Transport};
@@ -72,6 +72,35 @@ const MAX_SHORT: usize = 1 << 20;
 /// The most transactions one address's mempool lists, an Esplora's own
 /// bound being 50.
 const MAX_MEMPOOL: usize = 50;
+
+/// The most transactions of a mempool kept ([`Relayed`]).
+const MAX_RELAYED: usize = 256;
+
+/// The transactions a mempool listed for the wallet's addresses, kept from
+/// one slice to the next by txid, which names each: one waiting for a block
+/// is fetched once, not each time its address is asked after.
+#[derive(Default)]
+pub struct Relayed(Mutex<HashMap<Txid, Transaction>>);
+
+impl Relayed {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Txid, Transaction>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn get(&self, txid: &Txid) -> Option<Transaction> {
+        self.lock().get(txid).cloned()
+    }
+
+    fn keep(&self, tx: &Transaction) {
+        let mut kept = self.lock();
+        if kept.len() >= MAX_RELAYED {
+            kept.clear();
+        }
+        kept.insert(tx.compute_txid(), tx.clone());
+    }
+}
 
 /// `url` as the base of an Esplora's API: `esplora+` as the desktop app
 /// names one is optional; http or https, with no credentials.
@@ -142,6 +171,7 @@ pub struct Esplora<W> {
     /// A block-dn server's filters, to read a block only on a match: none,
     /// and every block is read whole.
     filters: Option<Arc<Filters>>,
+    relayed: Arc<Relayed>,
 }
 
 #[derive(Deserialize)]
@@ -163,7 +193,15 @@ impl<W: Wire> Esplora<W> {
             wire,
             cache: Mutex::new(Cache::default()),
             filters: None,
+            relayed: Arc::default(),
         }
+    }
+
+    /// Keep the transactions its mempool lists in `relayed`, beyond this
+    /// slice.
+    pub fn with_relayed(mut self, relayed: Arc<Relayed>) -> Self {
+        self.relayed = relayed;
+        self
     }
 
     /// Read the filters of blocks from `filters` before the blocks.
@@ -461,6 +499,10 @@ impl<W: Wire> Esplora<W> {
             serde_json::from_slice(&listed).map_err(|e| format!("the mempool: {e}"))?;
         let mut txs = Vec::new();
         for pending in listed.into_iter().take(MAX_MEMPOOL) {
+            if let Some(tx) = pending.txid.parse().ok().and_then(|t| self.relayed.get(&t)) {
+                txs.push(tx);
+                continue;
+            }
             let raw = self
                 .get(&format!("tx/{}/raw", pending.txid), MAX_SHORT)
                 .await?;
@@ -473,6 +515,7 @@ impl<W: Wire> Esplora<W> {
                     pending.txid
                 ));
             }
+            self.relayed.keep(&tx);
             txs.push(tx);
         }
         Ok(txs)
@@ -1242,5 +1285,29 @@ pub mod tests {
             said.contains("HTTP 400") && said.contains("min relay fee not met"),
             "{said}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_transaction_a_mempool_lists_is_fetched_once_across_slices() {
+        let fake = Fake::new(Chain::new(2));
+        // Any address's script: a P2WSH of an empty script.
+        let script = ScriptBuf::new_p2wsh(&ScriptBuf::new().wscript_hash());
+        let tx = paying(&script, 5_000, 3);
+        fake.mempool.lock().unwrap().push(tx.clone());
+        let count = |fake: &Fake, end: &str| {
+            let asked = fake.asked.lock().unwrap();
+            asked.iter().filter(|p| p.ends_with(end)).count()
+        };
+        let relayed = Arc::new(Relayed::default());
+        for _ in 0..3 {
+            let chain = esplora(&fake).with_relayed(relayed.clone());
+            assert_eq!(chain.unconfirmed(&script).await.unwrap(), [tx.clone()]);
+        }
+        // Listed each slice, fetched once.
+        assert_eq!((count(&fake, "/txs/mempool"), count(&fake, "/raw")), (3, 1));
+        // Without what was kept, fetched again.
+        let alone = esplora(&fake);
+        assert_eq!(alone.unconfirmed(&script).await.unwrap(), [tx]);
+        assert_eq!(count(&fake, "/raw"), 2);
     }
 }
