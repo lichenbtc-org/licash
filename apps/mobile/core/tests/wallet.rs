@@ -3675,6 +3675,83 @@ fn the_coin_held_back_for_a_forced_closes_fees_is_flagged_and_still_sendable() {
 }
 
 #[test]
+fn a_phone_moves_the_one_coin_named_to_notes_not_the_largest_and_refuses_what_is_not_free() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let pay = |value: u64, n: u8| {
+        let code = alice.bitcoin_code(None).unwrap();
+        let payment = net.pay_silent(&code.text, value, n);
+        let id = payment.compute_txid();
+        net.mine(1, vec![payment]);
+        OutPoint::new(id, 0)
+    };
+    let (big, aside, small) = (pay(50_000, 1), pay(30_000, 2), pay(3_000, 3));
+    assert_eq!(scan(&alice, &light), (3, 83_000));
+    opening_at(&net.dir("alice"), &net.url, aside);
+    let one = |coin: &str| alice.move_coin_to_licash(light.clone(), coin.into());
+
+    // What is no free coin of the wallet is refused, nothing broadcast.
+    assert_eq!(invalid(one("x")), "That is not a coin of this wallet.");
+    let unknown = OutPoint::new(Txid::from_byte_array([9; 32]), 0);
+    assert_eq!(
+        invalid(one(&unknown.to_string())),
+        "That coin is not in this wallet."
+    );
+    assert_eq!(
+        invalid(one(&aside.to_string())),
+        "That coin is set aside for a contract being opened."
+    );
+    assert!(net.sent().is_empty(), "{:?}", net.sent());
+
+    // The smallest, not the largest, is the one deposited, whole and alone.
+    let moving = one(&small.to_string()).unwrap();
+    assert_eq!((moving.kind, moving.state), (Kind::Moved, State::Pending));
+    let sent = net.sent();
+    assert_eq!((sent.len(), sent[0].input.len()), (1, 1));
+    assert_eq!(sent[0].input[0].previous_output, small);
+    let moved = moving.amount_msat / 1_000;
+    assert_eq!(3_000 - moved - 100, 2 * sent[0].vsize() as u64);
+    let others = alice.sendable_coins().unwrap();
+    assert_eq!(
+        others.iter().map(|c| c.coin.clone()).collect::<Vec<_>>(),
+        [big.to_string()]
+    );
+
+    // Being moved, it is no more to move.
+    assert_eq!(
+        invalid(one(&small.to_string())),
+        "That coin is already being spent."
+    );
+}
+
+#[test]
+fn the_coin_held_back_for_a_forced_closes_fees_is_not_refused_when_named_for_a_move() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let code = alice.bitcoin_code(None).unwrap();
+    let mut coins = Vec::new();
+    for (n, value) in [(1, 150_000), (2, 120_000)] {
+        let payment = net.pay_silent(&code.text, value, n);
+        coins.push(OutPoint::new(payment.compute_txid(), 0));
+        net.mine(1, vec![payment]);
+    }
+    assert_eq!(scan(&alice, &light), (2, 270_000));
+    contract_under(&net.dir("alice"), &net.url, "{}");
+    assert_eq!(alice.balance().unwrap().fees, 120_000);
+    // The user's choice is not refused for being it: the hub, which takes
+    // 4,000 sat at most, is the one to refuse the coin of 120,000 sat, and
+    // names it, not the largest.
+    let refused = invalid(alice.move_coin_to_licash(light.clone(), coins[1].to_string()));
+    assert!(
+        refused.starts_with("a coin of 120000 sat: more than"),
+        "{refused}"
+    );
+    assert!(net.sent().is_empty(), "{:?}", net.sent());
+}
+
+#[test]
 fn a_coin_sent_is_a_line_of_the_history_pending_then_done_beside_the_coin_it_spent() {
     let net = Net::new(false);
     let light = Light::new(&net);

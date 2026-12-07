@@ -290,6 +290,57 @@ mod tests {
         assert!(matches!(&shown, Details::SentOnchain { tx, .. } if tx.height == Some(4)));
     }
 
+    /// A coin named for a move to notes is refused before any hub is asked,
+    /// in the sentences of a send; no deposit harness here, so one free to
+    /// move goes on to ask the hubs, of which this wallet trusts none.
+    #[tokio::test]
+    async fn a_coin_named_for_a_move_is_refused_unless_free_in_the_sentences_of_a_send() {
+        use crate::onchain::move_to_licash;
+        let fake = Fake::new(Chain::new(3));
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        let held = paid(&wallet, &fake, 50_000).await;
+        let chain = esplora(&fake);
+        let move_coin = |coin: String| {
+            let (wallet, chain) = (&wallet, &chain);
+            async move { move_to_licash(wallet, chain, &[], NOW, Some(&coin)).await }
+        };
+        let refused = |failure| invalid(failure);
+        let unread = move_coin("x".into()).await.unwrap_err();
+        assert_eq!(refused(unread), "That is not a coin of this wallet.");
+        let unknown = OutPoint::new(bitcoin::Txid::from_byte_array([9; 32]), 0);
+        let unheld = move_coin(unknown.to_string()).await.unwrap_err();
+        assert_eq!(refused(unheld), "That coin is not in this wallet.");
+        // A coin of the wallet's goes on to the hubs: none trusted here.
+        let free = move_coin(held.to_string()).await.unwrap_err();
+        assert!(refused(free).contains("no hub trusted takes"));
+    }
+
+    /// Nor is one a contract being opened will deposit.
+    #[cfg(feature = "vaults")]
+    #[tokio::test]
+    async fn a_coin_a_contract_being_opened_will_deposit_is_not_to_be_named_for_a_move() {
+        use crate::onchain::move_to_licash;
+        use licash_contracts::holder;
+        let fake = Fake::new(Chain::new(3));
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        let coin = paid(&wallet, &fake, 50_000).await;
+        holder::seed_contract(wallet.path(), "https://hub.test", &Default::default()).unwrap();
+        let began = holder::list(wallet.path()).unwrap()[0].created_at;
+        let file = rusqlite::Connection::open(wallet.path()).unwrap();
+        let set = "UPDATE contracts SET deposit = ?1, fate = NULL";
+        file.execute(set, [bitcoin::consensus::serialize(&coin)])
+            .unwrap();
+        let chain = esplora(&fake);
+        let named = coin.to_string();
+        let asked = move_to_licash(&wallet, &chain, &[], began + 10, Some(&named)).await;
+        assert_eq!(
+            invalid(asked.unwrap_err()),
+            "That coin is set aside for a contract being opened."
+        );
+    }
+
     /// A coin a contract being opened will deposit is not offered, nor sent.
     #[cfg(feature = "vaults")]
     #[tokio::test]

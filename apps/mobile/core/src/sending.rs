@@ -354,8 +354,9 @@ pub fn payee(to: &str, network: ChainProfile) -> Result<(Payee, String), LicashE
     Ok((address.script_pubkey().into(), address.to_string()))
 }
 
-/// The coin at `coin` if the wallet holds it free to send.
-fn free_coin<T: Transport>(
+/// The coin at `coin` (`txid:vout`) if the wallet holds it free to send or
+/// move whole: refused as invalid, in a sentence for the user, if not.
+pub fn free_coin<T: Transport>(
     wallet: &Wallet<T>,
     opening: &[OutPoint],
     coin: &str,

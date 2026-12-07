@@ -13,7 +13,7 @@ use licash_nostr::{
     Route,
 };
 use licash_transport::Http;
-use licash_wallet::{in_lane, DepositState, Lane, Msat, PaymentCode, PaymentNote};
+use licash_wallet::{in_lane, DepositState, Lane, Msat, PaymentCode, PaymentNote, SilentCoin};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
@@ -1566,6 +1566,21 @@ impl Wallet {
         self.move_keeping(chain, &self.opening_coins()?)
     }
 
+    /// [`Wallet::move_to_licash`] of the one coin `coin` (`txid:vout`, of
+    /// [`Wallet::sendable_coins`]), whole, the user's choice: so even one
+    /// cashed out to the wallet or the one held back for fees
+    /// ([`Balance::fees`]), which the user is to be told of before. Refused
+    /// as invalid, in a sentence for the user, if it is no coin of the
+    /// wallet, or one being spent or set aside for a contract being opened.
+    pub fn move_coin_to_licash(
+        &self,
+        chain: Arc<dyn ChainSource>,
+        coin: String,
+    ) -> Result<Activity, LicashError> {
+        let opening = self.opening_coins()?;
+        self.move_chosen(chain, |_| sending::free_coin(&self.wallet, &opening, &coin))
+    }
+
     /// The coins paid on Bitcoin that can be sent whole to an address, the
     /// largest first: those held free, none reserved by a move, a
     /// contract's funding or a challenge's fee, nor to be deposited by a
@@ -1763,10 +1778,32 @@ impl Wallet {
         Ok(moving)
     }
 
+    /// [`Wallet::move_chosen`] of the largest coin there is but those in
+    /// `keep`.
     fn move_keeping(
         &self,
         chain: Arc<dyn ChainSource>,
         keep: &[OutPoint],
+    ) -> Result<Activity, LicashError> {
+        self.move_chosen(chain, |least| {
+            // One coin, whole: coins are never joined, nor change left.
+            (self.wallet.silent_coins()?.into_iter())
+                .filter(|c| c.spending.is_none() && !keep.contains(&c.outpoint))
+                .max_by_key(|c| c.value)
+                .ok_or(LicashError::Insufficient {
+                    needed_msat: onchain_msat(least),
+                    available_msat: 0,
+                })
+        })
+    }
+
+    /// Move the coin `choose` picks, given the least a deposit takes, whole
+    /// and alone to notes, through the provider the market ranks first that
+    /// takes it, else a hub trusted: the move, under way.
+    fn move_chosen(
+        &self,
+        chain: Arc<dyn ChainSource>,
+        choose: impl FnOnce(u64) -> Result<SilentCoin, LicashError>,
     ) -> Result<Activity, LicashError> {
         let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
         // Through the providers announced, as the market ranks them;
@@ -1784,14 +1821,7 @@ impl Wallet {
                 ))
             }
         };
-        // One coin, whole: coins are never joined, nor change left.
-        let coin = (self.wallet.silent_coins()?.into_iter())
-            .filter(|c| c.spending.is_none() && !keep.contains(&c.outpoint))
-            .max_by_key(|c| c.value)
-            .ok_or(LicashError::Insufficient {
-                needed_msat: onchain_msat(least),
-                available_msat: 0,
-            })?;
+        let coin = choose(least)?;
         // Each hub's providers in the order the market ranks them for it.
         let providers = self.ranked_deposits(providers, coin.value)?;
         let mut moved = None;

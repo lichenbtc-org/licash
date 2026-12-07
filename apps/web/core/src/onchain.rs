@@ -424,18 +424,26 @@ pub fn opening_coins<T: Transport>(_: &Wallet<T>, _: i64) -> Result<Vec<OutPoint
     Ok(Vec::new())
 }
 
-/// Move the largest coin paid on Bitcoin, whole and alone, to notes: through
-/// the swap provider of `providers` that takes it for least, else at a hub
-/// trusted that takes deposits itself, broadcast through `chain`: the move,
-/// under way. Never a coin a vault being opened will deposit
-/// ([`opening_coins`] at `now`, in seconds).
+/// Move a coin paid on Bitcoin, whole and alone, to notes: through the swap
+/// provider of `providers` that takes it for least, else at a hub trusted
+/// that takes deposits itself, broadcast through `chain`: the move, under
+/// way. The coin `coin` (`txid:vout`) the user named, even the one held back
+/// for a forced close's fees; else the largest. Never a coin a vault being
+/// opened will deposit ([`opening_coins`] at `now`, in seconds). A coin
+/// named that is none of the wallet's free to move is refused as invalid, in
+/// a sentence for the user.
 pub async fn move_to_licash<W: Wire>(
     wallet: &Wallet<W>,
     chain: &Esplora<W>,
     providers: &[String],
     now: i64,
+    coin: Option<&str>,
 ) -> Result<Activity, Failure> {
     let opening = opening_coins(wallet, now)?;
+    let named = match coin {
+        Some(coin) => Some(licash_mobile::sending::free_coin(wallet, &opening, coin)?),
+        None => None,
+    };
     let rate = FeeRate::from_sat_per_vb(DEPOSIT_RATE).expect("a rate");
     let hubs = wallet.hubs()?;
     let mut offers = Vec::new();
@@ -459,15 +467,18 @@ pub async fn move_to_licash<W: Wire>(
         }
     };
     // One coin, whole: coins are never joined, nor change left.
-    let coin = wallet
-        .silent_coins()?
-        .into_iter()
-        .filter(|c| c.spending.is_none() && !opening.contains(&c.outpoint))
-        .max_by_key(|c| c.value)
-        .ok_or(Failure::Insufficient {
-            needed_msat: onchain_msat(least),
-            available_msat: 0,
-        })?;
+    let coin = match named {
+        Some(coin) => coin,
+        None => wallet
+            .silent_coins()?
+            .into_iter()
+            .filter(|c| c.spending.is_none() && !opening.contains(&c.outpoint))
+            .max_by_key(|c| c.value)
+            .ok_or(Failure::Insufficient {
+                needed_msat: onchain_msat(least),
+                available_msat: 0,
+            })?,
+    };
     // Each hub's providers in the order the market ranks them for the coin.
     let mut ranked = Vec::new();
     for (hub, _) in &hubs {
