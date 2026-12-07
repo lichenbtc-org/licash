@@ -481,6 +481,29 @@ export function Field(props: { label: string; children: JSX.Element; hint?: stri
   );
 }
 
+/** Whether `typed` is `word`, as a phone's keyboard may type it: capitalized, or with a space after. */
+export function typedWord(typed: string, word: string) {
+  return typed.trim().toLowerCase() === word;
+}
+
+/** Where `word` is typed before what nothing brings back: a short label, the word itself shown in the box. */
+export function WordField(props: { word: string; value: string; set: (value: string) => void; testid?: string }) {
+  return (
+    <Field label={`Type ${props.word} to confirm`}>
+      <input
+        value={props.value}
+        onInput={(e) => props.set(e.currentTarget.value)}
+        placeholder={props.word}
+        autoComplete="off"
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellcheck={false}
+        data-testid={props.testid}
+      />
+    </Field>
+  );
+}
+
 /** Folded under a word until tapped (what few ask for). */
 export function More(props: { label?: string; children: ComponentChildren }) {
   return (

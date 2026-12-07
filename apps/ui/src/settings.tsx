@@ -518,11 +518,7 @@ function Browser() {
         </div>
       </Group>
       {failure ? <Problem title="Couldn't lock" failure={failure} /> : null}
-      <Group title="Erase">
-        <div class="stack">
-          <EraseWallet />
-        </div>
-      </Group>
+      <EraseWallet />
     </>
   );
 }

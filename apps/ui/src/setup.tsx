@@ -55,7 +55,7 @@ export function StoredWallet(props: { state: HostState; page: "unlock" | "partia
         <Actions>
           <Button label="Restore with the 24 words" onClick={restore} />
         </Actions>
-        {core.caps.lock ? <Group><div class="stack"><EraseWallet /></div></Group> : null}
+        {core.caps.lock ? <EraseWallet /> : null}
       </main>
     );
   }

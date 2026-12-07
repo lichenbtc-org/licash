@@ -7,7 +7,7 @@ import { useEffect, useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useCore } from "./app";
 import { saveFile } from "./files";
-import { Button, Entry, Field, Group, Line, Problem, Say, Sheet, Toggle } from "./parts";
+import { Button, Entry, Group, Line, Problem, Say, Sheet, Toggle, typedWord, WordField } from "./parts";
 import type { Staged, Storage } from "./types";
 
 /** A size as Android's `formatShortFileSize` words it: "812 B", "1.2 MB", "34 MB". */
@@ -119,14 +119,12 @@ export function DeleteWallet() {
       {asking ? (
         <Sheet title="Delete this wallet?" close={close} busy={deleting}>
           <Say text="What it holds is lost for good, unless you saved a backup file." />
-          <Field label={`Type ${DELETE_WORD} to confirm`}>
-            <input value={typed} onInput={(e) => setTyped(e.currentTarget.value)} autoComplete="off" data-testid="delete-confirm" />
-          </Field>
+          <WordField word={DELETE_WORD} value={typed} set={setTyped} testid="delete-confirm" />
           {failure ? <Problem title="Couldn't delete the wallet" failure={failure} /> : null}
           <Button
             label={deleting ? "Deleting…" : "Delete"}
             kind="danger"
-            disabled={typed !== DELETE_WORD}
+            disabled={!typedWord(typed, DELETE_WORD)}
             onClick={async () => {
               setDeleting(true);
               // Done, the first screen shows in its place.

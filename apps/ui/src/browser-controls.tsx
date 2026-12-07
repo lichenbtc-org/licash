@@ -1,8 +1,7 @@
 import { useState } from "preact/hooks";
+import { useAction } from "./action";
 import { useCore } from "./app";
-import { failureOf } from "./core";
-import { Button, Field, Group, More, Problem } from "./parts";
-import type { Failure } from "./types";
+import { Button, Entry, Field, Group, Problem, Say, Sheet, typedWord, WordField } from "./parts";
 
 export function NotSaved() {
   return (
@@ -38,25 +37,42 @@ export function PasswordFields(props: {
   );
 }
 
+/** The word to type before the wallet is erased; the core checks it again. */
+export const ERASE_WORD = "erase";
+
+/** Erase, in a group of its own: a red row, then a sheet asking for the word (as the desktop's Delete wallet). */
 export function EraseWallet() {
   const core = useCore();
-  const [confirm, setConfirm] = useState("");
-  const [failure, setFailure] = useState<Failure | null>(null);
-  const erase = async () => {
-    setFailure(null);
-    try {
-      await core.call("erase", { confirm: "erase" });
-    } catch (e) {
-      setFailure(failureOf(e));
-    }
-  };
+  const [asking, setAsking] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [erasing, setErasing] = useState(false);
+  const { failure, run, clear } = useAction();
+  const close = () => (setAsking(false), setTyped(""), clear());
   return (
-    <More label="Erase this wallet from this browser">
-      <Field label="This deletes this browser’s wallet data, including its access to balances at hubs. Type erase to confirm.">
-        <input value={confirm} onInput={(e) => setConfirm(e.currentTarget.value)} autoComplete="off" />
-      </Field>
-      {failure ? <Problem title="Couldn't erase the wallet" failure={failure} /> : null}
-      <Button label="Erase this wallet from this browser" kind="danger" onClick={erase} disabled={confirm !== "erase"} />
-    </More>
+    <>
+      <Group>
+        <Entry title="Erase this wallet from this browser" danger onClick={() => setAsking(true)} testid="erase-wallet" />
+      </Group>
+      {asking ? (
+        <Sheet title="Erase this wallet?" close={close} busy={erasing}>
+          <Say text="This deletes this browser’s wallet data, including its access to balances at hubs." />
+          <WordField word={ERASE_WORD} value={typed} set={setTyped} testid="erase-confirm" />
+          {failure ? <Problem title="Couldn't erase the wallet" failure={failure} /> : null}
+          <Button
+            label={erasing ? "Erasing…" : "Erase"}
+            kind="danger"
+            disabled={!typedWord(typed, ERASE_WORD)}
+            onClick={async () => {
+              setErasing(true);
+              // Done, the first screen shows in its place.
+              await run(() => core.call("erase", { confirm: ERASE_WORD }));
+              setErasing(false);
+            }}
+            testid="erase"
+          />
+          <Button label="Cancel" kind="quiet" onClick={close} />
+        </Sheet>
+      ) : null}
+    </>
   );
 }

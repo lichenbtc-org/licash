@@ -1,6 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { validPassword } from "../src/browser-controls";
+import { ERASE_WORD, validPassword } from "../src/browser-controls";
+import { typedWord } from "../src/parts";
 import { setupPage } from "../src/setup";
+
+describe("erasing the wallet", () => {
+  test("asks for the word the core checks again", () => {
+    expect(ERASE_WORD).toBe("erase");
+  });
+
+  test("takes the word as a phone's keyboard types it, and nothing else", () => {
+    expect(typedWord("erase", ERASE_WORD)).toBe(true);
+    expect(typedWord("Erase", ERASE_WORD)).toBe(true);
+    expect(typedWord(" erase ", ERASE_WORD)).toBe(true);
+    expect(typedWord("", ERASE_WORD)).toBe(false);
+    expect(typedWord("eras", ERASE_WORD)).toBe(false);
+    expect(typedWord("erase it", ERASE_WORD)).toBe(false);
+  });
+});
 
 describe("wallet setup", () => {
   test("requires eight matching characters for a new password", () => {

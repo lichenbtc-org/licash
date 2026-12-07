@@ -861,9 +861,9 @@ test("13. the wallet is saved as an encrypted backup file, erased, and restored 
   // Erased from this browser.
   await a.getByRole("button", { name: "Settings" }).click();
   await a.getByTestId("to-browser").click();
-  await a.getByText("Erase this wallet from this browser").first().click();
-  await a.getByLabel(/Type erase to confirm/).fill("erase");
-  await a.getByRole("button", { name: "Erase this wallet from this browser" }).click();
+  await a.getByTestId("erase-wallet").click();
+  await a.getByTestId("erase-confirm").fill("erase");
+  await a.getByTestId("erase").click();
   await expect(a.getByTestId("welcome")).toBeVisible({ timeout: MINUTE });
 
   // Restored from the file and the words: the notes are back.
@@ -912,9 +912,9 @@ test("14. the wallet is saved as the full backup file, erased, and restored from
   // Erased from this browser.
   await a.getByRole("button", { name: "Settings" }).click();
   await a.getByTestId("to-browser").click();
-  await a.getByText("Erase this wallet from this browser").first().click();
-  await a.getByLabel(/Type erase to confirm/).fill("erase");
-  await a.getByRole("button", { name: "Erase this wallet from this browser" }).click();
+  await a.getByTestId("erase-wallet").click();
+  await a.getByTestId("erase-confirm").fill("erase");
+  await a.getByTestId("erase").click();
   await expect(a.getByTestId("welcome")).toBeVisible({ timeout: MINUTE });
 
   // The file holds the seed: no words asked, only the password this browser keeps it under.
