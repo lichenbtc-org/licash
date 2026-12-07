@@ -650,6 +650,74 @@ async fn without_packages_a_request_and_its_publication_are_sent_each_in_turn() 
     assert!(error.contains("mempool min fee not met"), "{error}");
 }
 
+/// The hub's response in a block and its disclosure in the next, her
+/// verdict that it is borne out made on them: that next block replaced by
+/// one with no disclosure, the verdict is made again, and she contests
+/// before her deadline. (Kept, she waited out her window and let the
+/// hub's terminal pay a response nothing bore out.)
+#[tokio::test]
+async fn a_disclosure_a_reorganization_takes_alone_is_checked_again_and_the_response_contested() {
+    let w = World::new();
+    let o = w.holder.signed().unwrap();
+    let ho = w.hub.signed().unwrap();
+    let response = ho.respond(w.hub.keys(), 4096).unwrap();
+    let h = w.chain.mine(Some(response.clone()));
+    let disclosure = Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: OutPoint {
+                txid: response.compute_txid(),
+                vout: 2,
+            },
+            ..Default::default()
+        }],
+        output: vec![TxOut {
+            value: Amount::ZERO,
+            script_pubkey: ScriptBuf::new(),
+        }],
+    };
+    w.chain.mine(Some(disclosure));
+    let delay = blocks(presign(&o.set, "respond_timeout").unwrap().tx.input[0].sequence).unwrap();
+    let due = h + delay;
+    let by = due - 1 - o.base.parts().graph.deadline_margin;
+    w.start(
+        Stage::Answered,
+        &State {
+            amount: 4096,
+            reduced: Some(4096),
+            r: Some(w.r()),
+            r_height: Some(0),
+            response: Some(response),
+            response_height: Some(h),
+            deadline: Some(due),
+            accepted: Some(true),
+            p: Some(w.p()),
+            p_height: Some(0),
+            from: Some(h),
+            ..State::default()
+        },
+    );
+    let progressed = w.advance().await;
+    assert_eq!(progressed[0].stage, Stage::Answered, "{progressed:?}");
+    assert_eq!(w.state().accepted, Some(true));
+    // Her check borne out, nothing of hers is due before her terminal.
+    w.chain.to(by - 1);
+    let progressed = w.advance().await;
+    assert_eq!(progressed[0].stage, Stage::Answered, "{progressed:?}");
+    assert_eq!(w.state().accepted, Some(true));
+    // The disclosure's block replaced, the response's staying.
+    let tip = w.tip();
+    w.chain.reorg(h);
+    w.chain.to(tip);
+    let progressed = w.advance().await;
+    assert_eq!(progressed[0].stage, Stage::Contesting, "{progressed:?}");
+    let state = w.state();
+    assert_eq!(state.accepted, Some(false));
+    assert_eq!(state.response_height, Some(h));
+    assert!(state.contest.is_some());
+}
+
 /// A reorganization deeper than her scan looks back puts the hub's
 /// assertion below where she scanned to, her request's answer standing:
 /// found all the same.

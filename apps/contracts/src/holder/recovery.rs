@@ -2478,7 +2478,18 @@ fn rung(start: u32, end: u32, tip: u32) -> u32 {
 /// the block after `stood` at the latest. What she signed or revealed is
 /// kept, to be posted again as it was: her request and publication, her
 /// challenge and its child, her sweep.
+///
+/// While she weighs the hub's response ([`Stage::Answered`]), her verdict
+/// that it is borne out counted on the hub's disclosure of it, a block
+/// she keeps no height of: a reorganization may take that block alone,
+/// the response's staying. So the verdict is made again then, whichever
+/// block went. Only this one: a contest of hers is kept to be posted
+/// again, and past this stage her window to contest has passed (she
+/// plans her terminal only once it has), so nothing she signed is undone.
 fn rewind(stage: Stage, state: &mut State, stood: u32) -> Stage {
+    if stage == Stage::Answered && state.accepted == Some(true) {
+        state.accepted = None;
+    }
     let gone = |height: Option<u32>| height.is_some_and(|h| h > stood);
     state.from = state.from.map(|from| from.min(stood.saturating_add(1)));
     let (to, first) = if gone(state.r_height) {
