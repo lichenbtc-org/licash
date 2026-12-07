@@ -47,7 +47,8 @@ fun glance(ui: Ui, now: Long): Glance? {
     val coming = ui.incoming.map { Glance.One(doing(it, coming = true), it, coming = true) }
     val opened = ui.contracts.filter { it.state == ContractState.Opening }.map { it.id }.toSet()
     val under = ui.history
-        .filter { it.state == State.PENDING && (it.at ?: now) > now - STALE_SECS && !unpaid(it, ui.under[it.key]) }
+        // A bearer note waiting is money in limbo for as long as its owner leaves it: not under way.
+        .filter { it.state == State.PENDING && it.kind != Kind.BEARER && (it.at ?: now) > now - STALE_SECS && !unpaid(it, ui.under[it.key]) }
         // While the app opens a contract, those being opened show as Protecting, its steps on a tap.
         .filter { !(ui.opening != null && it.kind == Kind.CONTRACT && it.id in opened) }
         .map { Glance.One(doing(it, coming = false), it, coming = false) }
@@ -71,5 +72,6 @@ internal fun doing(activity: Activity, coming: Boolean): String = when {
         Kind.SWAP -> "Moving ${msat(activity.amountMsat)}"
         Kind.CONTRACT -> "Opening a contract"
         Kind.OPTIMIZED -> "Optimizing notes"
+        Kind.BEARER -> "Making a bearer note"
     }
 }

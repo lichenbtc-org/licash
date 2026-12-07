@@ -92,6 +92,12 @@ class WatchTest {
     }
 
     @Test
+    fun a_bearer_note_waiting_keeps_nothing_at_work() {
+        val waiting = line(Kind.BEARER, State.PENDING)
+        assertEquals(Watch.NONE, watchOf(Ui(history = listOf(waiting)), now))
+    }
+
+    @Test
     fun a_payment_on_its_way_to_its_payee_is_looked_at_later() {
         assertEquals(Watch.LATER, watchOf(Ui(onTheirWay = 1u), now))
         assertEquals(Watch.NONE, watchOf(Ui(onTheirWay = 0u), now))

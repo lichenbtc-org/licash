@@ -335,7 +335,7 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
         );
         break;
       default:
-        if (a.kind === "sent") {
+        if (a.kind === "sent" || a.kind === "bearer") {
           rows = (
             <>
               {costs()}

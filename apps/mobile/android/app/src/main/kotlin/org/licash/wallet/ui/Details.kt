@@ -227,6 +227,7 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
         Kind.SWAP -> "Moved"
         Kind.OPTIMIZED -> "Optimized notes"
         Kind.CLOSED -> "Contract closed"
+        Kind.BEARER -> if (activity.state == State.PENDING) "Bearer note, waiting" else "Bearer note"
     }
 }
 
@@ -241,7 +242,7 @@ internal fun opened(price: ULong, reserve: ULong): ULong = price - minOf(price, 
 /** Whether it paid out, rather than in. */
 internal fun paid(activity: Activity): Boolean =
     activity.kind == Kind.SENT || activity.kind == Kind.LIGHTNING || activity.kind == Kind.PAYOUT || activity.kind == Kind.SENT_ONCHAIN ||
-        activity.kind == Kind.CONTRACT || activity.kind == Kind.OPTIMIZED
+        activity.kind == Kind.CONTRACT || activity.kind == Kind.OPTIMIZED || activity.kind == Kind.BEARER
 
 /** What a wait for a block is, said the same way wherever one shows. */
 private const val CONFIRMING = "Confirming, about 10 min"
@@ -527,7 +528,7 @@ private fun Summary(
                 Line("To", name(details.to))
                 if (developer) Line("Through", host(details.provider))
             }
-            else -> if (activity.kind == Kind.SENT) {
+            else -> if (activity.kind == Kind.SENT || activity.kind == Kind.BEARER) {
                 costs(recordedFee(activity.amountMsat, activity.feeMsat))
                 (details as? Details.Notes)?.let { Line("From", name(it.hub)) }
             } else {

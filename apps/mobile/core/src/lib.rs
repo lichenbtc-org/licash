@@ -1433,7 +1433,24 @@ pub enum Kind {
     /// block. The coin it spent stays a line of its own, [`Kind::Onchain`],
     /// done.
     SentOnchain,
+    /// A bearer note this wallet made, in the place of the payment that made
+    /// it (so no [`Kind::Sent`] line): its `id` that payment's, its `amount`
+    /// and `fee` that payment's. Pending while it is made, waits, or is
+    /// taken back; done once somebody took it, or it was taken back, which
+    /// its `detail` says: `taken back`, else the note's id (see
+    /// [`BEARER_TAKEN_BACK`]); failed, `detail` why, if making it failed.
+    /// The sweep that brings one back, or that takes another's, is a
+    /// [`Kind::Received`] line whose `memo` is [`BEARER_MEMO`] (or
+    /// [`BEARER_TAKEN_BACK_MEMO`] for one made here).
+    Bearer,
 }
+
+/// The `detail` of the line of a bearer note made here and taken back.
+pub const BEARER_TAKEN_BACK: &str = "taken back";
+/// The `memo` of the line received by taking a bearer note from someone.
+pub const BEARER_MEMO: &str = "Bearer note";
+/// The `memo` of the line received by recovering a bearer note made here.
+pub const BEARER_TAKEN_BACK_MEMO: &str = "Bearer note, taken back";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "native", derive(uniffi::Enum))]

@@ -150,6 +150,15 @@ pub struct Bearer {
     /// When it was taken or found claimed, or making it failed.
     pub settled_at: Option<i64>,
     pub reason: Option<String>,
+    /// The id of the payment that made it, in the form
+    /// [`crate::Sent::id`] has: the one paid under the key of its seed, if
+    /// any. Where this wallet's own history shows it, as it left the wallet.
+    pub paid: Option<String>,
+    /// The id of the payment that swept it into this wallet, in the form
+    /// [`Received::id`] has: for a note taken, recovered, or taken back as
+    /// it could not be written, once the sweep is done. Read from the
+    /// bearer note's own file, a cache: none if that is gone.
+    pub swept: Option<String>,
 }
 
 /// A bearer note swept into this wallet.
@@ -201,7 +210,7 @@ struct Row {
 }
 
 impl Row {
-    fn bearer(self) -> Bearer {
+    fn bearer(self, paid: Option<String>, swept: Option<String>) -> Bearer {
         let limbo = self.made && matches!(self.state, BearerState::Pending | BearerState::Making);
         Bearer {
             id: hex::encode(self.id),
@@ -214,6 +223,8 @@ impl Row {
             checked_at: self.checked_at,
             settled_at: self.settled_at,
             reason: self.reason,
+            paid,
+            swept,
         }
     }
 }
@@ -384,7 +395,10 @@ impl<T: Transport> Wallet<T> {
 
     /// The bearer notes this wallet made or took, newest first.
     pub fn bearers(&self) -> Result<Vec<Bearer>, Error> {
-        Ok(self.rows()?.into_iter().map(Row::bearer).collect())
+        self.rows()?
+            .into_iter()
+            .map(|row| self.bearer(row))
+            .collect()
     }
 
     /// Ask the hub of each bearer note made here and in limbo whether it
@@ -427,7 +441,7 @@ impl<T: Transport> Wallet<T> {
             match moved {
                 Ok(_) | Err(Error::BearerClaimed) => {
                     if let Some(row) = self.row(&id)? {
-                        resumed.moved.push(row.bearer());
+                        resumed.moved.push(self.bearer(row)?);
                     }
                 }
                 Err(e) => resumed.failed.push((hex::encode(id), e.to_string())),
@@ -452,6 +466,69 @@ impl<T: Transport> Wallet<T> {
             sweep_fee: hub.map(|(_, info)| self.code_spending(&info).at_most(note.amount())),
             made_here: row.as_ref().is_some_and(|r| r.made),
             state: row.map(|r| r.state),
+        })
+    }
+
+    /// `row` as a [`Bearer`], with the payments that made it and swept it,
+    /// as the keys of its seed find them. Nothing is recorded for them.
+    fn bearer(&self, row: Row) -> Result<Bearer, Error> {
+        let paid = if row.made {
+            let mut found = None;
+            for attempt in 0..ATTEMPTS {
+                let key = attempt_key(MAKE, &row.seed, attempt);
+                let Some(sent) = self.sent_by_key(&key)? else {
+                    break;
+                };
+                // A payment given up stays the one, if none other was made.
+                let abandoned = matches!(sent.state, State::Abandoned(_));
+                found = Some(sent.id);
+                if !abandoned {
+                    break;
+                }
+            }
+            found
+        } else {
+            None
+        };
+        let swept = match row.state {
+            BearerState::Taking | BearerState::Taken | BearerState::Failed => {
+                self.swept_by(&row.seed)
+            }
+            _ => None,
+        };
+        Ok(row.bearer(paid, swept))
+    }
+
+    /// The id of the sweep of the bearer note of `seed` that its wallet,
+    /// if still kept, finished: read as it is, which a sweep still under
+    /// way is not.
+    fn swept_by(&self, seed: &[u8; 32]) -> Option<String> {
+        let found = (|| {
+            let path = self.bearer_path(seed);
+            let Some(conn) =
+                licash_store::inspect(&path, licash_store::Kind::Wallet).map_err(stored)?
+            else {
+                return Ok::<_, Error>(None);
+            };
+            for attempt in 0..ATTEMPTS {
+                let key = attempt_key(SWEEP, seed, attempt);
+                let id: Option<[u8; 32]> = conn
+                    .query_row(
+                        "SELECT id FROM sends
+                         WHERE key = ?1 AND done_at IS NOT NULL AND abandoned IS NULL",
+                        [key],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if let Some(id) = id {
+                    return Ok(Some(hex::encode(id)));
+                }
+            }
+            Ok(None)
+        })();
+        found.unwrap_or_else(|e| {
+            tracing::info!("a bearer note's sweep not read: {e}");
+            None
         })
     }
 
@@ -578,8 +655,9 @@ impl<T: Transport> Wallet<T> {
         // Kept at the hub's inbox too, maybe: collected there as well.
         let received = self.receive_once(&payment)?;
         self.settle(&id, BearerState::Taken, None)?;
-        let bearer = self.row(&id)?.map(Row::bearer);
+        let bearer = self.row(&id)?;
         let bearer = bearer.ok_or_else(|| Error::Setup("a bearer note taken, then gone".into()))?;
+        let bearer = self.bearer(bearer)?;
         Ok(Taken { bearer, received })
     }
 
@@ -669,8 +747,9 @@ impl<T: Transport> Wallet<T> {
             _ => {
                 self.settle(&row.id, BearerState::Failed, Some("nothing was paid"))?;
                 let row = self.row(&row.id)?;
-                row.map(Row::bearer)
-                    .ok_or_else(|| Error::Setup("a bearer note given up, then gone".into()))
+                let row =
+                    row.ok_or_else(|| Error::Setup("a bearer note given up, then gone".into()))?;
+                self.bearer(row)
             }
         }
     }
@@ -706,8 +785,8 @@ impl<T: Transport> Wallet<T> {
             Ok(())
         })?;
         let row = self.row(&row.id)?;
-        row.map(Row::bearer)
-            .ok_or_else(|| Error::Setup("a bearer note made, then gone".into()))
+        let row = row.ok_or_else(|| Error::Setup("a bearer note made, then gone".into()))?;
+        self.bearer(row)
     }
 
     /// The notes of `row`, `making`, cannot be written as a bearer note,
@@ -732,8 +811,8 @@ impl<T: Transport> Wallet<T> {
         };
         self.settle(&row.id, BearerState::Failed, Some(&reason))?;
         let row = self.row(&row.id)?;
-        row.map(Row::bearer)
-            .ok_or_else(|| Error::Setup("a bearer note given up, then gone".into()))
+        let row = row.ok_or_else(|| Error::Setup("a bearer note given up, then gone".into()))?;
+        self.bearer(row)
     }
 
     /// The bearer note of what `wallet` holds unspent: [`Error::Invalid`]
@@ -802,9 +881,7 @@ impl<T: Transport> Wallet<T> {
     /// The wallet of the bearer note of `seed`, reaching hubs by this
     /// wallet's transport: made if missing.
     fn bearer_wallet(&self, seed: &[u8; 32]) -> Result<Wallet<Lent<'_, T>>, Error> {
-        let mut dir = self.store.path().as_os_str().to_owned();
-        dir.push(".bearer");
-        let path = PathBuf::from(dir).join(format!("{}.sqlite", hex::encode(id_of(seed))));
+        let path = self.bearer_path(seed);
         if licash_store::exists(&path) {
             return Wallet::open_with_seed(&path, seed, Lent(&self.transport));
         }
@@ -812,6 +889,13 @@ impl<T: Transport> Wallet<T> {
             private_dir(dir)?;
         }
         Wallet::create_without_seed(&path, seed, self.network, Lent(&self.transport))
+    }
+
+    /// Where the wallet of the bearer note of `seed` is kept.
+    fn bearer_path(&self, seed: &[u8; 32]) -> PathBuf {
+        let mut dir = self.store.path().as_os_str().to_owned();
+        dir.push(".bearer");
+        PathBuf::from(dir).join(format!("{}.sqlite", hex::encode(id_of(seed))))
     }
 
     /// `wallet` trusting the hub at `url`, learned if it did not.

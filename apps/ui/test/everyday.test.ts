@@ -31,6 +31,8 @@ describe("the history by day", () => {
 
   test("signs: out is minus, a swap none", () => {
     expect([signOf("sent"), signOf("received"), signOf("swap"), signOf("optimized")]).toEqual(["−", "+", "", "−"]);
+    // A bearer note made leaves the wallet; what comes back is a receipt.
+    expect(signOf("bearer")).toBe("−");
   });
 });
 

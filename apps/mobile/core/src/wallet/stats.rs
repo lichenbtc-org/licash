@@ -481,7 +481,9 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
     };
     match line.kind {
         Kind::Onchain | Kind::Closed | Kind::SentOnchain => return None,
-        Kind::Sent => {
+        // A bearer note made leaves the wallet as a payment does: what
+        // comes back is a receipt.
+        Kind::Sent | Kind::Bearer => {
             event.hub_fee_msat = Some(settled);
             driven(&mut event);
         }

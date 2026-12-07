@@ -38,6 +38,12 @@ class GlanceTest {
     )
 
     @Test
+    fun a_bearer_note_waiting_is_in_limbo_not_a_payment_under_way() {
+        val waiting = listOf(line(Kind.BEARER))
+        assertNull(glance(Ui(history = waiting, chain = synced, hubs = listOf(hub())), now))
+    }
+
+    @Test
     fun at_rest_home_says_nothing() {
         val done = listOf(line(Kind.SENT, State.DONE), line(Kind.RECEIVED, State.FAILED, "b"))
         assertNull(glance(Ui(history = done, chain = synced, hubs = listOf(hub())), now))
@@ -68,7 +74,8 @@ class GlanceTest {
             Kind.OPTIMIZED to "Optimizing notes",
             Kind.CLOSED to "Receiving 10,000 sat",
         )
-        assertEquals(Kind.entries.toSet(), texts.keys)
+        // A bearer note waiting is in limbo, not under way: it has its own test.
+        assertEquals(Kind.entries.toSet() - Kind.BEARER, texts.keys)
         for ((kind, text) in texts) {
             val under = glance(Ui(history = listOf(line(kind)), chain = synced), now) as Glance.One
             assertEquals(kind.name, text, under.text)

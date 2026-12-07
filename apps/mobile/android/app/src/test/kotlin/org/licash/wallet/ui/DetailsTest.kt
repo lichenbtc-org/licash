@@ -152,6 +152,14 @@ class DetailsTest {
     }
 
     @Test
+    fun a_bearer_note_is_named_and_paid_out_waiting_or_not() {
+        assertEquals("Bearer note, waiting", title(line(Kind.BEARER, State.PENDING), coming = false))
+        assertEquals("Bearer note", title(line(Kind.BEARER, State.DONE), coming = false))
+        assertEquals("Bearer note", title(line(Kind.BEARER, State.FAILED), coming = false))
+        assertTrue(paid(line(Kind.BEARER)))
+    }
+
+    @Test
     fun a_protection_being_set_up_says_so_then_confirming_or_why_it_failed() {
         val opening = Details.Contract("https://hub.example", funding = null)
         assertEquals("Being set up", status(line(Kind.CONTRACT), false, opening))

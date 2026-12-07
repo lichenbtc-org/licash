@@ -93,6 +93,10 @@ async fn bob_takes_what_alice_made_and_she_finds_it_claimed_and_cannot_recover_i
     );
     // Limbo: in neither balance, and a 20 sat note costs the hub's fee.
     assert_eq!(held(&alice), Msat::sats(100 - 20 - 1));
+    // The payment that made it is one of her sends, and nothing swept it.
+    let paid = made.paid.clone().expect("the payment that made it");
+    assert!(alice.sends().unwrap().iter().any(|s| s.id == paid));
+    assert!(made.swept.is_none());
     let note = text_of(&made);
     assert_eq!(hex::encode(note.id()), made.id);
 
@@ -110,6 +114,25 @@ async fn bob_takes_what_alice_made_and_she_finds_it_claimed_and_cannot_recover_i
     assert_eq!(taken.received.amount, Msat::sats(19));
     assert_eq!(held(&bob), Msat::sats(19));
     assert!(held(&bob) < note.amount());
+    // What bob took was made by a sweep: its id is his receipt's, and he
+    // paid nothing for it.
+    assert_eq!(
+        taken.bearer.swept.as_deref(),
+        Some(taken.received.id.as_str())
+    );
+    assert!(taken.bearer.paid.is_none());
+    assert!(bob
+        .receipts()
+        .unwrap()
+        .iter()
+        .any(|r| r.id == taken.received.id));
+    assert_eq!(bob.bearers().unwrap()[0].swept, taken.bearer.swept);
+    // Hers still names the payment that made it, the sweep not hers.
+    let kept = alice.bearers().unwrap();
+    assert_eq!(
+        (kept[0].paid.clone(), kept[0].swept.clone()),
+        (Some(paid), None)
+    );
 
     // Alice finds it claimed, and recovering it is refused.
     let checked = alice.check_bearers().await.unwrap();
@@ -142,6 +165,13 @@ async fn alice_recovers_her_own_bearer_note_less_fees_and_bob_finds_it_claimed()
     assert_eq!(taken.bearer.state, BearerState::Taken);
     assert!(taken.bearer.made);
     assert_eq!(taken.received.amount, Msat::sats(19));
+    // Both are hers: the payment that made it and the sweep that came back.
+    assert_eq!(made.paid, taken.bearer.paid);
+    assert!(taken.bearer.paid.is_some());
+    assert_eq!(
+        taken.bearer.swept.as_deref(),
+        Some(taken.received.id.as_str())
+    );
     // Back, less the hub's fee to make it and its fee to take it.
     assert_eq!(held(&alice), Msat::sats(100 - 2));
     assert_eq!(alice.bearers().unwrap().len(), 1);
@@ -378,6 +408,13 @@ async fn notes_too_large_to_write_are_swept_back_and_the_row_ends_failed() {
     assert_eq!(rows[0].state, BearerState::Failed);
     assert!(rows[0].text.is_none() && rows[0].settled_at.is_some());
     assert!(rows[0].reason.as_deref().unwrap().contains("taken back"));
+    // Its payment and the sweep that took it back are both hers.
+    let (paid, swept) = (
+        rows[0].paid.clone().unwrap(),
+        rows[0].swept.clone().unwrap(),
+    );
+    assert!(alice.sends().unwrap().iter().any(|s| s.id == paid));
+    assert!(alice.receipts().unwrap().iter().any(|r| r.id == swept));
     // Back, less the hub's fees to make it and to take it back.
     let back = held(&alice);
     assert!(back < before && before - back <= Msat::sats(4), "{back}");

@@ -10,13 +10,14 @@ use std::collections::{HashMap, HashSet};
 
 use bitcoin::{OutPoint, Txid};
 use licash_wallet::{
-    CodeActivity, DepositState, Msat, PartTo, PaymentCode, PaymentNote, PayoutProgress,
-    PayoutState, Swap, SwapState, Transport, Unlinking,
+    Bearer, BearerState, CodeActivity, DepositState, Msat, PartTo, PaymentCode, PaymentNote,
+    PayoutProgress, PayoutState, Swap, SwapState, Transport, Unlinking,
 };
 
 use crate::{
     onchain_msat, sending, Activity, Details, Kind, LicashError, LightningInvoice, Linking,
-    LockStep, NoteLine, NotesOf, NotesPaid, Onchain, PaidTo, PayoutSteps, State,
+    LockStep, NoteLine, NotesOf, NotesPaid, Onchain, PaidTo, PayoutSteps, State, BEARER_MEMO,
+    BEARER_TAKEN_BACK, BEARER_TAKEN_BACK_MEMO,
 };
 
 /// What [`history`] cannot read from the wallet.
@@ -63,20 +64,35 @@ pub fn history<T: Transport>(
     let notes = wallet.payment_notes()?;
     // Exact-note normalization stays hidden. Explicit/background
     // optimizations are visible, including their fee and progress.
+    // A bearer note is the line of the payment that made it; the payment
+    // that swept one into the wallet is a receipt, marked as one.
+    let bearers = wallet.bearers()?;
+    let made: HashMap<&str, &Bearer> = bearers
+        .iter()
+        .filter_map(|b| Some((b.paid.as_deref()?, b)))
+        .collect();
+    let sweeps: HashMap<&str, bool> = bearers
+        .iter()
+        .filter_map(|b| Some((b.swept.as_deref()?, b.made)))
+        .collect();
     let sends = wallet
         .sends()?
         .into_iter()
         .filter(|s| s.payee != me || s.is_optimization(&me));
     for sent in sends {
-        let kind = if sent.is_optimization(&me) {
-            Kind::Optimized
-        } else {
-            Kind::Sent
+        let bearer = made.get(sent.id.as_str());
+        let kind = match (bearer, sent.is_optimization(&me)) {
+            (Some(_), _) => Kind::Bearer,
+            (None, true) => Kind::Optimized,
+            (None, false) => Kind::Sent,
         };
-        let (state, detail) = match sent.state {
-            licash_wallet::State::Done => (State::Done, sent.hub),
-            licash_wallet::State::Abandoned(why) => (State::Failed, why),
-            _ => (State::Pending, sent.hub),
+        let (state, detail) = match bearer {
+            Some(b) => bearer_state(b),
+            None => match sent.state {
+                licash_wallet::State::Done => (State::Done, sent.hub),
+                licash_wallet::State::Abandoned(why) => (State::Failed, why),
+                _ => (State::Pending, sent.hub),
+            },
         };
         let memo = notes.get(&sent.id).and_then(|n| n.text.clone());
         history.push(Activity {
@@ -101,7 +117,13 @@ pub fn history<T: Transport>(
     let locks: Vec<&String> = locks.collect();
     let receipts = wallet.receipts()?.into_iter();
     let receipts = receipts.filter(|r| !locks.contains(&&r.id));
-    history.extend(receipts.map(|r| received_activity(&r, notes.get(&r.id))));
+    history.extend(receipts.map(|r| {
+        let line = received_activity(&r, notes.get(&r.id));
+        match sweeps.get(r.id.as_str()) {
+            Some(made) => swept_activity(line, *made),
+            None => line,
+        }
+    }));
     // An invoice is a payment once paid: its hub locked notes to it.
     let paid = invoices.iter().filter(|i| i.lock.is_some());
     history.extend(paid.map(invoice_activity));
@@ -211,9 +233,12 @@ pub fn notes_of<T: Transport>(
 ) -> Result<NotesOf, LicashError> {
     let unknown = || LicashError::invalid(format!("nothing in the history is {id}"));
     let operations: Vec<String> = match kind {
-        Kind::Sent | Kind::Received | Kind::Funded | Kind::Lightning | Kind::Optimized => {
-            vec![id.clone()]
-        }
+        Kind::Sent
+        | Kind::Received
+        | Kind::Funded
+        | Kind::Lightning
+        | Kind::Optimized
+        | Kind::Bearer => vec![id.clone()],
         Kind::Moved => {
             let deposit = wallet.deposits()?.into_iter().find(|d| d.hash == id);
             deposit.ok_or_else(unknown)?.lock.into_iter().collect()
@@ -299,7 +324,7 @@ pub fn details<T: Transport>(
 ) -> Result<Details, LicashError> {
     let unknown = || LicashError::invalid(format!("nothing in the history is {id}"));
     match kind {
-        Kind::Sent | Kind::Optimized => {
+        Kind::Sent | Kind::Optimized | Kind::Bearer => {
             let sent = wallet.sends()?.into_iter().find(|s| s.id == id);
             let hub = sent.ok_or_else(unknown)?.hub;
             Ok(Details::Notes { hub })
@@ -697,6 +722,30 @@ pub fn issued_receipts<'a>(
         }
     }
     taken
+}
+
+/// What a bearer note made here shows as: [`Kind::Bearer`] says which, its
+/// state where it stands, and its detail the note's id, or `taken back`, or
+/// why it failed.
+fn bearer_state(bearer: &Bearer) -> (State, String) {
+    match bearer.state {
+        BearerState::Failed => (State::Failed, bearer.reason.clone().unwrap_or_default()),
+        BearerState::Taken if bearer.made => (State::Done, BEARER_TAKEN_BACK.into()),
+        BearerState::Taken | BearerState::Claimed => (State::Done, bearer.id.clone()),
+        _ => (State::Pending, bearer.id.clone()),
+    }
+}
+
+/// `line`, the receipt of a sweep of a bearer note, marked as one: made
+/// here and recovered, or taken from someone.
+pub fn swept_activity(mut line: Activity, made: bool) -> Activity {
+    let memo = if made {
+        BEARER_TAKEN_BACK_MEMO
+    } else {
+        BEARER_MEMO
+    };
+    line.memo = Some(memo.into());
+    line
 }
 
 /// The line of the history of `received`, saying what its `note` says.

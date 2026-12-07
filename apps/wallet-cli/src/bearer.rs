@@ -425,6 +425,8 @@ mod tests {
             checked_at: None,
             settled_at: None,
             reason: None,
+            paid: None,
+            swept: None,
         }
     }
 

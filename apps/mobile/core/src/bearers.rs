@@ -11,7 +11,10 @@ use std::sync::Mutex;
 
 use licash_wallet::{Bearer, BearerNote, BearerRead, BearerReader, BearerState, Msat, Transport};
 
-use crate::{history::received_activity, Activity, LicashError, Scanned};
+use crate::{
+    history::{received_activity, swept_activity},
+    Activity, LicashError, Scanned,
+};
 
 /// How long, in ms, an animated QR code shows each of its frames.
 #[cfg_attr(feature = "native", uniffi::export)]
@@ -218,7 +221,10 @@ pub async fn take<T: Transport>(
         }
         taken => taken?,
     };
-    Ok(received_activity(&taken.received, None))
+    Ok(swept_activity(
+        received_activity(&taken.received, None),
+        taken.bearer.made,
+    ))
 }
 
 /// Recover the bearer note `id` this wallet made: never done by itself.
@@ -227,7 +233,10 @@ pub async fn recover<T: Transport>(
     id: &str,
 ) -> Result<Activity, LicashError> {
     let taken = wallet.recover_bearer(id.trim()).await?;
-    Ok(received_activity(&taken.received, None))
+    Ok(swept_activity(
+        received_activity(&taken.received, None),
+        taken.bearer.made,
+    ))
 }
 
 /// The bearer notes this wallet made or took, newest first.

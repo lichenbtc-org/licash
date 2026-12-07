@@ -80,6 +80,11 @@ describe("what is going on", () => {
     expect(glance(input({ history: [line({ id: "d", kind: "optimized" })] }))).toMatchObject({ text: "Optimizing notes" });
   });
 
+  test("a bearer note waiting is in limbo, not a payment under way", () => {
+    expect(glance(input({ history: [line({ id: "e", kind: "bearer" })] }))).toBeNull();
+    expect(doing(line({ id: "e", kind: "bearer" }), false)).toBe("Making a bearer note");
+  });
+
   test("a payment seen coming on Bitcoin is receiving, whatever its kind", () => {
     const coming = line({ id: "x", kind: "onchain", state: "pending", amount_msat: 150_000_000 });
     expect(glance(input({ incoming: [coming] }))).toEqual({ type: "one", text: "Receiving 150,000 sat", activity: coming, coming: true });

@@ -14,8 +14,9 @@ import { useRouter } from "./router";
 import type { Activity as Item, Kind } from "./types";
 
 /** What a line is called (Details.kt `title`); one on its way is `Arriving`. */
-export function titleOf(a: Pick<Item, "kind">, coming = false): string {
+export function titleOf(a: Pick<Item, "kind"> & Partial<Pick<Item, "state">>, coming = false): string {
   if (coming && a.kind !== "closed") return "Arriving";
+  if (a.kind === "bearer") return a.state === "pending" ? "Bearer note, waiting" : "Bearer note";
   const words: Record<Kind, string> = {
     sent: "Sent",
     received: "Received",
@@ -30,6 +31,7 @@ export function titleOf(a: Pick<Item, "kind">, coming = false): string {
     optimized: "Optimized notes",
     closed: "Contract closed",
     sent_onchain: "Sent onchain",
+    bearer: "Bearer note",
   };
   return words[a.kind];
 }
@@ -50,6 +52,7 @@ function glyph(a: Item, coming: boolean): IconName {
     case "sent":
     case "payout":
     case "sent_onchain":
+    case "bearer":
       return "up";
     default:
       return "down";

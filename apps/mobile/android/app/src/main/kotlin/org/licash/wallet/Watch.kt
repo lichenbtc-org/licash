@@ -44,7 +44,8 @@ internal fun watchOf(ui: Ui, now: Long): Watch {
     val contracting = ui.opening != null || ui.balance.moving > 0uL || ui.paid.isNotEmpty() ||
         ui.contracts.any { it.state == ContractState.Opening || it.state == ContractState.Confirming }
     // Of unknown age: perhaps not stuck.
-    val under = ui.history.filter { it.state == State.PENDING && (it.at ?: now) > now - STALE_SECS }
+    // A bearer note waiting is in limbo for as long as its owner leaves it: nothing to watch.
+    val under = ui.history.filter { it.state == State.PENDING && it.kind != Kind.BEARER && (it.at ?: now) > now - STALE_SECS }
     val asked = ui.asked?.let { it > now - ASKED_SECS } ?: false
     // A forced close moves on with blocks, an hour or a day apart: a look now and then.
     val forcing = ui.recoveries.any { carriedOn(it) }
@@ -223,7 +224,7 @@ private fun finishedWords(activity: Activity): String? {
             Kind.MOVED -> "$amount added to your balance"
             Kind.INVOICE -> "Received $amount over Lightning"
             Kind.CONTRACT -> "Contract live"
-            Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.OPTIMIZED, Kind.CLOSED -> null
+            Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.OPTIMIZED, Kind.CLOSED, Kind.BEARER -> null
         }
         State.FAILED -> when (activity.kind) {
             Kind.SENT -> "Sending $amount"
@@ -233,7 +234,7 @@ private fun finishedWords(activity: Activity): String? {
             Kind.MOVED -> "Adding $amount to your balance"
             Kind.INVOICE -> "Receiving $amount over Lightning"
             Kind.CONTRACT -> "Opening a contract"
-            Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.OPTIMIZED, Kind.CLOSED -> null
+            Kind.RECEIVED, Kind.FUNDED, Kind.ONCHAIN, Kind.OPTIMIZED, Kind.CLOSED, Kind.BEARER -> null
         }?.let { "$it failed" }
     }
 }

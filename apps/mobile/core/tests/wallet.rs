@@ -38,7 +38,8 @@ use licash_mobile::{
     activity_json, bearers::bearer_frames, default_relays, set_logger, wallet_exists, Activity,
     Balance, BearerScan, BearerStatus, ChainError, ChainSource, Details, DisputeTrial, Fees,
     FeesRaised, Kind, LicashError, Linking, Logger, Network, Onchain, PaidTo, PayOffer, PayQuote,
-    Range, Rate, ScanRead, Scanned, State, TorClient, Wallet,
+    Range, Rate, ScanRead, Scanned, State, TorClient, Wallet, BEARER_MEMO, BEARER_TAKEN_BACK,
+    BEARER_TAKEN_BACK_MEMO,
 };
 use licash_nostr::{Announcement, Announcer, Role, Route};
 use licash_wallet::PaymentCode;
@@ -2175,6 +2176,94 @@ fn a_phone_makes_bearer_notes_others_take_and_it_recovers_the_rest() {
         alice.recover_bearer(third.id),
         Err(LicashError::BearerClaimed)
     ));
+}
+
+#[test]
+fn bearer_notes_show_in_the_history_as_such_and_not_as_sent_or_received_alone() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let bob = net.wallet("bob", net.height());
+    let sent_before = |w: &Wallet| {
+        let history = w.history().unwrap();
+        history.iter().filter(|a| a.kind == Kind::Sent).count()
+    };
+    let before = sent_before(&alice);
+
+    let first = alice.make_bearer(None, 1_234_567).unwrap();
+    let second = alice.make_bearer(None, 200_000).unwrap();
+    let history = alice.history().unwrap();
+    // One Bearer line each, pending while they wait, and no Sent line for
+    // the payments that made them.
+    assert_eq!(sent_before(&alice), before);
+    let line = |id: &str| {
+        let lines: Vec<_> = history
+            .iter()
+            .filter(|a| a.kind == Kind::Bearer && a.detail == id)
+            .collect();
+        assert_eq!(lines.len(), 1, "{id}: {lines:?}");
+        lines[0].clone()
+    };
+    let waiting = line(&first.id);
+    assert_eq!(waiting.state, State::Pending);
+    assert_eq!(waiting.amount_msat, 1_234_567);
+    assert!(waiting.fee_msat > 0 && waiting.at.is_some());
+    // It is a line of the payment that made it, which opens as one does.
+    assert!(matches!(
+        alice.details(Kind::Bearer, waiting.id.clone()).unwrap(),
+        Details::Notes { .. }
+    ));
+    assert!(!alice
+        .notes_of(Kind::Bearer, waiting.id.clone())
+        .unwrap()
+        .spent
+        .is_empty());
+    assert_eq!(line(&second.id).state, State::Pending);
+
+    // Bob takes the first: his line is a Received marked as a bearer note's.
+    let taken = bob.take_bearer(first.text.clone().unwrap(), false).unwrap();
+    assert_eq!(
+        (taken.kind, taken.memo.as_deref()),
+        (Kind::Received, Some(BEARER_MEMO))
+    );
+    let theirs = bob.history().unwrap();
+    assert_eq!(theirs.len(), 1);
+    assert_eq!(theirs[0], taken);
+    assert!(bob.bearers().unwrap()[0].state == BearerStatus::Received);
+
+    // Alice finds it claimed: done, still the one line.
+    alice.check_bearers().unwrap();
+    let claimed = {
+        let history = alice.history().unwrap();
+        let found = history.iter().filter(|a| a.kind == Kind::Bearer);
+        assert_eq!(found.count(), 2);
+        history
+            .into_iter()
+            .find(|a| a.kind == Kind::Bearer && a.detail == first.id)
+            .unwrap()
+    };
+    assert_eq!((claimed.state, claimed.id), (State::Done, waiting.id));
+
+    // Recovered, the other one is taken back, its sweep marked.
+    let back = alice.recover_bearer(second.id.clone()).unwrap();
+    assert_eq!(
+        (back.kind, back.memo.as_deref()),
+        (Kind::Received, Some(BEARER_TAKEN_BACK_MEMO))
+    );
+    let history = alice.history().unwrap();
+    let returned: Vec<_> = history
+        .iter()
+        .filter(|a| {
+            a.kind == Kind::Bearer && a.state == State::Done && a.detail == BEARER_TAKEN_BACK
+        })
+        .collect();
+    assert_eq!(returned.len(), 1, "{history:?}");
+    assert_eq!(returned[0].amount_msat, 200_000);
+    assert!(history.iter().any(|a| a == &back));
+    assert_eq!(history.iter().filter(|a| a.kind == Kind::Bearer).count(), 2);
+    assert_eq!(sent_before(&alice), before);
+    // The JSON key of the kind.
+    assert_eq!(serde_json::to_value(Kind::Bearer).unwrap(), "bearer");
 }
 
 /// HTTP to a hub, losing every request that posts.

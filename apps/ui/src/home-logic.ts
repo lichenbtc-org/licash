@@ -122,6 +122,8 @@ export function doing(a: Pick<Activity, "kind" | "amount_msat">, coming: boolean
       return "Opening a contract";
     case "optimized":
       return "Optimizing notes";
+    case "bearer":
+      return "Making a bearer note";
   }
 }
 
@@ -156,7 +158,8 @@ export function glance(input: GlanceInput): Glance | null {
   const opened = new Set(input.contracts.filter((c) => c.state.type === "opening").map((c) => c.id));
   const coming = input.incoming.map((a): Glance & { type: "one" } => ({ type: "one", text: doing(a, true), activity: a, coming: true }));
   const under = input.history
-    .filter((a) => a.state === "pending" && (a.at ?? input.now) > input.now - STALE_SECS && !input.unpaid.has(keyOf(a)))
+    // A bearer note waiting is money in limbo for as long as its owner leaves it: not under way.
+    .filter((a) => a.state === "pending" && a.kind !== "bearer" && (a.at ?? input.now) > input.now - STALE_SECS && !input.unpaid.has(keyOf(a)))
     // While a vault is being opened, its line shows as Protecting, its steps on a tap.
     .filter((a) => !(opening !== null && a.kind === "contract" && opened.has(a.id)))
     .map((a): Glance & { type: "one" } => ({ type: "one", text: doing(a, false), activity: a, coming: false }));
