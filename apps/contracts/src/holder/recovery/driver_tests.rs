@@ -19,10 +19,19 @@ struct Ledger {
     sent: Mutex<Vec<Transaction>>,
     /// Told apart, the blocks of each branch.
     branch: std::sync::atomic::AtomicU32,
+    /// A transaction the mempool's minimum refuses alone, as R's 1 sat/vB.
+    below_minimum: Mutex<Option<Txid>>,
+    /// Whether the chain takes packages, else each is sent in turn.
+    packages: bool,
+    /// The packages taken.
+    packaged: Mutex<Vec<Vec<Transaction>>>,
 }
 impl Ledger {
     fn new() -> Self {
         Self {
+            below_minimum: Mutex::new(None),
+            packages: false,
+            packaged: Mutex::new(vec![]),
             blocks: Mutex::new(BTreeMap::from([(
                 0,
                 bitcoin::blockdata::constants::genesis_block(Network::Regtest),
@@ -101,7 +110,23 @@ impl Chain for Ledger {
         Err("selection already completed".into())
     }
     async fn broadcast(&self, tx: &Transaction) -> Result<(), String> {
+        if self.below_minimum.lock().unwrap().as_ref() == Some(&tx.compute_txid()) {
+            return Err("mempool min fee not met".into());
+        }
         self.sent.lock().unwrap().push(tx.clone());
+        Ok(())
+    }
+    async fn broadcast_package(&self, txs: &[Transaction]) -> Result<(), String> {
+        if !self.packages {
+            for tx in txs {
+                self.broadcast(tx).await?;
+            }
+            return Ok(());
+        }
+        // One at a time, a package is judged as a whole: its parents'
+        // rate is paid for by its child.
+        self.packaged.lock().unwrap().push(txs.to_vec());
+        self.sent.lock().unwrap().extend(txs.iter().cloned());
         Ok(())
     }
 }
@@ -532,6 +557,97 @@ async fn a_timeout_a_reorganization_swaps_for_the_hubs_answer_is_followed_as_ans
     assert_eq!((state.payout, state.payout_name), (None, None));
     assert_eq!(state.response_height, Some(paid_at));
     assert_eq!(state.response, Some(response));
+}
+
+/// Her recovery just published (R in no block), with `c` her commitment
+/// if any, on a chain that refuses R alone for the mempool's minimum:
+/// advanced once, what was sent.
+async fn published_below_minimum(
+    packages: bool,
+    c: Option<Transaction>,
+) -> (World, Vec<Recovery>, Transaction) {
+    let mut w = World::new();
+    w.chain.packages = packages;
+    let r = w.r();
+    *w.chain.below_minimum.lock().unwrap() = Some(r.compute_txid());
+    let mut p = w.p();
+    p.input[0].previous_output = OutPoint {
+        txid: r.compute_txid(),
+        vout: 2,
+    };
+    w.start(
+        Stage::Published,
+        &State {
+            amount: 4096,
+            r: Some(r),
+            p: Some(p.clone()),
+            c,
+            prevouts: vec![TxOut {
+                value: Amount::from_sat(50000),
+                script_pubkey: ScriptBuf::new(),
+            }],
+            ..State::default()
+        },
+    );
+    let progressed = w.advance().await;
+    (w, progressed, p)
+}
+
+/// R presigned at 1 sat/vB falls below a node's mempool minimum alone, and
+/// P, a child of it paying for both, then lacks its parent: sent as one
+/// package, in order, R, her commitment, P.
+#[tokio::test]
+async fn a_request_below_the_mempools_minimum_goes_with_its_publication_as_a_package() {
+    for c in [None, Some(marked(&World::new().r()))] {
+        let (w, progressed, p) = published_below_minimum(true, c.clone()).await;
+        let r = w.r();
+        let mut expected = vec![r];
+        expected.extend(c);
+        expected.push(p);
+        assert_eq!(*w.chain.packaged.lock().unwrap(), vec![expected.clone()]);
+        assert_eq!(*w.chain.sent.lock().unwrap(), expected);
+        assert_eq!(progressed[0].error, None, "{progressed:?}");
+    }
+}
+
+/// R in a block, her commitment and her publication, its child, in none:
+/// sent as one package, the commitment first.
+#[tokio::test]
+async fn a_commitment_and_its_publication_after_a_confirmed_request_go_as_a_package() {
+    let mut w = World::new();
+    w.chain.packages = true;
+    let c = marked(&w.r());
+    let p = w.p();
+    w.start(
+        Stage::Published,
+        &State {
+            amount: 4096,
+            r: Some(w.r()),
+            r_height: Some(0),
+            p: Some(p.clone()),
+            c: Some(c.clone()),
+            prevouts: vec![TxOut {
+                value: Amount::from_sat(50000),
+                script_pubkey: ScriptBuf::new(),
+            }],
+            from: Some(0),
+            ..State::default()
+        },
+    );
+    let progressed = w.advance().await;
+    assert_eq!(*w.chain.packaged.lock().unwrap(), vec![vec![c, p]]);
+    assert_eq!(progressed[0].error, None, "{progressed:?}");
+}
+
+/// A chain that takes no package gets each in turn as ever: R's refusal
+/// told, the rest still sent.
+#[tokio::test]
+async fn without_packages_a_request_and_its_publication_are_sent_each_in_turn() {
+    let (w, progressed, p) = published_below_minimum(false, None).await;
+    assert!(w.chain.packaged.lock().unwrap().is_empty());
+    assert_eq!(*w.chain.sent.lock().unwrap(), vec![p]);
+    let error = progressed[0].error.as_deref().unwrap();
+    assert!(error.contains("mempool min fee not met"), "{error}");
 }
 
 /// A reorganization deeper than her scan looks back puts the hub's

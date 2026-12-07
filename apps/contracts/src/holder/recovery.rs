@@ -1373,6 +1373,23 @@ impl<'a, T: Transport, C: Chain> Run<'a, T, C> {
             self.trouble(format!("{}: {e}", tx.compute_txid()));
         }
     }
+    /// `txs`, each after the parents of it among them, handed to the
+    /// network as one package, so that a parent paying less than the
+    /// mempool's minimum alone relays with the child paying for them all.
+    /// If the chain takes no package or refuses it, each in turn as ever,
+    /// so that a refusal of one is told and the rest are still tried.
+    async fn broadcast_package(&self, txs: &[&Transaction]) {
+        if let [tx] = txs {
+            return self.broadcast(tx).await;
+        }
+        let owned: Vec<Transaction> = txs.iter().map(|&tx| tx.clone()).collect();
+        if self.chain.broadcast_package(&owned).await.is_ok() {
+            return;
+        }
+        for tx in txs {
+            self.broadcast(tx).await;
+        }
+    }
     fn give_back(&self, why: &str) -> Result<()> {
         if self
             .store
@@ -2290,11 +2307,16 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
                     return Ok(next);
                 }
                 self.keep_p(&p, &state.prevouts, committed_script(state).as_ref());
-                self.broadcast(&r).await;
-                if let Some(c) = &state.c {
-                    self.broadcast(c).await;
-                }
-                self.broadcast(&p).await;
+                // R is presigned at 1 sat/vB: alone it may fall below a
+                // node's mempool minimum, so P, whose fee is sized to pay
+                // for R and C too, goes with them as one package. C (a
+                // leaf carrier's) spends R's purse and P spends C's
+                // output, R's slot and its anchor: R, C, P is in order,
+                // and R and C are each a parent of P, as a package needs.
+                let mut package = vec![&r];
+                package.extend(state.c.as_ref());
+                package.push(&p);
+                self.broadcast_package(&package).await;
             }
             return Ok(Next::Save);
         };
@@ -2352,10 +2374,10 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
                     return Ok(next);
                 }
                 self.keep_p(&p, &state.prevouts, committed_script(state).as_ref());
-                if let Some(c) = &state.c {
-                    self.broadcast(c).await;
-                }
-                self.broadcast(&p).await;
+                // R is in a block: C, if not yet, then P, its child.
+                let mut package: Vec<&Transaction> = state.c.iter().collect();
+                package.push(&p);
+                self.broadcast_package(&package).await;
                 Ok(Next::Save)
             }
         }
