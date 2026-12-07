@@ -57,7 +57,7 @@ const TIMING: Timing = Timing {
 };
 
 /// The response window of the first hub, moved from: a provider's lock at
-/// the second, of [`TIMING`]'s window of 20, expires 32 blocks before the
+/// the second, of [`TIMING`]'s window of 20, expires 35 blocks before the
 /// phone's with [`TERMS`], and leaves room to claim it.
 const SOURCE_WINDOW: u32 = 46;
 
@@ -484,9 +484,10 @@ fn a_phone_moves_its_notes_to_another_of_its_hubs_through_a_provider() {
         "{offer:?}"
     );
     assert_eq!((&offer.from, &offer.to), (&hubs.url(0), &hubs.url(1)));
-    // Its lock at the second hub expires 32 blocks before the phone's: 4 to
-    // confirm a refund request, 20, 1 to read the preimage, 6 and 1.
-    assert_eq!(offer.margin, 32, "{offer:?}");
+    // Its lock at the second hub expires 35 blocks before the phone's: the
+    // hub's depth of 1 and reaction of 2, 4 to confirm a refund request
+    // after them, 20, 1 to read the preimage, 6 and 1.
+    assert_eq!(offer.margin, 35, "{offer:?}");
     assert_eq!(offer.provider, swaps.url());
     assert_eq!(offer.provider_name.as_deref(), Some("provider 81"));
 
