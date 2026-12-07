@@ -81,7 +81,7 @@ internal fun markOf(step: FundingStage, at: FundingStage): Mark = when {
 internal fun stageSays(stage: FundingStage, coming: ULong): String = when (stage) {
     FundingStage.WAITING -> "Send bitcoin to this address, from any wallet or exchange."
     FundingStage.SEEN -> "${sat(coming)} on its way. One block is enough, about 10 minutes."
-    FundingStage.IN_BLOCK -> "Your bitcoin is here. Open your contract to pay with it."
+    FundingStage.IN_BLOCK -> "Your bitcoin is here. Open your contract to use it in Licash."
     FundingStage.OPENING -> "This takes a few minutes. You can leave the app."
     FundingStage.READY -> "Protected. Pay and receive in a tap."
 }

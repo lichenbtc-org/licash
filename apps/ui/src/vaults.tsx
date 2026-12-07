@@ -16,7 +16,7 @@ import { FeeLine } from "./fee-sheet";
 import { setupCost } from "./fees";
 import { digits, host, msat, sat, shortHost } from "./format";
 import { Button, Entry, Field, Group, Info, Line, More, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
-import { totalMsat } from "./home-logic";
+import { openingHub, totalMsat } from "./home-logic";
 import { FirstCatchUp } from "./catching-up";
 import { KeepOpenBanner } from "./keep-open";
 import { openVault, useStorageAsk } from "./storage-banner";
@@ -129,7 +129,7 @@ export function useVaultStep(): Next | null {
   }
   // An offer declined is not offered again unasked (NextStep.kt).
   const offered = offer?.type === "quoted" && !offerDeclined(offer.quote, declined);
-  const step = vaultStep({ contracts, balance, offered, why, height, protect, backup: wordsDue === true && totalMsat(balance) > 0 });
+  const step = vaultStep({ contracts, balance, offered, why, height, protect, backup: wordsDue === true && totalMsat(balance) > 0, opening: openingHub(contracts) !== null });
   if (step) return step;
   // No vault yet, nothing held: Home guides the first funding.
   return hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0 ? { type: "fund", coming } : null;
@@ -142,7 +142,7 @@ export function stepWords(next: Next): { title: string; line: string; action: st
       // Where the funding stands, as Android's setup card says it (Funding.kt `setupWords`): the stages a card with nothing held yet can be at.
       return { title: "Set up your contract", line: next.coming ? "Your bitcoin is on its way." : "Send bitcoin to open it. It protects what you hold.", action: "Continue" };
     case "confirm":
-      return { title: "Your bitcoin arrived", line: "Open a contract for it to pay with it, protected.", action: "Review" };
+      return { title: "Your bitcoin arrived", line: "Open a contract with it to use it in Licash.", action: "Review" };
     case "onchain":
       return { title: `${sat(next.coin)} onchain`, line: notOffered(next.why, shortHost), action: "See it" };
     case "backup":

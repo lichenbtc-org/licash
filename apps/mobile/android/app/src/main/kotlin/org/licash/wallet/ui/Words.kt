@@ -58,7 +58,17 @@ fun safeSplit(share: Protection, onBitcoin: ULong): SafeSplit {
  * `protected`, `reserved` is its reserves in contracts: its own, on
  * Bitcoin, but not to spend until each ends.
  */
-data class Protection(val protected: ULong, val open: ULong, val reserved: ULong = 0uL) {
+data class Protection(
+    val protected: ULong,
+    val open: ULong,
+    val reserved: ULong = 0uL,
+    /**
+     * Bitcoin onchain is all the wallet holds: nothing is in Licash yet, so
+     * nothing is protected by a contract nor on a hub's credit. Home says
+     * it held onchain rather than protected.
+     */
+    val onchainOnly: Boolean = false,
+) {
     val total: ULong get() = protected + open
 
     /**
@@ -100,7 +110,7 @@ data class Protection(val protected: ULong, val open: ULong, val reserved: ULong
     val label: String?
         get() = when (shield) {
             null -> null
-            Shield.ALL -> PROTECTED
+            Shield.ALL -> if (onchainOnly) HELD_ONCHAIN else PROTECTED
             Shield.NONE -> NOT_PROTECTED
             Shield.SOME -> "$percent% protected"
         }
@@ -111,7 +121,13 @@ fun counterpart(kind: Kind, contact: String?): String? = contact?.let { if (kind
 
 /** How much of `balance` is protected, its reserves in contracts with it. */
 fun protection(balance: Balance): Protection =
-    Protection(balance.total - balance.credit, balance.credit, satToMsat(balance.reserved))
+    Protection(
+        balance.total - balance.credit,
+        balance.credit,
+        satToMsat(balance.reserved),
+        onchainOnly = balance.onchain > 0uL && balance.notesMsat + balance.notesPendingMsat == 0uL &&
+            balance.coveredMsat == 0uL && balance.opening == 0uL && balance.reserved == 0uL,
+    )
 
 /** What a reserve held in a contract is called where what joins the balance is said. */
 const val IN_RESERVE = "in reserve"
@@ -125,6 +141,9 @@ fun homeProtection(balance: Balance, opening: Boolean): Protection? = if (openin
 const val PROTECTED = "Protected"
 const val PROTECTED_BY_CONTRACTS = "Protected by contracts"
 const val NOT_PROTECTED = "Not protected"
+
+/** What Home says of a wallet holding bitcoin onchain and nothing in Licash: not protected, not in Licash yet. */
+const val HELD_ONCHAIN = "Held onchain"
 
 /** What each means, where asked. */
 const val PROTECTED_MEANS =

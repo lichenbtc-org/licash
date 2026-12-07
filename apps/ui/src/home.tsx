@@ -18,14 +18,13 @@ import { useContactNames } from "./contacts";
 import { keyOf, nextStep, protection } from "./everyday";
 import { sat } from "./format";
 import { Icon } from "./icons";
-import { type Glance, figureSize, glance, gaugeShare, held, maybeUnpaid, msatDigits, openingHub, protectionLabel, totalMsat } from "./home-logic";
+import { type Glance, HELD_ONCHAIN, figureSize, glance, gaugeShare, held, maybeUnpaid, msatDigits, openingHub, protectionLabel, totalMsat } from "./home-logic";
 import { Actions, Button, Entry, Group, NetworkChip, Problem, Say, Sheet, StepCard, Wordmark } from "./parts";
 import { useRouter } from "./router";
 import { FUND_SEND, hasVault } from "./vault-logic";
 import type { Activity, Balance, Contract, Details, HostState } from "./types";
 
-const NOT_IN_BALANCE = "Not in your balance yet. Protect it with a contract, or add it to pay with it.";
-const NO_VAULTS = "Not in your balance yet. Add it to pay with it.";
+const NO_VAULTS = "Not in Licash yet. Move it to Licash to use it there.";
 
 /** The `moved` lines under way whose payment on Bitcoin was never sent: Home leaves them out (Watch.kt `unpaid`). */
 function useUnpaid(history: Activity[] | null): ReadonlySet<string> {
@@ -114,11 +113,14 @@ function Total(props: { balance: Balance | null; opening: boolean }) {
       )}
       {label && heldNow ? (
         <button class="gauge-button" onClick={to} disabled={!to} data-testid="gauge">
-          <span class="home-gauge" role="img" aria-label={label}>
-            <span class="home-gauge-fill" style={{ width: `${gaugeShare(heldNow) * 100}%` }} />
-          </span>
-          <span class={protectionLabel(heldNow) === "Protected" ? "gauge-label on" : "gauge-label"}>
-            <Icon name={protectionLabel(heldNow) === "Not protected" ? "warning" : "shield"} size={16} />
+          {/* Bitcoin held onchain is neither protected nor on credit: no gauge to fill, its own sign, none of the green. */}
+          {label === HELD_ONCHAIN ? null : (
+            <span class="home-gauge" role="img" aria-label={label}>
+              <span class="home-gauge-fill" style={{ width: `${gaugeShare(heldNow) * 100}%` }} />
+            </span>
+          )}
+          <span class={label === "Protected" ? "gauge-label on" : "gauge-label"}>
+            <Icon name={label === HELD_ONCHAIN ? "bitcoin" : label === "Not protected" ? "warning" : "shield"} size={16} />
             <span data-testid="protection">{label}</span>
           </span>
         </button>
@@ -160,7 +162,7 @@ export function Home(props: { state: HostState }) {
       {going ? <Going going={going} /> : null}
       {core.caps.vaults && vaultNext ? <VaultStepCard next={vaultNext} /> : null}
       {!core.caps.vaults && next ? (
-        <StepCard icon="bitcoin" title={`${sat(next.coin)} onchain`} sub={core.caps.vaults ? NOT_IN_BALANCE : NO_VAULTS} testid="next-step">
+        <StepCard icon="bitcoin" title={`${sat(next.coin)} onchain`} sub={NO_VAULTS} testid="next-step">
           {core.caps.holdings ? <Button label="See it" kind="quiet" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="next-step-go" /> : null}
           {!core.caps.holdings && core.caps.onchain ? <Button label="Move to Licash" kind="quiet" onClick={move} testid="move" /> : null}
           {moveFailure ? <Problem title="Couldn't move" failure={moveFailure} /> : null}

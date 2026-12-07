@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { STALE_SECS, doing, figureSize, gaugeShare, glance, held, msatDigits, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
+import { HELD_ONCHAIN, STALE_SECS, doing, figureSize, gaugeShare, glance, held, msatDigits, openingHub, percentOf, protectionLabel, shieldOf, totalMsat } from "../src/home-logic";
 import { balance, contract, history } from "./fixtures";
 import type { Activity, Balance, Contract } from "../src/types";
 
@@ -28,6 +28,21 @@ describe("the total and how much of it is protected", () => {
     expect(protectionLabel(held(b({ notes_msat: 5_000_000, covered_msat: 5_000_000 })))).toBe("Protected");
     expect(protectionLabel(held(b({ notes_msat: 5_000_000 })))).toBe("Not protected");
     expect(protectionLabel(held(b({ notes_msat: 5_000_000, covered_msat: 2_000_000 })))).toBe("40% protected");
+  });
+
+  test("bitcoin onchain and nothing in Licash is held onchain, not protected", () => {
+    const only = held(b({ onchain: 500_000 }));
+    expect(protectionLabel(only)).toBe(HELD_ONCHAIN);
+    expect(protectionLabel(only)).toBe("Held onchain");
+    // Any note, cover, contract being opened or reserve in Licash: today's words.
+    expect(protectionLabel(held(b({ onchain: 500_000, notes_msat: 500 })))).toBe("Protected");
+    expect(protectionLabel(held(b({ onchain: 500_000, notes_pending_msat: 5_000_000 })))).toBe("99% protected");
+    expect(protectionLabel(held(b({ onchain: 500_000, opening: 1_000 })))).toBe("Protected");
+    expect(protectionLabel(held(b({ onchain: 500_000, reserved: 1_000 })))).toBe("Protected");
+    expect(protectionLabel(held(b({ onchain: 500_000, notes_msat: 5_000_000, covered_msat: 5_000_000 })))).toBe("Protected");
+    // Nothing onchain: nothing to say of it.
+    expect(protectionLabel(held(b({ opening: 1_000 })))).toBe("Protected");
+    expect(protectionLabel(held(b({})))).toBeNull();
   });
 
   test("a part of a sat on credit beside protected money is not said", () => {

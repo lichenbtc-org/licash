@@ -114,6 +114,23 @@ class WordsTest {
     }
 
     @Test
+    fun bitcoin_onchain_and_nothing_in_licash_is_held_onchain_not_protected() {
+        val only = protection(balance(onchain = 500_000uL))
+        assertTrue(only.onchainOnly)
+        assertEquals("Held onchain", only.label)
+        assertEquals(HELD_ONCHAIN, only.label)
+        // Any note, cover, contract being opened or reserve in Licash: today's words.
+        assertEquals("Protected", protection(balance(notes = 500uL, onchain = 1uL)).label)
+        assertEquals("99% protected", protection(balance(pending = 5_000_000uL, onchain = 500_000uL)).label)
+        assertEquals("Protected", protection(balance(notes = 5_000_000uL, covered = 5_000_000uL, onchain = 500_000uL)).label)
+        assertEquals("Protected", protection(balance(onchain = 500_000uL).copy(opening = 1_000uL)).label)
+        assertEquals("Protected", protection(balance(onchain = 500_000uL).copy(reserved = 1_000uL)).label)
+        // Nothing onchain: nothing to say of it, or the reserve and opening alone are protected.
+        assertEquals("Protected", protection(balance().copy(opening = 1_000uL)).label)
+        assertNull(protection(balance()).label)
+    }
+
+    @Test
     fun less_than_a_sat_on_credit_beside_what_is_protected_is_not_said_unprotected() {
         // 105,898 sat on Bitcoin and 0.313 sat in notes: protected, not 99%, as a hub's page says it.
         val held = protection(balance(notes = 313uL, onchain = 105_898uL))

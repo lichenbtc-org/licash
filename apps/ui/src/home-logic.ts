@@ -19,12 +19,18 @@ export type Shield = "all" | "none" | "some";
 export interface Held {
   protected: number;
   open: number;
+  /** Bitcoin onchain is all the wallet holds: nothing is in Licash yet, so nothing is protected nor on credit (Words.kt `Protection.onchainOnly`). */
+  onchainOnly?: boolean;
 }
+
+/** What Home says of a wallet holding bitcoin onchain and nothing in Licash: it is not protected, it is not in Licash. */
+export const HELD_ONCHAIN = "Held onchain";
 
 /** How much of `b` is protected, in msat (Words.kt `protection`). */
 export function held(b: Balance): Held {
   const credit = creditMsat(b);
-  return { protected: totalMsat(b) - credit, open: credit };
+  const onchainOnly = b.onchain > 0 && b.notes_msat + b.notes_pending_msat === 0 && b.covered_msat === 0 && b.opening === 0 && b.reserved === 0;
+  return { protected: totalMsat(b) - credit, open: credit, onchainOnly };
 }
 
 /** What is not protected as said: a part of a sat beside protected money is not (Words.kt `exposed`). */
@@ -55,7 +61,7 @@ export function protectionLabel(h: Held): string | null {
     case null:
       return null;
     case "all":
-      return "Protected";
+      return h.onchainOnly ? HELD_ONCHAIN : "Protected";
     case "none":
       return "Not protected";
     case "some":

@@ -476,7 +476,7 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () =
   return (
     <>
     <ChooseSheet
-      title="Add to balance, protected"
+      title="Open a contract with it"
       dismiss={props.close}
       q={q}
       range={range}

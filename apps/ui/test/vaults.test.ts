@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { contract, contractQuote, exits, forceFees, hubWithFixedVault, hubWithVaults, recovery, safety } from "./fixtures";
+import { stepWords } from "../src/vaults";
 import {
   balanceHub,
   blocksSpan,
@@ -21,6 +22,7 @@ import {
   renewing,
   safetyStatus,
   smallestContract,
+  stageSays,
   setupStep,
   suggestProtecting,
   transferred,
@@ -203,9 +205,28 @@ describe("Home's next step about vaults", () => {
   });
   test("words for why no vault is offered", () => {
     const name = (h: string) => h;
-    expect(notOffered(null, name)).toContain("Protect it with a contract");
-    expect(notOffered({ type: "busy", hub: "x", closing: true }, name)).toContain("still closing");
-    expect(notOffered({ type: "costly" }, name)).toContain("more than half");
+    expect(notOffered(null, name)).toBe("Not in Licash yet. Open a contract with it, or move it to Licash to use it there.");
+    expect(notOffered({ type: "no_coin" }, name)).toBe(notOffered(null, name));
+    expect(notOffered({ type: "no_hub" }, name)).toBe("None of your hubs opens contracts. Move it to Licash to use it there.");
+    expect(notOffered({ type: "busy", hub: "x", closing: true }, name)).toBe("Your contract at x is still closing. Move it to Licash, or protect it once that is over.");
+    expect(notOffered({ type: "busy", hub: "x", closing: false }, name)).toBe("You have a contract at x already. Move it to Licash to use it there.");
+    expect(notOffered({ type: "too_little" }, name)).toBe("Too little for a contract. Move it to Licash to use it there.");
+    expect(notOffered({ type: "costly" }, name)).toBe("A contract would cost more than half of it. Move it to Licash to use it there.");
+    expect(notOffered({ type: "no_fit" }, name)).toBe("No contract takes this coin whole. See what each hub offers.");
+    expect(notOffered({ type: "unanswered", hub: "x" }, name)).toBe("x offers no contract right now. Try later, or move it to Licash.");
+  });
+  test("a coin that arrived is said as one to use in Licash, not as one added to the balance", () => {
+    expect(stepWords({ type: "confirm" })).toEqual({ title: "Your bitcoin arrived", line: "Open a contract with it to use it in Licash.", action: "Review" });
+    expect(stageSays("in_block", 0)).toBe("Your bitcoin is here. Open your contract to use it in Licash.");
+  });
+  test("while a contract opens, its coin still onchain gets no card of its own: Home says the opening", () => {
+    const opening = { ...base, balance: bal({ onchain: 5000 }), why: { type: "no_coin" } as const, opening: true };
+    expect(vaultStep(opening)).toBeNull();
+    // Nothing else is hidden by it: what a hub holds beyond its contracts is still said.
+    const protect = { type: "protect", hub: "https://h", missing: 5000, first: false } as const;
+    expect(vaultStep({ ...opening, protect })).toEqual(protect);
+    // Once it is over, the coin is said again.
+    expect(vaultStep({ ...opening, opening: false })).toEqual({ type: "onchain", coin: 5000, why: { type: "no_coin" } });
   });
 });
 

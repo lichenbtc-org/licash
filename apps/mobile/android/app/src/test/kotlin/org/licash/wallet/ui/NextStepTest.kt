@@ -76,6 +76,28 @@ class NextStepTest {
     }
 
     @Test
+    fun while_a_contract_opens_its_coin_still_onchain_gets_no_card_of_its_own() {
+        // The coin paying for it counts onchain until its funding is signed, but no contract is offered for it then.
+        val coin = Balance(0uL, 0uL, 105_898uL, 0uL, 0uL, 0uL, 0uL)
+        val before = held.copy(balance = coin, noOffer = NoOffer.NoCoin)
+        assertEquals(
+            Next.OnBitcoin(105_898uL, NoOffer.NoCoin),
+            nextStep(before, false, waiting(coin, offered = false, opening = false), false, null),
+        )
+        // Opening: Home's "Opening a contract" says it, not a card that it is not in Licash yet.
+        val opening = before.copy(opening = one)
+        assertNull(nextStep(opening, false, waiting(coin, offered = false, opening = opening.opening != null), false, null))
+    }
+
+    @Test
+    fun a_coin_that_arrived_is_said_as_one_to_use_in_licash() {
+        assertEquals(
+            StepWords("Your bitcoin arrived", "Open a contract with it to use it in Licash.", "Review"),
+            stepWords(Next.Confirm),
+        )
+    }
+
+    @Test
     fun each_step_says_what_to_do_in_a_line() {
         assertNull(stepWords(Next.Fund))
         assertEquals(
@@ -97,24 +119,24 @@ class NextStepTest {
         val unknown = stepWords(Next.OnBitcoin(105_898uL))
         assertEquals("105,898 sat onchain", unknown?.title)
         assertEquals("See it", unknown?.action)
-        assertEquals("Not in your balance yet. Protect it with a contract, or add it to pay with it.", unknown?.line)
+        assertEquals("Not in Licash yet. Open a contract with it, or move it to Licash to use it there.", unknown?.line)
         assertFalse(unknown!!.line.contains("little"))
         assertEquals(unknown.line, notOffered(NoOffer.NoCoin))
         // Each reason found, in its own words.
-        assertEquals("Too little for a contract. Add it to your balance to pay with it.", notOffered(NoOffer.TooLittle))
-        assertEquals("None of your hubs opens contracts. Add it to your balance to pay with it.", notOffered(NoOffer.NoHub))
+        assertEquals("Too little for a contract. Move it to Licash to use it there.", notOffered(NoOffer.TooLittle))
+        assertEquals("None of your hubs opens contracts. Move it to Licash to use it there.", notOffered(NoOffer.NoHub))
         assertEquals(
-            "You have a contract at hub.example already. Add it to your balance to pay with it.",
+            "You have a contract at hub.example already. Move it to Licash to use it there.",
             notOffered(NoOffer.Busy("https://hub.example", closing = false)),
         )
         assertEquals(
-            "Your contract at hub.example is still closing. Add it to your balance, or protect it once that is over.",
+            "Your contract at hub.example is still closing. Move it to Licash, or protect it once that is over.",
             notOffered(NoOffer.Busy("https://hub.example/", closing = true)),
         )
-        assertEquals("A contract would cost more than half of it. Add it to your balance to pay with it.", notOffered(NoOffer.Costly))
+        assertEquals("A contract would cost more than half of it. Move it to Licash to use it there.", notOffered(NoOffer.Costly))
         assertEquals("No contract takes this coin whole. See what each hub offers.", notOffered(NoOffer.NoFit))
         assertEquals(
-            "hub.example offers no contract right now. Try later, or add it to your balance.",
+            "hub.example offers no contract right now. Try later, or move it to Licash.",
             notOffered(NoOffer.Unanswered("https://hub.example")),
         )
         assertEquals(notOffered(NoOffer.Costly), stepWords(Next.OnBitcoin(40_000uL, NoOffer.Costly))?.line)

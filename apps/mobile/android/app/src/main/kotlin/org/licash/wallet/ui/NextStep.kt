@@ -44,8 +44,8 @@ internal sealed interface Next {
     data object Confirm : Next
 
     /**
-     * Bitcoin arrived that no vault is offered for: `coin` sat, to pay
-     * with once added; `why` none is, once the wallet looked.
+     * Bitcoin arrived that no vault is offered for: `coin` sat, to use in
+     * Licash once moved there; `why` none is, once the wallet looked.
      */
     data class OnBitcoin(val coin: ULong, val why: NoOffer? = null) : Next
 
@@ -112,7 +112,7 @@ internal data class StepWords(val title: String, val line: String, val action: S
 /** The words of `next`, at `hub` as named to her, `blockSecs` a block. */
 internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_BLOCK_SECONDS): StepWords? = when (next) {
     Next.Fund -> null
-    Next.Confirm -> StepWords("Your bitcoin arrived", "Open a contract for it to pay with it, protected.", "Review")
+    Next.Confirm -> StepWords("Your bitcoin arrived", "Open a contract with it to use it in Licash.", "Review")
     is Next.OnBitcoin -> StepWords("${sat(next.coin)} onchain", notOffered(next.why), "See it")
     Next.Backup -> StepWords(
         "Back up your wallet",
@@ -137,17 +137,17 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
  * a reason it did not find.
  */
 internal fun notOffered(why: NoOffer?): String = when (why) {
-    null, NoOffer.NoCoin -> "Not in your balance yet. Protect it with a contract, or add it to pay with it."
-    NoOffer.NoHub -> "None of your hubs opens contracts. Add it to your balance to pay with it."
+    null, NoOffer.NoCoin -> "Not in Licash yet. Open a contract with it, or move it to Licash to use it there."
+    NoOffer.NoHub -> "None of your hubs opens contracts. Move it to Licash to use it there."
     is NoOffer.Busy -> if (why.closing) {
-        "Your contract at ${name(why.hub)} is still closing. Add it to your balance, or protect it once that is over."
+        "Your contract at ${name(why.hub)} is still closing. Move it to Licash, or protect it once that is over."
     } else {
-        "You have a contract at ${name(why.hub)} already. Add it to your balance to pay with it."
+        "You have a contract at ${name(why.hub)} already. Move it to Licash to use it there."
     }
-    NoOffer.TooLittle -> "Too little for a contract. Add it to your balance to pay with it."
-    NoOffer.Costly -> "A contract would cost more than half of it. Add it to your balance to pay with it."
+    NoOffer.TooLittle -> "Too little for a contract. Move it to Licash to use it there."
+    NoOffer.Costly -> "A contract would cost more than half of it. Move it to Licash to use it there."
     NoOffer.NoFit -> "No contract takes this coin whole. See what each hub offers."
-    is NoOffer.Unanswered -> "${name(why.hub)} offers no contract right now. Try later, or add it to your balance."
+    is NoOffer.Unanswered -> "${name(why.hub)} offers no contract right now. Try later, or move it to Licash."
 }
 
 /** A step Home suggests, in a card: `tag` names it for the tests. */
@@ -181,23 +181,31 @@ internal fun StepCard(words: StepWords, icon: ImageVector, tag: String, onClick:
 internal fun VaultGauge(held: Protection, onClick: () -> Unit) {
     val label = held.label ?: return
     val colors = MaterialTheme.colorScheme
+    val onchain = label == HELD_ONCHAIN
     Column(
         Modifier.padding(top = 12.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.width(180.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(colors.surfaceContainerHighest)) {
-            val share = if (held.shield == Shield.ALL) 1f else held.percent / 100f
-            if (share > 0f) {
-                Box(Modifier.fillMaxWidth(share).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(colors.primary))
+        // Bitcoin held onchain is neither protected nor on credit: no gauge to fill, its own sign, none of the gold.
+        if (!onchain) {
+            Box(Modifier.width(180.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(colors.surfaceContainerHighest)) {
+                val share = if (held.shield == Shield.ALL) 1f else held.percent / 100f
+                if (share > 0f) {
+                    Box(Modifier.fillMaxWidth(share).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(colors.primary))
+                }
             }
         }
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                if (held.shield == Shield.NONE) Glyphs.shieldOff else Glyphs.shield,
+                when {
+                    onchain -> Glyphs.bitcoin
+                    held.shield == Shield.NONE -> Glyphs.shieldOff
+                    else -> Glyphs.shield
+                },
                 contentDescription = null,
                 Modifier.size(16.dp),
-                tint = if (held.shield == Shield.ALL) colors.primary else colors.onSurfaceVariant,
+                tint = if (held.shield == Shield.ALL && !onchain) colors.primary else colors.onSurfaceVariant,
             )
             Spacer(Modifier.width(6.dp))
             Text(

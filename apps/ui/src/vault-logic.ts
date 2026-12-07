@@ -409,7 +409,7 @@ export function stageSays(stage: FundingStage, coming: number): string {
   return {
     waiting: "Send bitcoin to this address, from any wallet or exchange.",
     seen: `${sat(coming)} on its way. One block is enough, about 10 minutes.`,
-    in_block: "Your bitcoin is here. Open your contract to pay with it.",
+    in_block: "Your bitcoin is here. Open your contract to use it in Licash.",
     opening: "This takes a few minutes. You can leave the app.",
     ready: "Protected. Pay and receive in a tap.",
   }[stage];
@@ -443,20 +443,20 @@ export function renewing(contracts: Contract[], height: number, within = RENEW_B
 
 /** What is said of bitcoin onchain that no vault is offered for (NextStep.kt `notOffered`). */
 export function notOffered(why: NoOffer | null, name: (hub: string) => string): string {
-  if (!why || why.type === "no_coin") return "Not in your balance yet. Protect it with a contract, or add it to pay with it.";
+  if (!why || why.type === "no_coin") return "Not in Licash yet. Open a contract with it, or move it to Licash to use it there.";
   switch (why.type) {
     case "no_hub":
-      return "None of your hubs opens contracts. Add it to your balance to pay with it.";
+      return "None of your hubs opens contracts. Move it to Licash to use it there.";
     case "busy":
-      return why.closing ? `Your contract at ${name(why.hub)} is still closing. Add it to your balance, or protect it once that is over.` : `You have a contract at ${name(why.hub)} already. Add it to your balance to pay with it.`;
+      return why.closing ? `Your contract at ${name(why.hub)} is still closing. Move it to Licash, or protect it once that is over.` : `You have a contract at ${name(why.hub)} already. Move it to Licash to use it there.`;
     case "too_little":
-      return "Too little for a contract. Add it to your balance to pay with it.";
+      return "Too little for a contract. Move it to Licash to use it there.";
     case "costly":
-      return "A contract would cost more than half of it. Add it to your balance to pay with it.";
+      return "A contract would cost more than half of it. Move it to Licash to use it there.";
     case "no_fit":
       return "No contract takes this coin whole. See what each hub offers.";
     case "unanswered":
-      return `${name(why.hub)} offers no contract right now. Try later, or add it to your balance.`;
+      return `${name(why.hub)} offers no contract right now. Try later, or move it to Licash.`;
   }
 }
 
@@ -467,10 +467,11 @@ export function notOffered(why: NoOffer | null, name: (hub: string) => string): 
  * renew; what a hub holds beyond its vaults (`protect`, as {@link suggestProtecting}
  * says). The first funding is guided on the Vaults page, not a step here.
  */
-export function vaultStep(input: { contracts: Contract[]; balance: Balance | null; offered: boolean; why: NoOffer | null; height: number; protect: Extract<Next, { type: "protect" }> | null; backup?: boolean }): Next | null {
+export function vaultStep(input: { contracts: Contract[]; balance: Balance | null; offered: boolean; why: NoOffer | null; height: number; protect: Extract<Next, { type: "protect" }> | null; backup?: boolean; opening?: boolean }): Next | null {
   const { balance } = input;
   if (!balance) return null;
-  if (balance.onchain > 0) return input.offered ? { type: "confirm" } : { type: "onchain", coin: balance.onchain, why: input.why };
+  // While a contract opens, the coin paying for it is still onchain, though no contract is offered for it (the opening holds it): Home's "Opening a contract" says it, not a card about it too (Words.kt `waiting`).
+  if (balance.onchain > 0 && !input.opening) return input.offered ? { type: "confirm" } : { type: "onchain", coin: balance.onchain, why: input.why };
   // Back up a wallet made here that holds something, before a vault is renewed or what a hub holds is protected.
   if (input.backup) return { type: "backup" };
   return renewing(input.contracts, input.height) ?? input.protect;

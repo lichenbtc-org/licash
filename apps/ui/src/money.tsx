@@ -248,7 +248,7 @@ function OnBitcoin() {
       </Group>
       {quoted ? (
         <Actions>
-          <Button label="Add to balance, protected" onClick={() => setChoosing(true)} testid="offer-protect" />
+          <Button label="Open a contract with it" onClick={() => setChoosing(true)} testid="offer-protect" />
         </Actions>
       ) : core.caps.vaults && balance.onchain > 0 ? (
         <>

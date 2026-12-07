@@ -126,7 +126,7 @@ export function AddFirst(props: {
           {`${props.why}\n\n${addFirst(props.canAdd, protectable)}`}
         </p>
         }>
-        {protectable ? <Button label="Add to balance, protected" onClick={() => setProtecting(true)} testid="protect-it" /> : null}
+        {protectable ? <Button label="Open a contract with it" onClick={() => setProtecting(true)} testid="protect-it" /> : null}
         {props.canAdd && protectable ? <More>{add}</More> : null}
         {props.canAdd && !protectable ? add : null}
         <Button label="Cancel" kind="quiet" onClick={props.cancel} testid="cancel" />
