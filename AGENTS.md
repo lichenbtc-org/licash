@@ -14,7 +14,8 @@ repository's.
   against its manifests (`scripts/check lock`), the wallet view's types and
   tests, and gofmt.
 - At push: clippy and rustdoc, warnings refused, for each workspace whose
-  sources the pushed commits change.
+  sources the pushed commits change, and fmt and the lockfiles again: a
+  rebase runs no hook, and its merges are often what fmt refuses.
 
 Never pass `--no-verify`. If a hook fails on code you did not touch, say
 so; do not commit over it.

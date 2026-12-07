@@ -1,6 +1,7 @@
 # What CI refuses most, checked before it runs (AGENTS.md): at each commit
 # the quick checks, at each push clippy and rustdoc, minutes each, for the
-# workspaces the commits pushed touch. `prek install --force` installs both
+# workspaces the commits pushed touch, and fmt and the lockfiles again, for
+# commits a rebase made, which no hook checked. `prek install --force` installs both
 # stages (--force: with core.hooksPath set globally, as a hook there then
 # runs these). The Rust checks are scripts/check's, as CI's are.
 default_install_hook_types: [pre-commit, pre-push]
@@ -35,6 +36,7 @@ repos:
         language: system
         types: [rust]
         pass_filenames: false
+        stages: [pre-commit, pre-push]
       # A dependency of a crate in crates/ or apps/ is in the lockfiles of
       # each workspace building it by path, not only its own.
       - id: cargo-lock
@@ -43,6 +45,7 @@ repos:
         language: system
         files: (^|/)Cargo\.(toml|lock)$
         pass_filenames: false
+        stages: [pre-commit, pre-push]
       - id: ui-check
         name: wallet view type check and tests
         entry: sh -c 'cd apps/ui && bun install --frozen-lockfile --silent && bun x tsc --noEmit -p . && bun test'
