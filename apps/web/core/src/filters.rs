@@ -253,6 +253,17 @@ impl Filters {
     /// if it follows it: none if it cannot say. They are the chain's only
     /// once the last is found the Esplora's ([`Filters::hold`]).
     pub async fn run<T: Wire>(&self, wire: &T, first: u32, last: u32) -> Option<Vec<BlockHash>> {
+        // Past the last block it said it had: not asked, its answer a 416
+        // each slice near the tip. Its status, read again when a filter is
+        // past it ([`Filters::filter`]), says when it has caught up.
+        if self
+            .state()
+            .status
+            .is_some_and(|status| first > status.best)
+        {
+            self.headers_off.store(true, Ordering::Relaxed);
+            return None;
+        }
         let start = first - first % PER_FILE;
         let last = last.min(start + PER_FILE - 1);
         let url = format!("{}/headers/{start}", self.base);

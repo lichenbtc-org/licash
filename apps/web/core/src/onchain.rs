@@ -1133,6 +1133,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn headers_past_what_the_block_server_has_are_not_asked_for_each_slice() {
+        let fake = Fake::new(Chain::new(149));
+        let dir = tempfile::tempdir().unwrap();
+        let (wallet, script) = watching_from_the_first(&fake, &dir);
+        a_chain_with_a_payment_at_its_end(&fake, &script);
+        fake.cdn.lock().unwrap().lag = 3;
+        let server = block_server();
+        catch_up(&fake, &wallet, Some(&server)).await;
+        assert_eq!(wallet.silent_coins().unwrap().len(), 1);
+        // Caught up, blocks arrive the server has not yet: their hashes are
+        // the Esplora's, the server's headers not asked past what it has.
+        for n in 0..3 {
+            fill(&fake);
+            catch_up(&fake, &wallet, Some(&server)).await;
+            let tip = fake.chain.lock().unwrap().blocks.len() as u32 - 1;
+            let asked = fake.asked.lock().unwrap();
+            let past: Vec<_> = asked
+                .iter()
+                .filter_map(|p| {
+                    let (start, bytes) = p.strip_prefix("cdn:headers/")?.split_once(" bytes=")?;
+                    let (from, _) = bytes.split_once('-')?;
+                    // A header is 80 bytes.
+                    let first = start.parse::<u32>().ok()? + from.parse::<u32>().ok()? / 80;
+                    (first > tip - 3).then_some(p.clone())
+                })
+                .collect();
+            assert!(past.is_empty(), "block {n}: {past:?}");
+            assert!(!server.distrusted() && !server.cooling());
+        }
+    }
+
+    #[tokio::test]
     async fn a_block_server_that_fails_lags_or_serves_another_chain_leaves_whole_blocks() {
         use crate::esplora::tests::CdnMode;
         for (what, wanted) in [
