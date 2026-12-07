@@ -1,0 +1,251 @@
+// Bearer notes in a browser, against the regtest stack of apps/e2e: one
+// wallet makes a note (money as text anyone who has it can take), a second
+// takes it from the pasted text, the first sees it claimed; a second note is
+// taken back from the list. Two wallets, one story, in order.
+
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { OUTSIDE, pay } from "../stack";
+
+const HUB = "http://127.0.0.1:38338";
+const PASSWORD = "correct horse battery";
+const MINUTE = 60_000;
+/** What the first wallet is paid over Lightning, and the notes it makes of it. */
+const FUNDS = 20_000;
+const FIRST = 5_000;
+const SECOND = 3_000;
+
+test.describe.configure({ mode: "serial" });
+
+let alice: BrowserContext;
+let bob: BrowserContext;
+let a: Page;
+let b: Page;
+/** The text of the first note, which the second wallet takes. */
+let note = "";
+/** What the second wallet gets of the first note (its amount less the fee it was shown). */
+let gets = 0;
+let aliceFunds = 0;
+/** What the pages said wrong: CSP violations, console errors, uncaught errors. */
+const problems: string[] = [];
+
+async function watch(context: BrowserContext, who: string) {
+  await context.addInitScript(() => {
+    addEventListener("securitypolicyviolation", (e) =>
+      console.error(`CSP violation: ${e.violatedDirective} blocked ${e.blockedURI}`),
+    );
+  });
+  const noted = (what: string) => problems.push(`${who}: ${what}`);
+  context.on("page", (page) => {
+    page.on("console", (m) => m.type() === "error" && noted(`console: ${m.text()}`));
+    page.on("pageerror", (e) => noted(`page error: ${e.message}`));
+    page.on("worker", (w) => w.on("console", (m) => m.type() === "error" && noted(`worker console: ${m.text()}`)));
+  });
+}
+
+/** The figure a line says ("5,000 sat", "Up to 12.5 sat"), 0 for "None". */
+function satsIn(text: string | null): number {
+  const found = (text ?? "").match(/\d[\d,]*(\.\d+)?/);
+  return found ? Number(found[0].replace(/,/g, "")) : 0;
+}
+
+async function balanceOf(page: Page): Promise<number> {
+  const text = (await page.getByTestId("balance").textContent()) ?? "";
+  return /\d/.test(text) ? Math.round(Number(text.replace(/[^\d.]/g, ""))) : Number.NaN;
+}
+
+/** A wallet made on regtest in `page`, with hub 1 added, on Home. */
+async function makeWallet(page: Page) {
+  await page.goto("/");
+  await page.getByTestId("tour-skip").click({ timeout: 15_000 });
+  const done = page.getByTestId("tour-done");
+  if (await done.isVisible()) await done.click();
+  await page.getByTestId("network-regtest").check();
+  await page.getByTestId("password").fill(PASSWORD);
+  await page.getByTestId("password-repeat").fill(PASSWORD);
+  await page.getByTestId("create").click();
+  await expect(page.getByTestId("setup-backup")).toBeVisible({ timeout: MINUTE });
+  await page.getByTestId("setup-words").click();
+  await page.getByTestId("show-words").click();
+  await expect(page.getByTestId("words")).toBeVisible({ timeout: MINUTE });
+  await page.getByTestId("words-done").click();
+  await page.getByTestId("backup-later").click();
+  await page.getByTestId("hub-url").fill(HUB);
+  await page.getByTestId("add-hub-button").click();
+  await expect(page.getByTestId("hub-added")).toContainText("127.0.0.1:38338");
+  await page.getByTestId("hubs-done").click();
+  await expect(page.getByTestId("home")).toBeVisible();
+}
+
+/** Home, then Send's More, then making a note of `sats`: on the page that shows it. */
+async function makeNote(page: Page, sats: number) {
+  await page.getByRole("button", { name: "Home" }).click();
+  await page.getByTestId("to-send").click();
+  await page.getByTestId("send-more").click();
+  await page.getByTestId("more-bearer-make").click();
+  await page.getByTestId("amount").fill(String(sats));
+  await page.getByTestId("review").click();
+  await expect(page.getByTestId("bearer-review")).toBeVisible({ timeout: MINUTE });
+  await expect(page.getByTestId("bearer-warning")).toBeVisible();
+  await page.getByTestId("make").click();
+  await expect(page.getByTestId("bearer-made")).toBeVisible({ timeout: 3 * MINUTE });
+  await expect(page.getByTestId("bearer-note").locator("svg.qr")).toBeVisible();
+}
+
+/** Home, then Send's More, then the list of notes, once its first check is over. */
+async function openList(page: Page) {
+  await page.getByRole("button", { name: "Home" }).click();
+  await page.getByTestId("to-send").click();
+  await page.getByTestId("send-more").click();
+  await page.getByTestId("more-bearers").click();
+  await expect(page.getByTestId("bearers-page")).toBeVisible();
+  await expect(page.getByTestId("bearers-refresh")).toBeEnabled({ timeout: MINUTE });
+}
+
+test.beforeAll(async ({ browser }: { browser: Browser }) => {
+  alice = await browser.newContext();
+  bob = await browser.newContext();
+  await watch(alice, "alice");
+  await watch(bob, "bob");
+  a = await alice.newPage();
+  b = await bob.newPage();
+});
+
+test.afterAll(async () => {
+  await alice.close();
+  await bob.close();
+});
+
+test.afterEach(() => {
+  expect(problems).toEqual([]);
+});
+
+test("1. two wallets are made, the first paid over Lightning", async () => {
+  test.setTimeout(8 * MINUTE);
+  await makeWallet(a);
+  await makeWallet(b);
+  await expect.poll(() => balanceOf(b)).toBe(0);
+  // Lightning is open once a provider is found to take it: asked again until it answers.
+  await expect(async () => {
+    await a.getByRole("button", { name: "Home" }).click({ timeout: 10_000 }).catch(() => {});
+    await a.getByTestId("to-receive").click();
+    await a.getByTestId("way-lightning").click({ timeout: 10_000 });
+    await a.getByTestId("amount").waitFor({ timeout: 20_000 });
+  }).toPass({ timeout: 3 * MINUTE });
+  await a.getByTestId("amount").fill(String(FUNDS));
+  await a.getByTestId("done").click();
+  const request = (await a.getByTestId("invoice-text").textContent()) ?? "";
+  expect(request).toMatch(/^lnbcrt/);
+  const paying = pay(OUTSIDE, request);
+  await expect(a.getByTestId("outcome")).toContainText("Received", { timeout: 4 * MINUTE });
+  expect(await paying, "the outside node's payment").toBe(true);
+  await a.getByTestId("back").click();
+  await expect.poll(() => balanceOf(a), { timeout: 3 * MINUTE }).toBeGreaterThan(FUNDS - 1_000);
+  aliceFunds = await balanceOf(a);
+});
+
+test("2. a bearer note is made from Send's More: its code and its text, animated if long", async () => {
+  test.setTimeout(5 * MINUTE);
+  await makeNote(a, FIRST);
+  note = ((await a.getByTestId("bearer-text").textContent()) ?? "").trim();
+  expect(note.length).toBeGreaterThan(100);
+  expect(note).not.toMatch(/\s/);
+  // A note too long for one code is drawn in turns: the drawing changes in a second or two.
+  if (await a.getByTestId("bearer-animated").isVisible()) {
+    const svg = a.getByTestId("bearer-note").locator("svg.qr path");
+    const first = await svg.getAttribute("d");
+    await expect.poll(async () => svg.getAttribute("d"), { timeout: 5_000, intervals: [250] }).not.toBe(first);
+  }
+  console.log(`bearer note of ${FIRST} sat: ${note.length} characters, animated: ${await a.getByTestId("bearer-animated").isVisible()}`);
+  await a.getByTestId("done").click();
+  // What it holds has left the balance, the fee with it.
+  await a.getByRole("button", { name: "Home" }).click();
+  await expect.poll(async () => aliceFunds - (await balanceOf(a)), { timeout: MINUTE }).toBeGreaterThanOrEqual(FIRST);
+});
+
+test("3. the list says the note is waiting, and its line in the history is pending", async () => {
+  await openList(a);
+  await expect(a.getByTestId("bearer-row")).toHaveCount(1);
+  await expect(a.getByTestId("bearer-row").first()).toContainText("Waiting");
+  await expect(a.getByTestId("bearer-row").first()).toContainText(String(FIRST).replace(/(\d)(\d{3})$/, "$1,$2"));
+  await a.getByRole("button", { name: "Home" }).click();
+  await expect(a.getByTestId("activity").first()).toContainText("Bearer note, waiting");
+});
+
+test("4. the second wallet pastes the text, is shown what it gets, and takes it", async () => {
+  test.setTimeout(5 * MINUTE);
+  const before = await balanceOf(b);
+  // The wallet holds nothing: Home's grayed Send leads to the funding guide (home.tsx `canSend`), the navigation's goes to Send.
+  await b.getByRole("navigation").getByRole("button", { name: "Send", exact: true }).click();
+  await b.getByTestId("pay-to").fill(note);
+  await b.getByTestId("continue").click();
+  await expect(b.getByTestId("send-bearer")).toBeVisible({ timeout: MINUTE });
+  await expect(b.getByTestId("bearer-take-warning")).toBeVisible();
+  const fee = (await b.getByTestId("fee").isVisible()) ? satsIn(await b.getByTestId("fee").textContent()) : 0;
+  gets = satsIn(await b.getByTestId("review-amount").textContent());
+  // The amount less the fee, to the sat.
+  expect(gets).toBeGreaterThan(0);
+  expect(Math.abs(gets - (FIRST - fee))).toBeLessThanOrEqual(1);
+  console.log(`bearer take preview: ${gets} sat after a fee of up to ${fee}`);
+  await b.getByTestId("take").click();
+  await expect(b.getByTestId("send-done")).toBeVisible({ timeout: 3 * MINUTE });
+  await expect(b.getByTestId("outcome")).toContainText("Received");
+  await b.getByTestId("done").click();
+  await b.getByRole("button", { name: "Home" }).click();
+  await expect
+    .poll(async () => (await balanceOf(b)) - before, { timeout: 3 * MINUTE })
+    .toBeGreaterThanOrEqual(gets - 1);
+  expect((await balanceOf(b)) - before).toBeLessThanOrEqual(FIRST);
+  const line = b.getByTestId("activity").first();
+  await expect(line).toContainText("Bearer note");
+  await expect(line).toContainText("+");
+});
+
+test("5. the first wallet finds its note claimed, and its line is done", async () => {
+  test.setTimeout(4 * MINUTE);
+  await openList(a);
+  await expect(async () => {
+    await a.getByTestId("bearers-refresh").click();
+    await expect(a.getByTestId("bearers-refresh")).toBeEnabled({ timeout: MINUTE });
+    await expect(a.getByTestId("bearer-row").first()).toContainText("Claimed by someone", { timeout: 5_000 });
+  }).toPass({ timeout: 3 * MINUTE });
+  await a.getByRole("button", { name: "Home" }).click();
+  const line = a.getByTestId("activity").first();
+  await expect(line).toContainText("Bearer note");
+  await expect(line).not.toContainText("waiting");
+  await expect(line).not.toContainText("Pending");
+  aliceFunds = await balanceOf(a);
+});
+
+test("6. a second note is taken back from the list, and its money returns less the fees", async () => {
+  test.setTimeout(5 * MINUTE);
+  await makeNote(a, SECOND);
+  await a.getByTestId("done").click();
+  await a.getByRole("button", { name: "Home" }).click();
+  const made = aliceFunds - SECOND;
+  await expect.poll(() => balanceOf(a), { timeout: MINUTE }).toBeLessThanOrEqual(made);
+  const held = await balanceOf(a);
+
+  await openList(a);
+  const waiting = a.getByTestId("bearer-row").filter({ hasText: "Waiting" });
+  await expect(waiting).toHaveCount(1);
+  await waiting.click();
+  await a.getByTestId("take-back").click();
+  await expect(a.getByTestId("take-back-ask")).toBeVisible();
+  await a.getByTestId("take-back-confirm").click();
+  await expect(a.getByText("Taken back").first()).toBeVisible({ timeout: 3 * MINUTE });
+  await a.getByTestId("done").click();
+  await expect(a.getByTestId("bearer-row").filter({ hasText: "Taken back" })).toHaveCount(1);
+  await expect(a.getByTestId("bearer-row").filter({ hasText: "Waiting" })).toHaveCount(0);
+
+  // The money is back, the fees of making and taking back the only loss.
+  await a.getByRole("button", { name: "Home" }).click();
+  await expect.poll(() => balanceOf(a), { timeout: 3 * MINUTE }).toBeGreaterThan(held + SECOND - 300);
+  const lost = aliceFunds - (await balanceOf(a));
+  console.log(`bearer note made and taken back: ${lost} sat lost to fees of ${SECOND}`);
+  expect(lost).toBeGreaterThanOrEqual(0);
+  expect(lost).toBeLessThan(300);
+});
+
+test("7. no page broke its content security policy", async () => {
+  expect(problems).toEqual([]);
+});
