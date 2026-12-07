@@ -784,7 +784,7 @@ impl<T: Transport> Provider<T> {
                         return self.give_up_receipt(taker, hash, &why, in_notes).await;
                     }
                 }
-                self.check_withheld_receipt(taker, receipt, &lock, settle_by, in_notes)?;
+                self.check_withheld_receipt(taker, receipt, &lock, settle_by, tip, in_notes)?;
                 return Err(e.into());
             }
         };
@@ -795,7 +795,7 @@ impl<T: Transport> Provider<T> {
                     self.finish_receipt(hash, ReceiptState::Locked, "locked")?;
                     tracing::info!(hash = %hex::encode(hash), lock = %hex::encode(lock), "receipt locked");
                 }
-                self.check_withheld_receipt(taker, receipt, &lock, settle_by, in_notes)
+                self.check_withheld_receipt(taker, receipt, &lock, settle_by, tip, in_notes)
             }
             LockState::Paid(preimage) => {
                 self.store.write(|tx| {
@@ -962,24 +962,17 @@ impl<T: Transport> Provider<T> {
         receipt: &Receipt,
         lock: &[u8; 32],
         settle_by: u32,
+        tip: u32,
         in_notes: bool,
     ) -> Result<(), Error> {
         let Some(expiry) = receipt.expiry else {
             return Ok(());
         };
-        let hubs = self.wallet.hubs()?;
-        let locks = hubs
-            .iter()
-            .find(|(url, _)| *url == receipt.hub)
-            .and_then(|(_, info)| info.locks.as_ref());
-        // A hub that follows no chain now says nothing of when it refunds:
-        // the operator is told early rather than late.
-        let (depth, reaction, height) = locks.map_or((1, 0, u32::MAX), |l| {
-            (l.min_depth.max(1), l.reaction, l.height)
-        });
-        if height < expiry.saturating_add(depth).saturating_add(reaction) {
+        // Not the hub's height alone, which it may stop advancing: the
+        // node's tip counts too.
+        let Some(due) = self.withheld_due(&receipt.hub, expiry, settle_by, Some(tip))? else {
             return Ok(());
-        }
+        };
         let message =
             format!(
             "Hub {} has neither paid nor refunded the provider's lock {} of receipt {}, expired \
@@ -989,8 +982,8 @@ impl<T: Transport> Provider<T> {
             receipt.hub,
             hex::encode(lock),
             hex::encode(receipt.hash),
-            expiry.saturating_add(depth),
-            expiry.saturating_add(self.config.confirm),
+            due.request_after,
+            due.deadline,
             if in_notes {
                 "claim the client's lock paying it"
             } else {

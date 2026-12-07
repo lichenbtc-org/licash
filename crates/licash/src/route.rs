@@ -21,8 +21,13 @@
 //! ([`forced_span`]).
 //!
 //! A refund is owed on Bitcoin only once the lock expired at depth (under
-//! a v4 Base), when the hub holds any preimage. A hub admits a lock only if
-//! it expires, at depth, within its window, which bounds a lock's life.
+//! a v4 Base), when the hub holds any preimage, and the hub has its
+//! reaction then to answer on its own. A payer who did not issue the lock
+//! is told the hub keeps the preimage only after both, whatever they are,
+//! so its time to make the refund request is counted from there.
+//!
+//! A hub admits a lock only if it expires, at depth, within its window,
+//! which bounds a lock's life.
 
 /// One hub's timing for a lock it issues, in blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +37,10 @@ pub struct Hop {
     pub window: u32,
     /// Blocks within which a transaction the party broadcasts confirms: an
     /// activation upstream, or a refund request and its claim body. It may
-    /// first wait for the hub to answer offchain.
+    /// first wait for the hub to answer offchain. For a refund request of a
+    /// lock the party did not issue, counted from the point it is told the
+    /// hub keeps the preimage: the lock's expiry at depth, and the hub's
+    /// reaction.
     pub confirm: u32,
     /// Blocks to read the preimage from Bitcoin.
     pub detect: u32,
@@ -75,18 +83,22 @@ impl Hop {
     }
 
     /// Height by which a payer of a lock it did not issue, expiring at
-    /// `expiry`, whose refund request confirms within `confirm` blocks of
-    /// it, has read the preimage or is owed the refund, the hub's
-    /// disclosure counting within `span` blocks of that request
-    /// ([`forced_span`]). None unless `confirm` exceeds the lock's depth:
-    /// her refund is owed only on a chain past `expiry + depth`, so she
-    /// requests it no earlier (filed before, it is owed nothing and given
-    /// up).
+    /// `expiry`, has read the preimage or is owed the refund: its refund is
+    /// owed only on a chain past `expiry + depth`, the hub then has its
+    /// `reaction` to answer on its own, and only after that is the payer
+    /// told the hub keeps the preimage. Her refund request then confirms
+    /// within `confirm` blocks, however long the hub's depth and reaction
+    /// are, and the hub's disclosure counts within `span` blocks of it
+    /// ([`forced_span`]).
     pub fn forced_by(&self, expiry: u32, span: u32) -> Option<u32> {
-        if self.confirm <= self.depth {
-            return None;
-        }
-        sum(&[expiry, self.confirm, span, self.detect])
+        sum(&[
+            expiry,
+            self.depth,
+            self.reaction,
+            self.confirm,
+            span,
+            self.detect,
+        ])
     }
 
     /// Least expiry of a lock elsewhere that pays that payer.
@@ -94,11 +106,22 @@ impl Hop {
         sum(&[self.forced_by(expiry, span)?, self.margin, 1])
     }
 
+    /// Blocks from the confirmation of that payer's refund request to the
+    /// expiry of a lock elsewhere that pays her at least: the hub's
+    /// disclosure within `span` blocks, its reading, and her margin.
+    pub fn forced_tail(&self, span: u32) -> Option<u32> {
+        sum(&[span, self.detect, self.margin, 1])
+    }
+
     /// Blocks by which a lock elsewhere that pays that payer outlives the
-    /// lock at least: `forced_upstream_expiry(e, span) - e`, if `confirm`
-    /// exceeds the depth (which callers of it alone check).
+    /// lock at least: `forced_upstream_expiry(e, span) - e`.
     pub fn forced_lead(&self, span: u32) -> Option<u32> {
-        sum(&[self.confirm, span, self.detect, self.margin, 1])
+        sum(&[
+            self.depth,
+            self.reaction,
+            self.confirm,
+            self.forced_tail(span)?,
+        ])
     }
 }
 
@@ -195,26 +218,37 @@ mod tests {
     #[test]
     fn a_payer_that_did_not_issue_the_lock_waits_for_the_window() {
         let to = hop(24);
-        // Its refund request confirms by 107, the hub answers by 131 and
-        // the payer reads the preimage by 132.
-        assert_eq!(to.forced_by(105, 24), Some(132));
-        assert_eq!(to.forced_upstream_expiry(105, 24), Some(135));
-        assert_eq!(to.forced_lead(24), Some(30));
+        // The lock is decided at 108 (its expiry, depth 1 and reaction 2),
+        // its refund request confirms by 110, the hub answers by 134 and
+        // the payer reads the preimage by 135.
+        assert_eq!(to.forced_by(105, 24), Some(135));
+        assert_eq!(to.forced_upstream_expiry(105, 24), Some(138));
+        assert_eq!(to.forced_lead(24), Some(33));
+        assert_eq!(to.forced_tail(24), Some(28));
         assert_eq!(to.lead(), Some(6));
         assert_eq!(to.upstream_expiry(105), Some(111));
-        // A refund is owed only past the lock's expiry at depth: a request
-        // due no later is none.
-        let early = Hop { depth: 2, ..to };
-        assert_eq!(early.forced_by(105, 24), None);
-        assert_eq!(early.forced_upstream_expiry(105, 24), None);
+        // Whatever depth and reaction the hub announces, the request still
+        // has `confirm` blocks after the payer learns the hub keeps the
+        // preimage, so the lead grows by both (the trusted lead does not).
+        for (depth, reaction) in [(1, 0), (10, 5), (35, 0), (100, 50)] {
+            let slow = Hop {
+                depth,
+                reaction,
+                ..to
+            };
+            let alerted = 105 + depth + reaction;
+            assert_eq!(slow.forced_by(105, 24), Some(alerted + 2 + 24 + 1));
+            assert_eq!(slow.forced_lead(24), Some(depth + reaction + 2 + 28));
+            assert_eq!(slow.lead(), Some(6));
+        }
         // A lock that pays it elsewhere must outlive that window, which a
         // hub with the same window cannot admit.
-        assert!(!hop(24).admits(100, 135));
-        assert!(hop(40).admits(100, 135));
+        assert!(!hop(24).admits(100, 138));
+        assert!(hop(41).admits(100, 138));
         assert!(to.forced_by(u32::MAX - 3, 24).is_none());
         // A shorter span, as the disclosure's within the publication
         // window, a shorter lead.
-        assert_eq!(to.forced_lead(9), Some(15));
+        assert_eq!(to.forced_lead(9), Some(18));
     }
 
     #[test]

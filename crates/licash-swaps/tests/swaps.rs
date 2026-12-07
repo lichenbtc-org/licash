@@ -46,11 +46,12 @@ const CONFIG: Config = Config {
 /// window and more.
 const WINDOW_A: u32 = 46;
 /// Blocks the client's lock outlives the provider's at B at least: the
-/// refund request's confirmation, B's window, reading the preimage, the
-/// provider's margin and one.
-const LEAD_B: u32 = 4 + 20 + 1 + 6 + 1;
+/// hub's depth and reaction ([`net::TIMING`]), the refund request's
+/// confirmation, B's window, reading the preimage, the provider's margin
+/// and one.
+const LEAD_B: u32 = 1 + 2 + 4 + 20 + 1 + 6 + 1;
 /// And at A.
-const LEAD_A: u32 = 4 + WINDOW_A + 1 + 6 + 1;
+const LEAD_A: u32 = 1 + 2 + 4 + WINDOW_A + 1 + 6 + 1;
 /// Blocks the client's lock outlives B's own lock, B the provider: the
 /// confirmation of an activation on Bitcoin, reading it, the provider's
 /// margin and one.
@@ -1120,9 +1121,9 @@ async fn a_lock_its_client_never_claims_returns_to_the_provider() {
     let swap = eco.client.swaps().unwrap().remove(0);
     assert!(swap.theirs.is_some());
     let provider = eco.provider();
-    // Its lock expires at 14, 32 before the client's.
+    // Its lock expires at 11, 35 before the client's.
     assert_eq!(provider.records(1).unwrap()[0].expiry, 46 - LEAD_B);
-    eco.mine(11);
+    eco.mine(8);
     assert!(provider.step().await.unwrap().is_empty());
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Locked);
     eco.mine(1);
@@ -1137,7 +1138,7 @@ async fn a_lock_its_client_never_claims_returns_to_the_provider() {
 
     // Back, the client cannot claim the provider's lock any more, and is
     // refunded its own once expired.
-    eco.mine(32);
+    eco.mine(35);
     let resumed = eco.client.resume().await.unwrap();
     assert!(
         matches!(&resumed.swaps[0].state, SwapState::Failed(why) if why.contains("refunded")),
@@ -1490,7 +1491,7 @@ async fn a_provider_trusting_a_hub_swaps_into_it_from_a_hub_too_short_for_the_fo
     assert_eq!(provider.trust(A).unwrap(), None);
     let info = provider.info().unwrap();
     let margin = |url| info.hub(&eco.address(url)).unwrap().margin;
-    let lead_a = CONFIG.confirm + WINDOW + 1 + CONFIG.margin + 1;
+    let lead_a = 1 + 2 + CONFIG.confirm + WINDOW + 1 + CONFIG.margin + 1;
     assert_eq!((margin(B), margin(A)), (Some(OWN_LEAD), Some(lead_a)));
 
     let swap = eco
@@ -1532,22 +1533,21 @@ async fn a_provider_trusting_a_hub_swaps_into_it_from_a_hub_too_short_for_the_fo
 }
 
 #[tokio::test]
-async fn a_provider_locks_nowhere_its_operator_would_hear_of_a_kept_preimage_too_late() {
-    // A refund request that confirms within 3 blocks of the lock's expiry
-    // is due before the hub, at depth 1 and reaction 2, has to refund.
+async fn a_short_confirm_still_gets_the_operator_its_blocks_after_the_alert() {
+    // A refund request that confirms within 1 block of the alert: the hub's
+    // depth and reaction (1 and 2) come before that, so they lengthen the
+    // lead and the operator keeps its block, not the swap refused.
     let config = Config {
-        confirm: 3,
+        confirm: 1,
         ..CONFIG
     };
     let eco = Eco::with(200, WINDOW_A, config).await;
     let provider = eco.provider();
     let info = provider.info().unwrap();
-    for url in [A, B] {
-        let hub = info.hub(&eco.address(url)).unwrap();
-        assert_eq!((hub.max, hub.margin), (Msat::sats(0), None));
-    }
-    assert_eq!(info.margin, CONFIG.margin);
-    let e = eco
+    let lead_b = 1 + 2 + 1 + 20 + 1 + CONFIG.margin + 1;
+    let at_b = info.hub(&eco.address(B)).unwrap();
+    assert_eq!(at_b.margin, Some(lead_b));
+    let swap = eco
         .client
         .swap(
             PROVIDER,
@@ -1556,29 +1556,11 @@ async fn a_provider_locks_nowhere_its_operator_would_hear_of_a_kept_preimage_too
             Msat::sats(20),
             SwapLimits::usual(Msat::sats(20)),
         )
-        .await;
-    assert!(
-        matches!(&e, Err(Error::Invalid(why)) if why.contains("to 0")),
-        "{e:?}"
-    );
-
-    let (a, b, me) = (eco.address(A), eco.address(B), eco.client.address());
-    let to = provider.wallet().address();
-    let lock = eco.client.lock(
-        A,
-        &to,
-        Msat::sats(20) + costs(20).0,
-        lock_hash(&[5; 32]),
-        None,
-    );
-    let lock = lock_id(&lock.await.unwrap().id);
-    let declined = provider
-        .take(&Request::new(&a, &lock, &b, &me, Msat::sats(20)))
         .await
-        .unwrap_err();
-    assert_eq!(declined.code, Code::Declined);
-    assert!(declined.message.contains("refund request"), "{declined:?}");
-    assert!(provider.records(10).unwrap().is_empty());
+        .unwrap();
+    assert_eq!(swap.state, SwapState::Done);
+    let record = provider.records(1).unwrap().remove(0);
+    assert!(record.expiry <= eco.expiry(A, swap.lock.as_ref().unwrap()) - lead_b);
 }
 
 #[tokio::test]
@@ -1606,9 +1588,9 @@ async fn the_operator_is_alerted_once_of_a_hub_that_neither_pays_nor_refunds_its
             eco.net.fail(licash_api::REFUND, fault);
         }
     };
-    // Its lock expires at 14, owed back at 15, refunded by 17 at the
+    // Its lock expires at 11, owed back at 12, refunded by 14 at the
     // latest if B answers.
-    eco.mine(12);
+    eco.mine(9);
     withhold(Fault::Refused(Code::Unexpired));
     assert!(provider.step().await.unwrap().is_empty());
     assert_eq!(eco.kinds(), ["accepted"]);
@@ -1623,8 +1605,16 @@ async fn the_operator_is_alerted_once_of_a_hub_that_neither_pays_nor_refunds_its
     let Some(Notice::Alert { message }) = events[1].notice() else {
         panic!("{events:?}");
     };
-    // The refund request is due by 14 + 4; the client's lock expires at 46.
-    for says in [B, "expired at 14", "by height 18", A, "expires at 46"] {
+    // The refund request is owed after 11 + 1 and due 4 blocks after the
+    // alert at 11 + 1 + 2, by 18; the client's lock expires at 46.
+    for says in [
+        B,
+        "expired at 11",
+        "after height 12",
+        "by height 18",
+        A,
+        "expires at 46",
+    ] {
         assert!(message.contains(says), "{message}");
     }
     assert_eq!(provider.records(1).unwrap()[0].stage, Stage::Locked);
@@ -1926,7 +1916,7 @@ async fn a_provider_times_its_locks_at_a_hub_by_its_contracts_there() {
 
     // Response window 6 and publication window 3, say.
     let span = 9;
-    let lead_b = CONFIG.confirm + span + 1 + CONFIG.margin + 1;
+    let lead_b = 1 + 2 + CONFIG.confirm + span + 1 + CONFIG.margin + 1;
     provider.time_forced(Some(HashMap::from([(B.to_owned(), span)])));
     assert_eq!((margin(B), margin(A)), (Some(lead_b), None));
     let swap = eco

@@ -43,9 +43,10 @@ const TERMS: ReceiveTerms = ReceiveTerms {
 /// What the provider holds at A to start with.
 const HELD: u64 = 1_000;
 /// Blocks the payer's HTLCs outlive the provider's lock by, at least: the
-/// refund request's confirmation (36), A's window (20), reading the
-/// preimage, the provider's margin (12) and one.
-const LEAD: u32 = 36 + 20 + 1 + 12 + 1;
+/// lock's expiry at depth and A's reaction (1 and 2), the refund request's
+/// confirmation (36), A's window (20), reading the preimage, the provider's
+/// margin (12) and one.
+const LEAD: u32 = 1 + 2 + 36 + 20 + 1 + 12 + 1;
 
 struct Eco {
     net: Arc<Net>,
@@ -433,6 +434,35 @@ async fn a_hub_neither_paying_nor_refunding_a_receipts_lock_is_alerted_never_can
     eco.follow().await;
     assert_eq!(eco.state(&hash), ReceiptState::Canceled);
     assert_eq!(eco.node.held(hash).unwrap().0, HeldState::Canceled);
+}
+
+/// A hub that stops reporting a rising height is alerted on all the same,
+/// by the node's tip (as the reporter of F-301, Argus, found it was not).
+#[tokio::test]
+async fn a_hub_whose_reported_height_froze_is_alerted_on_by_the_nodes_tip() {
+    let eco = Eco::new().await;
+    let (_, hash) = eco.receive(100, 5).await;
+    eco.pay(hash, CLTV);
+    eco.follow().await;
+    // The chain and the node move on, the provider's view of A does not.
+    let quietly = |blocks: u32| {
+        eco.net.mine(A, blocks, None);
+        eco.node.tip(eco.height(), [0; 32]);
+        for _ in 0..10 {
+            eco.net.fail(licash_api::INFO, Fault::Lost);
+        }
+    };
+    let alert_at = RECEIVE_BLOCKS + 3 + 1 + 2;
+    quietly(alert_at - 1);
+    eco.net.fail(licash_api::REFUND, Fault::Lost);
+    assert_eq!(eco.provider().follow_receives().await.unwrap().len(), 1);
+    assert!(eco.alerts().is_empty());
+    quietly(1);
+    eco.net.fail(licash_api::REFUND, Fault::Lost);
+    assert_eq!(eco.provider().follow_receives().await.unwrap().len(), 1);
+    let alerts = eco.alerts();
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(alerts[0].contains("may keep the preimage"), "{alerts:?}");
 }
 
 #[tokio::test]

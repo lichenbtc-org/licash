@@ -130,8 +130,10 @@ struct Terms {
     margin: u32,
     /// Blocks within which the operator gets a refund request of the
     /// provider's lock confirmed, once alerted that the hub keeps the
-    /// preimage. The provider's lock expires that, the hub's response
-    /// window and the margin before the client's, at least.
+    /// preimage, which it is only once the lock expired at depth and the
+    /// hub's reaction passed. The provider's lock expires the hub's depth
+    /// and reaction, that, the hub's response window and the margin before
+    /// the client's, at least.
     #[arg(long, env = "LICASH_SWAPS_CONFIRM", default_value_t = Config::default().confirm,
           value_parser = clap::value_parser!(u32).range(1..))]
     confirm: u32,

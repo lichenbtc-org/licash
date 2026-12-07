@@ -896,7 +896,7 @@ impl<T: Transport> Provider<T> {
                         return self.finish_deposit(hash, DepositState::Canceled, &why);
                     }
                 }
-                self.check_withheld_deposit(taker, &deposit, &lock)?;
+                self.check_withheld_deposit(taker, &deposit, &lock, tip)?;
                 return Err(e.into());
             }
         };
@@ -906,7 +906,7 @@ impl<T: Transport> Provider<T> {
                     self.finish_deposit(hash, DepositState::Locked, "locked")?;
                     tracing::info!(hash = %hex::encode(hash), lock = %hex::encode(lock), "deposit locked");
                 }
-                self.check_withheld_deposit(taker, &deposit, &lock)
+                self.check_withheld_deposit(taker, &deposit, &lock, tip)
             }
             LockState::Paid(preimage) => {
                 self.store.write(|tx| {
@@ -1024,19 +1024,18 @@ impl<T: Transport> Provider<T> {
         taker: &Taker,
         deposit: &Deposit,
         lock: &[u8; 32],
+        tip: u32,
     ) -> Result<(), Error> {
         let Some(expiry) = deposit.expiry else {
             return Ok(());
         };
-        let locks = self.locks_at(&deposit.hub)?;
-        // A hub that follows no chain now says nothing of when it refunds:
-        // the operator is told early rather than late.
-        let (depth, reaction, height) = locks.map_or((1, 0, u32::MAX), |l| {
-            (l.min_depth.max(1), l.reaction, l.height)
-        });
-        if height < expiry.saturating_add(depth).saturating_add(reaction) {
+        // Not the hub's height alone, which it may stop advancing: the
+        // chain's tip counts too. The coin is claimed `sweep` blocks before
+        // it times out.
+        let by = deposit.timeout.saturating_sub(taker.terms.sweep);
+        let Some(due) = self.withheld_due(&deposit.hub, expiry, by, Some(tip))? else {
             return Ok(());
-        }
+        };
         let message = format!(
             "Hub {} has neither paid nor refunded the provider's lock {} of deposit {}, expired \
              at {expiry}: it may keep the preimage. Request the lock's refund on Bitcoin, \
@@ -1045,8 +1044,8 @@ impl<T: Transport> Provider<T> {
             deposit.hub,
             hex::encode(lock),
             hex::encode(deposit.hash),
-            expiry.saturating_add(depth),
-            expiry.saturating_add(self.config.confirm),
+            due.request_after,
+            due.deadline,
             deposit.timeout,
         );
         self.alert_deposit(

@@ -19,8 +19,9 @@
 //! its response, past which the disclosure counts for nothing. So the
 //! provider's lock expires that span, as the contracts protecting its notes
 //! at hub `to` set it ([`Provider::time_forced`]), the request's
-//! confirmation ([`Config::confirm`]) and [`Config::margin`] blocks before
-//! the client's at least ([`licash::route::Hop::forced_lead`]), and the
+//! confirmation ([`Config::confirm`], counted from the alert, once the lock
+//! expired at depth and the hub's reaction passed, whatever they are) and
+//! [`Config::margin`] blocks before the client's at least ([`licash::route::Hop::forced_lead`]), and the
 //! provider swaps only between hubs where that fits: hub `from`'s window
 //! must be the longer. With no contract at hub `to`, it locks nothing there
 //! but at a hub its operator trusts. The provider makes no such request
@@ -149,8 +150,10 @@ pub struct Config {
     /// preimage.
     pub margin: u32,
     /// Blocks within which a refund request of the provider's lock
-    /// confirms once it expired: the operator's time to make it, after the
-    /// provider alerted it the hub keeps the preimage.
+    /// confirms, counted from the alert that the hub keeps the preimage,
+    /// sent once the lock expired at depth and the hub's reaction passed:
+    /// the operator's time to make the request, whatever depth and reaction
+    /// the hub announces. At least 1.
     #[serde(default = "Config::default_confirm")]
     pub confirm: u32,
 }
@@ -178,15 +181,12 @@ impl Config {
     /// Blocks by which the client's lock outlives the provider's at a hub
     /// of `locks` at least, if the provider may lock there, the hub's
     /// disclosure counting within `span` blocks of its refund request
-    /// ([`licash::route::forced_span`]): once its lock expires, the
-    /// provider learns the hub keeps the preimage before the refund
-    /// request is due, past the lock's expiry at depth, before which a
-    /// refund is owed nothing on Bitcoin.
+    /// ([`licash::route::forced_span`]): the lock's expiry at depth and the
+    /// hub's reaction, both as it announces them, then the operator's
+    /// [`Config::confirm`] blocks to have the refund request confirmed, so
+    /// the hub's depth and reaction never eat into them. None only if the
+    /// sum overflows.
     pub fn lead(&self, locks: &Locks, span: u32) -> Option<u32> {
-        let seen = locks.min_depth.max(1).saturating_add(locks.reaction);
-        if self.confirm <= seen {
-            return None;
-        }
         self.hop(locks).forced_lead(span)
     }
 
@@ -204,8 +204,42 @@ impl Config {
             confirm: self.confirm,
             detect: DETECT,
             margin: self.margin,
-            depth: locks.min_depth,
+            depth: locks.min_depth.max(1),
             reaction: locks.reaction,
+        }
+    }
+}
+
+/// When the operator is told a hub keeps a preimage, and what to ask of it
+/// ([`Provider::withheld_due`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Withheld {
+    /// The height from which the operator is told.
+    pub alert_at: u32,
+    /// The lock's expiry at depth: a refund request confirmed at or before
+    /// it is owed nothing.
+    pub request_after: u32,
+    /// The height by which the refund request must confirm.
+    pub deadline: u32,
+}
+
+impl Withheld {
+    /// The timing of a lock expiring at `expiry`, at a hub of `depth` and
+    /// `reaction`, whose refund request may confirm at `last` at the latest
+    /// for the provider still to claim in time. Told once the lock expired
+    /// at depth and the hub's reaction passed, which gives the request
+    /// `confirm` blocks, unless `last` leaves fewer: then at `last` less
+    /// `confirm` at the latest, whatever the hub's depth and reaction are
+    /// now. Never before the lock's expiry at depth: a refund requested
+    /// then is owed, one confirmed before would have been given up.
+    fn of(expiry: u32, depth: u32, reaction: u32, confirm: u32, last: u32) -> Self {
+        let request_after = expiry.saturating_add(depth);
+        let decided = request_after.saturating_add(reaction);
+        let alert_at = decided.min(last.saturating_sub(confirm)).max(request_after);
+        Self {
+            alert_at,
+            request_after,
+            deadline: decided.saturating_add(confirm).min(last).max(alert_at),
         }
     }
 }
@@ -1293,9 +1327,7 @@ impl<T: Transport> Provider<T> {
         };
         let Some(lead) = lead else {
             return Err(declined(format!(
-                "no swaps to hub {to}: a refund request there confirms within {} blocks, \
-                 before the provider sees the hub keep the preimage",
-                config.confirm
+                "no swaps to hub {to}: no contract there, or its timing, leaves a safe lead"
             )));
         };
         let latest = locks
@@ -1814,6 +1846,62 @@ impl<T: Transport> Provider<T> {
         Ok(())
     }
 
+    /// When the operator is to be told that the hub at `url` keeps the
+    /// preimage of the provider's lock expiring at `expiry`, which pays
+    /// the provider's payer by `settle_by` at the latest: `Some` once it is
+    /// time, none before.
+    ///
+    /// The alert is due once the lock expired at depth and the hub's
+    /// reaction passed ([`Withheld::alert_at`]); the refund request
+    /// then has [`Config::confirm`] blocks to confirm, and the hub's
+    /// disclosure, its reading and the provider's margin follow before
+    /// `settle_by` ([`Hop::forced_tail`]). The depth and reaction are the
+    /// hub's now: those the lock was made with are not recorded. A hub that
+    /// raises them since cannot delay the alert past the last height at
+    /// which `confirm` blocks still fit before `settle_by`, which a lock
+    /// made as [`Config::lead`] says reaches at the latest as it was made.
+    /// A hub that lowers them, or follows no chain (depth 1, no reaction),
+    /// is alerted on earlier: told early rather than late.
+    ///
+    /// The height is the highest any hub the wallet knows reports, and
+    /// `own`, the provider's own chain source if it has one: not the
+    /// suspect hub's alone, which can stop advancing it. With no height
+    /// known at all, the operator is told.
+    pub(crate) fn withheld_due(
+        &self,
+        url: &str,
+        expiry: u32,
+        settle_by: u32,
+        own: Option<u32>,
+    ) -> Result<Option<Withheld>, Error> {
+        let hubs = self.wallet.hubs()?;
+        let locks = hubs
+            .iter()
+            .find(|(u, _)| u == url)
+            .and_then(|(_, info)| info.locks.as_ref());
+        let (depth, reaction) = locks.map_or((1, 0), |l| (l.min_depth.max(1), l.reaction));
+        let confirm = self.config.confirm;
+        // As the hub's window leaves time to read the preimage before the
+        // client's lock expires, as the contracts there time it, else as
+        // the hub says they do: one gone since, the provider is told all
+        // the same. A hub that follows no chain leaves only `confirm`.
+        let last = match locks {
+            Some(l) => {
+                let span = self.forced_span(url, l)?.unwrap_or(l.window);
+                let tail = self.config.hop(l).forced_tail(span).unwrap_or(u32::MAX);
+                settle_by.saturating_sub(tail)
+            }
+            None => u32::MAX,
+        };
+        let due = Withheld::of(expiry, depth, reaction, confirm, last);
+        let height = hubs
+            .iter()
+            .filter_map(|(_, info)| info.locks.as_ref().map(|l| l.height))
+            .chain(own)
+            .max();
+        Ok(height.is_none_or(|h| h >= due.alert_at).then_some(due))
+    }
+
     /// Alert the operator, once, if hub `to` of the swap `row` has neither
     /// paid nor refunded the provider's certified `lock` though it expired
     /// long enough ago for the hub to refund it plainly: the hub may keep
@@ -1821,51 +1909,24 @@ impl<T: Transport> Provider<T> {
     /// Bitcoin in time, the hub must publish the preimage or refund, and
     /// the provider claims the client's lock with it.
     fn check_withheld(&self, id: &[u8; 32], row: &Row, lock: &[u8; 32]) -> Result<(), Error> {
-        let hubs = self.wallet.hubs()?;
-        let locks = |url: &str| {
-            hubs.iter()
-                .find(|(u, _)| u == url)
-                .and_then(|(_, info)| info.locks.as_ref())
-        };
-        // A hub that follows no chain now says nothing of when it refunds:
-        // the operator is told early rather than late.
-        let to = locks(&row.to);
-        let (depth, reaction, height) =
-            to.map_or((1, 0, 0), |l| (l.min_depth.max(1), l.reaction, l.height));
-        let height = locks(&row.from).map_or(height, |l| l.height.max(height));
-        if height < row.expiry.saturating_add(depth).saturating_add(reaction) {
+        let Some(due) = self.withheld_due(&row.to, row.expiry, row.expiry_from, None)? else {
             return Ok(());
-        }
+        };
         let mut withheld = self.withheld.lock().unwrap_or_else(PoisonError::into_inner);
         if withheld.contains(id) {
             return Ok(());
         }
-        // As the provider times its locks now, and as the hub's window
-        // leaves time to read the preimage before the client's lock expires.
-        let mut deadline = row.expiry.saturating_add(self.config.confirm);
-        if let Some(to) = to {
-            // As its contracts there time it, else as the hub says they
-            // do: one gone since, the provider is told all the same.
-            let span = self.forced_span(&row.to, to)?.unwrap_or(to.window);
-            let after = Hop {
-                confirm: 0,
-                ..self.config.hop(to)
-            }
-            .forced_lead(span);
-            deadline = deadline.min(row.expiry_from.saturating_sub(after.unwrap_or(u32::MAX)));
-        }
-        // Told past the lock's expiry at depth: a refund requested now is
-        // owed, one confirmed before would have been given up.
         let message = format!(
             "Hub {} has neither paid nor refunded the provider's lock {} of swap {}, expired \
              at {}: it may keep the preimage. Request the lock's refund on Bitcoin, confirmed \
-             after height {} and by height {deadline}, for the hub to publish the preimage, \
+             after height {} and by height {}, for the hub to publish the preimage, \
              and claim the client's lock at {} with it before it expires at {}.",
             row.to,
             hex::encode(lock),
             hex::encode(id),
             row.expiry,
-            row.expiry.saturating_add(depth),
+            due.request_after,
+            due.deadline,
             row.from,
             row.expiry_from
         );
@@ -2124,6 +2185,64 @@ mod tests {
         assert_eq!(sat(Msat::sats(1_234_567)), "1,234,567 sat");
         assert_eq!(sat(Msat::from_msat(1_234_500)), "1,234.5 sat");
         assert_eq!(sat(Msat::from_msat(7)), "0.007 sat");
+    }
+
+    fn announced(min_depth: u32, reaction: u32) -> Locks {
+        Locks {
+            checkpoint: licash_api::Hex(Vec::new()),
+            height: 1_000,
+            window: 1_000,
+            reaction,
+            min_depth,
+            max_headers: 0,
+        }
+    }
+
+    // As the reporter's F-301 reproducer (Argus), which pinned the old
+    // gate: a hub's depth and reaction ate into the operator's window.
+    #[test]
+    fn the_operator_has_confirm_blocks_after_the_alert_whatever_the_hub_announces() {
+        let config = Config::default();
+        let (span, expiry) = (6, 500);
+        for (depth, reaction) in [(1, 0), (10, 5), (35, 0), (36, 0), (100, 50)] {
+            let locks = announced(depth, reaction);
+            let lead = config.lead(&locks, span).unwrap();
+            assert_eq!(lead, depth + reaction + 36 + span + DETECT + 12 + 1);
+            // A lock made as the lead says, paying the client's at `settle_by`.
+            let settle_by = expiry + lead;
+            let tail = config.hop(&locks).forced_tail(span).unwrap();
+            let due = Withheld::of(expiry, depth, reaction, 36, settle_by - tail);
+            assert_eq!(due.request_after, expiry + depth);
+            assert_eq!(due.alert_at, expiry + depth + reaction);
+            assert_eq!(due.deadline - due.alert_at, 36, "({depth}, {reaction})");
+        }
+        // Nothing to tell of at depth 0: as at depth 1.
+        assert_eq!(
+            config.lead(&announced(0, 0), span),
+            config.lead(&announced(1, 0), span)
+        );
+    }
+
+    #[test]
+    fn a_hub_raising_its_reaction_after_the_lock_cannot_delay_the_alert_past_the_deadline() {
+        let config = Config::default();
+        let (span, expiry) = (6, 500);
+        let made = announced(3, 6);
+        let settle_by = expiry + config.lead(&made, span).unwrap();
+        let last = settle_by - config.hop(&made).forced_tail(span).unwrap();
+        let kept = Withheld::of(expiry, 3, 6, 36, last);
+        assert_eq!((kept.alert_at, kept.deadline), (expiry + 9, last));
+        // Raised since to 100: told at the same height, not 91 blocks later,
+        // the deadline unmoved.
+        let raised = Withheld::of(expiry, 3, 100, 36, last);
+        assert_eq!(raised.alert_at, kept.alert_at);
+        assert_eq!(raised.deadline, last);
+        assert!(raised.deadline - raised.alert_at >= 36);
+        // Lowered since: told earlier, never before the lock's expiry at depth.
+        let lowered = Withheld::of(expiry, 3, 0, 36, last);
+        assert_eq!(lowered.alert_at, expiry + 3);
+        let none = Withheld::of(expiry, 3, 0, 36, expiry);
+        assert_eq!(none.alert_at, expiry + 3);
     }
 
     #[test]
