@@ -162,6 +162,9 @@ const reasonOf = (f: Failure): string => (typeof f.reason === "string" ? f.reaso
 /** Whether `f` says no swap provider pays the amount out on Bitcoin now. */
 export const noPayout = (f: Failure): boolean => f.kind === "invalid" && NO_PAYOUT.test(reasonOf(f));
 
+/** Whether `f` says the wallet has no hub it trusts that holds notes: nothing in Licash to pay an address from. */
+export const noNotesHeld = (f: Failure): boolean => f.kind === "invalid" && reasonOf(f) === "no hub trusted holds notes";
+
 /** Whether `f` says no hub the code names holds the amount and its fee: the payer holds too little there. */
 export const noHub = (f: Failure): boolean => f.kind === "invalid" && NO_HUB.test(reasonOf(f));
 
@@ -197,9 +200,9 @@ export const addable = (b: Balance, opening: boolean): boolean => b.onchain > 0 
 export function addFirst(canAdd: boolean, offered: boolean): string {
   if (!canAdd) return "You pay from your balance, and your bitcoin is still on its way to it. Try again once it has arrived.";
   if (offered) {
-    return "You pay from your balance. Open a contract with your bitcoin: protect it first, and it joins your balance covered by a contract at your hub, for a fee. Adding it without protection is under More.";
+    return "You pay from your balance. Open a contract with your bitcoin: protect it first, and it joins your balance covered by a contract at your hub, for a fee. Moving it without protection is under More.";
   }
-  return "You pay from your balance. Add your largest coin to it now, held at your hub without protection.";
+  return "You pay from your balance. Move your largest coin to Licash now, held at your hub without protection.";
 }
 
 /** A coin being added to the balance, before it can be paid with. */
@@ -209,7 +212,7 @@ export const ADDING = "It joins your balance once confirmed onchain, in about an
 export const RECEIVE_FIRST = "You pay from your balance, and it is empty. Receive some first.";
 
 /** The title of the page of a payment that finds too little in the balance. */
-export const notEnough = (notes: number): string => (notes > 0 ? "Not enough in your balance" : "Your bitcoin isn't in your balance yet");
+export const notEnough = (notes: number): string => (notes > 0 ? "Not enough in your balance" : "Your bitcoin isn't in Licash yet");
 
 /**
  * Words.kt `notesIn`: the fewest notes `amountMsat` is made in, a sat's

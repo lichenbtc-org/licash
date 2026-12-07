@@ -141,7 +141,7 @@ private sealed interface Step {
      * Too little to pay with, but bitcoin held or on its way, not in the
      * balance yet: added now if `addable`, or protected first if `offered`.
      */
-    data class AddFirst(val why: String, val addable: Boolean, val offered: Boolean) : Step
+    data class AddFirst(val why: String, val addable: Boolean, val offered: Boolean, val coins: Boolean = false) : Step
 
     /** Too little to pay with, and nothing held at all. */
     data class NothingYet(val why: String) : Step
@@ -210,14 +210,14 @@ fun Send(
     // Too little to pay with: protection offered first, if a coin pays for
     // one, its rest joining the balance; else bitcoin held or coming, to
     // open, or nothing held, to receive; else why.
-    fun tooLittle(e: Throwable, title: String = "Couldn't pay"): Step {
+    fun tooLittle(e: Throwable, title: String = "Couldn't pay", coins: Boolean = false): Step {
         val b = ui.balance
         val why = listOfNotNull(explain(e), heldBack(e is LicashException.Insufficient, b.reserved)).joinToString(" ")
         val bitcoin = satToMsat(b.onchain + b.moving + b.opening) + ui.incoming.sumOf { it.amountMsat }
         val addable = addable(b, ui.opening != null)
         return when (lack(e is LicashException.Insufficient, noHub(e), b.notesMsat, bitcoin, ui.offer != null)) {
-            Lack.OFFER -> Step.AddFirst(why, addable, offered = true)
-            Lack.BITCOIN -> Step.AddFirst(why, addable, offered = false)
+            Lack.OFFER -> Step.AddFirst(why, addable, offered = true, coins = coins)
+            Lack.BITCOIN -> Step.AddFirst(why, addable, offered = false, coins = coins)
             Lack.NOTHING -> Step.NothingYet(why)
             Lack.OTHER -> Step.Failed(why, title)
         }
@@ -247,9 +247,10 @@ fun Send(
                 // Too much for any provider: the most they pay out, if less, to send instead.
                 val most = if (noPayout(e)) offeredInstead(amount, engine.payoutMost(address, cashOut).getOrNull()) else null
                 most?.let { Step.TooMuch(explain(e), address, it) } ?: run {
-                    // No provider pays it out at all: the coins held onchain can still be sent, one at a time, from Money.
-                    val coins = if (noPayout(e)) engine.sendableCoins().getOrDefault(emptyList()).size else 0
-                    if (coinsInstead(e, coins)) Step.CoinsInstead else tooLittle(e, "Can't send onchain")
+                    // The coins held onchain can still be sent, one at a time, from Money, whatever stops Licash paying this address:
+                    // no provider or no notes to pay it from, they are the way; too little in the balance, they are the other.
+                    val coins = engine.sendableCoins().getOrDefault(emptyList()).size
+                    if (coinsInstead(e, coins)) Step.CoinsInstead else tooLittle(e, "Can't send onchain", coins > 0)
                 }
             },
         )
@@ -610,7 +611,7 @@ fun Send(
                                 val protectable = offer != null && fitting(offer).isNotEmpty()
                                 Outcome(
                                     Tone.ASK,
-                                    if (ui.balance.notesMsat > 0uL) "Not enough in your balance" else "Your bitcoin isn't in your balance yet",
+                                    notEnough(ui.balance.notesMsat),
                                     "${s.why}\n\n" + addFirst(s.addable, protectable),
                                     detailTag = "ask",
                                 ) {
@@ -623,7 +624,7 @@ fun Send(
                                     }
                                     val add = @Composable {
                                         BigButton(
-                                            if (protectable) "Add without protection" else "Add to balance",
+                                            if (protectable) "Move without protection" else "Move to Licash",
                                             Modifier.fillMaxWidth().testTag("add-to-balance"),
                                             quiet = protectable,
                                         ) {
@@ -640,6 +641,11 @@ fun Send(
                                     // A vault first: adding without one is there, folded.
                                     if (s.addable && protectable) More(modifier = Modifier.testTag("add-more")) { add() }
                                     if (s.addable && !protectable) add()
+                                    // An address being paid: a coin held onchain can go there whole, with no hub.
+                                    if (s.coins) {
+                                        BigButton(SEE_COINS, Modifier.fillMaxWidth().testTag("see-coins"), quiet = true, onClick = toCoins ?: back)
+                                        Spacer(Modifier.height(12.dp))
+                                    }
                                     BigButton("Cancel", Modifier.fillMaxWidth().testTag("cancel"), quiet = true, onClick = back)
                                 }
                             }
@@ -678,6 +684,9 @@ fun Send(
     }
 }
 
+/** The title of the page of a payment that finds too little in the balance. */
+internal fun notEnough(notes: ULong): String = if (notes > 0uL) "Not enough in your balance" else "Your bitcoin isn't in Licash yet"
+
 /**
  * Why bitcoin held is not paid with yet, and what can be done: added now
  * if `addable`, else only waited for; protected first if `offered`.
@@ -685,8 +694,8 @@ fun Send(
 internal fun addFirst(addable: Boolean, offered: Boolean): String = when {
     !addable -> "You pay from your balance, and your bitcoin is still on its way to it. Try again once it has arrived."
     offered -> "You pay from your balance. Open a contract with your bitcoin: protect it first, and it joins your " +
-        "balance covered by a contract at your hub, for a fee. Adding it without protection is under More."
-    else -> "You pay from your balance. Add your largest coin to it now, held at your hub without protection."
+        "balance covered by a contract at your hub, for a fee. Moving it without protection is under More."
+    else -> "You pay from your balance. Move your largest coin to Licash now, held at your hub without protection."
 }
 
 /** A coin being added to the balance, before it can be paid with. */

@@ -30,6 +30,7 @@ import org.licash.core.SendableCoin
 import org.licash.wallet.Engine
 import org.licash.wallet.explain
 import org.licash.wallet.feeOf
+import org.licash.wallet.noNotesHeld
 import org.licash.wallet.noPayout
 import org.licash.wallet.sat
 
@@ -74,8 +75,11 @@ internal data class CoinOutcome(val done: Boolean, val title: String, val line: 
 internal fun coinSentOutcome(sent: CoinSent, quote: CoinSendQuote) =
     if (sent.sent) CoinOutcome(true, "Sent", sat(quote.pays)) else CoinOutcome(false, "Sending", COIN_SENDING_SAYS)
 
-/** Whether a payout that failed is told to look at the coins instead: no swap provider pays it out, and a coin can be sent whole. */
-internal fun coinsInstead(e: Throwable, coins: Int): Boolean = noPayout(e) && coins > 0
+/** The button, on a page about a payment to an address that Licash cannot make now, to the coins that can be sent whole instead. */
+internal const val SEE_COINS = "Send a coin onchain instead"
+
+/** Whether a payout that failed is told to look at the coins instead: no swap provider pays it out, or no hub holds notes to pay it from, and a coin can be sent whole. */
+internal fun coinsInstead(e: Throwable, coins: Int): Boolean = (noPayout(e) || noNotesHeld(e)) && coins > 0
 
 /** Sending `coin` whole: the address first, then what it costs, then sent. */
 @Composable

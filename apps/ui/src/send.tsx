@@ -67,7 +67,7 @@ type Step =
   /** A code to pay in notes asking no amount: typed, with what it will cost; `visit` at a hub not added. */
   | { at: "paying"; visit: boolean }
   /** Too little to pay with, but bitcoin held or coming: added first, protected if a vault is offered. */
-  | { at: "short"; why: string; notes: number; canAdd: boolean; offered: ContractQuote | null }
+  | { at: "short"; why: string; notes: number; canAdd: boolean; offered: ContractQuote | null; coins: boolean }
   /** Too little to pay with, and nothing held at all. */
   | { at: "nothing"; why: string }
   /** No provider pays out as much as asked: about `most` sat instead. */
@@ -163,7 +163,7 @@ export function Send() {
   };
 
   /** The step for a payment that found too little to pay with, as Android's `tooLittle`; null if it failed some other way. */
-  const tooLittle = async (failure: Failure): Promise<Step | null> => {
+  const tooLittle = async (failure: Failure, coins = false): Promise<Step | null> => {
     const b = await core.call<Balance>("balance").catch(() => null);
     if (!b) return null;
     const insufficient = failure.kind === "insufficient";
@@ -182,6 +182,7 @@ export function Send() {
           notes: b.notes_msat,
           canAdd: core.caps.onchain && addable(b, opening),
           offered: offer?.type === "quoted" && !opening ? offer.quote : null,
+          coins,
         };
       case "nothing":
         return { at: "nothing", why };
@@ -255,6 +256,9 @@ export function Send() {
       }
     });
 
+  /** To Money's onchain page, where a coin is sent whole. */
+  const seeCoins = () => router.push({ page: "money", sub: "onchain" });
+
   /** An address to pay: its amount first if none is named, `asked` sat or all of it. */
   const payoutStep = async (address: string, asked: number | null, chosen: boolean) => {
     if (!chosen) return setStep({ at: "address", address });
@@ -266,14 +270,14 @@ export function Send() {
       // Too much for any provider: the most they pay out, if less, to send instead.
       const most = noPayout(failure) ? offeredInstead(asked, await core.call<number | null>("payout_most", { address, hub: cashOut }).catch(() => null)) : null;
       if (most !== null) return setStep({ at: "too-much", why: explain(failure), address, most });
-      // No provider pays it out at all: the coins held onchain can still be sent, one at a time, from Money.
-      if (noPayout(failure) && core.caps.onchain) {
-        const coins = await core.call<SendableCoin[]>("sendable_coins").catch(() => []);
-        if (coinsInstead(failure, coins.length)) {
-          return setStep({ at: "ask", title: COINS_INSTEAD_TITLE, why: COINS_INSTEAD_SAYS, action: COINS_INSTEAD_ACTION, act: () => router.push({ page: "money", sub: "onchain" }) });
-        }
+      // The coins held onchain can still be sent, one at a time, from Money, whatever stops Licash paying this address.
+      const coins = core.caps.onchain ? await core.call<SendableCoin[]>("sendable_coins").catch(() => []) : [];
+      // Nothing in Licash to pay from, or no provider to pay it out: the coins are the way.
+      if (coinsInstead(failure, coins.length)) {
+        return setStep({ at: "ask", title: COINS_INSTEAD_TITLE, why: COINS_INSTEAD_SAYS, action: COINS_INSTEAD_ACTION, act: seeCoins });
       }
-      const next = await tooLittle(failure);
+      // Too little in the balance: adding the coins is offered first, sending one is the other way.
+      const next = await tooLittle(failure, coins.length > 0);
       if (next) return setStep(next);
       return fail(failure, "Can't send onchain");
     }
@@ -614,6 +618,7 @@ export function Send() {
           notes={step.notes}
           canAdd={step.canAdd}
           offered={step.offered}
+          seeCoins={step.coins ? seeCoins : undefined}
           cancel={back}
           add={() =>
             attempt(async () => {

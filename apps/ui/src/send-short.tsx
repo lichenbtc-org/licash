@@ -8,6 +8,7 @@ import { FeeLine } from "./fee-sheet";
 import { breakdown } from "./fees";
 import { msatExact, parseSats, sat, shortHost } from "./format";
 import { Actions, AmountField, Button, Group, Line, More, Outcome } from "./parts";
+import { SEE_COINS } from "./coin-send-logic";
 import { RECEIVE_FIRST, addFirst, notEnough, payingUpTo } from "./send-logic";
 import { OfferSheet } from "./choose";
 import type { ContractQuote, Hub } from "./types";
@@ -105,6 +106,8 @@ export function AddFirst(props: {
   canAdd: boolean;
   /** The vault a coin held pays for, if one is offered (the sheet of Android's `OfferSheet`). */
   offered: ContractQuote | null;
+  /** To the coins that can be sent whole, if an address is being paid and there are some. */
+  seeCoins?: () => void;
   add: () => Promise<void>;
   cancel: () => void;
 }) {
@@ -112,7 +115,7 @@ export function AddFirst(props: {
   const protectable = props.offered !== null;
   const add = (
     <Button
-      label={protectable ? "Add without protection" : "Add to balance"}
+      label={protectable ? "Move without protection" : "Move to Licash"}
       kind={protectable ? "quiet" : "primary"}
       onClick={props.add}
       testid="add-to-balance"
@@ -129,6 +132,7 @@ export function AddFirst(props: {
         {protectable ? <Button label="Open a contract with it" onClick={() => setProtecting(true)} testid="protect-it" /> : null}
         {props.canAdd && protectable ? <More>{add}</More> : null}
         {props.canAdd && !protectable ? add : null}
+        {props.seeCoins ? <Button label={SEE_COINS} kind="quiet" onClick={props.seeCoins} testid="see-coins" /> : null}
         <Button label="Cancel" kind="quiet" onClick={props.cancel} testid="cancel" />
       </Outcome>
       {props.problem}

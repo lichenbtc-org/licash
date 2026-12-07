@@ -228,6 +228,9 @@ fun at(seconds: Long): String =
 /** Whether `e` says no swap provider pays the amount out on Bitcoin now. */
 fun noPayout(e: Throwable): Boolean = e is LicashException.Invalid && NO_PAYOUT.matches(e.reason)
 
+/** Whether `e` says the wallet has no hub it trusts that holds notes: nothing in Licash to pay an address from. */
+fun noNotesHeld(e: Throwable): Boolean = e is LicashException.Invalid && e.reason == "no hub trusted holds notes"
+
 /** The most to offer instead of `asked`, none paying it out: `most`, if some and less. */
 fun offeredInstead(asked: ULong?, most: ULong?): ULong? = most?.takeIf { asked != null && it in 1uL until asked }
 

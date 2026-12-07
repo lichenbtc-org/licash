@@ -8,6 +8,7 @@ import org.licash.core.CoinSendQuote
 import org.licash.core.CoinSent
 import org.licash.core.LicashException
 import org.licash.core.SendableCoin
+import org.licash.wallet.noNotesHeld
 
 class CoinSendTest {
     private val coin = SendableCoin("ab".repeat(32) + ":1", 123_456uL, 800_000u)
@@ -53,6 +54,18 @@ class CoinSendTest {
         // Any other failure is said as it is.
         assertFalse(coinsInstead(LicashException.Invalid("That is not a Bitcoin address."), 3))
         assertFalse(coinsInstead(LicashException.Unavailable("no swap provider found pays 5000 sat out on Bitcoin now"), 3))
+    }
+
+    @Test
+    fun no_hub_holding_notes_points_to_the_coins_too_but_too_little_in_the_balance_does_not() {
+        val nothing = LicashException.Invalid("no hub trusted holds notes")
+        assertTrue(noNotesHeld(nothing))
+        assertTrue(coinsInstead(nothing, 2))
+        assertFalse(coinsInstead(nothing, 0))
+        assertFalse(noNotesHeld(LicashException.Invalid("no hub trusted holds notes, really")))
+        // Too little in the balance: its page offers the coins beside adding, not instead.
+        assertFalse(coinsInstead(LicashException.Insufficient(5_000uL, 1_000uL), 3))
+        assertEquals("Send a coin onchain instead", SEE_COINS)
     }
 
     @Test

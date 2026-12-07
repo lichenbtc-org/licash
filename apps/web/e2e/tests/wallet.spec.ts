@@ -757,6 +757,16 @@ test("12b. a coin held onchain is sent whole from Money to an address, and the r
     await f.getByTestId("next-step-go").click();
     await expect(f.getByTestId("coin-row")).toHaveCount(1, { timeout: MINUTE });
     await expect(f.getByTestId("coin-row")).toContainText("12,000 sat");
+    // Paying an address from Send with nothing in Licash: the coins are offered (beside moving them, or as the way), and lead back here.
+    await f.getByRole("button", { name: "Home" }).click();
+    await f.getByTestId("to-send").click();
+    await f.getByTestId("pay-to").fill(newAddress());
+    await f.getByTestId("continue").click();
+    await f.getByTestId("all").click();
+    const instead = f.getByTestId("see-coins").or(f.getByTestId("confirm"));
+    await expect(instead).toBeVisible({ timeout: 2 * MINUTE });
+    await instead.click();
+    await expect(f.getByTestId("coin-row")).toHaveCount(1, { timeout: MINUTE });
     await f.getByTestId("coin-row").click();
     // The whole coin to one address: reviewed, the fee taken from it, nothing left over.
     const to = newAddress();

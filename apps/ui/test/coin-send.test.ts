@@ -5,6 +5,7 @@ import {
   COINS_INSTEAD_ACTION,
   COINS_INSTEAD_SAYS,
   COINS_INSTEAD_TITLE,
+  SEE_COINS,
   COIN_SEND_FINAL,
   COIN_SEND_SAYS,
   COIN_SEND_TITLE,
@@ -14,6 +15,7 @@ import {
   coinSentOutcome,
   coinsInstead,
 } from "../src/coin-send-logic";
+import { noNotesHeld } from "../src/send-logic";
 import type { CoinSendQuote, Failure, SendableCoin } from "../src/types";
 
 const coin: SendableCoin = { coin: `${"ab".repeat(32)}:1`, value: 123_456, height: 800_000 };
@@ -44,11 +46,22 @@ describe("what sending it shows", () => {
   });
 });
 
-describe("when no provider pays an address out", () => {
-  test("Send points to the coins if there are some", () => {
+describe("when Licash cannot pay an address", () => {
+  test("no provider paying it out points to the coins if there are some", () => {
     const none = invalid("no swap provider found pays 5000 sat out on Bitcoin now");
     expect(coinsInstead(none, 1)).toBe(true);
     expect(coinsInstead(none, 0)).toBe(false);
+  });
+  test("so does no hub holding notes to pay it from", () => {
+    const nothing = invalid("no hub trusted holds notes");
+    expect(noNotesHeld(nothing)).toBe(true);
+    expect(coinsInstead(nothing, 2)).toBe(true);
+    expect(coinsInstead(nothing, 0)).toBe(false);
+    expect(noNotesHeld(invalid("no hub trusted holds notes, really"))).toBe(false);
+  });
+  test("too little in the balance is not that outcome: its page offers the coins beside adding", () => {
+    expect(coinsInstead({ kind: "insufficient", message: "x" } as Failure, 3)).toBe(false);
+    expect(SEE_COINS).toBe("Send a coin onchain instead");
   });
   test("any other failure is said as it is", () => {
     expect(coinsInstead(invalid("That is not a Bitcoin address."), 3)).toBe(false);
@@ -77,11 +90,26 @@ describe("the words are Android's", () => {
     ["COINS_INSTEAD_TITLE", COINS_INSTEAD_TITLE],
     ["COINS_INSTEAD_SAYS", COINS_INSTEAD_SAYS],
     ["COINS_INSTEAD_ACTION", COINS_INSTEAD_ACTION],
+    ["SEE_COINS", SEE_COINS],
   ] as const) {
     test(name, async () => expect(flat(await androidWords("CoinSend.kt", name))).toBe(flat(view)));
   }
   test("the Money page's line on adding", async () => {
     const view = flat(await Bun.file("src/money.tsx").text());
     expect(view).toContain(flat(`const ADD_ONCHAIN = "${await androidWords("Money.kt", "ADD_ONCHAIN")}"`));
+  });
+});
+
+describe("the page of a payment that finds too little to pay with says the same on both", () => {
+  test("its buttons and the way to the coins", async () => {
+    const kotlin = await Bun.file(`${ANDROID}/Send.kt`).text();
+    const view = await Bun.file("src/send-short.tsx").text();
+    for (const label of ["Move to Licash", "Move without protection"]) {
+      expect(kotlin).toContain(`"${label}"`);
+      expect(view).toContain(`"${label}"`);
+    }
+    // The coins button beside them, tagged the same.
+    expect(kotlin).toContain('testTag("see-coins")');
+    expect(view).toContain('testid="see-coins"');
   });
 });

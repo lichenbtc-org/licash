@@ -3,7 +3,7 @@
 // or asks. Also when the Send page points to it instead of failing.
 
 import { feeOf, sat } from "./format";
-import { noPayout, shortAddress } from "./send-logic";
+import { noNotesHeld, noPayout, shortAddress } from "./send-logic";
 import type { CoinSendQuote, CoinSent, Failure, SendableCoin } from "./types";
 
 export const COIN_SEND_TITLE = "Send this coin onchain";
@@ -38,5 +38,8 @@ export const COINS_INSTEAD_TITLE = "Can't send onchain from Licash right now";
 export const COINS_INSTEAD_SAYS = "Your bitcoin onchain can be sent from Money, one coin at a time.";
 export const COINS_INSTEAD_ACTION = "See coins";
 
-/** Whether a payout that failed is told to look at the coins instead: no swap provider pays it out, and a coin can be sent whole. */
-export const coinsInstead = (f: Failure, coins: number): boolean => noPayout(f) && coins > 0;
+/** The button, on a page about a payment to an address that Licash cannot make now, to the coins that can be sent whole instead. */
+export const SEE_COINS = "Send a coin onchain instead";
+
+/** Whether a payout that failed is told to look at the coins instead: no swap provider pays it out, or no hub holds notes to pay it from, and a coin can be sent whole. */
+export const coinsInstead = (f: Failure, coins: number): boolean => (noPayout(f) || noNotesHeld(f)) && coins > 0;
