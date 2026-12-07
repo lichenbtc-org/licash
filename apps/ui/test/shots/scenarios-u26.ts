@@ -1,6 +1,6 @@
 // Shot scenarios of U26 and U27: a browser that may delete the data (a
 // notice, and a sheet before a vault is opened), and what a vault in a tab
-// must say (a closed tab watches nothing; the words do not restore a vault;
+// must say (a closed tab cannot look after it; the words do not restore a vault;
 // a Bitcoin row that is trouble, said whole). Built on scenarios of
 // scenarios.ts, read when asked (a getter).
 
@@ -117,14 +117,31 @@ export const scenariosU26: Record<string, Scenario> = {
       if (await page.getByTestId("vaults").count()) throw new Error("a vault page after Not now");
     },
   }),
-  // A vault in a tab: the sheet before opening one says a closed tab watches nothing, with the date and time.
+  // A vault in a tab: the sheet before opening one says to keep the tab open, then come back; no date.
   "web-vault-sheet-unwatched": from("vault-quote", { caps: "web-vaults" }),
-  // Each vault's own: its request date, and the way to the backup page.
+  // Each vault's own: the date to come back by, and the way to the backup page.
   "web-vault-detail-unwatched": from("vault-protected", {
     caps: "web-vaults",
     script: async (page) => {
       await scenarios["vault-protected"]!.script!(page);
       await page.getByTestId("vault-unwatched").waitFor();
+    },
+  }),
+  // A contract being set up in a tab: keep the tab open until it is ready; not where the app looks after it closed.
+  "web-vault-setting-up": from("vault-opening", {
+    caps: "web-vaults",
+    script: async (page) => {
+      await scenarios["vault-opening"]!.script!(page);
+      const says = await page.getByTestId("setting-up-open").innerText();
+      if (!says.includes("Keep this tab open until it is ready")) throw new Error(`the setup notice says: ${says}`);
+    },
+  }),
+  "vault-setting-up-android": from("vault-opening", {
+    caps: "android",
+    script: async (page) => {
+      await scenarios["vault-opening"]!.script!(page);
+      await page.getByTestId("contract-step").waitFor();
+      if (await page.getByTestId("setting-up-open").count()) throw new Error("Android is asked to keep the app open while it sets up");
     },
   }),
   // The 24 words do not restore a vault: the backup page says it while the wallet holds one.

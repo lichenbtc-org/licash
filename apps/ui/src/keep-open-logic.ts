@@ -63,34 +63,54 @@ function dateOf(seconds: number): string {
   return `${date}, ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
 }
 
-/** What Licash does not do while closed, said on the sheets opening a vault (Android's wording: it watches in the background). */
-export const NOT_WATCHED = "Licash checks this contract only while it is open.";
-
-/**
- * The sheets' line for a vault ending at block `end`, `blocks` from now at
- * the chain's `height` (0 if unknown), `now` in seconds: what happens if it
- * is not opened before, with the date and block when they are known.
- */
-export function unwatchedSays(blocks: number, height: number, blockSecs: number, now: number, tab = false): string {
-  const when = blocks > 0 ? ` before ${dateOf(now + blocks * blockSecs)}${height > 0 ? ` (block ${(height + blocks).toLocaleString("en-US")})` : ""}` : "";
-  return `${NOT_WATCHED}${tab ? CLOSED_TAB : ""} If it isn't opened${when || " before the contract ends"}, it ends on its own: your notes stay at the hub, unprotected, and its reserve comes back to you.`;
+/** A notice's words: its title, its line, and what more is said behind its (i). */
+export interface Said {
+  title: string;
+  text: string;
+  more?: string;
 }
 
-/** Added where the app is a tab: closing it is closing the watch. */
-export const CLOSED_TAB = " A closed tab watches nothing: with it closed, nothing protects the contract past its request deadline.";
+/** What she closes to stop Licash looking after a contract: the tab, on the web; the app, elsewhere. */
+const closed = (tab: boolean, what = "it"): string => (tab ? `A closed tab can't look after ${what}.` : `Closed, Licash can't look after ${what}.`);
+
+/** What happens to a contract nobody came back to in time (the hub's default close). */
+const ENDS_ON_ITS_OWN = "If you don't come back in time, it ends on its own: your balance stays at the hub, not protected, and the reserve comes back to you.";
 
 /**
- * A vault's own line, from its `plan`: the same, with the date and time its
- * request should confirm by (`request_by`, as the card's planning line says
- * it), and the block. Generic where the plan does not say.
+ * The sheet's notice before a contract is opened where nothing looks after
+ * it while closed (`caps.watchesClosed` false): kept open while it is set
+ * up, then come back to. No date: the contract's card says it once open.
  */
-export function unwatchedDetail(plan: ContractSafety | null, height: number, blockSecs: number, now: number, tab = false): string {
-  const lead = `${NOT_WATCHED}${tab ? CLOSED_TAB : ""}`;
-  if (!plan || plan.request_by === null) return `${lead} Not opened before its request deadline, it ends on its own: your notes stay at the hub, unprotected, and its reserve comes back to you.`;
-  const block = plan.request_by.toLocaleString("en-US");
-  if (height > 0 && plan.request_by <= height) return `${lead} Its request deadline, block ${block}, has passed: open Licash now, or it ends on its own with your notes unprotected.`;
-  const when = height > 0 ? `${dateOf(now + (plan.request_by - height) * blockSecs)} (block ${block})` : `block ${block}`;
-  return `${lead} Not opened before ${when}, it ends on its own: your notes stay at the hub, unprotected, and its reserve comes back to you.`;
+export function unwatchedSays(tab: boolean): Said {
+  const it = tab ? "this tab" : "Licash";
+  return {
+    title: `Needs ${it} open`,
+    text: `Keep ${it} open until the contract is ready, then come back now and then. ${closed(tab)}`,
+    more: `Closing ${tab ? "the tab" : "Licash"} pauses the setup; it carries on when you come back. Once ready, the contract shows the date to come back by. ${ENDS_ON_ITS_OWN} To have your balance paid out onchain instead, allow exits in Settings, Advanced, Recovery safety, and come back before that date.`,
+  };
+}
+
+/**
+ * A contract's own notice, from its `plan`: the date and time its request
+ * should confirm by (`request_by`), its block only in advanced mode, at the
+ * chain's `height` (0 if unknown) and `now` in seconds. Generic where the
+ * plan or the chain does not say.
+ */
+export function unwatchedDetail(plan: ContractSafety | null, height: number, blockSecs: number, now: number, tab: boolean, advanced: boolean): Said {
+  const text = `${closed(tab, "this contract")} ${ENDS_ON_ITS_OWN}`;
+  if (!plan || plan.request_by === null) return { title: "Come back now and then", text };
+  const block = `block ${plan.request_by.toLocaleString("en-US")}`;
+  if (height > 0 && plan.request_by <= height) {
+    return { title: "Its date to come back by has passed", text: "It may end on its own: your balance stays at the hub, not protected, and the reserve comes back to you." };
+  }
+  if (height <= 0) return { title: advanced ? `Come back before ${block}` : "Come back now and then", text };
+  const date = dateOf(now + (plan.request_by - height) * blockSecs);
+  return { title: `Come back before ${date}${advanced ? ` (${block})` : ""}`, text };
+}
+
+/** While a contract is being set up where nothing goes on with it closed: what closing does. */
+export function settingUpSays(tab: boolean): Said {
+  return { title: `Keep ${tab ? "this tab" : "Licash"} open until it is ready`, text: "Closing it pauses the setup; it carries on when you come back." };
 }
 
 /**

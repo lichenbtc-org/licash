@@ -2,7 +2,7 @@
 // a vault in a tab says (keep-open-logic.ts), and the Bitcoin row's trouble.
 
 import { describe, expect, test } from "bun:test";
-import { CLOSED_TAB, unwatchedDetail, unwatchedSays } from "../src/keep-open-logic";
+import { settingUpSays, unwatchedDetail, unwatchedSays } from "../src/keep-open-logic";
 import { bitcoinTrouble } from "../src/settings";
 import { SAFARI_DELETES, SAFARI_INSTALL, STORAGE_NOT_KEPT, isStorageNotKept, isWebKit, storageRiskOf } from "../src/storage-risk";
 import { holdsAnything, storageSays } from "../src/storage-banner";
@@ -76,26 +76,42 @@ describe("the notice", () => {
   });
 });
 
-describe("a vault in a tab", () => {
+describe("a contract in a tab", () => {
   const now = Math.floor(new Date(2026, 11, 6, 12, 0).getTime() / 1000);
   const plan = (over: Partial<ContractSafety> = {}): ContractSafety => ({ request_by: 1_100, assert_height: 1_200, response_window: 50, exit_margin: 100, timeout_slack: 10, challenge_window: 144, exit_blocks: 300, ...over });
-  test("the sheet before opening one says a closed tab watches nothing, with a date and a time", () => {
-    const says = unwatchedSays(4_320, 100_000, 600, now, true);
-    expect(says).toContain(CLOSED_TAB.trim());
-    expect(says).toMatch(/before \w{3} \d+(, \d{4})?, \d+:\d\d (AM|PM) \(block 104,320\)/);
-    expect(unwatchedSays(4_320, 100_000, 600, now)).not.toContain("A closed tab");
+  test("the sheet before opening one: keep the tab open while it is set up, then come back; no date, no block", () => {
+    const says = unwatchedSays(true);
+    expect(says.title).toBe("Needs this tab open");
+    expect(says.text).toContain("Keep this tab open until the contract is ready");
+    expect(says.text).toContain("A closed tab can't look after it.");
+    expect(says.more).toContain("pauses the setup");
+    expect(says.more).toContain("Settings, Advanced, Recovery safety");
+    for (const words of [says.title, says.text, says.more!]) expect(words).not.toMatch(/block|notes|deadline|vault/);
   });
-  test("its own: its request date and time and block", () => {
-    const says = unwatchedDetail(plan(), 1_000, 600, now, true);
-    expect(says).toContain("only while it is open");
-    expect(says).toContain(CLOSED_TAB.trim());
-    expect(says).toMatch(/before \w{3} \d+(, \d{4})?, \d+:\d\d (AM|PM) \(block 1,100\)/);
+  test("the desktop's, without its tray: Licash, not a tab", () => {
+    const says = unwatchedSays(false);
+    expect(says.title).toBe("Needs Licash open");
+    expect(says.text).toContain("Closed, Licash can't look after it.");
+    expect(`${says.title} ${says.text} ${says.more}`).not.toContain("tab");
   });
-  test("past its deadline, or with no plan: said as it is", () => {
-    expect(unwatchedDetail(plan(), 1_200, 600, now, true)).toContain("has passed");
-    expect(unwatchedDetail(null, 1_000, 600, now)).toContain("its request deadline");
-    expect(unwatchedDetail(plan({ request_by: null }), 1_000, 600, now)).toContain("its request deadline");
-    expect(unwatchedDetail(plan(), 0, 600, now)).toContain("block 1,100");
+  test("its own: the date and time to come back by, its block only in advanced mode", () => {
+    const basic = unwatchedDetail(plan(), 1_000, 600, now, true, false);
+    expect(basic.title).toMatch(/^Come back before \w{3} \d+(, \d{4})?, \d+:\d\d (AM|PM)$/);
+    expect(basic.text).toContain("A closed tab can't look after this contract.");
+    expect(basic.text).toContain("it ends on its own");
+    expect(unwatchedDetail(plan(), 1_000, 600, now, true, true).title).toMatch(/\(block 1,100\)$/);
+  });
+  test("past its date, or with no plan or chain: said as it is", () => {
+    expect(unwatchedDetail(plan(), 1_200, 600, now, true, false).title).toBe("Its date to come back by has passed");
+    expect(unwatchedDetail(null, 1_000, 600, now, true, false).title).toBe("Come back now and then");
+    expect(unwatchedDetail(plan({ request_by: null }), 1_000, 600, now, true, false).title).toBe("Come back now and then");
+    expect(unwatchedDetail(plan(), 0, 600, now, true, false).title).toBe("Come back now and then");
+    expect(unwatchedDetail(plan(), 0, 600, now, true, true).title).toBe("Come back before block 1,100");
+  });
+  test("while it is set up: what closing does", () => {
+    expect(settingUpSays(true).title).toBe("Keep this tab open until it is ready");
+    expect(settingUpSays(false).title).toBe("Keep Licash open until it is ready");
+    expect(settingUpSays(true).text).toContain("pauses the setup");
   });
 });
 

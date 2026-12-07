@@ -21,7 +21,7 @@ import { FirstCatchUp } from "./catching-up";
 import { KeepOpenBanner } from "./keep-open";
 import { openVault, useStorageAsk } from "./storage-banner";
 import { AddHub } from "./setup";
-import { openBefore, unwatchedDetail } from "./keep-open-logic";
+import { openBefore, settingUpSays, unwatchedDetail } from "./keep-open-logic";
 import { WORDS_NOT_VAULT } from "./backup-says";
 import { pageStore, readUnprotectedDismissed, useAdvanced } from "./prefs";
 import { useRouter } from "./router";
@@ -336,6 +336,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
       </button>
       {step ? <progress class="bar" value={step.done} max={SETUP_STEPS} aria-label="Setting up" /> : null}
       {step && !forced ? <PreparingHelp id={c.id} step={c.step} /> : null}
+      {step && !forced && unwatched ? <Notice {...settingUpSays(core.kind === "web")} testid="setting-up-open" /> : null}
       {before ? (
         <p class="hint error vault-note" data-testid="open-before">
           {before}
@@ -367,7 +368,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
               ) : null}
               {c.funded > 0 && !here.failed ? <Line label="You funded" value={`${sat(c.funded)} · ${c.funded_received ? "in your balance" : "on its way"}`} testid="contract-funded" /> : null}
               {unwatched && here.held ? (
-                <Notice text={unwatchedDetail(plan, height, secs, Date.now() / 1000, core.kind === "web")} testid="vault-unwatched">
+                <Notice {...unwatchedDetail(plan, height, secs, Date.now() / 1000, core.kind === "web", advanced)} testid="vault-unwatched">
                   <p>{WORDS_NOT_VAULT}</p>
                   <Button label="About backups" kind="quiet" small onClick={() => router.push({ page: "settings", sub: "backup" })} testid="vault-backup-link" />
                 </Notice>
@@ -930,6 +931,7 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
 /** The guide to a first vault: the address to send to, how much, the steps to a protected balance. */
 function Fund(props: { hint: string | null }) {
   const router = useRouter();
+  const core = useCore();
   const state = useHostState();
   const balance = useAnswer<Balance>("balance");
   const contracts = useAnswer<Contract[]>("contracts");
@@ -1058,6 +1060,7 @@ function Fund(props: { hint: string | null }) {
         ))}
       </Group>
       {at === "opening" && vault?.step ? <PreparingHelp id={vault.id} step={vault.step} /> : null}
+      {at === "opening" && !core.caps.watchesClosed ? <Notice {...settingUpSays(core.kind === "web")} testid="setting-up-open" /> : null}
       {state ? <FirstCatchUp state={state} /> : null}
       {at === "ready" ? (
         <div class="stack">

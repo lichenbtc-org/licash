@@ -937,10 +937,14 @@ textarea:focus {
   overflow-wrap: anywhere;
 }
 
-/* On a card, a step up from it. */
+/* On a card, a step up from it; under a contract's head, within its edges. */
 .card .notice,
 .vault .notice {
   background: var(--high);
+}
+
+.vault > .notice {
+  margin: 0 16px 12px;
 }
 
 .notice.strong {

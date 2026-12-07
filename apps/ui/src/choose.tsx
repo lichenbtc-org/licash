@@ -214,7 +214,6 @@ export function Choosing(props: ChoosingProps) {
   const verb = props.verb ?? "Protect";
   const host = useHostState();
   const blockSecs = blockSeconds(host?.network ?? null);
-  const height = host?.scan?.height ?? 0;
   const core = useCore();
   const [blocks, setBlocks] = useState(() => Math.min(Math.max(q.suggested_blocks, range.min_blocks), range.max_blocks));
   const [chosenCoin, setChosenCoin] = useState<string | null>(props.coin ?? null);
@@ -404,8 +403,8 @@ export function Choosing(props: ChoosingProps) {
           {duty(dayOf(now + protectsFor * blockSecs, now))}
         </p>
       ) : (
-        // Nothing here watches a closed app: the vault ends on its own if it is not opened before its end.
-        <Notice text={unwatchedSays(protectsFor, height, blockSecs, now, core.kind === "web")} testid="contract-unwatched" />
+        // Nothing looks after it while the app is closed: kept open while it is set up, then come back to.
+        <Notice {...unwatchedSays(core.kind === "web")} testid="contract-unwatched" />
       )}
       {q.mock ? (
         <p class="hint error" data-testid="worth">

@@ -58,20 +58,11 @@ describe("a forced close that needs the app open", () => {
   });
 });
 
-describe("the sheets' line on a vault nobody watches closed", () => {
-  const now = Math.floor(new Date(2026, 11, 6, 12, 0).getTime() / 1000);
-  test("says it is checked only while open, what happens, and when with its block", () => {
-    const says = unwatchedSays(4_320, 100_000, 600, now);
-    expect(says).toContain("Licash checks this contract only while it is open.");
-    expect(says).toContain("before ");
-    expect(says).toContain("(block 104,320)");
-    expect(says).toContain("your notes stay at the hub, unprotected, and its reserve comes back to you");
-  });
-  test("without a height, the date alone; without a length, none", () => {
-    expect(unwatchedSays(4_320, 0, 600, now)).not.toContain("block");
-    const generic = unwatchedSays(0, 0, 600, now);
-    expect(generic).toContain("isn't opened before the contract ends");
-    expect(generic).not.toContain("(block");
+describe("the sheet's notice on a contract nobody looks after closed", () => {
+  test("says to keep it open while set up, and what happens if nobody comes back", () => {
+    const says = unwatchedSays(false);
+    expect(says.text).toContain("then come back now and then");
+    expect(says.more).toContain("your balance stays at the hub, not protected, and the reserve comes back to you");
   });
 });
 
