@@ -12,6 +12,12 @@ export const COIN_SEND_FINAL = "Onchain payments cannot be undone.";
 /** Said of a spend the network has not taken yet: the wallet broadcasts it again by itself. */
 export const COIN_SENDING_SAYS = "Bitcoin did not take it yet. The app tries again on its own.";
 
+/** Said before a coin held back for a forced close's fees is sent: not only by color, it is a line of its own. */
+export const COIN_FEE_COIN_SAYS = "This coin pays the fees if a contract has to be closed without the hub. Without it, a forced close may have to wait for another coin.";
+
+/** The warning to show before sending `c`, if it is the coin held back for fees. */
+export const coinWarning = (c: SendableCoin): string | null => (c.fee_coin ? COIN_FEE_COIN_SAYS : null);
+
 /** The group of the coins that can be sent, on the onchain page. */
 export const COINS_GROUP = "Coins";
 

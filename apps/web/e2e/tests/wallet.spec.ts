@@ -784,6 +784,14 @@ test("12b. a coin held onchain is sent whole from Money to an address, and the r
     // In a block, the recipient has it less the fee, and the wallet's coin is gone.
     await expect.poll(async () => (mine(1), receivedBy(to)), { timeout: 5 * MINUTE, intervals: [10_000] }).toBe(pays);
     await expect(f.getByTestId("coin-row")).toHaveCount(0, { timeout: 3 * MINUTE });
+    // The spend is a line of the history, done once in a block, with where it went and what the miners took.
+    await f.getByRole("button", { name: "Home" }).click();
+    await expect(f.getByTestId("activity").first()).toContainText("Sent onchain", { timeout: MINUTE });
+    await f.getByTestId("activity").first().click();
+    await expect(f.getByTestId("details")).toBeVisible();
+    await expect(f.getByTestId("to")).toBeVisible();
+    await expect(f.getByTestId("fee-network")).toBeVisible();
+    await f.getByTestId("back").click();
     await expect(f.getByTestId("problem")).toHaveCount(0);
   } finally {
     await frank.close();

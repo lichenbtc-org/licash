@@ -17,7 +17,8 @@ export type Kind =
   | "swap"
   | "optimized"
   | "funded"
-  | "closed";
+  | "closed"
+  | "sent_onchain";
 
 export type Stage = "done" | "pending" | "failed";
 
@@ -903,7 +904,9 @@ export type Details =
       lock_fee_msat: number;
     }
   | { type: "contract"; hub: string; funding: string | null }
-  | { type: "coin"; tx: Onchain; vout: number; change: boolean; moving: string | null };
+  | { type: "coin"; tx: Onchain; vout: number; change: boolean; moving: string | null }
+  /** A coin sent whole to the address `to`: its transaction. */
+  | { type: "sent_onchain"; to: string; tx: Onchain };
 
 export interface NoteLine {
   id: string;
@@ -941,6 +944,8 @@ export interface SendableCoin {
   coin: string;
   value: number;
   height: number;
+  /** The coin held back to pay a forced close's fees while a contract runs: still sendable, but warned about. */
+  fee_coin: boolean;
 }
 
 /** What sending a coin whole to an address pays and costs (`coin_send_quote`): `pays` and `fee` in sat, `pays` + `fee` the coin's value. */

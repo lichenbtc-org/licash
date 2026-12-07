@@ -2,6 +2,7 @@ package org.licash.wallet.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.CoinSendQuote
@@ -11,7 +12,7 @@ import org.licash.core.SendableCoin
 import org.licash.wallet.noNotesHeld
 
 class CoinSendTest {
-    private val coin = SendableCoin("ab".repeat(32) + ":1", 123_456uL, 800_000u)
+    private val coin = SendableCoin("ab".repeat(32) + ":1", 123_456uL, 800_000u, false)
     private val quote = CoinSendQuote(
         to = "bcrt1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qzf4jry",
         pays = 120_000uL,
@@ -23,6 +24,18 @@ class CoinSendTest {
     fun a_coin_is_its_amount_and_says_nothing_more_once_in_a_block() {
         assertEquals(CoinRow("123,456 sat", null), coinRow(coin))
         assertEquals("Arriving", coinRow(coin.copy(height = 0u)).sub)
+    }
+
+    @Test
+    fun the_coin_held_back_for_a_forced_closes_fees_is_warned_about_before_it_is_sent() {
+        assertNull(coinWarning(coin))
+        assertEquals(
+            "This coin pays the fees if a contract has to be closed without the hub. " +
+                "Without it, a forced close may have to wait for another coin.",
+            coinWarning(coin.copy(feeCoin = true)),
+        )
+        // Still a coin like any other.
+        assertEquals(CoinRow("123,456 sat", null), coinRow(coin.copy(feeCoin = true)))
     }
 
     @Test

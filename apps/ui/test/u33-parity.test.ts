@@ -19,6 +19,7 @@ describe("what finished, in Android's words", () => {
     expect(words("sent")).toBe("Sent 12,345 sat");
     expect(words("lightning")).toBe("Paid 12,345 sat over Lightning");
     expect(words("payout")).toBe("Sent 12,345 sat onchain");
+    expect(words("sent_onchain")).toBe("Sent 12,345 sat onchain");
     expect(words("swap")).toBe("Moved 12,345 sat between hubs");
     expect(words("moved")).toBe("12,345 sat added to your balance");
     expect(words("invoice")).toBe("Received 12,345 sat over Lightning");

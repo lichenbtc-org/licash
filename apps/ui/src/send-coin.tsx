@@ -6,7 +6,7 @@
 
 import { useState } from "preact/hooks";
 import { useCore } from "./app";
-import { COIN_SEND_FINAL, COIN_SEND_SAYS, COIN_SEND_TITLE, coinQuoteRows, coinSentOutcome } from "./coin-send-logic";
+import { COIN_SEND_FINAL, COIN_SEND_SAYS, COIN_SEND_TITLE, coinQuoteRows, coinSentOutcome, coinWarning } from "./coin-send-logic";
 import { failureOf } from "./core";
 import { Actions, Button, Field, Group, Line, Outcome, Problem, Say, Sheet } from "./parts";
 import { NO_QR, readImage } from "./qr-decode";
@@ -23,6 +23,7 @@ export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) 
   const [scanning, setScanning] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const address = text.trim();
+  const warning = coinWarning(props.coin);
 
   /** Said in the app's words, as Send says what failed. */
   const fail = (e: unknown) => setFailure(explain(failureOf(e)));
@@ -79,6 +80,11 @@ export function SendCoinSheet(props: { coin: SendableCoin; close: () => void }) 
     <Sheet title={COIN_SEND_TITLE} close={props.close} busy={sending || scanning}>
       <div data-testid="send-coin">
         <Say text={COIN_SEND_SAYS} />
+        {warning ? (
+          <div data-testid="send-coin-fee-coin">
+            <Say text={warning} />
+          </div>
+        ) : null}
         <Field label="Address">
           <textarea
             rows={3}

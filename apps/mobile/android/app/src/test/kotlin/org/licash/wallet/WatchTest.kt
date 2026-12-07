@@ -279,6 +279,9 @@ class WatchTest {
             news(line(Kind.SWAP, State.FAILED)),
         )
         assertNull(news(line(Kind.PAYOUT, State.PENDING)))
+        // A coin sent whole is told as a payout is.
+        assertEquals("Sent 21,852 sat onchain", news(line(Kind.SENT_ONCHAIN, State.DONE, amount = 21_852_000uL)))
+        assertNull(news(line(Kind.SENT_ONCHAIN, State.PENDING)))
         // A coin moving in shows as its deposit, told of instead.
         assertNull(news(line(Kind.ONCHAIN, State.DONE)))
     }

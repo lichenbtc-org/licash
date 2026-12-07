@@ -68,6 +68,8 @@ export function statusOf(a: Activity, coming: boolean, d: Details | null, secs =
     }
     case "coin":
       return d.moving !== null ? "Being added to your balance" : "Yours, onchain";
+    case "sent_onchain":
+      return done ? "Arrived" : `Sent. ${CONFIRMING}`;
     case "invoice":
       return done ? "In your balance" : "Paid, arriving";
     case "contract":
@@ -143,7 +145,7 @@ export function DetailsPage() {
   const noted = activity.kind === "sent" || activity.kind === "received";
   // The transaction it is, as Android links it: its own coin, else a payout's claim or the provider's coin, else a vault's funding.
   const txid =
-    details?.type === "moved" ? details.payment?.txid : details?.type === "coin" ? details.tx.txid : details?.type === "payout" ? (details.progress.claim ?? details.progress.coin) : details?.type === "contract" ? details.funding : null;
+    details?.type === "moved" ? details.payment?.txid : details?.type === "coin" ? details.tx.txid : details?.type === "sent_onchain" ? details.tx.txid : details?.type === "payout" ? (details.progress.claim ?? details.progress.coin) : details?.type === "contract" ? details.funding : null;
   const explorer = txid ? explorerLink(state?.network ?? null, txid) : null;
   return (
     <main class="page" data-testid="details">
@@ -263,6 +265,15 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
         break;
       case "coin":
         rows = <Line label="From" value={d.change ? "Your own change" : "Onchain"} />;
+        break;
+      // A coin sent whole: where, and what the miners took of the coin.
+      case "sent_onchain":
+        rows = (
+          <>
+            <Line label="To" value={shorten(d.to)} testid="to" />
+            <Fee label="Network fee" fee={a.fee_msat} of={a.amount_msat + a.fee_msat} testid="fee-network" />
+          </>
+        );
         break;
       case "lightning":
         rows = (
@@ -476,6 +487,9 @@ function Technical(props: { activity: Activity; details: Details | null; tip: nu
       break;
     case "coin":
       facts.push(["Transaction", d.tx.txid], ["Output", d.vout], ["Block", d.tx.height], ["Change", d.change ? "of a payment of this wallet's" : null], ["Spent by", d.moving]);
+      break;
+    case "sent_onchain":
+      facts.push(["Address", d.to], ["Transaction", d.tx.txid], ["Block", d.tx.height], ["Network fee", d.tx.fee === null ? null : sat(d.tx.fee)]);
       break;
     case "lightning":
       facts.push(["Lock", a.id], ["Hub", d.hub], ["Invoice", d.invoice], ["Preimage", d.preimage], ["Failure", d.failure], ["Provider", d.provider], ["Lock expires, your notes back if unpaid", lock(d.expiry)]);

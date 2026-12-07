@@ -23,6 +23,7 @@ export function finishedWords(a: Activity): string | null {
       case "lightning":
         return `Paid ${amount} over Lightning`;
       case "payout":
+      case "sent_onchain":
         return `Sent ${amount} onchain`;
       case "swap":
         return `Moved ${amount} between hubs`;
@@ -40,6 +41,7 @@ export function finishedWords(a: Activity): string | null {
     sent: `Sending ${amount}`,
     lightning: `Paying ${amount} over Lightning`,
     payout: `Sending ${amount} onchain`,
+    sent_onchain: `Sending ${amount} onchain`,
     swap: `Moving ${amount} between hubs`,
     moved: `Adding ${amount} to your balance`,
     invoice: `Receiving ${amount} over Lightning`,

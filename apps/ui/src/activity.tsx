@@ -29,6 +29,7 @@ export function titleOf(a: Pick<Item, "kind">, coming = false): string {
     swap: "Moved",
     optimized: "Optimized notes",
     closed: "Contract closed",
+    sent_onchain: "Sent onchain",
   };
   return words[a.kind];
 }
@@ -48,6 +49,7 @@ function glyph(a: Item, coming: boolean): IconName {
       return "shield";
     case "sent":
     case "payout":
+    case "sent_onchain":
       return "up";
     default:
       return "down";

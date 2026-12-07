@@ -5,6 +5,7 @@ import {
   COINS_INSTEAD_ACTION,
   COINS_INSTEAD_SAYS,
   COINS_INSTEAD_TITLE,
+  COIN_FEE_COIN_SAYS,
   SEE_COINS,
   COIN_SEND_FINAL,
   COIN_SEND_SAYS,
@@ -12,13 +13,14 @@ import {
   COIN_SENDING_SAYS,
   coinQuoteRows,
   coinRow,
+  coinWarning,
   coinSentOutcome,
   coinsInstead,
 } from "../src/coin-send-logic";
 import { noNotesHeld } from "../src/send-logic";
 import type { CoinSendQuote, Failure, SendableCoin } from "../src/types";
 
-const coin: SendableCoin = { coin: `${"ab".repeat(32)}:1`, value: 123_456, height: 800_000 };
+const coin: SendableCoin = { coin: `${"ab".repeat(32)}:1`, value: 123_456, height: 800_000, fee_coin: false };
 const quote: CoinSendQuote = { to: "bcrt1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qzf4jry", pays: 120_000, fee: 3_456, fee_rate: 12.5 };
 const invalid = (reason: string): Failure => ({ kind: "invalid", message: reason, reason }) as Failure;
 
@@ -26,6 +28,16 @@ describe("a coin that can be sent", () => {
   test("is its amount, and says nothing more once in a block", () => {
     expect(coinRow(coin)).toEqual({ title: "123,456 sat", sub: null });
     expect(coinRow({ ...coin, height: 0 }).sub).toBe("Arriving");
+  });
+});
+
+describe("the coin held back for a forced close's fees", () => {
+  test("is warned about before it is sent, in a line of its own", () => {
+    expect(coinWarning(coin)).toBeNull();
+    expect(coinWarning({ ...coin, fee_coin: true })).toBe("This coin pays the fees if a contract has to be closed without the hub. Without it, a forced close may have to wait for another coin.");
+  });
+  test("whatever else it is, it is still a coin that can be sent", () => {
+    expect(coinRow({ ...coin, fee_coin: true })).toEqual({ title: "123,456 sat", sub: null });
   });
 });
 
@@ -91,6 +103,7 @@ describe("the words are Android's", () => {
     ["COINS_INSTEAD_SAYS", COINS_INSTEAD_SAYS],
     ["COINS_INSTEAD_ACTION", COINS_INSTEAD_ACTION],
     ["SEE_COINS", SEE_COINS],
+    ["COIN_FEE_COIN_SAYS", COIN_FEE_COIN_SAYS],
   ] as const) {
     test(name, async () => expect(flat(await androidWords("CoinSend.kt", name))).toBe(flat(view)));
   }

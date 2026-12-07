@@ -107,6 +107,7 @@ export function doing(a: Pick<Activity, "kind" | "amount_msat">, coming: boolean
     case "sent":
     case "lightning":
     case "payout":
+    case "sent_onchain":
       return `Sending ${msat(a.amount_msat)}`;
     case "received":
     case "invoice":

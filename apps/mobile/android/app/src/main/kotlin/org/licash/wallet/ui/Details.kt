@@ -83,6 +83,7 @@ fun ActivityDetails(engine: Engine, ui: Ui, shown: Activity, back: () -> Unit) {
     val tx = when (val d = details) {
         is Details.Moved -> d.payment
         is Details.Coin -> d.tx
+        is Details.SentOnchain -> d.tx
         else -> null
     }
     // A payout's claim pays the address: else the provider's coin, as soon
@@ -210,6 +211,7 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
         Kind.LIGHTNING -> "Paid over Lightning"
         Kind.INVOICE -> "Received over Lightning"
         Kind.PAYOUT -> "Sent onchain"
+        Kind.SENT_ONCHAIN -> "Sent onchain"
         Kind.CONTRACT -> "Contract"
         Kind.SWAP -> "Moved"
         Kind.OPTIMIZED -> "Optimized notes"
@@ -227,7 +229,7 @@ internal fun opened(price: ULong, reserve: ULong): ULong = price - minOf(price, 
 
 /** Whether it paid out, rather than in. */
 internal fun paid(activity: Activity): Boolean =
-    activity.kind == Kind.SENT || activity.kind == Kind.LIGHTNING || activity.kind == Kind.PAYOUT ||
+    activity.kind == Kind.SENT || activity.kind == Kind.LIGHTNING || activity.kind == Kind.PAYOUT || activity.kind == Kind.SENT_ONCHAIN ||
         activity.kind == Kind.CONTRACT || activity.kind == Kind.OPTIMIZED
 
 /** What a wait for a block is, said the same way wherever one shows. */
@@ -266,6 +268,7 @@ internal fun status(
             else -> "On its way"
         }
         is Details.Swap -> if (activity.state == State.DONE) "Done" else "Moving"
+        is Details.SentOnchain -> if (activity.state == State.DONE) "Arrived" else "Sent. $CONFIRMING"
         is Details.Moved -> moving(activity, details, blockSecs)
         is Details.Coin -> if (details.moving != null) "Being added to your balance" else "Yours, onchain"
         is Details.Invoice -> if (activity.state == State.DONE) "In your balance" else "Paid, arriving"
@@ -464,6 +467,12 @@ private fun Summary(
                 details.provider?.let { Line("Through", host(it), tag = "through") }
             }
             is Details.Coin -> Line("From", if (details.change) "Your own change" else "Onchain")
+            // A coin sent whole: what the miners took, with its share of the coin, and where it went.
+            is Details.SentOnchain -> {
+                Line("To", short(details.to), tag = "to")
+                val coin = activity.amountMsat + activity.feeMsat
+                FeeLine("Network fee", activity.feeMsat, coin, tag = "fee-network", value = msat(activity.feeMsat), breakdown = recordedFee(coin, activity.feeMsat))
+            }
             is Details.Lightning -> {
                 if (failed) {
                     FeeLine("Refund fee", activity.feeMsat, activity.amountMsat, value = msat(activity.feeMsat), breakdown = recordedFee(activity.amountMsat, activity.feeMsat))
@@ -587,6 +596,10 @@ private fun Technical(activity: Activity, details: Details?, tip: Int, copy: (St
                 details.failure?.let { Fact("Failure", it, copy) }
                 details.provider?.let { Fact("Provider", it, copy) }
                 details.expiry?.let { lock("Lock expires, your notes back if unpaid", it) }
+            }
+            is Details.SentOnchain -> {
+                Fact("Address", details.to, copy)
+                Transaction(details.tx, copy)
             }
             is Details.Payout -> {
                 Fact("Payout hash", activity.id, copy)

@@ -45,6 +45,13 @@ class DetailsTest {
     )
 
     @Test
+    fun a_coin_sent_whole_waits_for_a_block_then_arrived() {
+        val sent = Details.SentOnchain("bc1q", Onchain(txid = "t", fee = 300uL, height = null, confirmations = 0u))
+        assertEquals("Sent. Confirming, about 10 min", status(line(Kind.SENT_ONCHAIN), false, sent))
+        assertEquals("Arrived", status(line(Kind.SENT_ONCHAIN, State.DONE), false, sent))
+    }
+
+    @Test
     fun a_payout_is_on_its_way_then_sent_then_arrived() {
         val under = line(Kind.PAYOUT)
         assertEquals("On its way", status(under, false, payout(steps(coin = null))))
@@ -123,6 +130,8 @@ class DetailsTest {
         assertEquals("Arriving", title(line(Kind.ONCHAIN), coming = true))
         assertEquals("Contract", title(line(Kind.CONTRACT), coming = false))
         assertEquals("Sent onchain", title(line(Kind.PAYOUT), coming = false))
+        assertEquals("Sent onchain", title(line(Kind.SENT_ONCHAIN), coming = false))
+        assertTrue(paid(line(Kind.SENT_ONCHAIN)))
         assertEquals("From onchain", title(line(Kind.MOVED), coming = false))
         // Her part of the coin a contract took, back as notes: not a payment from anyone.
         assertEquals("From onchain, protected", title(line(Kind.FUNDED), coming = false))

@@ -57,6 +57,7 @@ class GlanceTest {
             Kind.SENT to "Sending 10,000 sat",
             Kind.LIGHTNING to "Sending 10,000 sat",
             Kind.PAYOUT to "Sending 10,000 sat",
+            Kind.SENT_ONCHAIN to "Sending 10,000 sat",
             Kind.RECEIVED to "Receiving 10,000 sat",
             Kind.INVOICE to "Receiving 10,000 sat",
             Kind.MOVED to "Receiving 10,000 sat",

@@ -66,7 +66,7 @@ fun glance(ui: Ui, now: Long): Glance? {
 internal fun doing(activity: Activity, coming: Boolean): String = when {
     coming -> "Receiving ${msat(activity.amountMsat)}"
     else -> when (activity.kind) {
-        Kind.SENT, Kind.LIGHTNING, Kind.PAYOUT -> "Sending ${msat(activity.amountMsat)}"
+        Kind.SENT, Kind.LIGHTNING, Kind.PAYOUT, Kind.SENT_ONCHAIN -> "Sending ${msat(activity.amountMsat)}"
         Kind.RECEIVED, Kind.INVOICE, Kind.MOVED, Kind.FUNDED, Kind.ONCHAIN, Kind.CLOSED -> "Receiving ${msat(activity.amountMsat)}"
         Kind.SWAP -> "Moving ${msat(activity.amountMsat)}"
         Kind.CONTRACT -> "Opening a contract"

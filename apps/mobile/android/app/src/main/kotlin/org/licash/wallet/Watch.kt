@@ -218,7 +218,7 @@ private fun finishedWords(activity: Activity): String? {
         State.DONE -> when (activity.kind) {
             Kind.SENT -> "Sent $amount"
             Kind.LIGHTNING -> "Paid $amount over Lightning"
-            Kind.PAYOUT -> "Sent $amount onchain"
+            Kind.PAYOUT, Kind.SENT_ONCHAIN -> "Sent $amount onchain"
             Kind.SWAP -> "Moved $amount between hubs"
             Kind.MOVED -> "$amount added to your balance"
             Kind.INVOICE -> "Received $amount over Lightning"
@@ -228,7 +228,7 @@ private fun finishedWords(activity: Activity): String? {
         State.FAILED -> when (activity.kind) {
             Kind.SENT -> "Sending $amount"
             Kind.LIGHTNING -> "Paying $amount over Lightning"
-            Kind.PAYOUT -> "Sending $amount onchain"
+            Kind.PAYOUT, Kind.SENT_ONCHAIN -> "Sending $amount onchain"
             Kind.SWAP -> "Moving $amount between hubs"
             Kind.MOVED -> "Adding $amount to your balance"
             Kind.INVOICE -> "Receiving $amount over Lightning"

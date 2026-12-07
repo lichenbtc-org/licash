@@ -48,6 +48,13 @@ internal const val COIN_SEND_FINAL = "Onchain payments cannot be undone."
 /** Said of a spend the network has not taken yet: the wallet broadcasts it again by itself. */
 internal const val COIN_SENDING_SAYS = "Bitcoin did not take it yet. The app tries again on its own."
 
+/** Said before a coin held back for a forced close's fees is sent: not only by color, it is a line of its own. */
+internal const val COIN_FEE_COIN_SAYS = "This coin pays the fees if a contract has to be closed without the hub. " +
+    "Without it, a forced close may have to wait for another coin."
+
+/** The warning to show before sending `coin`, if it is the coin held back for fees. */
+internal fun coinWarning(coin: SendableCoin): String? = COIN_FEE_COIN_SAYS.takeIf { coin.feeCoin }
+
 /** The group of the coins that can be sent, on the onchain page. */
 internal const val COINS_GROUP = "Coins"
 
@@ -114,6 +121,7 @@ internal fun SendCoinSheet(engine: Engine, coin: SendableCoin, dismiss: () -> Un
         }
         Column(Modifier.testTag("send-coin")) {
             Say(COIN_SEND_SAYS)
+            coinWarning(coin)?.let { Column(Modifier.testTag("send-coin-fee-coin")) { Say(it) } }
             OutlinedTextField(
                 value = address,
                 onValueChange = { edit(it) },

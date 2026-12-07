@@ -181,7 +181,7 @@ private fun glyph(activity: Activity, coming: Boolean, failed: Boolean): ImageVe
         Kind.LIGHTNING, Kind.INVOICE -> Glyphs.bolt
         Kind.SWAP, Kind.OPTIMIZED -> Glyphs.swap
         Kind.CONTRACT, Kind.CLOSED -> Glyphs.shield
-        Kind.SENT, Kind.PAYOUT -> Glyphs.up
+        Kind.SENT, Kind.PAYOUT, Kind.SENT_ONCHAIN -> Glyphs.up
         Kind.RECEIVED, Kind.MOVED, Kind.FUNDED, Kind.ONCHAIN -> Glyphs.down
     }
 }
