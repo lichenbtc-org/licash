@@ -25,10 +25,9 @@ use crate::{
     },
     msat, onchain_msat,
     sending::{self, CoinSendQuote, CoinSent, SendableCoin},
-    Activity, Balance, BearerItem, ChainError, ChainSource, Code, ContractTerms, Details,
-    FoundHub, Holding, Hub, HubsFound, InvoiceQuote, Kind, LicashError, LightningInvoice,
-    Network, Notes, NotesOf, Paid, PayOffer, PayQuote, Range, Rate, Scan, Scanned, State,
-    TorClient,
+    Activity, Balance, BearerItem, ChainError, ChainSource, Code, ContractTerms, Details, FoundHub,
+    Holding, Hub, HubsFound, InvoiceQuote, Kind, LicashError, LightningInvoice, Network, Notes,
+    NotesOf, Paid, PayOffer, PayQuote, Range, Rate, Scan, Scanned, State, TorClient,
 };
 
 /// The rate deposits are paid at, in sat/vB: above what nodes relay.
