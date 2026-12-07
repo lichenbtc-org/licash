@@ -81,6 +81,16 @@ class BearerTest {
     }
 
     @Test
+    fun a_fee_to_make_or_take_a_note_is_said_in_sat_or_as_none() {
+        assertEquals("None", bearerFeeWords(0uL))
+        assertEquals("2 sat", bearerFeeWords(2_000uL))
+        assertEquals("1.5 sat", bearerFeeWords(1_500uL))
+        // Making a note whose taking costs it whole is warned of, in words that say it can still be taken back.
+        assertTrue(BEARER_UNTAKEABLE.contains("no one could take it"))
+        assertTrue(BEARER_UNTAKEABLE.contains("take it back"))
+    }
+
+    @Test
     fun an_animated_code_loops_round_its_frames() {
         assertEquals(1, nextFrame(0, 3))
         assertEquals(2, nextFrame(1, 3))

@@ -41,6 +41,7 @@ import org.licash.core.BackupFound
 import org.licash.core.BackupStep
 import org.licash.core.Balance
 import org.licash.core.BearerItem
+import org.licash.core.BearerQuote
 import org.licash.core.BearerStatus
 import org.licash.core.BalancePoint
 import org.licash.core.BalanceSample
@@ -2371,6 +2372,14 @@ class Engine(context: Context) {
         refresh()
         made
     }
+
+    /**
+     * What making a bearer note of `amountMsat` at `hub` (where most notes
+     * are held if none) charges, and what taking it costs: as [makeBearer]
+     * would now, asking nothing of the network and changing nothing.
+     */
+    suspend fun quoteBearer(hub: String?, amountMsat: ULong): Result<BearerQuote> =
+        io { local { it.quoteBearer(hub, amountMsat) } }
 
     /** Take the bearer note `text`, trusting its hub if `trust`. */
     suspend fun takeBearer(text: String, trust: Boolean): Result<Activity> = io {

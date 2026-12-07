@@ -55,6 +55,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.licash.core.Activity
 import org.licash.core.BearerItem
+import org.licash.core.BearerQuote
 import org.licash.core.ContractQuote
 import org.licash.core.ExtraCode
 import org.licash.core.FeesRaised
@@ -629,7 +630,7 @@ fun Send(
                                 back,
                                 if (s.fee > 0uL) "Fee ${msatFeeOf(s.fee, s.amount)}" else null,
                             )
-                            Step.MakeBearer -> MakeBearer(ui) { makeBearer(it) }
+                            Step.MakeBearer -> MakeBearer(engine, ui) { makeBearer(it) }
                             is Step.BearerMade -> BearerNote(s.item.text.orEmpty(), s.item.amountMsat) {
                                 BigButton("Done", Modifier.fillMaxWidth().testTag("done"), onClick = back)
                             }
@@ -1271,18 +1272,59 @@ private fun Outcome(
     }
 }
 
-/** How much to put in a bearer note, and what it means, before it is made. */
+/** What a bearer note of `amount` was quoted: the core's answer, or why it gave none. */
+private class MakeQuote(val amount: ULong, val result: Result<BearerQuote>)
+
+/**
+ * How much to put in a bearer note, and what it means, before it is made:
+ * the fee making it charges, as the core quotes it for the amount asked,
+ * and what taking it costs. No quote, no note.
+ */
 @Composable
-private fun MakeBearer(ui: Ui, make: (ULong) -> Unit) {
+private fun MakeBearer(engine: Engine, ui: Ui, make: (ULong) -> Unit) {
     var amount by remember { mutableStateOf<Long?>(null) }
     val asked = amount?.takeIf { it > 0 }?.toULong()
-    // The most a hub would charge, as when paying: the one used is where most notes are.
-    val fee = asked?.let { a -> ui.hubs.maxOfOrNull { payingUpTo(it, a) } }
+    var quoted by remember { mutableStateOf<MakeQuote?>(null) }
+    // Again as the amount changes, and as the notes or the hubs' terms do.
+    LaunchedEffect(asked, ui.balance, ui.hubs) {
+        val a = asked ?: run { quoted = null; return@LaunchedEffect }
+        delay(250)
+        quoted = MakeQuote(a, engine.quoteBearer(null, a))
+    }
+    val now = quoted?.takeIf { it.amount == asked }
+    val quote = now?.result?.getOrNull()
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(32.dp))
         AmountField(amount, { amount = it })
-        if (asked != null && fee != null) {
-            Facts(listOf(Fact("Fee", if (fee == 0uL) "None" else "Up to ${msat(fee)}", "fee", share(fee, asked))))
+        if (asked != null && quote != null) {
+            Facts(
+                listOf(
+                    Fact("Fee", bearerFeeWords(quote.feeMsat), "fee", share(quote.feeMsat, asked), FeeBreakdown(
+                        asked, quote.feeMsat,
+                        components = listOf("Hub" to quote.feeMsat),
+                        explanation = "What making it costs now, the notes it spends and makes counted.",
+                    )),
+                    Fact("Taking it costs", bearerFeeWords(quote.takeFeeMsat), "bearer-take-fee", share(quote.takeFeeMsat, asked)),
+                ),
+            )
+            if (bearerWorthless(asked, quote.takeFeeMsat)) {
+                Text(
+                    BEARER_UNTAKEABLE,
+                    modifier = Modifier.padding(top = 8.dp).testTag("bearer-untakeable"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        now?.result?.exceptionOrNull()?.let {
+            Text(
+                explain(it),
+                modifier = Modifier.padding(top = 8.dp).testTag("bearer-problem"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+            )
         }
         Text(
             BEARER_WARNING,
@@ -1292,7 +1334,7 @@ private fun MakeBearer(ui: Ui, make: (ULong) -> Unit) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(24.dp))
-        BigButton("Make bearer note", Modifier.fillMaxWidth().testTag("confirm"), enabled = asked != null) {
+        BigButton("Make bearer note", Modifier.fillMaxWidth().testTag("confirm"), enabled = asked != null && quote != null) {
             asked?.let(make)
         }
     }

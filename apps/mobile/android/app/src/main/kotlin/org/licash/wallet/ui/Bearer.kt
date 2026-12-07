@@ -109,6 +109,13 @@ internal fun bearerTaken(state: BearerStatus?): String? = when (state) {
 /** Whether taking a note costs all of it, as its `fee` says: nothing is left, so it is not offered. Unknown fee: no. */
 internal fun bearerWorthless(amount: ULong, fee: ULong?): Boolean = fee != null && fee >= amount
 
+/** What making a note says when taking it would cost all of it: it can still be made, and taken back. */
+internal const val BEARER_UNTAKEABLE =
+    "Taking it would cost all of it, so no one could take it. You could only take it back."
+
+/** A fee in words: `None` if there is none. */
+internal fun bearerFeeWords(fee: ULong): String = if (fee == 0uL) "None" else msat(fee)
+
 /**
  * The button to take a note, its cost on it: `Take, 2 sat fee`. A hub not
  * used yet (`fee` unknown) is trusted by taking, said there.
