@@ -274,9 +274,32 @@ pub fn set_setting(path: &str, key: &str, value: Option<&str>) -> Result<(), Fai
     Ok(())
 }
 
+/// Whether the person is to be told once to write the birthday down, as the
+/// wallet began looking from a block it chose: only if it was unknown
+/// until now (`before`), the person did not name it (`named`, a restore's or
+/// a rescan's), and the words are not still due, whose sheet shows it when
+/// they are shown. Wallets that began looking before this existed never
+/// reach it, and are not asked.
+pub fn becomes_due(before: Option<u32>, words_due: bool, named: bool) -> bool {
+    before.is_none() && !words_due && !named
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_birthday_is_asked_once_only_if_learned_by_looking_after_the_words() {
+        // Learned by looking, the words shown already.
+        assert!(becomes_due(None, false, false));
+        // The words are still to be shown: their sheet says it.
+        assert!(!becomes_due(None, true, false));
+        // The person typed it in a restore or a rescan.
+        assert!(!becomes_due(None, false, true));
+        // Known already.
+        assert!(!becomes_due(Some(10), false, false));
+        assert!(!becomes_due(Some(10), true, true));
+    }
 
     fn sealed() -> Sealed {
         Sealed::seal(&[19; 32], Network::Signet, "test password", 42).unwrap()

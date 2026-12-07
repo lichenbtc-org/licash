@@ -267,6 +267,10 @@ fn a_wallet_made_through_calls_finds_its_coins_on_esplora() {
     let words = call(&host, "words", Value::Null);
     let words = words.as_str().unwrap().to_owned();
     assert_eq!(words.split_whitespace().count(), 24);
+    // Its birthday is known from the start: never asked for after the words.
+    assert_eq!(call(&host, "birthday_due", Value::Null), json!(false));
+    assert_eq!(call(&host, "birthday_noted", Value::Null), Value::Null);
+    assert_eq!(call(&host, "birthday_due", Value::Null), json!(false));
     drop(host);
     let (host, _) = start(&dir);
     let state = host.state();

@@ -910,6 +910,13 @@ impl Host {
             // Changing: once shown they are no longer due, and the view asks again.
             "words" true () => self.words(w);
             "words_due" false () => Ok::<_, LicashError>(self.words_due());
+            // The web wallet learns its birthday after the words were shown and
+            // asks once to write it down. The desktop knows it when the wallet
+            // is made (the chain's height, from the source it names or its
+            // network's default) and its words sheet shows it: never due, and
+            // noting it is nothing. The same calls, so the view asks either.
+            "birthday_due" false () => Ok::<_, LicashError>(false);
+            "birthday_noted" false () => Ok::<_, LicashError>(());
             "hubs" false () => w.hubs();
             "add_hub" true (url: String) => w.add_hub(url);
             "relearn_hub" true (url: String) => w.relearn_hub(url);
