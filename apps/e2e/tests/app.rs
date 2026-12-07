@@ -616,7 +616,9 @@ async fn paid_and_pays(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // own, which Home's card leads back to, to that same address, bare,
     // and one figure to send at least.
     phone.tap_id("setup-card-go").await?;
-    phone.tagged("funding-title", "Fill your vault", 30).await?;
+    phone
+        .tagged("funding-title", "Fund your contract", 30)
+        .await?;
     let asked = phone.by_id("funding-how-much", 10).await?;
     ensure!(
         asked.text.starts_with("Send at least 50,000 sat."),
@@ -2227,7 +2229,7 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // What it took from her Bitcoin in the history, as paid once its
     // funding confirmed: its cost and its reserve, hers, itemized below
     // from its stored terms; not her part, which is still hers.
-    opened(phone, "Vault").await?;
+    opened(phone, "Contract").await?;
     let shown = amount(&phone.by_id("amount", 10).await?.text);
     ensure!(
         shown == paid + RESERVE,

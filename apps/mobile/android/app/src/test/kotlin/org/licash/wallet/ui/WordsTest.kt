@@ -47,7 +47,7 @@ class WordsTest {
         assertTrue(addFirst(addable = true, offered = true).contains("protect it first"))
         assertFalse(addFirst(addable = true, offered = false).contains("protect it first"))
         // A vault first, adding without one folded under More.
-        assertTrue(addFirst(addable = true, offered = true).contains("Open a vault"))
+        assertTrue(addFirst(addable = true, offered = true).contains("Open a contract"))
         assertTrue(addFirst(addable = true, offered = true).contains("without protection is under More"))
     }
 
@@ -156,7 +156,7 @@ class WordsTest {
     @Test
     fun a_payment_short_of_funds_says_the_reserve_held_is_not_to_spend() {
         assertEquals(
-            "Your balance counts 25,000 sat in reserve, which can't be spent until its vault ends.",
+            "Your balance counts 25,000 sat in reserve, which can't be spent until its contract ends.",
             heldBack(insufficient = true, reserved = 25_000uL),
         )
         assertNull(heldBack(insufficient = true, reserved = 0uL))

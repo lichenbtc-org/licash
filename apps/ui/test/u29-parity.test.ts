@@ -27,7 +27,7 @@ describe("what closing the app would interrupt", () => {
   const forced = { until: 1_300, count: 1 };
   test("a vault being opened is paused, and goes on when the app is opened again", () => {
     expect(closeAsks(null, true)).toBe(OPENING_ASKS);
-    expect(OPENING_ASKS).toBe("A vault is being opened. Closing Licash pauses it; it carries on when you open Licash again.");
+    expect(OPENING_ASKS).toBe("A contract is being opened. Closing Licash pauses it; it carries on when you open Licash again.");
   });
   test("a forced close is the greater risk, and its words come first", () => {
     expect(closeAsks(forced, false)).toBe(CLOSE_ASKS);
@@ -56,7 +56,7 @@ describe("the page after a wallet is made (Setup.kt BackupFirst)", () => {
 
 describe("Send with nothing to send (Funding.kt NOTHING_TO_SEND)", () => {
   test("is said as Android says it, on the funding guide's own route", () => {
-    expect(NOTHING_TO_SEND).toBe("Nothing to send yet. Fund your vault first.");
+    expect(NOTHING_TO_SEND).toBe("Nothing to send yet. Fund your contract first.");
     expect(FUND_SEND).toBe("fund-send");
   });
 });

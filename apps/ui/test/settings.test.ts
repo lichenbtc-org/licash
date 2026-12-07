@@ -25,12 +25,12 @@ describe("what a hub charges", () => {
   test("summarizes a hub in a line", () => {
     const hub = found[0]!.hub;
     expect(aboutHub({ ...hub, fee_base_msat: 0, fee_ppm: 0, contracts: null })).toBe("No fee");
-    expect(aboutHub({ ...hub, fee_base_msat: 1000, fee_ppm: 0, contracts: terms })).toBe("Fee 1 sat · Vaults");
+    expect(aboutHub({ ...hub, fee_base_msat: 1000, fee_ppm: 0, contracts: terms })).toBe("Fee 1 sat · Contracts");
   });
 
   test("says why a hub is no place for a vault, only where vaults are made", () => {
     const hub = { ...found[0]!.hub, contracts: null };
-    expect(noRoom(hub, true)).toBe("It opens no vaults.");
+    expect(noRoom(hub, true)).toBe("It opens no contracts.");
     expect(noRoom(hub, false)).toBeNull();
     expect(noRoom({ ...hub, contracts: terms }, true)).toBeNull();
   });
@@ -120,7 +120,7 @@ describe("the tour", () => {
       "A gold bar for a loaf of bread?",
       "So people pay with ecash tokens",
       "Licash tokens come with your own vault",
-      "Your vault protects your tokens",
+      "Your contract protects your tokens",
     ]);
   });
 });

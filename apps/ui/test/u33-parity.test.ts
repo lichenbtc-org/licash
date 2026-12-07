@@ -22,13 +22,13 @@ describe("what finished, in Android's words", () => {
     expect(words("swap")).toBe("Moved 12,345 sat between hubs");
     expect(words("moved")).toBe("12,345 sat added to your balance");
     expect(words("invoice")).toBe("Received 12,345 sat over Lightning");
-    expect(words("contract")).toBe("Vault on");
+    expect(words("contract")).toBe("Contract live");
     for (const silent of ["received", "funded", "onchain", "optimized", "closed"] as const) expect(words(silent)).toBeNull();
   });
   test("failed, with where to read why in sight and none of the why out of it", () => {
     expect(settled(line("a", "sent", "failed"))).toMatchObject({ text: "Sending 12,345 sat failed: see History for why", failed: true });
     expect(settled(line("a", "lightning", "failed"))?.text).toBe("Paying 12,345 sat over Lightning failed: see History for why");
-    expect(settled(line("a", "contract", "failed"))?.text).toBe("Opening a vault failed: see History for why");
+    expect(settled(line("a", "contract", "failed"))?.text).toBe("Opening a contract failed: see History for why");
     expect(news(line("a", "payout", "failed"))).toBe("Sending 12,345 sat onchain failed: open Licash for why");
     expect(news(line("a", "sent", "done"))).toBe("Sent 12,345 sat");
   });
@@ -91,8 +91,8 @@ describe("a vault being opened comes to something", () => {
     const before = stateOf([vault("a", { type: "opening" }), vault("b", { type: "opening" })]);
     const told = vaultNotices(before, [vault("a", { type: "confirming" }), vault("b", { type: "failed", reason: "the hub's wallet funds 5,000 sat of a contract at most now" })]);
     expect(told.map((t) => t.text)).toEqual([
-      "Vault opened at hub.example.org: on once confirmed",
-      "Vault not opened. This hub can't open new vaults right now. Try later, or use another hub.",
+      "Contract opened at hub.example.org: on once confirmed",
+      "Contract not opened. This hub can't open new contracts right now. Try later, or use another hub.",
     ]);
     expect(told.map((t) => t.failed)).toEqual([false, true]);
   });
@@ -175,7 +175,7 @@ describe("the end of an action", () => {
     expect(said).toEqual([
       "Closed with the hub: your notes and reserve come back onchain once its transaction confirms",
       "Forcing closed: 80,000 sat claimed onchain",
-      "Paying for a vault at hub.example.org: it opens once its coin is onchain",
+      "Paying for a contract at hub.example.org: it opens once its coin is onchain",
     ]);
     expect(saysOf("add_hub", {}, {})).toBeNull();
   });

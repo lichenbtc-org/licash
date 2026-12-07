@@ -123,19 +123,19 @@ const val IN_RESERVE = "in reserve"
 fun homeProtection(balance: Balance, opening: Boolean): Protection? = if (opening) null else protection(balance)
 
 const val PROTECTED = "Protected"
-const val PROTECTED_BY_CONTRACTS = "Protected by vaults"
+const val PROTECTED_BY_CONTRACTS = "Protected by contracts"
 const val NOT_PROTECTED = "Not protected"
 
 /** What each means, where asked. */
 const val PROTECTED_MEANS =
-    "Notes claimable from a live vault, should their hub fail you. Coverage counts whole eligible notes within each vault's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the vault's deadline."
+    "Notes claimable from a live contract, should their hub fail you. Coverage counts whole eligible notes within each contract's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the contract's deadline."
 const val NOT_PROTECTED_MEANS =
-    "Held on credit: a hub owes it to you, on its word alone. Protect it with a vault, paid with a coin " +
+    "Held on credit: a hub owes it to you, on its word alone. Protect it with a contract, paid with a coin " +
         "you hold onchain, or cash it out onchain."
 
 /** What bitcoin held is, beside what is protected: safe already, needing no contract. */
 const val SAFE_ONCHAIN_MEANS =
-    "Bitcoin you hold yourself: safe whatever a hub does. Paying for a vault with a coin of it protects " +
+    "Bitcoin you hold yourself: safe whatever a hub does. Paying for a contract with a coin of it protects " +
         "your notes at that hub, and adds the rest of the coin to your balance."
 
 /**
@@ -286,7 +286,7 @@ fun raises(raised: FeesRaised): List<Raise> {
 }
 
 /** Why a hub's fees are the owner's to approve, said wherever they are. */
-const val RAISED_MEANS = "This hub raised its fees since your vault there opened. Nothing is paid there until you approve them."
+const val RAISED_MEANS = "This hub raised its fees since your contract there opened. Nothing is paid there until you approve them."
 
 /** An optimization moves no amount away: show only its fee, not `0 sat`. */
 internal fun optimizationCost(fee: ULong, state: State): String = when {
@@ -529,7 +529,7 @@ fun lack(insufficient: Boolean, noHub: Boolean, notes: ULong, bitcoin: ULong, of
  */
 fun heldBack(insufficient: Boolean, reserved: ULong): String? =
     if (insufficient && reserved > 0uL) {
-        "Your balance counts ${sat(reserved)} $IN_RESERVE, which can't be spent until its vault ends."
+        "Your balance counts ${sat(reserved)} $IN_RESERVE, which can't be spent until its contract ends."
     } else {
         null
     }

@@ -79,14 +79,14 @@ class NextStepTest {
     fun each_step_says_what_to_do_in_a_line() {
         assertNull(stepWords(Next.Fund))
         assertEquals(
-            StepWords("Your vault at One ends in 7 days", "Open a new one to stay protected.", "Renew"),
+            StepWords("Your contract at One ends in 7 days", "Open a new one to stay protected.", "Renew"),
             stepWords(Next.Renew(one, 1_008u), "One"),
         )
         assertEquals("Back up", stepWords(Next.Backup)?.action)
         assertEquals("5,000 sat at One not protected", stepWords(Next.Protect(one, 5_000uL), "One")?.title)
         // The first vault: paid from the balance, no deposit needed.
         assertEquals(
-            "Open a vault paid from your balance: no deposit needed.",
+            "Open a contract paid from your balance: no deposit needed.",
             stepWords(Next.Protect(one, 5_000uL, first = true), "One")?.line,
         )
     }
@@ -97,24 +97,24 @@ class NextStepTest {
         val unknown = stepWords(Next.OnBitcoin(105_898uL))
         assertEquals("105,898 sat onchain", unknown?.title)
         assertEquals("See it", unknown?.action)
-        assertEquals("Not in your balance yet. Protect it with a vault, or add it to pay with it.", unknown?.line)
+        assertEquals("Not in your balance yet. Protect it with a contract, or add it to pay with it.", unknown?.line)
         assertFalse(unknown!!.line.contains("little"))
         assertEquals(unknown.line, notOffered(NoOffer.NoCoin))
         // Each reason found, in its own words.
-        assertEquals("Too little for a vault. Add it to your balance to pay with it.", notOffered(NoOffer.TooLittle))
-        assertEquals("None of your hubs opens vaults. Add it to your balance to pay with it.", notOffered(NoOffer.NoHub))
+        assertEquals("Too little for a contract. Add it to your balance to pay with it.", notOffered(NoOffer.TooLittle))
+        assertEquals("None of your hubs opens contracts. Add it to your balance to pay with it.", notOffered(NoOffer.NoHub))
         assertEquals(
-            "You have a vault at hub.example already. Add it to your balance to pay with it.",
+            "You have a contract at hub.example already. Add it to your balance to pay with it.",
             notOffered(NoOffer.Busy("https://hub.example", closing = false)),
         )
         assertEquals(
-            "Your vault at hub.example is still closing. Add it to your balance, or protect it once that is over.",
+            "Your contract at hub.example is still closing. Add it to your balance, or protect it once that is over.",
             notOffered(NoOffer.Busy("https://hub.example/", closing = true)),
         )
-        assertEquals("A vault would cost more than half of it. Add it to your balance to pay with it.", notOffered(NoOffer.Costly))
-        assertEquals("No vault takes this coin whole. See what each hub offers.", notOffered(NoOffer.NoFit))
+        assertEquals("A contract would cost more than half of it. Add it to your balance to pay with it.", notOffered(NoOffer.Costly))
+        assertEquals("No contract takes this coin whole. See what each hub offers.", notOffered(NoOffer.NoFit))
         assertEquals(
-            "hub.example offers no vault right now. Try later, or add it to your balance.",
+            "hub.example offers no contract right now. Try later, or add it to your balance.",
             notOffered(NoOffer.Unanswered("https://hub.example")),
         )
         assertEquals(notOffered(NoOffer.Costly), stepWords(Next.OnBitcoin(40_000uL, NoOffer.Costly))?.line)

@@ -26,7 +26,7 @@ describe("which more ways are offered", () => {
     expect(unprotectedWay("donations", false)).toBe(true);
     expect(unprotectedWay("licash", true)).toBe(false);
     for (const way of ["onchain", "silent", "address"]) expect(unprotectedWay(way, false)).toBe(false);
-    expect(RECEIVED_UNPROTECTED).toBe("No vault yet: what you receive is held by your hub, not protected.");
+    expect(RECEIVED_UNPROTECTED).toBe("No contract yet: what you receive is held by your hub, not protected.");
   });
 });
 

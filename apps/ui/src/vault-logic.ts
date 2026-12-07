@@ -326,7 +326,7 @@ export function suggestProtecting(c: HubCover, hub: Hub | undefined, dismissed: 
 // ---- A vault not opened ----
 
 /** Said of a vault whose funded notes are not in the balance yet: closing waits for them (Format.kt `NOTES_UNRECEIVED`). */
-export const NOTES_UNRECEIVED = "This vault's notes are still being received. Try closing it again in a moment.";
+export const NOTES_UNRECEIVED = "This contract's notes are still being received. Try closing it again in a moment.";
 
 /** The core's refusal to close a vault before its funded notes are received (they would be lost): holder/fold.rs. */
 const UNRECEIVED = /the notes she funded it with are not received yet/i;
@@ -339,10 +339,10 @@ export const notesPending = (c: Contract): boolean => c.funded > 0 && !c.funded_
 
 /** The funding guide opened from Send with nothing to send (Home's grayed Send), and what it says then (Funding.kt `NOTHING_TO_SEND`). */
 export const FUND_SEND = "fund-send";
-export const NOTHING_TO_SEND = "Nothing to send yet. Fund your vault first.";
+export const NOTHING_TO_SEND = "Nothing to send yet. Fund your contract first.";
 
 /** Said of a hub that opens no vault now (Format.kt `HUB_NO_ROOM`). */
-export const HUB_NO_ROOM = "This hub can't open new vaults right now. Try later, or use another hub.";
+export const HUB_NO_ROOM = "This hub can't open new contracts right now. Try later, or use another hub.";
 
 /** The hub's refusals for want of room: its wallet short, its contracts as many as it takes, its openings too many. */
 const NO_ROOM = [/the hub's wallet funds [\d,]+ sat of a contract at most now/i, /the hub has [\d,]+ contracts live, its most/i, /too many openings (under way|signed and not funded)/i];
@@ -380,7 +380,7 @@ export function depositSplit(deposit: number, range: ContractRange): string | nu
   const kept = range.reserve + range.fee;
   if (deposit <= kept) return null;
   const interest = range.ppm_year_funded > 0 ? " Interest on it comes off too." : "";
-  return `Of ${sat(deposit)}, about ${sat(deposit - range.fee)} joins your balance: about ${sat(deposit - kept)} to spend and ${sat(range.reserve)} in reserve until the vault ends. ${sat(range.fee)} is the hub's opening fee, the same for any size, so sending more puts more of it into your balance.${interest}`;
+  return `Of ${sat(deposit)}, about ${sat(deposit - range.fee)} joins your balance: about ${sat(deposit - kept)} to spend and ${sat(range.reserve)} in reserve until the contract ends. ${sat(range.fee)} is the hub's opening fee, the same for any size, so sending more puts more of it into your balance.${interest}`;
 }
 
 export type FundingStage = "waiting" | "seen" | "in_block" | "opening" | "ready";
@@ -409,7 +409,7 @@ export function stageSays(stage: FundingStage, coming: number): string {
   return {
     waiting: "Send bitcoin to this address, from any wallet or exchange.",
     seen: `${sat(coming)} on its way. One block is enough, about 10 minutes.`,
-    in_block: "Your bitcoin is here. Open your vault to pay with it.",
+    in_block: "Your bitcoin is here. Open your contract to pay with it.",
     opening: "This takes a few minutes. You can leave the app.",
     ready: "Protected. Pay and receive in a tap.",
   }[stage];
@@ -443,20 +443,20 @@ export function renewing(contracts: Contract[], height: number, within = RENEW_B
 
 /** What is said of bitcoin onchain that no vault is offered for (NextStep.kt `notOffered`). */
 export function notOffered(why: NoOffer | null, name: (hub: string) => string): string {
-  if (!why || why.type === "no_coin") return "Not in your balance yet. Protect it with a vault, or add it to pay with it.";
+  if (!why || why.type === "no_coin") return "Not in your balance yet. Protect it with a contract, or add it to pay with it.";
   switch (why.type) {
     case "no_hub":
-      return "None of your hubs opens vaults. Add it to your balance to pay with it.";
+      return "None of your hubs opens contracts. Add it to your balance to pay with it.";
     case "busy":
-      return why.closing ? `Your vault at ${name(why.hub)} is still closing. Add it to your balance, or protect it once that is over.` : `You have a vault at ${name(why.hub)} already. Add it to your balance to pay with it.`;
+      return why.closing ? `Your contract at ${name(why.hub)} is still closing. Add it to your balance, or protect it once that is over.` : `You have a contract at ${name(why.hub)} already. Add it to your balance to pay with it.`;
     case "too_little":
-      return "Too little for a vault. Add it to your balance to pay with it.";
+      return "Too little for a contract. Add it to your balance to pay with it.";
     case "costly":
-      return "A vault would cost more than half of it. Add it to your balance to pay with it.";
+      return "A contract would cost more than half of it. Add it to your balance to pay with it.";
     case "no_fit":
-      return "No vault takes this coin whole. See what each hub offers.";
+      return "No contract takes this coin whole. See what each hub offers.";
     case "unanswered":
-      return `${name(why.hub)} offers no vault right now. Try later, or add it to your balance.`;
+      return `${name(why.hub)} offers no contract right now. Try later, or add it to your balance.`;
   }
 }
 
@@ -504,7 +504,7 @@ export function exitSays(e: ContractExit, height: number, blockSecs: number): st
     waiting: when(e.cash_at) ? `Starts to close in ${when(e.cash_at)}` : "Waits for its time",
     covered: "Covered: nothing to do",
     needs_consent: `Needs your consent to exit: ${sat(e.uncovered)} of it is not covered`,
-    never_fitted: "No exit fits this vault: close it with the hub, or renew it",
+    never_fitted: "No exit fits this contract: close it with the hub, or renew it",
     cashing_out: "Cashing out its notes",
     paying: "Paying back onchain",
     folding: "Closing with the hub",
@@ -528,7 +528,7 @@ export const OUTPUT_MEANS = "A claim through a dispute is paid in outputs of pow
 /** The status of her recovery planning (Safety.kt `safetyStatus`). */
 export function safetyStatus(s: ContractSafety, height: number): string {
   if (height <= 0) return "Chain height unknown";
-  if (s.request_by === null) return "Margin does not fit this vault";
+  if (s.request_by === null) return "Margin does not fit this contract";
   if (height > s.request_by) return "Inside your recovery margin";
   return `Request should confirm by block ${s.request_by}`;
 }

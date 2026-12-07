@@ -22,15 +22,15 @@ export const HUB_MEANS =
 /** A hub's route: its address is the rest of the sub-page. */
 export const hubSub = (url: string) => `hub:${encodeURIComponent(url)}`;
 
-/** What a hub charges, in a line: `Fee 1 sat + 0.1% · Vaults`, as Android's `about`. */
+/** What a hub charges, in a line: `Fee 1 sat + 0.1% · Contracts`, as Android's `about`. */
 export function aboutHub(hub: Hub): string {
   const fee = paying(hub);
-  return [fee === "None" ? "No fee" : `Fee ${fee}`, hub.contracts ? "Vaults" : null].filter(Boolean).join(" · ");
+  return [fee === "None" ? "No fee" : `Fee ${fee}`, hub.contracts ? "Contracts" : null].filter(Boolean).join(" · ");
 }
 
 /** Why a hub is no place for a new vault, if it says so (Android's `noRoom`); only where vaults are made. */
 export function noRoom(hub: Hub, vaults: boolean): string | null {
-  return vaults && !hub.contracts ? "It opens no vaults." : null;
+  return vaults && !hub.contracts ? "It opens no contracts." : null;
 }
 
 /** The raised fees of a hub, one row each: what, now, was. */
@@ -184,7 +184,7 @@ export const interestOf = (range: { ppm_year: number; ppm_year_funded: number })
 function VaultTerms(props: { contracts: Contracts; secs: number }) {
   const { range, exit_blocks: exit } = props.contracts;
   return (
-    <Group title="Vaults">
+    <Group title="Contracts">
       {range ? (
         <>
           <Entry title="Opening fee" sub="Flat, the same for any size" value={sat(range.fee)} testid="protection-price" />
@@ -267,7 +267,7 @@ export function HubPage(props: { url: string }) {
           </Group>
           <Group title="This hub">
             <Line label="Mailbox" value={hub.mailbox ? "Yes" : "No"} testid="hub-mailbox" />
-            {core.caps.vaults ? <Line label="Vaults" value={hub.contracts ? "It opens them" : "It opens none"} /> : null}
+            {core.caps.vaults ? <Line label="Contracts" value={hub.contracts ? "It opens them" : "It opens none"} /> : null}
             {typeof resting === "number" ? <Line label="Rests notes" value={span(resting)} testid="hub-resting" /> : null}
             {typeof answers === "number" ? <Line label="Answers in" value={span(answers)} testid="hub-answers" /> : null}
           </Group>
@@ -292,7 +292,7 @@ export function UnfreezeSheet(props: { hub: string; close: () => void }) {
   const { failure, run } = useAction();
   return (
     <Sheet title={`Unfreeze ${shortHost(props.hub)}`} close={props.close}>
-      <Say text="Only once the recovery device discarded these notes (licash-wallet device discard): the same notes at two vaults are void in both." />
+      <Say text="Only once the recovery device discarded these notes (licash-wallet device discard): the same notes at two contracts are void in both." />
       <Toggle title="The recovery device discarded them" on={sure} set={setSure} testid="unfreeze-sure" />
       {failure ? <Problem title="Couldn't unfreeze" failure={failure} /> : null}
       <Button

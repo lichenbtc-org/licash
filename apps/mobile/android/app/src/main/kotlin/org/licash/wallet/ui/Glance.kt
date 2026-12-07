@@ -29,7 +29,7 @@ sealed interface Glance {
 
     /** Protection being set up at `hub`: where the money is, on a tap. */
     data class Protecting(val hub: String) : Glance {
-        override val text: String get() = "Opening a vault"
+        override val text: String get() = "Opening a contract"
     }
 
     /** The last look for payments fell short: `reason`, on a tap. */
@@ -69,7 +69,7 @@ internal fun doing(activity: Activity, coming: Boolean): String = when {
         Kind.SENT, Kind.LIGHTNING, Kind.PAYOUT -> "Sending ${msat(activity.amountMsat)}"
         Kind.RECEIVED, Kind.INVOICE, Kind.MOVED, Kind.FUNDED, Kind.ONCHAIN, Kind.CLOSED -> "Receiving ${msat(activity.amountMsat)}"
         Kind.SWAP -> "Moving ${msat(activity.amountMsat)}"
-        Kind.CONTRACT -> "Opening a vault"
+        Kind.CONTRACT -> "Opening a contract"
         Kind.OPTIMIZED -> "Optimizing notes"
     }
 }

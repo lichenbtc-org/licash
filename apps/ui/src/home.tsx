@@ -24,7 +24,7 @@ import { useRouter } from "./router";
 import { FUND_SEND, hasVault } from "./vault-logic";
 import type { Activity, Balance, Contract, Details, HostState } from "./types";
 
-const NOT_IN_BALANCE = "Not in your balance yet. Protect it with a vault, or add it to pay with it.";
+const NOT_IN_BALANCE = "Not in your balance yet. Protect it with a contract, or add it to pay with it.";
 const NO_VAULTS = "Not in your balance yet. Add it to pay with it.";
 
 /** The `moved` lines under way whose payment on Bitcoin was never sent: Home leaves them out (Watch.kt `unpaid`). */
@@ -173,7 +173,7 @@ export function Home(props: { state: HostState }) {
   const buttons = (
     <Actions row>
       <Button label="Receive" onClick={() => router.push({ page: "receive" })} testid="to-receive" />
-      {/* Grayed with nothing to send, but still taking a tap: where vaults are, to the funding guide, which says what is missing and where it is got (Home.kt `setup(NOTHING_TO_SEND)`). */}
+      {/* Grayed with nothing to send, but still taking a tap: where contracts are, to the funding guide, which says what is missing and where it is got (Home.kt `setup(NOTHING_TO_SEND)`). */}
       <Button label="Send" grayed={!canSend} onClick={() => router.push(canSend || !core.caps.vaults ? { page: "send" } : { page: "vaults", sub: FUND_SEND })} testid="to-send" />
     </Actions>
   );
@@ -186,7 +186,7 @@ export function Home(props: { state: HostState }) {
             <h1 class="page-title">Home</h1>
             {balanceArea}
             {buttons}
-            {/* The room a wide window has, filled with what the balance's page and the vaults' hold (Android keeps both a tap away). */}
+            {/* The room a wide window has, filled with what the balance's page and the contracts' hold (Android keeps both a tap away). */}
             {balance && core.caps.vaults && protection(balance).total > 0 ? (
               <Group title="Where your money is">
                 <ProtectionShares balance={balance} />
@@ -217,7 +217,7 @@ export function Home(props: { state: HostState }) {
             {core.caps.vaults ? (
               <>
                 <VaultCards />
-                <Button label="See vaults" kind="quiet" onClick={() => router.push({ page: "vaults" })} testid="home-to-vaults" />
+                <Button label="See contracts" kind="quiet" onClick={() => router.push({ page: "vaults" })} testid="home-to-vaults" />
               </>
             ) : null}
           </div>

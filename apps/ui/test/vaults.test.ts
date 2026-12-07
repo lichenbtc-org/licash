@@ -203,7 +203,7 @@ describe("Home's next step about vaults", () => {
   });
   test("words for why no vault is offered", () => {
     const name = (h: string) => h;
-    expect(notOffered(null, name)).toContain("Protect it with a vault");
+    expect(notOffered(null, name)).toContain("Protect it with a contract");
     expect(notOffered({ type: "busy", hub: "x", closing: true }, name)).toContain("still closing");
     expect(notOffered({ type: "costly" }, name)).toContain("more than half");
   });
@@ -232,7 +232,7 @@ describe("exits and consent", () => {
   });
   test("recovery planning", () => {
     expect(safetyStatus(safety, 0)).toBe("Chain height unknown");
-    expect(safetyStatus({ ...safety, request_by: null }, 5)).toBe("Margin does not fit this vault");
+    expect(safetyStatus({ ...safety, request_by: null }, 5)).toBe("Margin does not fit this contract");
     expect(safetyStatus({ ...safety, request_by: 100 }, 101)).toBe("Inside your recovery margin");
     expect(safetyStatus({ ...safety, request_by: 100 }, 50)).toBe("Request should confirm by block 100");
   });

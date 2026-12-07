@@ -26,18 +26,18 @@ import { ProtectSheet, VaultCards } from "./vaults";
 import type { Balance, Contract, ContractOffer, Holding, Hub, Notes, PaidContract } from "./types";
 
 const PROTECTED_MEANS =
-  "Notes claimable from a live vault, should their hub fail you. Coverage counts whole eligible notes within each vault's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the vault's deadline.";
+  "Notes claimable from a live contract, should their hub fail you. Coverage counts whole eligible notes within each contract's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the contract's deadline.";
 const NOT_PROTECTED_MEANS =
-  "Held on credit: a hub owes it to you, on its word alone. Protect it with a vault, paid with a coin you hold onchain, or cash it out onchain.";
+  "Held on credit: a hub owes it to you, on its word alone. Protect it with a contract, paid with a coin you hold onchain, or cash it out onchain.";
 const SAFE_ONCHAIN_MEANS =
-  "Bitcoin you hold yourself: safe whatever a hub does. Paying for a vault with a coin of it protects your notes at that hub, and adds the rest of the coin to your balance.";
+  "Bitcoin you hold yourself: safe whatever a hub does. Paying for a contract with a coin of it protects your notes at that hub, and adds the rest of the coin to your balance.";
 const ON_BITCOIN_MEANS =
-  "Bitcoin you hold yourself: already safe, but paid only onchain, slowly. Add it to your balance to pay in Licash: protected, through a vault at a hub that covers it, or without protection, on the hub's word.";
+  "Bitcoin you hold yourself: already safe, but paid only onchain, slowly. Add it to your balance to pay in Licash: protected, through a contract at a hub that covers it, or without protection, on the hub's word.";
 const ADD_ONCHAIN = "Add it to your balance, protected or not";
-const SEE_VAULT = "See what a vault costs there";
+const SEE_VAULT = "See what a contract costs there";
 const NOTHING_ONCHAIN = "Receive at an onchain address, then add it here";
-const ADD_UNPROTECTED = "Your largest coin moves to your hub whole, with no vault to recover it.";
-const UNPROTECTED_MOVE = "In your balance, it is held at your hub: if the hub fails or refuses to pay, it is lost. A vault recovers it onchain instead. Keep it here, or protect it first. Your largest coin moves in whole, never joined with another.";
+const ADD_UNPROTECTED = "Your largest coin moves to your hub whole, with no contract to recover it.";
+const UNPROTECTED_MOVE = "In your balance, it is held at your hub: if the hub fails or refuses to pay, it is lost. A contract recovers it onchain instead. Keep it here, or protect it first. Your largest coin moves in whole, never joined with another.";
 
 const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 
@@ -89,7 +89,7 @@ export function ProtectionShares(props: { balance: Balance; children?: Component
         {safe < 100 ? <span class="gauge-open" style={{ flex: 100 - safe }} /> : null}
       </div>
       {bitcoinSafe > 0 ? <Share icon="bitcoin" tone="primary" label="Onchain" amount={bitcoinSafe} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
-      <Share icon="shield" tone="primary" label="Protected by vaults" amount={contracts} testid="protected" means={PROTECTED_MEANS} />
+      <Share icon="shield" tone="primary" label="Protected by contracts" amount={contracts} testid="protected" means={PROTECTED_MEANS} />
       {p.reserved > 0 ? <Share icon="vault" tone="tertiary" label="Reserve held" amount={p.reserved} testid="reserve-held" means={RESERVE_MEANS} /> : null}
       <Share icon="shieldOff" tone="muted" label="Not protected" amount={p.open} testid="credit" means={NOT_PROTECTED_MEANS} />
       {props.children}
@@ -129,9 +129,9 @@ function Summary() {
       </div>
       {p.total > 0 && core.caps.vaults ? (
         <ProtectionShares balance={balance}>
-          {/* Not while a vault is set up: it is that coin's being protected, as Onchain says. */}
+          {/* Not while a contract is set up: it is that coin's being protected, as Onchain says. */}
           {exposed(p) > 0 && balance.onchain > 0 && openingHub(allContracts ?? []) === null ? (
-            <Entry title="Protect it with your bitcoin" sub="A vault paid with an onchain coin covers notes here" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="protect-with-bitcoin" />
+            <Entry title="Protect it with your bitcoin" sub="A contract paid with an onchain coin covers notes here" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="protect-with-bitcoin" />
           ) : null}
         </ProtectionShares>
       ) : null}
@@ -166,7 +166,7 @@ function Summary() {
         <>
           <VaultCards />
           <Group>
-            <Entry title="Vaults" sub="Open, close and plan your vaults" icon="shield" onClick={() => router.push({ page: "vaults" })} testid="to-vaults" />
+            <Entry title="Contracts" sub="Open, close and plan your contracts" icon="shield" onClick={() => router.push({ page: "vaults" })} testid="to-vaults" />
           </Group>
         </>
       ) : null}

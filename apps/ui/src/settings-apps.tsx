@@ -40,7 +40,7 @@ export const BRIDGE_CHOSEN =
   "The wallet picks one at a hub you use when it can, else the cheapest, and keeps it. After a restore it looks for your earlier account first.";
 
 export const EXPORT_MEANS =
-  "Freezes the bridge for good: it pays nothing out from then on, until its operator unfreezes it. Its notes come to this wallet, for a recovery of your vault with its hub to claim.";
+  "Freezes the bridge for good: it pays nothing out from then on, until its operator unfreezes it. Its notes come to this wallet, for a recovery of your contract with its hub to claim.";
 
 /** A bridge by the name it gave, else by its host. */
 export const bridgeName = (bridge: Pick<Bridge, "name" | "url">) => bridge.name?.trim() || shortHost(bridge.url);
@@ -178,7 +178,7 @@ function ImportedPage() {
       {discarding ? (
         <Confirm
           title="Discard notes imported"
-          text="Forgets them here, for the bridge to be unfrozen: a note claimed in two vaults is void in both."
+          text="Forgets them here, for the bridge to be unfrozen: a note claimed in two contracts is void in both."
           action="Discard"
           close={() => {
             setDiscarding(null);
@@ -485,7 +485,7 @@ function ConnectApp(props: { url: string; close: () => void }) {
 // ---- Recovery device ----
 
 export const RECOVERY_MEANS =
-  "Another wallet of yours with a vault at a hub, on a laptop or a server, can protect this wallet's notes there. Show it a pairing code and export a hub's notes to it. Should the hub stop cooperating, that recovery device's vault claims them on Bitcoin.";
+  "Another wallet of yours with a contract at a hub, on a laptop or a server, can protect this wallet's notes there. Show it a pairing code and export a hub's notes to it. Should the hub stop cooperating, that recovery device's contract claims them on Bitcoin.";
 
 export function RecoveryDevice() {
   const core = useCore();
@@ -552,7 +552,7 @@ function Recoveries(props: { again: number; done: () => void }) {
   return (
     <>
       {recoveries?.length ? (
-        <Group title="Vaults being closed">
+        <Group title="Contracts being closed">
           {recoveries.map((r) => (
             <div key={r.id}>
               <Entry title={`${r.id.slice(0, 8)}…`} sub={r.stage.replace(/_/g, " ")} value={sat(r.claimed)} testid="recovery" />

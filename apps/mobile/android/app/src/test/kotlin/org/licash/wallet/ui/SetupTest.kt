@@ -144,7 +144,7 @@ class SetupTest {
         )
         assertEquals("Protected. Pay and receive in a tap.", readySays(null, null))
         assertEquals(
-            "15,000 sat is in your balance to spend. Your reserve of 25,000 sat is in it too, held until the vault ends.",
+            "15,000 sat is in your balance to spend. Your reserve of 25,000 sat is in it too, held until the contract ends.",
             readyMoney(15_000uL, 25_000uL),
         )
         assertEquals("15,000 sat is in your balance to spend.", readyMoney(15_000uL, null))

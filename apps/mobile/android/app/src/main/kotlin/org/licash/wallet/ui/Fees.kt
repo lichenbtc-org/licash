@@ -89,14 +89,14 @@ internal fun flatFee(opening: ULong, cap: ULong, most: ULong): String {
 
 /** What the hub's interest is for, said behind the (i) of the cost. */
 internal const val INTEREST_MEANS = "To protect your balance at a hub, the hub locks its own bitcoin " +
-    "onchain beside yours, for as long as the vault lasts: if the hub ever stops, the app claims " +
+    "onchain beside yours, for as long as the contract lasts: if the hub ever stops, the app claims " +
     "what you hold there from it. Interest pays the hub for locking it. Part of the cover can be your own " +
     "coin instead, which costs less and joins your balance once confirmed."
 
 /** What the reserve is, said behind its (i). */
 internal const val RESERVE_MEANS = "The reserve is yours, not a fee, and counts in your balance. It stays in " +
-    "the vault until it ends, so it can't be spent before: it pays the Bitcoin fees if you ever recover " +
-    "your money without the hub. When the vault ends, it is yours to spend again."
+    "the contract until it ends, so it can't be spent before: it pays the Bitcoin fees if you ever recover " +
+    "your money without the hub. When the contract ends, it is yours to spend again."
 
 /** What the reserves held in contracts are called, where the balance is split. */
 internal const val RESERVE_HELD = "In reserve"

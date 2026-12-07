@@ -27,14 +27,14 @@ describe("the hubs recommended to start with", () => {
     const a = { url: "https://a", name: "a" };
     const b = { url: "https://b", name: "b" };
     expect(pick([a, b], {})).toBe(a);
-    expect(pick([a, b], { "https://a": "No room for new vaults right now." })).toBe(b);
+    expect(pick([a, b], { "https://a": "No room for new contracts right now." })).toBe(b);
     expect(pick([a, b], { "https://a": "x", "https://b": "y" })).toBeNull();
     expect(pick([], {})).toBeNull();
   });
   test("why not to start at a hub, in Android's words", () => {
-    expect(noRoomWhy(false, null)).toBe("It opens no vaults.");
-    expect(noRoomWhy(true, "full")).toBe("No room for new vaults right now.");
-    expect(noRoomWhy(true, "unfunded")).toBe("It can't fund new vaults right now.");
+    expect(noRoomWhy(false, null)).toBe("It opens no contracts.");
+    expect(noRoomWhy(true, "full")).toBe("No room for new contracts right now.");
+    expect(noRoomWhy(true, "unfunded")).toBe("It can't fund new contracts right now.");
     expect(noRoomWhy(true, "open")).toBeNull();
     expect(noRoomWhy(true, null)).toBeNull();
   });

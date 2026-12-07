@@ -63,7 +63,7 @@ class GlanceTest {
             Kind.FUNDED to "Receiving 10,000 sat",
             Kind.ONCHAIN to "Receiving 10,000 sat",
             Kind.SWAP to "Moving 10,000 sat",
-            Kind.CONTRACT to "Opening a vault",
+            Kind.CONTRACT to "Opening a contract",
             Kind.OPTIMIZED to "Optimizing notes",
             Kind.CLOSED to "Receiving 10,000 sat",
         )
@@ -111,7 +111,7 @@ class GlanceTest {
         val opening = Ui(history = listOf(line), contracts = listOf(c), opening = c.hub, chain = synced)
         assertEquals(Glance.Protecting("https://hub.example"), glance(opening, now))
         // Its opening interrupted, the app restarted: its line, under way.
-        assertEquals("Opening a vault", (glance(opening.copy(opening = null), now) as Glance.One).text)
+        assertEquals("Opening a contract", (glance(opening.copy(opening = null), now) as Glance.One).text)
         // Another line under way still shows as itself.
         val sent = opening.copy(history = listOf(line, line(Kind.SENT, id = "s")))
         assertEquals("Sending 10,000 sat", glance(sent, now)?.text)
@@ -126,7 +126,7 @@ class GlanceTest {
         assertEquals("Sending 10,000 sat", glance(all, now)?.text)
         val opening = all.copy(history = emptyList())
         assertEquals(Glance.Protecting("https://hub.example"), glance(opening, now))
-        assertEquals("Opening a vault", glance(opening, now)?.text)
+        assertEquals("Opening a contract", glance(opening, now)?.text)
         val behind = opening.copy(opening = null)
         assertEquals(Glance.Behind("No hub answered"), glance(behind, now))
         assertEquals("Not up to date", glance(behind, now)?.text)

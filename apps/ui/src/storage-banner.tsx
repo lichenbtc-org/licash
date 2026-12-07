@@ -37,7 +37,7 @@ export const holdsAnything = (balance: Balance | null, contracts: Contract[] | n
 /** The notice's words: Safari's 7 days, the install hint, the backup; a vault's own data said too. */
 export function storageSays(vault: boolean): string {
   return vault
-    ? `${SAFARI_DELETES} This wallet has a vault, and what watches it is part of that data. ${SAFARI_INSTALL}`
+    ? `${SAFARI_DELETES} This wallet has a contract, and what watches it is part of that data. ${SAFARI_INSTALL}`
     : `${SAFARI_DELETES} ${SAFARI_INSTALL}`;
 }
 
@@ -87,9 +87,9 @@ export function useStorageAsk(): [() => Promise<boolean>, ComponentChildren] {
     setAnswer(null);
   };
   const sheet = answer ? (
-    <Sheet title="Open a vault in this browser?" close={() => settle(false)}>
+    <Sheet title="Open a contract in this browser?" close={() => settle(false)}>
       <Say text={risk?.safariTab ? SAFARI_DELETES : "This browser hasn't promised to keep Licash's data."} />
-      <Say text="A vault is watched from this data. If it is deleted, Licash cannot watch the vault: its reserve still comes back through the hub's default close, but a forced close that is under way needs this data." />
+      <Say text="A contract is watched from this data. If it is deleted, Licash cannot watch the contract: its reserve still comes back through the hub's default close, but a forced close that is under way needs this data." />
       {risk?.safariTab ? <Say text={SAFARI_INSTALL} /> : null}
       <div class="stack">
         <Button label="Not now" onClick={() => settle(false)} testid="storage-cancel" />

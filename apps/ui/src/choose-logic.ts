@@ -276,14 +276,14 @@ export function coinSplit(coin: number, cost: number, reserve: number, funded: n
   const spent = cost + reserve + funded;
   const rest = coin > spent ? coin - spent : 0;
   const miners = rest > 0 ? `, and ${sat(rest)} left over pays the network fee` : "";
-  return `Your ${sat(coin)}: ${sat(cost)} cost, ${sat(funded)} into your balance to spend, ${sat(reserve)} into it in reserve until the vault ends${miners}. The opening fee is the same at any size, so a larger deposit puts more of it into your balance.`;
+  return `Your ${sat(coin)}: ${sat(cost)} cost, ${sat(funded)} into your balance to spend, ${sat(reserve)} into it in reserve until the contract ends${miners}. The opening fee is the same at any size, so a larger deposit puts more of it into your balance.`;
 }
 
 /** What pays for a contract sized `s` at `hub`, behind its (i): the coin held, or one a swap provider sends for her balance there. */
 export function paidWith(s: Sized, hub: string, cost: number, reserve: number): string {
   const split = coinSplit(s.value, cost, reserve, s.funded);
   return s.bought
-    ? `A vault is paid with a coin onchain. A swap provider sends one of ${sat(s.value)} to this wallet for your balance at ${hub}, its fee shown before you pay, and the vault opens on it once it confirms. Should it not be, the coin stays yours. ${split}`
+    ? `A contract is paid with a coin onchain. A swap provider sends one of ${sat(s.value)} to this wallet for your balance at ${hub}, its fee shown before you pay, and the contract opens on it once it confirms. Should it not be, the coin stays yours. ${split}`
     : `One coin you hold onchain, spent whole. ${split}`;
 }
 
@@ -345,15 +345,15 @@ export const exitWarning = (blocks: number, blockSecs: number): string | null =>
 
 export const EXIT_MEANS =
   "Should the hub stop answering, your wallet claims your money onchain. Each hub chooses how long it gets to respond and prove its side: longer suits a hub that may be down a while, shorter brings your money back sooner. This is the most it can take, counted from your claim.";
-export const OPENS_ONCE_CAUGHT_UP = "The app is still catching up with Bitcoin. Your vault starts opening as soon as it has, and you can cancel until then.";
-export const MOCK = "This vault is a test one: it protects nothing.";
+export const OPENS_ONCE_CAUGHT_UP = "The app is still catching up with Bitcoin. Your contract starts opening as soon as it has, and you can cancel until then.";
+export const MOCK = "This contract is a test one: it protects nothing.";
 export const SETUP_TAKES = "A few minutes, then a confirmation onchain";
 export const PROTECTED_AMOUNT = "Protected amount";
-export const USE_LESS = "The same vault, moving out only the cost, the reserve and 1,000 sat. The hub funds nearly all of it and charges interest on it, so it costs more.";
+export const USE_LESS = "The same contract, moving out only the cost, the reserve and 1,000 sat. The hub funds nearly all of it and charges interest on it, so it costs more.";
 export const BOUGHT_BY = "A swap provider turns your balance into the onchain coin that pays for this.";
 export const RECEIVE_INSTEAD = "Or receive bitcoin onchain, then protect with it.";
 export const NO_COIN = "Paid from bitcoin you hold onchain, and you hold none yet. Receive some onchain, or cash out to yourself, then protect.";
-export const NO_FIT = "No vault of this hub takes a coin of yours whole: each is short of the price, or beyond what the largest vault takes.";
+export const NO_FIT = "No contract of this hub takes a coin of yours whole: each is short of the price, or beyond what the largest contract takes.";
 
 // ---- How a vault is opened ----
 

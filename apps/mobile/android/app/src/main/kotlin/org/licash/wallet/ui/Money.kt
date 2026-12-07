@@ -175,7 +175,7 @@ private fun Summary(
         if (share.exposed > 0uL && b.onchain > 0uL && ui.opening == null) {
             Entry(
                 "Protect it with your bitcoin",
-                sub = "A vault paid with an onchain coin covers notes here",
+                sub = "A contract paid with an onchain coin covers notes here",
                 tag = "protect-with-bitcoin",
                 onClick = { go(ON_BITCOIN) },
             )
@@ -377,19 +377,19 @@ private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
 }
 
 /** What a hub's row under "Protect at" opens: its page, with what a vault there costs. */
-internal const val SEE_VAULT = "See what a vault costs there"
+internal const val SEE_VAULT = "See what a contract costs there"
 
 /** What "Add without protection" does, said under it. */
-internal const val ADD_UNPROTECTED = "Your largest coin moves to your hub whole, with no vault to recover it."
+internal const val ADD_UNPROTECTED = "Your largest coin moves to your hub whole, with no contract to recover it."
 
 /** What adding Bitcoin to the balance with no protection risks. */
 internal const val UNPROTECTED_MOVE = "In your balance, it is held at your hub: if the hub fails or " +
-    "refuses to pay, it is lost. A vault recovers it onchain instead. Keep it here, or protect it first. " +
+    "refuses to pay, it is lost. A contract recovers it onchain instead. Keep it here, or protect it first. " +
     "Your largest coin moves in whole, never joined with another."
 
 /** What money on Bitcoin is, said on its page: safe already, but not spendable in Licash until added. */
 internal const val ON_BITCOIN_MEANS = "Bitcoin you hold yourself: already safe, but paid only onchain, " +
-    "slowly. Add it to your balance to pay in Licash: protected, through a vault at a hub that " +
+    "slowly. Add it to your balance to pay in Licash: protected, through a contract at a hub that " +
     "covers it, or without protection, on the hub's word."
 
 /** A hub of the wallet's, by the name it announced when added, else by its address. */

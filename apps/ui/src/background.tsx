@@ -84,7 +84,7 @@ export function BackgroundRows(props: { status: BackgroundStatus }) {
         icon="shield"
         on={status.keep_watching}
         set={set("set_keep_watching")}
-        means="Closing the window hides it and Licash goes on from its tray icon (the menu bar icon on a Mac): it keeps looking for payments and watches your vaults, as the Android app does in the background. Quit it from that icon. Off, closing the window quits Licash, and nothing is watched until it is opened again."
+        means="Closing the window hides it and Licash goes on from its tray icon (the menu bar icon on a Mac): it keeps looking for payments and watches your contracts, as the Android app does in the background. Quit it from that icon. Off, closing the window quits Licash, and nothing is watched until it is opened again."
         testid="keep-watching"
       />
       {status.autostart !== null ? (

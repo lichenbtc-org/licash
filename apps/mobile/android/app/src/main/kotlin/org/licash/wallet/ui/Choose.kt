@@ -125,7 +125,7 @@ internal fun coinSplit(coin: ULong, cost: ULong, reserve: ULong, funded: ULong):
     val rest = if (coin > spent) coin - spent else 0uL
     val miners = if (rest > 0uL) ", and ${sat(rest)} left over pays the network fee" else ""
     return "Your ${sat(coin)}: ${sat(cost)} cost, ${sat(funded)} into your balance to spend, " +
-        "${sat(reserve)} into it $IN_RESERVE until the vault ends$miners. The opening fee is the same " +
+        "${sat(reserve)} into it $IN_RESERVE until the contract ends$miners. The opening fee is the same " +
         "at any size, so a larger deposit puts more of it into your balance."
 }
 
@@ -708,8 +708,8 @@ private fun Lasting(blocks: UInt, range: ContractRange, choose: (UInt) -> Unit) 
 internal fun paidWith(s: Sized, hub: String, cost: ULong, reserve: ULong): String {
     val split = coinSplit(s.value, cost, reserve, s.funded)
     return if (s.bought) {
-        "A vault is paid with a coin onchain. A swap provider sends one of ${sat(s.value)} to this wallet " +
-            "for your balance at $hub, its fee shown before you pay, and the vault opens on it once it " +
+        "A contract is paid with a coin onchain. A swap provider sends one of ${sat(s.value)} to this wallet " +
+            "for your balance at $hub, its fee shown before you pay, and the contract opens on it once it " +
             "confirms. Should it not be, the coin stays yours. $split"
     } else {
         "One coin you hold onchain, spent whole. $split"
@@ -717,14 +717,14 @@ internal fun paidWith(s: Sized, hub: String, cost: ULong, reserve: ULong): Strin
 }
 
 /** Said under the button opening a vault while the app is behind Bitcoin. */
-internal const val OPENS_ONCE_CAUGHT_UP = "The app is still catching up with Bitcoin. Your vault starts opening " +
+internal const val OPENS_ONCE_CAUGHT_UP = "The app is still catching up with Bitcoin. Your contract starts opening " +
     "as soon as it has, and you can cancel until then."
 
 /** What a protection's size is called where it is chosen: the most it protects. */
 internal const val PROTECTED_AMOUNT = "Protected amount"
 
 /** Using less of her balance to protect it, with no coin: under its switch. */
-internal const val USE_LESS = "The same vault, moving out only the cost, the reserve and 1,000 sat. " +
+internal const val USE_LESS = "The same contract, moving out only the cost, the reserve and 1,000 sat. " +
     "The hub funds nearly all of it and charges interest on it, so it costs more."
 
 /** Before why paying with her balance was refused: what it needed. */
@@ -735,15 +735,15 @@ internal const val RECEIVE_INSTEAD = "Or receive bitcoin onchain, then protect w
 
 /** Paying for a coin with notes, then protecting with it, in one step: said where a hub's terms are fixed ([ProtectSheet]). */
 internal const val PAY_WITH_NOTES = "Or pay for it with your notes here: a swap provider sends this much to " +
-    "this wallet onchain, and the vault opens on it once it confirms. Should it not be, the coin stays yours."
+    "this wallet onchain, and the contract opens on it once it confirms. Should it not be, the coin stays yours."
 
 /** Why no coin pays for a contract, none held. */
 internal const val NO_COIN = "Paid from bitcoin you hold onchain, and you hold none yet. Receive some onchain, " +
     "or cash out to yourself, then protect."
 
 /** Why no coin pays for a contract: each is spent whole, so short of the price or beyond what the largest takes. */
-internal const val NO_FIT = "No vault of this hub takes a coin of yours whole: each is short of the price, " +
-    "or beyond what the largest vault takes."
+internal const val NO_FIT = "No contract of this hub takes a coin of yours whole: each is short of the price, " +
+    "or beyond what the largest contract takes."
 
 /** What protection asks of its owner, said before it is paid for: its end, `ends`, as a day. */
 internal fun duty(ends: String): String = "Open Licash now and then, and before it ends on $ends."

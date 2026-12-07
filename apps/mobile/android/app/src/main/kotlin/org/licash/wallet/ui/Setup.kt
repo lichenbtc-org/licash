@@ -222,7 +222,7 @@ fun Setup(
     BackHandler(enabled = page == SetupPage.READY) { engine.guide(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).testTag("setup")) {
         when {
-            page == SetupPage.VAULT -> TopBar("Open your vault", back = { nav.choosing = false })
+            page == SetupPage.VAULT -> TopBar("Open your contract", back = { nav.choosing = false })
             page == SetupPage.HUB && nav.another -> TopBar("Another hub", back = { nav.another = false })
             else -> Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Wordmark()
@@ -291,7 +291,7 @@ fun Setup(
 }
 
 /** What a vault is, said over the one offered: the tour's last page, in a line. */
-internal const val VAULT_MEANS = "Your vault protects your tokens: you choose how much."
+internal const val VAULT_MEANS = "Your contract protects your tokens: you choose how much."
 
 /**
  * A wallet made here backed up before anything is in it: its words, and
@@ -389,7 +389,7 @@ private fun ColumnScope.Fund(
     ) {
         Spacer(Modifier.height(16.dp))
         Text(
-            if (at == FundingStage.WAITING) "Fill your vault" else at.title,
+            if (at == FundingStage.WAITING) "Fund your contract" else at.title,
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.testTag("funding-title"),
         )
@@ -503,7 +503,7 @@ private fun ColumnScope.Fund(
                         step == FundingStage.IN_BLOCK && at <= step -> {
                             {
                                 BigButton(
-                                    "Open your vault",
+                                    "Open your contract",
                                     Modifier.fillMaxWidth().testTag("open-vault"),
                                     enabled = here && offer != null,
                                     onClick = choose,
@@ -582,7 +582,7 @@ private fun Opening(engine: Engine, vault: Contract?, money: (String?) -> Unit, 
             Line(PROTECTED_AMOUNT, sat(vault.cap), tag = "setup-cap")
             Line("Into your balance", sat(vault.funded), tag = "setup-funded")
             Line("Hub", engine.called(vault.hub), tag = "setup-hub")
-            TextButton(onClick = { money(vault.hub) }, modifier = Modifier.testTag("setup-vault")) { Text("See your vault") }
+            TextButton(onClick = { money(vault.hub) }, modifier = Modifier.testTag("setup-vault")) { Text("See your contract") }
         }
     }
 }
@@ -612,7 +612,7 @@ private fun ColumnScope.Ready(engine: Engine, vault: Contract?, done: () -> Unit
         Cheer(size = 144.dp)
         Spacer(Modifier.height(24.dp))
         Text(
-            "Your vault is ready",
+            "Your contract is ready",
             modifier = Modifier.testTag("setup-ready"),
             style = MaterialTheme.typography.headlineSmall,
             textAlign = TextAlign.Center,
@@ -654,6 +654,6 @@ internal fun readySays(cap: ULong?, hub: String?): String =
 internal fun readyMoney(funded: ULong, reserve: ULong?): String? {
     if (funded == 0uL) return null
     val kept = reserve?.takeIf { it > 0uL }
-        ?.let { " Your reserve of ${sat(it)} is in it too, held until the vault ends." } ?: ""
+        ?.let { " Your reserve of ${sat(it)} is in it too, held until the contract ends." } ?: ""
     return "${sat(funded)} is in your balance to spend.$kept"
 }

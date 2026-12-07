@@ -134,7 +134,7 @@ export function Send() {
         setStep({
           at: "ask",
           title: "Approve higher fees?",
-          why: `${shortHost(raised.hub)} raised its fees since your vault there opened.\n\n${raises(raised).map((r) => `${r.what}: ${r.now}, was ${r.agreed}`).join("\n")}`,
+          why: `${shortHost(raised.hub)} raised its fees since your contract there opened.\n\n${raises(raised).map((r) => `${r.what}: ${r.now}, was ${r.agreed}`).join("\n")}`,
           action: "Approve and pay",
           act: () =>
             void attempt(async () => {

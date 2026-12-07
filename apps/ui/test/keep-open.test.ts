@@ -61,7 +61,7 @@ describe("the sheets' line on a vault nobody watches closed", () => {
   const now = Math.floor(new Date(2026, 11, 6, 12, 0).getTime() / 1000);
   test("says it is checked only while open, what happens, and when with its block", () => {
     const says = unwatchedSays(4_320, 100_000, 600, now);
-    expect(says).toContain("Licash checks this vault only while it is open.");
+    expect(says).toContain("Licash checks this contract only while it is open.");
     expect(says).toContain("before ");
     expect(says).toContain("(block 104,320)");
     expect(says).toContain("your notes stay at the hub, unprotected, and its reserve comes back to you");
@@ -69,7 +69,7 @@ describe("the sheets' line on a vault nobody watches closed", () => {
   test("without a height, the date alone; without a length, none", () => {
     expect(unwatchedSays(4_320, 0, 600, now)).not.toContain("block");
     const generic = unwatchedSays(0, 0, 600, now);
-    expect(generic).toContain("isn't opened before the vault ends");
+    expect(generic).toContain("isn't opened before the contract ends");
     expect(generic).not.toContain("(block");
   });
 });
@@ -94,7 +94,7 @@ describe("the card's Open Licash before", () => {
 
 describe("what is told out of sight (Watch.kt exitNotices)", () => {
   test("a vault ending without her consent, with and without what is owed her", () => {
-    expect(closingNotices([exit("needs_consent")], [])[0]!.text).toContain("The vault protecting 42,000 sat ends soon");
+    expect(closingNotices([exit("needs_consent")], [])[0]!.text).toContain("The contract protecting 42,000 sat ends soon");
     expect(closingNotices([exit("needs_consent", { owed: 5_000 })], [])[0]!.text).toContain("5,000 sat of payments owed to you");
   });
   test("a vault forced closed for her, or failing to be", () => {

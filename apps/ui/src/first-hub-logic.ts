@@ -19,9 +19,9 @@ export type Room = "open" | "full" | "unfunded";
 
 /** Why not to start at a hub that opens vaults or not (`opens`) with `room`: none if it has room, or says nothing of it (Hubs.kt `noRoom`). */
 export function noRoomWhy(opens: boolean, room: Room | null): string | null {
-  if (!opens) return "It opens no vaults.";
-  if (room === "full") return "No room for new vaults right now.";
-  if (room === "unfunded") return "It can't fund new vaults right now.";
+  if (!opens) return "It opens no contracts.";
+  if (room === "full") return "No room for new contracts right now.";
+  if (room === "unfunded") return "It can't fund new contracts right now.";
   return null;
 }
 

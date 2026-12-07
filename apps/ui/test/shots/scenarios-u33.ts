@@ -120,7 +120,7 @@ export const scenariosU33: Record<string, Scenario> = {
       await page.getByTestId("contract-toggle").first().waitFor();
       await next(page);
       await banner(page).waitFor();
-      if (!(await banner(page).innerText()).includes("Vault opened at hub.mutinynet.example.org: on once confirmed")) throw new Error(`it says: ${await banner(page).innerText()}`);
+      if (!(await banner(page).innerText()).includes("Contract opened at hub.mutinynet.example.org: on once confirmed")) throw new Error(`it says: ${await banner(page).innerText()}`);
     },
   }),
   // A vault that did not open: said, with the hub's no-room refusal in plain words.
@@ -139,7 +139,7 @@ export const scenariosU33: Record<string, Scenario> = {
       await next(page);
       await banner(page).waitFor();
       const says = await banner(page).innerText();
-      if (!says.includes("Vault not opened. This hub can't open new vaults right now. Try later, or use another hub.")) throw new Error(`it says: ${says}`);
+      if (!says.includes("Contract not opened. This hub can't open new contracts right now. Try later, or use another hub.")) throw new Error(`it says: ${says}`);
     },
   }),
   // A vault closed with its hub: said, as Android's notice is.

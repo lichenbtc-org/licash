@@ -81,7 +81,7 @@ describe("where a payment short of balance sends its payer", () => {
 
 describe("words of the too-little pages", () => {
   test("the reserve is said when it holds the balance back", () => {
-    expect(heldBack(true, 25_000)).toBe("Your balance counts 25,000 sat in reserve, which can't be spent until its vault ends.");
+    expect(heldBack(true, 25_000)).toBe("Your balance counts 25,000 sat in reserve, which can't be spent until its contract ends.");
     expect(heldBack(false, 25_000)).toBeNull();
     expect(heldBack(true, 0)).toBeNull();
   });

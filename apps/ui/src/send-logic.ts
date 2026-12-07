@@ -188,7 +188,7 @@ export function lack(insufficient: boolean, noHubs: boolean, notes: number, bitc
 
 /** Said after a payment found too little while `reserved` sat of the balance are reserves in vaults. */
 export const heldBack = (insufficient: boolean, reserved: number): string | null =>
-  insufficient && reserved > 0 ? `Your balance counts ${sat(reserved)} in reserve, which can't be spent until its vault ends.` : null;
+  insufficient && reserved > 0 ? `Your balance counts ${sat(reserved)} in reserve, which can't be spent until its contract ends.` : null;
 
 /** Whether bitcoin held can be added to the balance now: a coin onchain, none being added, none paying for a protection being set up. */
 export const addable = (b: Balance, opening: boolean): boolean => b.onchain > 0 && b.moving === 0 && !opening;
@@ -197,7 +197,7 @@ export const addable = (b: Balance, opening: boolean): boolean => b.onchain > 0 
 export function addFirst(canAdd: boolean, offered: boolean): string {
   if (!canAdd) return "You pay from your balance, and your bitcoin is still on its way to it. Try again once it has arrived.";
   if (offered) {
-    return "You pay from your balance. Open a vault with your bitcoin: protect it first, and it joins your balance covered by a vault at your hub, for a fee. Adding it without protection is under More.";
+    return "You pay from your balance. Open a contract with your bitcoin: protect it first, and it joins your balance covered by a contract at your hub, for a fee. Adding it without protection is under More.";
   }
   return "You pay from your balance. Add your largest coin to it now, held at your hub without protection.";
 }

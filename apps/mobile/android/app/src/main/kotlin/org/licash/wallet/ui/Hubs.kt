@@ -77,7 +77,7 @@ internal fun shownName(announced: String): String? =
 
 internal fun about(hub: Hub): String = listOfNotNull(
     paying(hub).let { if (it == "None") "No fee" else "Fee $it" },
-    hub.contracts?.let { "Vaults" },
+    hub.contracts?.let { "Contracts" },
 ).joinToString(" · ")
 
 /** How many announced hubs did not answer, and whether Tor would reach them: nothing if all did. */
@@ -147,7 +147,7 @@ internal fun HubFees(
             }
         }
         hub.contracts?.let {
-            Group("Vaults") {
+            Group("Contracts") {
                 // Terms chosen within its range, priced by cap and length;
                 // else its one fixed contract.
                 val range = it.range
@@ -419,9 +419,9 @@ internal fun recommendedHubs(network: Network): List<Known> = when (network) {
  * as hubs before any did. `room` null: it opens none at all.
  */
 internal fun noRoom(opens: Boolean, room: HubRoom?): String? = when {
-    !opens -> "It opens no vaults."
-    room == HubRoom.FULL -> "No room for new vaults right now."
-    room == HubRoom.UNFUNDED -> "It can't fund new vaults right now."
+    !opens -> "It opens no contracts."
+    room == HubRoom.FULL -> "No room for new contracts right now."
+    room == HubRoom.UNFUNDED -> "It can't fund new contracts right now."
     else -> null
 }
 

@@ -148,7 +148,7 @@ export const scenariosU26: Record<string, Scenario> = {
   }),
   // The core's trouble on the Bitcoin row, said whole in Settings and in the connections sheet.
   "bitcoin-trouble": from("settings-network", {
-    state: bitcoinDown("Vaults aren't watched: no chain source. Name one in the settings, or Bitcoin is not read."),
+    state: bitcoinDown("Contracts aren't watched: no chain source. Name one in the settings, or Bitcoin is not read."),
     script: async (page) => {
       await scenarios["settings-network"]!.script!(page);
       await page.getByTestId("to-bitcoin").waitFor();
@@ -161,7 +161,7 @@ export const scenariosU26: Record<string, Scenario> = {
     },
   }),
   "bitcoin-trouble-page": from("settings-network", {
-    state: bitcoinDown("Vaults aren't watched: no chain source"),
+    state: bitcoinDown("Contracts aren't watched: no chain source"),
     script: async (page) => {
       await scenarios["settings-network"]!.script!(page);
       await page.getByTestId("to-bitcoin").click();

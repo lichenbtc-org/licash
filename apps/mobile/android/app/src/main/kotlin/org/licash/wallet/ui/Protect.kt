@@ -178,7 +178,7 @@ private fun ContractLayout(info: ContractInspection, explorer: (String) -> Strin
     var technical by remember(info.address) { mutableStateOf(false) }
     if (!ended) Lock(info, ended = false)
     explorer(info.address)?.let { link ->
-        Entry("View vault onchain", tag = "contract-explorer", onClick = {
+        Entry("View contract onchain", tag = "contract-explorer", onClick = {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
         })
     }
@@ -246,8 +246,8 @@ internal fun denominationsSaid(info: ContractInspection): String =
 internal fun claimApart(info: ContractInspection): Boolean = info.claimLimit.toULong() < info.payoutPool
 
 /** What a vault's lock and its parts are, said once asked. */
-internal const val LOCK_MEANS = "The bitcoin your vault locks onchain, mostly the hub's. The payout pool is what a " +
-    "recovery can pay your notes from, up to the vault's cap. Your reserve pays a recovery's Bitcoin fees and " +
+internal const val LOCK_MEANS = "The bitcoin your contract locks onchain, mostly the hub's. The payout pool is what a " +
+    "recovery can pay your notes from, up to the contract's cap. Your reserve pays a recovery's Bitcoin fees and " +
     "otherwise comes back to you. The hub's reserve is yours too if the hub answers a recovery and fails to back its answer."
 
 /** What the smallest dispute output is. */
@@ -323,11 +323,11 @@ private fun Unfolded(
             )
         }
         Row {
-            TextButton(onClick = end, enabled = !waiting, modifier = Modifier.testTag("close-contract")) { Text("Close vault") }
+            TextButton(onClick = end, enabled = !waiting, modifier = Modifier.testTag("close-contract")) { Text("Close contract") }
             // Its hub silent: what it holds claimed on Bitcoin, unilaterally.
             if (developer && cover.on) {
                 TextButton(onClick = forceClose, modifier = Modifier.testTag("force-close")) {
-                    Text("Force close vault", color = MaterialTheme.colorScheme.error)
+                    Text("Force close contract", color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -396,7 +396,7 @@ internal fun AllowFeeSheet(recovery: Recovery?, busy: Boolean, allow: (ULong) ->
     Sheet("Allow a higher fee", dismiss) {
         if (recovery?.feeCapped == true) {
             Say(
-                "Fees on Bitcoin are higher than this vault's reserve pays for publishing its claim. " +
+                "Fees on Bitcoin are higher than this contract's reserve pays for publishing its claim. " +
                     "Allow a total fee for it: what the reserve does not cover comes from your onchain coins.",
             )
             Say("It must be in a block soon, within about an hour, or the close fails and the notes it claimed are lost.")
@@ -424,8 +424,8 @@ internal fun GiveUpSheet(recovery: Recovery?, busy: Boolean, confirm: () -> Unit
         if (allowed && recovery != null) {
             Line("Back to wallet", sat(recovery.claimed))
             Line("Notes", digits(recovery.notes.toULong()))
-            Say("Stops this attempt and releases its reserved notes. It does not close the vault or recover anything onchain.")
-            Say("You can force close again while the vault allows it. An offline hub still cannot pay you.")
+            Say("Stops this attempt and releases its reserved notes. It does not close the contract or recover anything onchain.")
+            Say("You can force close again while the contract allows it. An offline hub still cannot pay you.")
             if (busy) Say("Waiting for the sync under way to finish first: over Tor, this can take a few minutes.")
             BigButton(
                 if (busy) "Canceling…" else "Stop this attempt",
@@ -473,11 +473,11 @@ internal fun ForceSheet(
     val claimed = if (held < c.cap) held else c.cap
     val back = exitBlocks?.takeIf { it > 0u }?.let { "within ${span(it.toLong(), LocalBlockSeconds.current)}" }
         ?: "in days"
-    Sheet("Force close vault", dismiss) {
+    Sheet("Force close contract", dismiss) {
         Say(
             "Only if ${name(c.hub)} stopped answering: while it answers, close with it instead, which pays the same. " +
                 "Your ${sat(claimed)} there leave your balance and are claimed onchain, " +
-                "back onchain $back if the hub stays silent. Its fees come from your reserve in the vault.",
+                "back onchain $back if the hub stays silent. Its fees come from your reserve in the contract.",
         )
         if (feesRead) forceFeeWarnings(fees, elsewhere).forEach { Say(it) }
         Say("Once its request is signed, it cannot be canceled, even before it is onchain.")
@@ -671,7 +671,7 @@ internal fun PaidSheet(q: PaidContractQuote, hub: String, busy: Boolean, pay: ()
         Line("Swap fee", msat(q.payout.feeMsat), tag = "paid-fees")
         Line("Swap provider", q.payout.providerName ?: q.payout.provider, tag = "paid-provider")
         Say(
-            "Paid from your balance here. The vault opens on the coin once it confirms, " +
+            "Paid from your balance here. The contract opens on the coin once it confirms, " +
                 "${SETUP_TAKES.replaceFirstChar { it.lowercase() }}. Should it not be, the coin stays yours.",
         )
         BigButton(
@@ -704,15 +704,15 @@ internal fun EndSheet(
 ) {
     val ends = cover(c, height, LocalBlockSeconds.current).ends
     val claimed = if (held < c.cap) held else c.cap
-    Sheet("Close vault with ${name(c.hub)}", dismiss) {
+    Sheet("Close contract with ${name(c.hub)}", dismiss) {
         if (claimed > 0uL) {
             Say(
-                "${name(c.hub)} pays you what you hold there, up to ${sat(c.cap)}, and your part of the vault's cost " +
+                "${name(c.hub)} pays you what you hold there, up to ${sat(c.cap)}, and your part of the contract's cost " +
                     "comes back with it: about ${sat(claimed)} onchain, in one transaction. It protects nothing from then on.",
             )
         } else {
             Say(
-                "You hold nothing at ${name(c.hub)}: closing brings your part of the vault's cost back onchain, " +
+                "You hold nothing at ${name(c.hub)}: closing brings your part of the contract's cost back onchain, " +
                     "and it protects nothing from then on.",
             )
         }

@@ -25,10 +25,10 @@ export function titleOf(a: Pick<Item, "kind">, coming = false): string {
     lightning: "Paid over Lightning",
     invoice: "Received over Lightning",
     payout: "Sent onchain",
-    contract: "Vault",
+    contract: "Contract",
     swap: "Moved",
     optimized: "Optimized notes",
-    closed: "Vault closed",
+    closed: "Contract closed",
   };
   return words[a.kind];
 }

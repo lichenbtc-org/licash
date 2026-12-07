@@ -70,7 +70,7 @@ describe("the notice", () => {
     expect(plain).toContain("Dock (macOS)");
     expect(plain).toContain("Home Screen (iPhone)");
     expect(plain).toContain("backup");
-    expect(storageSays(true)).toContain("has a vault");
+    expect(storageSays(true)).toContain("has a contract");
     expect(storageSays(true)).toContain(SAFARI_DELETES);
     expect(storageSays(true)).toContain(SAFARI_INSTALL);
   });
@@ -102,7 +102,7 @@ describe("a vault in a tab", () => {
 describe("the Bitcoin row's trouble", () => {
   const row = (state: Connection["state"], detail: string): Connection => ({ kind: "bitcoin", name: "Bitcoin", state, detail, ms: null, url: null });
   test("is the core's text, whole, when the row is not up", () => {
-    expect(bitcoinTrouble({ connections: [row("down", "Vaults aren't watched: no chain source")] })).toBe("Vaults aren't watched: no chain source");
+    expect(bitcoinTrouble({ connections: [row("down", "Contracts aren't watched: no chain source")] })).toBe("Contracts aren't watched: no chain source");
     expect(bitcoinTrouble({ connections: [row("trying", "Catching up")] })).toBe("Catching up");
   });
   test("none when up, or none said", () => {

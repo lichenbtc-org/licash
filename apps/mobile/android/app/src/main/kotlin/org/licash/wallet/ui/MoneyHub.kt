@@ -201,7 +201,7 @@ internal fun HubPage(
         }
     }
     if (covers.isNotEmpty() || opening || paidHere.isNotEmpty()) {
-        Group("Vaults") {
+        Group("Contracts") {
             // Of what is held here, how much those running protect.
             if (covers.any { it.state == ContractState.Protecting }) {
                 Line("Protected now", "${msatDigits(covers.sumOf { it.coversMsat })} of ${msat(held)}", tag = "hub-covered")

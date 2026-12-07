@@ -110,7 +110,7 @@ async function untroubled(page: Page) {
   await page.getByRole("button", { name: "Home" }).click();
   await page.getByTestId("connections").click();
   await expect(page.getByTestId("link-bitcoin")).toBeVisible();
-  await expect(page.getByTestId("link-bitcoin")).not.toContainText("Carrying on vaults");
+  await expect(page.getByTestId("link-bitcoin")).not.toContainText("Carrying on contracts");
 }
 
 /** The vault's state on its card, or "gone" if the page shows none. */

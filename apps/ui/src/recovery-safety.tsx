@@ -16,7 +16,7 @@ const MARGIN_SAYS =
   "Time reserved for a forced close to play out (your exit margin), about 14 days by default. Nothing closes on its own unless you allow exits below. Your wallet must stay online and confirm its timeout promptly; a hub may answer late until that timeout wins.";
 
 const EXITS_SAY =
-  "Allowed, as a vault nears its end and no other at its hub protects your notes there, Licash pays those notes out to your address for at most 1% and 1,000 sat, then closes the vault early. If they are not paid out a day before its last safe block, it forces the vault closed. Not allowed, it only tells you. Revoking stops new steps; steps under way are finished.";
+  "Allowed, as a contract nears its end and no other at its hub protects your notes there, Licash pays those notes out to your address for at most 1% and 1,000 sat, then closes the contract early. If they are not paid out a day before its last safe block, it forces the contract closed. Not allowed, it only tells you. Revoking stops new steps; steps under way are finished.";
 
 /** The days typed, if a margin: a whole number of 1 to 30. */
 const daysOf = (text: string): number | null => (/^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= 30 ? Number(text) : null);
@@ -75,7 +75,7 @@ export function RecoverySafety() {
             {revoke.failure ? <Problem title="Couldn't revoke it" failure={revoke.failure} /> : null}
           </>
         ) : !contracts?.length ? (
-          <Say text="Asked once a vault protects your notes." />
+          <Say text="Asked once a contract protects your notes." />
         ) : (
           <>
             <Field label="Onchain address" hint="Where your notes are paid out to">

@@ -14,7 +14,7 @@ internal enum class FundingStage(val title: String) {
     WAITING("Waiting"),
     SEEN("Seen"),
     IN_BLOCK("In a block"),
-    OPENING("Opening vault"),
+    OPENING("Opening contract"),
     READY("Ready"),
 }
 
@@ -81,7 +81,7 @@ internal fun markOf(step: FundingStage, at: FundingStage): Mark = when {
 internal fun stageSays(stage: FundingStage, coming: ULong): String = when (stage) {
     FundingStage.WAITING -> "Send bitcoin to this address, from any wallet or exchange."
     FundingStage.SEEN -> "${sat(coming)} on its way. One block is enough, about 10 minutes."
-    FundingStage.IN_BLOCK -> "Your bitcoin is here. Open your vault to pay with it."
+    FundingStage.IN_BLOCK -> "Your bitcoin is here. Open your contract to pay with it."
     FundingStage.OPENING -> "This takes a few minutes. You can leave the app."
     FundingStage.READY -> "Protected. Pay and receive in a tap."
 }
@@ -95,7 +95,7 @@ internal fun stageSays(stage: FundingStage, coming: ULong): String = when (stage
 internal const val FIRST_DEPOSIT = 50_000uL
 
 /** How much to send, said over the address. */
-internal val HOW_MUCH = "Send at least ${sat(FIRST_DEPOSIT)}. It opens your vault and covers its reserve and fees."
+internal val HOW_MUCH = "Send at least ${sat(FIRST_DEPOSIT)}. It opens your contract and covers its reserve and fees."
 
 /**
  * Where a first deposit of `deposit` sat goes at a hub of `range`, as its
@@ -111,7 +111,7 @@ internal fun depositSplit(deposit: ULong, range: ContractRange): String? {
     if (deposit <= kept) return null
     val interest = if (range.ppmYearFunded > 0u) " Interest on it comes off too." else ""
     return "Of ${sat(deposit)}, about ${sat(deposit - range.fee)} joins your balance: about " +
-        "${sat(deposit - kept)} to spend and ${sat(range.reserve)} $IN_RESERVE until the vault ends. " +
+        "${sat(deposit - kept)} to spend and ${sat(range.reserve)} $IN_RESERVE until the contract ends. " +
         "${sat(range.fee)} is the hub's opening fee, the same for any size, so sending more puts more of it " +
         "into your balance.$interest"
 }
@@ -128,8 +128,8 @@ internal fun balanceHub(ui: Ui): String? = ui.hubs.firstOrNull { hub ->
 }?.url
 
 /** What paying for a first vault from the balance is, said over its button. */
-internal const val USE_BALANCE_SAYS = "Pay for your vault from your balance: no deposit needed. A swap provider " +
-    "turns part of it into the vault's coin, and the vault opens on it by itself."
+internal const val USE_BALANCE_SAYS = "Pay for your contract from your balance: no deposit needed. A swap provider " +
+    "turns part of it into the contract's coin, and the contract opens on it by itself."
 
 /** The range of the hub a first vault is opened at: the first that opens them, as its terms last said. */
 internal fun firstRange(ui: Ui): ContractRange? = ui.hubs.firstNotNullOfOrNull { it.contracts?.range }
@@ -140,21 +140,21 @@ internal fun firstRange(ui: Ui): ContractRange? = ui.hubs.firstNotNullOfOrNull {
  * leaves room to swap some out later, for more room to receive protected.
  */
 internal const val DEPOSIT_MORE =
-    "Send a bit more than you expect to spend. Your vault is sized to your deposit, so the extra leaves " +
+    "Send a bit more than you expect to spend. Your contract is sized to your deposit, so the extra leaves " +
         "room to swap some out later if you need more room to receive."
 
 /** Said of bitcoin in a block that no vault is offered for. */
-internal const val NO_VAULT_YET = "No vault fits it yet. Send more, or see it under your balance."
+internal const val NO_VAULT_YET = "No contract fits it yet. Send more, or see it under your balance."
 
 /** Home's card back to the guide, the funding at `at`. */
 internal fun setupWords(at: FundingStage): StepWords = StepWords(
-    "Set up your vault",
+    "Set up your contract",
     when (at) {
         FundingStage.WAITING -> "Send bitcoin to open it. It protects what you hold."
         FundingStage.SEEN -> "Your bitcoin is on its way."
-        FundingStage.IN_BLOCK -> "Your bitcoin arrived. Open your vault."
+        FundingStage.IN_BLOCK -> "Your bitcoin arrived. Open your contract."
         FundingStage.OPENING -> "Opening. This takes a few minutes."
-        FundingStage.READY -> "Your vault is ready."
+        FundingStage.READY -> "Your contract is ready."
     },
     "Continue",
 )
@@ -209,10 +209,10 @@ internal fun turnedOn(before: Map<String, ContractState>, now: List<Contract>): 
 internal const val CATCHING_UP_FIRST = "Catching up with Bitcoin first. It opens by itself once done."
 
 /** Said in a line where a vault turning on does not take her away from: paying or being paid. */
-internal const val VAULT_ON = "Your vault is ready"
+internal const val VAULT_ON = "Your contract is ready"
 
 /** Said under what is paid into a hub with no vault there ([hasVault]): each time, as it is true each time. */
-internal const val RECEIVED_UNPROTECTED = "No vault yet: what you receive is held by your hub, not protected."
+internal const val RECEIVED_UNPROTECTED = "No contract yet: what you receive is held by your hub, not protected."
 
 /** Said where Send was asked for with nothing to send. */
-internal const val NOTHING_TO_SEND = "Nothing to send yet. Fund your vault first."
+internal const val NOTHING_TO_SEND = "Nothing to send yet. Fund your contract first."

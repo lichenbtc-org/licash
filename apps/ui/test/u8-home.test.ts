@@ -89,12 +89,12 @@ describe("what is going on", () => {
     const opening = vault({ type: "opening" }, { id: "c2", hub: "https://h.example", step: { type: "uploading" } });
     const row = line({ id: "c2", kind: "contract" });
     expect(openingHub([opening])).toBe("https://h.example");
-    expect(glance(input({ contracts: [opening], history: [row] }))).toEqual({ type: "protecting", text: "Opening a vault", hub: "https://h.example" });
+    expect(glance(input({ contracts: [opening], history: [row] }))).toEqual({ type: "protecting", text: "Opening a contract", hub: "https://h.example" });
     expect(glance(input({ contracts: [opening], history: [row, line({ id: "a" })] }))).toMatchObject({ type: "one", text: "Sending 42,000 sat" });
     // One that reports no step is not the app opening it: its line says so.
     const quiet = { ...opening, step: null };
     expect(openingHub([quiet])).toBeNull();
-    expect(glance(input({ contracts: [quiet], history: [row] }))).toMatchObject({ type: "one", text: "Opening a vault" });
+    expect(glance(input({ contracts: [quiet], history: [row] }))).toMatchObject({ type: "one", text: "Opening a contract" });
   });
 
   test("a look that fell short comes last", () => {

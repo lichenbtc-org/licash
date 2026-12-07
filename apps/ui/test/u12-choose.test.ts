@@ -264,7 +264,7 @@ describe("what a sheet shows of what is chosen", () => {
 describe("what it says", () => {
   test("where the coin goes", () => {
     expect(coinSplit(100_000, 5_000, 20_000, 74_000)).toBe(
-      "Your 100,000 sat: 5,000 sat cost, 74,000 sat into your balance to spend, 20,000 sat into it in reserve until the vault ends, and 1,000 sat left over pays the network fee. The opening fee is the same at any size, so a larger deposit puts more of it into your balance.",
+      "Your 100,000 sat: 5,000 sat cost, 74,000 sat into your balance to spend, 20,000 sat into it in reserve until the contract ends, and 1,000 sat left over pays the network fee. The opening fee is the same at any size, so a larger deposit puts more of it into your balance.",
     );
     expect(coinSplit(100, 50, 50, 10)).not.toContain("left over");
   });

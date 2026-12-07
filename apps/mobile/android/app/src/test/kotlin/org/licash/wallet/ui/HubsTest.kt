@@ -34,9 +34,9 @@ class HubsTest {
     fun a_hub_saying_it_has_no_room_for_a_vault_is_not_started_at() {
         // Room, or nothing said of it, as hubs before any did: none to tell.
         assertNull(noRoom(opens = true, room = HubRoom.OPEN))
-        assertEquals("No room for new vaults right now.", noRoom(opens = true, room = HubRoom.FULL))
-        assertEquals("It can't fund new vaults right now.", noRoom(opens = true, room = HubRoom.UNFUNDED))
-        assertEquals("It opens no vaults.", noRoom(opens = false, room = null))
+        assertEquals("No room for new contracts right now.", noRoom(opens = true, room = HubRoom.FULL))
+        assertEquals("It can't fund new contracts right now.", noRoom(opens = true, room = HubRoom.UNFUNDED))
+        assertEquals("It opens no contracts.", noRoom(opens = false, room = null))
         val (a, b, c) = listOf("a", "b", "c").map { Known("https://$it.example", it) }
         // The first not known to have none, unasked ones too; none if all are known to.
         assertEquals(a, pick(listOf(a, b, c), emptyMap()))
@@ -65,7 +65,7 @@ class HubsTest {
         assertEquals("No fee", about(hub()))
         assertEquals("Fee 0.5%", about(hub(ppm = 5_000uL)))
         assertEquals("Fee 1 sat + 0.5%", about(hub(base = 1_000uL, ppm = 5_000uL)))
-        assertEquals("No fee · Vaults", about(hub(contracts = true)))
+        assertEquals("No fee · Contracts", about(hub(contracts = true)))
     }
 
     @Test

@@ -13,7 +13,7 @@ describe("the core's refusal to close", () => {
     for (const reason of [REFUSAL, `Couldn't close it: ${REFUSAL}`, REFUSAL.toUpperCase(), `hub.example: ${REFUSAL}`]) {
       expect(closeFailure(reason)).toBe(NOTES_UNRECEIVED);
     }
-    expect(NOTES_UNRECEIVED).toBe("This vault's notes are still being received. Try closing it again in a moment.");
+    expect(NOTES_UNRECEIVED).toBe("This contract's notes are still being received. Try closing it again in a moment.");
   });
   test("no other reason is taken for it", () => {
     expect(closeFailure("its F is not buried in the chain yet")).toBe("its F is not buried in the chain yet");

@@ -112,7 +112,7 @@ internal data class StepWords(val title: String, val line: String, val action: S
 /** The words of `next`, at `hub` as named to her, `blockSecs` a block. */
 internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_BLOCK_SECONDS): StepWords? = when (next) {
     Next.Fund -> null
-    Next.Confirm -> StepWords("Your bitcoin arrived", "Open a vault for it to pay with it, protected.", "Review")
+    Next.Confirm -> StepWords("Your bitcoin arrived", "Open a contract for it to pay with it, protected.", "Review")
     is Next.OnBitcoin -> StepWords("${sat(next.coin)} onchain", notOffered(next.why), "See it")
     Next.Backup -> StepWords(
         "Back up your wallet",
@@ -120,13 +120,13 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
         "Back up",
     )
     is Next.Renew -> StepWords(
-        "Your vault at $hub ends in ${span(next.blocks.toLong(), blockSecs)}",
+        "Your contract at $hub ends in ${span(next.blocks.toLong(), blockSecs)}",
         "Open a new one to stay protected.",
         "Renew",
     )
     is Next.Protect -> StepWords(
         "${sat(next.missing)} at $hub not protected",
-        if (next.first) "Open a vault paid from your balance: no deposit needed." else "Beyond your vault, you trust the hub.",
+        if (next.first) "Open a contract paid from your balance: no deposit needed." else "Beyond your contract, you trust the hub.",
         "Protect",
     )
 }
@@ -137,17 +137,17 @@ internal fun stepWords(next: Next, hub: String = "", blockSecs: UInt = BITCOIN_B
  * a reason it did not find.
  */
 internal fun notOffered(why: NoOffer?): String = when (why) {
-    null, NoOffer.NoCoin -> "Not in your balance yet. Protect it with a vault, or add it to pay with it."
-    NoOffer.NoHub -> "None of your hubs opens vaults. Add it to your balance to pay with it."
+    null, NoOffer.NoCoin -> "Not in your balance yet. Protect it with a contract, or add it to pay with it."
+    NoOffer.NoHub -> "None of your hubs opens contracts. Add it to your balance to pay with it."
     is NoOffer.Busy -> if (why.closing) {
-        "Your vault at ${name(why.hub)} is still closing. Add it to your balance, or protect it once that is over."
+        "Your contract at ${name(why.hub)} is still closing. Add it to your balance, or protect it once that is over."
     } else {
-        "You have a vault at ${name(why.hub)} already. Add it to your balance to pay with it."
+        "You have a contract at ${name(why.hub)} already. Add it to your balance to pay with it."
     }
-    NoOffer.TooLittle -> "Too little for a vault. Add it to your balance to pay with it."
-    NoOffer.Costly -> "A vault would cost more than half of it. Add it to your balance to pay with it."
-    NoOffer.NoFit -> "No vault takes this coin whole. See what each hub offers."
-    is NoOffer.Unanswered -> "${name(why.hub)} offers no vault right now. Try later, or add it to your balance."
+    NoOffer.TooLittle -> "Too little for a contract. Add it to your balance to pay with it."
+    NoOffer.Costly -> "A contract would cost more than half of it. Add it to your balance to pay with it."
+    NoOffer.NoFit -> "No contract takes this coin whole. See what each hub offers."
+    is NoOffer.Unanswered -> "${name(why.hub)} offers no contract right now. Try later, or add it to your balance."
 }
 
 /** A step Home suggests, in a card: `tag` names it for the tests. */

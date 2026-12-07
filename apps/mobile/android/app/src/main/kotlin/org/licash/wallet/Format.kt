@@ -117,7 +117,7 @@ fun explain(e: Throwable): String = when (e) {
     is LicashException.NeedsTor -> "This hub is on Tor: turn Tor on in Settings, Network."
     is LicashException.UnknownHub -> "This payment is at a hub you don't use yet: ${e.url}"
     is LicashException.FeesRaised ->
-        "${host(e.hub)} raised its fees since your vault there opened. Approve them in Settings, under Hubs, to pay there."
+        "${host(e.hub)} raised its fees since your contract there opened. Approve them in Settings, under Hubs, to pay there."
     is LicashException.Failed -> plain(e.reason)
     is LicashException.NoteUnkept -> "${host(e.hub)} can't carry a note with a payment."
     is ChainException.Failed -> plain(e.reason)
@@ -141,13 +141,13 @@ internal fun closeFailure(reason: String): String =
     if (UNRECEIVED.containsMatchIn(reason)) NOTES_UNRECEIVED else reason
 
 /** Said of a vault whose funded notes are not in the balance yet: closing waits for them. */
-internal const val NOTES_UNRECEIVED = "This vault's notes are still being received. Try closing it again in a moment."
+internal const val NOTES_UNRECEIVED = "This contract's notes are still being received. Try closing it again in a moment."
 
 /** The core's refusal to close a vault before its funded notes are received (they would be lost). */
 private val UNRECEIVED = Regex("the notes she funded it with are not received yet", RegexOption.IGNORE_CASE)
 
 /** Said of a hub that opens no vault now. */
-internal const val HUB_NO_ROOM = "This hub can't open new vaults right now. Try later, or use another hub."
+internal const val HUB_NO_ROOM = "This hub can't open new contracts right now. Try later, or use another hub."
 
 /** The hub's refusals for want of room: its wallet short, its contracts as many as it takes, its openings too many. */
 private val NO_ROOM = listOf(

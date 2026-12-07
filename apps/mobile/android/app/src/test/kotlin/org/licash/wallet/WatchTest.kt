@@ -308,7 +308,7 @@ class WatchTest {
         assertTrue(cheered(settled(line(Kind.LIGHTNING, State.DONE))!!))
         assertTrue(cheered(Event("Received 1,000 sat", received = 1_000_000uL)))
         assertFalse(cheered(settled(line(Kind.SWAP, State.FAILED))!!))
-        assertFalse(cheered(Event("Vault opened")))
+        assertFalse(cheered(Event("Contract opened")))
     }
 
     @Test

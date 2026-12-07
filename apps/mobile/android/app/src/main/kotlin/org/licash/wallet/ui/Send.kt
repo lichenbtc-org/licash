@@ -582,7 +582,7 @@ fun Send(
                             )
                             is Step.Approve -> Ask(
                                 "Approve higher fees?",
-                                "${name(s.raised.hub)} raised its fees since your vault there opened.\n\n" +
+                                "${name(s.raised.hub)} raised its fees since your contract there opened.\n\n" +
                                     raises(s.raised).joinToString("\n") { "${it.what}: ${it.now}, was ${it.agreed}" },
                                 "Approve and pay",
                                 {
@@ -668,8 +668,8 @@ fun Send(
  */
 internal fun addFirst(addable: Boolean, offered: Boolean): String = when {
     !addable -> "You pay from your balance, and your bitcoin is still on its way to it. Try again once it has arrived."
-    offered -> "You pay from your balance. Open a vault with your bitcoin: protect it first, and it joins your " +
-        "balance covered by a vault at your hub, for a fee. Adding it without protection is under More."
+    offered -> "You pay from your balance. Open a contract with your bitcoin: protect it first, and it joins your " +
+        "balance covered by a contract at your hub, for a fee. Adding it without protection is under More."
     else -> "You pay from your balance. Add your largest coin to it now, held at your hub without protection."
 }
 

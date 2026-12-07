@@ -249,7 +249,7 @@ function Costing(props: { s: Summary }) {
   const others: [string, Costs][] = [];
   if (s.moving) others.push(["From onchain to notes", s.moving]);
   if (s.swapping) others.push(["Between your hubs", s.swapping]);
-  if (s.protecting) others.push(["Vaults", s.protecting]);
+  if (s.protecting) others.push(["Contracts", s.protecting]);
   if (!ranked.length && !others.length) return null;
   const worst = Math.max(0, ...ranked.map((w) => s.sending[w]!.usualPpm ?? 0));
   return (
@@ -298,7 +298,7 @@ function Spending(props: { s: Summary; advanced: boolean }) {
       ))}
       {f.moving > 0 ? <Line label="Moving" value={msatExact(f.moving)} quiet={share(f.moving, s.moved.amount) ?? undefined} /> : null}
       {f.upkeep > 0 ? <Line label="Keeping notes in shape" value={msatExact(f.upkeep)} quiet={share(f.upkeep, s.reshaped.amount) ?? undefined} /> : null}
-      {f.protection > 0 ? <Line label="Vaults" value={msatExact(f.protection)} quiet={share(f.protection, s.covered.amount) ?? undefined} /> : null}
+      {f.protection > 0 ? <Line label="Contracts" value={msatExact(f.protection)} quiet={share(f.protection, s.covered.amount) ?? undefined} /> : null}
       <More label="Who was paid">
         <Line label="Hubs" value={msatExact(f.hub)} testid="paid-hubs" />
         {f.provider > 0 ? <Line label="Swap providers" value={msatExact(f.provider)} /> : null}

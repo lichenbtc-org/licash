@@ -90,7 +90,7 @@ export const scenariosU37: Record<string, Scenario> = {
       }
       await page.getByText("Where your money is").waitFor();
       await page.getByTestId("protected").waitFor();
-      await page.getByText("Your vaults", { exact: true }).waitFor();
+      await page.getByText("Your contracts", { exact: true }).waitFor();
       await page.getByTestId("contract").first().waitFor();
     },
   }),
@@ -111,7 +111,7 @@ export const scenariosU37: Record<string, Scenario> = {
       await page.getByTestId("balance").waitFor();
       if ((page.viewportSize()?.width ?? 0) < 960) return;
       await page.getByText("Where your money is").waitFor();
-      await page.getByText("No vaults yet").waitFor();
+      await page.getByText("No contracts yet").waitFor();
     },
   }),
 };

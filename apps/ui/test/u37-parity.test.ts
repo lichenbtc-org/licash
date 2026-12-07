@@ -10,7 +10,7 @@ describe("the setup card says where the funding stands (Funding.kt setupWords)",
     expect(stepWords({ type: "fund", coming: false }).line).toBe("Send bitcoin to open it. It protects what you hold.");
   });
   test("bitcoin on its way says so, under the same title and button", () => {
-    expect(stepWords({ type: "fund", coming: true })).toEqual({ title: "Set up your vault", line: "Your bitcoin is on its way.", action: "Continue" });
+    expect(stepWords({ type: "fund", coming: true })).toEqual({ title: "Set up your contract", line: "Your bitcoin is on its way.", action: "Continue" });
   });
 });
 
@@ -57,8 +57,8 @@ describe("the meanings behind an (i) are Android's", () => {
 
 describe("the lines Android's Settings and technical details have", () => {
   test("How Licash works says it holds a guide to a vault", async () => {
-    expect(await Bun.file(`${ANDROID}/Settings.kt`).text()).toContain('sub = "The tour, and a guide to a vault"');
-    expect(await viewSource("settings.tsx")).toContain('"The tour, and a guide to a vault"');
+    expect(await Bun.file(`${ANDROID}/Settings.kt`).text()).toContain('sub = "The tour, and a guide to a contract"');
+    expect(await viewSource("settings.tsx")).toContain('"The tour, and a guide to a contract"');
   });
   test("every label of Android's technical facts of a line is the view's", async () => {
     const kotlin = await Bun.file(`${ANDROID}/Details.kt`).text();

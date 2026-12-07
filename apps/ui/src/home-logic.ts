@@ -112,7 +112,7 @@ export function doing(a: Pick<Activity, "kind" | "amount_msat">, coming: boolean
     case "swap":
       return `Moving ${msat(a.amount_msat)}`;
     case "contract":
-      return "Opening a vault";
+      return "Opening a contract";
     case "optimized":
       return "Optimizing notes";
   }
@@ -156,7 +156,7 @@ export function glance(input: GlanceInput): Glance | null {
   const lines = [...coming, ...under];
   if (lines.length === 1) return lines[0]!;
   if (lines.length > 1) return { type: "many", text: `${lines.length} in progress`, count: lines.length };
-  if (opening !== null) return { type: "protecting", text: "Opening a vault", hub: opening };
+  if (opening !== null) return { type: "protecting", text: "Opening a contract", hub: opening };
   if (input.problem) return { type: "behind", text: "Not up to date", reason: input.problem };
   return null;
 }

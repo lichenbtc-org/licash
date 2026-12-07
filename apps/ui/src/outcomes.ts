@@ -55,7 +55,7 @@ export function saysOf(method: string, args: Record<string, unknown>, answer: un
     }
     case "open_paid_contract": {
       const hub = (args.quote as { hub?: unknown } | undefined)?.hub;
-      return typeof hub === "string" ? `Paying for a vault at ${shortHost(hub)}: it opens once its coin is onchain` : null;
+      return typeof hub === "string" ? `Paying for a contract at ${shortHost(hub)}: it opens once its coin is onchain` : null;
     }
     default:
       return null;

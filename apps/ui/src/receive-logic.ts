@@ -73,7 +73,7 @@ export const NOT_LICASH = "Not a Licash file: it holds no payment.";
 export const unprotectedWay = (way: string, vault: boolean): boolean => (way === "licash" || way === "lightning" || way === "donations") && !vault;
 
 /** Said under the address of a way that is held on a hub's word (Funding.kt `RECEIVED_UNPROTECTED`). */
-export const RECEIVED_UNPROTECTED = "No vault yet: what you receive is held by your hub, not protected.";
+export const RECEIVED_UNPROTECTED = "No contract yet: what you receive is held by your hub, not protected.";
 
 /** What a donation address takes and costs, and who pays it on, in words. */
 export function donationWords(a: DonationAddress): string {

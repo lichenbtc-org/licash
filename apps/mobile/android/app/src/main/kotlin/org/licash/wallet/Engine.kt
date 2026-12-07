@@ -936,7 +936,7 @@ class Engine(context: Context) {
             try {
                 offer()
             } catch (e: LicashException) {
-                failed("looking for a vault to offer", e)
+                failed("looking for a contract to offer", e)
             }
         }
         // Common SDK guards handle privacy rest, fee ceilings and the
@@ -2121,7 +2121,7 @@ class Engine(context: Context) {
     suspend fun openPaidContract(quote: PaidContractQuote): Result<PaidContract> = io {
         val paid = local { it.openPaidContract(quote) }
         AppLog.info("paying ${paid.value} sat for a contract's coin at ${paid.hub}, payout ${paid.ticket}")
-        notices.tryEmit(Event("Paying for a vault at ${host(paid.hub)}: it opens once its coin is onchain"))
+        notices.tryEmit(Event("Paying for a contract at ${host(paid.hub)}: it opens once its coin is onchain"))
         refresh()
         poke()
         paid
@@ -2186,12 +2186,12 @@ class Engine(context: Context) {
                     }
                 }
                 AppLog.info("contract ${opened.id} signed at $hub, funded by ${opened.funding}")
-                notices.tryEmit(Event("Vault opened at ${host(hub)}: on once confirmed"))
+                notices.tryEmit(Event("Contract opened at ${host(hub)}: on once confirmed"))
             } catch (e: Exception) {
                 AppLog.warn("opening a contract at $hub", e)
                 val why = openFailure(explain(e))
                 state.update { it.copy(openFailed = why) }
-                notices.tryEmit(Event("Vault not opened. $why"))
+                notices.tryEmit(Event("Contract not opened. $why"))
             } finally {
                 // What is left on Bitcoin is offered for afresh.
                 offeredFor = null

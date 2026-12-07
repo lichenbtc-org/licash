@@ -61,7 +61,7 @@ export const readsBitcoin = (kind: string, state: Pick<HostState, "connections">
   kind !== "web" || state.connections.some((c) => c.kind === "bitcoin");
 
 /** `used` is false for the web wallet before anything asked it to look at Bitcoin: nothing connects until then. */
-/** What the Bitcoin connection says when it is not up: a source down, or vaults not watched ("Vaults aren't watched: no chain source"), as the core words it. */
+/** What the Bitcoin connection says when it is not up: a source down, or vaults not watched ("Contracts aren't watched: no chain source"), as the core words it. */
 export function bitcoinTrouble(state: Pick<HostState, "connections">): string | null {
   const row = state.connections.find((c) => c.kind === "bitcoin" && c.state !== "ok");
   return row?.detail.trim() ? row.detail : null;
@@ -145,13 +145,13 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
         <Entry title="Backup" icon="key" onClick={() => props.open("backup")} testid="to-backup" />
         <Entry title="Hubs" icon="bank" value={hubs ? `${hubs.length}` : ""} onClick={() => props.open("hubs")} testid="to-hubs" />
         {core.caps.bridges ? <Entry title="Connected apps" sub="Nostr Wallet Connect, through a bridge" icon="code" onClick={() => props.open("bridges")} testid="to-bridges" /> : null}
-        {core.caps.recoveryDevice ? <Entry title="Recovery device" sub="Another wallet's vault protects this wallet's notes" icon="shield" onClick={() => props.open("recovery")} testid="to-recovery" /> : null}
+        {core.caps.recoveryDevice ? <Entry title="Recovery device" sub="Another wallet's contract protects this wallet's notes" icon="shield" onClick={() => props.open("recovery")} testid="to-recovery" /> : null}
         {core.caps.cold ? <ColdEntry open={props.open} advanced={advanced} /> : null}
         {/* What Android has not, after what it has (its contacts are listed on Send): in the order of its rows. */}
         {core.caps.contacts ? <Entry title="Contacts" sub="The people you pay, by name" icon="person" onClick={() => router.push({ page: "contacts" })} testid="to-contacts" /> : null}
       </Group>
       <Group>
-        <Entry title="How Licash works" sub={core.caps.vaults ? "The tour, and a guide to a vault" : "The tour"} icon="vault" onClick={() => props.open("tour")} testid="to-tour" />
+        <Entry title="How Licash works" sub={core.caps.vaults ? "The tour, and a guide to a contract" : "The tour"} icon="vault" onClick={() => props.open("tour")} testid="to-tour" />
         <Entry title="About" icon="info" onClick={() => props.open("about")} testid="to-about" />
       </Group>
       {props.state.problem ? <Problem title="Something is wrong" failure={props.state.problem} /> : null}
@@ -457,7 +457,7 @@ function Advanced() {
 }
 
 const RENEW_MEANS =
-  "A hub that restarted can no longer unlink the notes it issued before. The wallet swaps them for new ones there within this share, or if its fees are at most 1 sat base, this rate and 0.1 sat per output. Vaults' agreed fees take precedence. 0 means free only.";
+  "A hub that restarted can no longer unlink the notes it issued before. The wallet swaps them for new ones there within this share, or if its fees are at most 1 sat base, this rate and 0.1 sat per output. Contracts' agreed fees take precedence. 0 means free only.";
 
 /** The most the wallet pays, on its own, to renew notes a hub that restarted can no longer unlink: in parts per million. */
 function RenewLimit() {

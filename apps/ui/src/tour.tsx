@@ -20,10 +20,10 @@ export const SLIDES: Slide[] = [
   { icon: "vault", title: "Bitcoin is gold in a vault", line: "Real and safe, but heavy to move." },
   { icon: "history", title: "A gold bar for a loaf of bread?", line: "Paying onchain is slow, costs a fee, and shows the baker your change." },
   { icon: "bolt", title: "So people pay with ecash tokens", line: "Instant and private. A hub, like a vault company, issues them. Alone, a token is only its promise." },
-  { icon: "lock", title: "Licash tokens come with your own vault", line: "Real bitcoin is locked in it for you alone, so your tokens can be redeemed for sure, even if the hub disappears." },
+  { icon: "lock", title: "Licash tokens come with your own vault", line: "In Bitcoin, that vault is a contract: real bitcoin locked for you alone, so your tokens can be redeemed for sure, even if the hub disappears." },
   {
     icon: "shield",
-    title: "Your vault protects your tokens",
+    title: "Your contract protects your tokens",
     line: "You choose how much it protects. You lock bitcoin in it, and your hub can add its own. Your tokens are protected up to that amount.",
   },
 ];
@@ -71,7 +71,7 @@ export function Tour(props: { done?: () => void; onboarding?: { finale: Componen
 
 /**
  * The end of Settings' replay of the tour: Done, and above it, the rest of the
- * onboarding again, "Guide me to a vault", for a wallet with a hub and no vault
+ * onboarding again, "Guide me to a contract", for a wallet with a hub and no vault
  * protecting or being set up (Funding.kt `guideOffered`): to the page guiding
  * its funding, Done then quiet.
  */
@@ -83,7 +83,7 @@ function ReplayEnd(props: { done: () => void }) {
   const offered = core.caps.vaults && !!hubs?.length && !!contracts && !hasVault(contracts);
   return (
     <>
-      {offered ? <Button label="Guide me to a vault" onClick={() => router.push({ page: "vaults", sub: "fund" })} testid="guide-start" /> : null}
+      {offered ? <Button label="Guide me to a contract" onClick={() => router.push({ page: "vaults", sub: "fund" })} testid="guide-start" /> : null}
       <Button label="Done" kind={offered ? "quiet" : undefined} onClick={props.done} testid="tour-done" />
     </>
   );

@@ -45,7 +45,7 @@ export function keepOpenSays(k: KeepOpen, height: number, blockSecs: number): st
 }
 
 /** The line shown when someone asks to close the app while a vault is being opened: what is paused, and that it goes on. */
-export const OPENING_ASKS = "A vault is being opened. Closing Licash pauses it; it carries on when you open Licash again.";
+export const OPENING_ASKS = "A contract is being opened. Closing Licash pauses it; it carries on when you open Licash again.";
 
 /** What closing the app would interrupt now: a forced close (money can be lost), else a vault being opened (paused, not lost), else nothing. */
 export function closeAsks(forced: KeepOpen | null, opening: boolean): string | null {
@@ -64,7 +64,7 @@ function dateOf(seconds: number): string {
 }
 
 /** What Licash does not do while closed, said on the sheets opening a vault (Android's wording: it watches in the background). */
-export const NOT_WATCHED = "Licash checks this vault only while it is open.";
+export const NOT_WATCHED = "Licash checks this contract only while it is open.";
 
 /**
  * The sheets' line for a vault ending at block `end`, `blocks` from now at
@@ -73,11 +73,11 @@ export const NOT_WATCHED = "Licash checks this vault only while it is open.";
  */
 export function unwatchedSays(blocks: number, height: number, blockSecs: number, now: number, tab = false): string {
   const when = blocks > 0 ? ` before ${dateOf(now + blocks * blockSecs)}${height > 0 ? ` (block ${(height + blocks).toLocaleString("en-US")})` : ""}` : "";
-  return `${NOT_WATCHED}${tab ? CLOSED_TAB : ""} If it isn't opened${when || " before the vault ends"}, it ends on its own: your notes stay at the hub, unprotected, and its reserve comes back to you.`;
+  return `${NOT_WATCHED}${tab ? CLOSED_TAB : ""} If it isn't opened${when || " before the contract ends"}, it ends on its own: your notes stay at the hub, unprotected, and its reserve comes back to you.`;
 }
 
 /** Added where the app is a tab: closing it is closing the watch. */
-export const CLOSED_TAB = " A closed tab watches nothing: with it closed, nothing protects the vault past its request deadline.";
+export const CLOSED_TAB = " A closed tab watches nothing: with it closed, nothing protects the contract past its request deadline.";
 
 /**
  * A vault's own line, from its `plan`: the same, with the date and time its
@@ -102,7 +102,7 @@ export function openBefore(plan: ContractSafety | null, height: number, blockSec
   if (!plan || plan.request_by === null || height <= 0 || consented) return null;
   const left = plan.request_by - height;
   if (left > plan.exit_margin) return null;
-  if (left <= 0) return "Open Licash now: this vault may end on its own, its notes unprotected";
+  if (left <= 0) return "Open Licash now: this contract may end on its own, its notes unprotected";
   return `Open Licash before ${dateOf(now + left * blockSecs)} (block ${plan.request_by.toLocaleString("en-US")})`;
 }
 
@@ -139,16 +139,16 @@ export function closingNotices(exits: ContractExit[], recoveries: Recovery[], wa
         key,
         text:
           e.owed === 0
-            ? `The vault protecting ${sat(e.uncovered)} ends soon. Open Licash and allow exits in Settings, Recovery safety, or pay those notes out yourself.`
-            : `The vault protecting ${sat(e.uncovered)}, and ${sat(e.owed)} of payments owed to you that only forcing it closed recovers, ends soon. Open Licash and allow exits in Settings, Recovery safety.`,
+            ? `The contract protecting ${sat(e.uncovered)} ends soon. Open Licash and allow exits in Settings, Recovery safety, or pay those notes out yourself.`
+            : `The contract protecting ${sat(e.uncovered)}, and ${sat(e.owed)} of payments owed to you that only forcing it closed recovers, ends soon. Open Licash and allow exits in Settings, Recovery safety.`,
       });
     } else if (e.step === "never_fitted") {
-      told.push({ key, text: "A vault ends sooner than your exit margin allows. Open Licash to pay its notes out or force close it yourself." });
+      told.push({ key, text: "A contract ends sooner than your exit margin allows. Open Licash to pay its notes out or force close it yourself." });
     } else if (e.step === "force_closing") {
       told.push(
         e.error === null
-          ? { key, text: "Not paid out in time: a vault forced closed. Keep Licash open until it is done." }
-          : { key: `${key} failed`, text: "A vault ending could not be forced closed. Open Licash to try again." },
+          ? { key, text: "Not paid out in time: a contract forced closed. Keep Licash open until it is done." }
+          : { key: `${key} failed`, text: "A contract ending could not be forced closed. Open Licash to try again." },
       );
     }
   }
@@ -178,17 +178,17 @@ function watchingNotices(exits: ContractExit[], recoveries: Recovery[]): Notice[
         key,
         text:
           e.owed === 0
-            ? `The vault protecting ${sat(e.uncovered)} ends soon. Allow exits in Settings, Recovery safety, or pay those notes out yourself.`
-            : `The vault protecting ${sat(e.uncovered)}, and ${sat(e.owed)} of payments owed to you that only forcing it closed recovers, ends soon. Allow exits in Settings, Recovery safety.`,
+            ? `The contract protecting ${sat(e.uncovered)} ends soon. Allow exits in Settings, Recovery safety, or pay those notes out yourself.`
+            : `The contract protecting ${sat(e.uncovered)}, and ${sat(e.owed)} of payments owed to you that only forcing it closed recovers, ends soon. Allow exits in Settings, Recovery safety.`,
       });
     } else if (e.step === "never_fitted") {
-      told.push({ key, text: "A vault ends sooner than your exit margin allows. Pay its notes out or force close it yourself." });
+      told.push({ key, text: "A contract ends sooner than your exit margin allows. Pay its notes out or force close it yourself." });
     } else if (e.step === "cashing_out" && done) {
-      told.push({ key, text: `Paying out ${sat(e.uncovered)} to your address as their vault ends` });
+      told.push({ key, text: `Paying out ${sat(e.uncovered)} to your address as their contract ends` });
     } else if (e.step === "folding" && done) {
-      told.push({ key, text: "Paid out, a vault closed with its hub: what was left of your notes and its reserve are on their way back" });
+      told.push({ key, text: "Paid out, a contract closed with its hub: what was left of your notes and its reserve are on their way back" });
     } else if (e.step === "force_closing") {
-      told.push(done ? { key, text: "Not paid out in time: a vault forced closed. Keep Licash online until it is done." } : { key: `${key} failed`, text: "A vault ending could not be forced closed. Open Licash to try again." });
+      told.push(done ? { key, text: "Not paid out in time: a contract forced closed. Keep Licash online until it is done." } : { key: `${key} failed`, text: "A contract ending could not be forced closed. Open Licash to try again." });
     }
   }
   for (const r of recoveries) {

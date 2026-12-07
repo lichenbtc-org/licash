@@ -25,7 +25,7 @@ import { useRouter } from "./router";
 import type { Activity, Details, NotesOf, PayoutSteps } from "./types";
 
 const FUNDED_MEANS =
-  "The rest of your onchain coin, after the cost and reserve of its vault: added to your balance to spend once it confirmed. The reserve is in your balance too, held until the vault ends.";
+  "The rest of your onchain coin, after the cost and reserve of its contract: added to your balance to spend once it confirmed. The reserve is in your balance too, held until the contract ends.";
 const CONFIRMING = "Confirming, about 10 min";
 
 /** How long `blocks` take, `secs` each, as a clock says it: `6 days`. Never a block's height. */
@@ -234,7 +234,7 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
   if (a.kind === "closed") {
     rows = (
       <>
-        <Line label="From" value={`Vault at ${a.detail}`} />
+        <Line label="From" value={`Contract at ${a.detail}`} />
         <Line label="To" value="Onchain" />
       </>
     );
@@ -487,7 +487,7 @@ function Technical(props: { activity: Activity; details: Details | null; tip: nu
       facts.push(["Payment hash", a.id], ["Hub", d.hub], ["Invoice", d.invoice], ["Failure", d.failure]);
       break;
     case "contract":
-      facts.push(["Vault", a.id], ["Hub", d.hub], ["Funding", d.funding]);
+      facts.push(["Contract", a.id], ["Hub", d.hub], ["Funding", d.funding]);
       break;
     case "swap":
       facts.push(["Swap hash", a.id], ["From", d.from], ["To", d.to], ["Provider", d.provider], ["Your lock", d.lock], ["The provider's lock", d.theirs], ["Your lock expires, your notes back if it fails", lock(d.expiry)], ["Failure", d.failure]);

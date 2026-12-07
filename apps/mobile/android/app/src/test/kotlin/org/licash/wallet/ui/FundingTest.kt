@@ -63,7 +63,7 @@ class FundingTest {
         // Cashed out to itself, kept: not a first funding to protect.
         assertEquals(FundingStage.WAITING, stage(fresh.copy(balance = balance(onchain = 50_000uL, kept = 50_000uL))))
         assertEquals(FundingStage.OPENING, stage(fresh.copy(balance = balance(onchain = 50_000uL), opening = "https://hub.example")))
-        assertEquals(listOf("Waiting", "Seen", "In a block", "Opening vault", "Ready"), FundingStage.entries.map { it.title })
+        assertEquals(listOf("Waiting", "Seen", "In a block", "Opening contract", "Ready"), FundingStage.entries.map { it.title })
         // One block is all a deposit is said to need: how deep it is, under its details.
         assertEquals("50,000 sat on its way. One block is enough, about 10 minutes.", stageSays(FundingStage.SEEN, 50_000uL))
         assertFalse(FundingStage.entries.any { stageSays(it, 1uL).contains("confirmation", ignoreCase = true) })
@@ -105,7 +105,7 @@ class FundingTest {
     @Test
     fun a_first_deposit_is_asked_as_one_figure() {
         assertEquals(50_000uL, FIRST_DEPOSIT)
-        assertEquals("Send at least 50,000 sat. It opens your vault and covers its reserve and fees.", HOW_MUCH)
+        assertEquals("Send at least 50,000 sat. It opens your contract and covers its reserve and fees.", HOW_MUCH)
     }
 
     @Test
@@ -113,7 +113,7 @@ class FundingTest {
         val range = ContractRange(131_071uL, 16_777_215uL, 432u, 52_560u, 2u, 25_000uL, 10_000uL, 200_000u, 0u, 52_560u)
         assertEquals(
             "Of 50,000 sat, about 40,000 sat joins your balance: about 15,000 sat to spend and 25,000 sat in " +
-                "reserve until the vault ends. 10,000 sat is the hub's opening fee, the same for any size, so " +
+                "reserve until the contract ends. 10,000 sat is the hub's opening fee, the same for any size, so " +
                 "sending more puts more of it into your balance.",
             depositSplit(50_000uL, range),
         )
@@ -178,7 +178,7 @@ class FundingTest {
         assertFalse(setupDue(ready.copy(guideSince = null)))
         // Its vault ended before that was said: over.
         assertFalse(setupDue(asked.copy(contracts = listOf(contract(300L, ContractState.Closed)))))
-        assertEquals("Set up your vault", setupWords(FundingStage.WAITING).title)
+        assertEquals("Set up your contract", setupWords(FundingStage.WAITING).title)
         assertEquals(FundingStage.entries.size, FundingStage.entries.map { setupWords(it).line }.toSet().size)
     }
 
@@ -192,7 +192,7 @@ class FundingTest {
         }
         // One that ended or failed is no vault.
         assertFalse(canSend(fresh.copy(contracts = listOf(contract(1L, ContractState.Closed), contract(2L, ContractState.Failed("no"))))))
-        assertTrue(NOTHING_TO_SEND.contains("vault"))
+        assertTrue(NOTHING_TO_SEND.contains("contract"))
     }
 
     @Test

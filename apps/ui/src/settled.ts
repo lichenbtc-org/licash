@@ -31,7 +31,7 @@ export function finishedWords(a: Activity): string | null {
       case "invoice":
         return `Received ${amount} over Lightning`;
       case "contract":
-        return "Vault on";
+        return "Contract live";
       default:
         return null;
     }
@@ -43,7 +43,7 @@ export function finishedWords(a: Activity): string | null {
     swap: `Moving ${amount} between hubs`,
     moved: `Adding ${amount} to your balance`,
     invoice: `Receiving ${amount} over Lightning`,
-    contract: "Opening a vault",
+    contract: "Opening a contract",
   };
   const words = failed[a.kind];
   return words ? `${words} failed` : null;
@@ -94,9 +94,9 @@ export function vaultNotices(before: ReadonlyMap<string, string> | null, contrac
     if (was === undefined || was === c.state.type) continue;
     // Opening, then signed: waiting for its funding to confirm; or failed.
     if (was === "opening" && (c.state.type === "confirming" || c.state.type === "protecting")) {
-      out.push({ text: `Vault opened at ${shortHost(c.hub)}: on once confirmed`, failed: false, line: null });
+      out.push({ text: `Contract opened at ${shortHost(c.hub)}: on once confirmed`, failed: false, line: null });
     } else if (was === "opening" && c.state.type === "failed") {
-      out.push({ text: `Vault not opened. ${openFailure(c.state.reason)}`, failed: true, line: null });
+      out.push({ text: `Contract not opened. ${openFailure(c.state.reason)}`, failed: true, line: null });
     }
   }
   return out;
