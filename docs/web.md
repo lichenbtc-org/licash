@@ -33,7 +33,8 @@ hubs and swap providers on onion services too.
 - Lightning: pay and receive through those providers. LNURL-pay.
 - Onchain receive: a Bitcoin code (a taproot fallback address, and a
   silent payment address when a hub serves tweaks), coins found by reading
-  the chain, and "Move to Licash" through a swap provider or a hub. See
+  the chain, and each coin moved to Licash from its own sheet, through a
+  swap provider or a hub. See
   [Bitcoin](#bitcoin).
 - Not yet: payments to a payee at another hub (cross-hub swaps), onchain
   sending (payouts) and deposits. They need the desktop or Android app.

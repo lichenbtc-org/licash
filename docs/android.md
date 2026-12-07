@@ -194,17 +194,22 @@ coin is too little for the least contract, a contract would cost more than half
 of it, no contract takes it whole, or the best hub did not answer. Before the
 wallet has looked (after a start, until it has caught up with Bitcoin), it
 gives no reason. It
-opens the page for what is on Bitcoin, which says the same and lists each
-hub's protection to open ("See what a contract costs there"); "Add without
-protection" says under it that the largest coin moves to the hub whole,
-with no contract to recover it. That page is always one tap from the balance: its row says "Add it
+opens the page for what is on Bitcoin: its amount, where it stands, and
+its coins. Each coin's row opens that coin's sheet, which acts on that
+coin only: "Open a contract with it" when a contract takes it whole (else
+why none does, and each hub's protection to open, "See what a contract
+costs there"), "Send onchain", and "Move without protection", which says
+that the coin moves to the hub whole, with no contract to recover it, and
+warns first if it is the coin held back for a forced close's fees. That
+page is always one tap from the balance: its row says "Add it
 to your balance, protected or not" while bitcoin is held and nothing is
 being added, and the Bitcoin address in Receive points there. A payment that finds too little to pay with, in notes or none, while
 bitcoin is held or coming, says so in plain words and offers to fix it:
 "Add to balance, protected" opens a contract for it first, whenever a hub
 opening them takes a coin held (offered unasked, or asked there and then),
-and "Add without protection", folded under More (or "Add to balance" with
-no contract to open), moves the largest coin in; a coin still on its way gets no button, and with
+and "Move without protection", folded under More (or "Move to Licash" with
+no contract to open), moves in the coin she chooses, the largest at
+first; a coin still on its way gets no button, and with
 nothing held, Receive. While protection is being set up, Home says
 so instead of how much is protected.
 
@@ -371,7 +376,7 @@ the app at a hub it trusts, which the app claims. With the amount, a memo
 may be typed for the payer, at a provider that puts one in its invoices;
 the history shows it, as it shows the description of an invoice the app
 paid. One taking deposits on Bitcoin (`licash-swaps run` with `--deposits`)
-moves a coin of the app's into notes: "Move to Licash" pays the coin whole
+moves a coin of the app's into notes: moving one to Licash pays that coin whole
 to the first such provider the market ranks, tells it of the payment once confirmed, and
 claims the notes it locks; the move's details name the provider and its
 fee. Should none be announced, the app asks a hub trusted, as hubs of
