@@ -2980,25 +2980,29 @@ impl<T: Transport> Wallet<T> {
                 return Ok(false);
             }
         };
-        self.store.write(|tx| {
-            tx.execute(
+        // A recovery may have taken the note while the hub answered: it
+        // claims the proof it was issued with, and keeps the session, so
+        // that a note given back asks the hub the same again, which
+        // replays its answer.
+        let finished = self.store.write(|tx| {
+            Ok(tx.execute(
                 "UPDATE notes SET note = ?2, unlinked = 1, session = NULL, unlinked_at = ?3
-                 WHERE y = ?1",
+                 WHERE y = ?1 AND spent_by IS NULL",
                 params![y, note.to_bytes(), now()],
-            )?;
-            Ok(())
+            )? == 1)
         })?;
-        Ok(true)
+        Ok(finished)
     }
 
     /// Keep the note `y` linked for good: for the refusal `code`, if its
-    /// hub refused to unlink it.
+    /// hub refused to unlink it. A note a recovery took is left alone,
+    /// session and all.
     fn stay_linked(&self, y: &[u8; 33], code: Option<Code>) -> Result<(), Error> {
         let why = code.map(code_name);
         self.store.write(|tx| {
             tx.execute(
                 "UPDATE notes SET unlinked = -1, session = NULL, stays_linked = ?2
-                 WHERE y = ?1 AND unlinked = 0",
+                 WHERE y = ?1 AND unlinked = 0 AND spent_by IS NULL",
                 params![y, why],
             )?;
             Ok(())

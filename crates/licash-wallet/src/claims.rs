@@ -8,6 +8,12 @@
 //! only while the recovery can still be given up, before the holder signs
 //! her request on Bitcoin; after, they stay taken for good.
 //!
+//! A note with an unlink under way (its hub went silent) is claimed too,
+//! with the proof it still holds. A note taken keeps its stored unlink
+//! session untouched, an unlink that finishes after the claim leaves the
+//! row alone, and a note given back is asked the same again: its hub
+//! answers the same request the same.
+//!
 //! Which notes each contract claims is decided for all the contracts at a
 //! hub together ([`ClaimSlot`]), so that what a wallet shows protected is
 //! what its recoveries would claim: the most recovered in all, then the
@@ -1386,7 +1392,7 @@ pub(crate) fn finished_while_claimed(
     }
     t.execute(
         "UPDATE notes SET spent_by = ?2, spent_kind = ?3
-         WHERE proposal = ?1 AND spent_by IS NULL AND session IS NULL AND gone_at IS NULL",
+         WHERE proposal = ?1 AND spent_by IS NULL AND gone_at IS NULL",
         params![send.as_bytes(), holder, crate::Spender::Recovery.name()],
     )?;
     tracing::info!(id = %hex::encode(send.as_bytes()), "a payment finished while a recovery claims it");
@@ -1439,7 +1445,7 @@ fn take_notes(
     for y in picked.iter().map(|&i| &ys[i]) {
         let taken = t.execute(
             "UPDATE notes SET spent_by = ?1, spent_kind = ?3
-             WHERE y = ?2 AND spent_by IS NULL AND session IS NULL AND gone_at IS NULL",
+             WHERE y = ?2 AND spent_by IS NULL AND gone_at IS NULL",
             params![id, y, crate::Spender::Recovery.name()],
         )?;
         if taken != 1 {
@@ -1470,7 +1476,10 @@ pub(crate) fn claim_note(
 type Claimable = (Vec<ClaimSlot>, Vec<[u8; 33]>, Vec<([u8; 32], u64)>);
 
 /// [`Claimable`] of `slots`: the wallet's spendable notes of their
-/// keysets.
+/// keysets, with those whose unlink is under way: a note's proof stays
+/// the one it was issued with until its unlink finishes, so a claim
+/// takes it as it is, and the unlink never touches a note taken
+/// ([`Wallet::unlink`]).
 fn claimable(c: &rusqlite::Connection, slots: &[ClaimSlot]) -> Result<Claimable, Error> {
     let mut open = Vec::with_capacity(slots.len());
     for slot in slots {
@@ -1486,7 +1495,7 @@ fn claimable(c: &rusqlite::Connection, slots: &[ClaimSlot]) -> Result<Claimable,
     let thawed = crate::exports::thawed_sql(c, "hub")?;
     let mut stmt = c.prepare(&format!(
         "SELECT y, denom FROM notes
-         WHERE keyset = ?1 AND spent_by IS NULL AND session IS NULL AND gone_at IS NULL
+         WHERE keyset = ?1 AND spent_by IS NULL AND gone_at IS NULL
             AND denom >= 1000
             AND keyset IN (SELECT id FROM keysets WHERE {thawed})"
     ))?;

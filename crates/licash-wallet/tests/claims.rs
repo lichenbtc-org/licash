@@ -225,7 +225,7 @@ async fn coverage_obeys_note_limits_caps_and_exact_keysets() {
 }
 
 #[tokio::test]
-async fn coverage_excludes_notes_reserved_by_payments_unlinks_or_another_copy() {
+async fn coverage_counts_notes_with_an_unlink_under_way_but_not_dropped_or_taken_ones() {
     let net = network();
     let p = party(&net, 1, &[100, 4]).await;
     let db = rusqlite::Connection::open(p._dir.path().join("w.sqlite")).unwrap();
@@ -243,11 +243,154 @@ async fn coverage_excludes_notes_reserved_by_payments_unlinks_or_another_copy() 
     )
     .unwrap();
     let slots = [slot(&p, [8; 32], 1_000, 32)];
-    assert_eq!(p.wallet.recoverable(&slots, 0, None).unwrap()[&[8; 32]], 4);
+    assert_eq!(p.wallet.recoverable(&slots, 0, None).unwrap()[&[8; 32]], 68);
     assert_eq!(
         denominations(&p.wallet.claim_notes(&[8; 32], &slots).unwrap()),
-        [Msat::sats(4)]
+        [Msat::sats(64), Msat::sats(4)]
     );
+}
+
+type Row = (Vec<u8>, Vec<u8>, i64, Option<String>);
+
+/// The wallet's notes, each point with its note's bytes, its unlink state
+/// and its session.
+fn rows(p: &Party) -> Vec<Row> {
+    let db = rusqlite::Connection::open(p._dir.path().join("w.sqlite")).unwrap();
+    let mut stmt = db
+        .prepare("SELECT y, note, unlinked, session FROM notes ORDER BY y")
+        .unwrap();
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap();
+    rows.collect::<Result<_, _>>().unwrap()
+}
+
+#[tokio::test]
+async fn notes_whose_unlink_answer_was_lost_are_claimed_and_unlink_after_given_back() {
+    let net = network();
+    let p = party(&net, 1, &[100]).await;
+    let w = &p.wallet;
+    // The hub answered, the answer never came: a session stays.
+    net.fail(licash_api::UNLINK, net::Fault::Dropped);
+    assert!(matches!(w.unlink().await, Err(Error::Unavailable { .. })));
+    let before = rows(&p);
+    assert_eq!(before.iter().filter(|r| r.3.is_some()).count(), 1);
+
+    let slots = [slot(&p, ID, 1_000, 32)];
+    assert_eq!(w.recoverable(&slots, 0, None).unwrap()[&ID], 100);
+    let claimed = w.claim_notes(&ID, &slots).unwrap();
+    assert_eq!(
+        denominations(&claimed).iter().copied().sum::<Msat>(),
+        Msat::sats(100)
+    );
+    // Claimed with the proofs they hold, the session kept.
+    assert_eq!(rows(&p), before);
+    assert_eq!(w.unlink().await.unwrap(), 0);
+    assert_eq!(rows(&p), before);
+
+    // Given back, the next unlink asks the same again: the hub replays.
+    assert_eq!(w.unclaim_notes(&ID).unwrap(), 3);
+    assert_eq!(w.unlink().await.unwrap(), 3);
+    let after = rows(&p);
+    assert!(after.iter().all(|r| r.2 == 1 && r.3.is_none()));
+    assert_eq!(available(w), Msat::sats(100));
+}
+
+/// A transport that has a recovery take every note once the hub answered
+/// the next unlink request, before the wallet read the answer: as one
+/// in flight meets a recovery.
+struct Racing {
+    link: Link,
+    db: std::path::PathBuf,
+    armed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl licash_wallet::Transport for Racing {
+    fn request(
+        &self,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> impl std::future::Future<Output = Result<licash_wallet::Response, String>> + Send {
+        let asked = self.link.request(url, body);
+        let (db, armed) = (self.db.clone(), self.armed.clone());
+        let unlinking = url.ends_with(licash_api::UNLINK);
+        async move {
+            let answer = asked.await;
+            if unlinking && armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                rusqlite::Connection::open(db)
+                    .unwrap()
+                    .execute(
+                        "UPDATE notes SET spent_by = ?1, spent_kind = 'recovery'
+                         WHERE spent_by IS NULL",
+                        [&ID[..]],
+                    )
+                    .unwrap();
+            }
+            answer
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_unlink_answered_after_a_recovery_took_the_note_leaves_it_as_claimed() {
+    let net = network();
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("w.sqlite");
+    let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let wallet = Wallet::create(
+        &db,
+        &[1; 32],
+        ChainProfile::Core30DefaultRegtest,
+        Racing {
+            link: Link(net.clone()),
+            db: db.clone(),
+            armed: armed.clone(),
+        },
+    )
+    .unwrap();
+    wallet.add_hub(&format!("{HUB}/")).await.unwrap();
+    wallet
+        .receive(&net.pay(HUB, &wallet.address(), 100))
+        .unwrap();
+    let read = || {
+        let db = rusqlite::Connection::open(&db).unwrap();
+        let mut stmt = db
+            .prepare("SELECT y, note, unlinked, session, spent_by FROM notes ORDER BY y")
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, Vec<u8>>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<Vec<u8>>>(4)?,
+                ))
+            })
+            .unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap()
+    };
+    let before = read();
+
+    // The hub answers the first note's unlink, and the recovery takes
+    // the notes before the wallet writes it.
+    armed.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(wallet.unlink().await.unwrap(), 0);
+    let taken = read();
+    assert_eq!(taken.len(), 3);
+    for (was, now) in before.iter().zip(&taken) {
+        assert_eq!((&now.0, &now.1, now.2), (&was.0, &was.1, 0));
+        assert_eq!(now.4.as_deref(), Some(&ID[..]));
+    }
+    // The note asked keeps its session, to ask the same again.
+    assert_eq!(taken.iter().filter(|r| r.3.is_some()).count(), 1);
+    assert_eq!(wallet.unlink().await.unwrap(), 0);
+    assert_eq!(read(), taken);
+
+    // Given back, the hub replays its answer to the same request.
+    assert_eq!(wallet.unclaim_notes(&ID).unwrap(), 3);
+    assert_eq!(wallet.unlink().await.unwrap(), 3);
+    assert!(read().iter().all(|r| r.2 == 1 && r.3.is_none()));
 }
 
 #[tokio::test]
