@@ -1,24 +1,32 @@
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose)
 }
 
-// The commit built, shown beside the version: "unknown" outside a git checkout.
-val commit: String = runCatching {
+fun git(vararg args: String): String = runCatching {
     providers.exec {
-        commandLine("git", "rev-parse", "--short", "HEAD")
+        commandLine("git", *args)
         isIgnoreExitValue = true
     }.standardOutput.asText.get().trim()
-}.getOrDefault("").ifEmpty { "unknown" }
+}.getOrDefault("")
 
-// A beta's version, from its tag beta-<n> (CI's LICASH_VERSION,
-// docs/releases.md): "beta-<n>", its code n + 1, above main's 1, so a beta
-// installs over the main build and the next beta over it (and the main
-// build over no beta). Main's otherwise.
-val betaTag: String? = System.getenv("LICASH_VERSION")?.takeIf { it.isNotEmpty() }
-val beta: Int? = betaTag?.let {
-    requireNotNull(Regex("beta-(\\d+)").matchEntire(it)) { "LICASH_VERSION $it: not beta-<n>" }
-}?.groupValues?.get(1)?.toInt()
+// The commit built, shown beside the version: "unknown" outside a git checkout.
+val commit: String = git("rev-parse", "--short", "HEAD").ifEmpty { "unknown" }
+
+// The version, from the commit's time (docs/releases.md): its code the
+// minutes since 1970, so each build of main installs over the one before
+// and over every beta (beta-1's code was 2), its name the commit's day in
+// UTC. A shallow checkout knows its commit's time. Outside a git checkout,
+// code 1 and "unknown": such an APK installs over nothing published.
+val commitSeconds: Long? = git("log", "-1", "--format=%ct").toLongOrNull()
+val code: Int = commitSeconds?.let { Math.toIntExact(it / 60) } ?: 1
+val day: String = commitSeconds?.let {
+    DateTimeFormatter.ofPattern("yyyy.MM.dd").withZone(ZoneOffset.UTC).format(Instant.ofEpochSecond(it))
+} ?: "unknown"
 
 // What ../native.sh builds: the wallet core, its bindings and the chain.
 val native = layout.buildDirectory.dir("native").get().asFile
@@ -35,8 +43,8 @@ android {
         applicationId = "org.licash.wallet"
         minSdk = 26
         targetSdk = 36
-        versionCode = beta?.plus(1) ?: 1
-        versionName = betaTag ?: "0.0.1"
+        versionCode = code
+        versionName = day
         buildConfigField("String", "COMMIT", "\"$commit\"")
         // The ABIs ../native.sh builds the wallet core for.
         ndk {
