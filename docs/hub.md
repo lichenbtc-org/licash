@@ -270,13 +270,14 @@ in a fraction of a second for hundreds of thousands of grants. One note is offer
 most 8 spends not released per run of the hub, and in as many again whose
 offer each note's hold key signed (`holds` in `POST /v1/offer`): its
 owner's, which a payer who knows the note, having made it, can't sign, so
-can't use up. An offer that its notes' hold keys did not sign never learns
-whether a note is spent, since a payer could poll it to learn when her payee
-spends the note: it is answered `Offered` (as when the note's 8 are used up),
-not `Spent`, and nothing is recorded for it. Only a held offer, verified
-first, is refused `Spent`. The residual: before a note's unheld offers are
-used up, a payer can tell a grant from `Offered`, at most 8 times per note
-per run of the hub.
+can't use up. An offer that its notes' hold keys did not sign never consults whether a
+note is spent, since a payer could poll it to learn when her payee spends
+the note: it is answered as if no note were spent (a grant, or `Fee`,
+`Reissued` or `Offered` by the same rules as for an unspent note, its offers
+counted the same), and what is refused is its release, which needs the notes'
+owners' signatures: `Spent` if one is spent by another proposal. A grant of
+it left unreleased is deleted after a day. Only a held offer, verified
+first, is refused `Spent` at its offer.
 
 Notes the hub locks for a deposit are backed by its payment, recorded in
 `hub.sqlite`; so were those an earlier release locked for a Lightning

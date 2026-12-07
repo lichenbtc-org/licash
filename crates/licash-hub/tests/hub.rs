@@ -168,6 +168,15 @@ impl Spend {
         hub.offer_held(&self.proposal, &self.notes(), Some(&holds))
     }
 
+    /// An unheld offer of a spend of notes spent elsewhere is granted, as if
+    /// they were not: its release, signed by their owners, is refused.
+    #[track_caller]
+    fn granted_but_not_released(&self, hub: &Hub, keyset: &Keyset) {
+        let grant = self.offer(hub).unwrap();
+        let signed = self.sign(keyset, Authorization::Granted(Box::new(grant)));
+        assert_eq!(refused(hub.release(&signed, &self.notes())), Refusal::Spent);
+    }
+
     fn sign(&self, keyset: &Keyset, authorization: Authorization) -> SignedProposal {
         let secrets: Vec<_> = self
             .inputs
@@ -1061,12 +1070,13 @@ fn an_input_is_spent_once_and_a_second_signed_spend_is_alerted() {
         Refusal::Spent
     );
     // Held, it is told: its owner's offer. Unheld, it is not: its own grant
-    // as before, and `Offered` for a spend never offered.
+    // as before, and a grant for a spend never offered, as if the note were
+    // unspent: its release, which the owners sign, is what is refused.
     assert_eq!(refused(second.offer_held(&hub)), Refusal::Spent);
     assert!(second.offer(&hub).unwrap() == second_grant);
     let third = Spend::new(&keyset, &[coin], &[(carol.address(), 8)]);
     assert_eq!(refused(third.offer_held(&hub)), Refusal::Spent);
-    assert_eq!(refused(third.offer(&hub)), Refusal::Offered);
+    let third_grant = third.offer(&hub).unwrap();
     let (by, of) = (
         hex::encode(first.proposal.id().as_bytes()),
         hex::encode(second.proposal.id().as_bytes()),
@@ -1080,12 +1090,22 @@ fn an_input_is_spent_once_and_a_second_signed_spend_is_alerted() {
         .query_row("SELECT count(*) FROM issued", [], |r| r.get(0))
         .unwrap();
     assert_eq!(issued, 1);
+    let signed = third.sign(&keyset, Authorization::Granted(Box::new(third_grant)));
+    assert_eq!(
+        refused(hub.release(&signed, &third.notes())),
+        Refusal::Spent
+    );
+    let issued: i64 = sql(&files.db)
+        .query_row("SELECT count(*) FROM issued", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(issued, 1);
 }
 
 /// A spend of a note spent elsewhere is refused before the hub makes its
-/// grant, once the spend is verified: `Spent` to a spend its notes' hold
-/// keys signed, `Offered` to one not, so that no one else learns when a
-/// note is spent. Nothing is recorded for either.
+/// grant, once the spend is verified, if its notes' hold keys signed it:
+/// `Spent`, and nothing is recorded. One not signed by them is answered as
+/// if the note were unspent (a grant), so that no one else learns when a
+/// note is spent: its release is what is refused.
 #[test]
 fn a_spent_note_is_refused_before_any_work_on_it() {
     let files = files();
@@ -1103,8 +1123,18 @@ fn a_spent_note_is_refused_before_any_work_on_it() {
     let (grants, proposals) = (count("grants"), count("proposals"));
     let again = Spend::new(&keyset, &[coin], &[(carol.address(), 8)]);
     assert_eq!(refused(again.offer_held(&hub)), Refusal::Spent);
-    assert_eq!(refused(again.offer(&hub)), Refusal::Offered);
     assert_eq!((count("grants"), count("proposals")), (grants, proposals));
+    // Unheld: a grant, recorded as for an unspent note, and not released.
+    let grant = again.offer(&hub).unwrap();
+    assert_eq!(
+        (count("grants"), count("proposals")),
+        (grants + 1, proposals + 1)
+    );
+    let signed = again.sign(&keyset, Authorization::Granted(Box::new(grant)));
+    assert_eq!(
+        refused(hub.release(&signed, &again.notes())),
+        Refusal::Spent
+    );
     // The spend released, offered again: its grant, as before.
     first.offer(&hub).unwrap();
     // Refused as spent from a database changed under the hub: halted
@@ -1317,6 +1347,105 @@ fn a_note_is_offered_in_a_bounded_number_of_spends_until_the_hub_restarts() {
     drop(hub);
     let hub = open(&files, Policy::default());
     over.offer(&hub).unwrap();
+}
+
+/// An offer not signed by its notes' hold keys never consults whether a
+/// note is spent: each outcome of a spent note's equals that of an unspent
+/// one's (a refusal of the fee, of an output issued before, a grant, the
+/// same grant again, the limit), and so does what it counts toward the
+/// limit. After a reproducer by Argus (F-201): a spent note's offers
+/// were answered `Offered` before the fee and issuance checks, which an
+/// unspent note's reached, and recorded nothing to bound the probing.
+/// Fails on the code before the fix at the `Fee` step (`Offered` for the
+/// spent note).
+#[test]
+fn an_unheld_offer_of_a_spent_note_is_answered_as_of_an_unspent_one() {
+    let files = files();
+    let hub = open(&files, fee(1, 0));
+    let address = hub.info().address;
+    let (_, keyset) = issuer(&files);
+    let (alice, bob) = (owner(1), owner(2));
+    let paying = |to: Address| [(to, 4), (to, 2), (to, 1), (address, 1)];
+    let (spent, unspent) = (mint(&files, &alice, 8), mint(&files, &alice, 8));
+    let first = Spend::new(
+        &keyset,
+        std::slice::from_ref(&spent),
+        &paying(bob.address()),
+    );
+    first.complete(&hub, &keyset);
+    let y = spent.note.message().identifier().unwrap();
+    assert_eq!(hub.spent(&[y]).unwrap(), [true]);
+    // Another spend released: the outputs an offer of any note may reuse.
+    let issued = Spend::new(&keyset, &[mint(&files, &alice, 8)], &paying(bob.address()));
+    issued.complete(&hub, &keyset);
+
+    let count = |table: &str| -> i64 {
+        sql(&files.db)
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    let rows = || (count("grants"), count("proposals"), count("issued"));
+    // What a payer sees offering `coin` again and again, and the rows made.
+    let trace = |coin: &Coin| -> Vec<String> {
+        let before = rows();
+        let mut seen = Vec::new();
+        let show = |result: &Result<Grant, Error>| match result {
+            Ok(_) => "grant".to_string(),
+            Err(Error::Refused(refusal)) => format!("{refusal:?}"),
+            Err(e) => panic!("expected a grant or a refusal, got {e}"),
+        };
+        let one = std::slice::from_ref(coin);
+        // Unpaid, many times: refused each time, and counting nothing.
+        for _ in 0..=MAX_OFFERS + 4 {
+            let unpaid = Spend::new(&keyset, one, &[(owner(3).address(), 8)]);
+            seen.push(show(&unpaid.offer(&hub)));
+        }
+        assert_eq!(rows(), before);
+        // An output issued before: refused, and counting nothing.
+        let mut copy = Spend::new(&keyset, one, &paying(owner(4).address()));
+        copy.outputs = issued.outputs.clone();
+        copy.proposal = Proposal::new(
+            &keyset,
+            &copy.notes(),
+            issued.proposal.ephemeral(),
+            issued.proposal.outputs().to_vec(),
+            None,
+        )
+        .unwrap();
+        for _ in 0..=MAX_OFFERS + 4 {
+            seen.push(show(&copy.offer(&hub)));
+        }
+        assert_eq!(rows(), before);
+        // Fresh and paying: a grant, the same again, up to the limit.
+        let fresh: Vec<_> = (0..MAX_OFFERS)
+            .map(|k| Spend::new(&keyset, one, &paying(owner(10 + k).address())))
+            .collect();
+        let mut grants = Vec::new();
+        for spend in &fresh {
+            let grant = spend.offer(&hub);
+            seen.push(show(&grant));
+            grants.push(grant.unwrap());
+        }
+        for (spend, grant) in fresh.iter().zip(&grants) {
+            assert!(&spend.offer(&hub).unwrap() == grant);
+        }
+        let over = Spend::new(&keyset, one, &paying(owner(100).address()));
+        seen.push(show(&over.offer(&hub)));
+        seen.push(show(&copy.offer(&hub)));
+        let after = rows();
+        seen.push(format!(
+            "rows +{} +{} +{}",
+            after.0 - before.0,
+            after.1 - before.1,
+            after.2 - before.2
+        ));
+        seen
+    };
+    let (of_spent, of_unspent) = (trace(&spent), trace(&unspent));
+    assert_eq!(of_spent, of_unspent);
+    assert!(of_unspent[0].starts_with("Fee"));
+    assert!(of_unspent.contains(&"Reissued".to_string()));
+    assert!(of_unspent.contains(&"Offered".to_string()));
 }
 
 /// Offers of one note racing, their writes committed together, are
@@ -2029,14 +2158,14 @@ fn a_note_a_claim_on_bitcoin_names_is_retired_for_good() {
         &[(bob.address(), 8)],
     );
     assert_eq!(refused(late.offer_held(&hub)), Refusal::Spent);
-    assert_eq!(refused(late.offer(&hub)), Refusal::Offered);
+    late.granted_but_not_released(&hub, &keyset);
     // A note the claim does not name is spent as ever.
     Spend::new(&keyset, &[other], &[(bob.address(), 4)]).complete(&hub, &keyset);
     // Across a restart, still retired.
     drop(hub);
     let hub = open(&files, Policy::default());
     assert_eq!(refused(late.offer_held(&hub)), Refusal::Spent);
-    assert_eq!(refused(late.offer(&hub)), Refusal::Offered);
+    late.granted_but_not_released(&hub, &keyset);
     assert_eq!(hub.spent(&[y]).unwrap(), [true]);
 }
 
@@ -2175,7 +2304,7 @@ fn a_fold_retires_the_notes_of_its_claim_once_and_for_the_same_claim_only() {
     // Not by a spend any longer, nor by another claim of them.
     let late = Spend::new(&keyset, std::slice::from_ref(&a), &[(bob.address(), 8)]);
     assert_eq!(refused(late.offer_held(&hub)), Refusal::Spent);
-    assert_eq!(refused(late.offer(&hub)), Refusal::Offered);
+    late.granted_but_not_released(&hub, &keyset);
     assert_eq!(
         refused(hub.claim_for_fold(&[2; 32], &filed([9; 32], &keyset, &[&a]))),
         Refusal::Spent
@@ -2413,7 +2542,7 @@ fn a_note_a_claim_gives_up_by_a_lock_alone_is_retired_and_its_lock_cited() {
     let denom = inputs[0].note.message().denomination();
     let late = Spend::new(&keyset, &inputs[..1], &[(bob.address(), denom.sat_floor())]);
     assert_eq!(refused(late.offer_held(&hub)), Refusal::Spent);
-    assert_eq!(refused(late.offer(&hub)), Refusal::Offered);
+    late.granted_but_not_released(&hub, &keyset);
     assert_eq!(
         refused(hub.fold_claimable(&[3; 32], &ys[..1])),
         Refusal::Spent

@@ -700,13 +700,15 @@ fn admission_checks_the_terms_against_the_chain_and_the_timing() {
     let hold = licash::offer::sign(&p.id(), l.notes[0].message(), &hold).unwrap();
     let held = hub.offer_held(&p, &l.notes, Some(&[hold]));
     assert_eq!(refused(held), Refusal::Spent);
-    assert_eq!(refused(hub.offer(&p, &l.notes)), Refusal::Offered);
     let owners = [l
         .input
         .ownership()
         .owner_secret(owner(1).spend_secret())
         .unwrap()];
     let keyset = issuer(&files).1;
+    // Unheld, it is not told the note is spent: answered as for an unspent
+    // note, here `Reissued`, as the lock issued these outputs.
+    assert_eq!(refused(hub.offer(&p, &l.notes)), Refusal::Reissued);
     let plain = SignedProposal::sign(&keyset, p, &l.notes, Authorization::Plain, &owners).unwrap();
     assert_eq!(refused(hub.lock(&plain, &l.notes)), Refusal::NotALock);
     let other = standard(&files, &hub, at(checkpoint, tip + 5, 2));

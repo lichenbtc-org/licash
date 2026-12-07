@@ -72,11 +72,13 @@ pub use records::{Excess, ForwardRecord, LockRecord, Movement, Notes, Unlinks};
 /// holds at most 64 keys, the 6 below a satoshi included.
 pub const MAX_POW: u32 = 51;
 
-/// The most grants a hub process makes for one note not spent: a payer
-/// abandoning a spend and trying again needs a few; anyone holding a note
-/// could otherwise have it offered endlessly, each grant a row kept. As
-/// many again of offers its owner signed ([`Hub::offer_held`]), which no
-/// one else knowing the note, its payer say, can use up.
+/// The most grants a hub process makes for one note: a payer abandoning a
+/// spend and trying again needs a few; anyone holding a note could
+/// otherwise have it offered endlessly, each grant a row kept. Counted
+/// whether the note is spent or not, as an offer its owner did not sign
+/// is answered as if it were not. As many again of offers its owner signed
+/// ([`Hub::offer_held`]), which no one else knowing the note, its payer
+/// say, can use up.
 pub const MAX_OFFERS: u8 = 8;
 
 /// How long, in seconds, a grant left unreleased is kept: a day. Then it
@@ -1100,9 +1102,12 @@ impl Hub {
     /// The proposal and the holds are verified before any spent state is
     /// consulted. An offer signed by its notes' hold keys is refused
     /// [`Refusal::Spent`] if one is spent by another proposal. One that is
-    /// not never learns whether a note is spent: it gets [`Refusal::Offered`]
-    /// instead, as when its notes' unheld offers are used up, and nothing
-    /// is recorded for it. Its own earlier grant is returned all the same.
+    /// not never consults whether a note is spent: it is answered as if no
+    /// note were, so that its answer (grant, [`Refusal::Fee`],
+    /// [`Refusal::Reissued`] or [`Refusal::Offered`] once its notes' offers
+    /// are used up) and what is recorded for it are those of an unspent
+    /// note. Its release, which needs its notes' owners' signatures, is
+    /// what is refused ([`Hub::release`]).
     pub fn offer_held(
         &self,
         proposal: &Proposal,
@@ -1126,21 +1131,19 @@ impl Hub {
             }
         }
         let verified_us = lap(&mut at);
-        // A note spent by another proposal is refused before any work on
-        // it, only once the offer is verified: checked again once the grant
-        // is made, as a spend may race. An unheld offer is not told: it
-        // gets `Offered` unless granted before, as in the write below.
-        let named = proposal
-            .inputs()
-            .iter()
-            .map(|message| message.identifier())
-            .collect::<Result<Vec<Point>, _>>()?;
-        if self.spent_by_other(&id, &named)? {
-            if holds.is_some() {
+        // A held offer's note spent by another proposal is refused before
+        // any work on it, only once the offer is verified: checked again
+        // once the grant is made, as a spend may race. An unheld offer
+        // never reads spent state, before or in the write below, so that
+        // no answer or time of it depends on whether a note is spent.
+        if holds.is_some() {
+            let named = proposal
+                .inputs()
+                .iter()
+                .map(|message| message.identifier())
+                .collect::<Result<Vec<Point>, _>>()?;
+            if self.spent_by_other(&id, &named)? {
                 return Err(Refusal::Spent.into());
-            }
-            if !self.offered(&id)? {
-                return Err(Refusal::Offered.into());
             }
         }
         let checked_us = lap(&mut at);
@@ -1174,17 +1177,19 @@ impl Hub {
         let offer = grant.to_bytes()?;
         let derived_us = lap(&mut at);
         let (grant, new) = self.store.write(|tx| {
-            let mut spent = claims::claimed(tx, &ys)?;
-            for y in &ys {
-                let by: Option<[u8; 32]> = tx
-                    .query_row("SELECT proposal FROM spent WHERE y = ?1", [&y.0], |r| {
-                        r.get(0)
-                    })
-                    .optional()?;
-                spent |= by.is_some_and(|by| &by != id.as_bytes());
-            }
-            if spent && holds.is_some() {
-                return Err(Refusal::Spent.into());
+            if holds.is_some() {
+                let mut spent = claims::claimed(tx, &ys)?;
+                for y in &ys {
+                    let by: Option<[u8; 32]> = tx
+                        .query_row("SELECT proposal FROM spent WHERE y = ?1", [&y.0], |r| {
+                            r.get(0)
+                        })
+                        .optional()?;
+                    spent |= by.is_some_and(|by| &by != id.as_bytes());
+                }
+                if spent {
+                    return Err(Refusal::Spent.into());
+                }
             }
             let offered: Option<Vec<u8>> = tx
                 .query_row(
@@ -1195,10 +1200,6 @@ impl Hub {
                 .optional()?;
             if let Some(offered) = offered {
                 return Ok((Grant::from_bytes(&offered)?, false));
-            }
-            // Not told to an unheld offer, and nothing recorded for it.
-            if spent {
-                return Err(Refusal::Offered.into());
             }
             // Counted in the write, as the ledger's writes run one at a
             // time: racing offers of a note count to the most, and offers
@@ -1423,9 +1424,8 @@ impl Hub {
     }
 
     /// Whether any of `identifiers` is spent by a proposal other than `id`.
-    /// Only for an offer verified, and told to one signed by its notes' hold
-    /// keys alone ([`Hub::offer_held`]): whether a note is spent goes to no
-    /// one else.
+    /// Only for an offer verified and signed by its notes' hold keys
+    /// ([`Hub::offer_held`]): whether a note is spent goes to no one else.
     fn spent_by_other(&self, id: &ProposalId, identifiers: &[Point]) -> Result<bool, Error> {
         self.store.read_current(|c| {
             let mut stmt = c.prepare_cached("SELECT proposal FROM spent WHERE y = ?1")?;
