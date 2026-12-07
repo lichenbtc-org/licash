@@ -2055,7 +2055,18 @@ fn a_phone_makes_bearer_notes_others_take_and_it_recovers_the_rest() {
 
     // Made at the hub holding most when none is named: in limbo, its text
     // kept, its notes in no balance.
+    // Quoted first, with no hub named: the hub it is made at, the fee it is
+    // charged, exactly; no amount is too small.
+    let quote = alice.quote_bearer(None, 1_234_567).unwrap();
+    assert_eq!(quote.hub, hub);
+    assert!(quote.take_fee_msat < 1_234_567);
+    assert_eq!(notes(&alice), held, "quoting pays nothing");
+    assert!(alice.quote_bearer(Some(hub.clone()), 1_000).is_ok());
+    assert!(alice.quote_bearer(None, 0).is_err());
     let first = alice.make_bearer(None, 1_234_567).unwrap();
+    assert_eq!(first.hub, quote.hub);
+    let charged = held - notes(&alice) - 1_234_567;
+    assert_eq!(charged, quote.fee_msat, "the quote is what making charged");
     assert_eq!(first.state, BearerStatus::Waiting);
     assert!(first.made && first.hub == hub && first.amount_msat == 1_234_567);
     assert!(first.created_at > 0 && first.checked_at.is_none() && first.settled_at.is_none());

@@ -70,7 +70,7 @@ pub use wallet::{
     HubExport, ImportSource, ImportedNotes, StatEvent, Stats, TopUpRules, Unlink, Wallet, Way,
 };
 
-pub use bearers::{BearerItem, BearerScan, BearerStatus, ScanRead};
+pub use bearers::{BearerItem, BearerQuote, BearerScan, BearerStatus, ScanRead};
 
 #[cfg(feature = "native")]
 uniffi::setup_scaffolding!();

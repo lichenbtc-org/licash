@@ -1676,6 +1676,8 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "bearer_scan_reset" false () => WORKER.with_borrow(|worker| worker.bearer_scan.reset());
         "bearer_frames" false (text: String) => licash_mobile::bearers::bearer_frames(text).map_err(Failure::from)?;
         "bearer_frame_ms" false () => licash_mobile::bearers::bearer_frame_ms();
+        "quote_bearer" false (hub: Option<String>, amount_msat: u64) =>
+            bearers::quote(w()?.as_ref(), hub.as_deref(), amount_msat).map_err(Failure::from)?;
         "make_bearer" true (hub: Option<String>, amount_msat: u64) =>
             bearers::make(w()?.as_ref(), hub.as_deref(), amount_msat).await.map_err(Failure::from)?;
         "take_bearer" true (text: String, trust: bool) => {

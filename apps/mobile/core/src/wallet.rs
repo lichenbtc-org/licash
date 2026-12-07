@@ -25,9 +25,10 @@ use crate::{
     },
     msat, onchain_msat,
     sending::{self, CoinSendQuote, CoinSent, SendableCoin},
-    Activity, Balance, BearerItem, ChainError, ChainSource, Code, ContractTerms, Details, FoundHub,
-    Holding, Hub, HubsFound, InvoiceQuote, Kind, LicashError, LightningInvoice, Network, Notes,
-    NotesOf, Paid, PayOffer, PayQuote, Range, Rate, Scan, Scanned, State, TorClient,
+    Activity, Balance, BearerItem, BearerQuote, ChainError, ChainSource, Code, ContractTerms,
+    Details, FoundHub, Holding, Hub, HubsFound, InvoiceQuote, Kind, LicashError, LightningInvoice,
+    Network, Notes, NotesOf, Paid, PayOffer, PayQuote, Range, Rate, Scan, Scanned, State,
+    TorClient,
 };
 
 /// The rate deposits are paid at, in sat/vB: above what nodes relay.
@@ -1208,6 +1209,19 @@ impl Wallet {
         self.unlink();
         let note = self.wallet.payment_note(&received.id)?;
         Ok(received_activity(&received, note.as_ref()))
+    }
+
+    /// What making a bearer note of `amount_msat` at `hub` charges (where
+    /// the wallet holds most notes if none is named), and what taking it
+    /// will cost: exact unless the wallet's notes change before it is made
+    /// (another payment) or the hub's agreed fees do. No amount is too
+    /// small to make. Asks nothing of the network.
+    pub fn quote_bearer(
+        &self,
+        hub: Option<String>,
+        amount_msat: u64,
+    ) -> Result<BearerQuote, LicashError> {
+        bearers::quote(&self.wallet, hub.as_deref(), amount_msat)
     }
 
     /// Make a bearer note of `amount_msat`: money in text, taken by whoever

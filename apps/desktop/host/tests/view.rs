@@ -803,6 +803,8 @@ fn the_host_answers_the_bearer_calls_as_the_other_hosts_do() {
     answered(&host, "create", json!({"network": "regtest"}));
     assert_eq!(answered(&host, "bearers", Value::Null), json!([]));
     assert_eq!(answered(&host, "check_bearers", Value::Null), json!([]));
+    let quoted = host.call("quote_bearer", json!({"hub": null, "amount_msat": 1_000}));
+    assert_eq!(quoted.unwrap_err()["kind"], "invalid");
     let made = host.call("make_bearer", json!({"hub": null, "amount_msat": 1_000}));
     assert_eq!(made.unwrap_err()["kind"], "invalid");
     let taken = host.call("take_bearer", json!({"text": "licash1...", "trust": false}));

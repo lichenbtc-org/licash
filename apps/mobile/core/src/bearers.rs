@@ -176,6 +176,49 @@ pub fn scanned<T: Transport>(
     })
 }
 
+/// What making a bearer note costs ([`quote`]).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
+pub struct BearerQuote {
+    /// The hub's URL the note would be made at.
+    pub hub: String,
+    /// What making it charges, on top of its amount.
+    pub fee_msat: u64,
+    /// What taking it costs whoever takes it, at this hub's terms now: its
+    /// whole amount if that is no more than the fee (taking it is then
+    /// refused, nothing can be paid out of it).
+    pub take_fee_msat: u64,
+}
+
+/// The hub to make a bearer note at: `hub` if named, else where the wallet
+/// holds most notes.
+fn hub_of<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    hub: Option<&str>,
+) -> Result<String, LicashError> {
+    match hub.map(str::trim).filter(|h| !h.is_empty()) {
+        Some(hub) => Ok(hub.to_owned()),
+        None => richest_hub(wallet),
+    }
+}
+
+/// What making a bearer note of `amount_msat` at `hub` costs, as [`make`]
+/// charges it, asking no hub. Exact unless the wallet's notes change
+/// before it is made (another payment) or the hub's agreed fees do. No
+/// amount is too small to make.
+pub fn quote<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    hub: Option<&str>,
+    amount_msat: u64,
+) -> Result<BearerQuote, LicashError> {
+    let quote = wallet.quote_bearer(&hub_of(wallet, hub)?, Msat::from_msat(amount_msat))?;
+    Ok(BearerQuote {
+        hub: quote.url,
+        fee_msat: quote.fee.msat(),
+        take_fee_msat: quote.take_fee.msat(),
+    })
+}
+
 /// Make a bearer note of `amount_msat` at `hub`: where the wallet holds
 /// most notes if none is named.
 pub async fn make<T: Transport>(
@@ -183,10 +226,7 @@ pub async fn make<T: Transport>(
     hub: Option<&str>,
     amount_msat: u64,
 ) -> Result<BearerItem, LicashError> {
-    let hub = match hub.map(str::trim).filter(|h| !h.is_empty()) {
-        Some(hub) => hub.to_owned(),
-        None => richest_hub(wallet)?,
-    };
+    let hub = hub_of(wallet, hub)?;
     Ok(item(
         wallet
             .make_bearer(&hub, Msat::from_msat(amount_msat))
