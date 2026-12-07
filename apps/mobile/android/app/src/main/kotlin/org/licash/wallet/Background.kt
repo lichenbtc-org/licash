@@ -15,6 +15,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -145,13 +146,20 @@ class Notifier(private val context: Context) {
 
 /**
  * Keeps the engine at work while a payment is under way, or while it
- * catches up with Bitcoin, until neither: catching up for an hour at most.
+ * catches up with Bitcoin, until neither: catching up for an hour at most,
+ * the phone kept awake meanwhile.
  * Started only while the app is in sight, as Android requires; stopped by
  * Android after 6 hours a day since Android 15.
  */
 class WatchService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var watching: Job? = null
+
+    /**
+     * Held while catching up, at most [CATCH_UP_MS]: the screen off, the
+     * phone would sleep between rounds, the download halted.
+     */
+    private var awake: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -174,6 +182,7 @@ class WatchService : Service() {
             running = true
             engine.keep(true)
             AppLog.info(if (engine.ui.value.watch == Watch.NOW) "watching payments under way" else "catching up out of sight")
+            if (behind(engine.ui.value)) stayAwake()
             watching = scope.launch {
                 val began = SystemClock.elapsedRealtime()
                 var shown: String? = null
@@ -190,6 +199,8 @@ class WatchService : Service() {
                         }
                         // A light client that cannot catch up does not keep it at work for ever.
                         val catching = behind(ui) && SystemClock.elapsedRealtime() - began < CATCH_UP_MS
+                        // Caught up: payments under way wait for blocks, asleep between.
+                        if (!catching) letSleep()
                         ui.watch != Watch.NOW && !catching
                     }
                 }
@@ -206,7 +217,24 @@ class WatchService : Service() {
         stopSelf()
     }
 
+    private fun stayAwake() {
+        if (awake != null) return
+        val power = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        awake = runCatching {
+            power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "licash:catching-up").apply {
+                setReferenceCounted(false)
+                acquire(CATCH_UP_MS)
+            }
+        }.onFailure { AppLog.warn("keeping awake to catch up", it) }.getOrNull()
+    }
+
+    private fun letSleep() {
+        awake?.let { if (it.isHeld) runCatching { it.release() } }
+        awake = null
+    }
+
     override fun onDestroy() {
+        letSleep()
         if (watching != null) (application as LicashApp).engine.keep(false)
         scope.cancel()
         running = false

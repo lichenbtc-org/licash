@@ -11,12 +11,15 @@ import org.licash.core.ContractExit
 import org.licash.core.ContractState
 import org.licash.core.ExitStep
 import org.licash.core.Details
+import org.licash.core.Hub
 import org.licash.core.Kind
 import org.licash.core.LockStep
 import org.licash.core.Onchain
 import org.licash.core.PayoutSteps
+import org.licash.core.Rate
 import org.licash.core.Recovery
 import org.licash.core.RecoveryStage
+import org.licash.core.Scan
 import org.licash.core.State
 
 class WatchTest {
@@ -42,6 +45,30 @@ class WatchTest {
         payment = if (paid) Onchain(txid = "t", fee = null, height = null, confirmations = 0u) else null,
         depth = null, fundBy = null, timeout = null, refund = null,
     )
+
+    @Test
+    fun catching_up_far_behind_keeps_at_work_out_of_sight_at_once_a_short_one_after_a_while() {
+        val synced = ChainStatus(height = 1_000, synced = true, peerHeight = 1_000)
+        val hub = Hub(
+            url = "https://hub.example", feeBaseMsat = 0uL, feePpm = 0uL, feeOutputMsat = 0uL, deposits = null,
+            silent = false, mailbox = false, lockFee = Rate(0uL, 0uL), refundFee = Rate(0uL, 0uL), depositFee = null,
+            contracts = null,
+        )
+        fun scan(next: UInt) = Scan(from = 0u, next = next, height = 1_000u, tweaks = true, found = 0u, foundValue = 0uL)
+        // Caught up: never.
+        val caught = Ui(chain = synced, hubs = listOf(hub), scan = scan(1_001u))
+        assertFalse(catchUpOutOfSight(caught, CATCH_UP_AFTER_MS))
+        // A few blocks behind: only once behind a while.
+        val few = caught.copy(scan = scan(990u))
+        assertFalse(catchUpOutOfSight(few, 0))
+        assertTrue(catchUpOutOfSight(few, CATCH_UP_AFTER_MS))
+        // A first start: headers imported, or many to download or look in, at once.
+        assertTrue(catchUpOutOfSight(Ui(chain = ChainStatus(importing = 3)), 0))
+        assertTrue(catchUpOutOfSight(Ui(chain = ChainStatus(height = 10, peerHeight = 1_000)), 0))
+        assertTrue(catchUpOutOfSight(caught.copy(scan = scan(10u)), 0))
+        // Unsynced, its peers' height unknown yet: after a while.
+        assertFalse(catchUpOutOfSight(Ui(chain = ChainStatus(height = 10)), 0))
+    }
 
     @Test
     fun nothing_under_way_is_not_watched() {

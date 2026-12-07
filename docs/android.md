@@ -330,10 +330,15 @@ service; it stops once nothing is left to do, or when what is left is
 beyond the fee authority. Apart from it, a job every 4 hours or so while
 the phone rests (idle, with a network) syncs a round with Bitcoin, so coins
 paid to the wallet are found without opening the app. Behind Bitcoin in
-sight for more than 15 seconds (a first start, or days away), the app
-starts its foreground service, so catching up continues should she leave
-it: its notification shows the step and how far, and it stops once caught
-up, or after an hour. History shows each
+sight for more than 15 seconds, or at once when far behind (headers being
+imported, or more than 144 blocks to download or look in: a first start,
+or days away), the app starts its foreground service, so catching up
+continues should she leave it: its notification shows the step and how
+far, and it stops once caught up, or after an hour. This is checked every
+second in sight, apart from the sync rounds, since Android lets the
+service start only then. While catching up, the service holds a partial
+wake lock (an hour at most) so the download does not halt with the screen
+off. History shows each
 remint as "Optimized notes",
 its fee alone, and in advanced mode how many notes went in and how many it
 keeps; the drawing of any line's notes says how many went in and out and

@@ -74,6 +74,27 @@ internal fun behind(ui: Ui): Boolean {
     return scan.next <= scan.height
 }
 
+/** Blocks behind past which catching up is long, a first start or days away: about a day. */
+internal const val FAR_BEHIND = 144
+
+/** Behind Bitcoin for a while in sight, after which the service keeps catching up out of sight. */
+internal const val CATCH_UP_AFTER_MS = 15_000L
+
+/**
+ * Whether the service should keep catching up, should she leave the app:
+ * behind for [CATCH_UP_AFTER_MS] in sight (`behindMs`), or at once if it is
+ * far behind, headers imported, or many blocks to download or look in. A
+ * catch-up of seconds shows none.
+ */
+internal fun catchUpOutOfSight(ui: Ui, behindMs: Long): Boolean {
+    if (!behind(ui)) return false
+    if (behindMs >= CATCH_UP_AFTER_MS) return true
+    val chain = ui.chain
+    val downloading = chain.importing >= 0 || chain.peerHeight - chain.height > FAR_BEHIND
+    val looking = ui.scan?.let { it.height.toLong() - it.next.toLong() > FAR_BEHIND } ?: false
+    return downloading || looking
+}
+
 /** A forced close's stages from the hub's answer until paid: kept at work, the hub's proof to check and challenge in time. */
 internal val DISPUTED = setOf(
     RecoveryStage.ANSWERED,

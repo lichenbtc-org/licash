@@ -437,6 +437,12 @@ class Engine(context: Context) {
             loop()
         }
         scope.launch {
+            while (true) {
+                if (foreground) keepCatchingUp()
+                delay(CATCH_UP_POLL_MS)
+            }
+        }
+        scope.launch {
             // A protection being set up, in sight: its step, how long it
             // has taken and its speed kept current between rounds.
             while (true) {
@@ -619,18 +625,22 @@ class Engine(context: Context) {
     private var behindSince: Long? = null
 
     /**
-     * Behind Bitcoin in sight for a while, as on a first start or after
-     * days away: the service keeps catching up should she leave the app,
-     * its progress in its notification. A catch-up of seconds shows none.
+     * Behind Bitcoin in sight for a while, or far behind, as on a first
+     * start or after days away: the service keeps catching up should she
+     * leave the app, its progress in its notification ([catchUpOutOfSight]).
+     * Looked at every second in sight, apart from the rounds: a round may
+     * scan for minutes, and Android lets the service start only while the
+     * app is in sight. Called from that one loop only.
      */
     private fun keepCatchingUp() {
-        if (!behind(state.value)) {
+        val ui = state.value
+        if (!behind(ui)) {
             behindSince = null
             return
         }
         val now = SystemClock.elapsedRealtime()
         val since = behindSince ?: now.also { behindSince = it }
-        if (now - since >= CATCH_UP_AFTER_MS) WatchService.start(app)
+        if (catchUpOutOfSight(ui, now - since)) WatchService.start(app)
     }
 
     /*
@@ -815,7 +825,6 @@ class Engine(context: Context) {
                 }
                 prefetchQuotes()
                 if (state.value.chain.synced) rounds.update { it + 1 }
-                if (foreground) keepCatchingUp()
                 autoBackup()
             }
             // Out of sight, what is watched waits for blocks: no hurry,
@@ -2583,9 +2592,8 @@ class Engine(context: Context) {
         /** How long a wait for pushed mail lasts at most: one on a wallet since replaced ends by then. */
         private const val PUSH_WAIT_S = 20u
         private const val AWAY_MS = 60_000L
-        private const val CATCH_UP_AFTER_MS = 15_000L
 
-        /** How often a step waiting to catch up with Bitcoin looks again ([caughtUp]). */
+        /** How often a step waiting to catch up with Bitcoin looks again ([caughtUp], [keepCatchingUp]). */
         private const val CATCH_UP_POLL_MS = 1_000L
         private const val BACKUP_REST_MS = 30_000L
         private const val BACKUP_MOST_MS = 5 * 60_000L
