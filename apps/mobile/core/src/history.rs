@@ -71,9 +71,9 @@ pub fn history<T: Transport>(
         .iter()
         .filter_map(|b| Some((b.paid.as_deref()?, b)))
         .collect();
-    let sweeps: HashMap<&str, bool> = bearers
+    let sweeps: HashMap<&str, &Bearer> = bearers
         .iter()
-        .filter_map(|b| Some((b.swept.as_deref()?, b.made)))
+        .filter_map(|b| Some((b.swept.as_deref()?, b)))
         .collect();
     let sends = wallet
         .sends()?
@@ -120,7 +120,7 @@ pub fn history<T: Transport>(
     history.extend(receipts.map(|r| {
         let line = received_activity(&r, notes.get(&r.id));
         match sweeps.get(r.id.as_str()) {
-            Some(made) => swept_activity(line, *made),
+            Some(bearer) => swept_activity(line, bearer),
             None => line,
         }
     }));
@@ -736,14 +736,19 @@ fn bearer_state(bearer: &Bearer) -> (State, String) {
     }
 }
 
-/// `line`, the receipt of a sweep of a bearer note, marked as one: made
-/// here and recovered, or taken from someone.
-pub fn swept_activity(mut line: Activity, made: bool) -> Activity {
-    let memo = if made {
+/// `line`, the receipt of a sweep of `bearer`, marked as one (made here and
+/// recovered, or taken from someone) and told as a payment is: the note's
+/// amount, and what taking it cost as the fee, so that the amount less the
+/// fee is what reached the balance.
+pub fn swept_activity(mut line: Activity, bearer: &Bearer) -> Activity {
+    let memo = if bearer.made {
         BEARER_TAKEN_BACK_MEMO
     } else {
         BEARER_MEMO
     };
+    let face = bearer.amount.msat().max(line.amount_msat);
+    line.fee_msat = face - line.amount_msat;
+    line.amount_msat = face;
     line.memo = Some(memo.into());
     line
 }

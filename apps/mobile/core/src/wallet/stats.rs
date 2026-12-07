@@ -495,7 +495,12 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
         // Her own coin's, back as notes: no payment.
         Kind::Funded => return None,
         Kind::Received if records.own.contains(&line.id) => return None,
-        Kind::Received => event.flow = Flow::Received,
+        // What reached the balance, as every receipt's amount: a bearer
+        // note's line says its amount, and its fee what taking it cost.
+        Kind::Received => {
+            event.flow = Flow::Received;
+            event.amount_msat = line.amount_msat.saturating_sub(settled);
+        }
         Kind::Invoice => {
             event.flow = Flow::Received;
             event.way = Way::Lightning;

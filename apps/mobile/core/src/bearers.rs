@@ -207,7 +207,10 @@ fn richest_hub<T: Transport>(wallet: &licash_wallet::Wallet<T>) -> Result<String
 }
 
 /// Take the bearer note `text`: under a hub trusted, or any if `trust`,
-/// which it then is. The line of the notes it brought.
+/// which it then is. The line of the notes it brought: the note's amount,
+/// and what taking it cost as the fee (as [`Scanned::Bearer`] said it
+/// would, if the hub's terms did not change), the balance up by the amount
+/// less the fee.
 pub async fn take<T: Transport>(
     wallet: &licash_wallet::Wallet<T>,
     text: &str,
@@ -223,11 +226,12 @@ pub async fn take<T: Transport>(
     };
     Ok(swept_activity(
         received_activity(&taken.received, None),
-        taken.bearer.made,
+        &taken.bearer,
     ))
 }
 
-/// Recover the bearer note `id` this wallet made: never done by itself.
+/// Recover the bearer note `id` this wallet made: never done by itself. The
+/// line is as [`take`]'s.
 pub async fn recover<T: Transport>(
     wallet: &licash_wallet::Wallet<T>,
     id: &str,
@@ -235,7 +239,7 @@ pub async fn recover<T: Transport>(
     let taken = wallet.recover_bearer(id.trim()).await?;
     Ok(swept_activity(
         received_activity(&taken.received, None),
-        taken.bearer.made,
+        &taken.bearer,
     ))
 }
 

@@ -2090,6 +2090,7 @@ fn a_phone_makes_bearer_notes_others_take_and_it_recovers_the_rest() {
     );
     assert!(trusted && fee_msat.is_some() && made_here && again == text);
     assert_eq!(state, Some(BearerStatus::Waiting));
+    let said_fee = fee_msat.unwrap();
     // Another wallet knows nothing of it; one not trusting its hub says so.
     let bob = net.wallet("bob", net.height());
     let carol = Wallet::create(net.dir("carol"), Network::Regtest, net.height(), None).unwrap();
@@ -2118,11 +2119,37 @@ fn a_phone_makes_bearer_notes_others_take_and_it_recovers_the_rest() {
         .iter()
         .all(|b| b.state == BearerStatus::Waiting && b.checked_at.is_some()));
 
-    // Bob takes the first, less the hub's fee; it is gone for anyone else.
+    // Bob takes the first; it is gone for anyone else. His line is the
+    // note's amount, with what taking it cost as its fee, which the scan
+    // said before: the balance rose by the amount less the fee.
+    let seen = bob.scanned(text.clone()).unwrap();
+    let Scanned::Bearer {
+        amount_msat: seen_amount,
+        fee_msat: Some(seen_fee),
+        ..
+    } = seen
+    else {
+        panic!("not a bearer note with a fee: {seen:?}")
+    };
+    assert_eq!((seen_amount, seen_fee), (1_234_567, said_fee));
     let taken = bob.take_bearer(read, false).unwrap();
     assert_eq!((taken.kind, taken.state), (Kind::Received, State::Done));
-    assert!(taken.amount_msat < 1_234_567 && taken.amount_msat > 1_200_000);
-    assert_eq!(notes(&bob), taken.amount_msat);
+    assert_eq!(
+        (taken.amount_msat, taken.fee_msat),
+        (1_234_567, seen_fee),
+        "{taken:?}"
+    );
+    assert!(taken.fee_msat > 0 && taken.fee_msat < 34_567);
+    assert_eq!(notes(&bob), taken.amount_msat - taken.fee_msat);
+    // The history says the same, and so do the statistics: what came is
+    // the balance's rise, the fee beside it.
+    assert_eq!(bob.history().unwrap(), vec![taken.clone()]);
+    let events = bob.stats(light.clone()).unwrap().events;
+    let came = events.iter().find(|e| e.id == taken.id).unwrap();
+    assert_eq!(
+        (came.amount_msat, came.fee_msat),
+        (notes(&bob), taken.fee_msat)
+    );
     assert!(matches!(
         bob.take_bearer(text.clone(), false),
         Err(LicashError::BearerClaimed)
@@ -2167,7 +2194,8 @@ fn a_phone_makes_bearer_notes_others_take_and_it_recovers_the_rest() {
     let before = notes(&alice);
     let back = alice.recover_bearer(third.id.clone()).unwrap();
     assert_eq!(back.kind, Kind::Received);
-    assert_eq!(notes(&alice), before + back.amount_msat);
+    assert_eq!(notes(&alice), before + back.amount_msat - back.fee_msat);
+    assert_eq!(back.amount_msat, 200_000);
     let list = alice.bearers().unwrap();
     let recovered = list.iter().find(|b| b.id == third.id).unwrap();
     assert_eq!(recovered.state, BearerStatus::TakenBack);
@@ -2260,6 +2288,8 @@ fn bearer_notes_show_in_the_history_as_such_and_not_as_sent_or_received_alone() 
     assert_eq!(returned.len(), 1, "{history:?}");
     assert_eq!(returned[0].amount_msat, 200_000);
     assert!(history.iter().any(|a| a == &back));
+    assert_eq!(back.amount_msat, 200_000);
+    assert!(back.fee_msat > 0);
     assert_eq!(history.iter().filter(|a| a.kind == Kind::Bearer).count(), 2);
     assert_eq!(sent_before(&alice), before);
     // The JSON key of the kind.

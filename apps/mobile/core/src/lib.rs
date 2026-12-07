@@ -1176,10 +1176,17 @@ pub enum Scanned {
     /// of the amount chosen ([`Wallet::lnurl_invoice`]), paid as any.
     Lnurl { payee: String },
     /// A bearer note: money in text, to take ([`Wallet::take_bearer`]) if
-    /// the wallet trusts its `hub` (or the owner agrees to trust it), the
-    /// hub's fee `fee_msat` at most on top if trusted. `made_here` if this
-    /// wallet made it, taking it then recovering it; `state` as it stands
-    /// if the wallet knows it. `text` is the note, as to take it.
+    /// the wallet trusts its `hub` (or the owner agrees to trust it).
+    /// `amount_msat` is the note's face value, the amount whoever takes it
+    /// sees; taking it costs `fee_msat` if the wallet trusts the hub (none
+    /// if not: shown once the hub is added), exactly what the sweep works
+    /// out of the note's notes and the hub's terms the wallet holds, so
+    /// the balance rises by `amount_msat` less `fee_msat`; a hub that
+    /// changes its terms before the taking charges what they say then. The
+    /// line the taking returns carries the same amount and the fee it
+    /// charged. `made_here` if this wallet made it, taking it then
+    /// recovering it; `state` as it stands if the wallet knows it. `text`
+    /// is the note, as to take it.
     Bearer {
         id: String,
         amount_msat: u64,
@@ -1441,7 +1448,9 @@ pub enum Kind {
     /// [`BEARER_TAKEN_BACK`]); failed, `detail` why, if making it failed.
     /// The sweep that brings one back, or that takes another's, is a
     /// [`Kind::Received`] line whose `memo` is [`BEARER_MEMO`] (or
-    /// [`BEARER_TAKEN_BACK_MEMO`] for one made here).
+    /// [`BEARER_TAKEN_BACK_MEMO`] for one made here): its `amount` the
+    /// note's, its `fee` what taking it cost (the hub's, and what its notes
+    /// left unswept), so the balance rose by `amount` less `fee`.
     Bearer,
 }
 
