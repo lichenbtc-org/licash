@@ -80,10 +80,14 @@ const ALL: [&str; 31] = [
 /// as one step, or by what holds the vaults' own guard, so that two drivers
 /// never run at once.
 /// `recover_closes` reads blocks for as long as the chain source takes.
+/// `contracts` is a read with no await point: the one thread answers it
+/// between the steps of whatever holds the lock, so that the view follows an
+/// opening while a round waits on the network.
 pub fn runs_free(method: &str) -> bool {
     matches!(
         method,
-        "open_contract"
+        "contracts"
+            | "open_contract"
             | "open_chosen_contract"
             | "close_contract"
             | "force_close_contract"
@@ -631,11 +635,12 @@ mod tests {
             "give_up_recovery",
             "drive_exits",
             "recover_closes",
+            // A read with no await: answered between a round's steps.
+            "contracts",
         ] {
             assert!(runs_free(method) && is_call(method), "{method}");
         }
         for method in [
-            "contracts",
             "contract_quote",
             "contract_safety",
             "exit_consent",

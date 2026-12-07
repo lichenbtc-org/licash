@@ -9,8 +9,8 @@
 //
 // While the first vault is opened, the wallet's worker is looked at once a
 // second (`probeWorker`): how long its event loop is held, and how long a
-// cheap call (`balance`) takes. Both are always printed, with each wait over
-// a second.
+// cheap call (`balance`) and the vaults' list (`contracts`, which the progress
+// screen polls) take. All are always printed, with each wait over a second.
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { ESPLORA, serveEsplora } from "../esplora";
@@ -184,7 +184,7 @@ async function openedVault(page: Page, reload: boolean) {
 
   // Meanwhile a cheap call answered within seconds, and the worker's event loop was never blocked for long.
   const looked = await probe.stop();
-  test.info().annotations.push({ type: "worker", description: `blocked at most ${looked.gap} ms, a cheap call took at most ${looked.call} ms, in ${looked.samples} looks` });
+  test.info().annotations.push({ type: "worker", description: `blocked at most ${looked.gap} ms, a cheap call took at most ${looked.call} ms, the vaults' list at most ${looked.contracts} ms, in ${looked.samples} looks` });
   console.log(`worker responsiveness during the opening: ${JSON.stringify(looked)}`);
   expect(looked.samples, "the worker was looked at").toBeGreaterThan(10);
   // The freezes this guards against held a call for the 90 s a vault call waits for the driver. Under a loaded
@@ -192,6 +192,7 @@ async function openedVault(page: Page, reload: boolean) {
   // (5 s) is asked for only with LICASH_E2E_STRICT_TIMING=1.
   const most = process.env.LICASH_E2E_STRICT_TIMING === "1" ? 5_000 : 60_000;
   expect(looked.call, `a cheap call took ${looked.call} ms at most, of ${most} ms`).toBeLessThan(most);
+  expect(looked.contracts, `the vaults' list took ${looked.contracts} ms at most, of ${most} ms`).toBeLessThan(most);
 }
 
 test("a vault is opened in the background, shows on its hub's page, and is closed with the hub", async ({ browser }) => {

@@ -69,6 +69,8 @@ export interface Responsiveness {
   gap: number;
   /** The longest a cheap call of the wallet (`balance`) took to answer, its lock waited for included. */
   call: number;
+  /** The longest the vaults' list (`contracts`, which the progress screen polls) took to answer: it runs without the wallet's lock. */
+  contracts: number;
   samples: number;
   /** Each wait over a second: when (ms since the probe began), how long, and what the vault's card said once it was over. */
   long: { at: number; ms: number; what: string; step: string }[];
@@ -77,7 +79,8 @@ export interface Responsiveness {
 /**
  * Look at the wallet's worker once a second, until stopped: how long it takes
  * to run a trivial script (its event loop blocked by synchronous work shows
- * as a long wait) and to answer a cheap call of the wallet. The worker is
+ * as a long wait) and to answer a cheap call of the wallet and the vaults'
+ * list. The worker is
  * found again each look, as a reload makes another; a look that finds none, or
  * a wallet locked, is skipped.
  */
@@ -100,7 +103,7 @@ export async function workerCall(page: Page, method: string, args: object = {}):
 
 export function probeWorker(page: Page): { stop: () => Promise<Responsiveness> } {
   let running = true;
-  const found: Responsiveness = { gap: 0, call: 0, samples: 0, long: [] };
+  const found: Responsiveness = { gap: 0, call: 0, contracts: 0, samples: 0, long: [] };
   const began = Date.now();
   const stepOf = async () => {
     const step = page.getByTestId("contract-step");
@@ -126,6 +129,16 @@ export function probeWorker(page: Page): { stop: () => Promise<Responsiveness> }
           const call = Date.now() - start;
           found.call = Math.max(found.call, call);
           if (call > 1_000) found.long.push({ at: start - began, ms: call, what: "balance", step: await stepOf() });
+          start = Date.now();
+          await worker.evaluate(async () => {
+            const wallet: { call(method: string, args: object): Promise<unknown> } = await import(
+              new URL("/licash_web.js", self.location.origin).href
+            );
+            await wallet.call("contracts", {});
+          });
+          const contracts = Date.now() - start;
+          found.contracts = Math.max(found.contracts, contracts);
+          if (contracts > 1_000) found.long.push({ at: start - began, ms: contracts, what: "contracts", step: await stepOf() });
           found.samples++;
         } catch {
           // A worker ended by a reload, or a wallet not open: looked at again.
