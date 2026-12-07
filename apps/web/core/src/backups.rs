@@ -289,8 +289,18 @@ fn reattached(
     Ok(db)
 }
 
+/// What a backup holding contracts is refused with: [`verified`] produces
+/// these, and [`find`] matches them by value (not by their wording) to say
+/// them instead of passing over the backup for an older one.
+const HOLDS_CONTRACTS_IN_FILES: &str = "this backup holds contracts kept in files of an older version of the app, which the web wallet cannot restore: restore it in the Android or desktop app";
+const HOLDS_CONTRACTS_NOT_RUN: &str = "this backup holds contracts, which the web wallet cannot run: restore it in the Android or desktop app";
+
+fn holds_contracts(reason: &str) -> bool {
+    reason == HOLDS_CONTRACTS_IN_FILES || reason == HOLDS_CONTRACTS_NOT_RUN
+}
+
 /// A wallet's `files` apart from where they came from: of `network`, the
-/// wallet of `seed`, holding no vault this build cannot run, and its database
+/// wallet of `seed`, holding no contract this build cannot run, and its database
 /// readable and sound. The scratch holds the database.
 fn verified(
     scratch: &impl Scratch,
@@ -303,9 +313,7 @@ fn verified(
         .keys()
         .any(|name| name == "contracts-change" || name.starts_with("contracts/"))
     {
-        return Err(Failure::invalid(
-            "this backup holds vaults kept in files of an older version of the app, which the web wallet cannot restore: restore it in the Android or desktop app",
-        ));
+        return Err(Failure::invalid(HOLDS_CONTRACTS_IN_FILES));
     }
     let c = scratch.open(&files["wallet.sqlite"])?;
     let sound: String = c
@@ -349,9 +357,7 @@ fn verified(
             .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
             .map_err(invalid)?;
         if held > 0 {
-            return Err(Failure::invalid(
-                "this backup holds vaults, which the web wallet cannot run: restore it in the Android or desktop app",
-            ));
+            return Err(Failure::invalid(HOLDS_CONTRACTS_NOT_RUN));
         }
     }
     Ok(())
@@ -385,8 +391,8 @@ pub fn find(
                     writers: u32::try_from(writers.len()).unwrap_or(u32::MAX),
                 }))
             }
-            // Vaults are said, not passed over for an older backup that has none.
-            Err(Failure::Invalid { reason }) if reason.contains("vaults") => {
+            // Contracts are said, not passed over for an older backup that has none.
+            Err(Failure::Invalid { reason }) if holds_contracts(&reason) => {
                 return Err(Failure::invalid(reason))
             }
             Err(_) => newer_unusable += 1,
@@ -726,7 +732,7 @@ mod tests {
         assert!(restore_bundle(&scratch(), &STANDARD.encode(bundle))
             .unwrap_err()
             .to_string()
-            .contains("holds vaults"));
+            .contains("holds contracts"));
         let files = vec![("wallet.sqlite".to_owned(), held)];
         let plain = snapshot::pack(&files, NETWORK, 3, 9, Vec::new()).unwrap();
         let sealed = Keys::of(&SEED, NETWORK)
@@ -737,7 +743,7 @@ mod tests {
             base64: STANDARD.encode(sealed),
         }];
         let said = find(&scratch(), &vault, &SEED, NETWORK).unwrap_err();
-        assert!(said.to_string().contains("holds vaults"), "{said}");
+        assert!(said.to_string().contains("holds contracts"), "{said}");
         assert!(restore(&scratch(), &vault, &SEED, NETWORK, 3).is_err());
     }
 
@@ -785,7 +791,7 @@ mod tests {
         assert!(restore_bundle(&scratch(), &change)
             .unwrap_err()
             .to_string()
-            .contains("holds vaults"));
+            .contains("holds contracts"));
         let elsewhere = bundle(&[("wallet.sqlite".to_owned(), database(false))]);
         assert!(restore_bundle(&scratch(), &elsewhere)
             .unwrap_err()
@@ -847,7 +853,45 @@ mod tests {
             (format!("contracts/{id}/1-0"), b"instance".to_vec()),
         ];
         let said = find(&scratch(), &[staged(&kept, Vec::new())], &SEED, NETWORK).unwrap_err();
-        assert!(said.to_string().contains("holds vaults"), "{said}");
+        assert!(said.to_string().contains("holds contracts"), "{said}");
+    }
+
+    /// A newer backup holding contracts is said, whatever its wording: it is
+    /// not passed over for an older backup that restores whole.
+    #[test]
+    fn a_newer_backup_holding_contracts_is_said_not_passed_over_for_an_older_one() {
+        let wallet = ("wallet.sqlite".to_owned(), database(true));
+        let sealed = |generation: u64, files: &[(String, Vec<u8>)]| {
+            let plain = snapshot::pack(files, NETWORK, generation, 9, Vec::new()).unwrap();
+            let sealed = Keys::of(&SEED, NETWORK)
+                .seal_with(
+                    SNAPSHOT,
+                    generation,
+                    [1; 4],
+                    [generation as u8; NONCE],
+                    &plain,
+                )
+                .unwrap();
+            Staged {
+                name: format!("s{generation}.lcb"),
+                base64: STANDARD.encode(sealed),
+            }
+        };
+        let older = sealed(5, std::slice::from_ref(&wallet));
+        let newer = sealed(
+            6,
+            &[
+                wallet,
+                (
+                    "contracts/".to_owned() + &"ab".repeat(32) + "/1-0",
+                    b"x".to_vec(),
+                ),
+            ],
+        );
+        let found = find(&scratch(), std::slice::from_ref(&older), &SEED, NETWORK).unwrap();
+        assert_eq!(found.map(|f| f.generation), Some(5));
+        let said = find(&scratch(), &[older, newer], &SEED, NETWORK).unwrap_err();
+        assert!(holds_contracts(&said.to_string()), "{said}");
     }
 
     /// With the `vaults` feature: the wallet's database holding a vault

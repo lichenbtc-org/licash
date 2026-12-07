@@ -68,22 +68,22 @@ pub fn check(gates: &Gates) -> Result<(), Failure> {
     let refuse = |reason: &str| Err(Failure::invalid(reason));
     if !gates.opfs {
         return refuse(
-            "vaults need the browser's private file system: this wallet is kept in memory, \
-             and a reload would lose a vault being opened",
+            "contracts need the browser's private file system: this wallet is kept in memory, \
+             and a reload would lose a contract being opened",
         );
     }
     if !gates.chain {
         return refuse("no chain source: name one in the settings");
     }
     if !gates.locks {
-        return refuse("this browser has no Web Locks: a second tab could drive the same vault");
+        return refuse("this browser has no Web Locks: a second tab could drive the same contract");
     }
     if !gates.persisted && !gates.risk_accepted {
         // Its own kind, `storage_not_kept`, which the view asks the person
         // about, and calls again with the risk accepted.
         return Err(Failure::storage_not_kept(
             "storage_not_kept: the browser has not promised to keep this wallet's data, which \
-             a vault is watched from",
+             a contract is watched from",
         ));
     }
     Ok(())
@@ -154,7 +154,7 @@ fn failed(e: anyhow::Error) -> Failure {
 
 fn busy() -> Failure {
     Failure::Pending {
-        reason: "a vault is being opened or carried on: wait for it".into(),
+        reason: "a contract is being opened or carried on: wait for it".into(),
     }
 }
 
@@ -165,7 +165,7 @@ fn busy() -> Failure {
 const DRIVING_WAIT: Duration = Duration::from_secs(90);
 
 /// What the Bitcoin row says of vaults that nothing watches.
-const NOT_WATCHED: &str = "Vaults aren't watched: no chain source";
+const NOT_WATCHED: &str = "Contracts aren't watched: no chain source";
 
 /// Whether the wallet's file `path` holds a contract, or a forced close,
 /// that is not over at `tip` (0 where it is not known: none is then over by
@@ -736,7 +736,7 @@ mod background {
                     .unless_urgent(holder::resume(&wallet, &chain, wallet.path()))
                     .await;
                 if let Some(Err(e)) = resumed {
-                    trouble = trouble.or(Some(format!("vaults not carried on: {e:#}")));
+                    trouble = trouble.or(Some(format!("contracts not carried on: {e:#}")));
                 }
                 *this.trouble.borrow_mut() = trouble;
             });
@@ -1063,7 +1063,7 @@ mod tests {
         vaults.unwatched(&wallet);
         assert_eq!(
             vaults.trouble().as_deref(),
-            Some("Vaults aren't watched: no chain source")
+            Some("Contracts aren't watched: no chain source")
         );
         // Past its close (block 500), nothing is left to carry on.
         vaults.saw(&wallet, 600);

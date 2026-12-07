@@ -786,7 +786,7 @@ impl Host {
             let mut background = lock(&self.background);
             if background.contracting {
                 return Err(LicashError::Invalid {
-                    reason: "a vault is being opened or carried on: wait for it".into(),
+                    reason: "a contract is being opened or carried on: wait for it".into(),
                 });
             }
             background.contracting = true;

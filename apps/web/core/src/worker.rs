@@ -1298,7 +1298,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         let opfs = matches!(storage_mode()?.as_ref(), Storage::Opfs(_));
         let (value, changes) = crate::vault::call(w()?, base, providers(), opfs, method, args)
             .await
-            .expect("a vault call")?;
+            .expect("a contract call")?;
         if changes {
             changed();
         }

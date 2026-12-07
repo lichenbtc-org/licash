@@ -78,7 +78,7 @@ fn approved<T: Transport>(
     _: &licash_api::Fees,
 ) -> Result<(), Failure> {
     Err(Failure::invalid(
-        "this build keeps no vaults, so no fees were agreed",
+        "this build keeps no contracts, so no fees were agreed",
     ))
 }
 

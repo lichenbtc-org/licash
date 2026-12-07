@@ -354,7 +354,7 @@ where
     T: Transport + 'static,
     C: holder::Chain + Send + Sync + 'static,
 {
-    Err(Failure::invalid("vaults open in a browser's worker"))
+    Err(Failure::invalid("contracts open in a browser's worker"))
 }
 
 #[cfg(test)]

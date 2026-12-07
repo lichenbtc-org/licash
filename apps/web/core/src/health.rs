@@ -131,7 +131,7 @@ impl Health {
                 (None, _) if self.vaults.is_some() => (
                     Reach::Trying,
                     format!(
-                        "Carrying on vaults: {}",
+                        "Carrying on contracts: {}",
                         self.vaults.as_deref().unwrap_or_default()
                     ),
                 ),
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn a_vault_not_carried_on_is_said_on_bitcoins_row_and_below_what_the_scan_says_is_down() {
         let mut health = Health {
-            vaults: Some("vaults not carried on: a hub not answering".into()),
+            vaults: Some("contracts not carried on: a hub not answering".into()),
             ..Health::default()
         };
         let row = |health: &Health, scan| health.connections(&[], Some(Bitcoin { scan })).remove(0);
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(shown.state, Reach::Trying);
         assert_eq!(
             shown.detail,
-            "Carrying on vaults: vaults not carried on: a hub not answering"
+            "Carrying on contracts: contracts not carried on: a hub not answering"
         );
         // Below a payout's follow, and what the scan says is down.
         health.follow = Some("a block not served".into());
