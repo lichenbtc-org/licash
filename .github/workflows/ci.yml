@@ -1256,10 +1256,13 @@ jobs:
             --out "$APK" aligned.apk
           rm "$RUNNER_TEMP/release.p12"
           "$tools/apksigner" verify --print-certs "$APK" | tee certs.txt
-          certificate=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' certs.txt)
+          # Each signature's certificate, however apksigner names its scheme
+          # ("Signer #1" for v1/v2, "V3.0 Signer" when it signs v3 alone):
+          # one, the published app's.
+          certificate=$(sed -n 's/^.*Signer.* certificate SHA-256 digest: //p' certs.txt | sort -u | paste -sd ' ')
           rm certs.txt
           if [ "$certificate" != "$ANDROID_CERTIFICATE" ]; then
-            echo "::error::Signed with $certificate, not $ANDROID_CERTIFICATE: no installed app would take it as an update (docs/android.md)."
+            echo "::error::Signed with ${certificate:-no certificate found}, not $ANDROID_CERTIFICATE: no installed app would take it as an update (docs/android.md)."
             exit 1
           fi
           code=$("$tools/aapt2" dump badging "$APK" | sed -n "s/^package: .* versionCode='\([0-9]*\)'.*/\1/p")
