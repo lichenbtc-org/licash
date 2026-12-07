@@ -1334,7 +1334,9 @@ private fun MakeBearer(engine: Engine, ui: Ui, make: (ULong) -> Unit) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(24.dp))
-        BigButton("Make bearer note", Modifier.fillMaxWidth().testTag("confirm"), enabled = asked != null && quote != null) {
+        // Too little to make it: still offered, its failure then saying how to add money.
+        val short = now?.result?.exceptionOrNull() is LicashException.Insufficient
+        BigButton("Make bearer note", Modifier.fillMaxWidth().testTag("confirm"), enabled = asked != null && (quote != null || short)) {
             asked?.let(make)
         }
     }
