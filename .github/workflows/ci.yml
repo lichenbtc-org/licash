@@ -28,12 +28,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # fmt, clippy and rustdoc as the Git hooks run them
+      # (.pre-commit-config.yaml).
+      - run: scripts/check fmt root
+      - run: scripts/check clippy root
       - run: cargo test --locked --workspace
-      - run: cargo doc --locked --no-deps --workspace
-        env:
-          RUSTDOCFLAGS: -D warnings
+      - run: scripts/check doc root
   apps:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -58,18 +58,13 @@ jobs:
           workspaces: apps
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      # Its members only: --all would follow path dependencies into
-      # regtest's workspace.
-      - working-directory: apps
-        run: cargo fmt $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | "-p " + .name') -- --check
-      - working-directory: apps
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # fmt, clippy and rustdoc as the Git hooks run them
+      # (.pre-commit-config.yaml).
+      - run: scripts/check fmt apps
+      - run: scripts/check clippy apps
       - working-directory: apps
         run: cargo test --locked --workspace
-      - working-directory: apps
-        run: cargo doc --locked --no-deps --workspace
-        env:
-          RUSTDOCFLAGS: -D warnings
+      - run: scripts/check doc apps
   # The wallet view shared by the desktop app and the web page (apps/ui):
   # its types against the host's answers (apps/ui/test/fixtures.ts, which
   # the apps job's tests check against the host), its tests, its build.
@@ -899,10 +894,9 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: nextest@0.9.152
-      - working-directory: licash
-        run: cargo fmt --manifest-path regtest/Cargo.toml -p licash-chain -p licash-contract -p licash-hp -p licash-statement -- --check
-      - working-directory: licash
-        run: cargo clippy --locked --manifest-path regtest/Cargo.toml --workspace --all-targets --no-deps -- -D warnings
+      # fmt and clippy as the Git hooks run them (.pre-commit-config.yaml).
+      - run: licash/scripts/check fmt regtest
+      - run: licash/scripts/check clippy regtest
       - name: The contract's opening messages
         working-directory: licash
         run: cargo test --release --locked --manifest-path regtest/Cargo.toml -p licash-chain -p licash-contract -p licash-hp -p licash-statement
