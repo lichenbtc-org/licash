@@ -143,7 +143,7 @@ fn by_circuit(
 /// Serve `router` on the stream `request` asks for, if it asks for port 80.
 async fn answer(request: StreamRequest, router: axum::Router) {
     let port = match request.request() {
-        IncomingStreamRequest::Begin(begin) => Some(begin.port()),
+        IncomingStreamRequest::Begin(begin) => Some(begin.port().get()),
         _ => None,
     };
     if port != Some(PORT) {
