@@ -313,10 +313,12 @@ pub enum Scanned {
     },
 }
 
-impl From<licash_wallet::Target> for Scanned {
-    fn from(target: licash_wallet::Target) -> Self {
+impl TryFrom<licash_wallet::Target> for Scanned {
+    type Error = Failure;
+
+    fn try_from(target: licash_wallet::Target) -> Result<Self, Failure> {
         use licash_wallet::Target;
-        match target {
+        Ok(match target {
             Target::Code { code, notes } => Self::Code {
                 amount_msat: code.amount.map(Msat::msat),
                 notes,
@@ -331,7 +333,13 @@ impl From<licash_wallet::Target> for Scanned {
                 description: i.description,
             },
             Target::Lnurl { payee } => Self::Lnurl { payee },
-        }
+            // bearer notes: wired up in the apps later
+            Target::Bearer(_) => {
+                return Err(Failure::invalid(
+                    "a bearer note: this app cannot take it yet",
+                ))
+            }
+        })
     }
 }
 

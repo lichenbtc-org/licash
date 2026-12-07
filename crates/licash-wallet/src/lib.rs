@@ -32,6 +32,7 @@
 //! back up its file.
 
 mod backup;
+pub mod bearer;
 mod bridges;
 mod claims;
 mod closes;
@@ -89,6 +90,7 @@ use rand_core::{OsRng, RngCore};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{de::DeserializeOwned, Serialize};
 
+pub use bearer::{BearerNote, BearerRead, BearerReader};
 pub use bridges::{
     plain_http, AddedBridge, BridgeCandidate, BridgeRules, BridgeTopUp, MOST_CANDIDATES,
 };

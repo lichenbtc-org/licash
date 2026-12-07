@@ -118,7 +118,7 @@ pub struct LicashCode {
 /// ([`licash_api::host::public_host`]), lest a payee lead its payers to
 /// their own machine or network, and over plain HTTP only to an onion
 /// service, which Tor authenticates.
-fn location(network: ChainProfile, url: &str) -> Option<(u8, &str)> {
+pub(crate) fn location(network: ChainProfile, url: &str) -> Option<(u8, &str)> {
     let (scheme, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
         (Some(rest), _) => (0, rest),
         (_, Some(rest)) => (1, rest),
@@ -135,11 +135,16 @@ fn location(network: ChainProfile, url: &str) -> Option<(u8, &str)> {
     (printable && fits && plain_parts && reached).then_some((scheme, rest))
 }
 
-fn network_kind(network: ChainProfile) -> NetworkKind {
+pub(crate) fn network_kind(network: ChainProfile) -> NetworkKind {
     match network {
         ChainProfile::Core30Mainnet => NetworkKind::Main,
         _ => NetworkKind::Test,
     }
+}
+
+/// The network whose byte in encodings is `tag`.
+pub(crate) fn network_of(tag: u8) -> Option<ChainProfile> {
+    ChainProfile::ALL.into_iter().find(|n| n.tag() == tag)
 }
 
 /// `value`, an amount in satoshis of up to three decimals a code asks:
@@ -239,10 +244,7 @@ impl LicashCode {
     /// The code of version 0 `bytes` write ([`LicashCode::to_bytes`]).
     pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let (&network, rest) = bytes.split_first().ok_or_else(|| invalid("empty"))?;
-        let network = ChainProfile::ALL
-            .into_iter()
-            .find(|n| n.tag() == network)
-            .ok_or_else(|| invalid(format!("network {network}")))?;
+        let network = network_of(network).ok_or_else(|| invalid(format!("network {network}")))?;
         if rest.len() < 99 {
             return Err(invalid("too short"));
         }

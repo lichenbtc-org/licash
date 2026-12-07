@@ -672,6 +672,12 @@ impl Wallet {
                 description: invoice.description,
             },
             Target::Lnurl { payee } => Scanned::Lnurl { payee },
+            // bearer notes: wired up in the apps later
+            Target::Bearer(_) => {
+                return Err(LicashError::invalid(
+                    "a bearer note: this app cannot take it yet",
+                ))
+            }
         })
     }
 

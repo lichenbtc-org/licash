@@ -1581,7 +1581,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             looking
         };
         "payment_code" false (amount_msat: Option<u64>) => ops::payment_code(w()?.as_ref(), amount_msat)?;
-        "scanned" false (text: String) => Scanned::from(w()?.target(&text)?);
+        "scanned" false (text: String) => Scanned::try_from(w()?.target(&text)?)?;
         "pay_quote" false (code: String, amount_msat: Option<u64>) => ops::pay_quote(w()?.as_ref(), &code, amount_msat)?;
         // The web wallet pays at a hub the code names, never after a swap: one
         // way, through no provider.
