@@ -538,6 +538,8 @@ pub async fn round(wallet: &WebWallet, nostr: &Nostr, relearn: bool) -> Round {
         }
         Err(error) => errors.push(error.to_string()),
     }
+    // Bearer notes left being made or taken, finished: none recovered.
+    licash_mobile::bearers::resume(wallet).await;
     match collect(wallet, nostr).await {
         Ok((received, failed, answered)) => {
             changed |= !received.is_empty();

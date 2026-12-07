@@ -18,15 +18,17 @@ use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    bearers,
     chain::Chain,
     history::{
         self, lightning_invoice, moved_activity, received_activity, DetailsParts, HistoryParts,
     },
     msat, onchain_msat,
     sending::{self, CoinSendQuote, CoinSent, SendableCoin},
-    Activity, Balance, ChainError, ChainSource, Code, ContractTerms, Details, FoundHub, Holding,
-    Hub, HubsFound, InvoiceQuote, Kind, LicashError, LightningInvoice, Network, Notes, NotesOf,
-    Paid, PayOffer, PayQuote, Range, Rate, Scan, Scanned, State, TorClient,
+    Activity, Balance, BearerItem, ChainError, ChainSource, Code, ContractTerms, Details,
+    FoundHub, Holding, Hub, HubsFound, InvoiceQuote, Kind, LicashError, LightningInvoice,
+    Network, Notes, NotesOf, Paid, PayOffer, PayQuote, Range, Rate, Scan, Scanned, State,
+    TorClient,
 };
 
 /// The rate deposits are paid at, in sat/vB: above what nodes relay.
@@ -678,12 +680,7 @@ impl Wallet {
                 description: invoice.description,
             },
             Target::Lnurl { payee } => Scanned::Lnurl { payee },
-            // bearer notes: wired up in the apps later
-            Target::Bearer(_) => {
-                return Err(LicashError::invalid(
-                    "a bearer note: this app cannot take it yet",
-                ))
-            }
+            Target::Bearer(note) => return bearers::scanned(&self.wallet, &note),
         })
     }
 
@@ -1214,6 +1211,54 @@ impl Wallet {
         Ok(received_activity(&received, note.as_ref()))
     }
 
+    /// Make a bearer note of `amount_msat`: money in text, taken by whoever
+    /// holds it, with no cap and no expiry, and never reclaimed unless the
+    /// wallet recovers it ([`Wallet::recover_bearer`]). At `hub`, where the
+    /// wallet holds most notes if none is named.
+    pub fn make_bearer(
+        &self,
+        hub: Option<String>,
+        amount_msat: u64,
+    ) -> Result<BearerItem, LicashError> {
+        let _timed = crate::log::timed("make_bearer");
+        let _delivering = self.delivering();
+        let made = bearers::make(&self.wallet, hub.as_deref(), amount_msat);
+        self.operation(made)
+    }
+
+    /// Take the bearer note `text`: under a hub trusted, or any if `trust`,
+    /// which it then is. [`LicashError::BearerClaimed`] if it was taken.
+    pub fn take_bearer(&self, text: String, trust: bool) -> Result<Activity, LicashError> {
+        let _timed = crate::log::timed("take_bearer");
+        let _delivering = self.delivering();
+        let taken = self.operation(bearers::take(&self.wallet, &text, trust))?;
+        self.unlink();
+        Ok(taken)
+    }
+
+    /// Take back the bearer note `id` this wallet made, as asked: never
+    /// done by itself. [`LicashError::BearerClaimed`] if it was taken.
+    pub fn recover_bearer(&self, id: String) -> Result<Activity, LicashError> {
+        let _timed = crate::log::timed("recover_bearer");
+        let _delivering = self.delivering();
+        let taken = self.operation(bearers::recover(&self.wallet, &id))?;
+        self.unlink();
+        Ok(taken)
+    }
+
+    /// The bearer notes the wallet made or took, newest first, the ones
+    /// made waiting to be taken among them.
+    pub fn bearers(&self) -> Result<Vec<BearerItem>, LicashError> {
+        bearers::list(&self.wallet)
+    }
+
+    /// Ask the hubs whether the bearer notes waiting were taken. Never
+    /// takes any back.
+    pub fn check_bearers(&self) -> Result<Vec<BearerItem>, LicashError> {
+        let _timed = crate::log::timed("check_bearers");
+        self.operation(bearers::check(&self.wallet))
+    }
+
     /// The payment `id` the wallet made, once done, as [`Paid::handover`]
     /// has it: to hand its payee again, should they not have it.
     pub fn handover(&self, id: String) -> Result<String, LicashError> {
@@ -1268,6 +1313,8 @@ impl Wallet {
             }
         }
         let resumed = self.runtime.block_on(self.wallet.resume())?;
+        // Bearer notes left being made or taken, finished: none recovered.
+        self.runtime.block_on(bearers::resume(&self.wallet));
         // What the hubs said of themselves since.
         self.onions();
         for (id, reason) in &resumed.abandoned {

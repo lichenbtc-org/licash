@@ -12,6 +12,7 @@
 //! and [`stats`], over the SDK's wallet on any transport, to build for a
 //! browser (wasm32).
 
+pub mod bearers;
 pub mod donations;
 pub mod history;
 pub mod holdings;
@@ -68,6 +69,8 @@ pub use wallet::{
     ConnectedApp, Contact, DisputeTrial, ExportedNotes, Flow, FoundBridge, FrozenHub, HubAmount,
     HubExport, ImportSource, ImportedNotes, StatEvent, Stats, TopUpRules, Unlink, Wallet, Way,
 };
+
+pub use bearers::{BearerItem, BearerScan, BearerStatus, ScanRead};
 
 #[cfg(feature = "native")]
 uniffi::setup_scaffolding!();
@@ -180,6 +183,10 @@ pub enum LicashError {
     /// chooses.
     #[error("hub {hub} keeps no note with a payment")]
     NoteUnkept { hub: String },
+    /// Somebody took the bearer note already (or this wallet did): nothing
+    /// is left to take.
+    #[error("someone already took this bearer note")]
+    BearerClaimed,
 }
 
 impl From<licash_wallet::Error> for LicashError {
@@ -196,6 +203,7 @@ impl From<licash_wallet::Error> for LicashError {
             E::UnknownHub(url) => Self::UnknownHub { url },
             E::FeesRaised { hub } => Self::FeesRaised { hub },
             E::NoteUnkept { hub } => Self::NoteUnkept { hub },
+            E::BearerClaimed => Self::BearerClaimed,
             E::FeeRose {
                 who, agreed, asked, ..
             } => Self::FeeRose {
@@ -1167,6 +1175,21 @@ pub enum Scanned {
     /// takes asked of its service ([`Wallet::lnurl_pay`]), then an invoice
     /// of the amount chosen ([`Wallet::lnurl_invoice`]), paid as any.
     Lnurl { payee: String },
+    /// A bearer note: money in text, to take ([`Wallet::take_bearer`]) if
+    /// the wallet trusts its `hub` (or the owner agrees to trust it), the
+    /// hub's fee `fee_msat` at most on top if trusted. `made_here` if this
+    /// wallet made it, taking it then recovering it; `state` as it stands
+    /// if the wallet knows it. `text` is the note, as to take it.
+    Bearer {
+        id: String,
+        amount_msat: u64,
+        hub: String,
+        trusted: bool,
+        fee_msat: Option<u64>,
+        made_here: bool,
+        state: Option<BearerStatus>,
+        text: String,
+    },
 }
 
 /// What the payee of an LNURL-pay code or a Lightning Address takes, as its

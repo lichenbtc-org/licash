@@ -35,9 +35,10 @@ use licash_hub_service::{
     Services,
 };
 use licash_mobile::{
-    activity_json, default_relays, set_logger, wallet_exists, Activity, Balance, ChainError,
-    ChainSource, Details, DisputeTrial, Fees, FeesRaised, Kind, LicashError, Linking, Logger,
-    Network, Onchain, PaidTo, PayOffer, PayQuote, Range, Rate, Scanned, State, TorClient, Wallet,
+    activity_json, bearers::bearer_frames, default_relays, set_logger, wallet_exists, Activity,
+    Balance, BearerScan, BearerStatus, ChainError, ChainSource, Details, DisputeTrial, Fees,
+    FeesRaised, Kind, LicashError, Linking, Logger, Network, Onchain, PaidTo, PayOffer, PayQuote,
+    Range, Rate, ScanRead, Scanned, State, TorClient, Wallet,
 };
 use licash_nostr::{Announcement, Announcer, Role, Route};
 use licash_wallet::PaymentCode;
@@ -2019,6 +2020,161 @@ fn a_phone_takes_a_payment_handed_over_to_one_of_its_extra_codes() {
         .unwrap();
     assert!(line.state == State::Done && line.fee_msat > 0, "{line:?}");
     assert_eq!(notes(&bob), 500_000 - line.fee_msat);
+}
+
+/// The text of the bearer note `text`'s frames, read back as a camera would.
+fn scanned_back(text: &str) -> String {
+    let frames = bearer_frames(text.to_owned()).unwrap();
+    let scan = BearerScan::new();
+    assert_eq!(scan.read("bitcoin:not-a-frame".into()), ScanRead::NotAFrame);
+    // Out of order, the first twice: any order, any number of times.
+    let mut order: Vec<&String> = frames.iter().rev().collect();
+    order.push(&frames[0]);
+    let mut last = ScanRead::NotAFrame;
+    for frame in order {
+        last = scan.read(frame.clone());
+        if matches!(last, ScanRead::Complete { .. }) {
+            break;
+        }
+        assert!(matches!(last, ScanRead::Progress { .. }), "{last:?}");
+    }
+    match last {
+        ScanRead::Complete { text } => text,
+        other => panic!("not read whole: {other:?}"),
+    }
+}
+
+#[test]
+fn a_phone_makes_bearer_notes_others_take_and_it_recovers_the_rest() {
+    let net = Net::new(true);
+    let light = Light::new(&net);
+    let alice = funded(&net, &light, "alice");
+    let hub = alice.hubs().unwrap()[0].url.clone();
+    let held = notes(&alice);
+
+    // Made at the hub holding most when none is named: in limbo, its text
+    // kept, its notes in no balance.
+    let first = alice.make_bearer(None, 1_234_567).unwrap();
+    assert_eq!(first.state, BearerStatus::Waiting);
+    assert!(first.made && first.hub == hub && first.amount_msat == 1_234_567);
+    assert!(first.created_at > 0 && first.checked_at.is_none() && first.settled_at.is_none());
+    assert!(notes(&alice) <= held - 1_234_567);
+    let text = first.text.clone().expect("its text, while it waits");
+    let second = alice.make_bearer(Some(hub.clone()), 300_000).unwrap();
+    assert_eq!(
+        alice.bearers().unwrap(),
+        vec![second.clone(), first.clone()]
+    );
+
+    // Its frames, scanned back whole and then as any text: this wallet's.
+    assert!(bearer_frames(text.clone()).unwrap().len() > 1);
+    let read = scanned_back(&text);
+    assert_eq!(read, text);
+    let Scanned::Bearer {
+        id,
+        amount_msat,
+        hub: at,
+        trusted,
+        fee_msat,
+        made_here,
+        state,
+        text: again,
+    } = alice.scanned(read.clone()).unwrap()
+    else {
+        panic!("not a bearer note")
+    };
+    assert_eq!(
+        (id.as_str(), amount_msat, &at),
+        (first.id.as_str(), 1_234_567, &hub)
+    );
+    assert!(trusted && fee_msat.is_some() && made_here && again == text);
+    assert_eq!(state, Some(BearerStatus::Waiting));
+    // Another wallet knows nothing of it; one not trusting its hub says so.
+    let bob = net.wallet("bob", net.height());
+    let carol = Wallet::create(net.dir("carol"), Network::Regtest, net.height(), None).unwrap();
+    assert!(matches!(
+        bob.scanned(text.clone()).unwrap(),
+        Scanned::Bearer {
+            trusted: true,
+            made_here: false,
+            state: None,
+            ..
+        }
+    ));
+    assert!(matches!(
+        carol.scanned(text.clone()).unwrap(),
+        Scanned::Bearer {
+            trusted: false,
+            fee_msat: None,
+            ..
+        }
+    ));
+
+    // Resuming and looking recover nothing: both stay in limbo.
+    alice.resume().unwrap();
+    let looked = alice.check_bearers().unwrap();
+    assert!(looked
+        .iter()
+        .all(|b| b.state == BearerStatus::Waiting && b.checked_at.is_some()));
+
+    // Bob takes the first, less the hub's fee; it is gone for anyone else.
+    let taken = bob.take_bearer(read, false).unwrap();
+    assert_eq!((taken.kind, taken.state), (Kind::Received, State::Done));
+    assert!(taken.amount_msat < 1_234_567 && taken.amount_msat > 1_200_000);
+    assert_eq!(notes(&bob), taken.amount_msat);
+    assert!(matches!(
+        bob.take_bearer(text.clone(), false),
+        Err(LicashError::BearerClaimed)
+    ));
+    let mine = bob.bearers().unwrap();
+    assert_eq!(
+        (mine[0].state, mine[0].made, &mine[0].text),
+        (BearerStatus::Received, false, &None)
+    );
+    // Alice finds it claimed by asking, and cannot recover it.
+    let looked = alice.check_bearers().unwrap();
+    let found = looked.iter().find(|b| b.id == first.id).unwrap();
+    assert_eq!(found.state, BearerStatus::Claimed);
+    assert!(found.settled_at.is_some() && found.text.is_none());
+    assert_eq!(
+        looked.iter().find(|b| b.id == second.id).unwrap().state,
+        BearerStatus::Waiting
+    );
+    let claimed = alice.recover_bearer(first.id.clone());
+    assert!(
+        matches!(claimed, Err(LicashError::BearerClaimed)),
+        "{claimed:?}"
+    );
+    let json = licash_mobile::LicashError::BearerClaimed;
+    assert_eq!(
+        serde_json::to_value(&json).unwrap()["kind"],
+        "bearer_claimed"
+    );
+
+    // A hub not trusted is trusted only if the owner says so.
+    let second_text = second.text.clone().unwrap();
+    match carol.take_bearer(second_text.clone(), false) {
+        Err(LicashError::UnknownHub { url }) => assert_eq!(url, hub),
+        other => panic!("{other:?}"),
+    }
+    assert!(carol.hubs().unwrap().is_empty());
+    let taken = carol.take_bearer(second_text, true).unwrap();
+    assert!(taken.amount_msat > 290_000 && carol.hubs().unwrap().len() == 1);
+
+    // The owner recovers one nobody took, when she chooses.
+    let third = alice.make_bearer(None, 200_000).unwrap();
+    let before = notes(&alice);
+    let back = alice.recover_bearer(third.id.clone()).unwrap();
+    assert_eq!(back.kind, Kind::Received);
+    assert_eq!(notes(&alice), before + back.amount_msat);
+    let list = alice.bearers().unwrap();
+    let recovered = list.iter().find(|b| b.id == third.id).unwrap();
+    assert_eq!(recovered.state, BearerStatus::TakenBack);
+    assert!(recovered.made && recovered.text.is_none());
+    assert!(matches!(
+        alice.recover_bearer(third.id),
+        Err(LicashError::BearerClaimed)
+    ));
 }
 
 /// HTTP to a hub, losing every request that posts.

@@ -4,7 +4,7 @@ use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc, sync::Arc};
 
 use licash::{address::OwnerKeys, spend::ChainProfile};
 use licash_blockdn::{self as blockdn, Named};
-use licash_mobile::MoveQuote;
+use licash_mobile::{bearers, MoveQuote};
 use licash_wallet::{Msat, Wallet};
 use rand_core::{OsRng, RngCore};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -119,6 +119,8 @@ impl Storage {
 
 #[derive(Default)]
 struct Worker {
+    // The frames of an animated bearer QR code read so far.
+    bearer_scan: licash_mobile::BearerScan,
     storage: Option<Rc<Storage>>,
     wallet: Option<Rc<WebWallet>>,
     // The persistent wallet database deliberately has no seed column value.
@@ -1651,7 +1653,33 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             looking
         };
         "payment_code" false (amount_msat: Option<u64>) => ops::payment_code(w()?.as_ref(), amount_msat)?;
-        "scanned" false (text: String) => Scanned::try_from(w()?.target(&text)?)?;
+        "scanned" false (text: String) => {
+            let wallet = w()?;
+            scanned(wallet.as_ref(), wallet.target(&text)?)?
+        };
+        // Bearer notes: their animated QR codes, read by the worker as the
+        // view cannot hold the reader.
+        "bearer_scan" false (text: String) =>
+            WORKER.with_borrow(|worker| worker.bearer_scan.read(text));
+        "bearer_scan_reset" false () => WORKER.with_borrow(|worker| worker.bearer_scan.reset());
+        "bearer_frames" false (text: String) => licash_mobile::bearers::bearer_frames(text).map_err(Failure::from)?;
+        "bearer_frame_ms" false () => licash_mobile::bearers::bearer_frame_ms();
+        "make_bearer" true (hub: Option<String>, amount_msat: u64) =>
+            bearers::make(w()?.as_ref(), hub.as_deref(), amount_msat).await.map_err(Failure::from)?;
+        "take_bearer" true (text: String, trust: bool) => {
+            let wallet = w()?;
+            let taken = bearers::take(wallet.as_ref(), &text, trust).await.map_err(Failure::from)?;
+            let _ = wallet.unlink().await;
+            taken
+        };
+        "recover_bearer" true (id: String) => {
+            let wallet = w()?;
+            let taken = bearers::recover(wallet.as_ref(), &id).await.map_err(Failure::from)?;
+            let _ = wallet.unlink().await;
+            taken
+        };
+        "bearers" false () => bearers::list(w()?.as_ref()).map_err(Failure::from)?;
+        "check_bearers" true () => bearers::check(w()?.as_ref()).await.map_err(Failure::from)?;
         "pay_quote" false (code: String, amount_msat: Option<u64>) => ops::pay_quote(w()?.as_ref(), &code, amount_msat)?;
         // The web wallet pays at a hub the code names, never after a swap: one
         // way, through no provider.

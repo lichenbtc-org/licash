@@ -34,9 +34,9 @@ use std::{
 use licash_blockdn::Named;
 use licash_chain_client::Source;
 use licash_mobile::{
-    wallet_exists, Activity, AppTerms, ChainSource, Contract, ContractRange, ContractTerms,
-    DisputeTrial, Fees, Kind, LicashError, LnurlPay, MoveQuote, Network, PayoutQuote, Scan,
-    TopUpRules, TorClient, Wallet,
+    bearers, wallet_exists, Activity, AppTerms, BearerScan, ChainSource, Contract, ContractRange,
+    ContractTerms, DisputeTrial, Fees, Kind, LicashError, LnurlPay, MoveQuote, Network,
+    PayoutQuote, Scan, TopUpRules, TorClient, Wallet,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -149,6 +149,9 @@ pub struct Host {
     backup_clock: Mutex<folder_backup::Clock>,
     /// What the app logged, for the Settings page and its export.
     log: Arc<Log>,
+    /// The frames of an animated bearer QR code read so far
+    /// (`bearer_scan`): the view cannot hold the reader itself.
+    bearer_scan: BearerScan,
 }
 
 /// A call refused or failed, as the view reads it: the wallet's error
@@ -250,6 +253,14 @@ struct Making {
     chain: Option<String>,
     #[serde(default)]
     tor: bool,
+}
+
+/// What `bearer_scan` and `bearer_frames` are asked: a text, scanned or a
+/// bearer note's.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Text {
+    text: String,
 }
 
 /// What `start_backups` is asked: the folder chosen, as a path.
@@ -377,6 +388,7 @@ impl Host {
             state: Mutex::default(),
             told: Box::new(told),
             wake: (Mutex::new(false), Condvar::new()),
+            bearer_scan: BearerScan::new(),
             stopped: Default::default(),
             learned: Mutex::default(),
             health: Mutex::default(),
@@ -473,6 +485,21 @@ impl Host {
                 self.set_renew_limit(ppm)?;
                 answer(())
             }
+            // Bearer notes' animated QR codes: no wallet needed to read or
+            // show their frames.
+            "bearer_scan" => {
+                let Text { text } = args_of(args)?;
+                answer(self.bearer_scan.read(text))
+            }
+            "bearer_scan_reset" => {
+                self.bearer_scan.reset();
+                answer(())
+            }
+            "bearer_frames" => {
+                let Text { text } = args_of(args)?;
+                answer(bearers::bearer_frames(text).map_err(failure)?)
+            }
+            "bearer_frame_ms" => answer(bearers::bearer_frame_ms()),
             "tor_status" => answer(lock(&self.tor).as_ref().map(|tor| tor.status())),
             // Settings' About and Advanced: what the host keeps, its log, a
             // wallet deleted, Tor started afresh.
@@ -959,6 +986,12 @@ impl Host {
                 share: Option<u32>
             ) => w.clone().pay_now(code, amount_msat, note, share);
             "receive" true (payment: String, trust: bool) => w.receive(payment, trust);
+            "make_bearer" true (hub: Option<String>, amount_msat: u64) =>
+                w.make_bearer(hub, amount_msat);
+            "take_bearer" true (text: String, trust: bool) => w.take_bearer(text, trust);
+            "recover_bearer" true (id: String) => w.recover_bearer(id);
+            "bearers" false () => w.bearers();
+            "check_bearers" true () => w.check_bearers();
             "collect" true () => w.clone().collect_now();
             "move_to_licash" true () => chain().and_then(|c| w.move_to_licash(c));
             "move_largest_to_licash" true () => chain().and_then(|c| w.move_largest_to_licash(c));

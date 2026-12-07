@@ -760,3 +760,46 @@ fn the_host_says_whether_a_hub_has_room_for_a_vault() {
     assert_eq!(room(true, json!(2_000_000)), json!("full"));
     assert_eq!(room(false, json!(100)), json!("unfunded"));
 }
+
+/// Bearer notes' calls dispatch with the names and JSON the other hosts
+/// share: the frames' reader kept by the host, the lists of a wallet with
+/// none, and the specific errors.
+#[test]
+fn the_host_answers_the_bearer_calls_as_the_other_hosts_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = licash_desktop::Host::new(dir.path(), |_: &State| {}).unwrap();
+    // The frames' reader needs no wallet.
+    assert_eq!(answered(&host, "bearer_frame_ms", Value::Null), json!(200));
+    let read = |text: &str| answered(&host, "bearer_scan", json!({"text": text}));
+    assert_eq!(read("not a frame"), json!({"type": "not_a_frame"}));
+    let frames =
+        licash_wallet::frames::encode(licash_wallet::bearer::UR_TYPE, &[7; 400], 150).unwrap();
+    assert!(frames.len() > 1);
+    assert_eq!(read(&frames[0])["type"], "progress");
+    answered(&host, "bearer_scan_reset", Value::Null);
+    let mut last = Value::Null;
+    for frame in &frames {
+        last = read(frame);
+    }
+    // Whole, but no bearer note: said so, and reading starts afresh.
+    assert_eq!(last["type"], "invalid");
+    assert!(last["reason"].is_string());
+    assert_eq!(read(&frames[0])["type"], "progress");
+    let refused = host.call("bearer_frames", json!({"text": "licash1..."}));
+    assert_eq!(refused.unwrap_err()["kind"], "invalid");
+    assert!(host.call("bearer_scan", json!({"text": 1})).is_err());
+
+    // The wallet's: none made, none taken; and no hub to make one at.
+    answered(&host, "create", json!({"network": "regtest"}));
+    assert_eq!(answered(&host, "bearers", Value::Null), json!([]));
+    assert_eq!(answered(&host, "check_bearers", Value::Null), json!([]));
+    let made = host.call("make_bearer", json!({"hub": null, "amount_msat": 1_000}));
+    assert_eq!(made.unwrap_err()["kind"], "invalid");
+    let taken = host.call("take_bearer", json!({"text": "licash1...", "trust": false}));
+    assert_eq!(taken.unwrap_err()["kind"], "invalid");
+    let recovered = host.call("recover_bearer", json!({"id": "00"}));
+    assert_eq!(recovered.unwrap_err()["kind"], "invalid");
+    let claimed = failure(LicashError::BearerClaimed);
+    assert_eq!(claimed["kind"], "bearer_claimed");
+    assert_eq!(claimed["message"], "someone already took this bearer note");
+}

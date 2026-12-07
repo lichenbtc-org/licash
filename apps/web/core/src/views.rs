@@ -6,7 +6,7 @@ use licash::spend::ChainProfile;
 use licash_wallet::{Msat, PaymentCode};
 
 pub use licash_mobile::{
-    Activity, Balance, Details, Kind, LicashError, NotesOf, PayoutQuote, State,
+    Activity, Balance, Details, Kind, LicashError, NotesOf, PayoutQuote, Scanned, State,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -80,6 +80,8 @@ pub enum Failure {
     StorageNotKept { reason: String },
     #[error("hub {hub} keeps no note with a payment")]
     NoteUnkept { hub: String },
+    #[error("someone already took this bearer note")]
+    BearerClaimed,
 }
 
 impl Failure {
@@ -143,6 +145,7 @@ impl From<LicashError> for Failure {
                 reason,
             },
             LicashError::NoteUnkept { hub } => Self::NoteUnkept { hub },
+            LicashError::BearerClaimed => Self::BearerClaimed,
             LicashError::Failed { .. } => Self::Failed { reason },
             // The web wallet has no Tor: nothing it does is meant to need it.
             LicashError::NeedsTor => Self::Invalid { reason },
@@ -170,6 +173,7 @@ impl From<licash_wallet::Error> for Failure {
             E::UnknownHub(url) => Self::UnknownHub { url },
             E::FeesRaised { hub } => Self::FeesRaised { hub },
             E::NoteUnkept { hub } => Self::NoteUnkept { hub },
+            E::BearerClaimed => Self::BearerClaimed,
             E::FeeRose {
                 who, agreed, asked, ..
             } => Self::FeeRose {
@@ -289,58 +293,31 @@ impl From<PaymentCode> for Code {
     }
 }
 
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Scanned {
-    Code {
-        amount_msat: Option<u64>,
-        notes: bool,
-    },
-    Visit {
-        amount_msat: Option<u64>,
-    },
-    Bitcoin {
-        address: String,
-        amount: Option<u64>,
-    },
-    Payment,
-    Invoice {
-        amount_msat: u64,
-        description: Option<String>,
-    },
-    Lnurl {
-        payee: String,
-    },
-}
-
-impl TryFrom<licash_wallet::Target> for Scanned {
-    type Error = Failure;
-
-    fn try_from(target: licash_wallet::Target) -> Result<Self, Failure> {
-        use licash_wallet::Target;
-        Ok(match target {
-            Target::Code { code, notes } => Self::Code {
-                amount_msat: code.amount.map(Msat::msat),
-                notes,
-            },
-            Target::Visit { code } => Self::Visit {
-                amount_msat: code.amount.map(Msat::msat),
-            },
-            Target::Bitcoin { address, amount } => Self::Bitcoin { address, amount },
-            Target::Payment => Self::Payment,
-            Target::Invoice(i) => Self::Invoice {
-                amount_msat: i.amount.msat(),
-                description: i.description,
-            },
-            Target::Lnurl { payee } => Self::Lnurl { payee },
-            // bearer notes: wired up in the apps later
-            Target::Bearer(_) => {
-                return Err(Failure::invalid(
-                    "a bearer note: this app cannot take it yet",
-                ))
-            }
-        })
-    }
+/// What `target` is, as the desktop host tells it: the Android core's
+/// (`licash_mobile::Scanned`), bearer notes included, which the wallet
+/// previews.
+pub fn scanned<T: licash_wallet::Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    target: licash_wallet::Target,
+) -> Result<Scanned, Failure> {
+    use licash_wallet::Target;
+    Ok(match target {
+        Target::Code { code, notes } => Scanned::Code {
+            amount_msat: code.amount.map(Msat::msat),
+            notes,
+        },
+        Target::Visit { code } => Scanned::Visit {
+            amount_msat: code.amount.map(Msat::msat),
+        },
+        Target::Bitcoin { address, amount } => Scanned::Bitcoin { address, amount },
+        Target::Payment => Scanned::Payment,
+        Target::Invoice(i) => Scanned::Invoice {
+            amount_msat: i.amount.msat(),
+            description: i.description,
+        },
+        Target::Lnurl { payee } => Scanned::Lnurl { payee },
+        Target::Bearer(note) => licash_mobile::bearers::scanned(wallet, &note)?,
+    })
 }
 
 #[derive(Default, Serialize)]
@@ -574,7 +551,7 @@ mod tests {
 
     #[test]
     fn scanned_variants_match_the_ui() {
-        let variants: [(Scanned, &str, &[&str]); 6] = [
+        let variants: [(Scanned, &str, &[&str]); 7] = [
             (
                 Scanned::Code {
                     amount_msat: None,
@@ -612,12 +589,95 @@ mod tests {
                 "lnurl",
                 &["type", "payee"],
             ),
+            (
+                Scanned::Bearer {
+                    id: "id".into(),
+                    amount_msat: 80,
+                    hub: "https://hub.test".into(),
+                    trusted: true,
+                    fee_msat: None,
+                    made_here: false,
+                    state: None,
+                    text: "licashbearer1...".into(),
+                },
+                "bearer",
+                &[
+                    "type",
+                    "id",
+                    "amount_msat",
+                    "hub",
+                    "trusted",
+                    "fee_msat",
+                    "made_here",
+                    "state",
+                    "text",
+                ],
+            ),
         ];
         for (scanned, variant, expected) in variants {
             let value = serde_json::to_value(scanned).unwrap();
             assert_eq!(value["type"], variant);
             keys(value, expected);
         }
+    }
+
+    #[test]
+    fn bearer_records_match_the_desktop_shape() {
+        use licash_mobile::{BearerItem, BearerStatus, ScanRead};
+        let item = BearerItem {
+            id: "id".into(),
+            made: true,
+            hub: "https://hub.test".into(),
+            amount_msat: 80,
+            state: BearerStatus::TakenBack,
+            text: None,
+            created_at: 1,
+            checked_at: None,
+            settled_at: None,
+            reason: None,
+        };
+        let value = serde_json::to_value(item).unwrap();
+        keys(
+            value.clone(),
+            &[
+                "id",
+                "made",
+                "hub",
+                "amount_msat",
+                "state",
+                "text",
+                "created_at",
+                "checked_at",
+                "settled_at",
+                "reason",
+            ],
+        );
+        assert_eq!(value["state"], "taken_back");
+        let reads = [
+            (ScanRead::NotAFrame, json!({"type": "not_a_frame"})),
+            (
+                ScanRead::Progress { percent: 40 },
+                json!({"type": "progress", "percent": 40}),
+            ),
+            (
+                ScanRead::Complete { text: "t".into() },
+                json!({"type": "complete", "text": "t"}),
+            ),
+            (
+                ScanRead::Invalid { reason: "r".into() },
+                json!({"type": "invalid", "reason": "r"}),
+            ),
+        ];
+        for (read, shape) in reads {
+            assert_eq!(serde_json::to_value(read).unwrap(), shape);
+        }
+        let claimed = json!({"kind": "bearer_claimed",
+            "message": "someone already took this bearer note"});
+        assert_eq!(
+            Failure::from(licash_wallet::Error::BearerClaimed).json(),
+            claimed
+        );
+        assert_eq!(Failure::from(LicashError::BearerClaimed).json(), claimed);
     }
 
     #[test]
