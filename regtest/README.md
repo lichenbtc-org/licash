@@ -21,7 +21,7 @@ launcher passes, for a test that makes a wallet forget a coin) and
 `LICASH_BITCOIN_IMAGE` another image.
 
 The test of a hub restored from a Litestream replica runs Litestream in
-throwaway `litestream/litestream:0.5.18` containers, `tmp/regtest`
+throwaway `litestream/litestream:0.5.19` containers, `tmp/regtest`
 mounted at its own path (`regtest/litestream-docker.sh`).
 `LICASH_LITESTREAM` selects another `litestream` binary and
 `LICASH_LITESTREAM_IMAGE` another image.

@@ -128,7 +128,7 @@ CMD ["run"]
 # start (apps/hub/standby.sh). x86-64 and arm64, as Litestream's image.
 FROM runtime AS standby
 COPY --from=prover /opt/sp1/ /usr/local/
-COPY --from=litestream/litestream:0.5.18@sha256:513bff62a88fc0c86c73d27333c41c54c89fe890a7c32a551600adff9309b11b \
+COPY --from=litestream/litestream:0.5.19@sha256:d079dc4d93507f3ac8c7b6a34ede85433056002eacc463f401dc5624e7fff25c \
     /usr/local/bin/litestream /usr/local/bin/litestream
 COPY --chmod=755 apps/hub/standby.sh /usr/local/bin/licash-hub-standby
 # Its starts are routine (each restore): told only of its alerts.

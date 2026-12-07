@@ -22,7 +22,7 @@ if [[ "$LICHEN_BITCOIND" == "$root/regtest/bitcoind-docker.sh" ]]; then
 fi
 export LICASH_LITESTREAM="${LICASH_LITESTREAM:-$root/regtest/litestream-docker.sh}"
 if [[ "$LICASH_LITESTREAM" == "$root/regtest/litestream-docker.sh" ]]; then
-    image="${LICASH_LITESTREAM_IMAGE:-litestream/litestream:0.5.18}"
+    image="${LICASH_LITESTREAM_IMAGE:-litestream/litestream:0.5.19}"
     docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
     docker image inspect "$image" --format 'Litestream image: {{.Id}}'
 fi

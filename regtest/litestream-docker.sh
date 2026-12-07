@@ -7,7 +7,7 @@ set -euo pipefail
 
 root="${LICASH_LITESTREAM_ROOT:-${TMPDIR:?TMPDIR names the directory to mount}}"
 # The same version is used in CI. Override only to test another version.
-image="${LICASH_LITESTREAM_IMAGE:-litestream/litestream:0.5.18}"
+image="${LICASH_LITESTREAM_IMAGE:-litestream/litestream:0.5.19}"
 name="licash-litestream-$$"
 user="$(id -u):$(id -g)"
 # In rootless Docker the container's root is the invoking host user.
