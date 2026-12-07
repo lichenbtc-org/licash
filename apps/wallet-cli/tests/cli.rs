@@ -3385,8 +3385,9 @@ fn a_bearer_note_is_text_on_stdout_taken_by_argument_or_stdin_and_recovered_unti
     let taken = json(&bob, &["receive", text]);
     assert_eq!(
         (&taken["amount"], &taken["fee"], &taken["recovered"]),
-        (&19.into(), &1.into(), &false.into())
+        (&20.into(), &1.into(), &false.into())
     );
+    assert_eq!(taken["net"], 19);
     assert_eq!(taken["id"], id.as_str());
     assert_eq!(available(&bob), (19, 0));
     failed(wallet(&bob, &["receive", text], None), 1, "taken already");
@@ -3416,7 +3417,7 @@ fn a_bearer_note_is_text_on_stdout_taken_by_argument_or_stdin_and_recovered_unti
     let received = ok(wallet(&bob, &["receive", "-"], Some(&made)));
     assert_eq!(
         received.trim(),
-        "received 19 sat (a bearer note of 20 sat, 1 sat in fees)"
+        "received a bearer note of 20 sat (1 sat in fees)"
     );
     assert_eq!(available(&bob), (38, 0));
     // Or by a file.
@@ -3428,7 +3429,11 @@ fn a_bearer_note_is_text_on_stdout_taken_by_argument_or_stdin_and_recovered_unti
     // Another wallet trusting the hub when asked.
     let made = ok(wallet(&alice, &["bearer", "make", "20"], None));
     let trusted = json(&carol, &["receive", made.trim(), "--trust"]);
-    assert_eq!(trusted["amount"], 19);
+    // The note's amount, what taking it cost, and what reached the wallet.
+    assert_eq!(
+        (&trusted["amount"], &trusted["fee"], &trusted["net"]),
+        (&20.into(), &1.into(), &19.into())
+    );
     assert_eq!(available(&carol), (19, 0));
 
     // One still waiting is recovered, less the hub's fees, until taken.
@@ -3443,8 +3448,9 @@ fn a_bearer_note_is_text_on_stdout_taken_by_argument_or_stdin_and_recovered_unti
     let back = json(&alice, &["bearer", "recover", id]);
     assert_eq!(
         (&back["amount"], &back["fee"], &back["recovered"]),
-        (&29.into(), &1.into(), &true.into())
+        (&30.into(), &1.into(), &true.into())
     );
+    assert_eq!(back["net"], 29);
     assert_eq!(available(&alice).0, before.0 - 31 + 29);
     let list = ok(wallet(&alice, &["bearer", "list"], None));
     assert!(list.contains("30 sat  made  taken back"), "{list}");
@@ -3510,7 +3516,8 @@ fn the_parts_of_a_big_bearer_note_are_lines_that_receive_reads_back() {
     );
     let taken = json_in(&bob, &["receive", "-"], &printed);
     assert_eq!(taken["id"], big["id"]);
-    assert_eq!(taken["amount"], 2047 - taken["fee"].as_u64().unwrap());
+    assert_eq!(taken["amount"], 2047);
+    assert_eq!(taken["net"], 2047 - taken["fee"].as_u64().unwrap());
     assert_eq!(taken["recovered"], false);
     // The text itself is the same note: now claimed.
     failed(

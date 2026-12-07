@@ -148,35 +148,32 @@ pub async fn take(
     Ok(())
 }
 
-/// Unlink what `taken` brought, and say what came.
+/// Unlink what `taken` brought, and say what came: the note's `amount`, the
+/// `fee` taking it cost, and the `net` that reached the wallet.
 async fn took(wallet: &Wallet<Http>, taken: Taken, json: bool) {
     let unlinked = crate::unlink(wallet).await;
-    let Taken { bearer, received } = &taken;
-    let fee = bearer.amount.saturating_sub(received.amount);
+    let (bearer, received, fee) = (&taken.bearer, &taken.received, taken.fee());
     show(
         json,
         json!({
-            "id": bearer.id, "hub": received.hub, "amount": say::json_sat(received.amount),
-            "fee": say::json_sat(fee), "recovered": bearer.made, "unlinked": unlinked,
+            "id": bearer.id, "hub": received.hub, "amount": say::json_sat(bearer.amount),
+            "fee": say::json_sat(fee), "net": say::json_sat(received.amount),
+            "recovered": bearer.made, "unlinked": unlinked,
         }),
-        took_line(bearer, received.amount),
+        took_line(bearer, fee),
     );
 }
 
-/// `received 19 sat (a bearer note of 20 sat, 1 sat in fees)`.
-fn took_line(bearer: &Bearer, received: Msat) -> String {
+/// `received a bearer note of 20 sat (1 sat in fees)`.
+fn took_line(bearer: &Bearer, fee: Msat) -> String {
     let verb = match bearer.made {
         true => "recovered",
         false => "received",
     };
-    match bearer.amount.saturating_sub(received) {
-        Msat::ZERO => format!("{verb} {}", say::sat(received)),
-        fee => format!(
-            "{verb} {} (a bearer note of {}, {} in fees)",
-            say::sat(received),
-            say::sat(bearer.amount),
-            say::sat(fee)
-        ),
+    let note = format!("{verb} a bearer note of {}", say::sat(bearer.amount));
+    match fee {
+        Msat::ZERO => note,
+        fee => format!("{note} ({} in fees)", say::sat(fee)),
     }
 }
 
@@ -473,12 +470,15 @@ mod tests {
     fn what_is_taken_is_told_with_its_fee() {
         let note = bearer(false, BearerState::Taken);
         assert_eq!(
-            took_line(&note, Msat::sats(999)),
-            "received 999 sat (a bearer note of 1,000 sat, 1 sat in fees)"
+            took_line(&note, Msat::sats(1)),
+            "received a bearer note of 1,000 sat (1 sat in fees)"
         );
-        assert_eq!(took_line(&note, Msat::sats(1_000)), "received 1,000 sat");
+        assert_eq!(
+            took_line(&note, Msat::ZERO),
+            "received a bearer note of 1,000 sat"
+        );
         let back = bearer(true, BearerState::Taken);
-        assert!(took_line(&back, Msat::sats(999)).starts_with("recovered 999 sat"));
+        assert!(took_line(&back, Msat::sats(1)).starts_with("recovered a bearer note of 1,000 sat"));
     }
 
     #[test]
