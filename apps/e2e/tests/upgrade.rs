@@ -393,11 +393,10 @@ async fn upgrade_verify_on_current() -> anyhow::Result<()> {
     let at_hub2 = available(&wallet, hub2)?;
     let amount = Msat::sats(SWAPPED / 2);
     // The provider's margin at hub2 includes the hub's depth and reaction
-    // since beta-1 (194 blocks then, 203 now on this stack): over the 200
-    // that `SwapLimits::usual` and beta-1's `--max-margin` allow, so a
-    // wallet allowing more swaps, as tests/swaps.rs would, if it passed.
+    // since beta-1 (194 blocks then, 200 now on this stack, its --confirm
+    // 33 instead of 36): within the 200 beta-1's `--max-margin` allows.
     let limits = SwapLimits {
-        margin: 210,
+        margin: 200,
         ..SwapLimits::usual(amount)
     };
     let swap = wallet.swap(eco.swaps(), hub1, hub2, amount, limits).await?;

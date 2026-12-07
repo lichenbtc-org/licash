@@ -271,7 +271,7 @@ hub keep it, and settle 18 blocks before the HTLCs expire: the invoice's
 final CLTV delta is the hub's lead (the hub's depth and reaction, the refund
 request's confirmation, the span the hub's disclosure counts within, a block
 to read the preimage, the provider's margin and one), 18 blocks, 15 for the
-wallet to claim and 3 of slack, about 239 blocks on a hub with a day's
+wallet to claim and 3 of slack, about 236 blocks on a hub with a day's
 window, depth 3 and reaction 6. A lock that expired, neither paid nor
 refunded, alerts the operator and never cancels the invoice. At most
 `--receive-max-open` receipts are under way at once (100 by default), and
@@ -473,7 +473,7 @@ is the response, contest and assert windows. So its lock expires earlier
 than the client's by that span, as the signed terms of the contracts
 protecting its notes at that hub set it (the longest of them; the response window the hub says
 its contracts have under `--no-contracts`), `--confirm` (the blocks to get
-the request confirmed, 36 by default, counted from the alert, which comes
+the request confirmed, 33 by default, counted from the alert, which comes
 once the lock expired at depth and the hub's reaction passed, so a hub's
 depth and reaction lengthen the lead, never shorten the operator's time),
 the hub's depth and reaction, and `--margin`, and
@@ -495,12 +495,12 @@ comes no later than before.
 An operator running a hub may trust it not to keep a preimage from its own
 provider: `--trust-hub URL=SAT` (repeated, or comma separated in
 `LICASH_SWAPS_TRUST_HUB`) has the provider lock there, for swaps, receipts
-and deposits, only `--confirm`, `--margin` and two blocks (50 by default)
+and deposits, only `--confirm`, `--margin` and two blocks (47 by default)
 before the client's lock expires, without the hub's window, and take in up
 to SAT of that hub's notes with no contract there, besides what contracts
 protect (none are alerted of as missing while SAT is above zero). Swaps,
 receipts and deposits then fit between hubs of a day's window: a receipt's
-invoice asks a final CLTV delta of about 83 blocks there instead of 230.
+invoice asks a final CLTV delta of about 83 blocks there instead of 236.
 The trust is the operator's alone: a hub that keeps a preimage anyway, or
 stops answering past the lead, keeps what the provider locked there, and
 no contract recovers what it holds there beyond what contracts protect.

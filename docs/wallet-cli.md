@@ -353,9 +353,9 @@ nothing is revealed until the provider's lock pays the wallet, and a swap
 that fails leaves the wallet's lock to return once expired. `resume` takes
 a pending swap on. Without `--provider`, the wallet takes one announced on
 Nostr (on `--relay`, else the relays its hubs name) that swaps the amount
-within `--max-fee` and `--max-margin` (200 blocks by default: what a
+within `--max-fee` and `--max-margin` (210 blocks by default: what a
 provider other than the hub swapped to needs at a hub of the usual
-144-block window): the first the market ranks (see Choosing among swap
+144-block window, 200, and some room): the first the market ranks (see Choosing among swap
 providers below), else the first ranked beyond `--max-fee`, asked about
 on a terminal. A
 swap is refused before anything is locked unless the source hub admits a

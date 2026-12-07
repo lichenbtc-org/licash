@@ -56,11 +56,13 @@ pub struct SwapLimits {
 }
 
 impl SwapLimits {
-    /// For a swap of `amount`: a fee of 1% and 100 sat, a margin of 200
-    /// blocks. That is what a provider other than the hub swapped to needs
-    /// there, at a hub of the usual response window of 144 blocks: its lock
-    /// outlasts that window, and the refund request that forces the
-    /// preimage out of the hub.
+    /// For a swap of `amount`: a fee of 1% and 100 sat, a margin of 210
+    /// blocks. A provider other than the hub swapped to needs 200 there by
+    /// default, at a hub of the usual response window of 144 blocks, depth
+    /// of 3 and reaction of 6: its lock outlasts that window, and the
+    /// refund request that forces the preimage out of the hub, made once
+    /// the lock expired at depth and the hub's reaction passed. The 10
+    /// more leave room for a hub announcing a little more.
     pub fn usual(amount: Msat) -> Self {
         let fee = licash_api::Fee {
             base: Msat::sats(100),
@@ -68,7 +70,7 @@ impl SwapLimits {
         };
         Self {
             fee: fee.due(amount),
-            margin: 200,
+            margin: 210,
         }
     }
 }

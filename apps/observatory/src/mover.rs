@@ -1605,7 +1605,7 @@ mod progress_tests {
 
     #[test]
     fn a_margin_is_as_many_blocks_as_twelve_hours_where_blocks_are_quick() {
-        // Bitcoin's 10 minutes: 72 blocks, below the wallet's usual 200.
+        // Bitcoin's 10 minutes: 72 blocks, below the wallet's usual 210.
         let amount = Msat::sats(2_000);
         assert_eq!(
             limits_for(amount, 600).margin,

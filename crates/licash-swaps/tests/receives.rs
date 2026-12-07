@@ -44,9 +44,9 @@ const TERMS: ReceiveTerms = ReceiveTerms {
 const HELD: u64 = 1_000;
 /// Blocks the payer's HTLCs outlive the provider's lock by, at least: the
 /// lock's expiry at depth and A's reaction (1 and 2), the refund request's
-/// confirmation (36), A's window (20), reading the preimage, the provider's
+/// confirmation (33), A's window (20), reading the preimage, the provider's
 /// margin (12) and one.
-const LEAD: u32 = 1 + 2 + 36 + 20 + 1 + 12 + 1;
+const LEAD: u32 = 1 + 2 + 33 + 20 + 1 + 12 + 1;
 
 struct Eco {
     net: Arc<Net>,
@@ -345,7 +345,7 @@ async fn a_provider_trusting_the_hub_asks_and_locks_by_the_short_lead() {
     eco.provider = Some(Arc::new(provider));
     // The margin, the confirmation budget, a block to read the preimage
     // and one: no window of A's.
-    let own = 36 + 1 + 12 + 1;
+    let own = 33 + 1 + 12 + 1;
     let cltv = SETTLE_MARGIN + own + RECEIVE_BLOCKS + 3;
     let (_, hash) = eco.receive(100, 5).await;
     assert_eq!(eco.node.held_cltv(hash), Some(cltv.into()));

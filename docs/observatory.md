@@ -215,7 +215,7 @@ the Moves page.
 
 A swap is quoted at a few providers at random until one agrees to its
 limits: a fee of 1% and 100 sat, and a margin (how long the notes stay
-locked if the provider never pays) of 200 blocks or twelve hours of blocks,
+locked if the provider never pays) of 210 blocks or twelve hours of blocks,
 whichever is more, so that on a network of 30 second blocks a provider asking
 for 482 is not refused for a few hours of a few thousand sat.
 

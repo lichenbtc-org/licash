@@ -175,7 +175,7 @@ impl Default for Config {
 
 impl Config {
     fn default_confirm() -> u32 {
-        36
+        33
     }
 
     /// Blocks by which the client's lock outlives the provider's at a hub
@@ -2207,14 +2207,21 @@ mod tests {
         for (depth, reaction) in [(1, 0), (10, 5), (35, 0), (36, 0), (100, 50)] {
             let locks = announced(depth, reaction);
             let lead = config.lead(&locks, span).unwrap();
-            assert_eq!(lead, depth + reaction + 36 + span + DETECT + 12 + 1);
+            assert_eq!(
+                lead,
+                depth + reaction + config.confirm + span + DETECT + 12 + 1
+            );
             // A lock made as the lead says, paying the client's at `settle_by`.
             let settle_by = expiry + lead;
             let tail = config.hop(&locks).forced_tail(span).unwrap();
-            let due = Withheld::of(expiry, depth, reaction, 36, settle_by - tail);
+            let due = Withheld::of(expiry, depth, reaction, config.confirm, settle_by - tail);
             assert_eq!(due.request_after, expiry + depth);
             assert_eq!(due.alert_at, expiry + depth + reaction);
-            assert_eq!(due.deadline - due.alert_at, 36, "({depth}, {reaction})");
+            assert_eq!(
+                due.deadline - due.alert_at,
+                config.confirm,
+                "({depth}, {reaction})"
+            );
         }
         // Nothing to tell of at depth 0: as at depth 1.
         assert_eq!(
@@ -2230,18 +2237,18 @@ mod tests {
         let made = announced(3, 6);
         let settle_by = expiry + config.lead(&made, span).unwrap();
         let last = settle_by - config.hop(&made).forced_tail(span).unwrap();
-        let kept = Withheld::of(expiry, 3, 6, 36, last);
+        let kept = Withheld::of(expiry, 3, 6, config.confirm, last);
         assert_eq!((kept.alert_at, kept.deadline), (expiry + 9, last));
         // Raised since to 100: told at the same height, not 91 blocks later,
         // the deadline unmoved.
-        let raised = Withheld::of(expiry, 3, 100, 36, last);
+        let raised = Withheld::of(expiry, 3, 100, config.confirm, last);
         assert_eq!(raised.alert_at, kept.alert_at);
         assert_eq!(raised.deadline, last);
-        assert!(raised.deadline - raised.alert_at >= 36);
+        assert!(raised.deadline - raised.alert_at >= config.confirm);
         // Lowered since: told earlier, never before the lock's expiry at depth.
-        let lowered = Withheld::of(expiry, 3, 0, 36, last);
+        let lowered = Withheld::of(expiry, 3, 0, config.confirm, last);
         assert_eq!(lowered.alert_at, expiry + 3);
-        let none = Withheld::of(expiry, 3, 0, 36, expiry);
+        let none = Withheld::of(expiry, 3, 0, config.confirm, expiry);
         assert_eq!(none.alert_at, expiry + 3);
     }
 

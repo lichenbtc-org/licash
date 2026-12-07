@@ -48,9 +48,9 @@ const TERMS: DepositTerms = DepositTerms {
 const HELD: u64 = 3_000;
 /// Blocks by which the provider's lock expires before the coin times out,
 /// at least: A's depth and reaction (1 and 2), the refund request's
-/// confirmation (36), A's window (20), reading the preimage, the provider's
+/// confirmation (33), A's window (20), reading the preimage, the provider's
 /// margin (12) and one, then the sweep.
-const LEAD: u32 = 1 + 2 + 36 + 20 + 1 + 12 + 1;
+const LEAD: u32 = 1 + 2 + 33 + 20 + 1 + 12 + 1;
 /// Blocks from the request to the coin's timeout.
 const TIMEOUT: u32 = TERMS.window + TERMS.depth + RECEIVE_BLOCKS + LEAD + TERMS.sweep + 3;
 /// The payer's refund key.
