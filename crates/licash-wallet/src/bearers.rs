@@ -179,6 +179,19 @@ impl Taken {
     }
 }
 
+/// What [`Wallet::quote_bearer`] says of making a bearer note, asking no hub.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BearerQuote {
+    /// The hub's URL as the note will be made at, as `make_bearer` resolves it.
+    pub url: String,
+    /// What making it is charged, on top of its amount.
+    pub fee: Msat,
+    /// What taking it costs whoever takes it, at this hub's terms now: the
+    /// note's amount if that is no more than the fee (taking it is then
+    /// refused, nothing can be paid out).
+    pub take_fee: Msat,
+}
+
 /// What [`Wallet::preview_bearer`] says of a bearer note, asking no hub.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BearerPreview {
@@ -269,6 +282,20 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     })
 }
 
+/// What taking a bearer note costs its taker, who holds `holding` alone
+/// under the terms `info` of its hub: what the sweep pays ([`sweepable`]),
+/// asking no keeping (the sweep is a plain payment,
+/// [`Wallet::plain_send_fee`]). What is left of the notes after it.
+fn taking_cost(holding: shaping::Holding, info: &licash_api::Info) -> Msat {
+    let available = (holding.notes.iter()).fold(Msat::ZERO, |sum, n| sum.saturating_add(n.denom));
+    let spending = info.fees.spending();
+    let paid = sweepable(available, |amount| {
+        let plan = shaping::plan_payment(&holding, amount, &info.fees, &spending);
+        plan.ok().map(|(_, plan)| plan.selection.fee)
+    });
+    available.saturating_sub(paid.unwrap_or(Msat::ZERO))
+}
+
 /// A bearer note being made or taken, marked so until dropped.
 struct Busy<'a>(&'a Mutex<BTreeSet<[u8; 32]>>, [u8; 32]);
 
@@ -286,36 +313,17 @@ impl<T: Transport> Wallet<T> {
     /// someone takes it, and this wallet may recover it
     /// ([`Wallet::recover_bearer`]) at any time it chooses.
     ///
-    /// Refused, nothing paid, if it is worth no more than the hub's fee to
-    /// take it, or is more than `MOST_NOTES` notes. Refused after paying,
+    /// Refused, nothing paid, as [`Wallet::quote_bearer`] refuses it: if it
+    /// is more than `MOST_NOTES` notes. There is no least amount: a note
+    /// worth no more than its take fee ([`BearerQuote::take_fee`]) is
+    /// made, and refused when taken, nothing can be paid out of it. What it
+    /// is charged is what that quotes. Refused after paying,
     /// its money swept back, if the notes cannot be written as a note
     /// (see [`BearerState::Failed`]). Recorded before any
     /// payment is made: stopped midway, [`Wallet::resume_bearers`] finishes
     /// it or finds nothing was paid.
     pub async fn make_bearer(&self, url: &str, amount: Msat) -> Result<Bearer, Error> {
-        if amount.is_zero() {
-            return Err(Error::Invalid("nothing to make a bearer note of".into()));
-        }
-        let asked = hub_url(url)?;
-        let (_, info) = self.hub(&asked)?;
-        let (url, info) = self
-            .hubs()?
-            .into_iter()
-            .find(|(_, i)| HubId::of(&i.address) == HubId::of(&info.address))
-            .ok_or(Error::UnknownHub(asked))?;
-        crate::code::location(self.network, &url)
-            .ok_or_else(|| Error::Invalid(format!("a hub URL no bearer note can write: {url}")))?;
-        if fewest_notes(amount) > MOST_NOTES {
-            return Err(Error::Invalid(format!(
-                "a bearer note of more than {MOST_NOTES} notes: a rounder amount"
-            )));
-        }
-        let fee = info.fees.spending().at_most(amount);
-        if fee >= amount {
-            return Err(Error::Invalid(format!(
-                "a bearer note of {amount} is worth less than its hub's fee to take it ({fee})"
-            )));
-        }
+        let BearerQuote { url, .. } = self.quote_bearer(url, amount)?;
         let mut seed = [0; 32];
         OsRng.fill_bytes(&mut seed);
         let id = id_of(&seed);
@@ -358,6 +366,64 @@ impl<T: Transport> Wallet<T> {
             ))),
             _ => Ok(made),
         }
+    }
+
+    /// What making a bearer note of `amount` at the hub at `url` costs, as
+    /// [`Wallet::make_bearer`] will charge it, asking no hub: the same
+    /// hub, agreed fees and payment plan (the wallet's usual tidying of
+    /// its notes included). Exact unless the wallet's notes change before
+    /// it is made (another payment) or the hub's agreed fees do.
+    ///
+    /// Refused as `make_bearer` refuses it, with [`Error::Insufficient`]
+    /// when the wallet cannot pay it. No amount is too small.
+    pub fn quote_bearer(&self, url: &str, amount: Msat) -> Result<BearerQuote, Error> {
+        if amount.is_zero() {
+            return Err(Error::Invalid("nothing to make a bearer note of".into()));
+        }
+        let asked = hub_url(url)?;
+        let (_, info) = self.hub(&asked)?;
+        let (url, info) = self
+            .hubs()?
+            .into_iter()
+            .find(|(_, i)| HubId::of(&i.address) == HubId::of(&info.address))
+            .ok_or(Error::UnknownHub(asked))?;
+        crate::code::location(self.network, &url)
+            .ok_or_else(|| Error::Invalid(format!("a hub URL no bearer note can write: {url}")))?;
+        if fewest_notes(amount) > MOST_NOTES {
+            return Err(Error::Invalid(format!(
+                "a bearer note of more than {MOST_NOTES} notes: a rounder amount"
+            )));
+        }
+        // As `send_once` charges a plain payment.
+        let (hub, _) = self.hub(&url)?;
+        let fees = self.agreed_fees(hub, &url, &info)?;
+        let (keyset, plan) = self.payment_plan(hub, amount, &fees, &fees.spending())?;
+        let notes = crate::denominations(&keyset, amount)?
+            .into_iter()
+            .zip(0u8..)
+            .map(|(denom, i)| shaping::HeldNote {
+                denom,
+                y: [i; 33],
+                keyset: *keyset.id(),
+                unlinked: true,
+                free: true,
+            })
+            .collect();
+        let holding = shaping::Holding {
+            keysets: self.keysets(hub)?,
+            notes,
+            // The note's seed is not drawn yet: its taker's noise is not
+            // known, and only moves how its notes are tidied.
+            shaping: [0; 32],
+            agreed: None,
+            renew_limit: crate::RENEW_PPM,
+        };
+        let take_fee = taking_cost(holding, &info);
+        Ok(BearerQuote {
+            url,
+            fee: plan.selection.fee,
+            take_fee,
+        })
     }
 
     /// Take `note`, handed over: sweep its notes into this wallet, paid as
@@ -505,27 +571,21 @@ impl<T: Transport> Wallet<T> {
                 free: true,
             });
         }
-        let available = held
-            .iter()
-            .fold(Msat::ZERO, |sum, n| sum.saturating_add(n.denom));
+        let shaping = crate::code::CodeKeys::from_seed(note.seed(), self.network)
+            .ok()?
+            .shaping;
         // As the bearer wallet of the note holds it: it alone, its terms
-        // those of `info`, no ceilings, and no keeping asked (the sweep is
-        // a plain payment, [`Wallet::plain_send_fee`]).
-        let holding = shaping::Holding {
-            keysets,
-            notes: held,
-            shaping: crate::code::CodeKeys::from_seed(note.seed(), self.network)
-                .ok()?
-                .shaping,
-            agreed: None,
-            renew_limit: crate::RENEW_PPM,
-        };
-        let spending = info.fees.spending();
-        let paid = sweepable(available, |amount| {
-            let plan = shaping::plan_payment(&holding, amount, &info.fees, &spending);
-            plan.ok().map(|(_, plan)| plan.selection.fee)
-        });
-        Some(available.saturating_sub(paid.unwrap_or(Msat::ZERO)))
+        // those of `info`, no ceilings.
+        Some(taking_cost(
+            shaping::Holding {
+                keysets,
+                notes: held,
+                shaping,
+                agreed: None,
+                renew_limit: crate::RENEW_PPM,
+            },
+            info,
+        ))
     }
 
     /// `row` as a [`Bearer`], with the payments that made it and swept it,

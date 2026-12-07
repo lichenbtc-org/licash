@@ -8,7 +8,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use licash::spend::ChainProfile;
 use licash_api::{Code, Fee, INQUIRE, UNLINK};
-use licash_wallet::{BearerNote, BearerState, Error, Msat, Wallet};
+use licash_wallet::{BearerNote, BearerQuote, BearerState, Error, Msat, Wallet};
 use net::{Fault, Link, Net, HUB};
 
 const REGTEST: ChainProfile = ChainProfile::Core30DefaultRegtest;
@@ -367,12 +367,8 @@ async fn a_taking_row_whose_sweep_was_never_paid_is_swept_by_resuming() {
 }
 
 #[tokio::test]
-async fn a_note_worth_no_more_than_the_fee_is_refused_and_a_note_in_limbo_stays_so() {
+async fn nothing_is_refused_but_zero_and_a_note_in_limbo_stays_so() {
     let Pair { net, alice, .. } = pair().await;
-    assert!(matches!(
-        alice.make_bearer(HUB, Msat::sats(1)).await,
-        Err(Error::Invalid(m)) if m.contains("fee")
-    ));
     assert!(matches!(
         alice.make_bearer(HUB, Msat::ZERO).await,
         Err(Error::Invalid(_))
@@ -531,4 +527,86 @@ async fn taking_a_note_pays_no_inbox_floor_and_a_note_under_it_can_be_made() {
     let taken = alice.recover_bearer(&made.id).await.unwrap();
     assert_eq!(Some(taken.fee()), said);
     assert!(taken.fee() < floor, "paid {:?}", taken.fee());
+}
+
+/// What a quote says is what making charges, tidying of a wallet holding
+/// many notes included, and what it says of taking is what taking charges.
+#[tokio::test]
+async fn the_quote_is_what_making_charges_and_what_taking_costs() {
+    let sat = |base: u64, ppm: u64| Fee {
+        base: Msat::from_msat(base),
+        ppm,
+    };
+    let hubs = [
+        (sat(1_000, 0), 0),
+        (sat(500, 20_000), 100),
+        (sat(0, 10_000), 100),
+    ];
+    for (fee, per_note) in hubs {
+        let Pair { alice, bob, .. } = pair_at(fee, per_note, 2_400).await;
+        for sats in [4, 21, 1_000] {
+            let what = format!("{fee:?} and {per_note} msat a note, {sats} sat");
+            let amount = Msat::sats(sats);
+            let before = held(&alice);
+            let quote = alice.quote_bearer(HUB, amount).unwrap();
+            assert_eq!(held(&alice), before, "quoting pays nothing, {what}");
+            assert_eq!(quote.url, HUB, "{what}");
+            let made = alice.make_bearer(HUB, amount).await.unwrap();
+            assert_eq!(held(&alice), before - amount - quote.fee, "{what}");
+            let note = text_of(&made);
+            let said = bob.preview_bearer(&note).unwrap().sweep_fee;
+            assert_eq!(said, Some(quote.take_fee), "{what}");
+            let taken = bob.take_bearer(&note).await.unwrap();
+            assert_eq!(taken.fee(), quote.take_fee, "{what}");
+        }
+    }
+}
+
+/// There is no least amount: a note of 1 or 4 sat is quoted and made at a
+/// hub charging 100 msat on each note, and one worth no more than its take
+/// fee says so in its quote and is made all the same.
+#[tokio::test]
+async fn no_amount_is_too_small_to_make_and_the_quote_says_what_taking_costs() {
+    let fee = Fee {
+        base: Msat::sats(1),
+        ppm: 0,
+    };
+    let Pair { alice, bob, .. } = pair_at(fee, 100, 100).await;
+    for sats in [1, 4] {
+        let amount = Msat::sats(sats);
+        let quote = alice.quote_bearer(HUB, amount).unwrap();
+        let before = held(&alice);
+        let made = alice.make_bearer(HUB, amount).await.unwrap();
+        assert_eq!(held(&alice), before - amount - quote.fee, "{sats} sat");
+        let said = bob.preview_bearer(&text_of(&made)).unwrap().sweep_fee;
+        assert_eq!(said, Some(quote.take_fee), "{sats} sat");
+    }
+    // 1 sat costs 1 sat and 100 msat to take: taking it is refused, nothing
+    // can be paid out of it, and it stays in limbo.
+    let BearerQuote { take_fee, .. } = alice.quote_bearer(HUB, Msat::sats(1)).unwrap();
+    assert!(take_fee >= Msat::sats(1), "{take_fee:?}");
+    let note = text_of(&alice.bearers().unwrap()[1]);
+    assert!(bob.take_bearer(&note).await.is_err());
+    assert!(matches!(
+        alice.quote_bearer(HUB, Msat::ZERO),
+        Err(Error::Invalid(_))
+    ));
+}
+
+/// Quoting is refused as paying is, for the same reasons.
+#[tokio::test]
+async fn a_quote_is_refused_as_making_is() {
+    let Pair { alice, .. } = pair().await;
+    assert!(matches!(
+        alice.quote_bearer(HUB, Msat::sats(500)),
+        Err(Error::Insufficient { .. })
+    ));
+    assert!(matches!(
+        alice.make_bearer(HUB, Msat::sats(500)).await,
+        Err(Error::Insufficient { .. })
+    ));
+    assert!(matches!(
+        alice.quote_bearer("https://elsewhere.example", Msat::sats(5)),
+        Err(Error::UnknownHub(_))
+    ));
 }
