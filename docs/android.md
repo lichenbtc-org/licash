@@ -509,7 +509,7 @@ with the seconds counted while its hubs are asked. A separate code has keys of i
 number, and names no mailbox, so no one can tell it belongs to the wallet
 or to another of its codes: two pseudonyms posted online share nothing.
 What it is paid is collected with the wallet's payments, from the inbox
-of its hub (which keeps a payment there for 14 days; after that the payer
+of its hub (which keeps a payment there for the time it tells, four years by default; after that the payer
 still holds it and must hand it over), and paid on to the wallet's own
 code after a delay of between 1 and 30 minutes, a different one for each
 payment, less the hub's fee: an amount below that fee waits for more. The

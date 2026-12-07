@@ -803,6 +803,8 @@ const OUTPUT_FEE_MSAT: u64 = 100;
 /// told otherwise: 2 sat, far below what wallets agree to pay by default,
 /// so that a payment to a code is kept, and a flood of tiny ones costs.
 const KEEP_MIN_FEE: Msat = Msat::sats(2);
+/// The days a payment is kept in the inbox by default: four years.
+const KEEP_DAYS: u32 = (licash_api::inbox::DEFAULT_KEPT_FOR / (24 * 60 * 60)) as u32;
 
 /// An amount given in satoshis, with up to three decimals for the
 /// millisatoshis below one: `0.1` is 100 msat.
@@ -857,6 +859,16 @@ struct PolicyArgs {
     /// hands it over. 0 keeps every payment asked.
     #[arg(long, env = "LICASH_HUB_KEEP_MIN_FEE", default_value_t = Sat(KEEP_MIN_FEE))]
     keep_min_fee: Sat,
+    /// How long the hub keeps a payment in its inbox, in days, from its
+    /// release: it tells its wallets, and forgets what it kept longer, so
+    /// that a payer then mails the payment or hands it over.
+    #[arg(
+        long,
+        env = "LICASH_HUB_KEEP_DAYS",
+        default_value_t = KEEP_DAYS,
+        value_parser = clap::value_parser!(u32).range(1..)
+    )]
+    keep_days: u32,
     /// A lock's expiry, depth and reaction fit within this many blocks of
     /// the scanned tip: how long a lock lives at most. Swap providers read
     /// it as the hub's response window too: with --contracts, the hub
@@ -1314,6 +1326,7 @@ fn command(cli: Cli) -> anyhow::Result<()> {
             };
             let keeping = licash_api::inbox::Terms {
                 min_fee: policy.keep_min_fee.0,
+                kept_for: i64::from(policy.keep_days) * 24 * 60 * 60,
             };
             let policy = policy.policy();
             let lock_window = policy.timing.window;
@@ -2540,6 +2553,25 @@ mod tests {
         // Set without contracts: refused, as before.
         let refused = Cli::try_parse_from(["licash-hub", "run", "--contracts-max-cap", "2097151"]);
         assert!(refused.is_err());
+    }
+
+    /// The inbox keeps a payment four years unless the operator chooses
+    /// otherwise, and never for no time.
+    #[test]
+    fn the_inbox_keeps_payments_four_years_unless_chosen() {
+        let days = |args: &[&str]| {
+            let cli = Cli::try_parse_from([&["licash-hub", "run"], args].concat()).unwrap();
+            match cli.command {
+                Command::Run { policy, .. } => policy.keep_days,
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(days(&[]), 1461);
+        assert_eq!(days(&["--keep-days", "1"]), 1);
+        for zero in ["0", "-1"] {
+            let refused = Cli::try_parse_from(["licash-hub", "run", "--keep-days", zero]);
+            assert!(refused.is_err(), "{zero}");
+        }
     }
 
     /// A recovery's windows are the network's unless the operator chooses

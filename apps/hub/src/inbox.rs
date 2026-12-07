@@ -1,6 +1,6 @@
 //! The hub's inbox ([`licash_api::inbox`]): the payments it released that
 //! their payers asked it to keep for their payees, for
-//! [`inbox::KEPT_FOR`], in the hub's database, the component `inbox`.
+//! [`inbox::Terms::kept_for`], in the hub's database, the component `inbox`.
 //! Nothing in it is secret, and losing it loses only the payments kept:
 //! their payers mail them once no ack comes. Its sequence numbers start, at
 //! each opening, above the time of day in microseconds, so that they only
@@ -92,7 +92,7 @@ impl Inbox {
 
     /// Keep the payment `receipt` of proposal `id`, of ephemeral key
     /// `ephemeral`, as `keep` asks: unless kept already, as first asked.
-    /// Payments kept for longer than [`inbox::KEPT_FOR`] are forgotten.
+    /// Payments kept for longer than [`inbox::Terms::kept_for`] are forgotten.
     pub fn keep(
         &self,
         id: &ProposalId,
@@ -107,7 +107,7 @@ impl Inbox {
         let tx = licash_store::begin(&mut conn)?;
         tx.execute(
             "DELETE FROM inbox_kept WHERE kept_at < ?1",
-            [now - inbox::KEPT_FOR],
+            [now.saturating_sub(self.terms.kept_for)],
         )?;
         let last: Option<i64> =
             tx.query_row("SELECT max(seq) FROM inbox_kept", [], |r| r.get(0))?;
@@ -302,7 +302,7 @@ mod tests {
         let id = ProposalId::from_bytes([1; 32]);
         inbox.keep(&id, &[2; 33], &keep(1).0, &receipt(1)).unwrap();
         let first = inbox.feed(0).unwrap().entries[0].seq;
-        // Forgotten, as once kept for longer than KEPT_FOR.
+        // Forgotten, as once kept for longer than its terms say.
         inbox.conn().execute("DELETE FROM inbox_kept", []).unwrap();
 
         let id = ProposalId::from_bytes([2; 32]);
@@ -310,6 +310,59 @@ mod tests {
         let after = inbox.feed(first).unwrap().entries;
         assert_eq!(after.len(), 1, "a payee that saw the first sees the next");
         assert!(after[0].seq > first);
+    }
+
+    /// The proposals still kept, after keeping one more.
+    fn kept_after_another(inbox: &Inbox) -> Vec<Vec<u8>> {
+        let id = ProposalId::from_bytes([9; 32]);
+        inbox.keep(&id, &[2; 33], &keep(9).0, &receipt(9)).unwrap();
+        let conn = inbox.conn();
+        let mut query = conn
+            .prepare("SELECT proposal FROM inbox_kept ORDER BY seq")
+            .unwrap();
+        let kept = query
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        kept
+    }
+
+    fn kept_days_ago(inbox: &Inbox, n: u8, days: i64) {
+        let id = ProposalId::from_bytes([n; 32]);
+        inbox.keep(&id, &[2; 33], &keep(n).0, &receipt(n)).unwrap();
+        inbox
+            .conn()
+            .execute(
+                "UPDATE inbox_kept SET kept_at = ?1 WHERE proposal = ?2",
+                params![now() - days * 24 * 60 * 60, id.as_bytes()],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn payments_are_kept_four_years_unless_its_terms_say_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = Inbox::open(&crate::testing::hub_file(dir.path()), Default::default()).unwrap();
+        assert_eq!(inbox.terms().kept_for, inbox::DEFAULT_KEPT_FOR);
+        kept_days_ago(&inbox, 1, 1460);
+        kept_days_ago(&inbox, 2, 1462);
+        // Only the one kept for longer than four years is forgotten.
+        let kept = kept_after_another(&inbox);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0], [1; 32]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let terms = inbox::Terms {
+            kept_for: 24 * 60 * 60,
+            ..Default::default()
+        };
+        let inbox = Inbox::open(&crate::testing::hub_file(dir.path()), terms).unwrap();
+        kept_days_ago(&inbox, 1, 0);
+        kept_days_ago(&inbox, 2, 2);
+        let kept = kept_after_another(&inbox);
+        assert_eq!(kept.len(), 2, "kept for one day: only the older forgotten");
+        assert_eq!(kept[0], [1; 32]);
     }
 
     #[test]

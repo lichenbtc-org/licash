@@ -141,7 +141,10 @@ impl Server {
     /// in all, as a hub whose operator changed `--keep-min-fee`.
     pub fn keep_for(&mut self, min_fee: Msat) {
         let path = self._dir.path().join("hub.sqlite");
-        let terms = licash_api::inbox::Terms { min_fee };
+        let terms = licash_api::inbox::Terms {
+            min_fee,
+            ..Default::default()
+        };
         self.inbox = Some(Arc::new(
             licash_hub_service::inbox::Inbox::open(&path, terms).unwrap(),
         ));

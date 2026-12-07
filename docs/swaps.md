@@ -194,7 +194,7 @@ what the provider holds at a hub of the code if less, and its callback
 Once that invoice is paid, the provider pays the donation, less its fee
 (`--donation-fee-base`, 3 sat, and `--donation-fee-ppm`, 5000), to the
 code's wallet in notes at that hub, kept there for the payee to collect
-for 14 days, or mailed to its mailbox; then it settles the invoice. That
+for as long as the hub keeps payments, or mailed to its mailbox; then it settles the invoice. That
 fee pays the hub's on the payment, what it asks to keep it included, and
 the provider never pays more: a donation whose hub asks more is declined
 (`give more`), and one whose hub raised its fee past it since is canceled

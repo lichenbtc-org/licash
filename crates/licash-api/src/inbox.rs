@@ -22,8 +22,8 @@
 //! The feed is public: the sequence number, ephemeral key and tag of each
 //! payment kept, none of which tells whom it pays. Its numbers only grow,
 //! across restarts and losses of the hub's file. A hub keeps payments for
-//! [`KEPT_FOR`]. One that keeps none answers [`Released`] without `kept`,
-//! and these paths not at all.
+//! [`Terms::kept_for`] (by default, [`DEFAULT_KEPT_FOR`]). One that keeps
+//! none answers [`Released`] without `kept`, and these paths not at all.
 
 use licash::{crypto::tagged_hash, spend::ProposalId};
 use serde::{Deserialize, Serialize};
@@ -35,9 +35,10 @@ pub const TAKE: &str = "/v1/inbox/take";
 pub const ACK: &str = "/v1/inbox/ack";
 pub const ACKS: &str = "/v1/inbox/acks";
 
-/// How long a hub keeps a payment, in seconds: as long as relays keep a
-/// payment mailed.
-pub const KEPT_FOR: i64 = 14 * 24 * 60 * 60;
+/// How long a hub keeps a payment by default, in seconds: four years. The
+/// users of its inbox pay for it, so a hub limits it only by what its
+/// operator chooses ([`Terms::kept_for`]).
+pub const DEFAULT_KEPT_FOR: i64 = 4 * 365 * 24 * 60 * 60 + 24 * 60 * 60;
 
 /// What a hub asks to keep a payment for its payee, as its
 /// [`crate::Info::keeping`] tells: that the spend pay it at least
@@ -46,10 +47,28 @@ pub const KEPT_FOR: i64 = 14 * 24 * 60 * 60;
 /// all the same, not kept ([`Released::kept`]): its payer mails it or
 /// hands it over. Whoever keeps payments may ask so, of what is paid to
 /// it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Terms {
     #[serde(rename = "min_fee_msat")]
     pub min_fee: licash::amount::Msat,
+    /// How long it keeps a payment, in seconds, from its release: after
+    /// that its payer mails it or hands it over.
+    #[serde(rename = "kept_for_secs", default = "default_kept_for")]
+    pub kept_for: i64,
+}
+
+impl Default for Terms {
+    /// Asking nothing, and keeping for [`DEFAULT_KEPT_FOR`].
+    fn default() -> Self {
+        Self {
+            min_fee: licash::amount::Msat::ZERO,
+            kept_for: DEFAULT_KEPT_FOR,
+        }
+    }
+}
+
+fn default_kept_for() -> i64 {
+    DEFAULT_KEPT_FOR
 }
 
 /// The most entries of the feed one answer holds.

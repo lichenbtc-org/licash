@@ -2086,7 +2086,7 @@ fn a_payment_kept_for_a_code_of_no_mailbox_is_said_kept_at_the_hub() {
     let output = wallet(&alice, &["pay", code["code"].as_str().unwrap(), "30"], None);
     let said = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
-        said.contains("Kept at the hub for the recipient to collect within 14 days"),
+        said.contains("Kept at the hub for the recipient to collect within 1461 days"),
         "{said}"
     );
     assert_eq!(

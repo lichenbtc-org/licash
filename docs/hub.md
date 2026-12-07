@@ -352,8 +352,10 @@ input, is asked for that transaction alone.
 
 The hub keeps the payments it releases for their payees when their payers
 ask and the spend pays it at least `--keep-min-fee` in all (2 sat by
-default, its regular fee counted, told as `keeping` in `/v1/info`), for 14
-days, in `hub.sqlite`. That prices the inbox against a flood of tiny
+default, its regular fee counted, told as `keeping` in `/v1/info`), for
+`--keep-days` (1461, four years, by default; told as `kept_for_secs` in
+`keeping`, at least 1), in `hub.sqlite`: a payment kept longer is
+forgotten, and its payer then mails it or hands it over. That prices the inbox against a flood of tiny
 payments without the hub's learning what any pays; a spend paying less is
 released all the same, not kept, and its payer mails it or hands it over.
 `0` keeps every payment asked. Payees collect them at

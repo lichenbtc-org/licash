@@ -2183,10 +2183,15 @@ async fn pay(
                 );
             } else if !json {
                 // The code names no mailbox: the hub's inbox is its only way.
+                let default = licash_api::inbox::DEFAULT_KEPT_FOR;
+                let kept_for = match wallet.hub_info(hub).await {
+                    Ok(info) => info.keeping.map_or(default, |k| k.kept_for),
+                    Err(_) => default,
+                };
                 eprintln!(
                     "Kept at the hub for the recipient to collect within {} days: \
                      `licash-wallet payment show {id}` writes it out to hand over.",
-                    licash_api::inbox::KEPT_FOR / (24 * 60 * 60)
+                    kept_for / (24 * 60 * 60)
                 );
             }
         }

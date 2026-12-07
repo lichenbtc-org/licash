@@ -4,7 +4,8 @@
 //! for each pseudonym, say.
 //!
 //! An extra code names no mailbox: it is paid at its hubs' inboxes only,
-//! where a payment waits [`licash_api::inbox::KEPT_FOR`] at most. Each is
+//! where a payment waits as long as the hub keeps it
+//! ([`licash_api::inbox::Terms::kept_for`]) at most. Each is
 //! kept by a wallet of its own, an ordinary wallet file beside this one
 //! (`<file>.codes/<number>.sqlite`) of a seed derived from this wallet's,
 //! which collects what is paid to it ([`Wallet::collect_codes`]) and pays

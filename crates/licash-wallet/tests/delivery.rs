@@ -433,17 +433,40 @@ async fn a_payment_to_a_code_naming_no_mailbox_is_handed_over_unless_collected()
 }
 
 #[tokio::test]
-async fn a_payment_neither_collected_nor_mailed_in_the_days_kept_is_given_up() {
+async fn a_payment_neither_collected_nor_mailed_in_the_time_its_hub_keeps_it_is_given_up() {
+    const DAY: i64 = 24 * 60 * 60;
     let Pair {
-        dir, alice, code, ..
+        net,
+        dir,
+        alice,
+        code,
+        ..
     } = pair(Conduct::Keeps).await;
+    // A hub saying nothing of it keeps a payment four years.
     let paid = alice.pay_code(HUB, &code, Msat::sats(8)).await.unwrap();
-    later(&dir, 1, inbox::KEPT_FOR + 1);
+    later(&dir, 1, inbox::DEFAULT_KEPT_FOR - 1);
+    alice.due().await.unwrap();
+    assert_ne!(alice.delivery(&paid.id).unwrap(), Some(Delivery::GivenUp));
+    later(&dir, 1, 2);
     assert!(alice.due().await.unwrap().is_empty());
     assert_eq!(alice.delivery(&paid.id).unwrap(), Some(Delivery::GivenUp));
     assert_eq!(alice.delivering().unwrap(), 0);
     // To hand over still.
     assert_eq!(alice.payment(&paid.id).unwrap().hub, HUB);
+
+    // A hub saying a day: given up after it, long before four years.
+    *net.keeping.lock().unwrap() = Some(inbox::Terms {
+        kept_for: DAY,
+        ..Default::default()
+    });
+    alice.add_hub(HUB).await.unwrap();
+    let paid = alice.pay_code(HUB, &code, Msat::sats(4)).await.unwrap();
+    later(&dir, 1, DAY - 1);
+    alice.due().await.unwrap();
+    assert_ne!(alice.delivery(&paid.id).unwrap(), Some(Delivery::GivenUp));
+    later(&dir, 1, 2);
+    assert!(alice.due().await.unwrap().is_empty());
+    assert_eq!(alice.delivery(&paid.id).unwrap(), Some(Delivery::GivenUp));
 }
 
 #[tokio::test]

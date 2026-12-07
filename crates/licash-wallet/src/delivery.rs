@@ -293,17 +293,20 @@ impl<T: Transport> Wallet<T> {
 
     /// The payments to mail to their payees' mailboxes now: those whose
     /// payees did not say they have them in time, as their hubs tell,
-    /// asked here. Those neither collected nor mailed in the days a hub
-    /// keeps them are given up first. A hub that does not answer is asked
-    /// again next time: its payments are not mailed early for it.
+    /// asked here. Those neither collected nor mailed in the time their
+    /// hub keeps them for ([`inbox::Terms::kept_for`]) are given up first.
+    /// A hub that does not answer is asked again next time: its payments
+    /// are not mailed early for it.
     pub async fn due(&self) -> Result<Vec<Due>, Error> {
         let now = now();
         self.store.write(|tx| {
             tx.execute(
                 "UPDATE deliveries SET given_up_at = ?1
                  WHERE given_up_at IS NULL AND acked_at IS NULL AND mailed_at IS NULL
-                   AND send IN (SELECT id FROM sends WHERE done_at < ?2)",
-                params![now, now - inbox::KEPT_FOR],
+                   AND send IN (SELECT s.id FROM sends s JOIN hubs h ON h.id = s.hub
+                                WHERE s.done_at < ?1 - COALESCE(
+                                    json_extract(h.info, '$.keeping.kept_for_secs'), ?2))",
+                params![now, inbox::DEFAULT_KEPT_FOR],
             )?;
             Ok(())
         })?;

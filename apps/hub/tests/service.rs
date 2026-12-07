@@ -1171,6 +1171,7 @@ async fn a_payment_paying_less_than_keeping_asks_is_released_but_not_kept() {
     let path = service.dir.path().join("hub.sqlite");
     let terms = Terms {
         min_fee: Msat::sats(4),
+        ..Default::default()
     };
     let kept = Arc::new(licash_hub_service::inbox::Inbox::open(&path, terms).unwrap());
     let services = licash_hub_service::Services {
@@ -1180,6 +1181,8 @@ async fn a_payment_paying_less_than_keeping_asks_is_released_but_not_kept() {
     service.app = licash_hub_service::router(service.hub.clone(), services);
     let info = service.info().await;
     assert_eq!(info.keeping, Some(terms));
+    // For four years, unless its operator says otherwise.
+    assert_eq!(terms.kept_for, 1461 * 24 * 60 * 60);
     let keyset = service.keyset.clone();
     let (alice, bob) = (owner(1), owner(2));
     // Each spend of 16 sat pays Bob 4, the hub `fee` and Alice the rest,

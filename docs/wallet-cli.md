@@ -195,7 +195,8 @@ own code after a delay of between 1 and 30 minutes of each payment's own
 (at once on regtest), less the hub's fee (an amount below the fee waits):
 shown as
 received at the extra code, the payment on as moved in. A hub keeps a
-payment in its inbox for 14 days, after which its payer must hand it over.
+payment in its inbox for the time it tells (four years by default), after
+which its payer must hand it over.
 A wallet restored from its seed has no extra codes until made again, in
 the same order.
 Where the wallet holds

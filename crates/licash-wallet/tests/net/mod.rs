@@ -125,6 +125,8 @@ pub struct Net {
     faults: Mutex<Vec<(&'static str, Fault)>>,
     /// Fees the hubs advertise instead of their own.
     pub stale: Mutex<Option<Fee>>,
+    /// What the hubs advertise of keeping payments, if they do.
+    pub keeping: Mutex<Option<licash_api::inbox::Terms>>,
     /// The mailbox relays the hubs name.
     pub relays: Mutex<Vec<String>>,
     /// The proof of identity the hubs advertise instead of their own: none
@@ -391,6 +393,7 @@ impl Net {
         if let Some(stale) = *self.stale.lock().unwrap() {
             info.fees.spend = stale;
         }
+        info.keeping = *self.keeping.lock().unwrap();
         info.relays = self.relays.lock().unwrap().clone();
         if let Some(proof) = self.proof.lock().unwrap().clone() {
             info.proof = proof;
