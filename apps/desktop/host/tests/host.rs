@@ -293,6 +293,74 @@ fn a_wallet_made_through_calls_finds_its_coins_on_esplora() {
     assert_eq!(balance["onchain"], 50_000, "{balance}");
 }
 
+/// A coin found on Bitcoin is listed, quoted and sent whole to an address
+/// through the host's calls, no hub asked: the spend has one input and one
+/// output, reserves the coin, and its fee is the quote's.
+#[test]
+fn a_coin_is_sent_whole_through_calls_without_a_hub() {
+    let net = Net::new();
+    let (host, _) = start(&net.dir("desktop"));
+    call(
+        &host,
+        "create",
+        json!({"network": "regtest", "chain": net.esplora}),
+    );
+    call(&host, "add_hub", json!({"url": net.url}));
+    let none = call(&host, "sendable_coins", Value::Null);
+    assert_eq!(none, json!([]));
+    let code = call(&host, "bitcoin_code", json!({}));
+    let paid = net.pay_silent(code["text"].as_str().unwrap(), 50_000, 1);
+    let coin = format!("{}:0", paid.compute_txid());
+    net.mine(1, vec![paid]);
+    net.mine(1, Vec::new());
+    host.round();
+    let listed = call(&host, "sendable_coins", Value::Null);
+    let listed = listed.as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["coin"], coin.as_str());
+    assert_eq!(listed[0]["value"], 50_000);
+    assert!(listed[0]["height"].is_u64(), "{listed:?}");
+
+    let to = call(&host, "bitcoin_address", Value::Null);
+    let to = to.as_str().unwrap().to_owned();
+    // What it refuses says why, plainly, and arguments are checked.
+    let wrong = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    let args = json!({"coin": coin, "to": wrong});
+    let refusal = refused(&host, "coin_send_quote", args);
+    assert_eq!(refusal["kind"], "invalid", "{refusal}");
+    assert_eq!(refusal["message"], "That address is of another network.");
+    let missing = refused(&host, "send_coin", json!({"coin": coin, "to": to}));
+    assert_eq!(missing["kind"], "invalid", "{missing}");
+
+    let quote = call(&host, "coin_send_quote", json!({"coin": coin, "to": to}));
+    assert_eq!(quote["to"], to.as_str(), "{quote}");
+    let (pays, fee) = (
+        quote["pays"].as_u64().unwrap(),
+        quote["fee"].as_u64().unwrap(),
+    );
+    assert_eq!(pays + fee, 50_000, "{quote}");
+    assert!(quote["fee_rate"].as_f64().unwrap() >= 1.0, "{quote}");
+    assert!(net.backend.lock().unwrap().mempool.is_empty());
+
+    let args = json!({"coin": coin, "to": to, "fee_rate": quote["fee_rate"]});
+    let sent = call(&host, "send_coin", args.clone());
+    assert_eq!(sent["sent"], true, "{sent}");
+    let mempool = net.backend.lock().unwrap().mempool.clone();
+    assert_eq!(mempool.len(), 1);
+    assert_eq!(
+        mempool[0].compute_txid().to_string(),
+        sent["txid"].as_str().unwrap()
+    );
+    assert_eq!((mempool[0].input.len(), mempool[0].output.len()), (1, 1));
+    assert_eq!(mempool[0].output[0].value.to_sat(), pays);
+    assert_eq!(call(&host, "sendable_coins", Value::Null), json!([]));
+    let again = refused(&host, "send_coin", args);
+    assert!(again["message"]
+        .as_str()
+        .unwrap()
+        .contains("already being spent"));
+}
+
 /// One host to a directory: two live copies of a wallet can lose money.
 #[test]
 fn a_directory_is_held_by_one_host_at_a_time() {

@@ -111,6 +111,11 @@ mod payouts;
     not(all(target_family = "wasm", target_os = "unknown")),
     allow(dead_code)
 )]
+mod sending;
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 mod stats;
 #[cfg_attr(
     not(all(target_family = "wasm", target_os = "unknown")),

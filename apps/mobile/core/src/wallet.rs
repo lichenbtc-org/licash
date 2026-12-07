@@ -22,9 +22,11 @@ use crate::{
     history::{
         self, lightning_invoice, moved_activity, received_activity, DetailsParts, HistoryParts,
     },
-    msat, onchain_msat, Activity, Balance, ChainError, ChainSource, Code, ContractTerms, Details,
-    FoundHub, Holding, Hub, HubsFound, InvoiceQuote, Kind, LicashError, LightningInvoice, Network,
-    Notes, NotesOf, Paid, PayOffer, PayQuote, Range, Rate, Scan, Scanned, State, TorClient,
+    msat, onchain_msat,
+    sending::{self, CoinSendQuote, CoinSent, SendableCoin},
+    Activity, Balance, ChainError, ChainSource, Code, ContractTerms, Details, FoundHub, Holding,
+    Hub, HubsFound, InvoiceQuote, Kind, LicashError, LightningInvoice, Network, Notes, NotesOf,
+    Paid, PayOffer, PayQuote, Range, Rate, Scan, Scanned, State, TorClient,
 };
 
 /// The rate deposits are paid at, in sat/vB: above what nodes relay.
@@ -1511,9 +1513,72 @@ impl Wallet {
     ) -> Result<Activity, LicashError> {
         self.move_keeping(chain, &self.opening_coins()?)
     }
+
+    /// The coins paid on Bitcoin that can be sent whole to an address, the
+    /// largest first: those held free, none reserved by a move, a
+    /// contract's funding or a challenge's fee, nor to be deposited by a
+    /// contract being opened. The way out with no hub nor swap provider
+    /// ([`Wallet::send_coin`]).
+    pub fn sendable_coins(&self) -> Result<Vec<SendableCoin>, LicashError> {
+        sending::sendable(&self.wallet, &self.opening_coins()?)
+    }
+
+    /// What sending the coin `coin` (`txid:vout`, of [`Wallet::sendable_coins`])
+    /// whole to `to` pays and costs: a Bitcoin address, a silent payment
+    /// address, or a `bitcoin:` URI naming either (the silent payment
+    /// address first). No change is left: the fee, at what the chain
+    /// estimates `chain` confirms within 6 blocks, comes out of the coin.
+    /// Refused as invalid, in a sentence for the user, if `to` is no address
+    /// of the wallet's network, the coin is not free to send, or it is too
+    /// small to pay after the fee.
+    pub fn coin_send_quote(
+        &self,
+        chain: Arc<dyn ChainSource>,
+        coin: String,
+        to: String,
+    ) -> Result<CoinSendQuote, LicashError> {
+        let rate = self.send_rate(chain)?;
+        sending::quote(&self.wallet, &self.opening_coins()?, &coin, &to, rate)
+    }
+
+    /// Send the coin `coin` whole to `to` at `fee_rate` sat/vB, as
+    /// [`Wallet::coin_send_quote`] said, broadcasting through `chain`. Never
+    /// joined with another coin, and no hub nor swap provider is asked. The
+    /// coin is reserved before the broadcast. If the broadcast fails, which
+    /// does not show the network never took it, the spend stays recorded and
+    /// the scans broadcast it again: the answer is the transaction with
+    /// `sent` false, not an error. A coin already being spent is refused.
+    pub fn send_coin(
+        &self,
+        chain: Arc<dyn ChainSource>,
+        coin: String,
+        to: String,
+        fee_rate: f64,
+    ) -> Result<CoinSent, LicashError> {
+        let opening = self.opening_coins()?;
+        let tx = sending::spend(&self.wallet, &opening, &coin, &to, fee_rate)?;
+        let broadcast = chain
+            .broadcast(bitcoin::consensus::serialize(&tx))
+            .map_err(|e| e.to_string());
+        Ok(sending::sent(&tx, broadcast))
+    }
 }
 
 impl Wallet {
+    /// What the chain estimates confirms within [`sending::FEE_BLOCKS`], as
+    /// [`sending::quoted_rate`] takes it.
+    fn send_rate(&self, chain: Arc<dyn ChainSource>) -> Result<FeeRate, LicashError> {
+        let source = Chain(chain, self.wallet.network());
+        let estimate = licash_contracts::holder::Chain::fee_rate(&source, sending::FEE_BLOCKS);
+        let estimate = self
+            .runtime
+            .block_on(estimate)
+            .map_err(|e| LicashError::Unavailable {
+                reason: format!("The fee rate could not be read: {e}"),
+            })?;
+        sending::quoted_rate(estimate)
+    }
+
     /// The ways of paying `code`, trimmed as it was given, as
     /// [`licash_nostr::wallet::plans`] finds them: never none.
     fn plans(

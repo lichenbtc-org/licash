@@ -1,0 +1,307 @@
+//! Sending one coin paid on Bitcoin, whole, to an address there: the way
+//! out for a person whose hub is down, which needs no hub and no swap
+//! provider. The coin is never joined with another and no change is left:
+//! the fee comes out of the coin, so that nothing but the one coin's spend
+//! shows on the chain. Over the SDK's wallet on any transport, for the
+//! native wallet (`crate::Wallet`) and the browser's to share; the app
+//! reads the chain's fee estimate and broadcasts.
+//!
+//! A coin is *sendable* if the wallet holds it free: no transaction of the
+//! wallet's spends it (a move to notes, a contract's funding, or a coin held
+//! for a challenge's fee all reserve it so), and no contract being opened
+//! will deposit it (`opening`, which the app says: see
+//! `Wallet::sendable_coins`). The coin held back for a forced close's fees
+//! and the coins its payouts paid it are hers, so they are sendable.
+//!
+//! What a spend that cannot be known to have reached the network does: it
+//! stays recorded with its coin reserved, and the app's rounds broadcast it
+//! again until it is in a block ([`CoinSent::sent`] is false meanwhile).
+
+use bitcoin::{FeeRate, OutPoint, Transaction};
+use licash::spend::ChainProfile;
+use licash_wallet::{Payee, PaymentCode, SilentCoin, Transport, Wallet};
+
+use crate::LicashError;
+
+/// The blocks the fee rate quoted confirms within, as the chain estimates.
+pub const FEE_BLOCKS: u16 = 6;
+
+/// The dearest rate an estimate may be, in sat/vB: no source sane says more.
+pub const MAX_FEE_RATE: FeeRate = FeeRate::from_sat_per_vb_u32(1_000);
+
+/// A coin paid on Bitcoin that can be sent whole.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
+pub struct SendableCoin {
+    /// Its transaction and output, as `txid:vout`.
+    pub coin: String,
+    /// In sat.
+    pub value: u64,
+    /// The block it is in: coins are only ever found in blocks.
+    pub height: u32,
+}
+
+/// What sending a coin whole to an address would pay and cost.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
+pub struct CoinSendQuote {
+    /// The address as it will be paid: a silent payment address or an
+    /// address on Bitcoin, without the URI it may have come in.
+    pub to: String,
+    /// In sat: all the coin less `fee`. Nothing comes back as change.
+    pub pays: u64,
+    /// In sat, taken from the coin.
+    pub fee: u64,
+    /// The rate `fee` is at, in sat/vB: what [`spend`] is given to pay
+    /// exactly the fee shown.
+    pub fee_rate: f64,
+}
+
+/// A coin sent.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
+pub struct CoinSent {
+    /// The transaction's id.
+    pub txid: String,
+    /// Whether the network took it. False if the broadcast failed, which
+    /// does not show it was never relayed: the spend is kept, its coin
+    /// reserved, and the wallet's rounds broadcast it again until it is in
+    /// a block. Not an error: the money is on its way or will be, and
+    /// sending the coin again is refused as it is being spent.
+    pub sent: bool,
+}
+
+/// The coins the wallet holds free to send, largest first: but those named
+/// in `opening`, which contracts being opened will deposit.
+pub fn sendable<T: Transport>(
+    wallet: &Wallet<T>,
+    opening: &[OutPoint],
+) -> Result<Vec<SendableCoin>, LicashError> {
+    let mut coins: Vec<SilentCoin> = wallet
+        .silent_coins()?
+        .into_iter()
+        .filter(|c| c.spending.is_none() && !opening.contains(&c.outpoint))
+        .collect();
+    coins.sort_by(|a, b| (b.value.cmp(&a.value)).then_with(|| a.outpoint.cmp(&b.outpoint)));
+    Ok(coins
+        .into_iter()
+        .map(|c| SendableCoin {
+            coin: c.outpoint.to_string(),
+            value: c.value,
+            height: c.height,
+        })
+        .collect())
+}
+
+/// The rate to send at, given what the chain estimates for [`FEE_BLOCKS`]:
+/// at least the least relayed, and refused above [`MAX_FEE_RATE`], which
+/// no source sane says.
+pub fn quoted_rate(estimate: Option<FeeRate>) -> Result<FeeRate, LicashError> {
+    let rate = estimate.unwrap_or(FeeRate::BROADCAST_MIN);
+    if rate > MAX_FEE_RATE {
+        return Err(LicashError::Unavailable {
+            reason: format!(
+                "The fee estimate of {} sat/vB looks wrong: try again later.",
+                rate.to_sat_per_vb_ceil()
+            ),
+        });
+    }
+    Ok(rate.max(FeeRate::BROADCAST_MIN))
+}
+
+/// What sending `coin` whole to `to` pays, and costs at `rate`.
+pub fn quote<T: Transport>(
+    wallet: &Wallet<T>,
+    opening: &[OutPoint],
+    coin: &str,
+    to: &str,
+    rate: FeeRate,
+) -> Result<CoinSendQuote, LicashError> {
+    let (payee, to) = payee(to, wallet.network())?;
+    let coin = free_coin(wallet, opening, coin)?;
+    let (pays, fee) = wallet
+        .silent_spend_fee(&payee, coin.outpoint, None, rate)
+        .map_err(too_small)?;
+    Ok(CoinSendQuote {
+        to,
+        pays,
+        fee,
+        fee_rate: sat_per_vb(rate),
+    })
+}
+
+/// The transaction sending `coin` whole to `to` at `fee_rate` sat/vB, as a
+/// quote said it: recorded, with the coin reserved, for the app to
+/// broadcast ([`sent`]).
+pub fn spend<T: Transport>(
+    wallet: &Wallet<T>,
+    opening: &[OutPoint],
+    coin: &str,
+    to: &str,
+    fee_rate: f64,
+) -> Result<Transaction, LicashError> {
+    let rate = rate_of(fee_rate)?;
+    let (payee, _) = payee(to, wallet.network())?;
+    let coin = free_coin(wallet, opening, coin)?;
+    wallet
+        .spend_silent_coin(payee, coin.outpoint, None, rate)
+        .map_err(too_small)
+}
+
+/// What the app says of `tx`, which it broadcast with the result
+/// `broadcast`: see [`CoinSent::sent`].
+pub fn sent(tx: &Transaction, broadcast: Result<(), String>) -> CoinSent {
+    let txid = tx.compute_txid();
+    if let Err(e) = &broadcast {
+        tracing::warn!(%txid, "broadcast outcome unknown, kept to broadcast again: {e}");
+    }
+    CoinSent {
+        txid: txid.to_string(),
+        sent: broadcast.is_ok(),
+    }
+}
+
+/// Whom `to` names to pay on Bitcoin of `network`, and how it is written:
+/// its silent payment address, else its address, as in a BIP321 URI or
+/// bare. A URI's amount is not read: the whole coin is sent, as the quote
+/// says.
+pub fn payee(to: &str, network: ChainProfile) -> Result<(Payee, String), LicashError> {
+    let not_bitcoin = || LicashError::invalid("That is not a Bitcoin address.");
+    let code: PaymentCode = to.parse().map_err(|_| not_bitcoin())?;
+    if code.licash.is_some() {
+        return Err(not_bitcoin());
+    }
+    if code.check(network).is_err() {
+        return Err(LicashError::invalid("That address is of another network."));
+    }
+    if let Some(silent) = code.silent {
+        return Ok((silent.into(), silent.to_string()));
+    }
+    let address = code.address.ok_or_else(not_bitcoin)?.assume_checked();
+    Ok((address.script_pubkey().into(), address.to_string()))
+}
+
+/// The coin at `coin` if the wallet holds it free to send.
+fn free_coin<T: Transport>(
+    wallet: &Wallet<T>,
+    opening: &[OutPoint],
+    coin: &str,
+) -> Result<SilentCoin, LicashError> {
+    let outpoint: OutPoint = coin
+        .parse()
+        .map_err(|_| LicashError::invalid("That is not a coin of this wallet."))?;
+    let mut held = wallet.silent_coins()?.into_iter();
+    let Some(held) = held.find(|c| c.outpoint == outpoint) else {
+        return Err(LicashError::invalid("That coin is not in this wallet."));
+    };
+    if held.spending.is_some() {
+        return Err(LicashError::invalid("That coin is already being spent."));
+    }
+    if opening.contains(&outpoint) {
+        return Err(LicashError::invalid(
+            "That coin is set aside for a contract being opened.",
+        ));
+    }
+    Ok(held)
+}
+
+/// A coin worth less than the dust and the fee is no payment.
+fn too_small(e: licash_wallet::Error) -> LicashError {
+    match e {
+        licash_wallet::Error::Insufficient { .. } => {
+            LicashError::invalid("This coin is too small to send after the fee.")
+        }
+        e => e.into(),
+    }
+}
+
+fn sat_per_vb(rate: FeeRate) -> f64 {
+    rate.to_sat_per_kwu() as f64 / 250.0
+}
+
+/// The rate of `sat_per_vb`, as [`CoinSendQuote::fee_rate`] says it: at
+/// least the least relayed and at most [`MAX_FEE_RATE`].
+fn rate_of(sat_per_vb: f64) -> Result<FeeRate, LicashError> {
+    let least = FeeRate::BROADCAST_MIN.to_sat_per_kwu();
+    let most = MAX_FEE_RATE.to_sat_per_kwu();
+    let kwu = (sat_per_vb * 250.0).round();
+    if !(kwu >= least as f64 && kwu <= most as f64) {
+        return Err(LicashError::invalid("That fee rate is not one to send at."));
+    }
+    Ok(FeeRate::from_sat_per_kwu(kwu as u64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REGTEST: ChainProfile = ChainProfile::Core30DefaultRegtest;
+
+    fn refused(to: &str, network: ChainProfile) -> String {
+        match payee(to, network) {
+            Err(LicashError::Invalid { reason }) => reason,
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_address_or_a_uri_naming_one_is_the_payee_as_written_plainly() {
+        let address = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080";
+        let (payee, to) = payee(address, REGTEST).unwrap();
+        assert!(matches!(payee, Payee::Script(_)));
+        assert_eq!(to, address);
+        // Its amount is not the coin's: the quote says what is paid.
+        let uri = format!("BITCOIN:{address}?amount=0.5&label=rent");
+        assert_eq!(super::payee(&uri, REGTEST).unwrap().1, address);
+    }
+
+    #[test]
+    fn what_is_no_address_of_the_network_is_refused_in_a_short_sentence() {
+        assert_eq!(
+            refused("garbage", REGTEST),
+            "That is not a Bitcoin address."
+        );
+        assert_eq!(refused("", REGTEST), "That is not a Bitcoin address.");
+        // A code to be paid in notes is no address on Bitcoin.
+        assert_eq!(
+            refused("licash:nonsense", REGTEST),
+            "That is not a Bitcoin address."
+        );
+        let mainnet = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+        assert_eq!(
+            refused(mainnet, REGTEST),
+            "That address is of another network."
+        );
+        assert_eq!(
+            refused(&format!("bitcoin:{mainnet}?amount=1"), REGTEST),
+            "That address is of another network."
+        );
+    }
+
+    #[test]
+    fn the_rate_sent_at_is_the_one_quoted_within_the_limits() {
+        for sat in [1.0, 1.5, 2.0, 12.252, 1_000.0] {
+            let rate = rate_of(sat).unwrap();
+            assert_eq!(sat_per_vb(rate), sat);
+        }
+        for sat in [0.0, 0.5, 1_000.5, f64::NAN, f64::INFINITY, -3.0] {
+            assert!(rate_of(sat).is_err(), "{sat}");
+        }
+    }
+
+    #[test]
+    fn the_estimate_is_at_least_the_least_relayed_and_never_an_absurd_one() {
+        let rate = |sat: u64| FeeRate::from_sat_per_vb(sat).unwrap();
+        assert_eq!(quoted_rate(None).unwrap(), FeeRate::BROADCAST_MIN);
+        assert_eq!(
+            quoted_rate(Some(FeeRate::from_sat_per_kwu(100))).unwrap(),
+            FeeRate::BROADCAST_MIN
+        );
+        assert_eq!(quoted_rate(Some(rate(7))).unwrap(), rate(7));
+        assert_eq!(quoted_rate(Some(rate(1_000))).unwrap(), rate(1_000));
+        assert!(matches!(
+            quoted_rate(Some(rate(1_001))),
+            Err(LicashError::Unavailable { .. })
+        ));
+    }
+}

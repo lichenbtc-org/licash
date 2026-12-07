@@ -955,6 +955,15 @@ impl Host {
             "collect" true () => w.clone().collect_now();
             "move_to_licash" true () => chain().and_then(|c| w.move_to_licash(c));
             "move_largest_to_licash" true () => chain().and_then(|c| w.move_largest_to_licash(c));
+            // One coin on Bitcoin sent whole to an address, no hub asked: the
+            // coins free to send, what sending one costs, and the send. A
+            // send not broadcast answers `sent: false` and goes out again
+            // with the scans.
+            "sendable_coins" false () => w.sendable_coins();
+            "coin_send_quote" false (coin: String, to: String) =>
+                chain().and_then(|c| w.coin_send_quote(c, coin, to));
+            "send_coin" true (coin: String, to: String, fee_rate: f64) =>
+                chain().and_then(|c| w.send_coin(c, coin, to, fee_rate));
             "payout_quote" false (address: String, amount: Option<u64>, hub: Option<String>) =>
                 w.payout_quote(address, amount, hub);
             "payout_offers" false (address: String, amount: Option<u64>, hub: Option<String>) =>

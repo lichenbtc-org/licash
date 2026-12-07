@@ -15,7 +15,7 @@ use std::{
 #[cfg(test)]
 use bitcoin::consensus::serialize;
 use bitcoin::{block::Header, consensus::deserialize, hashes::Hash};
-use bitcoin::{Address, Block, BlockHash, Network, ScriptBuf, Transaction};
+use bitcoin::{Address, Block, BlockHash, FeeRate, Network, ScriptBuf, Transaction};
 use futures_util::future::join_all;
 use licash::spend::ChainProfile;
 use licash_wallet::{Blocks, Response, Transport};
@@ -388,6 +388,56 @@ impl<W: Wire> Esplora<W> {
         }
     }
 
+    /// The rate an Esplora estimates for `blocks`, in sat/vB as it says:
+    /// the latest target within them, else the soonest, as the desktop's
+    /// Esplora client reads it; a mempool backend's recommendations where
+    /// the server serves no estimates.
+    pub async fn estimate(&self, blocks: u16) -> Result<Option<FeeRate>, String> {
+        // From sat/vB, rounded up in sat/kwu: none of no fee or not a number.
+        let rate = |sat_per_vb: f64| {
+            let per_kvb = sat_per_vb * 1e3;
+            (per_kvb.is_finite() && per_kvb > 0.0)
+                .then(|| FeeRate::from_sat_per_kwu((per_kvb.round().max(1.0) as u64).div_ceil(4)))
+        };
+        let url = format!("{}/fee-estimates", self.base);
+        let answer = self.wire.download(&url, MAX_SHORT).await?;
+        let rate = match answer.status {
+            200 => {
+                let estimates: HashMap<String, f64> = serde_json::from_slice(&answer.body)
+                    .map_err(|e| format!("fee-estimates: {e}"))?;
+                let mut estimates: Vec<(u16, FeeRate)> = estimates
+                    .into_iter()
+                    .filter_map(|(target, r)| Some((target.parse().ok()?, rate(r)?)))
+                    .collect();
+                estimates.sort_by_key(|(target, _)| *target);
+                let within = estimates.iter().rev().find(|(target, _)| *target <= blocks);
+                within.or(estimates.first()).map(|(_, r)| *r)
+            }
+            // What mempool's backend, which serves none, recommends.
+            404 => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Recommended {
+                    fastest_fee: f64,
+                    half_hour_fee: f64,
+                    hour_fee: f64,
+                    economy_fee: f64,
+                }
+                let fees = self.get("v1/fees/recommended", MAX_SHORT).await?;
+                let fees: Recommended = serde_json::from_slice(&fees)
+                    .map_err(|e| format!("v1/fees/recommended: {e}"))?;
+                rate(match blocks {
+                    0..=1 => fees.fastest_fee,
+                    2..=3 => fees.half_hour_fee,
+                    4..=6 => fees.hour_fee,
+                    _ => fees.economy_fee,
+                })
+            }
+            status => return Err(format!("fee-estimates: HTTP {status}")),
+        };
+        Ok(rate)
+    }
+
     /// Hand the transaction `tx` to the network. One the server has
     /// already is no failure.
     pub async fn broadcast(&self, tx: &Transaction) -> Result<(), String> {
@@ -612,6 +662,10 @@ pub mod tests {
         pub cdn: Arc<Mutex<Cdn>>,
         /// The bytes of what was answered, both servers.
         pub bytes: Arc<AtomicUsize>,
+        /// What `fee-estimates` says, JSON: not found, if none.
+        pub estimates: Arc<Mutex<Option<String>>>,
+        /// Whether a broadcast cannot be made.
+        pub offline: Arc<std::sync::atomic::AtomicBool>,
     }
 
     /// Where the fake block-dn server's base is.
@@ -677,6 +731,8 @@ pub mod tests {
                 mempool: Arc::default(),
                 cdn: Arc::default(),
                 bytes: Arc::default(),
+                estimates: Arc::default(),
+                offline: Arc::default(),
             }
         }
 
@@ -802,6 +858,11 @@ pub mod tests {
             let tip = chain.blocks.len() as u32 - 1;
             if path == "blocks/tip/height" {
                 return ok(tip.to_string().into_bytes());
+            }
+            if path == "fee-estimates" {
+                if let Some(said) = self.estimates.lock().unwrap().clone() {
+                    return ok(said.into_bytes());
+                }
             }
             if path.starts_with("address/") && path.ends_with("/txs/mempool") {
                 let address = path
@@ -959,7 +1020,11 @@ pub mod tests {
             body: String,
         ) -> impl Future<Output = Result<Response, String>> + Send {
             let posted = self.posted.clone();
+            let offline = self.offline.clone();
             async move {
+                if offline.load(Ordering::SeqCst) {
+                    return Err("no network".to_owned());
+                }
                 posted.lock().unwrap().push(body.clone());
                 if body == "known" {
                     return Ok(Response {

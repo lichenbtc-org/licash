@@ -3161,3 +3161,193 @@ fn a_phone_moves_a_coin_to_notes_through_a_provider_announced_before_its_hub() {
         "by the key path: {sweep:?}"
     );
 }
+
+/// The output script an address on regtest pays.
+fn script_of(address: &str) -> ScriptBuf {
+    let address: bitcoin::Address<bitcoin::address::NetworkUnchecked> = address.parse().unwrap();
+    address.assume_checked().script_pubkey()
+}
+
+/// Make `coin` the deposit of a contract being opened in the wallet's
+/// directory `dir`.
+fn opening_at(dir: &str, hub: &str, coin: OutPoint) {
+    contract_under(dir, hub, "{}");
+    let file = std::path::Path::new(dir).join("wallet.sqlite");
+    let db = rusqlite::Connection::open(file).unwrap();
+    let phase = "UPDATE contracts SET deposit = ?1, phase = 0, fate = NULL";
+    db.execute(phase, [serialize(&coin)]).unwrap();
+}
+
+#[test]
+fn a_phone_sends_one_coin_whole_to_an_address_or_a_silent_payment_address_asking_no_hub() {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let bob = net.wallet("bob", 0);
+    assert!(alice.sendable_coins().unwrap().is_empty());
+    let pay = |value: u64, n: u8| {
+        let code = alice.bitcoin_code(None).unwrap();
+        let payment = net.pay_silent(&code.text, value, n);
+        let id = payment.compute_txid();
+        net.mine(1, vec![payment]);
+        OutPoint::new(id, 0)
+    };
+    let (big, aside, middle, dust) = (pay(50_000, 1), pay(30_000, 2), pay(20_000, 3), pay(400, 4));
+    assert_eq!(scan(&alice, &light), (4, 100_400));
+
+    // Largest first, but the coin a contract being opened will deposit.
+    let listed = |wallet: &Wallet| -> Vec<(String, u64)> {
+        let coins = wallet.sendable_coins().unwrap();
+        coins.into_iter().map(|c| (c.coin, c.value)).collect()
+    };
+    let all = |coins: &[(OutPoint, u64)]| -> Vec<(String, u64)> {
+        coins.iter().map(|(c, v)| (c.to_string(), *v)).collect()
+    };
+    let coins = [
+        (big, 50_000),
+        (aside, 30_000),
+        (middle, 20_000),
+        (dust, 400),
+    ];
+    assert_eq!(listed(&alice), all(&coins));
+    opening_at(&net.dir("alice"), &net.url, aside);
+    assert_eq!(listed(&alice), all(&[coins[0], coins[2], coins[3]]));
+    let one = |coin: OutPoint, to: &str| {
+        alice.coin_send_quote(light.clone(), coin.to_string(), to.into())
+    };
+    let address = bob.bitcoin_address().unwrap();
+    assert!(invalid(one(aside, &address)).contains("set aside for a contract"));
+
+    // What is refused, in sentences for the person.
+    let mainnet = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    assert_eq!(
+        invalid(one(big, mainnet)),
+        "That address is of another network."
+    );
+    assert_eq!(
+        invalid(one(big, "garbage")),
+        "That is not a Bitcoin address."
+    );
+    let licash = bob.payment_code(None).unwrap().text;
+    assert_eq!(invalid(one(big, &licash)), "That is not a Bitcoin address.");
+    let unknown = OutPoint::new(Txid::from_byte_array([9; 32]), 0);
+    assert!(invalid(one(unknown, &address)).contains("not in this wallet"));
+    assert!(
+        invalid(alice.coin_send_quote(light.clone(), "x".into(), address.clone()))
+            .contains("not a coin")
+    );
+    assert_eq!(
+        invalid(one(dust, &address)),
+        "This coin is too small to send after the fee."
+    );
+
+    // The quote of a whole coin: all of it but the fee, no change.
+    let quote = one(big, &address).unwrap();
+    assert_eq!(quote.to, address);
+    assert!(quote.fee > 0 && quote.fee_rate >= 1.0, "{quote:?}");
+    assert_eq!(quote.pays + quote.fee, 50_000);
+    // A BIP21 URI naming it quotes the same, its amount not asked.
+    let uri = format!("bitcoin:{address}?amount=0.0001");
+    assert_eq!(one(big, &uri).unwrap(), quote);
+    // Quoting reserves nothing.
+    assert_eq!(listed(&alice).len(), 3);
+    assert!(net.sent().is_empty());
+
+    // Sent at the rate shown: one input, one output, the fee the quote's.
+    let sent = alice
+        .send_coin(light.clone(), big.to_string(), uri, quote.fee_rate)
+        .unwrap();
+    assert!(sent.sent);
+    let txs = net.sent();
+    assert_eq!(txs.len(), 1);
+    assert_eq!(txs[0].compute_txid().to_string(), sent.txid);
+    let inputs: Vec<OutPoint> = txs[0].input.iter().map(|i| i.previous_output).collect();
+    assert_eq!(inputs, [big]);
+    assert_eq!(txs[0].output.len(), 1);
+    assert_eq!(txs[0].output[0].value.to_sat(), quote.pays);
+    assert_eq!(txs[0].output[0].script_pubkey, script_of(&address));
+    // Reserved: no longer offered, nor sent again.
+    assert_eq!(listed(&alice), all(&[coins[2], coins[3]]));
+    let again = alice.send_coin(
+        light.clone(),
+        big.to_string(),
+        address.clone(),
+        quote.fee_rate,
+    );
+    assert!(invalid(again).contains("already being spent"));
+    assert!(invalid(one(big, &address)).contains("already being spent"));
+    assert_eq!(net.sent().len(), 1);
+    // The fee is the person's to see: no other rate is sent at.
+    let cheap = alice.send_coin(light.clone(), middle.to_string(), address.clone(), 0.5);
+    assert!(invalid(cheap).contains("fee rate"));
+    let dear = alice.send_coin(light.clone(), middle.to_string(), address.clone(), 5_000.0);
+    assert!(invalid(dear).contains("fee rate"));
+    assert_eq!(net.sent().len(), 1);
+
+    // A silent payment address, through the code naming it with an address.
+    let code = bob.bitcoin_code(None).unwrap();
+    let quote = one(middle, &code.text).unwrap();
+    assert!(
+        quote.to.contains("sp1") && !quote.to.contains(':'),
+        "{quote:?}"
+    );
+    assert_eq!(quote.pays + quote.fee, 20_000);
+    let sent = alice
+        .send_coin(light.clone(), middle.to_string(), code.text, quote.fee_rate)
+        .unwrap();
+    let txs = net.sent();
+    let tx = txs
+        .iter()
+        .find(|t| t.compute_txid().to_string() == sent.txid);
+    let tx = tx.expect("broadcast");
+    assert_eq!((tx.input.len(), tx.output.len()), (1, 1));
+    assert_eq!(tx.output[0].value.to_sat(), quote.pays);
+    assert!(tx.output[0].script_pubkey.is_p2tr());
+    assert_ne!(
+        tx.output[0].script_pubkey,
+        script_of(&code.address.unwrap())
+    );
+    assert_eq!(listed(&alice), all(&[coins[3]]));
+}
+
+#[test]
+fn a_coin_sent_while_the_network_cannot_be_reached_stays_reserved_and_goes_out_again() {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let code = alice.bitcoin_code(None).unwrap();
+    let payment = net.pay_silent(&code.text, 5_000, 1);
+    let coin = OutPoint::new(payment.compute_txid(), 0);
+    net.mine(1, vec![payment]);
+    assert_eq!(scan(&alice, &light), (1, 5_000));
+    let to = net.wallet("bob", 0).bitcoin_address().unwrap();
+    let quote = alice
+        .coin_send_quote(light.clone(), coin.to_string(), to.clone())
+        .unwrap();
+
+    light.failing.store(true, Ordering::SeqCst);
+    let sent = alice
+        .send_coin(light.clone(), coin.to_string(), to.clone(), quote.fee_rate)
+        .unwrap();
+    assert!(!sent.sent);
+    assert!(net.sent().is_empty());
+    // Kept: not offered, not sent twice, and not counted as free.
+    assert!(alice.sendable_coins().unwrap().is_empty());
+    let again = alice.send_coin(light.clone(), coin.to_string(), to, quote.fee_rate);
+    assert!(invalid(again).contains("already being spent"));
+    assert_eq!(alice.balance().unwrap().onchain, 0);
+
+    // The next scan hands the same transaction to the network.
+    light.failing.store(false, Ordering::SeqCst);
+    scan(&alice, &light);
+    let txs = net.sent();
+    assert_eq!(txs.len(), 1);
+    assert_eq!(txs[0].compute_txid().to_string(), sent.txid);
+    assert_eq!(txs[0].output[0].value.to_sat(), quote.pays);
+    drop(alice);
+    // And it is kept across a restart: a response lost after relay too.
+    let alice = Wallet::open(net.dir("alice"), None).unwrap();
+    assert!(alice.sendable_coins().unwrap().is_empty());
+    scan(&alice, &light);
+    assert_eq!(net.sent(), txs);
+}

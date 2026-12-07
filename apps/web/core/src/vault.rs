@@ -93,52 +93,9 @@ impl<W: Wire + Clone> VaultChain<W> {
         Ok(header)
     }
 
-    /// The rate an Esplora estimates for `blocks`, in sat/vB as it says:
-    /// the latest target within them, else the soonest, as the desktop's
-    /// Esplora client reads it.
+    /// The rate the Esplora estimates for `blocks` ([`Esplora::estimate`]).
     async fn estimate(&self, blocks: u16) -> Result<Option<FeeRate>, String> {
-        // From sat/vB, rounded up in sat/kwu: none of no fee or not a number.
-        let rate = |sat_per_vb: f64| {
-            let per_kvb = sat_per_vb * 1e3;
-            (per_kvb.is_finite() && per_kvb > 0.0)
-                .then(|| FeeRate::from_sat_per_kwu((per_kvb.round().max(1.0) as u64).div_ceil(4)))
-        };
-        let answer = self.get("fee-estimates", MAX_SHORT).await?;
-        let rate = match answer.status {
-            200 => {
-                let estimates: HashMap<String, f64> = serde_json::from_slice(&answer.body)
-                    .map_err(|e| format!("fee-estimates: {e}"))?;
-                let mut estimates: Vec<(u16, FeeRate)> = estimates
-                    .into_iter()
-                    .filter_map(|(target, r)| Some((target.parse().ok()?, rate(r)?)))
-                    .collect();
-                estimates.sort_by_key(|(target, _)| *target);
-                let within = estimates.iter().rev().find(|(target, _)| *target <= blocks);
-                within.or(estimates.first()).map(|(_, r)| *r)
-            }
-            // What mempool's backend, which serves none, recommends.
-            404 => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct Recommended {
-                    fastest_fee: f64,
-                    half_hour_fee: f64,
-                    hour_fee: f64,
-                    economy_fee: f64,
-                }
-                let fees = self.ok("v1/fees/recommended", MAX_SHORT).await?;
-                let fees: Recommended = serde_json::from_slice(&fees)
-                    .map_err(|e| format!("v1/fees/recommended: {e}"))?;
-                rate(match blocks {
-                    0..=1 => fees.fastest_fee,
-                    2..=3 => fees.half_hour_fee,
-                    4..=6 => fees.hour_fee,
-                    _ => fees.economy_fee,
-                })
-            }
-            status => return Err(format!("fee-estimates: HTTP {status}")),
-        };
-        Ok(rate)
+        self.blocks.estimate(blocks).await
     }
 }
 

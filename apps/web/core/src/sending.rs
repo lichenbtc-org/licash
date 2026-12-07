@@ -1,0 +1,226 @@
+//! Sending one coin paid on Bitcoin, whole, to an address there, as the
+//! Android core does (`licash_mobile::sending`: the rules, the quotes and
+//! the spend): the way out with no hub nor swap provider, over the
+//! [`Esplora`] the wallet reads Bitcoin through, which estimates the fee and
+//! takes the broadcast.
+//!
+//! A broadcast that fails is no failure of the send: the spend stays
+//! recorded with its coin reserved, and the rounds broadcast it again
+//! ([`crate::onchain::caught_up`]) until it is in a block. The answer then
+//! says `sent: false`.
+
+use bitcoin::OutPoint;
+use licash_mobile::sending::{self as shared, CoinSendQuote, CoinSent, SendableCoin};
+use licash_wallet::Wallet;
+
+use crate::{
+    esplora::{Esplora, Wire},
+    onchain::opening_coins,
+    views::*,
+};
+
+/// The coins free to send whole, the largest first: but those a contract
+/// being opened will deposit (at `now`, in seconds).
+pub fn sendable<W: Wire>(wallet: &Wallet<W>, now: i64) -> Result<Vec<SendableCoin>, Failure> {
+    Ok(shared::sendable(wallet, &opening(wallet, now)?)?)
+}
+
+/// What sending `coin` whole to `to` pays and costs, at what `chain`
+/// estimates confirms within [`shared::FEE_BLOCKS`].
+pub async fn quote<W: Wire>(
+    wallet: &Wallet<W>,
+    chain: &Esplora<W>,
+    now: i64,
+    coin: &str,
+    to: &str,
+) -> Result<CoinSendQuote, Failure> {
+    let opening = opening(wallet, now)?;
+    let estimate = chain
+        .estimate(shared::FEE_BLOCKS)
+        .await
+        .map_err(|e| Failure::unavailable(format!("The fee rate could not be read: {e}")))?;
+    let rate = shared::quoted_rate(estimate)?;
+    Ok(shared::quote(wallet, &opening, coin, to, rate)?)
+}
+
+/// Send `coin` whole to `to` at `fee_rate` sat/vB, as the quote said, and
+/// broadcast it through `chain`.
+pub async fn send<W: Wire>(
+    wallet: &Wallet<W>,
+    chain: &Esplora<W>,
+    now: i64,
+    coin: &str,
+    to: &str,
+    fee_rate: f64,
+) -> Result<CoinSent, Failure> {
+    let opening = opening(wallet, now)?;
+    let tx = shared::spend(wallet, &opening, coin, to, fee_rate)?;
+    let broadcast = chain.broadcast(&tx).await;
+    Ok(shared::sent(&tx, broadcast))
+}
+
+fn opening<W: Wire>(wallet: &Wallet<W>, now: i64) -> Result<Vec<OutPoint>, Failure> {
+    opening_coins(wallet, now)
+}
+
+#[cfg(test)]
+mod tests {
+    use bitcoin::{hashes::Hash, ScriptBuf};
+    use licash::spend::ChainProfile;
+
+    use super::*;
+    use crate::{
+        esplora::tests::{esplora, paying, Chain, Fake},
+        onchain::{caught_up, scan},
+    };
+
+    const SEED: [u8; 32] = [7; 32];
+    const NOW: i64 = 1_000;
+
+    fn wallet(fake: &Fake, dir: &tempfile::TempDir) -> Wallet<Fake> {
+        let path = dir.path().join("wallet.sqlite");
+        let profile = ChainProfile::Core30DefaultRegtest;
+        Wallet::create(&path, &SEED, profile, fake.clone()).unwrap()
+    }
+
+    /// Pay `value` to the wallet's fallback address in a block and find it.
+    async fn paid(wallet: &Wallet<Fake>, fake: &Fake, value: u64) -> OutPoint {
+        let script = wallet.fallback_address().unwrap().script_pubkey();
+        let n = fake.chain.lock().unwrap().blocks.len() as u32;
+        let tx = paying(&script, value, n);
+        let coin = OutPoint::new(tx.compute_txid(), 0);
+        fake.chain.lock().unwrap().mine(vec![tx]);
+        let chain = esplora(fake);
+        if wallet.silent_next().unwrap().is_none() {
+            wallet.watch_silent(None, 1).unwrap();
+        }
+        while scan(wallet, &chain, None, 36).await.unwrap().next <= n {}
+        coin
+    }
+
+    fn invalid(failure: Failure) -> String {
+        match failure {
+            Failure::Invalid { reason } => reason,
+            other => panic!("not refused as invalid: {other:?}"),
+        }
+    }
+
+    /// A coin sent whole pays all but the fee, to the address, alone, at
+    /// the rate shown; and it is no longer there to send.
+    #[tokio::test]
+    async fn a_coin_is_sent_whole_alone_and_reserved_at_the_rate_quoted() {
+        let fake = Fake::new(Chain::new(3));
+        *fake.estimates.lock().unwrap() = Some(r#"{"1": 20.0, "6": 4.0, "144": 1.0}"#.into());
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        let chain = esplora(&fake);
+        let small = paid(&wallet, &fake, 400).await;
+        let coin = paid(&wallet, &fake, 50_000).await;
+        let listed: Vec<u64> = sendable(&wallet, NOW)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.value)
+            .collect();
+        assert_eq!(listed, [50_000, 400]);
+
+        let to = ScriptBuf::new_p2wpkh(&bitcoin::WPubkeyHash::from_byte_array([5; 20]));
+        let address = bitcoin::Address::from_script(&to, bitcoin::Network::Regtest).unwrap();
+        let address = address.to_string();
+        let quoted = quote(&wallet, &chain, NOW, &coin.to_string(), &address)
+            .await
+            .unwrap();
+        assert_eq!(quoted.to, address);
+        assert_eq!(quoted.fee_rate, 4.0);
+        assert_eq!(quoted.pays + quoted.fee, 50_000);
+        let too_small = quote(&wallet, &chain, NOW, &small.to_string(), &address).await;
+        assert_eq!(
+            invalid(too_small.unwrap_err()),
+            "This coin is too small to send after the fee."
+        );
+        let elsewhere = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+        let wrong = quote(&wallet, &chain, NOW, &coin.to_string(), elsewhere).await;
+        assert_eq!(
+            invalid(wrong.unwrap_err()),
+            "That address is of another network."
+        );
+
+        let sent = send(&wallet, &chain, NOW, &coin.to_string(), &address, 4.0)
+            .await
+            .unwrap();
+        assert!(sent.sent);
+        let txs = wallet.silent_spends().unwrap();
+        assert_eq!(txs.len(), 1);
+        assert_eq!(txs[0].compute_txid().to_string(), sent.txid);
+        assert_eq!(txs[0].input.len(), 1);
+        assert_eq!(txs[0].output.len(), 1);
+        assert_eq!(txs[0].output[0].value.to_sat(), quoted.pays);
+        assert_eq!(txs[0].output[0].script_pubkey, to);
+        assert_eq!(fake.posted.lock().unwrap().len(), 1);
+        let left: Vec<u64> = sendable(&wallet, NOW)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.value)
+            .collect();
+        assert_eq!(left, [400]);
+        let again = send(&wallet, &chain, NOW, &coin.to_string(), &address, 4.0).await;
+        assert!(invalid(again.unwrap_err()).contains("already being spent"));
+    }
+
+    /// A broadcast that fails keeps the spend and its coin; the rounds send
+    /// it again, the same transaction.
+    #[tokio::test]
+    async fn a_spend_not_broadcast_stays_reserved_and_the_rounds_broadcast_it_again() {
+        let fake = Fake::new(Chain::new(3));
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        let chain = esplora(&fake);
+        let coin = paid(&wallet, &fake, 50_000).await.to_string();
+        let to = wallet.fallback_address().unwrap().to_string();
+        // No estimates served: the least relayed.
+        let quoted = quote(&wallet, &chain, NOW, &coin, &to).await;
+        assert!(quoted.unwrap_err().to_string().contains("fee rate"));
+        *fake.estimates.lock().unwrap() = Some("{}".into());
+        let quoted = quote(&wallet, &chain, NOW, &coin, &to).await.unwrap();
+        assert_eq!(quoted.fee_rate, 1.0);
+
+        fake.offline
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let sent = send(&wallet, &chain, NOW, &coin, &to, 1.0).await.unwrap();
+        assert!(!sent.sent);
+        assert!(fake.posted.lock().unwrap().is_empty());
+        assert!(sendable(&wallet, NOW).unwrap().is_empty());
+        let again = send(&wallet, &chain, NOW, &coin, &to, 1.0).await;
+        assert!(invalid(again.unwrap_err()).contains("already being spent"));
+
+        fake.offline
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        caught_up(&wallet, &chain, 5, &mut Default::default()).await;
+        let posted = fake.posted.lock().unwrap().clone();
+        let tx = &wallet.silent_spends().unwrap()[0];
+        assert_eq!(posted, [bitcoin::consensus::encode::serialize_hex(tx)]);
+        assert_eq!(tx.compute_txid().to_string(), sent.txid);
+    }
+
+    /// A coin a contract being opened will deposit is not offered, nor sent.
+    #[cfg(feature = "vaults")]
+    #[tokio::test]
+    async fn the_coin_a_contract_being_opened_will_deposit_is_not_sendable() {
+        use licash_contracts::holder;
+        let fake = Fake::new(Chain::new(3));
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        let coin = paid(&wallet, &fake, 50_000).await;
+        holder::seed_contract(wallet.path(), "https://hub.test", &Default::default()).unwrap();
+        let opening = holder::list(wallet.path()).unwrap();
+        let (began, deposit) = (opening[0].created_at, opening[0].deposit);
+        let file = rusqlite::Connection::open(wallet.path()).unwrap();
+        let set = "UPDATE contracts SET deposit = ?1, fate = NULL";
+        file.execute(set, [bitcoin::consensus::serialize(&coin)])
+            .unwrap();
+        assert_ne!(deposit, coin);
+        assert!(sendable(&wallet, began + 10).unwrap().is_empty());
+        // Later than an opening may take, it keeps none.
+        let late = began + holder::OPENS_WITHIN;
+        assert_eq!(sendable(&wallet, late).unwrap().len(), 1);
+    }
+}

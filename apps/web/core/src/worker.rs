@@ -29,7 +29,7 @@ use crate::{
     nostr_ops::Nostr,
     offers, onchain,
     operations::{self as ops, WebWallet},
-    payouts,
+    payouts, sending,
     views::*,
     weblog,
 };
@@ -1561,6 +1561,15 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             let wallet = w()?;
             onchain::move_to_licash(wallet.as_ref(), &chain_source()?, &providers(), unix_now()).await?
         };
+        // One coin on Bitcoin sent whole to an address, no hub asked
+        // (`licash_mobile::sending`): the coins free to send, what sending one
+        // costs, and the send. A send that cannot be broadcast now answers
+        // `sent: false` and is broadcast again by the rounds.
+        "sendable_coins" false () => sending::sendable(w()?.as_ref(), unix_now())?;
+        "coin_send_quote" false (coin: String, to: String) =>
+            sending::quote(w()?.as_ref(), &chain_source()?, unix_now(), &coin, &to).await?;
+        "send_coin" true (coin: String, to: String, fee_rate: f64) =>
+            sending::send(w()?.as_ref(), &chain_source()?, unix_now(), &coin, &to, fee_rate).await?;
         // The wallet's own address on Bitcoin, to cash notes out to: looked at
         // from now on, as for a Bitcoin code.
         "bitcoin_address" false () => {
