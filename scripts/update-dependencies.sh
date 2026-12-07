@@ -14,8 +14,11 @@ command -v cargo >/dev/null
 command -v prek >/dev/null
 
 # The SP1 guest lockfiles are inputs to the pinned proof programs.
-for manifest in Cargo.toml apps/Cargo.toml regtest/Cargo.toml sp1/host/Cargo.toml; do
+for manifest in Cargo.toml apps/Cargo.toml apps/web/core/Cargo.toml apps/desktop/app/Cargo.toml \
+    regtest/Cargo.toml sp1/host/Cargo.toml; do
     cargo update --manifest-path "$manifest"
 done
 prek update
-git diff --stat -- Cargo.lock apps/Cargo.lock regtest/Cargo.lock sp1/host/Cargo.lock .pre-commit-config.yaml
+git diff --stat -- Cargo.lock apps/Cargo.lock apps/web/core/Cargo.lock \
+    apps/desktop/app/Cargo.lock regtest/Cargo.lock sp1/host/Cargo.lock \
+    .pre-commit-config.yaml
