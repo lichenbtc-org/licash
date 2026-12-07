@@ -1,6 +1,7 @@
 import init, { call, round, state, storage } from "./licash_web.js";
 import { configURL } from "./config-url";
 import { failureOf } from "./core";
+import { oneAtATime } from "./one-at-a-time";
 import type { Failure, HostState } from "./types";
 
 export type Request = { id: number; method: string; args: Record<string, unknown> };
@@ -37,14 +38,16 @@ async function config() {
   return { hubs: [], providers: [], relays: [], chain: null, cdn: null };
 }
 
-async function catchUp() {
+// One round at a time: a round asks the hubs, the relays and the chain source
+// afresh, so rounds queued behind one another would ask them all again.
+const catchUp = oneAtATime(async () => {
   try {
     // The page hears of each slice of a long chain scan, not only the round's end.
     await round(() => post({ state: state() }));
   } finally {
     post({ state: state() });
   }
-}
+});
 
 async function answer({ id, method, args }: Request) {
   try {
@@ -54,7 +57,7 @@ async function answer({ id, method, args }: Request) {
   } finally {
     post({ state: state() });
   }
-  if (method === "wake" || method === "refresh") await catchUp();
+  if (method === "wake" || method === "refresh") await catchUp(true);
 }
 
 async function start() {
@@ -63,7 +66,7 @@ async function start() {
   await call("configure", await config());
   worker.onmessage = (event: MessageEvent<Request>) => void answer(event.data).catch(fatal);
   worker.onmessageerror = () => fatal(new Error("Couldn't read a wallet request"));
-  setInterval(() => void catchUp().catch(fatal), 20_000);
+  setInterval(() => void catchUp(false).catch(fatal), 20_000);
   post({ storage: mode, state: state() });
 }
 
