@@ -126,16 +126,21 @@ internal fun AutoBackupSheet(engine: Engine, ui: Ui, dismiss: () -> Unit) {
     }
 }
 
-/** The 24 words, behind a warning and a tap; out of screenshots while shown. */
+/**
+ * The 24 words, behind a warning and a tap; out of screenshots while shown.
+ * Copied only past a second warning, recommending paper or a copy kept
+ * offline.
+ */
 @Composable
 internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var words by remember { mutableStateOf<List<String>?>(null) }
     var birthday by remember { mutableStateOf<UInt?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var copying by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     val clipboard = LocalClipboard.current
-    Sheet("Recovery words", dismiss, secure = true) {
+    Sheet(if (copying) "Copy the words?" else "Recovery words", dismiss, secure = true) {
         val shown = words
         if (shown == null) {
             Say("Anyone with these words can take your money. Write them on paper and never share them.")
@@ -151,6 +156,17 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
                     birthday = engine.birthday().getOrNull()
                 }
             }
+        } else if (copying) {
+            Problem(COPY_WARNING)
+            Say(COPY_ADVICE)
+            Spacer(Modifier.height(8.dp))
+            BigButton("Copy anyway", Modifier.fillMaxWidth().testTag("copy-words-confirm")) {
+                scope.launch { clipboard.setClipEntry(ClipEntry(secret("Recovery words", shown.joinToString(" ")))) }
+                copying = false
+                copied = true
+            }
+            Spacer(Modifier.height(8.dp))
+            BigButton("Back", Modifier.fillMaxWidth().testTag("copy-words-back"), quiet = true) { copying = false }
         } else {
             WordList(shown)
             Spacer(Modifier.height(12.dp))
@@ -166,13 +182,19 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
                 if (copied) "Copied" else "Copy words",
                 Modifier.fillMaxWidth().testTag("copy-words"),
                 quiet = true,
-            ) {
-                scope.launch { clipboard.setClipEntry(ClipEntry(secret("Recovery words", shown.joinToString(" ")))) }
-                copied = true
-            }
+            ) { copying = true }
         }
     }
 }
+
+/** Said before the words are copied: why a copy is worse than paper. */
+internal const val COPY_WARNING =
+    "Copied words can be read by other apps, keyboards and clipboard sync, and anyone who gets them can take your money."
+
+/** What to do with a copy, if made at all. */
+internal const val COPY_ADVICE =
+    "Paper, or another copy kept offline, is safest. If you copy them, paste them only into a place kept " +
+        "offline, like a password manager that never syncs. Still better than no backup."
 
 /**
  * Said once the words are copied: why they should not stay on the

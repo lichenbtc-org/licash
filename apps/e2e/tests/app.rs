@@ -1630,8 +1630,12 @@ async fn restored(phone: &Phone, hub: &str, silent: &str) -> anyhow::Result<()> 
             Ok(word.with_context(|| format!("no word {i}"))?.text.clone())
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    // Copied too, to keep them elsewhere.
+    // Copied too, to keep them elsewhere: only past a warning recommending
+    // paper, which back leaves without copying.
     phone.tap_id("copy-words").await?;
+    phone.tap_id("copy-words-back").await?;
+    phone.tap_id("copy-words").await?;
+    phone.tap_id("copy-words-confirm").await?;
     phone.copied().await?;
     phone.tap_id("words-done").await?;
     phone.tap_id("backup-file").await?;

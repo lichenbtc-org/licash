@@ -921,9 +921,11 @@ fallback address. The app has no screen for it yet.
 ## Backup and restore
 
 - **Recovery words**: 24 words, shown after a warning, kept out of
-  screenshots, with a button copying them marked sensitive (no clipboard
-  preview), which then says why and how to clear the clipboard: other apps
-  can read it, and copying any other text replaces them there. They encode the wallet's existing 256-bit seed as BIP39
+  screenshots, with a button copying them past a second warning (who can
+  read a copy, and paper or a copy kept offline as safest), marked
+  sensitive (no clipboard preview), which then says why and how to clear
+  the clipboard: other apps can read it, and copying any other text
+  replaces them there. They encode the wallet's existing 256-bit seed as BIP39
   entropy (not a BIP39 PBKDF seed, so other wallets do not read them). They
   bring back the keys and coins on Bitcoin only: notes held at hubs and
   contracts need the backup file. They are shown with the wallet's birthday,

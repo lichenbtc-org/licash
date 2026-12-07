@@ -137,6 +137,14 @@ class SetupTest {
     }
 
     @Test
+    fun copying_the_words_warns_who_can_read_them_and_recommends_an_offline_copy() {
+        assertTrue(COPY_WARNING.contains("other apps"))
+        assertTrue(COPY_WARNING.contains("can take your money"))
+        assertTrue(COPY_ADVICE.startsWith("Paper, or another copy kept offline, is safest."))
+        assertTrue(COPY_ADVICE.contains("never syncs"))
+    }
+
+    @Test
     fun the_vault_is_said_ready_with_what_it_protects() {
         assertEquals(
             "Your tokens at hub.example are protected up to 131,071 sat. Pay and receive in a tap.",
