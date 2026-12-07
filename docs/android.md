@@ -114,7 +114,12 @@ past giving up spends it on fees: hers, on Bitcoin, but not to spend until
 it ends, so opening a contract takes only its cost from the balance. Home
 counts it as protected without saying it apart; behind the balance it is a
 row of its own, "In reserve", in its own color on the bar there, apart from
-what contracts cover. A payment
+what contracts cover. The part of a contract's cap she funded herself counts
+as protected too, from its funding's block until her wallet holds the notes
+its hub issues for it a few blocks later (her recovery claims them either
+way); they are unlinked as they come, as any notes received. So are notes
+whose unlink a hub left unanswered: a recovery claims them with the proof
+they were issued with. A payment
 finding too little says the reserve counted is not to spend. Each
 contract's reserve is read from its stored terms, never fetched; one this
 build cannot read (opened under RISC Zero) is not counted. Balance samples
