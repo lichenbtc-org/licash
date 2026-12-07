@@ -199,6 +199,30 @@ export const scenariosU12: Record<string, Scenario> = {
       if (call?.name !== "open_chosen_contract" || (call.args as { blocks?: number }).blocks !== 52_560) throw new Error(`the host was called with ${JSON.stringify(call)}`);
     },
   ),
+  // The offer asked again (the wallet changed, or the page asked it on a timer) answers an equal quote that is a new object: the sheet stays as it is, not shut and opened again (it blinked).
+  "choose-offer-asked-again": over("vault-next-confirm", { contract_offer: () => ({ type: "quoted", quote: quoteOf() }) }, async (page) => {
+    await click(page, "next-step-go");
+    await page.getByTestId("quote-cap").waitFor();
+    await page.evaluate(() => {
+      const cap = document.querySelector('[data-testid="quote-cap"]')!;
+      (window as unknown as { __cap: Element }).__cap = cap;
+      // Whatever shows "Working out the terms" while the sheet is open is a blink.
+      (window as unknown as { __working: number }).__working = 0;
+      new MutationObserver(() => {
+        if (document.querySelector('[data-testid="choose-working"]')) (window as unknown as { __working: number }).__working++;
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    for (let i = 0; i < 3; i++) {
+      await page.evaluate(() => (window as unknown as { __revise: () => void }).__revise());
+      await page.waitForTimeout(150);
+    }
+    const kept = await page.evaluate(() => {
+      const w = window as unknown as { __cap: Element; __working: number };
+      return { connected: w.__cap.isConnected, same: document.querySelector('[data-testid="quote-cap"]') === w.__cap, working: w.__working };
+    });
+    if (!kept.connected || !kept.same) throw new Error("the offer sheet was shut and opened again when its offer was asked again");
+    if (kept.working) throw new Error("the offer sheet showed that it was working out its terms when its offer was asked again");
+  }),
   // Declined: not offered again unasked, Home says what is onchain instead.
   "choose-offer-declined": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() } }, async (page) => {
     await click(page, "next-step-go");

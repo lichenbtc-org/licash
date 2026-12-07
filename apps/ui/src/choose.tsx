@@ -107,7 +107,12 @@ export function useAsk(): Ask {
   return useMemo(() => memoized((method, args) => core.call(method, args)), [core]);
 }
 
-/** The coins of `q` a vault takes whole at its suggested length: none while it is worked out, or if it has no range. */
+/**
+ * The coins of `q` a vault takes whole at its suggested length: none while it
+ * is first worked out, or if it has no range. A quote asked again (every answer
+ * is a new object) keeps the last coins found while it is worked out, so what
+ * shows them stays as it is instead of shutting and opening again.
+ */
 export function useFitting(q: ContractQuote | null): DepositCoin[] | null {
   const ask = useAsk();
   const [found, setFound] = useState<{ q: ContractQuote; coins: DepositCoin[] } | null>(null);
@@ -122,7 +127,7 @@ export function useFitting(q: ContractQuote | null): DepositCoin[] | null {
       live = false;
     };
   }, [ask, q]);
-  return q && found?.q === q ? found.coins : null;
+  return q && found ? found.coins : null;
 }
 
 /** A hub's cover as a bar: covered, then missing, then the room left, each to scale of the largest of what is held and what its vaults could cover. */
