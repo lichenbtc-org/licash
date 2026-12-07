@@ -440,12 +440,26 @@ const val SETUP_STEPS = 7f
  */
 fun setup(step: OpeningStep): Pair<Float, String> = when (step) {
     OpeningStep.Terms -> 0f to "Asking the hub"
-    is OpeningStep.Preparing -> 0.75f to "Preparing it, a few minutes · ${ticking(step.seconds)}"
+    // Preparing spans 0.75 to 1.5 of the steps: by its parts, where they are counted.
+    is OpeningStep.Preparing -> (
+        if (step.total > 0u) 0.75f + 0.75f * minOf(step.done, step.total).toFloat() / step.total.toFloat() else 0.75f
+        ) to preparingSays(step)
     OpeningStep.Choosing -> 1.5f to "The hub is choosing"
     OpeningStep.Uploading -> 3f to "Sending to the hub"
     OpeningStep.Signatures -> 4f to "Waiting for the hub"
     OpeningStep.Signing -> 5f to "Signing"
     is OpeningStep.Confirming -> 6f to if (step.confirmations == 0u) "Waiting for Bitcoin" else "Confirming"
+}
+
+/**
+ * What preparing a contract says: how many parts are done when they are
+ * counted (never on this phone: the core garbles in one go), else that it
+ * takes a few minutes, with the time it has.
+ */
+fun preparingSays(step: OpeningStep.Preparing): String = when {
+    step.total == 0u -> "Preparing it, a few minutes · ${ticking(step.seconds)}"
+    step.done < step.total -> "Preparing the contract: ${step.done} of ${step.total} parts"
+    else -> "Preparing the contract: finishing"
 }
 
 /** `seconds` as a clock ticks them: `45 s`, `2 min 05 s`. */

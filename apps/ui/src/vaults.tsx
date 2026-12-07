@@ -26,6 +26,7 @@ import { WORDS_NOT_VAULT } from "./backup-says";
 import { pageStore, readUnprotectedDismissed, useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { Phrase } from "./settings-backup";
+import { PreparingHelp } from "./preparing-help";
 import { FIXED_PART, bitcoinLink, explorerAddressLink, sendSub } from "./send-logic";
 import {
   FIRST_DEPOSIT,
@@ -332,6 +333,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
         </span>
       </button>
       {step ? <progress class="bar" value={step.done} max={SETUP_STEPS} aria-label="Setting up" /> : null}
+      {step && !forced ? <PreparingHelp id={c.id} step={c.step} /> : null}
       {before ? (
         <p class="hint error vault-note" data-testid="open-before">
           {before}
@@ -1018,6 +1020,7 @@ function Fund(props: { hint: string | null }) {
           </Step>
         ))}
       </Group>
+      {at === "opening" && vault?.step ? <PreparingHelp id={vault.id} step={vault.step} /> : null}
       {state ? <FirstCatchUp state={state} /> : null}
       {at === "ready" ? (
         <div class="stack">

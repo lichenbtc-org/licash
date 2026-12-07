@@ -132,13 +132,58 @@ export function ticking(seconds: number): string {
   return m === 0 ? `${s} s` : `${m} min ${String(s).padStart(2, "0")} s`;
 }
 
+/** The parts of a contract's preparation done and to do, if counted (Words.kt `preparingSays`). */
+const partsOf = (step: Extract<OpeningStep, { type: "preparing" }>): { done: number; total: number } | null => {
+  const total = step.total ?? 0;
+  return total > 0 ? { done: Math.min(step.done ?? 0, total), total } : null;
+};
+
+/** What preparing a contract says: how many parts are done when they are counted, else that it takes a few minutes, with the time it has (Words.kt `preparingSays`). */
+export function preparingSays(step: Extract<OpeningStep, { type: "preparing" }>): string {
+  const parts = partsOf(step);
+  if (!parts) return `Preparing it, a few minutes · ${ticking(step.seconds)}`;
+  return parts.done < parts.total ? `Preparing the contract: ${parts.done} of ${parts.total} parts` : "Preparing the contract: finishing";
+}
+
+/** How long the parts done may stand still before preparing is said to be taking longer than usual, in ms. */
+export const STALL_MS = 120_000;
+
+/** Where the parts done last grew, as the view saw it: `done` of them at `since` (ms, wall time). */
+export interface PreparingWatch {
+  done: number;
+  since: number;
+}
+
+/**
+ * What the view has seen of the parts done, given what `step` says at `now`:
+ * none unless parts are counted and not all done (nothing to wait on
+ * otherwise); started afresh when the count is first seen or changes, up
+ * (progress) or down (started again); else as it was. Time is the view's own,
+ * for the core says none of it.
+ */
+export function watchPreparing(watch: PreparingWatch | null, step: OpeningStep | null | undefined, now: number): PreparingWatch | null {
+  if (step?.type !== "preparing") return null;
+  const parts = partsOf(step);
+  if (!parts || parts.done >= parts.total) return null;
+  return watch && watch.done === parts.done ? watch : { done: parts.done, since: now };
+}
+
+/** Whether preparing is stalled: the parts done stood still for {@link STALL_MS}, with no overall time limit. */
+export const preparingStalled = (watch: PreparingWatch | null, now: number): boolean => watch !== null && now - watch.since >= STALL_MS;
+
+export const PREPARING_STALLED = "This is taking longer than usual.";
+export const PREPARING_RESTART = "Nothing is lost: it starts the preparation over.";
+
 /** How far setting up is, in steps of {@link SETUP_STEPS}, and what it waits on. */
 export function setupStep(step: OpeningStep): { done: number; says: string } {
   switch (step.type) {
     case "terms":
       return { done: 0, says: "Asking the hub" };
-    case "preparing":
-      return { done: 0.75, says: `Preparing it, a few minutes · ${ticking(step.seconds)}` };
+    case "preparing": {
+      // Preparing spans 0.75 to 1.5 of the steps: by its parts, where they are counted.
+      const parts = partsOf(step);
+      return { done: parts ? 0.75 + (0.75 * parts.done) / parts.total : 0.75, says: preparingSays(step) };
+    }
     case "choosing":
       return { done: 1.5, says: "The hub is choosing" };
     case "uploading":

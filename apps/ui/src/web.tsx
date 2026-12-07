@@ -110,7 +110,7 @@ function start() {
         }
         const core: Core = {
           kind: "web",
-          caps: { tor: false, onchain: true, persistent, lock: persistent, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: false, backupFolder: folder !== null },
+          caps: { tor: false, onchain: true, persistent, lock: persistent, vaults: true, bridges: true, cold: true, backupFiles: true, stateBundle: true, recoveryDevice: true, advanced: true, details: true, stats: true, contacts: true, holdings: true, receiveWays: true, watchesClosed: false, backupFolder: folder !== null, restartPreparing: true },
           async call<T>(method: string, args = {}) {
             if (failure) throw failure;
             // Backups to a folder are the page's (the picker and the handle are not the worker's); each answers the state.

@@ -23,6 +23,13 @@ import {
   safetyStatus,
   quietStep,
   smallestContract,
+  preparingSays,
+  preparingStalled,
+  PREPARING_RESTART,
+  PREPARING_STALLED,
+  STALL_MS,
+  watchPreparing,
+  type PreparingWatch,
   stageSays,
   setupStep,
   suggestProtecting,
@@ -308,5 +315,77 @@ describe("the birthday to write down, on Home", () => {
     expect(vaultStep({ ...base, balance: bal(), protect, backup: true })?.type).toBe("backup");
     expect(vaultStep({ ...base, balance: bal(), protect })).toEqual(protect);
     expect(vaultStep({ ...base, balance: bal() })).toBeNull();
+  });
+});
+
+describe("how far preparing a contract is", () => {
+  const preparing = (done?: number, total?: number, seconds = 12) => ({ type: "preparing", seconds, done, total }) as const;
+  test("by its parts while they are counted, finishing once all are done", () => {
+    expect(preparingSays(preparing(3, 78))).toBe("Preparing the contract: 3 of 78 parts");
+    expect(preparingSays(preparing(0, 78))).toBe("Preparing the contract: 0 of 78 parts");
+    expect(preparingSays(preparing(78, 78))).toBe("Preparing the contract: finishing");
+    expect(setupStep(preparing(3, 78)).says).toBe("Preparing the contract: 3 of 78 parts");
+  });
+  test("as before where they are not counted, the time it has with it", () => {
+    expect(preparingSays(preparing(0, 0, 125))).toBe("Preparing it, a few minutes · 2 min 05 s");
+    expect(preparingSays({ type: "preparing", seconds: 125 })).toBe("Preparing it, a few minutes · 2 min 05 s");
+  });
+  test("its bar moves between the step before it and the one after", () => {
+    expect(setupStep(preparing(0, 78)).done).toBe(0.75);
+    expect(setupStep(preparing(39, 78)).done).toBeCloseTo(1.125);
+    expect(setupStep(preparing(78, 78)).done).toBe(1.5);
+    expect(setupStep(preparing(0, 0)).done).toBe(0.75);
+  });
+});
+
+describe("preparing says the same on Android", () => {
+  test("its words", async () => {
+    const words = await Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/Words.kt").text();
+    expect(words).toContain('"Preparing it, a few minutes · ${ticking(step.seconds)}"');
+    expect(words).toContain('"Preparing the contract: ${step.done} of ${step.total} parts"');
+    expect(words).toContain('"Preparing the contract: finishing"');
+    expect(words).toContain("0.75f + 0.75f *");
+  });
+});
+
+describe("a preparation that stands still", () => {
+  const preparing = (done: number, total = 78) => ({ type: "preparing", seconds: 1, done, total }) as const;
+  const T = 1_000_000;
+  /** What the view sees at each of `looks` (done, ms after the first look), and whether it says stalled at the last. */
+  const seen = (looks: [number, number][], total = 78) => {
+    let watch: PreparingWatch | null = null;
+    for (const [done, at] of looks) watch = watchPreparing(watch, preparing(done, total), T + at);
+    return { watch, stalled: preparingStalled(watch, T + looks[looks.length - 1]![1]) };
+  };
+  test("growing is not stalled, however long it takes", () => {
+    expect(seen([[1, 0], [2, 100_000], [3, 200_000], [4, 300_000]]).stalled).toBe(false);
+  });
+  test("flat for 119 seconds is not stalled, for 120 it is", () => {
+    expect(seen([[5, 0], [5, 119_000]]).stalled).toBe(false);
+    expect(seen([[5, 0], [5, 120_000]]).stalled).toBe(true);
+    expect(STALL_MS).toBe(120_000);
+  });
+  test("growth after a stall clears it, and counts from there", () => {
+    const grown = seen([[5, 0], [5, 130_000], [6, 131_000]]);
+    expect(grown.stalled).toBe(false);
+    expect(grown.watch).toEqual({ done: 6, since: T + 131_000 });
+  });
+  test("never where the parts are not counted, nor once all are done", () => {
+    expect(seen([[0, 0], [0, 500_000]], 0).stalled).toBe(false);
+    expect(seen([[78, 0], [78, 500_000]]).stalled).toBe(false);
+  });
+  test("started again, from none: the count falls, and the wait begins afresh", () => {
+    const restarted = seen([[40, 0], [40, 130_000], [0, 131_000]]);
+    expect(restarted.stalled).toBe(false);
+    expect(restarted.watch).toEqual({ done: 0, since: T + 131_000 });
+  });
+  test("leaving preparing forgets it", () => {
+    const stalled = seen([[5, 0], [5, 130_000]]).watch;
+    expect(watchPreparing(stalled, { type: "choosing" }, T + 140_000)).toBeNull();
+    expect(watchPreparing(stalled, null, T + 140_000)).toBeNull();
+  });
+  test("what is said of it", () => {
+    expect(PREPARING_STALLED).toBe("This is taking longer than usual.");
+    expect(PREPARING_RESTART).toBe("Nothing is lost: it starts the preparation over.");
   });
 });

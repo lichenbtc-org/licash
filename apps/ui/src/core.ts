@@ -47,6 +47,8 @@ export interface Capabilities {
   watchesClosed: boolean;
   /** Automatic backups to a folder the person chooses (`start_backups`, `backup_again`, `stop_backups`; `HostState.backup`). */
   backupFolder: boolean;
+  /** A contract being prepared can be started again (`restart_preparing`): the browser's, which can stall; the native wallets cannot. */
+  restartPreparing: boolean;
 }
 
 export interface Core {

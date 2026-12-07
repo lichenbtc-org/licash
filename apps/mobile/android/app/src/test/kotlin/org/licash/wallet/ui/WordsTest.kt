@@ -275,6 +275,20 @@ class WordsTest {
     }
 
     @Test
+    fun a_setup_preparing_says_how_many_parts_are_done_where_they_are_counted() {
+        assertEquals("Preparing the contract: 3 of 78 parts", preparingSays(OpeningStep.Preparing(12uL, 3u, 78u)))
+        assertEquals("Preparing the contract: 0 of 78 parts", preparingSays(OpeningStep.Preparing(1uL, 0u, 78u)))
+        assertEquals("Preparing the contract: finishing", preparingSays(OpeningStep.Preparing(90uL, 78u, 78u)))
+        // Not counted (the phone's core garbles in one go): as before, the time it has.
+        assertEquals("Preparing it, a few minutes · 12 s", preparingSays(OpeningStep.Preparing(12uL)))
+        // Its bar moves between the step before it and the one after.
+        assertEquals(0.75f, setup(OpeningStep.Preparing(1uL, 0u, 78u)).first, 1e-6f)
+        assertEquals(1.125f, setup(OpeningStep.Preparing(1uL, 39u, 78u)).first, 1e-6f)
+        assertEquals(1.5f, setup(OpeningStep.Preparing(1uL, 78u, 78u)).first, 1e-6f)
+        assertEquals(0.75f, setup(OpeningStep.Preparing(1uL)).first, 1e-6f)
+    }
+
+    @Test
     fun a_setup_says_how_much_it_sent_how_fast_and_how_long_the_rest_takes() {
         assertEquals("0.0 MB of about 100 MB", transferred(Transfer(0uL, 0uL, 100_100_000uL)))
         assertEquals(

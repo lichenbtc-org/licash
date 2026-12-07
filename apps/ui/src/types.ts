@@ -412,7 +412,8 @@ export type ContractState =
 
 export type OpeningStep =
   | { type: "terms" }
-  | { type: "preparing"; seconds: number }
+  /** `total` parts to garble and `done` of them: 0 of 0 where they are not counted (the native wallets, the browser's fallback, before the terms are known). Older cores say neither. */
+  | { type: "preparing"; seconds: number; done?: number; total?: number }
   | { type: "choosing" }
   | { type: "uploading" }
   | { type: "signatures" }
