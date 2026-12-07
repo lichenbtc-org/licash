@@ -15,8 +15,8 @@ use licash_wallet::{
 };
 
 use crate::{
-    onchain_msat, Activity, Details, Kind, LicashError, LightningInvoice, Linking, LockStep,
-    NoteLine, NotesOf, NotesPaid, Onchain, PaidTo, PayoutSteps, State,
+    onchain_msat, sending, Activity, Details, Kind, LicashError, LightningInvoice, Linking,
+    LockStep, NoteLine, NotesOf, NotesPaid, Onchain, PaidTo, PayoutSteps, State,
 };
 
 /// What [`history`] cannot read from the wallet.
@@ -131,24 +131,57 @@ pub fn history<T: Transport>(
     history.extend(payout_activities(wallet)?);
     history.extend(swap_activities(wallet)?);
     history.extend(parts.contracts);
-    for coin in wallet.silent_coins()? {
-        let state = match coin.spending {
-            Some(by) if !parts.aside.contains(&by) => State::Pending,
-            _ => State::Done,
-        };
-        let (kind, detail) = match parts.returning.get(&coin.outpoint.txid) {
+    // A coin is a line of its own: received, whatever became of it.
+    let coin_line = |outpoint: OutPoint, value: u64, height: u32, state: State| {
+        let (kind, detail) = match parts.returning.get(&outpoint.txid) {
             Some(hub) => (Kind::Closed, hub.clone()),
-            None => (Kind::Onchain, format!("block {}", coin.height)),
+            None => (Kind::Onchain, format!("block {height}")),
         };
-        history.push(Activity {
-            id: coin.outpoint.to_string(),
+        Activity {
+            id: outpoint.to_string(),
             kind,
             state,
-            amount_msat: onchain_msat(coin.value),
+            amount_msat: onchain_msat(value),
             fee_msat: 0,
             detail,
             // Its block's: until learned, with those under way first.
-            at: parts.times.get(&coin.height).copied(),
+            at: parts.times.get(&height).copied(),
+            memo: None,
+            from: None,
+            code: None,
+        }
+    };
+    // What the wallet sent is told by what it wrote down when it sent: of
+    // its transactions of its coins, a move to notes, a contract's funding
+    // and a send look alike, and are told by what they were made for.
+    let sent = sending::made(wallet)?;
+    let sent_by: HashSet<Txid> = sent.iter().map(|s| s.txid).collect();
+    for coin in wallet.silent_coins()? {
+        let state = match coin.spending {
+            Some(by) if !parts.aside.contains(&by) && !sent_by.contains(&by) => State::Pending,
+            _ => State::Done,
+        };
+        history.push(coin_line(coin.outpoint, coin.value, coin.height, state));
+    }
+    for send in sent {
+        // Once its spend is in a block the wallet no longer lists the coin.
+        let (coin, value, height) = send.coin;
+        let id = coin.to_string();
+        if !history.iter().any(|a| a.id == id) {
+            history.push(coin_line(coin, value, height, State::Done));
+        }
+        let (state, at) = match send.height {
+            Some(_) => (State::Done, Some(send.at)),
+            None => (State::Pending, None),
+        };
+        history.push(Activity {
+            id: send.txid.to_string(),
+            kind: Kind::SentOnchain,
+            state,
+            amount_msat: onchain_msat(send.paid),
+            fee_msat: onchain_msat(send.fee.unwrap_or(0)),
+            detail: send.to,
+            at,
             memo: None,
             from: None,
             code: None,
@@ -200,7 +233,7 @@ pub fn notes_of<T: Transport>(
             let swap = swap.ok_or_else(unknown)?;
             swap.lock.into_iter().chain(swap.theirs).collect()
         }
-        Kind::Onchain | Kind::Closed | Kind::Contract => Vec::new(),
+        Kind::Onchain | Kind::Closed | Kind::Contract | Kind::SentOnchain => Vec::new(),
     };
     let me = wallet.address();
     let mut notes = licash_wallet::OperationNotes::default();
@@ -336,6 +369,20 @@ pub fn details<T: Transport>(
         Kind::Payout => payout_details(wallet, &id, parts.tip),
         Kind::Swap => swap_details(wallet, &id),
         Kind::Contract => (parts.contract)(&id)?.ok_or_else(unknown),
+        Kind::SentOnchain => {
+            let txid: Txid = id.parse().map_err(|_| unknown())?;
+            let sent = sending::made(wallet)?.into_iter().find(|s| s.txid == txid);
+            let sent = sent.ok_or_else(unknown)?;
+            Ok(Details::SentOnchain {
+                to: sent.to,
+                tx: Onchain {
+                    txid: id,
+                    fee: sent.fee,
+                    height: sent.height,
+                    confirmations: confirmations(sent.height, wallet.silent_next()?),
+                },
+            })
+        }
         Kind::Onchain | Kind::Closed => {
             let outpoint: OutPoint = id.parse().map_err(|_| unknown())?;
             let mut coins = wallet.silent_coins()?.into_iter();

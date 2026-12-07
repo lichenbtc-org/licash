@@ -1252,6 +1252,8 @@ async fn learn_times(wallet: &WebWallet, chain: &Esplora<Fetch>) -> (bool, HashM
         return (false, HashMap::new());
     };
     let mut heights: Vec<u32> = coins.iter().map(|c| c.height).collect();
+    // And those of coins sent, which the history still shows.
+    heights.extend(licash_mobile::sending::coin_heights(wallet.path()));
     heights.sort_unstable();
     heights.dedup();
     let mut learned = HashMap::new();
@@ -1565,7 +1567,10 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         // (`licash_mobile::sending`): the coins free to send, what sending one
         // costs, and the send. A send that cannot be broadcast now answers
         // `sent: false` and is broadcast again by the rounds.
-        "sendable_coins" false () => sending::sendable(w()?.as_ref(), unix_now())?;
+        "sendable_coins" false () => {
+            let tip = WORKER.with_borrow(Worker::known_tip).unwrap_or(0);
+            sending::sendable(w()?.as_ref(), unix_now(), tip)?
+        };
         "coin_send_quote" false (coin: String, to: String) =>
             sending::quote(w()?.as_ref(), &chain_source()?, unix_now(), &coin, &to).await?;
         "send_coin" true (coin: String, to: String, fee_rate: f64) =>

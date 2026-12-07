@@ -16,10 +16,23 @@
 //! What a spend that cannot be known to have reached the network does: it
 //! stays recorded with its coin reserved, and the app's rounds broadcast it
 //! again until it is in a block ([`CoinSent::sent`] is false meanwhile).
+//!
+//! What was sent is written down ([`COMPONENT`]), for the history to tell
+//! a send from the other spends of the wallet's coins, which no record of
+//! the wallet's own can: a move, a contract's funding and a send are all
+//! its transactions of its coins. The component is made by the first send
+//! and by nothing else: a wallet that never sent holds none, and reading
+//! finds no send; one restored from a backup of an earlier build has none
+//! until it sends. Advisory, as the balance samples are: nothing a send or
+//! a restore depends on.
 
-use bitcoin::{FeeRate, OutPoint, Transaction};
+use std::{collections::HashSet, path::Path};
+
+use bitcoin::{hashes::Hash as _, FeeRate, OutPoint, Transaction, Txid};
 use licash::spend::ChainProfile;
+use licash_store::Kind;
 use licash_wallet::{Payee, PaymentCode, SilentCoin, Transport, Wallet};
+use rusqlite::params;
 
 use crate::LicashError;
 
@@ -39,6 +52,10 @@ pub struct SendableCoin {
     pub value: u64,
     /// The block it is in: coins are only ever found in blocks.
     pub height: u32,
+    /// The coin held back for a forced close's fees while a contract
+    /// runs: hers to send, but the app is to say that sending it leaves
+    /// the contract without. Always false where there are no contracts.
+    pub fee_coin: bool,
 }
 
 /// What sending a coin whole to an address would pay and cost.
@@ -72,10 +89,12 @@ pub struct CoinSent {
 }
 
 /// The coins the wallet holds free to send, largest first: but those named
-/// in `opening`, which contracts being opened will deposit.
+/// in `opening`, which contracts being opened will deposit. `fee_coin` is
+/// the one held back for a forced close's fees, if any, which is flagged.
 pub fn sendable<T: Transport>(
     wallet: &Wallet<T>,
     opening: &[OutPoint],
+    fee_coin: Option<OutPoint>,
 ) -> Result<Vec<SendableCoin>, LicashError> {
     let mut coins: Vec<SilentCoin> = wallet
         .silent_coins()?
@@ -89,6 +108,7 @@ pub fn sendable<T: Transport>(
             coin: c.outpoint.to_string(),
             value: c.value,
             height: c.height,
+            fee_coin: Some(c.outpoint) == fee_coin,
         })
         .collect())
 }
@@ -141,11 +161,17 @@ pub fn spend<T: Transport>(
     fee_rate: f64,
 ) -> Result<Transaction, LicashError> {
     let rate = rate_of(fee_rate)?;
-    let (payee, _) = payee(to, wallet.network())?;
+    let (payee, to) = payee(to, wallet.network())?;
     let coin = free_coin(wallet, opening, coin)?;
-    wallet
+    let tx = wallet
         .spend_silent_coin(payee, coin.outpoint, None, rate)
-        .map_err(too_small)
+        .map_err(too_small)?;
+    // The coin is reserved: a line of the history that cannot be written
+    // is no reason to leave the spend unsent.
+    if let Err(e) = record(wallet.path(), &tx, &to, &coin) {
+        tracing::warn!(txid = %tx.compute_txid(), "a send not written down: {e:#}");
+    }
+    Ok(tx)
 }
 
 /// What the app says of `tx`, which it broadcast with the result
@@ -159,6 +185,146 @@ pub fn sent(tx: &Transaction, broadcast: Result<(), String>) -> CoinSent {
         txid: txid.to_string(),
         sent: broadcast.is_ok(),
     }
+}
+
+/// The component of the wallet's file that says which of its spends were
+/// sends, made by the first. Its version is the only one this build reads.
+pub const COMPONENT: &str = "sends";
+const VERSION: i64 = 1;
+
+/// No foreign keys, indexes or triggers: nothing an earlier build writing
+/// the wallet's tables could trip over. Of the coin spent, what a line of
+/// the history needs once the wallet's own record of it is gone.
+const SCHEMA: &str = "
+CREATE TABLE coin_sends (
+    txid BLOB PRIMARY KEY,
+    to_address TEXT NOT NULL,
+    coin_txid BLOB NOT NULL,
+    coin_vout INTEGER NOT NULL,
+    coin_value INTEGER NOT NULL,
+    coin_height INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+) STRICT;
+";
+
+/// A coin sent, as the history tells it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Made {
+    pub txid: Txid,
+    /// The address as it was paid ([`CoinSendQuote::to`]).
+    pub to: String,
+    /// In sat: what the payee got, which is all the coin but the fee.
+    pub paid: u64,
+    /// In sat; unknown while the wallet's record of the coin's value is
+    /// not whole, as after a reorganization.
+    pub fee: Option<u64>,
+    /// The block the spend is in, once a scan saw it there.
+    pub height: Option<u32>,
+    /// Seconds since 1970, when it was made.
+    pub at: i64,
+    /// The coin it spent: its outpoint, value and block.
+    pub coin: (OutPoint, u64, u32),
+}
+
+fn record(path: &Path, tx: &Transaction, to: &str, coin: &SilentCoin) -> anyhow::Result<()> {
+    let mut c = licash_store::open(path, Kind::Wallet)?;
+    licash_store::component(&mut c, COMPONENT, VERSION, SCHEMA)?;
+    licash_store::write(&mut c, |t| -> anyhow::Result<()> {
+        t.execute(
+            "INSERT OR IGNORE INTO coin_sends
+             (txid, to_address, coin_txid, coin_vout, coin_value, coin_height, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                tx.compute_txid().to_byte_array(),
+                to,
+                coin.outpoint.txid.to_byte_array(),
+                coin.outpoint.vout,
+                i64::try_from(coin.value)?,
+                coin.height,
+                licash_store::now()
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+type Row = (Txid, String, OutPoint, u64, u32, i64);
+
+/// The sends written down, oldest first: none if none ever was, or the file
+/// holds the component in a version this build does not read.
+fn rows(path: &Path) -> anyhow::Result<Vec<Row>> {
+    let Some(c) = licash_store::inspect(path, Kind::Wallet)? else {
+        return Ok(Vec::new());
+    };
+    match licash_store::component_version(&c, COMPONENT)? {
+        Some(VERSION) => {}
+        Some(v) => anyhow::bail!("sends of version {v}, this build reads {VERSION}"),
+        None => return Ok(Vec::new()),
+    }
+    let mut stmt = c.prepare(
+        "SELECT txid, to_address, coin_txid, coin_vout, coin_value, coin_height, created_at
+         FROM coin_sends ORDER BY created_at, txid",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        let txid = |i| r.get::<_, [u8; 32]>(i).map(Txid::from_byte_array);
+        let coin = OutPoint::new(txid(2)?, r.get(3)?);
+        Ok((
+            txid(0)?,
+            r.get(1)?,
+            coin,
+            r.get::<_, i64>(4)?.max(0) as u64,
+            r.get(5)?,
+            r.get(6)?,
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn failed(e: anyhow::Error) -> LicashError {
+    LicashError::Failed {
+        reason: format!("{e:#}"),
+    }
+}
+
+/// The transactions of the wallet's sends: what its coins spent by them are
+/// not, to a balance or a history, a move to notes.
+pub fn sent_txids(path: &Path) -> Result<HashSet<Txid>, LicashError> {
+    Ok(rows(path)
+        .map_err(failed)?
+        .into_iter()
+        .map(|r| r.0)
+        .collect())
+}
+
+/// The blocks of the coins the wallet sent, whose times a history is to
+/// place the lines of them by.
+pub fn coin_heights(path: &Path) -> Vec<u32> {
+    rows(path)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.4)
+        .collect()
+}
+
+/// The sends of the wallet, oldest first, as its own record of each spend
+/// stands: one it gave up, or never recorded, is none.
+pub fn made<T: Transport>(wallet: &Wallet<T>) -> Result<Vec<Made>, LicashError> {
+    let mut made = Vec::new();
+    for (txid, to, outpoint, value, height, at) in rows(wallet.path()).map_err(failed)? {
+        let Some(spend) = wallet.silent_spend(&txid)? else {
+            continue;
+        };
+        made.push(Made {
+            txid,
+            to,
+            paid: spend.tx.output.iter().map(|o| o.value.to_sat()).sum(),
+            fee: spend.fee,
+            height: spend.height,
+            at,
+            coin: (outpoint, value, height),
+        });
+    }
+    Ok(made)
 }
 
 /// Whom `to` names to pay on Bitcoin of `network`, and how it is written:

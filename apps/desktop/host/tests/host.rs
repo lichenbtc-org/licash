@@ -354,6 +354,22 @@ fn a_coin_is_sent_whole_through_calls_without_a_hub() {
     assert_eq!((mempool[0].input.len(), mempool[0].output.len()), (1, 1));
     assert_eq!(mempool[0].output[0].value.to_sat(), pays);
     assert_eq!(call(&host, "sendable_coins", Value::Null), json!([]));
+    // A line of the history, as the view reads it, and its details.
+    let history = call(&host, "history", Value::Null);
+    let line = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["kind"] == "sent_onchain")
+        .expect("the send in the history");
+    assert_eq!(line["id"], sent["txid"], "{line}");
+    assert_eq!(line["state"], "pending", "{line}");
+    assert_eq!(line["amount_msat"], pays * 1_000, "{line}");
+    assert_eq!(line["fee_msat"], fee * 1_000, "{line}");
+    let details = json!({"kind": "sent_onchain", "id": sent["txid"]});
+    let details = call(&host, "details", details);
+    assert_eq!(details["type"], "sent_onchain", "{details}");
+    assert_eq!(details["to"], to.as_str(), "{details}");
     let again = refused(&host, "send_coin", args);
     assert!(again["message"]
         .as_str()

@@ -594,9 +594,13 @@ impl Wallet {
         balance.notes_pending_msat = balance.notes_pending_msat.saturating_sub(out.msat());
         let mut reserved = Vec::new();
         let aside = self.set_aside()?;
+        let sent = sending::sent_txids(self.wallet.path())?;
         let mut kept_aside = 0;
         for coin in self.wallet.silent_coins()? {
             match coin.spending {
+                // Sent to an address: gone from the wallet, not moving to
+                // notes.
+                Some(by) if sent.contains(&by) => {}
                 // Held for a challenge's fee: on Bitcoin, kept, not moving.
                 Some(by) if aside.contains(&by) => {
                     balance.onchain += coin.value;
@@ -1431,6 +1435,8 @@ impl Wallet {
             .iter()
             .map(|c| c.height)
             .collect();
+        // And those of coins sent, which the history still shows.
+        heights.extend(sending::coin_heights(self.wallet.path()));
         heights.sort_unstable();
         heights.dedup();
         let mut times = self.times.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1518,9 +1524,11 @@ impl Wallet {
     /// largest first: those held free, none reserved by a move, a
     /// contract's funding or a challenge's fee, nor to be deposited by a
     /// contract being opened. The way out with no hub nor swap provider
-    /// ([`Wallet::send_coin`]).
+    /// ([`Wallet::send_coin`]). The one held back for a forced close's fees
+    /// is flagged `fee_coin`: the user is to be told before it is sent.
     pub fn sendable_coins(&self) -> Result<Vec<SendableCoin>, LicashError> {
-        sending::sendable(&self.wallet, &self.opening_coins()?)
+        let fee_coin = self.fee_coin()?.map(|(coin, _)| coin);
+        sending::sendable(&self.wallet, &self.opening_coins()?, fee_coin)
     }
 
     /// What sending the coin `coin` (`txid:vout`, of [`Wallet::sendable_coins`])

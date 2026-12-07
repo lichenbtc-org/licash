@@ -1390,6 +1390,12 @@ pub enum Kind {
     /// reserve, and any notes it recovered): a coin of the wallet's, by
     /// its outpoint as [`Kind::Onchain`], its `detail` the contract's hub.
     Closed,
+    /// A coin sent whole to an address on Bitcoin ([`Wallet::send_coin`]):
+    /// by its transaction's id, `amount` what the payee got, `fee` what the
+    /// miners did, `detail` the address; pending until the spend is in a
+    /// block. The coin it spent stays a line of its own, [`Kind::Onchain`],
+    /// done.
+    SentOnchain,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1408,6 +1414,8 @@ pub enum State {
 pub enum Details {
     /// A payment in notes, at `hub`.
     Notes { hub: String },
+    /// A coin sent on Bitcoin, whole, to the address `to`: its transaction.
+    SentOnchain { to: String, tx: Onchain },
     /// Bitcoin moved to notes: a deposit for notes at `hub`, by its
     /// `hash`, taken by the swap `provider`, at its URL, or by the hub
     /// itself (as before hubs left that to providers).

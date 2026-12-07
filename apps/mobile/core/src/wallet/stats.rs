@@ -480,7 +480,7 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
         }
     };
     match line.kind {
-        Kind::Onchain | Kind::Closed => return None,
+        Kind::Onchain | Kind::Closed | Kind::SentOnchain => return None,
         Kind::Sent => {
             event.hub_fee_msat = Some(settled);
             driven(&mut event);

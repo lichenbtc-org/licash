@@ -20,9 +20,30 @@ use crate::{
 };
 
 /// The coins free to send whole, the largest first: but those a contract
-/// being opened will deposit (at `now`, in seconds).
-pub fn sendable<W: Wire>(wallet: &Wallet<W>, now: i64) -> Result<Vec<SendableCoin>, Failure> {
-    Ok(shared::sendable(wallet, &opening(wallet, now)?)?)
+/// being opened will deposit (at `now`, in seconds); the one held back for a
+/// forced close's fees at the chain's height `tip` (0 if not known) is
+/// flagged. A build without vaults has none.
+pub fn sendable<W: Wire>(
+    wallet: &Wallet<W>,
+    now: i64,
+    tip: u32,
+) -> Result<Vec<SendableCoin>, Failure> {
+    Ok(shared::sendable(
+        wallet,
+        &opening(wallet, now)?,
+        fee_coin(wallet, tip)?,
+    )?)
+}
+
+#[cfg(feature = "vaults")]
+fn fee_coin<W: Wire>(wallet: &Wallet<W>, tip: u32) -> Result<Option<OutPoint>, Failure> {
+    let held = licash_mobile::contracts::fee_coin_of(wallet, tip)?;
+    Ok(held.map(|(coin, _)| coin))
+}
+
+#[cfg(not(feature = "vaults"))]
+fn fee_coin<W: Wire>(_: &Wallet<W>, _: u32) -> Result<Option<OutPoint>, Failure> {
+    Ok(None)
 }
 
 /// What sending `coin` whole to `to` pays and costs, at what `chain`
@@ -65,13 +86,16 @@ fn opening<W: Wire>(wallet: &Wallet<W>, now: i64) -> Result<Vec<OutPoint>, Failu
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use bitcoin::{hashes::Hash, ScriptBuf};
     use licash::spend::ChainProfile;
 
     use super::*;
     use crate::{
         esplora::tests::{esplora, paying, Chain, Fake},
-        onchain::{caught_up, scan},
+        history::details,
+        onchain::{caught_up, count_coins, scan},
     };
 
     const SEED: [u8; 32] = [7; 32];
@@ -116,7 +140,7 @@ mod tests {
         let chain = esplora(&fake);
         let small = paid(&wallet, &fake, 400).await;
         let coin = paid(&wallet, &fake, 50_000).await;
-        let listed: Vec<u64> = sendable(&wallet, NOW)
+        let listed: Vec<u64> = sendable(&wallet, NOW, 0)
             .unwrap()
             .into_iter()
             .map(|c| c.value)
@@ -156,7 +180,7 @@ mod tests {
         assert_eq!(txs[0].output[0].value.to_sat(), quoted.pays);
         assert_eq!(txs[0].output[0].script_pubkey, to);
         assert_eq!(fake.posted.lock().unwrap().len(), 1);
-        let left: Vec<u64> = sendable(&wallet, NOW)
+        let left: Vec<u64> = sendable(&wallet, NOW, 0)
             .unwrap()
             .into_iter()
             .map(|c| c.value)
@@ -188,7 +212,7 @@ mod tests {
         let sent = send(&wallet, &chain, NOW, &coin, &to, 1.0).await.unwrap();
         assert!(!sent.sent);
         assert!(fake.posted.lock().unwrap().is_empty());
-        assert!(sendable(&wallet, NOW).unwrap().is_empty());
+        assert!(sendable(&wallet, NOW, 0).unwrap().is_empty());
         let again = send(&wallet, &chain, NOW, &coin, &to, 1.0).await;
         assert!(invalid(again.unwrap_err()).contains("already being spent"));
 
@@ -199,6 +223,71 @@ mod tests {
         let tx = &wallet.silent_spends().unwrap()[0];
         assert_eq!(posted, [bitcoin::consensus::encode::serialize_hex(tx)]);
         assert_eq!(tx.compute_txid().to_string(), sent.txid);
+    }
+
+    /// A coin sent is a line of the history, pending until its spend is in a
+    /// block and then done, beside the line of the coin it spent, which does
+    /// not vanish; and it is no move to notes in the balance.
+    #[tokio::test]
+    async fn a_coin_sent_is_a_line_of_the_history_pending_then_done_and_no_move_to_notes() {
+        let fake = Fake::new(Chain::new(3));
+        *fake.estimates.lock().unwrap() = Some("{}".into());
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        let chain = esplora(&fake);
+        let coin = paid(&wallet, &fake, 50_000).await;
+        let to = ScriptBuf::new_p2wpkh(&bitcoin::WPubkeyHash::from_byte_array([5; 20]));
+        let to = bitcoin::Address::from_script(&to, bitcoin::Network::Regtest).unwrap();
+        let to = to.to_string();
+        let sent = send(&wallet, &chain, NOW, &coin.to_string(), &to, 1.0)
+            .await
+            .unwrap();
+        let held = |wallet: &Wallet<Fake>| {
+            let mut balance = Balance::default();
+            count_coins(wallet, &mut balance).unwrap();
+            (balance.onchain, balance.moving)
+        };
+        let lines = |wallet: &Wallet<Fake>| {
+            let known = HashMap::from([(5, 1_700_000_000)]);
+            crate::history::history(wallet, &known).unwrap()
+        };
+        assert_eq!(held(&wallet), (0, 0));
+        let found = lines(&wallet);
+        assert_eq!(found.len(), 2, "{found:?}");
+        let coin_line = found.iter().find(|a| a.kind == Kind::Onchain).unwrap();
+        assert_eq!(
+            (coin_line.state, &coin_line.id),
+            (State::Done, &coin.to_string())
+        );
+        let line = found.iter().find(|a| a.kind == Kind::SentOnchain).unwrap();
+        assert_eq!((line.state, &line.id), (State::Pending, &sent.txid));
+        let pays = wallet.silent_spends().unwrap()[0].output[0].value.to_sat();
+        assert_eq!(line.amount_msat, pays * 1_000);
+        assert_eq!(line.fee_msat, (50_000 - pays) * 1_000);
+        assert_eq!(line.detail, to);
+        let shown = details(&wallet, Kind::SentOnchain, sent.txid.clone(), 9).unwrap();
+        assert!(matches!(&shown, Details::SentOnchain { tx, .. } if tx.height.is_none()));
+
+        // In a block: done, the coin's line kept.
+        let tx = wallet.silent_spends().unwrap().remove(0);
+        fake.chain.lock().unwrap().mine(vec![tx]);
+        let chain = esplora(&fake);
+        while scan(&wallet, &chain, None, 36).await.unwrap().next <= 4 {}
+        assert!(wallet.silent_spends().unwrap().is_empty());
+        assert_eq!(held(&wallet), (0, 0));
+        let found = lines(&wallet);
+        assert_eq!(found.len(), 2, "{found:?}");
+        let line = found.iter().find(|a| a.kind == Kind::SentOnchain).unwrap();
+        assert_eq!(
+            (line.state, line.fee_msat),
+            (State::Done, (50_000 - pays) * 1_000)
+        );
+        assert!(line.at.is_some());
+        assert!(found
+            .iter()
+            .any(|a| a.kind == Kind::Onchain && a.id == coin.to_string()));
+        let shown = details(&wallet, Kind::SentOnchain, sent.txid, 9).unwrap();
+        assert!(matches!(&shown, Details::SentOnchain { tx, .. } if tx.height == Some(4)));
     }
 
     /// A coin a contract being opened will deposit is not offered, nor sent.
@@ -218,9 +307,36 @@ mod tests {
         file.execute(set, [bitcoin::consensus::serialize(&coin)])
             .unwrap();
         assert_ne!(deposit, coin);
-        assert!(sendable(&wallet, began + 10).unwrap().is_empty());
+        assert!(sendable(&wallet, began + 10, 0).unwrap().is_empty());
         // Later than an opening may take, it keeps none.
         let late = began + holder::OPENS_WITHIN;
-        assert_eq!(sendable(&wallet, late).unwrap().len(), 1);
+        assert_eq!(sendable(&wallet, late, 0).unwrap().len(), 1);
+    }
+
+    /// The coin held back for a forced close's fees while a contract runs is
+    /// flagged, and sendable all the same.
+    #[cfg(feature = "vaults")]
+    #[tokio::test]
+    async fn the_coin_held_back_for_a_forced_closes_fees_is_flagged_and_still_sendable() {
+        use licash_contracts::holder;
+        let fake = Fake::new(Chain::new(3));
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        paid(&wallet, &fake, 150_000).await;
+        paid(&wallet, &fake, 120_000).await;
+        paid(&wallet, &fake, 5_000).await;
+        let flags = |wallet: &Wallet<Fake>| -> Vec<(u64, bool)> {
+            let coins = sendable(wallet, NOW, 6).unwrap();
+            coins.into_iter().map(|c| (c.value, c.fee_coin)).collect()
+        };
+        assert_eq!(
+            flags(&wallet),
+            [(150_000, false), (120_000, false), (5_000, false)]
+        );
+        holder::seed_contract(wallet.path(), "https://hub.test", &Default::default()).unwrap();
+        assert_eq!(
+            flags(&wallet),
+            [(150_000, false), (120_000, true), (5_000, false)]
+        );
     }
 }

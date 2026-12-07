@@ -3335,7 +3335,14 @@ fn a_coin_sent_while_the_network_cannot_be_reached_stays_reserved_and_goes_out_a
     assert!(alice.sendable_coins().unwrap().is_empty());
     let again = alice.send_coin(light.clone(), coin.to_string(), to, quote.fee_rate);
     assert!(invalid(again).contains("already being spent"));
-    assert_eq!(alice.balance().unwrap().onchain, 0);
+    assert_eq!(alice.balance().unwrap(), Balance::default());
+    // Not sent yet, it is a line of the history, pending.
+    let pending = alice.history().unwrap();
+    let line = pending
+        .iter()
+        .find(|a| a.kind == Kind::SentOnchain)
+        .unwrap();
+    assert_eq!((line.state, &line.id), (State::Pending, &sent.txid));
 
     // The next scan hands the same transaction to the network.
     light.failing.store(false, Ordering::SeqCst);
@@ -3350,4 +3357,147 @@ fn a_coin_sent_while_the_network_cannot_be_reached_stays_reserved_and_goes_out_a
     assert!(alice.sendable_coins().unwrap().is_empty());
     scan(&alice, &light);
     assert_eq!(net.sent(), txs);
+}
+
+#[test]
+fn the_coin_held_back_for_a_forced_closes_fees_is_flagged_and_still_sendable() {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let code = alice.bitcoin_code(None).unwrap();
+    let mut coins = Vec::new();
+    for (n, value) in [(1, 150_000), (2, 120_000), (3, 5_000)] {
+        let payment = net.pay_silent(&code.text, value, n);
+        coins.push(OutPoint::new(payment.compute_txid(), 0));
+        net.mine(1, vec![payment]);
+    }
+    assert_eq!(scan(&alice, &light), (3, 275_000));
+    let flags = |wallet: &Wallet| -> Vec<(u64, bool)> {
+        let coins = wallet.sendable_coins().unwrap();
+        coins.into_iter().map(|c| (c.value, c.fee_coin)).collect()
+    };
+    // No contract, no coin held back.
+    assert_eq!(
+        flags(&alice),
+        [(150_000, false), (120_000, false), (5_000, false)]
+    );
+    // While one runs, the smallest of the coins of 100,000 sat or more is
+    // held back: still hers to send, and said so.
+    contract_under(&net.dir("alice"), &net.url, "{}");
+    assert_eq!(alice.balance().unwrap().fees, 120_000);
+    assert_eq!(
+        flags(&alice),
+        [(150_000, false), (120_000, true), (5_000, false)]
+    );
+    let to = net.wallet("bob", 0).bitcoin_address().unwrap();
+    let quote = alice
+        .coin_send_quote(light.clone(), coins[1].to_string(), to.clone())
+        .unwrap();
+    let sent = alice.send_coin(light.clone(), coins[1].to_string(), to, quote.fee_rate);
+    assert!(sent.unwrap().sent);
+}
+
+#[test]
+fn a_coin_sent_is_a_line_of_the_history_pending_then_done_beside_the_coin_it_spent() {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let code = alice.bitcoin_code(None).unwrap();
+    let payment = net.pay_silent(&code.text, 50_000, 1);
+    let coin = OutPoint::new(payment.compute_txid(), 0);
+    net.mine(1, vec![payment]);
+    assert_eq!(scan(&alice, &light), (1, 50_000));
+    let lines = |wallet: &Wallet| -> Vec<(Kind, State, String)> {
+        let lines = wallet.history().unwrap();
+        lines.into_iter().map(|a| (a.kind, a.state, a.id)).collect()
+    };
+    assert_eq!(
+        lines(&alice),
+        [(Kind::Onchain, State::Done, coin.to_string())]
+    );
+
+    let to = net.wallet("bob", 0).bitcoin_address().unwrap();
+    let quote = alice
+        .coin_send_quote(light.clone(), coin.to_string(), to.clone())
+        .unwrap();
+    let sent = alice
+        .send_coin(light.clone(), coin.to_string(), to.clone(), quote.fee_rate)
+        .unwrap();
+    // Pending, and not a move to notes: nothing is moving, nothing is held.
+    assert_eq!(alice.balance().unwrap(), Balance::default());
+    let found = alice.history().unwrap();
+    assert_eq!(found.len(), 2, "{found:?}");
+    let coin_line = found.iter().find(|a| a.kind == Kind::Onchain).unwrap();
+    assert_eq!(
+        (coin_line.state, &coin_line.id),
+        (State::Done, &coin.to_string())
+    );
+    assert_eq!(coin_line.amount_msat, 50_000_000);
+    let line = found.iter().find(|a| a.kind == Kind::SentOnchain).unwrap();
+    assert_eq!((line.state, &line.id), (State::Pending, &sent.txid));
+    assert_eq!(line.amount_msat, quote.pays * 1_000);
+    assert_eq!(line.fee_msat, quote.fee * 1_000);
+    assert_eq!(line.detail, to);
+    assert_eq!(line.at, None);
+    match alice.details(Kind::SentOnchain, sent.txid.clone()).unwrap() {
+        Details::SentOnchain { to: paid, tx } => {
+            assert_eq!(paid, to);
+            assert_eq!(
+                (tx.txid.as_str(), tx.fee, tx.height, tx.confirmations),
+                (sent.txid.as_str(), Some(quote.fee), None, 0)
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(alice
+        .notes_of(Kind::SentOnchain, sent.txid.clone())
+        .unwrap()
+        .spent
+        .is_empty());
+    assert!(invalid(alice.details(Kind::SentOnchain, "x".into())).contains("nothing"));
+
+    // In a block: done, and still there, the coin's line too, and so after
+    // the wallet is opened again.
+    net.confirm_sent();
+    scan(&alice, &light);
+    let confirmed = |wallet: &Wallet| {
+        let found = wallet.history().unwrap();
+        assert_eq!(found.len(), 2, "{found:?}");
+        let coin_line = found.iter().find(|a| a.kind == Kind::Onchain).unwrap();
+        assert_eq!(
+            (coin_line.state, &coin_line.id),
+            (State::Done, &coin.to_string())
+        );
+        assert!(coin_line.at.is_some(), "{coin_line:?}");
+        assert_eq!(coin_line.detail, format!("block {}", net.height() - 1));
+        let line = found.iter().find(|a| a.kind == Kind::SentOnchain).unwrap();
+        assert_eq!((line.state, &line.id), (State::Done, &sent.txid));
+        assert_eq!(line.amount_msat, quote.pays * 1_000);
+        assert_eq!(line.fee_msat, quote.fee * 1_000);
+        assert!(line.at.is_some(), "{line:?}");
+        match wallet
+            .details(Kind::SentOnchain, sent.txid.clone())
+            .unwrap()
+        {
+            Details::SentOnchain { tx, .. } => {
+                assert_eq!((tx.height, tx.fee), (Some(net.height()), Some(quote.fee)));
+                assert!(tx.confirmations >= 1);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(wallet.balance().unwrap(), Balance::default());
+    };
+    confirmed(&alice);
+    drop(alice);
+    let alice = Wallet::open(net.dir("alice"), None).unwrap();
+    // Its block's time is learned again, as the app's next look does.
+    scan(&alice, &light);
+    confirmed(&alice);
+    // The moves, fundings and payouts of other coins keep their lines: a
+    // coin moved to notes is no send.
+    assert!(alice
+        .history()
+        .unwrap()
+        .iter()
+        .all(|a| matches!(a.kind, Kind::Onchain | Kind::SentOnchain)));
 }
