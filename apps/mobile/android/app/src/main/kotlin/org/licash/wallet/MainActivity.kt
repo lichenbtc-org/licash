@@ -425,7 +425,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 payOwn = { link, own -> screen = Screen.Send(link, from = s, own = own) },
                                 open = { screen = Screen.Details(it, s) },
                             ) { screen = s.from }
-                            is Screen.Details -> ActivityDetails(engine, ui, s.activity) { screen = s.from }
+                            is Screen.Details -> ActivityDetails(engine, ui, s.activity, open = { screen = Screen.Details(it, s) }) { screen = s.from }
                             is Screen.VaultOn -> VaultReady(engine, ui, s.id) { screen = Screen.Home }
                         }
                     }

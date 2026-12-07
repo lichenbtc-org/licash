@@ -904,7 +904,8 @@ export type Details =
       lock_fee_msat: number;
     }
   | { type: "contract"; hub: string; funding: string | null }
-  | { type: "coin"; tx: Onchain; vout: number; change: boolean; moving: string | null }
+  /** `sent_by`: the transaction of the send that spent it, present only for a coin that was sent. */
+  | { type: "coin"; tx: Onchain; vout: number; change: boolean; moving: string | null; sent_by?: string }
   /** A coin sent whole to the address `to`: its transaction. */
   | { type: "sent_onchain"; to: string; tx: Onchain };
 

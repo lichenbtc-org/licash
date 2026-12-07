@@ -43,6 +43,21 @@ describe("its details", () => {
   });
 });
 
+describe("the coin that was sent, on its own line", () => {
+  const coin = (more: Partial<Extract<Details, { type: "coin" }>>): Details => ({ type: "coin", tx: { txid: "cd".repeat(32), fee: null, height: 800_000, confirmations: 3 }, vout: 1, change: false, moving: null, ...more });
+  const received: Activity = { ...history[0]!, id: `${"cd".repeat(32)}:1`, kind: "onchain", state: "done", amount_msat: 12_000_000 };
+  test("says it was sent, not that it is yours or being added", () => {
+    expect(statusOf(received, false, coin({ sent_by: "ab".repeat(32) }))).toBe("Sent onchain");
+    // Whatever else it says is as before.
+    expect(statusOf(received, false, coin({}))).toBe("Yours, onchain");
+    expect(statusOf(received, false, coin({ moving: "x" }))).toBe("Being added to your balance");
+  });
+  test("its line stays what was received: done, with its amount", () => {
+    expect(titleOf(received)).toBe("Onchain");
+    expect(signOf("onchain")).toBe("+");
+  });
+});
+
 // ---- Android says the same ----
 
 const ANDROID = "../mobile/android/app/src/main/kotlin/org/licash/wallet";
@@ -52,6 +67,10 @@ describe("Android's words for it are the view's", () => {
     expect(kotlin).toContain('Kind.SENT_ONCHAIN -> "Sent onchain"');
     expect(kotlin).toContain('is Details.SentOnchain -> if (activity.state == State.DONE) "Arrived" else "Sent. $CONFIRMING"');
     expect(kotlin).toContain('FeeLine("Network fee"');
+    // The coin that was sent says so, and links its sending.
+    expect(kotlin).toContain('details.sentBy != null -> "Sent onchain"');
+    expect(kotlin).toContain('Entry("Sent in"');
+    expect(await Bun.file("src/details.tsx").text()).toContain('title="Sent in"');
     const watch = await Bun.file(`${ANDROID}/Watch.kt`).text();
     expect(watch).toContain('Kind.PAYOUT, Kind.SENT_ONCHAIN -> "Sent $amount onchain"');
     expect(watch).toContain('Kind.PAYOUT, Kind.SENT_ONCHAIN -> "Sending $amount onchain"');

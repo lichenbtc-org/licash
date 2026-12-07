@@ -67,7 +67,7 @@ export function statusOf(a: Activity, coming: boolean, d: Details | null, secs =
       return left > 0 ? `Confirming, about ${Math.max(1, Math.round((left * secs) / 60))} min` : "Almost there";
     }
     case "coin":
-      return d.moving !== null ? "Being added to your balance" : "Yours, onchain";
+      return d.sent_by ? "Sent onchain" : d.moving !== null ? "Being added to your balance" : "Yours, onchain";
     case "sent_onchain":
       return done ? "Arrived" : `Sent. ${CONFIRMING}`;
     case "invoice":
@@ -147,6 +147,11 @@ export function DetailsPage() {
   const txid =
     details?.type === "moved" ? details.payment?.txid : details?.type === "coin" ? details.tx.txid : details?.type === "sent_onchain" ? details.tx.txid : details?.type === "payout" ? (details.progress.claim ?? details.progress.coin) : details?.type === "contract" ? details.funding : null;
   const explorer = txid ? explorerLink(state?.network ?? null, txid) : null;
+  // A coin that was sent: the line of its sending opens, if the history has it, else its transaction is linked.
+  const sentBy = details?.type === "coin" ? (details.sent_by ?? null) : null;
+  const sentLine = sentBy ? (history?.find((h) => h.kind === "sent_onchain" && h.id === sentBy) ?? null) : null;
+  const sentIn = sentLine ? { open: () => router.push({ page: "details", sub: keyOf(sentLine) }) } : null;
+  const sentLink = sentBy && !sentLine ? explorerLink(state?.network ?? null, sentBy) : null;
   return (
     <main class="page" data-testid="details">
       <TopBar title={titleOf(activity, isComing)} back={back} />
@@ -169,7 +174,7 @@ export function DetailsPage() {
       {needs ? <p class="needs" data-testid="needs">{needs}</p> : null}
       {failure ? <Problem title="Couldn't read it" failure={failure} /> : null}
       <Group>
-        <Summary activity={activity} details={details} contact={contact} advanced={advanced} notes={notes} noted={noted} explorer={explorer} />
+        <Summary activity={activity} details={details} contact={contact} advanced={advanced} notes={notes} noted={noted} explorer={explorer} sentIn={sentIn} sentLink={sentLink} />
       </Group>
       {activity.kind === "received" && activity.from && core.caps.contacts ? <SaveContact code={activity.from} payer /> : null}
       {activity.kind === "sent" && activity.state === "done" && core.caps.details ? <HandOver id={activity.id} /> : null}
@@ -221,7 +226,7 @@ export function DetailsPage() {
 }
 
 /** What it cost, where it went or came from, and when: its amount is above. */
-function Summary(props: { activity: Activity; details: Details | null; contact?: string; advanced: boolean; notes: NotesOf | null; noted: boolean; explorer: string | null }) {
+function Summary(props: { activity: Activity; details: Details | null; contact?: string; advanced: boolean; notes: NotesOf | null; noted: boolean; explorer: string | null; sentIn?: { open: (() => void) | null } | null; sentLink?: string | null }) {
   const { activity: a, details: d, advanced } = props;
   const failed = a.state === "failed";
   const costs = (parts: FeeBreakdown = recordedFee(a.amount_msat, a.fee_msat), fee = a.fee_msat) =>
@@ -264,7 +269,14 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
         );
         break;
       case "coin":
-        rows = <Line label="From" value={d.change ? "Your own change" : "Onchain"} />;
+        rows = (
+          <>
+            <Line label="From" value={d.change ? "Your own change" : "Onchain"} />
+            {/* A coin that was sent: the line of its sending, if the history has it, else its transaction. */}
+            {d.sent_by && props.sentIn ? <Entry title="Sent in" sub={middle(d.sent_by)} onClick={props.sentIn.open ?? undefined} testid="sent-in" /> : null}
+            {d.sent_by && !props.sentIn && props.sentLink ? <ExplorerLink label="Sent in" url={props.sentLink} testid="sent-in" /> : null}
+          </>
+        );
         break;
       // A coin sent whole: where, and what the miners took of the coin.
       case "sent_onchain":

@@ -55,7 +55,7 @@ import org.licash.wallet.sharePayment
 
 /** A line of the history on its own: what it cost and where it stands. */
 @Composable
-fun ActivityDetails(engine: Engine, ui: Ui, shown: Activity, back: () -> Unit) {
+fun ActivityDetails(engine: Engine, ui: Ui, shown: Activity, open: ((Activity) -> Unit)? = null, back: () -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -131,7 +131,18 @@ fun ActivityDetails(engine: Engine, ui: Ui, shown: Activity, back: () -> Unit) {
             )
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        Summary(activity, details, tx, ui.developer, txid?.let { engine.explorerLink(it) }?.let { { view(it) } }, ui.contacts[activity.key], reserve, notes)
+        // A coin that was sent: the line of its sending, if the history has it, else its transaction.
+        val sentBy = (details as? Details.Coin)?.sentBy
+        val sentLine = sentBy?.let { id -> ui.history.find { it.kind == Kind.SENT_ONCHAIN && it.id == id } }
+        val sentIn = sentBy?.let { id ->
+            val go: (() -> Unit)? = if (sentLine != null && open != null) {
+                { open(sentLine) }
+            } else {
+                engine.explorerLink(id)?.let { link -> { view(link) } }
+            }
+            SentIn(id, go)
+        }
+        Summary(activity, details, tx, ui.developer, txid?.let { engine.explorerLink(it) }?.let { { view(it) } }, ui.contacts[activity.key], reserve, notes, sentIn)
         // Who paid, as they proved to this wallet alone: a contact, or one to keep.
         activity.from?.takeIf { activity.kind == Kind.RECEIVED }?.let { SaveContact(engine, it, payer = true) }
         // A payment made, done: its file to hand again, should its payee not have it.
@@ -270,7 +281,11 @@ internal fun status(
         is Details.Swap -> if (activity.state == State.DONE) "Done" else "Moving"
         is Details.SentOnchain -> if (activity.state == State.DONE) "Arrived" else "Sent. $CONFIRMING"
         is Details.Moved -> moving(activity, details, blockSecs)
-        is Details.Coin -> if (details.moving != null) "Being added to your balance" else "Yours, onchain"
+        is Details.Coin -> when {
+            details.sentBy != null -> "Sent onchain"
+            details.moving != null -> "Being added to your balance"
+            else -> "Yours, onchain"
+        }
         is Details.Invoice -> if (activity.state == State.DONE) "In your balance" else "Paid, arriving"
         is Details.Contract -> when {
             activity.state == State.DONE -> "Set up"
@@ -441,6 +456,7 @@ private fun Summary(
     contact: String? = null,
     reserve: ULong? = null,
     notes: NotesOf? = null,
+    sentIn: SentIn? = null,
 ) {
     val failed = activity.state == State.FAILED
     Group("") {
@@ -466,7 +482,10 @@ private fun Summary(
                 Line("At", name(details.hub))
                 details.provider?.let { Line("Through", host(it), tag = "through") }
             }
-            is Details.Coin -> Line("From", if (details.change) "Your own change" else "Onchain")
+            is Details.Coin -> {
+                Line("From", if (details.change) "Your own change" else "Onchain")
+                sentIn?.let { Entry("Sent in", sub = short(it.txid), tag = "sent-in", onClick = it.go) }
+            }
             // A coin sent whole: what the miners took, with its share of the coin, and where it went.
             is Details.SentOnchain -> {
                 Line("To", short(details.to), tag = "to")
@@ -539,6 +558,9 @@ private fun Summary(
         }
     }
 }
+
+/** Where a coin that was sent went: the transaction of its sending, opened by `go` if anywhere. */
+private class SentIn(val txid: String, val go: (() -> Unit)?)
 
 /** A long address, its ends shown. */
 private fun short(address: String): String =

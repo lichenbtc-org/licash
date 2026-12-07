@@ -45,6 +45,19 @@ class DetailsTest {
     )
 
     @Test
+    fun the_coin_that_was_sent_says_so_not_that_it_is_yours() {
+        val tx = Onchain(txid = "t", fee = null, height = 800_000u, confirmations = 3u)
+        val received = line(Kind.ONCHAIN, State.DONE)
+        assertEquals("Sent onchain", status(received, false, Details.Coin(tx, 1u, false, null, sentBy = "s")))
+        // Else as before.
+        assertEquals("Yours, onchain", status(received, false, Details.Coin(tx, 1u, false, null)))
+        assertEquals("Being added to your balance", status(received, false, Details.Coin(tx, 1u, false, "x")))
+        // It stays a line of what was received.
+        assertEquals("Onchain", title(received, coming = false))
+        assertFalse(paid(received))
+    }
+
+    @Test
     fun a_coin_sent_whole_waits_for_a_block_then_arrived() {
         val sent = Details.SentOnchain("bc1q", Onchain(txid = "t", fee = 300uL, height = null, confirmations = 0u))
         assertEquals("Sent. Confirming, about 10 min", status(line(Kind.SENT_ONCHAIN), false, sent))
