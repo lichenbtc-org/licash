@@ -1416,6 +1416,43 @@ async fn the_operator_is_alerted_once_of_each_hub_the_provider_cannot_swap_to() 
     assert_eq!(eco.provider().check_stock().unwrap(), [B]);
 }
 
+/// A provider whose own settings take more than a usual wallet spares it
+/// beyond a hub's terms is refused by such wallets: its operator is told,
+/// once per hub, until it fits again.
+#[tokio::test]
+async fn the_operator_is_alerted_once_of_each_hub_usual_wallets_refuse_its_lead_at() {
+    // Its own part of the lead, 4 + 1 + 6 + 1, fits.
+    let eco = Eco::new(60).await;
+    assert!(eco.provider().check_leads().unwrap().is_empty());
+    eco.stop();
+
+    // 61 more blocks to confirm a refund request: 73 of its own, one more
+    // than a usual wallet spares at any hub.
+    let slow = Config {
+        confirm: CONFIG.confirm + 61,
+        ..CONFIG
+    };
+    let eco = Eco::with(60, WINDOW_A, slow).await;
+    let provider = eco.provider();
+    let mut alerted = provider.check_leads().unwrap();
+    alerted.sort();
+    assert_eq!(alerted, [A, B]);
+    assert!(provider.check_leads().unwrap().is_empty());
+    let alerts = provider.events(0, 10).unwrap();
+    assert!(alerts.iter().any(|e| matches!(
+        e.notice(),
+        Some(Notice::Alert { message }) if message.contains(B) && message.contains("refuse")
+    )));
+    let quoted = (eco.client).swap_quote(
+        PROVIDER,
+        A,
+        B,
+        Msat::sats(20),
+        SwapLimits::usual(Msat::sats(20)),
+    );
+    assert!(matches!(quoted.await, Err(Error::Invalid(why)) if why.contains("locked")));
+}
+
 #[tokio::test]
 async fn no_swap_is_made_to_a_hub_whose_window_the_lock_paying_the_provider_cannot_outlast() {
     // A's window no longer than B's: no lock at A outlives the provider's

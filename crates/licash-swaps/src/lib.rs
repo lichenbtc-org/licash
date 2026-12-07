@@ -576,6 +576,8 @@ pub struct Provider<T: Transport> {
     taking: Mutex<()>,
     /// The hubs the operator was told the provider holds too little at.
     short: Mutex<HashSet<String>>,
+    /// The hubs the operator was told usual wallets refuse its lead at.
+    long: Mutex<HashSet<String>>,
     /// Whether the operator was told its coins pay out too little.
     short_on_chain: std::sync::atomic::AtomicBool,
     /// What it pays out on Bitcoin, if it does.
@@ -788,6 +790,7 @@ impl<T: Transport> Provider<T> {
             busy: Mutex::default(),
             taking: Mutex::default(),
             short: Mutex::default(),
+            long: Mutex::default(),
             short_on_chain: Default::default(),
             payouts: None,
             payout_limits: None,
@@ -1182,6 +1185,43 @@ impl<T: Transport> Provider<T> {
                 ))?;
                 short.insert(url.clone());
                 alerted.push(url);
+            }
+        }
+        Ok(alerted)
+    }
+
+    /// Alert the operator of each hub where the provider's lead passes
+    /// what a usual wallet allows a provider there
+    /// ([`licash_wallet::SwapLimits::usual`]), which then refuses its swaps
+    /// to that hub: once, until it fits again. The hubs it alerted of now:
+    /// none of an issuing provider, whose lead at its own hub is short.
+    pub fn check_leads(&self) -> Result<Vec<String>, Error> {
+        if self.issuer.is_some() {
+            return Ok(Vec::new());
+        }
+        let usual = licash_wallet::SwapLimits::usual(self.config.min);
+        let mut long = self.long.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut alerted = Vec::new();
+        for (url, info) in self.wallet.hubs()? {
+            let Some(locks) = &info.locks else {
+                continue;
+            };
+            let allowed = usual.margin_at(locks);
+            match self.lead(&url, locks)? {
+                Some(lead) if lead > allowed => {
+                    if long.insert(url.clone()) {
+                        self.alert(&format!(
+                            "Usual wallets refuse swaps to {url}: the provider's lock there \
+                             expires {lead} blocks before the client's, more than the \
+                             {allowed} they allow at a hub of its terms. Its --confirm and \
+                             --margin, and the span of its contracts there, make that lead."
+                        ))?;
+                        alerted.push(url);
+                    }
+                }
+                _ => {
+                    long.remove(&url);
+                }
             }
         }
         Ok(alerted)

@@ -649,6 +649,14 @@ pub async fn step<T: Transport + 'static>(provider: Arc<Provider<T>>, every: Dur
             }
             Err(e) => tracing::warn!("checking what it holds: {e}"),
         }
+        match provider.check_leads() {
+            Ok(long) => {
+                for hub in long {
+                    tracing::warn!(%hub, "a lead usual wallets refuse: no swaps to it from them");
+                }
+            }
+            Err(e) => tracing::warn!("checking its leads: {e}"),
+        }
         match provider.check_payouts() {
             Ok(true) => tracing::warn!("too few coins on Bitcoin to pay out"),
             Ok(false) => {}
