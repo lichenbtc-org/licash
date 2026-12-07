@@ -56,7 +56,7 @@ import { INTEREST_MEANS, RESERVE_MEANS } from "./fees";
 import { unwatchedSays } from "./keep-open-logic";
 import { openVault, useStorageAsk } from "./storage-banner";
 import { digits, percent, sat, shortHost } from "./format";
-import { Button, Info, Line, More, Problem, Say, Segmented, Sheet, Toggle } from "./parts";
+import { Button, Info, Line, More, Notice, Problem, Say, Segmented, Sheet, Toggle } from "./parts";
 import { useRouter } from "./router";
 import { blockSeconds, blocksSpan, hubCover, openFailure, type HubCover } from "./vault-logic";
 import type { Contract, ContractQuote, ContractRange, DepositCoin, Holding } from "./types";
@@ -405,9 +405,7 @@ export function Choosing(props: ChoosingProps) {
         </p>
       ) : (
         // Nothing here watches a closed app: the vault ends on its own if it is not opened before its end.
-        <p class="notice warn unwatched" data-testid="contract-unwatched">
-          {unwatchedSays(protectsFor, height, blockSecs, now, core.kind === "web")}
-        </p>
+        <Notice text={unwatchedSays(protectsFor, height, blockSecs, now, core.kind === "web")} testid="contract-unwatched" />
       )}
       {q.mock ? (
         <p class="hint error" data-testid="worth">

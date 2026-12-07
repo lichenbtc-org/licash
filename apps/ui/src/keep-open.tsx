@@ -12,8 +12,7 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { closeAsks, closingNotices, keepOpen, keepOpenSays, unseen, type KeepOpen } from "./keep-open-logic";
 import { pageStore, readExitsTold, writeExitsTold } from "./prefs";
 import { notifyDeadline } from "./notify";
-import { Icon } from "./icons";
-import { Button, Say, Sheet } from "./parts";
+import { Button, Notice, Say, Sheet } from "./parts";
 import type { Contract, Recovery } from "./types";
 import { isOpening } from "./vault-logic";
 import { blockSeconds } from "./vault-logic";
@@ -51,12 +50,7 @@ function Banner() {
   const state = useHostState();
   if (!k) return null;
   const says = keepOpenSays(k, state?.scan?.height ?? 0, blockSeconds(state?.network ?? null));
-  return (
-    <p class="notice warn keep-open" role="status" data-testid="keep-open">
-      <Icon name="warning" size={18} />
-      <span>{says}</span>
-    </p>
-  );
+  return <Notice title={says} status testid="keep-open" />;
 }
 
 /** What was told of what needs her, out of sight (Watch.kt `exitNotices`), kept across launches as Android keeps it (`exitsTold`): read on first use. */

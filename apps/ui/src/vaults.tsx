@@ -15,7 +15,7 @@ import type { IconName } from "./icons";
 import { FeeLine } from "./fee-sheet";
 import { setupCost } from "./fees";
 import { digits, host, msat, sat, shortHost } from "./format";
-import { Button, Copy, Entry, Field, Group, Info, Line, More, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
+import { Button, Copy, Entry, Field, Group, Info, Line, More, Notice, Problem, Qr, Say, Sheet, Step, StepCard, Toggle, TopBar } from "./parts";
 import { openingHub, totalMsat } from "./home-logic";
 import { FirstCatchUp } from "./catching-up";
 import { KeepOpenBanner } from "./keep-open";
@@ -367,11 +367,10 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
               ) : null}
               {c.funded > 0 && !here.failed ? <Line label="You funded" value={`${sat(c.funded)} · ${c.funded_received ? "in your balance" : "on its way"}`} testid="contract-funded" /> : null}
               {unwatched && here.held ? (
-                <div class="notice warn storage-risk vault-unwatched" data-testid="vault-unwatched">
-                  <p>{unwatchedDetail(plan, height, secs, Date.now() / 1000, core.kind === "web")}</p>
+                <Notice text={unwatchedDetail(plan, height, secs, Date.now() / 1000, core.kind === "web")} testid="vault-unwatched">
                   <p>{WORDS_NOT_VAULT}</p>
                   <Button label="About backups" kind="quiet" small onClick={() => router.push({ page: "settings", sub: "backup" })} testid="vault-backup-link" />
-                </div>
+                </Notice>
               ) : null}
               {here.held && plan ? (
                 <>

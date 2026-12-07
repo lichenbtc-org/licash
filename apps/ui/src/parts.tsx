@@ -358,6 +358,39 @@ export function Problem(props: { title: string; failure: Failure | string; child
   );
 }
 
+/**
+ * What she must know before going on, not a failure (apps/DESIGN.md, "Risk is
+ * never hidden"): a warning glyph, a title, a line, and what to do. Only the
+ * glyph is in the error color: red text is for what failed and what destroys.
+ * `more` is said behind an (i) beside the title; `strong` outlines it, for
+ * what puts a contract at risk; `status` makes it a polite live region.
+ */
+export function Notice(props: {
+  title?: string;
+  text?: string;
+  more?: string;
+  strong?: boolean;
+  status?: boolean;
+  testid?: string;
+  children?: ComponentChildren;
+}) {
+  return (
+    <div class={props.strong ? "notice strong" : "notice"} role={props.status ? "status" : undefined} data-testid={props.testid}>
+      <Icon name="warning" size={20} />
+      <div class="notice-body">
+        {props.title ? (
+          <p class="notice-title">
+            <span>{props.title}</span>
+            {props.more ? <Info title={props.title} text={props.more} /> : null}
+          </p>
+        ) : null}
+        {props.text ? <p class="notice-text">{props.text}</p> : null}
+        {props.children}
+      </div>
+    </div>
+  );
+}
+
 /** An outcome: a mark, a title (said by screen readers), a line, its buttons. */
 export function Outcome(props: {
   mark: "done" | "waiting" | "ask" | "failed";

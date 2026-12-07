@@ -6,7 +6,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { pokeAnswers, useAnswer, useCore } from "./app";
 import type { Core } from "./core";
-import { Button, Say, Sheet } from "./parts";
+import { Button, Notice, Say, Sheet } from "./parts";
 import { useRouter } from "./router";
 import { SAFARI_DELETES, SAFARI_INSTALL, STORAGE_NOT_KEPT, isStorageNotKept, type StorageRisk } from "./storage-risk";
 import type { Balance, Contract } from "./types";
@@ -50,10 +50,9 @@ export function StorageBanner() {
   if (!risk?.safariTab || !holdsAnything(balance, contracts)) return null;
   const vault = hasVault(contracts ?? []);
   return (
-    <div class={`notice warn storage-risk${vault ? " strong" : ""}`} role="status" data-testid="storage-risk">
-      <p>{storageSays(vault)}</p>
+    <Notice text={storageSays(vault)} strong={vault} status testid="storage-risk">
       <Button label="Back up" kind="quiet" small onClick={() => router.push({ page: "settings", sub: "backup" })} testid="storage-backup" />
-    </div>
+    </Notice>
   );
 }
 

@@ -12,7 +12,7 @@ import { PasswordFields, validPassword } from "./browser-controls";
 import { PickFile, canShare, readFile, saveFile, shareFile } from "./files";
 import { canReadFolder, chooseBackupFolder } from "./folder-read";
 import { WORDS_COPIED, copySecret } from "./secret-copy";
-import { Actions, Button, Entry, Group, Problem, Say, Sheet, TopBar } from "./parts";
+import { Actions, Button, Entry, Group, Notice, Problem, Say, Sheet, TopBar } from "./parts";
 import type { BackupFound, Contract, PreparedBackup, Network, StateBundle, Staged } from "./types";
 
 /** A moment, in the person's own language and zone. */
@@ -28,9 +28,7 @@ export function Backup() {
   return (
     <>
       {vault ? (
-        <p class="notice warn storage-risk" data-testid="backup-vault">
-          {WORDS_NOT_VAULT}
-        </p>
+        <Notice text={WORDS_NOT_VAULT} testid="backup-vault" />
       ) : null}
       <Group>
         {/* As Android's page: words, the backup kept by itself (here, the encrypted one), the file as of now; no glyphs. */}

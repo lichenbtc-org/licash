@@ -155,6 +155,11 @@ web wallet, following the Android app's manners in a browser.
   of rows, then one primary button; `12,345 sat`; "Balance", "Hub",
   "Licash address". Danger in red text, asking for what is undone to be
   typed (`erase`) where nothing brings it back.
+- **A warning is a `Notice`, not red text.** What she must know before
+  going on (a wallet not saved, a browser that may delete it, a contract
+  only watched while open) is a warning glyph in the error color, a short
+  title and a line in the page's own colors, more behind an (i). Red text
+  is for what failed and what destroys.
 - **Say where the money lives.** A wallet not kept on disk says "Not
   saved" on Welcome and Home until it is closed. A payment handed over
   rather than delivered says so, with the text to hand over.

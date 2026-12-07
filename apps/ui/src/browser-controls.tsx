@@ -1,13 +1,11 @@
 import { useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useCore } from "./app";
-import { Button, Entry, Field, Group, Problem, Say, Sheet, typedWord, WordField } from "./parts";
+import { Button, Entry, Field, Group, Notice, Problem, Say, Sheet, typedWord, WordField } from "./parts";
 
 export function NotSaved() {
   return (
-    <p class="notice warn" data-testid="not-saved">
-      Not saved: this wallet lives in this tab only. Close it and it is gone, unless you wrote down the 24 words.
-    </p>
+    <Notice title="Not saved" text="This wallet lives in this tab only. Close it and it is gone, unless you wrote down the 24 words." testid="not-saved" />
   );
 }
 
