@@ -3615,7 +3615,12 @@ async fn a_hub_meets_a_stale_claim_of_a_note_never_issued_with_the_spend_it_rele
         let ledger = hub.clone();
         forging = Some(Forging::of(Box::new(move |filing, bytes| {
             // The note paid away, as the hub's ledger holds its spend:
-            // another is the one never issued.
+            // another is the one never issued. The spend may take more of
+            // her notes than the claim's, her unlinked funded notes to
+            // shape its change: only the claim's count.
+            let claimed: Vec<_> = (filing.witness().notes.iter())
+                .map(|n| n.message().identifier().unwrap())
+                .collect();
             let held = ledger.evidence(filing.publication().claim()).unwrap();
             let spent: Vec<_> = (held.iter())
                 .flat_map(|e| match e {
@@ -3623,12 +3628,10 @@ async fn a_hub_meets_a_stale_claim_of_a_note_never_issued_with_the_spend_it_rele
                     _ => Vec::new(),
                 })
                 .map(|n| n.message().identifier().unwrap())
+                .filter(|id| claimed.contains(id))
                 .collect();
             assert_eq!(spent.len(), 1);
-            let notes = &filing.witness().notes;
-            let at = (notes.iter())
-                .position(|n| !spent.contains(&n.message().identifier().unwrap()))
-                .unwrap();
+            let at = (claimed.iter()).position(|id| !spent.contains(id)).unwrap();
             never_issued(filing, at, bytes)
         })));
     })
