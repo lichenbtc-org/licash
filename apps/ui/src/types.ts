@@ -935,3 +935,24 @@ export interface Storage {
   tor: number;
   logs: number;
 }
+
+/** A coin paid on Bitcoin that can be sent whole (`sendable_coins`, `SendableCoin`): `coin` is `txid:vout`, `value` in sat, `height` the block it is in. */
+export interface SendableCoin {
+  coin: string;
+  value: number;
+  height: number;
+}
+
+/** What sending a coin whole to an address pays and costs (`coin_send_quote`): `pays` and `fee` in sat, `pays` + `fee` the coin's value. */
+export interface CoinSendQuote {
+  to: string;
+  pays: number;
+  fee: number;
+  fee_rate: number;
+}
+
+/** A coin sent (`send_coin`): `sent` false while the network has not taken it, which the wallet's rounds keep trying. */
+export interface CoinSent {
+  txid: string;
+  sent: boolean;
+}

@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 import org.licash.core.Activity
 import org.licash.core.Holding
 import org.licash.core.Notes
+import org.licash.core.SendableCoin
 import org.licash.wallet.Engine
 import org.licash.wallet.behind
 import org.licash.wallet.Ui
@@ -256,7 +257,7 @@ private fun Summary(
 internal const val NOTHING_ONCHAIN = "Receive at an onchain address, then add it here"
 
 /** What the On Bitcoin page does with bitcoin held, said under its row. */
-internal const val ADD_ONCHAIN = "Add it to your balance, protected or not"
+internal const val ADD_ONCHAIN = "Move it to Licash, protected or not"
 
 internal fun noteCount(notes: List<Notes>): ULong = notes.sumOf { it.count.toULong() }
 
@@ -286,6 +287,10 @@ private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
     val coming = ui.incoming.sumOf { it.amountMsat } / MSAT_PER_SAT
     var choosing by remember { mutableStateOf(false) }
     var warned by remember { mutableStateOf(false) }
+    // The coins that can be sent whole: one tapped is sent from a sheet.
+    var coins by remember { mutableStateOf<List<SendableCoin>>(emptyList()) }
+    var sendingCoin by remember { mutableStateOf<SendableCoin?>(null) }
+    LaunchedEffect(ui.balance, ui.history) { engine.sendableCoins().onSuccess { coins = it } }
     // Adding without protection, once confirmed: the sheet stays while it is done.
     var adding by remember { mutableStateOf(false) }
     var addError by remember { mutableStateOf<String?>(null) }
@@ -311,10 +316,20 @@ private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
             Line(label, sat(amount), tag = tag)
         }
     }
+    if (coins.isNotEmpty()) {
+        Group(COINS_GROUP) {
+            coins.forEachIndexed { i, coin ->
+                if (i > 0) Divider()
+                val row = coinRow(coin)
+                Entry(row.title, sub = row.sub, tag = "coin-row", onClick = { sendingCoin = coin })
+            }
+        }
+    }
+    sendingCoin?.let { SendCoinSheet(engine, it) { sendingCoin = null } }
     val offer = ui.offer?.takeIf { ui.opening == null }
     if (offer != null) {
         Spacer(Modifier.height(20.dp))
-        BigButton("Add to balance, protected", Modifier.fillMaxWidth().testTag("offer-protect")) { choosing = true }
+        BigButton("Open a contract with it", Modifier.fillMaxWidth().testTag("offer-protect")) { choosing = true }
     } else if (b.onchain > 0uL && ui.opening == null) {
         // None offered: why, as far as the wallet found, and each hub's own page says what
         // protecting costs and what it takes there.
@@ -388,9 +403,9 @@ internal const val UNPROTECTED_MOVE = "In your balance, it is held at your hub: 
     "Your largest coin moves in whole, never joined with another."
 
 /** What money on Bitcoin is, said on its page: safe already, but not spendable in Licash until added. */
-internal const val ON_BITCOIN_MEANS = "Bitcoin you hold yourself: already safe, but paid only onchain, " +
-    "slowly. Add it to your balance to pay in Licash: protected, through a contract at a hub that " +
-    "covers it, or without protection, on the hub's word."
+internal const val ON_BITCOIN_MEANS = "Bitcoin you hold yourself: already safe. Send it onchain one coin at a " +
+    "time, or move it to Licash to pay there: protected, through a contract at a hub that covers it, or " +
+    "without protection, on the hub's word."
 
 /** A hub of the wallet's, by the name it announced when added, else by its address. */
 internal fun Engine.called(url: String): String = hubName(url) ?: name(url)

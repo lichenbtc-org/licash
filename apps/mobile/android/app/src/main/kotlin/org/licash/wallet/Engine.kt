@@ -55,6 +55,8 @@ import org.licash.core.Contract
 import org.licash.core.DisputeTrial
 import org.licash.core.ContractExit
 import org.licash.core.ContractOffer
+import org.licash.core.CoinSendQuote
+import org.licash.core.CoinSent
 import org.licash.core.ContractQuote
 import org.licash.core.ContractState
 import org.licash.core.Details
@@ -91,6 +93,7 @@ import org.licash.core.PayoutQuote
 import org.licash.core.Recovery
 import org.licash.core.Scan
 import org.licash.core.Scanned
+import org.licash.core.SendableCoin
 import org.licash.core.State
 import org.licash.core.Stats
 import org.licash.core.TopUpRules
@@ -2032,6 +2035,25 @@ class Engine(context: Context) {
     /** The quotes of [payoutQuote] through every provider that pays it out. */
     suspend fun payoutOffers(address: String, amount: ULong?, hub: String?): Result<List<PayoutQuote>> =
         io { local { it.payoutOffers(address, amount, hub) } }
+
+    /** The coins held on Bitcoin that can be sent whole, the largest first. */
+    suspend fun sendableCoins(): Result<List<SendableCoin>> = io { local { it.sendableCoins() } }
+
+    /** What sending `coin` (`txid:vout`) whole to `to` pays and costs, at the fee rate the chain estimates now. */
+    suspend fun coinSendQuote(coin: String, to: String): Result<CoinSendQuote> =
+        io { local { it.coinSendQuote(chainSource(), coin, to) } }
+
+    /**
+     * Send `coin` whole to `to` at `feeRate` sat/vB, as [coinSendQuote] said. Not
+     * sent yet if the network did not take it: the rounds broadcast it again.
+     */
+    suspend fun sendCoin(coin: String, to: String, feeRate: Double): Result<CoinSent> = io {
+        val light = light ?: throw LicashException.Unavailable("not connected to Bitcoin yet")
+        val sent = locked { it.sendCoin(GoChain(light), coin, to, feeRate) }
+        refresh()
+        poke()
+        sent
+    }
 
     /** An address on Bitcoin of this wallet's, to cash out to. */
     suspend fun bitcoinAddress(): Result<String> = io { local { it.bitcoinAddress() } }

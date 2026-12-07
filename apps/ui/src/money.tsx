@@ -14,7 +14,9 @@ import { openingHub } from "./home-logic";
 import { digits, msat, msatExact, sat, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
+import { COINS_GROUP, coinRow } from "./coin-send-logic";
 import { sendSub } from "./send-logic";
+import { SendCoinSheet } from "./send-coin";
 import { hubSub } from "./settings-hubs";
 import { CoverBar, OfferSheet, useFitting } from "./choose";
 import { MoveSheet } from "./move";
@@ -23,7 +25,7 @@ import { heldOf, heldSub, hubCover, notOffered, paidWaits, suggestProtecting } f
 import { pageStore, readUnprotectedDismissed, useAdvanced, writeUnprotectedDismissed } from "./prefs";
 import { useRouter } from "./router";
 import { ProtectSheet, VaultCards } from "./vaults";
-import type { Balance, Contract, ContractOffer, Holding, Hub, Notes, PaidContract } from "./types";
+import type { Balance, Contract, ContractOffer, Holding, Hub, Notes, PaidContract, SendableCoin } from "./types";
 
 const PROTECTED_MEANS =
   "Notes claimable from a live contract, should their hub fail you. Coverage counts whole eligible notes within each contract's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the contract's deadline.";
@@ -32,8 +34,8 @@ const NOT_PROTECTED_MEANS =
 const SAFE_ONCHAIN_MEANS =
   "Bitcoin you hold yourself: safe whatever a hub does. Paying for a contract with a coin of it protects your notes at that hub, and adds the rest of the coin to your balance.";
 const ON_BITCOIN_MEANS =
-  "Bitcoin you hold yourself: already safe, but paid only onchain, slowly. Add it to your balance to pay in Licash: protected, through a contract at a hub that covers it, or without protection, on the hub's word.";
-const ADD_ONCHAIN = "Add it to your balance, protected or not";
+  "Bitcoin you hold yourself: already safe. Send it onchain one coin at a time, or move it to Licash to pay there: protected, through a contract at a hub that covers it, or without protection, on the hub's word.";
+const ADD_ONCHAIN = "Move it to Licash, protected or not";
 const SEE_VAULT = "See what a contract costs there";
 const NOTHING_ONCHAIN = "Receive at an onchain address, then add it here";
 const ADD_UNPROTECTED = "Your largest coin moves to your hub whole, with no contract to recover it.";
@@ -216,6 +218,9 @@ function OnBitcoin() {
   const [choosing, setChoosing] = useState(false);
   const offer = useAnswer<ContractOffer | null>("contract_offer");
   const hubs = useAnswer<Hub[]>("hubs");
+  // The coins that can be sent whole, where the wallet can send them: tapped, one is sent from a sheet.
+  const coins = useAnswer<SendableCoin[]>("sendable_coins");
+  const [sendingCoin, setSendingCoin] = useState<SendableCoin | null>(null);
   const offered = core.caps.vaults && offer?.type === "quoted" ? offer.quote : null;
   const fits = useFitting(offered);
   const back = () => router.pop();
@@ -246,6 +251,14 @@ function OnBitcoin() {
       <Group>
         {rows.length ? rows.map(([label, amount, tag]) => <Line key={tag} label={label} value={sat(amount)} testid={tag} />) : <Entry title="Nothing here" sub={NOTHING_ONCHAIN} />}
       </Group>
+      {core.caps.onchain && coins?.length ? (
+        <Group title={COINS_GROUP}>
+          {coins.map((c) => (
+            <Entry key={c.coin} title={coinRow(c).title} sub={coinRow(c).sub ?? undefined} onClick={() => setSendingCoin(c)} testid="coin-row" />
+          ))}
+        </Group>
+      ) : null}
+      {sendingCoin ? <SendCoinSheet coin={sendingCoin} close={() => setSendingCoin(null)} /> : null}
       {quoted ? (
         <Actions>
           <Button label="Open a contract with it" onClick={() => setChoosing(true)} testid="offer-protect" />

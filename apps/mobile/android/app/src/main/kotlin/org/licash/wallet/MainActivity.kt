@@ -59,6 +59,7 @@ import org.licash.wallet.ui.ActivityDetails
 import org.licash.wallet.ui.FundingStage
 import org.licash.wallet.ui.History
 import org.licash.wallet.ui.Home
+import org.licash.wallet.ui.ON_BITCOIN
 import org.licash.wallet.ui.LocalBlockSeconds
 import org.licash.wallet.ui.LicashTheme
 import org.licash.wallet.ui.Money
@@ -402,6 +403,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 s.own,
                                 s.amount,
                                 toReceive = { screen = Screen.Receive },
+                                toCoins = { screen = Screen.Money(from = s.from, at = ON_BITCOIN) },
                                 progress = { screen = Screen.Details(it, s.from) },
                             ) { screen = s.from }
                             Screen.Settings -> Settings(

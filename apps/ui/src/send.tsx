@@ -11,6 +11,7 @@ import { FeeLine } from "./fee-sheet";
 import { highFee, invoiceFee, payoutFee, usualFeeMsat } from "./fees";
 import { PickFile } from "./files";
 import { feeOf, msat, parseSats, satsOf, shortHost } from "./format";
+import { COINS_INSTEAD_ACTION, COINS_INSTEAD_SAYS, COINS_INSTEAD_TITLE, coinsInstead } from "./coin-send-logic";
 import { ContactPicker, SaveContact } from "./contacts";
 import { HandoverActions } from "./handover";
 import { ShareWhich, codeName, hasIdentities, useCodes } from "./identities";
@@ -56,6 +57,7 @@ import type {
   PayQuote,
   PayoutQuote,
   Scanned,
+  SendableCoin,
 } from "./types";
 
 /** What is to be paid, once read, and what paying it costs. */
@@ -264,6 +266,13 @@ export function Send() {
       // Too much for any provider: the most they pay out, if less, to send instead.
       const most = noPayout(failure) ? offeredInstead(asked, await core.call<number | null>("payout_most", { address, hub: cashOut }).catch(() => null)) : null;
       if (most !== null) return setStep({ at: "too-much", why: explain(failure), address, most });
+      // No provider pays it out at all: the coins held onchain can still be sent, one at a time, from Money.
+      if (noPayout(failure) && core.caps.onchain) {
+        const coins = await core.call<SendableCoin[]>("sendable_coins").catch(() => []);
+        if (coinsInstead(failure, coins.length)) {
+          return setStep({ at: "ask", title: COINS_INSTEAD_TITLE, why: COINS_INSTEAD_SAYS, action: COINS_INSTEAD_ACTION, act: () => router.push({ page: "money", sub: "onchain" }) });
+        }
+      }
       const next = await tooLittle(failure);
       if (next) return setStep(next);
       return fail(failure, "Can't send onchain");

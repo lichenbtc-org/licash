@@ -729,6 +729,58 @@ test("12. a wallet is paid on Bitcoin, sees the coin arrive, and moves it into L
   }
 });
 
+test("12b. a coin held onchain is sent whole from Money to an address, and the recipient gets it less the fee", async () => {
+  test.setTimeout(15 * MINUTE);
+  const esplora = await serveEsplora();
+  const frank = await browser.newContext();
+  await watch(frank, "frank");
+  try {
+    const f = await frank.newPage();
+    await makeWallet(f);
+    await f.getByRole("button", { name: "Settings" }).click();
+    await f.getByTestId("to-network").click();
+    await f.getByTestId("to-bitcoin").click();
+    await f.getByTestId("chain").fill(ESPLORA);
+    await f.getByTestId("save-chain").click();
+    await expect(f.getByTestId("problem")).toHaveCount(0);
+    await f.getByRole("button", { name: "Home" }).click();
+    await f.getByTestId("to-receive").click();
+    await f.getByTestId("way-onchain").click();
+    await expect.poll(async () => (await f.getByTestId("address").textContent()) ?? "", { timeout: 2 * MINUTE }).toMatch(/bcrt1p/);
+    const address = ((await f.getByTestId("address").textContent()) ?? "").match(/bcrt1p[0-9a-z]+/)![0];
+    await f.getByTestId("back").click();
+    sendTo(address, 12_000);
+    mine(1);
+    await expect.poll(() => balanceOf(f), { timeout: 3 * MINUTE }).toBe(12_000);
+    // Home says it is onchain, not in Licash; Money's onchain page lists the coin.
+    await expect(f.getByTestId("protection")).toHaveText("Held onchain");
+    await f.getByTestId("next-step-go").click();
+    await expect(f.getByTestId("coin-row")).toHaveCount(1, { timeout: MINUTE });
+    await expect(f.getByTestId("coin-row")).toContainText("12,000 sat");
+    await f.getByTestId("coin-row").click();
+    // The whole coin to one address: reviewed, the fee taken from it, nothing left over.
+    const to = newAddress();
+    await f.getByTestId("send-coin-address").fill(to);
+    await f.getByTestId("send-coin-review").click();
+    await expect(f.getByTestId("coin-pays")).toBeVisible({ timeout: MINUTE });
+    const pays = Number(((await f.getByTestId("coin-pays").textContent()) ?? "").replace(/[^\d]/g, ""));
+    const fee = Number(((await f.getByTestId("coin-fee").textContent()) ?? "").split("sat")[0]!.replace(/[^\d]/g, ""));
+    expect(pays + fee).toBe(12_000);
+    expect(fee).toBeGreaterThan(0);
+    await f.getByTestId("send-coin-confirm").click();
+    await expect(f.getByTestId("send-coin-outcome")).toBeVisible({ timeout: MINUTE });
+    await expect(f.getByTestId("send-coin-outcome")).toContainText(/Sent|Sending/);
+    await f.getByTestId("send-coin-done").click();
+    // In a block, the recipient has it less the fee, and the wallet's coin is gone.
+    await expect.poll(async () => (mine(1), receivedBy(to)), { timeout: 5 * MINUTE, intervals: [10_000] }).toBe(pays);
+    await expect(f.getByTestId("coin-row")).toHaveCount(0, { timeout: 3 * MINUTE });
+    await expect(f.getByTestId("problem")).toHaveCount(0);
+  } finally {
+    await frank.close();
+    esplora.close();
+  }
+});
+
 test("13. the wallet is saved as an encrypted backup file, erased, and restored from the file and its words", async () => {
   test.setTimeout(6 * MINUTE);
   const before = await balanceOf(a);

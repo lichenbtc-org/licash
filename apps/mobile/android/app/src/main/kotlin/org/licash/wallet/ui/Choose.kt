@@ -58,7 +58,7 @@ internal fun fitting(q: ContractQuote): List<DepositCoin> {
 @Composable
 internal fun OfferSheet(engine: Engine, q: ContractQuote, ready: Boolean, dismiss: () -> Unit) {
     if (fitting(q).isEmpty()) return
-    Sheet("Add to balance, protected", dismiss) { Offered(engine, q, ready, done = dismiss) }
+    Sheet("Open a contract with it", dismiss) { Offered(engine, q, ready, done = dismiss) }
 }
 
 /**

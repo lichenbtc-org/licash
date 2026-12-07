@@ -146,6 +146,9 @@ private sealed interface Step {
     /** Too little to pay with, and nothing held at all. */
     data class NothingYet(val why: String) : Step
 
+    /** No provider pays an address out, but a coin held onchain can be sent whole from Money. */
+    data object CoinsInstead : Step
+
     /** A coin on Bitcoin of `amount` being added to the balance. */
     data class Adding(val amount: ULong) : Step
 }
@@ -165,6 +168,8 @@ fun Send(
     ownAddress: String? = null,
     cashOutAmount: ULong? = null,
     toReceive: (() -> Unit)? = null,
+    // Money's onchain page, where a coin is sent whole.
+    toCoins: (() -> Unit)? = null,
     // A payment under way, opened to follow it.
     progress: ((Activity) -> Unit)? = null,
     back: () -> Unit,
@@ -241,7 +246,11 @@ fun Send(
             { e ->
                 // Too much for any provider: the most they pay out, if less, to send instead.
                 val most = if (noPayout(e)) offeredInstead(amount, engine.payoutMost(address, cashOut).getOrNull()) else null
-                most?.let { Step.TooMuch(explain(e), address, it) } ?: tooLittle(e, "Can't send onchain")
+                most?.let { Step.TooMuch(explain(e), address, it) } ?: run {
+                    // No provider pays it out at all: the coins held onchain can still be sent, one at a time, from Money.
+                    val coins = if (noPayout(e)) engine.sendableCoins().getOrDefault(emptyList()).size else 0
+                    if (coinsInstead(e, coins)) Step.CoinsInstead else tooLittle(e, "Can't send onchain")
+                }
             },
         )
     }
@@ -607,7 +616,7 @@ fun Send(
                                 ) {
                                     // On its way only: nothing to do but wait.
                                     if (protectable) {
-                                        BigButton("Add to balance, protected", Modifier.fillMaxWidth().testTag("protect-it")) {
+                                        BigButton("Open a contract with it", Modifier.fillMaxWidth().testTag("protect-it")) {
                                             protecting = true
                                         }
                                         Spacer(Modifier.height(12.dp))
@@ -647,6 +656,13 @@ fun Send(
                                 Spacer(Modifier.height(12.dp))
                                 BigButton("Cancel", Modifier.fillMaxWidth().testTag("cancel"), quiet = true, onClick = back)
                             }
+                            Step.CoinsInstead -> Ask(
+                                COINS_INSTEAD_TITLE,
+                                COINS_INSTEAD_SAYS,
+                                COINS_INSTEAD_ACTION,
+                                toCoins ?: back,
+                                back,
+                            )
                             is Step.NothingYet -> Ask(
                                 "Nothing to pay with yet",
                                 "${s.why}\n\n$RECEIVE_FIRST",
@@ -1057,7 +1073,7 @@ private fun Payout(quote: PayoutQuote, own: Boolean, several: Boolean, pay: () -
 }
 
 /** A long address, its ends shown. */
-private fun shortAddress(address: String): String =
+internal fun shortAddress(address: String): String =
     if (address.length <= 20) address else address.take(10) + "…" + address.takeLast(8)
 
 /**
