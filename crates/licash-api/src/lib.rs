@@ -467,6 +467,18 @@ impl Locks {
         let budget = self.checkpoint()?.height().saturating_add(self.max_headers);
         Ok(window.min(budget).saturating_sub(slack))
     }
+
+    /// Blocks the hub's terms add to the lead of a swap provider paying a
+    /// lock there that it did not issue, whatever the provider's own
+    /// settings: the lock's expiry at depth (1 at least), the hub's
+    /// reaction, and the window it has to disclose a preimage forced out
+    /// on Bitcoin. Saturating.
+    pub fn forced(&self) -> u32 {
+        self.min_depth
+            .max(1)
+            .saturating_add(self.reaction)
+            .saturating_add(self.window)
+    }
 }
 
 /// The version of the Licash protocol this crate speaks, for any
