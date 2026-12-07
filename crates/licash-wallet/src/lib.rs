@@ -43,6 +43,7 @@ mod delivery;
 mod deposits;
 mod deposits_via;
 mod exports;
+pub mod frames;
 mod imports;
 mod inquiry;
 mod journal;

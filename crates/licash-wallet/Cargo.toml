@@ -24,6 +24,8 @@ chacha20poly1305 = "0.10"
 tokio = { version = "1.54", features = ["sync", "time"] }
 web-time = "1.1"
 url = "2"
+ur = { version = "0.5.2", default-features = false }
+minicbor = { version = "2", default-features = false, features = ["alloc"] }
 
 # A browser's timer (src/timer.rs): there, tokio has no runtime to keep one.
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
