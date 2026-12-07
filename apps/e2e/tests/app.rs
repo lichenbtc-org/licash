@@ -16,7 +16,7 @@ use licash_e2e::{
     until, Eco, OUTSIDE,
 };
 use licash_nostr::{wallet, Route};
-use licash_wallet::{PaymentCode, PaymentNote};
+use licash_wallet::{BearerNote, BearerRead, BearerReader, PaymentCode, PaymentNote};
 use serde_json::json;
 
 /// The most keeping its notes few costs at a time, in sat: the wallet
@@ -24,7 +24,7 @@ use serde_json::json;
 /// so between reading a balance and looking again, a few sat may go.
 const NOTES_UPKEEP: u64 = 50;
 
-// Four tests, each from a fresh app, so that CI runs them side by side,
+// Five tests, each from a fresh app, so that CI runs them side by side,
 // each on a runner of its own: one after another they take over half an
 // hour.
 
@@ -66,6 +66,16 @@ async fn the_app_withdraws_to_cold_storage_and_hands_its_notes_to_a_recovery_dev
         return Ok(());
     };
     let used = cold_and_recovery_device(&eco, &phone).await;
+    kept(&phone, used).await
+}
+
+#[tokio::test]
+#[ignore = "needs the stack of apps/e2e/run.sh and an Android device"]
+async fn the_app_takes_makes_and_takes_back_bearer_notes() -> anyhow::Result<()> {
+    let Some((eco, phone)) = started().await? else {
+        return Ok(());
+    };
+    let used = bearer_notes(&eco, &phone).await;
     kept(&phone, used).await
 }
 
@@ -808,6 +818,156 @@ async fn funded(eco: &Eco, phone: &Phone) -> anyhow::Result<String> {
     move_in(eco, phone).await?;
     settle(eco, phone, 1).await?;
     Ok(silent)
+}
+
+/// The bearer note the QR code on screen shows, read as a camera reads
+/// it: whole at once if static, else from the frames of an animated one,
+/// taken as the screen passes them.
+async fn bearer_on_screen(phone: &Phone) -> anyhow::Result<BearerNote> {
+    let reader = std::cell::RefCell::new(BearerReader::new());
+    until("a bearer note's code read", 120, || async {
+        let Ok(text) = phone.qr(2).await else {
+            return Ok(None);
+        };
+        match reader.borrow_mut().read(&text) {
+            BearerRead::NotAFrame => Ok(Some(text.parse()?)),
+            BearerRead::Progress { .. } => Ok(None),
+            BearerRead::Complete(note) => Ok(Some(note)),
+            BearerRead::Invalid(e) => anyhow::bail!("frames of no bearer note: {e}"),
+        }
+    })
+    .await
+}
+
+/// Home's Send, its More folded open: where a bearer note is made or the
+/// bearer notes are listed, by the entry tagged `entry`.
+async fn send_more(phone: &Phone, entry: &str) -> anyhow::Result<()> {
+    phone.tap_id("send").await?;
+    let more = phone.scroll_to_id("send-more").await?;
+    phone.tap_view(&more).await?;
+    let entry = phone.scroll_to_id(entry).await?;
+    phone.tap_view(&entry).await
+}
+
+/// The list of bearer notes left for Send's first step it was opened from,
+/// and Home from there.
+async fn left_bearers(phone: &Phone) -> anyhow::Result<()> {
+    phone.back_to("paste").await?;
+    phone.back().await?;
+    phone.home(30).await
+}
+
+/// A bearer note of `sat` made through Send's More, its code read from the
+/// screen, Home after.
+async fn made_bearer(phone: &Phone, sat: u64) -> anyhow::Result<BearerNote> {
+    send_more(phone, "make-bearer").await?;
+    phone.by_id("bearer-warning", 30).await?;
+    phone.fill_id("amount", &sat.to_string()).await?;
+    phone.tap_id("confirm").await?;
+    let shown = phone.by_id("bearer-amount", 60).await?;
+    ensure!(
+        amount(&shown.text) == sat,
+        "{:?} shown for {sat}",
+        shown.text
+    );
+    let note = bearer_on_screen(phone).await?;
+    ensure!(
+        note.amount() == Msat::sats(sat),
+        "{} made for {sat} sat",
+        note.amount()
+    );
+    phone.tap_id("done").await?;
+    phone.home(30).await?;
+    Ok(note)
+}
+
+/// An app with nothing: a bearer note of a wallet of the command line taken
+/// by opening its text; its own, made through Send's More, read off the
+/// screen, listed as waiting, taken by another wallet, and found claimed on
+/// the list's refresh; and another, taken back from the list.
+async fn bearer_notes(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
+    let since = Instant::now();
+    let hub = eco.hub(1);
+    let maker = eco.wallet("maker")?;
+    eco.pay_in(&maker, hub, 30_000).await?;
+    phone.launch().await?;
+    phone.onboard().await?;
+    phone.connect(hub).await?;
+    mark(since, "app and maker ready");
+
+    // Text handed over as any link is: previewed with what it gives, less
+    // its hub's fee, and taken.
+    let made = maker.make_bearer(hub, Msat::sats(10_000)).await?;
+    let text = made.text.context("the text of a bearer note made")?;
+    phone.link(&text).await?;
+    let preview = phone.by_id("paying", 60).await?;
+    let gets = amount(&preview.text);
+    ensure!(
+        (9_500..=10_000).contains(&gets),
+        "{:?} given by a note of 10000 sat",
+        preview.text
+    );
+    phone.by_id("fee", 10).await?;
+    phone.tap_id("confirm").await?;
+    phone.tagged("result", "Received", 60).await?;
+    phone.tap_id("done").await?;
+    phone.home(30).await?;
+    phone.wait_balance(9_500..=10_000, 60).await?;
+    mark(since, "a bearer note taken");
+
+    // Taken twice: said so, not offered again.
+    phone.link(&text).await?;
+    phone.by_id("ask", 60).await?;
+    phone.tap_id("done").await?;
+    phone.home(30).await?;
+    let held = phone.balance().await?;
+
+    // Made: its code shows the amount and carries the note whole.
+    let note = made_bearer(phone, 2_000).await?;
+    let after = phone.balance().await?;
+    ensure!(
+        (2_000..=2_000 + NOTES_UPKEEP + 100).contains(&(held - after)),
+        "{} left the balance for a bearer note of 2000",
+        held.saturating_sub(after)
+    );
+    mark(since, "a bearer note made");
+
+    // Waiting in the list while nobody takes it.
+    send_more(phone, "bearer-notes").await?;
+    phone.wait("Waiting", 60).await?;
+    let carol = eco.wallet("carol")?;
+    carol.add_hub(hub).await?;
+    let taken = carol.take_bearer(&note).await?;
+    ensure!(
+        taken.received.amount <= Msat::sats(2_000) && taken.received.amount > Msat::sats(1_900),
+        "{} taken of 2000 sat",
+        taken.received.amount
+    );
+    // The refresh asks the hub: the note is claimed, not waiting.
+    phone.tap_id("bearer-refresh").await?;
+    phone.wait("Claimed by someone", 60).await?;
+    phone.gone("bearer-take-back", 5).await?;
+    left_bearers(phone).await?;
+    mark(since, "a bearer note claimed");
+
+    // Another, recovered from the list by its maker.
+    let before = phone.balance().await?;
+    made_bearer(phone, 1_000).await?;
+    send_more(phone, "bearer-notes").await?;
+    let row = phone.wait("Waiting", 60).await?;
+    phone.tap_view(&row).await?;
+    phone.tap_id("bearer-take-back").await?;
+    phone.tap_id("bearer-confirm").await?;
+    phone.tagged("bearer-said", "Taken back", 60).await?;
+    left_bearers(phone).await?;
+    // Back, less the hub's fee and the notes' upkeep.
+    let back = phone.balance().await?;
+    ensure!(
+        before.saturating_sub(back) <= NOTES_UPKEEP + 100,
+        "{back} held after taking back a note, {before} before"
+    );
+    mark(since, "a bearer note taken back");
+    Ok(())
 }
 
 /// An app in use: its hub down a while, other hubs found and paid at, cash
