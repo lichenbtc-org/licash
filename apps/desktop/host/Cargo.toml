@@ -12,7 +12,7 @@ licash-chain-client.workspace = true
 licash-blockdn.workspace = true
 licash-mobile = { path = "../../mobile/core" }
 anyhow.workspace = true
-base64 = "0.22"
+base64 = "0.23"
 bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true

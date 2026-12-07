@@ -24,14 +24,14 @@ licash-nostr = { path = "../../nostr", default-features = false }
 # The Android core's records and history, details and notes: its wallet
 # object, Tor and UniFFI stay out.
 licash-mobile = { path = "../../mobile/core", default-features = false }
-nostr = { version = "=0.45.9", default-features = false, features = ["std", "os-rng"] }
+nostr = { version = "=0.45.10", default-features = false, features = ["std", "os-rng"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 # The wallet's own version: blocks, transactions and addresses of its chain.
 bitcoin = { version = "=0.32.102", default-features = false, features = ["std"] }
 bip39 = { version = "2.2", features = ["zeroize"] }
 argon2 = { version = "0.5", features = ["zeroize"] }
 chacha20poly1305 = "0.10"
-base64 = "0.22"
+base64 = "0.23"
 hex = "0.4"
 rand_core = { version = "0.6", features = ["getrandom"] }
 rusqlite = { version = "0.41", features = ["bundled"] }

@@ -48,7 +48,7 @@ pub fn make_identity(dir: &Path) -> Result<[u8; 32]> {
     );
     let made = rcgen::generate_simple_self_signed(vec!["licash-witness".to_owned()])?;
     std::fs::write(&cert, made.cert.pem())?;
-    write_private(&key, made.key_pair.serialize_pem().as_bytes())?;
+    write_private(&key, made.signing_key.serialize_pem().as_bytes())?;
     Ok(pin_of(made.cert.der()))
 }
 
