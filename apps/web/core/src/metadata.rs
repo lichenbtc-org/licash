@@ -274,14 +274,86 @@ pub fn set_setting(path: &str, key: &str, value: Option<&str>) -> Result<(), Fai
     Ok(())
 }
 
-/// Whether the person is to be told once to write the birthday down, as the
-/// wallet began looking from a block it chose: only if it was unknown
-/// until now (`before`), the person did not name it (`named`, a restore's or
-/// a rescan's), and the words are not still due, whose sheet shows it when
-/// they are shown. Wallets that began looking before this existed never
-/// reach it, and are not asked.
-pub fn becomes_due(before: Option<u32>, words_due: bool, named: bool) -> bool {
-    before.is_none() && !words_due && !named
+/// Where the person stands on being told to write the birthday down, as the
+/// setting `birthday_due` keeps it. Only the showing of the words that
+/// follows a wallet's creation, with the birthday unknown, makes it
+/// [`Note::Later`]: absent state, as in every wallet made before this
+/// existed and every restored one, asks nothing, for a birthday learned
+/// by a wallet that was not made here is only where it began looking, not
+/// where it began.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Note {
+    /// No setting: never asked.
+    #[default]
+    Absent,
+    /// `"later"`: the words were shown at creation without a birthday; asked
+    /// once it is learned by looking.
+    Later,
+    /// `"1"`: learned after the words were shown; the person is to be told.
+    Due,
+}
+
+impl Note {
+    pub fn of(setting: Option<&str>) -> Self {
+        match setting {
+            Some("later") => Self::Later,
+            Some("1") => Self::Due,
+            _ => Self::Absent,
+        }
+    }
+
+    pub fn setting(self) -> Option<&'static str> {
+        match self {
+            Self::Absent => None,
+            Self::Later => Some("later"),
+            Self::Due => Some("1"),
+        }
+    }
+}
+
+/// What happens to the birthday note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteEvent {
+    /// The words were shown; `words_due` says it was the showing after the
+    /// wallet was made here, and `birthday_known` that their sheet showed
+    /// the birthday.
+    Shown {
+        words_due: bool,
+        birthday_known: bool,
+    },
+    /// The wallet began looking and learned its birthday; `named` says the
+    /// person gave the block (a restore's, a rescan's) or it was known.
+    Learned { named: bool },
+    /// The person was told to write it down.
+    Told,
+}
+
+/// The note after `event`: pure, for the worker (which is wasm only) to ask.
+pub fn note_after(note: Note, event: NoteEvent) -> Note {
+    match (note, event) {
+        // The sheet showed it: nothing more to say.
+        (
+            _,
+            NoteEvent::Shown {
+                birthday_known: true,
+                ..
+            },
+        ) => Note::Absent,
+        // The showing of a wallet made here, with none to show.
+        (
+            _,
+            NoteEvent::Shown {
+                words_due: true, ..
+            },
+        ) => Note::Later,
+        // Shown again from Settings: it shows the birthday only if known,
+        // which it is not, so a wait goes on and a due note is told.
+        (Note::Due, NoteEvent::Shown { .. }) => Note::Absent,
+        (Note::Later, NoteEvent::Learned { named: false }) => Note::Due,
+        (Note::Later, NoteEvent::Learned { named: true }) => Note::Absent,
+        (Note::Due, NoteEvent::Told) => Note::Absent,
+        (note, _) => note,
+    }
 }
 
 #[cfg(test)]
@@ -289,16 +361,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_birthday_is_asked_once_only_if_learned_by_looking_after_the_words() {
-        // Learned by looking, the words shown already.
-        assert!(becomes_due(None, false, false));
-        // The words are still to be shown: their sheet says it.
-        assert!(!becomes_due(None, true, false));
-        // The person typed it in a restore or a rescan.
-        assert!(!becomes_due(None, false, true));
-        // Known already.
-        assert!(!becomes_due(Some(10), false, false));
-        assert!(!becomes_due(Some(10), true, true));
+    fn the_birthday_is_asked_only_of_a_wallet_whose_words_were_shown_without_it() {
+        use Note::*;
+        let shown = |words_due, birthday_known| NoteEvent::Shown {
+            words_due,
+            birthday_known,
+        };
+        let learned = |named| NoteEvent::Learned { named };
+        // Made here, words shown with no birthday, then learned by looking.
+        let later = note_after(Absent, shown(true, false));
+        assert_eq!(later, Later);
+        assert_eq!(note_after(later, learned(false)), Due);
+        // The sheet showed it: never asked, whatever is learned.
+        let known = note_after(Absent, shown(true, true));
+        assert_eq!(known, Absent);
+        assert_eq!(note_after(known, learned(false)), Absent);
+        // A restore has no showing after creation: learned, never asked.
+        assert_eq!(note_after(Absent, learned(false)), Absent);
+        assert_eq!(note_after(Absent, shown(false, false)), Absent);
+        // A block named by the person after the wait: cleared, not due.
+        assert_eq!(note_after(Later, learned(true)), Absent);
+        // The words shown again from Settings: a due note is cleared, a wait
+        // is not (it shows no birthday), and none is ever started.
+        assert_eq!(note_after(Due, shown(false, false)), Absent);
+        assert_eq!(note_after(Later, shown(false, false)), Later);
+        assert_eq!(note_after(Later, shown(false, true)), Absent);
+        // Told: cleared; a wait is no due note, and is not cleared by it.
+        assert_eq!(note_after(Due, NoteEvent::Told), Absent);
+        assert_eq!(note_after(Later, NoteEvent::Told), Later);
+        // What is kept, and read back.
+        for note in [Absent, Later, Due] {
+            assert_eq!(Note::of(note.setting()), note);
+        }
+        assert_eq!(Note::of(Some("garbage")), Absent);
     }
 
     fn sealed() -> Sealed {

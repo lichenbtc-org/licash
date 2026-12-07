@@ -46,11 +46,18 @@ const SETTINGS: &str = "/licash/web.sqlite";
 /// shown (`"1"`, only a wallet made here has it), and the most it pays to
 /// renew notes, in parts per million.
 const WORDS_DUE: &str = "words_due";
-/// Whether the person is yet to be asked to write down the block the wallet
-/// began looking from, learned after the words were shown (`"1"`): see
-/// [`metadata::becomes_due`]. Absent, as in every wallet made before it
-/// existed, it asks nothing: those keep their birthday in the settings, where
-/// it can be read, and are never prompted for it.
+/// Whether the person is to be asked to write down the block the wallet began
+/// looking from, which a wallet made here learns after its words were shown
+/// ([`metadata::Note`]):
+/// - absent: never asked. Every wallet made before this existed, every
+///   restored wallet, and every wallet whose words were shown with the
+///   birthday known are so: their birthday is read in the settings;
+/// - `"later"`: the words were shown at creation without a birthday, and
+///   it is asked once looking learns one. Written only by that showing: if
+///   it cannot be written, nothing is asked later;
+/// - `"1"`: due, until the person is told (`birthday_noted`) or the words
+///   are shown again;
+/// - cleared: the row is gone, as absent.
 const BIRTHDAY_DUE: &str = "birthday_due";
 const RENEW_PPM: &str = "renew_ppm";
 /// The block server of filters, as Android's `cdn`: "" for none, else a URL;
@@ -163,10 +170,9 @@ struct Worker {
     // The wallet was made here and its words never shown since, as the
     // settings file says (`WORDS_DUE`): none asked of one that cannot say.
     words_due: bool,
-    // The birthday was learned after the words were shown and the person was
-    // not told to write it down since, as the settings file says
-    // (`BIRTHDAY_DUE`).
-    birthday_due: bool,
+    // Whether the person is to be told to write the birthday down, as the
+    // settings file says (`BIRTHDAY_DUE`).
+    birthday_note: metadata::Note,
 }
 
 impl Worker {
@@ -259,7 +265,7 @@ impl Worker {
         self.seed = Some(seed);
         self.forget_looks();
         self.words_due = false;
-        self.birthday_due = false;
+        self.birthday_note = metadata::Note::Absent;
         if matches!(self.storage.as_deref(), Some(Storage::Opfs(_))) {
             let chain = metadata::setting(SETTINGS, "chain").ok().flatten();
             self.chain = chain.and_then(|c| esplora::base(&c).ok());
@@ -272,8 +278,8 @@ impl Worker {
             // that cannot be read, asks nothing of the person.
             let due = metadata::setting(SETTINGS, WORDS_DUE).ok().flatten();
             self.words_due = due.as_deref() == Some("1");
-            let due = metadata::setting(SETTINGS, BIRTHDAY_DUE).ok().flatten();
-            self.birthday_due = due.as_deref() == Some("1");
+            let note = metadata::setting(SETTINGS, BIRTHDAY_DUE).ok().flatten();
+            self.birthday_note = metadata::Note::of(note.as_deref());
             // The renew limit kept for this wallet; the wallet's own until set.
             let renew = metadata::setting(SETTINGS, RENEW_PPM).ok().flatten();
             if let (Some(ppm), Some(wallet)) = (renew.and_then(|p| p.parse().ok()), &self.wallet) {
@@ -298,7 +304,7 @@ impl Worker {
         self.cdn = None;
         self.filters = None;
         self.words_due = false;
-        self.birthday_due = false;
+        self.birthday_note = metadata::Note::Absent;
         self.forget_looks();
     }
 
@@ -668,31 +674,40 @@ fn words_to_save() {
 }
 
 /// The words were shown: no longer due. Kept due if that cannot be written:
-/// asked again, not lost.
+/// asked again, not lost. The one that follows the wallet's creation, with
+/// no birthday to show yet, leaves a note to ask for it once learned.
 fn words_shown() {
-    if WORKER.with_borrow(|worker| worker.words_due) && keep(WORDS_DUE, None).is_ok() {
+    let (words_due, birthday_known) =
+        WORKER.with_borrow(|worker| (worker.words_due, worker.birthday.is_some()));
+    note_birthday(metadata::NoteEvent::Shown {
+        words_due,
+        birthday_known,
+    });
+    if words_due && keep(WORDS_DUE, None).is_ok() {
         WORKER.with_borrow_mut(|worker| worker.words_due = false);
     }
-    // The words' sheet shows the birthday: nothing more to say of it.
-    birthday_noted();
 }
 
-/// The wallet began looking from a block it chose, `before` being the
-/// birthday known until then and `named` whether the person named the block:
-/// if the person was not told of it with the words, they are to be told once
-/// ([`metadata::becomes_due`]). A failure to keep that costs only the prompt.
-fn birthday_learned(before: Option<u32>, named: bool) {
-    let words_due = WORKER.with_borrow(|worker| worker.words_due);
-    if metadata::becomes_due(before, words_due, named) && keep(BIRTHDAY_DUE, Some("1")).is_ok() {
-        WORKER.with_borrow_mut(|worker| worker.birthday_due = true);
-    }
+/// The wallet began looking and learned its birthday itself; `named` says the
+/// person gave the block, or it was known. Due, if the words were shown
+/// without it at creation. A restored wallet has no such note.
+fn birthday_learned(named: bool) {
+    note_birthday(metadata::NoteEvent::Learned { named });
 }
 
 /// The person was told to write the birthday down: no longer due. Kept due
 /// if that cannot be written: asked again, not lost.
 fn birthday_noted() {
-    if WORKER.with_borrow(|worker| worker.birthday_due) && keep(BIRTHDAY_DUE, None).is_ok() {
-        WORKER.with_borrow_mut(|worker| worker.birthday_due = false);
+    note_birthday(metadata::NoteEvent::Told);
+}
+
+/// Take `event` into the birthday note, kept before it is believed: a note
+/// that cannot be kept stays as it was, which costs only the prompt.
+fn note_birthday(event: metadata::NoteEvent) {
+    let was = WORKER.with_borrow(|worker| worker.birthday_note);
+    let now = metadata::note_after(was, event);
+    if now != was && keep(BIRTHDAY_DUE, now.setting()).is_ok() {
+        WORKER.with_borrow_mut(|worker| worker.birthday_note = now);
     }
 }
 
@@ -1133,7 +1148,7 @@ async fn watching(from: Option<u32>) -> Result<(), Failure> {
     let began = onchain::begin(&wallet, &chain_source()?, birthday, checked).await?;
     WORKER.with_borrow_mut(|worker| worker.chain_checked = true);
     if let Some(block) = began {
-        birthday_learned(known, from.is_some());
+        birthday_learned(from.is_some() || known.is_some());
         remember_birthday(block);
     }
     Ok(())
@@ -1257,7 +1272,7 @@ async fn slice_of(
     // Asked what the source serves unless it was, and begun if the wallet
     // does not look yet: both before any block is looked in.
     if let Some(from) = onchain::begin(wallet, chain, birthday, checked).await? {
-        birthday_learned(birthday, false);
+        birthday_learned(birthday.is_some());
         remember_birthday(from);
     }
     let birthday = WORKER.with_borrow(|worker| worker.birthday);
@@ -1395,7 +1410,7 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
         "words_due" false () => WORKER.with_borrow(|worker| worker.words_due);
         // The wallet began looking from a block after the words were shown: the
         // page tells the person once to write it down, then says it did.
-        "birthday_due" false () => WORKER.with_borrow(|worker| worker.birthday_due);
+        "birthday_due" false () => WORKER.with_borrow(|worker| worker.birthday_note == metadata::Note::Due);
         "birthday_noted" true () => birthday_noted();
         "hubs" false () => ops::hubs(w()?.as_ref())?;
         "add_hub" true (url: String) => trust_hub(&url).await?;
