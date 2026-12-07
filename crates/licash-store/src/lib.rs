@@ -309,7 +309,11 @@ pub fn backup(conn: &Connection, to: &Path) -> Result<(), Error> {
         _ => Error::Setup(format!("{}: {e}", to.display())),
     })?;
     let copied = conn
-        .backup(rusqlite::MAIN_DB, to, None)
+        .backup(
+            rusqlite::MAIN_DB,
+            to,
+            None::<fn(rusqlite::backup::Progress)>,
+        )
         .map_err(Error::from)
         .and_then(|()| file.sync_all().map_err(Error::from));
     if copied.is_err() {
