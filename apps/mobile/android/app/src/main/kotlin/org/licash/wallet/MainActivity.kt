@@ -399,6 +399,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 engine,
                                 open = { screen = Screen.Details(it, Screen.Receive) },
                                 takeFile = { screen = Screen.Send(it, from = Screen.Receive) },
+                                takeBearer = { screen = Screen.Send(null, from = Screen.Receive) },
                             ) { screen = Screen.Home }
                             is Screen.Send -> Send(
                                 engine,

@@ -62,6 +62,9 @@ export function invoiceWords(amount: number, asks: number, gets: number): string
   return lines.length ? lines.join("\n") : null;
 }
 
+/** Receive's entry to a bearer note pasted or scanned: it opens Send's paste and scan step, which a wallet holding nothing reaches from here only (Receive.kt `takeBearer`). */
+export const TAKE_BEARER = { label: "Take a bearer note", route: { page: "send" } as const };
+
 /** What a payment file chosen says when it holds no payment (Handover.kt `NOT_LICASH`). */
 export const NOT_LICASH = "Not a Licash file: it holds no payment.";
 

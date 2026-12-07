@@ -239,7 +239,7 @@ internal fun invoiceWords(amount: ULong, asks: ULong, gets: ULong): String? = li
  * once said, opens its line of the history (`open`).
  */
 @Composable
-fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit, back: () -> Unit) {
+fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit, takeBearer: () -> Unit, back: () -> Unit) {
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -745,6 +745,10 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
             if (!editing) {
                 TextButton(onClick = { choosing = true }, modifier = Modifier.testTag("other-ways")) {
                     Text("More")
+                }
+                // A bearer note is pasted or scanned in Send's first step, which a wallet holding nothing reaches from here.
+                TextButton(onClick = takeBearer, modifier = Modifier.testTag("take-bearer")) {
+                    Text("Take a bearer note")
                 }
                 TextButton(onClick = { openFile.launch(arrayOf("*/*")) }, modifier = Modifier.testTag("open-file")) {
                     Text("Open a payment file")

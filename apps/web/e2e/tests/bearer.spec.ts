@@ -1,6 +1,6 @@
 // Bearer notes in a browser, against the regtest stack of apps/e2e: one
 // wallet makes a note (money as text anyone who has it can take), a second
-// takes it from the pasted text, the first sees it claimed; a second note is
+// (empty) takes it from the pasted text, through Receive, the first sees it claimed; a second note is
 // taken back from the list. Two wallets, one story, in order.
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
@@ -174,8 +174,10 @@ test("3. the list says the note is waiting, and its line in the history is pendi
 test("4. the second wallet pastes the text, is shown what it gets, and takes it", async () => {
   test.setTimeout(5 * MINUTE);
   const before = await balanceOf(b);
-  // The wallet holds nothing: Home's grayed Send leads to the funding guide (home.tsx `canSend`), the navigation's goes to Send.
-  await b.getByRole("navigation").getByRole("button", { name: "Send", exact: true }).click();
+  // The wallet holds nothing: Home's grayed Send leads to the funding guide (home.tsx `canSend`), so Receive's "Take a bearer note" opens Send's paste step.
+  await b.getByRole("button", { name: "Home" }).click();
+  await b.getByTestId("to-receive").click();
+  await b.getByTestId("take-bearer").click();
   await b.getByTestId("pay-to").fill(note);
   await b.getByTestId("continue").click();
   await expect(b.getByTestId("send-bearer")).toBeVisible({ timeout: MINUTE });

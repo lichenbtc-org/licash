@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { BEARER_CLAIMED, attemptTake, frameIndex, isWaiting, newestFirst, readFrame, readingWords, stateWords, verdictOf } from "../src/bearer-logic";
-import { fileWay } from "../src/receive-logic";
+import { TAKE_BEARER, fileWay } from "../src/receive-logic";
+import { sendSub } from "../src/send-logic";
 import { depthOf } from "../src/motion";
 import { parentOf, Router, type HistoryHost } from "../src/router";
 import type { Activity, BearerItem, BearerState } from "../src/types";
@@ -169,6 +170,17 @@ describe("the bearer notes pages in the router", () => {
     expect(router.route).toEqual({ page: "bearer" });
     router.pop();
     expect(router.route).toEqual({ page: "send" });
+  });
+
+  test("Take a bearer note in Receive opens a plain Send, and back from it is Receive", () => {
+    expect(TAKE_BEARER.label).toBe("Take a bearer note");
+    expect(sendSub({})).toBeUndefined();
+    const router = new Router(fakeWindow());
+    router.push({ page: "receive" });
+    router.push(TAKE_BEARER.route);
+    expect(router.route).toEqual({ page: "send" });
+    router.pop();
+    expect(router.route).toEqual({ page: "receive" });
   });
 
   test("a reload on the list has Send above it", () => {

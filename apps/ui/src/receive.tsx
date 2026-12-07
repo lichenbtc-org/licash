@@ -1,7 +1,7 @@
 // Receive, after Android's Receive.kt: the way to be paid as a tab (in Licash
 // at the wallet's code, over Lightning with an invoice a provider makes, or
 // onchain), its QR code, what it is and the amount asked under it, what is
-// said of it; More and Open a payment file as text beside; and, at the
+// said of it; More, Take a bearer note and Open a payment file as text beside; and, at the
 // bottom, Amount and Copy (Cancel and Done while an amount is typed). The ways
 // under More have their own pages (receive-more.tsx).
 
@@ -15,7 +15,7 @@ import { msat, parseSats, sat } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
 import { canShare, shareText } from "./share";
 import { Actions, AmountField, Button, Field, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
-import { MAX_MEMO, NOT_LICASH, fileWay, NO_LIGHTNING, invoiceWords, lightningOpen, memoOf, type MoreWay } from "./receive-logic";
+import { MAX_MEMO, NOT_LICASH, TAKE_BEARER, fileWay, NO_LIGHTNING, invoiceWords, lightningOpen, memoOf, type MoreWay } from "./receive-logic";
 import { MoreWayView, MoreWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
 import { useRouter } from "./router";
 import { sendSub } from "./send-logic";
@@ -95,6 +95,7 @@ export function Receive() {
   const beside = (
     <div class="receive-text-actions">
       {others.served || identity ? <Button label="More" kind="text" onClick={() => setMore(true)} testid="other-ways" /> : null}
+      <Button label={TAKE_BEARER.label} kind="text" onClick={() => router.push(TAKE_BEARER.route)} testid="take-bearer" />
       <PickFile
         label="Open a payment file"
         kind="text"

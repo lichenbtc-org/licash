@@ -568,6 +568,10 @@ its amount, where it stands (Waiting, Claimed by someone, Taken back,
 Received, Making, Taking, Failed and why) and how long ago it was made.
 A line of the history for a bearer note opens the same list.
 
+A note is taken by pasting or scanning it in Send's first step. A wallet
+holding nothing has no Send on Home, so Receive has "Take a bearer note"
+beside "Open a payment file": it opens that step, with Receive behind it.
+
 The note is shown as a QR code, Copy and Share. One too big for a still
 code is an animated QR code (a loop of frames, each shown 200 ms, in the
 UR format): keep it in view until the reader finishes. Send's scanner
