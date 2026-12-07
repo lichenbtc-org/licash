@@ -870,11 +870,26 @@ fn msat_of(text: &str) -> u64 {
 }
 
 /// A bearer note of `sat` made through Send's More, its code read from the
-/// screen, Home after.
-async fn made_bearer(phone: &Phone, sat: u64) -> anyhow::Result<BearerNote> {
+/// screen, Home after: with the fee the make step said, in msat, which is
+/// exact, not an estimate.
+async fn made_bearer(phone: &Phone, sat: u64) -> anyhow::Result<(BearerNote, u64)> {
     send_more(phone, "make-bearer").await?;
     phone.by_id("bearer-warning", 30).await?;
     phone.fill_id("amount", &sat.to_string()).await?;
+    // The core's quote for the amount: the fee making it charges, and what taking it costs.
+    let said = phone.by_id("fee", 30).await?;
+    ensure!(
+        !said.text.contains("Up to"),
+        "{:?} said of the fee to make a note of {sat}, not an exact one",
+        said.text
+    );
+    // "None" reads as 0.
+    let fee = msat_of(&said.text);
+    let taking = phone.by_id("bearer-take-fee", 10).await?;
+    ensure!(
+        !taking.text.is_empty(),
+        "no cost to take a note of {sat} said"
+    );
     phone.tap_id("confirm").await?;
     let shown = phone.by_id("bearer-amount", 60).await?;
     ensure!(
@@ -890,7 +905,7 @@ async fn made_bearer(phone: &Phone, sat: u64) -> anyhow::Result<BearerNote> {
     );
     phone.tap_id("done").await?;
     phone.home(30).await?;
-    Ok(note)
+    Ok((note, fee))
 }
 
 /// An app with nothing: a bearer note of a wallet of the command line taken
@@ -979,13 +994,22 @@ async fn bearer_notes(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     let held = phone.balance().await?;
 
     // Made: its code shows the amount and carries the note whole.
-    let note = made_bearer(phone, 2_000).await?;
+    let (note, quoted) = made_bearer(phone, 2_000).await?;
     let after = phone.balance().await?;
     ensure!(
         (2_000..=2_000 + NOTES_UPKEEP + 100).contains(&(held - after)),
         "{} left the balance for a bearer note of 2000",
         held.saturating_sub(after)
     );
+    // Its line says the fee the make step said, no more or less.
+    opened(phone, "Bearer note, waiting").await?;
+    let charged = msat_of(&phone.by_id("fee", 10).await?.text);
+    ensure!(
+        charged == quoted,
+        "{charged} msat of fee on the made note's line, {quoted} msat said before making it"
+    );
+    phone.back().await?;
+    phone.back_to("receive").await?;
     mark(since, "a bearer note made");
 
     // Waiting in the list while nobody takes it.
@@ -1008,7 +1032,7 @@ async fn bearer_notes(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
 
     // Another, recovered from the list by its maker.
     let before = phone.balance().await?;
-    made_bearer(phone, 1_000).await?;
+    let _ = made_bearer(phone, 1_000).await?;
     send_more(phone, "bearer-notes").await?;
     let row = phone.wait("Waiting", 60).await?;
     phone.tap_view(&row).await?;
