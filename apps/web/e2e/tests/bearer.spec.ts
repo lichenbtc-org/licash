@@ -12,7 +12,8 @@ const MINUTE = 60_000;
 /** What the first wallet is paid over Lightning, and the notes it makes of it. */
 const FUNDS = 20_000;
 const FIRST = 5_000;
-const SECOND = 3_000;
+/** A part of a sat too: a note is made to the millisatoshi. */
+const SECOND = 2_999.5;
 
 test.describe.configure({ mode: "serial" });
 
@@ -85,6 +86,8 @@ async function makeNote(page: Page, sats: number) {
   await page.getByTestId("amount").fill(String(sats));
   await page.getByTestId("review").click();
   await expect(page.getByTestId("bearer-review")).toBeVisible({ timeout: MINUTE });
+  // What was typed, to its decimals.
+  await expect(page.getByTestId("review-amount")).toContainText(`${sats.toLocaleString("en-US", { maximumFractionDigits: 3 })} sat`);
   await expect(page.getByTestId("bearer-warning")).toBeVisible();
   await page.getByTestId("make").click();
   await expect(page.getByTestId("bearer-made")).toBeVisible({ timeout: 3 * MINUTE });

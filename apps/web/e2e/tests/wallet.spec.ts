@@ -244,6 +244,36 @@ test("4c. a contact is named after paying, and Stats has figures", async () => {
   await a.getByRole("button", { name: "Home" }).click();
 });
 
+test("4d. a part of a sat is typed, paid in Licash and received to the millisatoshi", async () => {
+  test.setTimeout(6 * MINUTE);
+  const shown = async (page: Page) => (await page.getByTestId("balance").textContent()) ?? "";
+  // Bob holds the 3,000 sat of flow 4, to the sat.
+  await b.getByRole("button", { name: "Home" }).click();
+  await expect.poll(() => shown(b), { timeout: MINUTE }).toContain("3,000");
+
+  await a.getByRole("button", { name: "Home" }).click();
+  await a.getByTestId("to-send").click();
+  await a.getByTestId("pay-to").fill(bobCode);
+  await a.getByTestId("continue").click();
+  // The point is kept as typed.
+  await a.getByTestId("amount").fill("100.5");
+  await expect(a.getByTestId("amount")).toHaveValue("100.5");
+  await a.getByTestId("review").click();
+  await expect(a.getByTestId("send-review")).toBeVisible({ timeout: MINUTE });
+  await expect(a.getByTestId("review-amount")).toContainText("100.5 sat");
+  await a.getByTestId("pay").click();
+  await expect(a.getByTestId("send-done")).toBeVisible({ timeout: 2 * MINUTE });
+  await expect(a.getByTestId("outcome")).toContainText("Sent");
+  await expect(a.getByTestId("outcome")).toContainText("100.5 sat");
+  await a.getByTestId("done").click();
+
+  await expect.poll(() => shown(b), { timeout: 3 * MINUTE }).toContain("3,100.5");
+  await expect
+    .poll(async () => aliceBalance - (await balanceOf(a)), { timeout: MINUTE })
+    .toBeGreaterThanOrEqual(100);
+  aliceBalance = await balanceOf(a);
+});
+
 test("5. a locked wallet opens only with its password", async () => {
   await a.reload();
   await expect(a.getByTestId("unlock")).toBeVisible({ timeout: MINUTE });
