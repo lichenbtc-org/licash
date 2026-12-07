@@ -956,7 +956,12 @@ async fn bearer_notes(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     send_more(phone, "bearer-notes").await?;
     let row = phone.wait("Waiting", 60).await?;
     phone.tap_view(&row).await?;
-    phone.tap_id("bearer-take-back").await?;
+    // Its code drawn first, which moves Take back down, then Take back
+    // until it asks: in CI one tap was lost.
+    phone.by_id("bearer-code", 30).await?;
+    phone
+        .tap_id_until("bearer-take-back", "bearer-confirm", 10)
+        .await?;
     phone.tap_id("bearer-confirm").await?;
     phone.tagged("bearer-said", "Taken back", 60).await?;
     left_bearers(phone).await?;

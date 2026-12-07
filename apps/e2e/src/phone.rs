@@ -310,6 +310,22 @@ impl Phone {
         self.tap_view(&view).await
     }
 
+    /// Tap the view tagged `id` until one tagged `then` shows, waiting up
+    /// to `secs` after each tap, three taps at most: a tap is tapped where
+    /// the view was when the screen was read, and is lost if it moved
+    /// since. Only for a tap that may be repeated.
+    pub async fn tap_id_until(&self, id: &str, then: &str, secs: u64) -> anyhow::Result<View> {
+        let mut taps = 0;
+        loop {
+            taps += 1;
+            self.tap_id(id).await?;
+            match self.by_id(then, secs).await {
+                Err(e) if taps < 3 => eprintln!("{id:?} tapped, {e:#}: tapped again"),
+                shown => return shown,
+            }
+        }
+    }
+
     /// Wait for the app to say it copied something, then for the
     /// system's clipboard preview to go: from Android 13 it covers the
     /// bottom left for some 6 s, and a tap there opens its editor instead.
