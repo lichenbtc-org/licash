@@ -1301,7 +1301,10 @@ pub mod tests {
         let relayed = Arc::new(Relayed::default());
         for _ in 0..3 {
             let chain = esplora(&fake).with_relayed(relayed.clone());
-            assert_eq!(chain.unconfirmed(&script).await.unwrap(), [tx.clone()]);
+            assert_eq!(
+                chain.unconfirmed(&script).await.unwrap(),
+                std::slice::from_ref(&tx)
+            );
         }
         // Listed each slice, fetched once.
         assert_eq!((count(&fake, "/txs/mempool"), count(&fake, "/raw")), (3, 1));
