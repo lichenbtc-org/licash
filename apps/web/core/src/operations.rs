@@ -75,8 +75,20 @@ pub fn balance(wallet: &WebWallet) -> Result<Balance, Failure> {
             .notes_pending_msat
             .saturating_add(hub.pending.msat());
     }
-    onchain::count_coins(wallet, &mut balance)?;
+    onchain::count_held(wallet, chain_tip(wallet), &mut balance)?;
     Ok(balance)
+}
+
+/// The chain's height as the vaults last saw it, or the last block the
+/// wallet looked in: 0 if neither is known.
+#[cfg(feature = "vaults")]
+fn chain_tip(wallet: &WebWallet) -> u32 {
+    crate::vault::vaults().tip(wallet)
+}
+
+#[cfg(not(feature = "vaults"))]
+fn chain_tip(_: &WebWallet) -> u32 {
+    0
 }
 
 pub fn payment_code(wallet: &WebWallet, amount_msat: Option<u64>) -> Result<Code, Failure> {

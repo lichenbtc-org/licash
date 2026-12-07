@@ -354,16 +354,7 @@ impl Wallet {
         _held: &[licash_wallet::Balance],
         reserved: &[(Txid, u64)],
     ) -> Result<(), LicashError> {
-        let all = holder::list(self.wallet.path()).map_err(failed)?;
-        if !all.is_empty() {
-            let covered = holder::coverage(&self.wallet, self.wallet.path(), &all, self.tip())
-                .map_err(failed)?;
-            contracted(balance, &all, covered.values().sum(), reserved);
-            let paying: Vec<Txid> = reserved.iter().map(|(by, _)| *by).collect();
-            balance.reserved =
-                holder::reserved(self.wallet.path(), &all, self.tip(), &paying).map_err(failed)?;
-        }
-        Ok(())
+        contracted_balance(&self.wallet, self.tip(), balance, reserved)
     }
 
     /// The transactions contracts paid the wallet back by as they closed,
@@ -670,6 +661,27 @@ pub fn listed<T: Transport>(
         .collect())
 }
 
+/// Of `balance`, what contracts protect and what contracts hold on Bitcoin,
+/// `tip` being the chain's height: its `covered_msat`, `opening` and
+/// `reserved`. `reserved` are the coins of the wallet's that pending
+/// transactions spend, by those transactions' ids, with their values.
+/// Shared with the browser's wallet.
+pub fn contracted_balance<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    tip: u32,
+    balance: &mut Balance,
+    reserved: &[(Txid, u64)],
+) -> Result<(), LicashError> {
+    let all = holder::list(wallet.path()).map_err(failed)?;
+    if !all.is_empty() {
+        let covered = holder::coverage(wallet, wallet.path(), &all, tip).map_err(failed)?;
+        contracted(balance, &all, covered.values().sum(), reserved);
+        let paying: Vec<Txid> = reserved.iter().map(|(by, _)| *by).collect();
+        balance.reserved = holder::reserved(wallet.path(), &all, tip, &paying).map_err(failed)?;
+    }
+    Ok(())
+}
+
 /// `c` as the apps show it at `tip`, with what it `covers` of the notes
 /// held and the `reserve` of hers it holds.
 pub fn contract_record<T: Transport>(
@@ -851,7 +863,6 @@ fn too_little(range: &licash_api::ContractRange, blocks: u32, coin: u64) -> bool
 /// being opened hold of the coins `reserved`
 /// for transactions, by their ids: its `covered`, and its `opening` rather
 /// than `moving`.
-#[cfg_attr(not(feature = "native"), allow(dead_code))]
 fn contracted(
     balance: &mut Balance,
     contracts: &[holder::Contract],

@@ -357,8 +357,13 @@ fn confirmed_moves<W: Wire>(wallet: &Wallet<W>, reserved: &[(Txid, u64)]) -> Res
 }
 
 /// The coins on Bitcoin, in sat: `onchain` is what the wallet holds free,
-/// `moving` what moves to notes and has left it.
-pub fn count_coins<W: Wire>(wallet: &Wallet<W>, balance: &mut Balance) -> Result<(), Failure> {
+/// `moving` what moves to notes and has left it. Of the latter, the coins
+/// that pending transactions spend, by those transactions' ids, with their
+/// values.
+pub fn count_coins<W: Wire>(
+    wallet: &Wallet<W>,
+    balance: &mut Balance,
+) -> Result<Vec<(Txid, u64)>, Failure> {
     let mut reserved = Vec::new();
     let sent = licash_mobile::sending::sent_txids(wallet.path());
     for coin in wallet.silent_coins()? {
@@ -373,6 +378,23 @@ pub fn count_coins<W: Wire>(wallet: &Wallet<W>, balance: &mut Balance) -> Result
         }
     }
     balance.moving += confirmed_moves(wallet, &reserved)?;
+    Ok(reserved)
+}
+
+/// The coins on Bitcoin ([`count_coins`]) and what contracts hold and
+/// protect, as the Android core counts them, the chain being at `tip`:
+/// `onchain`, `moving`, `covered_msat`, `opening` and `reserved`. A build
+/// without vaults has no contracts.
+pub fn count_held<W: Wire>(
+    wallet: &Wallet<W>,
+    tip: u32,
+    balance: &mut Balance,
+) -> Result<(), Failure> {
+    let reserved = count_coins(wallet, balance)?;
+    #[cfg(feature = "vaults")]
+    licash_mobile::contracts::contracted_balance(wallet, tip, balance, &reserved)?;
+    #[cfg(not(feature = "vaults"))]
+    let _ = (tip, reserved);
     Ok(())
 }
 
