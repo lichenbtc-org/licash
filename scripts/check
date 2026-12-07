@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# The Rust workspaces' static checks, as CI runs them (.github/workflows/
+# ci.yml calls this) and as the Git hooks do (.pre-commit-config.yaml):
+#
+#   scripts/check STEP [WORKSPACE...]
+#
+#   fmt     root apps regtest web desktop sp1
+#   lock    root apps regtest web desktop sp1  (each Cargo.lock as its
+#           manifests resolve, what --locked refuses otherwise)
+#   clippy  root apps regtest
+#   doc     root apps                          (rustdoc, warnings refused)
+#
+# With no workspace, each the step has. Each workspace builds in its own
+# target directory, as in CI. Every workspace asked is checked; the exit
+# status is 1 if any failed.
+set -uo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+cd "$repo"
+
+# Each workspace's own target directory, as CI's caches keep, not one
+# another build shares.
+unset CARGO_TARGET_DIR
+
+usage() {
+    sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+}
+
+step=${1:-}
+[ -n "$step" ] || usage
+shift
+
+case $step in
+    fmt | lock) all=(root apps regtest web desktop sp1) ;;
+    clippy) all=(root apps regtest) ;;
+    doc) all=(root apps) ;;
+    *) usage ;;
+esac
+if [ $# -eq 0 ]; then
+    set -- "${all[@]}"
+fi
+for workspace in "$@"; do
+    case " ${all[*]} " in
+        *" $workspace "*) ;;
+        *) echo "scripts/check: $step has no workspace $workspace (${all[*]})" >&2; exit 2 ;;
+    esac
+done
+
+# Lowered priority: the machine stays usable while a hook runs.
+run() {
+    local here=${PWD#"$repo"}
+    here=${here#/}
+    echo "+ (${here:-.}) $*" >&2
+    if [ -n "${CI:-}" ]; then
+        "$@"
+    else
+        nice -n 10 "$@"
+    fi
+}
+
+# The directories each workspace's build reads.
+sources() {
+    case $1 in
+        root) echo Cargo.toml Cargo.lock crates ;;
+        apps) echo apps crates ;;
+        regtest) echo regtest crates ;;
+        web) echo apps/web/core apps crates ;;
+        desktop) echo apps/desktop/app apps crates ;;
+        sp1) echo sp1 crates ;;
+    esac
+}
+
+manifests() {
+    case $1 in
+        root) echo Cargo.toml ;;
+        apps) echo apps/Cargo.toml ;;
+        regtest) echo regtest/Cargo.toml ;;
+        web) echo apps/web/core/Cargo.toml ;;
+        desktop) echo apps/desktop/app/Cargo.toml ;;
+        sp1) echo sp1/host/Cargo.toml sp1/hp-guest/Cargo.toml sp1/chain-guest/Cargo.toml ;;
+    esac
+}
+
+# Out of CI, the working tree is what is checked: say where it is not the
+# commit, as another session's edits there are checked too.
+warn_dirty() {
+    [ -z "${CI:-}" ] || return 0
+    local changes
+    # shellcheck disable=SC2046 # the directories, one word each
+    changes=$(git status --porcelain -- $(sources "$1") 2>/dev/null)
+    [ -n "$changes" ] || return 0
+    echo "scripts/check: $1 is checked as the working tree has it, not as committed:" >&2
+    echo "$changes" | head -n 10 | sed 's/^/    /' >&2
+    [ "$(echo "$changes" | wc -l)" -le 10 ] || echo "    ..." >&2
+}
+
+check() {
+    local workspace=$1 dir manifest
+    dir=$(dirname "$(manifests "$workspace" | cut -d' ' -f1)")
+    case $step in
+        fmt)
+            case $workspace in
+                root) (cd "$dir" && run cargo fmt --all -- --check) ;;
+                # Its members only: --all would follow path dependencies
+                # into regtest's workspace.
+                apps)
+                    (cd "$dir" && run cargo fmt $(cargo metadata --no-deps --format-version 1 \
+                        | jq -r '.packages[] | "-p " + .name') -- --check)
+                    ;;
+                regtest)
+                    (cd "$dir" && run cargo fmt -p licash-chain -p licash-contract -p licash-hp \
+                        -p licash-statement -- --check)
+                    ;;
+                *)
+                    for manifest in $(manifests "$workspace"); do
+                        (cd "$(dirname "$manifest")" && run cargo fmt -- --check) || return 1
+                    done
+                    ;;
+            esac
+            ;;
+        lock)
+            for manifest in $(manifests "$workspace"); do
+                # From what this machine has first, as quick; then online,
+                # for what its index lacks.
+                if ! cargo metadata --locked --offline --format-version 1 \
+                    --manifest-path "$manifest" >/dev/null 2>&1; then
+                    run env CARGO_NET_OFFLINE=false cargo metadata --locked --format-version 1 \
+                        --manifest-path "$manifest" >/dev/null || return 1
+                fi
+            done
+            ;;
+        clippy)
+            warn_dirty "$workspace"
+            case $workspace in
+                regtest)
+                    (cd "$dir" && run cargo clippy --locked --workspace --all-targets --no-deps \
+                        -- -D warnings)
+                    ;;
+                *) (cd "$dir" && run cargo clippy --locked --workspace --all-targets -- -D warnings) ;;
+            esac
+            ;;
+        doc)
+            warn_dirty "$workspace"
+            (cd "$dir" && run env RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps --workspace)
+            ;;
+    esac
+}
+
+failed=()
+for workspace in "$@"; do
+    check "$workspace" || failed+=("$workspace")
+done
+if [ ${#failed[@]} -gt 0 ]; then
+    echo "scripts/check: $step failed for ${failed[*]}" >&2
+    exit 1
+fi

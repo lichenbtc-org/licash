@@ -1,7 +1,8 @@
 #!/bin/sh
 # Refresh compatible Cargo lockfile versions and the remote Git hooks
 # (needs cargo and prek). Review the diff and run `prek run --all-files`
-# before committing; review manifest, CI, image, mobile and SP1 guest pins
+# and `scripts/check clippy` before committing (clippy runs at push, not at
+# commit); review manifest, CI, image, mobile and SP1 guest pins
 # separately. CI's actions are pinned to commits, each with its version in
 # a comment (a prek hook refuses a tag): to move one, resolve its new tag
 # with `git ls-remote --tags https://github.com/OWNER/REPO` (the `^{}` line

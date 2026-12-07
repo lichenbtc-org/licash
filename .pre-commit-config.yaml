@@ -1,13 +1,23 @@
+# What CI refuses most, checked before it runs (AGENTS.md): at each commit
+# the quick checks, at each push clippy and rustdoc, minutes each, for the
+# workspaces the commits pushed touch. `prek install --force` installs both
+# stages (--force: with core.hooksPath set globally, as a hook there then
+# runs these). The Rust checks are scripts/check's, as CI's are.
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
+      # At commit only, as each declares push too.
       - id: trailing-whitespace
         # Patches keep the whitespace of the lines they apply to.
         exclude: \.patch$
+        stages: [pre-commit]
       - id: end-of-file-fixer
         # Patches keep the bytes of the lines they apply to.
         exclude: \.patch$
+        stages: [pre-commit]
       - id: check-yaml
       - id: check-merge-conflict
   - repo: local
@@ -21,16 +31,17 @@ repos:
         files: ^\.github/.*\.ya?ml$
       - id: cargo-fmt
         name: cargo fmt
-        entry: sh -c 'cargo fmt --all -- --check && cargo fmt --manifest-path sp1/hp-guest/Cargo.toml -- --check && cargo fmt --manifest-path sp1/chain-guest/Cargo.toml -- --check && cargo fmt --manifest-path sp1/host/Cargo.toml -- --check && cargo fmt --manifest-path regtest/Cargo.toml -p licash-contract -p licash-hp -- --check && cargo fmt --manifest-path apps/desktop/app/Cargo.toml -- --check && cargo fmt --manifest-path apps/web/core/Cargo.toml -- --check'
+        entry: scripts/check fmt
         language: system
         types: [rust]
         pass_filenames: false
-      - id: apps-fmt-clippy
-        name: apps fmt and clippy
-        entry: sh -c 'cargo fmt --manifest-path apps/Cargo.toml $(cargo metadata --no-deps --format-version 1 --manifest-path apps/Cargo.toml | jq -r ".packages[] | \"-p \" + .name") -- --check && cargo clippy --locked --manifest-path apps/Cargo.toml --workspace --all-targets -- -D warnings'
+      # A dependency of a crate in crates/ or apps/ is in the lockfiles of
+      # each workspace building it by path, not only its own.
+      - id: cargo-lock
+        name: Cargo.lock files as their manifests resolve
+        entry: scripts/check lock
         language: system
-        files: ^(apps/|crates/licash(-api|-hub)?/)
-        exclude: ^apps/mobile/
+        files: (^|/)Cargo\.(toml|lock)$
         pass_filenames: false
       - id: ui-check
         name: wallet view type check and tests
@@ -44,15 +55,45 @@ repos:
         language: system
         files: ^apps/mobile/chain/.*\.go$
         exclude: ^apps/mobile/chain/upstream/
-      - id: regtest-clippy
-        name: regtest cargo clippy
-        entry: cargo clippy --locked --manifest-path regtest/Cargo.toml --workspace --all-targets --no-deps -- -D warnings
+      # At push, each workspace whose sources the commits pushed change.
+      # The working tree is checked (scripts/check names what differs from
+      # the commit). apps/ builds crates/ by path; the directories excluded
+      # are workspaces of their own or not Rust.
+      - id: clippy-root
+        name: cargo clippy (crates)
+        entry: scripts/check clippy root
         language: system
-        types: [rust]
+        files: ^(Cargo\.(toml|lock)$|crates/)
         pass_filenames: false
-      - id: cargo-clippy
-        name: cargo clippy
-        entry: cargo clippy --workspace --all-targets -- -D warnings
+        stages: [pre-push]
+      - id: clippy-apps
+        name: cargo clippy (apps)
+        entry: scripts/check clippy apps
         language: system
-        types: [rust]
+        files: ^(apps|crates)/
+        exclude: ^apps/(ui|web/e2e|web/core|desktop/app|mobile/android|mobile/chain)/
         pass_filenames: false
+        stages: [pre-push]
+      - id: clippy-regtest
+        name: cargo clippy (regtest)
+        entry: scripts/check clippy regtest
+        language: system
+        files: ^(regtest|crates)/
+        pass_filenames: false
+        stages: [pre-push]
+      # Rustdoc, the slowest, only for Rust sources changed.
+      - id: doc-root
+        name: cargo doc (crates)
+        entry: scripts/check doc root
+        language: system
+        files: ^crates/.*\.rs$
+        pass_filenames: false
+        stages: [pre-push]
+      - id: doc-apps
+        name: cargo doc (apps)
+        entry: scripts/check doc apps
+        language: system
+        files: ^(apps|crates)/.*\.rs$
+        exclude: ^apps/(web/core|desktop/app)/
+        pass_filenames: false
+        stages: [pre-push]
