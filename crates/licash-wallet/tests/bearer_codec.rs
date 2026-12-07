@@ -183,7 +183,8 @@ async fn a_wallet_takes_a_bearer_text_before_anything_else_and_of_its_network_on
 
     // A damaged one is no bearer note, and no other target either.
     let mut damaged = note.to_string();
-    damaged.pop();
-    damaged.push('q');
+    // Its last character changed: to another, whatever the random notes made it.
+    let last = damaged.pop().unwrap();
+    damaged.push(if last == 'q' { 'p' } else { 'q' });
     assert!(!matches!(wallet.target(&damaged), Ok(Target::Bearer(_))));
 }
