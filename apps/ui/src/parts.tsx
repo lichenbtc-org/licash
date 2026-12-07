@@ -8,7 +8,7 @@ import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import qrcode from "qrcode-generator";
 import { Cheer } from "./cheer";
-import { host, middle, shortHost } from "./format";
+import { amountText, host, middle, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { feelConfirm, feelReject, feelToggle } from "./feel";
 import { copySecret } from "./secret-copy";
@@ -439,8 +439,12 @@ export function Figures(props: { sats: number | null; testid?: string; heading?:
   );
 }
 
-/** An amount in sats typed by a person, big and centered, digits grouped as typed. */
-export function AmountField(props: { value: string; set: (value: string) => void; testid?: string; label: string }) {
+/**
+ * An amount in sat typed by a person, big and centered, digits grouped as
+ * typed. With up to three decimals (millisatoshis) unless `wholeSat`, which
+ * takes whole sat only.
+ */
+export function AmountField(props: { value: string; set: (value: string) => void; testid?: string; label: string; wholeSat?: boolean }) {
   const grouped = (text: string) => {
     const digits = text.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 15);
     return digits ? Number(digits).toLocaleString("en-US") : "";
@@ -450,11 +454,11 @@ export function AmountField(props: { value: string; set: (value: string) => void
       <span class="sr">{props.label}</span>
       <span class="amount-row">
         <input
-          inputMode="numeric"
+          inputMode={props.wholeSat ? "numeric" : "decimal"}
           autoComplete="off"
           value={props.value}
           placeholder="0"
-          onInput={(e) => props.set(grouped(e.currentTarget.value))}
+          onInput={(e) => props.set(props.wholeSat ? grouped(e.currentTarget.value) : amountText(e.currentTarget.value, props.value))}
           data-testid={props.testid}
           size={Math.max(1, props.value.length)}
         />

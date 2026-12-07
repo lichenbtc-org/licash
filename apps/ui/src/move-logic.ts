@@ -3,19 +3,8 @@
 // `feeRose`). Nothing here draws or asks.
 
 import { breakdown, type FeeBreakdown } from "./fees";
-import { msat } from "./format";
+import { msat, msatOf } from "./format";
 import type { MoveQuote } from "./types";
-
-/** `12.5` or `12,345` typed as sat, in msat: at most three decimals, else null, as is anything but an amount (Format.kt `msatOf`). */
-export function msatOf(typed: string): number | null {
-  const text = typed.trim().replace(/,/g, "");
-  const [whole = "", decimals = ""] = text.split(".");
-  if (text.split(".").length > 2 || (whole === "" && decimals === "")) return null;
-  if (decimals.length > 3 || !/^\d*$/.test(whole + decimals)) return null;
-  const sats = whole === "" ? 0 : Number(whole);
-  if (!Number.isSafeInteger(sats * 1000)) return null;
-  return sats * 1000 + Number(decimals.padEnd(3, "0"));
-}
 
 /** The amount to move, in msat: what was typed if it is more than nothing, else all (none). */
 export const amountOf = (typed: string): number | null => {

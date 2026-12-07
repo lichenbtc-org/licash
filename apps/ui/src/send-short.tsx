@@ -6,7 +6,7 @@ import { useEffect, useState } from "preact/hooks";
 import { useCore, useHostState } from "./app";
 import { FeeLine } from "./fee-sheet";
 import { breakdown } from "./fees";
-import { msatExact, parseSats, sat, shortHost } from "./format";
+import { msatExact, msatOf, sat, shortHost } from "./format";
 import { Actions, AmountField, Button, Group, Line, More, Outcome } from "./parts";
 import { SEE_COINS } from "./coin-send-logic";
 import { RECEIVE_FIRST, addFirst, notEnough, payingUpTo } from "./send-logic";
@@ -28,13 +28,13 @@ export function TypedAmount(props: {
   visit: boolean;
   amount: string;
   set: (amount: string) => void;
-  /** Go on with `sats` typed. */
-  next: (sats: number) => void;
+  /** Go on with `msat` typed. */
+  next: (msat: number) => void;
 }) {
   const core = useCore();
   const revision = useHostState()?.revision ?? -1;
-  const sats = parseSats(props.amount);
-  const amount = sats === null ? null : sats * 1000;
+  const typed = msatOf(props.amount);
+  const amount = typed !== null && typed > 0 ? typed : null;
   // What the wallet pays as things stand, at a hub trusted holding enough: none known, a swap or a visit in the way, told next.
   const [exact, setExact] = useState<number | null>(null);
   useEffect(() => {
@@ -87,8 +87,8 @@ export function TypedAmount(props: {
       {props.problem}
       <Actions follow>
         <Button label={props.visit ? "Continue" : "Pay"} onClick={() => {
-            if (sats) props.next(sats);
-          }} disabled={!sats} testid="review" />
+            if (amount) props.next(amount);
+          }} disabled={!amount} testid="review" />
       </Actions>
     </main>
   );

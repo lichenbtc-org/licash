@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { catchSaid, catchStages, firstCatchingUp, fractionOf, type CatchStage } from "../src/home-logic";
-import { amountOf, feeRose, moveFee, msatOf, tried } from "../src/move-logic";
+import { amountOf, feeRose, moveFee, tried } from "../src/move-logic";
 import { interestOf } from "../src/settings-hubs";
 import { stepWords } from "../src/vaults";
 import { vaultStep } from "../src/vault-logic";
@@ -14,16 +14,6 @@ import { balance, contract } from "./fixtures";
 const offer = (over: Partial<MoveQuote> = {}): MoveQuote => ({ from: "https://a", to: "https://b", amount_msat: 5_000_000, fee_msat: 30_000, lock_fee_msat: 10_000, margin: 6, provider: "https://p", provider_name: null, ...over });
 
 describe("moving notes (Move.kt)", () => {
-  test("an amount typed as sat, to three decimals, in msat; anything else none", () => {
-    expect(msatOf("12.5")).toBe(12_500);
-    expect(msatOf("12,345")).toBe(12_345_000);
-    expect(msatOf(".5")).toBe(500);
-    expect(msatOf("1.2345")).toBeNull();
-    expect(msatOf("1.2.3")).toBeNull();
-    expect(msatOf("abc")).toBeNull();
-    expect(msatOf("")).toBeNull();
-    expect(msatOf(" 7 ")).toBe(7_000);
-  });
   test("nothing typed, or nothing of it, is all of them", () => {
     expect(amountOf("")).toBeNull();
     expect(amountOf("0")).toBeNull();

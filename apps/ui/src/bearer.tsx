@@ -10,7 +10,7 @@ import { useAnswer, useCore } from "./app";
 import { failureOf } from "./core";
 import { keyOf } from "./everyday";
 import { FeeLine } from "./fee-sheet";
-import { feeOf, msat, msatExact, parseSats, satsOf, shortHost, ago } from "./format";
+import { feeOf, msat, msatExact, msatOf, satsOf, shortHost, ago } from "./format";
 import { Icon } from "./icons";
 import { Actions, AmountField, Button, Copy, Entry, Figures, Group, Host, Line, Outcome, Problem, Qr, Sheet, TopBar } from "./parts";
 import { BEARER_CLAIMED, BEARER_WARNING, attemptTake, frameIndex, isWaiting, newestFirst, stateWords } from "./bearer-logic";
@@ -103,7 +103,8 @@ function MakeBearer() {
   const [step, setStep] = useState<Making>({ at: "amount" });
   const [amount, setAmount] = useState("");
   const [failure, setFailure] = useState<Failure | null>(null);
-  const sats = parseSats(amount);
+  const typed = msatOf(amount);
+  const amountMsat = typed !== null && typed > 0 ? typed : null;
   const header = <TopBar title="Bearer note" back={() => router.pop()} />;
   switch (step.at) {
     case "amount":
@@ -112,7 +113,7 @@ function MakeBearer() {
           {header}
           <AmountField label="Amount" value={amount} set={setAmount} testid="amount" />
           <Actions follow>
-            <Button label="Review" onClick={() => setStep({ at: "review", amountMsat: sats! * 1000 })} disabled={!sats} testid="review" />
+            <Button label="Review" onClick={() => setStep({ at: "review", amountMsat: amountMsat! })} disabled={!amountMsat} testid="review" />
           </Actions>
         </main>
       );

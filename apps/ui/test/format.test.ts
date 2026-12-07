@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ago, feeOf, host, middle, msat, parseSats, sat, share, shortHost } from "../src/format";
+import { ago, amountText, feeOf, host, middle, msat, msatOf, msatText, parseSats, sat, satsOf, share, shortHost } from "../src/format";
 
 describe("amounts", () => {
   test("grouped, the unit said, msat rounded up as paid", () => {
@@ -16,6 +16,57 @@ describe("amounts", () => {
     expect(parseSats("1.5")).toBeNull();
     expect(parseSats("-3")).toBeNull();
     expect(parseSats("")).toBeNull();
+  });
+
+  test("an amount typed as sat, to three decimals, in msat; anything else none (Format.kt msatOf)", () => {
+    expect(msatOf("12.5")).toBe(12_500);
+    expect(msatOf("12,345")).toBe(12_345_000);
+    expect(msatOf(".5")).toBe(500);
+    expect(msatOf("0.001")).toBe(1);
+    expect(msatOf("1.2345")).toBeNull();
+    expect(msatOf("1.2.3")).toBeNull();
+    expect(msatOf("abc")).toBeNull();
+    expect(msatOf("")).toBeNull();
+    expect(msatOf(" 7 ")).toBe(7_000);
+    expect(msatOf("9".repeat(15))).toBeNull();
+  });
+
+  test("an amount field takes up to three decimals, the whole sat grouped (Amount.kt amountText)", () => {
+    expect(amountText("12.5")).toBe("12.5");
+    expect(amountText("12345.5")).toBe("12,345.5");
+    expect(amountText("12,345.5", "1")).toBe("12,345.5");
+    expect(amountText("1.2345")).toBe("1.234");
+    expect(amountText(".5")).toBe("0.5");
+    expect(amountText(".25")).toBe("0.25");
+    expect(amountText("007.5")).toBe("7.5");
+    expect(amountText("0012")).toBe("12");
+    expect(amountText("1.")).toBe("1.");
+    expect(amountText("0.")).toBe("0.");
+    expect(amountText("")).toBe("");
+    expect(amountText("000")).toBe("");
+    expect(amountText("1234567")).toBe("1,234,567");
+    // A second point, or anything else, is not typed.
+    expect(amountText("1.2.3")).toBe("1.23");
+    expect(amountText("5 sat")).toBe("5");
+    expect(amountText("12345678901234567")).toBe("123,456,789,012,345");
+  });
+
+  test("a comma typed right after the amount is its point, other commas its thousands", () => {
+    expect(amountText("12,", "12")).toBe("12.");
+    expect(amountText("12,345,", "12,345")).toBe("12,345.");
+    expect(amountText(",", "")).toBe("0.");
+    expect(amountText("12.5", "12.")).toBe("12.5");
+    expect(amountText("12,345", "")).toBe("12,345");
+  });
+
+  test("msat as a field shows it, and rounded up to whole sat for Bitcoin", () => {
+    expect(msatText(12_345_500)).toBe("12,345.5");
+    expect(msatText(1)).toBe("0.001");
+    expect(msatText(21_000)).toBe("21");
+    expect(msatOf(msatText(12_345_500))).toBe(12_345_500);
+    expect(satsOf(12_500)).toBe(13);
+    expect(satsOf(12_000)).toBe(12);
+    expect(satsOf(1)).toBe(1);
   });
 });
 

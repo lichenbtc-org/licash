@@ -79,6 +79,50 @@ export function parseSats(text: string): number | null {
   return sats > 0 ? sats : null;
 }
 
+/** `12.5` or `12,345` typed as sat, in msat: at most three decimals, else null, as is anything but an amount (Format.kt `msatOf`). */
+export function msatOf(typed: string): number | null {
+  const text = typed.trim().replace(/,/g, "");
+  const [whole = "", decimals = ""] = text.split(".");
+  if (text.split(".").length > 2 || (whole === "" && decimals === "")) return null;
+  if (decimals.length > 3 || !/^\d*$/.test(whole + decimals)) return null;
+  const sats = whole === "" ? 0 : Number(whole);
+  if (!Number.isSafeInteger(sats * 1000)) return null;
+  return sats * 1000 + Number(decimals.padEnd(3, "0"));
+}
+
+/** The most digits of whole sat an amount field takes. */
+const MOST_DIGITS = 15;
+
+/** The most decimals of a sat typed: a millisatoshi is the thousandth. */
+const MOST_DECIMALS = 3;
+
+/** Digits grouped by thousands: `12345` as `12,345`. */
+const grouped = (digits: string): string => digits.replace(/\B(?=(\d{3})+$)/g, ",");
+
+/**
+ * What is typed in an amount field, as the field shows it: sat with up to
+ * three decimals after a point, whole sat grouped (`12,345.5`, `0.25`), no
+ * leading zeros but the one before the point (after Amount.kt `amountText`).
+ * `was`, the text the field showed before: a comma typed right after it is
+ * the point (keyboards of some languages have it), other commas are thousands,
+ * dropped.
+ */
+export function amountText(typed: string, was = ""): string {
+  const text = typed === `${was},` ? `${was.replace(/,/g, "")}.` : typed.replace(/,/g, "");
+  const point = text.indexOf(".");
+  const digits = (point < 0 ? text : text.slice(0, point)).replace(/\D/g, "").replace(/^0+/, "").slice(0, MOST_DIGITS);
+  if (point < 0) return grouped(digits);
+  const decimals = text.slice(point + 1).replace(/\D/g, "").slice(0, MOST_DECIMALS);
+  return `${grouped(digits) || "0"}.${decimals}`;
+}
+
+/** `amount` msat as an amount field shows it: `12,345.5`, `0.001`, `21`. */
+export function msatText(amount: number): string {
+  const whole = Math.floor(amount / 1000);
+  const decimals = String(amount % 1000).padStart(3, "0").replace(/0+$/, "");
+  return grouped(String(whole)) + (decimals ? `.${decimals}` : "");
+}
+
 /** Parts per million as a percent: `0.1%`, `2%`, `1.5%`. */
 export function percent(ppm: number): string {
   return `${Number((ppm / 10_000).toPrecision(2))}%`;

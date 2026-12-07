@@ -6,7 +6,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { useAction } from "./action";
 import { useAnswer, useCore } from "./app";
-import { host, msat, parseSats, sat, shortHost } from "./format";
+import { host, msat, msatOf, parseSats, sat, shortHost } from "./format";
 import { URI_COPIED } from "./secret-copy";
 import { Button, Copy, Entry, Field, Group, Line, Problem, Qr, Say, Segmented, Sheet, Toggle } from "./parts";
 import { useAdvanced } from "./prefs";
@@ -66,6 +66,12 @@ const APP_PERIODS: { value: BudgetPeriod; label: string }[] = [
   { value: "monthly", label: "Month" },
 ];
 
+/** What is typed in sat, with up to three decimals, in msat if more than none. */
+const positiveMsat = (typed: string): number | null => {
+  const amount = msatOf(typed);
+  return amount !== null && amount > 0 ? amount : null;
+};
+
 /**
  * The budget an app is connected with: none for one that only receives;
  * else the typed sat, blank meaning the default. Never unlimited. Null
@@ -73,8 +79,8 @@ const APP_PERIODS: { value: BudgetPeriod; label: string }[] = [
  */
 export function appBudget(pay: boolean, typed: string, period: BudgetPeriod): { budget_msat: number | null; period: BudgetPeriod } | null {
   if (!pay) return { budget_msat: null, period };
-  const sats = parseSats(typed.trim() || DEFAULT_APP_BUDGET_SAT);
-  return sats === null ? null : { budget_msat: sats * 1000, period };
+  const budget = positiveMsat(typed.trim() || DEFAULT_APP_BUDGET_SAT);
+  return budget === null ? null : { budget_msat: budget, period };
 }
 
 /** What top-up rules say, in a line (Android's `rulesWords`). */
@@ -84,12 +90,12 @@ export function rulesWords(rules: TopUpRules | null): string {
 
 /** Top-up rules from what is typed, in sats; null if not all there. */
 export function rulesOf(below: string, upTo: string, daily: string, maxFee: string): TopUpRules | null {
-  const b = parseSats(below);
-  const u = parseSats(upTo);
-  const d = parseSats(daily);
-  const f = maxFee.trim() ? parseSats(maxFee) : null;
+  const b = positiveMsat(below);
+  const u = positiveMsat(upTo);
+  const d = positiveMsat(daily);
+  const f = maxFee.trim() ? positiveMsat(maxFee) : null;
   if (b === null || u === null || d === null || (maxFee.trim() && f === null) || u <= b) return null;
-  return { below_msat: b * 1000, up_to_msat: u * 1000, daily_msat: d * 1000, max_fee_msat: f === null ? null : f * 1000 };
+  return { below_msat: b, up_to_msat: u, daily_msat: d, max_fee_msat: f };
 }
 
 // ---- Connected apps ----
@@ -284,14 +290,14 @@ export function BridgePage(props: { url: string; gone: () => void }) {
         <AmountAction
           action="Top up"
           testid="bridge-top-up"
-          run={async (sats) => `Topped up: ${msat((await core.call<BridgeTopUp>("top_up_bridge", { url: props.url, amount_msat: sats * 1000, max_fee_msat: null })).credits_msat)}`}
+          run={async (amount) => `Topped up: ${msat((await core.call<BridgeTopUp>("top_up_bridge", { url: props.url, amount_msat: amount, max_fee_msat: null })).credits_msat)}`}
           done={refresh}
         />
         <AmountAction
           action="Withdraw"
           testid="bridge-withdraw"
-          run={async (sats) => {
-            const state = await core.call<string>("withdraw_bridge", { url: props.url, amount_msat: sats * 1000 });
+          run={async (amount) => {
+            const state = await core.call<string>("withdraw_bridge", { url: props.url, amount_msat: amount });
             return state === "done" ? "Withdrawn" : state === "pending" ? "Withdrawing" : "The bridge could not pay it";
           }}
           done={refresh}
@@ -376,24 +382,24 @@ function Confirm(props: { title: string; text: string; action: string; close: ()
   );
 }
 
-function AmountAction(props: { action: string; testid: string; run: (sats: number) => Promise<string>; done: () => void }) {
+function AmountAction(props: { action: string; testid: string; run: (amountMsat: number) => Promise<string>; done: () => void }) {
   const [text, setText] = useState("");
   const [said, setSaid] = useState<string | null>(null);
   const { failure, run } = useAction();
-  const sats = parseSats(text);
+  const amount = positiveMsat(text);
   return (
     <div class="stack">
       <Field label={`${props.action}: amount, sat`}>
-        <input inputMode="numeric" value={text} onInput={(e) => (setText(e.currentTarget.value), setSaid(null))} data-testid={`${props.testid}-amount`} />
+        <input inputMode="decimal" value={text} onInput={(e) => (setText(e.currentTarget.value), setSaid(null))} data-testid={`${props.testid}-amount`} />
       </Field>
       {said ? <p class="hint">{said}</p> : null}
       {failure ? <Problem title={`Couldn't ${props.action.toLowerCase()}`} failure={failure} /> : null}
       <Button
         label={props.action}
         kind="quiet"
-        disabled={sats === null}
+        disabled={amount === null}
         onClick={async () => {
-          const answer = await run(() => props.run(sats!));
+          const answer = await run(() => props.run(amount!));
           if (answer !== undefined) {
             setSaid(answer);
             props.done();
@@ -420,10 +426,10 @@ function RulesEditor(props: { url: string; rules: TopUpRules | null; done: () =>
   return (
     <div class="stack">
       <p class="hint" data-testid="rules-words">{rulesWords(props.rules)}</p>
-      <Field label="Below, sat"><input inputMode="numeric" value={below} onInput={(e) => setBelow(e.currentTarget.value)} data-testid="rules-below" /></Field>
-      <Field label="Up to, sat"><input inputMode="numeric" value={upTo} onInput={(e) => setUpTo(e.currentTarget.value)} data-testid="rules-up-to" /></Field>
-      <Field label="A day at most, sat"><input inputMode="numeric" value={daily} onInput={(e) => setDaily(e.currentTarget.value)} data-testid="rules-daily" /></Field>
-      <Field label="Fee at most, sat (optional)"><input inputMode="numeric" value={maxFee} onInput={(e) => setMaxFee(e.currentTarget.value)} data-testid="rules-max-fee" /></Field>
+      <Field label="Below, sat"><input inputMode="decimal" value={below} onInput={(e) => setBelow(e.currentTarget.value)} data-testid="rules-below" /></Field>
+      <Field label="Up to, sat"><input inputMode="decimal" value={upTo} onInput={(e) => setUpTo(e.currentTarget.value)} data-testid="rules-up-to" /></Field>
+      <Field label="A day at most, sat"><input inputMode="decimal" value={daily} onInput={(e) => setDaily(e.currentTarget.value)} data-testid="rules-daily" /></Field>
+      <Field label="Fee at most, sat (optional)"><input inputMode="decimal" value={maxFee} onInput={(e) => setMaxFee(e.currentTarget.value)} data-testid="rules-max-fee" /></Field>
       {failure ? <Problem title="Couldn't save the rules" failure={failure} /> : null}
       <Button label="Save" kind="quiet" disabled={!rules} onClick={() => save(rules)} testid="rules-save" />
       {props.rules ? <Button label="Turn off" kind="quiet" onClick={() => save(null)} testid="rules-off" /> : null}
@@ -460,7 +466,7 @@ function ConnectApp(props: { url: string; close: () => void }) {
           <Toggle title="Is paid" on={receive} set={setReceive} />
           {pay ? (
             <>
-              <Field label={`Budget, sat (blank: ${DEFAULT_APP_BUDGET_SAT})`}><input inputMode="numeric" value={budget} onInput={(e) => setBudget(e.currentTarget.value)} data-testid="app-budget" /></Field>
+              <Field label={`Budget, sat (blank: ${DEFAULT_APP_BUDGET_SAT})`}><input inputMode="decimal" value={budget} onInput={(e) => setBudget(e.currentTarget.value)} data-testid="app-budget" /></Field>
               <Segmented name="app-period" label="Budget period" chosen={period} choose={setPeriod} options={APP_PERIODS.map((p) => ({ ...p, testid: `app-period-${p.value}` }))} />
             </>
           ) : null}

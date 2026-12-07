@@ -81,6 +81,10 @@ describe("connected apps", () => {
     expect(rulesOf("5000", "1000", "10000", "")).toBeNull();
     expect(rulesOf("1000", "5000", "", "")).toBeNull();
     expect(rulesOf("1000", "5000", "10000", "x")).toBeNull();
+    expect(rulesOf("0.5", "1.5", "10", "")).toEqual({ below_msat: 500, up_to_msat: 1_500, daily_msat: 10_000, max_fee_msat: null });
+    expect(rulesOf("1", "2", "10", "0.25")?.max_fee_msat).toBe(250);
+    expect(rulesOf("1", "2", "10", "0")).toBeNull();
+    expect(rulesOf("1", "1.0005", "10", "")).toBeNull();
     expect(rulesWords(null)).toBe("Topped up by hand");
     expect(rulesWords({ below_msat: 1000, up_to_msat: 5000, daily_msat: 10000, max_fee_msat: null })).toBe("Below 1 sat, up to 5 sat, 10 sat a day at most");
   });
@@ -101,6 +105,7 @@ describe("connected apps", () => {
     expect(appBudget(true, DEFAULT_APP_BUDGET_SAT, "weekly")).toEqual({ budget_msat: 10_000_000, period: "weekly" });
     expect(appBudget(true, "  ", "weekly")).toEqual({ budget_msat: 10_000_000, period: "weekly" });
     expect(appBudget(true, "500", "daily")).toEqual({ budget_msat: 500_000, period: "daily" });
+    expect(appBudget(true, "2.5", "daily")).toEqual({ budget_msat: 2_500, period: "daily" });
     expect(appBudget(true, "lots", "weekly")).toBeNull();
     expect(appBudget(true, "0", "weekly")).toBeNull();
     expect(appBudget(false, "", "weekly")).toEqual({ budget_msat: null, period: "weekly" });

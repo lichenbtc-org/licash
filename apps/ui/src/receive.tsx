@@ -11,7 +11,7 @@ import { ArrivedLine } from "./cheer";
 import { failureOf } from "./core";
 import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
 import { PickFile } from "./files";
-import { msat, parseSats, sat } from "./format";
+import { msat, msatOf, msatText, sat, satsOf } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
 import { canShare, shareText } from "./share";
 import { Actions, AmountField, Button, Field, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
@@ -36,7 +36,7 @@ export function Receive() {
   const [picking, setPicking] = useState(false);
   const [naming, setNaming] = useState(false);
   const [more, setMore] = useState(false);
-  // The amount asked, in sat, and the memo of an invoice: typed in place of the QR code, kept once done.
+  // The amount asked, in msat, and the memo of an invoice: typed in place of the QR code, kept once done.
   const [amount, setAmount] = useState<number | null>(null);
   const [memo, setMemo] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -73,7 +73,7 @@ export function Receive() {
     ...(core.caps.onchain ? [{ way: "onchain" as Way, label: "Onchain" }] : []),
   ];
   const edit = () => {
-    setTyped(amount ? amount.toLocaleString("en-US") : "");
+    setTyped(amount ? msatText(amount) : "");
     setTypedMemo(memo ?? "");
     setEditing(true);
   };
@@ -87,7 +87,8 @@ export function Receive() {
     else setEditing(false);
   };
   const done = () => {
-    setAmount(parseSats(typed));
+    const asked = msatOf(typed);
+    setAmount(asked && asked > 0 ? asked : null);
     setMemo(memoOf(typedMemo));
     setEditing(false);
   };
@@ -217,10 +218,10 @@ function MainWay(props: {
     setFailure(null);
     const asked =
       way === "onchain"
-        ? core.call<Code>("bitcoin_code", { amount })
+        ? core.call<Code>("bitcoin_code", { amount: amount === null ? null : satsOf(amount) })
         : index
-          ? core.call<Code>("extra_code", { index, amount_msat: amount === null ? null : amount * 1000 })
-          : core.call<Code>("payment_code", amount === null ? {} : { amount_msat: amount * 1000 });
+          ? core.call<Code>("extra_code", { index, amount_msat: amount })
+          : core.call<Code>("payment_code", amount === null ? {} : { amount_msat: amount });
     let live = true;
     asked.then(
       (made) => live && setCode(made),
@@ -237,10 +238,9 @@ function MainWay(props: {
     setFailure(null);
     if (!lightning || editing || !amount) return;
     let live = true;
-    const msats = amount * 1000;
     (index
-      ? core.call<LightningInvoice>("ask_code_invoice_for", { index, invoiced_msat: msats, memo })
-      : core.call<LightningInvoice>("ask_invoice", { amount_msat: msats, memo })
+      ? core.call<LightningInvoice>("ask_code_invoice_for", { index, invoiced_msat: amount, memo })
+      : core.call<LightningInvoice>("ask_invoice", { amount_msat: amount, memo })
     ).then(
       (made) => live && setInvoice(made),
       (e) => live && setFailure(failureOf(e)),
@@ -270,8 +270,8 @@ function MainWay(props: {
   // What is shown and copied.
   const shown = lightning ? request : code?.text;
   const waiting = !editing && !failure && (lightning ? amount !== null && !request : !code);
-  const asking = lightning ? (amount !== null ? msat(amount * 1000) : "Choose an amount") : amount !== null ? (way === "onchain" ? sat(amount) : msat(amount * 1000)) : "Any amount";
-  const paying = invoice?.request && amount ? invoiceWords(amount * 1000, invoice.asks_msat ?? amount * 1000, invoice.amount_msat) : null;
+  const asking = lightning ? (amount !== null ? msat(amount) : "Choose an amount") : amount !== null ? (way === "onchain" ? sat(satsOf(amount)) : msat(amount)) : "Any amount";
+  const paying = invoice?.request && amount ? invoiceWords(amount, invoice.asks_msat ?? amount, invoice.amount_msat) : null;
   const says = way === "onchain" ? "Any Bitcoin wallet or exchange. Arrives once in a block, about 10 minutes." : paying ?? (lightning && amount !== null && !request ? invoice?.reason : null);
   const copy = async () => {
     if (!shown) return;
@@ -279,7 +279,7 @@ function MainWay(props: {
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
-  const ok = !lightning || !!parseSats(props.typed);
+  const ok = !lightning || (msatOf(props.typed) ?? 0) > 0;
   return (
     <>
       <div class="receive-body">

@@ -11,7 +11,7 @@ import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
 import { FeeLine } from "./fee-sheet";
 import { highFee, invoiceFee, payoutFee, usualFeeMsat } from "./fees";
 import { PickFile } from "./files";
-import { feeOf, msat, parseSats, satsOf, shortHost } from "./format";
+import { feeOf, msat, msatOf, parseSats, satsOf, shortHost } from "./format";
 import { COINS_INSTEAD_ACTION, COINS_INSTEAD_SAYS, COINS_INSTEAD_TITLE, coinsInstead } from "./coin-send-logic";
 import { ContactPicker, SaveContact } from "./contacts";
 import { HandoverActions } from "./handover";
@@ -207,8 +207,8 @@ export function Send() {
     }
   };
 
-  /** Quote what `scanned` asks, `sats` if it names no amount. */
-  const quote = (scanned: Scanned, sats: number | null, lnurl?: LnurlPay) =>
+  /** Quote what `scanned` asks, `asked` msat if it names no amount. */
+  const quote = (scanned: Scanned, asked: number | null, lnurl?: LnurlPay) =>
     attempt(async () => {
       if (cashOut && scanned.type !== "bitcoin") {
         return fail({ kind: "invalid", message: "To cash out, scan or paste an onchain address." }, "Not an onchain address");
@@ -222,14 +222,14 @@ export function Send() {
             why: "Their hub is not one of yours.",
             action: "Pay there",
             act: () =>
-              scanned.amount_msat === null && sats === null
+              scanned.amount_msat === null && asked === null
                 ? setStep({ at: "paying", visit: true })
-                : void quote({ type: "code", amount_msat: scanned.amount_msat, notes: true }, sats),
+                : void quote({ type: "code", amount_msat: scanned.amount_msat, notes: true }, asked),
           });
         case "code": {
           // A code of a hub not one of those used, with no onchain address beside it (Send.kt).
           if (!scanned.notes) return fail({ kind: "invalid", message: "This address names no hub you use, and no onchain address to pay." }, "Can't pay this");
-          const amountMsat = scanned.amount_msat ?? (sats ? sats * 1000 : null);
+          const amountMsat = scanned.amount_msat ?? asked;
           if (amountMsat === null) return setStep({ at: "paying", visit: false });
           const quote = await short(() => core.call<PayQuote>("pay_quote", { code: pasted, amount_msat: scanned.amount_msat ? null : amountMsat }));
           if (!quote) return;
@@ -240,13 +240,13 @@ export function Send() {
         case "lnurl": {
           const pay = lnurl ?? (await core.call<LnurlPay>("lnurl_pay", { text: pasted }));
           const fixed = pay.min_msat === pay.max_msat ? pay.min_msat : null;
-          const amountMsat = fixed ?? (sats ? sats * 1000 : null);
+          const amountMsat = fixed ?? asked;
           if (amountMsat === null) return setStep({ at: "amount", scanned, lnurl: pay });
           const invoice = await core.call<string>("lnurl_invoice", { pay, amount_msat: amountMsat });
           return short(() => invoiceStep(invoice));
         }
         case "bitcoin":
-          return payoutStep(scanned.address, scanned.amount ?? sats, scanned.amount !== null || sats !== null);
+          return payoutStep(scanned.address, scanned.amount ?? (asked === null ? null : satsOf(asked)), scanned.amount !== null || asked !== null);
         case "bearer":
           return setStep({ at: "bearer", scanned });
         case "payment": {
@@ -394,9 +394,10 @@ export function Send() {
         </main>
       );
     case "amount": {
-      const sats = parseSats(amount);
+      const typed = msatOf(amount);
+      const asked = typed !== null && typed > 0 ? typed : null;
       const lnurl = step.lnurl;
-      const ok = lnurl ? takes(lnurl, sats ? sats * 1000 : null) : !!sats;
+      const ok = lnurl ? takes(lnurl, asked) : asked !== null;
       return (
         <main class="page" data-testid="send-amount">
           {header}
@@ -404,13 +405,13 @@ export function Send() {
           {lnurl ? <p class="quiet center wrap" data-testid="to">To {lnurl.payee}</p> : null}
           {lnurl?.description ? <p class="quiet center wrap" data-testid="for">{lnurl.description}</p> : null}
           {lnurl ? (
-            <p class={sats && !ok ? "hint error center" : "quiet center"} data-testid="takes">
+            <p class={asked && !ok ? "hint error center" : "quiet center"} data-testid="takes">
               {takesWords(lnurl)}
             </p>
           ) : null}
           {problem}
           <Actions follow>
-            <Button label="Review" onClick={() => quote(step.scanned, sats, lnurl)} disabled={!ok} testid="review" />
+            <Button label="Review" onClick={() => quote(step.scanned, asked, lnurl)} disabled={!ok} testid="review" />
           </Actions>
         </main>
       );
@@ -426,7 +427,7 @@ export function Send() {
           visit={step.visit}
           amount={amount}
           set={setAmount}
-          next={(sats) => void quote({ type: "code", amount_msat: null, notes: true }, sats)}
+          next={(asked) => void quote({ type: "code", amount_msat: null, notes: true }, asked)}
         />
       );
     case "address": {
@@ -435,7 +436,7 @@ export function Send() {
       return (
         <main class="page" data-testid="send-address">
           {header}
-          <AmountField label="Amount" value={amount} set={setAmount} testid="amount" />
+          <AmountField label="Amount" value={amount} set={setAmount} testid="amount" wholeSat />
           <p class="quiet center wrap" data-testid="to">
             {mine ? "To this wallet" : `To ${shortAddress(step.address)}`}
           </p>
