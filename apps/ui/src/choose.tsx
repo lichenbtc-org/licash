@@ -185,6 +185,8 @@ export interface ChoosingProps {
   /** The hub, as named to her. */
   hub: string;
   verb?: string;
+  /** The coin (`txid:vout`) paying it at first, if she came with one in mind: the smallest that fits otherwise. */
+  coin?: string;
   decline?: () => void;
   /** With no coin paying it: one paid for with her balance, of so large a cover over so many blocks, a coin of so many sat at least. */
   payWithNotes?: (cap: number, blocks: number, coin: number) => void | Promise<void>;
@@ -215,7 +217,7 @@ export function Choosing(props: ChoosingProps) {
   const height = host?.scan?.height ?? 0;
   const core = useCore();
   const [blocks, setBlocks] = useState(() => Math.min(Math.max(q.suggested_blocks, range.min_blocks), range.max_blocks));
-  const [chosenCoin, setChosenCoin] = useState<string | null>(null);
+  const [chosenCoin, setChosenCoin] = useState<string | null>(props.coin ?? null);
   const [chosenCap, setChosenCap] = useState<number | null>(null);
   const [picked, setPicked] = useState<Intent>(props.intent ?? INTENTS[0]!);
   const [less, setLess] = useState(false);
@@ -460,9 +462,10 @@ export function ChooseSheet(props: ChoosingProps & { title: string; dismiss: () 
  * The protection offered for what was paid on Bitcoin (Choose.kt `Offered`,
  * `OfferSheet`): a coin onchain added to the balance, protected, once
  * accepted, or declined so it is not offered unasked again. None if no coin
- * is taken whole by a vault within its hub's range.
+ * is taken whole by a vault within its hub's range. Opened for one `coin`
+ * (from its sheet) it is not unasked, so it is only closed, never declined.
  */
-export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () => void; failed?: (why: string | null) => void }) {
+export function OfferSheet(props: { q: ContractQuote; verb?: string; coin?: string; close: () => void; failed?: (why: string | null) => void }) {
   const { q } = props;
   const core = useCore();
   const router = useRouter();
@@ -490,6 +493,7 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () =
       cover={cover}
       hub={name}
       verb={props.verb ?? "Add"}
+      coin={props.coin}
       intent={keptIntent()}
       chooseIntent={keepIntent}
       open={async (chosen, price) => {
@@ -506,10 +510,14 @@ export function OfferSheet(props: { q: ContractQuote; verb?: string; close: () =
         }
       }}
       problem={act.failure ? <Problem title="Couldn't open it" failure={{ ...act.failure, message: said ?? act.failure.message }} /> : null}
-      decline={() => {
-        decline(q);
-        props.close();
-      }}
+      decline={
+        props.coin
+          ? undefined
+          : () => {
+              decline(q);
+              props.close();
+            }
+      }
     />
     {storageSheet}
     </>

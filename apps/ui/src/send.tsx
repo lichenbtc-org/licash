@@ -630,16 +630,7 @@ export function Send() {
           offered={step.offered}
           seeCoins={step.coins ? seeCoins : undefined}
           cancel={back}
-          add={() =>
-            attempt(async () => {
-              try {
-                const moved = await core.call<Activity>("move_largest_to_licash");
-                setStep({ at: "done", title: `Adding ${msat(moved.amount_msat)}`, line: ADDING, waiting: true });
-              } catch (e) {
-                fail(failureOf(e), "Couldn't add it");
-              }
-            })
-          }
+          moved={(moved) => setStep({ at: "done", title: `Adding ${msat(moved.amount_msat)}`, line: ADDING, waiting: true })}
         />
       );
     case "nothing":

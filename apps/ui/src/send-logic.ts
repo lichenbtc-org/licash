@@ -200,9 +200,9 @@ export const addable = (b: Balance, opening: boolean): boolean => b.onchain > 0 
 export function addFirst(canAdd: boolean, offered: boolean): string {
   if (!canAdd) return "You pay from your balance, and your bitcoin is still on its way to it. Try again once it has arrived.";
   if (offered) {
-    return "You pay from your balance. Open a contract with your bitcoin: protect it first, and it joins your balance covered by a contract at your hub, for a fee. Moving it without protection is under More.";
+    return "You pay from your balance. Open a contract with your bitcoin: protect it first, and it joins your balance covered by a contract at your hub, for a fee. Moving a coin without protection is under More.";
   }
-  return "You pay from your balance. Move your largest coin to Licash now, held at your hub without protection.";
+  return "You pay from your balance. Move a coin to Licash now, held at your hub without protection.";
 }
 
 /** A coin being added to the balance, before it can be paid with. */

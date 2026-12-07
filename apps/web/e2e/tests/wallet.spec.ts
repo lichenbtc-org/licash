@@ -748,6 +748,8 @@ test("12. a wallet is paid on Bitcoin, sees the coin arrive, and moves it into L
     await expect(e.getByRole("dialog")).toHaveCount(0);
     // Moved into Licash through the stack's swap provider, a block at a time.
     await e.getByTestId("next-step-go").click();
+    // The coin is moved from its own sheet: Move without protection, then confirmed.
+    await e.getByTestId("coin-row").click();
     await e.getByTestId("move-in").click();
     await e.getByTestId("move-in-anyway").click();
     // Home says nothing is left on Bitcoin once the notes are in: the coin no longer waits there.
@@ -802,6 +804,7 @@ test("12b. a coin held onchain is sent whole from Money to an address, and the r
     await instead.click();
     await expect(f.getByTestId("coin-row")).toHaveCount(1, { timeout: MINUTE });
     await f.getByTestId("coin-row").click();
+    await f.getByTestId("coin-send").click();
     // The whole coin to one address: reviewed, the fee taken from it, nothing left over.
     const to = newAddress();
     await f.getByTestId("send-coin-address").fill(to);

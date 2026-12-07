@@ -3,7 +3,7 @@
 // nothing held at all, more than any provider can send onchain.
 
 import { useEffect, useState } from "preact/hooks";
-import { useCore, useHostState } from "./app";
+import { useAnswer, useCore, useHostState } from "./app";
 import { FeeLine } from "./fee-sheet";
 import { breakdown } from "./fees";
 import { msat, msatOf, sat, shortHost } from "./format";
@@ -11,7 +11,8 @@ import { Actions, AmountField, Button, Group, Line, More, Outcome } from "./part
 import { SEE_COINS } from "./coin-send-logic";
 import { RECEIVE_FIRST, addFirst, notEnough, payingUpTo } from "./send-logic";
 import { OfferSheet } from "./choose";
-import type { ContractQuote, Hub } from "./types";
+import { MoveCoinSheet } from "./coin-sheet";
+import type { Activity, ContractQuote, Hub, SendableCoin } from "./types";
 
 /**
  * A code to pay in notes with no amount: one typed straight in. What paying
@@ -108,16 +109,21 @@ export function AddFirst(props: {
   offered: ContractQuote | null;
   /** To the coins that can be sent whole, if an address is being paid and there are some. */
   seeCoins?: () => void;
-  add: () => Promise<void>;
+  /** A coin was moved, the one she chose (the largest at first). */
+  moved: (activity: Activity) => void;
   cancel: () => void;
 }) {
   const [protecting, setProtecting] = useState(false);
+  const [moving, setMoving] = useState(false);
+  // The coins she can move, one of which she chooses.
+  const coins = useAnswer<SendableCoin[]>("sendable_coins");
   const protectable = props.offered !== null;
   const add = (
     <Button
       label={protectable ? "Move without protection" : "Move to Licash"}
       kind={protectable ? "quiet" : "primary"}
-      onClick={props.add}
+      onClick={() => setMoving(true)}
+      disabled={!coins?.length}
       testid="add-to-balance"
     />
   );
@@ -137,6 +143,7 @@ export function AddFirst(props: {
       </Outcome>
       {props.problem}
       {protecting && props.offered ? <OfferSheet q={props.offered} close={() => setProtecting(false)} /> : null}
+      {moving && coins?.length ? <MoveCoinSheet coins={coins} close={() => setMoving(false)} moved={props.moved} /> : null}
     </main>
   );
 }

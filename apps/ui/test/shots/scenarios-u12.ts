@@ -52,6 +52,9 @@ const quoteOf = (over: Partial<ContractQuote> = {}): ContractQuote => ({
   ...over,
 });
 
+/** The coin the offers are quoted for, as `sendable_coins` lists it. */
+const coinsHeld = [{ coin: COIN.outpoint, value: COIN.value, height: 100, fee_coin: false }];
+
 const base = (name: string) => scenarios[name]!;
 const over = (from: string, answers: Record<string, unknown>, script?: (page: Page) => Promise<void>): Scenario => ({
   get state() {
@@ -235,17 +238,33 @@ export const scenariosU12: Record<string, Scenario> = {
     await click(page, "protect-it");
     await page.getByTestId("quote-cap").waitFor();
   }),
-  // Money's Onchain page: the offer, or why none is and where to see what each hub asks.
-  "choose-onchain-offer": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() } }, async (page) => {
+  // Money's Onchain page: its coins; a coin's sheet has the offer, or why none is and where to see what each hub asks.
+  "choose-onchain-offer": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() }, sendable_coins: coinsHeld }, async (page) => {
     await toOnchain(page);
   }),
-  "choose-onchain-offer-sheet": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() } }, async (page) => {
+  "choose-onchain-offer-sheet": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() }, sendable_coins: coinsHeld }, async (page) => {
     await toOnchain(page);
+    await click(page, "coin-row");
     await click(page, "offer-protect");
     await page.getByTestId("quote-cap").waitFor();
   }),
-  "choose-onchain-none": over("vault-next-onchain-busy", {}, async (page) => {
+  "choose-onchain-none": over("vault-next-onchain-busy", { sendable_coins: coinsHeld }, async (page) => {
     await toOnchain(page);
+    await click(page, "coin-row");
+    await page.getByTestId("not-offered").waitFor();
+  }),
+  // A coin no contract takes whole: told so on its sheet, which still sends or moves it.
+  "choose-onchain-no-fit": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() }, sendable_coins: [...coinsHeld, { coin: "cd".repeat(32) + ":1", value: 1_000, height: 100, fee_coin: false }] }, async (page) => {
+    await toOnchain(page);
+    await page.getByTestId("coin-row").last().click();
+    await page.getByTestId("not-offered").waitFor();
+  }),
+  // Moving a coin without protection: the risk said, the coin named on the button, the fee coin warned about.
+  "choose-onchain-move": over("vault-next-confirm", { contract_offer: { type: "quoted", quote: quoteOf() }, sendable_coins: [{ ...coinsHeld[0]!, fee_coin: true }] }, async (page) => {
+    await toOnchain(page);
+    await click(page, "coin-row");
+    await click(page, "move-in");
+    await page.getByTestId("move-coin-fee-coin").waitFor();
   }),
 };
 

@@ -25,6 +25,7 @@ export const FELT: ReadonlySet<string> = new Set([
   "export_hub",
   "move_notes",
   "move_largest_to_licash",
+  "move_coin_to_licash",
   "close_contract",
   "force_close_contract",
   "open_paid_contract",

@@ -61,7 +61,7 @@ const quoted = (wait: string) =>
 const quoteFails = (balanceNow: Record<string, number>, extra: Record<string, unknown> = {}) =>
   over(
     "details-sent",
-    () => ({ scanned: code, balance: { ...balance, ...balanceNow }, contract_offer: null, contracts: [], pay_quote: insufficient(5_000_000, 1_000_000), ...extra }),
+    () => ({ scanned: code, balance: { ...balance, ...balanceNow }, contract_offer: null, contracts: [], pay_quote: insufficient(5_000_000, 1_000_000), sendable_coins: [{ coin: "ab".repeat(32) + ":0", value: 50_000, height: 100, fee_coin: false }], ...extra }),
     quoted("outcome"),
   );
 const toHub = async (page: Page) => {
@@ -83,7 +83,7 @@ export const scenariosU7: Record<string, Scenario> = {
   })),
   "send-add-first": quoteFails({ notes_msat: 1_000_000, onchain: 50_000 }),
   "send-add-first-reserve": quoteFails({ notes_msat: 1_000_000, onchain: 50_000, reserved: 25_000 }),
-  "send-add-first-protect": quoteFails({ notes_msat: 1_000_000, onchain: 50_000 }, { contract_offer: { type: "quoted", quote: contractQuote }, move_largest_to_licash: undefined }),
+  "send-add-first-protect": quoteFails({ notes_msat: 1_000_000, onchain: 50_000 }, { contract_offer: { type: "quoted", quote: contractQuote }, move_coin_to_licash: undefined }),
   "send-add-first-waiting": quoteFails({ notes_msat: 0, onchain: 50_000, moving: 50_000 }),
   "send-adding": over(
     "details-sent",
@@ -93,12 +93,14 @@ export const scenariosU7: Record<string, Scenario> = {
       contract_offer: null,
       contracts: [],
       pay_quote: insufficient(5_000_000, 1_000_000),
-      move_largest_to_licash: { id: "m1", kind: "moved", amount_msat: 50_000_000, fee_msat: 0, state: "pending", at: Math.floor(Date.now() / 1000), memo: null, detail: null, code: null, from: null },
+      sendable_coins: [{ coin: "ab".repeat(32) + ":0", value: 50_000, height: 100, fee_coin: false }],
+      move_coin_to_licash: { id: "m1", kind: "moved", amount_msat: 50_000_000, fee_msat: 0, state: "pending", at: Math.floor(Date.now() / 1000), memo: null, detail: null, code: null, from: null },
     }),
     typed("5000", async (p) => {
       await p.emulateMedia({ reducedMotion: "reduce" });
       await p.getByTestId("review").click();
       await p.getByTestId("add-to-balance").click();
+      await p.getByTestId("move-in-anyway").click();
       await p.getByTestId("send-done").waitFor();
     }),
   ),

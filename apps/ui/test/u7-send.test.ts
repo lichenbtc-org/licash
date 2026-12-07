@@ -95,8 +95,8 @@ describe("words of the too-little pages", () => {
 
   test("what to do about bitcoin held", () => {
     expect(addFirst(false, false)).toContain("still on its way");
-    expect(addFirst(true, true)).toContain("Moving it without protection is under More.");
-    expect(addFirst(true, false)).toBe("You pay from your balance. Move your largest coin to Licash now, held at your hub without protection.");
+    expect(addFirst(true, true)).toContain("Moving a coin without protection is under More.");
+    expect(addFirst(true, false)).toBe("You pay from your balance. Move a coin to Licash now, held at your hub without protection.");
     expect(notEnough(1)).toBe("Not enough in your balance");
     expect(notEnough(0)).toBe("Your bitcoin isn't in Licash yet");
     expect(ADDING).toBe("It joins your balance once confirmed onchain, in about an hour. Pay then.");

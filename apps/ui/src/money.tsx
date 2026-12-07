@@ -16,15 +16,15 @@ import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
 import { COINS_GROUP, coinRow } from "./coin-send-logic";
 import { sendSub } from "./send-logic";
-import { SendCoinSheet } from "./send-coin";
+import { CoinSheet } from "./coin-sheet";
 import { hubSub } from "./settings-hubs";
-import { CoverBar, OfferSheet, useFitting } from "./choose";
+import { CoverBar } from "./choose";
 import { MoveSheet } from "./move";
-import { heldOf, heldSub, hubCover, notOffered, paidWaits, suggestProtecting } from "./vault-logic";
+import { heldOf, heldSub, hubCover, paidWaits, suggestProtecting } from "./vault-logic";
 import { pageStore, readUnprotectedDismissed, useAdvanced, writeUnprotectedDismissed } from "./prefs";
 import { useRouter } from "./router";
 import { ProtectSheet, VaultCards } from "./vaults";
-import type { Balance, Contract, ContractOffer, Holding, Hub, Notes, PaidContract, SendableCoin } from "./types";
+import type { Balance, Contract, Holding, Hub, Notes, PaidContract, SendableCoin } from "./types";
 
 const PROTECTED_MEANS =
   "Notes claimable from a live contract, should their hub fail you. Coverage counts whole eligible notes within each contract's payout and note limits. Recovering costs Bitcoin fees and needs the app opened before the contract's deadline.";
@@ -35,10 +35,7 @@ const SAFE_ONCHAIN_MEANS =
 const ON_BITCOIN_MEANS =
   "Bitcoin you hold yourself: already safe. Send it onchain one coin at a time, or move it to Licash to pay there: protected, through a contract at a hub that covers it, or without protection, on the hub's word.";
 const ADD_ONCHAIN = "Move it to Licash, protected or not";
-const SEE_VAULT = "See what a contract costs there";
 const NOTHING_ONCHAIN = "Receive at an onchain address, then add it here";
-const ADD_UNPROTECTED = "Your largest coin moves to your hub whole, with no contract to recover it.";
-const UNPROTECTED_MOVE = "In your balance, it is held at your hub: if the hub fails or refuses to pay, it is lost. A contract recovers it onchain instead. Keep it here, or protect it first. Your largest coin moves in whole, never joined with another.";
 
 const same = (a: string, b: string) => a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 
@@ -211,17 +208,9 @@ function OnBitcoin() {
   const router = useRouter();
   const state = useHostState();
   const balance = useAnswer<Balance>("balance");
-  const [warned, setWarned] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [choosing, setChoosing] = useState(false);
-  const offer = useAnswer<ContractOffer | null>("contract_offer");
-  const hubs = useAnswer<Hub[]>("hubs");
-  // The coins that can be sent whole, where the wallet can send them: tapped, one is sent from a sheet.
+  // The coins that can be sent whole, where the wallet can send them: each opens its sheet (a contract, sending, moving).
   const coins = useAnswer<SendableCoin[]>("sendable_coins");
-  const [sendingCoin, setSendingCoin] = useState<SendableCoin | null>(null);
-  const offered = core.caps.vaults && offer?.type === "quoted" ? offer.quote : null;
-  const fits = useFitting(offered);
+  const [openCoin, setOpenCoin] = useState<SendableCoin | null>(null);
   const back = () => router.pop();
   if (!balance) return <main class="page" data-testid="money-onchain"><TopBar title="Onchain" back={back}><Info title="Onchain" text={ON_BITCOIN_MEANS} /></TopBar></main>;
   const coming = Math.floor((state?.incoming ?? []).reduce((n, a) => n + a.amount_msat, 0) / 1000);
@@ -234,10 +223,6 @@ function OnBitcoin() {
       ["Arriving", coming, "coming"],
     ] as [string, number, string][]
   ).filter((r) => r[1] > 0);
-  const canAdd = core.caps.onchain && balance.onchain > 0 && balance.moving === 0;
-  // What a vault is offered for it, as Android's Money.kt: the offer, else why none is and where to see what each hub asks.
-  const quoted = offered && fits && fits.length > 0 ? offered : null;
-  const hubsOpening = core.caps.vaults ? (hubs ?? []).filter((h) => h.contracts) : [];
   return (
     <main class="page" data-testid="money-onchain">
       <TopBar title="Onchain" back={back}>
@@ -253,61 +238,11 @@ function OnBitcoin() {
       {core.caps.onchain && coins?.length ? (
         <Group title={COINS_GROUP}>
           {coins.map((c) => (
-            <Entry key={c.coin} title={coinRow(c).title} sub={coinRow(c).sub ?? undefined} onClick={() => setSendingCoin(c)} testid="coin-row" />
+            <Entry key={c.coin} title={coinRow(c).title} sub={coinRow(c).sub ?? undefined} onClick={() => setOpenCoin(c)} testid="coin-row" />
           ))}
         </Group>
       ) : null}
-      {sendingCoin ? <SendCoinSheet coin={sendingCoin} close={() => setSendingCoin(null)} /> : null}
-      {quoted ? (
-        <Actions>
-          <Button label="Open a contract with it" onClick={() => setChoosing(true)} testid="offer-protect" />
-        </Actions>
-      ) : core.caps.vaults && balance.onchain > 0 ? (
-        <>
-          <p class="quiet wrap" data-testid="not-offered">
-            {notOffered(offer?.type === "not_offered" ? offer.why : null, shortHost)}
-          </p>
-          {hubsOpening.length ? (
-            <Group title="Protect at">
-              {hubsOpening.map((h) => (
-                <Entry key={h.url} title={shortHost(h.url)} sub={SEE_VAULT} onClick={() => router.push({ page: "money", sub: heldSub(h.url) })} testid="protect-at" />
-              ))}
-            </Group>
-          ) : null}
-        </>
-      ) : null}
-      {choosing && quoted ? <OfferSheet q={quoted} close={() => setChoosing(false)} /> : null}
-      {canAdd ? (
-        <>
-          <Actions>
-            <Button label="Add without protection" kind="quiet" onClick={() => setWarned(true)} testid="move-in" />
-          </Actions>
-          <p class="quiet center wrap">{ADD_UNPROTECTED}</p>
-        </>
-      ) : null}
-      {warned ? (
-        <Sheet title="Not protected" close={() => setWarned(false)} busy={adding}>
-          <Say text={UNPROTECTED_MOVE} />
-          <Button
-            label="Add anyway"
-            kind="danger"
-            testid="move-in-anyway"
-            onClick={async () => {
-              setAdding(true);
-              setFailure(null);
-              try {
-                await core.call("move_to_licash");
-                setWarned(false);
-              } catch (e) {
-                setFailure(failureOf(e).message);
-              } finally {
-                setAdding(false);
-              }
-            }}
-          />
-          {failure ? <Problem title="Couldn't add it" failure={failure} /> : null}
-        </Sheet>
-      ) : null}
+      {openCoin ? <CoinSheet coin={openCoin} close={() => setOpenCoin(null)} /> : null}
     </main>
   );
 }

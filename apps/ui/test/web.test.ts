@@ -111,7 +111,7 @@ describe("the web wallet's payment details", () => {
     const dispatch = await Bun.file("../web/core/src/worker.rs").text();
     const host = await Bun.file("../desktop/host/src/lib.rs").text();
     const calls = [
-      "bitcoin_address", "move_largest_to_licash", "pay_offers", "choose_pay_offer", "renew_limit",
+      "bitcoin_address", "move_largest_to_licash", "move_coin_to_licash", "pay_offers", "choose_pay_offer", "renew_limit",
       "optimize_notes", "optimization_quote", "relearn_hub", "hub_resting_ms", "hub_answers_ms",
       "fees_raised", "approve_fees", "words_due", "words",
     ];
