@@ -7,6 +7,7 @@ import { Activity } from "./activity";
 import { Arrivals } from "./arrivals-view";
 import { Bearers } from "./bearer";
 import { CloseGuard } from "./keep-open";
+import { latestAnswer } from "./latest-answer";
 import { LinkWatch } from "./link-watch";
 import { NotifyAsk } from "./notify-ask";
 import { PayoutWarnings } from "./payout-warnings-view";
@@ -53,7 +54,9 @@ export const pokeAnswers = (): void => pokes.forEach((poke) => poke());
 
 /**
  * What `method` answers, asked again whenever the wallet may have changed
- * (the state's revision) or `again` does: null until answered.
+ * (the state's revision) or `again` does: null until answered. One request
+ * at a time, and its answer is kept however slow: asked again meanwhile,
+ * it is asked once more when it ends, not dropped (latest-answer.ts).
  */
 export function useAnswer<T>(method: string, args?: Record<string, unknown>, again: unknown = null): T | null {
   const core = useCore();
@@ -67,16 +70,12 @@ export function useAnswer<T>(method: string, args?: Record<string, unknown>, aga
     pokes.add(poke);
     return () => void pokes.delete(poke);
   }, []);
+  const answers = useRef<ReturnType<typeof latestAnswer<T>> | null>(null);
+  answers.current ??= latestAnswer<T>(setAnswer);
+  useEffect(() => () => answers.current?.stop(), []);
   useEffect(() => {
     if (!state?.open) return;
-    let current = true;
-    core.call<T>(method, args).then(
-      (answered) => current && setAnswer(answered),
-      () => {},
-    );
-    return () => {
-      current = false;
-    };
+    answers.current?.ask([core, method, key], () => core.call<T>(method, args));
   }, [core, method, key, revision, state?.open, again, poked]);
   return answer;
 }
