@@ -594,7 +594,7 @@ impl Wallet {
         balance.notes_pending_msat = balance.notes_pending_msat.saturating_sub(out.msat());
         let mut reserved = Vec::new();
         let aside = self.set_aside()?;
-        let sent = sending::sent_txids(self.wallet.path())?;
+        let sent = sending::sent_txids(self.wallet.path());
         let mut kept_aside = 0;
         for coin in self.wallet.silent_coins()? {
             match coin.spending {

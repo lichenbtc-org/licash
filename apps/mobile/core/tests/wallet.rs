@@ -2173,6 +2173,7 @@ fn a_phone_shows_what_a_move_cost_and_how_deep_its_payment_is() {
         vout: 0,
         change: false,
         moving: None,
+        sent_by: None,
     };
     assert_eq!(alice.details(Kind::Onchain, id.clone()).unwrap(), coin);
 
@@ -2185,6 +2186,7 @@ fn a_phone_shows_what_a_move_cost_and_how_deep_its_payment_is() {
         vout: 0,
         change: false,
         moving: Some(txid.clone()),
+        sent_by: None,
     };
     assert_eq!(alice.details(Kind::Onchain, id).unwrap(), coin);
     let paid = |confirmations, height| Onchain {
@@ -3415,6 +3417,13 @@ fn a_coin_sent_is_a_line_of_the_history_pending_then_done_beside_the_coin_it_spe
         lines(&alice),
         [(Kind::Onchain, State::Done, coin.to_string())]
     );
+    let coin_height = match alice.details(Kind::Onchain, coin.to_string()).unwrap() {
+        Details::Coin { tx, sent_by, .. } => {
+            assert_eq!(sent_by, None);
+            tx.height.expect("its block")
+        }
+        other => panic!("{other:?}"),
+    };
 
     let to = net.wallet("bob", 0).bitcoin_address().unwrap();
     let quote = alice
@@ -3439,6 +3448,20 @@ fn a_coin_sent_is_a_line_of_the_history_pending_then_done_beside_the_coin_it_spe
     assert_eq!(line.fee_msat, quote.fee * 1_000);
     assert_eq!(line.detail, to);
     assert_eq!(line.at, None);
+    // The coin it spent is not moving to notes: it was sent, by that.
+    let spent = |wallet: &Wallet| match wallet.details(Kind::Onchain, coin.to_string()).unwrap() {
+        Details::Coin {
+            tx,
+            moving,
+            sent_by,
+            ..
+        } => {
+            assert_eq!((moving, tx.height), (None, Some(coin_height)));
+            sent_by
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(spent(&alice), Some(sent.txid.clone()));
     match alice.details(Kind::SentOnchain, sent.txid.clone()).unwrap() {
         Details::SentOnchain { to: paid, tx } => {
             assert_eq!(paid, to);
@@ -3461,6 +3484,8 @@ fn a_coin_sent_is_a_line_of_the_history_pending_then_done_beside_the_coin_it_spe
     net.confirm_sent();
     scan(&alice, &light);
     let confirmed = |wallet: &Wallet| {
+        // The coin is no longer listed: its details are as they were written.
+        assert_eq!(spent(wallet), Some(sent.txid.clone()));
         let found = wallet.history().unwrap();
         assert_eq!(found.len(), 2, "{found:?}");
         let coin_line = found.iter().find(|a| a.kind == Kind::Onchain).unwrap();
@@ -3500,4 +3525,105 @@ fn a_coin_sent_is_a_line_of_the_history_pending_then_done_beside_the_coin_it_spe
         .unwrap()
         .iter()
         .all(|a| matches!(a.kind, Kind::Onchain | Kind::SentOnchain)));
+}
+
+#[test]
+fn sends_that_cannot_be_read_are_none_and_the_wallet_goes_on() {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let code = alice.bitcoin_code(None).unwrap();
+    let mut coins = Vec::new();
+    for n in 1..=4 {
+        let payment = net.pay_silent(&code.text, 40_000, n);
+        coins.push(OutPoint::new(payment.compute_txid(), 0));
+        net.mine(1, vec![payment]);
+    }
+    assert_eq!(scan(&alice, &light), (4, 160_000));
+    let to = net.wallet("bob", 0).bitcoin_address().unwrap();
+    let send = |coin: OutPoint| {
+        let quote = alice
+            .coin_send_quote(light.clone(), coin.to_string(), to.clone())
+            .unwrap();
+        alice.send_coin(light.clone(), coin.to_string(), to.clone(), quote.fee_rate)
+    };
+    assert!(send(coins[0]).unwrap().sent);
+    let file = std::path::Path::new(&net.dir("alice")).join("wallet.sqlite");
+    let db = rusqlite::Connection::open(file).unwrap();
+    let goes_on = |coin: OutPoint| {
+        assert!(alice.balance().is_ok());
+        assert!(alice.history().is_ok());
+        assert!(alice.details(Kind::Onchain, coins[0].to_string()).is_ok());
+        // A coin sent meanwhile is still sent: only its record is refused.
+        assert!(send(coin).unwrap().sent);
+    };
+    // Of a version this build does not read.
+    db.execute(
+        "UPDATE schema_versions SET version = 99 WHERE component = 'sends'",
+        [],
+    )
+    .unwrap();
+    goes_on(coins[1]);
+    db.execute(
+        "UPDATE schema_versions SET version = 1 WHERE component = 'sends'",
+        [],
+    )
+    .unwrap();
+    // A version row without its table.
+    db.execute("ALTER TABLE coin_sends RENAME TO kept_sends", [])
+        .unwrap();
+    goes_on(coins[2]);
+    // A row it cannot read.
+    db.execute("ALTER TABLE kept_sends RENAME TO coin_sends", [])
+        .unwrap();
+    db.execute(
+        "INSERT INTO coin_sends VALUES (x'00', 'to', x'00', 0, 1, 1, 1)",
+        [],
+    )
+    .unwrap();
+    goes_on(coins[3]);
+    assert_eq!(net.sent().len(), 4);
+}
+
+#[test]
+fn a_send_another_device_took_the_place_of_in_a_block_is_no_line_pending_for_ever() {
+    let net = Net::new(false);
+    let light = Light::new(&net);
+    let alice = net.wallet("alice", 0);
+    let code = alice.bitcoin_code(None).unwrap();
+    let payment = net.pay_silent(&code.text, 50_000, 1);
+    let coin = OutPoint::new(payment.compute_txid(), 0);
+    net.mine(1, vec![payment]);
+    assert_eq!(scan(&alice, &light), (1, 50_000));
+    let to = net.wallet("bob", 0).bitcoin_address().unwrap();
+    let quote = alice
+        .coin_send_quote(light.clone(), coin.to_string(), to.clone())
+        .unwrap();
+    let sent = alice
+        .send_coin(light.clone(), coin.to_string(), to, quote.fee_rate)
+        .unwrap();
+    assert!(sent.sent);
+    let pending = |wallet: &Wallet| {
+        let found = wallet.history().unwrap();
+        found
+            .iter()
+            .any(|a| a.kind == Kind::SentOnchain && a.state == State::Pending)
+    };
+    assert!(pending(&alice));
+    // Another device of the seed spent the coin: its spend, not the one the
+    // wallet made, is what a block holds.
+    let mut other = net.sent().remove(0);
+    other.output[0].value = Amount::from_sat(other.output[0].value.to_sat() - 500);
+    assert_ne!(other.compute_txid().to_string(), sent.txid);
+    net.mine(1, vec![other]);
+    scan(&alice, &light);
+    // The wallet gave its own spend up: not pending, not rebroadcast.
+    assert!(!pending(&alice));
+    let found = alice.history().unwrap();
+    assert!(
+        found.iter().all(|a| a.kind != Kind::SentOnchain),
+        "{found:?}"
+    );
+    assert_eq!(alice.balance().unwrap(), Balance::default());
+    assert!(alice.sendable_coins().unwrap().is_empty());
 }

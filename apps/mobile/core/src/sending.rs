@@ -15,16 +15,28 @@
 //!
 //! What a spend that cannot be known to have reached the network does: it
 //! stays recorded with its coin reserved, and the app's rounds broadcast it
-//! again until it is in a block ([`CoinSent::sent`] is false meanwhile).
+//! again until it is in a block ([`CoinSent::sent`] is false meanwhile). A
+//! spend another device of the seed took the coin's place of in a block is
+//! given up by the wallet ([`licash_wallet::Wallet::silent_spend`] says none),
+//! and so is no line of the history.
 //!
-//! What was sent is written down ([`COMPONENT`]), for the history to tell
-//! a send from the other spends of the wallet's coins, which no record of
-//! the wallet's own can: a move, a contract's funding and a send are all
-//! its transactions of its coins. The component is made by the first send
-//! and by nothing else: a wallet that never sent holds none, and reading
-//! finds no send; one restored from a backup of an earlier build has none
-//! until it sends. Advisory, as the balance samples are: nothing a send or
-//! a restore depends on.
+//! What was sent is written down ([`COMPONENT`]), for the history and the
+//! balance to tell a send from the other spends of the wallet's coins, which
+//! no record of the wallet's own can: a move, a contract's funding and a
+//! send are all its transactions of its coins. The component is made by the
+//! first send and by nothing else: a wallet that never sent holds none, and
+//! reading finds no send; one restored from a backup of an earlier build has
+//! none until it sends.
+//!
+//! The money does not depend on it, but what is shown does: a coin a send
+//! spent is told from one a move spent by it. So that it is never what keeps
+//! a balance or a history from being read, a component that cannot be read
+//! (of a version this build does not, as one restored from a newer build's
+//! backup, half made, or with a row it cannot read) reads as no sends, as
+//! another version of the payment notes does, and is logged. Until the file
+//! is mended or the build is of its version, sends made before show as
+//! moving to notes while pending, and are told no more once confirmed; a
+//! send made meanwhile is still sent, its record refused.
 
 use std::{collections::HashSet, path::Path};
 
@@ -250,8 +262,8 @@ fn record(path: &Path, tx: &Transaction, to: &str, coin: &SilentCoin) -> anyhow:
 
 type Row = (Txid, String, OutPoint, u64, u32, i64);
 
-/// The sends written down, oldest first: none if none ever was, or the file
-/// holds the component in a version this build does not read.
+/// The sends written down, oldest first: none if none ever was; an error if
+/// the component is of a version this build does not read, or cannot be.
 fn rows(path: &Path) -> anyhow::Result<Vec<Row>> {
     let Some(c) = licash_store::inspect(path, Kind::Wallet)? else {
         return Ok(Vec::new());
@@ -280,37 +292,32 @@ fn rows(path: &Path) -> anyhow::Result<Vec<Row>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn failed(e: anyhow::Error) -> LicashError {
-    LicashError::Failed {
-        reason: format!("{e:#}"),
-    }
+/// The sends written down, none if they cannot be read: said, and gone on
+/// without them.
+fn readable(path: &Path) -> Vec<Row> {
+    rows(path).unwrap_or_else(|e| {
+        tracing::warn!("the sends written down are not read: {e:#}");
+        Vec::new()
+    })
 }
 
 /// The transactions of the wallet's sends: what its coins spent by them are
 /// not, to a balance or a history, a move to notes.
-pub fn sent_txids(path: &Path) -> Result<HashSet<Txid>, LicashError> {
-    Ok(rows(path)
-        .map_err(failed)?
-        .into_iter()
-        .map(|r| r.0)
-        .collect())
+pub fn sent_txids(path: &Path) -> HashSet<Txid> {
+    readable(path).into_iter().map(|r| r.0).collect()
 }
 
 /// The blocks of the coins the wallet sent, whose times a history is to
 /// place the lines of them by.
 pub fn coin_heights(path: &Path) -> Vec<u32> {
-    rows(path)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| r.4)
-        .collect()
+    readable(path).into_iter().map(|r| r.4).collect()
 }
 
 /// The sends of the wallet, oldest first, as its own record of each spend
 /// stands: one it gave up, or never recorded, is none.
 pub fn made<T: Transport>(wallet: &Wallet<T>) -> Result<Vec<Made>, LicashError> {
     let mut made = Vec::new();
-    for (txid, to, outpoint, value, height, at) in rows(wallet.path()).map_err(failed)? {
+    for (txid, to, outpoint, value, height, at) in readable(wallet.path()) {
         let Some(spend) = wallet.silent_spend(&txid)? else {
             continue;
         };

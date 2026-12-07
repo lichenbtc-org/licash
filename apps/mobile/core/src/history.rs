@@ -387,6 +387,14 @@ pub fn details<T: Transport>(
             let outpoint: OutPoint = id.parse().map_err(|_| unknown())?;
             let mut coins = wallet.silent_coins()?.into_iter();
             let mut coin = coins.find(|c| c.outpoint == outpoint);
+            // Sent whole to an address: spent by the send, never moving, and
+            // its block as it was written down once the wallet lists it no
+            // more.
+            let send = sending::made(wallet)?;
+            let send = send.into_iter().find(|s| s.coin.0 == outpoint);
+            if let Some(c) = coin.as_mut().filter(|_| send.is_some()) {
+                c.spending = None;
+            }
             // Held for a challenge's fee: no transaction moves it.
             let aside = (parts.aside)()?;
             if let Some(c) = coin
@@ -395,7 +403,10 @@ pub fn details<T: Transport>(
             {
                 c.spending = None;
             }
-            let height = coin.as_ref().map(|c| c.height);
+            let height = coin
+                .as_ref()
+                .map(|c| c.height)
+                .or(send.as_ref().map(|s| s.coin.2));
             let tx = Onchain {
                 txid: outpoint.txid.to_string(),
                 fee: None,
@@ -407,6 +418,7 @@ pub fn details<T: Transport>(
                 vout: outpoint.vout,
                 change: coin.as_ref().is_some_and(|c| c.change),
                 moving: coin.and_then(|c| c.spending).map(|t| t.to_string()),
+                sent_by: send.map(|s| s.txid.to_string()),
             })
         }
     }

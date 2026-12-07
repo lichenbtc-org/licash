@@ -339,4 +339,45 @@ mod tests {
             [(150_000, false), (120_000, true), (5_000, false)]
         );
     }
+
+    /// Sends that cannot be read are none: the balance and the history are
+    /// read all the same, and a coin is still sent.
+    #[tokio::test]
+    async fn sends_that_cannot_be_read_are_none_and_the_wallet_goes_on() {
+        let fake = Fake::new(Chain::new(3));
+        *fake.estimates.lock().unwrap() = Some("{}".into());
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet(&fake, &dir);
+        let chain = esplora(&fake);
+        let first = paid(&wallet, &fake, 50_000).await;
+        let second = paid(&wallet, &fake, 40_000).await;
+        let to = ScriptBuf::new_p2wpkh(&bitcoin::WPubkeyHash::from_byte_array([5; 20]));
+        let to = bitcoin::Address::from_script(&to, bitcoin::Network::Regtest).unwrap();
+        let to = to.to_string();
+        send(&wallet, &chain, NOW, &first.to_string(), &to, 1.0)
+            .await
+            .unwrap();
+        let db = rusqlite::Connection::open(wallet.path()).unwrap();
+        db.execute(
+            "UPDATE schema_versions SET version = 99 WHERE component = 'sends'",
+            [],
+        )
+        .unwrap();
+        let mut balance = Balance::default();
+        count_coins(&wallet, &mut balance).unwrap();
+        assert!(crate::history::history(&wallet, &HashMap::new()).is_ok());
+        // Still sent, its record refused.
+        let sent = send(&wallet, &chain, NOW, &second.to_string(), &to, 1.0)
+            .await
+            .unwrap();
+        assert!(sent.sent);
+        db.execute(
+            "UPDATE schema_versions SET version = 1 WHERE component = 'sends'",
+            [],
+        )
+        .unwrap();
+        db.execute("DROP TABLE coin_sends", []).unwrap();
+        count_coins(&wallet, &mut balance).unwrap();
+        assert!(crate::history::history(&wallet, &HashMap::new()).is_ok());
+    }
 }

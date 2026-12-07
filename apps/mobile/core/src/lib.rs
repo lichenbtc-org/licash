@@ -1506,12 +1506,18 @@ pub enum Details {
         funding: Option<String>,
     },
     /// A coin on Bitcoin, output `vout` of `tx`: `change` of the wallet's
-    /// own, and `moving`, the transaction spending it, if one is.
+    /// own, and `moving`, the transaction spending it, if one is; or
+    /// `sent_by`, the id of the send ([`Kind::SentOnchain`]) that spent it,
+    /// whole, to an address: then it is no longer the wallet's, and not
+    /// moving. Left out of the JSON where there is none, as before it was.
     Coin {
         tx: Onchain,
         vout: u32,
         change: bool,
         moving: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "native", uniffi(default = None))]
+        sent_by: Option<String>,
     },
 }
 

@@ -360,7 +360,7 @@ fn confirmed_moves<W: Wire>(wallet: &Wallet<W>, reserved: &[(Txid, u64)]) -> Res
 /// `moving` what moves to notes and has left it.
 pub fn count_coins<W: Wire>(wallet: &Wallet<W>, balance: &mut Balance) -> Result<(), Failure> {
     let mut reserved = Vec::new();
-    let sent = licash_mobile::sending::sent_txids(wallet.path())?;
+    let sent = licash_mobile::sending::sent_txids(wallet.path());
     for coin in wallet.silent_coins()? {
         match coin.spending {
             // Sent to an address: gone from the wallet, not moving to notes.
