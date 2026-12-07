@@ -598,7 +598,8 @@ test("5j. the recovery device page shows a pairing code, exports a hub's notes t
   await device;
   const imported = JSON.parse(readFileSync(join(dir, "imported"), "utf8")) as { added: number; msat: number };
   expect(imported.added).toBeGreaterThan(0);
-  expect(imported.msat / 1000).toBe(held);
+  // In whole sats, as balanceOf reads Home's.
+  expect(Math.round(imported.msat / 1000)).toBe(held);
 
   // Frozen here: listed, and offered no more to export.
   await expect(b.getByTestId("frozen-hub")).toHaveCount(1, { timeout: MINUTE });
