@@ -6,6 +6,8 @@
 // hidden or the code read; no frame is kept or recorded.
 
 import { useEffect, useRef, useState } from "preact/hooks";
+import { useCore } from "./app";
+import { readFrame } from "./bearer-logic";
 import { Button, Say, Sheet } from "./parts";
 import { NO_QR, readImage, readQr } from "./qr-decode";
 
@@ -81,11 +83,16 @@ type Camera = "idle" | "on" | "denied" | "failed";
 /**
  * The sheet to scan in: the camera, if this page can have one and it is not
  * refused, once asked for; an image always. `close` is called once `onText`
- * has been given what was read.
+ * has been given what was read. With `continuous`, the camera goes on
+ * reading the frames of an animated bearer note (`bearer_scan`) until its
+ * text is whole; any other code is read once, as without it.
  */
-export function ScanSheet(props: { close: () => void; onText: (text: string) => void; what?: string }) {
+export function ScanSheet(props: { close: () => void; onText: (text: string) => void; what?: string; continuous?: boolean }) {
+  const core = useCore();
   const [camera, setCamera] = useState<Camera>("idle");
   const [problem, setProblem] = useState<string | null>(null);
+  // How far an animated code is read.
+  const [reading, setReading] = useState<string | null>(null);
   const possible = cameraPossible();
   const given = useRef(false);
 
@@ -96,6 +103,34 @@ export function ScanSheet(props: { close: () => void; onText: (text: string) => 
     props.close();
     props.onText(text);
   };
+
+  /** What the camera read; true once it is done with the camera. */
+  const fromCamera = async (text: string): Promise<boolean> => {
+    if (!props.continuous) {
+      found(text);
+      return true;
+    }
+    const verdict = await readFrame((method, args) => core.call(method, args), text);
+    if (verdict.keep) {
+      setProblem(null);
+      setReading(verdict.said);
+      return false;
+    }
+    if ("text" in verdict) {
+      found(verdict.text);
+      return true;
+    }
+    setReading(null);
+    setProblem(verdict.problem);
+    setCamera("idle");
+    return true;
+  };
+
+  // The frames read so far are forgotten once the sheet closes.
+  useEffect(() => {
+    if (!props.continuous) return;
+    return () => void core.call("bearer_scan_reset").catch(() => {});
+  }, []);
 
   const fromImage = async (image: File) => {
     setProblem(null);
@@ -135,11 +170,16 @@ export function ScanSheet(props: { close: () => void; onText: (text: string) => 
   return (
     <Sheet title={props.what ?? "Scan"} close={props.close}>
       {camera === "on" ? (
-        <Viewfinder onText={found} failed={(why) => setCamera(why)} stopped={() => setCamera("idle")} />
+        <Viewfinder onText={fromCamera} failed={(why) => setCamera(why)} stopped={() => setCamera("idle")} />
       ) : camera === "denied" || camera === "failed" ? (
         <div class="scan-view" data-testid="scan-view">
           <p class="scan-note" data-testid="scan-note">{camera === "denied" ? CAMERA_DENIED : CAMERA_FAILED}</p>
         </div>
+      ) : null}
+      {reading && camera === "on" ? (
+        <p class="quiet center" role="status" data-testid="scan-reading">
+          {reading}
+        </p>
       ) : null}
       {camera === "idle" && possible ? <Button label="Use the camera" onClick={() => setCamera("on")} testid="scan-camera" /> : null}
       <PickImage chosen={(image) => void fromImage(image)} />
@@ -160,7 +200,7 @@ type Capabilities = { zoom?: { min: number; max: number; step?: number }; torch?
  * a few times a second until a code is read, and not kept. `failed` says why
  * it could not start, `stopped` that the page was hidden.
  */
-function Viewfinder(props: { onText: (text: string) => void; failed: (why: "denied" | "failed") => void; stopped: () => void }) {
+function Viewfinder(props: { onText: (text: string) => Promise<boolean>; failed: (why: "denied" | "failed") => void; stopped: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const track = useRef<MediaStreamTrack | null>(null);
   const [caps, setCaps] = useState<Capabilities>({});
@@ -173,6 +213,8 @@ function Viewfinder(props: { onText: (text: string) => void; failed: (why: "deni
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stream: MediaStream | null = null;
+    // The text last read: a frame held in view is not read again.
+    let last: string | null = null;
     const stop = () => {
       stopped = true;
       clearTimeout(timer);
@@ -211,9 +253,9 @@ function Viewfinder(props: { onText: (text: string) => void; failed: (why: "deni
         if (stopped) return;
         if (element.readyState >= 2 && element.videoWidth) {
           const text = await readQr(element, false).catch(() => null);
-          if (text && !stopped) {
-            stop();
-            return callbacks.current.onText(text);
+          if (text && text !== last && !stopped) {
+            last = text;
+            if (await callbacks.current.onText(text)) return stop();
           }
         }
         if (!stopped) timer = setTimeout(look, 120);

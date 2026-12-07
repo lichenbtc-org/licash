@@ -158,7 +158,48 @@ export type Scanned =
   | { type: "bitcoin"; address: string; amount: number | null }
   | { type: "payment" }
   | { type: "invoice"; amount_msat: number; description: string | null }
-  | { type: "lnurl"; payee: string };
+  | { type: "lnurl"; payee: string }
+  | BearerScanned;
+
+/** A bearer note read: what taking it gives, at which hub, and whether this wallet made it. */
+export interface BearerScanned {
+  type: "bearer";
+  id: string;
+  amount_msat: number;
+  hub: string;
+  trusted: boolean;
+  /** What taking it costs, if known. */
+  fee_msat: number | null;
+  made_here: boolean;
+  /** Where a note of this wallet's stands. */
+  state: BearerState | null;
+  /** The note as read, to take. */
+  text: string;
+}
+
+export type BearerState = "making" | "waiting" | "taking" | "taken_back" | "received" | "claimed" | "failed";
+
+/** A bearer note this wallet made or took (`bearers`, `check_bearers`). */
+export interface BearerItem {
+  id: string;
+  made: boolean;
+  hub: string;
+  amount_msat: number;
+  state: BearerState;
+  /** Only while it waits: it is money. */
+  text: string | null;
+  created_at: number;
+  checked_at: number | null;
+  settled_at: number | null;
+  reason: string | null;
+}
+
+/** What `bearer_scan` made of the text of one scanned frame. */
+export type ScanRead =
+  | { type: "not_a_frame" }
+  | { type: "progress"; percent: number }
+  | { type: "complete"; text: string }
+  | { type: "invalid"; reason: string };
 
 export interface PayQuote {
   hub: string;

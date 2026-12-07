@@ -4,6 +4,7 @@
 // payment pasted is taken.
 
 import { useEffect, useState } from "preact/hooks";
+import { BearerTake, SendMore } from "./bearer";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
@@ -44,6 +45,7 @@ import { AddFirst, NothingYet, TooMuch, TypedAmount } from "./send-short";
 import type {
   Activity,
   Balance,
+  BearerScanned,
   ContractOffer,
   ContractQuote,
   Contract,
@@ -77,6 +79,8 @@ type Step =
   | { at: "address"; address: string }
   | { at: "payout"; quote: PayoutQuote; asked: number | null }
   | { at: "trust"; hub: string }
+  /** A bearer note read: what taking it gives. */
+  | { at: "bearer"; scanned: BearerScanned }
   /** A question, or a failure that has its own page: what to do about it, or leave. */
   | { at: "ask"; title: string; why: string; action: string; act: () => void }
   | { at: "done"; title: string; line: string; waiting?: boolean; handover?: string | null; kept?: boolean; id?: string; code?: string; progress?: Activity };
@@ -243,6 +247,8 @@ export function Send() {
         }
         case "bitcoin":
           return payoutStep(scanned.address, scanned.amount ?? sats, scanned.amount !== null || sats !== null);
+        case "bearer":
+          return setStep({ at: "bearer", scanned });
         case "payment": {
           try {
             const taken = await core.call<Activity>("receive", { payment: pasted, trust: false });
@@ -308,6 +314,7 @@ export function Send() {
 
   // An image pasted into the field or dropped on it: its code read; null, something else dropped.
   const [scanning, setScanning] = useState(false);
+  const [more, setMore] = useState(false);
   const image = useImageTarget(async (file) => {
     setFailure(null);
     const found = file ? await readImage(file) : null;
@@ -379,9 +386,11 @@ export function Send() {
                 }}
               />
             )}
+            {cashOut || intent.own ? null : <Button label="More" kind="text" onClick={() => setMore(true)} testid="send-more" />}
           </Actions>
+          {more ? <SendMore close={() => setMore(false)} /> : null}
           {cashOut ? null : <ContactPicker pick={(c) => setText(c.code)} />}
-          {scanning ? <ScanSheet close={() => setScanning(false)} onText={fromScan} what={cashOut ? "Scan an address" : "Scan"} /> : null}
+          {scanning ? <ScanSheet close={() => setScanning(false)} onText={fromScan} what={cashOut ? "Scan an address" : "Scan"} continuous={!cashOut} /> : null}
         </main>
       );
     case "amount": {
@@ -651,6 +660,8 @@ export function Send() {
           {problem}
         </main>
       );
+    case "bearer":
+      return <BearerTake header={header} scanned={step.scanned} back={back} />;
     case "trust":
       return (
         <main class="page" data-testid="send-trust">

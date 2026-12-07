@@ -187,6 +187,14 @@ Android opens `bitcoin:`, `lightning:` and `licash:` links in Send, read as if p
 
 Files and shared text, as Android's VIEW and SEND intents (`handed.ts`, `Handover.kt`): the manifest's `file_handlers` lets an installed page (Chromium) open `.licash` files, read through `launchQueue`; what the file holds decides, not its name: payment JSON opens Send as if pasted, a tar archive (a wallet backup) is never restored by opening it ("That's a wallet backup: it is never restored by opening it…"), anything else says "Not a Licash file: it holds no payment." Its `share_target` is a GET (`?text=` or `?url=`, taken out of the address as `?link=` is, and opened in Send as pasted text); sharing a file to the page would need a POST, which a static page cannot take without a service worker, so a shared file is not taken. A payment the wallet already holds says "Already received" with Android's words, not an error.
 
+## Bearer notes
+
+A secondary way to send and receive, under Send, "More": money written as a text and a QR code, which needs no address and no payee online. "Send as a bearer note" asks an amount, shows the fee (up to) and says the risk before it is made; "Bearer notes" lists those made or taken, newest first, each with where it stands (Waiting, Claimed by someone, Taken back, Received, Making, Taking, Failed) and its age, and asks the hubs again on opening and on its refresh button (a failed check is said softly and changes nothing).
+
+Whoever has the text or the code can take the money, so the wallet shows it only while the note waits. Until someone takes it, the maker can open a waiting note from the list and "Take back" (asked first); someone having taken it first is said plainly ("Someone already took this bearer note"). Nothing is taken back automatically, there is no amount cap, and a note never expires.
+
+A note too long for one QR code is shown as an animated code, its frames in turn (`bearer_frames`, `bearer_frame_ms`); Send's scanner reads them until the text is whole ("Reading animated code, 40%") and any other code once, as before. Pasted text goes through Send as any payment. A note taken shows what it gives, the hub (asked to be trusted first if it is not one the wallet uses) and is taken on a tap; a note of the wallet's own offers "Take back". A bearer note's line in Activity links to the list.
+
 ## What the 24 words bring back
 
 The wallet's keys. Not its balance at hubs (notes) or what is under way,
