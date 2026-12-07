@@ -11,6 +11,8 @@ const line = (over: Partial<Activity> & Pick<Activity, "id">): Activity => ({
   kind: "received",
   state: "done",
   amount_msat: 1_000_000,
+  // A received line has no fee, as the core makes it (a bearer note taken excepted).
+  fee_msat: 0,
   at: 100,
   ...over,
 });

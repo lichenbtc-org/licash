@@ -347,6 +347,8 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
         } else {
           rows = (
             <>
+              {/* A received line says what came, its fee beside it; the balance rose by the one less the other (everyday.ts `netOf`). */}
+              {a.kind === "received" && !failed && a.fee_msat > 0 ? <Fee label="Fee" fee={a.fee_msat} of={a.amount_msat} testid="fee" /> : null}
               {d?.type === "notes" ? hub("At", d.hub) : null}
               {a.kind === "funded" ? <p class="say">{FUNDED_MEANS}</p> : null}
               {a.kind === "optimized" ? (

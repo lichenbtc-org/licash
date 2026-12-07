@@ -3,7 +3,8 @@
 // the scanner does with what `bearer_scan` made of a frame.
 
 import { failureOf } from "./core";
-import type { Activity, BearerItem, BearerState, Failure, ScanRead } from "./types";
+import { msat, share } from "./format";
+import type { Activity, BearerItem, BearerScanned, BearerState, Failure, ScanRead } from "./types";
 
 /** Said before a bearer note is made, and again where it is shown. Plain: it is money in the open. */
 export const BEARER_WARNING = "Whoever has this note can take the money. Until someone does, you can take it back. It never expires.";
@@ -28,6 +29,44 @@ export function stateWords(item: Pick<BearerItem, "state" | "reason">): string {
   const said = words[item.state];
   return item.state === "failed" && item.reason ? `${said}: ${item.reason}` : said;
 }
+
+/** A fee exactly, as Details says it (`2.173 sat · 9.1%`), so that the preview, the result and the history agree. */
+function exactFee(fee: number, of: number): string {
+  const part = share(fee, of);
+  return fee <= 0 ? "None" : part ? `${msat(fee)} · ${part}` : msat(fee);
+}
+
+/** What the screen that offers to take a note says and does, by what `bearer_scan` read (fee_msat: exactly what taking it charges). */
+export interface TakePlan {
+  /** The fee line's value, `2 sat · 9.1%`; none while the fee is not known. */
+  fee: string | null;
+  /** The one action, with its cost on it. */
+  button: string;
+  /** What is said under the fee, if anything: the fee unknown, or the note not worth taking. */
+  hint: string | null;
+  /** Whether taking it can be tried: not when the fee is all of the note, which the core refuses. */
+  canTake: boolean;
+}
+
+export const NOT_WORTH_TAKING = "Not worth taking: the fee is as much as the note";
+export const FEE_KNOWN_AFTER_TRUST = "The fee is known once the hub is added";
+
+/** The face value stays the headline; the cost is a fee line and on the button. `own`: this wallet's note, taken back. */
+export function takePlan(note: Pick<BearerScanned, "amount_msat" | "fee_msat" | "trusted">, own = false): TakePlan {
+  const base = own ? "Take back" : note.trusted ? "Take" : "Trust this hub and take it";
+  const fee = note.fee_msat;
+  if (fee === null) return { fee: null, button: base, hint: note.trusted ? null : FEE_KNOWN_AFTER_TRUST, canTake: true };
+  const worth = fee < note.amount_msat;
+  return {
+    fee: exactFee(fee, note.amount_msat),
+    button: fee > 0 ? `${base}, ${msat(fee)} fee` : base,
+    hint: worth ? null : NOT_WORTH_TAKING,
+    canTake: worth,
+  };
+}
+
+/** What taking a note cost, said beside its amount in the result; none if it cost nothing. */
+export const takenFee = (taken: Pick<Activity, "amount_msat" | "fee_msat">): string | null => (taken.fee_msat > 0 ? `Fee ${exactFee(taken.fee_msat, taken.amount_msat)}` : null);
 
 /** Whether a note is still out there, to be shown or taken back: only a waiting one with its text. */
 export const isWaiting = (item: Pick<BearerItem, "state" | "text">): boolean => item.state === "waiting" && item.text !== null;

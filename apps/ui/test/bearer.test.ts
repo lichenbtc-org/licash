@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { BEARER_CLAIMED, attemptTake, frameIndex, isWaiting, newestFirst, readFrame, readingWords, stateWords, verdictOf } from "../src/bearer-logic";
+import { arrivedText } from "../src/arrivals";
+import { netOf } from "../src/everyday";
+import { doing } from "../src/home-logic";
+import { BEARER_CLAIMED, FEE_KNOWN_AFTER_TRUST, NOT_WORTH_TAKING, attemptTake, takePlan, takenFee, frameIndex, isWaiting, newestFirst, readFrame, readingWords, stateWords, verdictOf } from "../src/bearer-logic";
 import { TAKE_BEARER, fileWay } from "../src/receive-logic";
 import { sendSub } from "../src/send-logic";
 import { depthOf } from "../src/motion";
 import { parentOf, Router, type HistoryHost } from "../src/router";
-import type { Activity, BearerItem, BearerState } from "../src/types";
+import type { Activity, BearerItem, BearerScanned, BearerState } from "../src/types";
 
 const item = (state: BearerState, over: Partial<BearerItem> = {}): BearerItem => ({
   id: `b-${state}`,
@@ -195,5 +198,57 @@ describe("a file chosen in Receive", () => {
     expect(fileWay("payment")).toBe("payment");
     expect(fileWay("bearer")).toBe("bearer");
     for (const other of ["code", "visit", "bitcoin", "invoice", "lnurl"] as const) expect(fileWay(other)).toBe("other");
+  });
+});
+
+describe("taking a note: the face value stays, the cost is beside it", () => {
+  const note = (over: Partial<Pick<BearerScanned, "amount_msat" | "fee_msat" | "trusted">> = {}) => ({ amount_msat: 22_000, fee_msat: 2_000, trusted: true, ...over });
+
+  test("a known fee is a line and on the button", () => {
+    expect(takePlan(note())).toEqual({ fee: "2 sat · 9.1%", button: "Take, 2 sat fee", hint: null, canTake: true });
+    expect(takePlan(note(), true).button).toBe("Take back, 2 sat fee");
+    expect(takePlan(note({ trusted: false })).button).toBe("Trust this hub and take it, 2 sat fee");
+  });
+
+  test("a fee of a part of a sat is said exactly", () => {
+    expect(takePlan(note({ fee_msat: 2_173 })).button).toBe("Take, 2.173 sat fee");
+    expect(takenFee({ amount_msat: 5_000_000, fee_msat: 2_173 })).toBe("Fee 2.173 sat · 0.043%");
+  });
+
+  test("no fee is plainly none", () => {
+    expect(takePlan(note({ fee_msat: 0 }))).toEqual({ fee: "None", button: "Take", hint: null, canTake: true });
+  });
+
+  test("a hub not added has no fee yet: the button trusts and takes, and says when it is known", () => {
+    expect(takePlan(note({ fee_msat: null, trusted: false }))).toEqual({ fee: null, button: "Trust this hub and take it", hint: FEE_KNOWN_AFTER_TRUST, canTake: true });
+    expect(takePlan(note({ fee_msat: null }), true)).toEqual({ fee: null, button: "Take back", hint: null, canTake: true });
+  });
+
+  test("a fee as large as the note is not worth it, and cannot be tapped", () => {
+    const plan = takePlan(note({ fee_msat: 22_000 }));
+    expect(plan.hint).toBe(NOT_WORTH_TAKING);
+    expect(plan.canTake).toBe(false);
+  });
+
+  test("the result says the fee beside the amount, none for none", () => {
+    expect(takenFee({ amount_msat: 22_000, fee_msat: 2_000 })).toBe("Fee 2 sat · 9.1%");
+    expect(takenFee({ amount_msat: 22_000, fee_msat: 0 })).toBeNull();
+  });
+});
+
+describe("a received line says the note's amount; the balance rose by it less the fee", () => {
+  const taken: Activity = { ...received, id: "p2", amount_msat: 22_000, fee_msat: 2_000 };
+
+  test("netOf is amount less fee for a received line, the amount for any other", () => {
+    expect(netOf(taken)).toBe(20_000);
+    expect(netOf(received)).toBe(990_000);
+    expect(netOf({ ...taken, fee_msat: 50_000 })).toBe(0);
+    expect(netOf({ ...taken, kind: "invoice" })).toBe(22_000);
+  });
+
+  test("what arrived and what is being received count the net", () => {
+    expect(arrivedText([taken])).toBe("Received 20 sat");
+    expect(arrivedText([taken, { ...received, id: "p3", amount_msat: 5_000, fee_msat: 0 }])).toBe("Received 25 sat");
+    expect(doing(taken, false)).toBe("Receiving 20 sat");
   });
 });

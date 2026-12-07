@@ -23,8 +23,8 @@ let a: Page;
 let b: Page;
 /** The text of the first note, which the second wallet takes. */
 let note = "";
-/** What the second wallet gets of the first note (its amount less the fee it was shown). */
-let gets = 0;
+/** What taking the first note cost the second wallet, as its preview said (whole sats, rounded up). */
+let takeFee = 0;
 let aliceFunds = 0;
 /** What the pages said wrong: CSP violations, console errors, uncaught errors. */
 const problems: string[] = [];
@@ -174,7 +174,7 @@ test("3. the list says the note is waiting, and its line in the history is pendi
   await expect(a.getByTestId("activity").first()).toContainText("Bearer note, waiting");
 });
 
-test("4. the second wallet pastes the text, is shown what it gets, and takes it", async () => {
+test("4. the second wallet pastes the text, is shown the note and its fee, and takes it", async () => {
   test.setTimeout(5 * MINUTE);
   const before = await balanceOf(b);
   // The wallet holds nothing: Home's grayed Send leads to the funding guide (home.tsx `canSend`), so Receive's "Take a bearer note" opens Send's paste step.
@@ -185,24 +185,36 @@ test("4. the second wallet pastes the text, is shown what it gets, and takes it"
   await b.getByTestId("continue").click();
   await expect(b.getByTestId("send-bearer")).toBeVisible({ timeout: MINUTE });
   await expect(b.getByTestId("bearer-take-warning")).toBeVisible();
-  const fee = (await b.getByTestId("fee").isVisible()) ? satsIn(await b.getByTestId("fee").textContent()) : 0;
-  gets = satsIn(await b.getByTestId("review-amount").textContent());
-  // The amount less the fee, to the sat.
-  expect(gets).toBeGreaterThan(0);
-  expect(Math.abs(gets - (FIRST - fee))).toBeLessThanOrEqual(1);
-  console.log(`bearer take preview: ${gets} sat after a fee of up to ${fee}`);
+  // The note as it is: its face value, never less the fee, which is a line of its own and on the button.
+  const headline = satsIn(await b.getByTestId("review-amount").textContent());
+  expect(headline).toBe(FIRST);
+  await expect(b.getByTestId("fee")).toBeVisible();
+  takeFee = satsIn(await b.getByTestId("fee").textContent());
+  expect(takeFee).toBeGreaterThan(0);
+  expect(takeFee).toBeLessThan(FIRST);
+  await expect(b.getByTestId("take")).toHaveText(`Take, ${takeFee.toLocaleString("en-US")} sat fee`);
+  console.log(`bearer take preview: ${headline} sat with a fee of ${takeFee}`);
   await b.getByTestId("take").click();
   await expect(b.getByTestId("send-done")).toBeVisible({ timeout: 3 * MINUTE });
   await expect(b.getByTestId("outcome")).toContainText("Received");
+  // The result too says the note's amount, the fee beside it.
+  await expect(b.getByTestId("outcome")).toContainText("5,000 sat");
+  await expect(b.getByTestId("taken-fee")).toContainText("Fee");
   await b.getByTestId("done").click();
   await b.getByRole("button", { name: "Home" }).click();
+  // The balance rose by the amount less the fee (the fee shown is rounded up to a sat).
   await expect
     .poll(async () => (await balanceOf(b)) - before, { timeout: 3 * MINUTE })
-    .toBeGreaterThanOrEqual(gets - 1);
-  expect((await balanceOf(b)) - before).toBeLessThanOrEqual(FIRST);
+    .toBeGreaterThanOrEqual(FIRST - takeFee - 1);
+  expect((await balanceOf(b)) - before).toBeLessThanOrEqual(FIRST - takeFee + 1);
+  // Its line in the history: the note as it is, and its details the fee.
   const line = b.getByTestId("activity").first();
   await expect(line).toContainText("Bearer note");
-  await expect(line).toContainText("+");
+  await expect(line).toContainText("+5,000 sat");
+  await line.click();
+  await expect(b.getByTestId("amount")).toContainText("5,000");
+  await expect(b.getByTestId("fee")).toBeVisible();
+  expect(satsIn(await b.getByTestId("fee").textContent())).toBe(takeFee);
 });
 
 test("5. the first wallet finds its note claimed, and its line is done", async () => {

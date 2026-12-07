@@ -15,6 +15,9 @@ export const isIncoming = (kind: Kind): boolean => INCOMING.includes(kind);
 /** The sign before an amount: none for a swap, `−` for what went out. */
 export const signOf = (kind: Kind): string => (kind === "swap" ? "" : paidOut(kind) ? "−" : "+");
 
+/** What a line added to the balance: a received line (a bearer note taken) says its face value and its fee, so the balance rose by the one less the other. */
+export const netOf = (a: Pick<Activity, "kind" | "amount_msat"> & Partial<Pick<Activity, "fee_msat">>): number => (a.kind === "received" ? Math.max(0, a.amount_msat - (a.fee_msat ?? 0)) : a.amount_msat);
+
 const startOfDay = (seconds: number): number => {
   const d = new Date(seconds * 1000);
   d.setHours(0, 0, 0, 0);

@@ -2,7 +2,7 @@
 // how much of it is protected (Home.kt `Total`, Words.kt `Protection`), and
 // the one line of what is going on (Glance.kt).
 
-import { keyOf } from "./everyday";
+import { keyOf, netOf } from "./everyday";
 import { digits, msat } from "./format";
 import type { Activity, Balance, Connection, Contract, Scan, TorStatus } from "./types";
 
@@ -93,7 +93,7 @@ export type Glance =
   | { type: "behind"; text: string; reason: string };
 
 /** What a payment under way is doing, with its amount (Glance.kt `doing`). */
-export function doing(a: Pick<Activity, "kind" | "amount_msat">, coming: boolean): string {
+export function doing(a: Pick<Activity, "kind" | "amount_msat"> & Partial<Pick<Activity, "fee_msat">>, coming: boolean): string {
   if (coming) return `Receiving ${msat(a.amount_msat)}`;
   switch (a.kind) {
     case "sent":
@@ -102,6 +102,7 @@ export function doing(a: Pick<Activity, "kind" | "amount_msat">, coming: boolean
     case "sent_onchain":
       return `Sending ${msat(a.amount_msat)}`;
     case "received":
+      return `Receiving ${msat(netOf(a))}`;
     case "invoice":
     case "moved":
     case "funded":

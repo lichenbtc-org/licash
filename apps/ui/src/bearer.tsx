@@ -10,10 +10,10 @@ import { useAnswer, useCore } from "./app";
 import { failureOf } from "./core";
 import { keyOf } from "./everyday";
 import { FeeLine } from "./fee-sheet";
-import { feeOf, msat, msatOf, shortHost, ago } from "./format";
+import { msat, msatOf, shortHost, ago } from "./format";
 import { Icon } from "./icons";
 import { Actions, AmountField, Button, Copy, Entry, Figures, Group, Host, Line, Outcome, Problem, Qr, Sheet, TopBar } from "./parts";
-import { BEARER_CLAIMED, BEARER_WARNING, attemptTake, frameIndex, isWaiting, newestFirst, stateWords } from "./bearer-logic";
+import { BEARER_CLAIMED, BEARER_WARNING, attemptTake, frameIndex, isWaiting, newestFirst, stateWords, takePlan, takenFee } from "./bearer-logic";
 import { useRouter } from "./router";
 import { explain, payingUpTo } from "./send-logic";
 import type { Activity, BearerItem, BearerScanned, Failure, Hub } from "./types";
@@ -292,7 +292,7 @@ function WaitingSheet(props: { item: BearerItem; close: () => void; changed: () 
   if (back) {
     return (
       <Sheet title="Bearer note" close={props.close}>
-        <Outcome mark="done" title="Taken back" line={msat(back.taken.amount_msat)} cheer>
+        <Outcome mark="done" title="Taken back" line={msat(back.taken.amount_msat)} detail={takenFee(back.taken) ? <p class="quiet center" data-testid="taken-fee">{takenFee(back.taken)}</p> : null} cheer>
           <Button label="Done" onClick={props.close} testid="done" />
         </Outcome>
       </Sheet>
@@ -331,8 +331,7 @@ export function BearerTake(props: { header: preact.JSX.Element; scanned: BearerS
   const s = props.scanned;
   const [result, setResult] = useState<{ title: string; taken: Activity } | "claimed" | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const fee = s.fee_msat;
-  const gets = Math.max(0, s.amount_msat - (fee ?? 0));
+  const plan = takePlan(s, s.made_here);
   const run = (title: string, call: () => Promise<Activity>) => async () => {
     setFailure(null);
     const took = await attemptTake(call);
@@ -354,10 +353,11 @@ export function BearerTake(props: { header: preact.JSX.Element; scanned: BearerS
   }
   if (result) {
     const { title, taken } = result;
+    const cost = takenFee(taken);
     return (
       <main class="page" data-testid="send-done">
         {props.header}
-        <Outcome mark="done" title={title} line={msat(taken.amount_msat)} cheer>
+        <Outcome mark="done" title={title} line={msat(taken.amount_msat)} detail={cost ? <p class="quiet center" data-testid="taken-fee">{cost}</p> : null} cheer>
           <Button label="Done" onClick={props.back} testid="done" />
           <Button label="See progress" kind="quiet" onClick={() => router.replace({ page: "details", sub: keyOf(taken) })} testid="see-progress" />
         </Outcome>
@@ -372,9 +372,10 @@ export function BearerTake(props: { header: preact.JSX.Element; scanned: BearerS
         <Outcome
           mark="ask"
           title="This is your own bearer note"
+          detail={waiting && (plan.fee !== null || plan.hint) ? <p class="quiet center wrap" data-testid="take-hint">{plan.hint ?? `Fee to take it back: ${plan.fee}`}</p> : null}
           line={waiting ? `${msat(s.amount_msat)}, still waiting. You can take it back.` : `${msat(s.amount_msat)}: ${s.state ? stateWords({ state: s.state, reason: null }).toLowerCase() : "not waiting"}.`}
         >
-          {waiting ? <Button label="Take back" onClick={takeBack} testid="take-back" /> : null}
+          {waiting ? <Button label={plan.button} onClick={takeBack} disabled={!plan.canTake} testid="take-back" /> : null}
           <Button label={waiting ? "Cancel" : "Done"} kind={waiting ? "quiet" : "primary"} onClick={props.back} testid="cancel" />
         </Outcome>
         {failure ? <Problem title="Couldn't take it back" failure={failure} /> : null}
@@ -384,8 +385,7 @@ export function BearerTake(props: { header: preact.JSX.Element; scanned: BearerS
   return (
     <main class="page" data-testid="send-bearer">
       {props.header}
-      <Figures msat={gets} testid="review-amount" />
-      <p class="quiet center" data-testid="bearer-gets">You get</p>
+      <Figures msat={s.amount_msat} testid="review-amount" />
       {!s.trusted ? (
         <p class="quiet center wrap" data-testid="not-added">
           At {shortHost(s.hub)}, a hub you have not added
@@ -393,14 +393,15 @@ export function BearerTake(props: { header: preact.JSX.Element; scanned: BearerS
       ) : null}
       <Group>
         <Line label="Hub" value={<Host url={s.hub} />} testid="hub" />
-        {fee !== null ? <Line label="Fee" value={fee === 0 ? "None" : feeOf(fee, s.amount_msat)} testid="fee" /> : null}
+        {plan.fee !== null ? <Line label="Fee to take it" value={plan.fee} testid="fee" /> : null}
       </Group>
+      {plan.hint ? <p class="quiet center wrap" data-testid="take-hint">{plan.hint}</p> : null}
       <p class="line-text center wrap" data-testid="bearer-take-warning">
         Once taken, this note is yours alone: anyone else holding a copy can no longer take it.
       </p>
       {failure ? <Problem title="Couldn't take it" failure={failure} /> : null}
       <Actions follow>
-        <Button label={s.trusted ? "Take" : "Trust this hub and take it"} onClick={take(!s.trusted)} testid="take" />
+        <Button label={plan.button} onClick={take(!s.trusted)} disabled={!plan.canTake} testid="take" />
         <Button label="Cancel" kind="quiet" onClick={props.back} testid="cancel" />
       </Actions>
     </main>

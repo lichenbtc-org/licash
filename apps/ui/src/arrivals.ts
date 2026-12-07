@@ -6,7 +6,7 @@
 // then is old. A line is told once, by its `kind:id`, however often the
 // history is read again (a rescan finding the same coin, a reload).
 
-import { keyOf } from "./everyday";
+import { keyOf, netOf } from "./everyday";
 import { msat } from "./format";
 import type { Activity } from "./types";
 
@@ -51,7 +51,7 @@ export function arrivalsSince(seen: ReadonlySet<string> | null, history: readonl
   return seen === null ? { seen: next, arrived: [], coming: [] } : { seen: next, arrived, coming };
 }
 
-const total = (lines: readonly Activity[]) => lines.reduce((sum, a) => sum + a.amount_msat, 0);
+const total = (lines: readonly Activity[]) => lines.reduce((sum, a) => sum + netOf(a), 0);
 
 /** What is said of money in, Android's words: `Received 1,000 sat`, or `1,000 sat arrived onchain` for coins alone. Amount only, no names or notes. */
 export function arrivedText(lines: readonly Activity[]): string {
