@@ -161,5 +161,9 @@ export function receivedBy(address: string): number {
 
 /** The stack's Bitcoin Core as `host:port` of the JSON-RPC, as the host reaches it. */
 export function coreRpc(): string {
-  return compose(["port", "bitcoind", "18443"]).trim().replace(/^0\.0\.0\.0/, "127.0.0.1");
+  // Asked of Docker once: a `docker compose port` takes a good part of a second, blocking the test's process, and
+  // the Esplora stand-in asks for each call to Core (a file of filters is two calls a block).
+  rpcAddress ??= compose(["port", "bitcoind", "18443"]).trim().replace(/^0\.0\.0\.0/, "127.0.0.1");
+  return rpcAddress;
 }
+let rpcAddress: string | undefined;
