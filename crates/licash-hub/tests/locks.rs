@@ -1765,6 +1765,134 @@ fn a_refundable_lock_is_met_by_its_expiry_not_another_locks_preimage() {
     assert!(!found.iter().any(preimage));
 }
 
+/// The claimant's own timed lock, signed over her own note, naming
+/// `terms`, with the refund of it claimed: never given to the hub, so not
+/// in its `locks`. After a reproducer by Argus (F-401).
+fn fabricated(files: &Files, hub: &Hub, terms: TimedTerms) -> licash::claim::UnsignedClaim {
+    use licash::claim::{Context, Item, Parts, Source, UnsignedClaim};
+
+    let l = standard(files, hub, terms.clone());
+    let input = l.input.message().identifier().unwrap();
+    let items = vec![Item::Pending {
+        message: l.refund[0].message().clone(),
+        source: l.id(),
+        branch: Branch::Refund,
+        index: 0,
+        blinding: *l.refund[0].blinding(),
+        preimage: None,
+    }];
+    let sources = vec![Source::OwnInputs {
+        id: l.id(),
+        inputs: vec![input],
+        terms,
+    }];
+    let mut authorizations = vec![l.refund[0].message().clone(), l.input.message().clone()];
+    authorizations.sort_by_key(|m| m.identifier().unwrap());
+    let context = Context {
+        base: [0x11; 32],
+        deposit: [0x22; 36],
+        cap: 64,
+    };
+    let parts = Parts {
+        items,
+        sources,
+        activations: vec![],
+        authorizations,
+    };
+    UnsignedClaim::new(context, &issuer(files).1, 4, parts, 16).unwrap()
+}
+
+/// A claim names a lock the hub never admitted, of the hash another lock
+/// was paid with: the preimage of that one is not cited against it, whatever
+/// makes the hub unable to refund it (a checkpoint it does not know, one
+/// unexpired, another profile), as it never paid it and the preimage may
+/// not be public. The lock admitted and paid is still met by its preimage,
+/// and one not admitted that expired at a checkpoint known by its expiry.
+/// After a reproducer by Argus (F-401); fails before the fix at the
+/// unknown checkpoint, where the preimage was cited.
+#[test]
+fn a_lock_the_hub_never_admitted_is_not_met_by_another_locks_preimage() {
+    use licash::{
+        claim::{Context, Item, Parts, Source, UnsignedClaim},
+        recovery::Evidence,
+    };
+
+    let (files, hub, chain) = setup(policy());
+    let (_, keyset) = issuer(&files);
+    // The hub pays a lock of its own for the hash: its preimage is kept.
+    let paid = standard(&files, &hub, terms(&hub, chain.height() + 5, 1));
+    let certificate = hub.lock(&paid.signed, &paid.notes).unwrap();
+    hub.settle(&paid.id(), &SECRET).unwrap();
+    assert_eq!(hub.locked(&paid.id()).unwrap().preimage, Some(SECRET));
+
+    let known = chain.checkpoint(0).commitment();
+    assert!(hub.checkpoint_named(&known).unwrap().is_some());
+    let unknown = [0x5a; 32];
+    assert!(hub.checkpoint_named(&unknown).unwrap().is_none());
+    let named = |profile, checkpoint, expiry, depth| {
+        TimedTerms::new(profile, checkpoint, expiry, depth, lock_hash(&SECRET)).unwrap()
+    };
+    let regtest = ChainProfile::Core30DefaultRegtest;
+    let cases = [
+        ("unknown checkpoint", named(regtest, unknown, 4, 3)),
+        ("unexpired", named(regtest, known, chain.height() + 20, 3)),
+        (
+            "another profile",
+            named(ChainProfile::Core30Signet, known, 4, 3),
+        ),
+    ];
+    for (why, terms) in cases {
+        let claim = fabricated(&files, &hub, terms);
+        let source = claim.parts().sources[0].id();
+        assert!(hub.locked(&source).is_err(), "{why}: never admitted");
+        let found = hub.found(&claim).unwrap();
+        assert_eq!(found.unread, Vec::<String>::new(), "{why}");
+        assert!(
+            !found
+                .evidence
+                .iter()
+                .any(|e| matches!(e, Evidence::PayPreimage { .. })),
+            "{why}: a preimage is cited against a lock never admitted"
+        );
+    }
+
+    // Control: a known checkpoint, the lock expired at depth: its expiry.
+    let claim = fabricated(&files, &hub, named(regtest, known, 4, 3));
+    let source = claim.parts().sources[0].id();
+    let found = hub.found(&claim).unwrap();
+    let [Evidence::Expired { source: cited }] = &found.evidence[..] else {
+        panic!("not an expiry alone: {}", found.evidence.len());
+    };
+    assert_eq!(*cited, source);
+
+    // Control: the lock admitted and paid is met by its preimage.
+    let message = paid.pay[0].message().clone();
+    let context = Context {
+        base: [7; 32],
+        deposit: [8; 36],
+        cap: 1_000,
+    };
+    let parts = Parts {
+        items: vec![Item::Pending {
+            message: message.clone(),
+            source: paid.id(),
+            branch: Branch::Pay,
+            index: 0,
+            blinding: *paid.pay[0].blinding(),
+            preimage: Some(SECRET),
+        }],
+        sources: vec![Source::Admitted(certificate)],
+        activations: vec![],
+        authorizations: vec![message],
+    };
+    let claim = UnsignedClaim::new(context, &keyset, 1, parts, 16).unwrap();
+    let found = hub.evidence(&claim).unwrap();
+    assert!(found
+        .iter()
+        .any(|e| matches!(e, Evidence::PayPreimage { source, preimage }
+            if *source == paid.id() && *preimage == SECRET)));
+}
+
 #[test]
 fn minted_notes_pay_their_address_once_within_the_bound() {
     let (files, hub, chain) = setup(policy());

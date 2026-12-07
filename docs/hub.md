@@ -899,7 +899,11 @@ cites its expiry if it would refund it now (expired at depth, unactivated
 on every block scanned, no payment under way), else a preimage of its hash
 it saw, else its expiry: a preimage another lock of the same hash was paid
 with, or one activated only after the lock expired, is not cited against a
-lock that expired unactivated. A candidate its statement
+lock that expired unactivated. Nor is any preimage cited against a lock the
+hub never admitted (one a claim names with a checkpoint it does not know,
+or whose expiry has not come, or on another profile): it was never paid by
+the hub, so its hash's preimage, which may not be public, is not shown for
+it, and only its expiry is cited, if the statement takes it. A candidate its statement
 refuses, or that voids nothing but items not valid anyway, is left out
 alone, and the others cited. So that each spend is one it can cite, the
 hub releases and locks none of more than 64 notes or whose evidence (its

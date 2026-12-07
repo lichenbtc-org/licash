@@ -48,7 +48,8 @@ impl Hub {
     /// it on: the preimage of a lock paid, the expiry of one refunded, of
     /// one unsettled its expiry if the hub would refund it now (expired at
     /// depth unactivated on every block scanned, no payment under way),
-    /// else the preimage if the hub saw it, else its expiry, which the
+    /// else the preimage if the hub saw it, else its expiry (never the
+    /// preimage of a lock the hub never admitted), which the
     /// statement checks against the chain (a v3 contract's only: under
     /// v4 a Pay without an activation is owed nothing, and the statement
     /// refuses an expiry, so the dispute drops it). Ordered by proposal, then
@@ -91,17 +92,23 @@ impl Hub {
                     continue;
                 };
                 let id = source.id();
-                let settled: Option<String> = c
+                let admitted: Option<Option<String>> = c
                     .query_row(
                         "SELECT settled FROM locks WHERE id = ?1",
                         [id.as_bytes()],
                         |r| r.get(0),
                     )
-                    .optional()?
-                    .flatten();
-                // Unsettled and refundable now, its preimage is another
-                // lock's of its hash, or came after its expiry: as refunded.
-                let seen = if settled.is_none() && crate::locks::refundable(c, &id, terms)? {
+                    .optional()?;
+                let is_admitted = admitted.is_some();
+                let settled = admitted.flatten();
+                // A lock the hub never admitted was never paid by it: no
+                // preimage is cited against it, which may be another
+                // lock's of its hash, not public. Unsettled and refundable
+                // now, its preimage is another lock's of its hash, or came
+                // after its expiry: as refunded.
+                let seen = if !is_admitted
+                    || (settled.is_none() && crate::locks::refundable(c, &id, terms)?)
+                {
                     None
                 } else {
                     preimage(c, terms.hash())?
@@ -255,9 +262,10 @@ impl Hub {
 /// none) with `seen` the preimage of its hash the hub saw, if any: the
 /// branch the hub did not pay. A lock refunded may share its hash with
 /// one activated, or be activated after its expiry: its preimage is never
-/// cited, nor that of one unsettled the hub would refund now, which
-/// [`Hub::found`] passes as unseen. One paid without a preimage known has
-/// nothing against it.
+/// cited, nor that of one unsettled the hub would refund now, nor that of
+/// one the hub never admitted (no row in `locks`), which [`Hub::found`]
+/// passes as unseen. One paid without a preimage known has nothing against
+/// it.
 fn against_timed(
     id: ProposalId,
     settled: Option<&str>,
