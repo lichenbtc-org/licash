@@ -18,6 +18,8 @@ licash = { path = "../../../crates/licash" }
 licash-api = { path = "../../../crates/licash-api" }
 licash-blockdn = { path = "../../../crates/licash-blockdn" }
 licash-wallet = { path = "../../../crates/licash-wallet" }
+# What a node's refusal of a broadcast says, as the native apps read it.
+licash-onchain = { path = "../../../crates/licash-onchain" }
 # The Nostr protocol alone (announcements, mailboxes): the relays are reached
 # over the browser's WebSocket (src/relay.rs).
 licash-nostr = { path = "../../nostr", default-features = false }

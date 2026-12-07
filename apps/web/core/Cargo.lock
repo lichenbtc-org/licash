@@ -1646,6 +1646,7 @@ dependencies = [
  "licash-contracts",
  "licash-mobile",
  "licash-nostr",
+ "licash-onchain",
  "licash-wallet",
  "nostr",
  "rand_core 0.6.4",

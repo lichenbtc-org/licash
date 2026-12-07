@@ -217,24 +217,6 @@ pub struct Unspent {
     pub height: u32,
 }
 
-/// What a node answers of a transaction it already has.
-const KNOWN: [&str; 3] = [
-    "txn-already-known",
-    "txn-already-in-mempool",
-    "already in utxo set",
-];
-
-/// Whether a node's refusal of a transaction says it has it already: by
-/// its message, or by the code of a transaction in the chain already, -27,
-/// which mempool's backend relays alone (`{"code":-27}`) and nodes word
-/// differently from version to version.
-fn known(refusal: &str) -> bool {
-    let refusal = refusal.replace('\\', "");
-    KNOWN.iter().any(|known| refusal.contains(known))
-        || refusal.contains("\"code\":-27")
-        || refusal.ends_with("(-27)")
-}
-
 /// Transactions per page of an Esplora block's.
 const ESPLORA_PAGE: usize = 25;
 
@@ -600,7 +582,7 @@ impl Source {
             }
         };
         match refused {
-            Some(e) if !known(&e) => bail!("broadcast: {e}"),
+            Some(e) if !licash_onchain::already_had(&e) => bail!("broadcast: {e}"),
             _ => Ok(tx.compute_txid()),
         }
     }

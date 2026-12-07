@@ -73,14 +73,6 @@ const MAX_SHORT: usize = 1 << 20;
 /// bound being 50.
 const MAX_MEMPOOL: usize = 50;
 
-/// What a refusal of a transaction says when the source has it already.
-const KNOWN: [&str; 4] = [
-    "already in block chain",
-    "already known",
-    "txn-already-in-mempool",
-    "already in the mempool",
-];
-
 /// `url` as the base of an Esplora's API: `esplora+` as the desktop app
 /// names one is optional; http or https, with no credentials.
 pub fn base(url: &str) -> Result<String, String> {
@@ -448,7 +440,7 @@ impl<W: Wire> Esplora<W> {
             return Ok(());
         }
         let said = String::from_utf8_lossy(&answer.body).into_owned();
-        if KNOWN.iter().any(|known| said.contains(known)) {
+        if licash_onchain::already_had(&said) {
             return Ok(());
         }
         let said: String = said.chars().take(200).collect();
@@ -666,6 +658,8 @@ pub mod tests {
         pub estimates: Arc<Mutex<Option<String>>>,
         /// Whether a broadcast cannot be made.
         pub offline: Arc<std::sync::atomic::AtomicBool>,
+        /// What a broadcast is refused with (an HTTP 400), if it is.
+        pub refusal: Arc<Mutex<Option<String>>>,
     }
 
     /// Where the fake block-dn server's base is.
@@ -733,6 +727,7 @@ pub mod tests {
                 bytes: Arc::default(),
                 estimates: Arc::default(),
                 offline: Arc::default(),
+                refusal: Arc::default(),
             }
         }
 
@@ -1021,16 +1016,16 @@ pub mod tests {
         ) -> impl Future<Output = Result<Response, String>> + Send {
             let posted = self.posted.clone();
             let offline = self.offline.clone();
+            let refusal = self.refusal.lock().unwrap().clone();
             async move {
                 if offline.load(Ordering::SeqCst) {
                     return Err("no network".to_owned());
                 }
                 posted.lock().unwrap().push(body.clone());
-                if body == "known" {
+                if let Some(refusal) = refusal {
                     return Ok(Response {
                         status: 400,
-                        body: b"sendrawtransaction RPC error: Transaction already in block chain"
-                            .to_vec(),
+                        body: refusal.into_bytes(),
                     });
                 }
                 Ok(Response {
@@ -1228,16 +1223,24 @@ pub mod tests {
         let tx = paying(&ScriptBuf::new(), 1, 1);
         chain.broadcast(&tx).await.unwrap();
         assert_eq!(fake.posted.lock().unwrap()[0], hex::encode(serialize(&tx)));
-        let known = Fake::new(Chain::new(2));
-        // The fake says it has the transaction when its hex is `known`.
-        let refusal = esplora(&known)
-            .wire
-            .post_text("x", "known".into())
-            .await
-            .unwrap();
-        assert_eq!(refusal.status, 400);
-        assert!(KNOWN
-            .iter()
-            .any(|k| String::from_utf8_lossy(&refusal.body).contains(k)));
+        // Had already, in its mempool or its chain, however it says so: as
+        // Mutinynet's Esplora does of one confirmed since, its node's code.
+        for had in [
+            r#"sendrawtransaction RPC error: {"code":-27,"message":"Transaction outputs already in utxo set"}"#,
+            "sendrawtransaction RPC error: Transaction already in block chain",
+            r#"sendrawtransaction RPC error: {"code":-26,"message":"txn-already-in-mempool"}"#,
+        ] {
+            *fake.refusal.lock().unwrap() = Some(had.into());
+            assert_eq!(chain.broadcast(&tx).await, Ok(()), "{had}");
+        }
+        // Refused: a failure, with why.
+        let refused =
+            r#"sendrawtransaction RPC error: {"code":-26,"message":"min relay fee not met"}"#;
+        *fake.refusal.lock().unwrap() = Some(refused.into());
+        let said = chain.broadcast(&tx).await.unwrap_err();
+        assert!(
+            said.contains("HTTP 400") && said.contains("min relay fee not met"),
+            "{said}"
+        );
     }
 }
