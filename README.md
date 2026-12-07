@@ -103,6 +103,10 @@ Security problems go privately, see [SECURITY.md](SECURITY.md).
   Run `prek install` to get the Git hooks, which run CI's fmt, lockfile,
   clippy and rustdoc checks (`scripts/check`), see [AGENTS.md](AGENTS.md).
 
+## Community
+
+- Telegram group: <https://t.me/+IGGbPEownwg1NjE0>
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
