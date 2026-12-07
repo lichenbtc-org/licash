@@ -53,12 +53,13 @@ internal fun fitting(q: ContractQuote): List<DepositCoin> {
 /**
  * The protection offered for what was paid on Bitcoin ([org.licash.wallet.Ui.offer]),
  * in a sheet ([Offered]). None if no coin is taken whole by a contract
- * within its hub's range.
+ * within its hub's range. Opened for one `coin` (`txid:vout`, from its
+ * sheet) it is not unasked, so it is only closed, never declined.
  */
 @Composable
-internal fun OfferSheet(engine: Engine, q: ContractQuote, ready: Boolean, dismiss: () -> Unit) {
+internal fun OfferSheet(engine: Engine, q: ContractQuote, ready: Boolean, coin: String? = null, dismiss: () -> Unit) {
     if (fitting(q).isEmpty()) return
-    Sheet("Open a contract with it", dismiss) { Offered(engine, q, ready, done = dismiss) }
+    Sheet("Open a contract with it", dismiss) { Offered(engine, q, ready, done = dismiss, coin = coin) }
 }
 
 /**
@@ -73,6 +74,7 @@ internal fun Offered(
     q: ContractQuote,
     ready: Boolean,
     verb: String = "Add",
+    coin: String? = null,
     done: () -> Unit,
 ) {
     val range = q.range ?: return
@@ -95,9 +97,12 @@ internal fun Offered(
             done()
             engine.openContract(q.hub, price, chosen)
         },
-        decline = {
-            engine.declineOffer(q)
-            done()
+        initial = coin,
+        decline = if (coin != null) null else {
+            {
+                engine.declineOffer(q)
+                done()
+            }
         },
     )
 }
@@ -479,6 +484,8 @@ internal fun Choosing(
     // Paying with her balance: asked, and refused if it was.
     asking: Boolean = false,
     refused: Refused? = null,
+    // The coin (`txid:vout`) paying it at first, if she came with one in mind: the smallest that fits otherwise.
+    initial: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val download = android.text.format.Formatter.formatShortFileSize(LocalContext.current, q.download.toLong())
@@ -487,7 +494,7 @@ internal fun Choosing(
     // The coins a contract of her part takes whole, the smallest first: it
     // at first, or once the one chosen is not.
     val payers = coins.filter { fitAt(q, range, blocks, it) != null }.sortedBy { it.value }
-    var chosenCoin by remember(q) { mutableStateOf<DepositCoin?>(null) }
+    var chosenCoin by remember(q) { mutableStateOf(initial?.let { o -> coins.find { it.outpoint == o } }) }
     val coin = chosenCoin?.takeIf { it in payers } ?: payers.firstOrNull()
     // The cover asked, past her part the hub's at its interest: as she
     // chose it, else as her intent sizes it.

@@ -65,6 +65,7 @@ import org.licash.core.LnurlPay
 import org.licash.core.PayQuote
 import org.licash.core.PayoutQuote
 import org.licash.core.Scanned
+import org.licash.core.SendableCoin
 import org.licash.core.State
 import org.licash.core.usualFeeMsat
 import org.licash.wallet.ALREADY_RECEIVED
@@ -204,6 +205,15 @@ fun Send(
         OfferSheet(engine, offer, !behind(ui)) {
             protecting = false
             back()
+        }
+    }
+    // Moving a coin without protection, the one she chooses of those held.
+    var movingCoin by remember { mutableStateOf(false) }
+    var heldCoins by remember { mutableStateOf<List<SendableCoin>>(emptyList()) }
+    if (movingCoin && heldCoins.isNotEmpty()) {
+        MoveCoinSheet(engine, heldCoins, dismiss = { movingCoin = false }) {
+            movingCoin = false
+            step = Step.Adding(it.amountMsat)
         }
     }
     // This wallet's own address, once cashing out to it.
@@ -661,6 +671,7 @@ fun Send(
                             is Step.Failed -> Ask(s.title, s.why, "Try again", { step = Step.Looking }, back, failed = true)
                             is Step.AddFirst -> {
                                 LaunchedEffect(s) { if (ui.offer == null && s.addable) quoted = engine.protectable() }
+                                LaunchedEffect(s, ui.balance) { heldCoins = engine.sendableCoins().getOrDefault(emptyList()) }
                                 // Protected first where a hub takes a coin, as on the page for what is onchain.
                                 val protectable = offer != null && fitting(offer).isNotEmpty()
                                 Outcome(
@@ -680,16 +691,9 @@ fun Send(
                                         BigButton(
                                             if (protectable) "Move without protection" else "Move to Licash",
                                             Modifier.fillMaxWidth().testTag("add-to-balance"),
+                                            enabled = heldCoins.isNotEmpty(),
                                             quiet = protectable,
-                                        ) {
-                                            step = Step.Busy
-                                            scope.launch {
-                                                step = engine.moveLargest().fold(
-                                                    { Step.Adding(it.amountMsat) },
-                                                    { Step.Failed(explain(it), "Couldn't add it") },
-                                                )
-                                            }
-                                        }
+                                        ) { movingCoin = true }
                                         Spacer(Modifier.height(12.dp))
                                     }
                                     // A vault first: adding without one is there, folded.
@@ -748,8 +752,8 @@ internal fun notEnough(notes: ULong): String = if (notes > 0uL) "Not enough in y
 internal fun addFirst(addable: Boolean, offered: Boolean): String = when {
     !addable -> "You pay from your balance, and your bitcoin is still on its way to it. Try again once it has arrived."
     offered -> "You pay from your balance. Open a contract with your bitcoin: protect it first, and it joins your " +
-        "balance covered by a contract at your hub, for a fee. Moving it without protection is under More."
-    else -> "You pay from your balance. Move your largest coin to Licash now, held at your hub without protection."
+        "balance covered by a contract at your hub, for a fee. Moving a coin without protection is under More."
+    else -> "You pay from your balance. Move a coin to Licash now, held at your hub without protection."
 }
 
 /** A coin being added to the balance, before it can be paid with. */

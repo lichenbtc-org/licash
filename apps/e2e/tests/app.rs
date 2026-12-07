@@ -210,20 +210,26 @@ async fn settle(eco: &Eco, phone: &Phone, moves: usize) -> anyhow::Result<()> {
 }
 
 /// What was paid on Bitcoin, once found there, added to the balance with
-/// no protection, as its owner asks once warned: nothing moves by itself.
+/// no protection, as its owner asks from its coin's sheet, once warned:
+/// nothing moves by itself.
 async fn move_in(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     on_bitcoin(phone).await?;
     until("the payment found on Bitcoin", 300, || async {
         mine(eco).await?;
-        Ok(phone.views().await?.into_iter().find(|v| v.id == "move-in"))
+        Ok(phone
+            .views()
+            .await?
+            .into_iter()
+            .find(|v| v.id == "coin-row"))
     })
     .await?;
     ensure!(
         !phone.has("moving").await?,
         "what was paid on Bitcoin moved in by itself"
     );
+    phone.tap_id("coin-row").await?;
     phone.tap_id("move-in").await?;
-    phone.wait("Not protected", 10).await?;
+    phone.by_id("move-coin", 10).await?;
     phone.tap_id("move-in-anyway").await?;
     phone.gone("move-in-anyway", 30).await?;
     phone.back_past_sheet_to("onchain").await?;
@@ -1949,7 +1955,8 @@ async fn cashed_out(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     phone.by_id("kept", 10).await?;
     // The provider able to take it back in at hub1.
     eco.stock_at(eco.hub(1), cashed + 1_000).await?;
-    // Asked to, once warned: moved in, none left on Bitcoin.
+    // Asked to from its coin's sheet, once warned: moved in, none left on Bitcoin.
+    phone.tap_id("coin-row").await?;
     phone.tap_id("move-in").await?;
     phone.tap_id("move-in-anyway").await?;
     // The sheet stays while it is done, and hides the page behind it: none
@@ -2045,12 +2052,21 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     // leads to the guide asked for, not to the offer). Moved in all the
     // same, unprotected.
     on_bitcoin(phone).await?;
+    // From its coin's sheet, which shows the offer once it is quoted, the
+    // coin being in a block.
+    until("the coin found on Bitcoin", 300, || async {
+        mine(eco).await?;
+        Ok(phone.has("coin-row").await?.then_some(()))
+    })
+    .await?;
+    phone.tap_id("coin-row").await?;
     until("protection offered for 100000", 300, || async {
         mine(eco).await?;
         Ok(phone.has("offer-protect").await?.then_some(()))
     })
     .await?;
-    phone.back_to("onchain").await?;
+    // The sheet closed, then the page left.
+    phone.back_past_sheet_to("onchain").await?;
     phone.back_to("receive").await?;
     move_in(eco, phone).await?;
     until("100000 moved into the balance", 300, || async {

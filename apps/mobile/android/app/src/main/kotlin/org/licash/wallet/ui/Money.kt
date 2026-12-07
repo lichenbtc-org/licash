@@ -275,27 +275,19 @@ private fun Share(icon: ImageVector, tint: Color, label: String, amount: ULong, 
 }
 
 /**
- * What is held on Bitcoin, by where it stands, and what is on its way: to
- * protect, as offered ([Ui.offer]), or to add to the balance unprotected,
- * once warned.
+ * What is held on Bitcoin, by where it stands, and what is on its way, and
+ * its coins: each opens a sheet ([CoinSheet]) to protect it, send it or move
+ * it to the balance unprotected.
  */
 @Composable
 private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
     val b = ui.balance
-    val scope = rememberCoroutineScope()
     // Coins on their way: whole sat, as on Bitcoin.
     val coming = ui.incoming.sumOf { it.amountMsat } / MSAT_PER_SAT
-    var choosing by remember { mutableStateOf(false) }
-    var warned by remember { mutableStateOf(false) }
-    // The coins that can be sent whole: one tapped is sent from a sheet.
+    // The coins that can be sent whole: each opens its sheet (a contract, sending, moving).
     var coins by remember { mutableStateOf<List<SendableCoin>>(emptyList()) }
-    var sendingCoin by remember { mutableStateOf<SendableCoin?>(null) }
+    var openCoin by remember { mutableStateOf<SendableCoin?>(null) }
     LaunchedEffect(ui.balance, ui.history) { engine.sendableCoins().onSuccess { coins = it } }
-    // Adding without protection, once confirmed: the sheet stays while it is done.
-    var adding by remember { mutableStateOf(false) }
-    var addError by remember { mutableStateOf<String?>(null) }
-    val feel = rememberFeel()
-    val addWait = rememberWait(adding)
     Text(
         sat(b.onchain + b.moving + b.opening),
         modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
@@ -321,86 +313,15 @@ private fun OnBitcoin(engine: Engine, ui: Ui, go: (String?) -> Unit) {
             coins.forEachIndexed { i, coin ->
                 if (i > 0) Divider()
                 val row = coinRow(coin)
-                Entry(row.title, sub = row.sub, tag = "coin-row", onClick = { sendingCoin = coin })
+                Entry(row.title, sub = row.sub, tag = "coin-row", onClick = { openCoin = coin })
             }
         }
     }
-    sendingCoin?.let { SendCoinSheet(engine, it) { sendingCoin = null } }
-    val offer = ui.offer?.takeIf { ui.opening == null }
-    if (offer != null) {
-        Spacer(Modifier.height(20.dp))
-        BigButton("Open a contract with it", Modifier.fillMaxWidth().testTag("offer-protect")) { choosing = true }
-    } else if (b.onchain > 0uL && ui.opening == null) {
-        // None offered: why, as far as the wallet found, and each hub's own page says what
-        // protecting costs and what it takes there.
-        Spacer(Modifier.height(16.dp))
-        Text(
-            notOffered(ui.noOffer),
-            modifier = Modifier.padding(horizontal = 4.dp).testTag("not-offered"),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        val hubs = ui.hubs.filter { it.contracts != null }
-        if (hubs.isNotEmpty()) {
-            Group("Protect at") {
-                hubs.forEachIndexed { i, hub ->
-                    if (i > 0) Divider()
-                    Entry(engine.called(hub.url), sub = SEE_VAULT, tag = "protect-at", onClick = { go(hub.url) })
-                }
-            }
-        }
-    }
-    if (b.onchain > 0uL && b.moving == 0uL) {
-        Spacer(Modifier.height(if (offer != null) 8.dp else 20.dp))
-        BigButton("Add without protection", Modifier.fillMaxWidth().testTag("move-in"), quiet = true) { warned = true }
-        Text(
-            ADD_UNPROTECTED,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    if (choosing && offer != null) OfferSheet(engine, offer, !behind(ui)) { choosing = false }
-    if (warned) {
-        Sheet("Not protected", dismiss = { warned = false; addError = null }, dismissable = !adding) {
-            Say(UNPROTECTED_MOVE)
-            BigButton(
-                if (adding) "Adding…" else "Add anyway",
-                Modifier.fillMaxWidth().testTag("move-in-anyway"),
-                danger = true,
-                busy = adding,
-            ) {
-                adding = true
-                addError = null
-                scope.launch {
-                    engine.moveLargest()
-                        .onSuccess {
-                            warned = false
-                            feel.confirm()
-                        }
-                        .onFailure {
-                            addError = explain(it)
-                            feel.reject()
-                        }
-                    adding = false
-                }
-            }
-            Waited(addWait)
-            addError?.let { Problem(it) }
-        }
-    }
+    openCoin?.let { CoinSheet(engine, ui, it, go) { openCoin = null } }
 }
 
 /** What a hub's row under "Protect at" opens: its page, with what a vault there costs. */
 internal const val SEE_VAULT = "See what a contract costs there"
-
-/** What "Add without protection" does, said under it. */
-internal const val ADD_UNPROTECTED = "Your largest coin moves to your hub whole, with no contract to recover it."
-
-/** What adding Bitcoin to the balance with no protection risks. */
-internal const val UNPROTECTED_MOVE = "In your balance, it is held at your hub: if the hub fails or " +
-    "refuses to pay, it is lost. A contract recovers it onchain instead. Keep it here, or protect it first. " +
-    "Your largest coin moves in whole, never joined with another."
 
 /** What money on Bitcoin is, said on its page: safe already, but not spendable in Licash until added. */
 internal const val ON_BITCOIN_MEANS = "Bitcoin you hold yourself: already safe. Send it onchain one coin at a " +

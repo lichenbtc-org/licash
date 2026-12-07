@@ -1,12 +1,17 @@
 package org.licash.wallet.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -24,10 +29,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.licash.core.Activity
 import org.licash.core.CoinSendQuote
 import org.licash.core.CoinSent
+import org.licash.core.ContractQuote
+import org.licash.core.DepositCoin
+import org.licash.core.NoOffer
 import org.licash.core.SendableCoin
 import org.licash.wallet.Engine
+import org.licash.wallet.Ui
+import org.licash.wallet.behind
 import org.licash.wallet.explain
 import org.licash.wallet.feeOf
 import org.licash.wallet.noNotesHeld
@@ -57,6 +68,45 @@ internal fun coinWarning(coin: SendableCoin): String? = COIN_FEE_COIN_SAYS.takeI
 
 /** The group of the coins that can be sent, on the onchain page. */
 internal const val COINS_GROUP = "Coins"
+
+internal const val MOVE_COIN_TITLE = "Move without protection"
+
+/** Said before a coin moves to the hub with no contract to recover it: the risk, in words. */
+internal const val MOVE_COIN_SAYS = "In your balance, it is held at your hub: if the hub fails or refuses to pay, " +
+    "it is lost. A contract recovers it onchain instead. The coin moves in whole, never joined with another."
+internal const val MOVE_COIN_CHOOSE = "Coin"
+
+internal fun moveCoinLabel(coin: SendableCoin) = "Move ${sat(coin.value)}"
+
+/** The coin moved when none is chosen: the largest (the first of equals). */
+internal fun largestCoin(coins: List<SendableCoin>): SendableCoin? =
+    coins.fold(null as SendableCoin?) { best, c -> if (best == null || c.value > best.value) c else best }
+
+/**
+ * What a coin's sheet says of a contract for it: `Open` it (the offer is
+ * quoted and a contract takes this coin whole), `NoFit` (offered, but none
+ * takes this coin whole), `NotOffered` with the reason as far as the wallet
+ * found (null before it looked), or nothing while a contract is being opened.
+ */
+internal sealed interface CoinContract {
+    data class Open(val quote: ContractQuote) : CoinContract
+    data object NoFit : CoinContract
+    data class NotOffered(val why: NoOffer?) : CoinContract
+}
+
+internal fun coinContract(
+    offer: ContractQuote?,
+    noOffer: NoOffer?,
+    opening: Boolean,
+    coin: SendableCoin,
+    // The coins a contract takes whole ([fitting] needs the native library, so a test names them).
+    fits: (ContractQuote) -> List<DepositCoin> = ::fitting,
+): CoinContract? = when {
+    opening -> null
+    offer == null -> CoinContract.NotOffered(noOffer)
+    fits(offer).any { it.outpoint == coin.coin } -> CoinContract.Open(offer)
+    else -> CoinContract.NoFit
+}
 
 internal const val COINS_INSTEAD_TITLE = "Can't send onchain from Licash right now"
 internal const val COINS_INSTEAD_SAYS = "Your bitcoin onchain can be sent from Money, one coin at a time."
@@ -184,6 +234,136 @@ internal fun SendCoinSheet(engine: Engine, coin: SendableCoin, dismiss: () -> Un
                     Scanner(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp))) {
                         scanning = false
                         edit(it.trim())
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Moving a coin to Licash with no contract to recover it, said in words
+ * first. One coin moves whole: `coins` has her choose among several (the
+ * largest at first), else the one is fixed. Stays open on its work, and on
+ * why it failed. The view's coin-sheet.tsx says the same.
+ */
+@Composable
+internal fun MoveCoinSheet(engine: Engine, coins: List<SendableCoin>, dismiss: () -> Unit, moved: (Activity) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val feel = rememberFeel()
+    var chosen by remember { mutableStateOf(largestCoin(coins)?.coin) }
+    var moving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val wait = rememberWait(moving)
+    // A coin spent meanwhile is no longer there to be chosen: the largest left.
+    val coin = coins.find { it.coin == chosen } ?: largestCoin(coins) ?: return
+    Sheet(MOVE_COIN_TITLE, dismiss = dismiss, dismissable = !moving) {
+        Column(Modifier.testTag("move-coin")) {
+            Say(MOVE_COIN_SAYS)
+            if (coins.size > 1) {
+                Text(MOVE_COIN_CHOOSE, modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    for (c in coins) {
+                        FilterChip(
+                            selected = c.coin == coin.coin,
+                            onClick = { chosen = c.coin },
+                            enabled = !moving,
+                            label = { Text(sat(c.value)) },
+                            modifier = Modifier.padding(end = 8.dp).testTag("move-coin-choice"),
+                        )
+                    }
+                }
+            }
+            coinWarning(coin)?.let { Column(Modifier.testTag("move-coin-fee-coin")) { Say(it) } }
+            error?.let { Problem(it) }
+            Spacer(Modifier.height(12.dp))
+            BigButton(
+                moveCoinLabel(coin),
+                Modifier.fillMaxWidth().testTag("move-in-anyway"),
+                danger = true,
+                busy = moving,
+            ) {
+                moving = true
+                error = null
+                scope.launch {
+                    engine.moveCoin(coin.coin)
+                        .onSuccess {
+                            feel.confirm()
+                            moved(it)
+                        }
+                        .onFailure {
+                            error = explain(it)
+                            feel.reject()
+                        }
+                    moving = false
+                }
+            }
+            Waited(wait)
+        }
+    }
+}
+
+/** Which of a coin's sheets shows: only one at a time, a choice there switching to its own. */
+private enum class CoinView { COIN, OPEN, SEND, MOVE }
+
+/**
+ * A coin's sheet, opened from its row on the onchain page: a contract with
+ * it (or why none is offered), sending it onchain, or moving it without
+ * protection. The coin is the subject of each, so none picks one for her.
+ * `go` shows a hub's page.
+ */
+@Composable
+internal fun CoinSheet(engine: Engine, ui: Ui, coin: SendableCoin, go: (String?) -> Unit, dismiss: () -> Unit) {
+    var view by remember { mutableStateOf(CoinView.COIN) }
+    val contract = coinContract(ui.offer, ui.noOffer, ui.opening != null, coin)
+    when {
+        view == CoinView.OPEN && contract is CoinContract.Open ->
+            // Opened for this coin, so it is only closed, never declined.
+            OfferSheet(engine, contract.quote, !behind(ui), coin = coin.coin, dismiss = dismiss)
+        view == CoinView.SEND -> SendCoinSheet(engine, coin, dismiss)
+        view == CoinView.MOVE -> MoveCoinSheet(engine, listOf(coin), dismiss, moved = { dismiss() })
+        else -> Sheet(sat(coin.value), dismiss = dismiss) {
+            Column(Modifier.testTag("coin-sheet")) {
+                val why = when (contract) {
+                    is CoinContract.NotOffered -> notOffered(contract.why)
+                    CoinContract.NoFit -> notOffered(NoOffer.NoFit)
+                    else -> null
+                }
+                if (why != null) {
+                    Text(
+                        why,
+                        modifier = Modifier.padding(horizontal = 4.dp).testTag("not-offered"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val hubs = ui.hubs.filter { it.contracts != null }
+                    if (hubs.isNotEmpty()) {
+                        Group("Protect at") {
+                            hubs.forEachIndexed { i, hub ->
+                                if (i > 0) Divider()
+                                Entry(engine.called(hub.url), sub = SEE_VAULT, tag = "protect-at", onClick = {
+                                    dismiss()
+                                    go(hub.url)
+                                })
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                val open = contract is CoinContract.Open
+                if (open) {
+                    BigButton("Open a contract with it", Modifier.fillMaxWidth().testTag("offer-protect")) {
+                        view = CoinView.OPEN
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                BigButton("Send onchain", Modifier.fillMaxWidth().testTag("coin-send"), quiet = open) {
+                    view = CoinView.SEND
+                }
+                if (ui.balance.moving == 0uL) {
+                    Spacer(Modifier.height(8.dp))
+                    BigButton(MOVE_COIN_TITLE, Modifier.fillMaxWidth().testTag("move-in"), quiet = true) {
+                        view = CoinView.MOVE
                     }
                 }
             }

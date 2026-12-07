@@ -11,7 +11,9 @@ import {
   COIN_SEND_SAYS,
   COIN_SEND_TITLE,
   COIN_SENDING_SAYS,
+  MOVE_COIN_CHOOSE,
   MOVE_COIN_SAYS,
+  MOVE_COIN_TITLE,
   coinContract,
   largestCoin,
   moveCoinLabel,
@@ -166,6 +168,9 @@ describe("the words are Android's", () => {
     ["COINS_INSTEAD_ACTION", COINS_INSTEAD_ACTION],
     ["SEE_COINS", SEE_COINS],
     ["COIN_FEE_COIN_SAYS", COIN_FEE_COIN_SAYS],
+    ["MOVE_COIN_TITLE", MOVE_COIN_TITLE],
+    ["MOVE_COIN_SAYS", MOVE_COIN_SAYS],
+    ["MOVE_COIN_CHOOSE", MOVE_COIN_CHOOSE],
   ] as const) {
     test(name, async () => expect(flat(await androidWords("CoinSend.kt", name))).toBe(flat(view)));
   }
@@ -186,5 +191,20 @@ describe("the page of a payment that finds too little to pay with says the same 
     // The coins button beside them, tagged the same.
     expect(kotlin).toContain('testTag("see-coins")');
     expect(view).toContain('testid="see-coins"');
+  });
+});
+
+describe("a coin's sheet says the same on both", () => {
+  test("its buttons and tags", async () => {
+    const kotlin = await Bun.file(`${ANDROID}/CoinSend.kt`).text();
+    const view = await Bun.file("src/coin-sheet.tsx").text();
+    for (const label of ["Open a contract with it", "Send onchain", "Protect at", "Couldn't move it"]) {
+      expect(view).toContain(`"${label}"`);
+    }
+    for (const label of ["Open a contract with it", "Send onchain", "Protect at"]) expect(kotlin).toContain(`"${label}"`);
+    for (const id of ["coin-sheet", "move-coin", "move-coin-choice", "move-coin-fee-coin", "move-in-anyway", "offer-protect", "coin-send", "move-in", "not-offered", "protect-at"]) {
+      expect(kotlin.includes(`testTag("${id}")`) || kotlin.includes(`tag = "${id}"`)).toBe(true);
+      expect(view).toContain(`testid="${id}"`);
+    }
   });
 });

@@ -48,9 +48,9 @@ class WordsTest {
         assertFalse(addFirst(addable = true, offered = false).contains("protect it first"))
         // A vault first, adding without one folded under More.
         assertTrue(addFirst(addable = true, offered = true).contains("Open a contract"))
-        assertTrue(addFirst(addable = true, offered = true).contains("Moving it without protection is under More."))
+        assertTrue(addFirst(addable = true, offered = true).contains("Moving a coin without protection is under More."))
         assertEquals(
-            "You pay from your balance. Move your largest coin to Licash now, held at your hub without protection.",
+            "You pay from your balance. Move a coin to Licash now, held at your hub without protection.",
             addFirst(addable = true, offered = false),
         )
         assertEquals("Not enough in your balance", notEnough(1uL))

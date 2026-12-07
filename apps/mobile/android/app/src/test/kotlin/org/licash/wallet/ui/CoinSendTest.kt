@@ -7,6 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.CoinSendQuote
 import org.licash.core.CoinSent
+import org.licash.core.ContractQuote
+import org.licash.core.DepositCoin
+import org.licash.core.NoOffer
 import org.licash.core.LicashException
 import org.licash.core.SendableCoin
 import org.licash.wallet.noNotesHeld
@@ -87,5 +90,66 @@ class CoinSendTest {
         assertEquals("Can't send onchain from Licash right now", COINS_INSTEAD_TITLE)
         assertEquals("Your bitcoin onchain can be sent from Money, one coin at a time.", COINS_INSTEAD_SAYS)
         assertEquals("See coins", COINS_INSTEAD_ACTION)
+    }
+
+    private val quote2 = ContractQuote(
+        hub = "https://hub.example",
+        price = 23_000uL,
+        cap = 131_071uL,
+        blocks = 1_000u,
+        protectsFor = 820u,
+        mock = false,
+        coin = 10_000_000uL,
+        download = 100_100_000uL,
+        range = null,
+        afterAssert = 180u,
+        coins = emptyList(),
+        suggestedCap = 15_000_000uL,
+        suggestedBlocks = 26_280u,
+        dust = 330uL,
+        denominations = (0..31).map { 1uL shl it },
+        fundedNotes = 32u,
+        exitBlocks = 864u,
+    )
+
+    @Test
+    fun a_coin_is_offered_a_contract_only_when_one_takes_it_whole() {
+        val takes = { _: ContractQuote -> listOf(DepositCoin(coin.coin, coin.value)) }
+        val none = { _: ContractQuote -> emptyList<DepositCoin>() }
+        assertEquals(CoinContract.Open(quote2), coinContract(quote2, null, false, coin, takes))
+        // Offered, but not for this coin.
+        assertEquals(CoinContract.NoFit, coinContract(quote2, null, false, coin, none))
+        assertEquals(
+            CoinContract.NoFit,
+            coinContract(quote2, null, false, coin.copy(coin = "cd:0")) { listOf(DepositCoin(coin.coin, coin.value)) },
+        )
+        // Not offered: why, as far as the wallet found.
+        assertEquals(CoinContract.NotOffered(NoOffer.TooLittle), coinContract(null, NoOffer.TooLittle, false, coin, takes))
+        assertEquals(CoinContract.NotOffered(null), coinContract(null, null, false, coin, takes))
+        // A contract being opened: nothing said of one.
+        assertNull(coinContract(quote2, null, true, coin, takes))
+        assertNull(coinContract(null, NoOffer.NoHub, true, coin, takes))
+    }
+
+    @Test
+    fun moving_a_coin_defaults_to_the_largest_the_first_of_equals() {
+        val a = coin.copy(coin = "aa:0", value = 5_000uL)
+        val b = coin.copy(coin = "bb:0", value = 9_000uL)
+        val c = coin.copy(coin = "cc:0", value = 9_000uL)
+        assertEquals(b, largestCoin(listOf(a, b, c)))
+        assertEquals(a, largestCoin(listOf(a)))
+        assertNull(largestCoin(emptyList()))
+        assertEquals("Move 9,000 sat", moveCoinLabel(b))
+    }
+
+    @Test
+    fun the_move_words_are_the_views() {
+        assertEquals("Move without protection", MOVE_COIN_TITLE)
+        assertEquals("Coin", MOVE_COIN_CHOOSE)
+        assertEquals(
+            "In your balance, it is held at your hub: if the hub fails or refuses to pay, it is lost. " +
+                "A contract recovers it onchain instead. The coin moves in whole, never joined with another.",
+            MOVE_COIN_SAYS,
+        )
     }
 }
