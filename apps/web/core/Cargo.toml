@@ -66,8 +66,8 @@ console_error_panic_hook = "0.1"
 js-sys = "0.3"
 send_wrapper = { version = "0.6", features = ["futures"] }
 universal-time = "0.3"
-sqlite-wasm-rs = "0.5.5"
-sqlite-wasm-vfs = "0.2"
+sqlite-wasm-rs = { version = "0.6.3", features = ["wasm-bindgen"] }
+sqlite-wasm-vfs = { version = "0.3", features = ["sahpool"] }
 tokio = { version = "1.54", features = ["sync"] }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"

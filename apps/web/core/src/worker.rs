@@ -9,7 +9,10 @@ use licash_wallet::{Msat, Wallet};
 use rand_core::{OsRng, RngCore};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
-use sqlite_wasm_rs::{MemVfsUtil, WasmOsCallback};
+use sqlite_wasm_rs::{
+    vfs::{memvfs::MemVfsUtil, transfer::DbTransfer as _, VfsFilesManager as _},
+    WasmOsCallback,
+};
 use sqlite_wasm_vfs::sahpool::{self, OpfsSAHPoolCfgBuilder, OpfsSAHPoolUtil};
 use tokio::sync::Mutex;
 use wasm_bindgen::prelude::*;
@@ -40,7 +43,7 @@ const WALLET: &str = "/licash/wallet.sqlite";
 /// wallet of its own for each identity, each with a journal while written.
 /// The pool grows to this when the page opens, if it is smaller: a wallet
 /// made before identities had room for six.
-const POOL_FILES: u32 = 64;
+const POOL_FILES: usize = 64;
 const SETTINGS: &str = "/licash/web.sqlite";
 /// The settings kept beside the wallet: whether its words are yet to be
 /// shown (`"1"`, only a wallet made here has it), and the most it pays to
@@ -94,8 +97,9 @@ impl Storage {
                 .try_for_each(|index| self.delete(&format!("{dir}{index}.sqlite"))),
             Self::Opfs(pool) => {
                 // Names, journals included, as the pool lists them.
-                for name in pool.list().into_iter().filter(|n| n.starts_with(&dir)) {
-                    pool.delete_db(&name).map_err(Failure::failed)?;
+                let names = pool.names().map_err(Failure::failed)?;
+                for name in names.into_iter().filter(|n| n.starts_with(&dir)) {
+                    pool.remove(&name).map_err(Failure::failed)?;
                 }
                 Ok(())
             }
@@ -105,11 +109,11 @@ impl Storage {
     fn delete(&self, path: &str) -> Result<(), Failure> {
         for file in [format!("{path}-journal"), path.to_owned()] {
             match self {
-                Self::Memory => MemVfsUtil::<WasmOsCallback>::new().delete_db(&file),
+                Self::Memory => {
+                    memory()?.remove(&file).map_err(Failure::failed)?;
+                }
                 Self::Opfs(pool) => {
-                    if pool.exists(&file).map_err(Failure::failed)? {
-                        pool.delete_db(&file).map_err(Failure::failed)?;
-                    }
+                    pool.remove(&file).map_err(Failure::failed)?;
                 }
             }
         }
@@ -346,8 +350,8 @@ thread_local! {
 static BUSY: Mutex<()> = Mutex::const_new(());
 
 fn persisted(pool: &OpfsSAHPoolUtil) -> Result<(Metadata, bool), Failure> {
-    let settings = pool.exists(SETTINGS).map_err(Failure::failed)?;
-    let wallet = pool.exists(WALLET).map_err(Failure::failed)?;
+    let settings = pool.contains(SETTINGS).map_err(Failure::failed)?;
+    let wallet = pool.contains(WALLET).map_err(Failure::failed)?;
     Ok((metadata::inspect(SETTINGS, settings), wallet))
 }
 
@@ -873,9 +877,9 @@ const SCRATCH: &str = "/scratch.sqlite";
 
 impl backups::Scratch for Mem {
     fn open(&self, bytes: &[u8]) -> Result<rusqlite::Connection, Failure> {
-        let util = MemVfsUtil::<WasmOsCallback>::new();
+        let util = memory()?;
         // One database at a time: what was there before is gone.
-        util.delete_db(SCRATCH);
+        util.remove(SCRATCH).map_err(Failure::failed)?;
         util.import_db(SCRATCH, bytes).map_err(Failure::failed)?;
         Ok(rusqlite::Connection::open_with_flags_and_vfs(
             SCRATCH,
@@ -885,24 +889,21 @@ impl backups::Scratch for Mem {
     }
 
     fn read(&self) -> Result<Vec<u8>, Failure> {
-        MemVfsUtil::<WasmOsCallback>::new()
-            .export_db(SCRATCH)
-            .map_err(Failure::failed)
+        memory()?.export_db(SCRATCH).map_err(Failure::failed)
     }
 
     fn discard(&self) {
-        MemVfsUtil::<WasmOsCallback>::new().delete_db(SCRATCH);
+        if let Ok(util) = memory() {
+            let _ = util.remove(SCRATCH);
+        }
     }
 }
 
-/// The bytes of the wallet's database file as the browser holds it.
-fn wallet_bytes(storage: &Storage) -> Result<Vec<u8>, Failure> {
-    match storage {
-        Storage::Memory => MemVfsUtil::<WasmOsCallback>::new()
-            .export_db(WALLET)
-            .map_err(Failure::failed),
-        Storage::Opfs(pool) => pool.export_db(WALLET).map_err(Failure::failed),
-    }
+/// SQLite's memory VFS, which `sqlite3_initialize` installs.
+fn memory() -> Result<MemVfsUtil, Failure> {
+    // SAFETY: the worker is one thread: the one that installed it, and the
+    // only one using SQLite.
+    unsafe { MemVfsUtil::get() }.map_err(Failure::failed)
 }
 
 /// The backup file of the wallet, to keep: its snapshot made of its database,
@@ -916,13 +917,12 @@ fn export_state_bundle() -> Result<backups::Bundle, Failure> {
     backup_of(|db, making| backups::export_bundle(&Mem, db, making))
 }
 
-/// What the wallet keeps, as `make` makes a backup of it: its database as
-/// the browser holds it, its seed, contacts and the app file.
+/// What the wallet keeps, as `make` makes a backup of it: its database, as
+/// one read of the open wallet sees it, its seed, contacts and the app file.
 fn backup_of<T>(
     make: impl FnOnce(&[u8], &backups::Making<'_>) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let wallet = current_wallet()?;
-    let storage = storage_mode()?;
     let (seed, birthday, session) = WORKER.with_borrow(|worker| {
         let seed = worker.seed.clone();
         (seed, worker.birthday, worker.donations.clone())
@@ -953,7 +953,7 @@ fn backup_of<T>(
         writer: writer.try_into().map_err(Failure::failed)?,
         nonce: nonce.try_into().map_err(Failure::failed)?,
     };
-    make(&wallet_bytes(&storage)?, &making)
+    make(&wallet.database_bytes()?, &making)
 }
 
 /// The wallet of a backup file, installed where none is: verified whole
@@ -1002,8 +1002,8 @@ async fn install(
     let storage = storage_mode()?;
     let wallet = match storage.as_ref() {
         Storage::Memory => {
-            let util = MemVfsUtil::<WasmOsCallback>::new();
-            if util.exists(WALLET) {
+            let util = memory()?;
+            if util.contains(WALLET).map_err(Failure::failed)? {
                 return Err(Failure::invalid(THERE_ALREADY));
             }
             util.import_db(WALLET, &restored.db)
