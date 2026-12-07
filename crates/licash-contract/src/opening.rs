@@ -2966,13 +2966,13 @@ mod tests {
         assert!(a.check_instance(k, &bytes).is_err());
     }
 
-    /// One complete opening, restarted at every boundary. It also exercises
-    /// both parties' mock dispute and the one-choice-per-ID secrecy rule.
-    #[test]
-    fn opening_resumes_without_regarbling_and_the_hub_proves_the_dispute() {
-        let id = [3; 32];
-        let b = testing::base(&id);
-        let q = Quote::from_base(&b);
+    /// One complete opening of `b` under mock proofs, restarted at every
+    /// boundary, to the funded contract on both sides: the holder, the hub,
+    /// their context and the instances the hub kept. `b` is
+    /// [`testing::base`]'s, of any graph id.
+    fn funded_opening(b: &Base) -> (Holder, Hub, Context, Vec<(u32, Vec<u8>)>) {
+        let id = b.parts().nonce;
+        let q = Quote::from_base(b);
         let ctx = Context {
             tip: 1,
             trust: Trust::mock(),
@@ -3272,6 +3272,44 @@ mod tests {
             &ctx,
         )
         .unwrap();
+        (a, h, ctx, stored_instance)
+    }
+
+    /// Writes the stored states of a funded opening of graph 17
+    /// (`tests/generations/base7-graph17-006df8db/`, read by
+    /// `tests/generations.rs`) when `LICASH_FIXTURES_WRITE` is set: the
+    /// bytes `Hub::to_bytes` and `Holder::to_bytes` give, which the hub's
+    /// store and the holder's keep as they are. Run once, when the
+    /// generation is added: the files are frozen and this refuses to
+    /// overwrite them. A mock opening: its Base names the mock program.
+    #[test]
+    fn write_generation_rows() {
+        if std::env::var("LICASH_FIXTURES_WRITE").is_err() {
+            return;
+        }
+        let mut parts = testing::base(&[17; 32]).parts().clone();
+        parts.graph.id = 17;
+        let (a, h, _, _) = funded_opening(&Base::new(parts).unwrap());
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/generations/base7-graph17-006df8db");
+        for (file, bytes) in [
+            ("hub-state.bin", h.to_bytes()),
+            ("holder-state.bin", a.to_bytes()),
+        ] {
+            let mut out = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dir.join(file))
+                .unwrap_or_else(|e| panic!("{file} is frozen: {e}"));
+            std::io::Write::write_all(&mut out, &bytes).unwrap();
+        }
+    }
+
+    /// One complete opening, restarted at every boundary. It also exercises
+    /// both parties' mock dispute and the one-choice-per-ID secrecy rule.
+    #[test]
+    fn opening_resumes_without_regarbling_and_the_hub_proves_the_dispute() {
+        let (a, h, ctx, stored_instance) = funded_opening(&testing::base(&[3; 32]));
         assert_eq!(Hub::peek(&h.to_bytes()).unwrap().phase, HubPhase::Funded);
         // A peek decodes no curve point of hers: one no point at all is
         // peeked at, though the state is not loaded.

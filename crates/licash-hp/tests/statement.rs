@@ -1464,6 +1464,58 @@ mod chained {
         assert_eq!(licash_hp::check_on(&input, &program()), Err(Refusal::Owed));
     }
 
+    /// Writes the statement input and journal of the contract generations
+    /// frozen in `crates/licash-contract/tests/generations/` (their test
+    /// reads them), when `LICASH_FIXTURES_WRITE` is set: once, when a
+    /// generation is added, never again for one that is. It refuses to
+    /// overwrite, as the frozen files are what live contracts were played
+    /// by. The claim is the answered one of `export_inputs`, on a Base of
+    /// the generation's graph id (the statement does not read the program),
+    /// chained on this module's chain program id (`statement-chain.hex`; its
+    /// receipt is not verified here, as in every test of this file).
+    #[test]
+    fn write_generation_inputs() {
+        if std::env::var("LICASH_FIXTURES_WRITE").is_err() {
+            return;
+        }
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        for id in [16, 17] {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                "../licash-contract/tests/generations/base7-graph{id}-006df8db"
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let (f, spent) = stale_on(id);
+            let witness = signed_request(3, &f.e, f.b).1;
+            let x = carried_exit(
+                &f.base,
+                &witness,
+                &f.bytes,
+                64,
+                licash_statement::testing::leaf_published,
+            );
+            let (answered, _) = on(&f.base, &x, std::slice::from_ref(&spent), 9);
+            let journal = licash_hp::check_on(&answered, &program()).unwrap();
+            for (file, bytes) in [
+                ("statement-input.bin", answered.to_bytes()),
+                (
+                    "statement-journal.hex",
+                    format!("{}\n", hex(&journal)).into_bytes(),
+                ),
+                (
+                    "statement-chain.hex",
+                    format!("{}\n", hex(&CHAIN)).into_bytes(),
+                ),
+            ] {
+                let mut out = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(dir.join(file))
+                    .unwrap_or_else(|e| panic!("{file} is frozen: {e}"));
+                std::io::Write::write_all(&mut out, &bytes).unwrap();
+            }
+        }
+    }
+
     /// The chain may start below the contract's checkpoint: it is a block of
     /// it, and what the statement opens there is the state Base binds.
     #[test]
