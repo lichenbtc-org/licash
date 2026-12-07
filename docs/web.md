@@ -66,7 +66,7 @@ wallet made before the setting existed uses it; a server that is down,
 serves another network, or is behind the block asked for is not used for
 that block, and the wallet reads it whole, several blocks at a time, in
 slices of 36 blocks between its other work; the progress is shown, and the
-wallet stays usable meanwhile. Filters are read a file of 2,000 at a time
+wallet stays usable meanwhile. A request to the block server is given up on after 20 seconds (a file of 2,000 filters is about half a megabyte), and a server that does not answer or fails (5xx) is left alone, the blocks and the Esplora's hash pages read, for 30 seconds, twice as long each time it fails again, to 10 minutes; it is asked again after, and one answer resets that. Changing the setting or reloading the page asks it afresh. Filters are read a file of 2,000 at a time
 while the wallet is 100 or more blocks behind, and one by one near the tip,
 where those of the last 6 blocks are never kept. The server is trusted for
 the chain as the Esplora is: a lying filter can hide a payment, not invent

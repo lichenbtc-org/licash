@@ -4,6 +4,8 @@
 //! [`TIMEOUT_MS`], a large body after the time it is given to be sent
 //! ([`crate::timeouts`]); an answer larger than its bound is refused.
 
+use std::time::Duration;
+
 use js_sys::{Reflect, Uint8Array};
 use licash_wallet::{Response, Transport};
 use send_wrapper::SendWrapper;
@@ -44,18 +46,20 @@ impl Transport for Fetch {
 }
 
 impl crate::esplora::Wire for Fetch {
-    fn range(
+    fn bounded(
         &self,
         url: &str,
-        first: u64,
-        last: u64,
+        range: Option<(u64, u64)>,
         max: usize,
+        within: Duration,
     ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+        let within = i32::try_from(within.as_millis()).unwrap_or(TIMEOUT_MS);
         SendWrapper::new(fetch_inner(
             url.to_owned(),
             None,
             "application/json",
-            Some((first, last)),
+            range,
+            Some(within),
             max,
         ))
     }
@@ -137,17 +141,19 @@ pub async fn fetch_as(
     content_type: &str,
     max: usize,
 ) -> Result<Response, String> {
-    fetch_inner(url, body, content_type, None, max).await
+    fetch_inner(url, body, content_type, None, None, max).await
 }
 
 /// As [`fetch_as`], asking for the bytes `range` (first and last, both
 /// included) of what is served: a single range, which a page may ask of
-/// another origin without its asking leave first.
+/// another origin without its asking leave first. Given up on after
+/// `within_ms`, if given, in place of the usual time.
 async fn fetch_inner(
     url: String,
     body: Option<Vec<u8>>,
     content_type: &str,
     range: Option<(u64, u64)>,
+    within_ms: Option<i32>,
     max: usize,
 ) -> Result<Response, String> {
     // An onion service this page could not reach is not asked again.
@@ -185,7 +191,7 @@ async fn fetch_inner(
     let timer = scope()
         .set_timeout_with_callback_and_timeout_and_arguments_0(
             stop.as_ref().unchecked_ref(),
-            crate::timeouts::request_ms(body_len, TIMEOUT_MS),
+            within_ms.unwrap_or_else(|| crate::timeouts::request_ms(body_len, TIMEOUT_MS)),
         )
         .map_err(said)?;
     let answered = async {

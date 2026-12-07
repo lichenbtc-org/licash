@@ -1130,9 +1130,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_block_server_that_is_down_lags_or_serves_another_chain_leaves_whole_blocks() {
+    async fn a_block_server_that_fails_lags_or_serves_another_chain_leaves_whole_blocks() {
         use crate::esplora::tests::CdnMode;
-        for (what, wanted) in [("down", true), ("lagging", true), ("another chain", false)] {
+        for (what, wanted) in [
+            ("down", true),
+            ("hanging", true),
+            ("lagging", true),
+            ("another chain", false),
+        ] {
             let fake = Fake::new(Chain::new(149));
             let dir = tempfile::tempdir().unwrap();
             let (wallet, script) = watching_from_the_first(&fake, &dir);
@@ -1141,6 +1146,7 @@ mod tests {
                 let mut cdn = fake.cdn.lock().unwrap();
                 match what {
                     "down" => cdn.mode = CdnMode::Down,
+                    "hanging" => cdn.mode = CdnMode::Hang,
                     "lagging" => cdn.lag = 1_000,
                     _ => cdn.name = "signet",
                 }
@@ -1150,12 +1156,19 @@ mod tests {
             // The payment is found, from whole blocks.
             assert_eq!(wallet.silent_coins().unwrap().len(), 1, "{what}");
             assert!(blocks >= 150, "{what}: {blocks}");
-            // One of another chain is not asked again for the session; one
-            // that is down is asked each slice.
+            // One of another chain is not asked again for the session, nor,
+            // for a while, one that fails (refuses, or does not answer in
+            // time): not each slice, which would lose the time each takes.
+            // One that is only behind is asked its status each slice.
             assert_eq!(server.distrusted(), !wanted, "{what}");
             let asked = fake.asked.lock().unwrap();
-            let asks = asked.iter().filter(|p| *p == "cdn:status").count();
-            assert_eq!(asks == 1, what == "another chain", "{what}: {asks}");
+            // The first request it fails is the only one it is asked: the
+            // headers' for one that does not answer, as they come first.
+            let asks = match what {
+                "hanging" => asked.iter().filter(|p| p.starts_with("cdn:")).count(),
+                _ => asked.iter().filter(|p| *p == "cdn:status").count(),
+            };
+            assert_eq!(asks == 1, what != "lagging", "{what}: {asks}");
             assert!(
                 !asked.iter().any(|p| p.starts_with("cdn:filters")),
                 "{what}"

@@ -9,6 +9,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     future::Future,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 #[cfg(test)]
@@ -27,17 +28,25 @@ use crate::filters::Filters;
 /// What the chain source needs besides the wallet's transport: a body sent
 /// as plain text, which is how Esplora takes a transaction.
 pub trait Wire: Transport {
-    /// The bytes `first` to `last` (both included) of what the server serves
-    /// at `url`: a `206`, or the server serves no ranges. A wire that has no
-    /// way to ask serves none.
-    fn range(
+    /// What the server serves at `url`, or the bytes `range` of it (first and
+    /// last, both included: a `206`, or none served), given up on after
+    /// `within`: a server that does not answer is no more waited on than that,
+    /// where the wire's usual time is a minute. A wire that cannot bound a
+    /// request, or ask for a range, does as it can.
+    fn bounded(
         &self,
-        _url: &str,
-        _first: u64,
-        _last: u64,
-        _max: usize,
+        url: &str,
+        range: Option<(u64, u64)>,
+        max: usize,
+        _within: Duration,
     ) -> impl Future<Output = Result<Response, String>> + Send {
-        async { Err("ranges are not asked for here".to_owned()) }
+        let whole = range.is_none().then(|| self.download(url, max));
+        async move {
+            match whole {
+                Some(whole) => whole.await,
+                None => Err("ranges are not asked for here".to_owned()),
+            }
+        }
     }
 
     fn post_text(
@@ -612,8 +621,10 @@ pub mod tests {
     pub enum CdnMode {
         /// The filter of each block as the chain has it.
         Honest,
-        /// It does not answer.
+        /// It refuses each request (a 503).
         Down,
+        /// It does not answer: each request is given up on at the bound.
+        Hang,
         /// Its filters hold only the transactions paying this script: a
         /// filter that matches what the wallet looks for, and is not its
         /// block's.
@@ -907,24 +918,38 @@ pub mod tests {
     }
 
     impl Wire for Fake {
-        fn range(
+        fn bounded(
             &self,
             url: &str,
-            first: u64,
-            last: u64,
-            _max: usize,
+            range: Option<(u64, u64)>,
+            max: usize,
+            _within: Duration,
         ) -> impl Future<Output = Result<Response, String>> + Send {
-            let path = url.strip_prefix(&format!("{CDN}/")).unwrap().to_owned();
+            let hang = matches!(self.cdn.lock().unwrap().mode, CdnMode::Hang);
+            let url = url.to_owned();
             let this = self.clone();
             async move {
-                this.asked
-                    .lock()
-                    .unwrap()
-                    .push(format!("cdn:{path} bytes={first}-{last}"));
-                Yield(false).await;
-                let answer = this.answer_range(&path, first, last);
-                this.bytes.fetch_add(answer.body.len(), Ordering::SeqCst);
-                Ok(answer)
+                let Some(path) = url.strip_prefix(&format!("{CDN}/")) else {
+                    return this.download(&url, max).await;
+                };
+                // A server that does not answer is given up on after the bound.
+                if hang {
+                    this.asked.lock().unwrap().push(format!("cdn:{path}"));
+                    return Err("timed out".to_owned());
+                }
+                match range {
+                    None => this.download(&url, max).await,
+                    Some((first, last)) => {
+                        this.asked
+                            .lock()
+                            .unwrap()
+                            .push(format!("cdn:{path} bytes={first}-{last}"));
+                        Yield(false).await;
+                        let answer = this.answer_range(path, first, last);
+                        this.bytes.fetch_add(answer.body.len(), Ordering::SeqCst);
+                        Ok(answer)
+                    }
+                }
             }
         }
 

@@ -31,6 +31,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Mutex, MutexGuard, PoisonError,
     },
+    time::Duration,
 };
 
 use bitcoin::{Block, BlockHash};
@@ -40,9 +41,27 @@ use licash_blockdn::{
     holds_outputs, parse_file, Status, Unfit, FILE_FROM, MAX_FILE, MAX_FILTER, MAX_SHORT,
     REORG_SAFE,
 };
-use licash_wallet::Transport;
+use licash_wallet::{timer::Instant, Response};
 
 use crate::esplora::Wire;
+
+/// How long a request to the server is waited on: a file of 2,000 filters is
+/// about half a megabyte, and a run of headers 160 KB. A server that does not
+/// answer within it has failed, and is left alone for a while
+/// ([`cooldown`]): the wallet's usual minute, every slice, would hold the
+/// scan back by that much each time.
+pub const WITHIN: Duration = Duration::from_secs(20);
+
+/// How long a server that failed is left alone: this the first time, twice as
+/// long each time it fails again, up to [`COOLEST`].
+const COOL: Duration = Duration::from_secs(30);
+const COOLEST: Duration = Duration::from_secs(600);
+
+/// How long a server is left alone after its `failures`th failure in a row.
+pub fn cooldown(failures: u32) -> Duration {
+    let doublings = failures.saturating_sub(1).min(16);
+    COOL.saturating_mul(1 << doublings).min(COOLEST)
+}
 
 /// The most filters served and not yet checked against their block at once.
 const MAX_SERVED: usize = 64;
@@ -58,6 +77,10 @@ struct State {
     /// of them found to be the Esplora's.
     run: Option<(u32, Vec<BlockHash>)>,
     verified: Option<(u32, BlockHash)>,
+    /// How many requests failed in a row (no answer, or the server's own
+    /// failure), and until when it is left alone for the last.
+    failures: u32,
+    cool_until: Option<Instant>,
 }
 
 /// A block-dn server the wallet reads filters from, and what it has read.
@@ -77,6 +100,9 @@ pub struct Filters {
     headers_off: AtomicBool,
     /// The run held was found to end at the Esplora's hash in this slice.
     anchored: AtomicBool,
+    /// Time moved on, in the tests, for the cooldowns.
+    #[cfg(test)]
+    skew: std::sync::atomic::AtomicU64,
 }
 
 impl Filters {
@@ -90,6 +116,71 @@ impl Filters {
             refreshed: AtomicBool::new(false),
             headers_off: AtomicBool::new(false),
             anchored: AtomicBool::new(false),
+            #[cfg(test)]
+            skew: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        return Instant::now() + Duration::from_millis(self.skew.load(Ordering::Relaxed));
+        #[cfg(not(test))]
+        Instant::now()
+    }
+
+    /// Time moves on by `by`, for the cooldowns.
+    #[cfg(test)]
+    pub fn advance(&self, by: Duration) {
+        self.skew
+            .fetch_add(by.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// Whether the server failed lately and is left alone: the blocks and the
+    /// Esplora's pages are read.
+    pub fn cooling(&self) -> bool {
+        let now = self.now();
+        self.state().cool_until.is_some_and(|until| now < until)
+    }
+
+    /// A request got no answer, or the server's own failure: it is left alone
+    /// for [`cooldown`]. Until it answers.
+    fn server_failed(&self, why: impl std::fmt::Display) {
+        let until = self.now();
+        let mut state = self.state();
+        state.failures = state.failures.saturating_add(1);
+        let wait = cooldown(state.failures);
+        state.cool_until = Some(until + wait);
+        tracing::info!(
+            source = %self.base, failures = state.failures,
+            "block server: {why}: left alone for {} s", wait.as_secs()
+        );
+    }
+
+    /// The server answered: whatever it was, it is not failing.
+    fn answered(&self) {
+        let mut state = self.state();
+        state.failures = 0;
+        state.cool_until = None;
+    }
+
+    /// What `got` of a request to the server says of it: its answer if it
+    /// answered, however it said no (a block it has not, a range it cannot
+    /// serve); none if it did not answer in time, could not be reached or failed
+    /// (5xx, or told us to slow down), when it is left alone for a while.
+    fn judged(&self, what: &str, got: Result<Response, String>) -> Option<Response> {
+        match got {
+            Ok(answer) if answer.status < 500 && answer.status != 429 => {
+                self.answered();
+                Some(answer)
+            }
+            Ok(answer) => {
+                self.server_failed(format!("{what}: HTTP {}", answer.status));
+                None
+            }
+            Err(e) => {
+                self.server_failed(format!("{what}: {e}"));
+                None
+            }
         }
     }
 
@@ -102,8 +193,9 @@ impl Filters {
         self.distrusted.load(Ordering::Relaxed)
     }
 
-    /// A new slice of the scan begins: a server that did not answer is asked
-    /// again.
+    /// A new slice of the scan begins: a server that said no to one request,
+    /// and one that is behind, is asked again. (One that failed is left alone
+    /// until its cooldown is over.)
     pub fn retry(&self) {
         self.down.store(false, Ordering::Relaxed);
         self.refreshed.store(false, Ordering::Relaxed);
@@ -116,6 +208,7 @@ impl Filters {
         !self.distrusted()
             && !self.down.load(Ordering::Relaxed)
             && !self.headers_off.load(Ordering::Relaxed)
+            && !self.cooling()
     }
 
     /// The hashes of the run held from `height` on, if it holds `height`,
@@ -168,13 +261,11 @@ impl Filters {
             u64::from(last - start + 1) * HEADER as u64 - 1,
         );
         let max = (to - from + 1) as usize;
-        let answer = match wire.range(&url, from, to, max).await {
-            Ok(answer) if answer.status == 206 && answer.body.len() <= max => answer,
+        let got = wire.bounded(&url, Some((from, to)), max, WITHIN).await;
+        let answer = match self.judged(&format!("headers {first}"), got)? {
+            answer if answer.status == 206 && answer.body.len() <= max => answer,
             // Past the end of what it has, or no ranges served: not used.
-            Ok(answer) => {
-                return self.headers_fail(format!("headers {first}: HTTP {}", answer.status))
-            }
-            Err(e) => return self.headers_fail(format!("headers {first}: {e}")),
+            answer => return self.headers_fail(format!("headers {first}: HTTP {}", answer.status)),
         };
         let before = match self.state().verified {
             Some((at, hash)) if at + 1 == first => Some(hash),
@@ -209,14 +300,14 @@ impl Filters {
     /// The filter of the block `hash` at `height`, `tip` being the chain's
     /// height as the wallet reads it: none if the server cannot say, and the
     /// block is then read whole.
-    pub async fn filter<T: Transport>(
+    pub async fn filter<T: Wire>(
         &self,
         wire: &T,
         height: u32,
         hash: BlockHash,
         tip: u32,
     ) -> Option<Vec<u8>> {
-        if self.distrusted() || self.down.load(Ordering::Relaxed) {
+        if self.distrusted() || self.down.load(Ordering::Relaxed) || self.cooling() {
             return None;
         }
         let mut status = self.status(wire).await?;
@@ -249,15 +340,15 @@ impl Filters {
 
     /// What the server says of itself, asked once and found to be of the
     /// wallet's chain.
-    async fn status<T: Transport>(&self, wire: &T) -> Option<Status> {
+    async fn status<T: Wire>(&self, wire: &T) -> Option<Status> {
         if let Some(status) = self.state().status {
             return Some(status);
         }
         let url = format!("{}/status", self.base);
-        let answer = match wire.download(&url, MAX_SHORT).await {
-            Ok(answer) if answer.status == 200 => answer,
-            Ok(answer) => return self.fail_with(format!("status: HTTP {}", answer.status)),
-            Err(e) => return self.fail_with(format!("status: {e}")),
+        let got = wire.bounded(&url, None, MAX_SHORT, WITHIN).await;
+        let answer = match self.judged("status", got)? {
+            answer if answer.status == 200 => answer,
+            answer => return self.fail_with(format!("status: HTTP {}", answer.status)),
         };
         let status = match Status::read(&answer.body, self.profile) {
             Ok(status) => status,
@@ -284,7 +375,7 @@ impl Filters {
     /// The filters of the file holding `height`, those of blocks buried at
     /// least [`REORG_SAFE`] deep from `height` on kept, and the filter of
     /// `height`.
-    async fn file<T: Transport>(
+    async fn file<T: Wire>(
         &self,
         wire: &T,
         height: u32,
@@ -293,12 +384,10 @@ impl Filters {
     ) -> Option<Vec<u8>> {
         let start = height - height % status.per_file;
         let url = format!("{}/filters/{start}", self.base);
-        let answer = match wire.download(&url, MAX_FILE).await {
-            Ok(answer) if answer.status == 200 => answer,
-            Ok(answer) => {
-                return self.fail_with(format!("filters {start}: HTTP {}", answer.status))
-            }
-            Err(e) => return self.fail_with(format!("filters {start}: {e}")),
+        let got = wire.bounded(&url, None, MAX_FILE, WITHIN).await;
+        let answer = match self.judged(&format!("filters {start}"), got)? {
+            answer if answer.status == 200 => answer,
+            answer => return self.fail_with(format!("filters {start}: HTTP {}", answer.status)),
         };
         let filters = match parse_file(&answer.body, status.per_file) {
             Ok(filters) => filters,
@@ -315,12 +404,10 @@ impl Filters {
 
     /// The filter of the block at `height` alone: of a block near the tip,
     /// or when only a few are wanted.
-    async fn single<T: Transport>(&self, wire: &T, height: u32) -> Option<Vec<u8>> {
+    async fn single<T: Wire>(&self, wire: &T, height: u32) -> Option<Vec<u8>> {
         let url = format!("{}/filters/single/{height}", self.base);
-        let answer = match wire.download(&url, MAX_SHORT).await {
-            Ok(answer) => answer,
-            Err(e) => return self.fail_with(format!("filter {height}: {e}")),
-        };
+        let got = wire.bounded(&url, None, MAX_SHORT, WITHIN).await;
+        let answer = self.judged(&format!("filter {height}"), got)?;
         match answer.status {
             200 if !answer.body.is_empty() && answer.body.len() <= MAX_FILTER => Some(answer.body),
             // Not indexed yet: the block is read whole, the server is not down.
@@ -347,5 +434,128 @@ impl Filters {
             state.window.clear();
             state.served.clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::esplora::tests::{CdnMode, Chain, Fake, CDN};
+
+    fn server() -> (Fake, Filters) {
+        let fake = Fake::new(Chain::new(40));
+        (
+            fake,
+            Filters::new(CDN.into(), ChainProfile::Core30DefaultRegtest),
+        )
+    }
+
+    fn asks(fake: &Fake) -> usize {
+        let asked = fake.asked.lock().unwrap();
+        asked.iter().filter(|p| p.starts_with("cdn:")).count()
+    }
+
+    /// Asked for the filter of block `height` in a slice of its own.
+    async fn slice(fake: &Fake, filters: &Filters, height: u32) -> Option<Vec<u8>> {
+        filters.retry();
+        let hash = fake.chain.lock().unwrap().blocks[height as usize].block_hash();
+        filters.filter(fake, height, hash, 39).await
+    }
+
+    #[test]
+    fn a_server_that_fails_is_left_alone_twice_as_long_each_time_to_ten_minutes() {
+        let secs = |n| Duration::from_secs(n);
+        let waits: Vec<Duration> = (1..=7).map(cooldown).collect();
+        assert_eq!(
+            waits,
+            [
+                secs(30),
+                secs(60),
+                secs(120),
+                secs(240),
+                secs(480),
+                secs(600),
+                secs(600)
+            ]
+        );
+        assert_eq!(cooldown(0), secs(30));
+        assert_eq!(cooldown(u32::MAX), secs(600));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_does_not_answer_is_asked_once_not_each_slice_until_its_cooldown_is_over()
+    {
+        let (fake, filters) = server();
+        fake.cdn.lock().unwrap().mode = CdnMode::Hang;
+        // Slice after slice, one ask: the bound is lost once, not each time.
+        for height in 1..8 {
+            assert!(slice(&fake, &filters, height).await.is_none());
+        }
+        assert_eq!(asks(&fake), 1);
+        assert!(filters.cooling());
+        // The cooldown, 30 s; then 60, doubling.
+        filters.advance(Duration::from_secs(29));
+        assert!(slice(&fake, &filters, 1).await.is_none());
+        assert_eq!(asks(&fake), 1);
+        filters.advance(Duration::from_secs(2));
+        assert!(slice(&fake, &filters, 1).await.is_none());
+        assert_eq!(asks(&fake), 2);
+        filters.advance(Duration::from_secs(59));
+        assert!(slice(&fake, &filters, 1).await.is_none());
+        assert_eq!(asks(&fake), 2);
+        filters.advance(Duration::from_secs(2));
+        assert!(slice(&fake, &filters, 1).await.is_none());
+        assert_eq!(asks(&fake), 3);
+        // The headers are left alone too: they are the same server.
+        assert!(!filters.headers_usable());
+        // It answers again: asked after its cooldown (120 s), and a success
+        // resets it, so the next failure is left alone for 30 s only.
+        fake.cdn.lock().unwrap().mode = CdnMode::Honest;
+        filters.advance(Duration::from_secs(119));
+        assert!(slice(&fake, &filters, 1).await.is_none());
+        assert_eq!(asks(&fake), 3);
+        filters.advance(Duration::from_secs(2));
+        assert!(slice(&fake, &filters, 1).await.is_some());
+        assert!(!filters.cooling());
+        assert!(filters.headers_usable());
+        fake.cdn.lock().unwrap().mode = CdnMode::Hang;
+        let before = asks(&fake);
+        assert!(slice(&fake, &filters, 2).await.is_none());
+        assert_eq!(asks(&fake), before + 1);
+        filters.advance(Duration::from_secs(31));
+        assert!(slice(&fake, &filters, 2).await.is_none());
+        assert_eq!(asks(&fake), before + 2);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_refuses_is_left_alone_as_one_that_does_not_answer_is() {
+        let (fake, filters) = server();
+        fake.cdn.lock().unwrap().mode = CdnMode::Down;
+        for height in 1..6 {
+            assert!(slice(&fake, &filters, height).await.is_none());
+        }
+        assert_eq!(asks(&fake), 1);
+        filters.advance(Duration::from_secs(31));
+        assert!(slice(&fake, &filters, 1).await.is_none());
+        assert_eq!(asks(&fake), 2);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_is_behind_or_has_not_a_block_is_asked_each_slice_and_never_cooled() {
+        let (fake, filters) = server();
+        fake.cdn.lock().unwrap().lag = 30;
+        // Its status each slice a block past what it has is asked for, once.
+        for _ in 0..3 {
+            assert!(slice(&fake, &filters, 35).await.is_none());
+        }
+        assert!(!filters.cooling());
+        assert!(slice(&fake, &filters, 3).await.is_some());
+        assert!(!filters.cooling());
+        // Another network is not a failure to wait out: not used at all.
+        let (fake, filters) = server();
+        fake.cdn.lock().unwrap().name = "signet";
+        assert!(slice(&fake, &filters, 3).await.is_none());
+        assert!(filters.distrusted());
+        assert!(!filters.cooling());
     }
 }
