@@ -74,15 +74,27 @@ async fn commitments_apart(
 
 /// Instance `i` as the hub keeps it: built by the pool installed ([`pool`]),
 /// if there is one, else, or if it fails or builds another than she
-/// committed to, here, where it is checked as well.
-async fn instance_bytes(holder: std::sync::Arc<Holder>, i: u32) -> Result<Vec<u8>> {
+/// committed to, here, where it is checked as well. The time spent here,
+/// where the wallet waits on it, is added to `here`, in microseconds.
+async fn instance_bytes(
+    holder: std::sync::Arc<Holder>,
+    i: u32,
+    here: &std::sync::atomic::AtomicU64,
+) -> Result<Vec<u8>> {
+    let timed = |started: Instant| {
+        let took = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        here.fetch_add(took, std::sync::atomic::Ordering::Relaxed);
+    };
     if let Some(pool) = pool::installed() {
         let spec = holder.instance_garbling(i)?;
         let built = match pool.instance(&spec, i).await {
             // As committed to, whoever built it: else not uploaded.
             Ok(bytes) => {
-                let holder = holder.clone();
-                blocking(move || holder.check_instance(i, &bytes).map(|()| bytes)).await?
+                let (holder, started) = (holder.clone(), Instant::now());
+                let checked =
+                    blocking(move || holder.check_instance(i, &bytes).map(|()| bytes)).await?;
+                timed(started);
+                checked
             }
             Err(e) => Err(e),
         };
@@ -91,7 +103,10 @@ async fn instance_bytes(holder: std::sync::Arc<Holder>, i: u32) -> Result<Vec<u8
             Err(e) => tracing::warn!(i, "an instance not built apart, built here: {e:#}"),
         }
     }
-    blocking(move || holder.instance(i)).await?
+    let started = Instant::now();
+    let built = blocking(move || holder.instance(i)).await?;
+    timed(started);
+    built
 }
 
 /// How long to wait before asking a working hub again.
@@ -550,6 +565,9 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
         let mut holder = self.holder.take().expect("a holder between steps");
         let stepping = Stepping::start(self.id);
         let apart = commitments_apart(&holder, &input, &ctx, self.id).await;
+        // What the garbling workers took, apart from the rest, which the
+        // wallet waits on.
+        let garbled = apart.as_ref().map(|_| started.elapsed());
         // The terms again, if a pool's commitments are the ones to be refused.
         let terms = match (&apart, &input) {
             (Some(_), Input::Message(bytes)) => Some(bytes.clone()),
@@ -597,7 +615,14 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
         }
         // Where an opening's time goes, step by step.
         let (id, phase) = (crate::hex_id(&self.id), holder.phase());
-        tracing::info!(%id, ?phase, took = ?started.elapsed(), "an opening's step taken");
+        let took = started.elapsed();
+        match garbled {
+            Some(garbled) => {
+                let here = took.saturating_sub(garbled);
+                tracing::info!(%id, ?phase, ?took, ?garbled, ?here, "an opening's step taken")
+            }
+            None => tracing::info!(%id, ?phase, ?took, "an opening's step taken"),
+        }
         Ok(out)
     }
 
@@ -626,11 +651,13 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
         use futures_util::StreamExt as _;
         let holder = std::sync::Arc::new(self.holder.take().expect("a holder between steps"));
         let (id, total) = (self.id, batch.len());
+        let (started, here) = (Instant::now(), std::sync::atomic::AtomicU64::new(0));
         let this = &*self;
+        let counted = &here;
         let uploads = futures_util::stream::iter(batch).map(|i| {
             let holder = holder.clone();
             async move {
-                let bytes = instance_bytes(holder, i).await?;
+                let bytes = instance_bytes(holder, i, counted).await?;
                 expect(&id, total, bytes.len());
                 let message = Envelope {
                     id,
@@ -656,6 +683,13 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
             tokio::join!(beside, uploads.buffer_unordered(UPLOADS).collect());
         let holder = std::sync::Arc::try_unwrap(holder);
         self.holder = Some(holder.unwrap_or_else(|_| unreachable!("every upload done")));
+        // Where the uploads' time went: checking or building instances here,
+        // where the wallet waits on it, or the garbling workers and the hub.
+        let here = Duration::from_micros(here.into_inner());
+        tracing::info!(
+            id = %crate::hex_id(&id), instances = total, took = ?started.elapsed(), ?here,
+            "her instances served"
+        );
         let mut frames = beside?;
         for answer in answers {
             for frame in answer? {
