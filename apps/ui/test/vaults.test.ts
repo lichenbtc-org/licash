@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { contract, contractQuote, exits, forceFees, hubWithFixedVault, hubWithVaults, recovery, safety } from "./fixtures";
-import { stepWords } from "../src/vaults";
+import { stepIcon, stepWords } from "../src/vaults";
 import {
   balanceHub,
   blocksSpan,
@@ -21,6 +21,7 @@ import {
   notOffered,
   renewing,
   safetyStatus,
+  quietStep,
   smallestContract,
   stageSays,
   setupStep,
@@ -273,5 +274,39 @@ describe("a vault's technical details", () => {
     expect(inspection.payout_unit).toBe(1);
     expect(inspection.smallest_output).toBe(512);
     expect(OUTPUT_MEANS).toContain("rounded down");
+  });
+});
+
+describe("the birthday to write down, on Home", () => {
+  const due = { due: true, block: 123_456 };
+  test("asked once it is due and known", () => {
+    expect(quietStep({ fund: false, birthday: due })).toEqual({ type: "birthday", block: 123_456 });
+    expect(stepWords({ type: "birthday", block: 123_456 })).toEqual({
+      title: "Write down your wallet's birthday",
+      line: "Block 123,456. A restore from your words looks for coins from there. Keep it with your words.",
+      action: "I wrote it down",
+    });
+    expect(stepIcon({ type: "birthday", block: 1 })).toBe("key");
+  });
+  test("not asked when it is not due, or not known", () => {
+    expect(quietStep({ fund: false, birthday: { due: false, block: 123_456 } })).toBeNull();
+    expect(quietStep({ fund: false, birthday: { due: true, block: null } })).toBeNull();
+    expect(quietStep({ fund: false, birthday: { due: true, block: 0 } })).toBeNull();
+  });
+  test("before the first funding guided, which comes once it is written down; never while a contract opens", () => {
+    expect(quietStep({ fund: true, coming: true, birthday: due })).toEqual({ type: "birthday", block: 123_456 });
+    expect(quietStep({ fund: true, coming: true, birthday: { due: false, block: 1 } })).toEqual({ type: "fund", coming: true });
+    expect(quietStep({ fund: false, opening: true, birthday: due })).toBeNull();
+    expect(quietStep({ fund: true, opening: true, birthday: due })).toEqual({ type: "fund", coming: undefined });
+  });
+  test("after everything about money: an onchain coin, a backup of the words, a contract to renew or protect", () => {
+    // vaultStep says those first, so Home never reaches the birthday while one is due.
+    const bal = (over: Partial<Balance> = {}): Balance => ({ ...balance, onchain: 0, ...over });
+    const base = { contracts: [] as Contract[], offered: false, why: null, height: 0, protect: null };
+    const protect = { type: "protect", hub: "https://h", missing: 5000, first: false } as const;
+    expect(vaultStep({ ...base, balance: bal({ onchain: 5000 }), why: { type: "too_little" } })?.type).toBe("onchain");
+    expect(vaultStep({ ...base, balance: bal(), protect, backup: true })?.type).toBe("backup");
+    expect(vaultStep({ ...base, balance: bal(), protect })).toEqual(protect);
+    expect(vaultStep({ ...base, balance: bal() })).toBeNull();
   });
 });

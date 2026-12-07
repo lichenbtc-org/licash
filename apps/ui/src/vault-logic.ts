@@ -427,7 +427,9 @@ export type Next =
   /** A wallet made here, never backed up, holding something (NextStep.kt `Backup`). */
   | { type: "backup" }
   | { type: "renew"; hub: string; blocks: number }
-  | { type: "protect"; hub: string; missing: number; first: boolean };
+  | { type: "protect"; hub: string; missing: number; first: boolean }
+  /** A wallet made here whose words were shown before its birthday was known: `block` to write down with them. */
+  | { type: "birthday"; block: number };
 
 /** The vault to renew: one protecting that stops within `within` blocks, at a hub with no other protecting longer nor one being opened. */
 export function renewing(contracts: Contract[], height: number, within = RENEW_BLOCKS): Extract<Next, { type: "renew" }> | null {
@@ -475,6 +477,18 @@ export function vaultStep(input: { contracts: Contract[]; balance: Balance | nul
   // Back up a wallet made here that holds something, before a vault is renewed or what a hub holds is protected.
   if (input.backup) return { type: "backup" };
   return renewing(input.contracts, input.height) ?? input.protect;
+}
+
+/**
+ * What Home suggests once nothing in {@link vaultStep} is pressing: the
+ * birthday to write down (a tap, and money is not at risk while nothing is
+ * held, which is when the first funding is guided), then that guide. Never
+ * ahead of money at risk, nor of a contract being set up (`opening`).
+ */
+export function quietStep(input: { fund: boolean; coming?: boolean; opening?: boolean; birthday: { due: boolean; block: number | null } }): Next | null {
+  const { due, block } = input.birthday;
+  if (due && block !== null && block > 0 && !input.opening) return { type: "birthday", block };
+  return input.fund ? { type: "fund", coming: input.coming } : null;
 }
 
 // ---- Exits and consent ----

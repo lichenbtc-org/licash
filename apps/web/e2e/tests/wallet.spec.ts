@@ -699,6 +699,10 @@ test("12. a wallet is paid on Bitcoin, sees the coin arrive, and moves it into L
     const code = (await e.getByTestId("address").textContent()) ?? "";
     const address = code.match(/bcrt1p[0-9a-z]+/)![0];
     await e.getByTestId("back").click();
+    // Its words were shown before the wallet first looked at Bitcoin: now its birthday is known, Home asks to write it down, once.
+    await expect(e.getByTestId("birthday-card")).toContainText(/Block [\d,]+/, { timeout: 2 * MINUTE });
+    await e.getByTestId("birthday-noted").click();
+    await expect(e.getByTestId("birthday-card")).toHaveCount(0, { timeout: MINUTE });
     sendTo(address, 12_000);
     mine(1);
     // The scan finds it: the coin is in the balance, the Bitcoin row is up to date.

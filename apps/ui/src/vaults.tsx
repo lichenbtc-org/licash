@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useAction } from "./action";
 import { feelConfirm } from "./feel";
-import { useAnswer, useCore, useHostState } from "./app";
+import { pokeAnswers, useAnswer, useCore, useHostState } from "./app";
 import { MOCK, SETUP_TAKES, offerDeclined, openingOf, type Refused } from "./choose-logic";
 import { ChooseSheet, OfferSheet, keepIntent, keptIntent, useCaughtUp, useDeclined, useFitting } from "./choose";
 import { failureOf } from "./core";
@@ -65,6 +65,7 @@ import {
   stageSays,
   suggestProtecting,
   transferred,
+  quietStep,
   vaultStep,
   type FundingStage,
   type Next,
@@ -115,6 +116,10 @@ export function useVaultStep(): Next | null {
   // A wallet made here whose words were never shown (the host's `words_due`): none asked of one that cannot say.
   const wordsDue = useAnswer<boolean>("words_due");
   const coming = (useHostState()?.incoming.length ?? 0) > 0;
+  // Asked again as the wallet first looks at Bitcoin (its scan starts at the birthday), as Settings reads it; a core that cannot say is none.
+  const looked = useHostState()?.scan?.from;
+  const birthdayDue = useAnswer<boolean>("birthday_due", undefined, looked);
+  const birthday = useAnswer<number | null>("birthday", undefined, looked);
   if (!core.caps.vaults || !balance) return null;
   // Not told yet which vaults there are: only what is onchain can be said.
   if (!contracts || !hubs) return balance.onchain > 0 ? { type: "onchain", coin: balance.onchain, why: null } : null;
@@ -131,8 +136,9 @@ export function useVaultStep(): Next | null {
   const offered = offer?.type === "quoted" && !offerDeclined(offer.quote, declined);
   const step = vaultStep({ contracts, balance, offered, why, height, protect, backup: wordsDue === true && totalMsat(balance) > 0, opening: openingHub(contracts) !== null });
   if (step) return step;
-  // No vault yet, nothing held: Home guides the first funding.
-  return hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0 ? { type: "fund", coming } : null;
+  // The birthday, if it is still to be written down; else, with no vault yet and nothing held, Home guides the first funding.
+  const fund = hubs.some((h) => h.contracts) && !hasVault(contracts) && balance.notes_msat === 0 && balance.onchain === 0;
+  return quietStep({ fund, coming, opening: openingHub(contracts) !== null, birthday: { due: birthdayDue === true, block: birthday } });
 }
 
 /** What a step says: its title, a line under it and its button (NextStep.kt `stepWords`). */
@@ -145,6 +151,12 @@ export function stepWords(next: Next): { title: string; line: string; action: st
       return { title: "Your bitcoin arrived", line: "Open a contract with it to use it in Licash.", action: "Review" };
     case "onchain":
       return { title: `${sat(next.coin)} onchain`, line: notOffered(next.why, shortHost), action: "See it" };
+    case "birthday":
+      return {
+        title: "Write down your wallet's birthday",
+        line: `Block ${next.block.toLocaleString("en-US")}. A restore from your words looks for coins from there. Keep it with your words.`,
+        action: "I wrote it down",
+      };
     case "backup":
       return { title: "Back up your wallet", line: "Save your 24 recovery words. Without them, a lost phone is lost money.", action: "Back up" };
     case "renew":
@@ -161,15 +173,39 @@ export function stepWords(next: Next): { title: string; line: string; action: st
 const blocksSpanOf = (blocks: number) => blocksSpan(blocks);
 
 /** The glyph of a step's card (Home.kt: the vault for the first funding and an offer, Bitcoin's sign, a key, a shield, one empty). */
-export const stepIcon = (next: Next): IconName => ({ fund: "vault", confirm: "vault", onchain: "bitcoin", backup: "key", renew: "shield", protect: "shieldOff" } as const)[next.type];
+export const stepIcon = (next: Next): IconName => ({ fund: "vault", confirm: "vault", onchain: "bitcoin", backup: "key", birthday: "key", renew: "shield", protect: "shieldOff" } as const)[next.type];
 
 /** Home's card for a vault step, its button going where the step says. */
 export function VaultStepCard(props: { next: Next }) {
+  const core = useCore();
   const router = useRouter();
   const offer = useAnswer<ContractOffer | null>("contract_offer");
   const [offering, setOffering] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const words = stepWords(props.next);
+  // The birthday written down: the wallet forgets it was to be asked, and Home asks its answers again.
+  const noted = async () => {
+    setFailure(null);
+    try {
+      await core.call("birthday_noted");
+      pokeAnswers();
+    } catch (e) {
+      setFailure(failureOf(e).message);
+    }
+  };
+  if (props.next.type === "birthday") {
+    return (
+      <>
+        <StepCard icon={stepIcon(props.next)} title={words.title} sub={words.line} testid="birthday-card">
+          <Button label={words.action} onClick={noted} testid="birthday-noted" />
+          <Button label="Show words" kind="quiet" onClick={() => setBackingUp(true)} testid="birthday-words" />
+          {failure ? <Problem title="Couldn't save that" failure={failure} /> : null}
+        </StepCard>
+        {backingUp ? <Phrase close={() => (setBackingUp(false), pokeAnswers())} /> : null}
+      </>
+    );
+  }
   // As Android's Home: the protection offered opens in a sheet over it; a vault to renew or to protect is its hub's page (the latter asking its cost at once).
   const go = () => {
     const n = props.next;
@@ -178,7 +214,7 @@ export function VaultStepCard(props: { next: Next }) {
     else if (n.type === "confirm") setOffering(true);
     else if (n.type === "backup") setBackingUp(true);
     else if (n.type === "renew") router.push({ page: "money", sub: heldSub(n.hub) });
-    else router.push({ page: "money", sub: heldSub(n.hub, true) });
+    else if (n.type === "protect") router.push({ page: "money", sub: heldSub(n.hub, true) });
   };
   return (
     <>
