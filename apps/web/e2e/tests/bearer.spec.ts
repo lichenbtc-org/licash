@@ -26,6 +26,8 @@ let note = "";
 /** What taking the first note cost the second wallet, as its preview said (whole sats, rounded up). */
 let takeFee = 0;
 let aliceFunds = 0;
+/** What making the first note was quoted to cost, in sats: what the history says it cost. */
+let madeFee = 0;
 /** What the pages said wrong: CSP violations, console errors, uncaught errors. */
 const problems: string[] = [];
 
@@ -43,7 +45,7 @@ async function watch(context: BrowserContext, who: string) {
   });
 }
 
-/** The figure a line says ("5,000 sat", "Up to 12.5 sat"), 0 for "None". */
+/** The figure a line says ("5,000 sat", "12.5 sat · 0.25%"), 0 for "None". */
 function satsIn(text: string | null): number {
   const found = (text ?? "").match(/\d[\d,]*(\.\d+)?/);
   return found ? Number(found[0].replace(/,/g, "")) : 0;
@@ -77,8 +79,8 @@ async function makeWallet(page: Page) {
   await expect(page.getByTestId("home")).toBeVisible();
 }
 
-/** Home, then Send's More, then making a note of `sats`: on the page that shows it. */
-async function makeNote(page: Page, sats: number) {
+/** Home, then Send's More, then making a note of `sats`: on the page that shows it. Returns the fee its review quoted, in sats. */
+async function makeNote(page: Page, sats: number): Promise<number> {
   await page.getByRole("button", { name: "Home" }).click();
   await page.getByTestId("to-send").click();
   await page.getByTestId("send-more").click();
@@ -89,9 +91,18 @@ async function makeNote(page: Page, sats: number) {
   // What was typed, to its decimals.
   await expect(page.getByTestId("review-amount")).toContainText(`${sats.toLocaleString("en-US", { maximumFractionDigits: 3 })} sat`);
   await expect(page.getByTestId("bearer-warning")).toBeVisible();
+  // The fee is exact, not "Up to": the wallet quotes what making charges, and what taking it will cost.
+  await expect(page.getByTestId("fee")).toBeVisible({ timeout: MINUTE });
+  const fee = (await page.getByTestId("fee").textContent()) ?? "";
+  expect(fee).not.toContain("Up to");
+  await expect(page.getByTestId("hub")).toContainText("127.0.0.1:38338");
+  await expect(page.getByTestId("take-fee")).toBeVisible();
+  expect(satsIn(await page.getByTestId("take-fee").textContent())).toBeGreaterThan(0);
+  await expect(page.getByTestId("not-takeable")).toHaveCount(0);
   await page.getByTestId("make").click();
   await expect(page.getByTestId("bearer-made")).toBeVisible({ timeout: 3 * MINUTE });
   await expect(page.getByTestId("bearer-note").locator("svg.qr")).toBeVisible();
+  return satsIn(fee);
 }
 
 /** Home, then Send's More, then the list of notes, once its first check is over. */
@@ -148,7 +159,7 @@ test("1. two wallets are made, the first paid over Lightning", async () => {
 
 test("2. a bearer note is made from Send's More: its code and its text, animated if long", async () => {
   test.setTimeout(5 * MINUTE);
-  await makeNote(a, FIRST);
+  madeFee = await makeNote(a, FIRST);
   note = ((await a.getByTestId("bearer-text").textContent()) ?? "").trim();
   expect(note.length).toBeGreaterThan(100);
   expect(note).not.toMatch(/\s/);
@@ -172,6 +183,10 @@ test("3. the list says the note is waiting, and its line in the history is pendi
   await expect(a.getByTestId("bearer-row").first()).toContainText(String(FIRST).replace(/(\d)(\d{3})$/, "$1,$2"));
   await a.getByRole("button", { name: "Home" }).click();
   await expect(a.getByTestId("activity").first()).toContainText("Bearer note, waiting");
+  // Its details say the fee quoted at the review, exactly.
+  await a.getByTestId("activity").first().click();
+  await expect(a.getByTestId("fee")).toBeVisible();
+  expect(satsIn(await a.getByTestId("fee").textContent())).toBe(madeFee);
 });
 
 test("4. the second wallet pastes the text, is shown the note and its fee, and takes it", async () => {

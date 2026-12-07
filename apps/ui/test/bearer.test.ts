@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { arrivedText } from "../src/arrivals";
 import { netOf } from "../src/everyday";
 import { doing } from "../src/home-logic";
-import { BEARER_CLAIMED, FEE_KNOWN_AFTER_TRUST, NOT_WORTH_TAKING, attemptTake, takePlan, takenFee, frameIndex, isWaiting, newestFirst, readFrame, readingWords, stateWords, verdictOf } from "../src/bearer-logic";
+import { BEARER_CLAIMED, FEE_KNOWN_AFTER_TRUST, NOT_TAKEABLE, NOT_WORTH_TAKING, attemptTake, makePlan, takePlan, takenFee, frameIndex, isWaiting, newestFirst, readFrame, readingWords, stateWords, verdictOf } from "../src/bearer-logic";
 import { TAKE_BEARER, fileWay } from "../src/receive-logic";
 import { sendSub } from "../src/send-logic";
 import { depthOf } from "../src/motion";
@@ -250,5 +250,21 @@ describe("a received line says the note's amount; the balance rose by it less th
     expect(arrivedText([taken])).toBe("Received 20 sat");
     expect(arrivedText([taken, { ...received, id: "p3", amount_msat: 5_000, fee_msat: 0 }])).toBe("Received 25 sat");
     expect(doing(taken, false)).toBe("Receiving 20 sat");
+  });
+});
+
+describe("making a note: what taking it will cost", () => {
+  test("21 sat with a take fee of 0.78 sat: said as the take screen says it, no warning", () => {
+    expect(makePlan({ fee_msat: 100, take_fee_msat: 780 }, 21_000)).toEqual({ takeFee: "0.78 sat · 3.7%", warning: null });
+  });
+
+  test("a note whose take fee is as much as it holds is warned about, and still made", () => {
+    expect(makePlan({ fee_msat: 0, take_fee_msat: 1_000 }, 1_000).warning).toBe(NOT_TAKEABLE);
+    expect(makePlan({ fee_msat: 0, take_fee_msat: 1_500 }, 1_000).warning).toBe(NOT_TAKEABLE);
+    expect(makePlan({ fee_msat: 0, take_fee_msat: 999 }, 1_000).warning).toBeNull();
+  });
+
+  test("no take fee is None", () => {
+    expect(makePlan({ fee_msat: 0, take_fee_msat: 0 }, 5_000)).toEqual({ takeFee: "None", warning: null });
   });
 });

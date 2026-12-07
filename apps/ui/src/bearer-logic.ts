@@ -4,7 +4,7 @@
 
 import { failureOf } from "./core";
 import { msat, share } from "./format";
-import type { Activity, BearerItem, BearerScanned, BearerState, Failure, ScanRead } from "./types";
+import type { Activity, BearerItem, BearerQuote, BearerScanned, BearerState, Failure, ScanRead } from "./types";
 
 /** Said before a bearer note is made, and again where it is shown. Plain: it is money in the open. */
 export const BEARER_WARNING = "Whoever has this note can take the money. Until someone does, you can take it back. It never expires.";
@@ -34,6 +34,14 @@ export function stateWords(item: Pick<BearerItem, "state" | "reason">): string {
 function exactFee(fee: number, of: number): string {
   const part = share(fee, of);
   return fee <= 0 ? "None" : part ? `${msat(fee)} · ${part}` : msat(fee);
+}
+
+/** Said under a note nobody could take: the fee to take it is all of it. */
+export const NOT_TAKEABLE = "No one could take this note: the fee to take it is as much as it holds.";
+
+/** What the make step says of a quoted note: the receiver's cost as the take screen words it, and whether anyone could take it. */
+export function makePlan(quote: Pick<BearerQuote, "fee_msat" | "take_fee_msat">, amount: number): { takeFee: string; warning: string | null } {
+  return { takeFee: exactFee(quote.take_fee_msat, amount), warning: quote.take_fee_msat >= amount ? NOT_TAKEABLE : null };
 }
 
 /** What the screen that offers to take a note says and does, by what `bearer_scan` read (fee_msat: exactly what taking it charges). */

@@ -161,6 +161,14 @@ export type Scanned =
   | { type: "lnurl"; payee: string }
   | BearerScanned;
 
+/** What making a bearer note of an amount costs now (`quote_bearer`), and what taking it will cost its receiver. */
+export interface BearerQuote {
+  hub: string;
+  /** Exactly what making charges, unless the wallet's notes or the hub's fees change first. */
+  fee_msat: number;
+  take_fee_msat: number;
+}
+
 /** A bearer note read: what taking it gives, at which hub, and whether this wallet made it. */
 export interface BearerScanned {
   type: "bearer";

@@ -5,18 +5,19 @@
 // waits, and taken when scanned or pasted. Nothing is taken back by itself,
 // and a note never expires.
 
+import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { useAnswer, useCore } from "./app";
+import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { keyOf } from "./everyday";
 import { FeeLine } from "./fee-sheet";
 import { msat, msatOf, shortHost, ago } from "./format";
 import { Icon } from "./icons";
 import { Actions, AmountField, Button, Copy, Entry, Figures, Group, Host, Line, Outcome, Problem, Qr, Sheet, TopBar } from "./parts";
-import { BEARER_CLAIMED, BEARER_WARNING, attemptTake, frameIndex, isWaiting, newestFirst, stateWords, takePlan, takenFee } from "./bearer-logic";
+import { BEARER_CLAIMED, BEARER_WARNING, attemptTake, makePlan, frameIndex, isWaiting, newestFirst, stateWords, takePlan, takenFee } from "./bearer-logic";
 import { useRouter } from "./router";
-import { explain, payingUpTo } from "./send-logic";
-import type { Activity, BearerItem, BearerScanned, Failure, Hub } from "./types";
+import { explain } from "./send-logic";
+import type { Activity, BearerItem, BearerQuote, BearerScanned, Failure } from "./types";
 
 /** The most characters a lone frame may have and still be drawn as a code. */
 const MOST_STATIC = 1500;
@@ -97,12 +98,9 @@ export function Bearers() {
 type Making = { at: "amount" } | { at: "review"; amountMsat: number } | { at: "made"; item: BearerItem };
 
 function MakeBearer() {
-  const core = useCore();
   const router = useRouter();
-  const hubs = useAnswer<Hub[]>("hubs");
   const [step, setStep] = useState<Making>({ at: "amount" });
   const [amount, setAmount] = useState("");
-  const [failure, setFailure] = useState<Failure | null>(null);
   const typed = msatOf(amount);
   const amountMsat = typed !== null && typed > 0 ? typed : null;
   const header = <TopBar title="Bearer note" back={() => router.pop()} />;
@@ -117,37 +115,8 @@ function MakeBearer() {
           </Actions>
         </main>
       );
-    case "review": {
-      const amountMsat = step.amountMsat;
-      // The most any hub charges: the wallet makes it where it holds the most notes.
-      const fee = (hubs ?? []).reduce<number | null>((most, hub) => Math.max(most ?? 0, payingUpTo(hub, amountMsat)), null);
-      const make = async () => {
-        setFailure(null);
-        try {
-          const item = await core.call<BearerItem>("make_bearer", { hub: null, amount_msat: amountMsat });
-          setStep({ at: "made", item });
-        } catch (e) {
-          setFailure(failureOf(e));
-        }
-      };
-      return (
-        <main class="page" data-testid="bearer-review">
-          {header}
-          <Figures msat={amountMsat} testid="review-amount" />
-          <Group>
-            {fee !== null ? <FeeLine label="Fee" fee={fee} amount={amountMsat} value={fee === 0 ? "None" : `Up to ${msat(fee)}`} testid="fee" /> : null}
-          </Group>
-          <p class="line-text center wrap" data-testid="bearer-warning">
-            {BEARER_WARNING}
-          </p>
-          {failure ? <Problem title="Couldn't make it" failure={{ ...failure, message: explain(failure) }} /> : null}
-          <Actions follow>
-            <Button label="Make bearer note" onClick={make} testid="make" />
-            <Button label="Back" kind="quiet" onClick={() => setStep({ at: "amount" })} testid="back" />
-          </Actions>
-        </main>
-      );
-    }
+    case "review":
+      return <ReviewBearer amountMsat={step.amountMsat} header={header} back={() => setStep({ at: "amount" })} made={(item) => setStep({ at: "made", item })} />;
     case "made":
       return (
         <main class="page" data-testid="bearer-made">
@@ -156,6 +125,68 @@ function MakeBearer() {
         </main>
       );
   }
+}
+
+/** What making a note of `amountMsat` costs, as `quote_bearer` says, asked again when the wallet's notes change: a failure (too little, say) or the quote, none yet. */
+function useBearerQuote(amountMsat: number): { quote: BearerQuote | null; failure: Failure | null } {
+  const core = useCore();
+  const revision = useHostState()?.revision ?? -1;
+  const [found, setFound] = useState<{ quote: BearerQuote | null; failure: Failure | null }>({ quote: null, failure: null });
+  useEffect(() => {
+    let current = true;
+    core.call<BearerQuote>("quote_bearer", { hub: null, amount_msat: amountMsat }).then(
+      (quote) => current && setFound({ quote, failure: null }),
+      (e) => current && setFound({ quote: null, failure: failureOf(e) }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [core, amountMsat, revision]);
+  return found;
+}
+
+/** The step before making: the exact fee at the hub it is made at, what taking it will cost, the risk said. */
+function ReviewBearer(props: { amountMsat: number; header: ComponentChildren; back: () => void; made: (item: BearerItem) => void }) {
+  const core = useCore();
+  const amountMsat = props.amountMsat;
+  const { quote, failure: unquoted } = useBearerQuote(amountMsat);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const plan = quote ? makePlan(quote, amountMsat) : null;
+  const make = async () => {
+    if (!quote) return;
+    setFailure(null);
+    try {
+      // At the hub quoted, so that the fee made is the fee shown.
+      props.made(await core.call<BearerItem>("make_bearer", { hub: quote.hub, amount_msat: amountMsat }));
+    } catch (e) {
+      setFailure(failureOf(e));
+    }
+  };
+  const shown = unquoted ?? failure;
+  return (
+    <main class="page" data-testid="bearer-review">
+      {props.header}
+      <Figures msat={amountMsat} testid="review-amount" />
+      <Group>
+        {quote ? <FeeLine label="Fee" fee={quote.fee_msat} amount={amountMsat} testid="fee" /> : null}
+        {quote ? <Line label="Hub" value={<Host url={quote.hub} />} testid="hub" /> : null}
+        {plan ? <Line label="Fee to take it" value={plan.takeFee} testid="take-fee" /> : null}
+      </Group>
+      {plan?.warning ? (
+        <p class="hint error center" data-testid="not-takeable">
+          {plan.warning}
+        </p>
+      ) : null}
+      <p class="line-text center wrap" data-testid="bearer-warning">
+        {BEARER_WARNING}
+      </p>
+      {shown ? <Problem title="Couldn't make it" failure={{ ...shown, message: explain(shown) }} /> : null}
+      <Actions follow>
+        <Button label="Make bearer note" onClick={make} disabled={!quote} testid="make" />
+        <Button label="Back" kind="quiet" onClick={props.back} testid="back" />
+      </Actions>
+    </main>
+  );
 }
 
 /** What making a note came to: its code if it waits, else where it stands. */
