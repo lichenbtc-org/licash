@@ -44,6 +44,7 @@ import org.licash.wallet.Engine
 import org.licash.wallet.Ui
 import org.licash.wallet.at
 import org.licash.wallet.explain
+import org.licash.wallet.gained
 import org.licash.wallet.host
 import org.licash.wallet.key
 import org.licash.wallet.msat
@@ -551,6 +552,11 @@ private fun Summary(
                 costs(recordedFee(activity.amountMsat, activity.feeMsat))
                 (details as? Details.Notes)?.let { Line("From", name(it.hub)) }
             } else {
+                // A note taken: its amount as it was, less what taking it cost.
+                if (activity.kind == Kind.RECEIVED && !failed && activity.feeMsat > 0uL) {
+                    FeeLine("Fee", activity.feeMsat, activity.amountMsat, breakdown = recordedFee(activity.amountMsat, activity.feeMsat))
+                    Line("Added to your balance", msat(activity.gained), tag = "gained")
+                }
                 (details as? Details.Notes)?.let { Line("At", name(it.hub)) }
                 if (activity.kind == Kind.FUNDED) Say(FUNDED_MEANS)
                 if (activity.kind == Kind.OPTIMIZED) {

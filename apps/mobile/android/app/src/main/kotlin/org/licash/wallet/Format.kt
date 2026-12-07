@@ -3,6 +3,7 @@ package org.licash.wallet
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import org.licash.core.Activity
 import org.licash.core.Balance
 import org.licash.core.ChainException
 import org.licash.core.LicashException
@@ -26,6 +27,17 @@ fun msatDigits(amount: ULong): String {
     if (rest == 0uL) return whole
     return whole + "." + rest.toString().padStart(3, '0').trimEnd('0')
 }
+
+/**
+ * What a line received added to the balance, in msat: its amount less its
+ * fee, as a bearer note is taken (the amount is the note's, the fee what
+ * taking it cost).
+ */
+val Activity.gained: ULong
+    get() = amountMsat - minOf(amountMsat, feeMsat)
+
+/** `, fee 2 sat` after what a line says of its amount, if it had a fee: nothing if not. */
+fun feeAfter(fee: ULong): String = if (fee == 0uL) "" else ", fee ${msat(fee)}"
 
 /** `sat` on Bitcoin in msat, saturating, to add to or show beside notes. */
 fun satToMsat(sat: ULong): ULong = if (sat > ULong.MAX_VALUE / MSAT_PER_SAT) ULong.MAX_VALUE else sat * MSAT_PER_SAT

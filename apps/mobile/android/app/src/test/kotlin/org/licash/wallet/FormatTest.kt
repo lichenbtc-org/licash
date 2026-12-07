@@ -5,7 +5,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.licash.core.Activity
+import org.licash.core.Kind
 import org.licash.core.LicashException
+import org.licash.core.State
 
 class FormatTest {
     @Test
@@ -72,6 +75,19 @@ class FormatTest {
         assertEquals("12 sat · 0.24%", feeOf(12uL, 5_000uL))
         assertEquals("0 sat", feeOf(0uL, 5_000uL))
         assertEquals("12.5 sat · 0.25%", msatFeeOf(12_500uL, 5_000_000uL))
+    }
+
+    @Test
+    fun a_note_taken_adds_its_amount_less_its_fee_to_the_balance() {
+        fun line(amount: ULong, fee: ULong) =
+            Activity(id = "a", kind = Kind.RECEIVED, state = State.DONE, amountMsat = amount, feeMsat = fee, detail = "", at = null)
+        assertEquals(20_000uL, line(22_000uL, 2_000uL).gained)
+        assertEquals(22_000uL, line(22_000uL, 0uL).gained)
+        assertEquals(0uL, line(1_000uL, 5_000uL).gained)
+        // Said as it is, whole sats with no decimals, its fee after.
+        assertEquals("22 sat", msat(22_000uL))
+        assertEquals("Received 22 sat, fee 2 sat", "Received ${msat(22_000uL)}${feeAfter(2_000uL)}")
+        assertEquals("", feeAfter(0uL))
     }
 
     @Test

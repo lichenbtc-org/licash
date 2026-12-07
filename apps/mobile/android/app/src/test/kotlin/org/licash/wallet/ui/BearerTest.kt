@@ -1,7 +1,9 @@
 package org.licash.wallet.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.licash.core.BearerItem
 import org.licash.core.BearerStatus
@@ -59,10 +61,23 @@ class BearerTest {
     }
 
     @Test
-    fun taking_gives_the_amount_less_the_fee_if_known() {
-        assertEquals(9_000uL, bearerGet(10_000uL, 1_000uL))
-        assertEquals(10_000uL, bearerGet(10_000uL, null))
-        assertEquals(0uL, bearerGet(1_000uL, 5_000uL))
+    fun the_button_to_take_a_note_has_the_cost_on_it() {
+        assertEquals("Take, 2 sat fee", bearerTake(false, 2_000uL))
+        assertEquals("Take back, 2 sat fee", bearerTake(true, 2_000uL))
+        assertEquals("Take, 1.5 sat fee", bearerTake(false, 1_500uL))
+        assertEquals("Take", bearerTake(false, 0uL))
+        assertEquals("Take back", bearerTake(true, 0uL))
+        // A hub not used yet: trusted by taking, its fee not known.
+        assertEquals("Add hub and take", bearerTake(false, null))
+    }
+
+    @Test
+    fun a_note_the_fee_would_take_whole_is_not_worth_taking() {
+        assertTrue(bearerWorthless(22_000uL, 22_000uL))
+        assertTrue(bearerWorthless(1_000uL, 5_000uL))
+        assertFalse(bearerWorthless(22_000uL, 2_000uL))
+        assertFalse(bearerWorthless(22_000uL, 0uL))
+        assertFalse(bearerWorthless(22_000uL, null))
     }
 
     @Test

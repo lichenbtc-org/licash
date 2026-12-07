@@ -1002,7 +1002,7 @@ class Engine(context: Context) {
         }
         for (one in got) {
             AppLog.info("received ${one.amountMsat} msat in the mailbox")
-            notices.tryEmit(Event("Received ${msat(one.amountMsat)}", one.amountMsat, activity = one))
+            notices.tryEmit(Event("Received ${msat(one.amountMsat)}${feeAfter(one.feeMsat)}", one.gained, activity = one))
         }
         return got.isNotEmpty()
     }

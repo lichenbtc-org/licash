@@ -57,6 +57,7 @@ import org.licash.wallet.BEARER_CLAIMED
 import org.licash.wallet.Engine
 import org.licash.wallet.Ui
 import org.licash.wallet.explain
+import org.licash.wallet.feeAfter
 import org.licash.wallet.msat
 import org.licash.wallet.plain
 import org.licash.wallet.sharePaymentText
@@ -105,8 +106,21 @@ internal fun bearerTaken(state: BearerStatus?): String? = when (state) {
     else -> null
 }
 
-/** What a note taken is worth to its taker: its amount less the hub's fee, if known. */
-internal fun bearerGet(amount: ULong, fee: ULong?): ULong = amount - minOf(amount, fee ?: 0uL)
+/** Whether taking a note costs all of it, as its `fee` says: nothing is left, so it is not offered. Unknown fee: no. */
+internal fun bearerWorthless(amount: ULong, fee: ULong?): Boolean = fee != null && fee >= amount
+
+/**
+ * The button to take a note, its cost on it: `Take, 2 sat fee`. A hub not
+ * used yet (`fee` unknown) is trusted by taking, said there.
+ */
+internal fun bearerTake(madeHere: Boolean, fee: ULong?): String {
+    val take = if (madeHere) "Take back" else "Take"
+    return when {
+        fee == null -> "Add hub and ${take.lowercase()}"
+        fee == 0uL -> take
+        else -> "$take, ${msat(fee)} fee"
+    }
+}
 
 /** The frame shown after `index` of `count` that make an animated code: round again after the last. */
 internal fun nextFrame(index: Int, count: Int): Int = if (count <= 1) 0 else (index + 1) % count
@@ -339,7 +353,7 @@ fun Bearers(engine: Engine, ui: Ui, open: String?, back: () -> Unit) {
                 scope.launch {
                     engine.recoverBearer(note.id).fold(
                         {
-                            said = "Taken back ${msat(it.amountMsat)}"
+                            said = "Taken back ${msat(it.amountMsat)}${feeAfter(it.feeMsat)}"
                             shown = null
                             taking = false
                         },

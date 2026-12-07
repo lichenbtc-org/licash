@@ -123,7 +123,8 @@ private sealed interface Step {
     data class Paid(val amount: ULong, val fee: ULong) : Step
     /** Under way: its `activity` if known, else the swap it waits for, found in the history. */
     data class Later(val activity: Activity? = null) : Step
-    data class Received(val amount: ULong, val title: String = "Received") : Step
+    /** What came in, `amount` as it was, and what taking it cost, `fee`. */
+    data class Received(val amount: ULong, val title: String = "Received", val fee: ULong = 0uL) : Step
     /** A bearer note to make: how much, then its code to hand over. */
     data object MakeBearer : Step
     data class BearerMade(val item: BearerItem) : Step
@@ -233,7 +234,7 @@ fun Send(
 
     suspend fun taking(payment: String, trust: Boolean): Step =
         engine.receive(payment, trust).fold(
-            { Step.Received(it.amountMsat) },
+            { Step.Received(it.amountMsat, fee = it.feeMsat) },
             { e ->
                 when (e) {
                     is LicashException.UnknownHub -> Step.Trust(payment, e.url)
@@ -262,7 +263,7 @@ fun Send(
         step = Step.Busy
         scope.launch {
             step = engine.takeBearer(note.text, !note.trusted).fold(
-                { Step.Received(it.amountMsat, if (note.madeHere) "Taken back" else "Received") },
+                { Step.Received(it.amountMsat, if (note.madeHere) "Taken back" else "Received", it.feeMsat) },
                 { e -> Step.Failed(explain(e), "Couldn't take it") },
             )
         }
@@ -613,7 +614,11 @@ fun Send(
                                 back,
                                 progress = underWay(s.activity, ui.history)?.let { a -> progress?.let { { it(a) } } },
                             )
-                            is Step.Received -> Done("${s.title} ${msat(s.amount)}", back)
+                            is Step.Received -> Done(
+                                "${s.title} ${msat(s.amount)}",
+                                back,
+                                if (s.fee > 0uL) "Fee ${msatFeeOf(s.fee, s.amount)}" else null,
+                            )
                             Step.MakeBearer -> MakeBearer(ui) { makeBearer(it) }
                             is Step.BearerMade -> BearerNote(s.item.text.orEmpty(), s.item.amountMsat) {
                                 BigButton("Done", Modifier.fillMaxWidth().testTag("done"), onClick = back)
@@ -788,6 +793,7 @@ private fun Confirm(
     act: () -> Unit,
     head: @Composable () -> Unit = {},
     more: @Composable () -> Unit = {},
+    enabled: Boolean = true,
 ) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(32.dp))
@@ -796,7 +802,7 @@ private fun Confirm(
         Facts(facts)
         Waited(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         Spacer(Modifier.height(24.dp))
-        BigButton(action, Modifier.fillMaxWidth().testTag("confirm"), onClick = act)
+        BigButton(action, Modifier.fillMaxWidth().testTag("confirm"), enabled = enabled, onClick = act)
         more()
     }
 }
@@ -1289,9 +1295,10 @@ private fun MakeBearer(ui: Ui, make: (ULong) -> Unit) {
 }
 
 /**
- * A bearer note read: what it gives, less the hub's fee if known, and
- * where; a hub not used yet is said, as it is added by taking. One made
- * here is taken back. One taken already is said, not offered.
+ * A bearer note read: its amount as it is, the fee to take it (on the
+ * button too) and where; a hub not used yet is said, as it is added by
+ * taking. One made here is taken back. One taken already is said, not
+ * offered, nor one the fee would take whole.
  */
 @Composable
 private fun TakeBearer(note: Scanned.Bearer, take: () -> Unit, back: () -> Unit) {
@@ -1301,19 +1308,21 @@ private fun TakeBearer(note: Scanned.Bearer, take: () -> Unit, back: () -> Unit)
         }
         return
     }
-    val get = bearerGet(note.amountMsat, note.feeMsat)
+    val worthless = bearerWorthless(note.amountMsat, note.feeMsat)
     Confirm(
-        get,
-        listOfNotNull(
+        note.amountMsat,
+        listOf(
             note.feeMsat?.let { fee ->
-                Fact("Fee", if (fee == 0uL) "None" else "Up to ${msat(fee)}", "fee", share(fee, note.amountMsat))
-            },
+                Fact("Fee to take it", if (fee == 0uL) "None" else msat(fee), "fee", share(fee, note.amountMsat))
+            } ?: Fact("Fee to take it", "Known once the hub is added", "fee"),
             Fact("At", name(note.hub), "hub"),
         ),
-        if (note.madeHere) "Take back" else "Take",
+        bearerTake(note.madeHere, note.feeMsat),
         take,
+        enabled = !worthless,
         head = {
             val said = when {
+                worthless -> "Taking it would cost all of it, so it is not worth taking"
                 note.madeHere -> "This is your own bearer note"
                 !note.trusted -> "At ${name(note.hub)}, a hub you don't use yet. Taking it adds that hub."
                 else -> null
