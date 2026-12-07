@@ -59,8 +59,8 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use crate::{
     bearer::{id_of, BearerEntry, BearerGroup},
     codes::{private_dir, stored, sweepable, Lent},
-    hub_url, in_lane, insert_note, keeping_of, msat, now, shaping, sql, BearerNote, Error, HubId,
-    Lane, Received, State, Transport, Wallet,
+    hub_url, in_lane, insert_note, msat, now, shaping, sql, BearerNote, Error, HubId, Lane,
+    Received, State, Transport, Wallet,
 };
 
 const COMPONENT: &str = "bearer";
@@ -310,7 +310,7 @@ impl<T: Transport> Wallet<T> {
                 "a bearer note of more than {MOST_NOTES} notes: a rounder amount"
             )));
         }
-        let fee = self.code_spending(&info).at_most(amount);
+        let fee = info.fees.spending().at_most(amount);
         if fee >= amount {
             return Err(Error::Invalid(format!(
                 "a bearer note of {amount} is worth less than its hub's fee to take it ({fee})"
@@ -360,8 +360,9 @@ impl<T: Transport> Wallet<T> {
         }
     }
 
-    /// Take `note`, handed over: sweep its notes into this wallet, paid at
-    /// this wallet's own code at the note's hub, less the hub's fee. For a
+    /// Take `note`, handed over: sweep its notes into this wallet, paid as
+    /// a plain payment to this wallet's address, less the hub's fee on
+    /// spending (never what it asks to keep a payment in an inbox). For a
     /// note this wallet made, that is recovering it, as
     /// [`Wallet::recover_bearer`] does.
     ///
@@ -508,7 +509,8 @@ impl<T: Transport> Wallet<T> {
             .iter()
             .fold(Msat::ZERO, |sum, n| sum.saturating_add(n.denom));
         // As the bearer wallet of the note holds it: it alone, its terms
-        // those of `info`, no ceilings, and keeping asked as by default.
+        // those of `info`, no ceilings, and no keeping asked (the sweep is
+        // a plain payment, [`Wallet::plain_send_fee`]).
         let holding = shaping::Holding {
             keysets,
             notes: held,
@@ -518,7 +520,7 @@ impl<T: Transport> Wallet<T> {
             agreed: None,
             renew_limit: crate::RENEW_PPM,
         };
-        let spending = info.fees.spending().at_least(keeping_of(info, false));
+        let spending = info.fees.spending();
         let paid = sweepable(available, |amount| {
             let plan = shaping::plan_payment(&holding, amount, &info.fees, &spending);
             plan.ok().map(|(_, plan)| plan.selection.fee)
@@ -709,7 +711,8 @@ impl<T: Transport> Wallet<T> {
                 }
             }
         };
-        // Kept at the hub's inbox too, maybe: collected there as well.
+        // A sweep made by an earlier version was kept at the hub's inbox
+        // too: this payment is the same either way, and taken once.
         let received = self.receive_once(&payment)?;
         self.settle(&id, BearerState::Taken, None)?;
         let bearer = self.row(&id)?;
@@ -719,7 +722,7 @@ impl<T: Transport> Wallet<T> {
     }
 
     /// Pay what `wallet`, the bearer wallet of `seed`, holds at the hub at
-    /// `url` to this wallet's own code there, less the hub's fee: once,
+    /// `url` to this wallet's own address, less the hub's fee: once,
     /// under a key of the seed ([`pay_keyed`]). None if it holds no more
     /// than the fee.
     async fn sweep(
@@ -734,14 +737,15 @@ impl<T: Transport> Wallet<T> {
         let available = (wallet.balance()?.into_iter())
             .find(|b| b.hub == url)
             .map_or(Msat::ZERO, |b| b.available);
-        let Some(amount) = sweepable(available, |a| wallet.send_fee(url, a).ok()) else {
+        let Some(amount) = sweepable(available, |a| wallet.plain_send_fee(url, a).ok()) else {
             return Ok(None);
         };
+        // A plain payment to this wallet's address, handed straight to it
+        // here: no inbox kept at the hub, so none of what it asks for that.
         let me = self.address();
-        let code = self.code_of(me, false, &[url.to_owned()])?;
-        let code = code.licash.ok_or_else(|| Error::Setup("no code".into()))?;
         let swept = pay_keyed(wallet, url, SWEEP, seed, |key| {
-            in_lane(Lane::Fresh, wallet.pay_code_keyed(url, &code, amount, key))
+            let paid = wallet.send_once(url, &me, amount, None, Some(key), None, None);
+            in_lane(Lane::Fresh, paid)
         })
         .await?;
         Ok(Some(swept))

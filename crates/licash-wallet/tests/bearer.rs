@@ -41,8 +41,20 @@ async fn pair() -> Pair {
 /// [`pair`], the hub charging `fee`, and `per_note` msat on each note it
 /// makes for others, Alice holding `held` sat.
 async fn pair_at(fee: Fee, per_note: u64, held: u64) -> Pair {
+    pair_keeping(fee, per_note, 0, held).await
+}
+
+/// [`pair_at`], the hub asking `min_fee` msat to keep a payment for its
+/// payee in an inbox (none if zero).
+async fn pair_keeping(fee: Fee, per_note: u64, min_fee: u64, held: u64) -> Pair {
     let net = Net::new();
     net.start_per_note(HUB, fee, per_note);
+    if min_fee > 0 {
+        *net.keeping.lock().unwrap() = Some(licash_api::inbox::Terms {
+            min_fee: Msat::from_msat(min_fee),
+            ..Default::default()
+        });
+    }
     let dir = tempfile::tempdir().unwrap();
     let (alice, bob) = (wallet(&net, &dir, "alice", 1), wallet(&net, &dir, "bob", 2));
     alice.add_hub(HUB).await.unwrap();
@@ -488,4 +500,35 @@ async fn the_fee_previewed_is_what_taking_or_recovering_charges() {
         assert_eq!(Some(taken.fee()), said.sweep_fee);
         assert_eq!(held(&alice), before + Msat::sats(22) - taken.fee());
     }
+}
+
+/// A hub asking 2 sat to keep a payment in an inbox, and almost nothing
+/// to spend (the terms of the mutinynet hub): taking or recovering a
+/// bearer note is a plain payment to the wallet itself, kept nowhere, so it
+/// pays the spend fee alone, never that floor; a note worth less than the
+/// floor is made and taken all the same.
+#[tokio::test]
+async fn taking_a_note_pays_no_inbox_floor_and_a_note_under_it_can_be_made() {
+    let fee = Fee {
+        base: Msat::ZERO,
+        ppm: 1,
+    };
+    let floor = Msat::sats(2);
+    let Pair { alice, bob, .. } = pair_keeping(fee, 100, 2_000, 1_000).await;
+    for sats in [4, 21, 100] {
+        let made = alice.make_bearer(HUB, Msat::sats(sats)).await.unwrap();
+        let note = text_of(&made);
+        let said = bob.preview_bearer(&note).unwrap().sweep_fee.unwrap();
+        assert!(said < Msat::sats(sats), "{sats} sat");
+        let taken = bob.take_bearer(&note).await.unwrap();
+        assert_eq!(taken.fee(), said, "{sats} sat");
+        eprintln!("{sats} sat note: take fee {:?}", taken.fee());
+        assert!(taken.fee() < floor, "{sats} sat paid {:?}", taken.fee());
+    }
+    // Recovering one, too.
+    let made = alice.make_bearer(HUB, Msat::sats(21)).await.unwrap();
+    let said = alice.preview_bearer(&text_of(&made)).unwrap().sweep_fee;
+    let taken = alice.recover_bearer(&made.id).await.unwrap();
+    assert_eq!(Some(taken.fee()), said);
+    assert!(taken.fee() < floor, "paid {:?}", taken.fee());
 }
