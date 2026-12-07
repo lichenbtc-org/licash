@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { BEARER_CLAIMED, attemptTake, frameIndex, isWaiting, newestFirst, readFrame, readingWords, stateWords, verdictOf } from "../src/bearer-logic";
+import { fileWay } from "../src/receive-logic";
 import { depthOf } from "../src/motion";
 import { parentOf, Router, type HistoryHost } from "../src/router";
 import type { Activity, BearerItem, BearerState } from "../src/types";
@@ -174,5 +175,13 @@ describe("the bearer notes pages in the router", () => {
     const router = new Router(fakeWindow(), { page: "bearer" });
     router.pop();
     expect(router.route).toEqual({ page: "send" });
+  });
+});
+
+describe("a file chosen in Receive", () => {
+  test("a payment is taken there, a bearer note is shown by Send, anything else is not ours", () => {
+    expect(fileWay("payment")).toBe("payment");
+    expect(fileWay("bearer")).toBe("bearer");
+    for (const other of ["code", "visit", "bitcoin", "invoice", "lnurl"] as const) expect(fileWay(other)).toBe("other");
   });
 });

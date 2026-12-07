@@ -15,9 +15,10 @@ import { msat, parseSats, sat } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
 import { canShare, shareText } from "./share";
 import { Actions, AmountField, Button, Field, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
-import { MAX_MEMO, NOT_LICASH, NO_LIGHTNING, invoiceWords, lightningOpen, memoOf, type MoreWay } from "./receive-logic";
+import { MAX_MEMO, NOT_LICASH, fileWay, NO_LIGHTNING, invoiceWords, lightningOpen, memoOf, type MoreWay } from "./receive-logic";
 import { MoreWayView, MoreWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
 import { useRouter } from "./router";
+import { sendSub } from "./send-logic";
 import type { Activity, Code, Failure, LightningInvoice, Scanned } from "./types";
 
 type Main = "licash" | "lightning" | "onchain";
@@ -103,7 +104,10 @@ export function Receive() {
           const text = (await chosen!.text()).trim();
           try {
             const kind = await core.call<Scanned>("scanned", { text });
-            if (kind.type !== "payment") return setFile({ failure: NOT_LICASH });
+            const way = fileWay(kind.type);
+            // A bearer note is read and taken in Send, as if pasted there.
+            if (way === "bearer") return router.push({ page: "send", sub: sendSub({ link: text }) });
+            if (way !== "payment") return setFile({ failure: NOT_LICASH });
             const taken = await core.call<Activity>("receive", { payment: text, trust: false });
             setFile({ said: `Received ${msat(taken.amount_msat)}` });
           } catch (e) {

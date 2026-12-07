@@ -2,7 +2,7 @@
 // draws it (Receive.kt `Way`, `closedWays`, `donationWords`, `buyNameLabel`).
 
 import { msat, percent } from "./format";
-import type { DonationAddress } from "./types";
+import type { DonationAddress, Scanned } from "./types";
 
 /** The ways under More: each its label, who pays it and a testid (Receive.kt `Way`). */
 export type MoreWay = "silent" | "donations" | "address";
@@ -64,6 +64,9 @@ export function invoiceWords(amount: number, asks: number, gets: number): string
 
 /** What a payment file chosen says when it holds no payment (Handover.kt `NOT_LICASH`). */
 export const NOT_LICASH = "Not a Licash file: it holds no payment.";
+
+/** What a payment file chosen in Receive is, by what `scanned` read it as: a payment is taken here, a bearer note is shown by Send, anything else is not ours. */
+export const fileWay = (read: Scanned["type"]): "payment" | "bearer" | "other" => (read === "payment" ? "payment" : read === "bearer" ? "bearer" : "other");
 
 /**
  * Whether what is received `way` is held on a hub's word alone: paid into a
