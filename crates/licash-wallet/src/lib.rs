@@ -667,6 +667,10 @@ pub struct Wallet<T> {
     /// The provider chosen for each scope of each kind of service, with
     /// its terms and when ([`Wallet::rank_offers`]), in memory only.
     chosen: Mutex<HashMap<(ProviderKind, String), market::Chosen>>,
+    /// The blocks looked in for a deposit's payment since opened, none
+    /// found, by the deposit's hash and the block's: not read again
+    /// ([`Wallet::find_deposit_payments`]), in memory only.
+    looked: Mutex<HashSet<([u8; 32], bitcoin::BlockHash)>>,
 }
 
 /// The height by which a lock at the hub reached at any of the URLs given,
@@ -793,6 +797,7 @@ impl<T: Transport> Wallet<T> {
             unkept: std::sync::atomic::AtomicBool::new(false),
             collect_least: std::sync::atomic::AtomicU64::new(0),
             chosen: Mutex::default(),
+            looked: Mutex::default(),
         })
     }
 
@@ -843,6 +848,7 @@ impl<T: Transport> Wallet<T> {
             unkept: std::sync::atomic::AtomicBool::new(false),
             collect_least: std::sync::atomic::AtomicU64::new(0),
             chosen: Mutex::default(),
+            looked: Mutex::default(),
         })
     }
 

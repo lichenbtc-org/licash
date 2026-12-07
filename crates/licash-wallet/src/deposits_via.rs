@@ -15,6 +15,8 @@
 //! find one again nor take its coin back, so a deposit is paid only from
 //! this wallet's file, and its notes claimed within the blocks after.
 
+use std::sync::PoisonError;
+
 use bitcoin::{bip158::BlockFilter, hashes::Hash, secp256k1::XOnlyPublicKey, OutPoint, Txid};
 use licash::{amount::Msat, spend::lock_hash};
 use licash_api::{
@@ -33,6 +35,10 @@ use crate::{
     payouts::checked_block,
     sql, unavailable, Blocks, Deposit, Error, Transport, Wallet,
 };
+
+/// The most blocks kept as looked in for deposits' payments
+/// ([`Wallet::find_deposit_payments`]).
+const LOOKED_MOST: usize = 4096;
 
 /// The component of the providers deposits were asked of, and its version.
 const VIA_COMPONENT: &str = "deposit_providers";
@@ -289,6 +295,9 @@ impl<T: Transport> Wallet<T> {
         };
         for height in via.from_height..=fund_by.min(deep) {
             let block_hash = chain.hash(height).await.map_err(Error::Chain)?;
+            if self.looked_in(hash, &block_hash) {
+                continue;
+            }
             let matched = match chain.filter(&block_hash).await.map_err(Error::Chain)? {
                 None => true,
                 Some(filter) => BlockFilter::new(&filter)
@@ -296,6 +305,7 @@ impl<T: Transport> Wallet<T> {
                     .map_err(|e| Error::Chain(format!("the filter of block {block_hash}: {e}")))?,
             };
             if !matched {
+                self.looked_in_none(hash, block_hash);
                 continue;
             }
             let block = checked_block(chain, &block_hash).await?;
@@ -318,8 +328,27 @@ impl<T: Transport> Wallet<T> {
                 tracing::info!(hash = %hex::encode(hash), %coin, height, "deposit's payment found");
                 return Ok(());
             }
+            self.looked_in_none(hash, block_hash);
         }
         Ok(())
+    }
+
+    /// Whether the block of `block_hash` was looked in for the payment of
+    /// the deposit of `hash`, none found.
+    fn looked_in(&self, hash: &[u8; 32], block_hash: &bitcoin::BlockHash) -> bool {
+        let looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
+        looked.contains(&(*hash, *block_hash))
+    }
+
+    /// Keep that the block of `block_hash` held no payment of the deposit
+    /// of `hash`, until [`LOOKED_MOST`] are kept: then forget them all, to
+    /// look again.
+    fn looked_in_none(&self, hash: &[u8; 32], block_hash: bitcoin::BlockHash) {
+        let mut looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
+        if looked.len() >= LOOKED_MOST {
+            looked.clear();
+        }
+        looked.insert((*hash, block_hash));
     }
 
     /// [`Wallet::advance_deposit`] of the deposit of `hash` asked of a
@@ -552,5 +581,203 @@ impl<T: Transport> Wallet<T> {
             )));
         }
         Ok(htlc)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use bitcoin::{
+        absolute::LockTime,
+        block::{Header, Version},
+        pow::CompactTarget,
+        script::PushBytesBuf,
+        transaction, Amount, Block, BlockHash, ScriptBuf, Sequence, Transaction, TxIn,
+        TxMerkleNode, TxOut, Witness,
+    };
+    use licash::spend::ChainProfile;
+
+    use super::*;
+    use crate::Response;
+
+    const PAYS: u64 = 50_000;
+    const HASH: [u8; 32] = [3; 32];
+
+    struct Offline;
+
+    impl Transport for Offline {
+        async fn request(&self, _: &str, _: Option<Vec<u8>>) -> Result<Response, String> {
+            Err("offline".into())
+        }
+    }
+
+    /// A chain without filters, as an Esplora's, counting the blocks
+    /// fetched.
+    #[derive(Default)]
+    struct Chain {
+        blocks: Mutex<Vec<Block>>,
+        fetched: Mutex<Vec<BlockHash>>,
+    }
+
+    impl Chain {
+        /// A block at the end of the chain, `time` telling it from
+        /// another at its height, paying `pays` to `script` if it is given.
+        fn block(height: u32, time: u32, script: Option<&ScriptBuf>) -> Block {
+            let mut tag = PushBytesBuf::new();
+            tag.extend_from_slice(&time.to_le_bytes()).unwrap();
+            let tx = Transaction {
+                version: transaction::Version::TWO,
+                lock_time: LockTime::ZERO,
+                input: vec![TxIn {
+                    previous_output: bitcoin::OutPoint::new(Txid::all_zeros(), height),
+                    script_sig: ScriptBuf::new(),
+                    sequence: Sequence::MAX,
+                    witness: Witness::new(),
+                }],
+                output: vec![match script {
+                    Some(script) => TxOut {
+                        value: Amount::from_sat(PAYS),
+                        script_pubkey: script.clone(),
+                    },
+                    None => TxOut {
+                        value: Amount::from_sat(1_000),
+                        script_pubkey: ScriptBuf::new_op_return(&tag),
+                    },
+                }],
+            };
+            let mut block = Block {
+                header: Header {
+                    version: Version::TWO,
+                    prev_blockhash: BlockHash::all_zeros(),
+                    merkle_root: TxMerkleNode::all_zeros(),
+                    time,
+                    bits: CompactTarget::from_consensus(0x207f_ffff),
+                    nonce: 0,
+                },
+                txdata: vec![tx],
+            };
+            block.header.merkle_root = block.compute_merkle_root().unwrap();
+            block
+        }
+
+        fn mine(&self, count: u32, time: u32, script: Option<&ScriptBuf>) {
+            let mut blocks = self.blocks.lock().unwrap();
+            for _ in 0..count {
+                let height = blocks.len() as u32;
+                blocks.push(Self::block(height, time, script));
+            }
+        }
+
+        fn fetched(&self) -> usize {
+            std::mem::take(&mut *self.fetched.lock().unwrap()).len()
+        }
+    }
+
+    impl Blocks for Chain {
+        async fn height(&self) -> Result<u32, String> {
+            Ok(self.blocks.lock().unwrap().len() as u32 - 1)
+        }
+
+        async fn hash(&self, height: u32) -> Result<BlockHash, String> {
+            let blocks = self.blocks.lock().unwrap();
+            Ok(blocks.get(height as usize).ok_or("no block")?.block_hash())
+        }
+
+        async fn filter(&self, _: &BlockHash) -> Result<Option<Vec<u8>>, String> {
+            Ok(None)
+        }
+
+        async fn block(&self, hash: &BlockHash) -> Result<Block, String> {
+            let blocks = self.blocks.lock().unwrap();
+            let block = blocks.iter().find(|b| b.block_hash() == *hash);
+            self.fetched.lock().unwrap().push(*hash);
+            block.cloned().ok_or_else(|| "no block".into())
+        }
+    }
+
+    /// A wallet with a deposit asked of a provider, paid at `address`
+    /// by block 10, looked for from block 2 at depth 1.
+    fn wallet_with_deposit(dir: &tempfile::TempDir, address: &str) -> Wallet<Offline> {
+        let path = dir.path().join("w.sqlite");
+        let wallet =
+            Wallet::create(&path, &[1; 32], ChainProfile::Core30DefaultRegtest, Offline).unwrap();
+        wallet
+            .store
+            .write(|tx| {
+                licash_store::component_in(tx, VIA_COMPONENT, VIA_VERSION, VIA_SCHEMA).unwrap();
+                tx.execute(
+                    "INSERT INTO hubs (id, info, updated_at) VALUES (1, '{}', 0)",
+                    [],
+                )?;
+                tx.execute(
+                    "INSERT INTO deposits
+                         (hash, hub, preimage, refund_key, amount, pays, body, created_at)
+                     VALUES (?1, 1, ?2, ?2, 1, ?3, '{}', 0)",
+                    params![HASH, [4u8; 32], PAYS as i64],
+                )?;
+                tx.execute(
+                    "INSERT INTO deposit_terms
+                         (hash, claim_key, timeout_height, address, fund_by_height)
+                     VALUES (?1, ?2, 100, ?3, 10)",
+                    params![HASH, [5u8; 32], address],
+                )?;
+                tx.execute(
+                    "INSERT INTO deposit_providers (hash, provider, from_height, depth)
+                     VALUES (?1, 'https://provider.test', 2, 1)",
+                    [HASH],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        wallet
+    }
+
+    fn found(wallet: &Wallet<Offline>) -> Vec<u32> {
+        wallet
+            .store
+            .read(|c| {
+                let mut stmt = c.prepare("SELECT height FROM deposit_fundings")?;
+                let rows = stmt.query_map([], |r| r.get(0))?;
+                Ok(rows.collect::<Result<_, _>>()?)
+            })
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_block_looked_in_for_a_deposits_payment_is_not_read_again_unless_replaced() {
+        let script = ScriptBuf::new_p2wpkh(&bitcoin::WPubkeyHash::from_byte_array([9; 20]));
+        let address = bitcoin::Address::from_script(&script, bitcoin::Network::Regtest).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = wallet_with_deposit(&dir, &address.to_string());
+        let chain = Chain::default();
+        chain.mine(9, 0, None);
+        // Blocks 2 to 8 are the window: each read once over two rounds.
+        assert!(wallet
+            .find_deposit_payments(&chain)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(chain.fetched(), 7);
+        assert!(wallet
+            .find_deposit_payments(&chain)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(chain.fetched(), 0);
+        assert!(found(&wallet).is_empty());
+
+        // Another block at height 6, as after a reorganization: looked in.
+        chain.blocks.lock().unwrap()[6] = Chain::block(6, 1, None);
+        wallet.find_deposit_payments(&chain).await.unwrap();
+        assert_eq!(chain.fetched(), 1);
+        wallet.find_deposit_payments(&chain).await.unwrap();
+        assert_eq!(chain.fetched(), 0);
+
+        // A payment in a later block: only that block is read.
+        chain.mine(1, 2, Some(&script));
+        wallet.find_deposit_payments(&chain).await.unwrap();
+        assert_eq!(chain.fetched(), 1);
+        assert_eq!(found(&wallet), vec![9]);
     }
 }
