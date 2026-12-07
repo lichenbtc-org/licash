@@ -729,8 +729,22 @@ pub enum OpeningStep {
     /// The hub's terms, for the wallet's open.
     Terms,
     /// The wallet preparing the contract on those terms, garbling the
-    /// instances it commits to: minutes on a phone, `seconds` so far.
-    Preparing { seconds: u64 },
+    /// instances it commits to: minutes on a phone, `seconds` so far. `done`
+    /// of `total` instances are garbled, where that is counted: only the web's
+    /// workers count them, and the apps' own garbling is not (`total` stays
+    /// 0, the same as before the terms say how many). Counted, `done` only
+    /// grows, to `total`, and work follows (checking one instance, building
+    /// the contract) before the step ends; counted again from 0 if the
+    /// preparation starts again.
+    Preparing {
+        seconds: u64,
+        #[serde(default)]
+        #[cfg_attr(feature = "native", uniffi(default = 0))]
+        done: u32,
+        #[serde(default)]
+        #[cfg_attr(feature = "native", uniffi(default = 0))]
+        total: u32,
+    },
     /// The hub's choice of the instances the wallet garbled it keeps.
     Choosing,
     /// Those instances, sent to the hub, then the contract's transactions

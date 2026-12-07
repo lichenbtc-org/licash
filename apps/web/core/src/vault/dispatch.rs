@@ -38,7 +38,7 @@ pub fn is_call(method: &str) -> bool {
 }
 
 /// The names the view calls, as the desktop host has them.
-const ALL: [&str; 30] = [
+const ALL: [&str; 31] = [
     "force_close_fees",
     "contracts",
     "contract_quote",
@@ -64,6 +64,7 @@ const ALL: [&str; 30] = [
     "recoveries",
     "paid_contracts",
     "resume_contracts",
+    "restart_preparing",
     "drive_exits",
     "hub_keys",
     "recover_closes",
@@ -87,6 +88,7 @@ pub fn runs_free(method: &str) -> bool {
             | "close_contract"
             | "force_close_contract"
             | "consent_to_exit"
+            | "restart_preparing"
             | "revoke_exit_consent"
             | "give_up_recovery"
             | "allow_publication_fee"
@@ -323,6 +325,14 @@ where
                 false,
             )
         }
+        // The preparation of a contract being opened, begun again: what a
+        // reload does, for a garbling that does not advance.
+        "restart_preparing" => {
+            if !vaults.preparing(wallet)? {
+                return Err(Failure::invalid("No contract is being prepared now."));
+            }
+            restarted(ctx).await
+        }
         // Carrying contracts on is the worker's round ([`Vaults::resume`]).
         "resume_contracts" => Err(Failure::invalid("not in the web wallet yet")),
         _ => unreachable!("a name of ALL"),
@@ -346,6 +356,35 @@ where
         .open(Rc::clone(&ctx.wallet), chain, gates, &hub, asked)
         .await?;
     answer(record, true)
+}
+
+/// The preparation being started again, in the background, as the worker's
+/// round carries the contracts on.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+async fn restarted<T, C>(ctx: &Ctx<T, C>) -> Result<(Value, bool), Failure>
+where
+    T: Transport + 'static,
+    C: holder::Chain + Send + Sync + 'static,
+{
+    // A chain source named, or why not: then made again as the driver asks.
+    (ctx.chain)()?;
+    let chain = Rc::clone(&ctx.chain);
+    let make = move || chain().unwrap_or_else(|_| unreachable!("a chain made a moment ago"));
+    ctx.vaults
+        .restart_preparing(Rc::clone(&ctx.wallet), make, ctx.providers.clone())
+        .await?;
+    answer((), true)
+}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+async fn restarted<T, C>(_: &Ctx<T, C>) -> Result<(Value, bool), Failure>
+where
+    T: Transport + 'static,
+    C: holder::Chain + Send + Sync + 'static,
+{
+    Err(Failure::invalid(
+        "contracts are prepared in a browser's worker",
+    ))
 }
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
@@ -572,6 +611,19 @@ mod tests {
         assert!(error.is_err());
         // Carried on by the worker's round, not by a call.
         assert!(ask("resume_contracts", json!({})).await.is_err());
+        // A preparation is begun again only while one is under way: none is,
+        // with no contract, nor with one that is not being prepared.
+        let said = |error: Result<(Value, bool), Failure>| error.unwrap_err().to_string();
+        assert_eq!(
+            said(ask("restart_preparing", json!({})).await),
+            "No contract is being prepared now."
+        );
+        holder::seed_contract(open.wallet.path(), "https://hub.test", &Default::default()).unwrap();
+        assert_eq!(
+            said(ask("restart_preparing", json!({})).await),
+            "No contract is being prepared now."
+        );
+        assert!(is_call("restart_preparing") && runs_free("restart_preparing"));
         // What may wait on the vaults' driver does not hold up the wallet.
         for method in [
             "open_chosen_contract",

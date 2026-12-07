@@ -190,6 +190,10 @@ pub struct Vaults {
     urgent: Cell<u32>,
     /// Woken when one begins to wait.
     urgent_asked: Notify,
+    /// Whether a preparation is being started again ([`Vaults::restart_preparing`]):
+    /// what drives the contracts is to drop what it is at, and is woken to.
+    restarting: Cell<bool>,
+    restart_asked: Notify,
     /// The chain's height as last seen.
     seen: Cell<u32>,
     /// What stopped what drives the contracts last, if it did: for the
@@ -215,6 +219,8 @@ impl Vaults {
             driving: Arc::default(),
             urgent: Cell::default(),
             urgent_asked: Notify::new(),
+            restarting: Cell::default(),
+            restart_asked: Notify::new(),
             seen: Cell::default(),
             trouble: RefCell::default(),
             exits: RefCell::default(),
@@ -274,6 +280,39 @@ impl Vaults {
             Either::Left((done, _)) => Some(done),
             Either::Right(_) => None,
         }
+    }
+
+    /// `work` (a driver of openings), or None, dropped where it was, as soon as
+    /// a preparation is to be started again ([`Vaults::restart_preparing`]):
+    /// what an opening has done is in the wallet's file at each of its steps,
+    /// and the step that is not done is stored nowhere.
+    #[cfg_attr(
+        not(all(target_family = "wasm", target_os = "unknown")),
+        allow(dead_code)
+    )]
+    async fn until_restarted<F: Future>(&self, work: F) -> Option<F::Output> {
+        let mut asked = pin!(self.restart_asked.notified());
+        // Listening before looking, so that no call is missed between them.
+        asked.as_mut().enable();
+        if self.restarting.get() {
+            return None;
+        }
+        match select(Box::pin(work), asked).await {
+            Either::Left((done, _)) => Some(done),
+            Either::Right(_) => None,
+        }
+    }
+
+    /// Whether a contract is being prepared now: one of the wallet's, not
+    /// given up, whose holder is working out the step that follows the hub's
+    /// terms (garbling its instances), as [`holder::stepping`] says.
+    pub fn preparing<T: Transport>(&self, wallet: &Wallet<T>) -> Result<bool, Failure> {
+        let all = holder::list(wallet.path()).map_err(failed)?;
+        Ok(all.iter().any(|c| {
+            c.phase == holder::Phase::Started
+                && c.abandoned.is_none()
+                && holder::stepping(&c.id).is_some()
+        }))
     }
 
     /// As [`Vaults::hold`], for a driver that goes on in the background.
@@ -647,7 +686,12 @@ mod background {
                             .await
                             .map_err(contracts::unavailable)
                     };
-                    let _ = sender.send(opened.await);
+                    // Dropped, its sender with it, if a preparation is started
+                    // again: the opening is in the store by then, as the caller
+                    // has its record, and is carried on from there.
+                    if let Some(done) = this.until_restarted(opened).await {
+                        let _ = sender.send(done);
+                    }
                 });
             }
             // The first of the opening's end and its first sight in the store.
@@ -701,6 +745,54 @@ mod background {
             let Ok(driving) = Arc::clone(&self.driving).try_lock_owned() else {
                 return false;
             };
+            self.drive(driving, wallet, make, providers);
+            true
+        }
+
+        /// Start again, from its stored step, the preparation of the
+        /// contract being opened, as a page reloaded does: what drives the
+        /// contracts drops what it is at (garbling the instances, which is
+        /// stored nowhere), the garbling workers are ended, and the contracts
+        /// are carried on again, the preparation counting from 0. The hub is
+        /// sent her Open again, which it answers as it did
+        /// (`licash_contract::opening`: the same Open is answered with the
+        /// terms already made). Refused, with why, if none is being prepared.
+        pub async fn restart_preparing<T, C>(
+            self: &Rc<Self>,
+            wallet: Rc<Wallet<T>>,
+            make: impl Fn() -> C + 'static,
+            providers: Vec<String>,
+        ) -> Result<(), Failure>
+        where
+            T: Transport + 'static,
+            C: holder::Chain + Send + Sync + 'static,
+        {
+            if !self.preparing(&wallet)? {
+                return Err(Failure::invalid("No contract is being prepared now."));
+            }
+            self.restarting.set(true);
+            self.restart_asked.notify_waiters();
+            // What drove them is gone, and has let go, once this has them.
+            let held = self.hold_owned().await;
+            self.restarting.set(false);
+            let driving = held?;
+            crate::garble::pool::end();
+            self.drive(driving, wallet, make, providers);
+            Ok(())
+        }
+
+        /// The contracts carried on in the background, by whoever `driving`
+        /// is the guard of.
+        fn drive<T, C>(
+            self: &Rc<Self>,
+            driving: OwnedMutexGuard<()>,
+            wallet: Rc<Wallet<T>>,
+            make: impl Fn() -> C + 'static,
+            providers: Vec<String>,
+        ) where
+            T: Transport + 'static,
+            C: holder::Chain + Send + Sync + 'static,
+        {
             let this = Rc::clone(self);
             wasm_bindgen_futures::spawn_local(async move {
                 let _driving = driving;
@@ -733,14 +825,18 @@ mod background {
                 // The openings last, and given up for a forced close that
                 // asks to be made: the next round goes on with them.
                 let resumed = this
-                    .unless_urgent(holder::resume(&wallet, &chain, wallet.path()))
-                    .await;
+                    .unless_urgent(this.until_restarted(holder::resume(
+                        &wallet,
+                        &chain,
+                        wallet.path(),
+                    )))
+                    .await
+                    .flatten();
                 if let Some(Err(e)) = resumed {
                     trouble = trouble.or(Some(format!("contracts not carried on: {e:#}")));
                 }
                 *this.trouble.borrow_mut() = trouble;
             });
-            true
         }
     }
 

@@ -38,7 +38,7 @@ use licash_wallet::{SilentCoin, Transport, Wallet};
 
 pub use chain::Chain;
 use driver::Driver;
-pub use driver::{latest_opening, stepping, traffic, Traffic};
+pub use driver::{garbled, latest_opening, stepping, traffic, Traffic};
 pub use fold::close;
 pub use licash_contract::opening::{Fate, Phase};
 #[cfg(feature = "node")]

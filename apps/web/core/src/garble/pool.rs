@@ -23,7 +23,7 @@ use std::{
 use anyhow::{anyhow, bail, Result};
 use futures_util::future::BoxFuture;
 use js_sys::{Array, Object, Reflect, Uint8Array};
-use licash_contracts::holder::pool::{self, Commitments, GarbleSpec};
+use licash_contracts::holder::pool::{self, Commitments, GarbleSpec, Progress};
 use licash_wallet::timer;
 use send_wrapper::SendWrapper;
 use tokio::sync::{oneshot, watch, Semaphore};
@@ -58,6 +58,16 @@ thread_local! {
     static POOL: RefCell<Option<Rc<Inner>>> = const { RefCell::new(None) };
 }
 
+/// Every worker ended, and the jobs they were at failed: nothing is spawned
+/// until a job asks again. What a restart of an opening's preparation does
+/// once the driver that asked them is dropped, for the next to find none
+/// still at work for it. Nothing where no pool is installed.
+pub fn end() {
+    if let Some(inner) = POOL.with_borrow(Clone::clone) {
+        inner.end();
+    }
+}
+
 /// [`ready`] for a script to ask (the browser tests' probe), which rejects
 /// with why.
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = garble_ready)]
@@ -80,15 +90,33 @@ pub async fn ready() -> Result<()> {
 struct WorkerPool(SendWrapper<Rc<Inner>>);
 
 impl pool::Pool for WorkerPool {
-    fn commitments<'a>(&'a self, spec: &'a GarbleSpec) -> BoxFuture<'a, Result<Commitments>> {
+    fn commitments<'a>(
+        &'a self,
+        spec: &'a GarbleSpec,
+        built: Progress<'a>,
+    ) -> BoxFuture<'a, Result<Commitments>> {
         let inner = Rc::clone(&self.0);
         let spec = spec.clone();
         Box::pin(SendWrapper::new(async move {
-            let jobs = runs(spec.instances(), inner.size()).into_iter().map(|run| {
-                let inner = Rc::clone(&inner);
-                let request = Request::Commitments(spec.clone(), run).encode();
-                async move { pairs(&inner.ask(request).await?) }
-            });
+            // One instance to a request, which a free worker takes as it
+            // frees ([`Inner::serve`]): each takes seconds, and what is told
+            // of how far the garbling has come is as fine as that.
+            let done = Rc::new(Cell::new(0u32));
+            let jobs = runs(spec.instances(), spec.instances() as usize)
+                .into_iter()
+                .map(|run| {
+                    let (inner, done) = (Rc::clone(&inner), Rc::clone(&done));
+                    let (count, request) = (
+                        run.end - run.start,
+                        Request::Commitments(spec.clone(), run).encode(),
+                    );
+                    async move {
+                        let pairs = pairs(&inner.ask(request).await?)?;
+                        done.set(done.get() + count);
+                        built(done.get());
+                        Ok::<_, anyhow::Error>(pairs)
+                    }
+                });
             let built = futures_util::future::try_join_all(jobs).await?;
             Ok(built.into_iter().flatten().collect())
         }))

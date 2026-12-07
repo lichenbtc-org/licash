@@ -21,11 +21,21 @@ pub use licash_contract::garbling::{GarbleSpec, Garbling};
 /// The commitment and the hashlock of each instance, in order.
 pub type Commitments = Vec<([u8; 32], [u8; 32])>;
 
+/// Told how many instances are built so far, as each is: a count that only
+/// grows, from 1 to the spec's instances. Called from wherever the pool is
+/// told its work is done, as often as it likes.
+pub type Progress<'a> = &'a (dyn Fn(u32) + Send + Sync);
+
 /// Another worker's garbling: the spec's garbler built, and asked for what
 /// the driver would have built itself.
 pub trait Pool: Send + Sync {
-    /// The commitment and hashlock of each of the spec's instances, in order.
-    fn commitments<'a>(&'a self, spec: &'a GarbleSpec) -> BoxFuture<'a, Result<Commitments>>;
+    /// The commitment and hashlock of each of the spec's instances, in order,
+    /// `built` told how many are as they are.
+    fn commitments<'a>(
+        &'a self,
+        spec: &'a GarbleSpec,
+        built: Progress<'a>,
+    ) -> BoxFuture<'a, Result<Commitments>>;
 
     /// Instance `i` (from 1), as the hub keeps it.
     fn instance<'a>(&'a self, spec: &'a GarbleSpec, i: u32) -> BoxFuture<'a, Result<Vec<u8>>>;
@@ -57,8 +67,17 @@ mod tests {
     struct Inline;
 
     impl Pool for Inline {
-        fn commitments<'a>(&'a self, spec: &'a GarbleSpec) -> BoxFuture<'a, Result<Commitments>> {
-            async move { spec.prepare().commitments(1..spec.instances() + 1) }.boxed()
+        fn commitments<'a>(
+            &'a self,
+            spec: &'a GarbleSpec,
+            built: Progress<'a>,
+        ) -> BoxFuture<'a, Result<Commitments>> {
+            async move {
+                let made = spec.prepare().commitments(1..spec.instances() + 1)?;
+                built(spec.instances());
+                Ok(made)
+            }
+            .boxed()
         }
 
         fn instance<'a>(&'a self, spec: &'a GarbleSpec, i: u32) -> BoxFuture<'a, Result<Vec<u8>>> {
@@ -80,7 +99,10 @@ mod tests {
             bytes
         })
         .unwrap();
-        let pairs = pool.commitments(&spec).await.unwrap();
+        let told = std::sync::Mutex::new(Vec::new());
+        let built = |n| told.lock().unwrap().push(n);
+        let pairs = pool.commitments(&spec, &built).await.unwrap();
+        assert_eq!(*told.lock().unwrap(), [4]);
         assert_eq!(pairs.len(), 4);
         assert_eq!(pairs[1].0, spec.prepare().commitments(2..3).unwrap()[0].0);
         assert!(pool.instance(&spec, 0).await.is_err());

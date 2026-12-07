@@ -34,18 +34,27 @@ async fn blocking<T>(work: impl FnOnce() -> T) -> Result<T> {
 /// them in its step.
 /// With the instance she checks them at, built apart as well where it can
 /// be (the check is seconds of one core, held against the wallet's worker).
+///
+/// Counted as the pool builds them ([`garbled`]); built in her machine's step,
+/// as they always were, they are not.
 async fn commitments_apart(
     holder: &Holder,
     input: &Input,
     ctx: &Context,
+    id: [u8; 32],
 ) -> Option<(pool::Commitments, Option<(u32, Vec<u8>)>)> {
     let pool = pool::installed()?;
     // Terms that cannot be taken are refused by the step, with its reason.
     let spec = holder.terms_garbling(input, ctx).ok()??;
+    garbling(&id, spec.instances());
     // Together: the check's instance is built while the commitments are.
     let number = spec.spot();
-    let (pairs, spot) =
-        futures_util::future::join(pool.commitments(&spec), pool.instance(&spec, number)).await;
+    let built = |done: u32| garbled_to(&id, done);
+    let (pairs, spot) = futures_util::future::join(
+        pool.commitments(&spec, &built),
+        pool.instance(&spec, number),
+    )
+    .await;
     let pairs = match pairs {
         Ok(pairs) => pairs,
         Err(e) => {
@@ -201,6 +210,43 @@ fn latest_of(
         .or_else(|| talked().map(|(id, _)| *id))
 }
 
+/// How far the garbling of the instances' commitments has come in the step
+/// the holder of each opening works out now: how many are built, and of how
+/// many, 0 of 0 until she knows (the terms came, but not what they ask). A
+/// count only grows within one step; a step begun again counts from 0. Only
+/// a pool's garbling is counted (a browser's workers): her machine's own,
+/// across the cores of a phone or a computer, is not, and says 0 of 0. In
+/// memory only, as [`STEPPING`], which it is kept with.
+static GARBLED: LazyLock<Mutex<Counts>> = LazyLock::new(Mutex::default);
+
+/// Each opening's [`GARBLED`] count: done, of how many.
+type Counts = HashMap<[u8; 32], (u32, u32)>;
+
+/// How many of the instances of opening `id` she has garbled in the step
+/// she works out now, of how many (`GARBLED`): none while she works out
+/// none; 0 of 0 where nothing is counted (her machine builds them itself).
+pub fn garbled(id: &[u8; 32]) -> Option<(u32, u32)> {
+    let all = GARBLED.lock().unwrap_or_else(PoisonError::into_inner);
+    all.get(id).copied()
+}
+
+/// Opening `id` has `total` instances to garble in this step.
+fn garbling(id: &[u8; 32], total: u32) {
+    let mut all = GARBLED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(counted) = all.get_mut(id) {
+        *counted = (counted.0.min(total), total);
+    }
+}
+
+/// Opening `id` has garbled `done` instances in this step: a count that
+/// went back is not believed, and none passes the total.
+fn garbled_to(id: &[u8; 32], done: u32) {
+    let mut all = GARBLED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(counted) = all.get_mut(id) {
+        counted.0 = counted.0.max(done.min(counted.1));
+    }
+}
+
 /// Marks opening `id` as stepping until dropped.
 struct Stepping([u8; 32]);
 
@@ -208,6 +254,9 @@ impl Stepping {
     fn start(id: [u8; 32]) -> Self {
         let mut all = STEPPING.lock().unwrap_or_else(PoisonError::into_inner);
         all.insert(id, Instant::now());
+        drop(all);
+        let mut garbled = GARBLED.lock().unwrap_or_else(PoisonError::into_inner);
+        garbled.insert(id, (0, 0));
         Self(id)
     }
 }
@@ -216,6 +265,9 @@ impl Drop for Stepping {
     fn drop(&mut self) {
         let mut all = STEPPING.lock().unwrap_or_else(PoisonError::into_inner);
         all.remove(&self.0);
+        drop(all);
+        let mut garbled = GARBLED.lock().unwrap_or_else(PoisonError::into_inner);
+        garbled.remove(&self.0);
     }
 }
 
@@ -497,7 +549,7 @@ impl<T: Transport, C: Chain> Driver<'_, T, C> {
         let started = Instant::now();
         let mut holder = self.holder.take().expect("a holder between steps");
         let stepping = Stepping::start(self.id);
-        let apart = commitments_apart(&holder, &input, &ctx).await;
+        let apart = commitments_apart(&holder, &input, &ctx, self.id).await;
         // The terms again, if a pool's commitments are the ones to be refused.
         let terms = match (&apart, &input) {
             (Some(_), Input::Message(bytes)) => Some(bytes.clone()),
@@ -798,6 +850,32 @@ mod tests {
         assert_eq!(stepping(&[8; 32]), None);
         drop(marked);
         assert_eq!(stepping(&id), None);
+    }
+
+    /// The count of what a step garbled only grows within it, none passes the
+    /// total, nothing is counted before the total is known, and a step begun
+    /// again counts from 0.
+    #[test]
+    fn what_a_step_garbled_only_grows_within_it_and_a_new_step_counts_from_0() {
+        let id = [9; 32];
+        assert_eq!(garbled(&id), None);
+        garbled_to(&id, 3);
+        assert_eq!(garbled(&id), None);
+        let first = Stepping::start(id);
+        assert_eq!(garbled(&id), Some((0, 0)));
+        // Told how many are asked before any is built.
+        garbled_to(&id, 2);
+        assert_eq!(garbled(&id), Some((0, 0)));
+        garbling(&id, 5);
+        for (told, now) in [(2, 2), (1, 2), (4, 4), (4, 4), (9, 5)] {
+            garbled_to(&id, told);
+            assert_eq!(garbled(&id), Some((now, 5)));
+        }
+        drop(first);
+        assert_eq!(garbled(&id), None);
+        let again = Stepping::start(id);
+        assert_eq!(garbled(&id), Some((0, 0)));
+        drop(again);
     }
 
     #[test]

@@ -683,9 +683,7 @@ pub fn contract_record<T: Transport>(
     let step = match state {
         ContractState::Opening => Some(match (c.phase, holder::stepping(&c.id)) {
             // Its terms got: working out what it commits to on them.
-            (Phase::Started, Some(took)) => OpeningStep::Preparing {
-                seconds: took.as_secs(),
-            },
+            (Phase::Started, Some(took)) => preparing(took.as_secs(), holder::garbled(&c.id)),
             (phase, _) => opening_step(phase),
         }),
         ContractState::Confirming => {
@@ -930,6 +928,17 @@ fn activity(c: &holder::Contract) -> Activity {
 }
 
 /// What an opening at `phase` waits on: what follows the last step done.
+/// The wallet preparing a contract for `seconds`, `garbled` instances of
+/// how many being built so far ([`holder::garbled`]).
+fn preparing(seconds: u64, garbled: Option<(u32, u32)>) -> OpeningStep {
+    let (done, total) = garbled.unwrap_or((0, 0));
+    OpeningStep::Preparing {
+        seconds,
+        done,
+        total,
+    }
+}
+
 fn opening_step(phase: Phase) -> OpeningStep {
     match phase {
         Phase::Started => OpeningStep::Terms,
@@ -1215,6 +1224,25 @@ mod tests {
         assert_eq!(confirmations(Some(300), 300), 1);
         assert_eq!(confirmations(Some(298), 300), 3);
         assert_eq!(confirmations(Some(301), 300), 1);
+    }
+
+    /// How far the preparation has come reaches the apps as two numbers,
+    /// 0 of 0 while it is not counting, and a record without them (as
+    /// an earlier build wrote it) reads as that.
+    #[test]
+    fn a_preparation_says_how_many_instances_are_garbled_of_how_many() {
+        assert_eq!(
+            serde_json::to_value(preparing(12, Some((3, 78)))).unwrap(),
+            serde_json::json!({"type": "preparing", "seconds": 12, "done": 3, "total": 78})
+        );
+        let none = serde_json::to_value(preparing(5, None)).unwrap();
+        assert_eq!(
+            (none["done"].as_u64(), none["total"].as_u64()),
+            (Some(0), Some(0))
+        );
+        let old: OpeningStep =
+            serde_json::from_value(serde_json::json!({"type": "preparing", "seconds": 7})).unwrap();
+        assert_eq!(old, preparing(7, None));
     }
 
     #[test]
