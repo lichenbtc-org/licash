@@ -41,13 +41,18 @@ async fn a_live_wal_snapshot_keeps_identity_notes_and_irrevocable_reservations()
     assert_eq!(wallet.backup_seed().unwrap(), [7; 32]);
     let to = dir.path().join("snapshot.sqlite");
     wallet.backup_to(&to).unwrap();
+    // The same in memory, as a browser takes it.
+    let bytes = dir.path().join("bytes.sqlite");
+    std::fs::write(&bytes, wallet.database_bytes().unwrap()).unwrap();
     wallet.unclaim_notes(&[1; 32]).unwrap();
-    let restored = Wallet::open(&to, Link(net)).unwrap();
-    assert_eq!(restored.address(), wallet.address());
-    assert_eq!(restored.backup_seed().unwrap(), [7; 32]);
-    assert_eq!(restored.balance().unwrap()[0].available, Msat::sats(4));
     assert_eq!(wallet.balance().unwrap()[0].available, Msat::sats(100));
-    assert_eq!(restored.claimed_notes(&[1; 32], &keyset).unwrap().len(), 2);
+    for copy in [to, bytes] {
+        let restored = Wallet::open(&copy, Link(net.clone())).unwrap();
+        assert_eq!(restored.address(), wallet.address());
+        assert_eq!(restored.backup_seed().unwrap(), [7; 32]);
+        assert_eq!(restored.balance().unwrap()[0].available, Msat::sats(4));
+        assert_eq!(restored.claimed_notes(&[1; 32], &keyset).unwrap().len(), 2);
+    }
 }
 
 #[test]

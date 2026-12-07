@@ -16,6 +16,13 @@ impl<T: Transport> Wallet<T> {
         })
     }
 
+    /// All committed state of the wallet's file, as [`Self::backup_to`]
+    /// would copy it, in memory: where there is no file to copy it to, as in
+    /// a browser.
+    pub fn database_bytes(&self) -> Result<Vec<u8>, Error> {
+        self.store.serialized()
+    }
+
     /// Snapshot all committed state of the wallet's file under the
     /// connection lock: the wallet's own, pending payments and note
     /// reservations included, and the tables other components keep in the

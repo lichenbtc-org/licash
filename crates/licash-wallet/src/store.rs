@@ -549,6 +549,12 @@ impl Store {
         op(&self.conn())
     }
 
+    /// The bytes of the wallet's database, as one consistent read sees it:
+    /// its file, as SQLite would write it whole.
+    pub(crate) fn serialized(&self) -> Result<Vec<u8>, Error> {
+        Ok(self.conn().serialize(rusqlite::MAIN_DB)?.to_vec())
+    }
+
     /// `op` whole or not at all.
     pub(crate) fn write<T>(
         &self,
