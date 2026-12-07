@@ -149,6 +149,7 @@ pub async fn take<T: Transport>(
         let limits = SwapLimits {
             fee: crate::msat(offer.fee_msat.saturating_sub(offer.lock_fee_msat)),
             margin: offer.margin,
+            spare: None,
         };
         // Held to what was confirmed in all, the hub's lock fee too.
         let moving = wallet.swap_within(

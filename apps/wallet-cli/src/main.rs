@@ -316,9 +316,10 @@ enum Command {
         #[arg(long)]
         max_fee: Option<Msat>,
         /// The provider's margin at most, in blocks: how much longer the
-        /// notes stay locked should it never pay.
-        #[arg(long, default_value_t = SwapLimits::usual(Msat::ZERO).margin)]
-        max_margin: u32,
+        /// notes stay locked should it never pay [default: what hub `to`
+        /// forces on a provider and 72 more, a week at most].
+        #[arg(long)]
+        max_margin: Option<u32>,
         /// The chain, for its height: the provider's lock is claimed only
         /// with blocks left at the highest of this, the last block the
         /// wallet scanned, and the heights both hubs say.
@@ -1464,9 +1465,14 @@ async fn run(cli: Cli, collection: &mut Option<background::Collection>) -> anyho
                 Some(from) => from,
                 None => richest_but(&wallet, &to)?,
             };
+            let usual = SwapLimits::usual(amount);
             let limits = SwapLimits {
-                fee: max_fee.unwrap_or(SwapLimits::usual(amount).fee),
-                margin: max_margin,
+                fee: max_fee.unwrap_or(usual.fee),
+                ..max_margin.map_or(usual, |margin| SwapLimits {
+                    margin,
+                    spare: None,
+                    ..usual
+                })
             };
             // Quoted at any fee: one over the limit is asked about, not
             // refused unseen.

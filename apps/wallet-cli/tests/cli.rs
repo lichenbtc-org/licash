@@ -1221,12 +1221,11 @@ fn a_swap_goes_through_the_provider_the_market_ranks_first_and_a_declining_one_i
         ..support::swaps::CONFIG
     };
     // For 20: 1, 2 (1 + 1%, rounded up), too much, too long locked: its
-    // margin alone is the most the wallet allows.
+    // margin alone is all the wallet allows beyond what hub b forces.
     let cheap = Swaps::with(&[&a, &b], 200, 0x51, terms(1, 6));
     let usual = Swaps::start(&[&a, &b], 200);
     let greedy = Swaps::with(&[&a, &b], 200, 0x52, terms(500, 6));
-    let slow_margin = SwapLimits::usual(Msat::sats(20)).margin;
-    let slow = Swaps::with(&[&a, &b], 200, 0x53, terms(1, slow_margin));
+    let slow = Swaps::with(&[&a, &b], 200, 0x53, terms(1, licash_wallet::SWAP_SPARE));
     let announce = |secret, url| announce_provider(&runtime, &relays, secret, url);
     for swaps in [&cheap, &usual, &greedy, &slow] {
         announce(swaps.provider.nostr_secret().unwrap(), swaps.url());

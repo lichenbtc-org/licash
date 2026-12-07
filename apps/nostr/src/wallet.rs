@@ -706,6 +706,7 @@ pub async fn pay_planned<T: Transport>(
         let limits = SwapLimits {
             fee: quote.fee,
             margin: quote.margin,
+            spare: None,
         };
         // Held to what was quoted in all: the hub's lock fee included.
         let costs = Some(quote.fee.saturating_add(swap.lock_fee));

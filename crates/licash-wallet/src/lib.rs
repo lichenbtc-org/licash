@@ -134,7 +134,10 @@ pub use silent::{
     SilentTweaks,
 };
 use store::{msat, now, sql, Owner, Store};
-pub use swaps::{Swap, SwapLimits, SwapQuote, SwapState, SWAP_ROOM, SWAP_WINDOW, TERMS_FRESH};
+pub use swaps::{
+    Swap, SwapLimits, SwapQuote, SwapState, SWAP_CEILING, SWAP_ROOM, SWAP_SPARE, SWAP_WINDOW,
+    TERMS_FRESH,
+};
 pub use target::Target;
 
 /// The default relative limit for automatic renewal without contract

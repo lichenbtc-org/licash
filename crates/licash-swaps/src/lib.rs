@@ -2230,6 +2230,46 @@ mod tests {
         );
     }
 
+    // A provider's lead and a usual wallet's limit follow the same terms of
+    // the hub swapped to: a provider of the default settings fits, whatever
+    // they are, protected by contracts (whose span adds the publication
+    // window, 6 on Bitcoin's network) or not.
+    #[test]
+    fn a_usual_wallet_allows_the_lead_of_a_default_provider_at_any_hub() {
+        let config = Config::default();
+        let usual = licash_wallet::SwapLimits::usual(Msat::sats(1_000));
+        let at = |window, min_depth, reaction| Locks {
+            window,
+            min_depth,
+            reaction,
+            ..announced(0, 0)
+        };
+        for (window, depth, reaction) in [
+            (144, 3, 6),
+            (12, 1, 2),
+            (144, 0, 0),
+            (240, 3, 6),
+            (432, 3, 6),
+            (432, 6, 12),
+            (900, 6, 20),
+        ] {
+            let locks = at(window, depth, reaction);
+            // All the hub's terms add to the lead is what they force.
+            let own = config.confirm + DETECT + config.margin + 1;
+            assert_eq!(config.lead(&locks, window), Some(locks.forced() + own));
+            for span in [window, window + 6] {
+                let lead = config.lead(&locks, span).unwrap();
+                let allowed = usual.margin_at(&locks);
+                assert!(lead <= allowed, "{lead} > {allowed} at {locks:?}");
+            }
+        }
+        // At a hub of the usual terms: 200, 206 under contracts, of 225.
+        let usual_hub = at(144, 3, 6);
+        assert_eq!(config.lead(&usual_hub, 144), Some(200));
+        assert_eq!(config.lead(&usual_hub, 150), Some(206));
+        assert_eq!(usual.margin_at(&usual_hub), 225);
+    }
+
     #[test]
     fn a_hub_raising_its_reaction_after_the_lock_cannot_delay_the_alert_past_the_deadline() {
         let config = Config::default();

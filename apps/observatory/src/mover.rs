@@ -146,6 +146,11 @@ const QUOTES: usize = 4;
 /// pay, at most, whatever a block takes: a move moves a few thousand sat.
 const LOCKED: Duration = Duration::from_secs(12 * 3600);
 
+/// Blocks a lock paying an invoice may keep its notes should the payment
+/// fail, at most, or as many as [`LOCKED`] is in blocks if more: about a
+/// day and a half on Bitcoin's network.
+const LOCKED_BLOCKS: u32 = 210;
+
 /// A chain source as the wallet reads Bitcoin through it.
 struct Blocks<'a>(&'a Source);
 
@@ -274,12 +279,13 @@ fn stock_at(terms: &ProviderTerms, address: &Value) -> Option<Msat> {
 /// invoices in notes, itself or its peer, for a lock at a hub where
 /// `locking` gives the hub's fee on what it locks, if the wallet holds both
 /// there. An invoice that would be paid over Lightning is no route: the
-/// observatory has no node to receive or pay with. Within `limits`: what the
-/// move costs at most, and the blocks the lock outlives the tip by.
+/// observatory has no node to receive or pay with. Within `fee`, what the
+/// move costs at most, and `locked`, the blocks the lock outlives the tip
+/// by at most.
 fn lightning_routes<'a>(
     network: &'a Network,
     amount: Msat,
-    limits: SwapLimits,
+    (fee, locked): (Msat, u32),
     added: impl Fn(&str) -> bool,
     locking: impl Fn(&str, Msat) -> Option<Msat>,
 ) -> Vec<LightningRoute<'a>> {
@@ -307,7 +313,7 @@ fn lightning_routes<'a>(
                 let Some(notes) = paid_in_notes.find(|n| n.node == own.node) else {
                     continue;
                 };
-                if notes.blocks.saturating_add(IN_NOTES_MARGIN) > limits.margin {
+                if notes.blocks.saturating_add(IN_NOTES_MARGIN) > locked {
                     continue;
                 }
                 let locked = notes.pays(asks);
@@ -318,7 +324,7 @@ fn lightning_routes<'a>(
                         continue;
                     };
                     let quoted = locked.saturating_sub(amount).saturating_add(lock_fee);
-                    if quoted <= limits.fee {
+                    if quoted <= fee {
                         routes.push(LightningRoute {
                             receiver,
                             payer,
@@ -479,6 +485,12 @@ impl<T: Transport + 'static> Mover<T> {
     /// is not refused for what is a few hours.
     fn limits(&self, amount: Msat) -> SwapLimits {
         limits_for(amount, self.moving.block_secs)
+    }
+
+    /// Blocks a lock paying an invoice may keep its notes should the
+    /// payment fail ([`LOCKED_BLOCKS`]).
+    fn locked(&self) -> u32 {
+        locked_for(self.moving.block_secs)
     }
 
     /// Make a move of `kind` now, as the budget allows: what it was
@@ -732,7 +744,8 @@ impl<T: Transport + 'static> Mover<T> {
             let held = available.get(id).copied().unwrap_or_default();
             (held >= locked.saturating_add(fee)).then_some(fee)
         };
-        let routes = lightning_routes(network, amount, self.limits(amount), added, locking);
+        let within = (self.limits(amount).fee, self.locked());
+        let routes = lightning_routes(network, amount, within, added, locking);
         let route = pick(&routes).ok_or_else(|| {
             Skipped::NoRoute(format!(
                 "no provider pays a provider's invoice of {amount} in notes, from a hub holding it"
@@ -898,7 +911,7 @@ impl<T: Transport + 'static> Mover<T> {
         let quote = (wallet.invoice_quote_via(&payer, from, &request, costs))
             .await
             .map_err(said)?;
-        let margin = self.limits(plan.amount).margin;
+        let margin = self.locked();
         if quote.refund_blocks > margin {
             return Err(format!(
                 "the payment's lock would return its notes {} blocks on should it fail, more \
@@ -1208,12 +1221,27 @@ fn same_url(a: &str, b: &str) -> bool {
 }
 
 /// The limits of a swap of `amount` on a network whose blocks take
-/// `block_secs`.
+/// `block_secs`: the usual, its margin's ceiling and spare at least as
+/// many blocks as [`LOCKED`] is.
 fn limits_for(amount: Msat, block_secs: u64) -> SwapLimits {
-    let mut limits = SwapLimits::usual(amount);
-    let blocks = LOCKED.as_secs() / block_secs.max(1);
-    limits.margin = limits.margin.max(u32::try_from(blocks).unwrap_or(u32::MAX));
-    limits
+    let usual = SwapLimits::usual(amount);
+    let blocks = locked_blocks(block_secs);
+    SwapLimits {
+        margin: usual.margin.max(blocks),
+        spare: usual.spare.map(|spare| spare.max(blocks)),
+        ..usual
+    }
+}
+
+/// Blocks a lock paying an invoice may keep its notes on a network whose
+/// blocks take `block_secs` ([`LOCKED_BLOCKS`]).
+fn locked_for(block_secs: u64) -> u32 {
+    LOCKED_BLOCKS.max(locked_blocks(block_secs))
+}
+
+/// [`LOCKED`] in blocks of `block_secs`.
+fn locked_blocks(block_secs: u64) -> u32 {
+    u32::try_from(LOCKED.as_secs() / block_secs.max(1)).unwrap_or(u32::MAX)
 }
 
 /// `items` in a random order.
@@ -1439,10 +1467,8 @@ mod lightning_tests {
     /// the hubs of `held` alone, within a margin of `margin` blocks and a
     /// fee of `fee`: receiver, payer, from, to, amount and quote.
     fn routes(network: &Network, held: &[&str], margin: u32, fee: Msat) -> Vec<Route> {
-        let mut limits = SwapLimits::usual(AMOUNT);
-        (limits.margin, limits.fee) = (margin, fee);
         let locking = |id: &str, _| held.contains(&id).then_some(LOCK_FEE);
-        let found = lightning_routes(network, AMOUNT, limits, |_| true, locking);
+        let found = lightning_routes(network, AMOUNT, (fee, margin), |_| true, locking);
         let mut routes: Vec<Route> = (found.iter())
             .map(|r| {
                 let ids = [r.receiver, r.payer].map(|p| p.id.clone());
@@ -1531,7 +1557,7 @@ mod lightning_tests {
         let found = lightning_routes(
             &network,
             AMOUNT,
-            SwapLimits::usual(AMOUNT),
+            (SwapLimits::usual(AMOUNT).fee, LOCKED_BLOCKS),
             |id| id != "hub1",
             |id, _| (id == "hub0").then_some(LOCK_FEE),
         );
@@ -1605,16 +1631,19 @@ mod progress_tests {
 
     #[test]
     fn a_margin_is_as_many_blocks_as_twelve_hours_where_blocks_are_quick() {
-        // Bitcoin's 10 minutes: 72 blocks, below the wallet's usual 210.
+        // Bitcoin's 10 minutes: 72 blocks, no more than the wallet's usual
+        // spare nor its ceiling; a payment's lock as many as 210.
         let amount = Msat::sats(2_000);
-        assert_eq!(
-            limits_for(amount, 600).margin,
-            SwapLimits::usual(amount).margin
-        );
-        // Mutinynet's 30 seconds: 1,440, so a provider asking for 482 is not
-        // refused for what is a few hours.
-        assert_eq!(limits_for(amount, 30).margin, 1_440);
+        assert_eq!(limits_for(amount, 600), SwapLimits::usual(amount));
+        assert_eq!(locked_for(600), LOCKED_BLOCKS);
+        // Mutinynet's 30 seconds: 1,440 at any hub, so a provider asking
+        // for more than the usual spare is not refused for what is a few
+        // hours.
+        let quick = limits_for(amount, 30);
+        assert_eq!((quick.margin, quick.spare), (1_440, Some(1_440)));
+        assert_eq!(locked_for(30), 1_440);
         assert_eq!(limits_for(amount, 0).margin, 43_200, "no division by zero");
+        assert_eq!(locked_for(0), 43_200);
     }
 
     #[test]

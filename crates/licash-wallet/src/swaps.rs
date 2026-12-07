@@ -43,26 +43,42 @@ pub const TERMS_FRESH: Duration = Duration::from_secs(10 * 60);
 /// fewer is refused before the wallet locks anything.
 pub const SWAP_ROOM: u32 = 6;
 
+/// Blocks of its margin a usual wallet lets a swap provider keep beyond
+/// what the hub swapped to forces on it ([`licash_api::Locks::forced`]):
+/// the provider's own, to get a refund request confirmed, read the
+/// preimage and claim with it. A provider needs 47 by default (53 under
+/// contracts, whose span adds the publication window), so this leaves
+/// some 3 hours more.
+pub const SWAP_SPARE: u32 = 72;
+
+/// The most blocks a usual wallet lets a swap provider's lock expire
+/// before its own, whatever the hub swapped to announces: a week.
+pub const SWAP_CEILING: u32 = 1008;
+
 /// The most a swap may cost: refused before the wallet locks anything if
 /// its provider asks more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SwapLimits {
     /// The provider's fee at most.
     pub fee: Msat,
-    /// The provider's margin at most at the hub swapped to, in blocks: how
-    /// much longer than [`SWAP_WINDOW`] the wallet's notes stay locked if it
-    /// never locks.
+    /// The provider's margin at most at the hub swapped to, in blocks,
+    /// whatever that hub announces: how much longer than [`SWAP_WINDOW`]
+    /// the wallet's notes stay locked if it never locks.
     pub margin: u32,
+    /// Blocks of that margin the provider may keep beyond what the hub
+    /// swapped to forces on it ([`licash_api::Locks::forced`]), if so
+    /// limited: the margin allowed there is then the less of the two
+    /// ([`SwapLimits::margin_at`]). None holds to `margin` alone, as for a
+    /// margin quoted or agreed to.
+    pub spare: Option<u32>,
 }
 
 impl SwapLimits {
-    /// For a swap of `amount`: a fee of 1% and 100 sat, a margin of 210
-    /// blocks. A provider other than the hub swapped to needs 200 there by
-    /// default, at a hub of the usual response window of 144 blocks, depth
-    /// of 3 and reaction of 6: its lock outlasts that window, and the
-    /// refund request that forces the preimage out of the hub, made once
-    /// the lock expired at depth and the hub's reaction passed. The 10
-    /// more leave room for a hub announcing a little more.
+    /// For a swap of `amount`: a fee of 1% and 100 sat, and a margin of
+    /// what the hub swapped to forces on a provider and [`SWAP_SPARE`]
+    /// more, [`SWAP_CEILING`] at most. So a provider asking what its
+    /// defaults need is never refused for the hub's terms, whatever they
+    /// are, up to a week.
     pub fn usual(amount: Msat) -> Self {
         let fee = licash_api::Fee {
             base: Msat::sats(100),
@@ -70,7 +86,16 @@ impl SwapLimits {
         };
         Self {
             fee: fee.due(amount),
-            margin: 210,
+            margin: SWAP_CEILING,
+            spare: Some(SWAP_SPARE),
+        }
+    }
+
+    /// The provider's margin at most at a hub swapped to of `locks`.
+    pub fn margin_at(&self, locks: &licash_api::Locks) -> u32 {
+        match self.spare {
+            Some(spare) => locks.forced().saturating_add(spare).min(self.margin),
+            None => self.margin,
         }
     }
 }
@@ -703,17 +728,19 @@ fn terms(
             ),
         });
     }
-    let margin = offer.margin_at(at_to);
-    if margin > limits.margin {
-        return Err(Error::Invalid(format!(
-            "provider {provider} keeps a swap's notes locked {margin} blocks longer, more than {}",
-            limits.margin
-        )));
-    }
     let no_chain =
         |hub: &str| Error::Invalid(format!("hub {hub} follows no chain: it takes no locks"));
     let at_from = from_info.locks.as_ref().ok_or_else(|| no_chain(from))?;
-    let height = to_info.locks.as_ref().ok_or_else(|| no_chain(to))?.height;
+    let to_locks = to_info.locks.as_ref().ok_or_else(|| no_chain(to))?;
+    let margin = offer.margin_at(at_to);
+    let allowed = limits.margin_at(to_locks);
+    if margin > allowed {
+        return Err(Error::Invalid(format!(
+            "provider {provider} keeps a swap's notes locked {margin} blocks longer, more than \
+             {allowed} at {to}"
+        )));
+    }
+    let height = to_locks.height;
     let latest = at_from
         .latest_expiry(at_from.min_depth.max(1))
         .map_err(|p| unavailable(from, p))?;
@@ -764,4 +791,50 @@ fn swap_of(r: &Row<'_>) -> rusqlite::Result<Swap> {
         state,
         created_at: r.get(10)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn locks(window: u32, min_depth: u32, reaction: u32) -> licash_api::Locks {
+        licash_api::Locks {
+            checkpoint: licash_api::Hex(Vec::new()),
+            height: 1_000,
+            window,
+            reaction,
+            min_depth,
+            max_headers: 4_032,
+        }
+    }
+
+    #[test]
+    fn a_usual_margin_follows_the_terms_of_the_hub_swapped_to_up_to_a_week() {
+        let usual = SwapLimits::usual(Msat::sats(1_000));
+        // A hub of the usual terms: 153 forced, 225 allowed.
+        assert_eq!(locks(144, 3, 6).forced(), 153);
+        assert_eq!(usual.margin_at(&locks(144, 3, 6)), 153 + SWAP_SPARE);
+        // A longer window, a longer margin.
+        assert_eq!(usual.margin_at(&locks(432, 3, 6)), 441 + SWAP_SPARE);
+        // Depth 0 counts as 1, as a provider counts it.
+        assert_eq!(locks(144, 0, 6).forced(), locks(144, 1, 6).forced());
+        // Never past the ceiling, whatever the hub announces.
+        assert_eq!(usual.margin_at(&locks(2_000, 3, 6)), SWAP_CEILING);
+        assert_eq!(usual.margin_at(&locks(u32::MAX, 3, 6)), SWAP_CEILING);
+        // A margin quoted or agreed to holds, whatever the hub.
+        let quoted = SwapLimits {
+            margin: 200,
+            spare: None,
+            ..usual
+        };
+        for window in [24, 144, 2_000] {
+            assert_eq!(quoted.margin_at(&locks(window, 3, 6)), 200);
+        }
+        // A ceiling below what the hub forces: the ceiling.
+        let short = SwapLimits {
+            margin: 100,
+            ..usual
+        };
+        assert_eq!(short.margin_at(&locks(144, 3, 6)), 100);
+    }
 }

@@ -816,10 +816,12 @@ async fn a_client_locks_nothing_for_a_swap_costing_more_than_it_allows() {
     let cheaper = SwapLimits {
         fee: fee - Msat::sats(1),
         margin: LEAD_B,
+        spare: None,
     };
     let sooner = SwapLimits {
         fee,
         margin: LEAD_B - 1,
+        spare: None,
     };
     for (limits, says) in [(cheaper, "more than"), (sooner, "locked")] {
         let e = eco
@@ -841,6 +843,7 @@ async fn a_client_locks_nothing_for_a_swap_costing_more_than_it_allows() {
     let exact = SwapLimits {
         fee,
         margin: LEAD_B,
+        spare: None,
     };
     let swap = eco
         .client
@@ -885,10 +888,12 @@ async fn a_client_asks_what_a_swap_costs_and_what_it_would_refuse() {
     let cheaper = SwapLimits {
         fee: fee - Msat::sats(1),
         margin: LEAD_B,
+        spare: None,
     };
     let sooner = SwapLimits {
         fee,
         margin: LEAD_B - 1,
+        spare: None,
     };
     let usual = SwapLimits::usual(Msat::sats(10));
     for (from, to, amount, limits) in [
