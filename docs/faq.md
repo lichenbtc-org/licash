@@ -96,7 +96,7 @@ you spend together stay linked for the hub. Paper, Privacy.
 
 ### How many users does a hub have?
 
-There is no way to check yet. Your privacy among a hub's users is only as
+There is no way to check. Your privacy among a hub's users is only as
 good as their number, and only the hub knows it. Do not assume a crowd on
 a new or small hub.
 
