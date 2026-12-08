@@ -157,6 +157,7 @@ async fn serve(
     let openings = openings.await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
+    quoting(&openings);
     witnessed(&openings, &hub).await?;
     let deposits = deposits_for(&hub, &source, dir, &openings)?;
     // An opening takes a deposit of the hub's for her reserve, which it
@@ -418,6 +419,7 @@ async fn a_hub_learns_what_its_contracts_wallet_holds() -> Result<()> {
     };
     let openings = Openings::with_wallet(dir.path(), source.clone(), source, keyset, range).await?;
     lends_all(&openings);
+    quoting(&openings);
     // Its confirmed balance, as the node's wallet says it now: all of it
     // lent but its reserve and margin, 150 000 sat on regtest.
     let balance = openings.learn_funds().await?;
@@ -2896,6 +2898,7 @@ async fn hub_answering_following(
     let openings = openings.await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
+    quoting(&openings);
     witnessed(&openings, &hub).await?;
     // Its ledger against holders' claims, as the hub service's.
     licash_hub_service::answer_from(&openings, hub.clone());
@@ -3359,6 +3362,23 @@ impl Drop for Pair {
     }
 }
 
+/// The seeds of the stale holders ([`stale_copy`]) whose hub quotes the slim
+/// graph (17 is the graph of the others, her reserve 25 000 sat and its
+/// default close, which most of these tests are of): a mock program's hub
+/// quotes the slim one by default ([`Openings::quote_before_slim`]).
+static SLIM: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
+
+/// Of `seed`, a stale holder of a hub that quotes the slim graph.
+fn slim_seed(seed: [u8; 32]) {
+    SLIM.lock().unwrap_or_else(|e| e.into_inner()).push(seed);
+}
+
+/// `openings` quoting the graph before the slim one, the graph these tests
+/// are of but the slim ones'.
+fn quoting(openings: &Openings) {
+    openings.quote_before_slim();
+}
+
 /// A dishonest holder's filings for as long as it lives
 /// ([`licash_contracts::holder::recovery::forge_filings`]): honest again
 /// when the test ends, however it does.
@@ -3480,6 +3500,13 @@ async fn stale_copy<T: licash_wallet::Transport>(
     }
     if PAIR.load(std::sync::atomic::Ordering::SeqCst) {
         openings.carry_pair_on_chain();
+    }
+    if SLIM
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&seed)
+    {
+        openings.quote_slim();
     }
     let chain = Node(source.clone());
     let (mine, wallet) = holder_wallet(&rt, &chain, dir.path(), &url, seed, &[COIN, COIN]).await?;
@@ -6029,6 +6056,7 @@ async fn restarted(s: &Stale) -> Result<Arc<Openings>> {
     let openings = Openings::with_wallet(&dir, source.clone(), source, keyset, STALE_RANGE).await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
+    quoting(&openings);
     witnessed(&openings, &s.hub).await?;
     licash_hub_service::answer_from(&openings, s.hub.clone());
     Ok(openings)
@@ -6486,20 +6514,49 @@ async fn disclosed_uncontested(nulldata: bool, apart: bool) -> Result<()> {
     Ok(())
 }
 
-/// An assertion in `rt`'s mempool, if one is: by its witness, bottom first
-/// π3 (G1, compressed) and π2 (G2), then π1's 254 Lamport preimages of
-/// 20 bytes.
-fn in_mempool_asserting(rt: &Regtest) -> Result<Option<bitcoin::Transaction>> {
+/// What an assertion's witness carries of the proof, bottom first.
+#[derive(Debug, PartialEq, Eq)]
+enum Asserted {
+    /// π3 (G1, compressed) and π2 (G2), then π1's 254 Lamport preimages of
+    /// 20 bytes ([`licash::recovery::pair_on_chain`]).
+    Pair,
+    /// π1's 254 preimages of 20 bytes alone, then the hub's signature.
+    Pi1Alone,
+    /// π1 alone, signed with a Winternitz key ([`licash::recovery::pi1_wots`]):
+    /// 131 pairs of a hash (20 bytes) and a digit (at most a byte), then the
+    /// hub's signature.
+    Wots,
+}
+
+/// What `witness` is of an assertion, if it is one.
+fn asserted(witness: &bitcoin::Witness) -> Option<Asserted> {
+    let preimages =
+        |from: usize, to: usize| (from..to).all(|k| witness.nth(k).is_some_and(|p| p.len() == 20));
+    let signature = |at: usize| witness.nth(at).is_some_and(|sig| sig.len() == 64);
+    if witness.len() > 256
+        && witness.nth(0).map(<[u8]>::len) == Some(32)
+        && witness.nth(1).map(<[u8]>::len) == Some(64)
+        && preimages(2, 256)
+    {
+        return Some(Asserted::Pair);
+    }
+    if witness.len() > 254 && preimages(0, 254) && signature(254) {
+        return Some(Asserted::Pi1Alone);
+    }
+    let pairs = (0..131).all(|k| {
+        witness.nth(2 * k).is_some_and(|h| h.len() == 20)
+            && witness.nth(2 * k + 1).is_some_and(|d| d.len() <= 1)
+    });
+    (witness.len() > 2 * 131 && pairs && signature(2 * 131)).then_some(Asserted::Wots)
+}
+
+/// An assertion in `rt`'s mempool, if one is, and what it carries
+/// ([`Asserted`]).
+fn in_mempool_asserting(rt: &Regtest) -> Result<Option<(bitcoin::Transaction, Asserted)>> {
     for txid in rt.mempool()? {
         let tx = rt.get_tx(&txid)?;
-        let w = &tx.input[0].witness;
-        let preimages = (2..256).all(|k| w.nth(k).is_some_and(|p| p.len() == 20));
-        if w.len() > 256
-            && w.nth(0).map(<[u8]>::len) == Some(32)
-            && w.nth(1).map(<[u8]>::len) == Some(64)
-            && preimages
-        {
-            return Ok(Some(tx));
+        if let Some(kind) = asserted(&tx.input[0].witness) {
+            return Ok(Some((tx, kind)));
         }
     }
     Ok(None)
@@ -6559,15 +6616,47 @@ async fn a_holder_checks_the_hubs_own_pi2_and_pi3_of_an_assertion_mined_with_oth
     Ok(())
 }
 
-/// The hub asserts π1 alone (graph [`licash::recovery::PI1_ALONE_FROM`]),
-/// and shows her no π2 and π3 (offline, say): with no proof to check, she
+/// The hub asserts π1 alone (graph [`licash::recovery::PI1_ALONE_FROM`], of
+/// Lamport preimages, of the graph before the slim one), and
+/// shows her no π2 and π3 (offline, say): with no proof to check, she
 /// challenges it; the hub answers from the proof it made and pinned, and
 /// pays her what is left.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs bitcoind and a release build"]
 async fn a_hub_answers_the_challenge_of_its_assertion_of_pi1_alone_it_showed_no_proof_of(
 ) -> Result<()> {
-    let s = stale_claim([29; 32]).await?;
+    answered_unproved([29; 32], Asserted::Pi1Alone, false).await
+}
+
+/// As [`a_hub_answers_the_challenge_of_its_assertion_of_pi1_alone_it_showed_no_proof_of`],
+/// of the slim graph the hub quotes ([`licash::recovery::SLIM_FROM`]): its
+/// holder has no reserve, no close deposit is bound, and its assertion
+/// signs π1 with a Winternitz key, which her challenge reveals. The hub
+/// answers it, and collects what is its own of the payout.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bitcoind and a release build"]
+async fn a_hub_answers_the_challenge_of_its_slim_assertion_it_showed_no_proof_of() -> Result<()> {
+    slim_seed([44; 32]);
+    answered_unproved([44; 32], Asserted::Wots, true).await
+}
+
+/// Her stale claim, the hub showing her no proof of its assertion, which
+/// carries what `shape` says: she challenges it, the hub answers and she is
+/// paid what is left. Of the slim graph if `slim`, her contract's reserve
+/// none and the hub's outputs of its payout swept to its wallet.
+async fn answered_unproved(seed: [u8; 32], shape: Asserted, slim: bool) -> Result<()> {
+    let s = stale_claim(seed).await?;
+    let graph = (|| {
+        let hub = licash_contracts::hub::openings(&s._dir.path().join("hub"))?;
+        Ok::<_, anyhow::Error>(hub.into_iter().next().and_then(|o| o.terms))
+    })()?
+    .context("no opening of the hub's")?;
+    ensure!(
+        (graph.reserve == 0) == slim,
+        "a reserve of {} in a {} contract",
+        graph.reserve,
+        if slim { "slim" } else { "earlier" }
+    );
     s.openings.refuse_proofs();
     s.openings.refuse_evidence();
     let to = s.wallet.fallback_address()?.script_pubkey();
@@ -6576,13 +6665,12 @@ async fn a_hub_answers_the_challenge_of_its_assertion_of_pi1_alone_it_showed_no_
     scan(&s.wallet, &s.chain).await?;
     let done = played(&s, |_| true).await?;
     let assertion = done.assertion.context("no assertion")?;
-    // Bottom first π1's 254 preimages of 20 bytes, then the signatures:
-    // no π3 and π2 below them.
-    let w = &s.rt.get_tx(&assertion)?.input[0].witness;
+    // What it carries of the proof: π1's, and no π3 and π2 below it.
+    let witness = &s.rt.get_tx(&assertion)?.input[0].witness;
     ensure!(
-        (0..254).all(|k| w.nth(k).is_some_and(|p| p.len() == 20))
-            && w.nth(254).is_some_and(|sig| sig.len() == 64),
-        "not π1 alone: {w:?}"
+        asserted(witness).as_ref() == Some(&shape),
+        "not {shape:?}: {} items",
+        witness.len()
     );
     ensure!(!done.proved && done.challenge.is_some(), "{done:?}");
     ensure!(done.corrected == Some(98_304), "{done:?}");
@@ -6616,7 +6704,8 @@ async fn asserted_with_another_pair(s: &Stale) -> Result<bitcoin::Txid> {
             .await?[0]
             .clone();
         ensure!(!matches!(r.stage, Stage::Lost | Stage::Done), "{r:?}");
-        if let Some(mut assert) = in_mempool_asserting(&s.rt)? {
+        if let Some((mut assert, kind)) = in_mempool_asserting(&s.rt)? {
+            ensure!(kind == Asserted::Pair, "no π2 and π3 to replace: {kind:?}");
             let txid = assert.compute_txid();
             let mut items = assert.input[0].witness.to_vec();
             items[0] = vec![0xff; 32];
@@ -6679,6 +6768,7 @@ async fn restored(rt: &Regtest, dir: &Path) -> Result<(Arc<Hub>, Arc<Openings>)>
     let openings = Openings::with_wallet(dir, source.clone(), source, keyset, STALE_RANGE).await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
+    quoting(&openings);
     witnessed(&openings, &hub).await?;
     licash_hub_service::answer_from(&openings, hub.clone());
     Ok((hub, openings))
@@ -6826,6 +6916,7 @@ async fn copy_answering(rt: &Regtest, dir: &Path, hub: Arc<Hub>) -> Result<Arc<O
     let openings = Openings::with_wallet(dir, source.clone(), source, keyset, STALE_RANGE).await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
+    quoting(&openings);
     witnessed_alike(&openings, &hub).await?;
     licash_hub_service::answer_from(&openings, hub);
     Ok(openings)
@@ -7559,6 +7650,7 @@ async fn hub_taking_deposits(
     let openings = openings.await?;
     openings.charge_opening(OPENING_FEE);
     lends_all(&openings);
+    quoting(&openings);
     witnessed(&openings, &hub).await?;
     licash_hub_service::close_with_deposits(&openings, deposits.clone());
     // On its lock checkpoints, issuing her funded notes and answering
