@@ -442,9 +442,10 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 /// claim whose `E` she signed twice
 /// ([`licash::recovery::two_claims_void`]). It reads the words both parties
 /// sign by Lichen's `lichen-payout`, the hub's `b′` strictly: a word beyond
-/// the payout's outputs is no response it proves.
+/// the payout's outputs is no response it proves. It reads the slim graph's
+/// Base too ([`SIGNET_SLIM`]).
 pub const SIGNET: [u8; 32] =
-    hex!("006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0cc1fdd2");
+    hex!("00ef28e972ac2d8430476c809c0e4df39e821a5af8ab617c91fba0577d11150e");
 
 /// Whether [`SIGNET`] decides the compact filing: true only for a program
 /// built from a tree whose `licash::recovery` reads it, and set in the
@@ -496,11 +497,12 @@ pub const SIGNET_TWO_CLAIMS: bool = true;
 pub const SIGNET_DISCLOSE_BY: bool = true;
 
 /// Whether [`SIGNET`] reads a Base of the slim graph, of no reserve of hers
-/// and no default close ([`licash::recovery::reserve_free`]). It was built
-/// before: false until the guest is rebuilt with `licash::base`'s rule and
-/// its id is kept here, so that no quote of a graph of id
-/// [`licash::recovery::SLIM_FROM`] opens under it.
-pub const SIGNET_SLIM: bool = false;
+/// and no default close ([`licash::recovery::reserve_free`]): set in the
+/// same change as the program built with `licash::base`'s rule, which the
+/// program before it (`006df8db…`, in [`SIGNET_BEFORE`]) refuses. Hubs quote
+/// a graph of id [`licash::recovery::SLIM_FROM`] only when it is; contracts
+/// opened before keep their program.
+pub const SIGNET_SLIM: bool = true;
 
 /// The chain program (`sp1/chain-guest`) whose proofs [`SIGNET`]'s statement
 /// verifies: the id kept in `sp1/hp-guest/chain.id` (its verifying key's
@@ -512,13 +514,17 @@ pub const CHAIN: [u8; 32] =
 
 /// The programs signet's (and Mutinynet's) contracts opened under before
 /// [`SIGNET`], newest first: no contract opens under them, and those that
-/// did are played still if of a Base this build reads. None: the trial was
+/// did are played still if of a Base this build reads. `006df8db…`, of the
+/// graphs up to id 17 (contracts opened until the slim graph's program),
+/// whose guest refuses the slim graph's Base. None before it: the trial was
 /// reset when contracts moved from RISC Zero to SP1 (Base v7), and this
 /// build reads no Base of a contract proven with RISC Zero. Those contracts
 /// (of `9bdbd731dd60…`, `3862a008eae4…` and the programs before them, kept
 /// in `r0/programs/` up to the commit that moved) are played by the release
 /// before alone.
-pub const SIGNET_BEFORE: [[u8; 32]; 0] = [];
+pub const SIGNET_BEFORE: [[u8; 32]; 1] = [hex!(
+    "006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0cc1fdd2"
+)];
 
 /// The programs contracts on `profile` opened under before the one they
 /// open under now ([`trust`]): played still, of a Base this build reads.
@@ -692,13 +698,19 @@ mod tests {
     fn the_hub_statement_image_is_pinned() {
         assert_eq!(
             SIGNET,
-            hex!("006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0cc1fdd2"),
+            hex!("00ef28e972ac2d8430476c809c0e4df39e821a5af8ab617c91fba0577d11150e"),
             "keep every funded contract's pinned guest available when changing opening trust"
         );
         // Emptied at the note format v3, v4 and v5, and at the move to SP1
         // (Base v7), whose builds read no earlier Base: otherwise a program
-        // contracts opened under is never to go.
-        assert_eq!(SIGNET_BEFORE, [] as [[u8; 32]; 0]);
+        // contracts opened under is never to go. The slim graph's program
+        // moved the one of graphs up to 17 here.
+        assert_eq!(
+            SIGNET_BEFORE,
+            [hex!(
+                "006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0cc1fdd2"
+            )]
+        );
     }
 
     #[test]
@@ -731,6 +743,7 @@ mod tests {
                 (SIGNET_COMPACT, SIGNET_LEAN)
             );
             assert_eq!(trusted.chained, SIGNET_CHAINED.then_some(CHAIN));
+            assert_eq!(trusted.slim, SIGNET_SLIM);
         }
         assert!(trust(ChainProfile::Core30Mainnet).is_err());
         // Regtest's decides what the signets' does, its chain a mock too.
