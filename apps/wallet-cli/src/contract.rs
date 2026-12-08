@@ -111,8 +111,8 @@ pub struct Asked {
     pub setup: Option<std::sync::Arc<lichen_babe::sp1::Key>>,
 }
 
-/// Open a contract at `hub` closing `blocks` from now [default: as late
-/// as the hub allows], paying at most `max_price` [default: no ceiling
+/// Open a contract at `hub` closing `blocks` from now [default: half a
+/// year, clamped to the hub's range], paying at most `max_price` [default: no ceiling
 /// beyond sane fees], protecting at least `cap` sat if chosen [default: her
 /// part and `inbound` sat more, asked of the hub], paid from `coin` [default:
 /// the smallest free that a contract takes whole]. Her coin is spent whole:
@@ -136,7 +136,7 @@ pub async fn open(
     let offered = info
         .contracts
         .with_context(|| format!("{hub} opens no contracts"))?;
-    let blocks = asked.blocks.unwrap_or(offered.range.min_blocks);
+    let blocks = asked.blocks.unwrap_or(offered.range.suggested_blocks());
     let ask = Ask {
         blocks,
         max_price: asked.max_price.unwrap_or(u64::MAX),
@@ -273,7 +273,7 @@ pub async fn open_paid(
         .contracts
         .with_context(|| format!("{hub} opens no contracts"))?;
     let ask = Ask {
-        blocks: asked.blocks.unwrap_or(offered.range.min_blocks),
+        blocks: asked.blocks.unwrap_or(offered.range.suggested_blocks()),
         max_price: asked.max_price.unwrap_or(u64::MAX),
         cap: asked.cap,
         inbound: asked.inbound,
@@ -458,9 +458,9 @@ impl Terms {
         blocks: Option<u32>,
         funded: u32,
     ) -> anyhow::Result<Self> {
-        // The least it offers unless she chose.
+        // Half a year, and the least cap it offers, unless she chose.
         let range = offered.range;
-        let blocks = blocks.unwrap_or(range.min_blocks);
+        let blocks = blocks.unwrap_or(range.suggested_blocks());
         let cap = cap.unwrap_or(range.min_cap);
         anyhow::ensure!(
             range.allows_cap(cap),
@@ -1309,10 +1309,20 @@ mod tests {
     }
 
     #[test]
-    fn the_least_terms_are_priced_unless_chosen() {
+    fn the_least_cap_over_half_a_year_is_priced_unless_chosen() {
         let least = Terms::of("hub", &offered(), None, None, 0).unwrap();
-        assert_eq!((least.cap, least.blocks), (131_071, 300));
-        assert_eq!(least.price, range().price(131_071, 300, 0));
+        assert_eq!((least.cap, least.blocks), (131_071, 26_280));
+        assert_eq!(least.price, range().price(131_071, 26_280, 0));
+        // Clamped to the hub's range: a hub that closes none so late.
+        let short = licash_api::Contracts {
+            range: licash_api::ContractRange {
+                max_blocks: 4_000,
+                ..range()
+            },
+            ..offered()
+        };
+        let short = Terms::of("hub", &short, None, None, 0).unwrap();
+        assert_eq!(short.blocks, 4_000);
         let longer = Terms::of("hub", &offered(), None, Some(1_000), 0).unwrap();
         assert_eq!((longer.cap, longer.blocks), (131_071, 1_000));
         let any = Terms::of("hub", &offered(), Some(200_000), Some(300), 0);

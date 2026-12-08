@@ -1545,6 +1545,15 @@ impl ContractRange {
         })
     }
 
+    /// The blocks a contract lasts unless its holder chooses otherwise: half
+    /// a year of its network's blocks ([`year_blocks`](Self::year_blocks)),
+    /// within the bounds the hub advertises.
+    pub fn suggested_blocks(&self) -> u32 {
+        (self.year_blocks / 2)
+            .max(self.min_blocks)
+            .min(self.max_blocks)
+    }
+
     /// The hub's fee for a contract of `cap` sat over `blocks`, `funded`
     /// sat of it funded by its holder.
     pub fn fee(&self, cap: u32, blocks: u32, funded: u32) -> ContractFee {

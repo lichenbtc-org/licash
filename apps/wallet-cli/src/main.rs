@@ -537,7 +537,8 @@ enum ContractCommand {
     /// durations it lets holders choose.
     Terms {
         hub: String,
-        /// Blocks from now to its close [default: the hub's fixed terms].
+        /// Blocks from now to its close [default: half a year, within the
+        /// hub's range].
         #[arg(long)]
         blocks: Option<u32>,
         /// The notes it protects, in sat, within the hub's range [default:
@@ -559,8 +560,8 @@ enum ContractCommand {
     /// other network for now.
     Open {
         hub: String,
-        /// Blocks from now to its close [default: as many as the hub
-        /// allows].
+        /// Blocks from now to its close [default: half a year, within the
+        /// hub's range].
         #[arg(long)]
         blocks: Option<u32>,
         /// The most to pay to open it, in sat, its reserve and the hub's

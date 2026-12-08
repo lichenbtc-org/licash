@@ -2012,6 +2012,42 @@ fn a_contracts_interest_counts_the_year_its_hub_says() {
 }
 
 #[test]
+fn a_contract_lasts_half_a_year_unless_the_hub_range_says_otherwise() {
+    let bitcoin = ContractRange {
+        min_cap: 131_071,
+        max_cap: 134_217_727,
+        min_blocks: 432,
+        max_blocks: 52_560,
+        per_coin: 2,
+        reserve: 20_000,
+        fee: 3_000,
+        ppm_year: 10_000,
+        ppm_year_funded: 0,
+        year_blocks: licash_api::YEAR_BLOCKS,
+        own_setup_fee: None,
+    };
+    assert_eq!(bitcoin.suggested_blocks(), 26_280);
+    // Half a year of a quicker network's blocks.
+    let quick = ContractRange {
+        year_blocks: ChainProfile::Mutinynet.blocks_a_year(),
+        max_blocks: 2_000_000,
+        ..bitcoin
+    };
+    assert_eq!(quick.suggested_blocks(), 525_600);
+    // Clamped to what the hub allows, either way.
+    let short = ContractRange {
+        max_blocks: 4_000,
+        ..bitcoin
+    };
+    assert_eq!(short.suggested_blocks(), 4_000);
+    let long = ContractRange {
+        min_blocks: 30_000,
+        ..bitcoin
+    };
+    assert_eq!(long.suggested_blocks(), 30_000);
+}
+
+#[test]
 fn a_contract_under_her_own_setup_costs_the_fee_its_hub_says_more() {
     let range = ContractRange {
         min_cap: 131_071,

@@ -92,8 +92,8 @@ pub fn check(gates: &Gates) -> Result<(), Failure> {
 /// Which contract is opened, of what the view asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {
-    /// The hub's own terms (`open_contract`): `blocks` from now, as soon as
-    /// its range allows by default, for at most `max_price` sat, none
+    /// The hub's own terms (`open_contract`): `blocks` from now, half a
+    /// year by default, within its range, for at most `max_price` sat, none
     /// bounding it by default.
     Plain {
         blocks: Option<u32>,
@@ -109,12 +109,12 @@ pub enum Asked {
     },
 }
 
-/// What the driver is asked, of `asked` at a hub whose range's least is
-/// `min_blocks`.
-pub fn ask_of(min_blocks: u32, asked: &Asked) -> Result<Ask, Failure> {
+/// What the driver is asked, of `asked` at a hub whose range suggests
+/// `suggested_blocks` ([`licash_api::ContractRange::suggested_blocks`]).
+pub fn ask_of(suggested_blocks: u32, asked: &Asked) -> Result<Ask, Failure> {
     match asked {
         Asked::Plain { blocks, max_price } => Ok(Ask {
-            blocks: blocks.unwrap_or(min_blocks),
+            blocks: blocks.unwrap_or(suggested_blocks),
             max_price: max_price.unwrap_or(u64::MAX),
             cap: None,
             inbound: 0,
@@ -655,7 +655,7 @@ mod background {
         {
             check(&gates)?;
             let (hub, terms) = contracts::contracting_hub(&wallet, hub)?;
-            let ask = ask_of(terms.range.min_blocks, &asked)?;
+            let ask = ask_of(terms.range.suggested_blocks(), &asked)?;
             // Garbled by workers: an opening no worker can carry (their script
             // not found, as under a deploy replaced beneath an open tab, or
             // blocked) fails here with why, as other refusals do, and asked

@@ -80,7 +80,7 @@ impl Wallet {
     }
 
     /// Open a contract at `hub`, a hub trusted, closing `blocks` from now
-    /// (by default, as soon as it allows: its range's least), for at most `max_price` (by
+    /// (by default, half a year, within its range), for at most `max_price` (by
     /// default, what its info says), broadcasting its funding through
     /// `chain`: the contract, confirming once its funding is signed.
     /// Paid from the smallest coin on Bitcoin that pays it, its change
@@ -96,7 +96,7 @@ impl Wallet {
     ) -> Result<Contract, LicashError> {
         let (hub, terms) = self.contracting_hub(&hub)?;
         let ask = Ask {
-            blocks: blocks.unwrap_or(terms.range.min_blocks),
+            blocks: blocks.unwrap_or(terms.range.suggested_blocks()),
             max_price: max_price.unwrap_or(u64::MAX),
             cap: None,
             inbound: 0,
@@ -160,7 +160,7 @@ impl Wallet {
     /// trusted holding the most) through the swap provider announced on the
     /// relays the hubs name that asks least: the smallest contract of `cap`
     /// at least (by default, the smallest), closing `blocks` from now (by
-    /// default, as soon as it allows: its range's least). Notes on Lightning are received at a
+    /// default, half a year, within its range). Notes on Lightning are received at a
     /// hub first. [`Wallet::open_paid_contract`] pays it, at no higher
     /// price.
     pub fn paid_contract_quote(
@@ -177,7 +177,7 @@ impl Wallet {
             .map(|c| u32::try_from(c).map_err(|_| LicashError::invalid(format!("a cap of {c}"))))
             .transpose()?;
         let ask = Ask {
-            blocks: blocks.unwrap_or(terms.range.min_blocks),
+            blocks: blocks.unwrap_or(terms.range.suggested_blocks()),
             max_price: u64::MAX,
             cap,
             inbound: 0,
@@ -816,7 +816,7 @@ fn check_range(range: &licash_api::ContractRange) -> Result<(), LicashError> {
 /// coin too large for any: the largest it may have; none, or too small:
 /// the least.
 fn suggested(range: &licash_api::ContractRange, coin: Option<u64>) -> (u32, u32) {
-    let blocks = (range.year_blocks / 2).clamp(range.min_blocks, range.max_blocks);
+    let blocks = range.suggested_blocks();
     let cap = match coin {
         Some(coin) => match absorbing(range, blocks, coin) {
             Some(fitted) => fitted.cap,

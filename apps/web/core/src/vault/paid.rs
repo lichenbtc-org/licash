@@ -21,7 +21,7 @@ use crate::views::Failure;
 /// through the provider that asks least, a coin worth the price and a small
 /// part of it hers, or `worth` sat at least. The smallest vault of `cap` at
 /// least (by default, the smallest), closing `blocks` from now (by default,
-/// as soon as the hub allows).
+/// half a year, within what the hub allows).
 pub async fn quote<T: Transport>(
     wallet: &Wallet<T>,
     providers: &[String],
@@ -33,7 +33,7 @@ pub async fn quote<T: Transport>(
         .map(|c| u32::try_from(c).map_err(|_| Failure::invalid(format!("a cap of {c}"))))
         .transpose()?;
     let ask = Ask {
-        blocks: blocks.unwrap_or(terms.range.min_blocks),
+        blocks: blocks.unwrap_or(terms.range.suggested_blocks()),
         max_price: u64::MAX,
         cap,
         inbound: 0,
