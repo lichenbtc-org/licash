@@ -45,7 +45,7 @@ impl World {
         let txid = funding.compute_txid();
         self.chain.mine(Some(funding));
         self.wallet
-            .scan_silent(None, &self.chain, 100)
+            .scan_silent(None, &self.chain, u32::MAX)
             .await
             .unwrap();
         (0..values.len() as u32)
@@ -562,4 +562,79 @@ async fn a_fold_forced_closed_is_gated_like_a_new_forced_close() {
     let _ = force_close(&w.wallet, &w.chain, &file, &w.id, rate()).await;
     let moved = w.store.recovery(&w.id).unwrap().unwrap();
     assert_ne!(moved.stage, Stage::Folding.as_str());
+}
+
+/// The hub did not fold by the block a forced close is planned for: without
+/// coins of hers the close is not started and the fold is kept (told what she
+/// needs and by when, nothing sent); each round asks again, and her coins
+/// moving it on to the claim filed on Bitcoin, the message gone.
+#[tokio::test]
+async fn an_unfolded_close_waits_for_her_coins_then_files_her_claim() {
+    let w = World::slim();
+    let file = w.file();
+    w.start(
+        Stage::Folding,
+        &State {
+            amount: 4096,
+            ..State::default()
+        },
+    );
+    // Her contract's funding in a block, its collateral unspent.
+    w.chain
+        .mine(Some(w.holder.signed().unwrap().funding.clone()));
+    let force_at = w.run(&file).await.force_at(0).unwrap();
+    w.chain.to(force_at);
+    let held = w.advance().await.remove(0);
+    assert_eq!(held.stage, Stage::Folding, "{held:?}");
+    let told = held.error.as_deref().unwrap();
+    let deadline = w.holder.signed().unwrap().base.parts().graph.request_height;
+    assert!(
+        told.contains("the hub did not fold her contract in time")
+            && told.contains("no forced close without coins of hers on Bitcoin")
+            && told.contains(&format!("by block {deadline}")),
+        "{told}"
+    );
+    assert!(w.chain.sent.lock().unwrap().is_empty());
+    assert!(w.store.recovery(&w.id).unwrap().unwrap().irrevocable);
+    // Asked again: the same.
+    assert_eq!(w.advance().await[0].stage, Stage::Folding);
+    // Coins: on to her claim, as ever.
+    w.fund(&[200_000, 70_000]).await;
+    let moved = w.advance().await.remove(0);
+    assert_ne!(moved.stage, Stage::Folding, "{moved:?}");
+    assert!(
+        !moved
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("no forced close without coins")),
+        "{moved:?}"
+    );
+}
+
+/// The hub's fold, late, while her close is held for lack of coins, settles
+/// it as any fold does.
+#[tokio::test]
+async fn a_late_fold_settles_a_close_held_for_lack_of_coins() {
+    let w = World::slim();
+    let file = w.file();
+    let state = State {
+        amount: 4096,
+        ..State::default()
+    };
+    w.start(Stage::Folding, &state);
+    // Her contract's funding in a block, its collateral unspent.
+    w.chain
+        .mine(Some(w.holder.signed().unwrap().funding.clone()));
+    let force_at = w.run(&file).await.force_at(0).unwrap();
+    w.chain.to(force_at);
+    assert_eq!(w.advance().await[0].stage, Stage::Folding);
+    let o = w.holder.signed().unwrap();
+    let mut fold = crate::fold(&o.babe, &o.funding, Amount::from_sat(4096), Amount::ZERO)
+        .unwrap()
+        .tx;
+    fold.input[0].witness = Witness::from_slice(&[[1u8; 64]]);
+    w.chain.mine(Some(fold));
+    let done = w.advance().await.remove(0);
+    assert_eq!(done.stage, Stage::Done, "{done:?}");
+    assert!(w.chain.sent.lock().unwrap().is_empty());
 }
