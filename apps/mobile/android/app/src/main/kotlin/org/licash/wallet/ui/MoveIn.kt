@@ -194,7 +194,7 @@ internal fun MoveCoinSheet(
                     }
                 }
             }
-            coinWarning(coin)?.let { Column(Modifier.testTag("move-coin-fee-coin")) { Say(it) } }
+            coinWarning(coin, anyNoReserve(ui.contracts))?.let { Column(Modifier.testTag("move-coin-fee-coin")) { Say(it) } }
             if (hubs.size > 1) {
                 Text(MOVE_HUB_CHOOSE, modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
                 Row(Modifier.horizontalScroll(rememberScrollState())) {

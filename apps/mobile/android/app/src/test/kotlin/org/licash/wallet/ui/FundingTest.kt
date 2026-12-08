@@ -110,6 +110,13 @@ class FundingTest {
     }
 
     @Test
+    fun a_first_deposit_at_a_hub_with_no_reserve_has_no_part_held_back() {
+        val range = ContractRange(131_071uL, 16_777_215uL, 432u, 52_560u, 2u, 0uL, 10_000uL, 200_000u, 0u, 52_560u)
+        assertEquals(DepositSplit(10_000uL, 0uL, 40_000uL, false), depositSplit(50_000uL, range))
+        assertNull(depositSplit(10_000uL, range))
+    }
+
+    @Test
     fun a_first_deposit_says_where_it_goes_as_the_hub_prices_it() {
         val range = ContractRange(131_071uL, 16_777_215uL, 432u, 52_560u, 2u, 25_000uL, 10_000uL, 200_000u, 0u, 52_560u)
         // Its parts: the hub's fee, her reserve held, and the rest to spend.

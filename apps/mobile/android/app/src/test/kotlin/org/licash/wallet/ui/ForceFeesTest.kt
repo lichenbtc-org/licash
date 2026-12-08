@@ -42,6 +42,19 @@ class ForceFeesTest {
         assertTrue(paid.single(), paid.single().contains("notes of yours at other hubs are cashed out"))
     }
 
+    /** A contract with no reserve says her own onchain coins pay the claim, and never a reserve. */
+    @Test
+    fun a_contract_with_no_reserve_says_her_coins_pay_the_claim() {
+        for (check in listOf(FeeCheck.INSUFFICIENT, FeeCheck.TIGHT, FeeCheck.UNCHECKED)) {
+            val said = forceFeeWarnings(fees(check, FeeCheck.ENOUGH), reserve = 0uL).single()
+            assertTrue(said, said.contains("paid from your onchain coins") && !said.contains("reserve"))
+        }
+        assertEquals(emptyList<String>(), forceFeeWarnings(fees(FeeCheck.ENOUGH, FeeCheck.ENOUGH), reserve = 0uL))
+        // With a reserve, or one not known, it is the reserve that pays.
+        assertTrue(forceFeeWarnings(fees(FeeCheck.TIGHT, FeeCheck.ENOUGH), reserve = 25_000uL).single().contains("your reserve pays the claim"))
+        assertTrue(forceFeeWarnings(fees(FeeCheck.TIGHT, FeeCheck.ENOUGH), reserve = null).single().contains("your reserve pays the claim"))
+    }
+
     /** Rates not read, or no fees at all: said not checked, never as enough. */
     @Test
     fun fees_not_checked_are_said_so() {

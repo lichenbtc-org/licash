@@ -36,6 +36,13 @@ class ContractFlowTest {
     }
 
     @Test
+    fun a_contract_with_no_reserve_holds_none_of_the_coin_back() {
+        val flow = offerFlow(100_000uL, 5_000uL, 0uL, 94_000uL, 0uL)
+        assertEquals(listOf("To spend now", "Hub fee", "Network fee"), flow.to.map { it.label })
+        assertEquals(100_000uL, flow.links.sumOf { it.amount })
+    }
+
+    @Test
     fun a_first_deposit_draws_her_side_only_and_says_interest_comes_off_what_she_spends() {
         val split = DepositSplit(fee = 10_000uL, reserve = 25_000uL, spend = 15_000uL, interest = false)
         val flow = depositFlow(50_000uL, split)

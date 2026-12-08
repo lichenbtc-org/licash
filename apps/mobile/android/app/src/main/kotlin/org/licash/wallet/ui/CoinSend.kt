@@ -54,8 +54,14 @@ internal const val COIN_SENDING_SAYS = "Bitcoin did not take it yet. The app tri
 internal const val COIN_FEE_COIN_SAYS = "This coin pays the fees if a contract has to be closed without the hub. " +
     "Without it, a forced close may have to wait for another coin."
 
+/** The same where a contract holds no reserve of hers (`noReserve`): her coins alone pay for forcing it closed. */
+internal const val COIN_FEE_COIN_NO_RESERVE_SAYS = "This coin pays the fees if a contract has to be closed without the hub, " +
+    "and a contract of yours has no reserve to pay them. Without onchain coins you can't force it closed at all, " +
+    "and if the hub fails to close it you would have to add coins by its deadline."
+
 /** The warning to show before sending `coin`, if it is the coin held back for fees. */
-internal fun coinWarning(coin: SendableCoin): String? = COIN_FEE_COIN_SAYS.takeIf { coin.feeCoin }
+internal fun coinWarning(coin: SendableCoin, noReserve: Boolean = false): String? =
+    (if (noReserve) COIN_FEE_COIN_NO_RESERVE_SAYS else COIN_FEE_COIN_SAYS).takeIf { coin.feeCoin }
 
 /** The group of the coins that can be sent, on the onchain page. */
 internal const val COINS_GROUP = "Coins"
@@ -123,7 +129,7 @@ internal fun SendCoinSheet(engine: Engine, coin: SendableCoin, dismiss: () -> Un
         }
         Column(Modifier.testTag("send-coin")) {
             Say(COIN_SEND_SAYS)
-            coinWarning(coin)?.let { Column(Modifier.testTag("send-coin-fee-coin")) { Say(it) } }
+            coinWarning(coin, anyNoReserve(engine.ui.value.contracts))?.let { Column(Modifier.testTag("send-coin-fee-coin")) { Say(it) } }
             OutlinedTextField(
                 value = address,
                 onValueChange = { edit(it) },

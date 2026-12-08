@@ -30,6 +30,16 @@ class CoverTest {
         )))
     }
 
+    @Test
+    fun a_contract_with_no_reserve_is_found_among_those_running_and_an_unknown_reserve_is_not_none() {
+        val none = contract(ContractState.Protecting).copy(reserve = 0uL)
+        assertTrue(anyNoReserve(listOf(none)))
+        assertFalse(anyNoReserve(listOf(none.copy(state = ContractState.Closed))))
+        assertFalse(anyNoReserve(listOf(none.copy(reserve = 25_000uL))))
+        assertFalse(anyNoReserve(listOf(none.copy(reserve = null))))
+        assertFalse(anyNoReserve(emptyList()))
+    }
+
     private val created = 1_800_000_000L
 
     private fun contract(state: ContractState, mock: Boolean = true, renewBy: UInt = 1_721u) = Contract(

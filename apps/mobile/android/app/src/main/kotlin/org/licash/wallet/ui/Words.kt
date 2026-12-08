@@ -179,6 +179,11 @@ fun protection(balance: Balance): Protection =
             balance.coveredMsat == 0uL && balance.opening == 0uL && balance.reserved == 0uL,
     )
 
+/** Whether any contract still protecting or opening holds no reserve of hers: not one whose reserve is unknown. */
+fun anyNoReserve(contracts: List<Contract>): Boolean = contracts.any {
+    it.reserve == 0uL && (it.state == ContractState.Opening || it.state == ContractState.Confirming || it.state == ContractState.Protecting)
+}
+
 /** What a reserve held in a contract is called where what joins the balance is said. */
 const val IN_RESERVE = "in reserve"
 
