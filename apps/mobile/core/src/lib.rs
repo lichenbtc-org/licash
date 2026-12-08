@@ -719,13 +719,16 @@ pub struct Contract {
 }
 
 /// What an opening sent to and got from its hub so far: `bytes` in
-/// `seconds`, of about `expected` in all.
+/// `seconds`, of about `expected` in all. `expected_known` is whether the hub
+/// said how much: if not, `expected` is the core's guess, no knowledge, and no
+/// size nor time is told from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "native", derive(uniffi::Record))]
 pub struct Transfer {
     pub bytes: u64,
     pub seconds: u64,
     pub expected: u64,
+    pub expected_known: bool,
 }
 
 /// What a contract being opened waits on now, in order: each step done

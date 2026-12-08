@@ -508,6 +508,7 @@ export const contract: Contract = {
   "transfer": {
     "bytes": 10,
     "expected": 100,
+    "expected_known": true,
     "seconds": 2
   }
 };

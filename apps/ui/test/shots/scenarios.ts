@@ -549,7 +549,7 @@ Object.assign(scenarios, {
     await chooseHub(page);
     await go("pay-with-notes")(page);
   } },
-  "vault-opening": { state: scanned, answers: protecting({ state: { type: "opening" }, step: { type: "preparing", seconds: 95 }, transfer: { bytes: 12_000_000, expected: 100_000_000, seconds: 8 } }), script: toVaults },
+  "vault-opening": { state: scanned, answers: protecting({ state: { type: "opening" }, step: { type: "preparing", seconds: 95 }, transfer: { bytes: 12_000_000, expected: 100_000_000, expected_known: true, seconds: 8 } }), script: toVaults },
   "vault-confirming": { state: scanned, answers: protecting({ state: { type: "confirming" }, step: { type: "confirming", confirmations: 0 } }), script: toVaults },
   "vaults-page": { state: scanned, answers: vaulted, script: toVaults },
   "vault-protected": { state: scanned, answers: vaulted, script: unfold() },

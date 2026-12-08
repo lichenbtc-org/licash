@@ -767,6 +767,7 @@ pub fn contract_record<T: Transport>(
             seconds: t.since.elapsed().as_secs(),
             // As a hub keeps on signet or mainnet, until it builds one.
             expected: t.expected.unwrap_or(upload(10)).max(t.bytes),
+            expected_known: t.expected.is_some(),
         });
     Contract {
         id: hex(&c.id),

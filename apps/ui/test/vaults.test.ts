@@ -32,7 +32,6 @@ import {
   type PreparingWatch,
   stageSays,
   setupStep,
-  GUESSED_UPLOAD,
   SETUP_STEPS,
   sized,
   stepNumber,
@@ -76,16 +75,16 @@ describe("a vault as a card", () => {
     expect(setupStep({ type: "confirming", confirmations: 1 }).says).toBe("Confirming");
   });
   test("what a transfer says", () => {
-    expect(transferred({ bytes: 12_000_000, expected: 100_000_000, seconds: 8 })).toBe("12.0 MB of about 100.0 MB · 1.5 MB/s · about 58 s left");
-    expect(transferred({ bytes: 12_000_000, expected: 100_000_000, seconds: 8 }, true)).toBe("12.0 MB of about 100.0 MB");
-    expect(transferred({ bytes: 12_000_000, expected: 100_000_000, seconds: 8 }, false, false)).toBe("12.0 MB of about 100.0 MB · 1.5 MB/s");
+    expect(transferred({ bytes: 12_000_000, expected: 100_000_000, expected_known: true, seconds: 8 })).toBe("12.0 MB of about 100.0 MB · 1.5 MB/s · about 58 s left");
+    expect(transferred({ bytes: 12_000_000, expected: 100_000_000, expected_known: true, seconds: 8 }, true)).toBe("12.0 MB of about 100.0 MB");
+    expect(transferred({ bytes: 12_000_000, expected: 100_000_000, expected_known: true, seconds: 8 }, false, false)).toBe("12.0 MB of about 100.0 MB · 1.5 MB/s");
   });
   test("no time left until the hub said how much it sends, nor from a first few seconds (Words.kt timeLeft)", () => {
-    const guess = { bytes: 5_000_000, seconds: 10, expected: GUESSED_UPLOAD };
+    const guess = { bytes: 5_000_000, seconds: 10, expected: 251_000_000, expected_known: false };
     expect(sized(guess)).toBe(false);
     expect(transferred(guess)).toBe("5.0 MB sent · 0.5 MB/s");
     expect(timeLeft(guess)).toBeNull();
-    const known = { bytes: 12_000_000, seconds: 8, expected: 100_100_000 };
+    const known = { bytes: 12_000_000, seconds: 8, expected: 100_100_000, expected_known: true };
     expect(timeLeft(known)).toBe("about 58 s left");
     expect(timeLeft({ ...known, seconds: 4 })).toBeNull();
     expect(timeLeft(known, true)).toBeNull();
@@ -93,15 +92,15 @@ describe("a vault as a card", () => {
   test("the upload step moves the bar with the bytes sent, never backwards (Words.kt setup)", () => {
     const up = { type: "uploading" } as const;
     expect(setupStep(up).done).toBe(2);
-    expect(setupStep(up, { bytes: 9_000_000, seconds: 3, expected: GUESSED_UPLOAD }).done).toBe(2);
-    expect(setupStep(up, { bytes: 252_000_000, seconds: 100, expected: 275_000_000 }).done).toBeCloseTo(2 + (2 * 252) / 275, 4);
+    expect(setupStep(up, { bytes: 9_000_000, seconds: 3, expected: 251_000_000, expected_known: false }).done).toBe(2);
+    expect(setupStep(up, { bytes: 252_000_000, seconds: 100, expected: 275_000_000, expected_known: true }).done).toBeCloseTo(2 + (2 * 252) / 275, 4);
     const steps = [
       setupStep({ type: "terms" }).done,
       setupStep({ type: "preparing", seconds: 1, done: 78, total: 78 }).done,
       setupStep({ type: "choosing" }).done,
       setupStep(up).done,
-      setupStep(up, { bytes: 100, seconds: 1, expected: 200 }).done,
-      setupStep(up, { bytes: 300_000_000, seconds: 1, expected: 300_000_000 }).done,
+      setupStep(up, { bytes: 100, seconds: 1, expected: 200, expected_known: true }).done,
+      setupStep(up, { bytes: 300_000_000, seconds: 1, expected: 300_000_000, expected_known: true }).done,
       setupStep({ type: "signatures" }).done,
       setupStep({ type: "signing" }).done,
       setupStep({ type: "confirming", confirmations: 0 }).done,

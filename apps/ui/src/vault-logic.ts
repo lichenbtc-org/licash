@@ -175,11 +175,8 @@ export const preparingStalled = (watch: PreparingWatch | null, now: number): boo
 export const PREPARING_STALLED = "This is taking longer than usual.";
 export const PREPARING_RESTART = "Nothing is lost: it starts the preparation over.";
 
-/** What the core guesses an upload to be until the hub says how much it keeps: no knowledge, so no size nor time is told from it (Words.kt `GUESSED_UPLOAD`). */
-export const GUESSED_UPLOAD = 251_000_000;
-
-/** Whether `t` knows how much it sends in all: the hub said, not the guess (Words.kt `sized`). */
-export const sized = (t: Transfer): boolean => t.expected !== GUESSED_UPLOAD;
+/** Whether `t` knows how much it sends in all: the hub said, not the core's guess, which is no knowledge (Words.kt `sized`). */
+export const sized = (t: Transfer): boolean => t.expected_known;
 
 /** How much of its upload `t` sent, from 0 to 1: 0 while the size is not known (Words.kt `uploaded`). */
 export const uploaded = (t: Transfer | null | undefined): number => (!t || !sized(t) || t.expected === 0 ? 0 : Math.min(1, Math.max(0, t.bytes / t.expected)));

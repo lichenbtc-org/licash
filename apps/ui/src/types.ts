@@ -480,6 +480,8 @@ export interface Transfer {
   bytes: number;
   seconds: number;
   expected: number;
+  /** Whether the hub said how much: if not, `expected` is the core's guess, no knowledge. */
+  expected_known: boolean;
 }
 
 export interface Contract {

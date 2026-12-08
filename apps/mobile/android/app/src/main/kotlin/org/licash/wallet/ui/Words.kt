@@ -557,14 +557,10 @@ fun stepNumber(step: OpeningStep): Int = when (step) {
 }
 
 /**
- * What the core guesses an upload to be (ten instances, as a hub keeps on
- * signet or mainnet) until the hub says how many it keeps: the size of
- * `Transfer.expected` then is no knowledge, and no time is told from it.
+ * Whether `t` knows how much it sends in all: the hub said, not the core's
+ * guess, which is no knowledge: no size nor time is told from it.
  */
-const val GUESSED_UPLOAD = 251_000_000uL
-
-/** Whether `t` knows how much it sends in all: the hub said, not the guess. */
-fun sized(t: Transfer): Boolean = t.expected != GUESSED_UPLOAD
+fun sized(t: Transfer): Boolean = t.expectedKnown
 
 /** How much of its upload `t` sent, from 0 to 1: 0 while the size is not known. */
 fun uploaded(t: Transfer?): Float =

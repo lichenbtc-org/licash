@@ -290,42 +290,42 @@ class WordsTest {
 
     @Test
     fun a_setup_says_how_much_it_sent_how_fast_and_how_long_the_rest_takes() {
-        assertEquals("0.0 MB of about 100 MB", transferred(Transfer(0uL, 0uL, 100_100_000uL)))
+        assertEquals("0.0 MB of about 100 MB", transferred(Transfer(0uL, 0uL, 100_100_000uL, true)))
         assertEquals(
             "12 MB of about 100 MB · 1.5 MB/s · about 58 s left",
-            transferred(Transfer(12_000_000uL, 8uL, 100_100_000uL)),
+            transferred(Transfer(12_000_000uL, 8uL, 100_100_000uL, true)),
         )
         assertEquals(
             "1.0 MB of about 100 MB · 0.1 MB/s · about 17 min left",
-            transferred(Transfer(1_000_000uL, 10uL, 100_100_000uL)),
+            transferred(Transfer(1_000_000uL, 10uL, 100_100_000uL, true)),
         )
         assertEquals(
             "99 MB of about 99 MB · 9.9 MB/s · almost done",
-            transferred(Transfer(99_000_000uL, 10uL, 99_100_000uL)),
+            transferred(Transfer(99_000_000uL, 10uL, 99_100_000uL, true)),
         )
         assertEquals(
             "1.0 MB of about 541 MB · 0.1 MB/s · about 2 h left",
-            transferred(Transfer(1_000_000uL, 10uL, 541_000_000uL)),
+            transferred(Transfer(1_000_000uL, 10uL, 541_000_000uL, true)),
         )
         assertEquals(
             "0.1 MB of about 250 MB · 2 kB/s · about 33 h left",
-            transferred(Transfer(100_000uL, 48uL, 250_000_000uL)),
+            transferred(Transfer(100_000uL, 48uL, 250_000_000uL, true)),
         )
         // While the wallet prepares the contract itself, its slow start says nothing of the network.
-        assertEquals("0.1 MB of about 250 MB", transferred(Transfer(100_000uL, 48uL, 250_000_000uL), busy = true))
+        assertEquals("0.1 MB of about 250 MB", transferred(Transfer(100_000uL, 48uL, 250_000_000uL, true), busy = true))
         // Past what was expected: no time left to say.
-        assertEquals("120 MB of about 100 MB · 12 MB/s", transferred(Transfer(120_000_000uL, 10uL, 100_100_000uL)))
+        assertEquals("120 MB of about 100 MB · 12 MB/s", transferred(Transfer(120_000_000uL, 10uL, 100_100_000uL, true)))
     }
 
     @Test
     fun a_setup_tells_no_time_left_until_the_hub_said_how_much_it_sends() {
         // The core's guess, ten instances: no knowledge, so no size, speed-only, and no time.
-        val guess = Transfer(5_000_000uL, 10uL, GUESSED_UPLOAD)
+        val guess = Transfer(5_000_000uL, 10uL, 251_000_000uL, false)
         assertFalse(sized(guess))
         assertEquals("5.0 MB sent · 0.5 MB/s", transferred(guess))
         assertNull(timeLeft(guess))
         // Said by the hub: time left at its speed, but not from a first few seconds.
-        val known = Transfer(12_000_000uL, 8uL, 100_100_000uL)
+        val known = Transfer(12_000_000uL, 8uL, 100_100_000uL, true)
         assertTrue(sized(known))
         assertEquals("about 58 s left", timeLeft(known))
         assertNull(timeLeft(known.copy(seconds = 4uL)))
@@ -339,10 +339,10 @@ class WordsTest {
         val upload = OpeningStep.Uploading
         // Size unknown (the guess) or no traffic yet: at its start, past choosing.
         assertEquals(2f, setup(upload).first, 1e-6f)
-        assertEquals(2f, setup(upload, Transfer(9_000_000uL, 3uL, GUESSED_UPLOAD)).first, 1e-6f)
+        assertEquals(2f, setup(upload, Transfer(9_000_000uL, 3uL, 251_000_000uL, false)).first, 1e-6f)
         assertTrue(setup(upload).first > setup(OpeningStep.Choosing).first)
         // 252 of 275 MB reads nearly done for the step, as the next one starts.
-        val late = setup(upload, Transfer(252_000_000uL, 100uL, 275_000_000uL)).first
+        val late = setup(upload, Transfer(252_000_000uL, 100uL, 275_000_000uL, true)).first
         assertEquals(2f + 2f * 252f / 275f, late, 1e-4f)
         assertTrue(late > 3.8f && late < setup(OpeningStep.Signatures).first)
         // Never backwards through the steps, and no further than the next one even past what was expected.
@@ -351,9 +351,9 @@ class WordsTest {
             setup(OpeningStep.Preparing(1uL, 78u, 78u)).first,
             setup(OpeningStep.Choosing).first,
             setup(upload).first,
-            setup(upload, Transfer(100uL, 1uL, 200uL)).first,
+            setup(upload, Transfer(100uL, 1uL, 200uL, true)).first,
             late,
-            setup(upload, Transfer(300_000_000uL, 1uL, 300_000_000uL)).first,
+            setup(upload, Transfer(300_000_000uL, 1uL, 300_000_000uL, true)).first,
             setup(OpeningStep.Signatures).first,
             setup(OpeningStep.Signing).first,
             setup(OpeningStep.Confirming(0u)).first,
