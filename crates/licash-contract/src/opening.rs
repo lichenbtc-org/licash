@@ -3356,7 +3356,7 @@ mod tests {
     }
 
     /// Writes the stored states of a funded opening of graph
-    /// `LICASH_FIXTURE_GRAPH` (`tests/generations/base7-graph<id>-006df8db/`,
+    /// `LICASH_FIXTURE_GRAPH` (`tests/generations/base7-graph<id>-<program>/`,
     /// read by `tests/generations.rs`) when `LICASH_FIXTURES_WRITE` is set: the
     /// bytes `Hub::to_bytes` and `Holder::to_bytes` give, which the hub's
     /// store and the holder's keep as they are. Run once, when the
@@ -3372,8 +3372,14 @@ mod tests {
             .parse()
             .unwrap();
         let (a, h, _, _) = funded_opening(&testing::base_at(&[graph as u8; 32], graph));
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("tests/generations/base7-graph{graph}-006df8db"));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "tests/generations/base7-graph{graph}-{}",
+            if graph >= licash::recovery::SLIM_FROM {
+                "00ef28e9"
+            } else {
+                "006df8db"
+            }
+        ));
         for (file, bytes) in [
             ("hub-state.bin", h.to_bytes()),
             ("holder-state.bin", a.to_bytes()),

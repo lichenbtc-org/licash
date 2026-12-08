@@ -28,16 +28,15 @@
 //!   `src/opening.rs`.
 //!
 //! Graph 18 (the Winternitz π1, no `equiv_b` leaf, no reserve of hers) names
-//! the program of the graphs before it, `PROGRAM`: its statement is checked
-//! natively here, as the program that decides it is not built yet. When it
-//! is, its id names the program of graph 18's Base, and this directory is
-//! written again once, before any build opens a contract of graph 18.
+//! the program that reads its Base, `PROGRAM_SLIM` (`SIGNET`): its directory
+//! is named by it. Its statement is checked natively here; sp1/host's tests
+//! run the program on a Base of it.
 //!
 //! Not frozen here:
 //! - The program binding of the stored states. A real state holds tens of
 //!   megabytes of garbled instances, so these are of an opening under mock
 //!   proofs: its Base names the mock program (`[11; 32]`) and setup, not
-//!   `006df8db`. The stored layout (opening state format 8, graph 17's
+//!   a program's id. The stored layout (opening state format 8, graph 17's
 //!   rules) is frozen, not the program binding.
 //! - Graph 16's states: the same layout as graph 17's, and the size.
 //! - The SQLite rows around the states (`openings`' format column, phase,
@@ -51,15 +50,29 @@ use licash_contract::keys::{HolderKeys, HubKeys};
 use lichen_btc::bitcoin::hashes::{sha256, Hash as _};
 use lichen_btc::bitcoin::{OutPoint, Txid};
 
-/// The program every generation here names: `SIGNET` of apps/contracts.
+/// The program the generations up to graph 17 name: `SIGNET_BEFORE` of
+/// apps/contracts.
 const PROGRAM: &str = "006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0cc1fdd2";
+
+/// The program the slim graph (id 18, [`licash::recovery::SLIM_FROM`]) names,
+/// which reads its Base: `SIGNET` of apps/contracts.
+const PROGRAM_SLIM: &str = "00ef28e972ac2d8430476c809c0e4df39e821a5af8ab617c91fba0577d11150e";
+
+/// The program a contract of graph `graph` opens under.
+fn program(graph: u32) -> &'static str {
+    if graph >= licash::recovery::SLIM_FROM {
+        PROGRAM_SLIM
+    } else {
+        PROGRAM
+    }
+}
 
 /// Every generation frozen, by graph id (its directory is
 /// [`directory`]'s). Adding one is adding a line and a directory.
 const GENERATIONS: [u32; 3] = [16, 17, 18];
 
 fn name(graph: u32) -> String {
-    format!("base7-graph{graph}-{}", &PROGRAM[..8])
+    format!("base7-graph{graph}-{}", &program(graph)[..8])
 }
 
 fn directory(graph: u32) -> PathBuf {
@@ -215,7 +228,7 @@ fn every_generations_base_is_read_and_commits_to_what_it_did() {
         assert_eq!(parts.graph.id, graph, "{}", live(graph, "its graph id"));
         assert_eq!(
             hex(&parts.recipe.program),
-            PROGRAM,
+            program(graph),
             "{}",
             live(graph, "its program")
         );
@@ -416,7 +429,7 @@ fn write_generation() {
     let mut parts = licash_contract::opening::testing::base_at(&id, graph)
         .parts()
         .clone();
-    parts.recipe.program = array(PROGRAM);
+    parts.recipe.program = array(program(graph));
     parts.recipe.setup = lichen_babe::sp1::setup_digest();
     let base = Base::new(parts).expect("a Base of the generation");
     let hmsg = graph::draft_hmsg(base.parts().recipe.kept);
