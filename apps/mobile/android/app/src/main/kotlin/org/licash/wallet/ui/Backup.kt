@@ -78,9 +78,13 @@ internal fun autoBackupState(backup: AutoBackup?): String = when {
     else -> "On, last ${at(backup.at / 1000)}"
 }
 
-/** Automatic backups: a folder chosen, written to whenever the wallet changes. */
+/**
+ * Automatic backups: a folder chosen, written to whenever the wallet changes.
+ * `first`, from the page a new wallet is backed up on (which says what a
+ * backup needs): no words of its own, and no Back up now.
+ */
 @Composable
-internal fun AutoBackupSheet(engine: Engine, ui: Ui, dismiss: () -> Unit) {
+internal fun AutoBackupSheet(engine: Engine, ui: Ui, first: Boolean = false, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -97,11 +101,11 @@ internal fun AutoBackupSheet(engine: Engine, ui: Ui, dismiss: () -> Unit) {
     }
     val backup = ui.backup
     Sheet("Automatic backup", dismiss, dismissable = !busy) {
-        Say(
-            "Everything this wallet holds, encrypted with your recovery words, saved to a folder each time it " +
-                "changes. Choose one a sync app (Syncthing, Nextcloud) copies off this phone.",
-        )
-        Say("Restoring needs the folder and your 24 words.")
+        // First run: the page under says both facts; here, the only place.
+        if (!first) {
+            Say(BACKUP_SYNC)
+            Say(BACKUP_BOTH)
+        }
         if (backup != null) {
             Line("Last backup", backup.at?.let { at(it / 1000) } ?: "None yet", tag = "backup-at")
             backup.problem?.let { Problem(it) }
@@ -114,10 +118,13 @@ internal fun AutoBackupSheet(engine: Engine, ui: Ui, dismiss: () -> Unit) {
             }
             return@Sheet
         }
-        BigButton(if (busy) "Saving…" else "Back up now", Modifier.fillMaxWidth().testTag("backup-now"), enabled = !busy) {
-            run { engine.backupAgain() }
+        // A wallet just made has written its first backup at once: nothing to back up again.
+        if (!first) {
+            BigButton(if (busy) "Saving…" else "Back up now", Modifier.fillMaxWidth().testTag("backup-now"), enabled = !busy) {
+                run { engine.backupAgain() }
+            }
+            Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(8.dp))
         BigButton("Another folder", Modifier.fillMaxWidth(), quiet = true, enabled = !busy) { choosing.launch(null) }
         Spacer(Modifier.height(8.dp))
         BigButton("Turn off", Modifier.fillMaxWidth().testTag("backup-off"), quiet = true, enabled = !busy) {

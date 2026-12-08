@@ -21,6 +21,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 
 /**
  * The pictures of the tour, drawn rather than shipped as images: gold bars
@@ -36,6 +41,7 @@ internal fun TourDrawing(slide: Int, modifier: Modifier = Modifier, play: Boolea
     // Each picture comes in once shown (`play`): its parts in turn.
     val shown = remember(slide) { Animatable(0f) }
     LaunchedEffect(slide, play) { if (play) shown.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
+    val words = rememberTextMeasurer()
     Canvas(modifier) {
         val k = size.minDimension / UNITS
         val left = (size.width - UNITS * k) / 2
@@ -44,7 +50,7 @@ internal fun TourDrawing(slide: Int, modifier: Modifier = Modifier, play: Boolea
             translate(left, top)
             scale(k, k, Offset.Zero)
         }) {
-            Pictures(this, ink, shown.value).draw(slide)
+            Pictures(this, ink, shown.value, words).draw(slide)
         }
     }
 }
@@ -122,7 +128,7 @@ private enum class Bar { GOLD, HUB }
  * The five pictures, `t` from 0 to 1 as one comes in: what is drawn last
  * shows last.
  */
-private class Pictures(val d: DrawScope, val p: Palette, val t: Float) {
+private class Pictures(val d: DrawScope, val p: Palette, val t: Float, val words: TextMeasurer) {
     fun draw(slide: Int) = when (slide) {
         0 -> vault(List(6) { Bar.GOLD })
         1 -> paying()
@@ -249,6 +255,19 @@ private class Pictures(val d: DrawScope, val p: Palette, val t: Float) {
         }
         d.drawPath(eye, p.strong, alpha = seen, style = stroke(6f))
         d.drawCircle(p.strong, 17f, Offset(340f, 160f), alpha = seen)
+        // Each symbol named, so that the picture reads without the words beside it.
+        caption("Slow", 340f, 452f, part(0, 3))
+        caption("Fee", 139f, 572f, fee)
+        caption("Public", 340f, 56f, seen)
+    }
+
+    /** A word under a symbol of the picture, centered on `cx`, its top at `y`. */
+    private fun caption(text: String, cx: Float, y: Float, alpha: Float) {
+        if (alpha <= 0f) return
+        // Drawn in the picture's units: the canvas is scaled, so the size is in them too.
+        val style = TextStyle(fontSize = with(d) { 38f.toSp() }, fontWeight = FontWeight.SemiBold)
+        val laid = words.measure(text, style)
+        d.drawText(laid, p.strong, Offset(cx - laid.size.width / 2f, y), alpha)
     }
 
     /** An hourglass `sand` of the way run, its neck at (`cx`, `top` + 70). */

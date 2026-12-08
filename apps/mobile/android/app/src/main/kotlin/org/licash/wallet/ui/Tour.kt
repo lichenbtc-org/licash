@@ -39,7 +39,7 @@ internal data class Slide(val title: String, val line: String)
 /**
  * How Licash works, told with gold: Bitcoin is gold in a vault; paying
  * with it is slow, costly and public; so people pay with ecash tokens a hub
- * issues, like a vault company, only its promise; Licash's come with the
+ * issues, like a vault company, only a promise (an IOU); Licash's come with the
  * payer's own vault, which in Bitcoin is a contract of real bitcoin locked
  * for her alone, redeemed for sure; and that contract protects her tokens,
  * as much as she chooses, the hub adding its own to it: said as what it
@@ -49,15 +49,15 @@ internal data class Slide(val title: String, val line: String)
  */
 internal val SLIDES = listOf(
     Slide("Bitcoin is gold in a vault", "Real and safe, but heavy to move."),
-    Slide("A gold bar for a loaf of bread?", "Paying onchain is slow, costs a fee, and shows the baker your change."),
+    Slide("A gold bar for a loaf of bread?", "Paying onchain is slow, costs a fee, and is public."),
     Slide(
         "So people pay with ecash tokens",
-        "Instant and private. A hub, like a vault company, issues them. Alone, a token is only its promise.",
+        "Instant and private. A hub, like a vault company, issues them. Alone, a token is only a promise (an IOU).",
     ),
     Slide(
         "Licash tokens come with your own vault",
-        "In Bitcoin, that vault is a contract: real bitcoin locked for you alone, so your tokens can be redeemed for " +
-            "sure, even if the hub disappears.",
+        "In Bitcoin, that vault is a contract: real bitcoin locked for you alone. " +
+            "If the hub fails, it lets you take your balance back onchain.",
     ),
     Slide(
         "Your contract protects your tokens",

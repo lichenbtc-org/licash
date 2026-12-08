@@ -29,7 +29,7 @@ export const scenariosU19: Record<string, Scenario> = {
   "tour-3": slide(2),
   "tour-4": slide(3),
   "tour-5": slide(4),
-  // The networks chosen from: Bitcoin's own shown and not to be chosen, the test networks; one chosen is the wallet's for good.
+  // The networks chosen from: the test networks only, mainnet being "Use mainnet", not to be used; one chosen is the wallet's for good.
   "welcome-networks": {
     get state() {
       return scenarios["welcome"]!.state;
@@ -40,7 +40,7 @@ export const scenariosU19: Record<string, Scenario> = {
     script: async (page) => {
       await toSlide(4)(page);
       await page.getByTestId("network-signet").dispatchEvent("click");
-      if (await page.getByTestId("network-bitcoin").isEnabled()) throw new Error("mainnet can be chosen");
+      if ((await page.getByTestId("network-bitcoin").count()) > 0) throw new Error("mainnet is a chip");
       if (await page.getByTestId("use-mainnet").isEnabled()) throw new Error("Use mainnet is enabled");
     },
   },
