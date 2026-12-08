@@ -59,6 +59,11 @@ class SendTest {
     }
 
     @Test
+    fun the_first_step_has_a_mode_for_paying_someone_and_one_for_bearer_notes() {
+        assertEquals(listOf("To someone", "Bearer note"), listOf(TO_SOMEONE, BEARER_NOTE))
+    }
+
+    @Test
     fun a_short_text_or_a_bitcoin_address_keeps_its_two_ends() {
         assertEquals("bc1qxy2kgd…fjhx0wlh", shortCode("bitcoin:bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh?amount=1"))
         assertEquals("licash1qq", shortCode("licash1qq"))

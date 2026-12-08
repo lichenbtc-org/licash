@@ -2848,21 +2848,6 @@ textarea.dropping {
   color: var(--on);
 }
 
-.receive-text-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  margin-top: 4px;
-}
-
-.receive-text-actions .button {
-  width: auto;
-  justify-content: center;
-  text-align: center;
-  /* A text button starts at the left (`.button.text`); here, as Android's, they are centered under the code. */
-  align-self: center;
-}
-
 .receive-says {
   margin: 4px 0 0;
   font-size: 12px;

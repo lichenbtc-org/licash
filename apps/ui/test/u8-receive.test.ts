@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { RECEIVED_UNPROTECTED, buyNameLabel, closedWays, donationName, donationRange, donationWords, openWays, unprotectedWay } from "../src/receive-logic";
+import { ONCHAIN_SUB, RECEIVED_UNPROTECTED, buyNameLabel, closedWays, donationName, donationRange, donationWords, initialWay, openWays, tabOf, unprotectedWay } from "../src/receive-logic";
 import { donation } from "./fixtures";
 
 const SILENT_AND_DONATIONS = { silent: true, donations: true, address: false };
@@ -27,6 +27,23 @@ describe("which more ways are offered", () => {
     expect(unprotectedWay("licash", true)).toBe(false);
     for (const way of ["onchain", "silent", "address"]) expect(unprotectedWay(way, false)).toBe(false);
     expect(RECEIVED_UNPROTECTED).toBe("No contract yet: what you receive is held by your hub, not protected.");
+  });
+});
+
+describe("the tabs of Receive (Receive.kt tabIndex, shownWay)", () => {
+  test("the Other tab stands out while listed, or while one of its ways is shown", () => {
+    expect(tabOf("licash", false)).toBe("licash");
+    expect(tabOf("lightning", false)).toBe("lightning");
+    expect(tabOf("onchain", false)).toBe("onchain");
+    for (const way of ["silent", "donations", "address"]) expect(tabOf(way, false)).toBe("other");
+    expect(tabOf("licash", true)).toBe("other");
+  });
+
+  test("it opens on Onchain when the route says so and the wallet has onchain, else on the wallet's code", () => {
+    expect(initialWay(ONCHAIN_SUB, true)).toBe("onchain");
+    expect(initialWay(ONCHAIN_SUB, false)).toBe("licash");
+    expect(initialWay(undefined, true)).toBe("licash");
+    expect(initialWay("other", true)).toBe("licash");
   });
 });
 

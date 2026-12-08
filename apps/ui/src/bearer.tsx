@@ -70,20 +70,15 @@ function BearerNote(props: { text: string }) {
   );
 }
 
-/** What Send offers beside paying: a bearer note made, and those made or taken. */
-export function SendMore(props: { close: () => void }) {
+/** What Send offers in its bearer note mode: a bearer note made, and those made or taken. */
+export function SendBearer() {
   const router = useRouter();
-  const go = (sub?: string) => {
-    props.close();
-    router.push({ page: "bearer", sub });
-  };
+  const go = (sub?: string) => router.push({ page: "bearer", sub });
   return (
-    <Sheet title="More" close={props.close}>
-      <Group>
-        <Entry title="Send as a bearer note" sub="A code anyone who has it can take" onClick={() => go("make")} testid="more-bearer-make" />
-        <Entry title="Bearer notes" sub="Those waiting, and what became of them" onClick={() => go()} testid="more-bearers" />
-      </Group>
-    </Sheet>
+    <Group>
+      <Entry title="Send as a bearer note" sub="A code anyone who has it can take" onClick={() => go("make")} testid="more-bearer-make" />
+      <Entry title="Bearer notes" sub="Those waiting, and what became of them" onClick={() => go()} testid="more-bearers" />
+    </Group>
   );
 }
 

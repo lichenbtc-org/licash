@@ -4,7 +4,7 @@
 import { msat, percent } from "./format";
 import type { DonationAddress, Scanned } from "./types";
 
-/** The ways under More: each its label, who pays it and a testid (Receive.kt `Way`). */
+/** The ways under Other: each its label, who pays it and a testid (Receive.kt `Way`). */
 export type MoreWay = "silent" | "donations" | "address";
 
 export const MORE: Record<MoreWay, { label: string; says: string }> = {
@@ -12,6 +12,24 @@ export const MORE: Record<MoreWay, { label: string; says: string }> = {
   donations: { label: "Donation address", says: "Any Lightning wallet, again and again, even while you're offline" },
   address: { label: "Lightning Address", says: "Any Lightning wallet, again and again, into your bridge account" },
 };
+
+/** The tabs of Receive, in order: the last lists the other ways (Receive.kt `TAB_NAMES`). */
+export type Tab = "licash" | "lightning" | "onchain" | "other";
+
+/**
+ * The tab standing out: Other while its list is `listing`, or while one of its
+ * ways is shown; else the tab of `way` (Receive.kt `tabIndex`).
+ */
+export const tabOf = (way: string, listing: boolean): Tab => (!listing && (way === "licash" || way === "lightning" || way === "onchain") ? way : "other");
+
+/** The sub-page of Receive's route that opens it on Onchain. */
+export const ONCHAIN_SUB = "onchain";
+
+/**
+ * The way Receive opens on: Onchain if its route says so (a hub page asking for
+ * an address on Bitcoin) and the wallet has one, else the wallet's code (Receive.kt `shownWay`).
+ */
+export const initialWay = (sub: string | undefined, onchain: boolean): "licash" | "onchain" => (sub === ONCHAIN_SUB && onchain ? "onchain" : "licash");
 
 export interface Offer {
   /** A hub of the wallet indexes silent payments. */
@@ -22,7 +40,7 @@ export interface Offer {
   address: boolean;
 }
 
-/** The ways to be paid under More, in Android's order. */
+/** The ways to be paid under Other, in Android's order. */
 export const openWays = (offer: Offer): MoreWay[] => [...(offer.silent ? (["silent"] as const) : []), ...(offer.donations ? (["donations"] as const) : []), ...(offer.address ? (["address"] as const) : [])];
 
 /**

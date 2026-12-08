@@ -17,7 +17,7 @@ export interface Route {
    * The sub-page of `page`, if it has them: `settings` / `hubs`; for
    * `details`, the line of the history, `kind:id`; for `money`, `onchain`;
    * for `vaults`, `fund` (the guide to a first vault) or `protect` (open one);
-   * for `bearer`, none (the list of bearer notes) or `make` (make one).
+   * for `receive`, `onchain` (opens on Onchain); for `bearer`, none (the list of bearer notes) or `make` (make one).
    */
   sub?: string;
 }

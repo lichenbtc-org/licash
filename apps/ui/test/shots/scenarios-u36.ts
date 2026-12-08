@@ -116,17 +116,4 @@ export const scenariosU36: Record<string, Scenario> = {
       if ((await said()).length !== 0) throw new Error("told again at the next launch");
     },
   }),
-  // Receive's text buttons are centered under the code, as Android's are (a text button starts at the left on its own).
-  "receive-text-buttons-centered": from("receive-licash", {
-    script: async (page) => {
-      await scenarios["receive-licash"]!.script!(page);
-      await page.getByTestId("other-ways").waitFor();
-      const off = await page.evaluate(() => {
-        const mid = (e: Element) => e.getBoundingClientRect().x + e.getBoundingClientRect().width / 2;
-        const code = mid(document.querySelector("main.receive")!);
-        return ["other-ways", "open-file"].map((id) => Math.round(Math.abs(mid(document.querySelector(`[data-testid=${id}]`)!) - code)));
-      });
-      if (off.some((d) => d > 2)) throw new Error(`text buttons off the center by ${off.join(", ")} px`);
-    },
-  }),
 };
