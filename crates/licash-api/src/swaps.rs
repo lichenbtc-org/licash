@@ -52,7 +52,7 @@
 use licash::{address::Address, amount::Msat, spend::ProposalId};
 use serde::{Deserialize, Serialize};
 
-use crate::{Fee, Funding, Hex, Problem};
+use crate::{Fee, Funding, Hex, Pinned, Problem};
 
 pub const SWAPS: &str = "/v1/swaps";
 pub const SWAPS_INFO: &str = "/v1/swaps/info";
@@ -287,6 +287,11 @@ pub struct Hub {
     /// so this covers the hub's response window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub margin: Option<u32>,
+    /// The hub's keysets as the provider's wallet keeps them, with the
+    /// hub's proof: what a wallet compares with the keysets it keeps of
+    /// the same hub. None from providers older than its telling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<Pinned>,
 }
 
 /// What a provider pays out on Bitcoin: coins it locks to clients on

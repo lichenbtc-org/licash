@@ -618,22 +618,8 @@ impl Info {
     /// (their seal and DLEQ proofs), which wallets verify before they sign
     /// or keep anything.
     pub fn identity(&self, network: ChainProfile) -> Result<[u8; 32], Problem> {
-        let (named, nostr) = match &self.nostr {
-            Some(key) => {
-                let bytes =
-                    hex::decode(key).map_err(|e| Problem::invalid(format!("nostr: {e}")))?;
-                ([1u8], Hex(bytes).array::<32>("nostr")?)
-            }
-            None => ([0], [0; 32]),
-        };
-        let keysets = self.keysets()?;
-        let count = u32::try_from(keysets.len())
-            .map_err(|_| Problem::invalid("too many keysets"))?
-            .to_be_bytes();
-        let (tag, address) = ([network.tag()], self.address.to_bytes());
-        let mut parts: Vec<&[u8]> = vec![&tag, &address, &named, &nostr, &count];
-        parts.extend(keysets.iter().map(|k| k.id().as_slice()));
-        Ok(tagged_hash("licash/hub/identity/v1", &parts))
+        let ids: Vec<[u8; 32]> = self.keysets()?.iter().map(|k| *k.id()).collect();
+        identity(network, &self.address, self.nostr.as_deref(), &ids)
     }
 
     /// Whether [`Info::proof`] proves the hub's [`Info::identity`] on
@@ -643,11 +629,7 @@ impl Info {
         let Some(proof) = &self.proof else {
             return Ok(false);
         };
-        let signature = Signature(proof.array::<64>("proof")?);
-        let key = self.address.spend().x_only();
-        schnorr_verify(&key, &self.identity(network)?, &signature).map_err(|_| {
-            Problem::invalid("the proof is not the hub's: it does not sign its identity")
-        })?;
+        proves(&self.address, &self.identity(network)?, proof)?;
         Ok(true)
     }
 
@@ -656,6 +638,95 @@ impl Info {
             .iter()
             .map(|k| Keyset::from_bytes(&k.0).map_err(Problem::from))
             .collect()
+    }
+}
+
+/// [`Info::identity`] of its parts: the keysets by their ids, in order.
+fn identity(
+    network: ChainProfile,
+    address: &Address,
+    nostr: Option<&str>,
+    keysets: &[[u8; 32]],
+) -> Result<[u8; 32], Problem> {
+    let (named, nostr) = match nostr {
+        Some(key) => {
+            let bytes = hex::decode(key).map_err(|e| Problem::invalid(format!("nostr: {e}")))?;
+            ([1u8], Hex(bytes).array::<32>("nostr")?)
+        }
+        None => ([0], [0; 32]),
+    };
+    let count = u32::try_from(keysets.len())
+        .map_err(|_| Problem::invalid("too many keysets"))?
+        .to_be_bytes();
+    let (tag, address) = ([network.tag()], address.to_bytes());
+    let mut parts: Vec<&[u8]> = vec![&tag, &address, &named, &nostr, &count];
+    parts.extend(keysets.iter().map(|id| id.as_slice()));
+    Ok(tagged_hash("licash/hub/identity/v1", &parts))
+}
+
+/// Refused unless `proof` is the signature of `identity` by the spend key
+/// of the hub at `address`.
+fn proves(address: &Address, identity: &[u8; 32], proof: &Hex) -> Result<(), Problem> {
+    let signature = Signature(proof.array::<64>("proof")?);
+    let key = address.spend().x_only();
+    schnorr_verify(&key, identity, &signature)
+        .map_err(|_| Problem::invalid("the proof is not the hub's: it does not sign its identity"))
+}
+
+/// The most keysets a [`Pinned`] names.
+pub const MAX_PINNED: usize = 64;
+
+/// A hub's keysets as another party keeps them, by their ids, with the
+/// hub's own proof that it said so ([`Info::identity`], [`Info::proof`]):
+/// what a swap provider tells of each hub it swaps at, so that a wallet
+/// can tell whether the hub showed it the keysets it showed others.
+///
+/// Its proof makes it the hub's word, whoever relays it: a list that
+/// differs from one the same hub proved elsewhere is the hub's own
+/// evidence that it told two parties two things.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pinned {
+    /// The keysets' ids, in the hub's order.
+    pub keysets: Vec<Hex>,
+    /// The hub's Nostr key as it said it ([`Info::nostr`]), which its
+    /// proof also signs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nostr: Option<String>,
+    pub proof: Hex,
+}
+
+impl Pinned {
+    /// What `info` says of the hub's keysets, with its proof: none if it
+    /// has none.
+    pub fn of(info: &Info) -> Result<Option<Self>, Problem> {
+        let Some(proof) = info.proof.clone() else {
+            return Ok(None);
+        };
+        let keysets = (info.keysets()?.iter())
+            .map(|k| Hex(k.id().to_vec()))
+            .collect();
+        Ok(Some(Self {
+            keysets,
+            nostr: info.nostr.clone(),
+            proof,
+        }))
+    }
+
+    /// The keysets' ids, in order: refused past [`MAX_PINNED`].
+    pub fn ids(&self) -> Result<Vec<[u8; 32]>, Problem> {
+        if self.keysets.len() > MAX_PINNED {
+            return Err(Problem::invalid(format!("at most {MAX_PINNED} keysets")));
+        }
+        self.keysets
+            .iter()
+            .map(|id| id.array("keyset id"))
+            .collect()
+    }
+
+    /// Refused unless its proof is the hub's at `address` on `network`.
+    pub fn verify(&self, address: &Address, network: ChainProfile) -> Result<(), Problem> {
+        let identity = identity(network, address, self.nostr.as_deref(), &self.ids()?)?;
+        proves(address, &identity, &self.proof)
     }
 }
 

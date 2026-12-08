@@ -856,7 +856,7 @@ impl<T: Transport> Provider<T> {
     /// It reads the provider's files, and its hub's ledger: call it off
     /// the async runtime.
     pub fn info(&self) -> Result<swaps::Info, Error> {
-        let hubs: Vec<Hub> = match &self.issuer {
+        let mut hubs: Vec<Hub> = match &self.issuer {
             Some(issuer) => self.issuing(issuer)?,
             None => self
                 .stock()?
@@ -869,9 +869,11 @@ impl<T: Transport> Provider<T> {
                         Msat::ZERO
                     },
                     margin: s.lead,
+                    pinned: None,
                 })
                 .collect(),
         };
+        self.pin(&mut hubs)?;
         let margin = hubs
             .iter()
             .filter_map(|h| h.margin)
@@ -905,6 +907,25 @@ impl<T: Transport> Provider<T> {
             lightning: self.lightning_terms().cloned(),
             features,
         })
+    }
+
+    /// Name at each of `hubs` the keysets the provider's wallet keeps of
+    /// it, with the hub's proof ([`swaps::Hub::pinned`]), so that a wallet
+    /// tells whether the hub showed it the same: those its own hub says of
+    /// itself, for an issuing provider's wallet that keeps none of it.
+    fn pin(&self, hubs: &mut [Hub]) -> Result<(), Error> {
+        let kept = self.wallet.hubs()?;
+        let own = match &self.issuer {
+            Some(issuer) => Some(issuer.info().map_err(Error::Hub)?),
+            None => None,
+        };
+        let infos = kept.iter().map(|(_, info)| info).chain(own.as_ref());
+        let infos: Vec<&licash_api::Info> = infos.collect();
+        for hub in hubs {
+            let info = infos.iter().find(|i| i.address == hub.address);
+            hub.pinned = info.and_then(|i| licash_api::Pinned::of(i).ok().flatten());
+        }
+        Ok(())
     }
 
     /// At each hub that follows a chain, the most the provider can lock
@@ -958,6 +979,7 @@ impl<T: Transport> Provider<T> {
                 address: info.address,
                 max: Msat::ZERO,
                 margin: None,
+                pinned: None,
             });
         }
         let lead = own.locks.as_ref().and_then(|l| self.config.own_lead(l));
@@ -971,6 +993,7 @@ impl<T: Transport> Provider<T> {
                 address: own.address,
                 max,
                 margin: lead,
+                pinned: None,
             },
         );
         Ok(hubs)

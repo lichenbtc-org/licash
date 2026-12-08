@@ -11,7 +11,7 @@ use licash::{
 };
 use licash_api::{
     rate, Code, ContractRange, Contracts, Fee, Fees, Hex, Info, Inquire, Inquired, Issued, Lock,
-    LockState, Locked, Offer, Offered, Payment, Problem, Refund, Release, Released, Settle,
+    LockState, Locked, Offer, Offered, Payment, Pinned, Problem, Refund, Release, Released, Settle,
     Settled, Unlink, Unlinked,
 };
 use serde::{de::DeserializeOwned, Serialize};
@@ -605,11 +605,13 @@ fn swap_bodies_name_hubs_by_address_and_locks_by_id() {
                 address: hub_a.address(),
                 max: Msat::sats(20_000),
                 margin: Some(40),
+                pinned: None,
             },
             Hub {
                 address: hub_b.address(),
                 max: Msat::ZERO,
                 margin: None,
+                pinned: None,
             },
         ],
         nostr: None,
@@ -1504,6 +1506,70 @@ fn a_hub_proves_its_identity_and_nothing_else() {
         ppm: 0,
     };
     assert_eq!(changed.proved(signet), Ok(true));
+}
+
+/// What a provider relays of a hub's keysets is the hub's own word: it
+/// verifies under the hub's key as the hub's info does, and not once
+/// anything it signs is changed, whoever changed it.
+#[test]
+fn a_hubs_pinned_keysets_carry_its_proof_whoever_relays_them() {
+    let owner = OwnerKeys::from_seed(&[1; 32]).unwrap();
+    let other = OwnerKeys::from_seed(&[2; 32]).unwrap();
+    let signet = ChainProfile::Core30Signet;
+    let info = proved_info(&owner, &owner);
+    let pinned = Pinned::of(&info).unwrap().expect("a proof");
+    let ids: Vec<[u8; 32]> = info.keysets().unwrap().iter().map(|k| *k.id()).collect();
+    assert_eq!(pinned.ids().unwrap(), ids);
+    assert_eq!(pinned.nostr, info.nostr);
+    assert_eq!(json(&pinned), pinned);
+    assert_eq!(pinned.verify(&owner.address(), signet), Ok(()));
+
+    // An info without a proof pins nothing.
+    let mut unproved = info.clone();
+    unproved.proof = None;
+    assert_eq!(Pinned::of(&unproved).unwrap(), None);
+
+    let refused = |changed: &Pinned, address: &licash::address::Address, what: &str| {
+        let problem = changed.verify(address, signet).expect_err(what);
+        assert_eq!(problem.code, Code::Invalid, "{what}");
+    };
+    refused(&pinned, &other.address(), "another hub's address");
+    assert!(pinned
+        .verify(&owner.address(), ChainProfile::Mutinynet)
+        .is_err());
+    let mut changed = pinned.clone();
+    changed.keysets.pop();
+    refused(&changed, &owner.address(), "a keyset left out");
+    let mut changed = pinned.clone();
+    changed.keysets.push(Hex(vec![5; 32]));
+    refused(&changed, &owner.address(), "a keyset added");
+    let mut changed = pinned.clone();
+    changed.nostr = None;
+    refused(&changed, &owner.address(), "the Nostr key left out");
+    let mut changed = pinned.clone();
+    changed.keysets[0].0.pop();
+    refused(&changed, &owner.address(), "an id of 31 bytes");
+    let mut changed = pinned.clone();
+    changed.keysets = vec![Hex(vec![5; 32]); licash_api::MAX_PINNED + 1];
+    refused(&changed, &owner.address(), "too many keysets");
+}
+
+/// A provider's hub names the keysets it pinned only if it says so: an
+/// older provider's, without them, reads, and one without sends none.
+#[test]
+fn a_providers_hub_without_pinned_keysets_reads_and_sends_none() {
+    let owner = OwnerKeys::from_seed(&[1; 32]).unwrap();
+    let older = serde_json::json!({"address": owner.address(), "max_msat": 0});
+    let hub: licash_api::swaps::Hub = serde_json::from_value(older).unwrap();
+    assert_eq!(hub.pinned, None);
+    assert!(serde_json::to_value(&hub).unwrap().get("pinned").is_none());
+
+    let info = proved_info(&owner, &owner);
+    let pinning = licash_api::swaps::Hub {
+        pinned: Pinned::of(&info).unwrap(),
+        ..hub
+    };
+    assert_eq!(json(&pinning), pinning);
 }
 
 #[test]

@@ -313,6 +313,7 @@ impl Desk {
                 address: self.net.hub(A).info().address,
                 max: Msat::sats(0),
                 margin: None,
+                pinned: None,
             }],
             nostr: None,
             chain: *self.terms.lock().unwrap(),
