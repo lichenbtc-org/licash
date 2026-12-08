@@ -473,10 +473,13 @@ impl Openings {
             }
         };
         let paid = claim.as_ref().map_or(Amount::ZERO, |claim| claim.sats(o));
-        let fee = fold_fee(o, self.fee_rate().await).map_err(Refused::unavailable)?;
+        // The fold it offers sizes its fee: her output is there with her
+        // claim (or her reserve, before the slim graph), not otherwise.
+        let sized = crate::fold(&o.babe, &o.funding, paid, Amount::ZERO).map_err(Refused::bad)?;
+        let fee = fold_fee(&sized, self.fee_rate().await).map_err(Refused::unavailable)?;
         let fold = crate::fold(&o.babe, &o.funding, paid, fee).map_err(Refused::bad)?;
         // Its share above dust, or the fee would take it whole.
-        if fold.tx.output.len() != 2 {
+        if !pays_hub(o, &fold.tx) {
             return Err(Refused::unavailable("fees too high to fold now: later"));
         }
         let (sec, mine) = fold
@@ -4336,12 +4339,19 @@ pub(super) const UNFUNDED_FOR: u32 = 144;
 /// response, the hub's disclosure spending it (Lichen's `SLOT_VOUT`).
 const SLOT: u32 = 2;
 
-/// The fee of `o`'s fold at `rate`: of its size signed, one key-path
-/// signature its witness.
-fn fold_fee(o: &HubOpening, rate: FeeRate) -> Result<Amount> {
-    let mut tx = crate::fold(&o.babe, &o.funding, Amount::ZERO, Amount::ZERO)?.tx;
-    tx.input[0].witness = bitcoin::Witness::from_slice(&[[0u8; 64]]);
-    rate.fee_vb(tx.vsize() as u64).context("fee overflow")
+/// The fee of `fold` at `rate`: of its size signed ([`crate::signed_vsize`]).
+fn fold_fee(fold: &lichen_contract::Fold, rate: FeeRate) -> Result<Amount> {
+    rate.fee_vb(crate::signed_vsize(fold))
+        .context("fee overflow")
+}
+
+/// Whether the fold `tx` of `o` pays the hub: its share is above dust once
+/// the fee is taken (its output is the last, after hers if she has one).
+fn pays_hub(o: &HubOpening, tx: &Transaction) -> bool {
+    let hub = &o.babe.core().pubs[1].payout_spk;
+    tx.output
+        .last()
+        .is_some_and(|out| out.script_pubkey == *hub)
 }
 
 /// A coin's spend as `seen` before, if the chain still has the block it was
@@ -4474,6 +4484,89 @@ mod tests {
         assert!(past_the_headers(100, 30, 131));
         assert!(!past_the_headers(u32::MAX, u32::MAX, u32::MAX));
         assert!(!past_the_headers(u32::MAX - 1, 5, u32::MAX));
+    }
+
+    /// `o`'s fold of a claim of `paid` as the hub offers it at 1 sat/vB:
+    /// its fee, and the fold.
+    fn offered_fold(
+        saved: &crate::testing::Opened,
+        paid: u64,
+    ) -> (HubOpening, Amount, Transaction) {
+        let ctx = licash_contract::opening::Context {
+            tip: 0,
+            trust: licash_contract::opening::Trust::mock(),
+        };
+        let o = Hub::load(&saved.hub, &ctx).unwrap().signed().unwrap();
+        let paid = Amount::from_sat(paid);
+        let sized = crate::fold(&o.babe, &o.funding, paid, Amount::ZERO).unwrap();
+        let fee = fold_fee(&sized, FeeRate::from_sat_per_vb_u32(1)).unwrap();
+        let fold = crate::fold(&o.babe, &o.funding, paid, fee).unwrap();
+        // What the holder checks of the fee she is offered.
+        assert_eq!(fee.to_sat(), crate::signed_vsize(&fold));
+        let tx = fold.tx;
+        (o, fee, tx)
+    }
+
+    /// From the slim graph on she has no reserve: a fold of no claim has
+    /// the hub's output alone, a fold of a claim hers too, and each is
+    /// priced by its own size (the fee of the first is the smaller by an
+    /// output) and pays the hub, so the hub offers both.
+    #[test]
+    fn a_slim_fold_is_priced_by_the_outputs_it_has_with_or_without_a_claim() {
+        let saved = crate::testing::opened_slim();
+        let (o, none_fee, none) = offered_fold(saved, 0);
+        let hers = &o.babe.core().pubs[0].payout_spk;
+        assert_eq!(none.output.len(), 1);
+        assert!(pays_hub(&o, &none));
+        let (o, claim_fee, claim) = offered_fold(saved, 4096);
+        assert_eq!(claim.output.len(), 2);
+        assert_eq!(claim.output[0].script_pubkey, *hers);
+        assert_eq!(claim.output[0].value, Amount::from_sat(4096));
+        assert!(pays_hub(&o, &claim));
+        // A P2TR output weighs 43 vB.
+        assert_eq!(claim_fee.to_sat() - none_fee.to_sat(), 43);
+    }
+
+    /// Before the slim graph her reserve is hers in the fold's first output
+    /// whatever her claim, as it was sized before: the fee is the same.
+    #[test]
+    fn a_fold_of_a_graph_with_her_reserve_is_priced_as_it_was() {
+        let saved = crate::testing::opened();
+        let (o, fee, tx) = offered_fold(saved, 0);
+        assert_eq!(tx.output.len(), 2);
+        assert!(pays_hub(&o, &tx));
+        let ctx = licash_contract::opening::Context {
+            tip: 0,
+            trust: licash_contract::opening::Trust::mock(),
+        };
+        let o = Hub::load(&saved.hub, &ctx).unwrap().signed().unwrap();
+        let before = crate::fold(&o.babe, &o.funding, Amount::ZERO, Amount::ZERO).unwrap();
+        assert_eq!(
+            fee,
+            FeeRate::from_sat_per_vb_u32(1)
+                .fee_vb(crate::signed_vsize(&before))
+                .unwrap()
+        );
+    }
+
+    /// A fee that takes the hub's share below dust leaves no output of the
+    /// hub: not offered, whether her output is there or not.
+    #[test]
+    fn a_fold_whose_fee_takes_the_hubs_share_does_not_pay_the_hub() {
+        for saved in [crate::testing::opened(), crate::testing::opened_slim()] {
+            let ctx = licash_contract::opening::Context {
+                tip: 0,
+                trust: licash_contract::opening::Trust::mock(),
+            };
+            let o = Hub::load(&saved.hub, &ctx).unwrap().signed().unwrap();
+            let paid = Amount::from_sat(4096);
+            let all = crate::fold(&o.babe, &o.funding, paid, Amount::ZERO).unwrap();
+            let hub = all.tx.output.last().unwrap().value;
+            let fee = hub - Amount::from_sat(1);
+            let fold = crate::fold(&o.babe, &o.funding, paid, fee).unwrap();
+            assert_eq!(fold.tx.output.len(), 1);
+            assert!(!pays_hub(&o, &fold.tx));
+        }
     }
 
     /// The disclosure's deadlines. Uncontested: it is in a block by the
