@@ -5,7 +5,8 @@ use licash::base::{Base, ChainTerms, Fees, GraphTerms, Limits, Recipe};
 use licash::chain::Checkpoint;
 use licash::note::Keyset;
 use licash::recovery::{
-    CHAINED_FROM, COMPACT_FROM, DISCLOSE_BY_FROM, LEAF_FROM, LEAN_FROM, PI1_ALONE_FROM, SIGNED_FROM,
+    CHAINED_FROM, COMPACT_FROM, DISCLOSE_BY_FROM, LEAF_FROM, LEAN_FROM, PI1_ALONE_FROM,
+    SIGNED_FROM, SLIM_FROM,
 };
 use licash::spend::ChainProfile;
 use licash_contract::graph::RETURNING;
@@ -35,6 +36,17 @@ pub const CAP: u32 = licash_api::MIN_CAP;
 /// of the least, 25,860 of the largest, of 31 bits, which it affords at
 /// 2.9 sat/vB).
 pub const RESERVE_ALICE: u64 = 25_000;
+
+/// Her reserve in a contract of graph `id`, from her deposit: none from
+/// the slim graph on ([`licash::recovery::reserve_free`]), which she may not
+/// force closed but from coins of her own on Bitcoin, else
+/// [`RESERVE_ALICE`].
+pub fn reserve_alice(id: u32) -> u64 {
+    match licash::recovery::reserve_free(id) {
+        true => 0,
+        false => RESERVE_ALICE,
+    }
+}
 
 /// The hub's fee for an opening, from her deposit, unless its operator
 /// sets another ([`Timing::with_opening_fee`]): for its own 100 000 sat
@@ -301,6 +313,9 @@ pub struct Timing {
     /// Whether it quotes graphs whose `assert` carries π2 and π3 beside π1
     /// ([`Timing::with_pair`]).
     pair: bool,
+    /// Whether it quotes the graph before the slim one where the program
+    /// reads that too ([`Timing::with_before_slim`]).
+    before_slim: bool,
     /// What it lends ([`Timing::with_lending`]).
     lending: Lending,
     /// What it charges besides its fee for a contract under its holder's
@@ -382,6 +397,7 @@ impl Timing {
             opening_fee: OPENING_FEE,
             nulldata: false,
             pair: false,
+            before_slim: false,
             lending: Lending::default(),
             own_setup_fee: None,
             own: false,
@@ -410,6 +426,29 @@ impl Timing {
     /// played.
     pub fn with_pair(self) -> Self {
         Self { pair: true, ..self }
+    }
+
+    /// These terms, quoting the graph before the slim one
+    /// ([`DISCLOSE_BY_FROM`]: a Lamport key for π1, her reserve and its
+    /// default close) where they would quote the slim one
+    /// ([`SLIM_FROM`]). Only under a mock program, as
+    /// [`Timing::with_pair`] and [`Timing::with_nulldata`] are: a genuine
+    /// program has frozen fixtures for the graph it reads now alone, so no
+    /// profile opens an earlier id under it.
+    pub fn with_before_slim(self) -> Self {
+        Self {
+            before_slim: true,
+            ..self
+        }
+    }
+
+    /// These terms, quoting the slim graph again after
+    /// [`Timing::with_before_slim`].
+    pub fn with_slim(self) -> Self {
+        Self {
+            before_slim: false,
+            ..self
+        }
     }
 
     /// These terms, the hub's own fee for an opening `fee` sat: what it
@@ -636,7 +675,7 @@ impl Timing {
             // No bound on the cap by her coin: what she pays prices the hub's
             // part. Announced as none for wallets that read it as a bound.
             per_coin: u32::MAX,
-            reserve: RESERVE_ALICE,
+            reserve: reserve_alice(self.graph_id()),
             fee: self.opening_fee(),
             ppm_year: r.ppm_year.saturating_mul(self.surcharge()),
             ppm_year_funded: r.ppm_year_funded.saturating_mul(self.surcharge()),
@@ -739,10 +778,29 @@ impl Timing {
         proof_blocks(self.assert_window(), self.work_depth)
     }
 
-    /// The id of the graphs it quotes: those of the compact filing if the
-    /// program contracts open under decides it, else the last before.
+    /// The id of the graphs it quotes: the slim graph if the program
+    /// contracts open under reads it ([`Trust::slim`]), else those of the
+    /// compact filing if it decides it, else the last before.
+    ///
+    /// Each (id, program) pair a hub opens has frozen fixtures
+    /// (docs/releases.md), and the slim graph's is of the program that
+    /// reads it: the options that quote an earlier id
+    /// ([`Timing::with_nulldata`], [`Timing::with_pair`],
+    /// [`Timing::with_before_slim`]) are heeded under a mock program alone,
+    /// where no fixture binds them, and ignored under a genuine one.
     fn graph_id(&self) -> u32 {
         match crate::trust(self.profile) {
+            Ok(t)
+                if t.slim
+                    && t.chained.is_some()
+                    && t.own_claims
+                    && t.leaf
+                    && t.two_claims
+                    && t.disclose_by
+                    && !(t.mock && (self.nulldata || self.pair || self.before_slim)) =>
+            {
+                SLIM_FROM
+            }
             Ok(t) if t.chained.is_some() && t.own_claims && t.leaf && !self.nulldata => {
                 match (!self.pair && t.two_claims, t.disclose_by) {
                     (true, true) => DISCLOSE_BY_FROM,
@@ -773,6 +831,7 @@ impl Timing {
         blocks: u32,
         funded: u32,
     ) -> Quote {
+        let id = self.graph_id();
         let bits = licash_api::payout_bits(cap);
         let floors = Floors::of(self.profile);
         let (instances, kept) = match self.profile {
@@ -783,13 +842,13 @@ impl Timing {
             keyset,
             cap,
             graph: GraphTerms {
-                id: self.graph_id(),
+                id,
                 unit_sats: 1,
                 bits: bits.max(licash_api::payout_bits(CAP)),
                 low_bits: 9,
                 deposit_units: funded,
                 close_height: 0,
-                reserve_alice: RESERVE_ALICE,
+                reserve_alice: reserve_alice(id),
                 reserve_hub: self.on.reserve_hub,
                 to_self_delay: self.on.to_self_delay,
                 commit_fee: 1_000,
@@ -919,44 +978,73 @@ mod tests {
     /// The quote of the least cap over 1 000 blocks, none of it funded by
     /// its holder: byte for byte as the hub quotes it, on each network, as
     /// it did when hubs offered it as their fixed terms, priced by the
-    /// range's rate (at 1% a year, 24 sat over a fee of 3 000). Regtest's
-    /// mock decides what every graph does, so it quotes the last (16);
-    /// signet's program reads the exit on the hub's header chain and owes a
-    /// claim of the same contract no evidence against another, and quotes
-    /// 16 (her claim in a leaf's envelope, `assert` carrying π1 alone, a
-    /// claim whose `E` she signed twice owed nothing).
+    /// range's rate (at 1% a year, 24 sat over a fee of 3 000). Every
+    /// profile quotes the slim graph (18: her reserve none, a Winternitz key
+    /// for π1) where its program reads it, which the signets' do. The
+    /// graph before it (17, her reserve 25 000) stays pinned as regtest's
+    /// mock quotes it when told to ([`Timing::with_before_slim`]): none of
+    /// the genuine program's does, as it has no fixture of that graph.
     #[test]
     fn the_least_quote_is_pinned() {
         let parts = Hub::peek(funded()).unwrap().base.parts().clone();
         let (keyset, checkpoint) = (parts.keyset, parts.chain.checkpoint);
-        let quoted = |profile| {
-            let timing = Timing::of(profile, RANGE).unwrap().with_opening_fee(3_000);
+        let quoted = |timing: Timing, reserve: u64, fee: u64| {
+            let timing = timing.with_opening_fee(3_000);
             let quote = timing.quote_for(keyset.clone(), checkpoint.clone(), CAP, 1_000, 0);
-            assert_eq!(quote.fees.opening_fee_quote, 3_024);
+            assert_eq!(quote.fees.opening_fee_quote, fee);
             assert_eq!((quote.cap, quote.graph.bits), (CAP, 17));
             assert_eq!(quote.graph.deposit_units, 0);
+            assert_eq!(quote.graph.reserve_alice, reserve);
+            assert_eq!(timing.range().reserve, reserve);
             (digest(&quote), timing.bounds(&quote))
         };
-        let (regtest, bounds) = quoted(ChainProfile::Core30DefaultRegtest);
+        let on = |profile| Timing::of(profile, RANGE).unwrap();
+        let regtest = on(ChainProfile::Core30DefaultRegtest);
+        // The graph before the slim one, as every hub quoted it.
+        let (before, bounds) = quoted(regtest.with_before_slim(), RESERVE_ALICE, 3_024);
         assert_eq!(
-            regtest,
+            before,
             "6d002ce3c53c9cb78db7e824c3178b58e070000e5b8d8b23c39c9cdc4061c0d6"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 2));
-        let (signet, bounds) = quoted(ChainProfile::Core30Signet);
+        // The slim graph.
+        let (slim, bounds) = quoted(regtest, 0, 3_024);
+        assert_eq!(
+            slim,
+            "f8cd27daa74b384cfe29ec4532a5b61cfb075ce3df95a685f51af51caeebad02"
+        );
+        assert_eq!((bounds.lock, bounds.response_window), (1_000, 2));
+        let (signet, bounds) = quoted(on(ChainProfile::Core30Signet), 0, 3_024);
         assert_eq!(
             signet,
-            "0595b6f59a414d5be7530b0d162dc22670ef1b3c9243559ca65c38aa28f966ef"
+            "89c6dae0dcebd3d0e4765ceacb5e8d5964c5226f3fa7a053cf7f657a6fd09be0"
         );
         assert_eq!((bounds.lock, bounds.response_window), (1_000, 12));
+        // Mutinynet's year is of more blocks: less interest.
+        let (mutinynet, _) = quoted(on(ChainProfile::Mutinynet), 0, 3_001);
+        assert_eq!(
+            mutinynet,
+            "e351f2f27c1a6b774263ba34f355a31a556d39e9c82e1f3c35bcf2ede3c18811"
+        );
         let graph = |t: Timing| least(&t, &keyset, &checkpoint).graph.id;
-        let signet = Timing::of(ChainProfile::Core30Signet, RANGE).unwrap();
-        assert_eq!(graph(signet), licash::recovery::DISCLOSE_BY_FROM);
-        // Regtest quotes the same graph, which its mock reads: leaf
-        // envelopes, π1 alone and the disclosure within the publication
-        // window; and the one before told to.
-        let regtest = Timing::of(ChainProfile::Core30DefaultRegtest, RANGE).unwrap();
-        assert_eq!(graph(regtest), licash::recovery::DISCLOSE_BY_FROM);
+        for profile in [ChainProfile::Core30Signet, ChainProfile::Mutinynet] {
+            let timing = on(profile);
+            assert_eq!(graph(timing), licash::recovery::SLIM_FROM);
+            // No option quotes an earlier id under a genuine program.
+            assert_eq!(
+                graph(timing.with_before_slim()),
+                licash::recovery::SLIM_FROM
+            );
+            assert_eq!(graph(timing.with_pair()), licash::recovery::SLIM_FROM);
+            assert_eq!(graph(timing.with_nulldata()), licash::recovery::SLIM_FROM);
+        }
+        // Regtest's mock reads every graph: the slim one, and the ones
+        // before told to.
+        assert_eq!(graph(regtest), licash::recovery::SLIM_FROM);
+        assert_eq!(
+            graph(regtest.with_before_slim()),
+            licash::recovery::DISCLOSE_BY_FROM
+        );
         assert_eq!(graph(regtest.with_pair()), licash::recovery::LEAF_FROM);
         assert_eq!(
             graph(regtest.with_nulldata()),
@@ -1055,8 +1143,17 @@ mod tests {
         );
         assert_eq!(half.fees.opening_fee_quote, OPENING_FEE + 41_943);
         assert_eq!(half.graph.deposit_units, 8_388_607);
+        // Of the slim graph she has no reserve to pay: the fee and its
+        // interest alone. The graph before it asked 25 000 sat more.
         assert_eq!(
             timing.price(16_777_215, 26_280, 8_388_607),
+            OPENING_FEE + 41_943
+        );
+        let before = Timing::of(ChainProfile::Core30DefaultRegtest, RANGE)
+            .unwrap()
+            .with_before_slim();
+        assert_eq!(
+            before.price(16_777_215, 26_280, 8_388_607),
             25_000 + OPENING_FEE + 41_943
         );
         assert_eq!(timing.bounds(&chosen).lock, 26_280);
@@ -1129,27 +1226,36 @@ mod tests {
     fn a_surcharged_quote_costs_what_the_info_says() {
         let parts = Hub::peek(funded()).unwrap().base.parts().clone();
         let (keyset, checkpoint) = (parts.keyset, parts.chain.checkpoint);
-        let timing = Timing::of(ChainProfile::Core30Signet, RANGE).unwrap();
-        for step in 0..=MAX_STEP + 1 {
-            let at = timing.at_step(step);
-            let m = 1u64 << step.min(MAX_STEP);
-            let range = at.range();
-            assert_eq!((range.reserve, range.fee), (RESERVE_ALICE, OPENING_FEE * m));
-            assert_eq!(u64::from(range.ppm_year), 10_000 * m);
-            for (cap, blocks, funded) in [
-                (CAP, 1_000, 0),
-                (16_777_215, 26_280, 0),
-                (16_777_215, 26_280, 8_388_607),
-            ] {
-                let quote = at.quote_for(keyset.clone(), checkpoint.clone(), cap, blocks, funded);
-                let fee = quote.fees.opening_fee_quote;
-                assert_eq!(at.price(cap, blocks, funded), RESERVE_ALICE + fee);
-                assert_eq!(range.price(cap, blocks, funded), RESERVE_ALICE + fee);
+        let on = |profile| Timing::of(profile, RANGE).unwrap();
+        let timing = on(ChainProfile::Core30Signet);
+        // Of the slim graph she pays no reserve; of the graph before it,
+        // as regtest's mock quotes it when told to, 25 000 sat.
+        let before = on(ChainProfile::Core30DefaultRegtest).with_before_slim();
+        for (timing, reserve) in [(timing, 0), (before, RESERVE_ALICE)] {
+            for step in 0..=MAX_STEP + 1 {
+                let at = timing.at_step(step);
+                let m = 1u64 << step.min(MAX_STEP);
+                let range = at.range();
+                assert_eq!((range.reserve, range.fee), (reserve, OPENING_FEE * m));
+                assert_eq!(u64::from(range.ppm_year), 10_000 * m);
+                for (cap, blocks, funded) in [
+                    (CAP, 1_000, 0),
+                    (16_777_215, 26_280, 0),
+                    (16_777_215, 26_280, 8_388_607),
+                ] {
+                    let quote =
+                        at.quote_for(keyset.clone(), checkpoint.clone(), cap, blocks, funded);
+                    assert_eq!(quote.graph.reserve_alice, reserve);
+                    let fee = quote.fees.opening_fee_quote;
+                    assert_eq!(at.price(cap, blocks, funded), reserve + fee);
+                    assert_eq!(range.price(cap, blocks, funded), reserve + fee);
+                }
+                let chosen =
+                    at.quote_for(keyset.clone(), checkpoint.clone(), 16_777_215, 26_280, 0);
+                let year = licash_api::YEAR_BLOCKS;
+                let interest = licash_api::rate(10_000 * m as u32, 16_777_215, 26_280, year);
+                assert_eq!(chosen.fees.opening_fee_quote, OPENING_FEE * m + interest);
             }
-            let chosen = at.quote_for(keyset.clone(), checkpoint.clone(), 16_777_215, 26_280, 0);
-            let year = licash_api::YEAR_BLOCKS;
-            let interest = licash_api::rate(10_000 * m as u32, 16_777_215, 26_280, year);
-            assert_eq!(chosen.fees.opening_fee_quote, OPENING_FEE * m + interest);
         }
         // Step 0, the quote as it always was.
         let quote = |t: Timing| digest(&least(&t, &keyset, &checkpoint));
@@ -1164,18 +1270,23 @@ mod tests {
         let parts = Hub::peek(funded()).unwrap().base.parts().clone();
         let (keyset, checkpoint) = (parts.keyset, parts.chain.checkpoint);
         let quote = |t: Timing| digest(&least(&t, &keyset, &checkpoint));
-        let timing = Timing::of(ChainProfile::Core30Signet, RANGE).unwrap();
-        assert_eq!(quote(timing.with_opening_fee(OPENING_FEE)), quote(timing));
-        for (fee, step) in [(0, 0), (50_000, 0), (50_000, 2), (u64::MAX, MAX_STEP)] {
-            let at = timing.with_opening_fee(fee).at_step(step);
-            let fee = fee.saturating_mul(1 << step);
-            let least = at.quote_for(keyset.clone(), checkpoint.clone(), CAP, 1_000, 0);
-            let interest = least.fees.opening_fee_quote.checked_sub(fee).unwrap();
-            assert_eq!(
-                at.price(CAP, 1_000, 0),
-                RESERVE_ALICE.saturating_add(fee + interest)
-            );
-            assert_eq!(at.range().fee, fee);
+        let on = |profile| Timing::of(profile, RANGE).unwrap();
+        let before = on(ChainProfile::Core30DefaultRegtest).with_before_slim();
+        // The slim graph has no reserve of hers in its price, the one
+        // before it 25 000 sat.
+        for (timing, reserve) in [(on(ChainProfile::Core30Signet), 0), (before, RESERVE_ALICE)] {
+            assert_eq!(quote(timing.with_opening_fee(OPENING_FEE)), quote(timing));
+            for (fee, step) in [(0, 0), (50_000, 0), (50_000, 2), (u64::MAX, MAX_STEP)] {
+                let at = timing.with_opening_fee(fee).at_step(step);
+                let fee = fee.saturating_mul(1 << step);
+                let least = at.quote_for(keyset.clone(), checkpoint.clone(), CAP, 1_000, 0);
+                let interest = least.fees.opening_fee_quote.checked_sub(fee).unwrap();
+                assert_eq!(
+                    at.price(CAP, 1_000, 0),
+                    reserve.saturating_add(fee + interest)
+                );
+                assert_eq!(at.range().fee, fee);
+            }
         }
     }
 
@@ -1480,8 +1591,18 @@ mod tests {
         assert_eq!((range.min_cap, range.max_cap), (CAP, 100_000_000));
         assert_eq!((range.min_blocks, range.max_blocks), (576, 26_280));
         // No bound by her coin: announced as none, for wallets that read one.
+        // Of the slim graph her reserve is none; of the one before it, as
+        // regtest's mock quotes it when told to, 25 000 sat.
         assert_eq!(
             (range.per_coin, range.reserve, range.fee, range.ppm_year),
+            (u32::MAX, 0, OPENING_FEE, 10_000)
+        );
+        let before = Timing::of(ChainProfile::Core30DefaultRegtest, RANGE)
+            .unwrap()
+            .with_before_slim()
+            .range();
+        assert_eq!(
+            (before.per_coin, before.reserve, before.fee, before.ppm_year),
             (u32::MAX, 25_000, OPENING_FEE, 10_000)
         );
         assert!(timing.allows(CAP, 1_000).is_ok());
