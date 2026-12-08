@@ -1500,8 +1500,13 @@ mod chained {
                 .expect("LICASH_FIXTURE_GRAPH")
                 .parse()
                 .unwrap();
+            let named = if id >= licash::recovery::SLIM_FROM {
+                "00ef28e9"
+            } else {
+                "006df8db"
+            };
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-                "../licash-contract/tests/generations/base7-graph{id}-006df8db"
+                "../licash-contract/tests/generations/base7-graph{id}-{named}"
             ));
             std::fs::create_dir_all(&dir).unwrap();
             let (f, spent) = stale_on(id);
