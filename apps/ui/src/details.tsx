@@ -22,10 +22,8 @@ import { digits, middle, msat, msatDigits, sat, shortHost } from "./format";
 import { useAdvanced } from "./prefs";
 import { Button, Copy, Entry, Group, Host, Line, More, Problem, Say, Sheet, Step, TopBar } from "./parts";
 import { useRouter } from "./router";
-import type { Activity, Details, NotesOf, PayoutSteps } from "./types";
+import type { Activity, Contract, Details, NotesOf, PayoutSteps } from "./types";
 
-const FUNDED_MEANS =
-  "The rest of your onchain coin, after the cost and reserve of its contract: added to your balance to spend once it confirmed. The reserve is in your balance too, held until the contract ends.";
 const CONFIRMING = "Confirming, about 10 min";
 
 /** How long `blocks` take, `secs` each, as a clock says it: `6 days`. Never a block's height. */
@@ -112,6 +110,8 @@ export function DetailsPage() {
   const [details, setDetails] = useState<Details | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const notes = useAnswer<NotesOf>("notes_of", { kind, id });
+  const contracts = useAnswer<Contract[]>("contracts");
+  const contract = kind === "contract" ? (contracts?.find((c) => c.id === id) ?? null) : null;
   const revision = state?.revision ?? -1;
   const [exporting, setExporting] = useState(false);
   useEffect(() => {
@@ -174,7 +174,7 @@ export function DetailsPage() {
       {needs ? <p class="needs" data-testid="needs">{needs}</p> : null}
       {failure ? <Problem title="Couldn't read it" failure={failure} /> : null}
       <Group>
-        <Summary activity={activity} details={details} contact={contact} advanced={advanced} notes={notes} noted={noted} explorer={explorer} sentIn={sentIn} sentLink={sentLink} />
+        <Summary activity={activity} details={details} contract={contract} contact={contact} advanced={advanced} notes={notes} noted={noted} explorer={explorer} sentIn={sentIn} sentLink={sentLink} />
       </Group>
       {activity.kind === "received" && activity.from && core.caps.contacts ? <SaveContact code={activity.from} payer /> : null}
       {activity.kind === "sent" && activity.state === "done" && core.caps.details ? <HandOver id={activity.id} /> : null}
@@ -226,7 +226,7 @@ export function DetailsPage() {
 }
 
 /** What it cost, where it went or came from, and when: its amount is above. */
-function Summary(props: { activity: Activity; details: Details | null; contact?: string; advanced: boolean; notes: NotesOf | null; noted: boolean; explorer: string | null; sentIn?: { open: (() => void) | null } | null; sentLink?: string | null }) {
+function Summary(props: { activity: Activity; details: Details | null; contract?: Contract | null; contact?: string; advanced: boolean; notes: NotesOf | null; noted: boolean; explorer: string | null; sentIn?: { open: (() => void) | null } | null; sentLink?: string | null }) {
   const { activity: a, details: d, advanced } = props;
   const router = useRouter();
   const failed = a.state === "failed";
@@ -317,9 +317,12 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
         );
         break;
       }
+      // Its amount above is what it cost: its reserve stays hers, and her part of the coin is in her balance (Details.kt).
       case "contract":
         rows = (
           <>
+            {props.contract?.reserve != null ? <Line label="Reserve, stays yours" value={sat(props.contract.reserve)} testid="contract-reserve" /> : null}
+            {props.contract && props.contract.funded > 0 ? <Line label="Into your balance" value={sat(props.contract.funded)} testid="contract-into" /> : null}
             <Line label="Paid from" value="Onchain" testid="paid-from" />
             {hub("At", d.hub, "at")}
           </>
@@ -350,7 +353,6 @@ function Summary(props: { activity: Activity; details: Details | null; contact?:
               {/* A received line says what came, its fee beside it; the balance rose by the one less the other (everyday.ts `netOf`). */}
               {a.kind === "received" && !failed && a.fee_msat > 0 ? <Fee label="Fee" fee={a.fee_msat} of={a.amount_msat} testid="fee" /> : null}
               {d?.type === "notes" ? hub("At", d.hub) : null}
-              {a.kind === "funded" ? <p class="say">{FUNDED_MEANS}</p> : null}
               {a.kind === "optimized" ? (
                 <>
                   {advanced && !failed && props.notes ? <Line label="Notes" value={`${props.notes.spent.length} in, ${props.notes.made.length} out`} testid="optimized-notes" /> : null}

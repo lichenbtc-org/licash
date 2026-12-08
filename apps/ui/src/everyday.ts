@@ -49,6 +49,9 @@ export interface Day<T> {
  * happened; one with no time goes with the day of the one before it (the
  * first, with Today).
  */
+/** The lines of the history to show: those of notes kept in shape (an optimization, a renewal, a payment to oneself) only in advanced mode (History.kt `shown`). */
+export const shownHistory = (history: Activity[], advanced: boolean): Activity[] => (advanced ? history : history.filter((a) => a.kind !== "optimized"));
+
 export function groupByDay<T extends { at: number | null }>(items: T[], now: number): Day<T>[] {
   const days: Day<T>[] = [];
   let key: number | null = null;

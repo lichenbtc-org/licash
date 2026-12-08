@@ -46,7 +46,7 @@ sealed interface Glance {
 fun glance(ui: Ui, now: Long): Glance? {
     val coming = ui.incoming.map { Glance.One(doing(it, coming = true), it, coming = true) }
     val opened = ui.contracts.filter { it.state == ContractState.Opening }.map { it.id }.toSet()
-    val under = ui.history
+    val under = shown(ui)
         // A bearer note waiting is money in limbo for as long as its owner leaves it: not under way.
         .filter { it.state == State.PENDING && it.kind != Kind.BEARER && (it.at ?: now) > now - STALE_SECS && !unpaid(it, ui.under[it.key]) }
         // While the app opens a contract, those being opened show as Protecting, its steps on a tap.

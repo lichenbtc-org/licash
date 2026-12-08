@@ -77,10 +77,19 @@ class GlanceTest {
         // A bearer note waiting is in limbo, not under way: it has its own test.
         assertEquals(Kind.entries.toSet() - Kind.BEARER, texts.keys)
         for ((kind, text) in texts) {
-            val under = glance(Ui(history = listOf(line(kind)), chain = synced), now) as Glance.One
+            // Notes kept in shape show in advanced mode only.
+            val under = glance(Ui(history = listOf(line(kind)), chain = synced, developer = true), now) as Glance.One
             assertEquals(kind.name, text, under.text)
             assertEquals(false, under.coming)
         }
+    }
+
+    @Test
+    fun notes_being_kept_in_shape_are_left_out_unless_advanced() {
+        val shaping = listOf(line(Kind.OPTIMIZED))
+        assertNull(glance(Ui(history = shaping, chain = synced, hubs = listOf(hub())), now))
+        val advanced = glance(Ui(history = shaping, chain = synced, hubs = listOf(hub()), developer = true), now)
+        assertEquals("Optimizing notes", advanced?.text)
     }
 
     @Test

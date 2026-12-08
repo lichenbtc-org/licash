@@ -15,11 +15,12 @@ import { PullToLook } from "./pull";
 import { useSwipeUp } from "./swipe-up";
 import { failureOf } from "./core";
 import { useContactNames } from "./contacts";
-import { keyOf, nextStep, protection } from "./everyday";
+import { keyOf, nextStep, protection, shownHistory } from "./everyday";
 import { msatDigits, sat } from "./format";
 import { Icon } from "./icons";
 import { type Glance, HELD_ONCHAIN, figureSize, glance, gaugeShare, held, maybeUnpaid, openingHub, protectionLabel, totalMsat } from "./home-logic";
 import { Actions, Button, Entry, Group, NetworkChip, Problem, Say, Sheet, StepCard, Wordmark } from "./parts";
+import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import { FUND_SEND, hasVault } from "./vault-logic";
 import type { Activity, Balance, Contract, Details, HostState } from "./types";
@@ -141,7 +142,8 @@ export function Home(props: { state: HostState }) {
   const [moveFailure, setMoveFailure] = useState<string | null>(null);
   const contracts = useAnswer<Contract[]>("contracts") ?? [];
   const unpaid = useUnpaid(history);
-  const going = glance({ incoming: props.state.incoming, history: history ?? [], contracts, unpaid, problem: props.state.problem, now: Date.now() / 1000 });
+  const [advanced] = useAdvanced();
+  const going = glance({ incoming: props.state.incoming, history: history ?? [], contracts, unpaid, problem: props.state.problem, advanced, now: Date.now() / 1000 });
   const move = async () => {
     setMoveFailure(null);
     try {
@@ -152,7 +154,7 @@ export function Home(props: { state: HostState }) {
   };
   // Grayed with nothing to send, but still taking a tap: it says what is missing (Funding.kt `canSend`).
   const canSend = !balance || totalMsat(balance) > 0 || hasVault(contracts);
-  const recent = [...props.state.incoming, ...(history ?? [])];
+  const recent = [...props.state.incoming, ...shownHistory(history ?? [], advanced)];
   const names = useContactNames(history);
   const balanceArea = (
     <div class="balance-area">

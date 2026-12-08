@@ -8,7 +8,7 @@ const NOW = 1_800_000_000;
 const b = (more: Partial<Balance>): Balance => ({ ...balance, notes_msat: 0, notes_pending_msat: 0, onchain: 0, moving: 0, opening: 0, reserved: 0, covered_msat: 0, ...more });
 const line = (a: Partial<Activity> & Pick<Activity, "id">): Activity => ({ ...history[0]!, kind: "sent", state: "pending", amount_msat: 42_000_000, at: NOW - 60, ...a });
 const vault = (state: Contract["state"], more: Partial<Contract> = {}): Contract => ({ ...contract, state, ...more });
-const input = (more: Partial<Parameters<typeof glance>[0]> = {}) => ({ incoming: [], history: [], contracts: [], unpaid: new Set<string>(), problem: null, now: NOW, ...more });
+const input = (more: Partial<Parameters<typeof glance>[0]> = {}) => ({ incoming: [], history: [], contracts: [], unpaid: new Set<string>(), problem: null, advanced: true, now: NOW, ...more });
 
 describe("the total and how much of it is protected", () => {
   test("all the wallet holds: notes, bitcoin, and its reserves in vaults", () => {
@@ -79,6 +79,8 @@ describe("what is going on", () => {
     expect(glance(input({ history: [line({ id: "b", kind: "invoice" })] }))).toMatchObject({ text: "Receiving 42,000 sat" });
     expect(glance(input({ history: [line({ id: "c", kind: "swap" })] }))).toMatchObject({ text: "Moving 42,000 sat" });
     expect(glance(input({ history: [line({ id: "d", kind: "optimized" })] }))).toMatchObject({ text: "Optimizing notes" });
+    // Notes kept in shape are told in advanced mode only.
+    expect(glance(input({ history: [line({ id: "d", kind: "optimized" })], advanced: false }))).toBeNull();
   });
 
   test("a bearer note waiting is in limbo, not a payment under way", () => {

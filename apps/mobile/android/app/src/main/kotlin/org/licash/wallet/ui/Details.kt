@@ -78,8 +78,8 @@ fun ActivityDetails(
     // Exporting it as JSON, in advanced mode: asked first, what it holds said.
     var exporting by remember { mutableStateOf(false) }
     var exportError by remember { mutableStateOf<String?>(null) }
-    // A contract's reserve: what of its price is hers, as its terms say.
-    val reserve = ui.contracts.find { activity.kind == Kind.CONTRACT && it.id == activity.id }?.reserve
+    // A contract's reserve, what of its price is hers as its terms say, and the part of her coin that went into her balance.
+    val contract = ui.contracts.find { activity.kind == Kind.CONTRACT && it.id == activity.id }
     LaunchedEffect(activity, ui.scan?.next) {
         engine.details(activity)
             .onSuccess { details = it; error = null }
@@ -151,7 +151,7 @@ fun ActivityDetails(
             }
             SentIn(id, go)
         }
-        Summary(activity, details, tx, ui.developer, txid?.let { engine.explorerLink(it) }?.let { { view(it) } }, ui.contacts[activity.key], reserve, notes, sentIn)
+        Summary(activity, details, tx, ui.developer, txid?.let { engine.explorerLink(it) }?.let { { view(it) } }, ui.contacts[activity.key], contract?.reserve, contract?.funded?.takeIf { it > 0uL }, notes, sentIn)
         // Who paid, as they proved to this wallet alone: a contact, or one to keep.
         activity.from?.takeIf { activity.kind == Kind.RECEIVED }?.let { SaveContact(engine, it, payer = true) }
         // A bearer note: where its code is, and where to take it back while it waits.
@@ -237,7 +237,7 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
         Kind.SENT -> "Sent"
         Kind.RECEIVED -> "Received"
         Kind.MOVED -> "From onchain"
-        Kind.FUNDED -> "From onchain, protected"
+        Kind.FUNDED -> "From onchain"
         Kind.ONCHAIN -> "Onchain"
         Kind.LIGHTNING -> "Paid over Lightning"
         Kind.INVOICE -> "Received over Lightning"
@@ -245,19 +245,11 @@ internal fun title(activity: Activity, coming: Boolean): String = when {
         Kind.SENT_ONCHAIN -> "Sent onchain"
         Kind.CONTRACT -> "Contract"
         Kind.SWAP -> "Moved"
-        Kind.OPTIMIZED -> "Optimized notes"
+        Kind.OPTIMIZED -> "Keeping notes in shape"
         Kind.CLOSED -> "Contract closed"
         Kind.BEARER -> if (activity.state == State.PENDING) "Bearer note, waiting" else "Bearer note"
     }
 }
-
-/** What her part of a coin a contract took is, said on its line. */
-internal const val FUNDED_MEANS = "The rest of your onchain coin, after the cost and reserve of its " +
-    "contract: added to your balance to spend once it confirmed. The reserve is in your balance too, " +
-    "held until the contract ends."
-
-/** Of a contract's `price`, what it cost: the rest, its `reserve`, stays hers. */
-internal fun opened(price: ULong, reserve: ULong): ULong = price - minOf(price, reserve)
 
 /** Whether it paid out, rather than in. */
 internal fun paid(activity: Activity): Boolean =
@@ -476,6 +468,7 @@ private fun Summary(
     view: (() -> Unit)?,
     contact: String? = null,
     reserve: ULong? = null,
+    into: ULong? = null,
     notes: NotesOf? = null,
     sentIn: SentIn? = null,
 ) {
@@ -534,11 +527,10 @@ private fun Summary(
                 }
                 Line("At", name(details.hub))
             }
+            // Its amount above is what it cost: its reserve stays hers, and her part of the coin is in her balance.
             is Details.Contract -> {
-                reserve?.let {
-                    Line("Cost", msat(opened(activity.amountMsat, satToMsat(it))), tag = "contract-cost")
-                    Line("Reserve, stays yours", sat(it), tag = "contract-reserve")
-                }
+                reserve?.let { Line("Reserve, stays yours", sat(it), tag = "contract-reserve") }
+                into?.let { Line("Into your balance", sat(it), tag = "contract-into") }
                 Line("Paid from", "Onchain", tag = "paid-from")
                 Line("At", name(details.hub), tag = "at")
             }
@@ -558,7 +550,6 @@ private fun Summary(
                     Line("Added to your balance", msat(activity.gained), tag = "gained")
                 }
                 (details as? Details.Notes)?.let { Line("At", name(it.hub)) }
-                if (activity.kind == Kind.FUNDED) Say(FUNDED_MEANS)
                 if (activity.kind == Kind.OPTIMIZED) {
                     // How many went in and how many it keeps, not to count them.
                     if (developer && !failed) {

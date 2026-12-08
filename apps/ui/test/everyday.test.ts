@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { averaged, barOf, change, chartPaths, costs, dayLabel, groupByDay, instants, median, nextStep, percent, periodLabel, protection, signOf, spanOf, summarize, took } from "../src/everyday";
-import { balance, stats } from "./fixtures";
-import type { StatEvent } from "../src/types";
+import { averaged, barOf, change, chartPaths, costs, dayLabel, groupByDay, instants, median, nextStep, percent, periodLabel, protection, shownHistory, signOf, spanOf, summarize, took } from "../src/everyday";
+import { titleOf } from "../src/activity";
+import { balance, history, stats } from "./fixtures";
+import type { Activity, StatEvent } from "../src/types";
 
 /** A local time as seconds since 1970 (the groupings are by the local day). */
 const local = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime() / 1000;
@@ -166,5 +167,17 @@ describe("home's next step", () => {
     expect(nextStep({ ...balance, onchain: 50_000 })).toEqual({ type: "onchain", coin: 50_000 });
     expect(nextStep({ ...balance, onchain: 0 })).toBeNull();
     expect(nextStep(null)).toBeNull();
+  });
+});
+
+describe("the lines of notes kept in shape", () => {
+  const lines: Activity[] = [{ ...history[0]!, kind: "sent" }, { ...history[0]!, kind: "optimized", id: "o" }];
+
+  test("are shown in advanced mode only, named as Android names them", () => {
+    expect(shownHistory(lines, false).map((a) => a.kind)).toEqual(["sent"]);
+    expect(shownHistory(lines, true)).toEqual(lines);
+    expect(titleOf({ kind: "optimized" })).toBe("Keeping notes in shape");
+    // Her part of a contract's coin has no line of its own: the old one is said plainly.
+    expect(titleOf({ kind: "funded" })).toBe("From onchain");
   });
 });

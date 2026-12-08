@@ -146,9 +146,10 @@ class DetailsTest {
         assertEquals("Sent onchain", title(line(Kind.SENT_ONCHAIN), coming = false))
         assertTrue(paid(line(Kind.SENT_ONCHAIN)))
         assertEquals("From onchain", title(line(Kind.MOVED), coming = false))
-        // Her part of the coin a contract took, back as notes: not a payment from anyone.
-        assertEquals("From onchain, protected", title(line(Kind.FUNDED), coming = false))
+        // Her part of the coin a contract took, back as notes: no line of its own any more, and not a payment from anyone.
+        assertEquals("From onchain", title(line(Kind.FUNDED), coming = false))
         assertFalse(paid(line(Kind.FUNDED)))
+        assertEquals("Keeping notes in shape", title(line(Kind.OPTIMIZED), coming = false))
     }
 
     @Test
@@ -171,14 +172,12 @@ class DetailsTest {
     }
 
     @Test
-    fun a_contract_says_what_it_cost_apart_from_the_reserve_it_gives_back_as_it_closes() {
+    fun a_contract_closed_is_money_back_not_a_payment() {
         // Its money back is said as such, on its way too, and paid in, not out.
         assertEquals("Contract closed", title(line(Kind.CLOSED), coming = false))
         assertEquals("Contract closed", title(line(Kind.CLOSED), coming = true))
         assertFalse(paid(line(Kind.CLOSED)))
         assertTrue(paid(line(Kind.CONTRACT)))
-        assertEquals(3_655uL, opened(23_655uL, 20_000uL))
-        assertEquals(0uL, opened(5_000uL, 20_000uL))
     }
 
     private fun lightning(provider: String?, failure: String?, refundBlocks: UInt? = null) = Details.Lightning(

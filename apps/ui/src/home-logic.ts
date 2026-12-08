@@ -2,7 +2,7 @@
 // how much of it is protected (Home.kt `Total`, Words.kt `Protection`), and
 // the one line of what is going on (Glance.kt).
 
-import { keyOf, netOf } from "./everyday";
+import { keyOf, netOf, shownHistory } from "./everyday";
 import { digits, msat } from "./format";
 import type { Activity, Balance, Connection, Contract, Scan, TorStatus } from "./types";
 
@@ -135,6 +135,8 @@ export interface GlanceInput {
   unpaid: ReadonlySet<string>;
   /** What the last look for payments fell short of, if it did. */
   problem: string | null;
+  /** Advanced mode: notes being kept in shape are told too. */
+  advanced: boolean;
   /** Seconds since 1970. */
   now: number;
 }
@@ -150,7 +152,7 @@ export function glance(input: GlanceInput): Glance | null {
   const opening = openingHub(input.contracts);
   const opened = new Set(input.contracts.filter((c) => c.state.type === "opening").map((c) => c.id));
   const coming = input.incoming.map((a): Glance & { type: "one" } => ({ type: "one", text: doing(a, true), activity: a, coming: true }));
-  const under = input.history
+  const under = shownHistory(input.history, input.advanced)
     // A bearer note waiting is money in limbo for as long as its owner leaves it: not under way.
     .filter((a) => a.state === "pending" && a.kind !== "bearer" && (a.at ?? input.now) > input.now - STALE_SECS && !input.unpaid.has(keyOf(a)))
     // While a vault is being opened, its line shows as Protecting, its steps on a tap.

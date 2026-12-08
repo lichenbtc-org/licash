@@ -53,7 +53,7 @@ fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, stats: () -> Unit,
                     }
                 }
             }
-            if (ui.history.isEmpty() && ui.incoming.isEmpty()) {
+            if (shown(ui).isEmpty() && ui.incoming.isEmpty()) {
                 item(key = "none") {
                     Text(
                         "Nothing yet",
@@ -66,12 +66,18 @@ fun History(engine: Engine, ui: Ui, open: (Activity) -> Unit, stats: () -> Unit,
             items(ui.incoming, key = { "coming " + it.id }) { activity ->
                 ActivityRow(activity, now, coming = true) { open(activity) }
             }
-            items(ui.history, key = { it.key }) { activity ->
+            items(shown(ui), key = { it.key }) { activity ->
                 ActivityRow(activity, now, contact = ui.contacts[activity.key]) { open(activity) }
             }
         }
     }
 }
+
+/**
+ * The lines of the history to show: those of notes kept in shape (an
+ * optimization, a renewal, a payment to oneself) only in advanced mode.
+ */
+internal fun shown(ui: Ui): List<Activity> = ui.history.filter { ui.developer || it.kind != Kind.OPTIMIZED }
 
 /**
  * A line of the history: an icon of its kind and direction, what it was,

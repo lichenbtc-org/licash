@@ -6,10 +6,11 @@
 import { useAnswer, useCore, useHostState } from "./app";
 import { PullToLook } from "./pull";
 import { useContactNames } from "./contacts";
-import { groupByDay, keyOf, signOf, timeOf } from "./everyday";
+import { groupByDay, keyOf, shownHistory, signOf, timeOf } from "./everyday";
 import { middle, msat } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Entry, Group, TopBar } from "./parts";
+import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import type { Activity as Item, Kind } from "./types";
 
@@ -21,14 +22,14 @@ export function titleOf(a: Pick<Item, "kind"> & Partial<Pick<Item, "state">>, co
     sent: "Sent",
     received: "Received",
     moved: "From onchain",
-    funded: "From onchain, protected",
+    funded: "From onchain",
     onchain: "Onchain",
     lightning: "Paid over Lightning",
     invoice: "Received over Lightning",
     payout: "Sent onchain",
     contract: "Contract",
     swap: "Moved",
-    optimized: "Optimized notes",
+    optimized: "Keeping notes in shape",
     closed: "Contract closed",
     sent_onchain: "Sent onchain",
     bearer: "Bearer note",
@@ -99,7 +100,8 @@ export function Activity() {
   const names = useContactNames(history);
   const now = Date.now() / 1000;
   const open = core.caps.details ? (a: Item) => () => router.push({ page: "details", sub: keyOf(a) }) : () => undefined;
-  const days = groupByDay(history ?? [], now);
+  const [advanced] = useAdvanced();
+  const days = groupByDay(shownHistory(history ?? [], advanced), now);
   return (
     <main class="page" data-testid="activity-page">
       <TopBar title="Activity" back={() => router.pop()}>
@@ -124,7 +126,7 @@ export function Activity() {
             ))}
           </Group>
         ))}
-        {history && !history.length && !incoming.length ? <p class="empty start" data-testid="history-none">Nothing yet</p> : null}
+        {history && !shownHistory(history, advanced).length && !incoming.length ? <p class="empty start" data-testid="history-none">Nothing yet</p> : null}
       </PullToLook>
     </main>
   );
