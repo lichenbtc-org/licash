@@ -6,8 +6,7 @@
 // in Kotlin on top of them: sizing a contract for what it is for, from a coin
 // or one bought, and what it says. Nothing here draws.
 
-import { breakdown, feeParts, type FeeBreakdown } from "./fees";
-import { digits, percent, sat, share } from "./format";
+import { sat } from "./format";
 import { FIXED_PART } from "./send-logic";
 import { coverAfter, type HubCover } from "./vault-logic";
 import type { ContractFee, ContractFit, ContractQuote, ContractRange, DepositCoin } from "./types";
@@ -76,25 +75,32 @@ export async function fitting(ask: Ask, q: ContractQuote): Promise<DepositCoin[]
 
 export type IntentId = "PAY" | "BOTH" | "RECEIVE";
 
-/** What protection is for, which sizes it at first: `halves` of what she puts in, in halves, asked of the hub. */
+/**
+ * What protection is for, which sizes it at first: to pay, the smallest contract that takes the coin; to pay and receive, `halves` (in halves) of what she puts in, twice it; to receive, the most the coin pays for (`halves` none). The hub funds the room beyond her part.
+ */
 export interface Intent {
   id: IntentId;
   label: string;
   says: string;
-  halves: number;
+  halves: number | null;
 }
 
 export const INTENTS: Intent[] = [
-  { id: "PAY", label: "Pay", says: "Only what you put in. It costs the least.", halves: 0 },
-  { id: "BOTH", label: "Both", says: "Room for half as much again, to receive too. The hub funds the rest.", halves: 3 },
-  { id: "RECEIVE", label: "Receive", says: "Room to receive twice what you put in. The hub funds most of it.", halves: 6 },
+  { id: "PAY", label: "Pay", says: "Covers what you put in. Costs the least.", halves: 0 },
+  { id: "BOTH", label: "Both", says: "Twice what you put in, so you can receive too.", halves: 4 },
+  { id: "RECEIVE", label: "Receive", says: "As much as this coin can pay for, to receive the most.", halves: null },
 ];
+
+/** What an `intent` says under its choice, of the contract it sizes: `cap` sat, `funded` of it hers. To pay, when the hub's least contract (`least` sat) is more than her part, said so. */
+export const intentSays = (intent: Intent, cap: number, funded: number, least: number): string =>
+  intent.id === "PAY" && cap <= least && funded < cap ? `Smallest contract here: ${sat(cap)}` : intent.says;
 
 /** The intent the owner last chose: Pay if none, the hub funding as little as it can. */
 export const intentOf = (saved: string | null | undefined): Intent => INTENTS.find((i) => i.id === saved) ?? INTENTS[0]!;
 
-/** The cap asked at least of a coin of `coin` sat, `missing` sat at its hub not protected yet, for `intent`. */
-export const intentLeast = (coin: number, missing: number, intent: Intent): number => Math.floor(((coin + missing) * intent.halves) / 2);
+/** The cap asked at least of a coin of `coin` sat, `missing` sat at its hub not protected yet, for `intent`: `halves` of both, or of none the `most` the coin pays for. */
+export const intentLeast = (coin: number, missing: number, intent: Intent, most: number): number =>
+  intent.halves === null ? most : Math.floor(((coin + missing) * intent.halves) / 2);
 
 /** The contract offered of a coin, `fit` of a least cap, with `least` sat asked: of that cap, else of the largest the hub allows (`most`), else of her part only. */
 export const fitFor = async (least: number, most: number, fit: (least: number) => Promise<ContractFit | null>): Promise<ContractFit | null> =>
@@ -102,7 +108,7 @@ export const fitFor = async (least: number, most: number, fit: (least: number) =
 
 /** The contract offered at first of a coin of `coin` sat, `missing` sat at its hub not protected yet. */
 export const intentFit = (coin: number, missing: number, intent: Intent, most: number, fit: (least: number) => Promise<ContractFit | null>): Promise<ContractFit | null> =>
-  fitFor(intentLeast(coin, missing, intent), most, fit);
+  fitFor(intentLeast(coin, missing, intent, most), most, fit);
 
 const CAP_STEP = 1_000;
 
@@ -113,10 +119,13 @@ export function capAt(value: number, low: number, high: number): number {
   return Math.min(Math.max(Math.round(at / CAP_STEP) * CAP_STEP, low), high);
 }
 
-/** The blocks at `value` of a slider from `least` to `most`: whole days but at its ends. */
-export const DAY_BLOCKS = 144;
-export function blocksAt(value: number, least: number, most: number): number {
-  const days = Math.max(0, Math.round(value / DAY_BLOCKS)) * DAY_BLOCKS;
+/** Blocks in a day on a network whose blocks take `blockSecs` seconds. */
+export const blocksPerDay = (blockSecs: number): number => Math.max(1, Math.floor(86_400 / Math.max(1, blockSecs)));
+
+/** The blocks at `value` of a slider from `least` to `most`: whole days (`perDay` blocks) but at its ends. */
+export function blocksAt(value: number, least: number, most: number, perDay: number): number {
+  const day = Math.max(1, perDay);
+  const days = Math.max(0, Math.round(value / day)) * day;
   return Math.min(Math.max(days, least), most);
 }
 
@@ -193,10 +202,11 @@ export function after(s: Sized, now: HubCover): HubCover {
  * unless she `asked` a cover herself. Paid by `coin`, held on Bitcoin, if one
  * fits. Else, if she `buys` one with her balance, the `missing` sat at the hub
  * not protected yet: the coin of {@link cashOutOwn}; or, using `less` of her
- * balance or once that fits none, the coin of {@link cashOutAt}. None if
- * nothing pays one.
+ * balance or once that fits none, the coin of {@link cashOutAt}. With nothing
+ * missing, the `renewing` sat protected there are what a coin bought would
+ * protect again. None if nothing pays one.
  */
-export async function sized(terms: Terms, least: number, largest: number, coin: DepositCoin | null, missing: number, buys: boolean, intent: Intent, asked: number | null, less: boolean): Promise<Sized | null> {
+export async function sized(terms: Terms, least: number, largest: number, coin: DepositCoin | null, missing: number, buys: boolean, intent: Intent, asked: number | null, less: boolean, renewing = 0): Promise<Sized | null> {
   const make = async (c: DepositCoin | null, value: number, own: number, fit: ContractFit): Promise<Sized> => {
     const most = (await terms.maxCap(value)) ?? least;
     return { coin: c, value, cap: fit.cap, funded: fit.funded, low: own, high: Math.max(own, Math.min(most, largest)), bought: c === null };
@@ -210,16 +220,18 @@ export async function sized(terms: Terms, least: number, largest: number, coin: 
     return fit ? make(coin, coin.value, own.cap, fit) : null;
   }
   if (!buys) return null;
-  const wanted = asked ?? intentLeast(0, missing, intent);
-  const ownCash = await cashOutOwn(least, largest, missing, terms.price, terms.fit);
+  // What she puts in is what the hub holds of hers not protected yet, or with none, what its contracts protect now, to open again.
+  const moved = missing > 0 ? missing : renewing;
+  const wanted = asked ?? intentLeast(0, moved, intent, largest);
+  const ownCash = await cashOutOwn(least, largest, moved, terms.price, terms.fit);
   let own: Sized | null = null;
   if (ownCash) {
     const most = (await terms.maxCap(ownCash.coin)) ?? least;
-    const fit = await fitFor(wanted, most, (l) => terms.fit(ownCash.coin, l));
+    const fit = await fitFor(asked ?? intentLeast(0, moved, intent, most), most, (l) => terms.fit(ownCash.coin, l));
     own = fit ? await make(null, ownCash.coin, ownCash.cap, fit) : null;
   }
   if (own && !less) return own;
-  const first = await cashOutAt(least, largest, missing, terms.price, terms.capAtLeast, ownCash?.cap ?? wanted, terms.fit);
+  const first = await cashOutAt(least, largest, moved, terms.price, terms.capAtLeast, ownCash?.cap ?? wanted, terms.fit);
   if (!first) return null;
   return { coin: null, value: first.coin, cap: first.cap, funded: first.funded, low: least, high: Math.max(least, largest), bought: true };
 }
@@ -245,6 +257,8 @@ export interface Chose {
   /** The cover she asked herself, past her intent. */
   cap: number | null;
   missing: number;
+  /** What its contracts protect at the hub now: opened again, with nothing missing. */
+  renewing?: number;
   buys: boolean;
   intent: Intent;
   less: boolean;
@@ -256,7 +270,7 @@ export async function plan(terms: Terms, c: Chose): Promise<Plan> {
   const fits = await Promise.all(c.coins.map((coin) => terms.fit(coin.value, 0)));
   const payers = c.coins.filter((_, i) => fits[i] !== null).sort((a, b) => a.value - b.value);
   const coin = payers.find((p) => p.outpoint === c.coin) ?? payers[0] ?? null;
-  const size = (less: boolean) => sized(terms, c.range.min_cap, c.range.max_cap, coin, c.missing, c.buys, c.intent, c.cap, less);
+  const size = (less: boolean) => sized(terms, c.range.min_cap, c.range.max_cap, coin, c.missing, c.buys, c.intent, c.cap, less, c.renewing ?? 0);
   const s = await size(c.less);
   if (!s) return { payers, coin, s, price: 0, fee: null, smaller: null };
   const [price, fee, smaller] = await Promise.all([terms.price(s.cap, s.funded), terms.fee(s.cap, s.funded), c.refused && s.bought && !c.less ? size(true) : null]);
@@ -271,24 +285,8 @@ export interface Refused {
 
 // ---- What it says ----
 
-/** Where a coin of `coin` sat paying for protection goes, said under its terms so her balance is not a surprise. */
-export function coinSplit(coin: number, cost: number, reserve: number, funded: number): string {
-  const spent = cost + reserve + funded;
-  const rest = coin > spent ? coin - spent : 0;
-  const miners = rest > 0 ? `, and ${sat(rest)} left over pays the network fee` : "";
-  return `Your ${sat(coin)}: ${sat(cost)} cost, ${sat(funded)} into your balance to spend, ${sat(reserve)} into it in reserve until the contract ends${miners}. The opening fee is the same at any size, so a larger deposit puts more of it into your balance.`;
-}
-
-/** What pays for a contract sized `s` at `hub`, behind its (i): the coin held, or one a swap provider sends for her balance there. */
-export function paidWith(s: Sized, hub: string, cost: number, reserve: number): string {
-  const split = coinSplit(s.value, cost, reserve, s.funded);
-  return s.bought
-    ? `A contract is paid with a coin onchain. A swap provider sends one of ${sat(s.value)} to this wallet for your balance at ${hub}, its fee shown before you pay, and the contract opens on it once it confirms. Should it not be, the coin stays yours. ${split}`
-    : `One coin you hold onchain, spent whole. ${split}`;
-}
-
 /** What protection asks of its owner, said before it is paid for: its end, `ends`, as a day. */
-export const duty = (ends: string): string => `Open Licash now and then, and before it ends on ${ends}.`;
+export const duty = (ends: string): string => `Open the app before ${ends} to renew.`;
 
 /** `seconds` since 1970 as short as `now` lets it be said: the time today, `Yesterday`, `Nov 13`, with its year once it is another. */
 export function dayOf(seconds: number, now: number): string {
@@ -299,33 +297,6 @@ export function dayOf(seconds: number, now: number): string {
   if (between === 0) return at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   if (between === -1) return "Yesterday";
   return at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(at.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) });
-}
-
-const flatFee = (opening: number, cap: number, most: number): string => {
-  if (opening === 0 || cap === 0) return "";
-  const here = `The opening fee is flat: ${sat(opening)} for any size, ${share(opening, cap)} of this cover`;
-  const larger = Math.min(cap * 4, most);
-  if (larger <= cap) return `${here}. `;
-  return `${here} and ${share(opening, larger)} of one of ${sat(larger)}, so larger covers cost relatively less. `;
-};
-
-/** What protection of `cap` sat within `range` costs, itemized as its hub prices it (Fees.kt `contractCost`); in msat as fees are. */
-export function contractCost(range: ContractRange, cap: number, fee: ContractFee, funded: number): FeeBreakdown {
-  const hubs = cap - Math.min(funded, cap);
-  const total = feeCost(fee);
-  const parts = feeParts(total * 1000, [
-    ["Hub's opening fee", fee.opening * 1000],
-    ["Interest on the hub's part", fee.interest * 1000],
-    ["Interest on your part", fee.interest_funded * 1000],
-  ]);
-  const yours = funded === 0 ? "" : ` and ${percent(range.ppm_year_funded)} a year on the ${digits(funded)} sat you fund yourself, paid from your coin and joining your balance once its funding confirms`;
-  return breakdown(cap * 1000, total * 1000, {
-    components: parts,
-    explanation: `${flatFee(fee.opening, cap, range.max_cap)}Interest: ${percent(range.ppm_year)} a year on the ${digits(hubs)} sat the hub funds${yours}. Not in this cost: your reserve, which stays yours and in your balance.`,
-    title: "Cost",
-    totalLabel: "Total cost",
-    amountLabel: "Covers up to",
-  });
 }
 
 /** How long, at most, her money takes to come back should the hub go silent: usual up to a week, long at two (Safety.kt). */
@@ -345,14 +316,13 @@ export const exitWarning = (blocks: number, blockSecs: number): string | null =>
 
 export const EXIT_MEANS =
   "Should the hub stop answering, your wallet claims your money onchain. Each hub chooses how long it gets to respond and prove its side: longer suits a hub that may be down a while, shorter brings your money back sooner. This is the most it can take, counted from your claim.";
-export const OPENS_ONCE_CAUGHT_UP = "The app is still catching up with Bitcoin. Your contract starts opening as soon as it has, and you can cancel until then.";
 export const MOCK = "This contract is a test one: it protects nothing.";
 export const SETUP_TAKES = "A few minutes, then a confirmation onchain";
 export const PROTECTED_AMOUNT = "Protected amount";
 export const USE_LESS = "The same contract, moving out only the cost, the reserve and 1,000 sat. The hub funds nearly all of it and charges interest on it, so it costs more.";
 export const BOUGHT_BY = "A swap provider turns your balance into the onchain coin that pays for this.";
 export const RECEIVE_INSTEAD = "Or receive bitcoin onchain, then protect with it.";
-export const NO_COIN = "Paid from bitcoin you hold onchain, and you hold none yet. Receive some onchain, or cash out to yourself, then protect.";
+export const NO_COIN = "A contract is paid from bitcoin you hold onchain, and there is none to pay it yet. Receive some onchain, then open it.";
 export const NO_FIT = "No contract of this hub takes a coin of yours whole: each is short of the price, or beyond what the largest contract takes.";
 
 // ---- How a vault is opened ----

@@ -2445,6 +2445,77 @@ textarea.dropping {
   background: var(--primary-c);
 }
 
+/* A whole split into parts (breakdown.tsx): one bar, a legend of amounts. */
+
+.breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+
+.breakdown-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--highest);
+}
+
+.breakdown-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.breakdown-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.breakdown-value {
+  color: var(--on-var);
+}
+
+.breakdown-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.breakdown-fee {
+  background: var(--secondary);
+}
+
+.breakdown-interest {
+  background: color-mix(in srgb, var(--secondary) 50%, var(--highest));
+}
+
+.breakdown-reserve {
+  background: var(--on-var);
+}
+
+.breakdown-balance {
+  background: var(--primary);
+}
+
+.breakdown-other {
+  background: var(--outline);
+}
+
+.slider-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.slider-value {
+  color: var(--on-var);
+  text-align: right;
+}
+
 .choose {
   display: flex;
   flex-direction: column;
