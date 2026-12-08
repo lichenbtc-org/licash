@@ -58,7 +58,7 @@ fun Onboarding(engine: Engine, ui: Ui) {
         val shown = networksShown(testing, ui)
         if (shown) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                for (network in Network.entries) {
+                for (network in TEST_NETWORK_CHIPS) {
                     FilterChip(
                         selected = ui.network == network,
                         onClick = { scope.launch { engine.setNetwork(network) } },
@@ -143,6 +143,13 @@ private fun Unopened(reason: String) {
  */
 internal fun networksShown(asked: Boolean, ui: Ui): Boolean =
     asked || ui.developer || ui.network != Network.BITCOIN
+
+/**
+ * The networks offered as chips: the test networks. Mainnet is not one of
+ * them; it is what "Use mainnet" goes back to, and is never called Bitcoin
+ * here.
+ */
+internal val TEST_NETWORK_CHIPS: List<Network> = Network.entries.filter { it != Network.BITCOIN }
 
 /** Said where the wallet on the device could not be opened. */
 internal const val UNOPENED = "This wallet can't be opened"

@@ -81,17 +81,11 @@ internal fun setupPage(ui: Ui, backup: Boolean, another: Boolean, choosing: Bool
     }
 }
 
-/** What the words bring back, said where a new wallet is backed up. */
-internal const val BACKUP_WORDS = "Your 24 recovery words bring back your keys and bitcoin you hold onchain. " +
-    "Write them on paper and never share them."
+/** The two facts of a backup, each said once, where it is made: the folder must leave the phone... */
+internal const val BACKUP_SYNC = "Keep this folder synced off your phone (a cloud or another device)."
 
-/** What they do not, and what does. */
-internal const val BACKUP_AUTO = "Your balance is held in hubs: the words alone do not bring it back. " +
-    "The automatic backup does. It saves your balance each time it changes, encrypted with your words, " +
-    "to a folder you choose. Pick one a sync app copies off this phone."
-
-/** That restoring takes both. */
-internal const val BACKUP_BOTH = "Restoring needs both: the backup, and the words to open it."
+/** ...and restoring takes it and the words. */
+internal const val BACKUP_BOTH = "To restore you need this folder and your 24 words."
 
 /** Said of a deposit before it is in a block. */
 internal const val ONE_BLOCK = "One block is enough."
@@ -314,8 +308,8 @@ private fun ColumnScope.BackupFirst(engine: Engine, ui: Ui, saved: Boolean, seen
             modifier = Modifier.padding(bottom = 12.dp).testTag("setup-backup"),
             style = MaterialTheme.typography.headlineSmall,
         )
-        Say(BACKUP_WORDS)
-        Say(BACKUP_AUTO)
+        Say(BACKUP_SYNC)
+        Say(BACKUP_BOTH)
         Group("") {
             Entry("Recovery words", sub = if (saved) "Shown" else "24 words, on paper", icon = Glyphs.key, tag = "setup-words") {
                 words = true
@@ -323,12 +317,6 @@ private fun ColumnScope.BackupFirst(engine: Engine, ui: Ui, saved: Boolean, seen
             Divider()
             Entry("Automatic backup", sub = autoBackupState(ui.backup), icon = Glyphs.shield, tag = "setup-auto") { auto = true }
         }
-        Text(
-            BACKUP_BOTH,
-            modifier = Modifier.padding(top = 12.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
     val done = saved && ui.backup != null
     BigButton(
@@ -344,7 +332,7 @@ private fun ColumnScope.BackupFirst(engine: Engine, ui: Ui, saved: Boolean, seen
             seen()
         }
     }
-    if (auto) AutoBackupSheet(engine, ui) { auto = false }
+    if (auto) AutoBackupSheet(engine, ui, first = true) { auto = false }
 }
 
 /**

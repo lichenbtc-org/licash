@@ -5,17 +5,15 @@ export const WORDS_NOT_VAULT = "The 24 words don't restore a contract. A backup 
 
 // ---- The page after a wallet is made (Setup.kt `BackupFirst`) ----
 
-/** What the words bring back. */
-export const BACKUP_WORDS = "Your 24 recovery words bring back your keys and bitcoin you hold onchain. Write them on paper and never share them.";
-
-/** What they do not, and what does: with a folder to back up to, the automatic backup; else a backup file. */
-export const BACKUP_AUTO = (folder: boolean, where: string): string =>
+/** The two facts of a backup, each said once, where it is made (Setup.kt `BACKUP_SYNC`): the folder must leave the device (`where`: phone, computer...); with no folder to back up to, a backup file must. */
+export const BACKUP_SYNC = (folder: boolean, where: string): string =>
   folder
-    ? `Your balance is held in hubs: the words alone do not bring it back. The automatic backup does. It saves your balance each time it changes, encrypted with your words, to a folder you choose. Pick one a sync app copies off this ${where}.`
-    : "Your balance is held in hubs: the words alone do not bring it back. A backup file does: Settings, Backup makes one, encrypted with your words.";
+    ? `Keep this folder synced off your ${where} (a cloud or another device).`
+    : `Keep your backup file off your ${where} (a cloud or another device): Settings, Backup makes one.`;
 
-/** That restoring takes both. */
-export const BACKUP_BOTH = "Restoring needs both: the backup, and the words to open it.";
+/** ...and that restoring takes it and the words (Setup.kt `BACKUP_BOTH`). */
+export const BACKUP_BOTH = (folder: boolean): string =>
+  `To restore you need this ${folder ? "folder" : "file"} and your 24 words.`;
 
 /** Whether `typed` is a wallet birthday: a block number above 0 (Backup.kt `badBirthday`). */
 export const birthdayOk = (typed: string): boolean => /^[1-9]\d*$/.test(typed.trim());
