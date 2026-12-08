@@ -500,7 +500,12 @@ fun forcing(recovery: Recovery, height: Int, blockSecs: UInt = BITCOIN_BLOCK_SEC
     val wait = recovery.nextAt?.takeIf { height > 0 }?.let { span(it.toLong() - height, blockSecs) }
     val revocable = recovery.stage == RecoveryStage.CLAIMED && !recovery.irrevocable
     val (stands, says) = when (recovery.stage) {
-        RecoveryStage.FOLDING -> "Closing with the hub" to "Waiting for the hub's transaction: your notes and reserve come back onchain together"
+        RecoveryStage.FOLDING -> "Closing with the hub" to if (recovery.reserve == 0uL) {
+            "Waiting for the hub's transaction: your notes come back onchain. If the hub does not make it in time, " +
+                "it needs coins of yours onchain to go on, as this contract has no reserve to pay for it"
+        } else {
+            "Waiting for the hub's transaction: your notes and reserve come back onchain together"
+        }
         RecoveryStage.CLAIMED -> "Forcing closed" to wait?.let { "Final in $it: it can be given up until then" }
         RecoveryStage.REQUESTING -> "Requesting" to "Asking onchain for what the hub holds"
         RecoveryStage.REQUESTED -> "Requested" to (wait?.let { "The hub has $it to answer" } ?: "The hub may answer")

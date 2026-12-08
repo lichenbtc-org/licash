@@ -229,6 +229,39 @@ class WatchTest {
     }
 
     @Test
+    fun a_forced_close_held_back_by_its_fee_says_what_pays_it_by_its_contracts_reserve() {
+        fun forced(reserve: ULong?) = Recovery(
+            id = "c0", stage = RecoveryStage.REQUESTING, irrevocable = true, claimed = 3_000uL, notes = 7u, request = null,
+            publication = null, timeout = null, sweep = null, nextAt = null, error = null, feeCapped = true, reserve = reserve,
+        )
+        for (reserve in listOf(null, 25_000uL)) {
+            assertTrue(exitNotices(emptyList(), listOf(forced(reserve)))[0].text.contains("than its reserve pays"))
+        }
+        val none = exitNotices(emptyList(), listOf(forced(0uL)))[0].text
+        assertFalse(none, none.contains("reserve"))
+        assertTrue(none, none.contains("paid from your coins") && none.contains("allow it"))
+    }
+
+    @Test
+    fun a_contract_closed_with_its_hub_says_its_reserve_comes_back_only_if_it_holds_one() {
+        fun exit(reserve: ULong?) = ContractExit(
+            id = "c0", hub = "https://hub.example", step = ExitStep.FOLDING, cashAt = 900u, forceAt = 1_188u,
+            uncovered = 3_000uL, error = null, reserve = reserve,
+        )
+        for (reserve in listOf(null, 25_000uL)) {
+            assertTrue(exitNotices(listOf(exit(reserve)), emptyList())[0].text.contains("and its reserve are on their way back"))
+        }
+        assertEquals(
+            "Paid out, a contract closed with its hub: what was left of your notes is on its way back",
+            exitNotices(listOf(exit(0uL)), emptyList())[0].text,
+        )
+        assertEquals("Closed with the hub: your notes come back onchain once its transaction confirms", closedWithHub(0uL))
+        for (reserve in listOf(null, 25_000uL)) {
+            assertEquals("Closed with the hub: your notes and reserve come back onchain once its transaction confirms", closedWithHub(reserve))
+        }
+    }
+
+    @Test
     fun a_disputed_forced_close_asks_her_to_stay_online() {
         fun forced(stage: RecoveryStage) = Recovery(
             id = "c0", stage = stage, irrevocable = true, claimed = 3_000uL, notes = 7u, request = null,
