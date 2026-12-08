@@ -2328,7 +2328,7 @@ class Engine(context: Context) {
             try {
                 val fold = local { it.closeContract(GoChain(light), id) }
                 AppLog.info("contract $id closed early by $fold")
-                notices.tryEmit(Event("Closed with the hub: your notes and reserve come back onchain once its transaction confirms"))
+                notices.tryEmit(Event(closedWithHub(state.value.contracts.firstOrNull { it.id == id }?.reserve)))
                 Result.success(Unit)
             } catch (e: Exception) {
                 AppLog.warn("closing contract $id early", e)

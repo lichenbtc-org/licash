@@ -134,7 +134,7 @@ internal fun exitNotices(exits: List<ContractExit>, recoveries: List<Recovery>):
                 "A contract ends sooner than your exit margin allows. Pay its notes out or force close it yourself.",
             )
             ExitStep.CASHING_OUT -> if (done) ExitNotice(key, false, "Paying out ${sat(e.uncovered)} to your address as their contract ends") else null
-            ExitStep.FOLDING -> if (done) ExitNotice(key, false, "Paid out, a contract closed with its hub: what was left of your notes and its reserve are on their way back") else null
+            ExitStep.FOLDING -> if (done) ExitNotice(key, false, paidOutAndClosed(e.reserve)) else null
             ExitStep.FORCE_CLOSING -> if (done) {
                 ExitNotice(key, true, "Not paid out in time: a contract forced closed. Keep Licash online until it is done.")
             } else {
@@ -156,12 +156,37 @@ internal fun exitNotices(exits: List<ContractExit>, recoveries: List<Recovery>):
         ExitNotice(
             "fee ${it.id}",
             true,
-            "A forced close needs a higher fee than its reserve pays to get its claim onchain. " +
-                "Open Licash and allow it within the hour.",
+            feeCappedSays(it.reserve),
         )
     }
     return told + disputed + capped
 }
+
+/** What a close with the hub, once signed, says comes back onchain: its reserve only if the contract holds one of hers (0: none; not known: as with one). */
+internal fun closedWithHub(reserve: ULong?): String =
+    if (reserve == 0uL) {
+        "Closed with the hub: your notes come back onchain once its transaction confirms"
+    } else {
+        "Closed with the hub: your notes and reserve come back onchain once its transaction confirms"
+    }
+
+/** What a contract closed with its hub after its notes were paid out says comes back: its reserve only if it holds one of hers (0: none; not known: as with one). */
+internal fun paidOutAndClosed(reserve: ULong?): String =
+    if (reserve == 0uL) {
+        "Paid out, a contract closed with its hub: what was left of your notes is on its way back"
+    } else {
+        "Paid out, a contract closed with its hub: what was left of your notes and its reserve are on their way back"
+    }
+
+/** What a forced close held back by its claim's fee says pays it, by its contract's reserve (0: none, her own coins; not known: as with one). */
+internal fun feeCappedSays(reserve: ULong?): String =
+    if (reserve == 0uL) {
+        "A forced close needs a higher fee than the one set for it to get its claim onchain, paid from your coins. " +
+            "Open Licash and allow it within the hour."
+    } else {
+        "A forced close needs a higher fee than its reserve pays to get its claim onchain. " +
+            "Open Licash and allow it within the hour."
+    }
 
 /**
  * Whether `contract` still has steps to carry on: being opened or
