@@ -35,7 +35,8 @@ pub fn balance_over<T: Transport>(
     times: &HashMap<u32, i64>,
     instants: Vec<i64>,
 ) -> Result<Vec<BalancePoint>, Failure> {
-    Ok(shared::balance_over(wallet, instants, &|height| {
+    // The web wallet keeps no contracts: nothing is held in them.
+    Ok(shared::balance_over(wallet, instants, &[], &|height| {
         times.get(&height).copied()
     })?)
 }

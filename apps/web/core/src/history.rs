@@ -26,6 +26,7 @@ pub fn history<T: Transport>(
         contracts: Vec::new(),
         code_lines: identities::code_lines(wallet)?,
         funded: Vec::new(),
+        deposits: Vec::new(),
         refund_found: &refund_found,
     };
     Ok(mobile::history(wallet, parts)?)

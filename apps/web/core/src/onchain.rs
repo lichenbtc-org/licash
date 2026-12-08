@@ -771,6 +771,15 @@ mod tests {
         assert_eq!(lines[0].detail, "block 20");
         assert_eq!(lines[0].at, Some(1_700_000_000));
         assert!(matches!(lines[0].kind, Kind::Onchain));
+        // A coin a contract's funding spent, which the wallet lists no more
+        // once the spend is in a block, keeps its line: the journal has its
+        // block (here, another output of the transaction of the coin found).
+        let spent = bitcoin::OutPoint::new(coins[0].outpoint.txid, 7);
+        let gone = licash_mobile::history::funding_coins(&wallet, &[(spent, 40_000)]).unwrap();
+        assert_eq!(gone, vec![(spent, 40_000, 20)]);
+        let unknown = bitcoin::OutPoint::new(bitcoin::Txid::from_byte_array([9; 32]), 0);
+        let none = licash_mobile::history::funding_coins(&wallet, &[(unknown, 1)]);
+        assert!(none.unwrap().is_empty());
         // Nothing is found twice.
         let again = scan(&wallet, &chain, Some(5), SCAN_BATCH).await.unwrap();
         assert_eq!(again.found, 0);

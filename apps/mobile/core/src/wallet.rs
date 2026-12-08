@@ -1413,6 +1413,7 @@ impl Wallet {
             contracts: self.contract_activities()?,
             code_lines: self.code_lines()?,
             funded,
+            deposits: self.deposit_coins()?,
             refund_found: &refund_found,
         };
         history::history(&self.wallet, parts)
@@ -1536,6 +1537,13 @@ impl Wallet {
             .collect();
         // And those of coins sent, which the history still shows.
         heights.extend(sending::coin_heights(self.wallet.path()));
+        // And those of coins that paid for contracts' fundings.
+        let deposits = self.deposit_coins()?;
+        heights.extend(
+            history::funding_coins(&self.wallet, &deposits)?
+                .into_iter()
+                .map(|(.., height)| height),
+        );
         heights.sort_unstable();
         heights.dedup();
         let mut times = self.times.lock().unwrap_or_else(PoisonError::into_inner);

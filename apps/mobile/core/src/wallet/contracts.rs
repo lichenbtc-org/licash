@@ -23,8 +23,10 @@ use licash_contracts::holder::Ask;
 use licash_contracts::holder::{self, Fate, Phase};
 use licash_wallet::Transport;
 
+use super::stats::Held;
 #[cfg(feature = "native")]
 use super::Wallet;
+use crate::history::issued_receipts;
 #[cfg(feature = "native")]
 use crate::{chain::Chain, ChainSource, Details};
 use crate::{
@@ -378,7 +380,55 @@ impl Wallet {
     /// Every contract, as a line of the history ([`activity`]).
     pub(super) fn contract_activities(&self) -> Result<Vec<Activity>, LicashError> {
         let all = holder::list(self.wallet.path()).map_err(failed)?;
-        Ok(all.iter().map(activity).collect())
+        let reserves = holder::reserves(self.wallet.path(), &all).map_err(failed)?;
+        Ok(all
+            .iter()
+            .map(|c| activity(c, reserves.get(&c.id).copied()))
+            .collect())
+    }
+
+    /// What the contracts hold of her money besides her coins and notes, for
+    /// the balance's past to count ([`held`]); `time_of` tells the time of
+    /// the block at a height.
+    pub(super) fn held_in_contracts(
+        &self,
+        time_of: &dyn Fn(u32) -> Option<i64>,
+    ) -> Result<Vec<Held>, LicashError> {
+        let all = holder::list(self.wallet.path()).map_err(failed)?;
+        if all.is_empty() {
+            return Ok(Vec::new());
+        }
+        let reserves = holder::reserves(self.wallet.path(), &all).map_err(failed)?;
+        let receipts: Vec<Activity> = (self.wallet.receipts()?.iter())
+            .map(|r| crate::history::received_activity(r, None))
+            .collect();
+        // The transactions that paid her back as a contract closed, with
+        // the block each is in.
+        let recovered = holder::recovery::recoveries(self.wallet.path()).map_err(failed)?;
+        let journal = self.wallet.journal()?;
+        let returned_at = |c: &holder::Contract| {
+            let by_recovery = recovered.iter().filter(|r| r.id == c.id);
+            let by_recovery = by_recovery.flat_map(|r| [r.fold, r.payout, r.sweep]);
+            let paid: Vec<Txid> = c.folded.into_iter().chain(by_recovery.flatten()).collect();
+            let coins = journal.coins.iter().filter(|j| paid.contains(&j.txid));
+            coins.filter_map(|j| time_of(j.height)).min()
+        };
+        Ok(held(
+            &all,
+            self.tip(),
+            &reserves,
+            receipts,
+            &returned_at,
+            time_of,
+        ))
+    }
+
+    /// The coins that paid for the fundings of contracts, with their
+    /// values: the contracts' own records say them for good, while the
+    /// wallet lists a coin only until its spend is in a block.
+    pub(super) fn deposit_coins(&self) -> Result<Vec<(OutPoint, u64)>, LicashError> {
+        let all = holder::list(self.wallet.path()).map_err(failed)?;
+        Ok(deposit_coins(&all))
     }
 
     /// More of the line of the history of the contract `id`, if any.
@@ -676,7 +726,9 @@ pub fn contracted_balance<T: Transport>(
     if !all.is_empty() {
         let covered = holder::coverage(wallet, wallet.path(), &all, tip).map_err(failed)?;
         contracted(balance, &all, covered.values().sum(), tip, reserved);
-        let paying: Vec<Txid> = reserved.iter().map(|(by, _)| *by).collect();
+        let spent_in_block =
+            |coin: &OutPoint| wallet.silent_spent_at(coin).ok().flatten().is_some();
+        let paying = paying_fundings(&all, reserved, spent_in_block);
         balance.reserved = holder::reserved(wallet.path(), &all, tip, &paying).map_err(failed)?;
     }
     Ok(())
@@ -896,6 +948,27 @@ fn contracted(
     }
 }
 
+/// The fundings of `contracts` whose price has left her wallet, short of
+/// buried ones, which their fate tells: those her wallet's spends in no block
+/// yet are (`reserved`), and those whose coin `spent_in_block` finds spent in
+/// a block, which the wallet lists no more. Her reserve is held from either
+/// ([`holder::reserved`]), so that her balance's total does not fall while F
+/// waits in a block, nor rise once it is buried.
+fn paying_fundings(
+    contracts: &[holder::Contract],
+    reserved: &[(Txid, u64)],
+    spent_in_block: impl Fn(&OutPoint) -> bool,
+) -> Vec<Txid> {
+    let mut paying: Vec<Txid> = reserved.iter().map(|(by, _)| *by).collect();
+    for c in contracts.iter().filter(|c| c.abandoned.is_none()) {
+        let Some(funding) = c.funding else { continue };
+        if c.fate != Some(Fate::Live) && !paying.contains(&funding) && spent_in_block(&c.deposit) {
+            paying.push(funding);
+        }
+    }
+    paying
+}
+
 /// Whether the hub is yet to issue `c`'s funded notes, which her recovery
 /// would claim: F seen in a block, her part funded, not received, and the
 /// contract neither over nor forced closed, nor past its assertion deadline.
@@ -929,6 +1002,71 @@ fn returned(
     by
 }
 
+/// What `contracts` hold of her money at `tip` that is neither a coin nor
+/// a note, for the balance's past to count as the balance counts it now:
+/// her reserve in each (`reserves`, by id) until it is over, and her funded
+/// part until the hub's notes of it came (the earliest of `receipts`, her
+/// receipts as lines, as [`issued_receipts`] picks it) or, if they are
+/// not to come, until it ends. `returned_at` tells when a contract paid
+/// her back on Bitcoin as it closed; `time_of` the time of the block at a
+/// height.
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
+fn held(
+    contracts: &[holder::Contract],
+    tip: u32,
+    reserves: &HashMap<[u8; 32], u64>,
+    mut receipts: Vec<Activity>,
+    returned_at: &dyn Fn(&holder::Contract) -> Option<i64>,
+    time_of: &dyn Fn(u32) -> Option<i64>,
+) -> Vec<Held> {
+    let mut held = Vec::new();
+    // The oldest first, as each takes the earliest receipt of its amount.
+    let mut signed: Vec<&holder::Contract> = (contracts.iter())
+        .filter(|c| c.funding.is_some() && c.abandoned.is_none() && c.fate != Some(Fate::Dead))
+        .collect();
+    signed.sort_by_key(|c| c.created_at);
+    for c in signed {
+        let ended = returned_at(c).or_else(|| {
+            let over = c.over(tip) || c.forced;
+            over.then(|| time_of(c.close_height)).flatten()
+        });
+        let funded_until = if c.funded_received {
+            let one = [(c.hub.as_str(), c.funded, c.created_at)];
+            let taken = issued_receipts(&receipts, one);
+            let at = receipts
+                .iter()
+                .find(|a| taken.contains(&a.id))
+                .and_then(|a| a.at);
+            receipts.retain(|a| !taken.contains(&a.id));
+            // Unknown when they came: not held at all.
+            Some(at.unwrap_or(0))
+        } else if owes_funded_notes(c, tip) {
+            None
+        } else {
+            Some(ended.unwrap_or(0))
+        };
+        held.push(Held {
+            coin: (c.deposit.txid, c.value),
+            reserve: reserves.get(&c.id).copied().unwrap_or(0),
+            reserve_until: ended,
+            funded: c.funded,
+            funded_until,
+        });
+    }
+    held
+}
+
+/// The coins that paid for the fundings of `contracts`, with their values:
+/// of those signed, not given up, nor with a funding that can never
+/// confirm (whose coin was spent otherwise, and has its own line).
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
+fn deposit_coins(contracts: &[holder::Contract]) -> Vec<(OutPoint, u64)> {
+    let paid = contracts
+        .iter()
+        .filter(|c| c.funding.is_some() && c.abandoned.is_none() && c.fate != Some(Fate::Dead));
+    paid.map(|c| (c.deposit, c.value)).collect()
+}
+
 fn hex(id: &[u8; 32]) -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -939,9 +1077,11 @@ const DEAD: &str = "its funding can never confirm: its coin was spent otherwise"
 /// `c` as a line of the history from the start of its opening: under way
 /// while opened, then until its funding is in a block, when it has paid
 /// its price; failed if given up short of signing it, saying why, or if
-/// its funding can never confirm.
+/// its funding can never confirm. Its amount is what it cost: its price
+/// less her `reserve`, which stays hers; all of it if the reserve is not
+/// known.
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
-fn activity(c: &holder::Contract) -> Activity {
+fn activity(c: &holder::Contract, reserve: Option<u64>) -> Activity {
     let state = match (&c.abandoned, c.fate) {
         (Some(_), _) | (None, Some(Fate::Dead)) => State::Failed,
         (None, Some(Fate::Live)) if c.phase == Phase::Funded => State::Done,
@@ -956,7 +1096,7 @@ fn activity(c: &holder::Contract) -> Activity {
         id: hex(&c.id),
         kind: Kind::Contract,
         state,
-        amount_msat: crate::onchain_msat(c.price),
+        amount_msat: crate::onchain_msat(cost(c.price, reserve)),
         fee_msat: 0,
         detail,
         at: Some(c.created_at),
@@ -964,6 +1104,13 @@ fn activity(c: &holder::Contract) -> Activity {
         from: None,
         code: None,
     }
+}
+
+/// What a contract of `price` costs, in sat: its price less her `reserve`,
+/// which is hers still. All of it if the reserve is not known.
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
+pub fn cost(price: u64, reserve: Option<u64>) -> u64 {
+    price - reserve.unwrap_or(0).min(price)
 }
 
 /// What an opening at `phase` waits on: what follows the last step done.
@@ -1307,7 +1454,7 @@ mod tests {
     #[test]
     fn contracts_are_in_the_history_from_their_opening_done_once_confirmed() {
         // Being opened: under way, at its hub, from its start.
-        let opening = activity(&contract(1, Phase::Consented, None));
+        let opening = activity(&contract(1, Phase::Consented, None), None);
         assert_eq!(
             (opening.kind, opening.state, opening.detail.as_str()),
             (Kind::Contract, State::Pending, HUB)
@@ -1319,15 +1466,15 @@ mod tests {
         // Given up short of signing: failed, saying why.
         let mut refused = contract(2, Phase::Chosen, None);
         refused.abandoned = Some("refused".into());
-        let refused = activity(&refused);
+        let refused = activity(&refused, None);
         assert_eq!(
             (refused.state, refused.detail.as_str()),
             (State::Failed, "refused")
         );
         // Not done before its funding is signed, whatever its fate says.
-        let early = activity(&contract(4, Phase::Signing, Some(Fate::Live)));
+        let early = activity(&contract(4, Phase::Signing, Some(Fate::Live)), None);
         assert_eq!(early.state, State::Pending);
-        let line = |fate| activity(&contract(3, Phase::Funded, fate));
+        let line = |fate| activity(&contract(3, Phase::Funded, fate), None);
         let confirming = line(None);
         assert_eq!(
             (confirming.kind, confirming.state, confirming.amount_msat),
@@ -1499,6 +1646,186 @@ mod tests {
         assert_eq!(opening_of(live(), assert_height - 1, false).1, 30_000);
         assert_eq!(opening_of(live(), assert_height, false).1, 0);
         assert_eq!(opening_of(live(), close_height, false).1, 0);
+    }
+
+    /// A contract as the owner of a 100,000 sat coin opened one: the hub's
+    /// fee 10,000 and interest, her reserve 25,000, the rest of the coin hers.
+    fn opened_from_a_coin(fate: Option<Fate>) -> holder::Contract {
+        holder::Contract {
+            deposit: OutPoint::new(Txid::from_byte_array([7; 32]), 0),
+            value: 100_000,
+            price: 35_489,
+            funded: 64_511,
+            ..contract(1, Phase::Funded, fate)
+        }
+    }
+
+    /// What the contract's line says it cost: its price less her reserve,
+    /// which is hers still, all of it where the reserve is not known.
+    #[test]
+    fn a_contracts_line_is_what_it_cost_without_her_reserve() {
+        let c = opened_from_a_coin(Some(Fate::Live));
+        assert_eq!(activity(&c, Some(25_000)).amount_msat, 10_489_000);
+        assert_eq!(activity(&c, None).amount_msat, 35_489_000);
+        // A reserve above the price is no negative cost.
+        assert_eq!(activity(&c, Some(40_000)).amount_msat, 0);
+        assert_eq!(cost(35_489, Some(25_000)), 10_489);
+    }
+
+    /// The total of her balance, in sat, as the apps add it up, with her
+    /// reserve counted as `holds_reserve` says.
+    fn total(c: &holder::Contract, tip: u32, pending: bool, spent_in_block: bool) -> u64 {
+        let f = c.funding.unwrap();
+        let reserved: Vec<(Txid, u64)> = if pending { vec![(f, 100_000)] } else { vec![] };
+        let mut balance = Balance {
+            moving: if pending { 100_000 } else { 0 },
+            notes_msat: if c.funded_received {
+                c.funded * 1_000
+            } else {
+                0
+            },
+            ..Balance::default()
+        };
+        contracted(&mut balance, std::slice::from_ref(c), 0, tip, &reserved);
+        let paying = paying_fundings(std::slice::from_ref(c), &reserved, |_| spent_in_block);
+        let held = holder::holds_reserve(c, tip, &HashSet::new(), &paying);
+        let reserve = if held { 25_000 } else { 0 };
+        balance.notes_msat / 1_000 + balance.onchain + balance.moving + balance.opening + reserve
+    }
+
+    /// The balance does not move while a contract opens (her coin's cost
+    /// aside, paid once F is signed): 89,511 sat from F in the mempool, in a
+    /// block and buried, until the notes of her part arrive.
+    #[test]
+    fn the_total_is_the_same_from_the_signing_of_a_contract_to_its_live_notes() {
+        let tip = 100;
+        // F in the mempool, her coin spent by it.
+        assert_eq!(total(&opened_from_a_coin(None), tip, true, false), 89_511);
+        assert_eq!(
+            total(&opened_from_a_coin(Some(Fate::Open)), tip, true, false),
+            89_511
+        );
+        // F in a block, not buried: the wallet lists her coin no more.
+        let open = opened_from_a_coin(Some(Fate::Open));
+        assert_eq!(total(&open, tip, false, true), 89_511);
+        // Buried, her part not issued yet.
+        let live = opened_from_a_coin(Some(Fate::Live));
+        assert_eq!(total(&live, tip, false, true), 89_511);
+        // Her part issued: notes, with the reserve.
+        let received = holder::Contract {
+            funded_received: true,
+            ..live
+        };
+        assert_eq!(total(&received, tip, false, true), 89_511);
+        // Without what finds F in a block, her reserve would be left out
+        // until F is buried.
+        assert_eq!(total(&open, tip, false, false), 64_511);
+    }
+
+    #[test]
+    fn a_funding_in_a_block_is_paying_unless_buried_or_given_up() {
+        let signed = opened_from_a_coin(Some(Fate::Open));
+        let f = signed.funding.unwrap();
+        let live = holder::Contract {
+            fate: Some(Fate::Live),
+            ..contract(2, Phase::Funded, Some(Fate::Live))
+        };
+        let given_up = holder::Contract {
+            abandoned: Some("refused".into()),
+            ..contract(3, Phase::Funded, None)
+        };
+        let all = [signed, live, given_up];
+        assert!(paying_fundings(&all, &[], |_| false).is_empty());
+        assert_eq!(paying_fundings(&all, &[], |_| true), vec![f]);
+        // In the mempool too, once.
+        assert_eq!(paying_fundings(&all, &[(f, 1)], |_| true), vec![f]);
+    }
+
+    #[test]
+    fn the_coins_paying_for_fundings_are_those_of_contracts_signed_and_not_given_up() {
+        let signed = opened_from_a_coin(Some(Fate::Live));
+        let unsigned = contract(2, Phase::Consented, None);
+        let dead = holder::Contract {
+            fate: Some(Fate::Dead),
+            ..contract(3, Phase::Funded, Some(Fate::Live))
+        };
+        let given_up = holder::Contract {
+            abandoned: Some("refused".into()),
+            ..contract(4, Phase::Funded, None)
+        };
+        let coins = deposit_coins(&[signed.clone(), unsigned, dead, given_up]);
+        assert_eq!(coins, vec![(signed.deposit, 100_000)]);
+    }
+
+    /// Her reserve is held from the end of the coin until the contract is
+    /// over, her funded part until the hub's notes of it came.
+    #[test]
+    fn a_contract_holds_her_reserve_and_funded_part_apart_from_coins_and_notes() {
+        let c = holder::Contract {
+            created_at: 100,
+            funded_received: true,
+            ..opened_from_a_coin(Some(Fate::Live))
+        };
+        let reserves = HashMap::from([(c.id, 25_000)]);
+        let receipt = |id: &str, at| Activity {
+            id: id.into(),
+            kind: Kind::Received,
+            state: State::Done,
+            amount_msat: 64_511_000,
+            fee_msat: 0,
+            detail: HUB.into(),
+            at: Some(at),
+            memo: None,
+            from: None,
+            code: None,
+        };
+        let receipts = vec![
+            receipt("later", 700),
+            receipt("first", 500),
+            receipt("old", 50),
+        ];
+        let never = |_: &holder::Contract| None;
+        let times = |height: u32| Some(i64::from(height) * 10);
+        let all = std::slice::from_ref(&c);
+        let got = held(all, 100, &reserves, receipts.clone(), &never, &times);
+        let coin = (c.deposit.txid, 100_000);
+        let expected = Held {
+            coin,
+            reserve: 25_000,
+            reserve_until: None,
+            funded: 64_511,
+            funded_until: Some(500),
+        };
+        assert_eq!(got, vec![expected.clone()]);
+        // Not yet issued: held until it is, which it is owed to be.
+        let waiting = holder::Contract {
+            funded_received: false,
+            ..c.clone()
+        };
+        let got = held(
+            std::slice::from_ref(&waiting),
+            100,
+            &reserves,
+            receipts.clone(),
+            &never,
+            &times,
+        );
+        assert_eq!(got[0].funded_until, None);
+        // Closed early: its reserve ended when its money came back, and
+        // what it owes her no more.
+        let paid = |_: &holder::Contract| Some(900);
+        let folded = holder::Contract {
+            folded: Some(Txid::from_byte_array([9; 32])),
+            ..waiting
+        };
+        let got = held(&[folded], 100, &reserves, receipts, &paid, &times);
+        assert_eq!(
+            (got[0].reserve_until, got[0].funded_until),
+            (Some(900), Some(900))
+        );
+        // Not signed, or never to confirm: nothing held.
+        let unsigned = contract(2, Phase::Consented, None);
+        assert!(held(&[unsigned], 100, &reserves, vec![], &never, &times).is_empty());
     }
 
     fn range() -> licash_api::ContractRange {

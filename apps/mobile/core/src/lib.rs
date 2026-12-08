@@ -1419,8 +1419,10 @@ pub enum Kind {
     Invoice,
     /// Notes paid out to an address on Bitcoin, through a swap provider.
     Payout,
-    /// A recovery contract opened at a hub: its price, paid on Bitcoin
-    /// from a coin of the wallet's, the rest back to it.
+    /// A recovery contract opened at a hub: what it cost, paid on Bitcoin
+    /// from a coin of the wallet's, its price less her reserve, which stays
+    /// hers (the whole price if the reserve cannot be told); the rest of
+    /// the coin comes back to her.
     Contract,
     /// Notes moved from one of the wallet's hubs to another, through a
     /// swap provider: `amount` reaching the other hub, `fee` on top.
@@ -1429,6 +1431,8 @@ pub enum Kind {
     Optimized,
     /// Her part of the coin a recovery contract took, issued to her as
     /// notes at its hub once its funding confirmed: a receipt, by its id.
+    /// No longer a line of the history, which tells it in its contract's
+    /// (see [`Contract::funded`]): kept for apps that read older answers.
     Funded,
     /// What a recovery contract gave back on Bitcoin as it closed (its
     /// reserve, and any notes it recovered): a coin of the wallet's, by

@@ -36,8 +36,8 @@ use crate::{onchain_msat, Activity, Kind, LicashError, State};
 pub struct StatsParts<'a> {
     /// The history, as [`crate::history::history`] tells it.
     pub history: Vec<Activity>,
-    /// What each contract protects (its cap) and costs (its price), in sat,
-    /// by its id.
+    /// What each contract protects (its cap) and costs (its price less her
+    /// reserve, which comes back), in sat, by its id.
     pub contracts: HashMap<String, (u64, u64)>,
     /// The transactions funding contracts, those signed.
     pub fundings: Vec<Txid>,
@@ -158,7 +158,8 @@ struct Records {
     deposits: HashMap<String, licash_wallet::Deposit>,
     /// Transactions of the wallet's own coins: spending a coin of its own.
     spends: HashSet<Txid>,
-    /// Contracts, by id: what each protects and costs, in sat.
+    /// Contracts, by id: what each protects and costs, in sat, her reserve
+    /// not counted in the cost.
     contracts: HashMap<String, (u64, u64)>,
     /// The ids of the receipts that are no payment to the wallet: the
     /// notes a swap brought it, and the notes a contract's hub issued it
@@ -220,13 +221,20 @@ pub fn stats<T: Transport>(
         own,
         ..records
     };
+    // A renewal, or notes made of the amounts a payment needs, is a line of
+    // the history as an optimization is, and an event of its own kind.
+    let hidden = hidden_sends(wallet, &records)?;
+    let hidden_ids: HashSet<String> = hidden.iter().map(|e| e.id.clone()).collect();
     let mut events = Vec::new();
     for line in history {
+        if line.kind == Kind::Optimized && hidden_ids.contains(&line.id) {
+            continue;
+        }
         if let Some(event) = line_event(&line, &records) {
             events.push(event);
         }
     }
-    events.extend(hidden_sends(wallet, &records)?);
+    events.extend(hidden);
     events.extend(coin_events(&records, fundings, time_of));
     let unlinks = records
         .journal
@@ -244,16 +252,36 @@ pub fn stats<T: Transport>(
     Ok(Stats { events, unlinks })
 }
 
+/// What a contract holds of the wallet's money that is neither a coin nor
+/// a note: her reserve, and her funded part until the hub issues it as
+/// notes. Both are counted from the moment the coin that paid for the
+/// contract's funding ends, as the balance counts them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    /// The transaction and the value, in sat, of that coin.
+    pub coin: (Txid, u64),
+    /// Her reserve, in sat, held until `reserve_until`: none if not told.
+    pub reserve: u64,
+    /// When the reserve ends, in seconds since 1970: none while held.
+    pub reserve_until: Option<i64>,
+    /// Her funded part, in sat, held until `funded_until`.
+    pub funded: u64,
+    /// When the funded part is notes (or is claimed): none while held.
+    pub funded_until: Option<i64>,
+}
+
 /// What the wallet held at each of `instants` (seconds since 1970),
 /// replayed from when its notes came and were spent and its coins were
 /// found and spent. A note counts from its arrival until what spent
 /// it ended; a coin from the time of its block until the block that
-/// spent it. A moment between a coin's spend and the notes it made is
-/// in neither: about, not exact. `time_of` tells the time of the block at
-/// a height, if it can be told.
+/// spent it; what `held` contracts keep of hers from the end of the coin
+/// that paid for them. A moment between a coin's spend and the notes it
+/// made is in neither: about, not exact. `time_of` tells the time of the
+/// block at a height, if it can be told.
 pub fn balance_over<T: Transport>(
     wallet: &licash_wallet::Wallet<T>,
     instants: Vec<i64>,
+    held: &[Held],
     time_of: &dyn Fn(u32) -> Option<i64>,
 ) -> Result<Vec<BalancePoint>, LicashError> {
     let journal = wallet.journal()?;
@@ -267,6 +295,18 @@ pub fn balance_over<T: Transport>(
             moved_at.insert(txid, *at);
         }
     }
+    Ok(replay(&journal, &moved_at, held, instants, time_of))
+}
+
+/// [`balance_over`] of what the wallet's records say: `moved_at` the time
+/// each coin's spend, a move to notes, was done.
+fn replay(
+    journal: &Journal,
+    moved_at: &HashMap<Txid, i64>,
+    held: &[Held],
+    instants: Vec<i64>,
+    time_of: &dyn Fn(u32) -> Option<i64>,
+) -> Vec<BalancePoint> {
     // Each coin from its block's time until the first of its spend's
     // block and its move's notes; one whose block's time is not known
     // is not placed.
@@ -282,8 +322,14 @@ pub fn balance_over<T: Transport>(
         }
         let until = spent.into_iter().chain(moved).min();
         coins.push((coin.value, from, until));
+        // What its contract holds of it, from the end of the coin.
+        let of = |h: &&Held| h.coin == (coin.txid, coin.value);
+        if let (Some(end), Some(h)) = (until, held.iter().find(of)) {
+            coins.push((h.reserve, end, h.reserve_until));
+            coins.push((h.funded, end, h.funded_until));
+        }
     }
-    Ok(instants
+    instants
         .into_iter()
         .map(|at| {
             let mut hubs: BTreeMap<&str, Msat> = BTreeMap::new();
@@ -313,11 +359,12 @@ pub fn balance_over<T: Transport>(
                     .collect(),
             }
         })
-        .collect())
+        .collect()
 }
 
-/// The payments to itself the history hides: renewals and notes paid
-/// for the amounts a payment needs. Each costs its hub's fee.
+/// The payments to itself that are lines of the history as optimizations
+/// are, but events of their own kind here: renewals and notes paid for the
+/// amounts a payment needs. Each costs its hub's fee.
 fn hidden_sends<T: Transport>(
     wallet: &licash_wallet::Wallet<T>,
     records: &Records,
@@ -401,7 +448,12 @@ impl Wallet {
         let contracts = self
             .contracts()?
             .iter()
-            .map(|c| (c.id.clone(), (c.cap, c.price)))
+            .map(|c| {
+                (
+                    c.id.clone(),
+                    (c.cap, super::contracts::cost(c.price, c.reserve)),
+                )
+            })
             .collect();
         let history = self.history()?;
         let fundings = self.fundings()?;
@@ -427,7 +479,8 @@ impl Wallet {
         chain: Arc<dyn ChainSource>,
     ) -> Result<Vec<BalancePoint>, LicashError> {
         let time_of = |height| self.block_time(chain.as_ref(), height);
-        balance_over(&self.wallet, instants, &time_of)
+        let held = self.held_in_contracts(&time_of)?;
+        balance_over(&self.wallet, instants, &held, &time_of)
     }
 }
 
@@ -561,12 +614,12 @@ fn line_event(line: &Activity, records: &Records) -> Option<StatEvent> {
         Kind::Contract => {
             event.flow = Flow::Protection;
             event.way = Way::Bitcoin;
-            // Its price is all that is known: the hub's fee and her
-            // reserve, which comes back, are not told apart.
-            let (cap, price) = records.contracts.get(&line.id).copied()?;
+            // What it cost is its price less her reserve, which comes back
+            // (all of the price where the reserve is not known).
+            let (cap, cost) = records.contracts.get(&line.id).copied()?;
             event.amount_msat = onchain_msat(cap);
             event.fee_msat = match line.state {
-                State::Done => onchain_msat(price),
+                State::Done => onchain_msat(cost),
                 _ => 0,
             };
         }
@@ -737,5 +790,76 @@ mod tests {
             &records,
         );
         assert_eq!(got.unwrap().flow, Flow::Received);
+    }
+
+    #[test]
+    fn a_contracts_fee_is_what_it_cost_not_its_price() {
+        let mut records = records();
+        // Her coin of 100,000 sat paid a price of 35,489, 25,000 of it her
+        // reserve: the caller says the cost, 10,489.
+        records.contracts.insert("c".into(), (1_000, 10_489));
+        let at = |state| {
+            let line = line("c", Kind::Contract, state, 10_489_000, 0, 1);
+            line_event(&line, &records).unwrap()
+        };
+        assert_eq!(at(State::Done).fee_msat, 10_489_000);
+        assert_eq!(at(State::Done).flow, Flow::Protection);
+        assert_eq!(at(State::Pending).fee_msat, 0);
+    }
+
+    /// The deposit of 100,000 sat, a contract of price 35,489 and reserve
+    /// 25,000 paid from it, her part (64,511) issued as notes later: the
+    /// balance falls by the cost once, never dips while it opens, and ends
+    /// where Home's total does.
+    #[test]
+    fn the_balance_replayed_keeps_a_contracts_reserve_and_funded_part_counted() {
+        use bitcoin::hashes::Hash as _;
+        use licash_wallet::{CoinSpan, NoteSpan};
+        let (deposit, funding) = (
+            Txid::from_byte_array([1; 32]),
+            Txid::from_byte_array([2; 32]),
+        );
+        let journal = Journal {
+            coins: vec![CoinSpan {
+                txid: deposit,
+                value: 100_000,
+                height: 10,
+                change: false,
+                spent_by: Some(funding),
+                spent_height: Some(11),
+            }],
+            notes: vec![NoteSpan {
+                hub: "http://hub".into(),
+                amount: Msat::from_msat(64_511_000),
+                added_at: 500,
+                spent_at: None,
+                gone_at: None,
+                unlinked_at: None,
+            }],
+            ..Journal::default()
+        };
+        let held = [Held {
+            coin: (deposit, 100_000),
+            reserve: 25_000,
+            reserve_until: None,
+            funded: 64_511,
+            funded_until: Some(500),
+        }];
+        let times = |height: u32| Some(i64::from(height) * 10);
+        let at = |held: &[Held]| {
+            let instants = vec![50, 105, 110, 300, 499, 500, 900];
+            let points = replay(&journal, &HashMap::new(), held, instants, &times);
+            points
+                .iter()
+                .map(|p| (p.licash_msat + p.bitcoin_msat) / 1_000)
+                .collect::<Vec<_>>()
+        };
+        // In sat: nothing, the deposit; then the cost is gone, and the rest
+        // stays.
+        let total = 89_511;
+        assert_eq!(at(&held), [0, 100_000, total, total, total, total, total]);
+        // As it was: the reserve and her part missing until the notes.
+        assert_eq!(at(&[])[2..5], [0, 0, 0]);
+        assert_eq!(at(&[])[6], 64_511);
     }
 }

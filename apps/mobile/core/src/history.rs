@@ -37,8 +37,13 @@ pub struct HistoryParts<'a> {
     /// ids of the payments they paid on to the wallet, not shown themselves.
     pub code_lines: (Vec<Activity>, HashSet<String>),
     /// Each contract whose funded part came back as notes: its hub, what
-    /// she funded and when it began ([`issued_receipts`]).
+    /// she funded and when it began ([`issued_receipts`]). Those notes are
+    /// no line of their own: their contract's line says them.
     pub funded: Vec<(String, u64, i64)>,
+    /// The coins contracts' fundings spent, with their values: each keeps
+    /// its line, as received, once its spend is in a block and the wallet
+    /// lists it no more ([`funding_coins`]).
+    pub deposits: Vec<(OutPoint, u64)>,
     /// Whether the refund `txid` made of a deposit was found in a block.
     pub refund_found: &'a dyn Fn(Txid) -> bool,
 }
@@ -62,8 +67,10 @@ pub fn history<T: Transport>(
     let mut history = Vec::new();
     let me = wallet.address();
     let notes = wallet.payment_notes()?;
-    // Exact-note normalization stays hidden. Explicit/background
-    // optimizations are visible, including their fee and progress.
+    // A payment to itself (an optimization, a renewal, notes of the exact
+    // amounts a payment needs) is a line of notes kept in shape, told
+    // apart from the rest by its payee: the apps show them in advanced
+    // mode only.
     // A bearer note is the line of the payment that made it; the payment
     // that swept one into the wallet is a receipt, marked as one.
     let bearers = wallet.bearers()?;
@@ -75,13 +82,9 @@ pub fn history<T: Transport>(
         .iter()
         .filter_map(|b| Some((b.swept.as_deref()?, b)))
         .collect();
-    let sends = wallet
-        .sends()?
-        .into_iter()
-        .filter(|s| s.payee != me || s.is_optimization(&me));
-    for sent in sends {
+    for sent in wallet.sends()? {
         let bearer = made.get(sent.id.as_str());
-        let kind = match (bearer, sent.is_optimization(&me)) {
+        let kind = match (bearer, sent.payee == me) {
             (Some(_), _) => Kind::Bearer,
             (None, true) => Kind::Optimized,
             (None, false) => Kind::Sent,
@@ -209,18 +212,46 @@ pub fn history<T: Transport>(
             code: None,
         });
     }
+    // The coin that paid a contract's funding: the wallet lists it no more
+    // once the spend is in a block, the contract's record keeps it.
+    let missing: Vec<(OutPoint, u64)> = (parts.deposits.iter().copied())
+        .filter(|(outpoint, _)| !history.iter().any(|a| a.id == outpoint.to_string()))
+        .collect();
+    for (coin, value, height) in funding_coins(wallet, &missing)? {
+        history.push(coin_line(coin, value, height, State::Done));
+    }
     // A payment an extra code took, rather than what it paid on.
     let (at_codes, swept) = parts.code_lines;
     history.retain(|a| a.kind != Kind::Received || !swept.contains(&a.id));
     history.extend(at_codes);
-    // Her part of a coin a contract took, back as notes: not a payment.
+    // Her part of a coin a contract took, back as notes: not a payment, and
+    // no line: its contract's line says it, her coin's the rest.
     let funded = parts.funded.iter().map(|(h, f, at)| (h.as_str(), *f, *at));
     let issued = issued_receipts(&history, funded);
-    for line in history.iter_mut().filter(|a| issued.contains(&a.id)) {
-        line.kind = Kind::Funded;
-    }
+    history.retain(|a| !issued.contains(&a.id));
     history.sort_by_key(|a| (a.at.is_some(), std::cmp::Reverse(a.at)));
     Ok(history)
+}
+
+/// Of `deposits`, the coins contracts' fundings spent, each with its value
+/// and block, as the wallet's journal found it: the coin is listed no more
+/// once its spend is in a block, but the journal keeps every coin found.
+/// One it never found is left out.
+pub fn funding_coins<T: Transport>(
+    wallet: &licash_wallet::Wallet<T>,
+    deposits: &[(OutPoint, u64)],
+) -> Result<Vec<(OutPoint, u64, u32)>, LicashError> {
+    if deposits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let journal = wallet.journal()?;
+    Ok(deposits
+        .iter()
+        .filter_map(|(outpoint, value)| {
+            let found = journal.coins.iter().find(|c| c.txid == outpoint.txid);
+            Some((*outpoint, *value, found?.height))
+        })
+        .collect())
 }
 
 /// The notes the line of the history of `kind` and `id` spent, and
@@ -428,10 +459,15 @@ pub fn details<T: Transport>(
             {
                 c.spending = None;
             }
-            let height = coin
-                .as_ref()
-                .map(|c| c.height)
-                .or(send.as_ref().map(|s| s.coin.2));
+            // Else the block the journal found it in: the coin a contract's
+            // funding spent, which the wallet lists no more.
+            let height = match (&coin, &send) {
+                (Some(c), _) => Some(c.height),
+                (None, Some(s)) => Some(s.coin.2),
+                (None, None) => funding_coins(wallet, &[(outpoint, 0)])?
+                    .first()
+                    .map(|(.., height)| *height),
+            };
             let tx = Onchain {
                 txid: outpoint.txid.to_string(),
                 fee: None,

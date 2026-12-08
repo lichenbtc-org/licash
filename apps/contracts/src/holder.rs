@@ -621,10 +621,11 @@ pub fn reserves(wallet_file: &Path, contracts: &[Contract]) -> Result<HashMap<[u
 /// Her reserves held in `contracts` of `wallet_file` at `tip`, in sat:
 /// hers, on Bitcoin in each, counted in her balance though not to spend
 /// until it ends. Held from when its price left her wallet (its funding
-/// buried, or among `paying`, her spends in no block yet) until it is
-/// over or a forced close of it is past giving up, which spends the
-/// reserve on its fees. Its return at the end, as notes or on Bitcoin,
-/// counts as they do. None of one whose terms this build does not read.
+/// buried, or among `paying`, the fundings her coins went into, in a block
+/// not yet buried or in none) until it is over or a forced close of it is
+/// past giving up, which spends the reserve on its fees. Its return at the
+/// end, as notes or on Bitcoin, counts as they do. None of one whose terms
+/// this build does not read.
 pub fn reserved(
     wallet_file: &Path,
     contracts: &[Contract],
@@ -645,7 +646,7 @@ pub fn reserved(
 
 /// Whether her reserve in `c` is held at `tip`, as [`reserved`] says,
 /// `spending` the contracts a forced close past giving up spends.
-fn holds_reserve(
+pub fn holds_reserve(
     c: &Contract,
     tip: u32,
     spending: &HashSet<[u8; 32]>,
