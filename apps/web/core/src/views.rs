@@ -6,7 +6,8 @@ use licash::spend::ChainProfile;
 use licash_wallet::{Msat, PaymentCode};
 
 pub use licash_mobile::{
-    Activity, Balance, Details, Kind, LicashError, NotesOf, PayoutQuote, Scanned, State,
+    Activity, Balance, Details, Kind, LicashError, NotesOf, PayoutQuote, PayoutRange, Scanned,
+    State,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

@@ -461,12 +461,15 @@ pub fn details<T: Transport>(
             }
             // Else the block the journal found it in: the coin a contract's
             // funding spent, which the wallet lists no more.
+            let mut contract = false;
             let height = match (&coin, &send) {
                 (Some(c), _) => Some(c.height),
                 (None, Some(s)) => Some(s.coin.2),
-                (None, None) => funding_coins(wallet, &[(outpoint, 0)])?
-                    .first()
-                    .map(|(.., height)| *height),
+                (None, None) => {
+                    let found = funding_coins(wallet, &[(outpoint, 0)])?;
+                    contract = !found.is_empty();
+                    found.first().map(|(.., height)| *height)
+                }
             };
             let tx = Onchain {
                 txid: outpoint.txid.to_string(),
@@ -480,6 +483,7 @@ pub fn details<T: Transport>(
                 change: coin.as_ref().is_some_and(|c| c.change),
                 moving: coin.and_then(|c| c.spending).map(|t| t.to_string()),
                 sent_by: send.map(|s| s.txid.to_string()),
+                contract,
             })
         }
     }

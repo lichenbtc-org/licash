@@ -64,6 +64,7 @@ import org.licash.core.LicashException
 import org.licash.core.LnurlPay
 import org.licash.core.PayQuote
 import org.licash.core.PayoutQuote
+import org.licash.core.PayoutRange
 import org.licash.core.Scanned
 import org.licash.core.SendableCoin
 import org.licash.core.State
@@ -79,7 +80,8 @@ import org.licash.wallet.msatFeeOf
 import org.licash.wallet.host
 import org.licash.wallet.noHub
 import org.licash.wallet.noPayout
-import org.licash.wallet.offeredInstead
+import org.licash.wallet.nearestAllowed
+import org.licash.wallet.payoutRangeSaid
 import org.licash.wallet.sat
 import org.licash.wallet.satToMsat
 import org.licash.wallet.share
@@ -134,8 +136,8 @@ private sealed interface Step {
     class Approve(val raised: FeesRaised, val again: () -> Unit) : Step
     data class Failed(val why: String, val title: String = "Couldn't pay") : Step
 
-    /** No provider pays out as much as asked: about `most` is offered instead. */
-    data class TooMuch(val why: String, val address: String, val most: ULong) : Step
+    /** The amount is outside what providers pay out: `range` said, `nearest` allowed offered instead. */
+    data class OutsideRange(val range: PayoutRange, val address: String, val nearest: ULong) : Step
     /** A note the hub of a payment would not carry: paid without it if the user says. */
     data class NoNote(val code: String, val amount: ULong?, val hub: String) : Step
 
@@ -273,9 +275,10 @@ fun Send(
         return engine.payoutQuote(address, amount, cashOut).fold(
             { Step.Payout(it, amount) },
             { e ->
-                // Too much for any provider: the most they pay out, if less, to send instead.
-                val most = if (noPayout(e)) offeredInstead(amount, engine.payoutMost(address, cashOut).getOrNull()) else null
-                most?.let { Step.TooMuch(explain(e), address, it) } ?: run {
+                // An amount outside what providers pay out: said with the range, the nearest allowed to send instead.
+                val range = if (noPayout(e)) engine.payoutRange(address, cashOut).getOrNull() else null
+                val nearest = nearestAllowed(amount, range)
+                if (range != null && nearest != null) Step.OutsideRange(range, address, nearest) else run {
                     // The coins held onchain can still be sent, one at a time, from Money, whatever stops Licash paying this address:
                     // no provider or no notes to pay it from, they are the way; too little in the balance, they are the other.
                     val coins = engine.sendableCoins().getOrDefault(emptyList()).size
@@ -679,14 +682,14 @@ fun Send(
                                 }
                             }
                             is Step.Adding -> Told("Adding ${msat(s.amount)}", ADDING, back)
-                            is Step.TooMuch -> Outcome(
+                            is Step.OutsideRange -> Outcome(
                                 Tone.ASK,
-                                "Can't send that much onchain",
-                                "${s.why}\n\nThe providers pay out about ${sat(s.most)} now.",
-                                detailTag = "too-much",
+                                "Can't send that amount onchain",
+                                payoutRangeSaid(s.range),
+                                detailTag = "outside-range",
                             ) {
-                                BigButton("Use ${sat(s.most)}", Modifier.fillMaxWidth().testTag("use-most")) {
-                                    quote(s.address, s.most)
+                                BigButton("Use ${sat(s.nearest)}", Modifier.fillMaxWidth().testTag("use-nearest")) {
+                                    quote(s.address, s.nearest)
                                 }
                                 Spacer(Modifier.height(12.dp))
                                 BigButton("Cancel", Modifier.fillMaxWidth().testTag("cancel"), quiet = true, onClick = back)

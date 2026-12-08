@@ -41,7 +41,7 @@ describe("the web wallet's payment details", () => {
   test("the core answers the calls of paying out to a Bitcoin address, named as the desktop host's", async () => {
     const dispatch = await Bun.file("../web/core/src/worker.rs").text();
     const host = await Bun.file("../desktop/host/src/lib.rs").text();
-    for (const call of ["payout_quote", "payout_offers", "payout_most", "pay_out"]) {
+    for (const call of ["payout_quote", "payout_offers", "payout_range", "pay_out"]) {
       expect(dispatch).toContain(`"${call}" `);
       expect(host).toContain(`"${call}" `);
     }

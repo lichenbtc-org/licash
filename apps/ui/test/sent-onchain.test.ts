@@ -51,6 +51,8 @@ describe("the coin that was sent, on its own line", () => {
     // Whatever else it says is as before.
     expect(statusOf(received, false, coin({}))).toBe("Yours, onchain");
     expect(statusOf(received, false, coin({ moving: "x" }))).toBe("Being added to your balance");
+    // The coin that paid for a contract is spent, not the wallet's.
+    expect(statusOf(received, false, coin({ contract: true }))).toBe("Spent on a contract");
   });
   test("its line stays what was received: done, with its amount", () => {
     expect(titleOf(received)).toBe("Onchain");

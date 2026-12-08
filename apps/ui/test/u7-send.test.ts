@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ADDING, RECEIVE_FIRST, addFirst, addable, explain, heldBack, lack, noHub, noPayout, notEnough, notesIn, offeredInstead, payingUpTo, plain } from "../src/send-logic";
+import { ADDING, RECEIVE_FIRST, addFirst, addable, explain, heldBack, lack, noHub, noPayout, notEnough, nearestAllowed, notesIn, payingUpTo, payoutRangeSaid, plain } from "../src/send-logic";
 import { balance } from "./fixtures";
 import type { Failure } from "../src/types";
 
@@ -9,7 +9,7 @@ const NO_HUB = "no hub it names is one trusted holding 2000 sat and the fee: pay
 
 describe("what the core says, in the app's words", () => {
   test("no provider pays an amount out", () => {
-    expect(plain(NO_PAYOUT)).toBe("No one can send 150,000 sat onchain right now. Try less, or later.");
+    expect(plain(NO_PAYOUT)).toBe("No one can send onchain right now. Try later.");
     expect(plain("no swap provider found moves 2500.5 sat from http://a to http://b now")).toBe("No one can move 2,500.5 sat between your hubs right now. Try less, or later.");
   });
 
@@ -28,7 +28,7 @@ describe("what the core says, in the app's words", () => {
   test("a balance too small is told what it lacks", () => {
     const f: Failure = { kind: "insufficient", needed_msat: 2_000_000, available_msat: 1_000_000, message: "x" };
     expect(explain(f)).toBe("Not enough: 2,000 sat needed, 1,000 sat available.");
-    expect(explain(invalid(NO_PAYOUT))).toContain("No one can send");
+    expect(explain(invalid(NO_PAYOUT))).toBe("No one can send onchain right now. Try later.");
   });
 
   test("failures are told apart by their reason, as Android does", () => {
@@ -41,15 +41,21 @@ describe("what the core says, in the app's words", () => {
   });
 });
 
-describe("too much onchain", () => {
-  test("the most is offered only if some and less than asked", () => {
-    expect(offeredInstead(100, 60)).toBe(60);
-    expect(offeredInstead(100, 100)).toBeNull();
-    expect(offeredInstead(100, 120)).toBeNull();
-    expect(offeredInstead(100, 0)).toBeNull();
-    expect(offeredInstead(100, null)).toBeNull();
-    // Cashing out all: nothing to compare with.
-    expect(offeredInstead(null, 60)).toBeNull();
+describe("an amount outside what providers pay out onchain", () => {
+  const range = { least: 38_400, most: 10_000_000 };
+  test("the range is said in plain words", () => {
+    expect(payoutRangeSaid(range)).toBe("Onchain sends here are 38,400 to 10,000,000 sat right now.");
+  });
+  test("below the least is raised to it, above the most lowered to it", () => {
+    expect(nearestAllowed(21_000, range)).toBe(38_400);
+    expect(nearestAllowed(20_000_000, range)).toBe(10_000_000);
+  });
+  test("within the range, all of it, or no range known: nothing to offer", () => {
+    expect(nearestAllowed(38_400, range)).toBeNull();
+    expect(nearestAllowed(10_000_000, range)).toBeNull();
+    expect(nearestAllowed(100_000, range)).toBeNull();
+    expect(nearestAllowed(null, range)).toBeNull();
+    expect(nearestAllowed(21_000, null)).toBeNull();
   });
 });
 

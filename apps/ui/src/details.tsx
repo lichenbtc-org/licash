@@ -65,7 +65,7 @@ export function statusOf(a: Activity, coming: boolean, d: Details | null, secs =
       return left > 0 ? `Confirming, about ${Math.max(1, Math.round((left * secs) / 60))} min` : "Almost there";
     }
     case "coin":
-      return d.sent_by ? "Sent onchain" : d.moving !== null ? "Being added to your balance" : "Yours, onchain";
+      return d.sent_by ? "Sent onchain" : d.moving !== null ? "Being added to your balance" : d.contract ? "Spent on a contract" : "Yours, onchain";
     case "sent_onchain":
       return done ? "Arrived" : `Sent. ${CONFIRMING}`;
     case "invoice":

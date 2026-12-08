@@ -1012,8 +1012,8 @@ impl Host {
                 w.payout_quote(address, amount, hub);
             "payout_offers" false (address: String, amount: Option<u64>, hub: Option<String>) =>
                 w.payout_offers(address, amount, hub);
-            "payout_most" false (address: String, hub: Option<String>) =>
-                w.payout_most(address, hub);
+            "payout_range" false (address: String, hub: Option<String>) =>
+                w.payout_range(address, hub);
             "pay_out" true (quote: PayoutQuote) => w.pay_out(quote);
 
             // Everyday: contacts, what the wallet holds and has done, hubs'

@@ -7,6 +7,7 @@ import org.licash.core.Activity
 import org.licash.core.Balance
 import org.licash.core.ChainException
 import org.licash.core.LicashException
+import org.licash.core.PayoutRange
 
 /** `12,345 sat`, commas between thousands: an amount in whole sat, as on Bitcoin. */
 fun sat(amount: ULong): String = "${digits(amount)} sat"
@@ -178,7 +179,7 @@ private val NO_ROOM = listOf(
  */
 internal fun plain(reason: String): String {
     fun amount(m: MatchResult) = msatOf(m.groupValues[1])?.let(::msat) ?: "${m.groupValues[1]} sat"
-    NO_PAYOUT.matchEntire(reason)?.let { return "No one can send ${amount(it)} onchain right now. Try less, or later." }
+    if (NO_PAYOUT.matches(reason)) return NO_PAYOUT_SAID
     NO_MOVE.matchEntire(reason)?.let { return "No one can move ${amount(it)} between your hubs right now. Try less, or later." }
     NO_SWAP.matchEntire(reason)?.let {
         return "Your money is at another hub than the payee's, and no one can move it there right now. Try later."
@@ -247,8 +248,19 @@ fun noPayout(e: Throwable): Boolean = e is LicashException.Invalid && NO_PAYOUT.
 /** Whether `e` says the wallet has no hub it trusts that holds notes: nothing in Licash to pay an address from. */
 fun noNotesHeld(e: Throwable): Boolean = e is LicashException.Invalid && e.reason == "no hub trusted holds notes"
 
-/** The most to offer instead of `asked`, none paying it out: `most`, if some and less. */
-fun offeredInstead(asked: ULong?, most: ULong?): ULong? = most?.takeIf { asked != null && it in 1uL until asked }
+/** Said when no one pays out, and the range they would is not known. */
+internal const val NO_PAYOUT_SAID = "No one can send onchain right now. Try later."
+
+/** What may be sent onchain now, said once an amount is outside it: the reason, and the range. */
+fun payoutRangeSaid(range: PayoutRange): String = "Onchain sends here are ${digits(range.least)} to ${sat(range.most)} right now."
+
+/** The amount nearest `asked` that `range` allows, if `asked` is outside it: raised to the least, or lowered to the most. None if all of it, or within. */
+fun nearestAllowed(asked: ULong?, range: PayoutRange?): ULong? = when {
+    asked == null || range == null -> null
+    asked < range.least -> range.least
+    asked > range.most -> range.most
+    else -> null
+}
 
 /** Whether `e` says no hub the code names holds the amount and its fee: the payer holds too little there. */
 fun noHub(e: Throwable): Boolean = e is LicashException.Invalid && NO_HUB.matches(e.reason)

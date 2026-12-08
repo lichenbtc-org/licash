@@ -1566,8 +1566,8 @@ async fn dispatch(method: &str, args: Value) -> Result<Value, Failure> {
             payouts::quote(w()?.as_ref(), &providers(), &address, amount, hub).await?;
         "payout_offers" false (address: String, amount: Option<u64>, hub: Option<String>) =>
             payouts::offers(w()?.as_ref(), &providers(), &address, amount, hub).await?;
-        "payout_most" false (address: String, hub: Option<String>) =>
-            payouts::most(w()?.as_ref(), &providers(), &address, hub).await?;
+        "payout_range" false (address: String, hub: Option<String>) =>
+            payouts::range(w()?.as_ref(), &providers(), &address, hub).await?;
         "pay_out" true (quote: PayoutQuote) => {
             // Its provider's coin is claimed through the chain source: none, nothing paid.
             chain_source()?;

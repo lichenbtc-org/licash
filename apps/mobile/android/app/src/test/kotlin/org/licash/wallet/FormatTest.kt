@@ -8,6 +8,7 @@ import org.junit.Test
 import org.licash.core.Activity
 import org.licash.core.Kind
 import org.licash.core.LicashException
+import org.licash.core.PayoutRange
 import org.licash.core.State
 
 class FormatTest {
@@ -148,7 +149,7 @@ class FormatTest {
     @Test
     fun no_provider_is_said_without_naming_providers() {
         assertEquals(
-            "No one can send 20,000 sat onchain right now. Try less, or later.",
+            "No one can send onchain right now. Try later.",
             plain("no swap provider found pays 20000 sat out on Bitcoin now"),
         )
         assertEquals(
@@ -168,14 +169,18 @@ class FormatTest {
     }
 
     @Test
-    fun the_most_providers_pay_out_is_offered_only_below_what_was_asked() {
-        assertTrue(noPayout(LicashException.Invalid("no swap provider found pays 20000 sat out on Bitcoin now")))
+    fun an_amount_outside_what_providers_pay_out_is_said_with_the_range_and_the_nearest_allowed() {
+        assertTrue(noPayout(LicashException.Invalid("no swap provider found pays 21000 sat out on Bitcoin now")))
         assertFalse(noPayout(LicashException.Invalid("not an address")))
-        assertEquals(15_000uL, offeredInstead(20_000uL, 15_000uL))
-        // Nothing asked (all of it), none found, or no less: nothing to offer.
-        assertNull(offeredInstead(null, 15_000uL))
-        assertNull(offeredInstead(20_000uL, null))
-        assertNull(offeredInstead(20_000uL, 20_000uL))
-        assertNull(offeredInstead(20_000uL, 0uL))
+        val range = PayoutRange(least = 38_400uL, most = 10_000_000uL)
+        assertEquals("Onchain sends here are 38,400 to 10,000,000 sat right now.", payoutRangeSaid(range))
+        // Below the least: raised to it. Above the most: lowered to it.
+        assertEquals(38_400uL, nearestAllowed(21_000uL, range))
+        assertEquals(10_000_000uL, nearestAllowed(20_000_000uL, range))
+        // Within it, all of it, or no range known: nothing to offer.
+        assertNull(nearestAllowed(38_400uL, range))
+        assertNull(nearestAllowed(10_000_000uL, range))
+        assertNull(nearestAllowed(null, range))
+        assertNull(nearestAllowed(21_000uL, null))
     }
 }

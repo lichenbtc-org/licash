@@ -52,6 +52,8 @@ class DetailsTest {
         // Else as before.
         assertEquals("Yours, onchain", status(received, false, Details.Coin(tx, 1u, false, null)))
         assertEquals("Being added to your balance", status(received, false, Details.Coin(tx, 1u, false, "x")))
+        // The coin that paid for a contract is spent, not the wallet's.
+        assertEquals("Spent on a contract", status(received, false, Details.Coin(tx, 1u, false, null, contract = true)))
         // It stays a line of what was received.
         assertEquals("Onchain", title(received, coming = false))
         assertFalse(paid(received))

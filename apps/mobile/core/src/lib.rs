@@ -1074,6 +1074,16 @@ pub struct PayoutQuote {
     pub depth: u32,
 }
 
+/// What a payout to an address may be right now, in sat reaching it, by
+/// the swap providers' own terms ([`Wallet::payout_range`]): from `least`
+/// to `most`, both paid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "native", derive(uniffi::Record))]
+pub struct PayoutRange {
+    pub least: u64,
+    pub most: u64,
+}
+
 /// What moving notes from one of the wallet's hubs to another costs
 /// through `provider` ([`Wallet::move_offers`]): `amount` reaching `to`,
 /// and `fee` on top, the provider's and `lock_fee`, the hub's at `from`.
@@ -1576,7 +1586,9 @@ pub enum Details {
     /// own, and `moving`, the transaction spending it, if one is; or
     /// `sent_by`, the id of the send ([`Kind::SentOnchain`]) that spent it,
     /// whole, to an address: then it is no longer the wallet's, and not
-    /// moving. Left out of the JSON where there is none, as before it was.
+    /// moving. Or `contract`: a coin the wallet lists no more, no send
+    /// spent, whose block its journal kept: a contract's funding paid with
+    /// it. Left out of the JSON where there is none, as before it was.
     Coin {
         tx: Onchain,
         vout: u32,
@@ -1585,6 +1597,9 @@ pub enum Details {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "native", uniffi(default = None))]
         sent_by: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(feature = "native", uniffi(default = false))]
+        contract: bool,
     },
 }
 

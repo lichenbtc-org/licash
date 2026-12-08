@@ -32,7 +32,7 @@ import {
   lack,
   noHub,
   noPayout,
-  offeredInstead,
+  nearestAllowed,
   payoutOffer,
   sendIntent,
   shortAddress,
@@ -41,7 +41,7 @@ import {
 } from "./send-logic";
 import { blockSeconds, blocksSpan } from "./vault-logic";
 import { raises } from "./settings-hubs";
-import { AddFirst, NothingYet, TooMuch, TypedAmount } from "./send-short";
+import { AddFirst, NothingYet, OutsideRange, TypedAmount } from "./send-short";
 import type {
   Activity,
   Balance,
@@ -58,6 +58,7 @@ import type {
   PayOffer,
   PayQuote,
   PayoutQuote,
+  PayoutRange,
   Scanned,
   SendableCoin,
 } from "./types";
@@ -73,7 +74,7 @@ type Step =
   /** Too little to pay with, and nothing held at all. */
   | { at: "nothing"; why: string }
   /** No provider pays out as much as asked: about `most` sat instead. */
-  | { at: "too-much"; why: string; address: string; most: number }
+  | { at: "outside-range"; range: PayoutRange; address: string; nearest: number }
   | { at: "code"; quote: PayQuote; amountMsat: number | null; provider?: string; through?: string }
   | { at: "invoice"; invoice: string; quote: InvoiceQuote }
   | { at: "address"; address: string }
@@ -273,9 +274,10 @@ export function Send() {
       quote = await core.call<PayoutQuote>("payout_quote", { address, amount: asked, hub: cashOut });
     } catch (e) {
       const failure = failureOf(e);
-      // Too much for any provider: the most they pay out, if less, to send instead.
-      const most = noPayout(failure) ? offeredInstead(asked, await core.call<number | null>("payout_most", { address, hub: cashOut }).catch(() => null)) : null;
-      if (most !== null) return setStep({ at: "too-much", why: explain(failure), address, most });
+      // An amount outside what providers pay out: said with the range, the nearest allowed to send instead.
+      const range = noPayout(failure) ? await core.call<PayoutRange | null>("payout_range", { address, hub: cashOut }).catch(() => null) : null;
+      const nearest = nearestAllowed(asked, range);
+      if (range !== null && nearest !== null) return setStep({ at: "outside-range", range, address, nearest });
       // The coins held onchain can still be sent, one at a time, from Money, whatever stops Licash paying this address.
       const coins = core.caps.onchain ? await core.call<SendableCoin[]>("sendable_coins").catch(() => []) : [];
       // Nothing in Licash to pay from, or no provider to pay it out: the coins are the way.
@@ -635,8 +637,8 @@ export function Send() {
       );
     case "nothing":
       return <NothingYet header={header} why={step.why} receive={() => router.replace({ page: "receive" })} cancel={back} />;
-    case "too-much":
-      return <TooMuch header={header} why={step.why} most={step.most} cancel={back} use={() => attempt(() => payoutStep(step.address, step.most, true))} />;
+    case "outside-range":
+      return <OutsideRange header={header} range={step.range} nearest={step.nearest} cancel={back} use={() => attempt(() => payoutStep(step.address, step.nearest, true))} />;
     case "ask":
       return (
         <main class="page" data-testid="send-ask">

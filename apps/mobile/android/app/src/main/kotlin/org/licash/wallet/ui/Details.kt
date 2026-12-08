@@ -297,6 +297,7 @@ internal fun status(
         is Details.Coin -> when {
             details.sentBy != null -> "Sent onchain"
             details.moving != null -> "Being added to your balance"
+            details.contract -> "Spent on a contract"
             else -> "Yours, onchain"
         }
         is Details.Invoice -> if (activity.state == State.DONE) "In your balance" else "Paid, arriving"

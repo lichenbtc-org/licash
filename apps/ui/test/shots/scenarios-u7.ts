@@ -1,5 +1,5 @@
 // Shot scenarios of U7: Send's typed amount with its fee, the too-little
-// steps (bitcoin to add first, nothing yet, adding), too much onchain, and
+// steps (bitcoin to add first, nothing yet, adding), an amount outside what is sent onchain, and
 // cashing out from a hub's page. Built on the answers of scenarios of
 // scenarios.ts, read when asked (a getter), not at load: that file loads this one.
 
@@ -110,19 +110,19 @@ export const scenariosU7: Record<string, Scenario> = {
     () => ({ scanned: code, balance: { ...balance, notes_msat: 0, onchain: 0 }, contract_offer: null, contracts: scenarios["vaults-page"]!.answers.contracts, pay_quote: insufficient(5_000_000, 1_000_000) }),
     quoted("outcome"),
   ),
-  "send-too-much": over(
+  "send-out-of-range": over(
     "details-sent",
     () => ({
       scanned: { type: "bitcoin", address: ADDRESS, amount: 150_000 },
       payout_quote: () => {
         throw { kind: "invalid", reason: noPayout, message: noPayout };
       },
-      payout_most: 60_000,
+      payout_range: { least: 38_400, most: 60_000 },
     }),
-    paste(ADDRESS, (p) => p.getByTestId("send-too-much").waitFor()),
+    paste(ADDRESS, (p) => p.getByTestId("send-outside-range").waitFor()),
   ),
-  // No payout_most to ask (the host lacks it): the failure is said as it is.
-  "send-too-much-unasked": over(
+  // No payout_range to ask (the host lacks it): the failure is said as it is.
+  "send-out-of-range-unasked": over(
     "details-sent",
     () => ({
       scanned: { type: "bitcoin", address: ADDRESS, amount: 150_000 },
@@ -133,7 +133,7 @@ export const scenariosU7: Record<string, Scenario> = {
     }),
     paste(ADDRESS, (p) => p.getByTestId("problem").waitFor()),
   ),
-  "send-too-much-use": over(
+  "send-out-of-range-use": over(
     "details-sent",
     () => ({
       scanned: { type: "bitcoin", address: ADDRESS, amount: 150_000 },
@@ -141,10 +141,10 @@ export const scenariosU7: Record<string, Scenario> = {
         if (args.amount === 150_000) throw { kind: "invalid", reason: noPayout, message: noPayout };
         return payoutQuote;
       },
-      payout_most: 60_000,
+      payout_range: { least: 38_400, most: 60_000 },
     }),
     paste(ADDRESS, async (p) => {
-      await p.getByTestId("use-most").click();
+      await p.getByTestId("use-nearest").click();
       await p.getByTestId("send-review").waitFor();
     }),
   ),

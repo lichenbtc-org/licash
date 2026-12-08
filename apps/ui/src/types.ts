@@ -286,6 +286,12 @@ export interface PayoutQuote {
   depth: number;
 }
 
+/** What a payout may be right now, in sat reaching its address: both ends paid out (`payout_range`). */
+export interface PayoutRange {
+  least: number;
+  most: number;
+}
+
 /** A call refused or failed: the wallet's error, tagged by kind. */
 export interface Failure {
   kind: string;
@@ -985,7 +991,7 @@ export type Details =
     }
   | { type: "contract"; hub: string; funding: string | null }
   /** `sent_by`: the transaction of the send that spent it, present only for a coin that was sent. */
-  | { type: "coin"; tx: Onchain; vout: number; change: boolean; moving: string | null; sent_by?: string }
+  | { type: "coin"; tx: Onchain; vout: number; change: boolean; moving: string | null; sent_by?: string; contract?: boolean }
   /** A coin sent whole to the address `to`: its transaction. */
   | { type: "sent_onchain"; to: string; tx: Onchain };
 

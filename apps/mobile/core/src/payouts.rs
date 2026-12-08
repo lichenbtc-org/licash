@@ -11,7 +11,10 @@ use bitcoin::FeeRate;
 use licash_api::swaps::Info;
 use licash_wallet::{payout_depth, Msat, Payout, PayoutState, Transport};
 
-use crate::{history::payout_activity, insufficient, onchain, Activity, LicashError, PayoutQuote};
+use crate::{
+    history::payout_activity, insufficient, onchain, Activity, LicashError, PayoutQuote,
+    PayoutRange,
+};
 
 /// The fee rate a claim confirms at soon, in sat/vB, as the app judges it
 /// knowing no estimates: a claim is budgeted at a few times this or the
@@ -114,22 +117,34 @@ pub fn held<T: Transport>(
         .ok_or_else(|| LicashError::invalid(format!("no hub trusted is {hub}")))
 }
 
-/// About the most a payout to `address` from `hub` pays out: the most of
-/// the providers saying `infos` of themselves, by their own terms, and no
-/// more than all the notes there pay. None if none pays out from there.
-pub fn most<T: Transport>(
+/// What a payout to `address` from `hub` may be: the least of the
+/// providers saying `infos` of themselves and the most, by their own terms,
+/// the most no more than all the notes there pay. None if none pays out from
+/// there, or the notes there pay less than the least.
+pub fn range<T: Transport>(
     wallet: &licash_wallet::Wallet<T>,
     infos: &[Info],
     hub: &str,
     address: &str,
-) -> Result<Option<u64>, LicashError> {
+) -> Result<Option<PayoutRange>, LicashError> {
     let held = all_but_fees(held(wallet, hub)?);
-    let mut most = None;
+    let address = address.trim();
+    let mut each = Vec::new();
     for info in infos {
-        let one = wallet.payout_most(info, hub, address.trim(), claim_rate())?;
-        most = most.max(one);
+        let least = wallet.payout_least(info, hub, address, claim_rate())?;
+        let most = wallet.payout_most(info, hub, address, claim_rate())?;
+        each.extend(least.zip(most));
     }
-    Ok(most.map(|m| m.min(held)).filter(|m| *m > 0))
+    Ok(span(&each, held))
+}
+
+/// The range from the least of the `each` providers' leasts to the most of
+/// their mosts, the most no more than `held`: none if none, or `held` pays
+/// less than the least.
+fn span(each: &[(u64, u64)], held: u64) -> Option<PayoutRange> {
+    let least = each.iter().map(|(least, _)| *least).min()?;
+    let most = each.iter().map(|(_, most)| *most).max()?.min(held);
+    (most > 0 && least <= most).then_some(PayoutRange { least, most })
 }
 
 /// The wallet's quote of `quote`, asked again, under a ticket of its own:
@@ -351,4 +366,28 @@ pub fn lock_fee<T: Transport>(
         .iter()
         .find(|l| &l.id == id)
         .map_or(Msat::ZERO, |l| l.fee))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_range_spans_the_providers_and_stops_at_what_the_notes_pay() {
+        let each = [(38_400, 10_000_000), (50_000, 20_000_000)];
+        let range = |held| span(&each, held);
+        let both = PayoutRange {
+            least: 38_400,
+            most: 20_000_000,
+        };
+        assert_eq!(range(30_000_000), Some(both));
+        // No more than all the notes pay.
+        let held = range(100_000).unwrap();
+        assert_eq!((held.least, held.most), (38_400, 100_000));
+        // Notes that pay less than the least pay nothing out.
+        assert_eq!(range(38_399), None);
+        assert_eq!(range(0), None);
+        // No provider pays out from there.
+        assert_eq!(span(&[], 30_000_000), None);
+    }
 }

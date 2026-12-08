@@ -63,7 +63,7 @@ pub async fn offers<T: Transport>(
         }
     }
     if offers.is_empty() {
-        // The message the page knows: it offers the most paid out instead.
+        // The message the page knows: it says the range paid out instead.
         return Err(shared::no_provider(asked.first).into());
     }
     Ok(offers)
@@ -81,14 +81,15 @@ pub async fn quote<T: Transport>(
     Ok(offers.into_iter().next().expect("some offers"))
 }
 
-/// About the most paid out to `address` from `hub`, else the hub holding the
-/// most, by the providers' own terms: none if none pays out from there.
-pub async fn most<T: Transport>(
+/// The least and the most paid out to `address` from `hub`, else the hub
+/// holding the most, by the providers' own terms: none if none pays out from
+/// there.
+pub async fn range<T: Transport>(
     wallet: &Wallet<T>,
     providers: &[String],
     address: &str,
     hub: Option<String>,
-) -> Result<Option<u64>, Failure> {
+) -> Result<Option<PayoutRange>, Failure> {
     let hub = shared::hub_of(wallet, hub)?;
     let mut infos = Vec::new();
     for provider in providers {
@@ -96,7 +97,7 @@ pub async fn most<T: Transport>(
             infos.push(info);
         }
     }
-    Ok(shared::most(wallet, &infos, &hub, address)?)
+    Ok(shared::range(wallet, &infos, &hub, address)?)
 }
 
 /// Pay out as `quote` says, costing at most its fee: the payout, under way
@@ -171,7 +172,7 @@ mod tests {
             offers(&wallet, &providers, address, None, None)
                 .await
                 .map(|_| ()),
-            most(&wallet, &providers, address, None).await.map(|_| ()),
+            range(&wallet, &providers, address, None).await.map(|_| ()),
         ] {
             let refused = refused.unwrap_err().json();
             assert_eq!(refused["kind"], "invalid");

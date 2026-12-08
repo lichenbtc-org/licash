@@ -2,9 +2,9 @@
 // hub's notes, paying a link), what a payout takes, how a block explorer is
 // linked. After Android's Send.kt; the words are Android's.
 
-import { msat, sat, shortHost } from "./format";
+import { digits, msat, sat, shortHost } from "./format";
 import { explorerChoice, explorerProblem, pageStore } from "./prefs";
-import type { Balance, Failure, Hub, LnurlPay, Network, PayoutQuote } from "./types";
+import type { Balance, Failure, Hub, LnurlPay, Network, PayoutQuote, PayoutRange } from "./types";
 
 /** What opens Send: a hub to cash out of, a payment link, this wallet's own address it pays. */
 export interface SendIntent {
@@ -140,7 +140,7 @@ const onchain = (reason: string): string => reason.replace(/\b(an? )?address on 
 export function plain(reason: string): string {
   const no = (re: RegExp) => re.exec(reason);
   let m = no(NO_PAYOUT);
-  if (m) return `No one can send ${said(m[1]!)} onchain right now. Try less, or later.`;
+  if (NO_PAYOUT.test(reason)) return NO_PAYOUT_SAID;
   m = no(NO_MOVE);
   if (m) return `No one can move ${said(m[1]!)} between your hubs right now. Try less, or later.`;
   if (NO_SWAP.test(reason)) return "Your money is at another hub than the payee's, and no one can move it there right now. Try later.";
@@ -168,9 +168,18 @@ export const noNotesHeld = (f: Failure): boolean => f.kind === "invalid" && reas
 /** Whether `f` says no hub the code names holds the amount and its fee: the payer holds too little there. */
 export const noHub = (f: Failure): boolean => f.kind === "invalid" && NO_HUB.test(reasonOf(f));
 
-/** The most to offer instead of `asked`, none paying it out: `most`, if some and less. */
-export const offeredInstead = (asked: number | null, most: number | null): number | null =>
-  most !== null && asked !== null && most >= 1 && most < asked ? most : null;
+/** Said when no one pays out, and the range they would is not known (Format.kt `NO_PAYOUT_SAID`). */
+export const NO_PAYOUT_SAID = "No one can send onchain right now. Try later.";
+
+/** What may be sent onchain now, said once an amount is outside it (Format.kt `payoutRangeSaid`). */
+export const payoutRangeSaid = (range: PayoutRange): string => `Onchain sends here are ${digits(range.least)} to ${sat(range.most)} right now.`;
+
+/** The amount nearest `asked` that `range` allows, if `asked` is outside it: raised to the least, or lowered to the most (Format.kt `nearestAllowed`). */
+export function nearestAllowed(asked: number | null, range: PayoutRange | null): number | null {
+  if (asked === null || range === null) return null;
+  if (asked < range.least) return range.least;
+  return asked > range.most ? range.most : null;
+}
 
 /** What a payment that finds too little to pay with is told to do about it. */
 export type Lack = "offer" | "bitcoin" | "nothing" | "other";

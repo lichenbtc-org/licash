@@ -93,6 +93,7 @@ import org.licash.core.PaidContractQuote
 import org.licash.core.PayOffer
 import org.licash.core.PayQuote
 import org.licash.core.PayoutQuote
+import org.licash.core.PayoutRange
 import org.licash.core.Recovery
 import org.licash.core.Scan
 import org.licash.core.Scanned
@@ -2042,8 +2043,8 @@ class Engine(context: Context) {
     suspend fun payoutQuote(address: String, amount: ULong?, hub: String? = null): Result<PayoutQuote> =
         io { local { it.payoutQuote(address, amount, hub) } }
 
-    /** About the most [payoutQuote] pays out to `address`, by the providers' own terms: none if none does. */
-    suspend fun payoutMost(address: String, hub: String?): Result<ULong?> = io { local { it.payoutMost(address, hub) } }
+    /** The least and the most [payoutQuote] pays out to `address`, by the providers' own terms: none if none does. */
+    suspend fun payoutRange(address: String, hub: String?): Result<PayoutRange?> = io { local { it.payoutRange(address, hub) } }
 
     /** The quotes of [payoutQuote] through every provider that pays it out. */
     suspend fun payoutOffers(address: String, amount: ULong?, hub: String?): Result<List<PayoutQuote>> =

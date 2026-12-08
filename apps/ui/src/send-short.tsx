@@ -9,10 +9,10 @@ import { breakdown } from "./fees";
 import { msat, msatOf, sat, shortHost } from "./format";
 import { Actions, AmountField, Button, Group, Line, More, Outcome } from "./parts";
 import { SEE_COINS } from "./coin-send-logic";
-import { RECEIVE_FIRST, addFirst, notEnough, payingUpTo } from "./send-logic";
+import { RECEIVE_FIRST, addFirst, notEnough, payingUpTo, payoutRangeSaid } from "./send-logic";
 import { OfferSheet } from "./choose";
 import { MoveCoinSheet } from "./coin-sheet";
-import type { Activity, ContractQuote, Hub, SendableCoin } from "./types";
+import type { Activity, ContractQuote, Hub, PayoutRange, SendableCoin } from "./types";
 
 /**
  * A code to pay in notes with no amount: one typed straight in. What paying
@@ -165,17 +165,17 @@ export function NothingYet(props: { header: preact.JSX.Element; why: string; rec
   );
 }
 
-/** No provider pays out as much as asked: about `most` is offered instead. */
-export function TooMuch(props: { header: preact.JSX.Element; why: string; most: number; use: () => Promise<void>; cancel: () => void }) {
+/** The amount is outside what providers pay out: `range` said, `nearest` allowed offered instead. */
+export function OutsideRange(props: { header: preact.JSX.Element; range: PayoutRange; nearest: number; use: () => Promise<void>; cancel: () => void }) {
   return (
-    <main class="page" data-testid="send-too-much">
+    <main class="page" data-testid="send-outside-range">
       {props.header}
-      <Outcome mark="ask" title="Can't send that much onchain" detail={
-          <p class="line-text pre" data-testid="too-much">
-          {`${props.why}\n\nThe providers pay out about ${sat(props.most)} now.`}
+      <Outcome mark="ask" title="Can't send that amount onchain" detail={
+          <p class="line-text pre" data-testid="outside-range">
+          {payoutRangeSaid(props.range)}
         </p>
         }>
-        <Button label={`Use ${sat(props.most)}`} onClick={props.use} testid="use-most" />
+        <Button label={`Use ${sat(props.nearest)}`} onClick={props.use} testid="use-nearest" />
         <Button label="Cancel" kind="quiet" onClick={props.cancel} testid="cancel" />
       </Outcome>
     </main>

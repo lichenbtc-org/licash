@@ -158,9 +158,11 @@ async fn quotes(
                 let any = (Msat::MAX, rate);
                 let found = payout_providers(wallet, &relays, &route, (from, to), amount, any);
                 let found = found.await?.into_iter().next();
-                let found = found.with_context(|| {
-                    format!("no provider announced pays {amount} sat out from {from}")
-                })?;
+                let Some(found) = found else {
+                    let announced = Provider::Announced(relays, route);
+                    let why = why_none(wallet, &announced, (from, to), rate).await;
+                    bail!("no provider announced pays {amount} sat out from {from}{why}");
+                };
                 let costs = found.quote.costs();
                 let what = format!(
                     "Paying {} sat to {to} through {} from {from} costs {} in fees",
@@ -191,15 +193,7 @@ pub(crate) async fn least(
     (from, to): (&str, &str),
     rate: FeeRate,
 ) -> anyhow::Result<Option<u64>> {
-    let infos = match provider {
-        Provider::At(url) => vec![wallet.provider_info(url).await?],
-        Provider::Announced(relays, route) => {
-            let relays = relays_or_hubs(wallet, relays.clone())?;
-            let announced = Announcements::default();
-            (announced.refresh(&relays, route, wallet.network().name())).await?;
-            announced.infos(wallet, &relays).await?
-        }
-    };
+    let infos = infos(wallet, provider).await?;
     let mut least = None;
     for info in &infos {
         if let Some(one) = wallet.payout_least(info, from, to, rate)? {
@@ -207,6 +201,63 @@ pub(crate) async fn least(
         }
     }
     Ok(least)
+}
+
+/// What `provider` pays out to `to` from notes at `from`, the claim
+/// budgeted at `rate`: the least and the most of those announced that pay
+/// out from there, by their own terms ([`Wallet::payout_least`],
+/// [`Wallet::payout_most`]). None if none does.
+pub(crate) async fn range(
+    wallet: &Wallet<Http>,
+    provider: &Provider,
+    (from, to): (&str, &str),
+    rate: FeeRate,
+) -> anyhow::Result<Option<(u64, u64)>> {
+    let mut range: Option<(u64, u64)> = None;
+    for info in &infos(wallet, provider).await? {
+        let least = wallet.payout_least(info, from, to, rate)?;
+        let most = wallet.payout_most(info, from, to, rate)?;
+        if let (Some(least), Some(most)) = (least, most) {
+            let (l, m) = range.unwrap_or((least, most));
+            range = Some((l.min(least), m.max(most)));
+        }
+    }
+    Ok(range)
+}
+
+/// The providers' info `provider` names: its own, or those announced.
+async fn infos(
+    wallet: &Wallet<Http>,
+    provider: &Provider,
+) -> anyhow::Result<Vec<licash_api::swaps::Info>> {
+    Ok(match provider {
+        Provider::At(url) => vec![wallet.provider_info(url).await?],
+        Provider::Announced(relays, route) => {
+            let relays = relays_or_hubs(wallet, relays.clone())?;
+            let announced = Announcements::default();
+            (announced.refresh(&relays, route, wallet.network().name())).await?;
+            announced.infos(wallet, &relays).await?
+        }
+    })
+}
+
+/// Why no provider pays out from `from` to `to`, in words: what
+/// they pay out now if some do, else that none does.
+async fn why_none(
+    wallet: &Wallet<Http>,
+    provider: &Provider,
+    (from, to): (&str, &str),
+    rate: FeeRate,
+) -> String {
+    // A failure to ask is no reason to say.
+    match range(wallet, provider, (from, to), rate).await {
+        Ok(Some((least, most))) => format!(
+            "; providers pay out {} to {} now",
+            say::grouped(least),
+            say::sat(most)
+        ),
+        _ => String::new(),
+    }
 }
 
 /// `relays`, or those the trusted hubs name if none: refused if neither.

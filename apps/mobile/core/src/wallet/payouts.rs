@@ -11,7 +11,7 @@ use crate::{
     chain::Chain,
     history::payout_activity,
     payouts::{self, claim_rate, max_fee, Asked},
-    Activity, ChainSource, LicashError, PayoutQuote,
+    Activity, ChainSource, LicashError, PayoutQuote, PayoutRange,
 };
 
 /// Payouts on Bitcoin.
@@ -36,21 +36,21 @@ impl Wallet {
         self.payout_offer(&asked, best)
     }
 
-    /// About the most [`Wallet::payout_quote`] pays out to `address` from
-    /// `hub`, else the hub trusted holding the most: the most of the swap
-    /// providers kept, by their own terms, and no more than all the notes
-    /// there pay. None if none kept pays out from there. Asked once none
-    /// pays an amount out, to offer the most instead.
-    pub fn payout_most(
+    /// What [`Wallet::payout_quote`] may pay out to `address` from `hub`,
+    /// else the hub trusted holding the most: the least and the most of the
+    /// swap providers kept, by their own terms, the most no more than all
+    /// the notes there pay. None if none kept pays out from there. Asked
+    /// once none pays an amount out, to say what would be.
+    pub fn payout_range(
         &self,
         address: String,
         hub: Option<String>,
-    ) -> Result<Option<u64>, LicashError> {
-        let _timed = crate::log::timed("payout_most");
+    ) -> Result<Option<PayoutRange>, LicashError> {
+        let _timed = crate::log::timed("payout_range");
         let hub = payouts::hub_of(&self.wallet, hub)?;
         let relays = hub_relays(&self.wallet)?;
         let infos = self.operation(self.announced.infos(&self.wallet, &relays))?;
-        payouts::most(&self.wallet, &infos, &hub, &address)
+        payouts::range(&self.wallet, &infos, &hub, &address)
     }
 
     /// The quotes of [`Wallet::payout_quote`] through each swap provider
