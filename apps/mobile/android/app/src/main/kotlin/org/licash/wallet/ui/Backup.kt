@@ -151,7 +151,7 @@ internal fun Phrase(engine: Engine, dismiss: () -> Unit) {
         val shown = words
         if (shown == null) {
             Say("Anyone with these words can take your money. Write them on paper and never share them.")
-            Say("They bring back your keys and onchain coins. Money in hubs needs the backup file.")
+            Say(BACKUP_BOTH)
             error?.let { Problem(it) }
             BigButton("Show words", Modifier.fillMaxWidth().testTag("show-words")) {
                 error = null

@@ -7,7 +7,7 @@ import { useState } from "preact/hooks";
 import { useAction } from "./action";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
 import { useAnswer, useCore, useHostState } from "./app";
-import { WORDS_NOT_VAULT } from "./backup-says";
+import { BACKUP_BOTH, WORDS_NOT_VAULT } from "./backup-says";
 import { PasswordFields, validPassword } from "./browser-controls";
 import { PickFile, canShare, readFile, saveFile, shareFile } from "./files";
 import { canReadFolder, chooseBackupFolder } from "./folder-read";
@@ -88,7 +88,7 @@ export function Phrase(props: { close: () => void }) {
       ) : (
         <>
           <Say text="Anyone with these words can take your money. Write them on paper and never share them." />
-          <Say text="They bring back your keys and onchain coins. Money in hubs needs the backup file." />
+          <Say text={BACKUP_BOTH(!!core.caps.backupFolder)} />
           {failure ? <Problem title="Couldn't show the words" failure={failure} /> : null}
           <Button
             label="Show words"

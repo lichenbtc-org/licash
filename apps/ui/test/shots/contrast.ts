@@ -41,7 +41,7 @@ interface Found {
 }
 
 /** What the view draws faint to say it is not available: a grayed button, a hub too full, a way that is closed, a network not yet, a step waiting. */
-const INACTIVE = ".button.grayed, .hub-card.faint, .closed-way, .net-chip.off, .catch-row.waiting";
+const INACTIVE = ".button.grayed, .hub-card.faint, .closed-way, .catch-row.waiting";
 
 /** In the page: the texts with too little contrast. */
 function lowContrast([asked, inactive]: [number, string]): Found[] {

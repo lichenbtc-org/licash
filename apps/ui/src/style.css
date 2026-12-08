@@ -3312,11 +3312,6 @@ body {
   color: var(--on-primary-c);
 }
 
-.net-chip.off {
-  opacity: 0.38;
-  cursor: default;
-}
-
 .net-chip:focus-within {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
