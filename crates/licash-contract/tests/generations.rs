@@ -21,11 +21,17 @@
 //!   statement input (`licash_hp::HubInput::to_bytes`), the journal
 //!   `licash_hp::check_on` decides it with and the chain program id it is chained on. Written by
 //!   crates/licash-hp/tests/statement.rs, which also has the guest's side.
-//! - `hub-state.bin` and `holder-state.bin` (graph 17 only): what
+//! - `hub-state.bin` and `holder-state.bin` (graphs 17 and 18): what
 //!   `opening::Hub::to_bytes` and `Holder::to_bytes` give of a funded
 //!   opening, as the hub's store (`openings.state`) and the holder's
 //!   (`contracts.state`) keep it, written by `write_generation_rows` in
 //!   `src/opening.rs`.
+//!
+//! Graph 18 (the Winternitz π1, no `equiv_b` leaf, no reserve of hers) names
+//! the program of the graphs before it, `PROGRAM`: its statement is checked
+//! natively here, as the program that decides it is not built yet. When it
+//! is, its id names the program of graph 18's Base, and this directory is
+//! written again once, before any build opens a contract of graph 18.
 //!
 //! Not frozen here:
 //! - The program binding of the stored states. A real state holds tens of
@@ -50,7 +56,7 @@ const PROGRAM: &str = "006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0
 
 /// Every generation frozen, by graph id (its directory is
 /// [`directory`]'s). Adding one is adding a line and a directory.
-const GENERATIONS: [u32; 2] = [16, 17];
+const GENERATIONS: [u32; 3] = [16, 17, 18];
 
 fn name(graph: u32) -> String {
     format!("base7-graph{graph}-{}", &PROGRAM[..8])
@@ -153,7 +159,7 @@ fn rebuild(graph: u32) -> (Base, Built, Vec<Vec<&'static str>>) {
         &array(one(&recorded, "holder_seed")),
         &array(one(&recorded, "opening_id")),
     );
-    let hub = HubKeys::from_secret(&array(one(&recorded, "hub_secret")));
+    let hub = HubKeys::for_graph(&array(one(&recorded, "hub_secret")), graph);
     let hmsg = values(&recorded, "hmsg")
         .iter()
         .map(|v| array(v[0]))
@@ -295,12 +301,26 @@ fn every_generations_statement_input_is_decided_as_recorded() {
 /// were written.
 const STATE_BASE_DIGEST: &str = "c21534d573736f6e8f293b52e647e0acfc21c5854d97774b6591fbaac2b81e05";
 
+/// The Base of the stored states of graph 18.
+const STATE_BASE_DIGEST_18: &str =
+    "13e24b4d29fb4d06126b76381db5f7adbdef29b400c8ed130fe09f2cf135812c";
+
 /// The states of a funded opening, as the stores keep them: this build reads
 /// each, and writes it as it was stored, byte for byte.
 #[test]
 fn the_stored_states_of_a_funded_graph_17_opening_are_read_and_written_as_stored() {
+    stored_states_are_read_and_written_as_stored(17, STATE_BASE_DIGEST);
+}
+
+/// Of graph 18 (the Winternitz π1, no reserve of hers): its Terms carry the
+/// hub's key for π1 of its kind, and its messages are of version 4.
+#[test]
+fn the_stored_states_of_a_funded_graph_18_opening_are_read_and_written_as_stored() {
+    stored_states_are_read_and_written_as_stored(18, STATE_BASE_DIGEST_18);
+}
+
+fn stored_states_are_read_and_written_as_stored(graph: u32, digest: &str) {
     use licash_contract::opening::{Context, Holder, Hub, HubPhase, Trust};
-    let graph = 17;
     let hub_bytes = read(graph, "hub-state.bin");
     let holder_bytes = read(graph, "holder-state.bin");
     let ctx = Context {
@@ -330,7 +350,7 @@ fn the_stored_states_of_a_funded_graph_17_opening_are_read_and_written_as_stored
     );
     assert_eq!(
         hex(&peeked.base.digest()),
-        STATE_BASE_DIGEST,
+        digest,
         "{}",
         live(graph, "its stored Base's digest")
     );
@@ -393,8 +413,9 @@ fn write_generation() {
         .parse()
         .unwrap();
     let id = [graph as u8; 32];
-    let mut parts = licash_contract::opening::testing::base(&id).parts().clone();
-    parts.graph.id = graph;
+    let mut parts = licash_contract::opening::testing::base_at(&id, graph)
+        .parts()
+        .clone();
     parts.recipe.program = array(PROGRAM);
     parts.recipe.setup = lichen_babe::sp1::setup_digest();
     let base = Base::new(parts).expect("a Base of the generation");
@@ -410,7 +431,7 @@ fn write_generation() {
     ];
     out.extend(hmsg.iter().map(|h| format!("hmsg {}", hex(h))));
     let holder = HolderKeys::derive(&[1; 32], &id).public();
-    let hub = HubKeys::from_secret(&[2; 32]).public();
+    let hub = HubKeys::for_graph(&[2; 32], graph).public();
     let babe = graph::build(&base, &holder, &hub, hmsg).unwrap();
     let set = babe
         .presign(OutPoint {
