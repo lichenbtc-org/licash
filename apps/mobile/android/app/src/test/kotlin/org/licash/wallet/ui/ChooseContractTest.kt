@@ -1,32 +1,30 @@
 package org.licash.wallet.ui
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.licash.core.ContractFit
 
 class ChooseContractTest {
     @Test
-    fun a_coin_paying_for_protection_says_where_it_goes() {
-        assertEquals(
-            "Your 50,000 sat: 10,000 sat cost, 14,700 sat into your balance to spend, 25,000 sat into it in " +
-                "reserve until the contract ends, and 300 sat left over pays the network fee. The opening fee " +
-                "is the same at any size, so a larger deposit puts more of it into your balance.",
-            coinSplit(50_000uL, 10_000uL, 25_000uL, 14_700uL),
-        )
-        // Nothing left over: no network fee said.
-        assertFalse(coinSplit(50_000uL, 10_000uL, 25_000uL, 15_000uL).contains("left over"))
+    fun durations_are_whole_days_within_the_range() {
+        assertEquals(432u, blocksAt(400f, 432u, 52_560u, 144u))
+        assertEquals(26_208u, blocksAt(26_250f, 432u, 52_560u, 144u))
+        assertEquals(26_352u, blocksAt(26_300f, 432u, 52_560u, 144u))
+        assertEquals(52_560u, blocksAt(52_560f, 432u, 52_560u, 144u))
+        assertEquals(1_000u, blocksAt(1_000f, 200u, 1_000u, 144u))
+        assertEquals(200u, blocksAt(-5f, 200u, 1_000u, 144u))
     }
 
     @Test
-    fun durations_are_whole_days_within_the_range() {
-        assertEquals(432u, blocksAt(400f, 432u, 52_560u))
-        assertEquals(26_208u, blocksAt(26_250f, 432u, 52_560u))
-        assertEquals(26_352u, blocksAt(26_300f, 432u, 52_560u))
-        assertEquals(52_560u, blocksAt(52_560f, 432u, 52_560u))
-        assertEquals(1_000u, blocksAt(1_000f, 200u, 1_000u))
-        assertEquals(200u, blocksAt(-5f, 200u, 1_000u))
+    fun a_day_is_as_many_blocks_as_the_network_makes() {
+        assertEquals(144u, blocksPerDay(600u))
+        assertEquals(2_880u, blocksPerDay(30u))
+        assertEquals(1u, blocksPerDay(0u).coerceAtMost(1u))
+        // Mutinynet: 35 days of 30 second blocks, snapped to whole days, not of 144 blocks.
+        assertEquals(2_880u * 3u, blocksAt(8_000f, 4_080u, 100_800u, 2_880u))
+        assertEquals(100_800u, blocksAt(1e9f, 4_080u, 100_800u, 2_880u))
+        assertEquals(4_080u, blocksAt(1_000f, 4_080u, 100_800u, 2_880u))
     }
 
     // A coin of 1,000,000 sat at a hub allowing 4 times the coin, as
@@ -40,8 +38,10 @@ class ChooseContractTest {
         val most = 4_000_000uL
         // Her part only, the hub adding nothing.
         assertEquals(970_000uL, intentFit(1_000_000uL, 0uL, Intent.PAY, most, ::fake)?.cap)
-        // Half again the coin: the hub funding the rest.
-        assertEquals(1_500_000uL, intentFit(1_000_000uL, 0uL, Intent.BOTH, most, ::fake)?.cap)
+        // Twice the coin: the hub funding the rest.
+        assertEquals(2_000_000uL, intentFit(1_000_000uL, 0uL, Intent.BOTH, most, ::fake)?.cap)
+        // The most it pays for.
+        assertEquals(most, intentFit(1_000_000uL, 0uL, Intent.RECEIVE, most, ::fake)?.cap)
         // Asked any cap: that one.
         assertEquals(2_345_678uL, fitFor(2_345_678uL, most, ::fake)?.cap)
         // Past the largest allowed: the largest.
@@ -55,8 +55,8 @@ class ChooseContractTest {
     @Test
     fun what_she_holds_at_the_hub_counts_toward_the_cover_suggested() {
         val most = 4_000_000uL
-        // A small coin, 400,000 sat held there unprotected: half again both.
-        assertEquals(1_050_000uL, intentFit(300_000uL, 400_000uL, Intent.BOTH, most, ::fake)?.cap)
+        // A small coin, 400,000 sat held there unprotected: twice both.
+        assertEquals(1_400_000uL, intentFit(300_000uL, 400_000uL, Intent.BOTH, most, ::fake)?.cap)
         assertEquals(970_000uL, intentFit(300_000uL, 400_000uL, Intent.PAY, most, ::fake)?.cap)
     }
 
@@ -133,23 +133,39 @@ class ChooseContractTest {
 
     @Test
     fun what_protection_asks_says_the_day_it_ends() {
-        assertEquals("Open Licash now and then, and before it ends on May 21.", duty("May 21"))
+        assertEquals("Open the app before May 21 to renew.", duty("May 21"))
     }
 
     @Test
     fun what_the_vault_is_for_sizes_it() {
-        val fit = { least: ULong -> ContractFit(cap = maxOf(least, 131_071uL), funded = 100_000uL) }
         val most = 1_048_575uL
-        // 100,000 put in: her part only, half again, or three times it.
+        // A hub taking caps up to its largest, her part 100,000 of a 131,071 least.
+        val fit = { least: ULong -> ContractFit(cap = maxOf(least, 131_071uL), funded = 100_000uL).takeIf { it.cap <= most } }
+        // 100,000 put in: the smallest contract, twice it, or the most the coin pays for.
         assertEquals(131_071uL, intentFit(100_000uL, 0uL, Intent.PAY, most, fit)?.cap)
-        assertEquals(150_000uL, intentFit(100_000uL, 0uL, Intent.BOTH, most, fit)?.cap)
-        assertEquals(300_000uL, intentFit(100_000uL, 0uL, Intent.RECEIVE, most, fit)?.cap)
-        assertEquals(1_350_000uL, intentFit(500_000uL, 400_000uL, Intent.BOTH, most, fit)?.cap)
+        assertEquals(200_000uL, intentFit(100_000uL, 0uL, Intent.BOTH, most, fit)?.cap)
+        assertEquals(most, intentFit(100_000uL, 0uL, Intent.RECEIVE, most, fit)?.cap)
+        // Past the largest: the largest.
+        assertEquals(most, intentFit(500_000uL, 400_000uL, Intent.BOTH, most, fit)?.cap)
         // To pay, her part only, whatever is not protected yet.
-        assertEquals(0uL, intentLeast(100_000uL, 5_000_000uL, Intent.PAY))
+        assertEquals(0uL, intentLeast(100_000uL, 5_000_000uL, Intent.PAY, most))
+        assertEquals(200_000uL, intentLeast(100_000uL, 0uL, Intent.BOTH, most))
+        assertEquals(most, intentLeast(100_000uL, 0uL, Intent.RECEIVE, most))
         assertEquals(131_071uL, intentFit(100_000uL, 5_000_000uL, Intent.PAY, most, fit)?.cap)
         assertEquals(131_071uL, intentFit(500_000uL, 400_000uL, Intent.PAY, most, fit)?.cap)
         assertNull(intentFit(100_000uL, 0uL, Intent.PAY, most) { null })
+    }
+
+    @Test
+    fun to_pay_says_the_smallest_contract_when_the_hubs_least_is_more_than_her_part() {
+        assertEquals("Smallest contract here: 131,071 sat", intentSays(Intent.PAY, 131_071uL, 100_000uL, 131_071uL))
+        // Her part is the contract: no such line.
+        assertEquals(Intent.PAY.says, intentSays(Intent.PAY, 970_000uL, 970_000uL, 131_071uL))
+        assertEquals(Intent.PAY.says, intentSays(Intent.PAY, 200_000uL, 150_000uL, 131_071uL))
+        assertEquals(Intent.BOTH.says, intentSays(Intent.BOTH, 131_071uL, 100_000uL, 131_071uL))
+        assertEquals("Covers what you put in. Costs the least.", Intent.PAY.says)
+        assertEquals("Twice what you put in, so you can receive too.", Intent.BOTH.says)
+        assertEquals("As much as this coin can pay for, to receive the most.", Intent.RECEIVE.says)
     }
 
     @Test
