@@ -64,6 +64,8 @@ fn base_on(keyset: Keyset, nonce: u8, id: u32) -> Base {
 fn base_with(keyset: Keyset, nonce: u8, id: u32, checkpoint: Checkpoint) -> Base {
     let mut deposit = [31; 36];
     deposit[32..].copy_from_slice(&7u32.to_le_bytes());
+    // The slim graph has no reserve of hers and no default close.
+    let free = licash::recovery::reserve_free(id);
     Base::new(Parts {
         nonce: [nonce; 32],
         holder_wots: keys().digest(),
@@ -80,7 +82,7 @@ fn base_with(keyset: Keyset, nonce: u8, id: u32, checkpoint: Checkpoint) -> Base
             low_bits: 9,
             deposit_units: 4,
             close_height: 1_000,
-            reserve_alice: 20_000,
+            reserve_alice: if free { 0 } else { 20_000 },
             reserve_hub: 100_000,
             to_self_delay: 6,
             commit_fee: 1_000,
@@ -120,9 +122,15 @@ fn base_with(keyset: Keyset, nonce: u8, id: u32, checkpoint: Checkpoint) -> Base
             max_rate_sat_per_kvb: 10_000,
             opening_fee_quote: 3_000,
         },
-        close: Close {
-            script: vec![0x51, 0x20, 3, 3, 3],
-            fee: 1_000,
+        close: match free {
+            true => Close {
+                script: vec![],
+                fee: 0,
+            },
+            false => Close {
+                script: vec![0x51, 0x20, 3, 3, 3],
+                fee: 1_000,
+            },
         },
     })
     .unwrap()
@@ -1471,9 +1479,10 @@ mod chained {
         assert_eq!(licash_hp::check_on(&input, &program()), Err(Refusal::Owed));
     }
 
-    /// Writes the statement input and journal of the contract generations
-    /// frozen in `crates/licash-contract/tests/generations/` (their test
-    /// reads them), when `LICASH_FIXTURES_WRITE` is set: once, when a
+    /// Writes the statement input and journal of contract generation
+    /// `LICASH_FIXTURE_GRAPH`, frozen in
+    /// `crates/licash-contract/tests/generations/` (their test reads
+    /// them), when `LICASH_FIXTURES_WRITE` is set: once, when a
     /// generation is added, never again for one that is. It refuses to
     /// overwrite, as the frozen files are what live contracts were played
     /// by. The claim is the answered one of `export_inputs`, on a Base of
@@ -1486,7 +1495,11 @@ mod chained {
             return;
         }
         let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        for id in [16, 17] {
+        {
+            let id: u32 = std::env::var("LICASH_FIXTURE_GRAPH")
+                .expect("LICASH_FIXTURE_GRAPH")
+                .parse()
+                .unwrap();
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
                 "../licash-contract/tests/generations/base7-graph{id}-006df8db"
             ));

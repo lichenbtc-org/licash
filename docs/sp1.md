@@ -291,14 +291,25 @@ A dispute's cost is its notes', then its headers', and
 almost none of it is Bitcoin's. A dispute's transactions weigh
 (`a_dispute_is_made_of_transactions_of_known_size`):
 
-| Transaction | vB |
-|---|---|
-| `request` | 2 154 |
-| `respond` | 491 |
-| `contest` | 206 |
-| `assert` | 7 700 (7 725 before graph 16, π2 and π3 in its witness) |
-| `challenge_assert` | 20 717 |
-| a terminal with its fee coin | 625 to 668 |
+| Transaction | vB | graph 18 |
+|---|---|---|
+| `request` | 2 154 | 2 103 |
+| `respond` | 491 | 435 |
+| `contest` | 206 | 206 |
+| `assert` | 7 700 (7 725 before graph 16, π2 and π3 in its witness) | 3 369 |
+| `challenge_assert` | 20 717 | 17 037 |
+| a terminal with its fee coin | 625 to 668 | 582 to 633 |
+
+From graph 18 the hub signs π1 with a Winternitz key (`lichen_babe::reveal::WotsKey`,
+131 digits) where it signed each of 254 two-bit digits with a Lamport
+preimage, and the payouts' bit outputs have two leaves, not three
+(`Terms::no_equiv`). Her reserve is none (`licash::recovery::reserve_free`): no purse
+in `request` (one output less), and a default that pays the hub alone. The
+graph 18 column is of a graph of 17 bits and a payout of 9 outputs, as
+`a_slim_graph_opens_and_the_hub_proves_the_dispute` weighs it (with
+`--nocapture`), the others as `a_dispute_is_made_of_transactions_of_known_size`
+does. A contested path ends at 17 037 vB in its largest transaction against
+20 717, an asserted and unchallenged one at 3 749 against 7 700.
 
 An uncontested response is a `request`, her publication, a `respond` and
 its terminal; the proof and its 28 kvB are for a contest alone.
