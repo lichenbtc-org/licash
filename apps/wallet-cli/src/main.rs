@@ -680,8 +680,10 @@ enum ContractCommand {
     /// Force contract ID (its id, or the start of it) closed when its hub
     /// stopped answering: the wallet's notes at the hub, up to its cap,
     /// claimed on Bitcoin, and once the hub's window to answer passed
-    /// unanswered, paid to the wallet on Bitcoin with its reserve (and the
-    /// hub's, on a contract opened before graph id 8). Past
+    /// unanswered, paid to the wallet on Bitcoin with its reserve, if it has
+    /// one (and the hub's, on a contract opened before graph id 8). From
+    /// graph 18 on it has none: the wallet's coins on Bitcoin pay the
+    /// close, which is refused without them. Past
     /// its first step, irrevocable: those notes leave the wallet's balance
     /// for good. Run `contract recoveries --chain` until it is done.
     ForceClose {
@@ -733,7 +735,9 @@ enum ContractCommand {
     /// publication's fees, more than its reserve holds: its coins on
     /// Bitcoin pay the rest. Without it, its publication pays at most what
     /// its reserve holds, however high the chain says fees are, and
-    /// `contract recoveries` says when that falls short.
+    /// `contract recoveries` says when that falls short. A contract of
+    /// graph 18 on has no reserve: the coins its forced close set aside pay
+    /// it at the chain's rate, and this lifts what they may pay.
     AllowFee { id: String, sats: u64 },
     /// Recover contract reserves from the seed alone.
     ///
