@@ -86,7 +86,7 @@ import org.licash.wallet.ui.turnedOn
 /** How long money in is said from the top, in ms. */
 private const val RECEIVED_MS = 3200L
 
-private sealed interface Screen {
+internal sealed interface Screen {
     data object Home : Screen
     data object Receive : Screen
 
@@ -109,9 +109,15 @@ private sealed interface Screen {
 
     /**
      * Where the money is, opened from `from`: all of it, or `at` one
-     * place, a hub's URL or what is on Bitcoin.
+     * place, a hub's URL or what is on Bitcoin. `direct`: opened at that place
+     * from Home or setting up, so back goes to `from`, not by the balance.
      */
-    data class Money(val from: Screen = Home, val at: String? = null, val protect: Boolean = false) : Screen
+    data class Money(
+        val from: Screen = Home,
+        val at: String? = null,
+        val protect: Boolean = false,
+        val direct: Boolean = false,
+    ) : Screen
 
     /** The history: what came in and went out. */
     data object History : Screen
@@ -130,9 +136,9 @@ private sealed interface Screen {
 private fun busy(screen: Screen): Boolean = screen is Screen.Send || screen == Screen.Receive
 
 /** The screen back goes to from `screen`. */
-private fun parent(screen: Screen): Screen = when (screen) {
+internal fun parent(screen: Screen): Screen = when (screen) {
     is Screen.Send -> screen.from
-    is Screen.Money -> if (screen.at != null) screen.copy(at = null, protect = false) else screen.from
+    is Screen.Money -> if (screen.at != null && !screen.direct) screen.copy(at = null, protect = false) else screen.from
     is Screen.Details -> screen.from
     is Screen.Bearers -> screen.from
     Screen.Stats -> Screen.History
@@ -369,8 +375,8 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                         ui,
                                         nav,
                                         settings = { screen = Screen.Settings },
-                                        money = { screen = Screen.Money(at = it) },
-                                        protect = { screen = Screen.Money(at = it, protect = true) },
+                                        money = { screen = Screen.Money(at = it, direct = it != null) },
+                                        protect = { screen = Screen.Money(at = it, protect = true, direct = true) },
                                         open = { screen = Screen.Details(it, Screen.Home) },
                                     )
                                 } else {
@@ -380,8 +386,8 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                         receive = { screen = Screen.Receive },
                                         send = { screen = Screen.Send(null) },
                                         settings = { screen = Screen.Settings },
-                                        money = { screen = Screen.Money(at = it) },
-                                        protect = { screen = Screen.Money(at = it, protect = true) },
+                                        money = { screen = Screen.Money(at = it, direct = it != null) },
+                                        protect = { screen = Screen.Money(at = it, protect = true, direct = true) },
                                         history = { screen = Screen.History },
                                         open = { screen = Screen.Details(it, Screen.Home) },
                                         setup = setup,
@@ -427,7 +433,8 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 ui,
                                 at = s.at,
                                 protect = s.protect,
-                                go = { screen = s.copy(at = it, protect = false) },
+                                direct = s.direct,
+                                go = { screen = s.copy(at = it, protect = false, direct = false) },
                                 cashOut = { hub, amount -> screen = Screen.Send(null, hub, s, amount = amount) },
                                 payOwn = { link, own -> screen = Screen.Send(link, from = s, own = own) },
                                 open = { screen = Screen.Details(it, s) },

@@ -308,13 +308,77 @@ class WordsTest {
             transferred(Transfer(1_000_000uL, 10uL, 541_000_000uL)),
         )
         assertEquals(
-            "0.1 MB of about 251 MB · 2 kB/s · about 33 h left",
-            transferred(Transfer(100_000uL, 48uL, 251_000_000uL)),
+            "0.1 MB of about 250 MB · 2 kB/s · about 33 h left",
+            transferred(Transfer(100_000uL, 48uL, 250_000_000uL)),
         )
         // While the wallet prepares the contract itself, its slow start says nothing of the network.
-        assertEquals("0.1 MB of about 251 MB", transferred(Transfer(100_000uL, 48uL, 251_000_000uL), busy = true))
+        assertEquals("0.1 MB of about 250 MB", transferred(Transfer(100_000uL, 48uL, 250_000_000uL), busy = true))
         // Past what was expected: no time left to say.
         assertEquals("120 MB of about 100 MB · 12 MB/s", transferred(Transfer(120_000_000uL, 10uL, 100_100_000uL)))
+    }
+
+    @Test
+    fun a_setup_tells_no_time_left_until_the_hub_said_how_much_it_sends() {
+        // The core's guess, ten instances: no knowledge, so no size, speed-only, and no time.
+        val guess = Transfer(5_000_000uL, 10uL, GUESSED_UPLOAD)
+        assertFalse(sized(guess))
+        assertEquals("5.0 MB sent · 0.5 MB/s", transferred(guess))
+        assertNull(timeLeft(guess))
+        // Said by the hub: time left at its speed, but not from a first few seconds.
+        val known = Transfer(12_000_000uL, 8uL, 100_100_000uL)
+        assertTrue(sized(known))
+        assertEquals("about 58 s left", timeLeft(known))
+        assertNull(timeLeft(known.copy(seconds = 4uL)))
+        assertNull(timeLeft(known, busy = true))
+        // The details leave the time to the line that says it.
+        assertEquals("12 MB of about 100 MB · 1.5 MB/s", transferred(known, withLeft = false))
+    }
+
+    @Test
+    fun the_upload_step_moves_the_bar_with_the_bytes_sent() {
+        val upload = OpeningStep.Uploading
+        // Size unknown (the guess) or no traffic yet: at its start, past choosing.
+        assertEquals(2f, setup(upload).first, 1e-6f)
+        assertEquals(2f, setup(upload, Transfer(9_000_000uL, 3uL, GUESSED_UPLOAD)).first, 1e-6f)
+        assertTrue(setup(upload).first > setup(OpeningStep.Choosing).first)
+        // 252 of 275 MB reads nearly done for the step, as the next one starts.
+        val late = setup(upload, Transfer(252_000_000uL, 100uL, 275_000_000uL)).first
+        assertEquals(2f + 2f * 252f / 275f, late, 1e-4f)
+        assertTrue(late > 3.8f && late < setup(OpeningStep.Signatures).first)
+        // Never backwards through the steps, and no further than the next one even past what was expected.
+        val steps = listOf(
+            setup(OpeningStep.Terms).first,
+            setup(OpeningStep.Preparing(1uL, 78u, 78u)).first,
+            setup(OpeningStep.Choosing).first,
+            setup(upload).first,
+            setup(upload, Transfer(100uL, 1uL, 200uL)).first,
+            late,
+            setup(upload, Transfer(300_000_000uL, 1uL, 300_000_000uL)).first,
+            setup(OpeningStep.Signatures).first,
+            setup(OpeningStep.Signing).first,
+            setup(OpeningStep.Confirming(0u)).first,
+        )
+        assertEquals(steps.sorted(), steps)
+        assertEquals(1, stepNumber(OpeningStep.Terms))
+        assertEquals(SETUP_STEPS.toInt(), stepNumber(OpeningStep.Confirming(0u)))
+    }
+
+    @Test
+    fun bitcoin_being_opened_is_told_apart_from_what_is_onchain() {
+        // 110,000 onchain and 40,000 on its way into a contract, 160,000 protected.
+        val share = Protection(protected = 160_000_000uL, open = 0uL)
+        assertEquals(
+            SafeSplit(bitcoin = 110_000_000uL, contracts = 10_000_000uL, reserved = 0uL, opening = 40_000_000uL),
+            safeSplit(share, 110_000_000uL, 40_000_000uL),
+        )
+        // Never more than is protected.
+        assertEquals(SafeSplit(5uL, 0uL, 0uL, 1uL), safeSplit(Protection(6uL, 0uL), 5uL, 9uL))
+        val b = balance(onchain = 110_000uL).copy(moving = 30_000uL, opening = 10_000uL)
+        assertEquals("Opening" to 40_000uL, onTheWay(b, opening = true))
+        assertEquals("Being added" to 40_000uL, onTheWay(b, opening = false))
+        assertNull(onTheWay(balance(onchain = 110_000uL), opening = true))
+        assertTrue(settingUpContract(true, emptyList()))
+        assertFalse(settingUpContract(false, emptyList()))
     }
 
     @Test

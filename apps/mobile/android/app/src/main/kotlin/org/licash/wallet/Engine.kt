@@ -2220,8 +2220,8 @@ class Engine(context: Context) {
                         )
                     }
                 }
+                // Not announced: it is still confirming. Its progress is on its page, and it is said once, when it is ready.
                 AppLog.info("contract ${opened.id} signed at $hub, funded by ${opened.funding}")
-                notices.tryEmit(Event("Contract opened at ${host(hub)}: on once confirmed"))
             } catch (e: Exception) {
                 AppLog.warn("opening a contract at $hub", e)
                 val why = openFailure(explain(e))

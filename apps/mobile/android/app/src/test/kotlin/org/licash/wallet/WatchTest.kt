@@ -344,7 +344,18 @@ class WatchTest {
         assertTrue(cheered(settled(line(Kind.LIGHTNING, State.DONE))!!))
         assertTrue(cheered(Event("Received 1,000 sat", received = 1_000_000uL)))
         assertFalse(cheered(settled(line(Kind.SWAP, State.FAILED))!!))
-        assertFalse(cheered(Event("Contract opened")))
+        assertFalse(cheered(Event("Contract not opened. No room at this hub.")))
+    }
+
+    @Test
+    fun a_contract_is_told_of_once_when_it_is_ready_with_a_cheer() {
+        val ready = settled(line(Kind.CONTRACT, State.DONE))!!
+        assertEquals("Contract ready", ready.text)
+        assertTrue(cheered(ready))
+        assertEquals("Contract ready", news(line(Kind.CONTRACT, State.DONE)))
+        // Still confirming: nothing to tell.
+        assertNull(settled(line(Kind.CONTRACT, State.PENDING)))
+        assertNull(news(line(Kind.CONTRACT, State.PENDING)))
     }
 
     @Test

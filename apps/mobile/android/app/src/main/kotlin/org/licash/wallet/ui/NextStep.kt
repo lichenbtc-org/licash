@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -150,9 +151,13 @@ internal fun notOffered(why: NoOffer?): String = when (why) {
     is NoOffer.Unanswered -> "${name(why.hub)} offers no contract right now. Try later, or move it to Licash."
 }
 
-/** A step Home suggests, in a card: `tag` names it for the tests. */
+/**
+ * A step Home suggests, in a card: `tag` names it for the tests. No button
+ * if its action says nothing: the card itself is tapped. `progress`, 0 to 1,
+ * draws a bar under it, for a step that goes on by itself.
+ */
 @Composable
-internal fun StepCard(words: StepWords, icon: ImageVector, tag: String, onClick: () -> Unit) {
+internal fun StepCard(words: StepWords, icon: ImageVector, tag: String, progress: Float? = null, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(20.dp))
@@ -166,8 +171,14 @@ internal fun StepCard(words: StepWords, icon: ImageVector, tag: String, onClick:
                 Text(words.line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
-        Spacer(Modifier.height(12.dp))
-        BigButton(words.action, Modifier.fillMaxWidth().testTag("$tag-go"), quiet = true, onClick = onClick)
+        if (progress != null) {
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().testTag("$tag-progress"))
+        }
+        if (words.action.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            BigButton(words.action, Modifier.fillMaxWidth().testTag("$tag-go"), quiet = true, onClick = onClick)
+        }
     }
 }
 

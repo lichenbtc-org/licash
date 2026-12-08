@@ -262,7 +262,8 @@ private fun Suggested(engine: Engine, ui: Ui, money: (String?) -> Unit, protect:
         unprotected = unprotected,
     ) ?: return
     if (next == Next.Fund) {
-        StepCard(setupWords(stage(ui)), Glyphs.vault, "setup-card", setup)
+        val at = stage(ui)
+        StepCard(setupWords(at), Glyphs.vault, "setup-card", progress = openingProgress(ui, at), onClick = setup)
         return
     }
     val hub = when (next) {
