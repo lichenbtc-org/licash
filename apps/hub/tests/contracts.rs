@@ -11,7 +11,6 @@ use std::sync::Arc;
 use anyhow::{ensure, Context, Result};
 use bitcoin::Amount;
 use licash::amount::Msat;
-use licash::recovery::Format;
 use licash::spend::ChainProfile;
 use licash_chain_client::Source;
 use licash_contracts::holder::{self, Ask, Contract, Fate, Node, Phase};
@@ -115,18 +114,6 @@ async fn hub_serving(
     range: Option<Range>,
 ) -> Result<(String, Source, Arc<Hub>)> {
     let (url, source, hub, _) = serve(rt, dir, range, None).await?;
-    Ok((url, source, hub))
-}
-
-/// As [`hub_serving`], quoting graphs that carry claims in nulldata
-/// ([`Openings::carry_in_nulldata`]), not leaf envelopes.
-async fn hub_serving_nulldata(
-    rt: &Regtest,
-    dir: &Path,
-    range: Option<Range>,
-) -> Result<(String, Source, Arc<Hub>)> {
-    let (url, source, hub, openings) = serve(rt, dir, range, None).await?;
-    openings.carry_in_nulldata();
     Ok((url, source, hub))
 }
 
@@ -1081,23 +1068,12 @@ fn pay_at(
     Ok(licash_api::Payment::new(url, &signed, &notes, &unlock))
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bitcoind and a release build"]
-async fn a_holder_forces_her_contract_closed_on_a_silent_hub_and_takes_her_notes_value(
-) -> Result<()> {
-    forced_closed_on_a_silent_hub(false).await
-}
-
-/// As [`a_holder_forces_her_contract_closed_on_a_silent_hub_and_takes_her_notes_value`],
-/// her claim carried in a leaf envelope (graph [`licash::recovery::LEAF_FROM`]):
-/// her purse commits to it first, and P reveals it spending that.
+/// A holder forces her contract closed on a silent hub and takes her notes'
+/// value, her claim carried in a leaf envelope: her purse commits to it
+/// first, and P reveals it spending that.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs bitcoind and a release build"]
 async fn a_holder_forces_her_contract_closed_on_a_silent_hub_from_a_leaf_envelope() -> Result<()> {
-    forced_closed_on_a_silent_hub(true).await
-}
-
-async fn forced_closed_on_a_silent_hub(leaf: bool) -> Result<()> {
     use bitcoin::FeeRate;
     use licash_contracts::holder::recovery::{self, Stage};
 
@@ -1105,10 +1081,7 @@ async fn forced_closed_on_a_silent_hub(leaf: bool) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let at = dir.path().join("hub");
     // A hub service that answers no request: silent.
-    let (url, source, hub) = match leaf {
-        true => hub_serving(&rt, &at, None).await?,
-        false => hub_serving_nulldata(&rt, &at, None).await?,
-    };
+    let (url, source, hub) = hub_serving(&rt, &at, None).await?;
     let chain = Node(source);
     let mine = dir.path().join("wallet");
     std::fs::create_dir(&mine)?;
@@ -1270,68 +1243,43 @@ async fn forced_closed_on_a_silent_hub(leaf: bool) -> Result<()> {
         "R weighs {} vB",
         r.vsize()
     );
-    if leaf {
-        // Her purse spent by her commitment alone, to the coin carrying
-        // her claim and its change; P spends both, and carries no nulldata.
-        let c = rt.get_tx(&spent.get(2).context("no commitment spent")?.txid)?;
-        let of_c = |vout| bitcoin::OutPoint {
-            txid: c.compute_txid(),
-            vout,
-        };
-        let c_spends: Vec<_> = c.input.iter().map(|i| i.previous_output).collect();
-        ensure!(c_spends == [of_r(3)], "{c:?}");
-        ensure!(spent == [of_r(2), of_r(1), of_c(0), of_c(1)], "{p:?}");
-        ensure!(
-            p.output.iter().all(|o| !o.script_pubkey.is_op_return()),
-            "{p:?}"
-        );
-        let w = &p.input[2].witness;
-        let script = w.nth(1).context("no leaf")?;
-        ensure!(
-            w.len() == 3 && script.len() > 1_000 && script.last() == Some(&0x68),
-            "P reveals no envelope: {w:?}"
-        );
-        // The reserve's model weighs C and P as measured, as of nulldata.
-        let model = licash_contracts::reserve::leaf_publication_vsize(7);
-        let most =
-            licash_contracts::reserve::leaf_publication_vsize(7 + opened.funded.count_ones());
-        let weighed = (c.vsize() + p.vsize()) as u64;
-        ensure!(
-            (model - 20..=most).contains(&weighed),
-            "C and P weigh {weighed} vB, the model {model} to {most}"
-        );
-        eprintln!(
-            "leaf, 7 notes: R {} vB, C {} vB (fee {}), P {} vB (fee {}), envelope {} B",
-            r.vsize(),
-            c.vsize(),
-            fee_of(&rt, &c)?,
-            p.vsize(),
-            fee_of(&rt, &p)?,
-            script.len()
-        );
-    } else {
-        ensure!(spent == [of_r(2), of_r(1), of_r(3)], "{p:?}");
-        // The reserve's model weighs them as measured (7 notes, compact),
-        // and at most as if each note she funded it with were one more: a
-        // forced close the quote's reserve affords is one that confirms.
-        let model = licash_contracts::reserve::publication_vsize(Format::Compact, 7);
-        let most = licash_contracts::reserve::publication_vsize(
-            Format::Compact,
-            7 + opened.funded.count_ones(),
-        );
-        ensure!(
-            (model - 20..=most).contains(&(p.vsize() as u64)),
-            "P weighs {} vB, the model {model} to {most}",
-            p.vsize()
-        );
-        eprintln!(
-            "nulldata, 7 notes: R {} vB, P {} vB (fee {})",
-            r.vsize(),
-            p.vsize(),
-            fee_of(&rt, &p)?
-        );
-    }
-
+    // Her purse spent by her commitment alone, to the coin carrying
+    // her claim and its change; P spends both, and carries no nulldata.
+    let c = rt.get_tx(&spent.get(2).context("no commitment spent")?.txid)?;
+    let of_c = |vout| bitcoin::OutPoint {
+        txid: c.compute_txid(),
+        vout,
+    };
+    let c_spends: Vec<_> = c.input.iter().map(|i| i.previous_output).collect();
+    ensure!(c_spends == [of_r(3)], "{c:?}");
+    ensure!(spent == [of_r(2), of_r(1), of_c(0), of_c(1)], "{p:?}");
+    ensure!(
+        p.output.iter().all(|o| !o.script_pubkey.is_op_return()),
+        "{p:?}"
+    );
+    let w = &p.input[2].witness;
+    let script = w.nth(1).context("no leaf")?;
+    ensure!(
+        w.len() == 3 && script.len() > 1_000 && script.last() == Some(&0x68),
+        "P reveals no envelope: {w:?}"
+    );
+    // The reserve's model weighs C and P as measured, as the nulldata's was.
+    let model = licash_contracts::reserve::leaf_publication_vsize(7);
+    let most = licash_contracts::reserve::leaf_publication_vsize(7 + opened.funded.count_ones());
+    let weighed = (c.vsize() + p.vsize()) as u64;
+    ensure!(
+        (model - 20..=most).contains(&weighed),
+        "C and P weigh {weighed} vB, the model {model} to {most}"
+    );
+    eprintln!(
+        "leaf, 7 notes: R {} vB, C {} vB (fee {}), P {} vB (fee {}), envelope {} B",
+        r.vsize(),
+        c.vsize(),
+        fee_of(&rt, &c)?,
+        p.vsize(),
+        fee_of(&rt, &p)?,
+        script.len()
+    );
     // Nothing to do until it passes; then request_timeout, paid of P's
     // fee coin.
     rt.mine_to_height(window_end - 2)?;
@@ -1814,34 +1762,19 @@ async fn empty(rt: &Regtest, wallet: &Wallet<Http>, chain: &Node) -> Result<()> 
 /// quarter of what it may pay, whatever the rate. Held out of blocks, it
 /// is bumped as its window passes, up to all her reserve, then she is
 /// told; once she allows more, one coin of hers pays the rest. Whichever
-/// version a block holds is hers.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bitcoind and a release build"]
-async fn a_holder_publishes_within_her_reserve_and_bumps_it_then_adds_a_coin_she_allows(
-) -> Result<()> {
-    published_within_her_reserve_and_bumped(false).await
-}
-
-/// As [`a_holder_publishes_within_her_reserve_and_bumps_it_then_adds_a_coin_she_allows`],
-/// her claim carried in a leaf envelope: her commitment to it made once,
-/// and every version of P spending it, her purse's rest in its change.
+/// version a block holds is hers. Her claim is carried in a leaf envelope:
+/// her commitment to it made once, and every version of P spending it, her
+/// purse's rest in its change.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs bitcoind and a release build"]
 async fn a_holder_bumps_her_leaf_publication_over_the_one_commitment() -> Result<()> {
-    published_within_her_reserve_and_bumped(true).await
-}
-
-async fn published_within_her_reserve_and_bumped(leaf: bool) -> Result<()> {
     use bitcoin::FeeRate;
     use licash_contracts::holder::recovery::{self, Stage};
 
     let rt = Regtest::start_standard()?;
     let dir = tempfile::tempdir()?;
     let at = dir.path().join("hub");
-    let (url, source, hub) = match leaf {
-        true => hub_serving(&rt, &at, None).await?,
-        false => hub_serving_nulldata(&rt, &at, None).await?,
-    };
+    let (url, source, hub) = hub_serving(&rt, &at, None).await?;
     let chain = Node(source);
     let mine = dir.path().join("wallet");
     std::fs::create_dir(&mine)?;
@@ -1904,33 +1837,20 @@ async fn published_within_her_reserve_and_bumped(leaf: bool) -> Result<()> {
     let spent = |p: &bitcoin::Transaction| -> Vec<_> {
         p.input.iter().map(|i| i.previous_output).collect()
     };
-    // Under a leaf carrier, her commitment in her purse's place: its coin
-    // carrying the claim and its change.
-    let c = match leaf {
-        true => Some(rt.get_tx(&spent(&first).get(2).context("no commitment")?.txid)?),
-        false => None,
+    // Her commitment in her purse's place: its coin carrying the claim and
+    // its change.
+    let c = rt.get_tx(&spent(&first).get(2).context("no commitment")?.txid)?;
+    let of_c = |vout| bitcoin::OutPoint {
+        txid: c.compute_txid(),
+        vout,
     };
-    let base: Vec<_> = match &c {
-        Some(c) => {
-            let of_c = |vout| bitcoin::OutPoint {
-                txid: c.compute_txid(),
-                vout,
-            };
-            vec![of_r(2), of_r(1), of_c(0), of_c(1)]
-        }
-        None => vec![of_r(2), of_r(1), of_r(3)],
-    };
+    let base = vec![of_r(2), of_r(1), of_c(0), of_c(1)];
     ensure!(spent(&first) == base, "first spends {:?}", spent(&first));
-    // What R hands her for it, less the fee coin her terminals need (after
-    // P's nulldata, or first): of a commitment, what it left of her purse.
-    let fee_vout = usize::from(!leaf);
-    let held: u64 = match &c {
-        Some(c) => {
-            ([1, 2].iter().map(|&v| r.output[v].value.to_sat())).sum::<u64>()
-                + c.output.iter().map(|o| o.value.to_sat()).sum::<u64>()
-        }
-        None => [1, 2, 3].iter().map(|&v| r.output[v].value.to_sat()).sum(),
-    };
+    // What R hands her for it, less the fee coin her terminals need (first):
+    // of a commitment, what it left of her purse.
+    let fee_vout = 0;
+    let held: u64 = ([1, 2].iter().map(|&v| r.output[v].value.to_sat())).sum::<u64>()
+        + c.output.iter().map(|o| o.value.to_sat()).sum::<u64>();
     let limit = held - first.output[fee_vout].value.to_sat();
     ensure!(
         fee_of(&rt, &first)? <= limit / 4,
@@ -1942,7 +1862,7 @@ async fn published_within_her_reserve_and_bumped(leaf: bool) -> Result<()> {
     // bumped to half.
     let r_at = rt.mine_with(
         &std::iter::once(r.clone())
-            .chain(c.clone())
+            .chain([c.clone()])
             .collect::<Vec<_>>(),
     )?;
     advance().await?;
@@ -3319,57 +3239,6 @@ async fn stale_claim_scanned(seed: [u8; 32], scanned: bool) -> Result<Stale> {
     stale_claim_after(seed, scanned, |_| ()).await
 }
 
-/// The seeds of the stale holders ([`stale_copy`]) whose hub quotes graphs
-/// that carry claims in nulldata ([`Openings::carry_in_nulldata`]): while
-/// a [`Nulldata`] of the seed lives. By seed, not for all of them: tests run
-/// at the same time, and one asking for another graph must not change the
-/// graph of the others.
-static NULLDATA: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
-
-/// [`NULLDATA`] of a seed for as long as it lives: off again when the test
-/// ends, however it does.
-struct Nulldata([u8; 32]);
-
-impl Nulldata {
-    fn on(seed: [u8; 32]) -> Self {
-        NULLDATA
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(seed);
-        Self(seed)
-    }
-}
-
-impl Drop for Nulldata {
-    fn drop(&mut self) {
-        let mut seeds = NULLDATA.lock().unwrap_or_else(|e| e.into_inner());
-        seeds.retain(|seed| *seed != self.0);
-    }
-}
-
-/// The seeds of the stale holders whose hub quotes graphs whose `assert`
-/// carries π2 and π3 beside π1 ([`Openings::carry_pair_on_chain`]): while a
-/// [`Pair`] of the seed lives.
-static PAIR: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
-
-/// [`PAIR`] of a seed for as long as it lives: off again when the test ends,
-/// however it does.
-struct Pair([u8; 32]);
-
-impl Pair {
-    fn on(seed: [u8; 32]) -> Self {
-        PAIR.lock().unwrap_or_else(|e| e.into_inner()).push(seed);
-        Self(seed)
-    }
-}
-
-impl Drop for Pair {
-    fn drop(&mut self) {
-        let mut seeds = PAIR.lock().unwrap_or_else(|e| e.into_inner());
-        seeds.retain(|seed| *seed != self.0);
-    }
-}
-
 /// The seeds of the stale holders whose hub quotes the slim graph (17 is the
 /// graph of the others, her reserve 25 000 sat and its default close, which
 /// most of these tests are of): a mock program's hub quotes the slim one by
@@ -3503,18 +3372,6 @@ async fn stale_copy<T: licash_wallet::Transport>(
     let dir = tempfile::tempdir()?;
     let at = dir.path().join("hub");
     let (url, source, hub, openings) = hub_answering_with(&rt, &at, Some(STALE_RANGE)).await?;
-    let asked = |seeds: &std::sync::Mutex<Vec<[u8; 32]>>| {
-        seeds
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(&seed)
-    };
-    if asked(&NULLDATA) {
-        openings.carry_in_nulldata();
-    }
-    if asked(&PAIR) {
-        openings.carry_pair_on_chain();
-    }
     if SLIM
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -6455,28 +6312,16 @@ async fn fee_coins_swept(s: &Stale) -> Result<usize> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs bitcoind and a release build"]
 async fn a_hub_hands_its_fee_coins_funding_to_a_chain_apart_from_its_wallet() -> Result<()> {
-    disclosed_uncontested(false, true).await
-}
-
-/// Her stale claim, carried in nulldata, as graphs before
-/// [`licash::recovery::LEAF_FROM`] carry it: the hub reads it from P's
-/// nulldata, and discloses the unlock in nulldata too, not in its fee
-/// coin's envelope; she is paid what is left, uncontested.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bitcoind and a release build"]
-async fn a_hub_discloses_in_nulldata_on_a_graph_that_carries_claims_there() -> Result<()> {
-    disclosed_uncontested(true, false).await
+    disclosed_uncontested().await
 }
 
 /// Her stale claim disclosed and paid uncontested, its hub's chain apart
-/// from its wallet's node if `apart`, its graph's carrier nulldata if
-/// `nulldata`, else leaf envelopes. Its disclosure carries what it does as
-/// that says.
-async fn disclosed_uncontested(nulldata: bool, apart: bool) -> Result<()> {
-    let carried = nulldata.then(|| Nulldata::on([20; 32]));
-    let away = apart.then(Apart::on);
+/// from its wallet's node. Its disclosure is carried in its fee coin's
+/// leaf envelope.
+async fn disclosed_uncontested() -> Result<()> {
+    let away = Apart::on();
     let s = stale_claim([20; 32]).await?;
-    drop((away, carried));
+    drop(away);
     let done = played(&s, |_| true).await?;
     let x = done.response.context("no response")?;
     let slot = bitcoin::OutPoint { txid: x, vout: 2 };
@@ -6487,9 +6332,9 @@ async fn disclosed_uncontested(nulldata: bool, apart: bool) -> Result<()> {
             .filter(|o| o.script_pubkey.is_op_return() && o.script_pubkey.len() > 1)
             .count()
     };
-    ensure!(returns(&p) == usize::from(nulldata), "{p:?}");
-    // Its disclosure: one nulldata output carrying the unlock, or its fee
-    // coin, input 1, spent by the envelope that does.
+    ensure!(returns(&p) == 0, "{p:?}");
+    // Its disclosure: its fee coin, input 1, spent by the envelope that
+    // carries the unlock.
     let disclosure = (0..=s.rt.height()?)
         .rev()
         .map(|h| s.rt.block_txs(h))
@@ -6500,20 +6345,16 @@ async fn disclosed_uncontested(nulldata: bool, apart: bool) -> Result<()> {
             Err(e) => Some(Err(e)),
         })
         .context("no disclosure in a block")??;
-    ensure!(
-        returns(&disclosure) == usize::from(nulldata),
-        "{disclosure:?}"
-    );
+    ensure!(returns(&disclosure) == 0, "{disclosure:?}");
     let enveloped = (disclosure.input.get(1))
         .and_then(|i| i.witness.nth(1))
         .is_some_and(|script| {
             // `<key> OP_CHECKSIG OP_FALSE OP_IF <pushes> OP_ENDIF`.
             script.get(33..36) == Some(&[0xac, 0x00, 0x63][..]) && script.last() == Some(&0x68)
         });
-    ensure!(enveloped != nulldata, "{disclosure:?}");
+    ensure!(enveloped, "{disclosure:?}");
     eprintln!(
-        "{}: P {} vB (fee {}), disclosure {} vB (fee {})",
-        if nulldata { "nulldata" } else { "leaf" },
+        "leaf: P {} vB (fee {}), disclosure {} vB (fee {})",
         p.vsize(),
         fee_of(&s.rt, &p)?,
         disclosure.vsize(),
@@ -6531,9 +6372,6 @@ async fn disclosed_uncontested(nulldata: bool, apart: bool) -> Result<()> {
 /// What an assertion's witness carries of the proof, bottom first.
 #[derive(Debug, PartialEq, Eq)]
 enum Asserted {
-    /// π3 (G1, compressed) and π2 (G2), then π1's 254 Lamport preimages of
-    /// 20 bytes ([`licash::recovery::pair_on_chain`]).
-    Pair,
     /// π1's 254 preimages of 20 bytes alone, then the hub's signature.
     Pi1Alone,
     /// π1 alone, signed with a Winternitz key ([`licash::recovery::pi1_wots`]):
@@ -6547,13 +6385,6 @@ fn asserted(witness: &bitcoin::Witness) -> Option<Asserted> {
     let preimages =
         |from: usize, to: usize| (from..to).all(|k| witness.nth(k).is_some_and(|p| p.len() == 20));
     let signature = |at: usize| witness.nth(at).is_some_and(|sig| sig.len() == 64);
-    if witness.len() > 256
-        && witness.nth(0).map(<[u8]>::len) == Some(32)
-        && witness.nth(1).map(<[u8]>::len) == Some(64)
-        && preimages(2, 256)
-    {
-        return Some(Asserted::Pair);
-    }
     if witness.len() > 254 && preimages(0, 254) && signature(254) {
         return Some(Asserted::Pi1Alone);
     }
@@ -6562,72 +6393,6 @@ fn asserted(witness: &bitcoin::Witness) -> Option<Asserted> {
             && witness.nth(2 * k + 1).is_some_and(|d| d.len() <= 1)
     });
     (witness.len() > 2 * 131 && pairs && signature(2 * 131)).then_some(Asserted::Wots)
-}
-
-/// An assertion in `rt`'s mempool, if one is, and what it carries
-/// ([`Asserted`]).
-fn in_mempool_asserting(rt: &Regtest) -> Result<Option<(bitcoin::Transaction, Asserted)>> {
-    for txid in rt.mempool()? {
-        let tx = rt.get_tx(&txid)?;
-        if let Some(kind) = asserted(&tx.input[0].witness) {
-            return Ok(Some((tx, kind)));
-        }
-    }
-    Ok(None)
-}
-
-/// The hub asserts a true proof, and a miner mines it with π2 and π3 (which
-/// its leaf drops unchecked, in a graph whose `assert` carries them)
-/// replaced: the same transaction, by its id, but a proof that no longer
-/// verifies, to whoever reads it from the chain. The hub shows her none of
-/// its own (offline, say), so she challenges it; the hub answers from the
-/// proof it made and pinned, not from the one the chain shows, and pays
-/// her what is left.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bitcoind and a release build"]
-async fn a_hub_answers_the_challenge_of_its_assertion_mined_with_another_pi2_and_pi3() -> Result<()>
-{
-    let _pair = Pair::on([17; 32]);
-    let s = stale_claim([17; 32]).await?;
-    s.openings.refuse_proofs();
-    let altered = asserted_with_another_pair(&s).await?;
-    // Mined with π2 and π3 no proof: she reads it unproved, so challenges.
-    let done = played(&s, |_| true).await?;
-    ensure!(done.assertion == Some(altered) && !done.proved, "{done:?}");
-    ensure!(done.challenge.is_some(), "not challenged: {done:?}");
-    ensure!(done.corrected == Some(98_304), "{done:?}");
-    // Paid by the hub's answer to her challenge, not by her timeout.
-    ensure!(done.payout.is_some() && done.timeout.is_none(), "{done:?}");
-    let received = done.received.context("nothing received")?;
-    ensure!(
-        received < 131_071,
-        "{received} of a claim of 131071: {done:?}"
-    );
-    Ok(())
-}
-
-/// As [`a_hub_answers_the_challenge_of_its_assertion_mined_with_another_pi2_and_pi3`],
-/// the hub showing her the π2 and π3 it signed: with the chain's π1 they
-/// prove its statement, so she leaves the assertion alone, no challenge
-/// posted, and its success pays her what is left.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bitcoind and a release build"]
-async fn a_holder_checks_the_hubs_own_pi2_and_pi3_of_an_assertion_mined_with_others() -> Result<()>
-{
-    let _pair = Pair::on([23; 32]);
-    let s = stale_claim([23; 32]).await?;
-    let altered = asserted_with_another_pair(&s).await?;
-    let done = played(&s, |_| true).await?;
-    ensure!(done.assertion == Some(altered) && done.proved, "{done:?}");
-    ensure!(done.challenge.is_none(), "challenged: {done:?}");
-    ensure!(done.corrected == Some(98_304), "{done:?}");
-    ensure!(done.payout.is_some() && done.timeout.is_none(), "{done:?}");
-    let received = done.received.context("nothing received")?;
-    ensure!(
-        received < 131_071,
-        "{received} of a claim of 131071: {done:?}"
-    );
-    Ok(())
 }
 
 /// The hub asserts π1 alone (graph [`licash::recovery::PI1_ALONE_FROM`], of
@@ -6696,43 +6461,6 @@ async fn answered_unproved(seed: [u8; 32], shape: Asserted, slim: bool) -> Resul
         "{received} of a claim of 131071: {done:?}"
     );
     Ok(())
-}
-
-/// Her stale claim contested (the hub shows her no evidence), the hub's
-/// assertion mined with π2 and π3 replaced, as a miner may: its txid.
-async fn asserted_with_another_pair(s: &Stale) -> Result<bitcoin::Txid> {
-    use licash_contracts::holder::recovery::{self, Stage};
-
-    s.openings.refuse_evidence();
-    // A coin for a challenge's fee, set aside from her next round.
-    let to = s.wallet.fallback_address()?.script_pubkey();
-    s.rt.fund(&to, Amount::from_sat(100_000))?;
-    s.rt.mine(1)?;
-    scan(&s.wallet, &s.chain).await?;
-
-    let mut altered = None;
-    for _ in 0..400 {
-        let round = s.openings.answer_requests().await?;
-        ensure!(round.failed == 0, "{round:?}");
-        let r = recovery::advance(&s.wallet, &s.chain, &s.mine.join("wallet.sqlite"), s.rate)
-            .await?[0]
-            .clone();
-        ensure!(!matches!(r.stage, Stage::Lost | Stage::Done), "{r:?}");
-        if let Some((mut assert, kind)) = in_mempool_asserting(&s.rt)? {
-            ensure!(kind == Asserted::Pair, "no π2 and π3 to replace: {kind:?}");
-            let txid = assert.compute_txid();
-            let mut items = assert.input[0].witness.to_vec();
-            items[0] = vec![0xff; 32];
-            items[1] = vec![0xff; 64];
-            assert.input[0].witness = bitcoin::Witness::from_slice(&items);
-            ensure!(assert.compute_txid() == txid, "the same transaction");
-            s.rt.mine_with(&[assert])?;
-            altered = Some(txid);
-            break;
-        }
-        s.rt.mine(1)?;
-    }
-    altered.context("the hub never asserted")
 }
 
 /// A backup of the hub's data directory `from` made in `to` while it runs,

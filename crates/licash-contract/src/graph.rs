@@ -335,14 +335,17 @@ pub fn build(base: &Base, holder: &HolderPub, hub: &HubPub, hmsg: Vec<Hash>) -> 
     BUILDS.with(|b| b.set(b.get() + 1));
     let p = base.parts();
     let g = &p.graph;
+    ensure!(
+        licash::recovery::supported(g.id),
+        "a graph of id {} carries π2 and π3 on chain, which is no longer built ({} on is)",
+        g.id,
+        licash::recovery::PI1_ALONE_FROM
+    );
     let windows = windows(g);
     let pubs = [party_pub(&p.parties[0])?, party_pub(&p.parties[1])?];
     hub.check(g.id)?;
     let pi1 = match &hub.pi1 {
-        HubPi1::Lamport(key) => Pi1::Lamport {
-            key: key.clone(),
-            pair: licash::recovery::pair_on_chain(g.id),
-        },
+        HubPi1::Lamport(key) => Pi1::Lamport(key.clone()),
         HubPi1::Wots(key) => Pi1::Wots(key.clone()),
     };
     HubProves::new(
@@ -754,19 +757,12 @@ impl HubProves {
         ensure!(args.len() == n, "a respond of {} arguments", args.len());
         script_signature(params, args)
     }
-    /// `assert`'s: π1's digits as the hub signed them, then `proof`'s π2
-    /// and π3 if its graph carries them
-    /// ([`licash::recovery::pair_on_chain`]). Refused if `signed` is of the
-    /// other kind of key than the graph's.
-    pub fn assert_wire(&self, signed: &Pi1Signed, proof: &Proof<Bn254>) -> Result<Vec<Vec<u8>>> {
+    /// `assert`'s: π1's digits as the hub signed them, alone: π2 and π3 are
+    /// the hub's to hand over off chain. Refused if `signed` is of the other
+    /// kind of key than the graph's.
+    pub fn assert_wire(&self, signed: &Pi1Signed) -> Result<Vec<Vec<u8>>> {
         Ok(match (&self.graph.tail.pi1, signed) {
-            (Pi1::Lamport { pair: true, .. }, Pi1Signed::Lamport(preimages)) => {
-                let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(proof);
-                Graph::assert_wire_with_pair(preimages, &pi2, &pi3)
-            }
-            (Pi1::Lamport { pair: false, .. }, Pi1Signed::Lamport(preimages)) => {
-                Graph::assert_wire(preimages)
-            }
+            (Pi1::Lamport(_), Pi1Signed::Lamport(preimages)) => Graph::assert_wire(preimages),
             (Pi1::Wots(_), Pi1Signed::Wots(sig)) => Graph::assert_wire_wots(sig),
             _ => bail!("π1 signed with another kind of key than the graph's"),
         })
@@ -814,9 +810,8 @@ impl HubProves {
     pub fn assertion(&self, assert: &Transaction) -> Result<Assertion> {
         let args = link_args(assert);
         let lamport = match &self.graph.tail.pi1 {
-            Pi1::Lamport { key, .. } => key,
-            // Read as the script does, a digit re-encoded as itself; no π2
-            // and π3 ride with it.
+            Pi1::Lamport(key) => key,
+            // Read as the script does, a digit re-encoded as itself.
             Pi1::Wots(pk) => {
                 let sig = read_wots(pk, &args).context("assert's π1 signature")?;
                 let digits = wots_digits(&sig);
@@ -825,12 +820,10 @@ impl HubProves {
                     digits,
                     preimages: vec![],
                     wots: Some(sig),
-                    pair: None,
-                    proof: None,
                 });
             }
         };
-        let (signed, pair) = Graph::read_assert(&args).context("assert's arguments")?;
+        let signed = Graph::read_assert(&args).context("assert's arguments")?;
         let preimages: Vec<Preimage> = signed
             .iter()
             .map(|a| a[..].try_into().context("a preimage's length"))
@@ -842,8 +835,6 @@ impl HubProves {
             .collect::<Result<_>>()?;
         let bits = bits_of(&digits);
         Ok(Assertion {
-            proof: pair.and_then(|(pi2, pi3)| lichen_babe::statement::proof_of(&bits, pi2, pi3)),
-            pair: pair.map(|(pi2, pi3)| [pi2, pi3].concat()),
             digits,
             bits,
             preimages,
@@ -912,18 +903,14 @@ fn bits_of(digits: &[u8]) -> Vec<bool> {
 }
 
 /// What `assert` put on chain: π1's digits (read under the hub's key for
-/// them), their signature (`preimages` under a Lamport key, `wots` under a
-/// Winternitz one, as the script read it), and, in a graph whose `assert`
-/// carries π2 and π3 ([`licash::recovery::pair_on_chain`]), those (`pair`,
-/// 96 bytes) and the proof, if its points are points. Unsigned, they are
-/// whatever whoever relayed or mined it put there.
+/// them) and their signature (`preimages` under a Lamport key, `wots` under
+/// a Winternitz one, as the script read it). π2 and π3 are not on chain: the
+/// hub hands them over.
 pub struct Assertion {
     pub digits: Vec<u8>,
     pub bits: Vec<bool>,
     pub preimages: Vec<Preimage>,
     pub wots: Option<WotsSig>,
-    pub pair: Option<Vec<u8>>,
-    pub proof: Option<Proof<Bn254>>,
 }
 
 impl Assertion {
@@ -935,11 +922,9 @@ impl Assertion {
         lichen_babe::statement::proof_of(&self.bits, pi2, pi3)
     }
     /// The proof the hub answers a challenge on: `own`, the one it made and
-    /// asserted, if it is of the π1 on chain; else the chain's, if it
-    /// carries one.
+    /// asserted, if it is of the π1 on chain.
     pub fn answered_on(&self, own: Option<Proof<Bn254>>) -> Option<Proof<Bn254>> {
         own.filter(|p| lichen_babe::gadget::input(&p.a) == self.bits)
-            .or_else(|| self.proof.clone())
     }
     /// `challenge_assert`'s witness: each digit's preimage and the hub's
     /// pre-signature on it completed by its `revealed` secret (hers,

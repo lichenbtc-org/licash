@@ -977,10 +977,9 @@ alone if it bears out, which pays her what it says once her contest window
 has passed and which the hub posts itself, no proof made. Contested, the
 hub proves that statement and asserts the proof; challenged, it answers
 with a kept instance, on the proof it asserted (pinned in `hub.sqlite`
-before it signs). From graph 16 the assertion carries π1's signed digits
-alone; before, π2 and π3 rode beside them, unchecked by its leaf, so
-whoever relays or mines it can replace those without changing its txid,
-and the hub answers whatever the block shows. A holder finding no proof
+before it signs). The assertion carries π1's signed digits alone (no graph
+before 16 is built: there π2 and π3 rode beside them, unchecked by its leaf,
+for whoever relays or mines it to replace). A holder finding no proof
 on chain that verifies asks the hub for the π2 and π3 of its proof
 (`/v1/contracts/openings/{id}/proof`, under a signature of her claim key
 over the assertion's txid, 96 bytes back) and leaves the assertion alone if
@@ -1056,8 +1055,7 @@ wait ends (from graph 18 a payout has no `equiv_b` leaves, and this is not
 needed). Of the same `b` and another `E`, a contract of graph id 16 on has
 the hub post its signed response again, which reads the txid alone: its
 statement owes a claim nothing whose `E` her one-time key signed twice, the
-other signature shown in its input with no evidence. Before graph 16, of
-another `E` alone, it responds no more, and her timeout pays her. Her
+other signature shown in its input with no evidence. Her
 publication a reorg took out after the response, and withheld since, the hub
 takes her slot back by its reclaim when she contests, and proves her claim,
 empty, owed nothing; one mined in its place that her `E` makes ineligible it

@@ -50,35 +50,13 @@ pub(crate) struct Opened {
     /// The hub as it first awaited her instances.
     pub awaiting_instances: Vec<u8>,
 }
+/// An opening of the first graph Licash builds, whose `assert` carries π1
+/// alone ([`licash::recovery::PI1_ALONE_FROM`]).
 pub(crate) fn opened() -> &'static Opened {
-    static OPENED: OnceLock<Opened> = OnceLock::new();
-    OPENED.get_or_init(|| build(0))
-}
-/// As [`opened`], of graph id 7, as every hub quoted before
-/// `graph::RETURNING`.
-pub(crate) fn opened_before() -> &'static Opened {
-    static OPENED: OnceLock<Opened> = OnceLock::new();
-    OPENED.get_or_init(|| build(7))
-}
-/// As [`opened`], of a graph returning the hub its reserve on
-/// `request_timeout` (`graph::RETURNING`), as hubs quote now.
-pub(crate) fn opened_returning() -> &'static Opened {
-    static OPENED: OnceLock<Opened> = OnceLock::new();
-    OPENED.get_or_init(|| build(licash_contract::graph::RETURNING))
-}
-/// As [`opened`], of a graph carrying her claim and the hub's disclosure in
-/// leaf envelopes ([`licash::recovery::LEAF_FROM`]).
-pub(crate) fn opened_leaf() -> &'static Opened {
-    static OPENED: OnceLock<Opened> = OnceLock::new();
-    OPENED.get_or_init(|| build(licash::recovery::LEAF_FROM))
-}
-/// As [`opened_leaf`], of a graph whose `assert` carries π1 alone
-/// ([`licash::recovery::PI1_ALONE_FROM`]).
-pub(crate) fn opened_pi1_alone() -> &'static Opened {
     static OPENED: OnceLock<Opened> = OnceLock::new();
     OPENED.get_or_init(|| build(licash::recovery::PI1_ALONE_FROM))
 }
-/// As [`opened_pi1_alone`], of a graph whose statement counts the hub's
+/// As [`opened`], of a graph whose statement counts the hub's
 /// disclosure only within the publication window after its response
 /// ([`licash::recovery::DISCLOSE_BY_FROM`]).
 pub(crate) fn opened_disclose_by() -> &'static Opened {

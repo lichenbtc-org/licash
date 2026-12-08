@@ -3041,10 +3041,9 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
             }
             Stage::Contested => {
                 if self.is_link("assert", &tx)? {
-                    let verified = self.o.verify_assertion(&tx)?;
-                    #[cfg(feature = "faults")]
-                    let verified = verified && !DOUBT.load(std::sync::atomic::Ordering::SeqCst);
-                    state.verified = Some(verified);
+                    // No π2 and π3 ride on chain: it verifies once the hub
+                    // hands them over.
+                    state.verified = Some(false);
                     state.assertion = Some(tx);
                     state.assertion_height = Some(height);
                     state.payout = None;
