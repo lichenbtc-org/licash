@@ -3319,69 +3319,66 @@ async fn stale_claim_scanned(seed: [u8; 32], scanned: bool) -> Result<Stale> {
     stale_claim_after(seed, scanned, |_| ()).await
 }
 
-/// Whether [`stale_copy`]'s hub quotes graphs that carry claims in nulldata
-/// ([`Openings::carry_in_nulldata`]): while a [`Nulldata`] lives.
-static NULLDATA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The seeds of the stale holders ([`stale_copy`]) whose hub quotes graphs
+/// that carry claims in nulldata ([`Openings::carry_in_nulldata`]): while
+/// a [`Nulldata`] of the seed lives. By seed, not for all of them: tests run
+/// at the same time, and one asking for another graph must not change the
+/// graph of the others.
+static NULLDATA: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
 
-/// [`NULLDATA`] for as long as it lives: off again when the test ends,
-/// however it does.
-struct Nulldata;
+/// [`NULLDATA`] of a seed for as long as it lives: off again when the test
+/// ends, however it does.
+struct Nulldata([u8; 32]);
 
 impl Nulldata {
-    fn on() -> Self {
-        NULLDATA.store(true, std::sync::atomic::Ordering::SeqCst);
-        Self
+    fn on(seed: [u8; 32]) -> Self {
+        NULLDATA
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(seed);
+        Self(seed)
     }
 }
 
 impl Drop for Nulldata {
     fn drop(&mut self) {
-        NULLDATA.store(false, std::sync::atomic::Ordering::SeqCst);
+        let mut seeds = NULLDATA.lock().unwrap_or_else(|e| e.into_inner());
+        seeds.retain(|seed| *seed != self.0);
     }
 }
 
-/// Whether [`stale_copy`]'s hub quotes graphs whose `assert` carries π2 and
-/// π3 beside π1 ([`Openings::carry_pair_on_chain`]): while a [`Pair`]
-/// lives.
-static PAIR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The seeds of the stale holders whose hub quotes graphs whose `assert`
+/// carries π2 and π3 beside π1 ([`Openings::carry_pair_on_chain`]): while a
+/// [`Pair`] of the seed lives.
+static PAIR: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
 
-/// [`PAIR`] for as long as it lives: off again when the test ends, however
-/// it does.
-struct Pair;
+/// [`PAIR`] of a seed for as long as it lives: off again when the test ends,
+/// however it does.
+struct Pair([u8; 32]);
 
 impl Pair {
-    fn on() -> Self {
-        PAIR.store(true, std::sync::atomic::Ordering::SeqCst);
-        Self
+    fn on(seed: [u8; 32]) -> Self {
+        PAIR.lock().unwrap_or_else(|e| e.into_inner()).push(seed);
+        Self(seed)
     }
 }
 
 impl Drop for Pair {
     fn drop(&mut self) {
-        PAIR.store(false, std::sync::atomic::Ordering::SeqCst);
+        let mut seeds = PAIR.lock().unwrap_or_else(|e| e.into_inner());
+        seeds.retain(|seed| *seed != self.0);
     }
 }
 
-/// The seeds of the stale holders ([`stale_copy`]) whose hub quotes the slim
-/// graph (17 is the graph of the others, her reserve 25 000 sat and its
-/// default close, which most of these tests are of): a mock program's hub
-/// quotes the slim one by default ([`Openings::quote_before_slim`]).
+/// The seeds of the stale holders whose hub quotes the slim graph (17 is the
+/// graph of the others, her reserve 25 000 sat and its default close, which
+/// most of these tests are of): a mock program's hub quotes the slim one by
+/// default ([`Openings::quote_before_slim`]).
 static SLIM: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
-
-/// The seeds of the stale holders whose hub no [`Pair`] or [`Nulldata`] of
-/// another test, running at the same time, changes the graph of.
-static PLAIN: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
 
 /// Of `seed`, a stale holder of a hub that quotes the slim graph.
 fn slim_seed(seed: [u8; 32]) {
     SLIM.lock().unwrap_or_else(|e| e.into_inner()).push(seed);
-    plain_seed(seed);
-}
-
-/// Of `seed`, a stale holder of a hub that quotes the graph it is told,
-/// whatever other tests ask of theirs at the same time.
-fn plain_seed(seed: [u8; 32]) {
-    PLAIN.lock().unwrap_or_else(|e| e.into_inner()).push(seed);
 }
 
 /// `openings` quoting the graph before the slim one, the graph these tests
@@ -3506,14 +3503,16 @@ async fn stale_copy<T: licash_wallet::Transport>(
     let dir = tempfile::tempdir()?;
     let at = dir.path().join("hub");
     let (url, source, hub, openings) = hub_answering_with(&rt, &at, Some(STALE_RANGE)).await?;
-    let plain = PLAIN
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .contains(&seed);
-    if NULLDATA.load(std::sync::atomic::Ordering::SeqCst) && !plain {
+    let asked = |seeds: &std::sync::Mutex<Vec<[u8; 32]>>| {
+        seeds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&seed)
+    };
+    if asked(&NULLDATA) {
         openings.carry_in_nulldata();
     }
-    if PAIR.load(std::sync::atomic::Ordering::SeqCst) && !plain {
+    if asked(&PAIR) {
         openings.carry_pair_on_chain();
     }
     if SLIM
@@ -6474,7 +6473,7 @@ async fn a_hub_discloses_in_nulldata_on_a_graph_that_carries_claims_there() -> R
 /// `nulldata`, else leaf envelopes. Its disclosure carries what it does as
 /// that says.
 async fn disclosed_uncontested(nulldata: bool, apart: bool) -> Result<()> {
-    let carried = nulldata.then(Nulldata::on);
+    let carried = nulldata.then(|| Nulldata::on([20; 32]));
     let away = apart.then(Apart::on);
     let s = stale_claim([20; 32]).await?;
     drop((away, carried));
@@ -6588,7 +6587,7 @@ fn in_mempool_asserting(rt: &Regtest) -> Result<Option<(bitcoin::Transaction, As
 #[ignore = "needs bitcoind and a release build"]
 async fn a_hub_answers_the_challenge_of_its_assertion_mined_with_another_pi2_and_pi3() -> Result<()>
 {
-    let _pair = Pair::on();
+    let _pair = Pair::on([17; 32]);
     let s = stale_claim([17; 32]).await?;
     s.openings.refuse_proofs();
     let altered = asserted_with_another_pair(&s).await?;
@@ -6615,7 +6614,7 @@ async fn a_hub_answers_the_challenge_of_its_assertion_mined_with_another_pi2_and
 #[ignore = "needs bitcoind and a release build"]
 async fn a_holder_checks_the_hubs_own_pi2_and_pi3_of_an_assertion_mined_with_others() -> Result<()>
 {
-    let _pair = Pair::on();
+    let _pair = Pair::on([23; 32]);
     let s = stale_claim([23; 32]).await?;
     let altered = asserted_with_another_pair(&s).await?;
     let done = played(&s, |_| true).await?;
@@ -6640,7 +6639,6 @@ async fn a_holder_checks_the_hubs_own_pi2_and_pi3_of_an_assertion_mined_with_oth
 #[ignore = "needs bitcoind and a release build"]
 async fn a_hub_answers_the_challenge_of_its_assertion_of_pi1_alone_it_showed_no_proof_of(
 ) -> Result<()> {
-    plain_seed([29; 32]);
     answered_unproved([29; 32], Asserted::Pi1Alone, false).await
 }
 
