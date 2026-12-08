@@ -3368,9 +3368,20 @@ impl Drop for Pair {
 /// quotes the slim one by default ([`Openings::quote_before_slim`]).
 static SLIM: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
 
+/// The seeds of the stale holders whose hub no [`Pair`] or [`Nulldata`] of
+/// another test, running at the same time, changes the graph of.
+static PLAIN: std::sync::Mutex<Vec<[u8; 32]>> = std::sync::Mutex::new(Vec::new());
+
 /// Of `seed`, a stale holder of a hub that quotes the slim graph.
 fn slim_seed(seed: [u8; 32]) {
     SLIM.lock().unwrap_or_else(|e| e.into_inner()).push(seed);
+    plain_seed(seed);
+}
+
+/// Of `seed`, a stale holder of a hub that quotes the graph it is told,
+/// whatever other tests ask of theirs at the same time.
+fn plain_seed(seed: [u8; 32]) {
+    PLAIN.lock().unwrap_or_else(|e| e.into_inner()).push(seed);
 }
 
 /// `openings` quoting the graph before the slim one, the graph these tests
@@ -3495,10 +3506,14 @@ async fn stale_copy<T: licash_wallet::Transport>(
     let dir = tempfile::tempdir()?;
     let at = dir.path().join("hub");
     let (url, source, hub, openings) = hub_answering_with(&rt, &at, Some(STALE_RANGE)).await?;
-    if NULLDATA.load(std::sync::atomic::Ordering::SeqCst) {
+    let plain = PLAIN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&seed);
+    if NULLDATA.load(std::sync::atomic::Ordering::SeqCst) && !plain {
         openings.carry_in_nulldata();
     }
-    if PAIR.load(std::sync::atomic::Ordering::SeqCst) {
+    if PAIR.load(std::sync::atomic::Ordering::SeqCst) && !plain {
         openings.carry_pair_on_chain();
     }
     if SLIM
@@ -6625,6 +6640,7 @@ async fn a_holder_checks_the_hubs_own_pi2_and_pi3_of_an_assertion_mined_with_oth
 #[ignore = "needs bitcoind and a release build"]
 async fn a_hub_answers_the_challenge_of_its_assertion_of_pi1_alone_it_showed_no_proof_of(
 ) -> Result<()> {
+    plain_seed([29; 32]);
     answered_unproved([29; 32], Asserted::Pi1Alone, false).await
 }
 
