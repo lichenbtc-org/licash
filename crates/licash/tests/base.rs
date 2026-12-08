@@ -281,6 +281,49 @@ fn a_base_commits_to_her_keys_her_funded_part_and_where_the_default_pays_her_res
     assert!(Base::new(cheapest).is_ok());
 }
 
+/// From the slim graph on she has no reserve and so no default close: the
+/// Base keeps its fields, empty. Before it, both are asked as ever.
+#[test]
+fn the_slim_graph_has_no_reserve_of_hers_and_no_default_close() {
+    use licash::recovery::SLIM_FROM;
+    let slim = |edit: &dyn Fn(&mut Parts)| {
+        let mut p = parts();
+        p.graph.id = SLIM_FROM;
+        p.graph.reserve_alice = 0;
+        p.close.script = vec![];
+        p.close.fee = 0;
+        edit(&mut p);
+        Base::new(p)
+    };
+    let base = slim(&|_| {}).unwrap();
+    // The form is unchanged: it round trips, its close empty.
+    let restored = Base::from_bytes(&base.to_bytes()).unwrap();
+    assert_eq!(restored.to_bytes(), base.to_bytes());
+    assert!(restored.parts().close.script.is_empty());
+    assert!(slim(&|p| p.graph.id = SLIM_FROM + 1).is_ok());
+    // A reserve of hers, a close, or its fee are refused.
+    assert!(slim(&|p| p.graph.reserve_alice = 330).is_err());
+    assert!(slim(&|p| p.graph.reserve_alice = 20_000).is_err());
+    assert!(slim(&|p| p.close.script = vec![0x51, 0x20, 3, 3, 3]).is_err());
+    assert!(slim(&|p| p.close.fee = 1).is_err());
+    // Before it, none of hers, or no close, is refused as ever.
+    let before = |edit: &dyn Fn(&mut Parts)| {
+        let mut p = parts();
+        p.graph.id = SLIM_FROM - 1;
+        edit(&mut p);
+        Base::new(p)
+    };
+    assert!(before(&|_| {}).is_ok());
+    assert!(before(&|p| p.graph.reserve_alice = 0).is_err());
+    assert!(before(&|p| {
+        p.graph.reserve_alice = 0;
+        p.close.script = vec![];
+        p.close.fee = 0;
+    })
+    .is_err());
+    assert!(before(&|p| p.close.script = vec![]).is_err());
+}
+
 #[test]
 fn every_agreed_base_field_changes_the_independent_key_context() {
     let original = parts();

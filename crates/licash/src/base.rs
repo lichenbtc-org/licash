@@ -305,12 +305,20 @@ impl Base {
         let g = &p.graph;
         // Her reserve less the fee is what the Hub locks to her: at least a
         // dust output's worth.
+        // From the slim graph ([`crate::recovery::SLIM_FROM`]) she has none,
+        // and so no default close: the form keeps its fields, empty.
         let close = &p.close;
-        if close.script.len() < 2
-            || close.script.len() > 10_000
-            || close.script == p.parties[0].payout_script
-            || g.reserve_alice.checked_sub(close.fee) < Some(g.dust)
-        {
+        let reserve_free = crate::recovery::reserve_free(g.id);
+        let close_valid = match reserve_free {
+            true => g.reserve_alice == 0 && close.script.is_empty() && close.fee == 0,
+            false => {
+                close.script.len() >= 2
+                    && close.script.len() <= 10_000
+                    && close.script != p.parties[0].payout_script
+                    && g.reserve_alice.checked_sub(close.fee) >= Some(g.dust)
+            }
+        };
+        if !close_valid {
             return Err(bad("native default close"));
         }
         // A cap past the binary outputs' is paid by a rest of a valid size.
@@ -319,7 +327,7 @@ impl Base {
         if g.unit_sats != 1
             || g.dust != 330
             || (1u64 << g.low_bits) < g.dust
-            || g.reserve_alice < g.dust
+            || (!reserve_free && g.reserve_alice < g.dust)
             || g.reserve_hub < g.dust
             || g.to_self_delay == 0
             || g.delta == 0

@@ -101,6 +101,17 @@ pub const PI1_ALONE_FROM: u32 = 16;
 /// ends; otherwise judged as [`PI1_ALONE_FROM`]'s.
 pub const DISCLOSE_BY_FROM: u32 = 17;
 
+/// The first graph id of the slim contract, for the least on Bitcoin: the
+/// hub signs π1 in `assert` with a Winternitz key, not a Lamport one
+/// ([`pi1_wots`]); the payouts' bit outputs have two leaves, no `equiv_b`
+/// one ([`no_equiv`]); and her reserve is none ([`reserve_free`]), so no
+/// purse and no default close of hers: her forced close is paid from coins
+/// of her own, and she may not start one she cannot pay for. Otherwise
+/// judged as [`DISCLOSE_BY_FROM`]'s, leaf envelopes and π1 alone included.
+/// The program that decides it must read a Base of no reserve of hers and no
+/// default close ([`crate::base::Base`]).
+pub const SLIM_FROM: u32 = 18;
+
 /// Whether, in a contract of graph `id`, another claim of the same
 /// contract voids the notes it holds ([`OWN_CLAIMS_FROM`]).
 pub fn own_claims_void(id: u32) -> bool {
@@ -133,6 +144,24 @@ pub fn pair_on_chain(id: u32) -> bool {
 /// same ([`PI1_ALONE_FROM`] on; Lichen's `equiv_b` does as much of `b`).
 pub fn two_claims_void(id: u32) -> bool {
     id >= PI1_ALONE_FROM
+}
+
+/// Whether, in a contract of graph `id`, the hub signs π1 with a Winternitz
+/// key ([`SLIM_FROM`]), not a Lamport one.
+pub fn pi1_wots(id: u32) -> bool {
+    id >= SLIM_FROM
+}
+
+/// Whether, in a contract of graph `id`, the payouts' outputs have no
+/// `equiv_b` leaf ([`SLIM_FROM`]).
+pub fn no_equiv(id: u32) -> bool {
+    id >= SLIM_FROM
+}
+
+/// Whether, in a contract of graph `id`, the holder has no reserve
+/// ([`SLIM_FROM`]): none locked to her, no purse and no default close.
+pub fn reserve_free(id: u32) -> bool {
+    id >= SLIM_FROM
 }
 
 /// Whether, in a contract of graph `id`, the Hub's disclosure counts only
