@@ -84,6 +84,13 @@ pub struct ContractExit {
     /// which no payout recovers.
     #[cfg_attr(feature = "native", uniffi(default = 0))]
     pub owed: u64,
+    /// Her reserve in it, in sat, as its stored quote has it
+    /// (`Contract::reserve`): 0 where it holds none of hers, so that
+    /// nothing comes back with its close and her own coins pay its forced
+    /// one. None where this build cannot read it: not guessed.
+    #[serde(default)]
+    #[cfg_attr(feature = "native", uniffi(default = None))]
+    pub reserve: Option<u64>,
 }
 
 #[cfg_attr(not(feature = "native"), allow(dead_code))]
@@ -157,9 +164,15 @@ pub async fn drive<T: Transport, C: HolderChain>(
     let rate = FeeRate::from_sat_per_vb(RECOVERY_RATE).expect("a rate");
     let driven = exit::drive(wallet, chain, wallet.path(), cash_out, exit_margin, rate);
     let exits = driven.await.map_err(failed)?;
+    let reserves = if exits.is_empty() {
+        Default::default()
+    } else {
+        super::recoveries::reserves_in(wallet.path())
+    };
     Ok(exits
         .into_iter()
         .map(|e| ContractExit {
+            reserve: reserves.get(&e.id).copied(),
             id: hex::encode(e.id),
             hub: e.hub,
             step: step(e.step),
