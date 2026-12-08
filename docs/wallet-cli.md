@@ -17,6 +17,18 @@ this machine: plain HTTP across a network, where anyone on the way could answer 
 trusted in its stead, is refused but on regtest, or at a URL the wallet
 already knows a hub at.
 
+A hub is added with one keyset only, and the wallet keeps that keyset as
+the hub's for good: a hub that showed one wallet a keyset of its own could
+tell its notes apart from everyone else's. Before adding one, `hub add`
+asks the swap providers announced on the relays the hubs name which keysets
+they keep of it, and says how many confirm the hub's (`keysets_confirmed`
+with `--json`). It refuses the hub if one relays another list the hub
+signed, or if a provider that served the wallet before names another; a
+provider never heard from proves nothing on its own word. A hub found to
+show two lists, by a provider or by itself, is kept as disputed: it is
+added, paid at and given contracts no more, and the notes held there stay
+spendable.
+
 `pay TARGET [AMOUNT]` reads TARGET as the Android app reads what it scans,
 and pays it the way it asks: a payment code in notes (below), a Lightning
 invoice, Lightning Address or LNURL-pay code through a swap provider

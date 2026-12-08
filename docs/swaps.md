@@ -527,6 +527,17 @@ lent its contracts (see [the hub's reference](hub.md)), and prints the
 provider stopped or beside it. Such notes are held on trust as any beyond
 what contracts protect, so `--trust-hub` covers them.
 
+For each hub, `/v1/swaps/info` relays the keysets its wallet keeps of that
+hub, with the hub's proof of identity signing them (`pinned`; its own
+hub's, as the hub says them, for a provider issuing there). A wallet
+compares them with those it keeps: a provider keeping other keysets of a
+hub than the wallet, signed by the hub, is evidence that the hub shows
+different parties different keysets, which might tell its users apart. The
+wallet keeps both lists as a dispute and no longer receives at that hub.
+Other keysets without the hub's proof are only the provider's word: the
+wallet refuses that provider for that swap and keeps nothing. A provider
+of an older release names none, which proves nothing either way.
+
 With `--nostr-relay URL --announce-url URL`, the provider announces itself on
 Nostr relays for wallets to discover, under the key `/v1/swaps/info` names.
 Outside regtest, an announced URL is `https://`, or `http://` of an onion

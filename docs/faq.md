@@ -93,6 +93,14 @@ below a sat, powers of two of sats above).
 Not your balance, nor who pays whom: it cannot link a note's spending to
 its issuance. Paper, Privacy.
 
+### Could a hub tag me with a keyset of my own?
+
+Your wallet takes a hub with one keyset only and keeps it as the hub's for
+good. Swap providers relay the keysets they keep of each hub, signed by the
+hub, and your wallet compares them with its own: a hub caught showing two
+lists is marked disputed, and you no longer receive there, while what you
+hold there stays spendable.
+
 ## Under the hood
 
 ### What does my phone do?

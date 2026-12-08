@@ -1753,9 +1753,17 @@ is tied to now:
   claim citing its notes can be made: never deleted with the keyset's
   retirement.
 - Identity. A hub's proof of identity signs its list of keysets
-  (`Info::identity`): a wallet takes a new list only with that proof, from
-  the hub it knows, and takes each new keyset's issuances on their own
-  proofs as now.
+  (`Info::identity`). A wallet adds a hub of one keyset only, and keeps
+  the list it first proved for good: it takes no other from the hub, even
+  signed, since a hub showing a list to one wallet and another to the rest
+  would tell that wallet's notes apart. A signed list that differs, heard
+  from the hub or relayed by a swap provider (`/v1/swaps/info`), is kept as
+  a dispute in the wallet's file: the hub's own proof that it told two
+  parties two things. A disputed hub is no longer added, paid at or given
+  a contract; its notes there stay spendable and its contracts
+  recoverable. Rotation therefore needs wallets that take a new list on
+  terms every one of them can check alike, such as a list announced ahead
+  on Nostr: not yet designed.
 - Upgrade. A ledger of before names one keyset with no state: it is the
   active one. Marking keysets active or retiring is a new component of
   `hub.sqlite`, made with the first rotation, never inferred from its
