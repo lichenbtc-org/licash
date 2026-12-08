@@ -831,6 +831,14 @@ pub async fn force_close_with<T: Transport, C: Chain>(
             || (store.recovery(id)?).is_none_or(|r| r.stage == Stage::GivingUp.as_str()),
         "its recovery is under way: what it tries was set as it started"
     );
+    // A close on a fold she asked for is forced closed from here: from the
+    // slim graph on, not without coins of hers to pay it, and then the fold
+    // stays as it is (the hub may still make it, or she gives it up).
+    if (store.recovery(id)?).is_some_and(|r| r.stage == Stage::Folding.as_str()) {
+        Run::load(wallet, chain, &store, wallet_file, id, rate)
+            .await?
+            .coins_afford_close()?;
+    }
     if store
         .recovery(id)?
         .is_some_and(|r| r.stage == Stage::GivingUp.as_str())

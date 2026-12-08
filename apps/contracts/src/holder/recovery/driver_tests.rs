@@ -294,7 +294,27 @@ fn marked(tx: &Transaction) -> Transaction {
 }
 
 async fn lifecycle(amount: u32, altered: bool, answer: bool, reorged: bool) {
-    let w = World::new();
+    lifecycle_of(crate::testing::opened(), amount, altered, answer, reorged).await
+}
+
+/// [`lifecycle`] of the contract `saved`. Of the slim graph, whose `assert`
+/// carries π1 alone and signs it with a Winternitz key, an assertion cannot
+/// be altered into one that does not prove (nothing of it proves on chain):
+/// it is challenged after the hub shows no proof of it, `altered` or not,
+/// and no coin of hers is asked of her notes.
+async fn lifecycle_of(
+    saved: &crate::testing::Opened,
+    amount: u32,
+    altered: bool,
+    answer: bool,
+    reorged: bool,
+) {
+    let w = World::of(saved);
+    let slim = licash::recovery::reserve_free(w.holder.signed().unwrap().base.parts().graph.id);
+    assert!(
+        !slim || altered,
+        "a slim assertion is challenged or it is not"
+    );
     let World {
         dir,
         wallet,
@@ -351,29 +371,45 @@ async fn lifecycle(amount: u32, altered: bool, answer: bool, reorged: bool) {
     // No coin of hers for a challenge, none under way: one to pay out, of
     // twice the challenge's fee at 2 sat/vB less what it pays itself, as
     // the hub's reserve alone makes its stake more.
-    assert_eq!(
-        needs,
-        vec![FeeNeed {
+    // (From the slim graph her coins pay, and were asked for as she forced
+    // the close: nothing is paid out of her notes.)
+    let expected = match slim {
+        true => vec![],
+        false => vec![FeeNeed {
             id,
             purpose: FeeFor::Challenge,
             amount: Amount::from_sat(64_000),
             by: None,
-        }]
-    );
+        }],
+    };
+    assert_eq!(needs, expected);
     assert_eq!(challenge_reserve(rate, None), Amount::from_sat(64_000));
     let mut mined = assertion.clone();
-    if altered {
+    if altered && !slim {
         let mut witness: Vec<_> = mined.input[0].witness.iter().map(|v| v.to_vec()).collect();
         witness[0] = vec![];
         witness[1] = vec![];
         mined.input[0].witness = Witness::from_slice(&witness);
     }
     let asserted_at = chain.mine(Some(mined.clone()));
-    let progressed = advance(wallet, chain, &dir.path().join("wallet.sqlite"), rate)
+    let mut progressed = advance(wallet, chain, &dir.path().join("wallet.sqlite"), rate)
         .await
         .unwrap();
-    let observed = State::decode(&store.recovery(&id).unwrap().unwrap()).unwrap();
+    let mut observed = State::decode(&store.recovery(&id).unwrap().unwrap()).unwrap();
     assert_eq!(observed.verified, Some(!altered));
+    if slim && progressed[0].stage == Stage::Asserted {
+        // Offline the hub shows her no π2 and π3: she waits half her time,
+        // then challenges (at once, if her time is short).
+
+        let g = &o.base.parts().graph;
+        let delay = blocks(presign(&o.set, "success").unwrap().tx.input[0].sequence).unwrap();
+        let by = (asserted_at + delay - 1).saturating_sub(g.deadline_margin);
+        chain.to(asserted_at + by.saturating_sub(asserted_at) / 2);
+        progressed = advance(wallet, chain, &dir.path().join("wallet.sqlite"), rate)
+            .await
+            .unwrap();
+        observed = State::decode(&store.recovery(&id).unwrap().unwrap()).unwrap();
+    }
     let initial = if altered {
         Stage::Challenging
     } else {
@@ -426,7 +462,14 @@ async fn lifecycle(amount: u32, altered: bool, answer: bool, reorged: bool) {
             let i = ho.kept[0];
             let bytes = holder.instance(i).unwrap();
             let tx = ho
-                .answer(&assertion, None, &challenge, i, &bytes)
+                // Of π1 alone, the proof is the hub's own, not the chain's.
+                .answer(
+                    &assertion,
+                    slim.then(|| proof.clone()),
+                    &challenge,
+                    i,
+                    &bytes,
+                )
                 .unwrap()
                 .unwrap();
             chain.mine(Some(tx))
@@ -1148,6 +1191,14 @@ async fn a_retained_hub_receipt_answers_a_challenge_and_collects() {
     // Not 15: corrected to that, her payout rounds down to no output of
     // hers, nothing to collect.
     lifecycle(4096, true, true, false).await;
+}
+
+/// The same of the slim graph: the hub's Winternitz-signed π1 challenged,
+/// answered, and her payout collected, no output of hers but her bits'.
+#[tokio::test]
+#[ignore = "reconstructs garbled instances; run in release mode"]
+async fn a_slim_graph_challenge_is_answered_and_collects() {
+    lifecycle_of(crate::testing::opened_slim(), 4096, true, true, false).await;
 }
 
 fn signed() -> (Opening, HolderKeys) {

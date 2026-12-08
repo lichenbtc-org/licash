@@ -524,3 +524,42 @@ fn the_hubs_winternitz_assertion_is_read_and_challenged_by_her() {
     altered.input[0].witness = Witness::from_slice(&witness);
     assert!(o.babe.assertion(&altered).is_err() || o.challenge(&keys, &altered).is_err());
 }
+
+/// A close on a fold, asked to be forced closed instead, is gated as a new
+/// one is: without coins of hers it is refused and the fold stays as it
+/// was (still folding, no error on its row); with them it moves on.
+#[tokio::test]
+async fn a_fold_forced_closed_is_gated_like_a_new_forced_close() {
+    let w = World::slim();
+    let file = w.file();
+    let state = State {
+        amount: 4,
+        ..State::default()
+    };
+    w.start(Stage::Folding, &state);
+    let before = w.store.recovery(&w.id).unwrap().unwrap();
+    let refused = force_close(&w.wallet, &w.chain, &file, &w.id, rate())
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("no forced close without coins of hers on Bitcoin"),
+        "{refused:#}"
+    );
+    let after = w.store.recovery(&w.id).unwrap().unwrap();
+    assert_eq!(
+        (&after.stage, after.irrevocable, &after.state, &after.error),
+        (
+            &before.stage,
+            before.irrevocable,
+            &before.state,
+            &before.error
+        )
+    );
+    assert_eq!(after.error, None);
+    assert!(w.chain.sent.lock().unwrap().is_empty());
+    // With coins, it is closed on her claim as it ever was.
+    w.fund(&[200_000, 70_000]).await;
+    let _ = force_close(&w.wallet, &w.chain, &file, &w.id, rate()).await;
+    let moved = w.store.recovery(&w.id).unwrap().unwrap();
+    assert_ne!(moved.stage, Stage::Folding.as_str());
+}
