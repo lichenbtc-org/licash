@@ -592,7 +592,7 @@ message!(
         let setup = match r.0.len() {
             0 => None,
             OWN_KEY_BYTES => {
-                let key = lichen_babe::sp1::Key::from_gnark(r.take(OWN_KEY_BYTES)?)?;
+                let key = lichen_babe::sp1::Key::from_verified_setup(r.take(OWN_KEY_BYTES)?)?;
                 ensure!(mock == 0, "a key of her own under mock trust");
                 ensure!(
                     key.digest() != lichen_babe::sp1::setup_digest(),
@@ -980,7 +980,7 @@ pub(crate) mod tests {
         let first: Vec<u8> = bytes[k0..k1].to_vec();
         bytes.copy_within(k1..k1 + 32, k0);
         bytes[k1..k1 + 32].copy_from_slice(&first);
-        Arc::new(lichen_babe::sp1::Key::from_gnark(&bytes).unwrap())
+        Arc::new(lichen_babe::sp1::Key::from_verified_setup(&bytes).unwrap())
     }
 
     /// Her own key rides last on her Open, whole or not at all: SP1's own
