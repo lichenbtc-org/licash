@@ -1501,7 +1501,7 @@ mod chained {
                 .parse()
                 .unwrap();
             let named = if id >= licash::recovery::SLIM_FROM {
-                "00ef28e9"
+                "002cc80c"
             } else {
                 "006df8db"
             };

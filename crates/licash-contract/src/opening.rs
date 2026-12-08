@@ -3332,7 +3332,7 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
             "tests/generations/base7-graph{graph}-{}",
             if graph >= licash::recovery::SLIM_FROM {
-                "00ef28e9"
+                "002cc80c"
             } else {
                 "006df8db"
             }
