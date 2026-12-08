@@ -79,6 +79,31 @@ async function watched(browser: Browser): Promise<{ context: BrowserContext; pag
   return { context, page };
 }
 
+/** The wallet's silent payment address, from its Receive page. */
+async function silentAddress(page: Page): Promise<string> {
+  await page.getByRole("button", { name: "Home" }).click();
+  await page.getByTestId("to-receive").click();
+  await page.getByTestId("other-ways").click();
+  await page.getByTestId("way-silent").click();
+  await expect(page.getByTestId("silent")).toContainText(/^tsp1/i, { timeout: MINUTE });
+  return ((await page.getByTestId("silent").textContent()) ?? "").trim();
+}
+
+/** What each coin of `coinsForForcedClose` is worth, in sat (`CLOSE_COIN`, apps/e2e/tests/web_vaults.rs). */
+const CLOSE_COIN = 70_000;
+
+/**
+ * Two coins of hers on Bitcoin, found in a block: what a forced close of a vault of graph 18 is paid from, one for its
+ * fees and one set aside for a challenge's (the vault holds none of her money in reserve to pay it).
+ */
+async function coinsForForcedClose(page: Page) {
+  const silent = await silentAddress(page);
+  vaultHelper("two_coins_for_a_forced_close_are_paid_to_a_web_wallets_silent_address", silent);
+  await expect
+    .poll(async () => (mine(1), sats(await onchain(page))), { timeout: 5 * MINUTE, intervals: [10_000] })
+    .toBe(2 * CLOSE_COIN);
+}
+
 /** A wallet made, reading Bitcoin through the stack's Esplora, and holding a coin for a first vault, found in a block. */
 async function fundedWallet(page: Page) {
   await makeWallet(page);
@@ -92,12 +117,7 @@ async function fundedWallet(page: Page) {
   await expect(page.getByTestId("problem")).toHaveCount(0);
 
   // A coin for a first vault, paid to the wallet's silent payment address and found in a block.
-  await page.getByRole("button", { name: "Home" }).click();
-  await page.getByTestId("to-receive").click();
-  await page.getByTestId("other-ways").click();
-  await page.getByTestId("way-silent").click();
-  await expect(page.getByTestId("silent")).toContainText(/^tsp1/i, { timeout: MINUTE });
-  const silent = ((await page.getByTestId("silent").textContent()) ?? "").trim();
+  const silent = await silentAddress(page);
   await expect.poll(hubLends, { timeout: 3 * MINUTE, intervals: [5_000] }).toBe(true);
   vaultHelper("a_coin_for_a_vault_is_paid_to_a_web_wallets_silent_address", silent);
   await expect
@@ -220,11 +240,19 @@ test("a vault is opened in the background, shows on its hub's page, and is close
     const refused = (await workerCall(page, "recover_closes", { hub_address: "zz", close_root: hub!.close_root, from: 0 })) as { failed?: { kind: string } };
     expect(refused.failed?.kind).toBe("invalid");
 
-    // Paying for a vault with notes is served: the quote is refused in words, as the wallet holds too few notes, or no
-    // provider of this stack pays the coin out on Bitcoin, whichever the quote meets first.
-    const paid = (await workerCall(page, "paid_contract_quote", { hub: HUB })) as { failed?: { kind: string; message: string } };
-    expect(paid.failed?.kind).toBe("invalid");
-    expect(paid.failed?.message).toMatch(/too little|holds notes|no swap provider/);
+    // Paying for a vault with notes is served. A vault of graph 18 asks no reserve of her and no deposit for a default, so
+    // its coin is the opening's price and a small part of hers, which the notes she holds cover and a provider of this
+    // stack pays out on Bitcoin: the quote is made, priced, with nothing of a reserve in it.
+    const paid = (await workerCall(page, "paid_contract_quote", { hub: HUB })) as {
+      ok?: { hub: string; price: number; value: number; funded: number; payout: { address: string } };
+      failed?: { kind: string; message: string };
+    };
+    expect(paid.failed, "the quote of a vault paid for with notes").toBeUndefined();
+    expect(paid.ok?.hub).toContain("38338");
+    expect(paid.ok?.price, "its price, the hub's fee and interest").toBeGreaterThan(0);
+    expect(paid.ok?.funded, "her part of it").toBeGreaterThan(0);
+    expect(paid.ok?.value, "its coin holds the price and her part").toBeGreaterThan(paid.ok!.price);
+    expect(paid.ok?.payout.address).toMatch(/^bcrt1/);
 
     // Its hub's page shows it too.
     await page.getByRole("button", { name: "Home" }).click();
@@ -294,6 +322,21 @@ test("a vault is forced closed: its fees are checked, its claim made, and its re
     await vault.getByTestId("contract-toggle").click();
     await page.getByTestId("force-close").click();
     // Its fees were looked at (the chain source's rates), or said not to be.
+    await expect(page.getByText("Checking the network's fees…")).toHaveCount(0, { timeout: MINUTE });
+    // The vault holds none of her money in reserve, and her wallet no coin on Bitcoin (the vault took its one): a forced
+    // close is paid from her own coins, so it is refused in words, nothing started, the vault as it was.
+    await page.getByTestId("force-close-confirm").click();
+    await expect(page.getByTestId("problem")).toContainText("no forced close without coins of hers on Bitcoin", { timeout: 2 * MINUTE });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("force-close-confirm")).toHaveCount(0);
+    expect(await stood(page)).toBe("Protecting");
+
+    // Coins of hers on Bitcoin: asked again, it is made.
+    await coinsForForcedClose(page);
+    await page.getByTestId("to-money").click();
+    await page.getByTestId("to-vaults").click();
+    await page.getByTestId("contract-toggle").click();
+    await page.getByTestId("force-close").click();
     await expect(page.getByText("Checking the network's fees…")).toHaveCount(0, { timeout: MINUTE });
     await page.getByTestId("force-close-confirm").click();
     await expect(page.getByTestId("force-close-confirm")).toHaveCount(0, { timeout: 4 * MINUTE });
