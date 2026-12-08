@@ -145,6 +145,10 @@ struct World {
 }
 impl World {
     fn new() -> Self {
+        Self::of(crate::testing::opened())
+    }
+    /// A contract opened as `saved`.
+    fn of(saved: &crate::testing::Opened) -> Self {
         use super::super::store::New;
         let dir = tempfile::tempdir().unwrap();
         let wallet = Wallet::create(
@@ -154,7 +158,6 @@ impl World {
             Offline,
         )
         .unwrap();
-        let saved = crate::testing::opened();
         assert_eq!(wallet.contract_secrets().seed, saved.seed);
         let ctx = Context {
             tip: 0,
@@ -277,6 +280,8 @@ impl World {
             .0
     }
 }
+
+mod slim;
 
 /// `tx` with its first input's witness told apart from any made anew,
 /// its txid the same.
