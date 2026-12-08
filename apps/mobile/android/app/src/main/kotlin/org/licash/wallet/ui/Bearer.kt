@@ -310,6 +310,7 @@ fun Bearers(engine: Engine, ui: Ui, open: String?, back: () -> Unit) {
         val text = note?.text
         if (note != null && text != null) {
             BearerNote(text, note.amountMsat) {
+                PresentedNote(engine, note)
                 BigButton("Take back", Modifier.fillMaxWidth().testTag("bearer-take-back"), danger = true) {
                     error = null
                     taking = true

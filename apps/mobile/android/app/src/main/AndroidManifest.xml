@@ -13,13 +13,8 @@
     <!-- The periodic look kept across restarts of the phone. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Tapping phones to pay, if turned on: NFC, then Bluetooth LE on Android 12 or later, no location. -->
+    <!-- Tapping phones to send, if turned on: NFC only. -->
     <uses-permission android:name="android.permission.NFC" />
-    <uses-permission
-        android:name="android.permission.BLUETOOTH_SCAN"
-        android:usesPermissionFlags="neverForLocation" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <uses-feature
         android:name="android.hardware.camera.any"
@@ -29,9 +24,6 @@
         android:required="false" />
     <uses-feature
         android:name="android.hardware.nfc.hce"
-        android:required="false" />
-    <uses-feature
-        android:name="android.hardware.bluetooth_le"
         android:required="false" />
 
     <application
@@ -87,7 +79,7 @@
             android:name=".ScanJob"
             android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
-        <!-- The payee's phone presenting its code when tapped (TapService): nothing unless asked to. -->
+        <!-- The sender's phone presenting its bearer note as an NFC tag when tapped (TapService): nothing unless asked to. -->
         <service
             android:name=".TapService"
             android:exported="true"

@@ -665,17 +665,7 @@ fun Receive(engine: Engine, open: (Activity) -> Unit, takeFile: (String) -> Unit
                 }
                 else -> when (val made = code) {
                     null -> if (error == null) Waiting()
-                    else -> {
-                        QrCode(made.qr)
-                        // Tapped as well, if turned on.
-                        if (engine.prefs.tapToPay && !editing) {
-                            Presented(engine, made.text) { said, line ->
-                                received = said
-                                receivedLine = line
-                                amount = null
-                            }
-                        }
-                    }
+                    else -> QrCode(made.qr)
                 }
             }
             if (!editing) Waited(wait, Modifier.fillMaxWidth().padding(top = 8.dp), center = true)

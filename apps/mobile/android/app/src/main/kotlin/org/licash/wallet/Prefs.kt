@@ -24,10 +24,14 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean("developer", false)
         set(on) = prefs.edit().putBoolean("developer", on).apply()
 
-    /** Tapping phones to pay (Tap.kt): experimental, off unless turned on. */
-    var tapToPay: Boolean
-        get() = prefs.getBoolean("tap_to_pay", false)
-        set(on) = prefs.edit().putBoolean("tap_to_pay", on).apply()
+    /**
+     * Tapping phones to send (Tap.kt): experimental, off unless turned on.
+     * A new key: the earlier "tap_to_pay", which presented the payment code,
+     * is no longer read, so its opt-in does not carry over.
+     */
+    var tapToSend: Boolean
+        get() = prefs.getBoolean("tap_to_send", false)
+        set(on) = prefs.edit().putBoolean("tap_to_send", on).apply()
 
     /** The network a new wallet is made for. */
     var network: Network

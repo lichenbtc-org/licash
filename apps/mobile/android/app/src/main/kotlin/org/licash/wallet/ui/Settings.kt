@@ -3,8 +3,6 @@ package org.licash.wallet.ui
 import android.content.Context
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,7 +63,6 @@ import org.licash.wallet.explain
 import org.licash.wallet.exportLogs
 import org.licash.wallet.percent
 import org.licash.wallet.storage
-import org.licash.wallet.tapPermissions
 
 /**
  * A page of Settings, behind a row of its first, or of its [parent]'s:
@@ -500,7 +497,7 @@ private fun Advanced(engine: Engine, ui: Ui, balance: () -> Unit) {
             )
         }
     }
-    if (ui.wallet) Group("Tap to pay") { TapToPay(engine) }
+    if (ui.wallet) Group("Tap to send") { TapToSend(engine) }
     if (ui.wallet) Group("Renewing notes") { RenewLimit(engine) }
     if (ui.wallet) {
         Group("Recovery safety") {
@@ -548,23 +545,20 @@ private fun Advanced(engine: Engine, ui: Ui, balance: () -> Unit) {
 }
 
 /**
- * Tapping phones to pay, experimental: the Bluetooth permissions asked for
- * as it is turned on, it working without them, the mailbox or the hub
- * delivering.
+ * Tapping phones to send, experimental: a bearer note shown is also
+ * presented over NFC, to be read by a phone held against this one. NFC
+ * needs no permission asked.
  */
 @Composable
-private fun TapToPay(engine: Engine) {
-    var on by remember { mutableStateOf(engine.prefs.tapToPay) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+private fun TapToSend(engine: Engine) {
+    var on by remember { mutableStateOf(engine.prefs.tapToSend) }
     Toggle(
-        "Tap phones to pay (experimental)",
+        "Tap phones to send (experimental)",
         on,
-        sub = "Show your code, then hold the phones together. Android 12 or later hands the payment over by Bluetooth at once.",
+        sub = "A bearer note you show is also handed over to a phone held against this one, by NFC: whoever reads it can take the money. To take one, hold your phone against theirs on Send.",
     ) {
         on = it
-        engine.prefs.tapToPay = it
-        val needed = tapPermissions()
-        if (it && needed.isNotEmpty()) ask.launch(needed)
+        engine.prefs.tapToSend = it
     }
 }
 

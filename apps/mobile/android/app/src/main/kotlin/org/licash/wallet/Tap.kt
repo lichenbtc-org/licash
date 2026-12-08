@@ -1,215 +1,251 @@
 package org.licash.wallet
 
-import java.nio.ByteBuffer
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.UUID
-import javax.crypto.Cipher
-import javax.crypto.Mac
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
-
 /*
- * Tapping phones to pay (experimental, off unless turned on in advanced
- * settings): the payee's phone, showing its Licash code, presents it over
- * NFC as a card would ([TapService]), with a session's secret; the payer's
- * reads it as it would scan it, pays as it would, reviewed first, then
- * hands the payment over by Bluetooth (Android 12 and later), sealed with
- * that secret, the payee's phone taking it and saying so. The mailbox or
- * the hub still delivers it as ever: Bluetooth is a quicker way only,
- * whose failure loses nothing. The secret keeps the payment private from
- * anyone listening, and proves the payee's answer: only a payment the
- * wallet takes is money, whoever hands it over.
+ * Tapping phones to send (experimental, off unless turned on in advanced
+ * settings): the sender's phone, showing a waiting bearer note with tapping
+ * turned on, presents it over NFC as a read-only NFC Forum Type 4 Tag
+ * ([TapService]), its text in one NDEF record. Any phone reading tags
+ * reads it so, and so does a browser with Web NFC. The taker's phone, on
+ * Send, reads it as it would scan it, then reviews it and takes it as any
+ * bearer note.
  *
- * What decides anything is here, pure, tested on the JVM: the radios'
- * glue is in [TapService] and [TapBle].
+ * Whoever reads it can take the money, as whoever sees its QR code can:
+ * so it is presented only while the note is shown, the phone unlocked, for
+ * 5 minutes at most, and until read once. Nothing goes through a hub's
+ * inbox or a mailbox, and no radio but NFC is used.
+ *
+ * What decides anything is here, pure, tested on the JVM: the radio's glue
+ * is in [TapService].
  */
 
-/** The NFC application the payee's phone answers as: proprietary (F0), "LICASH", version 1. */
-val TAP_AID: ByteArray = byteArrayOf(0xF0.toByte(), 0x4C, 0x49, 0x43, 0x41, 0x53, 0x48, 0x01)
+/** The NFC Forum's NDEF Tag Application, as a Type 4 Tag is selected. */
+private val NDEF_AID = byteArrayOf(0xD2.toByte(), 0x76, 0x00, 0x00, 0x85.toByte(), 0x01, 0x01)
 
-/** The most of a payment handed over by Bluetooth, sealed. */
-const val TAP_MOST = 64 * 1024
+/** The file ids of the capability container and of the NDEF file. */
+private const val CC_FILE = 0xE103
+private const val NDEF_FILE = 0xE104
 
-/** What the payee says of a payment handed over ([tapAck]). */
-object TapStatus {
-    const val FAILED = 0
-    const val TAKEN = 1
-    const val ALREADY = 2
+/** The most of an NDEF file read at once: the MLe the tag says, and the reader's own limit. */
+private const val MLE = 240
 
-    /** Whether the payee has it: taken now, or before. */
-    fun delivered(status: Int?): Boolean = status == TAKEN || status == ALREADY
-}
-
-private const val LABEL = "licash-tap-1"
-private const val BLE_LINE = "ble1:"
-private val random = SecureRandom()
-
-/**
- * A session of the payee's: `sid` (8 bytes) names it in the Bluetooth
- * service it offers, `secret` (32) seals what is handed over and proves
- * the answer. Kept in memory only, one payment each.
- */
-class TapSession(val sid: ByteArray, val secret: ByteArray) {
-    init {
-        require(sid.size == 8 && secret.size == 32)
-    }
-
-    /** The Bluetooth service of this session: a fixed prefix, then `sid`. */
-    val service: UUID get() = UUID(PREFIX, ByteBuffer.wrap(sid).long)
-
-    internal val sealing get() = SecretKeySpec(hmac(secret, "$LABEL/enc".toByteArray()), "AES")
-    internal val acking get() = hmac(secret, "$LABEL/ack".toByteArray())
-
-    companion object {
-        /** "licash01", the first half of each session's service. */
-        private const val PREFIX = 0x6c69636173683031L
-
-        fun fresh(): TapSession = TapSession(ByteArray(8).also(random::nextBytes), ByteArray(32).also(random::nextBytes))
-    }
-}
-
-/** What a tap read: the code to pay, and the session to hand the payment over in, if offered. */
-data class Tapped(val code: String, val session: TapSession?)
-
-/** What the payee presents: `code`, then the session if Bluetooth is offered, a line each. */
-fun tapOffer(code: String, session: TapSession?): String =
-    listOfNotNull(code.trim(), session?.let { BLE_LINE + hex(it.sid) + hex(it.secret) }).joinToString("\n")
-
-/**
- * What a payee presented, strictly: a code first, then lines of what it
- * offers, those not known passed over, a session only as written.
- */
-fun tapped(offer: String): Tapped? {
-    val lines = offer.lines().map { it.trim() }
-    val code = lines.firstOrNull()?.takeIf { it.isNotEmpty() && ' ' !in it } ?: return null
-    val ble = lines.drop(1).firstOrNull { it.startsWith(BLE_LINE) }?.removePrefix(BLE_LINE)
-    val bytes = ble?.takeIf { it.length == 80 }?.let(::unhex)
-    return Tapped(code, bytes?.let { TapSession(it.copyOfRange(0, 8), it.copyOfRange(8, 40)) })
-}
-
-/** `json` sealed for the payee of `session`: a nonce, then AES-GCM of it. */
-fun tapSeal(session: TapSession, json: String): ByteArray {
-    val nonce = ByteArray(12).also(random::nextBytes)
-    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-    cipher.init(Cipher.ENCRYPT_MODE, session.sealing, GCMParameterSpec(128, nonce))
-    cipher.updateAAD(aad(session))
-    return nonce + cipher.doFinal(json.toByteArray())
-}
-
-/** What `blob` seals for `session`, if it does: else none, as from anyone else. */
-fun tapOpen(session: TapSession, blob: ByteArray): String? = runCatching {
-    require(blob.size > 12 + 16)
-    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-    cipher.init(Cipher.DECRYPT_MODE, session.sealing, GCMParameterSpec(128, blob, 0, 12))
-    cipher.updateAAD(aad(session))
-    String(cipher.doFinal(blob, 12, blob.size - 12))
-}.getOrNull()
-
-/** The payee's answer to `blob`: its status, proved with the session's secret (17 bytes). */
-fun tapAck(session: TapSession, status: Int, blob: ByteArray): ByteArray {
-    val proof = hmac(session.acking, session.sid + byteArrayOf(status.toByte()) + sha256(blob))
-    return byteArrayOf(status.toByte()) + proof.copyOf(16)
-}
-
-/** The status `ack` proves for `blob`, if it does. */
-fun tapAcked(session: TapSession, ack: ByteArray, blob: ByteArray): Int? {
-    if (ack.size != 17) return null
-    val status = ack[0].toInt()
-    return status.takeIf { MessageDigest.isEqual(tapAck(session, status, blob), ack) }
-}
-
-/** `blob` in frames of at most `size` bytes: its length first (4 bytes), then its parts. */
-fun tapFrames(blob: ByteArray, size: Int): List<ByteArray> {
-    require(size >= 4)
-    return listOf(ByteBuffer.allocate(4).putInt(blob.size).array()) +
-        (blob.indices step size).map { blob.copyOfRange(it, minOf(it + size, blob.size)) }
-}
-
-/**
- * Frames as [tapFrames] makes them, put together again; at most
- * [TAP_MOST]. Anyone nearby may write them, before anything is checked:
- * each is copied once into a buffer of the length said, never the whole
- * again, and an empty one is refused.
- */
-class TapAssembly {
-    private var got: ByteArray? = null
-    private var filled = 0
-
-    /** The blob once whole, else none yet; an error if more than said or allowed. */
-    fun add(frame: ByteArray): ByteArray? {
-        val got = got ?: run {
-            require(frame.size == 4) { "no length first" }
-            val want = ByteBuffer.wrap(frame).int
-            require(want in 1..TAP_MOST) { "too large" }
-            got = ByteArray(want)
-            return null
-        }
-        require(frame.isNotEmpty()) { "empty frame" }
-        require(filled + frame.size <= got.size) { "more than said" }
-        frame.copyInto(got, filled)
-        filled += frame.size
-        return got.takeIf { filled == it.size }
-    }
-}
+/** The most of a message a reader takes: far above a note's text, short of memory. */
+private const val NDEF_MOST = 16 * 1024
 
 /** The status words of an answer to a command. */
 private val OK = byteArrayOf(0x90.toByte(), 0x00)
 private val NOT_FOUND = byteArrayOf(0x6A, 0x82.toByte())
+private val BAD_PARAMETERS = byteArrayOf(0x6A, 0x86.toByte())
+private val BAD_OFFSET = byteArrayOf(0x6B, 0x00)
+private val NOT_ALLOWED = byteArrayOf(0x69, 0x86.toByte())
+private val BAD_LENGTH = byteArrayOf(0x67, 0x00)
+private val BAD_CLASS = byteArrayOf(0x6E, 0x00)
 private val UNKNOWN = byteArrayOf(0x6D, 0x00)
 
-/** The most of the offer read at once. */
-private const val READ_MOST = 240
+/**
+ * An NDEF message of one record: a URI record with no prefix abbreviated,
+ * `text` (trimmed) as it stands. A reader that takes it for a URI opens
+ * it as one, and Licash reads what is in it, as scanned.
+ */
+fun ndefUri(text: String): ByteArray {
+    val payload = byteArrayOf(0x00) + text.trim().toByteArray()
+    val type = 0x55
+    return if (payload.size < 256) {
+        byteArrayOf(0xD1.toByte(), 0x01, payload.size.toByte(), type.toByte()) + payload
+    } else {
+        byteArrayOf(0xC1.toByte(), 0x01) + intBytes(payload.size) + byteArrayOf(type.toByte()) + payload
+    }
+}
 
 /**
- * The payee's phone's answer to `command`, presenting `offer` if any: to
- * SELECT of [TAP_AID], its length (2 bytes); to READ BINARY at an offset,
- * that part of it. With none, as if no such application were here.
+ * What an NDEF message says, strictly: the first URI record with no prefix
+ * abbreviated, else the first Text record, as text, trimmed; none if the
+ * message is malformed, cut short, chunked, or says nothing.
  */
-fun tapAnswer(command: ByteArray, offer: ByteArray?): ByteArray {
-    if (command.size < 4) return UNKNOWN
-    return when {
-        command[1] == 0xA4.toByte() -> {
-            val aid = command.drop(5).take(TAP_AID.size).toByteArray()
-            if (offer == null || !aid.contentEquals(TAP_AID)) NOT_FOUND
-            else byteArrayOf((offer.size shr 8).toByte(), offer.size.toByte()) + OK
+fun ndefText(message: ByteArray): String? {
+    val records = ndefRecords(message) ?: return null
+    val uri = records.firstOrNull { it.tnf == 1 && it.type.contentEquals(byteArrayOf(0x55)) && it.payload.firstOrNull() == 0.toByte() }
+    val text = uri?.let { String(it.payload, 1, it.payload.size - 1, Charsets.UTF_8) }
+        ?: records.firstOrNull { it.tnf == 1 && it.type.contentEquals(byteArrayOf(0x54)) }?.let(::textOf)
+    return text?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+private class Record(val tnf: Int, val type: ByteArray, val payload: ByteArray)
+
+/** The records of `message`, if it is whole, in one piece each, nothing after the last. */
+private fun ndefRecords(message: ByteArray): List<Record>? {
+    val records = mutableListOf<Record>()
+    var at = 0
+    while (true) {
+        if (at >= message.size) return null
+        val head = message[at++].toInt() and 0xFF
+        val first = head and 0x80 != 0
+        val last = head and 0x40 != 0
+        val chunked = head and 0x20 != 0
+        val short = head and 0x10 != 0
+        val id = head and 0x08 != 0
+        if (chunked || first != records.isEmpty()) return null
+        if (at >= message.size) return null
+        val typeLength = message[at++].toInt() and 0xFF
+        val payloadLength: Long
+        if (short) {
+            if (at >= message.size) return null
+            payloadLength = (message[at++].toInt() and 0xFF).toLong()
+        } else {
+            if (message.size - at < 4) return null
+            payloadLength = intAt(message, at).toLong() and 0xFFFFFFFFL
+            at += 4
         }
-        command[1] == 0xB0.toByte() && offer != null -> {
-            val at = (command[2].toInt() and 0xFF shl 8) or (command[3].toInt() and 0xFF)
-            if (at > offer.size) NOT_FOUND else offer.copyOfRange(at, minOf(at + READ_MOST, offer.size)) + OK
+        var idLength = 0
+        if (id) {
+            if (at >= message.size) return null
+            idLength = message[at++].toInt() and 0xFF
         }
-        else -> UNKNOWN
+        if (message.size - at < typeLength.toLong() + idLength + payloadLength) return null
+        val type = message.copyOfRange(at, at + typeLength)
+        at += typeLength + idLength
+        val payload = message.copyOfRange(at, at + payloadLength.toInt())
+        at += payloadLength.toInt()
+        records += Record(head and 0x07, type, payload)
+        if (last) return records.takeIf { at == message.size }
     }
 }
 
-/** The payer's reading of the offer through `transceive`, as [tapAnswer] answers: none if not offered. */
-fun tapRead(transceive: (ByteArray) -> ByteArray): String? {
-    val select = byteArrayOf(0x00, 0xA4.toByte(), 0x04, 0x00, TAP_AID.size.toByte()) + TAP_AID + byteArrayOf(0x00)
-    val selected = transceive(select)
-    if (!ok(selected) || selected.size != 4) return null
-    val size = (selected[0].toInt() and 0xFF shl 8) or (selected[1].toInt() and 0xFF)
-    var offer = ByteArray(0)
-    while (offer.size < size) {
-        val at = offer.size
-        val read = transceive(byteArrayOf(0x00, 0xB0.toByte(), (at shr 8).toByte(), at.toByte(), READ_MOST.toByte()))
-        if (!ok(read) || read.size == 2) return null
-        offer += read.copyOf(read.size - 2)
-    }
-    return String(offer.copyOf(size))
+/** A Text record's text: a status byte (UTF-16 if bit 7, the language's length below), the language, then the text. */
+private fun textOf(record: Record): String? {
+    val status = record.payload.firstOrNull()?.toInt()?.and(0xFF) ?: return null
+    val from = 1 + (status and 0x3F)
+    if (from > record.payload.size) return null
+    val charset = if (status and 0x80 != 0) Charsets.UTF_16 else Charsets.UTF_8
+    return String(record.payload, from, record.payload.size - from, charset)
 }
 
-private fun ok(answer: ByteArray) =
-    answer.size >= 2 && answer.copyOfRange(answer.size - 2, answer.size).contentEquals(OK)
+/**
+ * A phone answering as an NFC Forum Type 4 Tag (mapping version 2.0),
+ * read-only, holding `message`: its commands as a reader sends them, the
+ * NDEF application selected, then its capability container or its NDEF
+ * file read. `read` is called once, the first time every byte of the NDEF
+ * file has been returned. Anyone near may send any command, so nothing is
+ * written, and what is not known is refused.
+ */
+class Type4Tag(message: ByteArray, private val read: () -> Unit) {
+    private val ndef = byteArrayOf((message.size shr 8).toByte(), message.size.toByte()) + message
+    private val cc = byteArrayOf(0x00, 0x0F, 0x20) + shortBytes(MLE) + shortBytes(0xFF) +
+        byteArrayOf(0x04, 0x06) + shortBytes(NDEF_FILE) + shortBytes(ndef.size) + byteArrayOf(0x00, 0xFF.toByte())
 
-private fun aad(session: TapSession) = LABEL.toByteArray() + session.sid
+    private var application = false
+    private var file: ByteArray? = null
+    private val returned = BooleanArray(ndef.size)
+    private var unread = ndef.size
+    private var told = false
 
-private fun hmac(key: ByteArray, data: ByteArray): ByteArray =
-    Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(data)
+    init {
+        require(ndef.size <= 0x7FFF) { "too large" }
+    }
 
-private fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
+    /** The answer to `command`. */
+    @Synchronized
+    fun answer(command: ByteArray): ByteArray {
+        if (command.size < 4) return BAD_LENGTH
+        if (command[0] != 0.toByte()) return BAD_CLASS
+        val p1 = command[2].toInt() and 0xFF
+        val p2 = command[3].toInt() and 0xFF
+        return when (command[1].toInt() and 0xFF) {
+            0xA4 -> select(command, p1, p2)
+            0xB0 -> readBinary(command, p1, p2)
+            else -> UNKNOWN
+        }
+    }
 
-private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+    /** The reader is gone: nothing stays selected. */
+    @Synchronized
+    fun deactivated() {
+        application = false
+        file = null
+    }
 
-private fun unhex(text: String): ByteArray? =
-    if (text.length % 2 != 0 || text.any { it.lowercaseChar() !in "0123456789abcdef" }) null
-    else text.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    private fun select(command: ByteArray, p1: Int, p2: Int): ByteArray {
+        if (command.size < 5) return BAD_LENGTH
+        val lc = command[4].toInt() and 0xFF
+        if (command.size < 5 + lc || command.size > 5 + lc + 1) return BAD_LENGTH
+        val data = command.copyOfRange(5, 5 + lc)
+        if (p1 == 0x04 && (p2 == 0x00 || p2 == 0x0C)) {
+            file = null
+            application = data.contentEquals(NDEF_AID)
+            return if (application) OK else NOT_FOUND
+        }
+        if (p1 != 0x00 || (p2 != 0x00 && p2 != 0x0C)) return BAD_PARAMETERS
+        if (!application || lc != 2) return NOT_FOUND
+        file = when (((data[0].toInt() and 0xFF) shl 8) or (data[1].toInt() and 0xFF)) {
+            CC_FILE -> cc
+            NDEF_FILE -> ndef
+            else -> return NOT_FOUND
+        }
+        return OK
+    }
+
+    private fun readBinary(command: ByteArray, p1: Int, p2: Int): ByteArray {
+        if (command.size > 5) return BAD_LENGTH
+        val file = file ?: return NOT_ALLOWED
+        if (p1 and 0x80 != 0) return BAD_OFFSET
+        val offset = (p1 shl 8) or p2
+        if (offset > file.size) return BAD_OFFSET
+        val asked = if (command.size == 5) (command[4].toInt() and 0xFF).let { if (it == 0) 256 else it } else 256
+        val end = offset + minOf(asked, MLE, file.size - offset)
+        if (file === ndef) {
+            for (i in offset until end) if (!returned[i]) {
+                returned[i] = true
+                unread--
+            }
+            if (unread == 0 && !told) {
+                told = true
+                read()
+            }
+        }
+        return file.copyOfRange(offset, end) + OK
+    }
+}
+
+/**
+ * The text a Type 4 Tag presents through `transceive`, as a reader reads
+ * one, as [Type4Tag] answers: none if nothing is there, or anything is
+ * not as a tag's should be.
+ */
+fun ndefRead(transceive: (ByteArray) -> ByteArray): String? {
+    fun ask(vararg command: Int): ByteArray? {
+        val answer = transceive(ByteArray(command.size) { command[it].toByte() })
+        return if (answer.size >= 2 && answer.copyOfRange(answer.size - 2, answer.size).contentEquals(OK)) {
+            answer.copyOf(answer.size - 2)
+        } else {
+            null
+        }
+    }
+
+    ask(0x00, 0xA4, 0x04, 0x00, NDEF_AID.size, *NDEF_AID.map { it.toInt() and 0xFF }.toIntArray(), 0x00) ?: return null
+    ask(0x00, 0xA4, 0x00, 0x0C, 0x02, CC_FILE shr 8, CC_FILE and 0xFF) ?: return null
+    val cc = ask(0x00, 0xB0, 0x00, 0x00, 0x0F)?.takeIf { it.size == 15 } ?: return null
+    if ((cc[2].toInt() and 0xF0) != 0x20) return null
+    val mle = minOf(((cc[3].toInt() and 0xFF) shl 8) or (cc[4].toInt() and 0xFF), MLE)
+    if (cc[7] != 0x04.toByte() || (cc[8].toInt() and 0xFF) < 6 || mle <= 0) return null
+    val file = ((cc[9].toInt() and 0xFF) shl 8) or (cc[10].toInt() and 0xFF)
+    val most = ((cc[11].toInt() and 0xFF) shl 8) or (cc[12].toInt() and 0xFF)
+    ask(0x00, 0xA4, 0x00, 0x0C, 0x02, file shr 8, file and 0xFF) ?: return null
+    val length = ask(0x00, 0xB0, 0x00, 0x00, 0x02)?.takeIf { it.size == 2 } ?: return null
+    val size = ((length[0].toInt() and 0xFF) shl 8) or (length[1].toInt() and 0xFF)
+    if (size == 0 || size > NDEF_MOST || size + 2 > most || size + 2 > 0x7FFF) return null
+    var message = ByteArray(0)
+    while (message.size < size) {
+        val at = 2 + message.size
+        val want = minOf(mle, size - message.size)
+        val part = ask(0x00, 0xB0, at shr 8, at and 0xFF, want)?.takeIf { it.isNotEmpty() && it.size <= want } ?: return null
+        message += part
+    }
+    return ndefText(message)
+}
+
+private fun shortBytes(n: Int) = byteArrayOf((n shr 8).toByte(), n.toByte())
+
+private fun intBytes(n: Int) = byteArrayOf((n shr 24).toByte(), (n shr 16).toByte(), (n shr 8).toByte(), n.toByte())
+
+private fun intAt(bytes: ByteArray, at: Int): Int =
+    ((bytes[at].toInt() and 0xFF) shl 24) or ((bytes[at + 1].toInt() and 0xFF) shl 16) or
+        ((bytes[at + 2].toInt() and 0xFF) shl 8) or (bytes[at + 3].toInt() and 0xFF)
