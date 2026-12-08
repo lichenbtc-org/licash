@@ -2221,6 +2221,16 @@ a.entry:hover .entry-title {
   margin-top: 12px;
 }
 
+/* A balance still to come, grayed. */
+.figures.heading.projected {
+  color: var(--outline);
+}
+
+/* A row under the one it is part of, as the hubs under In Licash. */
+.nested {
+  padding-left: 16px;
+}
+
 /* ---- U8: Home's pill of what is going on, the protection gauge and the total's sizes; Receive's more ways ---- */
 
 .figure-number.medium {

@@ -368,6 +368,21 @@ export function hubCover(hub: string, holding: Holding | undefined, contracts: C
   return coverOf(held, covered, caps, notes.filter((n) => sameHub(n.hub, hub)).reduce((n, x) => n + x.count, 0));
 }
 
+/** The button opening a contract at a hub: a new one once all that is held is protected, else it protects what is not (MoneyHub.kt `protectLabel`). */
+export const protectLabel = (cover: HubCover): string => (cover.covered > 0 && cover.missing === 0 ? "Open a new contract" : "Protect");
+
+/** Under the grayed balance of a hub whose contract is still opening (MoneyHub.kt `AFTER_OPENING`). */
+export const AFTER_OPENING = "After it opens";
+
+/**
+ * What the contracts opening put in her balance at a hub, in msat, while nothing is `available` there yet;
+ * zero once anything is, or nothing is coming (MoneyHub.kt `incomingMsat`).
+ */
+export function incomingMsat(contracts: Contract[], available: number): number {
+  if (available > 0) return 0;
+  return contracts.filter((c) => c.state.type === "opening" && c.funded > 0 && !c.funded_received).reduce((n, c) => n + c.funded * 1000, 0);
+}
+
 /** A hub's cover from what is held, covered and capped, in whole sat: what is missing, the room left and how it reads. */
 function coverOf(held: number, covered: number, caps: number, notes: number): HubCover {
   const missing = Math.max(0, held - covered);

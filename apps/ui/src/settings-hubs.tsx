@@ -9,7 +9,7 @@ import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { canShare, saveFile, shareFile } from "./files";
 import { RAISED_MEANS } from "./fees";
-import { charge, digits, feeOf, host, msat, paying, percent, sat, shortHost, span } from "./format";
+import { charge, chargeExact, digits, feeOf, host, msat, paying, payingExact, rateOf, sat, shortHost, span } from "./format";
 import { Button, Entry, Field, Group, Line, Problem, Say, Sheet, Toggle } from "./parts";
 import { useAdvanced } from "./prefs";
 import { blockSeconds, blocksSpan } from "./vault-logic";
@@ -17,7 +17,10 @@ import { ScanSheet } from "./scanner";
 import type { Contracts, Failure, FeesRaised, FoundHub, FrozenHub, Hub, HubExport, HubsFound, NoteOptimization } from "./types";
 
 export const HUB_MEANS =
-  "A hub holds your balance and moves it for you. Up to what you protect, you can take it back onchain without the hub. You can add more hubs later.";
+  "A hub holds your balance and moves it for you. The amount your contract protects there, you can take back onchain without the hub. You can add more hubs later.";
+
+/** What a contract at a hub does for an amount, said where a hub is picked to be added (Hubs.kt `HUB_PROTECTS`). */
+export const HUB_PROTECTS = "The amount your contract protects can be taken back onchain without the hub. The rest rests on the hub's word.";
 
 /** A hub's route: its address is the rest of the sub-page. */
 export const hubSub = (url: string) => `hub:${encodeURIComponent(url)}`;
@@ -158,7 +161,7 @@ function FoundHubs(props: { hubs: Hub[] | null }) {
           </p>
           <Line label="Paying" value={paying(picked.hub)} />
           {noRoom(picked.hub, core.caps.vaults) ? <p class="hint error">{noRoom(picked.hub, core.caps.vaults)}</p> : null}
-          <Say text="Up to what you protect, your balance here can be taken back onchain without the hub. Above it, it rests on the hub's word." />
+          <Say text={HUB_PROTECTS} />
           <Button
             label="Add hub"
             onClick={async () => {
@@ -178,7 +181,7 @@ function FoundHubs(props: { hubs: Hub[] | null }) {
 
 /** A hub's interest by the year, on its own part of the cover, then on hers if it charges any (Hubs.kt `interestOf`). */
 export const interestOf = (range: { ppm_year: number; ppm_year_funded: number }): string =>
-  `${percent(range.ppm_year)} a year${range.ppm_year_funded === 0 ? "" : `, ${percent(range.ppm_year_funded)} on yours`}`;
+  `${rateOf(range.ppm_year)} a year${range.ppm_year_funded === 0 ? "" : `, ${rateOf(range.ppm_year_funded)} on yours`}`;
 
 /** What its vaults cost and cover within the range it lets be chosen, a row each, short enough not to be cut (Hubs.kt `HubFees`): the (i) on the protect sheet says what interest and the reserve are. */
 function VaultTerms(props: { contracts: Contracts; secs: number }) {
@@ -190,17 +193,17 @@ function VaultTerms(props: { contracts: Contracts; secs: number }) {
           <Entry title="Opening fee" sub="Flat, the same for any size" value={sat(range.fee)} testid="protection-price" />
           <Entry title="Interest" value={interestOf(range)} testid="protection-interest" />
           <Entry title="Reserve, stays yours" value={sat(range.reserve)} testid="protection-reserve" />
-          <Entry title="Covers" value={`${digits(range.min_cap)} to ${sat(range.max_cap)}`} testid="protection-cap" />
+          <Entry title="Protected amount" value={`${digits(range.min_cap)} to ${sat(range.max_cap)}`} testid="protection-cap" />
           <Entry title="For" value={`${blocksSpan(range.min_blocks, props.secs)} to ${blocksSpan(range.max_blocks, props.secs)}`} testid="protection-for" />
         </>
       ) : (
         <>
           <Entry title="Price" value={feeOf(props.contracts.price * 1000, props.contracts.cap * 1000)} testid="protection-price" />
-          <Entry title="Covers up to" value={sat(props.contracts.cap)} testid="protection-cap" />
+          <Entry title="Protected amount" value={`Up to ${sat(props.contracts.cap)}`} testid="protection-cap" />
           <Entry title="For" value={blocksSpan(props.contracts.blocks, props.secs)} testid="protection-for" />
         </>
       )}
-      {exit ? <Entry title="If it goes silent" sub="Your money is back onchain within" value={blocksSpan(exit, props.secs)} testid="protection-exit" /> : null}
+      {exit ? <Entry title="If it goes silent" value={`Onchain within ${blocksSpan(exit, props.secs)}`} testid="protection-exit" /> : null}
     </Group>
   );
 }
@@ -249,21 +252,12 @@ export function HubPage(props: { url: string }) {
       {hub ? (
         <>
           <Group title="Paying">
-            <Entry title="In Licash" value={paying(hub)} testid="fee-pay" />
+            <Entry title="In Licash" value={payingExact(hub)} testid="fee-pay" />
           </Group>
-          {hub.deposits ? (
-            <Group title="Receiving">
-              <Entry
-                title="Onchain"
-                value={hub.deposit_fee ? charge(hub.deposit_fee) : "Yes"}
-                sub={`${hub.deposits.min.toLocaleString("en-US")} to ${hub.deposits.max.toLocaleString("en-US")} sat`}
-              />
-            </Group>
-          ) : null}
           {core.caps.vaults && hub.contracts ? <VaultTerms contracts={hub.contracts} secs={secs} /> : null}
           <Group title="Held payments">
-            <Entry title="Holding one" value={charge(hub.lock_fee)} />
-            <Entry title="Refunding one" value={charge(hub.refund_fee)} />
+            <Entry title="Holding one" value={chargeExact(hub.lock_fee)} />
+            <Entry title="Refunding one" value={chargeExact(hub.refund_fee)} />
           </Group>
           <Group title="This hub">
             <Line label="Mailbox" value={hub.mailbox ? "Yes" : "No"} testid="hub-mailbox" />

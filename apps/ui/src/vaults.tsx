@@ -884,6 +884,10 @@ export function ProtectSheet(props: { hub: string; close: () => void }) {
           }
         }}
         cashOut={cashOutTo}
+        receiveOnchain={() => {
+          props.close();
+          router.push({ page: "receive" });
+        }}
       />
       {storageSheet}
       </>
