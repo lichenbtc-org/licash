@@ -548,9 +548,19 @@ impl<T: Transport> Wallet<T> {
         if from_hub == to_hub {
             return Err(Error::Invalid("a swap is between two hubs".into()));
         }
+        // Notes are brought to a hub disputed no more; taken out of one,
+        // they may be.
+        self.not_disputed(&to, &to_info)?;
         let from_at = (from.as_str(), &from_info);
         let (info, (amount, fee, margin)) = self
             .quoted_terms(&provider, |info| {
+                if self.witness(&from_info, info, &provider)? == crate::Witness::Unproven {
+                    return Err(Error::Invalid(format!(
+                        "provider {provider} names other keysets of hub {from} than this \
+                         wallet keeps, without the hub's proof: not used"
+                    )));
+                }
+                self.witnessed(&to, &to_info, info, &provider)?;
                 let amount = amount.max(info.min);
                 let Terms { fee, margin, .. } =
                     terms(&provider, info, from_at, (&to, &to_info), amount, limits)?;

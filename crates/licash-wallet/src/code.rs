@@ -620,6 +620,7 @@ impl<T: Transport> Wallet<T> {
         let trusted = self.hubs()?;
         let (mut ids, mut locations) = (Vec::new(), Vec::new());
         let mut relays = false;
+        let mut disputed = None;
         for url in hubs {
             if ids.len() == CODE_HUBS {
                 break;
@@ -629,12 +630,21 @@ impl<T: Transport> Wallet<T> {
                 .iter()
                 .find(|(u, _)| *u == url)
                 .ok_or_else(|| Error::UnknownHub(url.clone()))?;
+            // Paid at no more: left out of the code, as long as another
+            // hub is in it.
+            if let Err(e) = self.not_disputed(&url, info) {
+                disputed.get_or_insert(e);
+                continue;
+            }
             let id = HubId::of(&info.address);
             if !ids.contains(&id) {
                 ids.push(id);
                 locations.push((id, url));
             }
             relays |= !info.mailbox_relays(self.network).is_empty();
+        }
+        if let (true, Some(e)) = (ids.is_empty(), disputed) {
+            return Err(e);
         }
         let mailbox =
             (mailbox && relays).then(|| self.keys.mailbox.x_only_public_key(&Secp256k1::new()).0);
@@ -670,9 +680,13 @@ impl<T: Transport> Wallet<T> {
     /// an address handed out stays as hubs are added; else its code at
     /// `hubs`, those it trusts in its order of preference, as it shows it.
     pub fn donation_code(&self, kept: Option<&str>, hubs: &[String]) -> Result<LicashCode, Error> {
-        let trusted: Vec<HubId> = (self.hubs()?.iter())
-            .map(|(_, info)| HubId::of(&info.address))
-            .collect();
+        // A hub disputed is paid at no more: a code naming one is made anew.
+        let mut trusted: Vec<HubId> = Vec::new();
+        for (_, info) in self.hubs()? {
+            if !self.disputed(&info.address)? {
+                trusted.push(HubId::of(&info.address));
+            }
+        }
         let mailbox = self.keys.mailbox.x_only_public_key(&Secp256k1::new()).0;
         let pays = |code: &LicashCode| {
             code.network == self.network

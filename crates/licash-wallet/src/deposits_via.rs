@@ -120,7 +120,9 @@ impl<T: Transport> Wallet<T> {
         let provider = hub_url(provider)?;
         let url = hub_url(hub)?;
         let (_, hub_info) = self.hub(&url)?;
+        self.not_disputed(&url, &hub_info)?;
         let judge = |info: &swaps::Info| {
+            self.witnessed(&url, &hub_info, info, &provider)?;
             let terms = info.deposits.ok_or_else(|| {
                 Error::Invalid(format!("provider {provider} takes no deposits on Bitcoin"))
             })?;

@@ -44,6 +44,7 @@ mod cold;
 mod delivery;
 mod deposits;
 mod deposits_via;
+mod disputes;
 mod exports;
 pub mod frames;
 mod imports;
@@ -110,6 +111,7 @@ pub use deposits::{
     Close, CloseDeposit, Deposit, DepositState, DepositTerms, CLOSE_ATTEMPTS, GAP as DEPOSIT_GAP,
 };
 pub use deposits_via::DepositOffer;
+pub use disputes::{Dispute, Witness, Witnessed};
 pub use exports::{ExportedHub, Pairing};
 pub use imports::{Imported, ImportedSource, SealedNotes};
 pub use inquiry::Checked;
@@ -273,6 +275,16 @@ pub enum Error {
     /// is not the one asked for: retry later.
     #[error("chain source failed: {0}")]
     Chain(String),
+    /// The hub at `hub` proved two lists of keysets, one to this wallet
+    /// and another to it later or to a swap provider: it may be telling
+    /// its users apart by the keysets their notes are of. Not added, paid
+    /// at or contracted with; its notes held stay spendable
+    /// ([`Wallet::disputes`]).
+    #[error(
+        "hub {hub} showed different keysets to different parties, and may be \
+         telling its users apart by them: it is no longer used to receive"
+    )]
+    Disputed { hub: String },
 }
 
 impl Error {
@@ -391,6 +403,30 @@ fn kept_hub(tx: &rusqlite::Transaction, hub: i64) -> Result<(bool, Info), Error>
             Ok((r.get(0)?, r.get(1)?))
         })?;
     Ok((trusted, serde_json::from_str(&info).map_err(invalid)?))
+}
+
+/// The keysets the hub said of itself in `kept` and in `info`, each with
+/// its proof, if they differ, compared without their order: none if they
+/// do not. Refused if they differ and either says them without a proof,
+/// as a file of an earlier version may hold: no dispute to keep of them.
+fn changed_keysets(
+    kept: &Info,
+    info: &Info,
+) -> Result<Option<(licash_api::Pinned, licash_api::Pinned)>, Error> {
+    let ids = |i: &Info| -> Result<std::collections::BTreeSet<[u8; 32]>, Error> {
+        let keysets = i.keysets().map_err(|p| Error::Invalid(p.message))?;
+        Ok(keysets.iter().map(|k| *k.id()).collect())
+    };
+    if ids(kept)? == ids(info)? {
+        return Ok(None);
+    }
+    let pinned = |i: &Info| licash_api::Pinned::of(i).map_err(|p| Error::Invalid(p.message));
+    match (pinned(kept)?, pinned(info)?) {
+        (Some(before), Some(now)) => Ok(Some((before, now))),
+        _ => Err(Error::Invalid(
+            "the hub's keysets changed: a wallet keeps those it first took".into(),
+        )),
+    }
 }
 
 /// How [`Wallet::keep_info`] keeps what a hub says of itself.
@@ -1335,7 +1371,13 @@ impl<T: Transport> Wallet<T> {
         if let Keep::Visit(id) = keep {
             self.visitable(url, &info, id)?;
         }
-        Ok((self.keep_info(url, &info, keep)?, info))
+        let hub = self.keep_info(url, &info, keep)?;
+        // As kept: what it said, unless it showed other keysets than it
+        // first proved, which are not taken ([`Wallet::disputes`]).
+        let kept: String = self.store.read(|c| {
+            Ok(c.query_row("SELECT info FROM hubs WHERE id = ?1", [hub], |r| r.get(0))?)
+        })?;
+        Ok((hub, serde_json::from_str(&kept).map_err(invalid)?))
     }
 
     /// Refused unless the hub at `url`, saying `info` of itself, proves it
@@ -1437,7 +1479,7 @@ impl<T: Transport> Wallet<T> {
         let keysets = info.keysets().map_err(|p| unavailable(url, p))?;
         let text = serde_json::to_string(info).map_err(invalid)?;
         let proved = info.proved(self.network).unwrap_or(false);
-        let hub = self.store.write(|tx| {
+        let kept = self.store.write(|tx| {
             let mut known: Option<i64> = tx
                 .query_row("SELECT hub FROM hub_urls WHERE url = ?1", [url], |r| {
                     r.get(0)
@@ -1492,6 +1534,12 @@ impl<T: Transport> Wallet<T> {
                     )));
                 }
             }
+            // A hub disputed is added no more, nor trusted anew; visited,
+            // to pay a payee there, it may still be.
+            let trusting = !matches!(keep, Keep::Visit(_));
+            if trusting && keep != Keep::Refresh && disputes::disputed_in(tx, &info.address)? {
+                return Err(disputes::refused(url));
+            }
             let hub = match known {
                 Some(hub) => {
                     let (trusted, kept) = kept_hub(tx, hub)?;
@@ -1499,6 +1547,29 @@ impl<T: Transport> Wallet<T> {
                     // waits for it to prove it again.
                     if !proved || HubId::of(&kept.address) != HubId::of(&info.address) {
                         return Err(unavailable(url, "no longer proves it is the hub known there"));
+                    }
+                    // Its keysets are those it first proved, for good: a
+                    // hub showing this wallet others than it showed before
+                    // is kept as a dispute, its two lists its own proof.
+                    // Its notes stay spendable under those: only adding it
+                    // is refused. Visited or refreshed, what it says now
+                    // is kept but for what it signed (its keysets, its
+                    // Nostr key and the proof of both), kept as first
+                    // proved: its fees and locks stay current.
+                    if let Some((before, shown)) = changed_keysets(&kept, info)? {
+                        disputes::keep(tx, &info.address, &before, &shown, "hub")?;
+                        if keep == Keep::Add {
+                            return Ok(Err(disputes::refused(url)));
+                        }
+                        let mut taken = info.clone();
+                        taken.keysets = kept.keysets;
+                        taken.nostr = kept.nostr;
+                        taken.proof = kept.proof;
+                        tx.execute(
+                            "UPDATE hubs SET info = ?2, updated_at = ?3 WHERE id = ?1",
+                            params![hub, serde_json::to_string(&taken).map_err(invalid)?, now()],
+                        )?;
+                        return Ok(Ok(hub));
                     }
                     tx.execute(
                         "UPDATE hubs SET info = ?2, updated_at = ?3, trusted = ?4 WHERE id = ?1",
@@ -1512,7 +1583,16 @@ impl<T: Transport> Wallet<T> {
                     if !proved {
                         return Err(Error::Invalid(format!("hub {url} proves no identity")));
                     }
-                    let trusted = !matches!(keep, Keep::Visit(_));
+                    // One keyset, which every user of the hub shares: a
+                    // list of several could be a keyset for each.
+                    if keysets.len() != 1 {
+                        return Err(Error::Invalid(format!(
+                            "hub {url} advertises {} keysets: a wallet takes a hub of one, \
+                             which all its users share",
+                            keysets.len()
+                        )));
+                    }
+                    let trusted = trusting;
                     tx.execute(
                         "INSERT INTO hubs (info, updated_at, trusted) VALUES (?1, ?2, ?3)",
                         params![text, now(), trusted],
@@ -1532,8 +1612,9 @@ impl<T: Transport> Wallet<T> {
                     params![keyset.id(), hub, keyset.to_bytes()],
                 )?;
             }
-            Ok(hub)
+            Ok(Ok(hub))
         })?;
+        let hub = kept?;
         tracing::info!(%url, keysets = keysets.len(), "hub info");
         Ok(hub)
     }

@@ -553,6 +553,19 @@ async fn a_swap_moves_notes_from_one_hub_to_another_for_the_providers_fee() {
     let margin = |url| info.hub(&eco.address(url)).unwrap().margin;
     assert_eq!((margin(B), margin(A)), (Some(LEAD_B), Some(LEAD_A)));
     assert_eq!(info.margin, LEAD_A);
+    // At each, the hub's keysets as its wallet keeps them, with the hub's
+    // proof: those a client keeps of the hub too.
+    for url in [A, B] {
+        let address = eco.address(url);
+        let pinned = info.hub(&address).unwrap().pinned.as_ref().unwrap();
+        pinned
+            .verify(&address, ChainProfile::Core30DefaultRegtest)
+            .unwrap();
+        let hubs = eco.client.hubs().unwrap();
+        let (_, kept) = hubs.iter().find(|(_, i)| i.address == address).unwrap();
+        let witness = eco.client.witness(kept, &info, PROVIDER).unwrap();
+        assert_eq!(witness, licash_wallet::Witness::Confirmed);
+    }
 
     let swap = eco
         .client

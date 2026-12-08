@@ -268,6 +268,30 @@ impl Net {
         site.hub = Some(Arc::new(hub));
     }
 
+    /// Restart the hub at `url` with a second keyset of its seed beside
+    /// its first, which it then proves its own with it: as a hub showing
+    /// those who ask it later another list than it showed before.
+    #[allow(dead_code)]
+    pub fn add_keyset(&self, url: &str) {
+        {
+            let mut sites = self.sites.lock().unwrap();
+            let site = sites.get_mut(url).unwrap();
+            drop(site.hub.take());
+            let text = std::fs::read_to_string(&site.seed).unwrap();
+            let mut seed = [0; 32];
+            hex::decode_to_slice(text.trim(), &mut seed).unwrap();
+            let keys = IssuerKeys::from_seed(&seed, 1, MAX_POW).unwrap();
+            rusqlite::Connection::open(&site.db)
+                .unwrap()
+                .execute(
+                    "INSERT INTO keysets (id, idx, max_pow, created_at) VALUES (?1, 1, ?2, 0)",
+                    rusqlite::params![keys.id(), MAX_POW],
+                )
+                .unwrap();
+        }
+        self.restart(url);
+    }
+
     /// Restart the hub at `url`, charging `fee` on spends and in each
     /// branch of a lock from now on.
     #[allow(dead_code)]
