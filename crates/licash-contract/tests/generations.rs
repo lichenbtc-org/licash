@@ -56,7 +56,7 @@ const PROGRAM: &str = "006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0
 
 /// The program the slim graph (id 18, [`licash::recovery::SLIM_FROM`]) names,
 /// which reads its Base: `SIGNET` of apps/contracts.
-const PROGRAM_SLIM: &str = "00ef28e972ac2d8430476c809c0e4df39e821a5af8ab617c91fba0577d11150e";
+const PROGRAM_SLIM: &str = "002cc80cabd39443b8c0e1984e80562a6eebe5456546717e83e44977e3e25ca3";
 
 /// The program a contract of graph `graph` opens under.
 fn program(graph: u32) -> &'static str {

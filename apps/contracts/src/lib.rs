@@ -445,7 +445,7 @@ pub fn trust(profile: ChainProfile) -> Result<Trust> {
 /// the payout's outputs is no response it proves. It reads the slim graph's
 /// Base too ([`SIGNET_SLIM`]).
 pub const SIGNET: [u8; 32] =
-    hex!("00ef28e972ac2d8430476c809c0e4df39e821a5af8ab617c91fba0577d11150e");
+    hex!("002cc80cabd39443b8c0e1984e80562a6eebe5456546717e83e44977e3e25ca3");
 
 /// Whether [`SIGNET`] decides the compact filing: true only for a program
 /// built from a tree whose `licash::recovery` reads it, and set in the
@@ -609,7 +609,7 @@ mod tests {
             let hash = licash::crypto::tagged_hash("licash/test/wire", &[&bytes]);
             (bytes.len(), hex::encode(hash))
         };
-        let quote = Quote::from_base(&licash_contract::opening::testing::base(&[3; 32]));
+        let quote = Quote::from_base(&licash_contract::opening::testing::base_at(&[3; 32], 0));
         let offer = Offer {
             quote: quote.clone(),
             bounds: Bounds {
@@ -698,7 +698,7 @@ mod tests {
     fn the_hub_statement_image_is_pinned() {
         assert_eq!(
             SIGNET,
-            hex!("00ef28e972ac2d8430476c809c0e4df39e821a5af8ab617c91fba0577d11150e"),
+            hex!("002cc80cabd39443b8c0e1984e80562a6eebe5456546717e83e44977e3e25ca3"),
             "keep every funded contract's pinned guest available when changing opening trust"
         );
         // Emptied at the note format v3, v4 and v5, and at the move to SP1

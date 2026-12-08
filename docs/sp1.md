@@ -64,7 +64,7 @@ hub's prover lacking one responds to no contested claim of its contracts
 | Network | Program | Id |
 |---|---|---|
 | signet | `chain` (the chain program the statements of graph id 11 on verify proofs of) | `5003bc6eb0d6867d49dea90c24b8cf2593868836c7c1f7336caef201281f6b17` |
-| signet | `hp` (the Hub's statement), new contracts (graph id 18, the slim graph: no reserve of hers, no default close, `SIGNET_SLIM`; its rules for graphs 16 and 17 are the program below's; a contract opened under that one is proven with it alone) | `00ef28e972ac2d8430476c809c0e4df39e821a5af8ab617c91fba0577d11150e` |
+| signet | `hp` (the Hub's statement), new contracts (graph id 18, the slim graph: no reserve of hers, no default close, `SIGNET_SLIM`; its rules for graphs 16 and 17 are the program below's; a contract opened under that one is proven with it alone) | `002cc80cabd39443b8c0e1984e80562a6eebe5456546717e83e44977e3e25ca3` |
 | signet | `hp` (the Hub's statement), contracts opened until the slim graph (graph id 17, the hub's disclosure counted only within the publication window, `SIGNET_DISCLOSE_BY`; those opened before on graph id 16; note format v6, of millisatoshis) | `006df8db48316d6dbd3b19730ce424e762ae0257c26dec387d49420f0cc1fdd2` |
 
 The move to SP1 was a reset (Base v7, opening state 8): no contract opened

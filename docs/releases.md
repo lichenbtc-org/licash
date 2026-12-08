@@ -91,7 +91,7 @@ the chain program that one verifies, the setup its proofs verify under, and
 the transactions Lichen's graph builds for it at the pinned revision. Those
 together are its generation, named as
 `base7-graph17-006df8db`. The slim graph, which hubs quote by default, is
-`base7-graph18-00ef28e9` (program `00ef28e9`): no reserve of the holder's, no
+`base7-graph18-002cc80c` (program `002cc80c`): no reserve of the holder's, no
 default close deposit, and π1 signed with Winternitz, so a forced close is paid
 from her own coins on Bitcoin and weighs less
 ([sp1.md](sp1.md#measured)).
