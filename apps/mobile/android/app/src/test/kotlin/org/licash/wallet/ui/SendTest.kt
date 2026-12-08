@@ -3,6 +3,7 @@ package org.licash.wallet.ui
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.licash.core.Activity
@@ -37,11 +38,30 @@ class SendTest {
     @Test
     fun a_code_is_shown_short_whatever_its_scheme_case_or_amount() {
         val body = "tlicash1qqqqsqpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsabcdefgh"
-        val short = "tlicash1qq…abcdefgh"
+        val short = "tlicash1…sqpqyq…cdefgh"
         assertEquals(short, shortCode("licash:$body"))
         assertEquals(short, shortCode(" licash:$body?amount=5000 "))
         assertEquals(short, shortCode("LICASH:${body.uppercase()}"))
         assertEquals(short, shortCode(body))
+    }
+
+    @Test
+    fun codes_differing_only_in_the_wallets_address_are_shown_differently() {
+        // The prefix, version, network byte and key prefix are the same in all wallets of a network.
+        val same = "qqqq"
+        val mine = "tlicash1${same}k3x9mwq7rrest0123456789acdefghjkl${"qpzry9"}"
+        val theirs = "tlicash1${same}f8d2hv5ctrest0123456789acdefghjkl${"qpzry9"}"
+        assertNotEquals(shortCode(mine), shortCode(theirs))
+        assertEquals("tlicash1…k3x9mw…qpzry9", shortCode(mine))
+        assertEquals("tlicash1…f8d2hv…qpzry9", shortCode(theirs))
+        // On mainnet, too.
+        assertEquals("licash1…k3x9mw…qpzry9", shortCode(mine.removePrefix("t")))
+    }
+
+    @Test
+    fun a_short_text_or_a_bitcoin_address_keeps_its_two_ends() {
+        assertEquals("bc1qxy2kgd…fjhx0wlh", shortCode("bitcoin:bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh?amount=1"))
+        assertEquals("licash1qq", shortCode("licash1qq"))
     }
 
     @Test

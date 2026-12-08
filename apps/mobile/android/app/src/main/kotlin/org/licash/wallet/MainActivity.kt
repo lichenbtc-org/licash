@@ -74,6 +74,7 @@ import org.licash.wallet.ui.SetupNav
 import org.licash.wallet.ui.StatsScreen
 import org.licash.wallet.ui.VAULT_ON
 import org.licash.wallet.ui.VaultReady
+import org.licash.wallet.ui.Way
 import org.licash.wallet.ui.Wordmark
 import org.licash.wallet.ui.guidedVault
 import org.licash.wallet.ui.rememberFeel
@@ -88,7 +89,8 @@ private const val RECEIVED_MS = 3200L
 
 private sealed interface Screen {
     data object Home : Screen
-    data object Receive : Screen
+    /** Receiving, opened on `tab` if it is given and open: Onchain, from a hub page asking for an address. */
+    data class Receive(val tab: Way? = null) : Screen
 
     /**
      * Sending, or with `cashOut`, a hub, paying notes there out: all of
@@ -127,7 +129,7 @@ private sealed interface Screen {
 }
 
 /** Whether `screen` is paying or being paid: not left unasked for a vault turned on, said there in a line. */
-private fun busy(screen: Screen): Boolean = screen is Screen.Send || screen == Screen.Receive
+private fun busy(screen: Screen): Boolean = screen is Screen.Send || screen is Screen.Receive
 
 /** The screen back goes to from `screen`. */
 private fun parent(screen: Screen): Screen = when (screen) {
@@ -250,7 +252,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
             when (cheered(it)) {
                 true -> {
                     // Money in on Receive is felt there, as it says it.
-                    if (it.received == null || screen != Screen.Receive) feel.confirm()
+                    if (it.received == null || screen !is Screen.Receive) feel.confirm()
                     arrived = it.text
                     arrivedIn = it.received != null
                     arrivedOpens = opened(it, screen)
@@ -377,7 +379,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                     Home(
                                         engine,
                                         ui,
-                                        receive = { screen = Screen.Receive },
+                                        receive = { screen = Screen.Receive() },
                                         send = { screen = Screen.Send(null) },
                                         settings = { screen = Screen.Settings },
                                         money = { screen = Screen.Money(at = it) },
@@ -395,11 +397,12 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 stats = { screen = Screen.Stats },
                             ) { screen = Screen.Home }
                             Screen.Stats -> StatsScreen(engine, ui) { screen = Screen.History }
-                            Screen.Receive -> Receive(
+                            is Screen.Receive -> Receive(
                                 engine,
-                                open = { screen = Screen.Details(it, Screen.Receive) },
-                                takeFile = { screen = Screen.Send(it, from = Screen.Receive) },
-                                takeBearer = { screen = Screen.Send(null, from = Screen.Receive) },
+                                open = { screen = Screen.Details(it, s) },
+                                takeFile = { screen = Screen.Send(it, from = s) },
+                                takeBearer = { screen = Screen.Send(null, from = s) },
+                                initial = s.tab,
                             ) { screen = Screen.Home }
                             is Screen.Send -> Send(
                                 engine,
@@ -408,7 +411,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 s.cashOut,
                                 s.own,
                                 s.amount,
-                                toReceive = { screen = Screen.Receive },
+                                toReceive = { screen = Screen.Receive() },
                                 toCoins = { screen = Screen.Money(from = s.from, at = ON_BITCOIN) },
                                 bearers = { screen = Screen.Bearers(s) },
                                 progress = { screen = Screen.Details(it, s.from) },
@@ -431,7 +434,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                                 cashOut = { hub, amount -> screen = Screen.Send(null, hub, s, amount = amount) },
                                 payOwn = { link, own -> screen = Screen.Send(link, from = s, own = own) },
                                 open = { screen = Screen.Details(it, s) },
-                                receiveOnchain = { screen = Screen.Receive },
+                                receiveOnchain = { screen = Screen.Receive(Way.BITCOIN) },
                             ) { screen = s.from }
                             is Screen.Details -> ActivityDetails(
                                 engine,
@@ -447,7 +450,7 @@ private fun App(engine: Engine, link: String?, linkShown: () -> Unit, notice: St
                 }
                 // Money in not over Receive, which says it itself.
                 ReceivedBanner(
-                    arriving && ui.wallet && !(arrivedIn && screen == Screen.Receive),
+                    arriving && ui.wallet && !(arrivedIn && screen is Screen.Receive),
                     arrived,
                     Modifier.align(Alignment.TopCenter),
                     onClick = arrivedOpens?.let { to ->

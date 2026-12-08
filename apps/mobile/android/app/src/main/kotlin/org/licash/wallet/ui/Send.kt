@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -183,6 +184,8 @@ fun Send(
     // Opened with a link: no camera to start.
     var step by remember { mutableStateOf<Step>(if (link == null) Step.Looking else Step.Busy) }
     var empty by remember { mutableStateOf(false) }
+    // The first step's other mode: bearer notes, in place of paying someone.
+    var bearerMode by rememberSaveable { mutableStateOf(false) }
     // Protection offered, the balance being too little to pay.
     var protecting by remember { mutableStateOf(false) }
     // None offered unasked yet (looked for now and then, or declined): a
@@ -439,59 +442,64 @@ fun Send(
                     Column(Modifier.fillMaxWidth()) {
                         when (s) {
                             Step.Looking -> {
-                                if (cashOut != null) {
-                                    Spacer(Modifier.height(8.dp))
-                                    BigButton("To this wallet", Modifier.fillMaxWidth().testTag("to-own")) {
-                                        scope.launch {
-                                            engine.bitcoinAddress().fold(
-                                                { own = it; step = Step.Address(it) },
-                                                { step = Step.Failed(explain(it)) },
-                                            )
+                                if (cashOut == null) {
+                                    // Money in text, for whoever has it, is a mode of its own: not what most come for.
+                                    Segmented(
+                                        listOf(TO_SOMEONE, BEARER_NOTE),
+                                        if (bearerMode) 1 else 0,
+                                        Modifier.fillMaxWidth(),
+                                    ) { bearerMode = it == 1 }
+                                    Spacer(Modifier.height(16.dp))
+                                }
+                                if (bearerMode && cashOut == null) {
+                                    Group("") {
+                                        Entry("Send as a bearer note", tag = "make-bearer", onClick = { step = Step.MakeBearer })
+                                        bearers?.let {
+                                            Divider()
+                                            Entry("Bearer notes", tag = "bearer-notes", onClick = it)
                                         }
                                     }
-                                    Text(
-                                        "Or scan an address",
-                                        modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                                Scanner(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)), animated = cashOut == null) { read(it) }
-                                Spacer(Modifier.height(16.dp))
-                                BigButton("Paste", Modifier.fillMaxWidth().testTag("paste"), quiet = true) {
-                                    scope.launch {
-                                        val clip = clipboard.getClipEntry()?.clipData
-                                        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim()
-                                        empty = text.isNullOrEmpty()
-                                        if (!text.isNullOrEmpty()) read(text)
-                                    }
-                                }
-                                if (empty) {
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        "Nothing copied yet",
-                                        modifier = Modifier.fillMaxWidth(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                                // Or someone paid before, by name.
-                                if (cashOut == null) Contacts(engine) { read(it.code) }
-                                // Money in text, for whoever has it: not what most come for.
-                                if (cashOut == null) {
-                                    Spacer(Modifier.height(8.dp))
-                                    More(modifier = Modifier.testTag("send-more")) {
-                                        Group("") {
-                                            Entry("Send as a bearer note", tag = "make-bearer", onClick = { step = Step.MakeBearer })
-                                            bearers?.let {
-                                                Divider()
-                                                Entry("Bearer notes", tag = "bearer-notes", onClick = it)
+                                } else {
+                                    if (cashOut != null) {
+                                        Spacer(Modifier.height(8.dp))
+                                        BigButton("To this wallet", Modifier.fillMaxWidth().testTag("to-own")) {
+                                            scope.launch {
+                                                engine.bitcoinAddress().fold(
+                                                    { own = it; step = Step.Address(it) },
+                                                    { step = Step.Failed(explain(it)) },
+                                                )
                                             }
                                         }
-                                        Spacer(Modifier.height(24.dp))
+                                        Text(
+                                            "Or scan an address",
+                                            modifier = Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                        )
                                     }
+                                    Scanner(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)), animated = cashOut == null) { read(it) }
+                                    Spacer(Modifier.height(16.dp))
+                                    BigButton("Paste", Modifier.fillMaxWidth().testTag("paste"), quiet = true) {
+                                        scope.launch {
+                                            val clip = clipboard.getClipEntry()?.clipData
+                                            val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim()
+                                            empty = text.isNullOrEmpty()
+                                            if (!text.isNullOrEmpty()) read(text)
+                                        }
+                                    }
+                                    if (empty) {
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            "Nothing copied yet",
+                                            modifier = Modifier.fillMaxWidth(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                    // Or someone paid before, by name.
+                                    if (cashOut == null) Contacts(engine) { read(it.code) }
                                 }
                             }
                             is Step.Paying -> Paying(engine, ui, s, {
@@ -583,10 +591,7 @@ fun Send(
                                 progress = s.activity?.let { a -> progress?.let { { it(a) } } },
                             )
                             is Step.Paid -> Done("Paid ${msat(s.amount)}", back, if (s.fee > 0uL) "Fee ${msatFeeOf(s.fee, s.amount)}" else null)
-                            is Step.Sent -> {
-                                Sent(s, back)
-                                s.code?.let { SaveContact(engine, it) }
-                            }
+                            is Step.Sent -> Sent(engine, s, back)
                             // Not to pay again: it finishes by itself.
                             is Step.Later -> Told(
                                 "Under way",
@@ -726,6 +731,13 @@ internal fun addFirst(addable: Boolean, offered: Boolean): String = when {
         "balance covered by a contract at your hub, for a fee. Moving a coin without protection is under More."
     else -> "You pay from your balance. Move a coin to Licash now, held at your hub without protection."
 }
+
+/** A coin being added to the balance, before it can be paid with. */
+/** The first mode of Send's first step: paying someone, by scan, paste or contact. */
+internal const val TO_SOMEONE = "To someone"
+
+/** The other mode of Send's first step: bearer notes, made or looked up. */
+internal const val BEARER_NOTE = "Bearer note"
 
 /** A coin being added to the balance, before it can be paid with. */
 /** What a payment handed over to finish by itself asks of the owner: nothing. */
@@ -1127,16 +1139,47 @@ private fun payee(engine: Engine, code: String): String {
     return name ?: shortCode(code)
 }
 
-/** A payment code shortened: its text without scheme or amount, as a QR code's in upper case too. */
-internal fun shortCode(code: String): String =
-    shortAddress(code.trim().substringAfter(':').substringBefore('?').lowercase())
+/**
+ * How a Licash code starts in every wallet of a network, after its prefix
+ * (`licash1`, `tlicash1`): the version (`q`), the network's byte, and the
+ * first byte of the address, a compressed key's 2 or 3, bar its last bit.
+ * Four characters of 5 bits, the same in all, so not shown.
+ */
+private const val SAME_CHARS = 4
 
-/** Paid; if not to the payee's mailbox, what to hand them. */
+/** How many characters of the wallet's own address a shortened code shows, and of its checksum's end. */
+private const val OWN_CHARS = 6
+private const val END_CHARS = 6
+
+private val LICASH_PREFIX = Regex("^t?licash1")
+
+/**
+ * A payment code shortened to what tells wallets apart: its text without
+ * scheme or amount, as a QR code's in upper case too. A Licash code shows
+ * its prefix, the first characters of the wallet's address (past those all
+ * share) and the end of its checksum; any other, a Bitcoin address, its two ends.
+ */
+internal fun shortCode(code: String): String {
+    val text = code.trim().substringAfter(':').substringBefore('?').lowercase()
+    val prefix = LICASH_PREFIX.find(text)?.value
+    if (prefix == null || text.length <= prefix.length + SAME_CHARS + OWN_CHARS + END_CHARS) return shortAddress(text)
+    val data = text.substring(prefix.length)
+    return prefix + "…" + data.substring(SAME_CHARS, SAME_CHARS + OWN_CHARS) + "…" + data.takeLast(END_CHARS)
+}
+
+/**
+ * Paid; if not to the payee's mailbox, what to hand them. The payee, to keep
+ * as a contact, is above Done: a name saved ends it, `back` at once.
+ */
 @Composable
-private fun Sent(s: Step.Sent, back: () -> Unit) {
+private fun Sent(engine: Engine, s: Step.Sent, back: () -> Unit) {
     val context = LocalContext.current
     if (s.handover == null) {
-        Done("Sent ${msat(s.amount)}", back)
+        Outcome(Tone.DONE, "Sent ${msat(s.amount)}", titleTag = "result") {
+            s.code?.let { SaveContact(engine, it, onSaved = back) }
+            Spacer(Modifier.height(12.dp))
+            BigButton("Done", Modifier.fillMaxWidth().testTag("done"), onClick = back)
+        }
         return
     }
     // Its own layout, not an outcome's: felt the same, once.
@@ -1163,6 +1206,7 @@ private fun Sent(s: Step.Sent, back: () -> Unit) {
         BigButton("Share as text", Modifier.fillMaxWidth().testTag("share-text"), quiet = true) {
             context.startActivity(sharePaymentText(s.handover))
         }
+        s.code?.let { SaveContact(engine, it, onSaved = back) }
         Spacer(Modifier.height(12.dp))
         BigButton("Done", Modifier.fillMaxWidth().testTag("done"), quiet = true, onClick = back)
     }

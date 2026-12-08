@@ -187,9 +187,43 @@ class ReceiveTest {
     }
 
     @Test
-    fun receive_has_a_tab_for_licash_lightning_and_bitcoin_and_the_rest_under_more() {
+    fun receive_has_a_tab_for_licash_lightning_and_bitcoin_and_the_rest_under_other() {
         assertEquals(listOf("Licash", "Lightning", "Onchain"), TABS.map { it.second })
         assertEquals(listOf(Way.CODE, Way.LIGHTNING, Way.BITCOIN), TABS.map { it.first })
+        assertEquals(listOf("Licash", "Lightning", "Onchain", "Other"), TAB_NAMES)
+    }
+
+    @Test
+    fun the_other_tab_lists_the_ways_with_no_tab_of_their_own() {
+        val all = ways(lightning = true, silent = true, donations = true, address = true)
+        assertEquals(listOf(Way.SILENT, Way.DONATIONS, Way.ADDRESS), otherWays(all))
+        assertEquals(emptyList<Way>(), otherWays(ways(lightning = true, silent = false)))
+        // The ways closed are listed the same: none of the tabs among them.
+        val closed = closedWays(lightning = false, silent = false, donations = false, lookingForDonations = false)
+        assertEquals(listOf(Way.SILENT, Way.DONATIONS), otherWays(closed.map { it.first }))
+    }
+
+    @Test
+    fun the_other_tab_stands_out_while_listed_or_while_one_of_its_ways_is_shown() {
+        assertEquals(0, tabIndex(Way.CODE, listing = false))
+        assertEquals(1, tabIndex(Way.LIGHTNING, listing = false))
+        assertEquals(2, tabIndex(Way.BITCOIN, listing = false))
+        assertEquals(3, tabIndex(Way.SILENT, listing = false))
+        assertEquals(3, tabIndex(Way.DONATIONS, listing = false))
+        assertEquals(3, tabIndex(Way.CODE, listing = true))
+    }
+
+    @Test
+    fun receive_opens_on_the_way_asked_for_if_open_else_the_one_picked() {
+        val open = ways(lightning = false, silent = false)
+        // From a hub page asking for an address on Bitcoin.
+        assertEquals(Way.BITCOIN, shownWay(Way.BITCOIN, open, amount = null, lightning = false))
+        assertEquals(Way.BITCOIN, shownWay(Way.BITCOIN, open, amount = 500, lightning = true))
+        // Nothing asked for: picked for the amount.
+        assertEquals(Way.CODE, shownWay(null, open, amount = null, lightning = false))
+        assertEquals(Way.LIGHTNING, shownWay(null, ways(true, false), amount = 500, lightning = true))
+        // Asked for and not open: the one picked.
+        assertEquals(Way.CODE, shownWay(Way.SILENT, open, amount = null, lightning = false))
     }
 
     @Test

@@ -80,10 +80,11 @@ internal fun Contacts(engine: Engine, pay: (Contact) -> Unit) {
 
 /**
  * After paying the code `code`, or being paid by its wallet if `payer`:
- * whom, if a contact, else keeping it as one, by a name.
+ * whom, if a contact, else keeping it as one, by a name. `onSaved` is called
+ * once it is kept, for a screen with nothing more to show to leave.
  */
 @Composable
-internal fun SaveContact(engine: Engine, code: String, payer: Boolean = false) {
+internal fun SaveContact(engine: Engine, code: String, payer: Boolean = false, onSaved: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     var looked by remember { mutableStateOf(false) }
     var known by remember { mutableStateOf<Contact?>(null) }
@@ -122,7 +123,7 @@ internal fun SaveContact(engine: Engine, code: String, payer: Boolean = false) {
                 BigButton("Save", Modifier.fillMaxWidth().testTag("save-contact-name"), enabled = name.isNotBlank()) {
                     scope.launch {
                         engine.saveContact(name, code).fold(
-                            { known = it; naming = false },
+                            { known = it; naming = false; onSaved?.invoke() },
                             { error = explain(it) },
                         )
                     }
