@@ -2434,6 +2434,9 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
         "{:?} funded of {funded}",
         issued.text
     );
+    // Its cost a plain row of the page, the same as quoted.
+    let cost = amount(&phone.by_id("contract-cost", 10).await?.text);
+    ensure!(cost == paid, "{cost} cost on its page, of {paid}");
     // In advanced mode, since onboarding: forcing it, not yet. Below its
     // details: scrolled to, as often as the page moves.
     phone.scroll_to_id("force-close").await?;
@@ -2519,7 +2522,7 @@ async fn contracted(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     );
     ensure!(
         !phone.has("contract-cost").await?,
-        "a cost said again beside the amount"
+        "a cost said again in its line's details, beside the amount"
     );
     phone.back().await?;
     phone.back_to("receive").await?;
