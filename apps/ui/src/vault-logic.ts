@@ -346,19 +346,36 @@ export function forcing(r: Recovery, height: number, blockSecs = 600): Forcing {
 
 // ---- Fees of a forced close ----
 
-/** What to warn of before forcing a vault closed, of its fees as checked (Protect.kt). */
-export function forceFeeWarnings(fees: ForceCloseFees | null, elsewhere = 0): string[] {
+/** Whether a contract holds no reserve of hers: its forced close is paid from her own onchain coins alone. Unknown (`null`) is not none. */
+export const hasNoReserve = (c: Contract): boolean => c.reserve === 0;
+
+/** Whether any contract still protecting or opening holds no reserve of hers. */
+export const anyNoReserve = (contracts: Contract[] | null): boolean => (contracts ?? []).some((c) => isLive(c) && hasNoReserve(c));
+
+/**
+ * What to warn of before forcing a vault closed, of its fees as checked (Protect.kt).
+ * `reserve` is the contract's own (0: none, its claim is paid from her onchain coins; `null`: not known).
+ */
+export function forceFeeWarnings(fees: ForceCloseFees | null, elsewhere = 0, reserve: number | null = null): string[] {
   if (!fees) return ["Fees could not be checked now."];
   const out: string[] = [];
   const least = fees.minimum_rate === null ? null : feeRate(fees.minimum_rate);
   const hour = fees.hour_rate === null ? null : feeRate(fees.hour_rate);
   const claim = feeRate(fees.publication_rate);
-  const byCheck: Record<FeeCheck, string | null> = {
-    insufficient: `Fees are high now: your reserve pays the claim up to ${claim}, below the least the network takes (${least}). It waits for fees to fall, unless coins of yours onchain add to it.`,
-    tight: `Fees are high now: your reserve pays the claim up to ${claim}, below the ${hour} to confirm within the hour. It may confirm slowly, unless coins of yours onchain add to it.`,
-    unchecked: `Network fees could not be checked now: your reserve pays the claim up to ${claim}.`,
-    enough: null,
-  };
+  const byCheck: Record<FeeCheck, string | null> =
+    reserve === 0
+      ? {
+          insufficient: `Fees are high now: the claim is paid from your onchain coins, at up to ${claim}, below the least the network takes (${least}). It waits for fees to fall or for you to add coins.`,
+          tight: `Fees are high now: the claim is paid from your onchain coins, at up to ${claim}, below the ${hour} to confirm within the hour. It may confirm slowly.`,
+          unchecked: `Network fees could not be checked now: the claim is paid from your onchain coins, at up to ${claim}.`,
+          enough: null,
+        }
+      : {
+          insufficient: `Fees are high now: your reserve pays the claim up to ${claim}, below the least the network takes (${least}). It waits for fees to fall, unless coins of yours onchain add to it.`,
+          tight: `Fees are high now: your reserve pays the claim up to ${claim}, below the ${hour} to confirm within the hour. It may confirm slowly, unless coins of yours onchain add to it.`,
+          unchecked: `Network fees could not be checked now: your reserve pays the claim up to ${claim}.`,
+          enough: null,
+        };
   const publication = byCheck[fees.publication];
   if (publication) out.push(publication);
   const challenge = feeRate(fees.challenge_rate);

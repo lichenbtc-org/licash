@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { contract, contractQuote, exits, forceFees, hubWithFixedVault, hubWithVaults, recovery, safety } from "./fixtures";
 import { stepIcon, stepWords } from "../src/vaults";
 import {
+  anyNoReserve,
   balanceHub,
+  hasNoReserve,
   blocksSpan,
   consentProblem,
   coverAfter,
@@ -166,6 +168,35 @@ describe("fees of a forced close", () => {
   test("rates to a tenth", () => {
     expect(forceFeeWarnings({ ...forceFees, publication: "unchecked", publication_rate: 2.5 })[0]).toContain("2.5 sat/vB");
   });
+  test("a contract with a reserve says it pays the claim; one of an unknown reserve says the same", () => {
+    const fees = { ...forceFees, publication: "insufficient" as const };
+    expect(forceFeeWarnings(fees, 0, 25_000)[0]).toContain("your reserve pays the claim");
+    expect(forceFeeWarnings(fees, 0, null)[0]).toContain("your reserve pays the claim");
+  });
+  test("a contract with no reserve says her own onchain coins pay the claim, and never a reserve", () => {
+    for (const publication of ["insufficient", "tight", "unchecked"] as const) {
+      const [said] = forceFeeWarnings({ ...forceFees, publication }, 0, 0);
+      expect(said).toContain("paid from your onchain coins");
+      expect(said).not.toContain("reserve");
+    }
+    expect(forceFeeWarnings({ ...forceFees, publication: "enough", challenge: "enough", challenge_shortfall: null }, 0, 0)).toEqual([]);
+  });
+});
+
+describe("a contract with no reserve of hers", () => {
+  test("is told from one with a reserve, and from one not known, which is not none", () => {
+    expect(hasNoReserve({ ...contract, reserve: 0 })).toBe(true);
+    expect(hasNoReserve({ ...contract, reserve: 25_000 })).toBe(false);
+    expect(hasNoReserve({ ...contract, reserve: null })).toBe(false);
+  });
+  test("is found among those protecting, not among those ended", () => {
+    const live: Contract = { ...contract, reserve: 0, state: { type: "protecting" } };
+    const ended: Contract = { ...contract, reserve: 0, state: { type: "closed" } };
+    expect(anyNoReserve([live])).toBe(true);
+    expect(anyNoReserve([ended])).toBe(false);
+    expect(anyNoReserve([{ ...live, reserve: 25_000 }])).toBe(false);
+    expect(anyNoReserve(null)).toBe(false);
+  });
 });
 
 describe("coverage", () => {
@@ -227,6 +258,11 @@ describe("a first vault", () => {
     expect(split).toEqual({ fee: range.fee, reserve: range.reserve, spend: 50_000 - range.reserve - range.fee, interest: range.ppm_year_funded > 0 });
     expect(split.fee + split.reserve + split.spend).toBe(50_000);
     expect(depositSplit(50_000, { ...range, ppm_year_funded: 5_000 })!.interest).toBe(true);
+  });
+  test("the deposit's split at a hub holding no reserve: all of it but the fee is hers to spend", () => {
+    const split = depositSplit(50_000, { ...range, reserve: 0 })!;
+    expect(split).toEqual({ fee: range.fee, reserve: 0, spend: 50_000 - range.fee, interest: range.ppm_year_funded > 0 });
+    expect(depositSplit(500, { ...range, reserve: 0 })).toBeNull();
   });
   test("a vault is paid for from the balance at a hub that is not full and while the notes cover reserve and fee", () => {
     const need = (range.reserve + range.fee) * 1000;

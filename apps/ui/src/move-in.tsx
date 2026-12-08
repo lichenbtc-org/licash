@@ -29,7 +29,7 @@ import {
 } from "./move-in-logic";
 import { Actions, Button, Problem, Say, Sheet, Waited } from "./parts";
 import { explain } from "./send-logic";
-import { sameHub, hubCover } from "./vault-logic";
+import { anyNoReserve, sameHub, hubCover } from "./vault-logic";
 import { shortHost } from "./format";
 import type { Activity, Contract, ContractQuote, Holding, Hub, SendableCoin } from "./types";
 
@@ -91,7 +91,7 @@ export function MoveCoinSheet(props: { coins: SendableCoin[]; close: () => void;
   const live = !!hub && contracts.some((c) => sameHub(c.hub, hub.url) && c.state.type === "protecting");
   const advice = moveAdvice(roomy, canOpen, live, !!quote?.costly.includes(coin.coin));
   const way: MoveWay = picked && (picked === "add" || canOpen) ? picked : advice.way;
-  const warning = coinWarning(coin);
+  const warning = coinWarning(coin, anyNoReserve(contracts));
   const move = async () => {
     if (way === "open") return setOpening(true);
     setMoving(true);

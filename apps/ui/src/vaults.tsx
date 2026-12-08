@@ -110,8 +110,11 @@ const VAULT_MEANS = "A contract locks bitcoin onchain beside yours at a hub. If 
 const USE_BALANCE_SAYS = "Pay for your contract from your balance: no deposit needed. A swap provider turns part of it into the contract's coin, and the contract opens on it by itself.";
 /** What the claim limit is, beside the pool (Protect.kt `CLAIM_MEANS`). */
 const CLAIM_MEANS = "The most a recovery claims, inside the pool, not extra bitcoin. The recovery outcome decides how the pool and reserves are paid.";
-const LOCK_MEANS =
-  "The bitcoin your contract locks onchain, mostly the hub's. The payout pool is what a recovery can pay your notes from, up to the contract's cap. Your reserve pays a recovery's Bitcoin fees and otherwise comes back to you. The hub's reserve is yours too if the hub answers a recovery and fails to back its answer.";
+const lockMeans = (reserve: number): string =>
+  `The bitcoin your contract locks onchain, mostly the hub's. The payout pool is what a recovery can pay your notes from, up to the contract's cap. ${reserve > 0 ? "Your reserve pays a recovery's Bitcoin fees and otherwise comes back to you." : "You have no reserve in it: a recovery's Bitcoin fees are paid from your own onchain coins."} The hub's reserve is yours too if the hub answers a recovery and fails to back its answer.`;
+
+/** Said under the lock of a contract that holds no reserve of hers: what pays a forced close instead. */
+const NO_RESERVE_SAYS = "You have no reserve in this contract: a forced close is paid from your own onchain coins, and Licash won't start one without them.";
 
 /** The chain's height as far as the wallet says (0 while unknown). */
 export function useHeight(): number {
@@ -393,7 +396,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
       {open ? (
         <div class="vault-body">
           {recovery ? (
-            <Forced r={recovery} advanced={advanced} height={height} secs={secs} sheet={(s) => setSheet(s)} />
+            <Forced r={recovery} reserve={c.reserve} advanced={advanced} height={height} secs={secs} sheet={(s) => setSheet(s)} />
           ) : (
             <>
               {c.state.type === "failed" ? <Line label="Why" value={c.state.reason} /> : null}
@@ -410,7 +413,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
               ) : null}
               {c.funded > 0 && !here.failed ? <Line label="You funded" value={`${sat(c.funded)} · ${c.funded_received ? "in your balance" : "on its way"}`} testid="contract-funded" /> : null}
               {unwatched && here.held ? (
-                <Notice {...unwatchedDetail(plan, height, secs, Date.now() / 1000, core.kind === "web", advanced)} testid="vault-unwatched">
+                <Notice {...unwatchedDetail(plan, height, secs, Date.now() / 1000, core.kind === "web", advanced, c.reserve)} testid="vault-unwatched">
                   <p>{WORDS_NOT_VAULT}</p>
                   <Button label="About backups" kind="quiet" small onClick={() => router.push({ page: "settings", sub: "backup" })} testid="vault-backup-link" />
                 </Notice>
@@ -452,7 +455,7 @@ function VaultCard(props: { c: Contract; recovery: Recovery | null }) {
       ) : null}
       {sheet === "end" ? <EndSheet c={c} height={height} secs={secs} close={() => setSheet(null)} /> : null}
       {sheet === "force" ? <ForceSheet c={c} close={() => setSheet(null)} /> : null}
-      {sheet === "allow" && recovery ? <AllowFeeSheet r={recovery} close={() => setSheet(null)} /> : null}
+      {sheet === "allow" && recovery ? <AllowFeeSheet r={recovery} reserve={c.reserve} close={() => setSheet(null)} /> : null}
       {sheet === "giveup" && recovery ? <GiveUpSheet r={recovery} close={() => setSheet(null)} /> : null}
       {planning && plan ? (
         <Sheet title="Come back by" close={() => setPlanning(false)}>
@@ -481,7 +484,7 @@ function Layout(props: { info: ContractInspection; ended: boolean }) {
     <>
       <div class="line">
         <span class="label">
-          {props.ended ? "Was locked onchain" : "Locked onchain"} <Info title="Locked onchain" text={LOCK_MEANS} />
+          {props.ended ? "Was locked onchain" : "Locked onchain"} <Info title="Locked onchain" text={lockMeans(info.holder_reserve)} />
         </span>
         <span class="value" data-testid="contract-locked">
           {sat(info.locked)}
@@ -502,6 +505,7 @@ function Layout(props: { info: ContractInspection; ended: boolean }) {
           </div>
         ))}
       </div>
+      {info.holder_reserve === 0 ? <Say text={NO_RESERVE_SAYS} /> : null}
       {info.claim_limit < info.payout_pool ? (
         <div class="line">
           <span class="label">
@@ -553,7 +557,7 @@ function Layout(props: { info: ContractInspection; ended: boolean }) {
 }
 
 /** A vault forced closed, unfolded: what it claimed, the steps it takes, what stopped it, giving it up, a higher fee. */
-function Forced(props: { r: Recovery; advanced: boolean; height: number; secs: number; sheet: (s: Sheets) => void }) {
+function Forced(props: { r: Recovery; reserve: number | null; advanced: boolean; height: number; secs: number; sheet: (s: Sheets) => void }) {
   const { r } = props;
   const plain = forcing(r, props.height, props.secs);
   const steps = r.steps.length > 0;
@@ -563,18 +567,18 @@ function Forced(props: { r: Recovery; advanced: boolean; height: number; secs: n
       {r.corrected !== null ? (
         <>
           <Line label="Owed, the hub says" value={sat(r.corrected)} testid="recovery-corrected" />
-          <Say text="Before reserves and Bitcoin fees." />
+          <Say text={props.reserve === 0 ? "Before Bitcoin fees." : "Before reserves and Bitcoin fees."} />
         </>
       ) : null}
       {r.received !== null ? (
         <>
           <Line label="Back onchain" value={sat(r.received)} testid="recovery-received" />
-          <Say text="Your claim with your reserve, after Bitcoin fees." />
+          <Say text={props.reserve === 0 ? "Your claim, after Bitcoin fees." : "Your claim with your reserve, after Bitcoin fees."} />
         </>
       ) : null}
       {r.fee_capped ? (
         <>
-          <Line label="Stopped by" value="The fee its reserve pays" testid="recovery-fee-capped" />
+          <Line label="Stopped by" value={props.reserve === 0 ? "The fee it is set to pay" : "The fee its reserve pays"} testid="recovery-fee-capped" />
           {props.advanced && r.error ? <Say text={r.error} /> : null}
         </>
       ) : r.error ? (
@@ -726,8 +730,8 @@ function ForceSheet(props: { c: Contract; close: () => void }) {
   const trying = advanced && state?.network !== "bitcoin";
   return (
     <Sheet title="Force close contract" close={props.close}>
-      <Say text={`Only if ${shortHost(c.hub)} stopped answering: while it answers, close with it instead, which pays the same. Your ${sat(claimed)} there leave your balance and are claimed onchain, back onchain in days if the hub stays silent. Its fees come from your reserve in the contract.`} />
-      {fees.read ? forceFeeWarnings(fees.fees, elsewhere).map((w) => <Say key={w} text={w} />) : <Say text="Checking the network's fees…" />}
+      <Say text={`Only if ${shortHost(c.hub)} stopped answering: while it answers, close with it instead, which pays the same. Your ${sat(claimed)} there leave your balance and are claimed onchain, back onchain in days if the hub stays silent. ${c.reserve === 0 ? "Its fees come from your own onchain coins, as this contract holds no reserve of yours: without them it can't be started." : "Its fees come from your reserve in the contract."}`} />
+      {fees.read ? forceFeeWarnings(fees.fees, elsewhere, c.reserve).map((w) => <Say key={w} text={w} />) : <Say text="Checking the network's fees…" />}
       <Say text="Once its request is signed, it cannot be canceled, even before it is onchain." />
       {trying ? (
         <>
@@ -758,7 +762,7 @@ function ForceSheet(props: { c: Contract; close: () => void }) {
 }
 
 /** Let a forced close's claim pay up to a total fee typed, past what its reserve pays. */
-function AllowFeeSheet(props: { r: Recovery; close: () => void }) {
+function AllowFeeSheet(props: { r: Recovery; reserve: number | null; close: () => void }) {
   const core = useCore();
   const [amount, setAmount] = useState("");
   const { failure, run } = useAction();
@@ -775,7 +779,13 @@ function AllowFeeSheet(props: { r: Recovery; close: () => void }) {
   }
   return (
     <Sheet title="Allow a higher fee" close={props.close}>
-      <Say text="Fees on Bitcoin are higher than this contract's reserve pays for publishing its claim. Allow a total fee for it: what the reserve does not cover comes from your onchain coins." />
+      <Say
+        text={
+          props.reserve === 0
+            ? "Fees on Bitcoin are higher than the fee set for publishing this contract's claim, which your onchain coins pay. Allow a higher total fee for it: it comes from your onchain coins."
+            : "Fees on Bitcoin are higher than this contract's reserve pays for publishing its claim. Allow a total fee for it: what the reserve does not cover comes from your onchain coins."
+        }
+      />
       <Say text="It must be in a block soon, within about an hour, or the close fails and the notes it claimed are lost." />
       <Field label="Total fee, in sat">
         <input inputMode="numeric" value={amount} onInput={(e) => setAmount(e.currentTarget.value)} autoComplete="off" data-testid="allow-fee-amount" />

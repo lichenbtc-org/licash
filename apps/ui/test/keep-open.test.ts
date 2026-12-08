@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { closingNotices, keepOpen, keepOpenSays, openBefore, unwatchedSays } from "../src/keep-open-logic";
+import { closingNotices, keepOpen, keepOpenSays, openBefore, unwatchedDetail, unwatchedSays } from "../src/keep-open-logic";
 import type { ContractExit, ContractSafety, Recovery, RecoveryStage } from "../src/types";
 
 const recovery = (stage: RecoveryStage, over: Partial<Recovery> = {}): Recovery => ({
@@ -63,6 +63,17 @@ describe("the sheet's notice on a contract nobody looks after closed", () => {
     const says = unwatchedSays(false);
     expect(says.text).toContain("then come back now and then");
     expect(says.more).toContain("your balance stays at the hub, not protected, and the reserve comes back to you");
+  });
+  test("with a reserve of hers it says it comes back, and with none it says nothing does", () => {
+    expect(unwatchedSays(false, 25_000).more).toContain("and the reserve comes back to you");
+    const none = unwatchedSays(false, 0).more!;
+    expect(none).toContain("your balance stays at the hub, not protected.");
+    expect(none).not.toContain("reserve");
+  });
+  test("a contract's own notice, with no reserve, never says one comes back", () => {
+    const plan = { request_by: 1_000 } as ContractSafety;
+    expect(unwatchedDetail(plan, 0, 600, 0, false, false, 25_000).text).toContain("the reserve comes back to you");
+    for (const height of [0, 500, 1_050]) expect(unwatchedDetail(plan, height, 600, 0, false, false, 0).text).not.toContain("reserve");
   });
 });
 
