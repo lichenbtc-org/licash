@@ -251,6 +251,14 @@ export function TourArt(props: { slide: number }) {
     </g>
   );
 
+  /** A word under a symbol of the picture, centered on `cx`, its top at `y`. */
+  const caption = (text: string, cx: number, y: number, alpha: number) =>
+    alpha <= 0 ? null : (
+      <text key={text} x={cx} y={y} dy="0.8em" text-anchor="middle" font-size={38} font-weight={600} fill={p.strong} opacity={alpha}>
+        {text}
+      </text>
+    );
+
   const clamp = (x: number) => Math.min(Math.max(x, 0), 1);
   const fee = part(1, 3);
   const seen = part(2, 3);
@@ -273,6 +281,10 @@ export function TourArt(props: { slide: number }) {
         <path d="M270 160 Q340 96 410 160 Q340 224 270 160 Z" fill="none" stroke={p.strong} stroke-width={w(6)} {...round} />
         <circle cx={340} cy={160} r={17} fill={p.strong} />
       </g>
+      {/* Each symbol named, so that the picture reads without the words beside it (Drawings.kt `caption`). */}
+      {caption("Slow", 340, 452, part(0, 3))}
+      {caption("Fee", 139, 572, fee)}
+      {caption("Public", 340, 56, seen)}
     </g>,
     // A hub: a vault company's columned building, tokens fanning out of its roof.
     <g>

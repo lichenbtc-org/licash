@@ -128,4 +128,10 @@ describe("the tour", () => {
       "Your contract protects your tokens",
     ]);
   });
+  test("says a token is only a promise, and what the contract does for the balance (TourTest.kt)", () => {
+    expect(SLIDES[1]!.line).toBe("Paying onchain is slow, costs a fee, and is public.");
+    expect(SLIDES[2]!.line).toContain("only a promise (an IOU)");
+    expect(SLIDES.some((s) => s.line.includes("only its promise"))).toBe(false);
+    expect(SLIDES[3]!.line).toBe("In Bitcoin, that vault is a contract: real bitcoin locked for you alone. If the hub fails, it lets you take your balance back onchain.");
+  });
 });
