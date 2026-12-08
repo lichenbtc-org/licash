@@ -29,13 +29,13 @@ use rand_core::SeedableRng;
 use std::collections::HashMap;
 
 use crate::{
-    graph::{self, link_args, Assertion, HubProves},
+    graph::{self, link_args, Assertion, HubPi1, HubProves},
     keys::{HolderKeys, HubKeys},
     opening::{HubOpening, Opening},
 };
 
 /// The digits of π1 of `proof` the hub's assertion signs with its
-/// one-time Lamport key: two proofs of the same digits sign the same.
+/// one-time key: two proofs of the same digits sign the same.
 pub fn asserted_digits(proof: &Proof<Bn254>) -> Vec<u8> {
     lichen_babe::setup::digits(&gadget::input(&proof.a))
 }
@@ -213,6 +213,60 @@ impl Opening {
             LockTime::ZERO,
         );
         sign_fee_input(key, &mut tx, 0, std::slice::from_ref(purse))?;
+        Ok(tx)
+    }
+    /// [`Opening::commitment`] of a contract without a purse of hers
+    /// ([`licash::recovery::reserve_free`]): funded by `coins`, coins of
+    /// her own (never empty), which `sign` signs, every input given the
+    /// prevouts in order, as [`link_child`]'s does. Its outputs are the
+    /// same, [`COMMITTED`] the coin that carries the filing and the next
+    /// the rest less `fee`, to her fee script, so that her publication
+    /// spends them as it does a purse's commitment's. Refused if the
+    /// contract has a purse (its commitment spends that), or if `coins`
+    /// leave no rest of a dust limit after the filing's coin and `fee`.
+    pub fn commitment_from(
+        &self,
+        keys: &HolderKeys,
+        coins: &[(OutPoint, TxOut)],
+        bytes: &[u8],
+        fee: Amount,
+        sign: impl Fn(&mut Transaction, &[TxOut]) -> Result<()>,
+    ) -> Result<Transaction> {
+        ensure!(keys.public() == self.holder, "another holder's keys");
+        ensure!(
+            self.babe.purse().is_none(),
+            "her purse commits to her claim: spend it"
+        );
+        ensure!(!coins.is_empty(), "no coin to commit from");
+        let key = &keys.party.payment;
+        let dust = Amount::from_sat(330);
+        let prevouts: Vec<TxOut> = coins.iter().map(|(_, out)| out.clone()).collect();
+        let total = prevouts.iter().try_fold(Amount::ZERO, |sum, out| {
+            sum.checked_add(out.value).context("her coins overflow")
+        })?;
+        let rest = total
+            .checked_sub(dust + fee)
+            .filter(|rest| *rest >= dust)
+            .context("her coins pay no commitment")?;
+        let inputs: Vec<_> = coins
+            .iter()
+            .map(|(op, _)| (*op, Sequence::ENABLE_RBF_NO_LOCKTIME))
+            .collect();
+        let mut tx = build_tx(
+            &inputs,
+            vec![
+                TxOut {
+                    value: dust,
+                    script_pubkey: envelope_tree(key, bytes)?.script_pubkey(),
+                },
+                TxOut {
+                    value: rest,
+                    script_pubkey: fee_script(key)?,
+                },
+            ],
+            LockTime::ZERO,
+        );
+        sign(&mut tx, &prevouts)?;
         Ok(tx)
     }
     /// Sign `tx`, a [`Opening::publication`] with every input it spends
@@ -407,10 +461,8 @@ impl HubOpening {
     pub fn assert(&self, keys: &HubKeys, proof: &Proof<Bn254>) -> Result<Transaction> {
         ensure!(keys.public() == self.hub, "another hub's keys");
         let digits = asserted_digits(proof);
-        self.finish(
-            "assert",
-            self.babe.assert_wire(&keys.lamport.sign(&digits), proof),
-        )
+        let signed = keys.pi1.sign(&digits);
+        self.finish("assert", self.babe.assert_wire(&signed, proof)?)
     }
     /// Answer with a committed kept instance. Its index in `kept` selects
     /// the graph's wrongly_challenged leaf, not the instance's number.
@@ -444,8 +496,12 @@ impl HubOpening {
         let a = self.babe.assertion(asserted)?;
         ensure!(!challenge.input.is_empty(), "challenge has no input");
         let args = link_args(challenge);
-        let (digits, secrets) = reveal::extract(&self.hub.lamport, &self.offer.presigs, &args)
-            .context("challenge does not reveal secrets")?;
+        let presigs = &self.offer.presigs;
+        let (digits, secrets) = match &self.hub.pi1 {
+            HubPi1::Lamport(key) => reveal::extract(key, presigs, &args),
+            HubPi1::Wots(key) => reveal::extract_wots(key, presigs, &args),
+        }
+        .context("challenge does not reveal secrets")?;
         ensure!(digits == a.digits, "challenge of another assertion");
         let Some(proof) = a.answered_on(own) else {
             return Ok(None);
@@ -811,6 +867,11 @@ pub fn equivocated(
 ) -> Result<Vec<Owned>> {
     let core = babe.core();
     let (t, ctx) = (core.terms, core.ctx());
+    // A payout without `equiv_b` leaves ([`licash::recovery::no_equiv`]) has
+    // nothing to sweep so.
+    if t.no_equiv {
+        return Ok(vec![]);
+    }
     let txid = payout.compute_txid();
     let bits = t.payout().paid_bits();
     // Her reserve's output follows the bits' (Lichen's `Core::owned`), its

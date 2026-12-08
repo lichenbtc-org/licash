@@ -11,7 +11,7 @@
 //!      ├─ respond_timeout (after w_X)      → the holder: b′, the rest the hub's
 //!      └─ contest (the holder: she does not accept b′)
 //!          ├─ contest_timeout (after w_A)  → the holder: b
-//!          └─ assert (the hub: π1, Lamport)
+//!          └─ assert (the hub: π1, Lamport or Winternitz)
 //!              ├─ success (after Δ2)       → the holder: b′, the rest the hub's
 //!              └─ challenge_assert (the holder)
 //!                  ├─ wrongly_challenged_k → as success (the proof was valid)
@@ -43,7 +43,9 @@ use ark_groth16::Proof;
 use licash::base::{Base, GraphTerms, Parts, Party};
 use licash_statement::{script_digit, JOURNAL_LEN, SLOT_VOUT};
 use lichen_babe::graph::{link_leaf, verify_drop, Front, FrontLink, Graph, Payout, Pi1, Tail};
-use lichen_babe::reveal::{complete, reveal_args, LamportPub, Preimage};
+use lichen_babe::reveal::{
+    complete, read_wots, reveal_args, reveal_args_wots, wots_digits, LamportPub, Preimage,
+};
 use lichen_babe::setup::{Hash, Secret, DIGITS, VALUES};
 use lichen_babe::statement::Kind;
 use lichen_btc::adaptor::AdaptorSig;
@@ -109,13 +111,29 @@ pub struct HolderPub {
     pub e_key: WotsPublic,
 }
 
-/// The hub's keys as the prover: its one-time key for `b′`, its Lamport
-/// key for π1 and its adaptor keys for her challenge.
+/// The hub's keys as the prover: its one-time key for `b′`, its key for π1
+/// and its adaptor keys for her challenge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HubPub {
     pub b_key: WotsPublic,
-    pub lamport: LamportPub,
+    pub pi1: HubPi1,
     pub adaptor: Vec<[XOnlyPublicKey; VALUES]>,
+}
+
+/// The hub's public key for π1: a Winternitz key in a graph from
+/// [`licash::recovery::SLIM_FROM`], a Lamport key before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HubPi1 {
+    Lamport(LamportPub),
+    Wots(WotsPublic),
+}
+
+/// What the hub signed π1 with ([`crate::keys::Pi1Key::sign`]): a preimage
+/// a digit, or a Winternitz signature in its witness items (consumption
+/// order).
+pub enum Pi1Signed {
+    Lamport(Vec<Preimage>),
+    Wots(Vec<Vec<u8>>),
 }
 
 fn wots_of(key: &WotsPublic, bytes: u32, what: &str) -> Result<()> {
@@ -143,12 +161,28 @@ impl HolderPub {
 }
 
 impl HubPub {
-    pub fn check(&self) -> Result<()> {
+    /// Whether the keys are well formed, and the key for π1 the kind a
+    /// graph of id `graph` verifies ([`licash::recovery::pi1_wots`]).
+    pub fn check(&self, graph: u32) -> Result<()> {
         wots_of(&self.b_key, 4, "a key for b′")?;
         ensure!(
-            self.lamport.0.len() == DIGITS && self.adaptor.len() == DIGITS,
-            "a Lamport and an adaptor key set per digit of π1"
+            self.adaptor.len() == DIGITS,
+            "an adaptor key set per digit of π1"
         );
+        match (&self.pi1, licash::recovery::pi1_wots(graph)) {
+            (HubPi1::Lamport(key), false) => {
+                ensure!(key.0.len() == DIGITS, "a Lamport key set per digit of π1")
+            }
+            (HubPi1::Wots(key), true) => {
+                wots_of(key, lichen_babe::reveal::WOTS_BYTES, "a key for π1")?
+            }
+            (HubPi1::Lamport(_), true) => {
+                bail!("a Lamport key for π1 in a graph of id {graph}, which asks a Winternitz one")
+            }
+            (HubPi1::Wots(_), false) => {
+                bail!("a Winternitz key for π1 in a graph of id {graph}, which asks a Lamport one")
+            }
+        }
         Ok(())
     }
 }
@@ -220,7 +254,7 @@ pub fn terms(p: &Parts) -> Result<Terms> {
         reserve_alice: Amount::from_sat(g.reserve_alice),
         reserve_hub: Amount::from_sat(g.reserve_hub),
         rest: p.rest()?,
-        no_equiv: false,
+        no_equiv: licash::recovery::no_equiv(g.id),
     })
 }
 
@@ -303,6 +337,14 @@ pub fn build(base: &Base, holder: &HolderPub, hub: &HubPub, hmsg: Vec<Hash>) -> 
     let g = &p.graph;
     let windows = windows(g);
     let pubs = [party_pub(&p.parties[0])?, party_pub(&p.parties[1])?];
+    hub.check(g.id)?;
+    let pi1 = match &hub.pi1 {
+        HubPi1::Lamport(key) => Pi1::Lamport {
+            key: key.clone(),
+            pair: licash::recovery::pair_on_chain(g.id),
+        },
+        HubPi1::Wots(key) => Pi1::Wots(key.clone()),
+    };
     HubProves::new(
         Spec {
             terms: terms(p)?,
@@ -329,10 +371,7 @@ pub fn build(base: &Base, holder: &HolderPub, hub: &HubPub, hmsg: Vec<Hash>) -> 
             windows,
         },
         Tail {
-            pi1: Pi1::Lamport {
-                key: hub.lamport.clone(),
-                pair: licash::recovery::pair_on_chain(g.id),
-            },
+            pi1,
             adaptor: hub.adaptor.clone(),
             hmsg,
             windows: windows.tail,
@@ -715,17 +754,22 @@ impl HubProves {
         ensure!(args.len() == n, "a respond of {} arguments", args.len());
         script_signature(params, args)
     }
-    /// `assert`'s: π1's digits, Lamport-signed, then `proof`'s π2 and π3
-    /// if its graph carries them ([`licash::recovery::pair_on_chain`]).
-    pub fn assert_wire(&self, preimages: &[Preimage], proof: &Proof<Bn254>) -> Vec<Vec<u8>> {
-        match &self.graph.tail.pi1 {
-            Pi1::Lamport { pair: true, .. } => {
+    /// `assert`'s: π1's digits as the hub signed them, then `proof`'s π2
+    /// and π3 if its graph carries them
+    /// ([`licash::recovery::pair_on_chain`]). Refused if `signed` is of the
+    /// other kind of key than the graph's.
+    pub fn assert_wire(&self, signed: &Pi1Signed, proof: &Proof<Bn254>) -> Result<Vec<Vec<u8>>> {
+        Ok(match (&self.graph.tail.pi1, signed) {
+            (Pi1::Lamport { pair: true, .. }, Pi1Signed::Lamport(preimages)) => {
                 let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(proof);
                 Graph::assert_wire_with_pair(preimages, &pi2, &pi3)
             }
-            Pi1::Lamport { pair: false, .. } => Graph::assert_wire(preimages),
-            Pi1::Wots(_) => unreachable!("Licash makes no graph with a Winternitz π1 yet"),
-        }
+            (Pi1::Lamport { pair: false, .. }, Pi1Signed::Lamport(preimages)) => {
+                Graph::assert_wire(preimages)
+            }
+            (Pi1::Wots(_), Pi1Signed::Wots(sig)) => Graph::assert_wire_wots(sig),
+            _ => bail!("π1 signed with another kind of key than the graph's"),
+        })
     }
     /// `challenge_assert`'s: the reveal.
     pub fn challenge_wire(args: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
@@ -769,29 +813,41 @@ impl HubProves {
     /// What `assert` put on chain.
     pub fn assertion(&self, assert: &Transaction) -> Result<Assertion> {
         let args = link_args(assert);
+        let lamport = match &self.graph.tail.pi1 {
+            Pi1::Lamport { key, .. } => key,
+            // Read as the script does, a digit re-encoded as itself; no π2
+            // and π3 ride with it.
+            Pi1::Wots(pk) => {
+                let sig = read_wots(pk, &args).context("assert's π1 signature")?;
+                let digits = wots_digits(&sig);
+                return Ok(Assertion {
+                    bits: bits_of(&digits),
+                    digits,
+                    preimages: vec![],
+                    wots: Some(sig),
+                    pair: None,
+                    proof: None,
+                });
+            }
+        };
         let (signed, pair) = Graph::read_assert(&args).context("assert's arguments")?;
         let preimages: Vec<Preimage> = signed
             .iter()
             .map(|a| a[..].try_into().context("a preimage's length"))
             .collect::<Result<_>>()?;
-        let Pi1::Lamport { key: lamport, .. } = &self.graph.tail.pi1 else {
-            bail!("a graph with a Winternitz π1, which Licash does not make yet");
-        };
         let digits: Vec<u8> = preimages
             .iter()
             .enumerate()
             .map(|(d, p)| lamport.read(d, p).context("a preimage of no digit"))
             .collect::<Result<_>>()?;
-        let bits: Vec<bool> = digits
-            .iter()
-            .flat_map(|v| [v & 1 == 1, v & 2 == 2])
-            .collect();
+        let bits = bits_of(&digits);
         Ok(Assertion {
             proof: pair.and_then(|(pi2, pi3)| lichen_babe::statement::proof_of(&bits, pi2, pi3)),
             pair: pair.map(|(pi2, pi3)| [pi2, pi3].concat()),
             digits,
             bits,
             preimages,
+            wots: None,
         })
     }
     /// Her publication of the claim `posted`: the spend of `request`'s
@@ -847,15 +903,25 @@ fn nulldata_spend(
     Ok(tx)
 }
 
-/// What `assert` put on chain: π1's digits (read under the hub's Lamport
-/// key), their preimages, and, in a graph whose `assert` carries π2 and π3
-/// ([`licash::recovery::pair_on_chain`]), those (`pair`, 96 bytes) and the
-/// proof, if its points are points. Unsigned, they are whatever whoever
-/// relayed or mined it put there.
+/// π1's digits as the bits the statement's public input is made of.
+fn bits_of(digits: &[u8]) -> Vec<bool> {
+    digits
+        .iter()
+        .flat_map(|v| [v & 1 == 1, v & 2 == 2])
+        .collect()
+}
+
+/// What `assert` put on chain: π1's digits (read under the hub's key for
+/// them), their signature (`preimages` under a Lamport key, `wots` under a
+/// Winternitz one, as the script read it), and, in a graph whose `assert`
+/// carries π2 and π3 ([`licash::recovery::pair_on_chain`]), those (`pair`,
+/// 96 bytes) and the proof, if its points are points. Unsigned, they are
+/// whatever whoever relayed or mined it put there.
 pub struct Assertion {
     pub digits: Vec<u8>,
     pub bits: Vec<bool>,
     pub preimages: Vec<Preimage>,
+    pub wots: Option<WotsSig>,
     pub pair: Option<Vec<u8>>,
     pub proof: Option<Proof<Bn254>>,
 }
@@ -883,10 +949,11 @@ impl Assertion {
         presigs: &[[AdaptorSig; VALUES]],
         revealed: &[Secret],
     ) -> Vec<Vec<u8>> {
-        HubProves::challenge_wire(reveal_args(
-            &self.preimages,
-            &complete(presigs, &self.digits, revealed),
-        ))
+        let completed = complete(presigs, &self.digits, revealed);
+        HubProves::challenge_wire(match &self.wots {
+            Some(sig) => reveal_args_wots(sig, &completed),
+            None => reveal_args(&self.preimages, &completed),
+        })
     }
 }
 

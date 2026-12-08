@@ -5,7 +5,13 @@
 //!
 //! Her reserve is what R hands her (the claim slot, the anchor and her
 //! purse, [`graph::purse`]) and no more: a wrong fee rate or a bug can't
-//! spend beyond it. So the rate a forced close pays at most is a function
+//! spend beyond it. From the slim graph
+//! ([`licash::recovery::reserve_free`]) she has none, hence no purse: R
+//! hands her the slot and the anchor, which afford next to no rate, and her
+//! fees are paid from coins of her own. Its sizes below are bounds of that
+//! graph's transactions too (R has one output less, the payouts no output
+//! of hers), and [`Quote::check`](crate::opening::Quote::check) asks it no
+//! rate. So the rate a forced close pays at most is a function
 //! of the contract's terms and of the notes it files, and a quote whose
 //! reserve affords too low a rate for the filing the protocol allows is
 //! one a forced close may not get confirmed at.
@@ -226,6 +232,44 @@ mod tests {
         );
         // None of the purse if the reserve is dust.
         assert!(affordable_rate(&terms(9, 400, 100_000), 7) < 1_000);
+    }
+
+    /// The slim graph hands her no purse: its budget is R's slot and anchor,
+    /// and a mainnet quote of it is held to no rate and to no reserve of hers.
+    #[test]
+    fn a_graph_without_her_reserve_asks_no_rate_of_it() {
+        let slim = licash::recovery::SLIM_FROM;
+        let g = terms(slim, 0, 100_000);
+        assert_eq!(
+            affordable_rate(&g, 7),
+            (330 + 330) * 1_000 / forced_close_vsize(&g, 7)
+        );
+        // The same rate the reserve before would afford without a purse.
+        assert_eq!(
+            affordable_rate(&g, 7),
+            affordable_rate(&terms(slim - 1, 400, 100_000), 7)
+        );
+        let mut quote = Quote::from_base(&testing::base_at(&[3; 32], slim));
+        quote.graph.challenge_window = 144;
+        quote.graph.contest_window = 144;
+        quote.graph.publication_window = 6;
+        quote.graph.to_self_delay = 144;
+        quote.chain.funding_depth = 6;
+        quote.chain.work_depth = 6;
+        quote.graph.reserve_hub = 100_000;
+        assert!(quote.check(ChainProfile::Core30Mainnet).is_ok());
+        // Before it, the same reserve is held to the floor.
+        quote.graph.id = slim - 1;
+        quote.graph.reserve_alice = 20_000;
+        assert!(quote.check(ChainProfile::Core30Mainnet).is_err());
+        // From it, a reserve of hers is refused.
+        quote.graph.id = slim;
+        quote.graph.reserve_alice = 25_000;
+        assert!(quote
+            .check(ChainProfile::Core30Mainnet)
+            .unwrap_err()
+            .to_string()
+            .contains("has none"));
     }
 
     #[test]
