@@ -105,9 +105,16 @@ fun share(fee: ULong, of: ULong): String? {
     return when {
         tenths < 100 && tenths % 10 != 0L -> "${tenths / 10}.${tenths % 10}%"
         tenths < 100 -> "${tenths / 10}%"
-        else -> "${digits(at(100).toULong())}%"
+        // From 10% whole numbers; 100% only for all of it, as 99.7% is not.
+        else -> at(100).let { if (it >= 100 && fee < of) "99%" else "${digits(it.toULong())}%" }
     }
 }
+
+/**
+ * `ppm` millionths as a rate, in the one place a percent cannot be read:
+ * `3 ppm` below 0.01%, else [percent].
+ */
+fun rateOf(ppm: ULong): String = if (ppm in 1uL..99uL) "$ppm ppm" else percent(ppm)
 
 /** A fee and what it is of [of], both in sat: `12 sat · 0.24%`. */
 fun feeOf(fee: ULong, of: ULong): String = sat(fee) + (share(fee, of)?.let { " · $it" } ?: "")

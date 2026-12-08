@@ -119,12 +119,9 @@ class SetupTest {
     }
 
     @Test
-    fun the_backup_says_what_the_words_do_not_bring_back() {
-        assertTrue(BACKUP_WORDS.contains("bitcoin you hold onchain"))
-        assertTrue(BACKUP_AUTO.contains("the words alone do not bring it back"))
-        assertTrue(BACKUP_AUTO.contains("encrypted with your words"))
-        assertTrue(BACKUP_AUTO.contains("sync"))
-        assertEquals("Restoring needs both: the backup, and the words to open it.", BACKUP_BOTH)
+    fun the_backup_says_two_short_facts() {
+        assertEquals("Keep this folder synced off your phone (a cloud or another device).", BACKUP_SYNC)
+        assertEquals("To restore you need this folder and your 24 words.", BACKUP_BOTH)
     }
 
     @Test

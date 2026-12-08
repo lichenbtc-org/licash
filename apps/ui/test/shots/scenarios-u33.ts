@@ -110,7 +110,7 @@ export const scenariosU33: Record<string, Scenario> = {
       if (await banner(page).count()) throw new Error("old lines were told as new");
     },
   }),
-  // A vault being opened, signed: waiting for its funding to confirm.
+  // A vault being opened, signed: waiting for its funding to confirm. Nothing is said: it is told once, when ready.
   "vault-signed-said": from("vault-opening", {
     answers: () => ({
       contracts: [{ ...(scenarios["vault-opening"]!.answers.contracts as Record<string, unknown>[])[0], state: phase() === 0 ? { type: "opening" } : { type: "confirming" } }],
@@ -119,8 +119,8 @@ export const scenariosU33: Record<string, Scenario> = {
       await scenarios["vault-opening"]!.script!(page);
       await page.getByTestId("contract-toggle").first().waitFor();
       await next(page);
-      await banner(page).waitFor();
-      if (!(await banner(page).innerText()).includes("Contract opened at hub.mutinynet.example.org: on once confirmed")) throw new Error(`it says: ${await banner(page).innerText()}`);
+      await page.waitForTimeout(500);
+      if (await banner(page).count()) throw new Error(`it says: ${await banner(page).innerText()}`);
     },
   }),
   // A vault that did not open: said, with the hub's no-room refusal in plain words.

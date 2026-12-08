@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { breakdown, feeParts, highFee, invoiceFee, payoutFee, relativeFee, setupCost, usualFeeMsat } from "../src/fees";
-import { FIXED_PART, arrives, bitcoinLink, btc, explorerAddressLink, explorerLink, sendIntent, sendSub, shortAddress, takes, takesWords } from "../src/send-logic";
+import { BEARER_NOTE, FIXED_PART, TO_SOMEONE, arrives, bitcoinLink, btc, explorerAddressLink, explorerLink, sendIntent, sendSub, isLicashCode, shortAddress, shortCode, takes, takesWords } from "../src/send-logic";
 import { invoiceQuote, payout } from "./fixtures";
 import type { LnurlPay } from "../src/types";
 
@@ -75,6 +75,36 @@ describe("words and links", () => {
   test("a long address keeps its ends", () => {
     expect(shortAddress("bc1qshort")).toBe("bc1qshort");
     expect(shortAddress("bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh")).toBe("bc1qxy2kgd…fjhx0wlh");
+  });
+
+  test("a Licash code is shown by the prefix, the wallet's own characters and its checksum's end", () => {
+    const body = "tlicash1qqqqsqpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsabcdefgh";
+    const short = "tlicash1…sqpqyq…cdefgh";
+    expect(shortCode(`licash:${body}`)).toBe(short);
+    expect(shortCode(` licash:${body}?amount=5000 `)).toBe(short);
+    expect(shortCode(`LICASH:${body.toUpperCase()}`)).toBe(short);
+    expect(shortCode(body)).toBe(short);
+    expect(isLicashCode(`licash:${body}`)).toBe(true);
+    expect(isLicashCode("bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh")).toBe(false);
+  });
+
+  test("codes differing only in the wallet's address are shown differently", () => {
+    // The prefix, version, network byte and key prefix are the same in all wallets of a network.
+    const mine = "tlicash1qqqqk3x9mwq7rrest0123456789acdefghjklqpzry9";
+    const theirs = "tlicash1qqqqf8d2hv5ctrest0123456789acdefghjklqpzry9";
+    expect(shortCode(mine)).not.toBe(shortCode(theirs));
+    expect(shortCode(mine)).toBe("tlicash1…k3x9mw…qpzry9");
+    expect(shortCode(theirs)).toBe("tlicash1…f8d2hv…qpzry9");
+    expect(shortCode(mine.slice(1))).toBe("licash1…k3x9mw…qpzry9");
+  });
+
+  test("the first step has a mode for paying someone and one for bearer notes (Send.kt TO_SOMEONE, BEARER_NOTE)", () => {
+    expect([TO_SOMEONE, BEARER_NOTE]).toEqual(["To someone", "Bearer note"]);
+  });
+
+  test("a bitcoin address or a short text keeps its two ends", () => {
+    expect(shortCode("bitcoin:bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh?amount=1")).toBe("bc1qxy2kgd…fjhx0wlh");
+    expect(shortCode("licash1qq")).toBe("licash1qq");
   });
 
   test("a payout arrives after its depth, one block more", () => {

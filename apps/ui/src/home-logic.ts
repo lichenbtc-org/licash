@@ -123,6 +123,34 @@ export function doing(a: Pick<Activity, "kind" | "amount_msat"> & Partial<Pick<A
 /** The hub a vault is being set up at, as far as the wallet says: one opening that reports its steps. */
 export const openingHub = (contracts: Contract[]): string | null => contracts.find((c) => c.state.type === "opening" && c.step !== null)?.hub ?? null;
 
+/** Of what is protected, what is `bitcoin` held, what `contracts` cover, what is `reserved` in them and what is `opening`, on its way into a contract: in msat (Words.kt `SafeSplit`). */
+export interface SafeSplit {
+  bitcoin: number;
+  contracts: number;
+  reserved: number;
+  opening: number;
+}
+
+/** A protected part split into its reserves in contracts, what is on Bitcoin (`onBitcoin` at most), what is being opened (`opening` at most, of the rest) and what contracts cover (Words.kt `safeSplit`). */
+export function safeSplit(p: { protected: number; reserved: number }, onBitcoin: number, opening = 0): SafeSplit {
+  const own = p.protected - p.reserved;
+  const bitcoin = Math.min(own, onBitcoin);
+  const coming = Math.min(own - bitcoin, opening);
+  return { bitcoin, contracts: own - bitcoin - coming, reserved: p.reserved, opening: coming };
+}
+
+/** What the money paying a contract being opened is called, apart from what is onchain (Words.kt `OPENING_ROW`). */
+export const OPENING_ROW = "Opening";
+
+/** The bitcoin on its way, apart from what is onchain: what a contract being opened takes, or what is being added to the balance, in sat; null if none (Words.kt `onTheWay`). */
+export function onTheWay(b: { moving: number; opening: number }, opening: boolean): { label: string; amount: number } | null {
+  const amount = b.moving + b.opening;
+  return amount === 0 ? null : { label: opening ? OPENING_ROW : "Being added", amount };
+}
+
+/** Whether a contract is being set up: opening or confirming (Words.kt `settingUpContract`). */
+export const settingUpContract = (contracts: Contract[]): boolean => contracts.some((c) => c.state.type === "opening" || c.state.type === "confirming");
+
 /** A deposit whose own payment on Bitcoin was never sent (Watch.kt `unpaid`): `moved` lines to read the details of. */
 export const maybeUnpaid = (a: Activity): boolean => a.kind === "moved" && a.state === "pending";
 

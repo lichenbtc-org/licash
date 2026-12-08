@@ -27,6 +27,14 @@ class TourTest {
     }
 
     @Test
+    fun a_token_alone_is_a_promise_and_the_contract_is_tied_to_the_balance() {
+        assertTrue(SLIDES[2].line.contains("only a promise (an IOU)"))
+        assertFalse(SLIDES.any { it.line.contains("only its promise") })
+        // What the contract does for the balance, said once, on the page that names it.
+        assertTrue(SLIDES[3].line.contains("If the hub fails, it lets you take your balance back onchain."))
+    }
+
+    @Test
     fun the_tour_has_no_figures_dates_or_jargon() {
         for ((at, slide) in SLIDES.withIndex()) {
             val said = "${slide.title} ${slide.line}"

@@ -32,6 +32,11 @@ import {
   type PreparingWatch,
   stageSays,
   setupStep,
+  GUESSED_UPLOAD,
+  SETUP_STEPS,
+  sized,
+  stepNumber,
+  timeLeft,
   suggestProtecting,
   transferred,
   vaultStep,
@@ -73,6 +78,37 @@ describe("a vault as a card", () => {
   test("what a transfer says", () => {
     expect(transferred({ bytes: 12_000_000, expected: 100_000_000, seconds: 8 })).toBe("12.0 MB of about 100.0 MB · 1.5 MB/s · about 58 s left");
     expect(transferred({ bytes: 12_000_000, expected: 100_000_000, seconds: 8 }, true)).toBe("12.0 MB of about 100.0 MB");
+    expect(transferred({ bytes: 12_000_000, expected: 100_000_000, seconds: 8 }, false, false)).toBe("12.0 MB of about 100.0 MB · 1.5 MB/s");
+  });
+  test("no time left until the hub said how much it sends, nor from a first few seconds (Words.kt timeLeft)", () => {
+    const guess = { bytes: 5_000_000, seconds: 10, expected: GUESSED_UPLOAD };
+    expect(sized(guess)).toBe(false);
+    expect(transferred(guess)).toBe("5.0 MB sent · 0.5 MB/s");
+    expect(timeLeft(guess)).toBeNull();
+    const known = { bytes: 12_000_000, seconds: 8, expected: 100_100_000 };
+    expect(timeLeft(known)).toBe("about 58 s left");
+    expect(timeLeft({ ...known, seconds: 4 })).toBeNull();
+    expect(timeLeft(known, true)).toBeNull();
+  });
+  test("the upload step moves the bar with the bytes sent, never backwards (Words.kt setup)", () => {
+    const up = { type: "uploading" } as const;
+    expect(setupStep(up).done).toBe(2);
+    expect(setupStep(up, { bytes: 9_000_000, seconds: 3, expected: GUESSED_UPLOAD }).done).toBe(2);
+    expect(setupStep(up, { bytes: 252_000_000, seconds: 100, expected: 275_000_000 }).done).toBeCloseTo(2 + (2 * 252) / 275, 4);
+    const steps = [
+      setupStep({ type: "terms" }).done,
+      setupStep({ type: "preparing", seconds: 1, done: 78, total: 78 }).done,
+      setupStep({ type: "choosing" }).done,
+      setupStep(up).done,
+      setupStep(up, { bytes: 100, seconds: 1, expected: 200 }).done,
+      setupStep(up, { bytes: 300_000_000, seconds: 1, expected: 300_000_000 }).done,
+      setupStep({ type: "signatures" }).done,
+      setupStep({ type: "signing" }).done,
+      setupStep({ type: "confirming", confirmations: 0 }).done,
+    ];
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    expect(stepNumber({ type: "terms" })).toBe(1);
+    expect(stepNumber({ type: "confirming", confirmations: 0 })).toBe(SETUP_STEPS);
   });
   test("spans of blocks", () => {
     expect(blocksSpan(0)).toBe("now");
@@ -153,7 +189,10 @@ describe("coverage", () => {
 describe("a first vault", () => {
   test("the deposit's split, none while it pays for no more than reserve and fee", () => {
     expect(depositSplit(1_000, range)).toBeNull();
-    expect(depositSplit(50_000, range)).toContain("about 49,500 sat joins your balance");
+    const split = depositSplit(50_000, range)!;
+    expect(split).toEqual({ fee: range.fee, reserve: range.reserve, spend: 50_000 - range.reserve - range.fee, interest: range.ppm_year_funded > 0 });
+    expect(split.fee + split.reserve + split.spend).toBe(50_000);
+    expect(depositSplit(50_000, { ...range, ppm_year_funded: 5_000 })!.interest).toBe(true);
   });
   test("a vault is paid for from the balance at a hub that is not full and while the notes cover reserve and fee", () => {
     const need = (range.reserve + range.fee) * 1000;

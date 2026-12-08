@@ -18,9 +18,9 @@ export interface Slide {
 
 export const SLIDES: Slide[] = [
   { icon: "vault", title: "Bitcoin is gold in a vault", line: "Real and safe, but heavy to move." },
-  { icon: "history", title: "A gold bar for a loaf of bread?", line: "Paying onchain is slow, costs a fee, and shows the baker your change." },
-  { icon: "bolt", title: "So people pay with ecash tokens", line: "Instant and private. A hub, like a vault company, issues them. Alone, a token is only its promise." },
-  { icon: "lock", title: "Licash tokens come with your own vault", line: "In Bitcoin, that vault is a contract: real bitcoin locked for you alone, so your tokens can be redeemed for sure, even if the hub disappears." },
+  { icon: "history", title: "A gold bar for a loaf of bread?", line: "Paying onchain is slow, costs a fee, and is public." },
+  { icon: "bolt", title: "So people pay with ecash tokens", line: "Instant and private. A hub, like a vault company, issues them. Alone, a token is only a promise (an IOU)." },
+  { icon: "lock", title: "Licash tokens come with your own vault", line: "In Bitcoin, that vault is a contract: real bitcoin locked for you alone. If the hub fails, it lets you take your balance back onchain." },
   {
     icon: "shield",
     title: "Your contract protects your tokens",

@@ -110,7 +110,7 @@ internal fun CoverRow(
         }
     }
     // While it is set up: the step it is at.
-    val step = c.step?.let { setup(it) }
+    val step = c.step?.let { setup(it, c.transfer) }
     val tint = when {
         forcing != null -> if (forcing.failed) colors.error else colors.tertiary
         cover.failed -> colors.error
@@ -690,7 +690,7 @@ internal fun ProtectSheet(
     Sheet("Protect at $hub", dismiss) {
         Line("Covers up to", sat(q.cap), tag = "quote-cap")
         Line("For", span(q.protectsFor.toLong(), LocalBlockSeconds.current), tag = "quote-for")
-        FeeLine("Cost", q.price, q.cap, tag = "quote-price", value = sat(q.price), breakdown = setupCost(q.cap, q.price))
+        Line("Cost", sat(q.price), tag = "quote-price")
         Line("Takes", "$SETUP_TAKES · $download")
         Worth(q.mock)
         Spacer(Modifier.height(8.dp))
@@ -699,7 +699,12 @@ internal fun ProtectSheet(
             // The coin is spent whole: the price, and the rest is hers, issued back as notes.
             val part = if (coin > q.price) coin - q.price else 0uL
             Line("Paid with", "${sat(coin)} onchain", tag = "contract-paid-with")
-            Line("Into your balance", sat(part), tag = "contract-funded")
+            Breakdown(
+                listOf(
+                    satSlice("Cost", minOf(coin, q.price), Part.FEE, "contract-cost"),
+                    satSlice("Into your balance", part, Part.BALANCE, "contract-funded"),
+                ),
+            )
             BigButton(
                 "Protect for ${sat(q.price)}",
                 Modifier.fillMaxWidth().testTag("protect"),

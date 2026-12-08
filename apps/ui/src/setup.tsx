@@ -8,7 +8,7 @@ import { failureOf } from "./core";
 import { host, shortHost } from "./format";
 import { EraseWallet, NotSaved, PasswordFields, validPassword } from "./browser-controls";
 import { AutoBackupSheet, autoBackupState } from "./auto-backup";
-import { BACKUP_AUTO, BACKUP_BOTH, BACKUP_WORDS, birthdayHint, birthdayOk } from "./backup-says";
+import { BACKUP_BOTH, BACKUP_SYNC, birthdayHint, birthdayOk } from "./backup-says";
 import { Cheer } from "./cheer";
 import { Phrase, RestoreFromFile } from "./settings-backup";
 import { Actions, Button, Entry, Field, Group, Info, More, NetworkChip, Problem, Toggle, TopBar, Wordmark } from "./parts";
@@ -74,9 +74,8 @@ export function StoredWallet(props: { state: HostState; page: "unlock" | "partia
   );
 }
 
-/** The networks, in Android's order. Mainnet is shown and not to be chosen: a wallet is made on a test network only (the host and the web page both refuse Bitcoin's own). */
+/** The test networks, in Android's order (Onboarding.kt `TEST_NETWORK_CHIPS`). Mainnet is no chip, and is not called Bitcoin here: a wallet is made on a test network only (the host and the web page both refuse mainnet), which "Use mainnet" says too. */
 const NETWORKS: { network: Network; label: string }[] = [
-  { network: "bitcoin", label: "Bitcoin" },
   { network: "signet", label: "Signet" },
   { network: "mutinynet", label: "Mutinynet" },
   { network: "regtest", label: "Regtest" },
@@ -85,20 +84,17 @@ const NETWORKS: { network: Network; label: string }[] = [
 /** What a test network is, said beside them (Onboarding.kt `TEST_NETWORKS`). */
 const TEST_NETWORKS = "Test networks use coins of no value: Mutinynet's are free from its faucet. A wallet keeps the network it is made on.";
 
-/** The networks as chips, as Android's, the one chosen filled; Bitcoin's own is shown, and is not to be chosen. */
+/** The test networks as chips, as Android's, the one chosen filled. */
 function NetworkChoices({ network, select }: { network: Network; select: (network: Network) => void }) {
   return (
     <>
       <div class="net-chips" role="radiogroup" aria-label="Network">
-        {NETWORKS.map((n) => {
-          const open = n.network !== "bitcoin";
-          return (
-            <label key={n.network} class={`net-chip${n.network === network ? " on" : ""}${open ? "" : " off"}`} title={open ? undefined : "Test networks only for now"}>
-              <input type="radio" name="network" checked={n.network === network} disabled={!open} onChange={() => select(n.network)} data-testid={`network-${n.network}`} />
-              <span>{n.label}</span>
-            </label>
-          );
-        })}
+        {NETWORKS.map((n) => (
+          <label key={n.network} class={`net-chip${n.network === network ? " on" : ""}`}>
+            <input type="radio" name="network" checked={n.network === network} onChange={() => select(n.network)} data-testid={`network-${n.network}`} />
+            <span>{n.label}</span>
+          </label>
+        ))}
       </div>
       <p class="net-says">{TEST_NETWORKS}</p>
     </>
@@ -288,13 +284,12 @@ function BackupFirst(props: { next: () => void }) {
           <span>Wallet created</span>
         </div>
         <h1 data-testid="setup-backup">Back up your wallet</h1>
-        <p class="say">{BACKUP_WORDS}</p>
-        <p class="say">{BACKUP_AUTO(folder, core.kind === "web" ? "device" : "computer")}</p>
+        <p class="say">{BACKUP_SYNC(folder, core.kind === "web" ? "device" : "computer")}</p>
+        <p class="say">{BACKUP_BOTH(folder)}</p>
         <Group>
           <Entry title="Recovery words" sub={saved ? "Shown" : "24 words, on paper"} icon="key" onClick={() => setWords(true)} testid="setup-words" />
           {folder ? <Entry title="Automatic backup" sub={autoBackupState(backup)} icon="shield" onClick={() => setAuto(true)} testid="setup-auto" /> : null}
         </Group>
-        <p class="hint">{BACKUP_BOTH}</p>
       </div>
       <Actions>
         <Button label={saved || backup !== null ? "Continue" : "Later"} kind={done ? "primary" : "quiet"} onClick={props.next} testid="backup-later" />
@@ -307,7 +302,7 @@ function BackupFirst(props: { next: () => void }) {
           }}
         />
       ) : null}
-      {auto ? <AutoBackupSheet close={() => setAuto(false)} /> : null}
+      {auto ? <AutoBackupSheet first close={() => setAuto(false)} /> : null}
     </main>
   );
 }

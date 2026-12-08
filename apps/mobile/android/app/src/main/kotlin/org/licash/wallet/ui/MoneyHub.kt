@@ -40,6 +40,29 @@ import org.licash.wallet.MSAT_PER_SAT
 import org.licash.wallet.msat
 import org.licash.wallet.msatDigits
 
+/** Under the grayed balance of a hub whose contract is still opening. */
+internal const val AFTER_OPENING = "After it opens"
+
+/**
+ * The button opening a contract: a new one once all that is held is
+ * protected, else it protects what is not.
+ */
+internal fun protectLabel(cover: HubCover): String =
+    if (cover.covered > 0uL && cover.missing == 0uL) "Open a new contract" else "Protect"
+
+/**
+ * What the contracts opening put in her balance at a hub, in msat, while
+ * nothing is `available` there yet: what each funds, once it is not in. Zero
+ * once anything is available, or nothing is coming.
+ */
+internal fun incomingMsat(contracts: List<Contract>, available: ULong): ULong =
+    if (available > 0uL) {
+        0uL
+    } else {
+        contracts.filter { it.state == ContractState.Opening && it.funded > 0uL && !it.fundedReceived }
+            .sumOf { it.funded } * MSAT_PER_SAT
+    }
+
 /**
  * What is held at one hub, and what to do with it: cash it out, protect
  * it. Its protections, each opening on a tap; what the hub charges, once
@@ -59,6 +82,7 @@ internal fun HubPage(
     changed: () -> Unit,
     open: (Activity) -> Unit,
     protectNow: Boolean = false,
+    receiveOnchain: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val hub = ui.hubs.find { sameHub(it.url, holding.hub) }
@@ -147,7 +171,24 @@ internal fun HubPage(
     LaunchedEffect(holding.hub, protectNow) {
         if (protectNow && hub?.contracts != null && ui.opening == null && paidHere.isEmpty()) protect()
     }
-    Text(msat(holding.availableMsat), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
+    // Nothing in her balance yet, but a contract opening will put some in: that, grayed, with when.
+    val incoming = incomingMsat(covers, holding.availableMsat)
+    if (incoming > 0uL) {
+        Text(
+            msat(incoming),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("hub-projected"),
+            style = Heading,
+            color = MaterialTheme.colorScheme.outline,
+        )
+        Text(
+            AFTER_OPENING,
+            modifier = Modifier.padding(horizontal = 4.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else {
+        Text(msat(holding.availableMsat), modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = Heading)
+    }
     if (holding.pendingMsat > 0uL) Line("Settling", msat(holding.pendingMsat), Modifier.padding(horizontal = 4.dp))
     // How much of it its contracts cover, what they leave out, the room they have left.
     cover.says?.let {
@@ -170,7 +211,7 @@ internal fun HubPage(
         ) { cashOut(holding.hub, null) }
         if (hub?.contracts != null && ui.opening == null && paidHere.isEmpty()) {
             BigButton(
-                if (quoting) "Asking…" else "Protect",
+                if (quoting) "Asking…" else protectLabel(cover),
                 Modifier.weight(1f).testTag("open-contract"),
                 busy = quoting,
             ) { protect() }
@@ -279,6 +320,12 @@ internal fun HubPage(
                 },
                 hub = engine.called(q.hub),
                 payWithNotes = ::buy,
+                receiveOnchain = receiveOnchain?.let { go ->
+                    {
+                        quote = null
+                        go()
+                    }
+                },
                 intent = intentOf(engine.prefs.intent),
                 chooseIntent = { engine.prefs.intent = it.name },
                 asking = buying,

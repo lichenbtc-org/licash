@@ -1,12 +1,14 @@
 package org.licash.wallet.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -68,6 +70,22 @@ internal val LightColors = lightColorScheme(
     outline = Color(0xFFC9C5BA),
     outlineVariant = Color(0xFFDDD9CE),
 )
+
+// What the balance is told apart by, three colors of their own: bitcoin held onchain (amber), what
+// contracts protect (the primary green), and a reserve held in them (blue). Each clears 3:1 on both
+// backgrounds. The web's --onchain and --reserve (style.css) are the same.
+private val OnchainDark = Color(0xFFF2A93B)
+private val OnchainLight = Color(0xFFA85F00)
+private val ReserveDark = Color(0xFF8FB4FF)
+private val ReserveLight = Color(0xFF3C63B5)
+
+private val ColorScheme.dark: Boolean get() = background.luminance() < 0.5f
+
+/** The color of bitcoin held onchain, in the balance's bar and legend. */
+internal val ColorScheme.onchain: Color get() = if (dark) OnchainDark else OnchainLight
+
+/** The color of a reserve held in a contract, in the balance's bar and legend. */
+internal val ColorScheme.reserve: Color get() = if (dark) ReserveDark else ReserveLight
 
 /** Big figures with digits of one width, so that amounts do not jump. */
 val Figures = TextStyle(

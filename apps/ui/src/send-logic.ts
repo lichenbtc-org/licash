@@ -58,6 +58,44 @@ export const FIXED_PART = 1_000;
 /** A long address, its ends shown. */
 export const shortAddress = (address: string): string => (address.length <= 20 ? address : `${address.slice(0, 10)}…${address.slice(-8)}`);
 
+/** The modes of Send's first step: paying someone, by scan, paste or contact, and bearer notes, made or looked up (Send.kt `TO_SOMEONE`, `BEARER_NOTE`). */
+export const TO_SOMEONE = "To someone";
+export const BEARER_NOTE = "Bearer note";
+
+/**
+ * How a Licash code starts in every wallet of a network, after its prefix
+ * (`licash1`, `tlicash1`): the version (`q`), the network's byte, and the
+ * first byte of the address, a compressed key's 2 or 3, bar its last bit.
+ * Four characters of 5 bits, the same in all, so not shown.
+ */
+const SAME_CHARS = 4;
+/** How many characters of the wallet's own address a shortened code shows, and of its checksum's end. */
+const OWN_CHARS = 6;
+const END_CHARS = 6;
+
+const LICASH_PREFIX = /^t?licash1/;
+
+/** The text of the code `code` alone: no scheme or amount, in lower case. */
+const licashBody = (code: string): string => code.trim().replace(/^[^:]*:/, "").replace(/\?.*$/, "").toLowerCase();
+
+/** Whether `text` is a Licash code, with or without its scheme. */
+export const isLicashCode = (text: string): boolean => LICASH_PREFIX.test(licashBody(text));
+
+/**
+ * A payment code shortened to what tells wallets apart: its text without
+ * scheme or amount, as a QR code's in upper case too. A Licash code shows
+ * its prefix, the first characters of the wallet's address (past those all
+ * share) and the end of its checksum; any other, a Bitcoin address, its two
+ * ends. As Android's `shortCode`.
+ */
+export const shortCode = (code: string): string => {
+  const text = licashBody(code);
+  const prefix = LICASH_PREFIX.exec(text)?.[0];
+  if (prefix === undefined || text.length <= prefix.length + SAME_CHARS + OWN_CHARS + END_CHARS) return shortAddress(text);
+  const data = text.slice(prefix.length);
+  return `${prefix}…${data.slice(SAME_CHARS, SAME_CHARS + OWN_CHARS)}…${data.slice(-END_CHARS)}`;
+};
+
 /** How long a payment on Bitcoin takes to count, `depth` blocks deep, of `blockSecs` each. */
 export const arrives = (depth: number, blockSecs = 600): string => `about ${Math.max(1, Math.round(((depth + 1) * blockSecs) / 60))} min`;
 

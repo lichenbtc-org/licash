@@ -47,7 +47,6 @@ const TITLES: Record<string, string> = {
 };
 
 const TOR_MEANS = "Reaches hubs, relays and Bitcoin through Tor, each apart: slower, and hides where you are from them.";
-const ADVANCED_MEANS = "Shows how payments are made, the notes held, the Bitcoin light client's settings and the log.";
 
 /** The title of a sub-page: a hub or a bridge by its short host. */
 export function titleOf(sub: string): string {
@@ -189,7 +188,7 @@ function SettingsList(props: { state: HostState; open: (sub: string) => void; ba
               testid="notify"
             />
           ) : null}
-          {core.caps.advanced ? <Toggle title="Advanced mode" icon="code" on={advanced} set={setAdvanced} means={ADVANCED_MEANS} testid="advanced-mode" /> : null}
+          {core.caps.advanced ? <Toggle title="Advanced mode" icon="code" on={advanced} set={setAdvanced} testid="advanced-mode" /> : null}
           {core.caps.advanced && advanced ? <Entry title="Advanced" icon="build" onClick={() => props.open("advanced")} testid="to-advanced" /> : null}
         </Group>
       ) : null}

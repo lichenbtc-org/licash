@@ -1,22 +1,21 @@
 // Receive, after Android's Receive.kt: the way to be paid as a tab (in Licash
 // at the wallet's code, over Lightning with an invoice a provider makes, or
 // onchain), its QR code, what it is and the amount asked under it, what is
-// said of it; More, Take a bearer note and Open a payment file as text beside; and, at the
-// bottom, Amount and Copy (Cancel and Done while an amount is typed). The ways
-// under More have their own pages (receive-more.tsx).
+// said of it; and, at the bottom, Amount and Copy (Cancel and Done while an
+// amount is typed). A fourth tab, Other, lists the other ways (they have their
+// own pages, receive-more.tsx), Take a bearer note and Open a payment file.
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { useCore } from "./app";
 import { ArrivedLine } from "./cheer";
 import { failureOf } from "./core";
 import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
-import { PickFile } from "./files";
 import { msat, msatDigits, msatOf, sat, satsOf } from "./format";
 import { NewIdentity, WhichIdentity, codeName, hasIdentities, useCodes } from "./identities";
 import { canShare, shareText } from "./share";
-import { Actions, AmountField, Button, Field, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
-import { MAX_MEMO, NOT_LICASH, TAKE_BEARER, fileWay, NO_LIGHTNING, invoiceWords, lightningOpen, memoOf, type MoreWay } from "./receive-logic";
-import { MoreWayView, MoreWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
+import { Actions, AmountField, Button, Entry, Field, Outcome, Problem, Qr, Segmented, TopBar } from "./parts";
+import { MAX_MEMO, NOT_LICASH, TAKE_BEARER, fileWay, NO_LIGHTNING, initialWay, invoiceWords, lightningOpen, memoOf, tabOf, type MoreWay, type Tab } from "./receive-logic";
+import { MoreWayView, OtherWays, Unprotected, useMoreWays, useUnprotected } from "./receive-more";
 import { useRouter } from "./router";
 import { sendSub } from "./send-logic";
 import type { Activity, Code, Failure, LightningInvoice, Scanned } from "./types";
@@ -30,12 +29,13 @@ const LABEL: Record<Main, string> = { licash: "Licash address", lightning: "Ligh
 export function Receive() {
   const core = useCore();
   const router = useRouter();
-  const [way, setWay] = useState<Way>("licash");
+  const [way, setWay] = useState<Way>(() => initialWay(router.route.sub, core.caps.onchain));
   // Which identity is paid at: 0 the wallet's own, else an extra code's number.
   const [index, setIndex] = useState(0);
   const [picking, setPicking] = useState(false);
   const [naming, setNaming] = useState(false);
-  const [more, setMore] = useState(false);
+  // The Other tab's list, in place of a way.
+  const [listing, setListing] = useState(false);
   // The amount asked, in msat, and the memo of an invoice: typed in place of the QR code, kept once done.
   const [amount, setAmount] = useState<number | null>(null);
   const [memo, setMemo] = useState<string | null>(null);
@@ -65,26 +65,40 @@ export function Receive() {
   const others = useMoreWays();
   const unprotected = useUnprotected();
   const { codes, add } = useCodes();
-  // Which identity the code or the invoice pays is picked in More ways, as Android's (Receive.kt).
-  const identity = hasIdentities(core) && (way === "licash" || way === "lightning") ? { value: codeName(index, codes), pick: () => (setMore(false), setPicking(true)) } : undefined;
-  const ways: { way: Way; label: string }[] = [
-    { way: "licash", label: "Licash" },
-    { way: "lightning", label: "Lightning" },
-    ...(core.caps.onchain ? [{ way: "onchain" as Way, label: "Onchain" }] : []),
+  // Which identity the code or the invoice pays is picked in the Other tab, as Android's (Receive.kt).
+  const identity = hasIdentities(core) ? { value: codeName(index, codes), pick: () => setPicking(true) } : undefined;
+  const tabs: { tab: Tab; label: string }[] = [
+    { tab: "licash", label: "Licash" },
+    { tab: "lightning", label: "Lightning" },
+    ...(core.caps.onchain ? [{ tab: "onchain" as Tab, label: "Onchain" }] : []),
+    { tab: "other", label: "Other" },
   ];
   const edit = () => {
     setTyped(amount ? msatDigits(amount) : "");
     setTypedMemo(memo ?? "");
     setEditing(true);
   };
-  const choose = (w: Way) => {
-    // Not open now: why, in place of it.
-    if (w === "lightning" && !lightning) return setClosed(NO_LIGHTNING);
+  const choose = (t: Tab) => {
     setClosed(null);
+    if (t === "other") {
+      setListing(true);
+      return setEditing(false);
+    }
+    setListing(false);
+    // Not open now: why, in place of it.
+    if (t === "lightning" && !lightning) return setClosed(NO_LIGHTNING);
+    const w: Way = t;
     setWay(w);
     // An invoice asks for an amount.
     if (w === "lightning" && amount === null) edit();
     else setEditing(false);
+  };
+  // An identity chosen is shown at once: its Licash code, unless a Lightning invoice is.
+  const pickIdentity = (i: number) => {
+    setIndex(i);
+    setPicking(false);
+    if (way !== "licash" && way !== "lightning") setWay("licash");
+    setListing(false);
   };
   const done = () => {
     const asked = msatOf(typed);
@@ -92,18 +106,14 @@ export function Receive() {
     setMemo(memoOf(typedMemo));
     setEditing(false);
   };
-  // Beside the code, always: the other ways, and a payment handed over as a file (Receive.kt `openFile`).
-  const beside = (
-    <div class="receive-text-actions">
-      {others.served || identity ? <Button label="More" kind="text" onClick={() => setMore(true)} testid="other-ways" /> : null}
-      <Button label={TAKE_BEARER.label} kind="text" onClick={() => router.push(TAKE_BEARER.route)} testid="take-bearer" />
-      <PickFile
-        label="Open a payment file"
-        kind="text"
-        testid="open-file"
-        chosen={async ([chosen]) => {
+  // What is not a way to be paid, listed under Other: a bearer note to take, and a payment handed over as a file (Receive.kt `openFile`).
+  const rows = (
+    <>
+      <Entry title={TAKE_BEARER.label} onClick={() => router.push(TAKE_BEARER.route)} testid="take-bearer" />
+      <OpenFile
+        chosen={async (chosen) => {
           setFile(null);
-          const text = (await chosen!.text()).trim();
+          const text = (await chosen.text()).trim();
           try {
             const kind = await core.call<Scanned>("scanned", { text });
             const way = fileWay(kind.type);
@@ -118,13 +128,17 @@ export function Receive() {
           }
         }}
       />
+    </>
+  );
+  const fileResult = (
+    <>
       {file && "said" in file ? (
         <p class="hint" data-testid="file-said">
           {file.said}
         </p>
       ) : null}
       {file && "failure" in file ? <Problem title="Couldn't open it" failure={file.failure} /> : null}
-    </div>
+    </>
   );
   const isMain = way === "licash" || way === "lightning" || way === "onchain";
   return (
@@ -133,8 +147,8 @@ export function Receive() {
       <Segmented
         name="way"
         label="Way to receive"
-        options={ways.map((w) => ({ value: w.way, label: w.label, testid: `way-${w.way}` }))}
-        chosen={way}
+        options={tabs.map((t) => ({ value: t.tab, label: t.label, testid: t.tab === "other" ? "other-ways" : `way-${t.tab}` }))}
+        chosen={tabOf(way, listing)}
         choose={choose}
       />
       {closed ? (
@@ -143,7 +157,14 @@ export function Receive() {
         </p>
       ) : null}
       <ArrivedLine />
-      {isMain ? (
+      {listing ? (
+        <>
+          <OtherWays more={others} identity={identity} pick={(w) => (setWay(w), setListing(false), setEditing(false))}>
+            {rows}
+          </OtherWays>
+          {fileResult}
+        </>
+      ) : isMain ? (
         <MainWay
           way={way}
           index={index}
@@ -158,25 +179,20 @@ export function Receive() {
           cancel={() => setEditing(false)}
           done={done}
           note={unprotected && way !== "onchain" ? <Unprotected /> : null}
-          beside={beside}
         />
       ) : (
-        <>
-          <MoreWayView way={way} more={others} unprotected={unprotected} />
-          {beside}
-        </>
+        <MoreWayView way={way} more={others} unprotected={unprotected} />
       )}
-      {more ? <MoreWays more={others} identity={identity} close={() => setMore(false)} pick={(w) => (setWay(w), setMore(false), setEditing(false))} /> : null}
       {picking ? (
         <WhichIdentity
           codes={codes}
           close={() => setPicking(false)}
-          pick={(i) => (setIndex(i), setPicking(false))}
+          pick={(i) => pickIdentity(i)}
           makeNew={() => (setPicking(false), setNaming(true))}
         />
       ) : null}
       {naming ? (
-        <NewIdentity add={add} close={() => setNaming(false)} made={(made) => (setIndex(made.index), setNaming(false))} />
+        <NewIdentity add={add} close={() => setNaming(false)} made={(made) => (pickIdentity(made.index), setNaming(false))} />
       ) : null}
     </main>
   );
@@ -201,7 +217,6 @@ function MainWay(props: {
   cancel: () => void;
   done: () => void;
   note: preact.JSX.Element | null;
-  beside: preact.JSX.Element;
 }) {
   const core = useCore();
   const { way, amount, memo, editing, index } = props;
@@ -328,7 +343,6 @@ function MainWay(props: {
             {props.note}
             {/* Where the page has a share sheet (a phone's): the address or the request, shared as text. */}
             {canShare() && shown ? <Button label="Share" kind="text" onClick={() => void shareText(shown)} testid="share-address" /> : null}
-            {props.beside}
           </>
         )}
       </div>
@@ -345,6 +359,27 @@ function MainWay(props: {
           </>
         )}
       </Actions>
+    </>
+  );
+}
+
+/** A row of the Other tab opening the file chooser: the file picked is given to `chosen`. */
+function OpenFile(props: { chosen: (file: File) => void | Promise<void> }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        hidden
+        data-testid="open-file-input"
+        onChange={async (e) => {
+          const [file] = [...(e.currentTarget.files ?? [])];
+          e.currentTarget.value = "";
+          if (file) await props.chosen(file);
+        }}
+      />
+      <Entry title="Open a payment file" onClick={() => input.current?.click()} testid="open-file" />
     </>
   );
 }

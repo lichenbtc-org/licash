@@ -86,13 +86,7 @@ fun StatsScreen(engine: Engine, ui: Ui, back: () -> Unit) {
         engine.balanceOver(instants(shown, now, first)).onSuccess { points = it }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).testTag("stats")) {
-        TopBar("Stats", back) {
-            Info(
-                "Stats",
-                "Worked out on your phone from your own payments. Fees count once paid; a payment that failed costs " +
-                    "nothing. Usual is the middle of them, so one odd payment does not move it; the average is in the details.",
-            )
-        }
+        TopBar("Stats", back)
         Segmented(Period.entries.map { it.word }, period.ordinal, Modifier.fillMaxWidth()) {
             period = Period.entries[it]
             ago = 0
@@ -123,9 +117,13 @@ fun StatsScreen(engine: Engine, ui: Ui, back: () -> Unit) {
         Balance(points, ui.developer)
         Protected(samples, unread, shown, now, period)
         Flows(summary)
-        Costing(summary)
-        Spending(summary, ui.developer)
-        Timing(summary, ui.developer)
+        // What it costs, by purpose and how long: for those who want to look, closed.
+        Spacer(Modifier.height(8.dp))
+        More("More", Modifier.testTag("stats-more")) {
+            Costing(summary)
+            Spending(summary, ui.developer)
+            Timing(summary, ui.developer)
+        }
         Spacer(Modifier.height(32.dp))
     }
 }
@@ -207,9 +205,10 @@ private fun Balance(points: List<BalancePoint>, developer: Boolean) {
         val last = points.last()
         More("Where it was") {
             Line("In Licash", msat(last.licashMsat))
-            if (last.bitcoinMsat > 0uL) Line("Onchain", msat(last.bitcoinMsat))
             // A hub is named by its host, as everywhere: in basic mode too, as that is its name.
-            last.hubs.forEach { Line(org.licash.wallet.ui.name(it.hub), msat(it.amountMsat)) }
+            // Under In Licash, which is what a hub holds.
+            last.hubs.forEach { Line(org.licash.wallet.ui.name(it.hub), msat(it.amountMsat), Modifier.padding(start = 16.dp)) }
+            if (last.bitcoinMsat > 0uL) Line("Onchain", msat(last.bitcoinMsat))
             Line("Most", msat(points.maxOf { it.total }))
             Line("Least", msat(points.minOf { it.total }))
             if (developer) Line("Read at", digits(points.size.toULong()) + " moments")

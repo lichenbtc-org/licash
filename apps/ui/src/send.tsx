@@ -4,7 +4,7 @@
 // payment pasted is taken.
 
 import { useEffect, useState } from "preact/hooks";
-import { BearerTake, SendMore } from "./bearer";
+import { BearerTake, SendBearer } from "./bearer";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { ALREADY_RECEIVED, alreadyReceived } from "./handed";
@@ -16,7 +16,7 @@ import { COINS_INSTEAD_ACTION, COINS_INSTEAD_SAYS, COINS_INSTEAD_TITLE, coinsIns
 import { ContactPicker, SaveContact } from "./contacts";
 import { HandoverActions } from "./handover";
 import { ShareWhich, codeName, hasIdentities, useCodes } from "./identities";
-import { Actions, AmountField, Button, Copy, Entry, Field, Figures, Group, Host, Line, Outcome, Problem, Qr, TopBar, Toggle } from "./parts";
+import { Actions, AmountField, Button, Copy, Entry, Field, Figures, Group, Host, Line, Outcome, Problem, Qr, Segmented, TopBar, Toggle } from "./parts";
 import { Providers } from "./providers";
 import { NO_QR, readImage } from "./qr-decode";
 import { ScanSheet, useImageTarget } from "./scanner";
@@ -24,7 +24,9 @@ import { useAdvanced } from "./prefs";
 import { useRouter } from "./router";
 import {
   ADDING,
+  BEARER_NOTE,
   FINISHES_BY_ITSELF,
+  TO_SOMEONE,
   addable,
   arrives,
   explain,
@@ -36,6 +38,7 @@ import {
   payoutOffer,
   sendIntent,
   shortAddress,
+  shortCode,
   takes,
   takesWords,
 } from "./send-logic";
@@ -316,7 +319,8 @@ export function Send() {
 
   // An image pasted into the field or dropped on it: its code read; null, something else dropped.
   const [scanning, setScanning] = useState(false);
-  const [more, setMore] = useState(false);
+  // The first step's other mode: bearer notes, in place of paying someone (Send.kt `bearerMode`).
+  const [bearerMode, setBearerMode] = useState(false);
   const image = useImageTarget(async (file) => {
     setFailure(null);
     const found = file ? await readImage(file) : null;
@@ -336,13 +340,37 @@ export function Send() {
   const problem = failure ? <Problem title={failure.title} failure={failure.failure} /> : null;
   const several = (hubs?.length ?? 0) > 1;
   // Whom a code pays: a contact's name, else the code shortened.
-  const toWhom = payee ?? shortAddress(pasted.replace(/^[^:]*:/, "").replace(/\?.*$/, "").toLowerCase());
+  const toWhom = payee ?? shortCode(pasted);
 
   switch (step.at) {
-    case "paste":
+    case "paste": {
+      // Money in text, for whoever has it, is a mode of its own: not what most come for.
+      const modes =
+        cashOut || intent.own ? null : (
+          <Segmented
+            name="mode"
+            label="Send to"
+            options={[
+              { value: "someone", label: TO_SOMEONE, testid: "mode-someone" },
+              { value: "bearer", label: BEARER_NOTE, testid: "mode-bearer" },
+            ]}
+            chosen={bearerMode ? "bearer" : "someone"}
+            choose={(m) => setBearerMode(m === "bearer")}
+          />
+        );
+      if (modes && bearerMode) {
+        return (
+          <main class="page" data-testid="send">
+            {header}
+            {modes}
+            <SendBearer />
+          </main>
+        );
+      }
       return (
         <main class="page" data-testid="send">
           {header}
+          {modes}
           {cashOut ? (
             <Actions inline>
               <Button
@@ -388,13 +416,12 @@ export function Send() {
                 }}
               />
             )}
-            {cashOut || intent.own ? null : <Button label="More" kind="text" onClick={() => setMore(true)} testid="send-more" />}
           </Actions>
-          {more ? <SendMore close={() => setMore(false)} /> : null}
           {cashOut ? null : <ContactPicker pick={(c) => setText(c.code)} />}
           {scanning ? <ScanSheet close={() => setScanning(false)} onText={fromScan} what={cashOut ? "Scan an address" : "Scan"} continuous={!cashOut} /> : null}
         </main>
       );
+    }
     case "amount": {
       const typed = msatOf(amount);
       const asked = typed !== null && typed > 0 ? typed : null;
@@ -693,7 +720,7 @@ export function Send() {
                 </div>
               </Group>
             ) : null}
-            {step.code ? <SaveContact code={step.code} /> : null}
+            {step.code ? <SaveContact code={step.code} saved={back} /> : null}
             <Button label="Done" onClick={back} testid="done" />
             {step.progress ? (
               <Button label="See progress" kind="quiet" onClick={() => router.replace({ page: "details", sub: `${step.progress!.kind}:${step.progress!.id}` })} testid="see-progress" />

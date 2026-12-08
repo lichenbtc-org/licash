@@ -76,7 +76,7 @@ export const scenariosU6: Record<string, Scenario> = {
   "send-bearer-take": over("details-sent", () => ({ scanned: bearer }), paste("LICASH-BEARER-TEXT", (p) => p.getByTestId("send-bearer").waitFor())),
   "bearer-list": over("details-sent", () => ({ bearers: [waiting, { ...waiting, id: "b3", made: false, state: "received", text: null, created_at: waiting.created_at - 86400 }], check_bearers: [], bearer_frames: ["LICASH-BEARER-TEXT"], bearer_frame_ms: 200 }), async (p) => {
     await toSend(p);
-    await p.getByTestId("send-more").click();
+    await p.getByTestId("mode-bearer").click();
     await p.getByTestId("more-bearers").click();
     await p.getByTestId("bearers-page").waitFor();
   }),

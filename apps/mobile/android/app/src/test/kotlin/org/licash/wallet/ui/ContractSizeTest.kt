@@ -48,11 +48,11 @@ class ContractSizeTest {
         val pay = size(coin, 0uL, Intent.PAY)!!
         assertFalse(pay.bought)
         assertEquals(300_000uL, pay.value)
-        // Her part only, then half again and three times the coin.
+        // Her part only, then twice the coin and the most it pays for.
         assertEquals(277_000uL, pay.cap)
         assertEquals(277_000uL, pay.funded)
-        assertEquals(450_000uL, size(coin, 0uL, Intent.BOTH)?.cap)
-        assertEquals(900_000uL, size(coin, 0uL, Intent.RECEIVE)?.cap)
+        assertEquals(600_000uL, size(coin, 0uL, Intent.BOTH)?.cap)
+        assertEquals(largest, size(coin, 0uL, Intent.RECEIVE)?.cap)
         // Slid from her part's own to the largest.
         assertEquals(277_000uL to largest, pay.low to pay.high)
         assertEquals(600_000uL, size(coin, 0uL, Intent.PAY, asked = 600_000uL)?.cap)
@@ -66,10 +66,10 @@ class ContractSizeTest {
         val pay = size(null, 200_000uL, Intent.PAY)!!
         assertTrue(pay.bought)
         assertEquals(CashOutFirst(170_000uL, 193_000uL, 170_000uL), CashOutFirst(pay.cap, pay.value, pay.funded))
-        // The same coin, a larger cover: half again and three times what is held, the hub funding the rest.
+        // The same coin, a larger cover: twice what is held and the most the coin pays for, the hub funding the rest.
         val both = size(null, 200_000uL, Intent.BOTH)!!
-        assertEquals(193_000uL to 300_000uL, both.value to both.cap)
-        assertEquals(193_000uL to 600_000uL, size(null, 200_000uL, Intent.RECEIVE)?.let { it.value to it.cap })
+        assertEquals(193_000uL to 400_000uL, both.value to both.cap)
+        assertEquals(193_000uL to largest, size(null, 200_000uL, Intent.RECEIVE)?.let { it.value to it.cap })
         assertEquals(170_000uL to largest, pay.low to pay.high)
         assertEquals(400_000uL, size(null, 200_000uL, Intent.PAY, asked = 400_000uL)?.cap)
     }
@@ -77,9 +77,10 @@ class ContractSizeTest {
     @Test
     fun using_less_of_her_balance_at_both_is_what_mostly_the_hubs_was() {
         val less = size(null, 200_000uL, Intent.BOTH, less = true)!!
-        val mostlyHubs = cashOutFirst(least, largest, 200_000uL, terms::price, terms::capAtLeast, terms::fit)!!
+        // Twice what is held, as Both asks.
+        val mostlyHubs = cashOutAt(least, largest, 200_000uL, terms::price, terms::capAtLeast, 400_000uL, terms::fit)!!
         assertEquals(CashOutFirst(less.cap, less.value, less.funded), mostlyHubs)
-        assertEquals(300_000uL, less.cap)
+        assertEquals(400_000uL, less.cap)
         // Less of hers moved, costing more.
         val own = size(null, 200_000uL, Intent.BOTH)!!
         assertTrue(less.value < own.value)
@@ -104,7 +105,7 @@ class ContractSizeTest {
     @Test
     fun nothing_pays_without_a_coin_unless_her_balance_buys_one() {
         assertNull(size(null, 200_000uL, Intent.PAY, buys = false))
-        // Nothing unprotected at the hub to move out.
+        // Nothing protected or unprotected at the hub to move out.
         assertNull(size(null, 0uL, Intent.BOTH))
         // No contract takes the coin held.
         assertNull(size(DepositCoin("ab:0", 10_000uL), 0uL, Intent.PAY))
@@ -122,13 +123,15 @@ class ContractSizeTest {
     }
 
     @Test
-    fun what_pays_says_a_bought_coin_comes_through_a_swap_provider() {
-        val bought = size(null, 200_000uL, Intent.PAY)!!
-        val says = paidWith(bought, "hub.example", 1_000uL, 25_000uL)
-        assertTrue(says, says.contains("swap provider sends one of 193,000 sat"))
-        assertTrue(says, says.contains("your balance at hub.example"))
-        assertTrue(says, says.endsWith(coinSplit(193_000uL, 1_000uL, 25_000uL, 170_000uL)))
-        val held = paidWith(size(coin, 0uL, Intent.PAY)!!, "hub.example", 1_000uL, 25_000uL)
-        assertTrue(held, held.startsWith("One coin you hold onchain, spent whole."))
+    fun with_nothing_unprotected_what_is_protected_is_opened_again_from_her_balance() {
+        // 200,000 sat all protected: no dead end, a contract of the same size, bought like one of what is missing.
+        val again = sized(terms, least, largest, null, 0uL, true, Intent.PAY, null, false, renewing = 200_000uL)!!
+        assertTrue(again.bought)
+        assertEquals(size(null, 200_000uL, Intent.PAY), again)
+        assertEquals(size(null, 200_000uL, Intent.BOTH)?.cap, sized(terms, least, largest, null, 0uL, true, Intent.BOTH, null, false, 200_000uL)?.cap)
+        // A coin held pays it as it would, whatever is protected.
+        assertEquals(size(coin, 0uL, Intent.PAY), sized(terms, least, largest, coin, 0uL, true, Intent.PAY, null, false, 200_000uL))
+        // Truly nothing: none.
+        assertNull(sized(terms, least, largest, null, 0uL, true, Intent.PAY, null, false, 0uL))
     }
 }

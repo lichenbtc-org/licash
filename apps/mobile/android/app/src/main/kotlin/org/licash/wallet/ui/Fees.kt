@@ -7,13 +7,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import org.licash.core.ContractFee
-import org.licash.core.ContractRange
 import org.licash.core.InvoiceQuote
 import org.licash.core.Rate
-import org.licash.wallet.digits
 import org.licash.wallet.msat
 import org.licash.wallet.percent
-import org.licash.wallet.sat
 import org.licash.wallet.satToMsat
 import org.licash.wallet.share
 import java.math.BigInteger
@@ -47,51 +44,6 @@ internal fun setupCost(amount: ULong, cost: ULong) = FeeBreakdown(
 
 /** What protection costs, `fee`: its opening fee and interest, the reserve apart, as it is not spent. */
 internal fun ContractFee.cost(): ULong = opening + interest + interestFunded
-
-/**
- * What protection of `cap` sat chosen within `range` costs, itemized as its
- * hub prices it: its opening fee, and its interest by the year on the part
- * it funds and on the `funded` part hers. Not the reserve, which is hers
- * and in her balance ([RESERVE_MEANS]), nor her part, which joins it.
- */
-internal fun contractCost(range: ContractRange, cap: ULong, fee: ContractFee, funded: ULong): FeeBreakdown {
-    val hubs = cap - funded.coerceAtMost(cap)
-    val parts = listOf(
-        "Hub's opening fee" to fee.opening,
-        "Interest on the hub's part" to fee.interest,
-        "Interest on your part" to fee.interestFunded,
-    )
-    val yours = if (funded == 0uL) "" else
-        " and ${percent(range.ppmYearFunded.toULong())} a year on the ${digits(funded)} sat you fund yourself, " +
-            "paid from your coin and joining your balance once its funding confirms"
-    return FeeBreakdown(
-        satToMsat(cap), satToMsat(fee.cost()), feeParts(satToMsat(fee.cost()), parts.map { (who, sat) -> who to satToMsat(sat) }),
-        explanation = flatFee(fee.opening, cap, range.maxCap) +
-            "Interest: ${percent(range.ppmYear.toULong())} a year on the ${digits(hubs)} sat the hub " +
-            "funds$yours. Not in this cost: your reserve, which stays yours and in your balance.",
-        title = "Cost", totalLabel = "Total cost", amountLabel = "Covers up to",
-    )
-}
-
-/**
- * The opening fee of `opening` sat said flat: the same at any cover, its
- * share of this `cap` and of one four times larger (at most `most`, the
- * hub's largest), relatively cheaper. Nothing of no fee; no larger one at
- * the largest already.
- */
-internal fun flatFee(opening: ULong, cap: ULong, most: ULong): String {
-    if (opening == 0uL || cap == 0uL) return ""
-    val here = "The opening fee is flat: ${sat(opening)} for any size, ${share(opening, cap)} of this cover"
-    val larger = minOf(cap * 4uL, most)
-    if (larger <= cap) return "$here. "
-    return "$here and ${share(opening, larger)} of one of ${sat(larger)}, so larger covers cost relatively less. "
-}
-
-/** What the hub's interest is for, said behind the (i) of the cost. */
-internal const val INTEREST_MEANS = "To protect your balance at a hub, the hub locks its own bitcoin " +
-    "onchain beside yours, for as long as the contract lasts: if the hub ever stops, the app claims " +
-    "what you hold there from it. Interest pays the hub for locking it. Part of the cover can be your own " +
-    "coin instead, which costs less and joins your balance once confirmed."
 
 /** What the reserve is, said behind its (i). */
 internal const val RESERVE_MEANS = "The reserve is yours, not a fee, and counts in your balance. It stays in " +
@@ -179,21 +131,26 @@ internal fun FeeLine(
     if (showing) FeeSheet(breakdown) { showing = false }
 }
 
+/**
+ * What a fee is made of, as one bar of its parts against the amount it is
+ * of, and a row of each; the rate it was figured by is for those who want
+ * it, under More.
+ */
 @Composable
 internal fun FeeSheet(fee: FeeBreakdown, dismiss: () -> Unit) {
     Sheet(fee.title, dismiss) {
         Line(fee.amountLabel, msat(fee.amount))
-        fee.components.forEach { (recipient, amount) ->
-            Line(recipient, msat(amount), share = share(amount, fee.amount))
-        }
-        fee.rate?.let { rate ->
-            Line("Base fee", msat(rate.baseMsat))
-            Line("Rate", percent(rate.ppm))
-            val relative = relativeFee(fee.amount, rate.ppm)
-            Line("${percent(rate.ppm)} × ${msat(fee.amount)}", msat(relative))
-            Say("The relative fee is rounded up to a whole millisatoshi.")
-        }
-        Line(fee.totalLabel, msat(fee.fee), share = share(fee.fee, fee.amount))
+        val parts = fee.components.ifEmpty { listOf(fee.totalLabel to fee.fee) }
+        Breakdown(feeSlices(parts) { msat(it) }, whole = fee.amount)
+        Line(fee.totalLabel, msat(fee.fee))
         Say(fee.explanation)
+        fee.rate?.let { rate ->
+            More {
+                Line("Base fee", msat(rate.baseMsat))
+                Line("Rate", percent(rate.ppm))
+                Line("${percent(rate.ppm)} × ${msat(fee.amount)}", msat(relativeFee(fee.amount, rate.ppm)))
+                Say("The relative fee is rounded up to a whole millisatoshi.")
+            }
+        }
     }
 }

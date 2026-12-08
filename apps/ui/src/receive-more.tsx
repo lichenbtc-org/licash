@@ -1,13 +1,14 @@
-// Receive's more ways, after Android's (Receive.kt `Way.SILENT`, `DONATIONS`,
-// `ADDRESS` and its More ways sheet): a silent payment address, a donation
+// Receive's other ways, after Android's (Receive.kt `Way.SILENT`, `DONATIONS`,
+// `ADDRESS` and its Other tab): a silent payment address, a donation
 // address of a swap provider's, and the Lightning Address of a bridge
 // account. Offered as the wallet answers: none the core cannot serve.
 
+import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore } from "./app";
 import { failureOf } from "./core";
 import { hasVault } from "./vault-logic";
-import { Button, Copy, Entry, Group, Problem, Qr, Sheet } from "./parts";
+import { Button, Copy, Entry, Group, Problem, Qr } from "./parts";
 import {
   MORE,
   RECEIVED_UNPROTECTED,
@@ -92,24 +93,27 @@ export function Unprotected() {
   return <p class="unprotected" data-testid="receive-unprotected">{RECEIVED_UNPROTECTED}</p>;
 }
 
-/** More ways, in a sheet: the open ones to pick, the closed ones grayed with why. */
-export function MoreWays(props: { more: More; pick: (way: MoreWay) => void; close: () => void; identity?: { value: string; pick: () => void } }) {
+/**
+ * What the Other tab lists: the identity paid at, the open ways to pick, the
+ * closed ones grayed with why, then `children`, the rows of what is not a way
+ * to be paid (a bearer note to take, a payment file to open).
+ */
+export function OtherWays(props: { more: More; pick: (way: MoreWay) => void; identity?: { value: string; pick: () => void }; children?: ComponentChildren }) {
   const open = openWays(props.more.offer);
   const closed = closedWays(props.more.offer, props.more.looking);
   return (
-    <Sheet title="More ways" close={props.close}>
-      <Group>
-        {props.identity ? <Entry title="Identity" value={props.identity.value} onClick={props.identity.pick} testid="which-code" /> : null}
-        {open.map((way) => (
-          <Entry key={way} title={MORE[way].label} sub={MORE[way].says} onClick={() => props.pick(way)} testid={`way-${way}`} />
-        ))}
-        {closed.map(({ way, why }) => (
-          <div key={way} class="closed-way" data-testid={`way-${way}-closed`}>
-            <Entry title={MORE[way].label} sub={why} />
-          </div>
-        ))}
-      </Group>
-    </Sheet>
+    <Group>
+      {props.identity ? <Entry title="Identity" value={props.identity.value} onClick={props.identity.pick} testid="which-code" /> : null}
+      {open.map((way) => (
+        <Entry key={way} title={MORE[way].label} sub={MORE[way].says} onClick={() => props.pick(way)} testid={`way-${way}`} />
+      ))}
+      {closed.map(({ way, why }) => (
+        <div key={way} class="closed-way" data-testid={`way-${way}-closed`}>
+          <Entry title={MORE[way].label} sub={why} />
+        </div>
+      ))}
+      {props.children}
+    </Group>
   );
 }
 
@@ -124,7 +128,7 @@ function Caption(props: { way: MoreWay; asking: string; says: string | null }) {
   );
 }
 
-/** One of the more ways, picked in the sheet. */
+/** One of the other ways, picked in the Other tab's list. */
 export function MoreWayView(props: { way: MoreWay; more: More; unprotected: boolean }) {
   switch (props.way) {
     case "silent":

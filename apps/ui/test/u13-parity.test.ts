@@ -5,9 +5,9 @@
 import { describe, expect, test } from "bun:test";
 import { catchSaid, catchStages, firstCatchingUp, fractionOf, type CatchStage } from "../src/home-logic";
 import { amountOf, feeRose, moveFee, tried } from "../src/move-logic";
-import { interestOf } from "../src/settings-hubs";
+import { HUB_MEANS, HUB_PROTECTS, interestOf } from "../src/settings-hubs";
 import { stepWords } from "../src/vaults";
-import { vaultStep } from "../src/vault-logic";
+import { AFTER_OPENING, incomingMsat, protectLabel, vaultStep } from "../src/vault-logic";
 import type { Balance, Connection, MoveQuote, Scan, TorStatus } from "../src/types";
 import { balance, contract } from "./fixtures";
 
@@ -114,5 +114,34 @@ describe("what a hub says of its vaults (Hubs.kt)", () => {
   test("its interest by the year, on hers too if it charges any", () => {
     expect(interestOf({ ppm_year: 20_000, ppm_year_funded: 0 })).toBe("2% a year");
     expect(interestOf({ ppm_year: 20_000, ppm_year_funded: 10_000 })).toBe("2% a year, 1% on yours");
+    expect(interestOf({ ppm_year: 50, ppm_year_funded: 0 })).toBe("50 ppm a year");
+  });
+
+  test("the words of a hub's own page and where it is picked (Hubs.kt HUB_MEANS, HUB_PROTECTS)", () => {
+    expect(HUB_MEANS).toBe("A hub holds your balance and moves it for you. The amount your contract protects there, you can take back onchain without the hub. You can add more hubs later.");
+    expect(HUB_PROTECTS).toBe("The amount your contract protects can be taken back onchain without the hub. The rest rests on the hub's word.");
+  });
+});
+
+describe("a hub's page (MoneyHub.kt)", () => {
+  const cover = (held: number, covered: number, caps: number) => ({ held, covered, caps, notes: 2, missing: Math.max(0, held - covered), room: Math.max(0, caps - covered), says: null });
+  test("the button opens a new contract only once all that is held is protected", () => {
+    expect(protectLabel(cover(0, 0, 0))).toBe("Protect");
+    expect(protectLabel(cover(5_000, 0, 0))).toBe("Protect");
+    expect(protectLabel(cover(5_000, 3_000, 4_096))).toBe("Protect");
+    expect(protectLabel(cover(3_000, 3_000, 4_096))).toBe("Open a new contract");
+    expect(protectLabel(cover(3_000, 3_000, 3_000))).toBe("Open a new contract");
+  });
+
+  test("a contract opening shows what it will put in until something is there", () => {
+    const opening = { ...contract, state: { type: "opening" as const }, funded: 276, funded_received: false };
+    expect(AFTER_OPENING).toBe("After it opens");
+    expect(incomingMsat([opening], 0)).toBe(276_000);
+    expect(incomingMsat([opening, opening], 0)).toBe(552_000);
+    expect(incomingMsat([opening], 1)).toBe(0);
+    expect(incomingMsat([{ ...opening, funded: 0 }], 0)).toBe(0);
+    expect(incomingMsat([{ ...opening, funded_received: true }], 0)).toBe(0);
+    expect(incomingMsat([{ ...opening, state: { type: "protecting" as const } as never }], 0)).toBe(0);
+    expect(incomingMsat([], 0)).toBe(0);
   });
 });

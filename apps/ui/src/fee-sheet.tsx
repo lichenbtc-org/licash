@@ -3,10 +3,10 @@
 // gets them in the sheet, and what is known and not said plainly.
 
 import { useState } from "preact/hooks";
-import type { ComponentChildren } from "preact";
 import { rateLines, breakdown, type FeeBreakdown } from "./fees";
 import { msat, share } from "./format";
-import { Line, Say, Sheet } from "./parts";
+import { Breakdown, feeSlices } from "./breakdown";
+import { Line, More, Say, Sheet } from "./parts";
 
 /** The fee `fee` of `amount` (msat) as a row: `value` if not its amount; a tap opens `parts`. */
 export function FeeLine(props: { label: string; fee: number; amount: number; value?: string; parts?: FeeBreakdown; testid?: string }) {
@@ -26,21 +26,26 @@ export function FeeLine(props: { label: string; fee: number; amount: number; val
   );
 }
 
+/** What a fee is made of, as one bar of its parts against the amount it is of, and a row of each; the rate it was figured by is for those who want it, under More. */
 export function FeeSheet(props: { fee: FeeBreakdown; close: () => void }) {
   const { fee } = props;
-  const line = (label: ComponentChildren, amount: number, of?: number) => <Line key={String(label)} label={label} value={msat(amount)} quiet={of === undefined ? undefined : (share(amount, of) ?? undefined)} />;
   const rate = rateLines(fee);
+  const parts: [string, number][] = fee.components.length ? fee.components : [[fee.totalLabel, fee.fee]];
   return (
     <Sheet title={fee.title} close={props.close}>
       <div data-testid="fee-sheet">
-        {line(fee.amountLabel, fee.amount)}
-        {fee.components.map(([who, amount]) => line(who, amount, fee.amount))}
-        {rate.map(([label, value]) => (
-          <Line key={label} label={label} value={value} />
-        ))}
-        {rate.length ? <Say text="The relative fee is rounded up to a whole millisatoshi." /> : null}
-        {line(fee.totalLabel, fee.fee, fee.amount)}
+        <Line label={fee.amountLabel} value={msat(fee.amount)} />
+        <Breakdown slices={feeSlices(parts, msat)} whole={fee.amount} />
+        <Line label={fee.totalLabel} value={msat(fee.fee)} />
         <Say text={fee.explanation} />
+        {rate.length ? (
+          <More>
+            {rate.map(([label, value]) => (
+              <Line key={label} label={label} value={value} />
+            ))}
+            <Say text="The relative fee is rounded up to a whole millisatoshi." />
+          </More>
+        ) : null}
       </div>
     </Sheet>
   );

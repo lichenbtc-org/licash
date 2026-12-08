@@ -10,11 +10,11 @@ import {
   INTENTS,
   after,
   blocksAt,
+  blocksPerDay,
   capAt,
   cashOutAt,
   cashOutOwn,
   cashOutRoom,
-  coinSplit,
   dayOf,
   duty,
   exitTint,
@@ -24,7 +24,9 @@ import {
   intentFit,
   intentLeast,
   intentOf,
+  intentSays,
   memoized,
+  NO_COIN,
   offerDeclined,
   offeredCoin,
   openingOf,
@@ -34,6 +36,7 @@ import {
   type Ask,
   type Terms,
 } from "../src/choose-logic";
+import { coinSlices, feeSlices } from "../src/breakdown";
 import { hubCover, heldOf, heldSub } from "../src/vault-logic";
 import type { ContractQuote, ContractRange } from "../src/types";
 import { contractQuote } from "./fixtures";
@@ -140,14 +143,35 @@ describe("what it is for (Choose.kt Intent)", () => {
     expect(intentOf(null).id).toBe("PAY");
     expect(intentOf("RECEIVE").id).toBe("RECEIVE");
     expect(intentOf("FITS").id).toBe("PAY");
-    expect(INTENTS.map((i) => [i.id, i.halves])).toEqual([["PAY", 0], ["BOTH", 3], ["RECEIVE", 6]]);
+    expect(INTENTS.map((i) => [i.id, i.halves])).toEqual([["PAY", 0], ["BOTH", 4], ["RECEIVE", null]]);
   });
-  test("the cover asked: half again what she puts in, or twice, in halves", () => {
+  test("the cover asked: nothing to pay, twice what she puts in for both, the most the coin pays for to receive", () => {
     const [pay, both, receive] = INTENTS as [(typeof INTENTS)[0], (typeof INTENTS)[0], (typeof INTENTS)[0]];
-    expect(intentLeast(100_000, 20_000, pay)).toBe(0);
-    expect(intentLeast(100_000, 20_000, both)).toBe(180_000);
-    expect(intentLeast(100_000, 20_000, receive)).toBe(360_000);
-    expect(intentLeast(0, 5, both)).toBe(7);
+    expect(intentLeast(100_000, 20_000, pay, 1_000_000)).toBe(0);
+    expect(intentLeast(100_000, 20_000, both, 1_000_000)).toBe(240_000);
+    expect(intentLeast(100_000, 20_000, receive, 1_000_000)).toBe(1_000_000);
+    expect(intentLeast(0, 5, both, 1_000_000)).toBe(10);
+  });
+  test("a coin of 100,000 on a hub of 131,071 to 1,048,575: the smallest contract, twice it, the most", async () => {
+    const most = 1_048_575;
+    const fit = async (least: number) => {
+      const cap = Math.max(least, 131_071);
+      return cap <= most ? { cap, funded: 100_000 } : null;
+    };
+    expect((await intentFit(100_000, 0, INTENTS[0]!, most, fit))?.cap).toBe(131_071);
+    expect((await intentFit(100_000, 0, INTENTS[1]!, most, fit))?.cap).toBe(200_000);
+    expect((await intentFit(100_000, 0, INTENTS[2]!, most, fit))?.cap).toBe(most);
+    // Past the largest: the largest.
+    expect((await intentFit(500_000, 400_000, INTENTS[1]!, most, fit))?.cap).toBe(most);
+  });
+  test("to pay says the smallest contract when the hub's least is more than her part", () => {
+    const [pay, both, receive] = INTENTS as [(typeof INTENTS)[0], (typeof INTENTS)[0], (typeof INTENTS)[0]];
+    expect(intentSays(pay, 131_071, 100_000, 131_071)).toBe("Smallest contract here: 131,071 sat");
+    expect(intentSays(pay, 970_000, 970_000, 131_071)).toBe(pay.says);
+    expect(intentSays(both, 131_071, 100_000, 131_071)).toBe(both.says);
+    expect(pay.says).toBe("Covers what you put in. Costs the least.");
+    expect(both.says).toBe("Twice what you put in, so you can receive too.");
+    expect(receive.says).toBe("As much as this coin can pay for, to receive the most.");
   });
   test("of the cap asked, else of the largest the hub allows, else of her part only", async () => {
     const seen: number[] = [];
@@ -157,7 +181,7 @@ describe("what it is for (Choose.kt Intent)", () => {
     };
     expect(await fitFor(500, 300, at)).toEqual({ cap: 1, funded: 1 });
     expect(seen).toEqual([500, 300, 0]);
-    expect(await intentFit(100, 0, INTENTS[1]!, 10, async (l) => ({ cap: l, funded: 0 }))).toEqual({ cap: 150, funded: 0 });
+    expect(await intentFit(100, 0, INTENTS[1]!, 1_000, async (l) => ({ cap: l, funded: 0 }))).toEqual({ cap: 200, funded: 0 });
   });
 });
 
@@ -170,11 +194,18 @@ describe("sliders (Choose.kt capAt, blocksAt)", () => {
     expect(capAt(1, 131_071, 100)).toBe(131_071);
   });
   test("blocks in whole days but at its ends", () => {
-    expect(blocksAt(4_032, 4_032, 100_000)).toBe(4_032);
-    expect(blocksAt(10_000, 4_032, 100_000)).toBe(9_936);
-    expect(blocksAt(99_999, 4_032, 100_000)).toBe(99_936);
-    expect(blocksAt(1e9, 4_032, 100_000)).toBe(100_000);
-    expect(blocksAt(1, 4_032, 100_000)).toBe(4_032);
+    expect(blocksAt(4_032, 4_032, 100_000, 144)).toBe(4_032);
+    expect(blocksAt(10_000, 4_032, 100_000, 144)).toBe(9_936);
+    expect(blocksAt(99_999, 4_032, 100_000, 144)).toBe(99_936);
+    expect(blocksAt(1e9, 4_032, 100_000, 144)).toBe(100_000);
+    expect(blocksAt(1, 4_032, 100_000, 144)).toBe(4_032);
+  });
+  test("a day is as many blocks as the network makes: Mutinynet's are 30 seconds", () => {
+    expect(blocksPerDay(600)).toBe(144);
+    expect(blocksPerDay(30)).toBe(2_880);
+    expect(blocksAt(8_000, 4_080, 100_800, 2_880)).toBe(8_640);
+    expect(blocksAt(1e9, 4_080, 100_800, 2_880)).toBe(100_800);
+    expect(blocksAt(1_000, 4_080, 100_800, 2_880)).toBe(4_080);
   });
 });
 
@@ -212,6 +243,12 @@ describe("a contract sized (Choose.kt sized)", () => {
     expect(receive.cap).toBeGreaterThanOrEqual(own.cap);
     // The cap she chose herself rules her intent.
     expect((await sized(stub, 131_071, 67_108_863, coin, 0, false, pay, 400_000, false))!.cap).toBe(400_000);
+  });
+  test("with nothing unprotected, what is protected is opened again from her balance; with nothing at all, none", async () => {
+    const again = (await sized(stub, 131_071, 67_108_863, null, 0, true, pay, null, false, 500_000))!;
+    expect(again).toEqual((await sized(stub, 131_071, 67_108_863, null, 500_000, true, pay, null, false))!);
+    expect(again.bought).toBe(true);
+    expect(await sized(stub, 131_071, 67_108_863, null, 0, true, pay, null, false, 0)).toBeNull();
   });
   test("no coin and no notes to buy with: none; a coin too small: none", async () => {
     expect(await sized(stub, 131_071, 67_108_863, null, 500_000, false, pay, null, false)).toBeNull();
@@ -262,11 +299,19 @@ describe("what a sheet shows of what is chosen", () => {
 });
 
 describe("what it says", () => {
-  test("where the coin goes", () => {
-    expect(coinSplit(100_000, 5_000, 20_000, 74_000)).toBe(
-      "Your 100,000 sat: 5,000 sat cost, 74,000 sat into your balance to spend, 20,000 sat into it in reserve until the contract ends, and 1,000 sat left over pays the network fee. The opening fee is the same at any size, so a larger deposit puts more of it into your balance.",
-    );
-    expect(coinSplit(100, 50, 50, 10)).not.toContain("left over");
+  test("where the coin goes: parts adding up to it, those of nothing left out, the rest to the network", () => {
+    const parts = coinSlices(100_000, 10_000, 30, 25_000, 64_970);
+    expect(parts.map((p) => p.label)).toEqual(["Opening fee", "Interest", "Reserve, stays yours", "Into your balance"]);
+    expect(parts.reduce((n, p) => n + p.weight, 0)).toBe(100_000);
+    expect(parts.at(-1)!.value).toBe("64,970 sat");
+    const left = coinSlices(50_000, 10_000, 0, 25_000, 14_700);
+    expect(left.map((p) => p.label)).toEqual(["Opening fee", "Reserve, stays yours", "Into your balance", "Network fee"]);
+    expect(left.reduce((n, p) => n + p.weight, 0)).toBe(50_000);
+  });
+  test("a fee is split by who gets it", () => {
+    const parts = feeSlices([["Hub", 100], ["Provider", 0], ["Network", 50]], (n) => `${n} msat`);
+    expect(parts.map((p) => [p.label, p.value])).toEqual([["Hub", "100 msat"], ["Network", "50 msat"]]);
+    expect(new Set(parts.map((p) => p.part)).size).toBe(2);
   });
   test("the time to come back should the hub go silent: usual to a week, long at two", () => {
     expect(exitTint(1_008, 600)).toBe(0);
@@ -277,7 +322,7 @@ describe("what it says", () => {
     expect(exitWarning(2_017, 30)).toBeNull();
   });
   test("what it asks of its owner, and the day it ends", () => {
-    expect(duty("Dec 12")).toBe("Open Licash now and then, and before it ends on Dec 12.");
+    expect(duty("Dec 12")).toBe("Open the app before Dec 12 to renew.");
     const noon = new Date(2026, 11, 5, 12, 0).getTime() / 1000;
     expect(dayOf(noon + 7 * 86_400, noon)).toBe("Dec 12");
     expect(dayOf(noon - 86_400, noon)).toBe("Yesterday");
@@ -291,5 +336,24 @@ describe("where a step goes (Home.kt, MoneyHub.kt protectNow)", () => {
     expect(heldOf(heldSub("https://hub.example/", true))).toEqual({ url: "https://hub.example/", protect: true });
     expect(heldOf("onchain")).toBeNull();
     expect(heldOf(undefined)).toBeNull();
+  });
+});
+
+// What Android says of the contract on offer, read from its own source so a change there shows here.
+describe("the contract offer says what Android's does (Choose.kt)", () => {
+  const kotlin = async () => Bun.file("../mobile/android/app/src/main/kotlin/org/licash/wallet/ui/Choose.kt").text();
+  test("each intent, its label and what it says", async () => {
+    const source = await kotlin();
+    for (const i of INTENTS) {
+      const found = new RegExp(`${i.id}\\("${i.label}", "([^"]*)", (\\d+uL|null)\\)`).exec(source);
+      expect(found?.[1]).toBe(i.says);
+      expect(found?.[2]).toBe(i.halves === null ? "null" : `${i.halves}uL`);
+    }
+  });
+  test("the smallest contract, the duty, and what is said with nothing to pay it", async () => {
+    const source = (await kotlin()).replace(/"\s*\+\s*"/g, "");
+    expect(source).toContain('"Smallest contract here: ${sat(cap)}"');
+    expect(source).toContain('"Open the app before $ends to renew."');
+    expect(source).toContain(`NO_COIN = "${NO_COIN}"`);
   });
 });

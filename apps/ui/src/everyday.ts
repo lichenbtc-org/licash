@@ -3,6 +3,7 @@
 // StatsFigures.kt), the balance's chart, how much is protected (Words.kt)
 // and Home's next step (NextStep.kt). Nothing here draws or asks.
 
+import { share } from "./format";
 import type { Activity, Balance, BalancePoint, BalanceSample, Kind, StatEvent, Unlink, Way } from "./types";
 
 // ---- The history by day ----
@@ -337,9 +338,7 @@ export function took(seconds: number): string {
 
 /** A fee's share as parts per million: `0.24%`, null for none. */
 export function ppmShare(ppm: number | null): string | null {
-  if (ppm === null || ppm <= 0) return null;
-  const pct = ppm / 10_000;
-  return pct < 0.01 ? "<0.01%" : `${Number(pct.toPrecision(2))}%`;
+  return ppm === null || ppm <= 0 ? null : share(ppm, 1_000_000);
 }
 
 /** How long a fee's bar is against the dearest's: at least a sliver, 0.04 to 1. */

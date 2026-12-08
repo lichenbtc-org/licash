@@ -9,8 +9,8 @@ import { useEffect, useState } from "preact/hooks";
 import { useAnswer, useCore, useHostState } from "./app";
 import { failureOf } from "./core";
 import { RESERVE_MEANS } from "./fees";
-import { exposed, keyOf, ownShare, percent, protection } from "./everyday";
-import { openingHub } from "./home-logic";
+import { exposed, keyOf, percent, protection } from "./everyday";
+import { OPENING_ROW, onTheWay, openingHub, safeSplit, settingUpContract } from "./home-logic";
 import { digits, msat, msatDigits, sat, shortHost } from "./format";
 import { Icon, type IconName } from "./icons";
 import { Actions, Button, Entry, Group, Host, Info, Line, Problem, Say, Sheet, TopBar } from "./parts";
@@ -20,7 +20,7 @@ import { CoinSheet } from "./coin-sheet";
 import { hubSub } from "./settings-hubs";
 import { CoverBar } from "./choose";
 import { MoveSheet } from "./move";
-import { heldOf, heldSub, hubCover, paidWaits, suggestProtecting } from "./vault-logic";
+import { AFTER_OPENING, heldOf, heldSub, hubCover, incomingMsat, paidWaits, protectLabel, suggestProtecting } from "./vault-logic";
 import { pageStore, readUnprotectedDismissed, useAdvanced, writeUnprotectedDismissed } from "./prefs";
 import { useRouter } from "./router";
 import { ProtectSheet, VaultCards } from "./vaults";
@@ -34,6 +34,8 @@ const SAFE_ONCHAIN_MEANS =
   "Bitcoin you hold yourself: safe whatever a hub does. Paying for a contract with a coin of it protects your notes at that hub, and adds the rest of the coin to your balance.";
 const ON_BITCOIN_MEANS =
   "Bitcoin you hold yourself: already safe. Send it onchain one coin at a time, or move it to Licash to pay there: protected, through a contract at a hub that covers it, or without protection, on the hub's word.";
+/** What bitcoin being opened into a contract is, said on a tap (Money.kt `OPENING_MEANS`). */
+const OPENING_MEANS = "Bitcoin paying for your contract: no longer in your wallet, not yet protecting.";
 const ADD_ONCHAIN = "Move it to Licash, protected or not";
 const NOTHING_ONCHAIN = "Receive at an onchain address, then add it here";
 
@@ -68,27 +70,30 @@ function Share(props: { icon: IconName; tone: string; label: string; amount: num
  * (what is onchain, what vaults cover, the reserve, what rests on a hub's word).
  * Money's page, and Home on a wide window; what is passed is drawn under them.
  */
-export function ProtectionShares(props: { balance: Balance; children?: ComponentChildren }) {
+export function ProtectionShares(props: { balance: Balance; contracts?: Contract[]; children?: ComponentChildren }) {
   const { balance } = props;
   const p = protection(balance);
-  // Of the share protected, its reserves apart, in the color Home draws them in (Money.kt `Summary`).
-  const safe = percent(p);
-  const own = safe * ownShare(p);
-  const onchain = balance.onchain + balance.moving + balance.opening;
-  // Of what is protected, what is reserved in vaults, what is on Bitcoin and what vaults cover (Words.kt `safeSplit`).
-  const mine = p.protected - p.reserved;
-  const bitcoinSafe = Math.min(mine, onchain * 1000);
-  const contracts = mine - bitcoinSafe;
+  // Bitcoin onchain apart from what a contract being opened takes, and both from what contracts cover (Words.kt `safeSplit`; Money.kt `Summary`).
+  const coming = onTheWay(balance, settingUpContract(props.contracts ?? []));
+  const split = safeSplit(p, balance.onchain * 1000, (coming?.amount ?? 0) * 1000);
+  const parts = [
+    { tone: "onchain", amount: split.bitcoin },
+    { tone: "opening", amount: split.opening },
+    { tone: "own", amount: split.contracts },
+    { tone: "reserve", amount: split.reserved },
+    { tone: "open", amount: exposed(p) },
+  ].filter((x) => x.amount > 0);
   return (
     <div class="shares">
       <div class="gauge" role="img" aria-label={`${percent(p)}% protected`}>
-        {own > 0 ? <span class="gauge-own" style={{ flex: own }} /> : null}
-        {safe > own ? <span class="gauge-reserve" style={{ flex: safe - own }} /> : null}
-        {safe < 100 ? <span class="gauge-open" style={{ flex: 100 - safe }} /> : null}
+        {parts.map((x) => (
+          <span key={x.tone} class={`gauge-${x.tone}`} style={{ flex: x.amount }} />
+        ))}
       </div>
-      {bitcoinSafe > 0 ? <Share icon="bitcoin" tone="primary" label="Onchain" amount={bitcoinSafe} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
-      <Share icon="shield" tone="primary" label="Protected by contracts" amount={contracts} testid="protected" means={PROTECTED_MEANS} />
-      {p.reserved > 0 ? <Share icon="vault" tone="tertiary" label="Reserve held" amount={p.reserved} testid="reserve-held" means={RESERVE_MEANS} /> : null}
+      {split.bitcoin > 0 ? <Share icon="bitcoin" tone="onchain" label="Onchain" amount={split.bitcoin} testid="safe-onchain" means={SAFE_ONCHAIN_MEANS} /> : null}
+      {split.opening > 0 ? <Share icon="bitcoin" tone="opening" label={coming?.label ?? OPENING_ROW} amount={split.opening} testid="safe-opening" means={OPENING_MEANS} /> : null}
+      <Share icon="shield" tone="primary" label="Protected by contracts" amount={split.contracts} testid="protected" means={PROTECTED_MEANS} />
+      {split.reserved > 0 ? <Share icon="vault" tone="reserve" label="Reserve held" amount={split.reserved} testid="reserve-held" means={RESERVE_MEANS} /> : null}
       <Share icon="shieldOff" tone="muted" label="Not protected" amount={p.open} testid="credit" means={NOT_PROTECTED_MEANS} />
       {props.children}
     </div>
@@ -112,7 +117,7 @@ function Summary() {
   const back = () => router.pop();
   if (!balance) return <main class="page" data-testid="money"><TopBar title="Balance" back={back} /></main>;
   const p = protection(balance);
-  const onchain = balance.onchain + balance.moving + balance.opening;
+  const onWay = onTheWay(balance, settingUpContract(allContracts ?? []));
   const held = [
     ...(hubs ?? []).map((h) => ({ hub: h.url, ...(holdings?.find((x) => same(x.hub, h.url)) ?? { available_msat: 0, pending_msat: 0 }) })),
     ...(holdings ?? []).filter((h) => !(hubs ?? []).some((x) => same(x.url, h.hub))).map((h) => ({ ...h })),
@@ -126,7 +131,7 @@ function Summary() {
         <span class="figure-unit"> sat</span>
       </div>
       {p.total > 0 && core.caps.vaults ? (
-        <ProtectionShares balance={balance}>
+        <ProtectionShares balance={balance} contracts={allContracts ?? []}>
           {/* Not while a contract is set up: it is that coin's being protected, as Onchain says. */}
           {exposed(p) > 0 && balance.onchain > 0 && openingHub(allContracts ?? []) === null ? (
             <Entry title="Protect it with your bitcoin" sub="A contract paid with an onchain coin covers notes here" onClick={() => router.push({ page: "money", sub: "onchain" })} testid="protect-with-bitcoin" />
@@ -154,11 +159,13 @@ function Summary() {
         })}
         <Entry
           title="Onchain"
-          value={sat(onchain)}
+          value={sat(balance.onchain)}
           sub={balance.onchain > 0 && balance.moving === 0 ? ADD_ONCHAIN : undefined}
           onClick={() => router.push({ page: "money", sub: "onchain" })}
           testid="onchain"
         />
+        {/* What a contract being opened takes, apart: it is not onchain any more. */}
+        {onWay ? <Entry title={onWay.label} value={sat(onWay.amount)} onClick={() => router.push({ page: "money", sub: "onchain" })} testid="opening" /> : null}
       </Group>
       {core.caps.vaults ? (
         <>
@@ -280,6 +287,8 @@ function HubHeld(props: { url: string; protect: boolean }) {
   }, [auto, canProtect]);
   const cashOut = (amount?: number) => router.push({ page: "send", sub: sendSub({ cashOut: props.url, amount }) });
   const available = holding?.available_msat ?? 0;
+  // Nothing in her balance yet, but a contract opening will put some in: that, grayed (MoneyHub.kt `incomingMsat`).
+  const incoming = incomingMsat((contracts ?? []).filter((c) => same(c.hub, props.url)), available);
   const held = available + (holding?.pending_msat ?? 0);
   const paidHere = (paid ?? []).filter((p) => same(p.hub, props.url));
   const protectedHere = (contracts ?? []).filter((c) => same(c.hub, props.url) && c.state.type === "protecting").reduce((n, c) => n + c.covers_msat, 0);
@@ -288,10 +297,20 @@ function HubHeld(props: { url: string; protect: boolean }) {
   return (
     <main class="page hub-held" data-testid="money-hub">
       <TopBar title={shortHost(props.url)} back={back} />
-      <div class="figures heading" data-testid="hub-held">
-        <span class="figure-number">{msatDigits(available)}</span>
-        <span class="figure-unit"> sat</span>
-      </div>
+      {incoming > 0 ? (
+        <>
+          <div class="figures heading projected" data-testid="hub-projected">
+            <span class="figure-number">{msatDigits(incoming)}</span>
+            <span class="figure-unit"> sat</span>
+          </div>
+          <p class="quiet">{AFTER_OPENING}</p>
+        </>
+      ) : (
+        <div class="figures heading" data-testid="hub-held">
+          <span class="figure-number">{msatDigits(available)}</span>
+          <span class="figure-unit"> sat</span>
+        </div>
+      )}
       {holding && holding.pending_msat > 0 ? <Line label="Settling" value={msat(holding.pending_msat)} testid="hub-settling" /> : null}
       {core.caps.vaults && cover.says ? (
         <>
@@ -304,7 +323,7 @@ function HubHeld(props: { url: string; protect: boolean }) {
       ) : null}
       <Actions inline row>
         <Button label="Cash out" kind="quiet" disabled={available <= 0} onClick={() => cashOut()} testid="cash-out" />
-        {canProtect ? <Button label="Protect" onClick={() => setProtecting(true)} testid="open-contract" /> : null}
+        {canProtect ? <Button label={protectLabel(cover)} onClick={() => setProtecting(true)} testid="open-contract" /> : null}
       </Actions>
       {suggest ? (
         <Group title="Not protected">

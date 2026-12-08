@@ -19,6 +19,13 @@ class OnboardingTest {
     }
 
     @Test
+    fun the_chips_are_the_test_networks_and_mainnet_is_not_one() {
+        assertFalse(TEST_NETWORK_CHIPS.contains(Network.BITCOIN))
+        assertEquals(Network.entries.size - 1, TEST_NETWORK_CHIPS.size)
+        assertTrue(TEST_NETWORK_CHIPS.contains(Network.MUTINYNET))
+    }
+
+    @Test
     fun a_wallet_that_cannot_be_opened_says_why_and_how_to_start_over() {
         val said = unopenedWords("A wallet of an earlier version, left as it is.")
         assertTrue(said.startsWith("A wallet of an earlier version, left as it is. To start over"))

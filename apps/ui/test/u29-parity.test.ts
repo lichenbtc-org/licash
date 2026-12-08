@@ -2,11 +2,13 @@
 // goes on, and closing the app then asks first, in its own words.
 
 import { describe, expect, test } from "bun:test";
-import { BACKUP_AUTO, BACKUP_BOTH, BACKUP_WORDS } from "../src/backup-says";
+import { BACKUP_BOTH, BACKUP_SYNC } from "../src/backup-says";
 import { CLOSE_ASKS, OPENING_ASKS, closeAsks } from "../src/keep-open-logic";
 import { OPENING_POLL_MS } from "../src/opening-watch";
 import type { Contract } from "../src/types";
 import { FUND_SEND, NOTHING_TO_SEND, isOpening } from "../src/vault-logic";
+
+const ANDROID = "../mobile/android/app/src/main/kotlin/org/licash/wallet/ui";
 
 const contract = (type: string): Contract => ({ state: { type } }) as unknown as Contract;
 
@@ -40,17 +42,26 @@ describe("what closing the app would interrupt", () => {
 });
 
 describe("the page after a wallet is made (Setup.kt BackupFirst)", () => {
-  test("says what the words bring back, what they do not, and that restoring takes both", () => {
-    expect(BACKUP_WORDS).toContain("24 recovery words bring back your keys and bitcoin you hold onchain");
-    expect(BACKUP_AUTO(true, "computer")).toContain("The automatic backup does");
-    expect(BACKUP_AUTO(true, "computer")).toContain("copies off this computer");
-    expect(BACKUP_BOTH).toBe("Restoring needs both: the backup, and the words to open it.");
+  test("says two short facts, each once: sync the folder off the device, and restoring takes it and the words", async () => {
+    // Android's, in Setup.kt, with its "phone".
+    expect(BACKUP_SYNC(true, "phone")).toBe("Keep this folder synced off your phone (a cloud or another device).");
+    expect(BACKUP_BOTH(true)).toBe("To restore you need this folder and your 24 words.");
+    const kotlin = await Bun.file(`${ANDROID}/Setup.kt`).text();
+    expect(kotlin).toContain('BACKUP_SYNC = "Keep this folder synced off your phone (a cloud or another device)."');
+    expect(kotlin).toContain('BACKUP_BOTH = "To restore you need this folder and your 24 words."');
   });
   test("without a folder to back up to, names the backup file and not the automatic backup", () => {
-    const says = BACKUP_AUTO(false, "device");
-    expect(says).toContain("the words alone do not bring it back");
-    expect(says).toContain("A backup file does");
-    expect(says).not.toContain("automatic backup");
+    expect(BACKUP_SYNC(false, "device")).toContain("Keep your backup file off your device");
+    expect(BACKUP_BOTH(false)).toBe("To restore you need this file and your 24 words.");
+    expect(BACKUP_SYNC(false, "device")).not.toContain("automatic backup");
+  });
+  test("the sheet opened from that page says none of it again, and has no Back up now", async () => {
+    const view = await Bun.file("src/auto-backup.tsx").text();
+    expect(view).toContain("props.first ? null : <Button");
+    expect(view).toContain("{props.first ? null : (");
+    const kotlin = await Bun.file(`${ANDROID}/Backup.kt`).text();
+    expect(kotlin).toContain("if (!first) {\n            BigButton(if (busy)");
+    expect(await Bun.file(`${ANDROID}/Setup.kt`).text()).toContain("AutoBackupSheet(engine, ui, first = true)");
   });
 });
 
