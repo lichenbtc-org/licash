@@ -85,11 +85,12 @@ pub const SIGNED_FROM: u32 = 14;
 /// judged as [`SIGNED_FROM`]'s.
 pub const LEAF_FROM: u32 = 15;
 
-/// The first graph id whose `assert` carries π1 alone, its leaf taking no
-/// π2 and π3 beside it (Lichen's `Tail::pair` off): the hub hands them over
-/// off chain, as before, and nothing unsigned rides in its witness for a
-/// relayer to replace ([`pair_on_chain`]); otherwise judged as
-/// [`LEAF_FROM`]'s.
+/// The first graph id Licash builds and reads: its `assert` carries π1
+/// alone, its leaf taking no π2 and π3 beside it (Lichen's `Tail::pair`
+/// off): the hub hands them over off chain, and nothing unsigned rides in
+/// its witness for a relayer to replace. A graph before it carried them on
+/// chain, no contract was opened under one, and none is built now
+/// ([`supported`]); otherwise judged as [`LEAF_FROM`]'s.
 pub const PI1_ALONE_FROM: u32 = 16;
 
 /// The first graph id whose statement counts the Hub's disclosure only in
@@ -131,17 +132,18 @@ pub fn leaf_carried(id: u32) -> bool {
     id >= LEAF_FROM
 }
 
-/// Whether, in a contract of graph `id`, `assert` carries π2 and π3 beside
-/// π1 ([`PI1_ALONE_FROM`]).
-pub fn pair_on_chain(id: u32) -> bool {
-    id < PI1_ALONE_FROM
+/// Whether Licash builds and reads a contract of graph `id`
+/// ([`PI1_ALONE_FROM`] on): a function of its Base alone, whose graph
+/// `licash-contract` refuses to build before it.
+pub fn supported(id: u32) -> bool {
+    id >= PI1_ALONE_FROM
 }
 
 /// Whether, in a contract of graph `id`, her claim is owed nothing should
 /// her request's one-time key on `E` sign two claims: another signature
 /// of hers on another `E` the Hub shows its statement, as a reorganization
 /// may mine one of her requests in place of the other, their txid the
-/// same ([`PI1_ALONE_FROM`] on; Lichen's `equiv_b` does as much of `b`).
+/// same (every graph Licash reads; Lichen's `equiv_b` does as much of `b`).
 pub fn two_claims_void(id: u32) -> bool {
     id >= PI1_ALONE_FROM
 }

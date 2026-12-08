@@ -327,12 +327,6 @@ impl Opening {
         check_link(&self.set, "assert", tx)?;
         self.babe.assertion(tx)
     }
-    /// Whether `assert`'s proof as the chain shows it verifies: none, in a
-    /// graph whose `assert` carries π1 alone.
-    pub fn verify_assertion(&self, tx: &Transaction) -> Result<bool> {
-        let a = self.assertion(tx)?;
-        Ok(a.proof.as_ref().is_some_and(|p| self.verifies(p)))
-    }
     /// Whether `assert`'s proof verifies, its π1 the chain's and π2 and π3
     /// `pair` (96 bytes), as the hub hands them over.
     pub fn verify_assertion_with(&self, tx: &Transaction, pair: &[u8]) -> Result<bool> {
@@ -462,16 +456,13 @@ impl HubOpening {
         ensure!(keys.public() == self.hub, "another hub's keys");
         let digits = asserted_digits(proof);
         let signed = keys.pi1.sign(&digits);
-        self.finish("assert", self.babe.assert_wire(&signed, proof)?)
+        self.finish("assert", self.babe.assert_wire(&signed)?)
     }
     /// Answer with a committed kept instance. Its index in `kept` selects
     /// the graph's wrongly_challenged leaf, not the instance's number.
     ///
     /// On `own`, the proof the hub made and asserted, when it is of the π1
-    /// in the block (`asserted`): where `assert` carries π2 and π3, they sit
-    /// in its witness unsigned and unchecked by its leaf, so whoever relays
-    /// or mines it can replace them, and where it doesn't, the block has
-    /// none. Else on the proof read from the block, if any.
+    /// in the block (`asserted`): the block has no π2 and π3.
     pub fn answer(
         &self,
         asserted: &Transaction,

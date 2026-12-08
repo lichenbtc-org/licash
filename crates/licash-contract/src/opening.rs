@@ -881,6 +881,12 @@ impl Holder {
             s.wanted.response_window
         );
         ensure!(
+            licash::recovery::supported(s.quote.graph.id),
+            "a graph of id {} carries π2 and π3 on chain, which is no longer built ({} on is)",
+            s.quote.graph.id,
+            licash::recovery::PI1_ALONE_FROM
+        );
+        ensure!(
             s.quote.graph.id < licash::recovery::COMPACT_FROM || ctx.trust.compact,
             "a graph of id {} files a compact claim, which the program trusted doesn't decide",
             s.quote.graph.id
@@ -2028,7 +2034,7 @@ pub mod testing {
     }
 
     pub fn base(id: &[u8; 32]) -> Base {
-        base_at(id, 0)
+        base_at(id, licash::recovery::PI1_ALONE_FROM)
     }
 
     /// [`base`] of graph id `graph`: from the slim graph
@@ -2299,26 +2305,13 @@ mod tests {
                 slim: false,
             },
         };
-        // A program that decides the lean filing decides the compact too.
-        for (graph, compact, lean, opens) in [
-            (licash::recovery::COMPACT_FROM - 1, false, false, true),
-            (licash::recovery::COMPACT_FROM, false, false, false),
-            (licash::recovery::COMPACT_FROM, true, false, true),
-            (licash::recovery::LEAN_FROM - 1, true, false, true),
-            (licash::recovery::LEAN_FROM, true, false, false),
-            (licash::recovery::LEAN_FROM, true, true, true),
-            (licash::recovery::LEAN_FROM + 1, true, false, false),
-        ] {
+        // A graph before the first Licash builds, whose `assert` carries π2
+        // and π3, is refused under any program.
+        for graph in [0, licash::recovery::LEAF_FROM] {
             q.graph.id = graph;
-            let started = Holder::start(start(&q), &trust(compact, lean));
-            assert_eq!(
-                started.is_ok(),
-                opens,
-                "graph {graph}, compact {compact}, lean {lean}"
-            );
+            let refused = Holder::start(start(&q), &trust(true, true)).err().unwrap();
+            assert!(refused.to_string().contains("no longer built"), "{refused}");
         }
-        // A graph that reads the exit on the hub's header chain is opened only
-        // under a program that does, whatever else it decides.
         let chained = |chain| Context {
             trust: Trust {
                 chained: chain,
@@ -2326,18 +2319,6 @@ mod tests {
             },
             ..trust(true, true)
         };
-        for (graph, chain, opens) in [
-            (licash::recovery::CHAINED_FROM - 1, None, true),
-            (licash::recovery::CHAINED_FROM, None, false),
-            (licash::recovery::CHAINED_FROM, Some([7; 32]), true),
-            (licash::recovery::CHAINED_FROM + 1, None, false),
-        ] {
-            q.graph.id = graph;
-            let started = Holder::start(start(&q), &chained(chain));
-            assert_eq!(started.is_ok(), opens, "graph {graph}, chain {chain:?}");
-        }
-        // A graph whose claims no claim of the same contract voids is opened
-        // only under a program that decides so, which reads the chain too.
         let own = |chain, own_claims| Context {
             trust: Trust {
                 own_claims,
@@ -2345,30 +2326,6 @@ mod tests {
             },
             ..chained(chain)
         };
-        for (graph, chain, own_claims, opens) in [
-            (
-                licash::recovery::OWN_CLAIMS_FROM - 1,
-                Some([7; 32]),
-                false,
-                true,
-            ),
-            (
-                licash::recovery::OWN_CLAIMS_FROM,
-                Some([7; 32]),
-                false,
-                false,
-            ),
-            (licash::recovery::OWN_CLAIMS_FROM, None, true, false),
-            (licash::recovery::OWN_CLAIMS_FROM, Some([7; 32]), true, true),
-        ] {
-            q.graph.id = graph;
-            let started = Holder::start(start(&q), &own(chain, own_claims));
-            assert_eq!(
-                started.is_ok(),
-                opens,
-                "graph {graph}, chain {chain:?}, own claims {own_claims}"
-            );
-        }
         // A graph whose claims are void signed twice is opened only under
         // a program that owes them nothing, whatever else it decides.
         let mut refusal = |graph, two_claims| {
@@ -3583,10 +3540,8 @@ mod tests {
         let asserted = ho.assert(&h.keys, &proof).unwrap();
         let assertion = ao.assertion(&asserted).unwrap();
         assert!(assertion.preimages.is_empty() && assertion.wots.is_some());
-        assert!(assertion.pair.is_none() && assertion.proof.is_none());
         assert_eq!(assertion.digits, crate::dispute::asserted_digits(&proof));
         // No π2 and π3 on chain: she checks with the ones the hub shows.
-        assert!(!ao.verify_assertion(&asserted).unwrap());
         let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(&proof);
         assert!(ao
             .verify_assertion_with(&asserted, &[pi2, pi3].concat())
@@ -3691,15 +3646,28 @@ mod tests {
             value: Amount::from_sat(5_000),
             script_pubkey: wallet_script(5),
         };
-        let mut p = ao
-            .publication(&a.keys, &[1, 2, 3], vec![fee.clone()])
+        // Her publication spends her commitment's two outputs and her
+        // request's fee coin after the slot, signed once all are in.
+        let bytes = [1, 2, 3];
+        let c = ao
+            .commitment(&a.keys, &request, &bytes, Amount::from_sat(344))
             .unwrap();
-        p.input.push(TxIn::default());
-        let prevouts = [slot.clone(), fee.clone()];
+        let mut p = ao.publication(&a.keys, &bytes, vec![fee.clone()]).unwrap();
+        let mut prevouts = vec![slot.clone()];
+        for vout in [crate::dispute::COMMITTED, crate::dispute::COMMITTED + 1] {
+            p.input.push(TxIn {
+                previous_output: OutPoint {
+                    txid: c.compute_txid(),
+                    vout,
+                },
+                ..Default::default()
+            });
+            prevouts.push(c.output[vout as usize].clone());
+        }
         assert!(ao
-            .sign_publication(&a.keys, &mut p, &prevouts[..1], &[1, 2, 3])
+            .sign_publication(&a.keys, &mut p, &prevouts[..1], &bytes)
             .is_err());
-        ao.sign_publication(&a.keys, &mut p, &prevouts, &[1, 2, 3])
+        ao.sign_publication(&a.keys, &mut p, &prevouts, &bytes)
             .unwrap();
         let sig = p.input[0].witness.nth(0).unwrap();
         assert_eq!(sig.len(), 64, "SIGHASH_DEFAULT, no sighash byte");
@@ -3718,7 +3686,9 @@ mod tests {
         verify(&p, &prevouts).unwrap();
         let mut pinned = p.clone();
         pinned.input.push(TxIn::default());
-        assert!(verify(&pinned, &[slot.clone(), fee.clone(), fee.clone()]).is_err());
+        let mut more = prevouts.clone();
+        more.push(fee.clone());
+        assert!(verify(&pinned, &more).is_err());
         // The hub's reclaim and disclosure alike, sealed once their fee
         // coin is in.
         let hub_key = h.keys().party.payment.x_only_public_key().0;
@@ -3804,7 +3774,11 @@ mod tests {
         assert_eq!(crate::graph::responded(&ho.base, &response).unwrap(), 1024);
         let proof = lichen_babe::statement::mock_prove(&journal(&ao.base));
         let asserted = ho.assert(&h.keys, &proof).unwrap();
-        assert!(ao.verify_assertion(&asserted).unwrap());
+        // No π2 and π3 on chain: she checks with the ones the hub shows.
+        let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(&proof);
+        assert!(ao
+            .verify_assertion_with(&asserted, &[pi2, pi3].concat())
+            .unwrap());
         let challenge = ao.challenge(&a.keys, &asserted).unwrap();
         // A contract opened before Lichen bound her dealing to the
         // journal: the hub pre-signed for the dealing of her garbler seed
@@ -3840,20 +3814,17 @@ mod tests {
         legacy.offer.presigs = h.keys.adaptor.presign(&sighash, &points(&unbound([7; 32])));
         assert!(legacy.challenge(&a.keys, &asserted).is_err());
         let (i, bytes) = &stored_instance[0];
+        // No proof on chain: the hub answers on its own, of the π1 it
+        // asserted, and on none without it.
         assert!(ho
             .answer(&asserted, None, &challenge, *i, bytes)
             .unwrap()
+            .is_none());
+        assert!(ho
+            .answer(&asserted, Some(proof.clone()), &challenge, *i, bytes)
+            .unwrap()
             .is_some());
-        // Mined with π2 and π3 replaced (the same txid): no proof read
-        // from the block, but the hub's own, of the π1 it asserted.
-        let mut mined = asserted.clone();
-        let mut items = mined.input[0].witness.to_vec();
-        items[0] = vec![0xff; items[0].len()];
-        items[1] = vec![0xff; items[1].len()];
-        mined.input[0].witness = lichen_btc::bitcoin::Witness::from_slice(&items);
-        assert_eq!(mined.compute_txid(), asserted.compute_txid());
-        assert!(ho.babe.assertion(&mined).unwrap().proof.is_none());
-        assert!(!ao.verify_assertion(&mined).unwrap());
+        let mined = asserted.clone();
         let challenged = ao.challenge(&a.keys, &mined).unwrap();
         assert!(ho
             .answer(&mined, None, &challenged, *i, bytes)
@@ -3863,7 +3834,7 @@ mod tests {
             .answer(&mined, Some(proof.clone()), &challenged, *i, bytes)
             .unwrap()
             .is_some());
-        // Of another π1 than the block's: the proof read from the block.
+        // Of another π1 than the block's: none.
         let other = lichen_babe::statement::mock_prove(b"another statement");
         assert!(ho
             .answer(&mined, Some(other), &challenged, *i, bytes)

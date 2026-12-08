@@ -863,21 +863,6 @@ impl Openings {
         *timing = timing.with_lending(lending);
     }
 
-    /// Quote graphs that carry claims in nulldata outputs from now on
-    /// ([`Timing::with_nulldata`]), not in leaf envelopes: those open
-    /// already keep theirs.
-    pub fn carry_in_nulldata(&self) {
-        let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
-        *timing = timing.with_nulldata();
-    }
-
-    /// Quote graphs whose `assert` carries π2 and π3 beside π1 from now on
-    /// ([`Timing::with_pair`]): those open already keep theirs.
-    pub fn carry_pair_on_chain(&self) {
-        let mut timing = self.timing.write().unwrap_or_else(|e| e.into_inner());
-        *timing = timing.with_pair();
-    }
-
     /// Quote the graph before the slim one from now on
     /// ([`Timing::with_before_slim`]): under the mock program alone, those
     /// open already keep theirs.

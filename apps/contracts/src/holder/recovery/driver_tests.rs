@@ -293,28 +293,17 @@ fn marked(tx: &Transaction) -> Transaction {
     tx
 }
 
-async fn lifecycle(amount: u32, altered: bool, answer: bool, reorged: bool) {
-    lifecycle_of(crate::testing::opened(), amount, altered, answer, reorged).await
+async fn lifecycle(amount: u32, answer: bool, reorged: bool) {
+    lifecycle_of(crate::testing::opened(), amount, answer, reorged).await
 }
 
-/// [`lifecycle`] of the contract `saved`. Of the slim graph, whose `assert`
-/// carries π1 alone and signs it with a Winternitz key, an assertion cannot
-/// be altered into one that does not prove (nothing of it proves on chain):
-/// it is challenged after the hub shows no proof of it, `altered` or not,
-/// and no coin of hers is asked of her notes.
-async fn lifecycle_of(
-    saved: &crate::testing::Opened,
-    amount: u32,
-    altered: bool,
-    answer: bool,
-    reorged: bool,
-) {
+/// The lifecycle of the contract `saved`, to her payout swept. Its `assert`
+/// carries π1 alone, so nothing of it proves on chain: it is challenged
+/// after the hub shows no proof of it. Of the slim graph, whose `assert`
+/// signs π1 with a Winternitz key, no coin of hers is asked of her notes.
+async fn lifecycle_of(saved: &crate::testing::Opened, amount: u32, answer: bool, reorged: bool) {
     let w = World::of(saved);
     let slim = licash::recovery::reserve_free(w.holder.signed().unwrap().base.parts().graph.id);
-    assert!(
-        !slim || altered,
-        "a slim assertion is challenged or it is not"
-    );
     let World {
         dir,
         wallet,
@@ -384,20 +373,14 @@ async fn lifecycle_of(
     };
     assert_eq!(needs, expected);
     assert_eq!(challenge_reserve(rate, None), Amount::from_sat(64_000));
-    let mut mined = assertion.clone();
-    if altered && !slim {
-        let mut witness: Vec<_> = mined.input[0].witness.iter().map(|v| v.to_vec()).collect();
-        witness[0] = vec![];
-        witness[1] = vec![];
-        mined.input[0].witness = Witness::from_slice(&witness);
-    }
+    let mined = assertion.clone();
     let asserted_at = chain.mine(Some(mined.clone()));
     let mut progressed = advance(wallet, chain, &dir.path().join("wallet.sqlite"), rate)
         .await
         .unwrap();
     let mut observed = State::decode(&store.recovery(&id).unwrap().unwrap()).unwrap();
-    assert_eq!(observed.verified, Some(!altered));
-    if slim && progressed[0].stage == Stage::Asserted {
+    assert_eq!(observed.verified, Some(false));
+    if progressed[0].stage == Stage::Asserted {
         // Offline the hub shows her no π2 and π3: she waits half her time,
         // then challenges (at once, if her time is short).
 
@@ -410,12 +393,7 @@ async fn lifecycle_of(
             .unwrap();
         observed = State::decode(&store.recovery(&id).unwrap().unwrap()).unwrap();
     }
-    let initial = if altered {
-        Stage::Challenging
-    } else {
-        Stage::Asserted
-    };
-    assert_eq!(progressed[0].stage, initial, "{progressed:?}");
+    assert_eq!(progressed[0].stage, Stage::Challenging, "{progressed:?}");
     let pinned = observed.assertion.clone();
     advance(wallet, chain, &dir.path().join("wallet.sqlite"), rate)
         .await
@@ -427,7 +405,7 @@ async fn lifecycle_of(
         pinned,
         "retry must not select a different assertion or amount"
     );
-    let paid_at = if altered {
+    let paid_at = {
         let challenge = observed_challenge(store, &id);
         let mut challenged_at = chain.mine(Some(challenge.clone()));
         let progressed = advance(wallet, chain, &dir.path().join("wallet.sqlite"), rate)
@@ -463,13 +441,7 @@ async fn lifecycle_of(
             let bytes = holder.instance(i).unwrap();
             let tx = ho
                 // Of π1 alone, the proof is the hub's own, not the chain's.
-                .answer(
-                    &assertion,
-                    slim.then(|| proof.clone()),
-                    &challenge,
-                    i,
-                    &bytes,
-                )
+                .answer(&assertion, Some(proof.clone()), &challenge, i, &bytes)
                 .unwrap()
                 .unwrap();
             chain.mine(Some(tx))
@@ -482,27 +454,10 @@ async fn lifecycle_of(
             assert_eq!(progressed[0].stage, Stage::TimingOut, "{progressed:?}");
             chain.mine(Some(chain.last()))
         }
-    } else {
-        let delay = blocks(presign(&o.set, "success").unwrap().tx.input[0].sequence).unwrap();
-        chain.to(asserted_at + delay - 1);
-        let progressed = advance(wallet, chain, &dir.path().join("wallet.sqlite"), rate)
-            .await
-            .unwrap();
-        assert_eq!(progressed[0].stage, Stage::Succeeding, "{progressed:?}");
-        chain.mine(Some(chain.last()))
     };
     let progressed = advance(wallet, chain, &dir.path().join("wallet.sqlite"), rate)
         .await
         .unwrap();
-    if amount == 0 && !altered {
-        // A corrected zero leaves her nothing of the payout to collect.
-        let done = advance(wallet, chain, &dir.path().join("wallet.sqlite"), rate)
-            .await
-            .unwrap();
-        assert_eq!(done[0].stage, Stage::Done, "{progressed:?} {done:?}");
-        assert_eq!(done[0].received, Some(0));
-        return;
-    }
     if progressed[0].stage != Stage::Sweeping {
         assert!(
             matches!(progressed[0].stage, Stage::Paid | Stage::TimedOut),
@@ -839,7 +794,9 @@ async fn an_assertion_a_reorganization_puts_below_her_scan_is_found() {
     let asserted_at = w.chain.mine(Some(assertion));
     w.chain.to(tip);
     let progressed = w.advance().await;
-    assert_eq!(progressed[0].stage, Stage::Asserted, "{progressed:?}");
+    // Found, past the contest: the hub shows her no π2 and π3 of it (offline
+    // here) and her time is short, so she challenges it at once.
+    assert_eq!(progressed[0].stage, Stage::Challenging, "{progressed:?}");
     assert_eq!(w.state().assertion_height, Some(asserted_at));
 }
 
@@ -859,8 +816,11 @@ async fn the_hub_pays_success(amount: u32, fee: u64) -> (World, Recovery, Option
     p.output[1].value = Amount::from_sat(fee);
     w.chain.mine(Some(response.clone()));
     w.chain.mine(Some(contest.clone()));
+    let asserted_at = w.chain.mine(Some(assertion.clone()));
+    // Asserted, and the hub showed her the π2 and π3 that prove it: she
+    // leaves it alone.
     w.start(
-        Stage::Contested,
+        Stage::Asserted,
         &State {
             amount: 4096,
             reduced: Some(amount),
@@ -872,11 +832,13 @@ async fn the_hub_pays_success(amount: u32, fee: u64) -> (World, Recovery, Option
             contest_height: Some(2),
             p: Some(p),
             p_height: Some(0),
-            from: Some(2),
+            assertion: Some(assertion),
+            assertion_height: Some(asserted_at),
+            verified: Some(true),
+            from: Some(asserted_at),
             ..State::default()
         },
     );
-    let asserted_at = w.chain.mine(Some(assertion));
     assert_eq!(w.advance().await[0].stage, Stage::Asserted);
     let delay = blocks(presign(&o.set, "success").unwrap().tx.input[0].sequence).unwrap();
     w.chain.to(asserted_at + delay - 1);
@@ -1173,24 +1135,24 @@ fn observed_challenge(store: &Store, id: &[u8; 32]) -> Transaction {
 
 #[tokio::test]
 async fn hub_receipts_collect_the_selected_amount_including_zero() {
-    lifecycle(0, false, false, false).await;
-    lifecycle(4096, false, false, false).await;
+    lifecycle(0, false, false).await;
+    lifecycle(4096, false, false).await;
 }
 #[tokio::test]
 async fn an_invalid_assertion_pays_the_claim_when_no_answer_arrives() {
-    lifecycle(15, true, false, false).await;
+    lifecycle(15, false, false).await;
 }
 #[tokio::test]
 async fn a_payout_whose_block_leaves_the_chain_is_found_again_and_swept_alike() {
-    lifecycle(4096, false, false, true).await;
-    lifecycle(15, true, false, true).await;
+    lifecycle(4096, false, true).await;
+    lifecycle(15, false, true).await;
 }
 #[tokio::test]
 #[ignore = "reconstructs garbled instances; run in release mode"]
 async fn a_retained_hub_receipt_answers_a_challenge_and_collects() {
     // Not 15: corrected to that, her payout rounds down to no output of
     // hers, nothing to collect.
-    lifecycle(4096, true, true, false).await;
+    lifecycle(4096, true, false).await;
 }
 
 /// The same of the slim graph: the hub's Winternitz-signed π1 challenged,
@@ -1198,7 +1160,7 @@ async fn a_retained_hub_receipt_answers_a_challenge_and_collects() {
 #[tokio::test]
 #[ignore = "reconstructs garbled instances; run in release mode"]
 async fn a_slim_graph_challenge_is_answered_and_collects() {
-    lifecycle_of(crate::testing::opened_slim(), 4096, true, true, false).await;
+    lifecycle_of(crate::testing::opened_slim(), 4096, true, false).await;
 }
 
 fn signed() -> (Opening, HolderKeys) {
@@ -1240,8 +1202,9 @@ fn a_request_pays_her_purse_of_her_reserve_and_each_ends_with_what_it_would() {
         (p.tx.output.clone(), value - p.prevout.value.to_sat())
     };
     // Her claim stands: both reserves less what the links took, her purse
-    // among it, which she has.
-    for name in ["request_timeout", "contest_timeout", "failure"] {
+    // among it, which she has. (`request_timeout` returns the hub its
+    // reserve: [`a_silent_hub_of_a_returning_graph_pays_her_claim_and_gets_its_reserve_back`].)
+    for name in ["contest_timeout", "failure"] {
         let (outs, taken) = paid(name);
         assert_eq!(outs[bits].value.to_sat(), r_a + r_h - taken, "{name}");
     }
@@ -1260,16 +1223,17 @@ fn a_request_pays_her_purse_of_her_reserve_and_each_ends_with_what_it_would() {
     }
 }
 
-/// From graph id `RETURNING` on, a hub that never responds pays her claim
+/// From graph id `RETURNING` on (every graph Licash builds), a hub that never
+/// responds pays her claim
 /// and her request's fees but keeps the rest of its reserve:
 /// `request_timeout` pays her bits as before, all her reserve, her purse
 /// refunded, to her reserve output, and the hub its reserve less what the
 /// links took, her purse among it; the other exits pay as before.
 #[test]
 fn a_silent_hub_of_a_returning_graph_pays_her_claim_and_gets_its_reserve_back() {
-    let (o, _) = signed_of(crate::testing::opened_returning());
+    let (o, _) = signed_of(crate::testing::opened());
     let g = &o.base.parts().graph;
-    assert_eq!(g.id, licash_contract::graph::RETURNING);
+    assert!(g.id >= licash_contract::graph::RETURNING);
     let (r_a, r_h) = (g.reserve_alice, g.reserve_hub);
     let purse = o.babe.purse().unwrap().to_sat();
     let value = o.babe.value().to_sat();
@@ -1315,30 +1279,6 @@ fn a_silent_hub_of_a_returning_graph_pays_her_claim_and_gets_its_reserve_back() 
         let (tx, taken) = paid(name);
         assert_eq!(tx.output[bits].value.to_sat(), r_a + r_h - taken, "{name}");
     }
-}
-
-/// A contract opened under graph id 7 (as every one opened before
-/// `RETURNING`) still loads, the holder's and the hub's, their stored signatures
-/// checked against the graph they were signed under: its `request_timeout` pays her both reserves.
-#[test]
-fn a_contract_of_an_earlier_graph_id_loads_and_pays_as_it_was_signed() {
-    let saved = crate::testing::opened_before();
-    let (o, _) = signed_of(saved);
-    let g = &o.base.parts().graph;
-    assert_eq!(g.id, 7);
-    let ctx = Context {
-        tip: 0,
-        trust: Trust::mock(),
-    };
-    let hub = Hub::load(&saved.hub, &ctx).unwrap();
-    assert_eq!(hub.phase(), licash_contract::opening::HubPhase::Funded);
-    let p = presign(&o.set, "request_timeout").unwrap();
-    let bits = (g.low_bits..g.bits).count();
-    let taken = o.babe.value().to_sat() - p.prevout.value.to_sat();
-    assert_eq!(
-        p.tx.output[bits].value.to_sat(),
-        g.reserve_alice + g.reserve_hub - taken
-    );
 }
 
 /// A contract the hub signed under another graph (opened before `request`
@@ -1451,17 +1391,8 @@ fn a_dispute_is_made_of_transactions_of_known_size() {
 /// fee coin, the envelope. `--nocapture` prints the tables `docs/sp1.md`
 /// quotes.
 #[test]
-fn each_exit_weighs_its_transactions_and_its_largest_carrier() {
-    exits_weighed(crate::testing::opened(), false);
-}
-
-/// [`each_exit_weighs_its_transactions_and_its_largest_carrier`] of a graph
-/// carrying her claim and the hub's disclosure in leaf envelopes, and π1
-/// alone in its assertion (as regtest's hub quotes): each path a fraction
-/// of nulldata's, its largest transaction a link of the proof's.
-#[test]
 fn each_exit_weighs_its_transactions_and_its_largest_carrier_in_leaf_envelopes() {
-    exits_weighed(crate::testing::opened_pi1_alone(), true);
+    exits_weighed(crate::testing::opened());
 }
 
 /// The hub's assertion of a graph that carries π1 alone: π1's preimages
@@ -1482,25 +1413,11 @@ fn an_assertion_of_pi1_alone_is_checked_with_the_pi2_and_pi3_the_hub_shows() {
         let assertion = hub.signed().unwrap().assert(hub.keys(), &proof).unwrap();
         (o, keys, proof, assertion)
     };
-    let (_, _, _, with_pair) = asserted(crate::testing::opened_leaf());
-    let (o, keys, proof, alone) = asserted(crate::testing::opened_pi1_alone());
+    let (o, keys, proof, alone) = asserted(crate::testing::opened());
     let args = licash_contract::graph::link_args(&alone);
     assert_eq!(args.len(), lichen_babe::setup::DIGITS);
     assert!(args.iter().all(|a| a.len() == 20));
-    assert_eq!(
-        licash_contract::graph::link_args(&with_pair).len(),
-        lichen_babe::setup::DIGITS + 2
-    );
-    let (light, heavy) = (alone.weight().to_wu(), with_pair.weight().to_wu());
-    eprintln!(
-        "assert: {} vB alone, {} vB with π2 and π3",
-        alone.vsize(),
-        with_pair.vsize()
-    );
-    assert!(heavy - light >= 96, "{light} WU against {heavy}");
     // No proof on chain; the hub's π2 and π3 prove, another proof's don't.
-    assert!(o.babe.assertion(&alone).unwrap().pair.is_none());
-    assert!(!o.verify_assertion(&alone).unwrap());
     let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(&proof);
     assert!(o
         .verify_assertion_with(&alone, &[pi2, pi3].concat())
@@ -1526,7 +1443,7 @@ fn her_payout_of_a_b_she_signed_twice_is_swept_by_equiv_b() {
         tip: 0,
         trust: Trust::mock(),
     };
-    let saved = crate::testing::opened_pi1_alone();
+    let saved = crate::testing::opened();
     let (o, keys) = signed_of(saved);
     let hub = Hub::load(&saved.hub, &ctx).unwrap();
     let ho = hub.signed().unwrap();
@@ -1622,7 +1539,7 @@ fn joined<'a>(
     [before, published, after].concat()
 }
 
-fn exits_weighed(saved: &crate::testing::Opened, leaf: bool) {
+fn exits_weighed(saved: &crate::testing::Opened) {
     use licash::recovery::Format;
     use licash_contract::reserve::publication_vsize;
 
@@ -1633,7 +1550,7 @@ fn exits_weighed(saved: &crate::testing::Opened, leaf: bool) {
     let (o, keys) = signed_of(saved);
     let hub = Hub::load(&saved.hub, &ctx).unwrap();
     let ho = hub.signed().unwrap();
-    assert_eq!(o.carrier() == licash_statement::Carrier::Leaf, leaf);
+    assert_eq!(o.carrier(), licash_statement::Carrier::Leaf);
     let proof = lichen_babe::statement::mock_prove(&licash_contract::graph::journal(&o.base));
     let fee = |name: &str| {
         let p = presign(&o.set, name).unwrap();
@@ -1669,31 +1586,26 @@ fn exits_weighed(saved: &crate::testing::Opened, leaf: bool) {
     let disclosure = {
         let bytes = [7; 1024];
         let tx = ho.disclosure(hub.keys(), &bytes, vec![]).unwrap();
-        match leaf {
-            false => tx,
-            true => {
-                let key = &hub.keys().party.payment;
-                let tree = dispute::envelope_tree(key, &bytes).unwrap();
-                let slot = presign(&ho.set, "respond").unwrap().tx.output
-                    [licash_statement::SLOT_VOUT as usize]
-                    .clone();
-                let coin = TxOut {
-                    value: Amount::from_sat(5_000),
-                    script_pubkey: tree.script_pubkey(),
-                };
-                let tree = dispute::CoinTree::Envelope(tree);
-                let mut tx = dispute::add_fee_of(
-                    tx,
-                    slot.clone(),
-                    (OutPoint::null(), coin.clone()),
-                    key,
-                    &tree,
-                )
-                .unwrap();
-                ho.seal(hub.keys(), &mut tx, &[slot, coin]).unwrap();
-                tx
-            }
-        }
+        let key = &hub.keys().party.payment;
+        let tree = dispute::envelope_tree(key, &bytes).unwrap();
+        let slot = presign(&ho.set, "respond").unwrap().tx.output
+            [licash_statement::SLOT_VOUT as usize]
+            .clone();
+        let coin = TxOut {
+            value: Amount::from_sat(5_000),
+            script_pubkey: tree.script_pubkey(),
+        };
+        let tree = dispute::CoinTree::Envelope(tree);
+        let mut tx = dispute::add_fee_of(
+            tx,
+            slot.clone(),
+            (OutPoint::null(), coin.clone()),
+            key,
+            &tree,
+        )
+        .unwrap();
+        ho.seal(hub.keys(), &mut tx, &[slot, coin]).unwrap();
+        tx
     };
     let wrongly = ho
         .finish(
@@ -1701,14 +1613,11 @@ fn exits_weighed(saved: &crate::testing::Opened, leaf: bool) {
             licash_contract::graph::HubProves::wrongly_wire(&[5; 32]),
         )
         .unwrap();
-    // Her publication, and under a leaf carrier the commitment it spends.
+    // Her publication and the commitment it spends.
     let publication = |notes: u32| -> Vec<Transaction> {
         // Her filing's bytes, as the reserve sizes them: a vB a byte in
         // nulldata, but for the transaction around them.
         let bytes = vec![9; publication_vsize(Format::Lean, notes) as usize - 120];
-        if !leaf {
-            return vec![o.publication(&keys, &bytes, vec![]).unwrap()];
-        }
         let fee_script = dispute::fee_script(&keys.party.payment).unwrap();
         let c = o
             .commitment(&keys, &request, &bytes, Amount::from_sat(344))
@@ -1855,15 +1764,13 @@ fn exits_weighed(saved: &crate::testing::Opened, leaf: bool) {
     assert!(carried(&disclosure) <= 1_100);
     assert!(carried(&most[most.len() - 1]) <= 14_000);
     assert!(wrongly.vsize() <= 800, "{}", wrongly.vsize());
-    if leaf {
-        // As the reserve weighs C and P.
-        let weighed = vsize(&most) as u64;
-        let model = licash_contract::reserve::leaf_publication_vsize(32);
-        assert!(
-            (model - 150..=model).contains(&weighed),
-            "{weighed} of {model}"
-        );
-    }
+    // As the reserve weighs C and P.
+    let weighed = vsize(&most) as u64;
+    let model = licash_contract::reserve::leaf_publication_vsize(32);
+    assert!(
+        (model - 150..=model).contains(&weighed),
+        "{weighed} of {model}"
+    );
 }
 
 /// A claim its statement would find wrong, and owe nothing, is told so

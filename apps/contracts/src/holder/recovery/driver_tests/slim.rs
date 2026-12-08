@@ -500,12 +500,11 @@ fn the_hubs_winternitz_assertion_is_read_and_challenged_by_her() {
     let proof = lichen_babe::statement::mock_prove(&licash_contract::graph::journal(&o.base));
     let assertion = hub.signed().unwrap().assert(hub.keys(), &proof).unwrap();
     let read = o.babe.assertion(&assertion).unwrap();
-    assert!(read.wots.is_some() && read.preimages.is_empty() && read.pair.is_none());
+    assert!(read.wots.is_some() && read.preimages.is_empty());
     assert_eq!(
         read.digits,
         licash_contract::dispute::asserted_digits(&proof)
     );
-    assert!(!o.verify_assertion(&assertion).unwrap());
     let (pi2, pi3) = lichen_babe::statement::pi23_to_bytes(&proof);
     assert!(o
         .verify_assertion_with(&assertion, &[pi2, pi3].concat())

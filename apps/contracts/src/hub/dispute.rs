@@ -686,7 +686,7 @@ impl Openings {
         .map_err(|_| Refused::bad("not signed with the contract's claim key"))?;
         let loaded = self.signed_opening(id).await?;
         let o = &loaded.1;
-        let own = self.own_proof(id, o).map_err(Refused::unavailable)?;
+        let own = self.own_proof(id).map_err(Refused::unavailable)?;
         let a = o.babe.assertion(&assertion).map_err(Refused::unavailable)?;
         let proof = a
             .answered_on(own)
@@ -2331,24 +2331,11 @@ impl Openings {
     }
 
     /// The proof the hub asserted in opening `id`'s dispute: the one
-    /// pinned before it signed, or, for an assertion signed before proofs
-    /// were pinned (of a graph before 16, then), the one its signed
-    /// `assert` carries. None before it asserts.
-    fn own_proof(
-        &self,
-        id: &[u8; 32],
-        o: &HubOpening,
-    ) -> Result<Option<ark_groth16::Proof<ark_bn254::Bn254>>> {
+    /// pinned before it signed. None before it asserts.
+    fn own_proof(&self, id: &[u8; 32]) -> Result<Option<ark_groth16::Proof<ark_bn254::Bn254>>> {
         let pins = Responses::open(&self.data)?;
-        let tag = tagged(id, b"assert");
-        let pinned = pins.evidence(&tag)?;
-        if let Some(proof) = pinned.and_then(|p| lichen_babe::statement::proof_from_bytes(&p)) {
-            return Ok(Some(proof));
-        }
-        Ok(pins
-            .response(&tag)?
-            .and_then(|signed| o.babe.assertion(&signed).ok())
-            .and_then(|a| a.proof))
+        let pinned = pins.evidence(&tagged(id, b"assert"))?;
+        Ok(pinned.and_then(|p| lichen_babe::statement::proof_from_bytes(&p)))
     }
 
     /// She challenged the assertion: answered with the first kept
@@ -2365,10 +2352,9 @@ impl Openings {
         by: (u32, Amount),
         tip: u32,
     ) -> Result<Played> {
-        // The proof the hub asserted, pinned before it signed: whatever π2
-        // and π3 the block shows, if any. One signed before proofs were
-        // pinned carries its own.
-        let own = match self.own_proof(id, o) {
+        // The proof the hub asserted, pinned before it signed: the block
+        // shows no π2 and π3.
+        let own = match self.own_proof(id) {
             Ok(own) => own,
             Err(e) => {
                 tracing::error!(id = %crate::hex_id(id), "the assertion pinned: {e:#}");

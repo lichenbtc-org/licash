@@ -1107,7 +1107,7 @@ pub(crate) mod tests {
         };
         let open = digest(Kind::Open, fixed_open().encode());
         let terms = Terms {
-            base: crate::opening::testing::base(&[2; 32]),
+            base: crate::opening::testing::base_at(&[2; 32], 0),
             hub: crate::keys::HubKeys::from_secret(&[3; 32]).public(),
         };
         let terms = digest(Kind::Terms, terms.encode());

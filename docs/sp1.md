@@ -298,7 +298,7 @@ almost none of it is Bitcoin's. A dispute's transactions weigh
 | `request` | 2 154 | 2 103 |
 | `respond` | 491 | 435 |
 | `contest` | 206 | 206 |
-| `assert` | 7 700 (7 725 before graph 16, π2 and π3 in its witness) | 3 369 |
+| `assert` | 7 700 | 3 369 |
 | `challenge_assert` | 20 717 | 17 037 |
 | a terminal with its fee coin | 625 to 668 | 582 to 633 |
 
@@ -318,31 +318,27 @@ its terminal; the proof and its 28 kvB are for a contest alone.
 
 Each way a forced close ends, her publication at 32 settled notes, the
 hub's disclosure at its most (1 024 bytes), fee inputs and payout sweeps
-left out (`each_exit_weighs_its_transactions_and_its_largest_carrier`, and
-`..._in_leaf_envelopes`, of graph 16). From graph 15 her publication P reveals her
+left out (`each_exit_weighs_its_transactions_and_its_largest_carrier_in_leaf_envelopes`,
+of graph 16). Her publication P reveals her
 filing in a leaf envelope (13 411 bytes of witness) of a coin her
 commitment C made of her purse: C and P weigh 3 921 vB (779 at one note,
-1 488 at eight). Before, P carried it in nulldata, 13 375 bytes of it in
-13 480 vB (915 at one note, 3 751 at eight):
+1 488 at eight).
 
-| Path | Transactions | vB in all | Largest | Before graph 15: transactions, vB |
-|---|---|---|---|---|
-| the hub silent | 4 | 6 700 | 3 749 | 3, 16 259 |
-| uncontested | 5 | 7 234 | 3 749 | 4, 16 793 |
-| uncontested, disclosed | 6 | 7 663 | 3 749 | 5, 17 921 |
-| contested, the hub silent | 6 | 7 397 | 3 749 | 5, 16 956 |
-| asserted, unchallenged | 8 | 15 569 | 7 700 | 7, 25 852 |
-| challenged, unanswered or answered | 9 | 36 251 | 20 717 | 8, 46 526 |
+| Path | Transactions | vB in all | Largest |
+|---|---|---|---|
+| the hub silent | 4 | 6 700 | 3 749 |
+| uncontested | 5 | 7 234 | 3 749 |
+| uncontested, disclosed | 6 | 7 663 | 3 749 |
+| contested, the hub silent | 6 | 7 397 | 3 749 |
+| asserted, unchallenged | 8 | 15 569 | 7 700 |
+| challenged, unanswered or answered | 9 | 36 251 | 20 717 |
 
-From graph 15 her publication and the hub's disclosure carry their bytes
+Her publication and the hub's disclosure carry their bytes
 in tapscript envelopes (`<key> OP_CHECKSIG OP_FALSE OP_IF <pushes>
 OP_ENDIF`), in the witness, as `request`, `assert` and `challenge_assert`
 carry theirs in items of 80 bytes at most: standard on Core of any taproot
-release, not on Knots, which caps an input's witness at 1 650 bytes. Before
-graph 15 (signet's contracts, until its program is rebuilt) they carry
-them in one `OP_RETURN` output, standard on Bitcoin Core 30 and later alone
-(an earlier Core relays 83 bytes of it at most, Knots 83 or fewer). The
-regtest tests play both on a node that relays only what is standard.
+release, not on Knots, which caps an input's witness at 1 650 bytes. The
+regtest tests play them on a node that relays only what is standard.
 
 ## The header chain
 

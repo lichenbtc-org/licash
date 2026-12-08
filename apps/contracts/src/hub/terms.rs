@@ -4,12 +4,8 @@ use anyhow::{ensure, Result};
 use licash::base::{Base, ChainTerms, Fees, GraphTerms, Limits, Recipe};
 use licash::chain::Checkpoint;
 use licash::note::Keyset;
-use licash::recovery::{
-    CHAINED_FROM, COMPACT_FROM, DISCLOSE_BY_FROM, LEAF_FROM, LEAN_FROM, PI1_ALONE_FROM,
-    SIGNED_FROM, SLIM_FROM,
-};
+use licash::recovery::{DISCLOSE_BY_FROM, PI1_ALONE_FROM, SLIM_FROM};
 use licash::spend::ChainProfile;
-use licash_contract::graph::RETURNING;
 use licash_contract::opening::{Bounds, Ceilings, Floors, Quote};
 
 /// The headers a contract's budget reaches past its close, beyond the blocks
@@ -315,13 +311,6 @@ pub struct Timing {
     work_depth: u32,
     /// The hub's own fee for an opening, before its surcharge.
     opening_fee: u64,
-    /// Whether it quotes graphs that carry her claim and its disclosure
-    /// in nulldata outputs where the program reads leaf envelopes too
-    /// ([`Timing::with_nulldata`]).
-    nulldata: bool,
-    /// Whether it quotes graphs whose `assert` carries π2 and π3 beside π1
-    /// ([`Timing::with_pair`]).
-    pair: bool,
     /// Whether it quotes the graph before the slim one where the program
     /// reads that too ([`Timing::with_before_slim`]).
     before_slim: bool,
@@ -404,8 +393,6 @@ impl Timing {
             step: 0,
             work_depth: Floors::of(profile).work_depth,
             opening_fee: OPENING_FEE,
-            nulldata: false,
-            pair: false,
             before_slim: false,
             lending: Lending::default(),
             own_setup_fee: None,
@@ -418,32 +405,12 @@ impl Timing {
         Self { lending, ..self }
     }
 
-    /// These terms, quoting graphs that carry her claim and the hub's
-    /// disclosure in nulldata outputs ([`SIGNED_FROM`]) where the program
-    /// trusted reads leaf envelopes ([`LEAF_FROM`]) too: as hubs before
-    /// those did, so that both are played.
-    pub fn with_nulldata(self) -> Self {
-        Self {
-            nulldata: true,
-            ..self
-        }
-    }
-
-    /// These terms, quoting graphs whose `assert` carries π2 and π3 beside
-    /// π1 ([`LEAF_FROM`]) where they would quote it carrying π1 alone
-    /// ([`PI1_ALONE_FROM`]): as hubs before that did, so that both are
-    /// played.
-    pub fn with_pair(self) -> Self {
-        Self { pair: true, ..self }
-    }
-
     /// These terms, quoting the graph before the slim one
     /// ([`DISCLOSE_BY_FROM`]: a Lamport key for π1, her reserve and its
     /// default close) where they would quote the slim one
-    /// ([`SLIM_FROM`]). Only under a mock program, as
-    /// [`Timing::with_pair`] and [`Timing::with_nulldata`] are: a genuine
-    /// program has frozen fixtures for the graph it reads now alone, so no
-    /// profile opens an earlier id under it.
+    /// ([`SLIM_FROM`]). Only under a mock program: a genuine program has
+    /// frozen fixtures for the graph it reads now alone, so no profile opens
+    /// an earlier id under it.
     pub fn with_before_slim(self) -> Self {
         Self {
             before_slim: true,
@@ -788,15 +755,15 @@ impl Timing {
     }
 
     /// The id of the graphs it quotes: the slim graph if the program
-    /// contracts open under reads it ([`Trust::slim`]), else those of the
-    /// compact filing if it decides it, else the last before.
+    /// contracts open under reads it ([`Trust::slim`]), else the last
+    /// before it if it reads that, else the first Licash builds
+    /// ([`PI1_ALONE_FROM`]): a program that reads less is refused by a
+    /// holder's opening ([`Trust`]).
     ///
     /// Each (id, program) pair a hub opens has frozen fixtures
     /// (docs/releases.md), and the slim graph's is of the program that
-    /// reads it: the options that quote an earlier id
-    /// ([`Timing::with_nulldata`], [`Timing::with_pair`],
-    /// [`Timing::with_before_slim`]) are heeded under a mock program alone,
-    /// where no fixture binds them, and ignored under a genuine one.
+    /// reads it: [`Timing::with_before_slim`] is heeded under a mock program
+    /// alone, where no fixture binds it, and ignored under a genuine one.
     fn graph_id(&self) -> u32 {
         match crate::trust(self.profile) {
             Ok(t)
@@ -806,22 +773,20 @@ impl Timing {
                     && t.leaf
                     && t.two_claims
                     && t.disclose_by
-                    && !(t.mock && (self.nulldata || self.pair || self.before_slim)) =>
+                    && !(t.mock && self.before_slim) =>
             {
                 SLIM_FROM
             }
-            Ok(t) if t.chained.is_some() && t.own_claims && t.leaf && !self.nulldata => {
-                match (!self.pair && t.two_claims, t.disclose_by) {
-                    (true, true) => DISCLOSE_BY_FROM,
-                    (true, false) => PI1_ALONE_FROM,
-                    (false, _) => LEAF_FROM,
-                }
+            Ok(t)
+                if t.chained.is_some()
+                    && t.own_claims
+                    && t.leaf
+                    && t.two_claims
+                    && t.disclose_by =>
+            {
+                DISCLOSE_BY_FROM
             }
-            Ok(t) if t.chained.is_some() && t.own_claims => SIGNED_FROM,
-            Ok(t) if t.chained.is_some() => CHAINED_FROM,
-            Ok(t) if t.lean => LEAN_FROM,
-            Ok(t) if t.compact => COMPACT_FROM,
-            _ => RETURNING,
+            _ => PI1_ALONE_FROM,
         }
     }
 
@@ -831,7 +796,7 @@ impl Timing {
     /// one output of the rest), 17 bits at least, its headers reaching the
     /// close, its challenge 12 blocks, her reserve 20 000 sat and its fee
     /// 3 000 and its rates, its graph returning the hub its reserve if it
-    /// never responds ([`RETURNING`]).
+    /// never responds (`RETURNING`).
     pub fn quote_for(
         &self,
         keyset: Keyset,
@@ -1044,20 +1009,13 @@ mod tests {
                 graph(timing.with_before_slim()),
                 licash::recovery::SLIM_FROM
             );
-            assert_eq!(graph(timing.with_pair()), licash::recovery::SLIM_FROM);
-            assert_eq!(graph(timing.with_nulldata()), licash::recovery::SLIM_FROM);
         }
-        // Regtest's mock reads every graph: the slim one, and the ones
+        // Regtest's mock reads every graph: the slim one, and the one
         // before told to.
         assert_eq!(graph(regtest), licash::recovery::SLIM_FROM);
         assert_eq!(
             graph(regtest.with_before_slim()),
             licash::recovery::DISCLOSE_BY_FROM
-        );
-        assert_eq!(graph(regtest.with_pair()), licash::recovery::LEAF_FROM);
-        assert_eq!(
-            graph(regtest.with_nulldata()),
-            licash::recovery::SIGNED_FROM
         );
     }
 
@@ -1075,7 +1033,7 @@ mod tests {
             let trust = crate::trust(profile).unwrap();
             let timing = Timing::of(profile, RANGE).unwrap();
             let quote = least(&timing, &parts.keyset, &parts.chain.checkpoint);
-            let compact = quote.graph.id >= COMPACT_FROM;
+            let compact = quote.graph.id >= licash::recovery::COMPACT_FROM;
             assert_eq!(compact, trust.compact, "{profile}");
             // No program that decodes only the legacy filing is the one
             // contracts open under.
