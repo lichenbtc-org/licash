@@ -30,11 +30,13 @@ pub fn lock_of(quote: &Quote) -> u32 {
 /// ([`licash_api::MIN_CAP`]), and a hub's least by default.
 pub const CAP: u32 = licash_api::MIN_CAP;
 
-/// The holder's reserve, from her deposit: of the widest filing, a forced
+/// The holder's reserve in a contract of a graph before the slim one
+/// ([`SLIM_FROM`]), from her deposit: of the widest filing, a forced
 /// close at 3 sat/vB of a contract carrying it in leaf envelopes, of a cap
 /// of 27 bits at most (`licash_contract::reserve::reserve_for`: 22,248 sat
 /// of the least, 25,860 of the largest, of 31 bits, which it affords at
-/// 2.9 sat/vB).
+/// 2.9 sat/vB). The slim graph has none of hers ([`reserve_alice`]): her own
+/// coins pay its forced close, so this affords nothing there.
 pub const RESERVE_ALICE: u64 = 25_000;
 
 /// Her reserve in a contract of graph `id`, from her deposit: none from
@@ -69,10 +71,17 @@ const RESERVE_HUB: u64 = 100_000;
 const RESERVE_HUB_MAINNET: u64 = 60_000;
 
 /// The most notes a contract protects on Bitcoin's network, in sat: of a
-/// graph of 27 bits, the widest whose forced close the holder's reserve
-/// ([`RESERVE_ALICE`]) affords at the network's floor of 3 sat/vB
-/// (`licash_contract::opening::Floors`). A quote of a wider one is refused
-/// by every wallet.
+/// graph of 27 bits. In a graph before the slim one ([`SLIM_FROM`]) it is
+/// the widest whose forced close the holder's reserve ([`RESERVE_ALICE`])
+/// affords at the network's floor of 3 sat/vB
+/// (`licash_contract::opening::Floors`), and a quote of a wider one is
+/// refused by every wallet. From the slim graph on, no reserve of hers
+/// affords anything, and no wallet's check weighs the width of a graph against
+/// a rate: this is what the hub offers, the hub's collateral at risk and the
+/// size of the terminal her coins pay the fee of (an output for each bit,
+/// [`licash_contract::reserve::terminal_vsize`]) grow with it. The value
+/// was set for the reserve and is kept as it was, not derived again for her
+/// coins.
 pub const MAX_CAP_MAINNET: u32 = (1 << 28) - 2;
 
 /// What the hub's wallet keeps besides a contract's collateral and its
