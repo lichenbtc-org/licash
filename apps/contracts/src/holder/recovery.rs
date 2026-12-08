@@ -4186,6 +4186,22 @@ impl<T: Transport, C: Chain> Run<'_, T, C> {
         }
         state.from = Some(rescan(from, tip));
         if tip.saturating_add(1) >= self.force_at(tip)? {
+            // From the slim graph her fees are her own coins': without them
+            // the fold stays as it is, and may still be made by the hub late.
+            // Asked again each round, until her coins pay (the gate's, as a
+            // new forced close is).
+            if let Err(short) = self.coins_afford_close() {
+                self.trouble(format!(
+                    "the hub did not fold her contract in time, and her claim is not filed on \
+                     Bitcoin: {short:#}. Coins of hers must reach her wallet in time for the \
+                     close to start by block {}, or the contract's default pays the hub all",
+                    self.o.base.parts().graph.request_height
+                ));
+                if let Some(fold) = &state.fold {
+                    self.broadcast(fold).await;
+                }
+                return Ok(Next::Save);
+            }
             self.trouble(
                 "the hub did not fold her contract in time: her claim is filed on Bitcoin".into(),
             );
