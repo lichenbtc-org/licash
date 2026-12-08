@@ -745,10 +745,17 @@ async fn paid_and_pays(eco: &Eco, phone: &Phone) -> anyhow::Result<()> {
     })
     .await?;
     eprintln!("paying 5000, fee: {fee} msat");
-    // Whom it pays, no contact yet: the start of his code.
-    let text = bobs.to_string();
+    // Whom it pays, no contact yet: his code's prefix and the first
+    // characters of his own key, past the four every code here shares
+    // (Send.kt `shortCode`).
+    let text = bobs.to_string().to_lowercase();
     let body = text.strip_prefix("licash:").unwrap_or(&text);
-    phone.tagged("to", &body[..10], 10).await?;
+    let data = body
+        .strip_prefix("tlicash1")
+        .expect("a test network's code");
+    phone
+        .tagged("to", &format!("tlicash1…{}", &data[4..10]), 10)
+        .await?;
     phone.tagged("arrives", "Instantly", 10).await?;
     // A note for Bob, sealed for him alone.
     phone.fill_id("note-field", "for the pizza").await?;

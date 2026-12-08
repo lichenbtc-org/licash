@@ -317,6 +317,8 @@ test("5c. an anonymous identity is paid, and the payment shows in its history", 
       { timeout: MINUTE },
     )
     .toBe(0);
+  // The identity is picked in the Other tab: its code is on the Licash tab.
+  await b.getByTestId("way-licash").click();
   await expect
     .poll(async () => (await b.getByTestId("address").textContent()) ?? "", { timeout: MINUTE })
     .not.toBe(bobCode);
