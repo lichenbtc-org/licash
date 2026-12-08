@@ -49,6 +49,15 @@ class CoinSendTest {
     }
 
     @Test
+    fun where_a_contract_has_no_reserve_the_fee_coin_warning_says_no_forced_close_starts_without_coins() {
+        val fee = coin.copy(feeCoin = true)
+        assertEquals(COIN_FEE_COIN_NO_RESERVE_SAYS, coinWarning(fee, noReserve = true))
+        assertEquals(COIN_FEE_COIN_SAYS, coinWarning(fee, noReserve = false))
+        assertTrue(COIN_FEE_COIN_NO_RESERVE_SAYS.contains("can't force it closed at all"))
+        assertNull(coinWarning(coin, noReserve = true))
+    }
+
+    @Test
     fun the_quote_says_what_they_get_the_fee_with_its_share_of_the_coin_and_where_to() {
         assertEquals(
             listOf(

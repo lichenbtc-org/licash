@@ -185,7 +185,7 @@ internal fun CoverRow(
         AnimatedVisibility(open) {
             Column {
                 if (recovery != null) {
-                    Forced(recovery, developer, giveUp, allowFee, height, copy, link, view)
+                    Forced(recovery, c.reserve, developer, giveUp, allowFee, height, copy, link, view)
                 } else {
                     Unfolded(c, cover, developer, end, forceClose, plan, height, network, copy)
                 }
@@ -244,7 +244,7 @@ private fun Lock(info: ContractInspection, ended: Boolean) {
     val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
         Line(lockedLabel(ended), sat(info.locked), Modifier.weight(1f), tag = "contract-locked")
-        Info(lockedLabel(ended), LOCK_MEANS, Modifier.testTag("lock-info"))
+        Info(lockedLabel(ended), lockMeans(info.holderReserve), Modifier.testTag("lock-info"))
     }
     // One bar each, each sized against the largest: told apart by color and by a name, never one bar of three.
     val parts = listOf(
@@ -267,6 +267,7 @@ private fun Lock(info: ContractInspection, ended: Boolean) {
             }
         }
     }
+    if (info.holderReserve == 0uL) Say(NO_RESERVE_SAYS)
     if (claimApart(info)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Line("Maximum claim", sat(info.claimLimit.toULong()), Modifier.weight(1f))
@@ -291,9 +292,15 @@ internal fun denominationsSaid(info: ContractInspection): String =
 internal fun claimApart(info: ContractInspection): Boolean = info.claimLimit.toULong() < info.payoutPool
 
 /** What a vault's lock and its parts are, said once asked. */
-internal const val LOCK_MEANS = "The bitcoin your contract locks onchain, mostly the hub's. The payout pool is what a " +
-    "recovery can pay your notes from, up to the contract's cap. Your reserve pays a recovery's Bitcoin fees and " +
-    "otherwise comes back to you. The hub's reserve is yours too if the hub answers a recovery and fails to back its answer."
+internal fun lockMeans(reserve: ULong): String = "The bitcoin your contract locks onchain, mostly the hub's. The payout pool is what a " +
+    "recovery can pay your notes from, up to the contract's cap. " +
+    (if (reserve > 0uL) "Your reserve pays a recovery's Bitcoin fees and otherwise comes back to you."
+    else "You have no reserve in it: a recovery's Bitcoin fees are paid from your own onchain coins.") +
+    " The hub's reserve is yours too if the hub answers a recovery and fails to back its answer."
+
+/** Said under the lock of a contract that holds no reserve of hers: what pays a forced close instead. */
+internal const val NO_RESERVE_SAYS = "You have no reserve in this contract: a forced close is paid from your own " +
+    "onchain coins, and Licash won't start one without them."
 
 /** What the smallest dispute output is. */
 internal const val OUTPUT_MEANS = "A claim through a dispute is paid in outputs of powers of two of this size; less than it is rounded down."
@@ -401,6 +408,7 @@ private fun Unfolded(
 @Composable
 private fun Forced(
     r: Recovery,
+    reserve: ULong?,
     developer: Boolean,
     giveUp: () -> Unit,
     allowFee: () -> Unit,
@@ -414,17 +422,20 @@ private fun Forced(
     Line("Claimed", sat(r.claimed), tag = "recovery-claimed")
     r.corrected?.let {
         Line("Owed, the hub says", sat(it), tag = "recovery-corrected")
-        Say("Before reserves and Bitcoin fees.")
+        Say(if (reserve == 0uL) "Before Bitcoin fees." else "Before reserves and Bitcoin fees.")
     }
     r.received?.let {
         Line("Back onchain", sat(it), tag = "recovery-received")
-        Say(RECEIVED_MEANS)
+        Say(if (reserve == 0uL) RECEIVED_MEANS_NO_RESERVE else RECEIVED_MEANS)
     }
     if (r.stage == RecoveryStage.ANSWERED && height > 0) r.deadline?.let {
         Line("Hub's time left to prove", "${it.toLong().minus(height).coerceAtLeast(0)} blocks")
     }
     if (r.feeCapped) {
-        Line("Stopped by", "The fee its reserve pays", tag = "recovery-fee-capped")
+        Line(
+            "Stopped by", if (reserve == 0uL) "The fee it is set to pay" else "The fee its reserve pays",
+            tag = "recovery-fee-capped",
+        )
         if (developer) r.error?.let { Say(it) }
     } else {
         r.error?.let { Line("Stopped by", it) }
@@ -496,20 +507,29 @@ private fun Timeline(
 /** What came back onchain is, beside what was claimed. */
 internal const val RECEIVED_MEANS = "Your claim with your reserve, after Bitcoin fees."
 
+/** The same where the contract holds no reserve of hers. */
+internal const val RECEIVED_MEANS_NO_RESERVE = "Your claim, after Bitcoin fees."
+
+/** Why a higher fee is asked, for a contract of `reserve` hers (0: none, her onchain coins pay all of it). */
+internal fun allowFeeSays(reserve: ULong?): String = if (reserve == 0uL) {
+    "Fees on Bitcoin are higher than the fee set for publishing this contract's claim, which your onchain " +
+        "coins pay. Allow a higher total fee for it: it comes from your onchain coins."
+} else {
+    "Fees on Bitcoin are higher than this contract's reserve pays for publishing its claim. " +
+        "Allow a total fee for it: what the reserve does not cover comes from your onchain coins."
+}
+
 /**
  * Let a forced close's claim pay up to a total fee she types, past what
  * its reserve pays, the rest from her coins on Bitcoin. Her claim must be
  * in a block within its window, about an hour, or what it claimed is lost.
  */
 @Composable
-internal fun AllowFeeSheet(recovery: Recovery?, busy: Boolean, allow: (ULong) -> Unit, dismiss: () -> Unit) {
+internal fun AllowFeeSheet(recovery: Recovery?, busy: Boolean, allow: (ULong) -> Unit, dismiss: () -> Unit, reserve: ULong? = null) {
     var amount by remember { mutableStateOf<Long?>(null) }
     Sheet("Allow a higher fee", dismiss) {
         if (recovery?.feeCapped == true) {
-            Say(
-                "Fees on Bitcoin are higher than this contract's reserve pays for publishing its claim. " +
-                    "Allow a total fee for it: what the reserve does not cover comes from your onchain coins.",
-            )
+            Say(allowFeeSays(reserve))
             Say("It must be in a block soon, within about an hour, or the close fails and the notes it claimed are lost.")
             AmountField(amount, { amount = it }, wholeSat = true)
             if (busy) Say("Waiting for the sync under way to finish first.")
@@ -588,9 +608,15 @@ internal fun ForceSheet(
         Say(
             "Only if ${name(c.hub)} stopped answering: while it answers, close with it instead, which pays the same. " +
                 "Your ${sat(claimed)} there leave your balance and are claimed onchain, " +
-                "back onchain $back if the hub stays silent. Its fees come from your reserve in the contract.",
+                "back onchain $back if the hub stays silent. " +
+                if (c.reserve == 0uL) {
+                    "Its fees come from your own onchain coins, as this contract holds no reserve of yours: " +
+                        "without them it can't be started."
+                } else {
+                    "Its fees come from your reserve in the contract."
+                },
         )
-        if (feesRead) forceFeeWarnings(fees, elsewhere).forEach { Say(it) }
+        if (feesRead) forceFeeWarnings(fees, elsewhere, c.reserve).forEach { Say(it) }
         Say("Once its request is signed, it cannot be canceled, even before it is onchain.")
         if (trying) {
             // Tests of disputes, on a test network only: each loses
@@ -636,23 +662,36 @@ internal fun ForceSheet(
  * checked: that they could not be, if null (not connected to Bitcoin, or not
  * read). Warnings only: forcing the close is hers to choose. A coin for a
  * challenge is paid out of her notes `elsewhere` (at other hubs, in sat) only
- * if they hold it: those at the hub closed leave her balance.
+ * if they hold it: those at the hub closed leave her balance. `reserve` is
+ * the contract's own (0: none, her onchain coins pay the claim; null: not known).
  */
-internal fun forceFeeWarnings(fees: ForceCloseFees?, elsewhere: ULong = 0uL): List<String> {
+internal fun forceFeeWarnings(fees: ForceCloseFees?, elsewhere: ULong = 0uL, reserve: ULong? = null): List<String> {
     if (fees == null) return listOf("Fees could not be checked now.")
     val warnings = mutableListOf<String>()
     val least = fees.minimumRate?.let(::feeRate)
     val hour = fees.hourRate?.let(::feeRate)
     val claim = feeRate(fees.publicationRate)
+    val none = reserve == 0uL
     when (fees.publication) {
-        FeeCheck.INSUFFICIENT -> warnings += "Fees are high now: your reserve pays the claim up to $claim, " +
-            "below the least the network takes ($least). It waits for fees to fall, unless coins of yours " +
-            "onchain add to it."
-        FeeCheck.TIGHT -> warnings += "Fees are high now: your reserve pays the claim up to $claim, " +
-            "below the $hour to confirm within the hour. It may confirm slowly, unless coins of yours " +
-            "onchain add to it."
-        FeeCheck.UNCHECKED -> warnings += "Network fees could not be checked now: your reserve pays the claim " +
-            "up to $claim."
+        FeeCheck.INSUFFICIENT -> warnings += if (none) {
+            "Fees are high now: the claim is paid from your onchain coins, at up to $claim, below the least " +
+                "the network takes ($least). It waits for fees to fall or for you to add coins."
+        } else {
+            "Fees are high now: your reserve pays the claim up to $claim, below the least the network takes " +
+                "($least). It waits for fees to fall, unless coins of yours onchain add to it."
+        }
+        FeeCheck.TIGHT -> warnings += if (none) {
+            "Fees are high now: the claim is paid from your onchain coins, at up to $claim, below the $hour " +
+                "to confirm within the hour. It may confirm slowly."
+        } else {
+            "Fees are high now: your reserve pays the claim up to $claim, below the $hour to confirm within " +
+                "the hour. It may confirm slowly, unless coins of yours onchain add to it."
+        }
+        FeeCheck.UNCHECKED -> warnings += if (none) {
+            "Network fees could not be checked now: the claim is paid from your onchain coins, at up to $claim."
+        } else {
+            "Network fees could not be checked now: your reserve pays the claim up to $claim."
+        }
         FeeCheck.ENOUGH -> {}
     }
     val challenge = feeRate(fees.challengeRate)
